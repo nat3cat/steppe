@@ -2606,6 +2606,10 @@
           "type": "string",
           "enum": ["off", "on", "auto"]
         },
+        "collapsed": {
+          "type": "boolean",
+          "description": "Fold a buss in the track panel and mixer without changing audio"
+        },
         "parent_send": {
           "type": "boolean",
           "description": "The implicit send to the parent buss/master (off: only explicit sends leave the track)"

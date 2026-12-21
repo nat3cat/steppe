@@ -1610,6 +1610,9 @@ and naming. All `edit` unless marked (q) query or (a) action.
   sends into it or item groups; masters are refused), `track.list` (q); templates `track.template.save {track, name}`
   (a), `track.template.load {name}` (a new strip under the master),
   `track.template.list` (q), `track.template.delete` (a).
+  `track.set {collapsed: true|false}` folds or opens a buss by writing
+  `folder_compact` 2 or 0 (ADR-0161). Other strip types return
+  `track.strip_type` at `/collapsed`. This UI edit has no audio effect.
   `track.move` defaults `parent` to the current parent and `index` to the
   end of its children. Reordering under the current parent (including a
   non-root buss) and moving to a sibling folder are allowed. A destination

@@ -897,7 +897,7 @@ class TypeMark : public ui::Node {
 };
 
 // A strip's background; a right-click anywhere on it opens the track menu,
-// and a drag from a part no control uses moves the strip among its own kind.
+// and a drag from a part no control uses moves the strip among its siblings.
 // Its first child is the colour bar across its top (the track's own colour:
 // the type is a mark before the name, not a colour).
 class StripFrame : public ui::Node {
@@ -1113,6 +1113,7 @@ Mixer::Mixer(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
                  },
                  [this] { return actions_.ui().selectedTracks; },
                  [this](std::vector<std::string> tracks) {
+                     if (!tracks.empty()) actions_.ui().trackAnchor = tracks.front();
                      actions_.ui().selectedTracks = std::move(tracks);
                  },
                  [this](const char* id, const model::Id& track) {
@@ -1301,7 +1302,8 @@ static bool sameStripLayout(const model::Session& a, const model::Session& b) {
     if (!entriesMatch(a.tracks, b.tracks, [](model::Id, const auto& x, const auto& y) {
             return x.type == y.type && x.name == y.name && x.color == y.color &&
                    x.freeze.has_value() == y.freeze.has_value() && x.chain == y.chain &&
-                   x.inputChain == y.inputChain && x.children == y.children;
+                   x.inputChain == y.inputChain && x.children == y.children &&
+                   x.folderCompact == y.folderCompact;
         }))
         return false;
     if (!entriesMatch(a.fx, b.fx, [](model::Id, const auto& x, const auto& y) {
@@ -1358,8 +1360,8 @@ void Mixer::rebuild(bool keepLists) {
     auto& bank = *static_cast<StripRow*>(row_);
     bank.clear();
     const model::Session& s = app_.head();
-    // Grouped by type: channels, busses, masters (each in track order).
-    for (model::Id id : views::stripOrder(s)) {
+    // Track tree in panel order, with masters pinned at the end.
+    for (model::Id id : views::stripOrder(s, true)) {
         const model::Track& t = *s.tracks.find(id);
         const std::string tid = id.str();
         const std::string type(model::stripTypeName(t.type));
@@ -1390,7 +1392,7 @@ void Mixer::rebuild(bool keepLists) {
         nameRow.layout.height = ui::SizeRule::fixed(kNameH);
         nameRow.layout.align = ui::Layout::Align::Center;
         nameRow.layout.gap = 4;
-        if (trackNumber && t.type == model::StripType::Channel)
+        if (trackNumber && t.type != model::StripType::Master)
             nameRow.emplace<ChannelNumber>(id, t.color, trackNumber);
         if (t.type != model::StripType::Channel)
             nameRow.emplace<TypeMark>("mixer.type." + tid, t.type == model::StripType::Buss
@@ -1400,6 +1402,15 @@ void Mixer::rebuild(bool keepLists) {
         auto& nameEdit = nameRow.emplace<NameEdit>(
             tid, model::trackLabel(s, id),
             [this, tid](const std::string& name) { (void)set(tid, "name", json::Value(name)); });
+        if (t.type == model::StripType::Buss && !t.children.empty()) {
+            const bool folded = t.folderCompact == 2;
+            auto& fold = nameRow.emplace<ui::Button>(
+                "mixer.fold." + tid, folded ? "Expand buss" : "Collapse buss",
+                [this, tid, folded] { (void)set(tid, "collapsed", !folded); });
+            fold.symbol(folded ? ui::Icon::Next : ui::Icon::Down);
+            fold.layout.width = ui::SizeRule::fixed(18);
+            fold.layout.height = ui::SizeRule::fixed(18);
+        }
         st.name = nameEdit.label();
         st.rename = &nameEdit;
         auto& body = frame->addBody();
@@ -1996,7 +2007,7 @@ void Mixer::dragSend(const std::string& track, DragPhase phase, ui::Point p) {
     root_.requestAnimationFrame();
 }
 
-// A strip dropped between two strips of its own type (a master among masters):
+// A strip dropped between two strips in its bank (a master among masters):
 // the index track.move takes, among its parent's children.
 void Mixer::resolveStripDrop() {
     DragView& d = *drag_;
@@ -2007,10 +2018,11 @@ void Mixer::resolveStripDrop() {
     const auto dragged = model::Id::parse(d.track);
     const model::Track* track = dragged ? s.tracks.find(*dragged) : nullptr;
     if (!track) return;
-    std::vector<const Strip*> group;  // its type, in display order
+    const bool master = track->type == model::StripType::Master;
+    std::vector<const Strip*> group;  // its bank, in display order
     std::vector<model::Id> ids;
     for (const Strip& st : strips_) {
-        if (st.type != std::string(model::stripTypeName(track->type))) continue;
+        if ((st.type == "master") != master) continue;
         if (!s.tracks.contains(st.id)) continue;  // removed before the next sync
         group.push_back(&st);
         ids.push_back(st.id);
@@ -2019,8 +2031,8 @@ void Mixer::resolveStripDrop() {
     }
     const ui::Rect row = static_cast<const StripRow*>(row_)->visibleArea();
     if (group.empty() || !row.contains(d.pos)) return;
-    // Over a strip of another kind, or well past this kind's strips: nowhere.
-    if (const Strip* over = stripAt(d.pos); over && over->type != group[0]->type) return;
+    // Masters and the scrolling tracks cannot trade places.
+    if (const Strip* over = stripAt(d.pos); over && (over->type == "master") != master) return;
     const ui::Rect first = group.front()->node->bounds(), last = group.back()->node->bounds();
     if (d.pos.x < first.x - first.w / 2 || d.pos.x > last.right() + last.w / 2) return;
     std::size_t gap = 0;
@@ -2038,19 +2050,38 @@ void Mixer::resolveStripDrop() {
             std::find(masters.begin(), masters.end(), *dragged) - masters.begin());
         if (slot != at) index = slot;
     } else {
-        // In front of the first strip of its own parent and type after the gap
-        // (not one moving with it), with the selected strips of that kind.
+        // Snap the marker to a real sibling boundary, never inside a nested kit.
         auto selected = [this](model::Id id) { return trackSelected(actions_.ui(), id.str()); };
         const auto moving = views::reorderGroup(s, *dragged, selected);
         std::optional<model::Id> before;
-        for (std::size_t i = gap; i < ids.size() && !before; ++i)
-            if (std::find(moving.begin(), moving.end(), ids[i]) == moving.end() &&
-                s.tracks.find(ids[i])->parent == track->parent)
+        std::optional<std::size_t> end;
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            if (s.tracks.find(ids[i])->parent != track->parent ||
+                std::find(moving.begin(), moving.end(), ids[i]) != moving.end())
+                continue;
+            if (i >= gap) {
                 before = ids[i];
+                gap = i;
+                break;
+            }
+            end = i + 1;
+        }
+        if (!before && end) {
+            gap = *end;
+            // In pre-order the entire subtree follows the last sibling.
+            std::size_t pending = 0;
+            for (std::size_t i = gap - 1; i < ids.size(); ++i) {
+                const auto* t = s.tracks.find(ids[i]);
+                if (t->folderCompact != 2) pending += t->children.size();
+                gap = i + 1;
+                if (!pending) break;
+                --pending;
+            }
+        }
         d.moves = views::reorderMoves(s, *dragged, selected, before);
         if (!d.moves.empty()) index = 0;
     }
-    d.home = !index;  // among its own kind, where it already is
+    d.home = !index;  // among its siblings, where it already is
     if (!index) return;
     float x = gap < group.size() ? group[gap]->node->bounds().x - 2
                                  : group.back()->node->bounds().right() + 1;
@@ -2234,7 +2265,7 @@ void Mixer::showDragCursor() {
 // scrolls them that way at the arrange view's speeds, so a drop can reach a
 // strip that is out of view. The masters, pinned at the right, do not scroll:
 // a plug-in or an output over one of them is where it can be dropped, and
-// scrolls nothing; a strip there is past the edge of its own kind's strips,
+// scrolls nothing; a strip there is past the edge of the scrolling bank,
 // and scrolls them on.
 // A plug-in held over its own strip, within the zone at the top or bottom of
 // the strip's plug-in list or past it, scrolls that list, so a drop can

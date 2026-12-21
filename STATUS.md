@@ -291,7 +291,8 @@ WASAPI/ASIO/WinMM, Win32).
   branching, render, audio and sync dialogs, the Slate, Linen, Ion and Ochre
   workspace designs with grouped transport readouts, a project section
   that grows to the track column width and a shared top or bottom setting
-  (ADR-0158, ADR-0159, ADR-0160), shared callback load readouts and live
+  (ADR-0158, ADR-0159, ADR-0160), buss grouping and folding with shared
+  track order and numbering (ADR-0161), shared callback load readouts and live
   plug-in failure indicators with restart controls across mixer, FX, and
   racks, supervised local crash reports
   (including bridge self-capture), `crash.*` commands, GUI viewer, and

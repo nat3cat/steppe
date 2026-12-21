@@ -375,20 +375,24 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
                                   const ui::Rect& anchor) {
         openParamMenu(root, actions, track, param, anchor);
     };
-    trackMenu_ = std::make_unique<TrackMenu>(TrackMenu{
-        root, dispatcher_, app_,
-        [this](const std::string& e) {
-            if (onError) onError(e);
-        },
-        [this] { return ui_.selectedTracks; },
-        [this](std::vector<std::string> tracks) { ui_.selectedTracks = std::move(tracks); },
-        [this](const char* id, const model::Id& track) {
-            const actions::Action* a = actions_ ? actions_->registry().find(id) : nullptr;
-            if (!a) return;
-            auto args = json::Value::object({{"track", track.str()}});
-            if (auto r = actions_->run(*a, args); !r && onError) onError(r.error().message);
-        },
-        [this](const std::string& note) { setStatus(note); }});
+    trackMenu_ = std::make_unique<TrackMenu>(
+        TrackMenu{root, dispatcher_, app_,
+                  [this](const std::string& e) {
+                      if (onError) onError(e);
+                  },
+                  [this] { return ui_.selectedTracks; },
+                  [this](std::vector<std::string> tracks) {
+                      if (!tracks.empty()) ui_.trackAnchor = tracks.front();
+                      ui_.selectedTracks = std::move(tracks);
+                  },
+                  [this](const char* id, const model::Id& track) {
+                      const actions::Action* a = actions_ ? actions_->registry().find(id) : nullptr;
+                      if (!a) return;
+                      auto args = json::Value::object({{"track", track.str()}});
+                      if (auto r = actions_->run(*a, args); !r && onError)
+                          onError(r.error().message);
+                  },
+                  [this](const std::string& note) { setStatus(note); }});
     // The panel header's Mixer and Racks toggles: the actions (their windows
     // are the app's), lit while the action is checked.
     auto checked = [&actions](const char* id) {
@@ -526,14 +530,26 @@ void Shell::sync(bool event) {
         if (arrange_) arrange_->tcpPanel().invalidate();
     }
     if (moved) {
+        // A folded track must not remain a target of Delete or a selection edit.
+        auto hidden = [&](model::Id id) {
+            const auto* t = s.tracks.find(id);
+            while (t && t->parent) {
+                t = s.tracks.find(*t->parent);
+                if (t && t->folderCompact == 2) return true;
+            }
+            return !t;
+        };
         std::erase_if(ui_.selectedItems, [&](const std::string& text) {
             const auto id = model::Id::parse(text);
-            return !id || !s.items.find(*id);
+            const auto* item = id ? s.items.find(*id) : nullptr;
+            return !item || hidden(item->track);
         });
-        std::erase_if(ui_.selectedTracks, [&](const std::string& text) {
+        auto unavailable = [&](const std::string& text) {
             const auto id = model::Id::parse(text);
-            return !id || !s.tracks.find(*id);
-        });
+            return !id || hidden(*id);
+        };
+        std::erase_if(ui_.selectedTracks, unavailable);
+        if (ui_.trackAnchor && unavailable(*ui_.trackAnchor)) ui_.trackAnchor.reset();
         const std::vector<model::Change>* changes = nullptr;
         const auto* next = app_.versions().version(s.version);
         const auto* previous = app_.versions().version(shownVersion_);

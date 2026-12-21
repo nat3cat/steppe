@@ -456,6 +456,29 @@ A buss has no arm, monitor or input, and their places stay empty. A buss is
 marked by a small sign of lines joining before its name, and a master by the
 same sign ending at a bar; a channel has no mark.
 
+### Group tracks into a buss
+
+Select Kick and Snare in the track list or mixer. Right-click either name,
+choose **Group into new buss…**, type **Drums** and press Enter. Drums
+takes the first selected position. Both tracks now play through Drums by
+default, so its fader controls the kit. An existing send to a reverb
+stays separate. A track whose main output was off keeps that setting.
+
+- Click the arrow beside Drums to hide or show its tracks in both views.
+  They keep playing. The project remembers the fold.
+- Drag Drums to move the kit. Channel and buss numbers match across views.
+- To add a new part, right-click its track and choose **Move to buss…**
+  then **Drums**. If it already sends to Drums, check the routing matrix
+  before moving it. Remove the redundant send or disable the main output.
+- Choose **Move out of buss** on a member to take it out one level.
+  **Ungroup tracks** on Drums moves all its direct members out and keeps
+  the empty buss, including its effects and automation. Undo restores the
+  group in one step.
+
+You can put one buss inside another. For a new group, select tracks at
+the same level under the same buss or master. **Groups…** links controls
+such as faders and mute without changing the routing.
+
 ### Levels in the mixer
 
 Each mixer strip has a meter beside its fader. The numbers along the meter

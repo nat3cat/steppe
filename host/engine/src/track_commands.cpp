@@ -42,7 +42,7 @@ struct TrackSetArgs {
     std::optional<std::int64_t> midiChannel;
     std::optional<model::RecordMode> recordMode;
     std::optional<model::Monitor> monitor;
-    std::optional<bool> parentSend;
+    std::optional<bool> parentSend, collapsed;
     std::optional<model::TrackTimebase> timebase;
     std::optional<std::int64_t> channels;
     std::optional<std::vector<std::int64_t>> hwOutput;
@@ -379,6 +379,9 @@ void registerTrackCommands(cmd::Registry& registry) {
                             {model::RecordMode::MidiOverdub, "midi_overdub"},
                             {model::RecordMode::MidiReplace, "midi_replace"}}))
                 .field("monitor", &TrackSetArgs::monitor, model::schemaOf<model::Monitor>())
+                .field("collapsed", &TrackSetArgs::collapsed,
+                       schema::boolean().doc(
+                           "Fold a buss in the track panel and mixer without changing audio"))
                 .field("parent_send", &TrackSetArgs::parentSend,
                        schema::boolean().doc("The implicit send to the parent buss/master "
                                              "(off: only explicit sends leave the track)"))
@@ -517,6 +520,9 @@ void registerTrackCommands(cmd::Registry& registry) {
                 return Error("track.hw_output",
                              "hw_output is two different channels, one channel or none",
                              "/hw_output", "e.g. [3, 4] for a pair, [5] for mono, [] for none");
+            if (a.collapsed && newType != model::StripType::Buss)
+                return Error("track.strip_type", "only a buss can fold", "/collapsed",
+                             "choose a buss to collapse or expand");
             if (a.parentSend && !s.tracks.find(*id)->parent)
                 return Error("track.parent_send", "a master has no parent", "/parent_send",
                              "masters feed hardware outputs and renders");
@@ -711,6 +717,9 @@ void registerTrackCommands(cmd::Registry& registry) {
                 if (a.mute) t.mute = *a.mute;
                 if (a.phaseInvert) t.phaseInvert = *a.phaseInvert;
                 if (a.mono) t.mono = *a.mono;
+                if (a.collapsed) t.folderCompact = *a.collapsed ? 2 : 0;
+                if (a.type && *a.type != model::StripType::Buss && t.folderCompact == 2)
+                    t.folderCompact = 0;
                 if (a.parentSend) t.parentSend.enabled = *a.parentSend;
                 if (a.timebase) t.timebase = *a.timebase;
                 if (a.channels) t.channels = static_cast<int>(*a.channels);

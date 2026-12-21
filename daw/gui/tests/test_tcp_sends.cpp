@@ -451,8 +451,8 @@ TEST_CASE("TCP: a selection survives a right-click; Delete removes all of it in 
     f.root->closePopup();
     // The Delete key removes the selected tracks (tracks were selected last).
     press(f.a, 1, 0);
-    press(c, 1, ui::kShift);  // a range: A, C (B, a buss, lists after them)
-    CHECK(f.state.selectedTracks.size() == 2);
+    press(c, 1, ui::kShift);  // the range includes the intervening buss
+    CHECK(f.state.selectedTracks == std::vector<std::string>{f.a.str(), f.b.str(), c.str()});
     const auto keyed = f.history();
     f.root->key(SDLK_DELETE);
     f.sync();
@@ -743,23 +743,56 @@ ui::Point below(SendsFixture& f, model::Id track) {
 }
 }  // namespace
 
-TEST_CASE("TCP: busses are listed after the channels, whatever the model's order") {
+TEST_CASE("TCP: folding a nested buss hides descendants and clears hidden selections") {
+    SendsFixture f;
+    const auto inner = f.add("buss", "Inner");
+    f.exec("track.move", json::Value::object({{"track", inner.str()}, {"parent", f.b.str()}}));
+    f.exec("track.move", json::Value::object({{"track", f.a.str()}, {"parent", inner.str()}}));
+    f.state.selectedTracks = {f.a.str()};
+    f.state.trackAnchor = f.a.str();
+    f.sync();
+    auto fold = [&](model::Id id) {
+        auto* button = f.view().tcpPanel().controlNode(id, "fold");
+        REQUIRE(button);
+        REQUIRE(button->visible);
+        const auto at = f.centre(button->bounds());
+        f.pointer(Pointer::Down, at);
+        f.pointer(Pointer::Up, at);
+        f.sync();
+    };
+    REQUIRE(trackRows(f) == std::vector<model::Id>{f.b, inner, f.a});
+    const auto before = f.history();
+    fold(inner);
+    CHECK(f.history() == before + 1);
+    CHECK(f.state.selectedTracks.empty());
+    CHECK_FALSE(f.state.trackAnchor);
+    CHECK(trackRows(f) == std::vector<model::Id>{f.b, inner});
+    fold(f.b);
+    CHECK(trackRows(f) == std::vector<model::Id>{f.b});
+    fold(f.b);
+    CHECK(trackRows(f) == std::vector<model::Id>{f.b, inner});
+    fold(inner);
+    CHECK(trackRows(f) == std::vector<model::Id>{f.b, inner, f.a});
+    CHECK(f.errors.empty());
+}
+
+TEST_CASE("TCP: channels and busses follow project order") {
     SendsFixture f;  // a channel A, a buss B
     const model::Id c = f.add("channel", "C");
     const model::Id d = f.add("buss", "D");
     f.sync();
     CHECK(masterChildren(f) ==
           std::vector<model::Id>{f.a, f.b, c, d});  // the model keeps its order
-    CHECK(trackRows(f) == std::vector<model::Id>{f.a, c, f.b, d});
+    CHECK(trackRows(f) == std::vector<model::Id>{f.a, f.b, c, d});
 }
 
-TEST_CASE("TCP: dragging a row's empty part reorders it among its own type, one undo step") {
+TEST_CASE("TCP: dragging a row's empty part reorders it among its siblings, one undo step") {
     SendsFixture f;  // A channel, B buss
     const model::Id c = f.add("channel", "C");
     const model::Id d = f.add("channel", "D");
     const model::Id e = f.add("buss", "E");
     f.sync();
-    REQUIRE(trackRows(f) == std::vector<model::Id>{f.a, c, d, f.b, e});
+    REQUIRE(trackRows(f) == std::vector<model::Id>{f.a, f.b, c, d, e});
     const auto before = f.history();
 
     // Drag D to the top of the list: it goes first among the channels.
@@ -771,26 +804,26 @@ TEST_CASE("TCP: dragging a row's empty part reorders it among its own type, one 
     f.pointer(Pointer::Up, above(f, f.a));
     f.sync();
     CHECK_FALSE(f.root->find("tcp.reorder-ghost"));
-    CHECK(trackRows(f) == std::vector<model::Id>{d, f.a, c, f.b, e});
+    CHECK(trackRows(f) == std::vector<model::Id>{d, f.a, f.b, c, e});
     CHECK(f.history() == before + 1);
     CHECK(f.errors.empty());
     f.root->key(SDLK_Z, ui::kCtrl);
     f.sync();
-    CHECK(trackRows(f) == std::vector<model::Id>{f.a, c, d, f.b, e});
+    CHECK(trackRows(f) == std::vector<model::Id>{f.a, f.b, c, d, e});
 
-    // Dropped below the busses, a channel only goes to the end of the channels.
+    // Dropped below the busses, the channel goes to the end.
     f.pointer(Pointer::Down, emptyPartOf(f, f.a));
     f.pointer(Pointer::Move, below(f, e));
     f.pointer(Pointer::Up, below(f, e));
     f.sync();
-    CHECK(trackRows(f) == std::vector<model::Id>{c, d, f.a, f.b, e});
+    CHECK(trackRows(f) == std::vector<model::Id>{f.b, c, d, e, f.a});
 
-    // A buss moves among busses, never in between channels.
+    // A buss can precede a channel.
     f.pointer(Pointer::Down, emptyPartOf(f, e));
     f.pointer(Pointer::Move, above(f, c));
     f.pointer(Pointer::Up, above(f, c));
     f.sync();
-    CHECK(trackRows(f) == std::vector<model::Id>{c, d, f.a, e, f.b});
+    CHECK(trackRows(f) == std::vector<model::Id>{f.b, e, c, d, f.a});
     CHECK(f.errors.empty());
 }
 
@@ -799,7 +832,7 @@ TEST_CASE("TCP: dragging one of several selected tracks moves them all, one undo
     const model::Id c = f.add("channel", "C");
     const model::Id d = f.add("channel", "D");
     f.sync();
-    REQUIRE(trackRows(f) == std::vector<model::Id>{f.a, c, d, f.b});
+    REQUIRE(trackRows(f) == std::vector<model::Id>{f.a, f.b, c, d});
     f.state.selectedTracks = {f.a.str(), c.str()};
     f.sync();
     const auto before = f.history();
@@ -809,7 +842,7 @@ TEST_CASE("TCP: dragging one of several selected tracks moves them all, one undo
     f.pointer(Pointer::Move, below(f, d));
     f.pointer(Pointer::Up, below(f, d));
     f.sync();
-    CHECK(trackRows(f) == std::vector<model::Id>{d, f.a, c, f.b});
+    CHECK(trackRows(f) == std::vector<model::Id>{f.b, d, f.a, c});
     CHECK(f.history() == before + 1);
     // A click without a drag selects the track alone.
     f.pointer(Pointer::Down, emptyPartOf(f, c));
@@ -833,7 +866,7 @@ TEST_CASE("TCP: Escape cancels a row drag; a plain click or a no-op drop commits
     f.pointer(Pointer::Up, above(f, f.a));
     f.sync();
     CHECK_FALSE(f.root->find("tcp.reorder-ghost"));
-    CHECK(trackRows(f) == std::vector<model::Id>{f.a, c, f.b});
+    CHECK(trackRows(f) == std::vector<model::Id>{f.a, f.b, c});
     // A click selects, and nothing moves.
     f.pointer(Pointer::Down, emptyPartOf(f, c));
     f.pointer(Pointer::Up, emptyPartOf(f, c));
@@ -845,18 +878,17 @@ TEST_CASE("TCP: Escape cancels a row drag; a plain click or a no-op drop commits
     CHECK(f.root->cursor() != ui::Cursor::Move);
     f.sync();
     CHECK(f.history() == before);
-    // A buss with no other buss has nowhere to go among the channels, and
-    // the pointer says so.
+    // A buss can also move in front of the first channel.
     f.pointer(Pointer::Down, emptyPartOf(f, f.b));
     f.pointer(Pointer::Move, {emptyPartOf(f, f.b).x + 6, emptyPartOf(f, f.b).y});
     CHECK(f.root->cursor() == ui::Cursor::Move);  // still over its own row
     f.pointer(Pointer::Move, above(f, f.a));
-    CHECK(f.root->cursor() == ui::Cursor::NotAllowed);
+    CHECK(f.root->cursor() == ui::Cursor::Move);
     f.pointer(Pointer::Up, above(f, f.a));
     CHECK(f.root->cursor() != ui::Cursor::NotAllowed);
     f.sync();
-    CHECK(f.history() == before);
-    CHECK(trackRows(f) == std::vector<model::Id>{f.a, c, f.b});
+    CHECK(f.history() == before + 1);
+    CHECK(trackRows(f) == std::vector<model::Id>{f.b, f.a, c});
 }
 
 TEST_CASE("TCP: a selected row's controls act on every selected track; Space stays play/stop") {

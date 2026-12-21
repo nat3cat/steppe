@@ -161,6 +161,7 @@ class TcpPanel::Row : public ui::Node {
     bool master_ = false;  // a master's lane (ADR-0057): name, arm and lane mute only
     bool renaming_ = false;
     ui::Rect nameRect_{}, numberRect_{};
+    ui::Button* fold_ = nullptr;
     ui::Label* level_ = nullptr;
     bool frozen_ = false;  // a snowflake precedes the name
     ui::Label* name_ = nullptr;
@@ -192,6 +193,14 @@ TcpPanel::Row::Row(TcpPanel& panel, std::size_t slot)
     const std::string id = this->id();
     interactive = true;
     clipsChildren = true;
+    fold_ = &emplace<ui::Button>(id + ".fold", "", [this] {
+        if (!track_ || !panel_.cb_.commit) return;
+        const auto* t = panel_.session_.tracks.find(*track_);
+        if (!t || t->children.empty()) return;
+        auto args = trackArg(*track_);
+        args["collapsed"] = t->folderCompact != 2;
+        panel_.cb_.commit("track.set", std::move(args), {});
+    });
     name_ = &emplace<ui::Label>(id + ".name", "", ui::Font::UiBold, "body", "ink");
     name_->align = ui::kLeft | ui::kMiddle;
     rename_ = &emplace<ui::TextField>(id + ".rename", "");
@@ -411,6 +420,15 @@ void TcpPanel::Row::refresh(const model::Session& session) {
     if (!tr) return;
     channel_ = tr->type == model::StripType::Channel;
     master_ = tr->type == model::StripType::Master;
+    const bool foldable = tr->type == model::StripType::Buss && !tr->children.empty();
+    if (fold_->visible != foldable) relayout();
+    fold_->visible = foldable;
+    if (foldable) {
+        const bool folded = tr->folderCompact == 2;
+        fold_->hint.name = folded ? "Expand buss" : "Collapse buss";
+        fold_->setText(fold_->hint.name);
+        fold_->symbol(folded ? ui::Icon::Next : ui::Icon::Down);
+    }
     if (const auto row = panel_.layout_.indexOf(*track_))
         depth_ = panel_.layout_.rows()[*row].depth;
     const std::string name =
@@ -497,6 +515,7 @@ void TcpPanel::Row::unbind() {
 
 ui::Node* TcpPanel::Row::control(std::string_view what) const {
     if (what == "name") return name_;
+    if (what == "fold") return fold_;
     if (what == "env") return env_;
     if (what == "out") return out_;
     if (what == "rename") return rename_;
@@ -534,7 +553,11 @@ void TcpPanel::Row::arrange(const ui::Canvas& canvas, const ui::Rect& r) {
     const float mark = (channel_ ? 0.f : G::kMark) + (frozen_ ? G::kMark : 0.f);
     numberRect_ = {left, r.y + g.top, narrow ? 20.f : 25.f, g.cell};
     const float start = numberRect_.right() + 6 + indent + mark;
-    const float end = channel_ || master_ ? cells - 5 : cell(2).x - 6;
+    float end = channel_ || master_ ? cells - 5 : cell(2).x - 6;
+    if (fold_->visible) {
+        fold_->arrange(canvas, {end - 18, r.y + g.top, 18, g.cell});
+        end -= 21;
+    }
     nameRect_ = {start, r.y + g.top, std::max(0.f, end - start), g.cell};
     name_->arrange(canvas, nameRect_);
     rename_->arrange(canvas, nameRect_);
@@ -928,9 +951,9 @@ void TcpPanel::moveReorder(ui::Point p) {
     if (root()) root()->requestAnimationFrame();
 }
 
-// The drop slot under the pointer: in front of the first same-type sibling whose
+// The drop slot under the pointer: in front of the first sibling whose
 // row's middle is below it, else after the last one (and its descendants and
-// automation lanes). Other types and other parents are never targets.
+// automation lanes). Other parents are never targets.
 void TcpPanel::updateReorder(ui::Point p) {
     Reorder& r = *reorder_;
     r.moves.clear();
@@ -945,12 +968,10 @@ void TcpPanel::updateReorder(ui::Point p) {
     std::optional<float> end;
     float markerY = 0;
     const auto& rows = layout_.rows();
-    for (model::Id id : displayChildren(session_, *parent)) {
+    for (model::Id id : parent->children) {
         const model::Track* s = session_.tracks.find(id);
         const auto row = layout_.indexOf(id);
-        if (!s || s->type != t->type || !row ||
-            std::find(group.begin(), group.end(), id) != group.end())
-            continue;
+        if (!s || !row || std::find(group.begin(), group.end(), id) != group.end()) continue;
         const ui::Rect rect = rowRect(*row);
         if (p.y < rect.y + rect.h / 2) {
             before = id;
@@ -964,7 +985,7 @@ void TcpPanel::updateReorder(ui::Point p) {
         end = rowRect(last).bottom();
     }
     if (!before) {
-        if (!end) return;  // nothing of this type to reorder among
+        if (!end) return;  // nothing to reorder among
         markerY = *end;
     }
     r.moves = reorderMoves(session_, r.track, selected, before);

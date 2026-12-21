@@ -7,12 +7,14 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "supple/base/result.h"
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
+#include "supple/ui/popup.h"
 #include "supple/ui/root.h"
 
 namespace supple::gui {
@@ -62,6 +64,9 @@ struct TrackMenu {
     void openChannels(const model::Id& track, const ui::Rect& anchor) const;
 
   private:
+    void bussItems(std::vector<ui::MenuItem>& items, model::Id track, ui::Rect anchor) const;
+    void moveTracks(std::vector<model::Id> tracks, model::Id target,
+                    std::optional<std::string> newName, std::optional<model::Id> after) const;
     void commit(std::string_view command, json::Value args) const;
 };
 

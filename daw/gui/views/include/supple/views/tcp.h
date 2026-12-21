@@ -155,13 +155,13 @@ class TcpPanel : public ui::Node {
     void cancelSend();
     std::optional<std::size_t> sendRowAt(ui::Point p) const;
     std::optional<std::size_t> sendTargetAt(ui::Point p) const;
-    // Dragging a row's empty part reorders it among its same-type siblings.
+    // Dragging a row's empty part reorders it among its siblings.
     struct Reorder {
         model::Id track;
         ui::Point press{};
         bool moved = false;
         // The track.move steps the drop would take (the dragged track and the
-        // selected tracks of its parent and type), empty when it changes nothing.
+        // selected tracks of its parent), empty when it changes nothing.
         std::vector<TrackMove> moves;
         // Over the row's own place (its own row, or the slot it is already
         // in): a release changes nothing, and nothing refuses it.

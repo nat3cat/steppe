@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <memory>
+#include <set>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "supple/ui/text_field.h"
 #include "supple/views/modulation_words.h"
 #include "supple/views/object_name.h"
+#include "supple/views/track_layout.h"
 
 namespace supple::gui {
 
@@ -76,6 +78,203 @@ void TrackMenu::commit(std::string_view command, json::Value args) const {
     if (!r && onError) onError(r.error().toString());
 }
 
+// Move the selected roots only. A selected buss already carries its descendants.
+static std::vector<model::Id> selectedRoots(const model::Session& s,
+                                            const std::vector<std::string>& selection) {
+    std::set<model::Id> ids;
+    for (const auto& text : selection)
+        if (auto id = model::Id::parse(text)) ids.insert(*id);
+    std::vector<model::Id> roots;
+    for (auto id : views::stripOrder(s)) {
+        if (!ids.contains(id)) continue;
+        const auto* track = s.tracks.find(id);
+        if (!track->parent) continue;
+        while (track->parent && !ids.contains(*track->parent))
+            track = s.tracks.find(*track->parent);
+        if (!track->parent || s.tracks.find(*track->parent)->type == model::StripType::Master)
+            roots.push_back(id);
+    }
+    return roots;
+}
+
+void TrackMenu::moveTracks(std::vector<model::Id> tracks, model::Id target,
+                           std::optional<std::string> newName,
+                           std::optional<model::Id> after) const {
+    const auto s = app.head();
+    const auto* dest = s.tracks.find(target);
+    if (!dest || tracks.empty()) return;
+    const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
+    const char* label = newName ? "Group into new buss"
+                        : after ? "Move out of buss"
+                                : "Move to buss";
+    auto result = dispatcher.transact(label, origin, [&]() -> Result<json::Value> {
+        auto position = [&](model::Id id) {
+            return static_cast<std::int64_t>(
+                std::find(dest->children.begin(), dest->children.end(), id) -
+                dest->children.begin());
+        };
+        if (newName) {
+            auto args = json::Value::object({{"type", "buss"},
+                                             {"name", *newName},
+                                             {"parent", target.str()},
+                                             {"index", position(tracks.front())}});
+            auto added = dispatcher.execute({"track.add", std::move(args), origin});
+            if (!added) return std::move(added).error();
+            target = *model::Id::parse((*added)["track"].asString());
+        } else {
+            // Reveal the moved tracks, including a destination inside a folded buss.
+            for (auto id = std::optional{target}; id; id = s.tracks.find(*id)->parent) {
+                const auto* t = s.tracks.find(*id);
+                if (t->type != model::StripType::Buss || t->folderCompact != 2) continue;
+                auto args = json::Value::object({{"track", id->str()}, {"collapsed", false}});
+                SUPPLE_TRY(dispatcher.execute({"track.set", std::move(args), origin}));
+            }
+        }
+        auto index = after ? position(*after) + 1 : 0;
+        for (auto id : tracks) {
+            const auto* track = s.tracks.find(id);
+            if (!track)
+                return Error("gui.track.missing", "The selected track no longer exists.", "/track",
+                             "Select the tracks again");
+            if (track->parent == target) continue;
+            if (!newName && track->parentSend.enabled) {
+                for (const auto& entry : s.routes) {
+                    const auto& r = *entry.value;
+                    if (r.from.track != id || r.to.track != target || r.to.fx || r.midi) continue;
+                    if (!r.channels.to.empty() &&
+                        std::none_of(r.channels.to.begin(), r.channels.to.end(),
+                                     [](int ch) { return ch <= 2; }))
+                        continue;
+                    if (!r.channels.from.empty() &&
+                        std::none_of(r.channels.from.begin(), r.channels.from.end(),
+                                     [](int ch) { return ch <= 2; }))
+                        continue;
+                    return Error("gui.track.double_send",
+                                 model::trackLabel(s, id) + " already sends to " +
+                                     model::trackLabel(s, target) +
+                                     ". Remove that send or turn off the main output first.",
+                                 "/parent", "Check the routing matrix");
+                }
+            }
+            auto args = json::Value::object({{"track", id.str()}, {"parent", target.str()}});
+            if (after) args["index"] = index++;
+            SUPPLE_TRY(dispatcher.execute({"track.move", std::move(args), origin}));
+        }
+        return json::Value::object();
+    });
+    if (!result) {
+        if (onError) onError(result.error().message);
+        return;
+    }
+    if (select) {
+        std::vector<std::string> ids;
+        if (newName)
+            ids.push_back(target.str());
+        else
+            for (auto id : tracks) ids.push_back(id.str());
+        select(std::move(ids));
+    }
+}
+
+void TrackMenu::bussItems(std::vector<ui::MenuItem>& items, model::Id track,
+                          ui::Rect anchor) const {
+    const auto& s = app.head();
+    const auto* t = s.tracks.find(track);
+    if (!t->parent) return;
+    auto chosen = selection ? selection() : std::vector<std::string>{};
+    if (std::find(chosen.begin(), chosen.end(), track.str()) == chosen.end())
+        chosen = {track.str()};
+    auto tracks = selectedRoots(s, chosen);
+    if (tracks.empty()) return;
+    const auto parent = *s.tracks.find(tracks.front())->parent;
+    const bool siblings = std::all_of(tracks.begin(), tracks.end(),
+                                      [&](auto id) { return s.tracks.find(id)->parent == parent; });
+    items.push_back({"Group into new buss…",
+                     "",
+                     [this, tracks, parent, anchor] {
+                         auto field = std::make_unique<ui::TextField>(
+                             "track.buss.name",
+                             model::nextTrackName(app.head(), model::StripType::Buss));
+                         auto* input = field.get();
+                         input->layout.width = ui::SizeRule::fixed(240);
+                         input->layout.height = ui::SizeRule::fixed(28);
+                         input->onSubmit = [this, tracks, parent](const std::string& name) {
+                             moveTracks(tracks, parent, name, {});
+                             root.closePopup();
+                         };
+                         input->onCancel = [this] { root.closePopup(); };
+                         root.openPopup(std::move(field), anchor);
+                         input->selectAll();
+                         root.focus(input);
+                     },
+                     siblings,
+                     false,
+                     false,
+                     {},
+                     ui::Icon::Folder});
+    std::vector<ui::MenuItem> destinations;
+    for (auto id : views::stripOrder(s)) {
+        const auto* b = s.tracks.find(id);
+        if (b->type != model::StripType::Buss || (siblings && id == parent)) continue;
+        auto p = std::optional{id};
+        std::string path = model::trackLabel(s, id);
+        while (p && std::find(tracks.begin(), tracks.end(), *p) == tracks.end()) {
+            p = s.tracks.find(*p)->parent;
+            if (p && *p != model::kMaster) path = model::trackLabel(s, *p) + " / " + path;
+        }
+        if (p) continue;
+        destinations.push_back({path, "", [this, tracks, id] { moveTracks(tracks, id, {}, {}); }});
+    }
+    if (!destinations.empty())
+        items.push_back({"Move to buss…",
+                         "",
+                         [this, anchor, choices = std::move(destinations)]() mutable {
+                             root.openPopup(ui::makeMenu("track.buss.targets", std::move(choices),
+                                                         [this] { root.closePopup(); }),
+                                            anchor);
+                         },
+                         true,
+                         false,
+                         false,
+                         {},
+                         ui::Icon::Routing});
+    if (auto outer = s.tracks.find(parent)->parent; siblings && outer)
+        items.push_back({"Move out of buss",
+                         "",
+                         [this, tracks, parent, outer] { moveTracks(tracks, *outer, {}, parent); },
+                         true,
+                         false,
+                         false,
+                         {},
+                         ui::Icon::Previous});
+    if (!t->children.empty()) {
+        const bool folded = t->folderCompact == 2;
+        items.push_back({folded ? "Expand buss" : "Collapse buss",
+                         "",
+                         [this, track, folded] {
+                             commit("track.set", json::Value::object({{"track", track.str()},
+                                                                      {"collapsed", !folded}}));
+                         },
+                         true,
+                         false,
+                         false,
+                         {},
+                         folded ? ui::Icon::Next : ui::Icon::Down});
+        items.push_back({"Ungroup tracks",
+                         "",
+                         [this, track] {
+                             const auto* buss = app.head().tracks.find(track);
+                             if (buss && buss->parent)
+                                 moveTracks(buss->children, *buss->parent, {}, track);
+                         },
+                         true,
+                         false,
+                         false,
+                         {},
+                         ui::Icon::Split});
+    }
+}
+
 void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
                      std::function<void()> rename) const {
     if (!app.head().tracks.find(track)) return;
@@ -129,6 +328,7 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
         openGroups(std::move(selected), anchor);
     };
     items.push_back(std::move(m));
+    bussItems(items, track, anchor);
     // A channel's racks (ADR-0062): the window on its first, or a new one.
     if (action && app.head().tracks.find(track)->type == model::StripType::Channel) {
         bool hasRack = false;

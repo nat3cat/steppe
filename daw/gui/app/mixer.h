@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The mixer (docs/specs/gui.md §4.4), docked under the arrange view: strips
-// in track order grouped by type — channels, busses, masters — each with its
+// in track panel order with masters pinned last, each with its
 // type colour, its name (a double-click renames it), "fx" (the chain) and "+"
 // (the plugin browser) at its top right, a channel's rack slots (the racks
 // that feed it; click: the rack's device in the FX window; double-click: the
@@ -12,7 +12,7 @@
 // input and "out" (click: the routing matrix; drag: a send), monitoring and arm on channels,
 // pan, fader and meter, mute and solo; Console 9 as a project toggle in the
 // header. The panel's top edge resizes it (only the chain section grows).
-// Dragging a strip's empty part reorders it among its own kind. Every change
+// Dragging a strip's empty part reorders it among its siblings. Every change
 // is a command, and a control on a selected strip acts on the whole selection
 // (SelectionEdit); a fader or pan drag, a reorder or a copy is one undo step.
 #pragma once
@@ -141,7 +141,7 @@ class Mixer {
         bool chain = false;       // Copy: the plug-in's whole chain (Ctrl held)
         std::size_t index = 0;    // Reorder: the track.move (masters) / fx.move index
         // Reorder of channels or busses: the track.move steps (the dragged strip
-        // and the selected strips of its parent and type move together).
+        // and the selected strips of its parent move together).
         std::vector<views::TrackMove> moves;
     };
     const DragView& drag() const { return *drag_; }

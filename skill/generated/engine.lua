@@ -2890,6 +2890,7 @@ q = nil
 ---@field midi_channel? integer
 ---@field record_mode? "input"|"midi_overdub"|"midi_replace"
 ---@field monitor? "off"|"on"|"auto"
+---@field collapsed? boolean Fold a buss in the track panel and mixer without changing audio
 ---@field parent_send? boolean The implicit send to the parent buss/master (off: only explicit sends leave the track)
 ---@field timebase? "project"|"time"|"beats"|"beats_position" What this channel's items follow when the tempo changes (those that inherit it): project, beats, time or beats_position; they keep their place now
 ---@field channels? integer 1-2: the track's main pair; up to 128 adds auxiliary channels 3-128 for routes and plug-in pins (a detector on 3/4, a multi-out instrument's outputs), outside the fader, pan and parent send

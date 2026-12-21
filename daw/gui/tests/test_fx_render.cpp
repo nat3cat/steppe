@@ -5177,8 +5177,8 @@ TEST_CASE("FX header arrows and menu switch among the strips in mixer order") {
     const model::Id master = f.app->head().project->masters.front();
     REQUIRE(f.fx->open(first));
     REQUIRE(f.click("fx.tab.params"));
-    // Channels, then busses, then masters, wrapping at both ends.
-    for (model::Id want : {second, bus, master, first}) {
+    // Project order with masters pinned last, wrapping at both ends.
+    for (model::Id want : {bus, second, master, first}) {
         REQUIRE(f.click("fx.track.next"));
         CHECK(f.fx->track() == want);
     }
@@ -5192,8 +5192,8 @@ TEST_CASE("FX header arrows and menu switch among the strips in mixer order") {
     std::vector<std::string> rows;
     for (const auto& item : ui::menuItems(*menu))
         rows.push_back(item.separator ? "-" : item.label + (item.checked ? "*" : ""));
-    CHECK(rows == std::vector<std::string>{"First", "Second", "-", "Bus", "-", "Master*"});
-    const auto pick = ui::menuItems(*menu)[1].run;  // the menu goes as it runs
+    CHECK(rows == std::vector<std::string>{"First", "Bus", "Second", "-", "Master*"});
+    const auto pick = ui::menuItems(*menu)[2].run;  // the menu goes as it runs
     pick();
     CHECK(f.fx->track() == second);
     CHECK_FALSE(f.panel->root().popupOpen());

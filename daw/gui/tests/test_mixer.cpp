@@ -1046,7 +1046,109 @@ TEST_CASE("mixer: a strip drag tolerates a deleted destination before refresh") 
     CHECK_FALSE(f.mixer->drag().active);
 }
 
-TEST_CASE("mixer: dragging a strip's empty part reorders it among its own kind, in the model") {
+namespace {
+void pickRow(Fixture& f, const std::string& key, std::string_view label) {
+    auto* menu = f.node(key);
+    const auto rows = ui::menuItems(*menu);
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].label == label) {
+            REQUIRE(rows[i].enabled);
+            f.menuRow(menu, static_cast<int>(i));
+            return;
+        }
+    FAIL("Missing menu item " << label);
+}
+void pickTrack(Fixture& f, const std::string& id, std::string_view label) {
+    f.rightClick(f.empty(id));
+    pickRow(f, "track.menu." + id, label);
+}
+}  // namespace
+
+TEST_CASE(
+    "mixer: buss grouping follows track order, preserves sends and folds without routing edits") {
+    Fixture f;
+    if (!f.ok) return;
+    const auto kick = f.addTrack("channel", "Kick"), snare = f.addTrack("channel", "Snare"),
+               vox = f.addTrack("channel", "Vocal"), verb = f.addTrack("buss", "Reverb");
+    f.exec("route.add", R"({"from":")" + snare + R"(","to":")" + verb + R"("})");
+    f.mixer->trackNumber = [](model::Id) { return std::size_t{1}; };
+    f.ui.selectedTracks = {snare, kick};
+    f.refresh();
+    auto steps = f.steps();
+    pickTrack(f, kick, "Group into new buss…");
+    f.root->text("Drums");
+    f.root->key(SDLK_RETURN);
+    f.refresh();
+    REQUIRE(f.errors.empty());
+    REQUIRE(f.steps() == steps + 1);
+    REQUIRE(f.ui.selectedTracks.size() == 1);
+    const auto bus = f.ui.selectedTracks.front();
+    CHECK(f.track(bus).name == "Drums");
+    CHECK(f.children("tr_0") == std::vector<std::string>{bus, vox, verb});
+    CHECK(f.children(bus) == std::vector<std::string>{kick, snare});
+    CHECK(f.track(kick).parentSend.enabled);
+    CHECK(f.track(snare).parentSend.enabled);
+    CHECK(f.app->head().routes.size() == 1);
+    REQUIRE(f.mixer->strips().size() == 6);
+    CHECK(f.mixer->strips()[0].track == bus);
+    CHECK(f.mixer->strips()[1].track == kick);
+    CHECK(f.mixer->strips()[2].track == snare);
+    CHECK(f.mixer->strips()[3].track == vox);
+    CHECK(f.node("mixer.number." + bus)->bounds().right() <=
+          f.node("mixer.type." + bus)->bounds().x);
+    CHECK_FALSE(f.root->find("mixer.number.tr_0"));
+    f.click(f.centre(f.node("mixer.fold." + bus)));
+    f.refresh();
+    CHECK(f.track(bus).folderCompact == 2);
+    CHECK(f.mixer->strips().size() == 4);
+    CHECK_FALSE(f.root->find("mixer.strip." + kick));
+    CHECK(f.children(bus).size() == 2);
+    f.click(f.centre(f.node("mixer.fold." + bus)));
+    f.refresh();
+    CHECK(f.track(bus).folderCompact == 0);
+    pickTrack(f, kick, "Move out of buss");
+    f.refresh();
+    CHECK(f.children("tr_0") == std::vector<std::string>{bus, kick, vox, verb});
+    pickTrack(f, kick, "Move to buss…");
+    pickRow(f, "track.buss.targets", "Drums");
+    f.refresh();
+    CHECK(f.children(bus) == std::vector<std::string>{snare, kick});
+    pickTrack(f, bus, "Ungroup tracks");
+    f.refresh();
+    CHECK(f.children(bus).empty());
+    CHECK(f.children("tr_0") == std::vector<std::string>{bus, snare, kick, vox, verb});
+    f.exec("history.undo", "{}");
+    CHECK(f.children(bus) == std::vector<std::string>{snare, kick});
+    CHECK(f.errors.empty());
+}
+
+TEST_CASE("mixer: moving to a buss rolls back the whole selection on a duplicate send") {
+    Fixture f;
+    if (!f.ok) return;
+    const auto a = f.addTrack("channel", "A"), b = f.addTrack("channel", "B"),
+               bus = f.addTrack("buss", "Sum");
+    f.exec("route.add", R"({"from":")" + b + R"(","to":")" + bus + R"("})");
+    f.ui.selectedTracks = {a, b};
+    f.refresh();
+    const auto steps = f.steps();
+    pickTrack(f, a, "Move to buss…");
+    pickRow(f, "track.buss.targets", "Sum");
+    REQUIRE_FALSE(f.errors.empty());
+    CHECK(f.errors.back().find("already sends") != std::string::npos);
+    CHECK(f.steps() == steps);
+    CHECK(f.children(bus).empty());
+    CHECK(f.children("tr_0") == std::vector<std::string>{a, b, bus});
+    f.exec("track.set", R"({"track":")" + b + R"(","parent_send":false})");
+    f.refresh();
+    pickTrack(f, a, "Move to buss…");
+    pickRow(f, "track.buss.targets", "Sum");
+    f.refresh();
+    CHECK(f.children(bus) == std::vector<std::string>{a, b});
+    CHECK_FALSE(f.track(b).parentSend.enabled);
+    CHECK(f.app->head().routes.size() == 1);
+}
+
+TEST_CASE("mixer: dragging a strip's empty part reorders it among its siblings, in the model") {
     Fixture f;
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A"), b = f.addTrack("channel", "B"),
@@ -1066,8 +1168,8 @@ TEST_CASE("mixer: dragging a strip's empty part reorders it among its own kind, 
     CHECK(f.mixer->drag().drop == gui::Mixer::DragView::Drop::Reorder);
     CHECK(f.root->cursor() == ui::Cursor::Move);  // a release here moves it
     f.pointer(ui::PointerEvent::Type::Move, f.empty(bus));
-    CHECK(f.mixer->drag().drop == gui::Mixer::DragView::Drop::None);
-    CHECK(f.root->cursor() == ui::Cursor::NotAllowed);  // not among the busses
+    CHECK(f.mixer->drag().drop == gui::Mixer::DragView::Drop::Reorder);
+    CHECK(f.root->cursor() == ui::Cursor::Move);
     // Over its own place a release changes nothing, and nothing refuses it.
     f.pointer(ui::PointerEvent::Type::Move, f.empty(a));
     CHECK(f.mixer->drag().drop == gui::Mixer::DragView::Drop::None);
@@ -1086,9 +1188,8 @@ TEST_CASE("mixer: dragging a strip's empty part reorders it among its own kind, 
     f.drag(f.empty(c), {f.strip(b).node->bounds().x + 5, f.empty(b).y});
     CHECK(f.children(master) == std::vector<std::string>{c, b, a, bus});
     f.refresh();
-    // Over the buss strip or the master: no drop. Escape: none either.
+    // Over the master: no drop. Escape: none either.
     const auto steps = f.steps();
-    f.drag(f.empty(c), f.empty(bus));
     f.drag(f.empty(c), f.empty(master));
     CHECK(f.children(master) == std::vector<std::string>{c, b, a, bus});
     f.drag(f.empty(c), f.empty(a), false);

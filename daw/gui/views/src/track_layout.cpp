@@ -21,33 +21,18 @@ float clampHeight(float h) {
 
 }  // namespace
 
-std::vector<model::Id> displayChildren(const model::Session& session, const model::Track& parent) {
-    std::vector<model::Id> out;
-    out.reserve(parent.children.size());
-    for (model::StripType type :
-         {model::StripType::Channel, model::StripType::Buss, model::StripType::Master})
-        for (model::Id id : parent.children)
-            if (const model::Track* t = session.tracks.find(id); t && t->type == type)
-                out.push_back(id);
-    return out;
-}
-
-std::vector<model::Id> stripOrder(const model::Session& session) {
+std::vector<model::Id> stripOrder(const model::Session& session, bool visibleOnly) {
     std::vector<model::Id> order;
     std::function<void(model::Id)> walk = [&](model::Id id) {
         const model::Track* t = session.tracks.find(id);
         if (!t) return;
-        order.push_back(id);
-        for (model::Id child : displayChildren(session, *t)) walk(child);
+        if (t->type != model::StripType::Master) order.push_back(id);
+        if (visibleOnly && t->folderCompact == 2) return;
+        for (model::Id child : t->children) walk(child);
     };
     for (model::Id m : session.project->masters) walk(m);
-    std::vector<model::Id> grouped;
-    grouped.reserve(order.size());
-    for (model::StripType type :
-         {model::StripType::Channel, model::StripType::Buss, model::StripType::Master})
-        for (model::Id id : order)
-            if (session.tracks.find(id)->type == type) grouped.push_back(id);
-    return grouped;
+    for (model::Id m : session.project->masters) order.push_back(m);
+    return order;
 }
 
 std::set<model::Id> masterLanes(const model::Session& session) {
@@ -61,40 +46,6 @@ std::set<model::Id> masterLanes(const model::Session& session) {
     return out;
 }
 
-std::optional<std::size_t> reorderIndex(const model::Session& session, model::Id track,
-                                        std::optional<model::Id> before) {
-    const model::Track* t = session.tracks.find(track);
-    if (!t || t->type == model::StripType::Master || !t->parent) return std::nullopt;
-    const model::Track* parent = session.tracks.find(*t->parent);
-    if (!parent || before == track) return std::nullopt;
-    std::vector<model::Id> rest = parent->children;
-    std::erase(rest, track);
-    std::optional<std::size_t> at;
-    if (before) {
-        const model::Track* b = session.tracks.find(*before);
-        if (!b || b->type != t->type || b->parent != t->parent) return std::nullopt;
-        if (const auto found = std::find(rest.begin(), rest.end(), *before); found != rest.end())
-            at = static_cast<std::size_t>(found - rest.begin());
-    } else {  // after the last sibling of this type
-        for (std::size_t i = 0; i < rest.size(); ++i)
-            if (const model::Track* s = session.tracks.find(rest[i]); s && s->type == t->type)
-                at = i + 1;
-    }
-    if (!at) return std::nullopt;
-    // The siblings of this type, before and after: the same order is no move.
-    auto sameType = [&](const std::vector<model::Id>& ids) {
-        std::vector<model::Id> out;
-        for (model::Id id : ids)
-            if (const model::Track* s = session.tracks.find(id); s && s->type == t->type)
-                out.push_back(id);
-        return out;
-    };
-    std::vector<model::Id> after = rest;
-    after.insert(after.begin() + static_cast<std::ptrdiff_t>(*at), track);
-    if (sameType(after) == sameType(parent->children)) return std::nullopt;
-    return at;
-}
-
 std::vector<model::Id> reorderGroup(const model::Session& session, model::Id track,
                                     const std::function<bool(model::Id)>& selected) {
     const model::Track* t = session.tracks.find(track);
@@ -102,8 +53,7 @@ std::vector<model::Id> reorderGroup(const model::Session& session, model::Id tra
     if (!parent || !selected || !selected(track)) return {track};
     std::vector<model::Id> group;
     for (model::Id id : parent->children)
-        if (const model::Track* s = session.tracks.find(id);
-            s && s->type == t->type && (id == track || selected(id)))
+        if (const model::Track* s = session.tracks.find(id); s && (id == track || selected(id)))
             group.push_back(id);
     return group;
 }
@@ -126,25 +76,15 @@ std::vector<TrackMove> reorderMoves(const model::Session& session, model::Id tra
     std::optional<std::size_t> at;
     if (before) {
         const model::Track* b = session.tracks.find(*before);
-        if (!b || b->type != t->type || b->parent != t->parent) return {};
+        if (!b || b->parent != t->parent) return {};
         if (const auto found = std::find(rest.begin(), rest.end(), *before); found != rest.end())
             at = static_cast<std::size_t>(found - rest.begin());
-    } else {  // after the last sibling of this type
-        for (std::size_t i = 0; i < rest.size(); ++i)
-            if (const model::Track* s = session.tracks.find(rest[i]); s && s->type == t->type)
-                at = i + 1;
-    }
+    } else
+        at = rest.size();
     if (!at) return {};
     std::vector<model::Id> order = rest;
     order.insert(order.begin() + static_cast<std::ptrdiff_t>(*at), group.begin(), group.end());
-    auto sameType = [&](const std::vector<model::Id>& ids) {
-        std::vector<model::Id> out;
-        for (model::Id id : ids)
-            if (const model::Track* s = session.tracks.find(id); s && s->type == t->type)
-                out.push_back(id);
-        return out;
-    };
-    if (sameType(order) == sameType(parent->children)) return {};  // the same order: no move
+    if (order == parent->children) return {};
     // Last first, each in front of what follows it in the new order: the
     // tracks after it are already where they end up.
     std::vector<TrackMove> moves;
@@ -369,8 +309,7 @@ bool TrackLayout::show(const model::Session& session, const std::vector<model::C
                 }
         if (t->folderCompact == 2) return;  // a collapsed folder hides its children
         // A master's children stay at its depth, lane or not.
-        for (model::Id c : displayChildren(session_, *t))
-            visit(c, row && !master ? depth + 1 : depth);
+        for (model::Id c : t->children) visit(c, row && !master ? depth + 1 : depth);
     };
     for (const auto& g : session_.groups)
         if (g.value->vca)

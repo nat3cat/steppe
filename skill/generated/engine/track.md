@@ -889,6 +889,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | `midi_channel` | integer |  | 0.0..16.0 |  |  |
 | `record_mode` | string |  |  |  | One of: input, midi_overdub, midi_replace. |
 | `monitor` | string |  |  |  | One of: off, on, auto. |
+| `collapsed` | boolean |  |  |  | Fold a buss in the track panel and mixer without changing audio |
 | `parent_send` | boolean |  |  |  | The implicit send to the parent buss/master (off: only explicit sends leave the track) |
 | `timebase` | string |  |  |  | What this channel's items follow when the tempo changes (those that inherit it): project, beats, time or beats_position; they keep their place now One of: project, time, beats, beats_position. |
 | `channels` | integer |  | 1.0..128.0 |  | 1-2: the track's main pair; up to 128 adds auxiliary channels 3-128 for routes and plug-in pins (a detector on 3/4, a multi-out instrument's outputs), outside the fader, pan and parent send |

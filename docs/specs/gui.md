@@ -198,8 +198,8 @@ only what the DAW needs, designed for virtualized, data-heavy views.
   cursor where it would land and over its own place (where a release
   changes nothing, as at the start of every such drag: the strip, row or
   slot it is in, or the browser it is picked from), "not allowed"
-  over a place that refuses it: a strip of another kind, a track an
-  output cannot go to, a track row with no other row of its kind to
+  over a place that refuses it: a pinned master for a channel, a track an
+  output cannot go to, a track row with no sibling to
   change places with, somewhere that takes no plug-in. The carrier sets
   it on the root
   (`Root::setDragCursor`), since the node its events go to cannot know
@@ -853,16 +853,31 @@ arm, monitoring and the input set the same value on each (monitoring and input
 only on its channels, arm on its channels and masters); a fader or pan drag moves each selected track by
 the same amount from where it started (clamped). A click is one undo step, a drag is
 one. A control on a track outside the selection acts on that track alone.
-Folder/buss parentage shows as indentation and a parent bar. Under each
-parent the channels are listed first, then the busses (each in the parent's own
-child order, `views::displayChildren`), so a buss never sits between two
-channels; the model's child order is not changed (the mixer groups by type
-too, §4.4). Dragging an empty part of a row (not a
-button) reorders the track among its siblings *of the same type* under the same
-parent: an insertion marker shows the drop, Escape cancels, and the release is
-one `track.move {track, index}` (`views::reorderIndex` computes the index;
-no-op drops commit nothing). A buss cannot be dropped between channels, and
-a track does not change parent by dragging. The panel has no foot band: its
+
+**Buss groups** ([ADR-0161](../decisions/0161-buss-groups.md)). Walk the
+stored child order under each master, indenting members beneath their buss.
+Dragging an empty part of a row reorders siblings, including busses with their
+subtrees. The marker shows the insertion point. Escape cancels and a no-op
+drop commits nothing. Dragging never changes the main output.
+
+Both track menus offer **Group into new buss…** for siblings (name field
+`track.buss.name`, Enter accepts, Escape cancels). Insert the buss in the
+first selected position. **Move to buss…** lists existing destinations by path
+(`track.buss.targets`), excluding the current common parent, selected roots
+and their descendants. **Move out of buss** places selected siblings after
+their buss, one level up. **Ungroup tracks** does this for every direct
+member, keeping the buss. Selections move in tree order, carrying nested
+tracks once. Masters stay separate. Use one undo step per action with
+`track.add` and/or `track.move`. Preserve parent-send enablement and
+explicit routes. If the enabled main output would duplicate a main-pair
+audio send, refuse the transaction. Reveal destinations on move.
+
+The arrow on a populated buss and **Collapse buss** / **Expand buss**
+set `track.set {collapsed}`. Both views hide the descendants and their lanes.
+Clear hidden selections and preserve nested folds. The buss stays visible.
+The panel and mixer number visible channels and busses alike, skipping lanes.
+
+The panel has no foot band: its
 rows run to its bottom, and the tracks scroll exactly as far as the lanes do.
 Adding a strip (the header's **+ Track**, §4.3, which opens its menu below
 itself) offers exactly **Channel, Buss or Master** (`track.add {type}`,
@@ -873,7 +888,7 @@ at the pointer. Track selection is shared by the TCP and the mixer: a click on
 a row's or strip's empty part selects it alone, Ctrl+click toggles, Shift+click
 extends from the last click in that view's order; a right-click on a selected
 track keeps the selection, and so does a plain press on one, so a drag from
-it moves every selected track of its parent and type together, in their
+it moves every selected sibling together, in their
 order, as one undo step (`views::reorderMoves`, track.move steps); released
 without a drag, it selects that track alone. The track menu's Delete (and the Delete key, when
 tracks were selected after items) removes every selected track as one undo
@@ -1574,7 +1589,7 @@ The mixer is a bottom dock that View > Mixer (`ui.mixer`, Ctrl+M, Alt+D;
 ticked while shown) and the track panel header's **Mixer** toggle (§4.3, lit
 while shown) show and hide.
 
-Strips in track order grouped by type: channels, busses, masters (several
+Strips in track panel order with masters pinned last (several
 masters are allowed, ADR-0019), each with the type's visual language; FX
 slots, sends (level/pan/tap, with "follow" pan shown), input/arm/monitor on
 channels, fader + pan + meters. *(Amended 2026-12-02, ADR-0106:)* the header
@@ -1595,10 +1610,10 @@ controls.
 
 1. **The colour bar** (`mixer.color.<track>`): the track's own colour,
    across the strip's top.
-2. **The header** (`mixer.namerow.<track>`): the type's mark for a buss or a
+2. **The header** (`mixer.namerow.<track>`): a channel or buss number, the mark for a buss or
    master (`mixer.type.<track>`, §4.2), a frozen track's snowflake
-   (`mixer.frozen.<track>`) and the name, which has the strip's width to
-   itself (a double-click renames the strip in place, as in the TCP).
+   (`mixer.frozen.<track>`) and the name (double-click to rename).
+   A populated buss has a fold button (`mixer.fold.<track>`) after the name.
 3. **The plug-ins**, the one part that follows the panel's height (below),
    under their own line (`mixer.fxrow.<track>`): small "fx" at its left and
    "+" at its right (the TCP's: the chain window, and the plugin browser
@@ -1692,8 +1707,8 @@ A right-click on a plug-in opens its own menu: Rename… names that instance
 over its slot (`fx.set label`; an empty name goes back to the plug-in's);
 Duplicate copies it, with its live settings, right after itself (`fx.copy`);
 Delete takes it out, as Alt+click does (`fx.remove`). Dragging a strip's
-empty part moves it among the strips of its own type only (`track.move`, an
-index among its parent's children; `views::reorderIndex` in `track_layout.h` computes it, shared
+empty part moves it among its siblings (`track.move`, an
+index among its parent's children; `views::reorderMoves` in `track_layout.h` computes it, shared
 with the TCP). A drag shows an insertion bar or a target outline; Escape or a
 drop outside the strips cancels; each is one undo step.
 
@@ -1703,7 +1718,7 @@ edge of the strips that scroll, or past it, scrolls them that way, so a
 drop can reach a strip that is out of view. The masters, pinned at the
 right, do not scroll, and a plug-in or an output held over one of them,
 where it can be dropped, scrolls nothing; a strip held there is past the
-edge of its own kind's strips and scrolls them on. The drop is resolved
+edge of the scrolling strips and scrolls them on. The drop is resolved
 again at every step. At an end
 of the strips it rests until the pointer moves. `Mixer::sync` advances it
 by the shared clock (§4.3); `Mixer::autoScroll(seconds)` is the
@@ -1751,10 +1766,10 @@ again. Its first content size is 840 × 560 design units, positioned like the
 former centred popup (18% down the main client area, clamped to its edges).
 The minimum size is 800 × 360. Content fills the client area on resize.
 The header's top left switches the shown track: `<` and `>` step to the
-previous and next strip in the mixer's order (channels, busses, masters, each
-in track order; `views::stripOrder`), wrapping at both ends, and the title
+previous and next strip in project order (including folded members, masters
+last, `views::stripOrder`), wrapping at both ends, and the title
 (`FX: <track>`, with a caret) opens a menu of every strip in that order,
-divided by type, the shown track checked. A switch keeps the Chain or
+with a divider before the masters and the shown track checked. A switch keeps the Chain or
 Parameters tab; from a take's chain it goes to a track's.
 Its Add plugin browser, chain/preset/pins menus and parameter MIDI learn
 dialog belong to its own root. A strip's standalone "+" / `ui.fx.add` browser

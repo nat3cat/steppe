@@ -1779,7 +1779,8 @@ void FxWindow::trackMenu() {
     std::optional<model::StripType> type;
     for (model::Id id : views::stripOrder(s)) {
         const model::StripType t = s.tracks.find(id)->type;
-        if (type && *type != t) items.push_back({"", "", {}, true, true});  // between types
+        if (type && *type != t && t == model::StripType::Master)
+            items.push_back({"", "", {}, true, true});
         type = t;
         ui::MenuItem m;
         m.label = model::trackLabel(s, id);
