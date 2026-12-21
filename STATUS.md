@@ -245,8 +245,8 @@ WASAPI/ASIO/WinMM, Win32).
   as its own CLAP note: pitch glides, pressure and per-note cables
   (`docs/specs/music-rack-voices.md`); its pressure inlet works by key
   without it.
-  The [stock library](modules/README.md) covers 152 modules in 15 families
-  and 25 rack patches. All oversampling is opt-in. The
+  The [stock library](modules/README.md) covers 153 modules in 15 families
+  and 26 rack patches. All oversampling is opt-in. The
   [recipes](docs/guides/rack-recipes.md) include a four-part score.
   `rack.capture {link: true}` keeps the printed take, MIDI notes or a port's
   audio/CV samples, linked (ADR-0156): `rack.capture.links` reports stale,

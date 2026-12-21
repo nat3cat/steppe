@@ -931,7 +931,7 @@ folder) hides the factory patch of its name, so saving under it keeps the
 user's version, and deleting that brings the factory one back. A factory
 patch cannot be deleted (`rack.preset_factory`).
 The factory set contains seven self-playing pieces, nine instruments and
-nine effects. Every module has a path to the one Out, including control
+ten effects. Every module has a path to the one Out, including control
 and feedback paths. Joined I/O retains the user's settings, so factory
 patches set levels upstream. No factory patch enables oversampling.
 
@@ -1182,7 +1182,7 @@ selected channel, or a new one).
 Each type is one MIT script in `modules/stock/<name>.cpp`, with ID
 `com.suppleaudio.rack.<name>`. Each knob and port has help. The first tag
 chooses a family in the browser. The remaining tags are searchable across
-families. [The catalogue](../../modules/README.md) links the 152 scripts,
+families. [The catalogue](../../modules/README.md) links the 153 scripts,
 and the [generated reference](../../skill/generated/rack-modules.md)
 lists ports, controls and factory settings. All stock scripts must run
 both compiled into the app and from source as an editable copy. Tests

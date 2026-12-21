@@ -1,0 +1,266 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Borrowed Body",
+  "description": "Send a beat or plucked chords. Each attack retunes a plate. Two Imprints turn its pickups into new filters for the next hit. Drag the strike point or try Reverse.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.in",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 295.0
+    },
+    {
+      "type": "com.suppleaudio.rack.follower",
+      "version": "1.0.0",
+      "x": 134.0,
+      "y": 98.0,
+      "params": {
+        "attack": 0.3,
+        "release": 45.0,
+        "threshold": -25.0,
+        "hysteresis": 5.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.walk",
+      "version": "1.0.0",
+      "x": 412.0,
+      "y": 0.0,
+      "params": {
+        "from": 2,
+        "length": 8,
+        "room": 4
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.keyring",
+      "version": "1.0.0",
+      "x": 458.0,
+      "y": 412.0,
+      "params": {
+        "key_f": false,
+        "key_b": false
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.plates",
+      "version": "1.0.0",
+      "x": 790.0,
+      "y": 205.0,
+      "params": {
+        "tune": -12.0,
+        "decay": 190.0,
+        "aspect": 1.72,
+        "loss": 56.0,
+        "stiff": 23.0,
+        "x": 36.0,
+        "y": 28.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.imprint",
+      "version": "1.0.0",
+      "label": "Left body",
+      "x": 1082.0,
+      "y": 0.0,
+      "params": {
+        "length": 28.0,
+        "taper": 54.0,
+        "mix": 50.0,
+        "scale": "body"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.imprint",
+      "version": "1.0.0",
+      "label": "Right body",
+      "x": 1082.0,
+      "y": 400.0,
+      "params": {
+        "length": 28.0,
+        "taper": 54.0,
+        "mix": 50.0,
+        "scale": "body"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.stereo",
+      "version": "1.0.0",
+      "x": 1398.0,
+      "y": 228.0,
+      "params": {
+        "trim": -2.0,
+        "width": 114.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1544.0,
+      "y": 302.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "l"
+      },
+      "to": {
+        "module": 1,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "onset"
+      },
+      "to": {
+        "module": 2,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 3,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "gate"
+      },
+      "to": {
+        "module": 3,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 4,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "gate"
+      },
+      "to": {
+        "module": 4,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "l"
+      },
+      "to": {
+        "module": 5,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 5,
+        "port": "ir"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "gate"
+      },
+      "to": {
+        "module": 5,
+        "port": "grab"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "r"
+      },
+      "to": {
+        "module": 6,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "far"
+      },
+      "to": {
+        "module": 6,
+        "port": "ir"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "gate"
+      },
+      "to": {
+        "module": 6,
+        "port": "grab"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "left"
+      },
+      "to": {
+        "module": 8,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "right"
+      },
+      "to": {
+        "module": 8,
+        "port": "r"
+      }
+    }
+  ]
+}
+

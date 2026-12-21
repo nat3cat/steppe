@@ -30,11 +30,13 @@ TEST_CASE("factory rack patches: a live seek through a second rack matches expor
     f.run("rack.preset.load", R"({"rack":"rk_1","name":"Bellwether"})");
     std::string effect = "Copper & Pine";
     SUBCASE("two stages sharing a power supply") {}
+    SUBCASE("recapture the two plate responses") { effect = "Borrowed Body"; }
     SUBCASE("explicitly engage both ends of the optional 4x path") { effect = "Split Rail"; }
     auto patch =
         f.run("rack.preset.load",
               json::writeCanonical(json::Value::object({{"rack", "rk_2"}, {"name", effect}})));
     int inputs = 0, switches = 0;
+    json::Value ready = json::Value::array();
     for (const auto& id : patch["modules"].asArray()) {
         const auto* m = f.app->head().modules.find(*model::Id::parse(id.asString()));
         REQUIRE(m);
@@ -42,6 +44,8 @@ TEST_CASE("factory rack patches: a live seek through a second rack matches expor
             f.run("route.add",
                   json::writeCanonical(json::Value::object({{"from", "tr_1"}, {"to", id}})));
             ++inputs;
+        } else if (m->type == "com.suppleaudio.rack.imprint") {
+            ready.push_back(id.asString() + ".ready");
         } else if (m->type == "com.suppleaudio.rack.upsample" ||
                    m->type == "com.suppleaudio.rack.downsample") {
             f.run("module.set",
@@ -55,6 +59,18 @@ TEST_CASE("factory rack patches: a live seek through a second rack matches expor
 
     constexpr std::uint32_t block = 128;
     constexpr std::int64_t chunk = 4096, frames = chunk * 6, start = 3217;
+    if (effect == "Borrowed Body") {
+        // If neither capture ran, we would be comparing two dry paths.
+        REQUIRE(ready.asArray().size() == 2);
+        auto heard =
+            f.run("rack.probe",
+                  json::writeCanonical(json::Value::object({{"rack", "rk_2"},
+                                                            {"ports", ready},
+                                                            {"from_beat", start / 24000.0},
+                                                            {"seconds", frames / 48000.0}})));
+        REQUIRE(heard["ports"].asArray().size() == 2);
+        for (auto& port : heard["ports"].asArray()) CHECK(port["gates"]["count"].asInt() > 0);
+    }
     const auto& scene = f.app->head();
     auto pool = engine_fixture::makePool();
     const auto reference = requireValue(renderOffline(scene, pool,

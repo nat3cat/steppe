@@ -64,7 +64,7 @@ memory. Bring its gain up slowly.
 - [Filters & shaping](#filters--shaping) (16)
 - [Gain & dynamics](#gain--dynamics) (4)
 - [Delay & space](#delay--space) (8)
-- [Sampling & spectrum](#sampling--spectrum) (5)
+- [Sampling & spectrum](#sampling--spectrum) (6)
 - [Math & logic](#math--logic) (12)
 - [Routing & voices](#routing--voices) (12)
 - [Analysis](#analysis) (4)
@@ -309,9 +309,18 @@ Feed a rhythm to **Cut Paper**. Compare the original rhythm with the
 order of its slices. Feed a held sound to **First Snow** and listen for
 the chord in the grains. Both examples take their source from an In.
 
+In **Borrowed Body**, each new attack strikes a plate. Two Imprints
+record the pickups and use their sound to filter the next hit. Replace
+one pickup with a second In to use a cabinet impulse from another track.
+Feed that impulse on playback. Disconnect Grab to learn the first sound
+once, or patch a gate to decide exactly when to record. Each Imprint
+holds up to 40 ms and clears on a restart. Its Dry jack matches the
+filter delay of 128 samples at 48 kHz.
+
 | Source | Short key | Use |
 |---|---|---|
 | [Grain Field](stock/grain.cpp) | `grain` | Scatter tiny cuts of live audio across stereo or play each one with a trigger. |
+| [Imprint](stock/imprint.cpp) | `imprint` | Record a short impulse response and convolve another sound with it. |
 | [Reel](stock/reel.cpp) | `reel` | Sample a live phrase, drag a loop on its waveform and play it with many heads. |
 | [Slice](stock/slice.cpp) | `slice` | Slice a loop into beats, reverse or stutter the cuts and drive one or more Reels. |
 | [Spectral Cut](stock/spectral.cpp) | `spectral` | Split audio into frequencies shared with a second sound and everything left over. |

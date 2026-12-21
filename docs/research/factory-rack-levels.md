@@ -55,6 +55,7 @@ an existing rack does not rely on overwriting its Out level.
 | Tin Parade | −6.2 | −5.1 | −23.7 | — |
 | Weather Vane | −8.0 | −8.0 | −22.9 | — |
 | Willow Choir | −11.4 | −11.4 | −18.7 | — |
+| Borrowed Body | −7.3 | −7.1 | −15.6 | — |
 | Copper & Pine | −13.0 | −13.0 | −17.9 | — |
 | Cut Paper | −11.3 | −10.9 | −14.9 | — |
 | Fire Escape | −9.4 | −9.4 | −15.8 | — |
