@@ -89,11 +89,12 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         auto& body = withChrome ? frame->emplace<ui::Node>("main") : *frame;
         body.layout.dir = ui::Layout::Dir::Row;
         body.emplace<ui::Node>("arrange").layout.width = ui::SizeRule::fraction();
-        side->addTab("inspector", "Inspector", inspector->build(), [this](bool on) {
-            shown.push_back(on ? "inspector+" : "inspector-");
-            inspector->setVisible(on);
-        });
-        side->addTab("history", "History", history->build(), [this](bool on) {
+        side->addTab("inspector", "Inspector", ui::Icon::Inspector, inspector->build(),
+                     [this](bool on) {
+                         shown.push_back(on ? "inspector+" : "inspector-");
+                         inspector->setVisible(on);
+                     });
+        side->addTab("history", "History", ui::Icon::History, history->build(), [this](bool on) {
             shown.push_back(on ? "history+" : "history-");
             history->setVisible(on);
         });

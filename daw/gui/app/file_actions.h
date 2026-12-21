@@ -14,6 +14,7 @@
 
 #include "app_actions.h"
 #include "supple/model/versions.h"
+#include "supple/ui/design.h"
 #include "supple/ui/root.h"
 
 struct SDL_Window;
@@ -158,7 +159,8 @@ class FileActions {
     void recoverProjectRecordings();
     void confirmDeleteSession(const std::string& session, const std::string& title,
                               const std::string& size);
-    void showNotice(const std::string& id, const std::string& title, const std::string& text);
+    void showNotice(const std::string& id, ui::Icon icon, const std::string& title,
+                    const std::string& text);
     // Runs `project.plugins {args}` through safe-load, then `then` with its result; nothing when
     // the question is cancelled. Without safe-load, `then` at once with an empty object.
     // `what` titles the discard question asked again when the decision's

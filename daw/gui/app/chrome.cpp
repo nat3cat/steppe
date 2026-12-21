@@ -532,9 +532,7 @@ void fillChrome(ui::Node& bar, ui::Root& root, AppActions& actions, const Chrome
     }
     auto& overflow = bar.emplace<ui::Button>(
         "chrome.more", "More", [&bar, &root] { static_cast<ChromeBar&>(bar).showOverflow(root); });
-    overflow.quiet = overflow.iconOnly = true;
-    overflow.icon = ui::Icon::More;
-    overflow.hint.name = "More menus and actions";
+    overflow.symbol(ui::Icon::More).hint.name = "More menus and actions";
     const bool sidebar = actions.registry().find("ui.sidebar") != nullptr;
     // The engine readout, right-aligned before the Sidebar button: warnings
     // first, in the warning colour and only while there are any; then what

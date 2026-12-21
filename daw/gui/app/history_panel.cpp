@@ -83,12 +83,8 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
         auto args = json::Value::object({{"name", name}});
         if (exec("branch.delete", std::move(args))) reloadHistory();
     });
-    remove.quiet = remove.iconOnly = true;
-    remove.icon = ui::Icon::Trash;
-    remove.hint = {"Delete selected branch", {}};
-    merge.quiet = merge.iconOnly = true;
-    merge.icon = ui::Icon::Routing;
-    merge.hint = {"Merge current branch into main", {}};
+    remove.symbol(ui::Icon::Trash).hint = {"Delete selected branch", {}};
+    merge.symbol(ui::Icon::Routing).hint = {"Merge current branch into main", {}};
     branchList_ = &panel->emplace<ui::List>("history.branches");
     branchList_->rowHeight = 28;
     branchList_->layout.height = ui::SizeRule::fixed(28 * 3);

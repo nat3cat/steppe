@@ -413,13 +413,8 @@ ui::Label& caption(ui::Node& parent, const std::string& id, const std::string& l
     l.layout.width = ui::SizeRule::fixed(width);
     return l;
 }
-ui::Label& heading(ui::Node& parent, const std::string& id, const std::string& label) {
-    auto icon = id == "render.h.source"   ? ui::Icon::Track
-                : id == "render.h.range"  ? ui::Icon::Clock
-                : id == "render.h.output" ? ui::Icon::Folder
-                : id == "render.h.format" ? ui::Icon::Audio
-                : id == "render.h.after"  ? ui::Icon::Check
-                                          : ui::Icon::None;
+ui::Label& heading(ui::Node& parent, const std::string& id, const std::string& label,
+                   ui::Icon icon) {
     return parent.emplace<ui::Section>(id, label, icon);
 }
 }  // namespace
@@ -1078,7 +1073,7 @@ void RenderDialog::refreshPresets() {
 }
 
 void RenderDialog::buildSource(ui::Node& body) {
-    heading(body, "render.h.source", "Source");
+    heading(body, "render.h.source", "Source", ui::Icon::Track);
     auto& sourceLine = body.emplace<SettingPair>("render.sources", 306);
     auto& sources = sourceLine.first;
     const Source current = source();
@@ -1278,7 +1273,7 @@ void RenderDialog::buildSource(ui::Node& body) {
 }
 
 void RenderDialog::buildRange(ui::Node& body) {
-    heading(body, "render.h.range", "Range");
+    heading(body, "render.h.range", "Range", ui::Icon::Clock);
     std::string duration;
     if (performance())
         buildPerformanceRange(body);
@@ -1350,7 +1345,7 @@ void RenderDialog::buildRange(ui::Node& body) {
 }
 
 void RenderDialog::buildOutput(ui::Node& body) {
-    heading(body, "render.h.output", "Output");
+    heading(body, "render.h.output", "Output", ui::Icon::Folder);
     auto& folderRow = row(body, "render.folder.row");
     caption(folderRow, "render.folder.label", "Folder (all projects)", 130);
     folder_ = &folderRow.emplace<ui::Label>("render.folder", "", ui::Font::Mono, "caption", "ink");
@@ -1404,7 +1399,7 @@ void RenderDialog::buildOutput(ui::Node& body) {
 }
 
 void RenderDialog::buildFormat(ui::Node& body) {
-    heading(body, "render.h.format", "Format");
+    heading(body, "render.h.format", "Format", ui::Icon::Audio);
     auto& outputs = settings_["outputs"].asArray();
     tab_ = std::min(tab_, outputs.size() - 1);
     auto& tabs = row(body, "render.tabs");
@@ -1773,7 +1768,7 @@ void RenderDialog::buildMetadata(ui::Node& body) {
 }
 
 void RenderDialog::buildAfter(ui::Node& body) {
-    heading(body, "render.h.after", "After render");
+    heading(body, "render.h.after", "After render", ui::Icon::Check);
     auto& r = row(body, "render.after.row");
     auto& add = r.emplace<ui::Checkbox>("render.add", "Add to project", addToProject());
     add.onToggle = [this](bool v) { set("add_to_project", v); };

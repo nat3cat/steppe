@@ -35,7 +35,7 @@ def squircle(cx=512.0, cy=512.0, half=412.0, n=5.0, steps=240):
 
 
 def mark(small):
-    """Same silhouette as Icon::Mark in the DAW, optically centred on the tile."""
+    """The four blades, optically centred on the tile."""
     for i in range(BLADES):
         if small:
             # Pixel-aligned roots at 16 px.

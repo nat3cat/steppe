@@ -225,7 +225,7 @@ only what the DAW needs, designed for virtualized, data-heavy views.
   Hardware output, and "Mute the master's own items" on its lane); the
   arm ("Arm for recording") and the monitor button, which says its mode
   ("Monitor the input: auto"); an automation lane's mode, on and hide; a
-  VCA strip's controls; the track panel header's "+ Track" ("Add a
+  VCA strip's controls; the track panel header's "Add track" ("Add a
   track"); the transport bar's punch, metronome, count-in, time
   signature, tempo and playrate. A button that runs an action and has no
   name of its own takes the action's (the toolbar's buttons, the
@@ -881,7 +881,7 @@ armed or recorded lane (ADR-0057).
 
 The panel has no foot band: its
 rows run to its bottom, and the tracks scroll exactly as far as the lanes do.
-Adding a strip (the header's **+ Track**, §4.3, which opens its menu below
+Adding a strip (the header's **Add track**, §4.3, which opens its menu below
 itself) offers exactly **Channel, Buss or Master** (`track.add {type}`,
 `tcp.addmenu`); a
 double-click on the panel's empty space (or the mixer's, §4.4) adds a channel
@@ -1692,7 +1692,7 @@ Alt+click on a plug-in removes it
 (`fx.remove`, one undo step); a double-click on the chain's empty part opens
 the plugin browser for that strip. A double-click on the strips' empty space
 (not on a strip) adds a channel; a right-click there offers Channel, Buss or
-Master, as the track panel header's **+ Track**. A right-click on a strip's fader, pan, mute,
+Master, as the track panel header's **Add track**. A right-click on a strip's fader, pan, mute,
 solo, arm, polarity, mono or monitoring button opens its parameter menu, as in
 the TCP (§4.2); elsewhere on the strip, the track menu. A send dragged from "out" draws a wire from the
 button and outlines the strip it would feed, as in the TCP. The

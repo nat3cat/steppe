@@ -39,6 +39,18 @@ std::string_view typeToken(model::StripType t) {
 
 double dbToGain(double db) { return std::pow(10.0, db / 20.0); }
 
+// An envelope point: hollow over the lane, square in Linen and round elsewhere.
+void drawEnvPoint(ui::Canvas& c, ui::Point at, ui::Color ink) {
+    const auto& t = c.theme();
+    if (t.design() == ui::Design::Linen) {
+        c.fillRect({at.x - 3.5f, at.y - 3.5f, 7, 7}, t.color("ground"));
+        c.strokeRect({at.x - 3, at.y - 3, 6, 6}, ink, 1.75f);
+    } else {
+        c.fillCircle(at, 3.75f, t.color("ground"));
+        c.strokeCircle(at, 3.25f, ink, 1.8f);
+    }
+}
+
 }  // namespace
 
 // Item chrome (names, take badges, lock marks) paints after the GL layer (a
@@ -271,14 +283,7 @@ class LaneLabels : public ui::Node {
             for (const model::EnvPoint& pt : env.points) {
                 const float x = lanes_.xAt(s.timeMap->secondsAt(start + pt.pos));
                 if (x < x0 - 3 || x > x1 + 3) continue;
-                const ui::Point point{x, yOf(pt.value)};
-                if (t.design() == ui::Design::Linen) {
-                    c.fillRect({x - 3.5f, point.y - 3.5f, 7, 7}, t.color("ground"));
-                    c.strokeRect({x - 3, point.y - 3, 6, 6}, ink, 1.75f);
-                } else {
-                    c.fillCircle(point, 3.75f, t.color("ground"));
-                    c.strokeCircle(point, 3.25f, ink, 1.8f);
-                }
+                drawEnvPoint(c, {x, yOf(pt.value)}, ink);
             }
         }
         c.restore();
@@ -657,14 +662,7 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
                 return pt.pos > span.first && pt.pos < span.second;
             }))
             continue;  // under an item: not what plays
-        const ui::Point point{x, yOf(pt.value)};
-        if (t.design() == ui::Design::Linen) {
-            c.fillRect({x - 3.5f, point.y - 3.5f, 7, 7}, t.color("ground"));
-            c.strokeRect({x - 3, point.y - 3, 6, 6}, ink, 1.75f);
-        } else {
-            c.fillCircle(point, 3.75f, t.color("ground"));
-            c.strokeCircle(point, 3.25f, ink, 1.8f);
-        }
+        drawEnvPoint(c, {x, yOf(pt.value)}, ink);
     }
     dimSilent();
     if (titleRoom > 0)

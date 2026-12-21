@@ -1223,9 +1223,7 @@ std::unique_ptr<ui::Node> Mixer::build() {
     add.quiet = true;
     header.showFrom(add, 610);
     auto& close = header.emplace<ui::Button>("mixer.close", "Close", [this] { setVisible(false); });
-    close.quiet = close.iconOnly = true;
-    close.icon = ui::Icon::Close;
-    close.hint = {"Close mixer", "ui.mixer"};
+    close.symbol(ui::Icon::Close).hint = {"Close mixer", "ui.mixer"};
     auto& viewport = panel->emplace<ui::ScrollView>("mixer.viewport");
     viewport.reserveScrollbar = false;
     viewport.stickToEnd = true;

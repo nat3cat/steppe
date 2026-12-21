@@ -137,7 +137,7 @@ class TcpPanel : public ui::Node {
     // paint (one panel re-arranged, not the whole window).
     void scrolled();
     // The strip types to add ("tcp.addmenu": Channel, Buss, Master; ADR-0019),
-    // at `anchor`: the header's "+ Track" opens it below itself, a right-click
+    // at `anchor`: the header's "Add track" opens it below itself, a right-click
     // on the panel's empty space at the pointer.
     void openAddMenu(const ui::Rect& anchor, ui::Placement placement);
 

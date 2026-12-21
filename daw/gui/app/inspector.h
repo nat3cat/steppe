@@ -158,6 +158,7 @@ class Inspector {
     std::vector<model::Id> ids_;
     ui::Node* panel_ = nullptr;
     ui::Node* swatch_ = nullptr;
+    ui::Design design_ = ui::Design::Slate;  // the design the subject was last shown in
     ui::ScrollView* fieldsScroll_ = nullptr;
     ui::Label* title_ = nullptr;
     ui::TextBlock* detail_ = nullptr;

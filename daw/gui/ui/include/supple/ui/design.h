@@ -81,7 +81,6 @@ enum class Icon {
     Clock,
     Filter,
     Expand,
-    Collapse,
     Edit,
     Freeze,
     Paste,

@@ -13,6 +13,7 @@
 
 #include "app_actions.h"
 #include "supple/json/value.h"
+#include "supple/ui/design.h"
 #include "supple/ui/node.h"
 #include "supple/ui/root.h"
 
@@ -26,7 +27,7 @@ class SidePanel {
     // A tab, in the order added. Its content fills the panel under the tab
     // bar. `shown` is told when the tab comes into view and when it leaves
     // (a tab that reloads on show does it there).
-    void addTab(std::string id, std::string title, std::unique_ptr<ui::Node> content,
+    void addTab(std::string id, std::string title, ui::Icon icon, std::unique_ptr<ui::Node> content,
                 std::function<void(bool)> shown = {});
     std::unique_ptr<ui::Node> build();  // after the tabs are added; hidden until asked
 
@@ -54,6 +55,7 @@ class SidePanel {
   private:
     struct Tab {
         std::string id, title;
+        ui::Icon icon = ui::Icon::None;
         std::unique_ptr<ui::Node> pending;  // until build()
         ui::Node* content = nullptr;
         ui::Node* button = nullptr;

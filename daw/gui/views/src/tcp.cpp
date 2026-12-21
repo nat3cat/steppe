@@ -817,7 +817,7 @@ TcpPanel::TcpPanel(const TrackLayout& rowLayout, const Viewport& view, TcpCallba
     rowsHost_ = &emplace<RowsHost>();
 }
 
-// The three strip types, offered by the header's "+ Track" and by a
+// The three strip types, offered by the header's "Add track" and by a
 // right-click on the panel's empty space (ADR-0019: exactly these).
 void TcpPanel::openAddMenu(const ui::Rect& anchor, ui::Placement placement) {
     ui::Root* r = root();
@@ -1054,9 +1054,7 @@ class TcpPanel::EnvRow : public ui::Node {
         mod_->hint = {"Show the modulation source", {}};
         mode_->hint = {"Automation mode", {}};
         active_->hint = {"Envelope on or off", {}};
-        hide_->hint = {"Hide the lane", {}};
-        hide_->quiet = hide_->iconOnly = true;
-        hide_->icon = ui::Icon::Close;
+        hide_->symbol(ui::Icon::Close).hint = {"Hide the lane", {}};
         active_->icon = ui::Icon::Power;
         mode_->quiet = true;
     }
@@ -1362,7 +1360,7 @@ void TcpPanel::paint(ui::Canvas& c) {
 }
 
 // A double-click on the panel's empty space (no row) adds a channel, as the
-// header's "+ Track" > Channel does; a right-click there opens that menu at
+// header's "Add track" > Channel does; a right-click there opens that menu at
 // the pointer.
 bool TcpPanel::onPointer(const ui::PointerEvent& e) {
     const bool doubleClick = e.button == 1 && e.clicks >= 2;

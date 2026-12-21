@@ -691,11 +691,11 @@ int frontendMain(int argc, char** argv) {
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
         frame->add(chrome.build());
-        side.addTab("inspector", "Inspector", inspector.build(),
+        side.addTab("inspector", "Inspector", ui::Icon::Inspector, inspector.build(),
                     [&inspector](bool on) { inspector.setVisible(on); });
-        side.addTab("browser", "Browser", sideBrowser.build(),
+        side.addTab("browser", "Browser", ui::Icon::Browser, sideBrowser.build(),
                     [&sideBrowser](bool on) { sideBrowser.setVisible(on); });
-        side.addTab("history", "History", history.build(),
+        side.addTab("history", "History", ui::Icon::History, history.build(),
                     [&history](bool on) { history.setVisible(on); });
         auto body =
             shell.build(root, appActions, {midiEditor.build(), mixer.build(), side.build()});

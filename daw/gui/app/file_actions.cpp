@@ -280,7 +280,8 @@ void FileActions::showSaveWarnings(const std::string& command, const json::Value
         if (const json::Value* m = w.find("message"); m && m->isString())
             text += (text.empty() ? "" : "\n") + m->asString();
     showError(command + ": " + text);
-    showNotice("file.warning", "Saved, but a plug-in's state could not be read", text);
+    showNotice("file.warning", ui::Icon::Warning, "Saved, but a plug-in's state could not be read",
+               text);
 }
 
 namespace {
@@ -490,7 +491,7 @@ void FileActions::recoverProjectAutosave(const std::string& autosave, std::uint6
                     for (const auto& w : warnings->asArray())
                         if (const json::Value* m = w.find("message"); m && m->isString())
                             text += "\n" + m->asString();
-                showNotice("file.recovered", "Recovered the autosave", text);
+                showNotice("file.recovered", ui::Icon::Check, "Recovered the autosave", text);
                 return true;
             });
     });
@@ -503,7 +504,7 @@ void FileActions::recoverProjectRecordings() {
     std::int64_t count = 0;
     if (const json::Value* back = r->find("recovered"); back && back->isArray())
         count = static_cast<std::int64_t>(back->asArray().size());
-    showNotice("file.recovered", "Recovered recordings",
+    showNotice("file.recovered", ui::Icon::Check, "Recovered recordings",
                plural(count, "recording was", "recordings were") +
                    " put back where recorded (Undo removes them).");
 }
@@ -537,7 +538,8 @@ void FileActions::recoverSession(const std::string& session, const std::string& 
                         for (const auto& w : warnings->asArray())
                             if (const json::Value* m = w.find("message"); m && m->isString())
                                 text += "\n" + m->asString();
-                    showNotice("file.recovered", "Recovered \"" + title + "\"", text);
+                    showNotice("file.recovered", ui::Icon::Check, "Recovered \"" + title + "\"",
+                               text);
                     return true;
                 });
     });
@@ -569,10 +571,9 @@ void FileActions::confirmDeleteSession(const std::string& session, const std::st
     root_.openPopup(std::move(form), {}, ui::Placement::Center);
 }
 
-void FileActions::showNotice(const std::string& id, const std::string& title,
+void FileActions::showNotice(const std::string& id, ui::Icon icon, const std::string& title,
                              const std::string& text) {
-    auto form = std::make_unique<ui::Dialog>(
-        id, id == "file.warning" ? ui::Icon::Warning : ui::Icon::Check, title, 540);
+    auto form = std::make_unique<ui::Dialog>(id, icon, title, 540);
     form->bodyLimit = 280;
     form->body().emplace<ui::TextBlock>(id + ".text", text, ui::Font::Ui, "small", "ink");
     auto& row = form->actions();

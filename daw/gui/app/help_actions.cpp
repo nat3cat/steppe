@@ -41,12 +41,9 @@ std::string pathText(const std::filesystem::path& p) {
     const auto s = p.u8string();
     return {s.begin(), s.end()};
 }
-void paragraph(ui::Node& parent, const std::string& id, const std::string& text) {
-    if (id == "help.agent.command" || id == "help.mcp.proxy" || id == "help.mcp.headless")
-        parent.emplace<CommandBlock>(id, text);
-    else
-        parent.emplace<Paragraph>(id, text, ui::Font::Ui, "small",
-                                  id == "help.mcp.missing" ? "meter-hot" : "ink-quiet");
+void paragraph(ui::Node& parent, const std::string& id, const std::string& text,
+               const char* colour = "ink-quiet") {
+    parent.emplace<Paragraph>(id, text, ui::Font::Ui, "small", colour);
 }
 ui::Node& row(ui::Node& parent, const std::string& id) {
     auto& r = parent.emplace<ui::Node>(id);
@@ -322,17 +319,17 @@ void HelpActions::mcp() {
     }
     if (!missing.empty())
         paragraph(content, "help.mcp.missing",
-                  missing + "\nRestore this installation before connecting.");
+                  missing + "\nRestore this installation before connecting.", "meter-hot");
     paragraph(content, "help.mcp.intro",
               "MCP clients start a stdio server by running a command. Add a stdio server named " +
                   std::string(product::kSlug) +
                   " using one of these commands (paths belong to this running copy).");
-    paragraph(content, "help.mcp.proxy", "Running app\n" + proxy);
+    content.emplace<CommandBlock>("help.mcp.proxy", "Running app\n" + proxy);
     row(content, "help.mcp.proxy.buttons")
         .emplace<ui::Button>("help.mcp.proxy.copy", "Copy running-app command",
                              [this, proxy] { copy(proxy); })
         .icon = ui::Icon::Copy;
-    paragraph(content, "help.mcp.headless", "Headless (renders, no window)\n" + engine);
+    content.emplace<CommandBlock>("help.mcp.headless", "Headless (renders, no window)\n" + engine);
     row(content, "help.mcp.engine.buttons")
         .emplace<ui::Button>("help.mcp.engine.copy", "Copy headless command",
                              [this, engine] { copy(engine); })
@@ -407,7 +404,7 @@ void HelpActions::agents() {
         }
     }
     form->body().emplace<ui::Section>("help.agent.setup", "Setup command", ui::Icon::Cable);
-    paragraph(form->body(), "help.agent.command", "");
+    form->body().emplace<CommandBlock>("help.agent.command", "");
     paragraph(form->body(), "help.agent.skill", "");
     auto& scroll = form->body().emplace<OutputScroll>("help.agent.output");
     paragraph(scroll.content(), "help.status", "");

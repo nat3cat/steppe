@@ -34,7 +34,6 @@
 namespace supple::views {
 namespace {
 
-constexpr float kTcpWidth = TcpRowGeometry::kWidth;
 constexpr float kRangeEdge = 5;  // px beside a loop or punch range's end that drag it
 
 constexpr float kMinBeatLabelPx = 62;
@@ -1367,7 +1366,7 @@ class HeaderAction : public ui::Button {
         const auto& t = c.theme();
         const auto ink = ui::drawKey(c, b, {enabled, hovered(), pressed(), focused()});
         ui::drawIcon(c, ui::Icon::Plus, {b.x + 5, b.y, 18, b.h}, ink, 16);
-        c.text({b.x + 24, b.y, b.w - 44, b.h}, "Add track", ui::Font::UiBold, t.type("small"), ink,
+        c.text({b.x + 24, b.y, b.w - 44, b.h}, valueText(), ui::Font::UiBold, t.type("small"), ink,
                ui::kCenter | ui::kMiddle);
         ui::drawIcon(c, ui::Icon::Down, {b.right() - 19, b.y, 16, b.h}, ink, 12);
     }
@@ -1406,7 +1405,7 @@ class HeaderToggle : public ui::Button {
 class TcpHeader : public ui::Node {
   public:
     explicit TcpHeader(ArrangeView& view) : Node("tcp-header"), view_(view) {
-        add_ = &emplace<HeaderAction>("tcp-header.add", "+ Track", [this] {
+        add_ = &emplace<HeaderAction>("tcp-header.add", "Add track", [this] {
             view_.tcpPanel().openAddMenu(add_->bounds(), ui::Placement::Below);
         });
         add_->hint = {"Add a track", {}};
@@ -1553,7 +1552,7 @@ ArrangeView::ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSo
     header.layout.height = ui::SizeRule::fixed(rulerRows_.height());
     headerRow_ = &header;
     header_ = &header.emplace<TcpHeader>(*this);
-    header_->layout.width = ui::SizeRule::fixed(kTcpWidth);
+    header_->layout.width = ui::SizeRule::fixed(TcpRowGeometry::kWidth);
     launcherHeader_ = &header.emplace<LauncherHeader>(*this);
     launcherHeader_->visible = false;
     ruler_ = &header.emplace<Ruler>(*this);
@@ -1636,7 +1635,7 @@ ArrangeView::ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSo
     };
 
     tcp_ = &body.emplace<TcpPanel>(layout_, view_, std::move(forward));
-    tcp_->layout.width = ui::SizeRule::fixed(kTcpWidth);
+    tcp_->layout.width = ui::SizeRule::fixed(TcpRowGeometry::kWidth);
     launcherPane_ = &body.emplace<LauncherPane>(*this, peaks_, resolve_);
     launcherPane_->visible = false;
     auto& lanesCol = body.emplace<Node>("lanes-column");

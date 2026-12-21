@@ -61,6 +61,19 @@ std::size_t drawAudioBody(ui::StripRenderer& strips, const ui::GlFrame& frame, c
     return columns;
 }
 
+namespace {
+
+// A note's bar inside the item: a gap before the next note once it is long
+// enough to spare one, a visible sliver however short or low the row.
+ui::Rect noteCell(const ui::Rect& r, float x0, float x1, float y, float noteH) {
+    const float left = std::clamp(x0, r.x, std::max(r.x, r.right() - 1));
+    const float right = std::min(r.right(), x1 - (x1 - x0 >= 6 ? 1.f : 0.f));
+    const float height = std::max(1.55f, noteH - (noteH > 5 ? 0.75f : 0.f));
+    return {left, std::clamp(y, r.y, r.bottom() - height), std::max(1.f, right - left), height};
+}
+
+}  // namespace
+
 std::size_t drawMidiBody(ui::RectRenderer& notes, const ui::Rect& r, const model::Take& take,
                          const model::MidiSource& source, const MidiWindow& window,
                          std::uint32_t rgba, std::uint32_t border) {
@@ -101,12 +114,7 @@ std::size_t drawMidiBody(ui::RectRenderer& notes, const ui::Rect& r, const model
             const float x0 = window.xAt(std::max(0.0, b0));
             const float x1 = std::min(window.xAt(b1), window.end);
             const float y = top + static_cast<float>(hi + 1 - n.pitch) * noteH;
-            const float left = std::clamp(x0, r.x, std::max(r.x, r.right() - 1));
-            const float right = std::min(r.right(), x1 - (x1 - x0 >= 6 ? 1.f : 0.f));
-            const float height = std::max(1.55f, noteH - (noteH > 5 ? 0.75f : 0.f));
-            notes.add({left, std::clamp(y, r.y, r.bottom() - height), std::max(1.f, right - left),
-                       height},
-                      rgba, border, 1);
+            notes.add(noteCell(r, x0, x1, y, noteH), rgba, border, 1);
         }
     return glyphs;
 }
@@ -140,12 +148,7 @@ std::size_t drawSoundingBody(ui::RectRenderer& notes, const ui::Rect& r,
         const float x0 = window.xAt(std::max(0.0, b0));
         const float x1 = std::min(window.xAt(b1), window.end);
         const float y = top + static_cast<float>(hi + 1 - o.sounds.pitch) * noteH;
-        const float left = std::clamp(x0, r.x, std::max(r.x, r.right() - 1));
-        const float right = std::min(r.right(), x1 - (x1 - x0 >= 6 ? 1.f : 0.f));
-        const float height = std::max(1.55f, noteH - (noteH > 5 ? 0.75f : 0.f));
-        notes.add(
-            {left, std::clamp(y, r.y, r.bottom() - height), std::max(1.f, right - left), height},
-            rgba, border, 1);
+        notes.add(noteCell(r, x0, x1, y, noteH), rgba, border, 1);
     }
     return glyphs;
 }

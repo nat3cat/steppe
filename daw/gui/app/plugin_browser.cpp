@@ -132,9 +132,7 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
         title_ = &header.emplace<ui::Heading>(id("title"), ui::Icon::Effects, titleText_);
         title_->layout.width = ui::SizeRule::fraction();
         auto& dismiss = header.emplace<ui::Button>(id("close"), "Close", [this] { close(); });
-        dismiss.icon = ui::Icon::Close;
-        dismiss.quiet = dismiss.iconOnly = true;
-        dismiss.hint = {"Close", {}};
+        dismiss.symbol(ui::Icon::Close);
     }
     search_ = &page->emplace<ui::TextField>(id("search"), "", "Search plugins…");
     search_->search = true;
@@ -269,7 +267,7 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
         sortAndFilter();
         root_.damageAll();
     });
-    // In a panel the secondary buttons are quiet (§7) and Add is at the right.
+    // The secondary buttons are quiet (§7); in a panel they are symbols and Add is at the right.
     rescan.icon = ui::Icon::Refresh;
     favourite.icon = ui::Icon::Favorite;
     rescan.quiet = favourite.quiet = true;
@@ -279,9 +277,8 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
         favourite.hint = {"Toggle favourite", {}};
     }
     favourite_ = &favourite;
-    if (embedded_)
-        footer.emplace<ui::Node>(id("footer.rest")).layout.width = ui::SizeRule::fraction();
     if (embedded_) {
+        footer.emplace<ui::Node>(id("footer.rest")).layout.width = ui::SizeRule::fraction();
         // The status has a line of its own: the footer is three buttons wide.
         status_ = &page->emplace<ui::Label>(id("status"), "", ui::Font::Ui, "caption", "ink-quiet");
         status_->layout.height = ui::SizeRule::fixed(16);
@@ -346,27 +343,24 @@ void PluginBrowser::activateChosen() {
 void PluginBrowser::updateDetail() {
     // In the panel Add waits for a chosen row.
     const auto chosen = list_ ? list_->selected() : std::nullopt;
+    const Row* row = chosen && *chosen < rows_.size() ? &rows_[*chosen] : nullptr;
     if (add_) add_->enabled = !rows_.empty() && (!embedded_ || chosen.has_value());
     if (favourite_) {
         favourite_->enabled = chosen.has_value();
-        const bool active = chosen && *chosen < rows_.size() && rows_[*chosen].favourite;
+        const bool active = row && row->favourite;
         favourite_->setEmphasis(active);
         favourite_->hint.name = active ? "Remove from favourites" : "Add to favourites";
         favourite_->invalidate();
     }
-    std::string text;
-    if (const auto row = list_ ? list_->selected() : std::nullopt; row && *row < rows_.size()) {
-        const Entry& entry = *rows_[*row].entry;
-        text = entry.path;
-        if (entry.shadowed) text += "  — shadowed: the first copy on the plugin path wins";
+    detail_.clear();
+    if (row) {
+        detail_ = row->entry->path;
+        if (row->entry->shadowed) detail_ += "  — shadowed: the first copy on the plugin path wins";
     }
-    detail_ = text;
     if (!detailLabel_) return;
     // A panel's line is too short for a path: it names the plugin as a
     // command would (`fx.add {plugin}`).
-    const auto row = list_ ? list_->selected() : std::nullopt;
-    detailLabel_->setText(
-        embedded_ ? (row && *row < rows_.size() ? rows_[*row].entry->id : std::string()) : detail_);
+    detailLabel_->setText(embedded_ ? (row ? row->entry->id : std::string()) : detail_);
 }
 
 void PluginBrowser::open(std::function<void(const std::string&)> onAdd, std::string title) {

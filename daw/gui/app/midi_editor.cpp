@@ -432,9 +432,7 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     events.icon = ui::Icon::Track;
     events.hint = {"Event list", {}};
     auto& dismiss = header.emplace<ui::Button>("midi.close", "Close", [this] { close(); });
-    dismiss.quiet = dismiss.iconOnly = true;
-    dismiss.icon = ui::Icon::Close;
-    dismiss.hint = {"Close editor", {}};
+    dismiss.symbol(ui::Icon::Close).hint = {"Close editor", {}};
 
     auto& body = panel->emplace<EditorBody>();
     body.layout.dir = ui::Layout::Dir::Row;

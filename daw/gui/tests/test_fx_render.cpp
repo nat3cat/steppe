@@ -3006,12 +3006,13 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     std::vector<Dragged> dragged;
     auto hear = [&](const std::string& plugin, const std::string& name, ui::DragPhase phase,
                     ui::Point) { dragged.push_back({plugin, name, phase}); };
-    side.addTab("browser", "Browser", f.fx->buildSideBrowser(f.ui, hear), [&](bool on) {
-        if (on) {
-            ++shown;
-            f.fx->sideBrowser().reload();
-        }
-    });
+    side.addTab("browser", "Browser", ui::Icon::Browser, f.fx->buildSideBrowser(f.ui, hear),
+                [&](bool on) {
+                    if (on) {
+                        ++shown;
+                        f.fx->sideBrowser().reload();
+                    }
+                });
     f.root->find("window")->add(side.build());
     side.show("browser");
     f.root->frame(false);
@@ -3170,7 +3171,8 @@ TEST_CASE("the short Browser sidebar preserves a full result in all four catalog
     gui::PluginDrag drag(*f.root, *f.dispatcher);
     gui::SideBrowser browser(*f.root, *f.app, *f.dispatcher, f.ui, *f.fx, drag);
     gui::SidePanel side(*f.root);
-    side.addTab("browser", "Browser", browser.build(), [&](bool on) { browser.setVisible(on); });
+    side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
+                [&](bool on) { browser.setVisible(on); });
     auto frame = std::make_unique<ui::Node>("window");
     frame->layout.dir = ui::Layout::Dir::Row;
     frame->add(side.build());
@@ -3218,7 +3220,8 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
     });
     gui::SideBrowser browser(*f.root, *f.app, *f.dispatcher, f.ui, *f.fx, drag);
     gui::SidePanel side(*f.root);
-    side.addTab("browser", "Browser", browser.build(), [&](bool on) { browser.setVisible(on); });
+    side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
+                [&](bool on) { browser.setVisible(on); });
     f.root->find("window")->add(side.build());
     side.show("browser");
     f.root->frame(false);
@@ -3420,7 +3423,8 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
         return {};
     };
     gui::SidePanel side(*f.root);
-    side.addTab("browser", "Browser", browser.build(), [&](bool on) { browser.setVisible(on); });
+    side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
+                [&](bool on) { browser.setVisible(on); });
     f.root->find("window")->add(side.build());
     side.show("browser");
     REQUIRE(browser.openFolder(media));  // before the page is first shown: it stays there
@@ -3690,7 +3694,8 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
         return {};
     };
     gui::SidePanel side(*f.root);
-    side.addTab("browser", "Browser", browser.build(), [&](bool on) { browser.setVisible(on); });
+    side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
+                [&](bool on) { browser.setVisible(on); });
     f.root->find("window")->add(side.build());
     side.show("browser");
     browser.show("media");
@@ -3895,7 +3900,8 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
         return {};
     };
     gui::SidePanel side(*f.root);
-    side.addTab("browser", "Browser", browser.build(), [&](bool on) { browser.setVisible(on); });
+    side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
+                [&](bool on) { browser.setVisible(on); });
     f.root->find("window")->add(side.build());
     side.show("browser");
     browser.show("media");
@@ -3969,7 +3975,8 @@ TEST_CASE("the side panel's browser lists the opened project's media, not the la
     gui::PluginDrag drag(*f.root, *f.dispatcher);
     gui::SideBrowser browser(*f.root, *f.app, *f.dispatcher, f.ui, *f.fx, drag);
     gui::SidePanel side(*f.root);
-    side.addTab("browser", "Browser", browser.build(), [&](bool on) { browser.setVisible(on); });
+    side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
+                [&](bool on) { browser.setVisible(on); });
     f.root->find("window")->add(side.build());
     side.show("browser");
     browser.show("media");
@@ -4045,7 +4052,8 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
         return {};
     };
     gui::SidePanel side(*f.root);
-    side.addTab("browser", "Browser", browser.build(), [&](bool on) { browser.setVisible(on); });
+    side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
+                [&](bool on) { browser.setVisible(on); });
     f.root->find("window")->add(side.build());
     side.show("browser");
     browser.show("files");

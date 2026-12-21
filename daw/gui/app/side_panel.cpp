@@ -122,11 +122,12 @@ class Ground : public ui::Node {
 
 SidePanel::SidePanel(ui::Root& root) : root_(root) {}
 
-void SidePanel::addTab(std::string id, std::string title, std::unique_ptr<ui::Node> content,
-                       std::function<void(bool)> shown) {
+void SidePanel::addTab(std::string id, std::string title, ui::Icon icon,
+                       std::unique_ptr<ui::Node> content, std::function<void(bool)> shown) {
     Tab tab;
     tab.id = std::move(id);
     tab.title = std::move(title);
+    tab.icon = icon;
     tab.content = content.get();
     tab.pending = std::move(content);
     tab.shown = std::move(shown);
@@ -158,15 +159,10 @@ std::unique_ptr<ui::Node> SidePanel::build() {
     bar.layout.gap = 2;
     bar.layout.align = ui::Layout::Align::Center;
     for (Tab& tab : tabs_)
-        tab.button = &bar.emplace<TabButton>("side.tab." + tab.id, tab.title,
-                                             tab.id == "browser"   ? ui::Icon::Browser
-                                             : tab.id == "history" ? ui::Icon::History
-                                                                   : ui::Icon::Inspector,
+        tab.button = &bar.emplace<TabButton>("side.tab." + tab.id, tab.title, tab.icon,
                                              [this, id = tab.id] { show(id); });
     auto& close = bar.emplace<ui::Button>("side.close", "Close", [this] { hide(); });
-    close.quiet = close.iconOnly = true;
-    close.icon = ui::Icon::Close;
-    close.hint = {"Close sidebar", "ui.sidebar"};
+    close.symbol(ui::Icon::Close).hint = {"Close sidebar", "ui.sidebar"};
     close.layout.width = ui::SizeRule::fixed(24);
     close.layout.height = ui::SizeRule::fixed(24);
     for (Tab& tab : tabs_) {

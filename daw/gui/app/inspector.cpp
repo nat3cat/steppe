@@ -45,11 +45,9 @@ class Swatch : public ui::Node {
     using Node::Node;
     std::optional<ui::Color> color;
     ui::Icon symbol = ui::Icon::Inspector;
-    ui::Design design = ui::Design::Slate;
-    void describe(const InspectorSubject& subject, const model::Session& s, ui::Design current) {
+    void describe(const InspectorSubject& subject, const model::Session& s) {
         using Kind = InspectorSubject::Kind;
         color = subject.color;
-        design = current;
         symbol = ui::Icon::Inspector;
         if (subject.kind == Kind::Tracks || subject.kind == Kind::Track) symbol = ui::Icon::Track;
         if (subject.kind == Kind::Clip) symbol = ui::Icon::Launcher;
@@ -1364,8 +1362,7 @@ void Inspector::sync() {
     if (app_.head().version == version_ && app_.projectGeneration() == generation_ &&
         selection_.selectedTracks == tracks_ && selection_.selectedItems == items_ &&
         selection_.tracksFocused == tracksFocused_ && selection_.selectedClips == clips_ &&
-        selection_.clipsFocused == clipsFocused_ &&
-        static_cast<Swatch*>(swatch_)->design == root_.theme().design())
+        selection_.clipsFocused == clipsFocused_ && design_ == root_.theme().design())
         return;
     using Kind = InspectorSubject::Kind;
     InspectorSubject subject = inspectorSubject(app_.head(), selection_, root_.theme());
@@ -1388,7 +1385,8 @@ void Inspector::sync() {
     if (title_->text() != subject.title) title_->setText(subject.title);
     if (detail_->text() != subject.detail) detail_->setText(subject.detail);
     detail_->visible = !subject.detail.empty();
-    static_cast<Swatch*>(swatch_)->describe(subject, app_.head(), root_.theme().design());
+    static_cast<Swatch*>(swatch_)->describe(subject, app_.head());
+    design_ = root_.theme().design();  // the subject's colour is the design's
     if (another) fieldsScroll_->scrollTo(0);
     kind_ = subject.kind;
     ids_ = subject.ids;

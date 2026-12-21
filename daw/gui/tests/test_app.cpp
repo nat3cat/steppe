@@ -4977,7 +4977,7 @@ TEST_CASE("an empty project takes a dropped file and has + track; both track cou
     CHECK(shell.fileTargetAt({area.x + area.w / 2, area.y + area.h / 2}));
     bool named = false;
     std::function<void(ui::Node&)> walk = [&](ui::Node& node) {
-        if (node.valueText() == "+ Track") named = true;
+        if (node.valueText() == "Add track") named = true;
         for (auto& child : node.children()) walk(*child);
     };
     walk(*a.root->content());
@@ -5042,7 +5042,7 @@ TEST_CASE("the track list's heading adds tracks and toggles the mixer, racks, ch
     CHECK(chords->bounds().right() <= clips->bounds().x);
     CHECK(mixer->bounds().y == clips->bounds().y);
     CHECK_FALSE(a.root->find("tcp.foot"));
-    // + Track opens the strip types below itself; Channel adds one.
+    // Add track opens the strip types below itself; Channel adds one.
     const std::size_t tracks = a.tracks();
     REQUIRE(a.root->click("tcp-header.add"));
     a.root->frame(false);

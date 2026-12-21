@@ -30,8 +30,7 @@
 namespace supple::gui {
 namespace {
 using namespace music_ui;
-// Leave one complete knob row at the minimum window size, even with
-// both a piano-roll edit and a changed controller lane.
+
 class ScoreHeader final : public ui::PanelBar {
   public:
     ScoreHeader() : PanelBar("music.header", 46) {
@@ -59,6 +58,9 @@ class ScoreBody final : public ui::Node {
     }
     void paint(ui::Canvas& c) override { c.fillRect(bounds(), c.theme().color("ground")); }
 };
+
+// Leave one complete knob row at the minimum window size, even with
+// both a piano-roll edit and a changed controller lane.
 class ScoreSettings final : public ui::Node {
   public:
     ScoreSettings() : Node("music.settings") { layout.dir = Dir::Column; }

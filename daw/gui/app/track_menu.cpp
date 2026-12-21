@@ -100,6 +100,7 @@ static std::vector<model::Id> selectedRoots(const model::Session& s,
 void TrackMenu::moveTracks(std::vector<model::Id> tracks, model::Id target,
                            std::optional<std::string> newName,
                            std::optional<model::Id> after) const {
+    // A copy: the commands below replace the head, and the places are the ones before them.
     const auto s = app.head();
     const auto* dest = s.tracks.find(target);
     if (!dest || tracks.empty()) return;

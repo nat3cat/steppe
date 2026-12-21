@@ -457,12 +457,6 @@ void drawIcon(Canvas& c, Icon icon, const Rect& target, Color ink, float size) {
             path({{2, 12}, {2, 17}, {7, 17}});
             path({{13, 17}, {18, 17}, {18, 12}});
             break;
-        case Icon::Collapse:
-            path({{2, 7}, {7, 7}, {7, 2}});
-            path({{13, 2}, {13, 7}, {18, 7}});
-            path({{2, 13}, {7, 13}, {7, 18}});
-            path({{13, 18}, {13, 13}, {18, 13}});
-            break;
     }
     c.restore();
 }

@@ -1993,7 +1993,7 @@ TEST_CASE("golden: the TCP with one strip of each type") {
     CHECK(std::abs(last->bounds().bottom() - arrange->lanesRect().bottom()) < 0.5f);
 }
 
-TEST_CASE("the TCP header's + Track offers exactly Channel, Buss and Master, below it") {
+TEST_CASE("the TCP header's Add track offers exactly Channel, Buss and Master, below it") {
     Gl& g = gl();
     if (!g.ok) return;
     Session& s = session6();
@@ -2028,7 +2028,7 @@ TEST_CASE("the TCP header's + Track offers exactly Channel, Buss and Master, bel
 }
 
 // The four workspace tabs stay below the header action with or without a chord row.
-TEST_CASE("the TCP header holds + Track over the Mixer, Racks, Chords and Clips toggles") {
+TEST_CASE("the TCP header holds Add track over the Mixer, Racks, Chords and Clips toggles") {
     Gl& g = gl();
     if (!g.ok) return;
     Session& s = session6();

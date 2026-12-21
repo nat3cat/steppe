@@ -823,7 +823,7 @@ class RackBrowser : public ui::Node {
 
 namespace {
 
-// The bar under the space: what the rack holds, or what went wrong.
+// The mouse reminders that end a patch's status.
 #if defined(__APPLE__)
 constexpr std::string_view kWheelHelp =
     "  ·  Wheel: scroll  ·  Cmd+wheel: zoom  ·  Shift+wheel: across";
@@ -857,6 +857,8 @@ class RackStatus final : public ui::Label {
         }
     }
 };
+
+// The bar under the space: what the rack holds, or what went wrong.
 class StatusBar : public ui::Node {
   public:
     StatusBar() : Node("rack.statusbar") {

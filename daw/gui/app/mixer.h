@@ -10,8 +10,8 @@
 // double-click on its empty part: the browser), sends (two in view, more
 // scroll; click: the routing matrix; Alt+click or right-click: delete), the
 // input and "out" (click: the routing matrix; drag: a send), monitoring and arm on channels,
-// pan, fader and meter, mute and solo; Console 9 as a project toggle in the
-// header. The panel's top edge resizes it (only the chain section grows).
+// pan, fader and meter, mute and solo; the project's console encode and decode
+// (ADR-0106) in the header. The panel's top edge resizes it (only the chain section grows).
 // Dragging a strip's empty part reorders it among its siblings. Every change
 // is a command, and a control on a selected strip acts on the whole selection
 // (SelectionEdit); a fader or pan drag, a reorder or a copy is one undo step.

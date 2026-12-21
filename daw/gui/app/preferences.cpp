@@ -719,7 +719,7 @@ void PreferencesDialog::rebuildRemembered() {
     const auto& loads = prefs_.rememberedLoads;
     root_.releaseWithin(remembered_);
     remembered_->clear();
-    // A section like the others: its name over a rule, the count and Forget all at the right.
+    // A section like the others: its name and rule, the count and Forget all at the right.
     auto& head =
         section(*remembered_, "prefs.remembered.head", "Plug-in choices", ui::Icon::Favorite);
     head.layout.gap = 8;
