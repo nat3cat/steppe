@@ -152,7 +152,11 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     // no pass reads the real clock, so nothing here depends on how long the
     // machine has been up or how fast it runs.
     std::chrono::steady_clock::time_point now{std::chrono::hours(1)};
+    // Input helpers run a frame that can collect a fast audition before
+    // settleTrial gets control. Keep its ID for the cleanup check.
+    std::string hearingBeforeSync;
     void frame() {
+        hearingBeforeSync = editor->hearingJob();
         editor->sync(now);
         root->frame(false);
     }
@@ -6561,13 +6565,18 @@ struct Hearing : WordFixture {
         frame();
     }
     void settleTrial() {
-        const auto job = editor->hearingJob();
-        REQUIRE_FALSE(job.empty());
-        CHECK(editor->nextDeadline().has_value());
-        auto result = exec("job.wait", json::writeCompact(json::Value::object({{"job", job}})));
-        INFO(json::writeCompact(result));
-        REQUIRE(result["status"] == "done");
-        frame();
+        auto job = editor->hearingJob();
+        if (job.empty()) {
+            job = hearingBeforeSync;
+            REQUIRE_FALSE(job.empty());
+        } else {
+            CHECK(editor->nextDeadline().has_value());
+            auto result = exec("job.wait", json::writeCompact(json::Value::object({{"job", job}})));
+            INFO(json::writeCompact(result));
+            REQUIRE(result["status"] == "done");
+            frame();
+        }
+        hearingBeforeSync.clear();
         CHECK_FALSE(dispatcher->jobs().status(job));
         REQUIRE(app->auditionStatus().playing);
         CHECK(app->auditionStatus().path.starts_with("midi:"));
@@ -7160,6 +7169,13 @@ TEST_CASE("hear selection: the roll, its key and the word popup play the same no
     f.click(p);
     REQUIRE(s.selected == std::set<std::size_t>{0});
     f.root->key(SDLK_A);
+    // Exercise the ordering where the input frame collects the completed job.
+    const auto job = f.editor->hearingJob();
+    REQUIRE_FALSE(job.empty());
+    auto result = f.exec("job.wait", json::writeCompact(json::Value::object({{"job", job}})));
+    REQUIRE(result["status"] == "done");
+    f.frame();
+    REQUIRE(f.editor->hearingJob().empty());
     const auto one = f.sample();
     CHECK(*std::max_element(one.begin(), one.end()) > .01f);
     f.root->key(SDLK_A);
