@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 
+#include <ostream>  // doctest prints string_view through it (MSVC STL)
 #include <string_view>
 
 #include "measure_sound.h"

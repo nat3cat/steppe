@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <ostream>  // doctest prints string_view and shared_ptr through it (MSVC STL)
 #include <string_view>
 
 #include "module_harness.h"
