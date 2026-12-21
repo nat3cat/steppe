@@ -1,0 +1,595 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Paper Theatre",
+  "description": "Press Play for an 80-bar miniature. Edit the running order in Cue Sheet, invite players in Cast and shape the transitions in Scenes.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.cue",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 0.0
+    },
+    {
+      "type": "com.suppleaudio.rack.scenes",
+      "version": "1.0.0",
+      "x": 450.0,
+      "y": 0.0,
+      "params": {
+        "fade": 3800.0,
+        "stagger": 38.0,
+        "bank_a_1": -0.52,
+        "bank_a_2": 0.0,
+        "bank_a_3": -0.44,
+        "bank_a_4": 0.34,
+        "bank_b_1": 0.15,
+        "bank_b_2": 0.3,
+        "bank_b_3": 0.15,
+        "bank_b_4": -0.13,
+        "bank_c_1": 0.88,
+        "bank_c_2": 0.82,
+        "bank_c_3": 0.65,
+        "bank_c_4": -0.52,
+        "bank_d_1": -0.91,
+        "bank_d_2": 0.52,
+        "bank_d_4": 0.96
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.seedbed",
+      "version": "1.0.0",
+      "x": 92.0,
+      "y": 485.0,
+      "params": {
+        "a": 2,
+        "b": 9,
+        "c": 5,
+        "d": 0,
+        "detail": 72.0,
+        "bend": 7.0,
+        "pages": 9
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.shuffle",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 932.0,
+      "params": {
+        "swing": 12.0,
+        "front": 6.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.sieve",
+      "version": "1.0.0",
+      "x": 298.0,
+      "y": 932.0,
+      "params": {
+        "rounds": 17
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.breakbeat",
+      "version": "1.0.0",
+      "x": 15.0,
+      "y": 1317.0,
+      "params": {
+        "ghost": 23.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.cast",
+      "version": "1.0.0",
+      "x": 486.0,
+      "y": 533.0,
+      "params": {
+        "row_b": 7,
+        "row_d": 10
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.allocator",
+      "version": "1.0.0",
+      "label": "Melody",
+      "x": 818.0,
+      "y": 497.0,
+      "params": {
+        "length": 190.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.allocator",
+      "version": "1.0.0",
+      "label": "Undertow",
+      "x": 935.0,
+      "y": 102.0,
+      "params": {
+        "voices": 3,
+        "length": 900.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.wire",
+      "version": "1.0.0",
+      "x": 964.0,
+      "y": 486.0,
+      "params": {
+        "tone": 5300.0,
+        "stiff": 2.0,
+        "hard": 22.0,
+        "pick": 24.0,
+        "pickup": 47.0,
+        "decay": 2700.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.plates",
+      "version": "1.0.0",
+      "x": 1081.0,
+      "y": 0.0,
+      "params": {
+        "tune": -12.0,
+        "aspect": 1.73,
+        "stiff": 43.0,
+        "decay": 5950.0,
+        "loss": 53.0,
+        "x": 46.0,
+        "y": 36.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.impact",
+      "version": "1.0.0",
+      "x": 850.0,
+      "y": 928.0,
+      "params": {
+        "base": 49.0,
+        "sweep": 26.0,
+        "snap": 14.0,
+        "decay": 580.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.strike",
+      "version": "1.0.0",
+      "x": 996.0,
+      "y": 924.0,
+      "params": {
+        "length": 0.3,
+        "decay": 133.0,
+        "color": 13300.0,
+        "mix": 86.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.desk",
+      "version": "1.0.0",
+      "x": 1371.0,
+      "y": 475.0,
+      "params": {
+        "level_1": 5.0,
+        "level_3": -4.0,
+        "level_4": -8.0,
+        "pan_1": -28.0,
+        "pan_2": 23.0,
+        "pan_4": 51.0,
+        "master": -7.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.chamber",
+      "version": "1.0.0",
+      "x": 1667.0,
+      "y": 412.0,
+      "params": {
+        "decay": 3200.0,
+        "size": 127.0,
+        "mix": 35.0,
+        "air": 6600.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1813.0,
+      "y": 596.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "scene"
+      },
+      "to": {
+        "module": 1,
+        "port": "select"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "scene"
+      },
+      "to": {
+        "module": 6,
+        "port": "select"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "first"
+      },
+      "to": {
+        "module": 2,
+        "port": "reset"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "d"
+      },
+      "to": {
+        "module": 2,
+        "port": "freeze"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "a"
+      },
+      "to": {
+        "module": 2,
+        "port": "detail"
+      },
+      "amount": 30.0
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "b"
+      },
+      "to": {
+        "module": 5,
+        "port": "morph"
+      },
+      "amount": 100.0
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "c"
+      },
+      "to": {
+        "module": 9,
+        "port": "tone"
+      },
+      "amount": 1.28
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "d"
+      },
+      "to": {
+        "module": 14,
+        "port": "mix"
+      },
+      "amount": 25.0
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "gate"
+      },
+      "to": {
+        "module": 6,
+        "port": "part_1"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "anchor"
+      },
+      "to": {
+        "module": 6,
+        "port": "part_2"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "gate"
+      },
+      "to": {
+        "module": 6,
+        "port": "part_3"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "gate"
+      },
+      "to": {
+        "module": 6,
+        "port": "part_4"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "tick"
+      },
+      "to": {
+        "module": 4,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "tick"
+      },
+      "to": {
+        "module": 5,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "first"
+      },
+      "to": {
+        "module": 4,
+        "port": "reset"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 7,
+        "port": "note"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 7,
+        "port": "level"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "play_1"
+      },
+      "to": {
+        "module": 7,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 9,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "gate"
+      },
+      "to": {
+        "module": 9,
+        "port": "pluck"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 9,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 8,
+        "port": "note"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 8,
+        "port": "level"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "play_2"
+      },
+      "to": {
+        "module": 8,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 10,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "gate"
+      },
+      "to": {
+        "module": 10,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 10,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "play_3"
+      },
+      "to": {
+        "module": 11,
+        "port": "trigger"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 11,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "play_4"
+      },
+      "to": {
+        "module": 12,
+        "port": "trigger"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 12,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 9,
+        "port": "out"
+      },
+      "to": {
+        "module": 13,
+        "port": "in_1"
+      }
+    },
+    {
+      "from": {
+        "module": 10,
+        "port": "out"
+      },
+      "to": {
+        "module": 13,
+        "port": "in_2"
+      }
+    },
+    {
+      "from": {
+        "module": 11,
+        "port": "out"
+      },
+      "to": {
+        "module": 13,
+        "port": "in_3"
+      }
+    },
+    {
+      "from": {
+        "module": 12,
+        "port": "out"
+      },
+      "to": {
+        "module": 13,
+        "port": "in_4"
+      }
+    },
+    {
+      "from": {
+        "module": 13,
+        "port": "left"
+      },
+      "to": {
+        "module": 14,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 13,
+        "port": "right"
+      },
+      "to": {
+        "module": 14,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 14,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 15,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 14,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 15,
+        "port": "r"
+      }
+    }
+  ]
+}
+

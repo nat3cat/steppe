@@ -66,6 +66,27 @@ On a module knob, cable `amount` is the movement at a signal value of one.
 Frequency uses octaves. Other knobs use their own units. A plugin parameter
 addressed as `fx_N.key` uses a fraction of its range and must support modulation.
 
+## Starting from stock
+
+Use `rack.preset.list` with `factory:true` for current examples.
+`rack.preset.load` joins the rack's existing I/O. **Bellwether** follows
+the transport. **Ink Wash** wants MIDI at Notes. **Copper & Pine** needs
+an audio send addressed to its In module. For your own patches, use
+`module.describe` to check the exact keys before wiring.
+
+- Clock a `walk` with `necklace.gate`, tune its pitch with `keyring`, and
+  pair that pitch with the walk's gate at `allocator.note` and
+  `allocator.clock`. The allocator keeps a separate pitch per release.
+  Capture its pitch, gate and velocity for an editable polyphonic part.
+- Send `capacitor.ac` to `tube.in`. Connect `tube.current` to `supply.load`
+  and `supply.rail` back to `tube.rail`. Multiple loads add at the input.
+  Inspect both the audio and the sag using `rack.probe`.
+- Every stock instance and factory setting uses the project rate.
+  Only set `oversample` on explicit request. For the `upsample` and
+  `downsample` pair, connect Dry directly and put only independent,
+  memoryless transforms between the Bus jacks. Enable both together.
+  At 4x each of up to four voices uses four adjacent channels.
+
 ## Timing and observation
 
 Modules run in dependency order on a 32-frame grid. Inside a feedback group

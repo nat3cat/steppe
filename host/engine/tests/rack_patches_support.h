@@ -17,6 +17,7 @@
 #include "supple/json/parse.h"
 #include "supple/json/write.h"
 #include "supple/rack/stock.h"
+#include "test_sets.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -25,7 +26,7 @@ namespace {
 
 const cmd::Origin origin{cmd::Origin::Type::Test, "patches", ""};
 
-constexpr double kCeilingDbfs = 1.0;   // no factory patch peaks above this
+constexpr double kCeilingDbfs = -3.0;  // sample and reconstructed peaks both leave headroom
 constexpr double kSilentDbfs = -50.0;  // one whose peak is below this is silent
 
 struct Fixture {
@@ -84,10 +85,12 @@ inline void playsUnderFullScale(const rack::FactoryPatch& p) {
     REQUIRE(loaded);
     CHECK(loaded->find("warnings") == nullptr);
     CHECK(loaded->find("installed") == nullptr);
+    bool selfPlaying = true;
     for (const auto& id : (*loaded)["modules"].asArray()) {
         const model::RackModule* m = f.app->head().modules.find(*model::Id::parse(id.asString()));
         REQUIRE(m != nullptr);
-        if (m->type == "com.suppleaudio.rack.in")
+        if (m->type == model::kInModule || m->type == model::kNotesModule) selfPlaying = false;
+        if (m->type == model::kInModule)
             f.run("route.add", R"({"from": "tr_2", "to": ")" + id.asString() + R"("})");
     }
     // In a fresh rack the patch keeps its layout, its Out (the rack's own) included.
@@ -113,10 +116,21 @@ inline void playsUnderFullScale(const rack::FactoryPatch& p) {
                 break;
             }
     }
-    json::Value report = f.run("analyze.track", R"({"track": "tr_1", "end_beat": 16})");
-    const double peak = report["loudness"]["sample_peak_dbfs"].asDouble();
-    CHECK_MESSAGE(peak <= kCeilingDbfs, name << " peaks at " << peak << " dBFS");
-    CHECK_MESSAGE(peak > kSilentDbfs, name << " is silent (" << peak << " dBFS)");
+    auto checkLevel = [&](int beats) {
+        CAPTURE(beats);
+        json::Value report = f.run(
+            "analyze.track",
+            json::writeCanonical(json::Value::object({{"track", "tr_1"}, {"end_beat", beats}})));
+        const double peak = report["loudness"]["sample_peak_dbfs"].asDouble();
+        CHECK_MESSAGE(peak > kSilentDbfs, name << " is silent (" << peak << " dBFS)");
+        CHECK_MESSAGE(peak <= kCeilingDbfs, name << " peaks at " << peak << " dBFS");
+        const double truePeak = report["loudness"]["true_peak_dbtp"].asDouble();
+        CHECK_MESSAGE(truePeak <= kCeilingDbfs, name << " peaks at " << truePeak << " dBTP");
+    };
+    checkLevel(16);
+    // The opening four bars do not exercise a full arrangement. Run past
+    // the return to the first cue of the longest factory score as well.
+    if (selfPlaying && engine::test::fullSet()) checkLevel(352);
 }
 
 }  // namespace

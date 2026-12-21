@@ -1,0 +1,336 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Second Nature",
+  "description": "Play a melody one note at a time and press Play. After You learns it and answers on a plate. Raise the mod wheel for longer quotations. Only the peaks of the string reach the room.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.notes",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 215.0,
+      "params": {
+        "voices": 1,
+        "mode": "mono_last"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.wire",
+      "version": "1.0.0",
+      "x": 167.0,
+      "y": 22.0,
+      "params": {
+        "tone": 9800.0,
+        "decay": 1650.0,
+        "hard": 72.0,
+        "pick": 18.0,
+        "pickup": 33.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.clipper",
+      "version": "1.0.0",
+      "x": 357.0,
+      "y": 24.0,
+      "params": {
+        "top": 0.23,
+        "bottom": -0.17,
+        "positive": 72.0,
+        "negative": 80.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.chamber",
+      "version": "1.0.0",
+      "label": "Peaks only",
+      "x": 684.0,
+      "y": 0.0,
+      "params": {
+        "mix": 100.0,
+        "decay": 3500.0,
+        "predelay": 33.0,
+        "air": 6300.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.afteryou",
+      "version": "1.0.0",
+      "x": 151.0,
+      "y": 433.0,
+      "params": {
+        "shift": 12,
+        "freedom": 5.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.allocator",
+      "version": "1.0.0",
+      "x": 549.0,
+      "y": 463.0,
+      "params": {
+        "length": 220.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.plates",
+      "version": "1.0.0",
+      "x": 713.0,
+      "y": 438.0,
+      "params": {
+        "decay": 1160.0,
+        "aspect": 1.67,
+        "stiff": 24.0,
+        "x": 32.0,
+        "y": 14.0,
+        "loss": 45.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.desk",
+      "version": "1.0.0",
+      "x": 995.0,
+      "y": 222.0,
+      "params": {
+        "level_1": 4.0,
+        "pan_1": -23.0,
+        "level_2": 1.0,
+        "level_3": 1.0,
+        "pan_2": -100.0,
+        "pan_3": 100.0,
+        "pan_4": -6.0,
+        "level_4": -6.0,
+        "master": 1.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1291.0,
+      "y": 310.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 1,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "retrigger"
+      },
+      "to": {
+        "module": 1,
+        "port": "pluck"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 1,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "out"
+      },
+      "to": {
+        "module": 2,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "peaks"
+      },
+      "to": {
+        "module": 3,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_1"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_2"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_3"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 4,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "retrigger"
+      },
+      "to": {
+        "module": 4,
+        "port": "write"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 4,
+        "port": "touch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "modwheel"
+      },
+      "to": {
+        "module": 4,
+        "port": "order"
+      },
+      "amount": 2.0
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 5,
+        "port": "note"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "gate"
+      },
+      "to": {
+        "module": 5,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 5,
+        "port": "level"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 6,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "gate"
+      },
+      "to": {
+        "module": 6,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 6,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_4"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "place"
+      },
+      "to": {
+        "module": 7,
+        "port": "pan_4"
+      },
+      "amount": 68.0
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "left"
+      },
+      "to": {
+        "module": 8,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "right"
+      },
+      "to": {
+        "module": 8,
+        "port": "r"
+      }
+    }
+  ]
+}
+

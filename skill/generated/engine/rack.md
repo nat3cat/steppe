@@ -131,7 +131,7 @@ Result:
     },
     "mo_3": {
       "x": 184,
-      "y": 115
+      "y": 92
     }
   }
 }
@@ -590,7 +590,9 @@ Result:
       "bend": 0.0
     },
     "mo_3": {
-      "out": 0.0
+      "out": 0.0,
+      "rest": 0.0,
+      "factor": 0.0
     }
   }
 }
@@ -888,7 +890,7 @@ Result:
 
 ```json
 {
-  "query": "Init Voice",
+  "query": "Ink Wash",
   "factory": true
 }
 
@@ -900,18 +902,19 @@ Result:
 {
   "presets": [
     {
-      "name": "Init Voice",
+      "name": "Ink Wash",
       "factory": true,
       "description": "<any>",
-      "modules": 6,
-      "cables": 9,
+      "modules": 7,
+      "cables": 13,
       "types": [
         "com.suppleaudio.rack.adsr",
         "com.suppleaudio.rack.filter",
         "com.suppleaudio.rack.notes",
         "com.suppleaudio.rack.out",
-        "com.suppleaudio.rack.vca",
-        "com.suppleaudio.rack.vco"
+        "com.suppleaudio.rack.panorama",
+        "com.suppleaudio.rack.table",
+        "com.suppleaudio.rack.vca"
       ]
     }
   ]

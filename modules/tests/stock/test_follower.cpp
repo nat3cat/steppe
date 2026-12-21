@@ -2,60 +2,48 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
-#include <cstdint>
 
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
-using supple::rack::test::ModuleHarness;
+using namespace supple::rack::test;
 
-namespace {
-
-// A 1 kHz sine at `amplitude` from 0.5 s to 1 s, silence around it.
-ModuleHarness::Signal burst(double amplitude) {
-    return [amplitude](int, std::int64_t n) {
-        return n >= 24000 && n < 48000 ? amplitude * std::sin(n * 2 * M_PI * 1000 / 48000) : 0.0;
-    };
+TEST_CASE("follower: Peak and RMS hear a sine differently on the same cable") {
+    ModuleHarness h(stock("follower"));
+    h.input("in", 2, [](int, std::int64_t n) { return n < 24000 ? sine(n, 1000, 0.5) : 0.0; });
+    h.modulate("detector", 2, [](int c, std::int64_t) { return c; }, 1);
+    h.run(48000);
+    CHECK(h.output("envelope")[23999] == doctest::Approx(0.5).epsilon(0.05));
+    CHECK(h.output("envelope", 1)[23999] == doctest::Approx(std::sqrt(0.125)).epsilon(0.02));
+    CHECK(h.output("envelope")[47999] < 0.02);
+    CHECK(h.output("inverted")[47999] + h.output("envelope")[47999] == doctest::Approx(1));
 }
 
-}  // namespace
-
-TEST_CASE("follower: the level of a sine, peak and RMS") {
-    ModuleHarness h(supple::rack::test::stock("follower"));
-    h.input("in", 1, burst(0.5));
-    h.run(72000);
-    CHECK(h.output("envelope")[40000] == doctest::Approx(0.5).epsilon(0.05));
-    CHECK(h.output("envelope")[23000] == 0.0);
-    CHECK(h.output("envelope")[71000] < 0.02);  // released: 150 ms a time constant
-
-    ModuleHarness r(supple::rack::test::stock("follower"));
-    r.set("detector", 1);
-    r.set("attack", 30);
-    r.set("release", 300);
-    r.input("in", 1, burst(0.5));
-    r.run(48000);
-    CHECK(r.output("envelope")[47000] == doctest::Approx(0.5 / std::sqrt(2.0)).epsilon(0.03));
-}
-
-TEST_CASE("follower: a gate above the threshold, an onset as it opens") {
-    ModuleHarness h(supple::rack::test::stock("follower"));
+TEST_CASE("follower: two thresholds keep a soft tail from chattering and Gain leaves onset alone") {
+    ModuleHarness h(stock("follower"), 44100);
     h.set("threshold", -12);
-    h.input("in", 1, burst(0.5));  // -6 dB
-    h.run(72000);
-    const auto& g = h.output("gate");
-    CHECK(g[23000] == 0.0);
-    CHECK(g[24500] == 1.0);
-    CHECK(g[47000] == 1.0);
-    CHECK(g[70000] == 0.0);
-    int onsets = 0;
-    const auto& o = h.output("onset");
-    for (std::size_t n = 1; n < o.size(); ++n) onsets += o[n] > 0.5 && o[n - 1] < 0.5;
-    CHECK(onsets == 1);
-
-    ModuleHarness q(supple::rack::test::stock("follower"));
-    q.set("threshold", -3);
-    q.input("in", 1, burst(0.5));
-    q.run(72000);
-    for (double x : q.output("gate")) REQUIRE(x == 0.0);
+    h.set("hysteresis", 6);
+    h.set("gain", 12);
+    h.set("attack", 0.1);
+    h.set("release", 1);
+    h.input("in", 1, [](int, std::int64_t n) {
+        if (n < 1000 || (n >= 2000 && n < 3000)) return 0.2;
+        if (n < 2000 || n >= 4000) return -0.5;
+        return 0.05;
+    });
+    h.run(5000);
+    const auto& gate = h.output("gate");
+    CHECK(gate[900] == 0);
+    CHECK(gate[1100] == 1);
+    CHECK(gate[2900] == 1);
+    CHECK(gate[3900] == 0);
+    CHECK(h.output("envelope")[1900] > 1);
+    CHECK(h.output("inverted")[1900] == 0);
+    const auto& onset = h.output("onset");
+    CHECK(rises(onset) == rises(gate));
+    CHECK(rises(onset).size() == 2);
+    CHECK(std::count(onset.begin(), onset.end(), 1.0) == 90);
 }

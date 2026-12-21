@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-20. Present capabilities, active limits, and open items for
+Updated 2026-12-21. Present capabilities, active limits, and open items for
 Steppe **0.7.3**. History lives in git, and contracts live in `docs/specs/`
 and `docs/decisions/`.
 
@@ -238,13 +238,16 @@ WASAPI/ASIO/WinMM, Win32).
   launcher clips and timeline takes with ghosts, degree editing, and
   `take.bake`.
 - **Modular racks & universal modulation** (`docs/specs/rack.md`, ADR-0062,
-  ADR-0064, ADR-0096). Per-track and standalone racks with stock DSP, MIDI,
+  ADR-0064, ADR-0096, ADR-0161). Per-track and standalone racks with stock DSP, MIDI,
   utility, and hosted CLAP/VST3 modules, rack window, and modulation from rack
   signals, LFOs, envelopes, or sidechains to strip, send, take FX, clip FX,
   and plug-in parameters. A Plugin module with `per_voice` plays each voice
   as its own CLAP note: pitch glides, pressure and per-note cables
   (`docs/specs/music-rack-voices.md`); its pressure inlet works by key
   without it.
+  The [stock library](modules/README.md) covers 152 modules in 15 families
+  and 25 rack patches. All oversampling is opt-in. The
+  [recipes](docs/guides/rack-recipes.md) include a four-part score.
   `rack.capture {link: true}` keeps the printed take, MIDI notes or a port's
   audio/CV samples, linked (ADR-0156): `rack.capture.links` reports stale,
   edited or missing links and what plays or reads each take, and only an

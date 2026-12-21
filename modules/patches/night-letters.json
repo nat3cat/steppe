@@ -1,0 +1,304 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Night Letters",
+  "description": "Press Play and feed in a melody one note at a time. The album reads the last eight notes from both ends. Use the mod wheel to freeze a phrase.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.notes",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 122.0,
+      "params": {
+        "voices": 1,
+        "mode": "mono_last"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.pulsebank",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 497.0,
+      "params": {
+        "steps": 3,
+        "width": 46.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.memory",
+      "version": "1.0.0",
+      "x": 146.0,
+      "y": 44.0,
+      "params": {
+        "order": "fold",
+        "transpose": 12
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.wire",
+      "version": "1.0.0",
+      "x": 564.0,
+      "y": 0.0,
+      "params": {
+        "tone": 4100.0,
+        "stiff": 2.0,
+        "hard": 22.0,
+        "pick": 36.0,
+        "pickup": 47.0,
+        "decay": 1610.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.allocator",
+      "version": "1.0.0",
+      "label": "Replies",
+      "x": 564.0,
+      "y": 387.0,
+      "params": {
+        "voices": 3,
+        "length": 162.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.plates",
+      "version": "1.0.0",
+      "x": 710.0,
+      "y": 387.0,
+      "params": {
+        "stiff": 76.0,
+        "decay": 2400.0,
+        "x": 25.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.desk",
+      "version": "1.0.0",
+      "x": 1000.0,
+      "y": 222.0,
+      "params": {
+        "pan_1": -34.0,
+        "pan_2": 43.0,
+        "level_2": -4.0,
+        "master": -3.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.chamber",
+      "version": "1.0.0",
+      "x": 1296.0,
+      "y": 205.0,
+      "params": {
+        "mix": 32.0,
+        "decay": 2960.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1442.0,
+      "y": 370.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 2,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "retrigger"
+      },
+      "to": {
+        "module": 2,
+        "port": "write"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 2,
+        "port": "touch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "modwheel"
+      },
+      "to": {
+        "module": 2,
+        "port": "freeze"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 3,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 3,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "retrigger"
+      },
+      "to": {
+        "module": 3,
+        "port": "pluck"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "gate"
+      },
+      "to": {
+        "module": 2,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 4,
+        "port": "note"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 4,
+        "port": "level"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "gate"
+      },
+      "to": {
+        "module": 4,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 5,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 5,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "gate"
+      },
+      "to": {
+        "module": 5,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_1"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "far"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_2"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "left"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "right"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 8,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 8,
+        "port": "r"
+      }
+    }
+  ]
+}
+

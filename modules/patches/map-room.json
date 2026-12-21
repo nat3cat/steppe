@@ -1,0 +1,284 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Map Room",
+  "description": "Send audio and drag the source inside Wall Taps. Four reflections scatter across two recirculating paths. Return controls the length of the tail.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.in",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 130.0
+    },
+    {
+      "type": "com.suppleaudio.rack.taps",
+      "version": "1.0.0",
+      "x": 130.0,
+      "y": 0.0,
+      "params": {
+        "width": 10.0,
+        "depth": 14.0,
+        "pan": -34.0,
+        "reach": 57.0,
+        "tone": 6800.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.scatter",
+      "version": "1.0.0",
+      "x": 420.0,
+      "y": 30.0,
+      "params": {
+        "pair": 33.0,
+        "across": 38.0,
+        "twist": 34.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.feedback",
+      "version": "1.0.0",
+      "x": 670.0,
+      "y": 0.0,
+      "params": {
+        "amount": 76.0,
+        "ceiling": -9.0,
+        "release": 110.0,
+        "cut": 53.0,
+        "trip": 448.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.diffuser",
+      "version": "1.0.0",
+      "label": "West",
+      "x": 670.0,
+      "y": 281.0,
+      "params": {
+        "size": 103.0,
+        "density": 69.0,
+        "drift": 0.15,
+        "speed": 0.44
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.diffuser",
+      "version": "1.0.0",
+      "label": "East",
+      "x": 816.0,
+      "y": 281.0,
+      "params": {
+        "size": 152.0,
+        "density": 63.0,
+        "drift": 0.21,
+        "speed": 0.38
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.blend",
+      "version": "1.0.0",
+      "x": 950.0,
+      "y": 17.0,
+      "params": {
+        "position": 52.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.stereo",
+      "version": "1.0.0",
+      "x": 1096.0,
+      "y": 44.0,
+      "params": {
+        "trim": -4.0,
+        "width": 132.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1242.0,
+      "y": 138.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "l"
+      },
+      "to": {
+        "module": 1,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "left"
+      },
+      "to": {
+        "module": 2,
+        "port": "in_1"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "right"
+      },
+      "to": {
+        "module": 2,
+        "port": "in_2"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "front"
+      },
+      "to": {
+        "module": 3,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "rear"
+      },
+      "to": {
+        "module": 3,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 4,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 5,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 2,
+        "port": "in_3"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 2,
+        "port": "in_4"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "out_3"
+      },
+      "to": {
+        "module": 3,
+        "port": "loop_l"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "out_4"
+      },
+      "to": {
+        "module": 3,
+        "port": "loop_r"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "direct"
+      },
+      "to": {
+        "module": 6,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "out_1"
+      },
+      "to": {
+        "module": 6,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "out_2"
+      },
+      "to": {
+        "module": 6,
+        "port": "right_b"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "left"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "right"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "left"
+      },
+      "to": {
+        "module": 8,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "right"
+      },
+      "to": {
+        "module": 8,
+        "port": "r"
+      }
+    }
+  ]
+}
+

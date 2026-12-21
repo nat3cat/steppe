@@ -1,0 +1,248 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Willow Choir",
+  "description": "Play a solo line with overlapping notes. Five reeds bend into each pitch together. Move the pad to change breath and tuning.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.notes",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 0.0,
+      "params": {
+        "voices": 1,
+        "mode": "mono_last"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.glide",
+      "version": "1.0.0",
+      "x": 146.0,
+      "y": 27.0,
+      "params": {
+        "rise": 38.0,
+        "fall": 47.0,
+        "ease": 72.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.fan",
+      "version": "1.0.0",
+      "x": 292.0,
+      "y": 0.0,
+      "params": {
+        "voices": 5,
+        "drift": 5.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.vectorpad",
+      "version": "1.0.0",
+      "x": 124.0,
+      "y": 375.0,
+      "params": {
+        "glide": 65.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.reeds",
+      "version": "1.0.0",
+      "x": 438.0,
+      "y": 0.0,
+      "params": {
+        "pressure": 53.0,
+        "opening": 71.0,
+        "tone": 2400.0,
+        "air": 3.0,
+        "loss": 19.0,
+        "attack": 19.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.flock",
+      "version": "1.0.0",
+      "x": 402.0,
+      "y": 387.0,
+      "params": {
+        "voices": 5,
+        "rate": 4.7,
+        "drift": 8.0,
+        "pull": 31.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.panorama",
+      "version": "1.0.0",
+      "x": 628.0,
+      "y": 15.0,
+      "params": {
+        "spread": 83.0,
+        "level": 5.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.chamber",
+      "version": "1.0.0",
+      "x": 882.0,
+      "y": 132.0,
+      "params": {
+        "size": 118.0,
+        "mix": 37.0,
+        "decay": 3040.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1028.0,
+      "y": 256.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 1,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "out"
+      },
+      "to": {
+        "module": 2,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "x"
+      },
+      "to": {
+        "module": 2,
+        "port": "drift"
+      },
+      "amount": 5.0
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "y"
+      },
+      "to": {
+        "module": 4,
+        "port": "air"
+      },
+      "amount": 19.0
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "y"
+      },
+      "to": {
+        "module": 4,
+        "port": "pressure"
+      },
+      "amount": 12.0
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 4,
+        "port": "opening"
+      },
+      "amount": 11.0
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "gate"
+      },
+      "to": {
+        "module": 4,
+        "port": "gate"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "notes"
+      },
+      "to": {
+        "module": 4,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 4,
+        "port": "tune"
+      },
+      "amount": 0.055
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 6,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "left"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "right"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 8,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 8,
+        "port": "r"
+      }
+    }
+  ]
+}
+

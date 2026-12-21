@@ -2,105 +2,118 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-// A multimode state-variable filter, poly: low, band, high and notch outputs
-// at once (12 dB/oct), and a steeper 24 dB/oct low pass. The cutoff is a knob
-// in Hz that the Pitch input moves 1 per octave (keyboard tracking) and the FM
-// input by FM Depth's octaves (an envelope's sweep, or audio-rate FM).
-// Resonance rises to self-oscillation near the top of its travel: the filter
-// then sings a sine at its cutoff, which the Pitch input plays. Drive
-// saturates the input first, gently at its lowest, a fuzz at its highest.
-//
-// The core is a trapezoidal state-variable filter, whose coefficients may move
-// every sample without clicks or blowing up. Its damping grows with the band
-// output's level, which holds self-oscillation steady at the same level at
-// any cutoff and rounds loud resonances, as an analog filter's would.
-// The 24 dB output follows the resonant low pass with a second, gentle stage
-// at the same cutoff.
+double finiteSample(double x) { return isFinite(x) ? x : 0.0; }
 
-struct Svf {
-    double s1 = 0.0, s2 = 0.0;  // the integrators' states
-    double low = 0.0, band = 0.0;
-    double damping = 2.0;  // the k the last sample used
-    double power = 0.0;    // the band output's power, over ~5 ms
+// Rotate the two stored coordinates around the input. A half-angle
+// projection gives the band signal at the centre of the sample. With zero
+// loss this is a rigid rotation even when the angle changes every frame.
+struct Rotor {
+    double u = 0.0, v = 0.0;
+    double lp = 0.0, bp = 0.0;
 
-    // One sample at g = tan(pi fc / fs) and damping k (2 / Q); `hold` adds
-    // damping as the band output's power grows (smoothed by `follow`, a
-    // one-pole's coefficient), which holds self-oscillation (k < 0) at a peak
-    // of sqrt(-2 k / hold) at any cutoff.
-    void run(double x, double g, double k0, double hold, double follow) {
-        const double k = k0 + hold * power;
-        damping = k;
-        const double a1 = 1.0 / (1.0 + g * (g + k));
-        const double a2 = g * a1;
-        const double a3 = g * a2;
-        const double v3 = x - s2;
-        band = a1 * s1 + a2 * v3;
-        low = s2 + a2 * s1 + a3 * v3;
-        s1 = 2.0 * band - s1;
-        s2 = 2.0 * low - s2;
-        power = band * band + follow * (power - band * band);
+    void tick(double x, double s, double c, double loss) {
+        const double projection = (c * u + s * (x - v)) / (1.0 + loss * s * c);
+        bp = c * projection;
+        lp = v + s * projection;
+        u = 2.0 * bp - u;
+        v += 2.0 * s * projection;
+
+        // Bound stored energy under hard sync-like FM or sustained excitation.
+        const double energy = u * u + v * v;
+        if (energy > 4.0) {
+            const double scale = 2.0 / sqrt(energy);
+            u *= scale;
+            v *= scale;
+        }
     }
 };
 
-struct Stages {
-    Svf main, steep;
-};
-
 struct Filter : Module {
-    static constexpr ModuleInfo info = {
-        .name = "Filter",
-        .id = "com.suppleaudio.rack.filter",
-        .vendor = "Supple Audio",
-        .description =
-            "A multimode state-variable filter: low, band, high, notch and a 24 dB "
-            "low pass at once.",
-        .tags = {"filter", "poly"}};
+    static constexpr ModuleInfo info = {.name = "Filter",
+                                        .id = "com.suppleaudio.rack.filter",
+                                        .vendor = "Supple Audio",
+                                        .description =
+                                            "Sweep from low-pass through band-pass and high-pass "
+                                            "to notch, or play a sine at cutoff.",
+                                        .tags = {"filter", "resonance", "multimode", "fm"}};
 
     Param cutoff = frequency("Cutoff", 20, 20000, 1000)
-                       .help("Where the filter turns; the Pitch input moves it 1 per octave.");
-    Param resonance =
-        percent("Resonance", 30)
-            .help("The peak at the cutoff; past about 97 the filter sings a sine of its own.");
-    Param drive =
-        percent("Drive", 0).help("Saturates the input: clean at 0, warm at 30, a fuzz at 100.");
+                       .smoothed(4)
+                       .help("Corner in Hz at zero Pitch and FM. Set to 261.63 Hz for C4.");
+    Param resonance = percent("Resonance", 30)
+                          .smoothed(4)
+                          .help("Raises the peak at Cutoff. Above 97% a sine sustains on its own.");
+    Param drive = percent("Drive", 0)
+                      .smoothed(5)
+                      .help("Rounds the input before filtering. Zero keeps it clean.");
     Param fmDepth = octaves("FM Depth", -8, 8, 2)
-                        .help("How far the FM input moves the cutoff, in octaves at a CV of 1.");
+                        .smoothed(4)
+                        .help("Cutoff change in octaves when FM reaches 1. Negative reverses it.");
+    Param shape = percent("Scan", 0).smoothed(5).help(
+        "Fade from Low through Band and High to Notch on the Scan output.");
 
-    Input in = audioIn("In").help("What it filters.");
-    Input pitch = pitchIn("Pitch").help(
-        "Moves the cutoff 1 per octave: patch the keyboard's pitch to track it.");
-    Input fm = cvIn("FM").help("Moves the cutoff by FM Depth's octaves: an envelope or an LFO.");
+    Input in = audioIn("In").help("Audio to filter or a short pulse to set it ringing.");
+    Input pitch = pitchIn("Pitch").help("One octave per unit relative to Cutoff.");
+    Input fm = cvIn("FM").help("Envelope, LFO or audio for cutoff sweeps set by FM Depth.");
 
-    Output low = audioOut("Low").help("The low pass, 12 dB per octave.");
-    Output band = audioOut("Band").help("The band pass around the cutoff.");
-    Output high = audioOut("High").help("The high pass, 12 dB per octave.");
-    Output notch = audioOut("Notch").help("Everything but the cutoff.");
-    Output low24 = audioOut("Low 24").withKey("low24").help(
-        "The low pass, 24 dB per octave: darker and steeper.");
+    Output low = audioOut("Low").help("Low pass falling 12 dB per octave.");
+    Output band = audioOut("Band").help("The resonant band around Cutoff.");
+    Output high = audioOut("High").help("High pass falling 12 dB per octave.");
+    Output notch = audioOut("Notch").help("Low and High together with a null at Cutoff.");
+    Output low24 =
+        audioOut("Low 24").withKey("low24").help("Steeper low pass at 24 dB per octave.");
+    Output scan = audioOut("Scan").help("The blend of Low, Band, High and Notch set by Scan.");
 
-    Array<Stages, 16> state;
+    Array<Rotor, 16> main, steep;
 
     void process(int frames) {
         const double sr = sampleRate();
-        const double top = 0.45 * sr;
-        const double follow = exp(-1.0 / (0.005 * sr));
+        const double settle = 1.0 - exp(-1.0 / (0.012 * sr));
         for (int c = 0; c < channels(); ++c) {
-            Stages& s = state[c];
+            Rotor& a = main[c];
+            Rotor& b = steep[c];
             for (int i = 0; i < frames; ++i) {
-                const double oct = pitch[c][i] + fmDepth.at(i, c) * fm[c][i];
-                const double hz = clamp(cutoff.at(i, c) * exp2(clamp(oct, -20.0, 20.0)), 8.0, top);
-                const double g = tan(pi * hz / sr);
-                const double k = 2.0 - 2.05 * clamp(resonance.at(i, c), 0.0, 1.0);
-                const double gain = 0.25 * dbToGain(36.0 * clamp(drive.at(i, c), 0.0, 1.0));
-                const double x = tanh(gain * in[c][i]) / min(gain, 1.0);
-                s.main.run(x, g, k, 0.2, follow);
-                s.steep.run(s.main.low, g, 1.41421356, 0.0, 0.0);
-                low[c][i] = s.main.low;
-                band[c][i] = s.main.band;
-                high[c][i] = x - s.main.damping * s.main.band - s.main.low;
-                notch[c][i] = x - s.main.damping * s.main.band;
-                low24[c][i] = s.steep.low;
+                const double shift =
+                    finiteSample(pitch[c][i]) + finiteSample(fm[c][i]) * fmDepth.at(i, c);
+                const double hz = cutoff.at(i, c) * exp2(clamp(shift, -16.0, 16.0));
+                const double angle = pi * clamp(hz / sr, 8.0 / sr, 0.45);
+                const double s = sin(angle), co = cos(angle);
+                const double r = resonance.at(i, c);
+                const double loss = 2.0 * max(0.0, 1.0 - r / 0.97);
+                const double d = drive.at(i, c);
+                const double k = 18.0 * d * d;
+                const double dry = finiteSample(in[c][i]);
+                const double x = dry * sqrt((1.0 + k * k) / (1.0 + k * k * dry * dry));
+                if (r > 0.97) {
+                    // A radial gain keeps a free-running sine in tune. Seed only
+                    // a resting core, without adding a continuous tuning bias.
+                    const double sustain = (r - 0.97) / 0.03;
+                    if (a.u == 0.0 && a.v == 0.0) a.u = 0.001 * sustain;
+                    const double level = (a.u * a.u + a.v * a.v) / 0.49;
+                    const double scale = 1.0 + settle * (sustain - level);
+                    a.u *= scale;
+                    a.v *= scale;
+                }
+                a.tick(x, s, co, loss);
+                b.tick(a.lp, s, co, 1.4142135623730951);
+                const double reject = x - loss * a.bp;
+                const double hp = reject - a.lp;
+                low[c][i] = a.lp;
+                band[c][i] = a.bp;
+                high[c][i] = hp;
+                notch[c][i] = reject;
+                low24[c][i] = b.lp;
+                const double t = 3.0 * shape.at(i, c);
+                scan[c][i] = t < 1.0   ? lerp(a.lp, a.bp, t)
+                             : t < 2.0 ? lerp(a.bp, hp, t - 1.0)
+                                       : lerp(hp, reject, t - 2.0);
             }
         }
+    }
+
+    void factoryPatches(Patches& p) {
+        p.add("Round bass").set(cutoff, 420).set(resonance, 24).set(fmDepth, 4);
+        p.add("Reed").set(cutoff, 1750).set(resonance, 58).set(shape, 33);
+        p.add("Glass edge").set(cutoff, 3200).set(resonance, 42).set(shape, 74);
     }
 };

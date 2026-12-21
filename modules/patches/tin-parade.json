@@ -1,0 +1,457 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Tin Parade",
+  "description": "Play six drums on the white keys C3 to A3. Click a Drum Map pad after playing a note to move it. Other keys play tuned metal.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.notes",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 275.0,
+      "params": {
+        "voices": 6
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.keysplit",
+      "version": "1.0.0",
+      "x": 146.0,
+      "y": 337.0,
+      "params": {
+        "key_a": 48,
+        "key_b": 50,
+        "key_c": 52,
+        "key_d": 53,
+        "key_e": 55,
+        "key_f": 57
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.impact",
+      "version": "1.0.0",
+      "x": 494.0,
+      "y": 0.0,
+      "params": {
+        "base": 52.0,
+        "sweep": 32.0,
+        "decay": 690.0,
+        "snap": 21.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.membrane",
+      "version": "1.0.0",
+      "label": "Wires",
+      "x": 640.0,
+      "y": 0.0,
+      "params": {
+        "tune": -6.0,
+        "lower": 0.0,
+        "wires": 53.0,
+        "air": 72.0,
+        "decay": 650.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.strike",
+      "version": "1.0.0",
+      "label": "Closed hat",
+      "x": 830.0,
+      "y": 0.0,
+      "params": {
+        "length": 0.3,
+        "decay": 53.0,
+        "color": 13300.0,
+        "mix": 93.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.strike",
+      "version": "1.0.0",
+      "label": "Open hat",
+      "x": 976.0,
+      "y": 0.0,
+      "params": {
+        "length": 0.3,
+        "decay": 538.0,
+        "color": 13300.0,
+        "mix": 98.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.membrane",
+      "version": "1.0.0",
+      "label": "Tom",
+      "x": 494.0,
+      "y": 433.0,
+      "params": {
+        "tune": -13.0,
+        "lower": 3.0,
+        "wires": 0.0,
+        "decay": 910.0,
+        "radius": 14.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.impact",
+      "version": "1.0.0",
+      "label": "Wood",
+      "x": 684.0,
+      "y": 433.0,
+      "params": {
+        "base": 410.0,
+        "sweep": 16.0,
+        "fall": 28.0,
+        "decay": 193.0,
+        "start": 63.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.plates",
+      "version": "1.0.0",
+      "x": 830.0,
+      "y": 479.0,
+      "params": {
+        "stiff": 93.0,
+        "decay": 750.0,
+        "loss": 55.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.desk",
+      "version": "1.0.0",
+      "x": 1122.0,
+      "y": 222.0,
+      "params": {
+        "level_1": -2.0,
+        "level_2": 1.0,
+        "level_3": -7.0,
+        "level_4": -2.0,
+        "pan_2": -12.0,
+        "pan_3": 29.0,
+        "pan_4": -32.0,
+        "master": -13.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.chamber",
+      "version": "1.0.0",
+      "x": 1418.0,
+      "y": 138.0,
+      "params": {
+        "size": 56.0,
+        "decay": 960.0,
+        "mix": 19.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1564.0,
+      "y": 297.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 1,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "gate"
+      },
+      "to": {
+        "module": 1,
+        "port": "gate"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 1,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "hit_1"
+      },
+      "to": {
+        "module": 2,
+        "port": "trigger"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "level_1"
+      },
+      "to": {
+        "module": 2,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "hit_2"
+      },
+      "to": {
+        "module": 3,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "level_2"
+      },
+      "to": {
+        "module": 3,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "hit_3"
+      },
+      "to": {
+        "module": 4,
+        "port": "trigger"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "hit_3"
+      },
+      "to": {
+        "module": 5,
+        "port": "choke"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "level_3"
+      },
+      "to": {
+        "module": 4,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "hit_4"
+      },
+      "to": {
+        "module": 5,
+        "port": "trigger"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "level_4"
+      },
+      "to": {
+        "module": 5,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "hit_5"
+      },
+      "to": {
+        "module": 6,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "level_5"
+      },
+      "to": {
+        "module": 6,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "hit_6"
+      },
+      "to": {
+        "module": 7,
+        "port": "trigger"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "level_6"
+      },
+      "to": {
+        "module": 7,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "spare"
+      },
+      "to": {
+        "module": 8,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 8,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 8,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "out"
+      },
+      "to": {
+        "module": 9,
+        "port": "in_1"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out"
+      },
+      "to": {
+        "module": 9,
+        "port": "in_2"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 9,
+        "port": "in_3"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 9,
+        "port": "in_3"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out"
+      },
+      "to": {
+        "module": 9,
+        "port": "in_4"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "out"
+      },
+      "to": {
+        "module": 9,
+        "port": "in_4"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "out"
+      },
+      "to": {
+        "module": 9,
+        "port": "in_4"
+      }
+    },
+    {
+      "from": {
+        "module": 9,
+        "port": "left"
+      },
+      "to": {
+        "module": 10,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 9,
+        "port": "right"
+      },
+      "to": {
+        "module": 10,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 10,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 11,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 10,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 11,
+        "port": "r"
+      }
+    }
+  ]
+}
+

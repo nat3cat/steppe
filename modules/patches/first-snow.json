@@ -1,0 +1,209 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "First Snow",
+  "description": "Send audio. Play the song to change the chord the grains trace. Turn up Repeat in Spectral Trail for a longer haze.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.in",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 64.0
+    },
+    {
+      "type": "com.suppleaudio.rack.blur",
+      "version": "1.0.0",
+      "x": 130.0,
+      "y": 0.0,
+      "params": {
+        "order": "out",
+        "spread": 278.0,
+        "bands": 10,
+        "feedback": 43.0,
+        "mix": 46.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.necklace",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 429.0,
+      "params": {
+        "steps": 24,
+        "hits": 2,
+        "turn": 7
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.pivot",
+      "version": "1.0.0",
+      "x": 322.0,
+      "y": 429.0,
+      "params": {
+        "length": 1200.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.grain",
+      "version": "1.0.0",
+      "x": 476.0,
+      "y": 0.0,
+      "params": {
+        "tune": -12.0,
+        "rate": 29.0,
+        "size": 107.0,
+        "spray": 138.0,
+        "width": 95.0,
+        "reverse": 47.0,
+        "drift": 17.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.blend",
+      "version": "1.0.0",
+      "x": 758.0,
+      "y": 109.0,
+      "params": {
+        "position": 91.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.stereo",
+      "version": "1.0.0",
+      "x": 904.0,
+      "y": 126.0,
+      "params": {
+        "width": 135.0,
+        "trim": 2.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1050.0,
+      "y": 256.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "l"
+      },
+      "to": {
+        "module": 1,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "out"
+      },
+      "to": {
+        "module": 4,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "gate"
+      },
+      "to": {
+        "module": 3,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "accent"
+      },
+      "to": {
+        "module": 3,
+        "port": "exchange"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 4,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "dry"
+      },
+      "to": {
+        "module": 5,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 5,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 5,
+        "port": "right_b"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "left"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "right"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "left"
+      },
+      "to": {
+        "module": 7,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "right"
+      },
+      "to": {
+        "module": 7,
+        "port": "r"
+      }
+    }
+  ]
+}
+

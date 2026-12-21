@@ -1,0 +1,183 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Split Rail",
+  "description": "Send audio to a three-band drive. Draw the middle band’s response, fold the highs and leave the lows alone. The two 4x switches start off.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.in",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 122.0
+    },
+    {
+      "type": "com.suppleaudio.rack.crossover",
+      "version": "1.0.0",
+      "x": 130.0,
+      "y": 85.0,
+      "params": {
+        "low_cut": 155.0,
+        "high_cut": 2900.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.upsample",
+      "version": "1.0.0",
+      "x": 276.0,
+      "y": 150.0
+    },
+    {
+      "type": "com.suppleaudio.rack.curve",
+      "version": "1.0.0",
+      "x": 444.0,
+      "y": 0.0,
+      "params": {
+        "drive": 5.0,
+        "p2": -0.76,
+        "p3": -0.32,
+        "p5": 0.62,
+        "p6": 0.78,
+        "p7": 0.85
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.downsample",
+      "version": "1.0.0",
+      "x": 822.0,
+      "y": 100.0,
+      "params": {
+        "mix": 82.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.folder",
+      "version": "1.0.0",
+      "x": 455.0,
+      "y": 357.0,
+      "params": {
+        "folds": 2.1,
+        "bias": 6.0,
+        "roundness": 83.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.desk",
+      "version": "1.0.0",
+      "x": 990.0,
+      "y": 176.0,
+      "params": {
+        "level_2": -3.0,
+        "level_3": -12.0,
+        "master": -7.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1286.0,
+      "y": 287.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "l"
+      },
+      "to": {
+        "module": 1,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "low"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_1"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "mid"
+      },
+      "to": {
+        "module": 2,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "bus"
+      },
+      "to": {
+        "module": 3,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "dry"
+      },
+      "to": {
+        "module": 4,
+        "port": "dry"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out"
+      },
+      "to": {
+        "module": 4,
+        "port": "bus"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_2"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "high"
+      },
+      "to": {
+        "module": 5,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_3"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "mono"
+      },
+      "to": {
+        "module": 7,
+        "port": "l"
+      }
+    }
+  ]
+}
+

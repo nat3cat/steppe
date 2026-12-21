@@ -85,7 +85,7 @@ on its source.
 
 ## Tests
 
-`host/engine/tests/test_music_rack.cpp` loads the Init Voice factory
+`host/engine/tests/test_music_rack.cpp` loads the Ink Wash factory
 patch, saves it as a user rack preset and loads that into a fresh rack,
 then covers each wiring, the single undo step, save and reopen with equal
 analysis, a revision that keeps a hand edit and a control, the refusals,

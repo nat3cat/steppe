@@ -1,0 +1,346 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Bellwether",
+  "description": "Press Play. A four-note tune calls in a bass drum, its mirror taps a rim and its reversal strikes a bell. Change the cards in Motif Book.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.motifs",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 0.0,
+      "params": {
+        "card_2": "lift",
+        "card_3": "mirror",
+        "card_5": "echo",
+        "card_6": "fall",
+        "card_7": "mirror"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.phrasewatch",
+      "version": "1.0.0",
+      "x": 36.0,
+      "y": 427.0
+    },
+    {
+      "type": "com.suppleaudio.rack.allocator",
+      "version": "1.0.0",
+      "x": 450.0,
+      "y": 39.0,
+      "params": {
+        "length": 250.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.wire",
+      "version": "1.0.0",
+      "x": 596.0,
+      "y": 22.0,
+      "params": {
+        "tone": 5700.0,
+        "pick": 32.0,
+        "hard": 28.0,
+        "decay": 1670.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.impact",
+      "version": "1.0.0",
+      "label": "Theme",
+      "x": 450.0,
+      "y": 427.0,
+      "params": {
+        "base": 65.4064,
+        "sweep": 22.0,
+        "fall": 35.0,
+        "decay": 1160.0,
+        "snap": 15.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.membrane",
+      "version": "1.0.0",
+      "label": "Mirror",
+      "x": 596.0,
+      "y": 427.0,
+      "params": {
+        "tune": 5.0,
+        "radius": 71.0,
+        "flex": 0.0,
+        "wires": 7.0,
+        "decay": 405.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.plates",
+      "version": "1.0.0",
+      "label": "Backwards",
+      "x": 786.0,
+      "y": 427.0,
+      "params": {
+        "tune": 12.0,
+        "decay": 3090.0,
+        "loss": 29.0,
+        "aspect": 1.779,
+        "stiff": 68.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.desk",
+      "version": "1.0.0",
+      "x": 786.0,
+      "y": 40.0,
+      "params": {
+        "pan_1": -19.0,
+        "pan_3": -56.0,
+        "pan_4": 55.0,
+        "level_1": 3.0,
+        "level_2": -4.0,
+        "level_3": -11.0,
+        "level_4": -6.0,
+        "master": -3.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.chamber",
+      "version": "1.0.0",
+      "x": 1082.0,
+      "y": 20.0,
+      "params": {
+        "size": 156.0,
+        "mix": 28.0,
+        "decay": 3810.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1228.0,
+      "y": 115.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 2,
+        "port": "note"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "gate"
+      },
+      "to": {
+        "module": 2,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 2,
+        "port": "level"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 1,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "gate"
+      },
+      "to": {
+        "module": 1,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 1,
+        "port": "touch"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 3,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "gate"
+      },
+      "to": {
+        "module": 3,
+        "port": "pluck"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 3,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "progress"
+      },
+      "to": {
+        "module": 3,
+        "port": "hard"
+      },
+      "amount": 51.0
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 4,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "gate"
+      },
+      "to": {
+        "module": 4,
+        "port": "trigger"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "mirror"
+      },
+      "to": {
+        "module": 5,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "back"
+      },
+      "to": {
+        "module": 6,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_1"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_2"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_3"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_4"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "left"
+      },
+      "to": {
+        "module": 8,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "right"
+      },
+      "to": {
+        "module": 8,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 9,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 9,
+        "port": "r"
+      }
+    }
+  ]
+}
+

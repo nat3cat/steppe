@@ -1,0 +1,227 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Pressure Test",
+  "description": "Send stereo audio. Drag the compressor threshold in Gain Map, then compare the input and output on the scope. Link ties both channels together.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.in",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 176.0
+    },
+    {
+      "type": "com.suppleaudio.rack.pack",
+      "version": "1.0.0",
+      "x": 130.0,
+      "y": 137.0
+    },
+    {
+      "type": "com.suppleaudio.rack.follower",
+      "version": "1.0.0",
+      "x": 356.0,
+      "y": 0.0,
+      "params": {
+        "attack": 0.8,
+        "release": 29.0,
+        "detector": "rms"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.dynamics",
+      "version": "1.0.0",
+      "x": 626.0,
+      "y": 0.0,
+      "params": {
+        "threshold": -21.0,
+        "ratio": 3.3,
+        "knee": 9.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.gaincell",
+      "version": "1.0.0",
+      "x": 900.0,
+      "y": 31.0,
+      "params": {
+        "attack": 3.5,
+        "release": 140.0,
+        "hold": 8.0,
+        "link": 100.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.head",
+      "version": "1.0.0",
+      "x": 356.0,
+      "y": 364.0,
+      "params": {
+        "samples": 0.0,
+        "time": 3.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.vca",
+      "version": "1.0.0",
+      "x": 798.0,
+      "y": 404.0,
+      "params": {
+        "response": "linear",
+        "level": -1.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.monitor",
+      "version": "1.0.0",
+      "x": 944.0,
+      "y": 373.0,
+      "params": {
+        "time": 210.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.unpack",
+      "version": "1.0.0",
+      "x": 1228.0,
+      "y": 407.0
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1454.0,
+      "y": 446.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "l"
+      },
+      "to": {
+        "module": 1,
+        "port": "in_1"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "r"
+      },
+      "to": {
+        "module": 1,
+        "port": "in_2"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "out"
+      },
+      "to": {
+        "module": 2,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "envelope"
+      },
+      "to": {
+        "module": 3,
+        "port": "level"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "compress"
+      },
+      "to": {
+        "module": 4,
+        "port": "target"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "out"
+      },
+      "to": {
+        "module": 5,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 6,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "gain"
+      },
+      "to": {
+        "module": 6,
+        "port": "cv"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "y"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "out"
+      },
+      "to": {
+        "module": 8,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "out_1"
+      },
+      "to": {
+        "module": 9,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "out_2"
+      },
+      "to": {
+        "module": 9,
+        "port": "r"
+      }
+    }
+  ]
+}
+

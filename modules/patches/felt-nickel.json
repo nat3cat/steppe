@@ -1,0 +1,311 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Felt & Nickel",
+  "description": "Play lightly for soft electric piano chords. Dig in for a metallic attack, then raise the mod wheel to sustain the bite.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.notes",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 181.0
+    },
+    {
+      "type": "com.suppleaudio.rack.adsr",
+      "version": "1.0.0",
+      "label": "Hammer",
+      "x": 146.0,
+      "y": 0.0,
+      "params": {
+        "attack": 1.5,
+        "decay": 325.0,
+        "sustain": 6.0,
+        "release": 65.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.adsr",
+      "version": "1.0.0",
+      "label": "Tine",
+      "x": 146.0,
+      "y": 369.0,
+      "params": {
+        "attack": 3.0,
+        "decay": 2350.0,
+        "decay_curve": 58.0,
+        "sustain": 17.0,
+        "release": 370.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.fm",
+      "version": "1.0.0",
+      "label": "Contact",
+      "x": 452.0,
+      "y": 0.0,
+      "params": {
+        "times": 7,
+        "divide": 2,
+        "fine": 2.8,
+        "feedback": 18.0,
+        "level": 74.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.fm",
+      "version": "1.0.0",
+      "label": "Body",
+      "x": 452.0,
+      "y": 387.0,
+      "params": {
+        "index": 2.6,
+        "feedback": 9.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.pickup",
+      "version": "1.0.0",
+      "x": 642.0,
+      "y": 408.0,
+      "params": {
+        "coil": 1.2,
+        "cable": 675.0,
+        "pot": 500.0,
+        "volume": 95.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.lfo",
+      "version": "1.0.0",
+      "x": 642.0,
+      "y": 0.0,
+      "params": {
+        "rate": 4.3
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.panorama",
+      "version": "1.0.0",
+      "x": 924.0,
+      "y": 405.0,
+      "params": {
+        "spread": 24.0,
+        "level": 6.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.echo",
+      "version": "1.0.0",
+      "x": 1178.0,
+      "y": 284.0,
+      "params": {
+        "time": 18.0,
+        "skew": -18.0,
+        "motion": 2.4,
+        "rate": 0.61,
+        "feedback": 8.0,
+        "mix": 32.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1368.0,
+      "y": 445.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 3,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 4,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "gate"
+      },
+      "to": {
+        "module": 1,
+        "port": "gate"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "gate"
+      },
+      "to": {
+        "module": 2,
+        "port": "gate"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 1,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 2,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "modwheel"
+      },
+      "to": {
+        "module": 1,
+        "port": "sustain"
+      },
+      "amount": 30.0
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "retrigger"
+      },
+      "to": {
+        "module": 1,
+        "port": "retrigger"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "retrigger"
+      },
+      "to": {
+        "module": 2,
+        "port": "retrigger"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "envelope"
+      },
+      "to": {
+        "module": 3,
+        "port": "amp"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "envelope"
+      },
+      "to": {
+        "module": 4,
+        "port": "amp"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out"
+      },
+      "to": {
+        "module": 4,
+        "port": "mod"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 5,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "pan"
+      },
+      "amount": 25.0
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "left"
+      },
+      "to": {
+        "module": 8,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "right"
+      },
+      "to": {
+        "module": 8,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 9,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 9,
+        "port": "r"
+      }
+    }
+  ]
+}
+

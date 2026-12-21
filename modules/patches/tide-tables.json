@@ -1,0 +1,416 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Tide Tables",
+  "description": "Press Play. Route Book visits twelve places and retraces them. On the way home the arpeggio climbs and a second player takes the lead.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.routebook",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 0.0,
+      "params": {
+        "distance": 12,
+        "dwell": 2,
+        "main_c": "b",
+        "chance_1": 48.0,
+        "chance_3": 46.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.motifs",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 441.0,
+      "params": {
+        "one": -5,
+        "three": 5,
+        "four": 0,
+        "reach": 7,
+        "length": 4,
+        "card_2": "lift",
+        "card_3": "mirror"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.keyring",
+      "version": "1.0.0",
+      "x": 462.0,
+      "y": 0.0,
+      "params": {
+        "root": "d",
+        "mode": "dorian"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.pulsebank",
+      "version": "1.0.0",
+      "x": 450.0,
+      "y": 365.0,
+      "params": {
+        "steps": 3
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.degrees",
+      "version": "1.0.0",
+      "x": 780.0,
+      "y": 45.0,
+      "params": {
+        "voices": 4,
+        "place": 2
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.arpeggio",
+      "version": "1.0.0",
+      "x": 926.0,
+      "y": 80.0,
+      "params": {
+        "order": "outside_in",
+        "length": 151.0,
+        "accent": 21.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.hocket",
+      "version": "1.0.0",
+      "x": 1220.0,
+      "y": 28.0,
+      "params": {
+        "stay": 3,
+        "length": 136.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.wire",
+      "version": "1.0.0",
+      "x": 1366.0,
+      "y": 0.0,
+      "params": {
+        "tone": 4100.0,
+        "stiff": 2.0,
+        "hard": 22.0,
+        "pick": 36.0,
+        "pickup": 47.0,
+        "decay": 1100.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.plates",
+      "version": "1.0.0",
+      "x": 1366.0,
+      "y": 387.0,
+      "params": {
+        "stiff": 31.0,
+        "decay": 1340.0,
+        "aspect": 1.52
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.desk",
+      "version": "1.0.0",
+      "x": 1656.0,
+      "y": 212.0,
+      "params": {
+        "pan_1": -47.0,
+        "pan_2": 43.0,
+        "level_2": 1.0,
+        "master": 0.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.echo",
+      "version": "1.0.0",
+      "x": 1952.0,
+      "y": 185.0,
+      "params": {
+        "time": 500.0,
+        "feedback": 46.0,
+        "tone": 3500.0,
+        "cross": 89.0,
+        "mix": 41.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 2142.0,
+      "y": 309.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "scene"
+      },
+      "to": {
+        "module": 1,
+        "port": "select"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "home"
+      },
+      "to": {
+        "module": 1,
+        "port": "reset"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "beat"
+      },
+      "to": {
+        "module": 1,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 4,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "gate"
+      },
+      "to": {
+        "module": 4,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 4,
+        "port": "touch"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "scale"
+      },
+      "to": {
+        "module": 4,
+        "port": "scale"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 5,
+        "port": "chord"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 5,
+        "port": "touch"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "gate"
+      },
+      "to": {
+        "module": 5,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "returning"
+      },
+      "to": {
+        "module": 5,
+        "port": "span"
+      },
+      "amount": 1.0
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 6,
+        "port": "chord"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "gate"
+      },
+      "to": {
+        "module": 6,
+        "port": "active"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 6,
+        "port": "touch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "returning"
+      },
+      "to": {
+        "module": 6,
+        "port": "balance"
+      },
+      "amount": 33.0
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 7,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "gate"
+      },
+      "to": {
+        "module": 7,
+        "port": "pluck"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 7,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 8,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "reply"
+      },
+      "to": {
+        "module": 8,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 8,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "out"
+      },
+      "to": {
+        "module": 9,
+        "port": "in_1"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "out"
+      },
+      "to": {
+        "module": 9,
+        "port": "in_2"
+      }
+    },
+    {
+      "from": {
+        "module": 9,
+        "port": "left"
+      },
+      "to": {
+        "module": 10,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 9,
+        "port": "right"
+      },
+      "to": {
+        "module": 10,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 10,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 11,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 10,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 11,
+        "port": "r"
+      }
+    }
+  ]
+}
+

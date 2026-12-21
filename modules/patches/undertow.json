@@ -1,0 +1,223 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Undertow",
+  "description": "Send a plucked or sung line. The JFET pulls the room down on attacks, then lets both sides bloom together. Drag the curve to change when it opens.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.in",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 172.0
+    },
+    {
+      "type": "com.suppleaudio.rack.biquad",
+      "version": "1.0.0",
+      "label": "Listen above the bass",
+      "x": 130.0,
+      "y": 0.0,
+      "params": {
+        "b0": 0.985,
+        "b1": -0.985,
+        "a1": -0.97,
+        "a2": 0.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.follower",
+      "version": "1.0.0",
+      "x": 484.0,
+      "y": 0.0,
+      "params": {
+        "attack": 4.0,
+        "release": 170.0,
+        "gain": 2.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.chamber",
+      "version": "1.0.0",
+      "x": 130.0,
+      "y": 297.0,
+      "params": {
+        "predelay": 27.0,
+        "decay": 4650.0,
+        "size": 136.0,
+        "mix": 100.0,
+        "air": 5870.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.pack",
+      "version": "1.0.0",
+      "x": 276.0,
+      "y": 403.0
+    },
+    {
+      "type": "com.suppleaudio.rack.jfet",
+      "version": "1.0.0",
+      "x": 502.0,
+      "y": 342.0,
+      "params": {
+        "sweep": 1.7,
+        "series": 2.2,
+        "bias": -2.12,
+        "volts": 0.09
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.unpack",
+      "version": "1.0.0",
+      "x": 770.0,
+      "y": 403.0
+    },
+    {
+      "type": "com.suppleaudio.rack.blend",
+      "version": "1.0.0",
+      "x": 996.0,
+      "y": 174.0,
+      "params": {
+        "position": 64.0,
+        "power": 55.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1142.0,
+      "y": 271.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "l"
+      },
+      "to": {
+        "module": 1,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "out"
+      },
+      "to": {
+        "module": 2,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "l"
+      },
+      "to": {
+        "module": 3,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 4,
+        "port": "in_1"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 4,
+        "port": "in_2"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 5,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "envelope"
+      },
+      "to": {
+        "module": 5,
+        "port": "cv"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 6,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out_1"
+      },
+      "to": {
+        "module": 7,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out_2"
+      },
+      "to": {
+        "module": 7,
+        "port": "right_b"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "l"
+      },
+      "to": {
+        "module": 7,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "left"
+      },
+      "to": {
+        "module": 8,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "right"
+      },
+      "to": {
+        "module": 8,
+        "port": "r"
+      }
+    }
+  ]
+}
+

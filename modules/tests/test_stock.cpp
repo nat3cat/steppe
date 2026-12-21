@@ -101,6 +101,26 @@ TEST_CASE("stock modules are described for agents") {
     }
 }
 
+TEST_CASE("stock oversampling requires an explicit choice") {
+    for (const StockModule* m : stockModules()) {
+        CAPTURE(m->name);
+        const auto& code = *m->code;
+        bool hasSwitch = false;
+        for (const auto& p : code.params()) {
+            if (p.key != "oversample") continue;
+            hasSwitch = true;
+            CHECK(p.kind == sd::ParamModel::Kind::Toggle);
+            CHECK(p.def == 0.0);
+            for (const auto& patch : code.factoryPatches()) {
+                CAPTURE(patch.name);
+                for (const auto& [id, value] : patch.values)
+                    if (id == p.id) CHECK(value == 0.0);
+            }
+        }
+        if (m->source.find("Oversampler") != std::string_view::npos) CHECK(hasSwitch);
+    }
+}
+
 TEST_CASE("stock modules stay finite and within budget on any input") {
     for (const StockModule* m : stockModules()) {
         for (int channels : {1, 4}) {

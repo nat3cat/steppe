@@ -846,10 +846,8 @@ TEST_CASE("racks: a seek starts a feedback rack afresh, as offline" * doctest::d
             }
 }
 
-// Round-15 review: Delay's wow and flutter wandered once per process()
-// call, so after a seek off the rack's grid, where device blocks split grid
-// intervals into two calls, a modulated feedback delay no longer played as
-// the offline render did, in either executor.
+// Turn Echo's modulated read heads and return filters must advance per
+// sample even when a seek splits a grid interval differently from export.
 TEST_CASE("racks: a warm modulated feedback delay seeks and loops as offline" *
           doctest::description("rt")) {
     for (const bool anticipative : {false, true})
@@ -865,10 +863,10 @@ TEST_CASE("racks: a warm modulated feedback delay seeks and loops as offline" *
                 const Id lfo =
                     addModule(t, rack, "com.suppleaudio.rack.lfo",
                               json::parse(R"({"rate": 3.7, "voices": 4, "spread": 25})").value());
-                const Id delay = addModule(t, rack, "com.suppleaudio.rack.delay",
+                const Id delay = addModule(t, rack, "com.suppleaudio.rack.echo",
                                            json::parse(R"({"time": 7.5, "feedback": 65,
-                                               "mix": 100, "wow": 70, "flutter": 50,
-                                               "offset": 11, "tone": 0})")
+                                               "mix": 100, "motion": 1.4, "rate": 3.2,
+                                               "skew": 11, "tone": 7500})")
                                                .value());
                 const Id out = addModule(t, rack, "com.suppleaudio.rack.out");
                 cable(t, lfo, "out", delay, "in_l");
@@ -925,12 +923,12 @@ TEST_CASE("racks: a song-following module seeks off the grid as offline" *
             model::EditTxn t(model::Session::create(project), 1);
             const Id channel = addChannel(t);
             const Id rack = t.create(model::Rack{channel, ""});
-            const Id poly =
-                addModule(t, rack, "com.suppleaudio.rack.polyrhythm",
-                          json::parse(R"({"span": 0, "count_1": 7, "count_2": 5})").value());
+            const Id poly = addModule(
+                t, rack, "com.suppleaudio.rack.ratios",
+                json::parse(R"({"count_a": 7, "beats_a": 1, "count_b": 5, "beats_b": 1})").value());
             const Id out = addModule(t, rack, "com.suppleaudio.rack.out");
-            cable(t, poly, "ramp_1", out, "l");
-            cable(t, poly, "ramp_2", out, "r");
+            cable(t, poly, "ramp_a", out, "l");
+            cable(t, poly, "ramp_b", out, "r");
             listen(t, out, channel);
             const auto scene = commit(t);
             InstancePool offlinePool = makePool();

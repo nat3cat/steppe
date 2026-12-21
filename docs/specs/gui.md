@@ -3823,9 +3823,14 @@ a new channel). It follows rack.md §8.
 - **Adding at the pointer.** Typing a letter or digit over the space, a
   double click on it, or its menu's Add module… opens a search list there
   ("rack.add": the browser's entries, Plugin… and the rack patches
-  included, a name starting with the text first, then a word of the name
-  starting with it, then a name containing it, then its id, tags and
-  description). Enter or a double click adds the choice with its top
+  included). Like the browser, it ranks exact names, IDs and short keys
+  first, then a prefix of the name, a word starting with the query and
+  a substring of the name. Other matches must contain every query word
+  across the name, ID, description, category and details. Earlier matches
+  rank higher. Search ignores case and extra spaces. A slash separates terms. Hyphenated terms
+  also match without the hyphen. LPF, HPF, BPF and S&H find low-pass,
+  high-pass, band-pass and sample-and-hold modules. Enter or a double
+  click adds the choice with its top
   centred at the point, selected. A new cable dropped on nothing opens the
   same list (without Plugin… and presets), and the module chosen takes the
   cable: on its first input of the cable's signal, else its first input
@@ -3905,11 +3910,16 @@ a new channel). It follows rack.md §8.
 - **Browser.** A column on the left (the header's Browser button shows or
   hides it) with two views, Modules and Patches, side by side at its top.
   It opens on Modules, which lists module types only, so what it shows
-  does not move as patches are added. Modules: a search field (words match name, id, description and tags),
-  the catalog's tags as chips that filter (one row: the chosen tag, then
-  the most used, and "+N", which shows every tag alphabetically with Less;
-  picking a tag folds them again), and the types by origin (host,
-  stock, library, project) with their one-line description, Plugin… first.
+  does not move as patches are added. Switching views clears the search
+  and keeps each view’s category. The dropdown gives counts before search.
+  Modules are grouped by origin with Host first (Plugin… first), then
+  stock types in 15 musical families, then Library and Project. The first
+  tag of a stock module determines its family. Unrecognized primary tags
+  fall back to Stock. A category narrows the filter chips to its tags.
+  The row shows the selected tag, the most common tags and "+N" to open
+  the alphabetical list. Choosing a tag folds the list. Changing
+  category clears the selected tag. With all categories shown, search groups
+  name matches before other matches. A row gives a one-line description.
   A double click or Enter adds the type in the middle of the view; dragging
   a row into the space adds it where it is dropped. Plugin… (and Add
   plugin…) opens the plug-in browser; the plug-in chosen becomes a plugin
@@ -3919,10 +3929,10 @@ a new channel). It follows rack.md §8.
   description (and a module's tags; a patch's kind, module and cable
   counts and module types).
 - **Patches** are rack presets (`rack.preset.*`, rack.md §7.1), on the
-  browser's Patches view: its own search (name, description, module
-  types), no tag chips, the user's saved ones under "Yours", then the
-  factory patches under "Factory" (`rack.preset.list`'s `factory: true`),
-  each with its description, or its module count and types. A double click
+  browser's Patches view. Search includes the patch name and description,
+  category and module names. There are no tag chips. "Yours" holds saved
+  presets. The factory sections are Generative (self-playing), Instruments
+  (Notes) and Effects (In). Each row carries a description or a summary. A double click
   or a drag loads one into the rack shown (`rack.preset.load`; a drag at the
   drop point, else beside the rack's modules), its modules selected and
   brought into view. Into an empty rack (only its own Outs and Ins) a
@@ -3959,12 +3969,15 @@ a new channel). It follows rack.md §8.
   they do nothing. There a press does not move the module, and the wheel is
   the module's; Ctrl+wheel scrolls the space, the right button still opens the
   module's menu and the middle one still pans. A module without `pointer()`
-  is dragged by its displays as by the rest of its body.
+  is dragged by its displays as by the rest of its body. Editors such as
+  Wave Sketch interpolate across the columns a stroke crosses even when
+  consecutive pointer events land several columns apart. Undo restores the
+  entire stroke at once.
 - **Status bar.** The rack's label, its module and cable counts and the
   selection's size, then the wheel navigation hint and any capture or notice. With the transport
   stopped, a rack holding a Transport module or a module whose type is
-  tagged `sequencer` or `clock` (they play the song's beats with nothing in
-  their clock input) adds "Stopped: press play to start the patch"; it
+  tagged `sequencer`, `clock` or `song` (including rhythms with an internal
+  song clock) adds "Stopped: press play to start the patch"; it
   goes when the transport plays and comes back when it stops, whoever
   moved it. It is a hint from the module types: a sequencer clocked by a
   free-running module plays while stopped all the same.

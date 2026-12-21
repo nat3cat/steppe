@@ -71,7 +71,7 @@ Result:
   "width": "<any>",
   "height": "<any>",
   "inputs": ["in", "cv"],
-  "outputs": ["out"],
+  "outputs": ["out", "rest", "factor"],
   "knobs": ["level", "response"]
 }
 
@@ -268,7 +268,8 @@ Result:
   "height": "<any>",
   "knobs": "<any>",
   "inputs": "<any>",
-  "outputs": "<any>"
+  "outputs": "<any>",
+  "presets": "<any>"
 }
 
 ```
@@ -660,7 +661,8 @@ Kind: `query`. Exposure: `mcp-tool`.
 
 ```json
 {
-  "query": "vca"
+  "query": "vca",
+  "tag": "amplifier"
 }
 
 ```

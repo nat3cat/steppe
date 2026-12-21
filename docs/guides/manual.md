@@ -2259,8 +2259,11 @@ modules and Ctrl+0 is 100 %. Zoomed far out, each module shows just its
 name, so a big patch stays readable. Each rack remembers where you left it.
 
 The browser on the left (the **Browser** button shows or hides it) has
-two views. **Modules** lists what you can add: search it, or click a tag
-to filter. Double-click a module or drag it into the space. **Plugin…** puts
+two views. In **Modules**, pick a family such as **Clocks & rhythm** or
+**Circuit parts**. Click a tag to narrow it down. Type a few words in any
+order, or the short key from the [module index](../../modules/README.md).
+For instance, `tube` brings up Triode. Double-click a module or drag it
+into the space. **Plugin…** puts
 any CLAP or VST3 plugin in the rack as a module. Click it to open its editor,
 or right-click a failed or disabled module to **Restart** or **Enable** it.
 **Patches** lists whole patches: your own under *Yours*, and
@@ -2347,10 +2350,63 @@ at, and right-click it to delete it. **Load patch…** in the space's
 right-click menu opens the Patches view. Right-click the space and choose **Add
 module…** to pick a module from the column and put it where you clicked.
 
-Patches that play from the song (a Transport module, sequencers, clocks:
-Rain Bells, Song Machine and the other generative ones) stay silent until
-you press play; while the transport is stopped, the rack window's status
-bar says so. Instrument patches need notes: MIDI items on their channel.
+### Three ways into the stock library
+
+The **Patches** dropdown separates **Generative**, **Instruments** and
+**Effects**. Open each example on a fresh rack so its Out starts free.
+Search the Patches tab for a module name to find examples that use it.
+Hold the pointer over a patch for its wiring count and a playing tip.
+
+- **Listen for a theme.** Open **Bellwether** and press Play. Watch Phrase
+  Watch as the tune moves. A drum hits when the four notes come back in
+  any key. The rim answers their mirror image and a bell marks the tune
+  backwards. Paint a new interval pattern on Phrase Watch, or Shift-click
+  its display to copy the last phrase. Try routing Mirror to the bell too.
+  For a longer form, **Paper Theatre** plays an 80-bar score. Change a
+  card in Cue Sheet and use Cast to decide who enters in each scene.
+- **Draw an instrument.** Open **Ink Wash**. Play MIDI on the rack's
+  channel and move the mod wheel. Zoom in on Wave Sketch, drag across a
+  cycle, then undo the stroke. The two shapes are the endpoints of the
+  sound you are playing. Try modulating Morph from a slow LFO.
+- **Build an amp.** Open **Copper & Pine** and send a guitar or a synth
+  from another channel to its In. The signal enters on the left. Follow
+  the two Triodes through the coupling capacitor and Tone Stack to the
+  transformer and speaker. Decrease the capacitor value to cut bass
+  before the next stage clips. Both stages draw from one Power Supply.
+  Turn Sag up and listen to a chord immediately after a loud attack.
+  The Rail and Draw cables are part of the sound. Try a Poly Meter on
+  the supply or an extra Trace Scope across a stage.
+
+For a small patch of your own, connect **Necklace** Gate to **Guided
+Walk** Clock, then connect its Pitch and Gate to **Wire** Pitch and Pluck.
+Connect Wire Out to Out L and press Play. Change the length of the
+necklace. For overlapping notes, put **Voice Pool** between Guided Walk
+and Wire. It remembers a pitch for each ringing string. The
+[patching recipes](rack-recipes.md) build on this idea and show how to
+capture four parts of a score as editable MIDI.
+
+### Rate and signal levels
+
+All stock modules and factory presets start at the project sample rate.
+Triode, Diode Pair and FM Operator each have a **4x** switch for heavier
+processing. To oversample a chain of simple transfer curves, open
+**Split Rail**. Its middle band goes from **4x Send** Bus through **Draw
+Curve** to **4x Return** Bus. Connect Send Dry to Return Dry too. This
+keeps a matched copy for the Mix knob and passes it through if the two
+switches disagree. Enable both **4x** switches to hear the result.
+
+At 4x, each voice takes four channels for successive samples. Send takes
+the first four voices. Only use stages that process each sample in
+isolation and keep all the channels in order. Put filters, delay lines,
+feedback and voice mixing outside this pair. When adding voices or
+bringing feedback up, start with the fader down. A poly cable into Out
+sums every voice.
+
+### Playback and loops
+
+Patches driven by song time wait for Play. The status bar gives a
+reminder when stopped. A clock cable can take over from the song clock.
+Instruments need notes from the selected source. Effects need a send.
 Pressing play, or moving the playhead while playing, starts every module
 afresh, as plug-ins are reset there: an LFO starts its cycle again from
 its offset, a delay or reverb drops its tail, a filter its ringing, a
@@ -2361,26 +2417,7 @@ in every render, whatever it played before. A loop going round does not
 restart them: an LFO runs on and tails carry across the loop point. While
 the transport is stopped a rack runs on as it was.
 
-Some stock modules play a little differently than in earlier versions,
-and a project saved then plays them the new way: a project does not keep
-its own copy of the stock modules, and there is no setting for the old
-sound. They used to do some of their work once per block the audio
-engine handed them, so how they sounded after you moved the playhead
-could differ between playing and exporting; they now keep their own
-steady 32-sample pace. You may hear it in these cases:
-
-- modules on a loop of cables (one with a dashed cable): **Harmonic**,
-  **Resonator**, **Delay** (its Wow and Flutter), **VCO** with Drift, and
-  **Drum** or **Sequencer** with cables on their knobs follow their
-  cables and wander every 32 samples instead of every sample;
-- **Slew**, and a **Macro** whose knob is moving, glide from the very
-  start of playback (or a move of the playhead) instead of following
-  their input unglided for the first 32 samples;
-- **Markov** clocked from a cable: just after a reset, a note's length
-  can change by up to 31 samples;
-- **Reverb** with **Freeze**: when Freeze ends, the damping comes back
-  at once instead of up to 31 samples later, so the tail is slightly
-  darker there.
+### Routing between racks and channels
 
 A rack sends audio both ways. Its Out modules are channel inputs, and an
 **In** module takes sends, and the rack becomes an effect. Send a track to

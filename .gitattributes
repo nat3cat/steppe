@@ -7,7 +7,7 @@
 # rack recipes fixture is parsed out of the Markdown.
 /modules/patches/** text eol=lf
 /skill/guides/** text eol=lf
-/host/engine/tests/fixtures/rack_recipes.md text eol=lf
+/docs/guides/rack-recipes.md text eol=lf
 # Replayed line by line by the plan-swap soak's ctest entries.
 /tests/fuzz/plan-soak-corpus/** text eol=lf
 # Per-sample kernels: CMake embeds their exact bytes in generated instrument

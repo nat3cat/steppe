@@ -1,0 +1,168 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Fire Escape",
+  "description": "Send stereo audio. Every repeat drops a fifth on one side and climbs a fourth on the other. Swap the two return cables to change the route.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.in",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 165.0
+    },
+    {
+      "type": "com.suppleaudio.rack.echo",
+      "version": "1.0.0",
+      "x": 168.0,
+      "y": 47.0,
+      "params": {
+        "time": 438.0,
+        "motion": 0.17,
+        "feedback": 55.0,
+        "cross": 57.0,
+        "tone": 3600.0,
+        "mix": 42.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.transposefx",
+      "version": "1.0.0",
+      "label": "Descending",
+      "x": 408.0,
+      "y": 0.0,
+      "params": {
+        "tune": -7.0,
+        "window": 55.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.transposefx",
+      "version": "1.0.0",
+      "label": "Climbing",
+      "x": 565.0,
+      "y": 196.0,
+      "params": {
+        "tune": 5.0,
+        "window": 38.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.stereo",
+      "version": "1.0.0",
+      "x": 728.0,
+      "y": 77.0,
+      "params": {
+        "trim": -6.0,
+        "width": 130.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 874.0,
+      "y": 144.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "l"
+      },
+      "to": {
+        "module": 1,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "r"
+      },
+      "to": {
+        "module": 1,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "wet_l"
+      },
+      "to": {
+        "module": 2,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "wet_r"
+      },
+      "to": {
+        "module": 3,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "out"
+      },
+      "to": {
+        "module": 1,
+        "port": "loop_l"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out"
+      },
+      "to": {
+        "module": 1,
+        "port": "loop_r"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 4,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 4,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "left"
+      },
+      "to": {
+        "module": 5,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "right"
+      },
+      "to": {
+        "module": 5,
+        "port": "r"
+      }
+    }
+  ]
+}
+

@@ -1,51 +1,66 @@
-# Factory rack patch levels after unity Console 9 staging
+# Factory rack patch levels
 
-Measured 2026-11-10 on Linux, Clang dev, 48 kHz. The before values use the
-patches at d8ca522a with the unity Console 9 engine; the after values apply
-6.52 dB of final linear attenuation to every patch. The eight existing
-+1 dBFS ceiling failures are reproduced before; all patches pass after.
+Measured on Linux with the Clang release build on 2026-12-21. Each patch
+runs in a fresh project at 48 kHz and 120 BPM. These are post-fader
+`analyze.track` measurements rounded to 0.1 dB. The effects depend on the
+source and the instruments on voicing, velocity and overlap. The figures
+describe this test performance only.
 
-The fixture is `host/engine/tests/test_rack_patches.cpp`, “each loads and
-plays under full scale”: notes followed by a chord on the patch track, a
-−6 dB saw into every In, 0–16 beats at the default 120 BPM, post-fader track
-output. Both sets run `analyze.track`. Its public report rounds peaks to
-0.1 dB, so temporary measurement instrumentation also rendered the same
-track with `EngineApp::renderMix` (`applyMasterPlayrate = false`, track
-`tr_1`, 0–8 seconds, post-fader) and measured the unrounded sample maximum.
-Original presets were loaded by path from a temporary copy of the baseline
-files; the updated presets were loaded by factory name. Identical seeds,
-module order and settings keep the renders deterministic.
+## Reproducing the test
 
-All values below are sample peaks in dBFS. Every difference is within
-0.0001 dB of −6.52 dB, comfortably inside the requested ±0.05 dB. No patch
-requires a feedback or level-dependent exception: attenuation is after
-those stages. Existing nonlinear drive and modulation depths are untouched.
+Use a new rack on each of two tracks. On track two connect a VCO saw to a
+VCA set to −6 dB and its output to Out L. On track one place this score at
+beat zero.
 
-| Patch | Before | After | Difference |
-|---|---:|---:|---:|
-| Acid Bass | -3.5524 | -10.0724 | -6.5200 |
-| Arp Pluck | -1.4518 | -7.9718 | -6.5200 |
-| Drum Kit | -4.8992 | -11.4192 | -6.5200 |
-| Euclid Kit | 1.6050 | -4.9150 | -6.5200 |
-| FM Bass | 0.1795 | -6.3405 | -6.5200 |
-| FM Keys | -0.8346 | -7.3546 | -6.5200 |
-| Freeze Pad | -0.5649 | -7.0849 | -6.5200 |
-| Glitch Stutter | -4.6855 | -11.2055 | -6.5200 |
-| Granular Drone | 0.0805 | -6.4395 | -6.5200 |
-| Growing Tune | -2.2628 | -8.7828 | -6.5200 |
-| Init Voice | 0.5862 | -5.9338 | -6.5200 |
-| One-Finger Chords | 2.5267 | -3.9933 | -6.5200 |
-| Rain Bells | -2.8242 | -9.3442 | -6.5200 |
-| Ratchet Lead | 2.2164 | -4.3036 | -6.5200 |
-| Reese Bass | -11.2761 | -17.7961 | -6.5200 |
-| Register Over Chords | 1.1153 | -5.4047 | -6.5200 |
-| Resonator Bells | -1.2309 | -7.7509 | -6.5200 |
-| Round | -0.5505 | -7.0705 | -6.5200 |
-| Shimmer Space | 1.3677 | -5.1523 | -6.5200 |
-| Song Machine | -10.3723 | -16.8923 | -6.5200 |
-| Strange Attractor | -2.5888 | -9.1088 | -6.5200 |
-| String Pluck | 2.0157 | -4.5043 | -6.5200 |
-| Sync Lead | -3.7954 | -10.3154 | -6.5200 |
-| Tape Warmth | -7.5124 | -14.0324 | -6.5200 |
-| Vocoder | 4.1409 | -2.3791 | -6.5200 |
-| Wavetable Pad | 1.3074 | -5.2126 | -6.5200 |
+```text
+voice v; 1: C3:q E3:q G3:q C4:q | [C3 E3 G3 B3]:w | A2:e C3:e E3:e A3:e G3:h
+```
+
+Load the factory patch on track one with the default I/O join and send
+track two to its In, if present. Keep both channel faders at unity.
+Run `analyze.track` on track one from beat zero to beat 16. A separate
+pass to beat 352 checks the full generative scores and the return to the
+first cue of Paper Theatre. The long column gives the true peak there.
+
+The [engine fixture](../../host/engine/tests/rack_patches_support.h)
+loads by factory name. The figures here use the same engine and patch
+files loaded by path. To run the automated checks, including long passes,
+use a release build.
+
+```sh
+SUPPLE_TESTS_FULL=1 ctest --test-dir build/release -R '^engine.tests.test_rack_patches' --output-on-failure
+```
+
+## Measured results
+
+Every patch must sound and both peak measures must stay at or below
+−3 dB for these signals. Gains are set within each patch so that joining
+an existing rack does not rely on overwriting its Out level.
+
+| Patch | Sample peak (dBFS) | True peak (dBTP) | Integrated (LUFS) | 88 bars (dBTP) |
+|---|---:|---:|---:|---:|
+| Bellwether | −6.1 | −6.1 | −19.1 | −5.6 |
+| Carbon Waltz | −7.5 | −7.5 | −19.1 | −7.3 |
+| Counterweights | −6.0 | −6.0 | −24.8 | −6.0 |
+| Glass Orchard | −8.0 | −8.0 | −18.8 | −6.8 |
+| Jackdaws | −8.5 | −8.4 | −22.9 | −7.4 |
+| Paper Theatre | −14.6 | −14.6 | −23.9 | −5.6 |
+| Tide Tables | −8.7 | −8.6 | −20.7 | −8.5 |
+| Felt & Nickel | −8.4 | −8.4 | −24.0 | — |
+| Ink Wash | −7.6 | −7.6 | −22.0 | — |
+| Night Letters | −11.7 | −11.7 | −23.6 | — |
+| Second Nature | −8.3 | −8.3 | −19.8 | — |
+| Tar Bass | −9.3 | −9.3 | −19.8 | — |
+| Three Bridges | −9.3 | −9.3 | −20.1 | — |
+| Tin Parade | −6.2 | −5.1 | −23.7 | — |
+| Weather Vane | −8.0 | −8.0 | −22.9 | — |
+| Willow Choir | −11.4 | −11.4 | −18.7 | — |
+| Copper & Pine | −13.0 | −13.0 | −17.9 | — |
+| Cut Paper | −11.3 | −10.9 | −14.9 | — |
+| Fire Escape | −9.4 | −9.4 | −15.8 | — |
+| First Snow | −8.5 | −8.4 | −19.8 | — |
+| Map Room | −13.7 | −13.7 | −20.2 | — |
+| Pressure Test | −7.3 | −6.2 | −16.2 | — |
+| Split Rail | −8.4 | −8.4 | −13.8 | — |
+| Undertow | −10.3 | −10.3 | −14.4 | — |
+| Wire Choir | −12.4 | −12.4 | −18.3 | — |

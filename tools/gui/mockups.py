@@ -272,7 +272,7 @@ def build_session(engine, plugin_dir, workdir, instruments):
             ids["voice-item"] = score["item"]
             mcp.call("batch", {"label": "Build synth", "steps": [
                 step("rack.add", {"name": "Poly synth"}, "synth"),
-                step("rack.preset.load", {"rack": "${synth.rack}", "name": "Init Voice"})]})
+                step("rack.preset.load", {"rack": "${synth.rack}", "name": "Ink Wash"})]})
             mcp.call("project_save", {"path": "Instruments.json"})
     finally:
         mcp.close()

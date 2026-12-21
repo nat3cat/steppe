@@ -184,7 +184,7 @@ the performance.
 ## Play a rack
 
 A rack patch with a Notes module is an instrument too. Load one, such as
-the factory **Init Voice** or a preset of your own, and name the rack
+the factory **Ink Wash** or a preset of your own, and name the rack
 instead of a track:
 
 ```json

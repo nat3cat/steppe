@@ -4322,7 +4322,7 @@ TEST_CASE_FIXTURE(AppRig,
     // The Out that rack.add made stays silent: a control signal patched to it is still no
     // audio, so the channel is still left out; an audio signal patched to it makes it heard.
     const auto rack = made.find("rack")->asString();
-    const auto drum = run("module.add", R"({"rack": ")" + rack + R"(", "type": "drum"})");
+    const auto drum = run("module.add", R"({"rack": ")" + rack + R"(", "type": "impact"})");
     const std::string id = drum.find("module")->asString();
     run("cable.add", R"({"from": ")" + id + R"(.env", "to": "mo_1.l"})");
     CHECK(skippedReasons(run("render.stems", R"({"end_beat": 4, "if_exists": "overwrite"})")) ==

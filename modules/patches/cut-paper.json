@@ -1,0 +1,226 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Cut Paper",
+  "description": "Send a loop and press Play. Reel takes the first two seconds. Slice steps through the cuts while Ticket Bag picks which ones play backwards.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.in",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 101.0
+    },
+    {
+      "type": "com.suppleaudio.rack.reel",
+      "version": "1.0.0",
+      "x": 144.0,
+      "y": 0.0,
+      "params": {
+        "take": 2000.0,
+        "edge": 0.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.shuffle",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 391.0,
+      "params": {
+        "swing": 29.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.dice",
+      "version": "1.0.0",
+      "x": 298.0,
+      "y": 476.0,
+      "params": {
+        "tickets_1": 6,
+        "tickets_3": 5,
+        "tickets_4": 0,
+        "tickets_5": 0,
+        "tickets_6": 3
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.slice",
+      "version": "1.0.0",
+      "x": 450.0,
+      "y": 0.0,
+      "params": {
+        "take": 2000.0,
+        "count": 16,
+        "step": 5,
+        "edge": 4.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.vca",
+      "version": "1.0.0",
+      "x": 596.0,
+      "y": 96.0,
+      "params": {
+        "response": "linear"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.timewarp",
+      "version": "1.0.0",
+      "x": 742.0,
+      "y": 41.0,
+      "params": {
+        "time": 238.0,
+        "pull": 130.0,
+        "spread": 15.0,
+        "mix": 73.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.stereo",
+      "version": "1.0.0",
+      "x": 888.0,
+      "y": 106.0,
+      "params": {
+        "trim": -6.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1034.0,
+      "y": 170.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "l"
+      },
+      "to": {
+        "module": 1,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "tick"
+      },
+      "to": {
+        "module": 3,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "tick"
+      },
+      "to": {
+        "module": 4,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "pick_3"
+      },
+      "to": {
+        "module": 4,
+        "port": "reverse"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "address"
+      },
+      "to": {
+        "module": 1,
+        "port": "address"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "out"
+      },
+      "to": {
+        "module": 5,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "level"
+      },
+      "to": {
+        "module": 5,
+        "port": "cv"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "pick_6"
+      },
+      "to": {
+        "module": 6,
+        "port": "trigger"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "left"
+      },
+      "to": {
+        "module": 8,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "right"
+      },
+      "to": {
+        "module": 8,
+        "port": "r"
+      }
+    }
+  ]
+}
+

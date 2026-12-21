@@ -2,7 +2,7 @@
 
 **Status:** In progress (ADR-0062). Sections marked *(planned)* are part of
 the design but not yet built; `STATUS.md` says what is.
-**Decision record:** ADR-0062.
+**Decision records:** ADR-0062 and ADR-0161.
 **Code:** `modules/rack` (the rack runtime, MIT), `modules/stock` (stock
 modules, MIT), `plugins/suite/runtime` and `plugins/suite/compiler` (the
 module language), `host/engine` (model, commands, host modules, the rack
@@ -450,28 +450,11 @@ Automation targets are sampled at absolute grid starts and held when host
 blocks split a grid interval; smoothing still advances every frame. A
 module's own output must not depend on where host blocks split an
 interval (they split it differently in the real-time and offline renders):
-stock modules advance state per frame, and do their control-rate work
-(Delay's wander, VCO's drift, Harmonic's partial plan, Resonator's and
-Drum's tuning, Sequencer's step knobs) every 32 frames counted from
-`prepare()` or a restart, reading cables at that frame. Outside a feedback
-group, a run whose calls start on the grid does that work where it did
-once a call. A feedback group calls its modules a frame at a time, so
-there it now comes every 32 frames, not every frame. Projects do not pin
-stock modules (a project's module copies cannot override a stock id), so
-a saved patch plays the current ones, and these patches sound different
-from before this cadence, even on the grid:
-
-- in a feedback group: Harmonic (its partial plan and ramp), Resonator
-  (tuning from its pitch input and knobs), Delay (the wow and flutter
-  wander, on by default), VCO with drift, and Drum and Sequencer whose
-  knobs are modulated (tuning and tone; the step knobs);
-- Slew, and a Macro whose value moves: they glide from a start's second
-  frame (they passed the whole first call through, unglided);
-- Markov clocked from a cable: the step length goes back to the song's
-  eighth at the frame a reset falls on (it waited for the next call), so
-  a gate after a reset can differ for up to 31 frames;
-- Reverb: damping comes back at the frame Freeze ends (the rest of that
-  call ran undamped), and the tail differs from there.
+stock modules advance their clocks, filters and random streams by elapsed
+frames. Slower updates use a persistent phase or a musical event. A new
+call to `process` is never a reason to resample a control, lose a pending
+trigger, cancel a ramp or draw a new random value. This also applies to
+the single-frame calls in feedback groups. A restart clears that state.
 
 Song positions are exact too: every call of a grid interval gets, as
 `gridTransport()`, the transport read at the interval's start
@@ -609,8 +592,8 @@ All `com.suppleaudio.rack.<name>`, version 1.0.0.
   explicitly permits probes for unprepared FX. Prepared values must match the
   session version recorded at compilation; deferred edits use estimates or
   null until their own plan is prepared.
-  Parallel paths summed inside a patch stay unaligned: insert a Delay
-  module explicitly when that patch needs alignment.
+  Parallel paths summed inside a patch stay unaligned. Insert Fine Delay
+  on the earlier path when that patch needs alignment.
 - **Live Notes.** Notes follows its source channel's selected MIDI input,
   with the same device/channel selection and armed monitoring as an instrument.
   `monitor: on` listens while stopped or playing; `auto` while stopped or
@@ -941,18 +924,24 @@ into it from `modules/patches/<file>.json` (lower-case words joined by
 hyphens; MIT, like the modules). Each is a canonical rack preset of stock
 modules only, with no `sources`, and has an Out; an instrument plays from
 a Notes module, an effect hears a send into an In, and a generative patch
-plays from the song's Transport. `rack.preset.list` lists them with
+plays from the song grid, including through unpatched clock inputs. `rack.preset.list` lists them with
 `factory: true` and no `path`, and `rack.preset.load {name}` loads one when
 no saved preset has that name: a saved preset (`<name>.json` in the preset
 folder) hides the factory patch of its name, so saving under it keeps the
 user's version, and deleting that brings the factory one back. A factory
-patch cannot be deleted (`rack.preset_factory`). A test loads each into a
-fresh rack and plays it (notes from its track, a saw sent into its In, the
-song running): it loads without a warning, sounds, and peaks at most
-+1 dBFS on the track. Under unity Console 9 staging (ADR-0066), all 26
-patches have a 6.52 dB final gain reduction before Out, keeping their earlier
-balance without changing nonlinear drive or modulation. See
-`docs/research/factory-rack-levels.md` for measurements.
+patch cannot be deleted (`rack.preset_factory`).
+The factory set contains seven self-playing pieces, nine instruments and
+nine effects. Every module has a path to the one Out, including control
+and feedback paths. Joined I/O retains the user's settings, so factory
+patches set levels upstream. No factory patch enables oversampling.
+
+The engine tests load each into a fresh rack, check its layout and play it
+for 16 beats with notes and a −6 dB saw sent to any In. The full set runs
+self-playing patches for 352 beats, enough for a complete 80-bar score
+and eight bars beyond. Loads must have no warnings, the track must sound
+and both its sample and reconstructed peaks must leave at least 3 dB of
+headroom under these inputs. See the
+[measurements](../research/factory-rack-levels.md).
 
 ### 7.2 Patch layout and labels
 
@@ -1173,8 +1162,9 @@ selected channel, or a new one).
 - **Knobs** drag vertically (Shift fine), double-click resets, show their
   modulated value as an arc; a right-click offers MIDI learn and
   automation.
-- **Browser.** A searchable list of module types by tag (double-click or
-  drag to add); host modules first, then stock, library, project.
+- **Browser.** Separate filters for Modules and Patches. Modules group by
+  origin and stock family, patches by owner and musical use. Type a name
+  or short key, double-click or drag to add. See `gui.md` for ranking.
 - **Plugin modules** show the plug-in's name (or the module's label) and open
   its editor on a click. They follow `FxAttention` (`EngineApp::reportedFailures()`
   and `EngineApp::loadOverridesVersion()`), where a disabled override takes
@@ -1189,7 +1179,24 @@ selected channel, or a new one).
 
 ## 9. Stock modules (`modules/stock`)
 
-Each is one script, `modules/stock/<name>.cpp`, `com.suppleaudio.rack.<name>`,
-following the stock conventions (physical units, a `.help()` per parameter
-and port, groups, factory patches where they help). The catalogue is in
-`modules/README.md`.
+Each type is one MIT script in `modules/stock/<name>.cpp`, with ID
+`com.suppleaudio.rack.<name>`. Each knob and port has help. The first tag
+chooses a family in the browser. The remaining tags are searchable across
+families. [The catalogue](../../modules/README.md) links the 152 scripts,
+and the [generated reference](../../skill/generated/rack-modules.md)
+lists ports, controls and factory settings. All stock scripts must run
+both compiled into the app and from source as an editable copy. Tests
+compare the DSP, panel layout, drawing and pointer behavior.
+
+**Rate.** A fresh instance, any module preset and any factory rack patch
+use the project rate. FM Operator, Diode Pair and Triode have explicit
+`oversample` switches. 4x Send and 4x Return offer a separate opt-in path
+for a chain of memoryless functions. With 4x off, they retain native
+width. With 4x on, Send expands the first one to four voices, in order,
+into consecutive groups of four channels. Within a group the channels
+carry successive subsamples. Return filters each group back to one
+channel. Intermediate stages must preserve width and process each lane
+independently without state. Dry carries the aligned original voices.
+With Dry connected, inconsistent Bus and Dry widths raise Width and pass
+Dry until the two switches agree. This arrangement changes no scheduler
+clocks, latency declarations or plug-in oversampling settings.

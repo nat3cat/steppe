@@ -1,0 +1,251 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Jackdaws",
+  "description": "Press Play. Turn the arrows in the maze to change the tune. The two coordinates steer a formant and a low-pass gate.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.necklace",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 18.0,
+      "params": {
+        "steps": 12,
+        "hits": 8,
+        "drift": 1,
+        "turn": 2
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.maze",
+      "version": "1.0.0",
+      "x": 322.0,
+      "y": 0.0,
+      "params": {
+        "third": 5,
+        "fourth": 7,
+        "rise": -4,
+        "rest": "north"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.keyring",
+      "version": "1.0.0",
+      "x": 432.0,
+      "y": 499.0,
+      "params": {
+        "key_f": false,
+        "key_b": false,
+        "root": "eb"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.pulsar",
+      "version": "1.0.0",
+      "x": 800.0,
+      "y": 0.0,
+      "params": {
+        "formant": 820.0,
+        "tight": 42.0,
+        "doublet": -44.0,
+        "track": 18.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.photocell",
+      "version": "1.0.0",
+      "x": 946.0,
+      "y": 35.0,
+      "params": {
+        "color": 8000.0,
+        "decay": 100.0,
+        "flash": 13.0,
+        "memory": 22.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.panorama",
+      "version": "1.0.0",
+      "x": 746.0,
+      "y": 499.0,
+      "params": {
+        "level": -3.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.echo",
+      "version": "1.0.0",
+      "x": 1092.0,
+      "y": 0.0,
+      "params": {
+        "time": 375.0,
+        "skew": 33.333,
+        "cross": 100.0,
+        "feedback": 48.0,
+        "motion": 0.0,
+        "mix": 35.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1282.0,
+      "y": 110.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "gate"
+      },
+      "to": {
+        "module": 1,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 2,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "gate"
+      },
+      "to": {
+        "module": 2,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 2,
+        "port": "touch"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 3,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "x"
+      },
+      "to": {
+        "module": 3,
+        "port": "formant"
+      },
+      "amount": 1.7
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "y"
+      },
+      "to": {
+        "module": 4,
+        "port": "decay"
+      },
+      "amount": 60.0
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "gate"
+      },
+      "to": {
+        "module": 4,
+        "port": "ping"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out"
+      },
+      "to": {
+        "module": 4,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 5,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "x"
+      },
+      "to": {
+        "module": 5,
+        "port": "pan"
+      },
+      "amount": 41.0
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "left"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "right"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 7,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 7,
+        "port": "r"
+      }
+    }
+  ]
+}
+

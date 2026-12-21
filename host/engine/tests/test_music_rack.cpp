@@ -72,14 +72,14 @@ struct RackRig {
         return run("track.add", json::Value::object({{"name", name}}))["track"].asString();
     }
 
-    // Init Voice, saved as a user preset and loaded into a fresh rack on a new channel: the
+    // Ink Wash, saved as a user preset and loaded into a fresh rack on a new channel: the
     // reusable instrument the notes play through. Returns the rack; sets `home` and `notes`.
     std::string home, notes;
     std::string instrument() {
         const auto scratch = channel("Workbench");
         auto first = run("rack.add", json::Value::object({{"track", scratch}}));
         run("rack.preset.load",
-            json::Value::object({{"rack", first["rack"]}, {"name", "Init Voice"}}));
+            json::Value::object({{"rack", first["rack"]}, {"name", "Ink Wash"}}));
         run("rack.preset.save",
             json::Value::object({{"rack", first["rack"]}, {"name", "Bridge voice"}}));
         run("rack.remove", json::Value::object({{"rack", first["rack"]}}));

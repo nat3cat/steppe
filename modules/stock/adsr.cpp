@@ -2,352 +2,261 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-// An envelope: attack, decay, sustain and release, each stage with a curve
-// of its own, poly. Gated, it holds the sustain while the gate is high, as
-// a keyboard's envelope; triggered, the whole shape plays from any pulse;
-// looping, it cycles while the gate is high (or forever with nothing in the
-// gate), a slow and shapely LFO. A retrigger restarts the attack from where
-// the envelope is, so a legato line can still articulate. Velocity scales
-// each shape as it starts. Patch the envelope into a VCA's CV or a filter's
-// cutoff; the end trigger fires as each shape dies away, to chain another.
+// A rational curve has an inexpensive inverse. That gives a retrigger an
+// exact place to rejoin a curved attack from the current level.
+double ease(double t, double bend) { return t / (t + (1.0 - t) * exp2(-4.0 * bend)); }
 
-// Where a stage is, 0..1 in time, on its way, 0..1: a straight line at a
-// curve of 0, fast first then settling (as a capacitor charges) towards 1,
-// slow first then sudden towards -1.
-double bend(double t, double curve) {
-    const double a = 6.0 * curve;
-    if (abs(a) < 1e-4) return t;
-    return (1.0 - exp(-a * t)) / (1.0 - exp(-a));
-}
+enum class Part { Silent, Rise, Fall, Hold, Tail };
 
-// The time at which bend() reaches y: where an attack resumes from a level.
-double unbend(double y, double curve) {
-    const double a = 6.0 * curve;
-    if (abs(a) < 1e-4) return y;
-    return -log(1.0 - y * (1.0 - exp(-a))) / a;
-}
-
-// The width a stage of `ms` takes in the display: long times grow slowly.
-double span(double ms) { return 0.4 + log(1.0 + ms / 4.0); }
-
-enum class Stage { Idle, Attack, Decay, Sustain, Release };
-
-struct Envelope : Module {
+struct AdsrContour : Module {
     static constexpr ModuleInfo info = {
         .name = "ADSR",
         .id = "com.suppleaudio.rack.adsr",
         .vendor = "Supple Audio",
-        .description = "An envelope with curved stages: gated, triggered or looping, poly.",
-        .tags = {"envelope", "modulation", "poly"}};
+        .description =
+            "A curved envelope generator for held notes, single hits and repeating contours.",
+        .tags = {"modulation", "envelope", "velocity", "adsr"}};
 
-    Param attack = milliseconds("Attack", 0.5, 20000, 5)
-                       .in("Envelope")
-                       .help("How long it takes to rise from 0 to the top.");
-    Param decay = milliseconds("Decay", 1, 20000, 300)
-                      .in("Envelope")
-                      .help("How long it takes to fall from the top to the sustain level.");
-    Param sustain = percent("Sustain", 60)
-                        .smoothed(5)
-                        .in("Envelope")
-                        .help("The level held while the gate is high, as a share of the top.");
+    Param attack =
+        milliseconds("Attack", 0.5, 20000, 5)
+            .in("Shape")
+            .help("Time from silence to the velocity peak in ms. Drag the peak to set it.");
+    Param decay =
+        milliseconds("Decay", 1, 20000, 300)
+            .in("Shape")
+            .help("Time from peak to Sustain in ms. Drag the second point left or right.");
+    Param sustain =
+        percent("Sustain", 60)
+            .smoothed(5)
+            .in("Shape")
+            .help("Held level as a percentage of the peak. Drag the second point up or down.");
     Param release = milliseconds("Release", 1, 20000, 400)
-                        .in("Envelope")
-                        .help("How long it takes to fall to 0 once the gate is low.");
+                        .in("Shape")
+                        .help("Time to return to zero in ms. Drag the last point to set it.");
     Param attackCurve =
         percent("A Curve", 20, -100, 100)
             .in("Curves")
-            .help(
-                "Positive rises fast and eases into the top, as an analog envelope; negative "
-                "starts slowly and arrives suddenly; 0 is a straight line.");
+            .help("Positive starts quickly, negative swells late. Zero is a straight attack.");
     Param decayCurve =
         percent("D Curve", 60, -100, 100)
             .in("Curves")
             .help(
-                "Positive drops fast and settles into the sustain (natural for plucks); negative "
-                "holds near the top, then falls.");
+                "Positive drops quickly, negative lingers at the peak. Zero is a straight decay.");
     Param releaseCurve =
         percent("R Curve", 60, -100, 100)
             .in("Curves")
-            .help(
-                "Positive fades fast then lingers, as a sound dies away; negative holds, then "
-                "cuts off.");
+            .help("Positive leaves a quiet tail, negative fades late. Zero is a straight release.");
     Param mode = choice("Mode", {"Gated", "Triggered", "Looping"}, 0)
+                     .in("Playback")
                      .help(
-                         "Gated holds the sustain while the gate is high; triggered plays "
-                         "the whole shape from any pulse; looping repeats it while the gate "
-                         "is high, or always with nothing in the gate.");
+                         "Gated holds until gate off. Triggered plays a full hit. Looping repeats "
+                         "while high or unplugged.");
 
-    Input gate = gateIn("Gate").help(
-        "High starts the attack (rises at 0.5, falls below 0.25); low starts the release.");
+    Input gate =
+        gateIn("Gate").help("Rise at 0.5 to start, fall below 0.25 to release a gated note.");
     Input retrigger = gateIn("Retrig").help(
-        "A rising edge restarts the attack from the present level (while the gate is high, "
-        "when gated).");
-    Input velocity =
-        unipolarIn("Velocity")
-            .normal(1.0)
-            .help("The top of each shape, 0 to 1, taken as it starts; 1 with nothing connected.");
+        "Restart from the current level on a rise. Gated mode needs Gate high.");
+    Input velocity = unipolarIn("Vel").normal(1.0).help(
+        "Peak from 0 to 1, captured at every start. Defaults to 1.");
+    Output envelope = unipolarOut("Env").help("The envelope from zero to the captured velocity.");
+    Output inverted = unipolarOut("Inverse").help("One minus Env, for complementary fades.");
+    Output endOfCycle = gateOut("End").help("A 1 ms pulse when the release ends, even in a loop.");
 
-    Output envelope = unipolarOut("Envelope").help("The envelope, 0 to its top.");
-    Output inverted =
-        unipolarOut("Inverted").help("1 minus the envelope: it closes as the envelope opens.");
-    Output endOfCycle =
-        gateOut("End").help("A 1 ms trigger as each shape reaches 0 (each cycle, when looping).");
-
-    struct Voice {
-        Stage stage = Stage::Idle;
-        double t = 0.0;      // through the stage, 0..1
-        double from = 0.0;   // the level the stage started at (decay, release)
-        double level = 0.0;  // the output
-        double top = 1.0;    // velocity, taken at the start
-        bool gateHigh = false;
-        bool retrigHigh = false;
-        int pulse = 0;  // frames of the end trigger still to send
+    struct Note {
+        Trigger key;
+        Trigger repeat;
+        Pulse end;
+        Part part = Part::Silent;
+        double t = 0.0;
+        double value = 0.0;
+        double peak = 1.0;
     };
-    Array<Voice, 16> voices;
-    int pulseFrames = 48;
+    Array<Note, 16> note;
+    Shared<int> section;
+    Shared<double> progress;
+    Shared<double> amplitude;
 
-    Shared<double> shownLevel;
-    Shared<int> shownStage;
-    Shared<double> shownT;
-
-    void factoryPatches(Patches& p) {
-        p.add("Pluck")
-            .set(attack, 1)
-            .set(decay, 250)
-            .set(sustain, 0)
-            .set(release, 250)
-            .set(decayCurve, 70);
-        p.add("Pad").set(attack, 900).set(decay, 1500).set(sustain, 70).set(release, 2500);
-        p.add("Organ").set(attack, 2).set(decay, 10).set(sustain, 100).set(release, 20);
-        p.add("Swell")
-            .set(attack, 3000)
-            .set(attackCurve, -60)
-            .set(decay, 20)
-            .set(sustain, 100)
-            .set(release, 1200);
-        p.add("Drum Hit")
-            .set(mode, "triggered")
-            .set(attack, 0.5)
-            .set(decay, 120)
-            .set(sustain, 0)
-            .set(release, 10)
-            .set(decayCurve, 80);
-        p.add("Breathing Loop")
-            .set(mode, "looping")
-            .set(attack, 1800)
-            .set(attackCurve, -30)
-            .set(decay, 2400)
-            .set(sustain, 0)
-            .set(decayCurve, 30)
-            .set(release, 10);
-    }
-
-    void prepare() { pulseFrames = max(1, roundToInt(0.001 * sampleRate())); }
-
-    // Starts (or restarts) the attack from the present level.
-    void startAttack(Voice& v, double top, double curve) {
-        v.top = clamp(top, 0.0, 1.0);
-        v.stage = Stage::Attack;
-        v.t = v.top > 0.0 ? unbend(clamp(v.level / v.top, 0.0, 1.0), curve) : 1.0;
-    }
-
-    void startRelease(Voice& v) {
-        v.stage = Stage::Release;
-        v.from = v.level;
-        v.t = 0.0;
+    // Move a fraction of the remaining distance, so even a changing curve
+    // cannot move a stage backwards or jump to a new starting level.
+    bool advance(Note& v, double ms, double bend, double destination) {
+        const double step = 1000.0 / (ms * sampleRate());
+        const double next = v.t + step;
+        if (next >= 1.0 - 1e-9) {
+            v.value = destination;
+            v.t = 0.0;
+            return true;
+        }
+        const double divisor = next + (1.0 - next) * exp2(-4.0 * bend);
+        const double share = step / ((1.0 - v.t) * divisor);
+        v.value = lerp(v.value, destination, clamp(share, 0.0, 1.0));
+        v.t = next;
+        return false;
     }
 
     void process(int frames) {
-        const int m = mode.index();
-        const bool running = m == 2 && !gate.connected();
-        const double msToStep = 1000.0 / sampleRate();
         for (int c = 0; c < channels(); ++c) {
-            Voice& v = voices[c];
+            Note& v = note[c];
             for (int i = 0; i < frames; ++i) {
-                const double ka = attackCurve.at(i, c);
-                const double kd = decayCurve.at(i, c);
-                const double kr = releaseCurve.at(i, c);
-                const double s = clamp(sustain.at(i, c), 0.0, 1.0);
-                // The gate, with hysteresis; a looping envelope with nothing
-                // in its gate runs on its own.
-                const double g = gate[c][i];
-                bool rose = false;
-                bool fell = false;
-                if (!v.gateHigh && g >= 0.5) {
-                    v.gateHigh = true;
-                    rose = true;
-                } else if (v.gateHigh && g < 0.25) {
-                    v.gateHigh = false;
-                    fell = true;
+                const int style = roundToInt(mode.at(i, c));
+                const bool keyOn = v.key.rose(gate[c][i]);
+                const bool restart = v.repeat.rose(retrigger[c][i]);
+                const bool cycle = style == 2 && (v.key.high() || !gate.connected());
+                const bool play = keyOn || (restart && (style != 0 || v.key.high())) ||
+                                  (cycle && v.part == Part::Silent);
+                if (play) {
+                    v.peak = clamp(velocity[c][i], 0.0, 1.0);
+                    v.part = Part::Rise;
+                    v.t = v.peak > v.value ? ease(v.value / v.peak, -attackCurve.at(i, c)) : 0.0;
+                } else if (v.part != Part::Silent && v.part != Part::Tail &&
+                           ((style == 0 && !v.key.high()) ||
+                            (v.part == Part::Hold && style != 0))) {
+                    v.part = Part::Tail;
+                    v.t = 0.0;
                 }
-                const double r = retrigger[c][i];
-                bool retrig = false;
-                if (!v.retrigHigh && r >= 0.5) {
-                    v.retrigHigh = true;
-                    retrig = m != 0 || v.gateHigh;
-                } else if (v.retrigHigh && r < 0.25) {
-                    v.retrigHigh = false;
-                }
-                if (rose || retrig || (running && v.stage == Stage::Idle))
-                    startAttack(v, velocity[c][i], ka);
-                if (fell && m == 0 && v.stage != Stage::Idle) startRelease(v);
 
-                if (v.stage == Stage::Attack) {
-                    v.t += msToStep / max(0.5, attack.at(i, c));
-                    if (v.t >= 1.0) {
-                        v.level = v.top;
-                        v.stage = Stage::Decay;
-                        v.from = v.top;
-                        v.t = 0.0;
-                    } else {
-                        v.level = v.top * bend(v.t, ka);
-                    }
-                } else if (v.stage == Stage::Decay) {
-                    const double target = s * v.top;
-                    v.t += msToStep / max(1.0, decay.at(i, c));
-                    if (v.t >= 1.0) {
-                        v.level = target;
-                        if (m == 0) {
-                            v.stage = Stage::Sustain;
-                        } else {
-                            startRelease(v);
-                        }
-                    } else {
-                        v.level = target + (v.from - target) * (1.0 - bend(v.t, kd));
-                    }
-                } else if (v.stage == Stage::Sustain) {
-                    v.level = s * v.top;
-                } else if (v.stage == Stage::Release) {
-                    v.t += msToStep / max(1.0, release.at(i, c));
-                    if (v.t >= 1.0) {
-                        v.level = 0.0;
-                        v.stage = Stage::Idle;
-                        v.pulse = pulseFrames;
-                        if (m == 2 && (v.gateHigh || running)) startAttack(v, velocity[c][i], ka);
-                    } else {
-                        v.level = v.from * (1.0 - bend(v.t, kr));
+                if (v.part == Part::Rise) {
+                    if (advance(v, attack.at(i, c), attackCurve.at(i, c), v.peak))
+                        v.part = Part::Fall;
+                } else if (v.part == Part::Fall) {
+                    if (advance(v, decay.at(i, c), decayCurve.at(i, c), v.peak * sustain.at(i, c)))
+                        v.part = style == 0 ? Part::Hold : Part::Tail;
+                } else if (v.part == Part::Hold) {
+                    v.value = v.peak * sustain.at(i, c);
+                } else if (v.part == Part::Tail) {
+                    if (advance(v, release.at(i, c), releaseCurve.at(i, c), 0.0)) {
+                        v.part = Part::Silent;
+                        v.end.fire();
                     }
                 }
-                envelope[c][i] = v.level;
-                inverted[c][i] = 1.0 - v.level;
-                endOfCycle[c][i] = v.pulse > 0 ? 1.0 : 0.0;
-                if (v.pulse > 0) --v.pulse;
+                envelope[c][i] = v.value;
+                inverted[c][i] = 1.0 - v.value;
+                endOfCycle[c][i] = v.end.next();
             }
         }
-        const Voice& first = voices[0];
-        shownLevel.set(first.level);
-        shownStage.set(first.stage == Stage::Idle      ? 0
-                       : first.stage == Stage::Attack  ? 1
-                       : first.stage == Stage::Decay   ? 2
-                       : first.stage == Stage::Sustain ? 3
-                                                       : 4);
-        shownT.set(first.t);
+        section.set(static_cast<int>(note[0].part));
+        progress.set(note[0].t);
+        amplitude.set(note[0].value);
     }
 
-    // --- the face ------------------------------------------------------------------------
+    void factoryPatches(Patches& p) {
+        p.add("Pluck")
+            .set(attack, 1.2)
+            .set(decay, 290)
+            .set(sustain, 0)
+            .set(release, 130)
+            .set(decayCurve, 72);
+        p.add("Pad").set(attack, 850).set(decay, 2100).set(sustain, 76).set(release, 2900);
+        p.add("Organ").set(attack, 3).set(decay, 19).set(sustain, 100).set(release, 24);
+        p.add("Swell").set(attack, 2800).set(attackCurve, -66).set(sustain, 100).set(release, 1600);
+        p.add("Drum Hit")
+            .set(mode, "triggered")
+            .set(attack, 0.5)
+            .set(decay, 116)
+            .set(sustain, 0)
+            .set(release, 4);
+        p.add("Breathing Loop")
+            .set(mode, "looping")
+            .set(attack, 1640)
+            .set(attackCurve, -34)
+            .set(decay, 1240)
+            .set(sustain, 56)
+            .set(release, 1700)
+            .set(releaseCurve, -15);
+    }
 
     void panel(Panel& p) {
-        p.size(176, 314);
-        p.display(8, 28, 160, 64);
-        p.knob(attack, 22, 120);
-        p.knob(decay, 66, 120);
-        p.knob(sustain, 110, 120);
-        p.knob(release, 154, 120);
-        p.knob(attackCurve, 22, 174, 24);
-        p.knob(decayCurve, 66, 174, 24);
-        p.knob(releaseCurve, 154, 174, 24);
-        p.choice(mode, 8, 206, 160, 18);
-        p.input(gate, 22, 246);
-        p.input(retrigger, 66, 246);
-        p.input(velocity, 110, 246);
-        p.output(envelope, 66, 286);
-        p.output(inverted, 110, 286);
-        p.output(endOfCycle, 154, 286);
+        p.size(264, 334);
+        p.display(8, 32, 248, 76);
+        p.knob(attack, 33, 136);
+        p.knob(decay, 99, 136);
+        p.knob(sustain, 165, 136);
+        p.knob(release, 231, 136);
+        p.knob(attackCurve, 33, 202);
+        p.knob(decayCurve, 99, 202);
+        p.knob(releaseCurve, 231, 202);
+        p.choice(mode, 10, 245, 244, 22);
+        p.input(gate, 22, 298);
+        p.input(retrigger, 66, 298);
+        p.input(velocity, 110, 298);
+        p.output(envelope, 154, 298);
+        p.output(inverted, 198, 298);
+        p.output(endOfCycle, 242, 298);
+    }
+
+    double firstX() { return 30.0 + 54.0 * attack.normalized(); }
+    double secondX() { return firstX() + 12.0 + 54.0 * decay.normalized(); }
+    double sustainWidth() { return mode.index() == 0 ? 29.0 : 0.0; }
+    double lastX() { return secondX() + sustainWidth() + 12.0 + 54.0 * release.normalized(); }
+    double plateau() { return 98.0 - 54.0 * sustain.value(); }
+
+    void segment(Canvas& g, double x0, double y0, double x1, double y1, double bend) {
+        for (int j = 1; j <= 36; ++j) {
+            const double t = j / 36.0;
+            g.lineTo(lerp(x0, x1, t), lerp(y0, y1, ease(t, bend)));
+        }
     }
 
     void draw(Canvas& g) {
-        const double x0 = 8.0;
-        const double y0 = 28.0;
-        const double w = 160.0;
-        const double h = 64.0;
-        g.well(x0, y0, w, h);
-        const bool gated = mode.index() == 0;
-        const double s = clamp(sustain.value(), 0.0, 1.0);
-        const double wa = span(attack.value());
-        const double wd = span(decay.value());
-        const double ws = gated ? 2.5 : 0.0;
-        const double wr = span(release.value());
-        const double unit = (w - 12.0) / (wa + wd + ws + wr);
-        const double bottom = y0 + h - 5.0;
-        const double height = h - 12.0;
-        const double xa = x0 + 6.0;
-        const double xd = xa + wa * unit;
-        const double xs = xd + wd * unit;
-        const double xr = xs + ws * unit;
-        const double xe = xr + wr * unit;
-        const int n = 24;
-
-        // Stage boundaries, faint.
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1.0);
+        const double a = firstX();
+        const double d = secondX();
+        const double s = d + sustainWidth();
+        const double r = lastX();
+        const double y = plateau();
+        g.shadedWell(8, 32, 248, 76, Theme::ground, Theme::recess);
+        g.setStroke(Theme::line, 1);
+        for (int j = 0; j < 3; ++j) g.strokeLine(18, 44 + j * 27, 246, 44 + j * 27);
+        g.strokeLine(a, 44, a, 98);
+        g.strokeLine(d, 44, d, 98);
+        g.strokeLine(s, 44, s, 98);
         g.beginPath();
-        g.moveTo(xd, y0 + 4);
-        g.lineTo(xd, bottom);
-        g.moveTo(xs, y0 + 4);
-        g.lineTo(xs, bottom);
-        if (gated) {
-            g.moveTo(xr, y0 + 4);
-            g.lineTo(xr, bottom);
-        }
+        g.moveTo(18, 98);
+        segment(g, 18, 98, a, 44, attackCurve.value());
+        segment(g, a, 44, d, y, decayCurve.value());
+        g.lineTo(s, y);
+        segment(g, s, y, r, 98, releaseCurve.value());
+        g.setStroke(Theme::modulation, 2);
         g.stroke();
-
-        // The shape, filled beneath and stroked.
-        for (int pass = 0; pass < 2; ++pass) {
-            g.beginPath();
-            g.moveTo(xa, bottom);
-            for (int k = 1; k <= n; ++k) {
-                const double u = static_cast<double>(k) / n;
-                g.lineTo(xa + u * wa * unit, bottom - height * bend(u, attackCurve.value()));
-            }
-            for (int k = 1; k <= n; ++k) {
-                const double u = static_cast<double>(k) / n;
-                const double lev = s + (1.0 - s) * (1.0 - bend(u, decayCurve.value()));
-                g.lineTo(xd + u * wd * unit, bottom - height * lev);
-            }
-            g.lineTo(xr, bottom - height * s);
-            for (int k = 1; k <= n; ++k) {
-                const double u = static_cast<double>(k) / n;
-                const double lev = s * (1.0 - bend(u, releaseCurve.value()));
-                g.lineTo(xr + u * wr * unit, bottom - height * lev);
-            }
-            if (pass == 0) {
-                g.lineTo(xe, bottom);
-                g.closePath();
-                g.fillStyle(Theme::accent);
-                g.globalAlpha(0.18);
-                g.fill();
-                g.globalAlpha(1.0);
-            } else {
-                g.strokeStyle(Theme::accent);
-                g.lineWidth(1.6);
-                g.lineJoin(LineJoin::Round);
-                g.stroke();
-            }
-        }
-
-        // Where the first channel is now.
-        const int stage = shownStage.get();
-        if (stage > 0) {
-            const double t = clamp(shownT.get(), 0.0, 1.0);
-            const double x = stage == 1   ? xa + t * wa * unit
-                             : stage == 2 ? xd + t * wd * unit
-                             : stage == 3 ? (xs + xr) * 0.5
-                                          : xr + t * wr * unit;
-            const double y = bottom - height * clamp(shownLevel.get(), 0.0, 1.0);
+        g.lineTo(18, 98);
+        g.closePath();
+        g.fillStyle(Theme::modulation);
+        g.globalAlpha(0.13);
+        g.fill();
+        g.globalAlpha(1);
+        g.fillStyle(Theme::accent);
+        g.fillCircle(a, 44, 3.5);
+        g.fillCircle(d, y, 3.5);
+        g.fillCircle(r, 98, 3.5);
+        const int k = section.get();
+        if (k != 0) {
+            const double t = progress.get();
+            const double x = k == 1   ? lerp(18.0, a, t)
+                             : k == 2 ? lerp(a, d, t)
+                             : k == 3 ? (d + s) * 0.5
+                                      : lerp(s, r, t);
+            g.setStroke(Theme::textMuted, 1);
+            g.strokeLine(x, 40, x, 101);
             g.fillStyle(Theme::text);
-            g.beginPath();
-            g.circle(x, y, 3.0);
-            g.fill();
+            g.fillCircle(x, 98 - 54 * amplitude.get(), 3);
         }
+    }
+
+    int grip = 0;
+    void pointer(const Pointer& p) {
+        if (p.action() == PointerAction::Release) grip = 0;
+        if (p.action() == PointerAction::Press) {
+            grip = p.within(firstX(), 44, 8)           ? 1
+                   : p.within(secondX(), plateau(), 8) ? 2
+                   : p.within(lastX(), 98, 8)          ? 3
+                                                       : 0;
+        }
+        if (p.action() != PointerAction::Drag) return;
+        if (grip == 1) attack.editNormalized(clamp((p.x() - 30.0) / 54.0, 0.0, 1.0));
+        if (grip == 2) {
+            decay.editNormalized(clamp((p.x() - firstX() - 12.0) / 54.0, 0.0, 1.0));
+            sustain.editNormalized(clamp((98.0 - p.y()) / 54.0, 0.0, 1.0));
+        }
+        if (grip == 3)
+            release.editNormalized(
+                clamp((p.x() - secondX() - sustainWidth() - 12.0) / 54.0, 0.0, 1.0));
     }
 };

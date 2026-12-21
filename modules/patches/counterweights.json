@@ -1,0 +1,304 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Counterweights",
+  "description": "Press Play. Two drummers trade accents in seven against five. Widen Flam Window to invite more bass drum hits.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.ratios",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 155.0,
+      "params": {
+        "count_a": 7,
+        "beats_a": 4
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.accent",
+      "version": "1.0.0",
+      "x": 146.0,
+      "y": 38.0,
+      "params": {
+        "link": 74.0,
+        "recover": 310.0,
+        "effort": 57.0,
+        "minimum": 41.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.coincidence",
+      "version": "1.0.0",
+      "x": 143.0,
+      "y": 339.0,
+      "params": {
+        "window": 47.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.membrane",
+      "version": "1.0.0",
+      "label": "Low hand",
+      "x": 426.0,
+      "y": 0.0,
+      "params": {
+        "tune": -13.0,
+        "lower": 3.0,
+        "wires": 0.0,
+        "decay": 770.0,
+        "radius": 14.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.membrane",
+      "version": "1.0.0",
+      "label": "High hand",
+      "x": 426.0,
+      "y": 433.0,
+      "params": {
+        "tune": -4.0,
+        "radius": 71.0,
+        "flex": 0.0,
+        "wires": 7.0,
+        "decay": 366.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.impact",
+      "version": "1.0.0",
+      "x": 616.0,
+      "y": 248.0,
+      "params": {
+        "base": 49.0,
+        "sweep": 33.0,
+        "fall": 84.0,
+        "decay": 740.0,
+        "snap": 27.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.desk",
+      "version": "1.0.0",
+      "x": 762.0,
+      "y": 240.0,
+      "params": {
+        "level_2": -1.0,
+        "level_3": -2.0,
+        "pan_1": -48.0,
+        "pan_2": 54.0,
+        "master": -4.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.chamber",
+      "version": "1.0.0",
+      "x": 1058.0,
+      "y": 212.0,
+      "params": {
+        "size": 70.0,
+        "decay": 1430.0,
+        "mix": 24.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1204.0,
+      "y": 360.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "tick_a"
+      },
+      "to": {
+        "module": 1,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "tick_b"
+      },
+      "to": {
+        "module": 1,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "tick_a"
+      },
+      "to": {
+        "module": 2,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "tick_b"
+      },
+      "to": {
+        "module": 2,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "tick_a"
+      },
+      "to": {
+        "module": 3,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "tick_b"
+      },
+      "to": {
+        "module": 4,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "velocity_a"
+      },
+      "to": {
+        "module": 3,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "velocity_b"
+      },
+      "to": {
+        "module": 4,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "spread"
+      },
+      "to": {
+        "module": 3,
+        "port": "radius"
+      },
+      "amount": 35.0
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "spread"
+      },
+      "to": {
+        "module": 4,
+        "port": "radius"
+      },
+      "amount": -32.0
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "pair"
+      },
+      "to": {
+        "module": 5,
+        "port": "trigger"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "closeness"
+      },
+      "to": {
+        "module": 5,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_1"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_2"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_3"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "left"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "right"
+      },
+      "to": {
+        "module": 7,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 8,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 8,
+        "port": "r"
+      }
+    }
+  ]
+}
+

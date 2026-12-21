@@ -1,0 +1,266 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Glass Orchard",
+  "description": "Press Play. Paint the top row in Cell Garden to grow new bell patterns. Drag on the plate to change where each mallet lands.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.pulsebank",
+      "version": "1.0.0",
+      "x": 20.0,
+      "y": 0.0,
+      "params": {
+        "steps": 3
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.garden",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 337.0,
+      "params": {
+        "initial": 37969,
+        "span": 23.0,
+        "flip": 2.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.keyring",
+      "version": "1.0.0",
+      "x": 378.0,
+      "y": 378.0,
+      "params": {
+        "key_f": false,
+        "key_b": false,
+        "root": "g"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.allocator",
+      "version": "1.0.0",
+      "x": 692.0,
+      "y": 358.0,
+      "params": {
+        "voices": 5,
+        "length": 88.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.plates",
+      "version": "1.0.0",
+      "x": 838.0,
+      "y": 433.0,
+      "params": {
+        "aspect": 1.45,
+        "stiff": 88.0,
+        "decay": 3150.0,
+        "loss": 31.0,
+        "tune": -7.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.echo",
+      "version": "1.0.0",
+      "x": 898.0,
+      "y": 0.0,
+      "params": {
+        "time": 375.0,
+        "skew": 33.333,
+        "cross": 100.0,
+        "feedback": 57.0,
+        "motion": 0.0,
+        "mix": 29.0,
+        "tone": 6320.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.stereo",
+      "version": "1.0.0",
+      "x": 1088.0,
+      "y": 55.0,
+      "params": {
+        "trim": 10.0,
+        "width": 114.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1234.0,
+      "y": 107.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "gate"
+      },
+      "to": {
+        "module": 1,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 2,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "gate"
+      },
+      "to": {
+        "module": 2,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 2,
+        "port": "touch"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 3,
+        "port": "note"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "gate"
+      },
+      "to": {
+        "module": 3,
+        "port": "clock"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 3,
+        "port": "level"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 4,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "gate"
+      },
+      "to": {
+        "module": 4,
+        "port": "strike"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 4,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "density"
+      },
+      "to": {
+        "module": 4,
+        "port": "loss"
+      },
+      "amount": -17.0
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 5,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "far"
+      },
+      "to": {
+        "module": 5,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 6,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "left"
+      },
+      "to": {
+        "module": 7,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "right"
+      },
+      "to": {
+        "module": 7,
+        "port": "r"
+      }
+    }
+  ]
+}
+

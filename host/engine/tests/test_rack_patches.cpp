@@ -25,14 +25,37 @@ TEST_CASE("factory rack patches: canonical, stock only, and named once each") {
         const json::Value* description = doc.find("description");
         CHECK((description && description->isString() && !description->asString().empty()));
         CHECK(doc.find("sources") == nullptr);
-        bool out = false;
-        for (const auto& m : doc["modules"].asArray()) {
+        std::set<std::size_t> heard;
+        const auto& modules = doc["modules"].asArray();
+        for (std::size_t i = 0; i < modules.size(); ++i) {
+            const auto& m = modules[i];
             const std::string type = m.find("type")->asString();
             CHECK_MESSAGE(type.rfind("com.suppleaudio.rack.", 0) == 0, type);
             CHECK(type != "com.suppleaudio.rack.plugin");
-            out = out || type == "com.suppleaudio.rack.out";
+            if (const auto* params = m.find("params")) CHECK(params->find("oversample") == nullptr);
+            // Join reuses the rack's own I/O. Its knobs keep their
+            // existing settings, so the patch must balance itself upstream.
+            if (type == model::kInModule || type == model::kOutModule)
+                CHECK(m.find("params") == nullptr);
+            if (type == model::kOutModule) heard.insert(i);
         }
-        CHECK_MESSAGE(out, name << " has no Out");
+        REQUIRE_MESSAGE(heard.size() == 1, name << " must have one Out");
+        // Include modulation cables and cycles. No unconnected voice,
+        // detector or control should be left over from authoring.
+        const auto& cables = doc["cables"].asArray();
+        std::size_t reached = 0;
+        while (reached != heard.size()) {
+            reached = heard.size();
+            for (const auto& c : cables) {
+                const auto from = static_cast<std::size_t>(c.find("from")->find("module")->asInt());
+                const auto to = static_cast<std::size_t>(c.find("to")->find("module")->asInt());
+                REQUIRE(from < modules.size());
+                REQUIRE(to < modules.size());
+                if (heard.contains(to)) heard.insert(from);
+            }
+        }
+        for (std::size_t i = 0; i < modules.size(); ++i)
+            CHECK_MESSAGE(heard.contains(i), name << " has no path from module " << i << " to Out");
     }
 }
 

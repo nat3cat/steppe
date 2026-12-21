@@ -179,3 +179,4 @@ current state.
 | [0158](0158-appearance.md) | Switch the whole workspace between four designs | Accepted |
 | [0159](0159-transport-bar.md) | Keep one transport bar in every design, at the top or bottom | Accepted |
 | [0160](0160-buss-groups.md) | Show the same buss hierarchy in the track panel and mixer | Accepted |
+| [0161](0161-stock-rack-library.md) | Build the stock rack library around patchable signals | Accepted |

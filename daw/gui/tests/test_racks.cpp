@@ -35,9 +35,11 @@
 #include "supple/engine/realtime.h"
 #include "supple/gui/png.h"
 #include "supple/gui/window.h"
+#include "supple/rack/stock.h"
 #include "supple/script_compiler.hpp"
 #include "supple/script_module.h"
 #include "supple/ui/canvas.h"
+#include "supple/ui/forms.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
 #include "supple/ui/scroll_view.h"
@@ -341,36 +343,36 @@ struct MidiDevice {
     }
 };
 
-// A realistic big patch (28 modules, 36 cables) as an agent makes it with
+// A realistic big patch (28 modules, 43 cables) as an agent makes it with
 // rack.patch: two voices, drums, effects and modulation, laid out by the engine.
 std::string bigPatch(Fixture& f, const std::string& rack, const std::string& out) {
     const std::string patch = R"({"rack":")" + rack + R"(","modules":{
-        "clock":{"type":"clock"}, "seq":{"type":"sequencer"}, "quant":{"type":"quantizer"},
+        "clock":{"type":"pulsebank"}, "seq":{"type":"seedbed"}, "quant":{"type":"keyring"},
         "osc1":{"type":"vco"}, "osc2":{"type":"vco"}, "lfo1":{"type":"lfo"},
         "lfo2":{"type":"lfo"}, "env1":{"type":"adsr"}, "env2":{"type":"adsr"},
-        "filt1":{"type":"filter"}, "filt2":{"type":"ladder"}, "amp1":{"type":"vca"},
-        "amp2":{"type":"vca"}, "euc1":{"type":"euclid"}, "euc2":{"type":"euclid"},
-        "kick":{"type":"drum"}, "snare":{"type":"drum"}, "hat":{"type":"drum"},
-        "noise":{"type":"noise"}, "rnd":{"type":"random"}, "slew":{"type":"slew"},
-        "shift":{"type":"turing"}, "mix":{"type":"mixer"}, "drive":{"type":"drive"},
-        "chorus":{"type":"chorus"}, "delay":{"type":"delay"}, "verb":{"type":"reverb"},
-        "atten":{"type":"scale"}},
+        "filt1":{"type":"filter"}, "filt2":{"type":"poles"}, "amp1":{"type":"vca"},
+        "amp2":{"type":"vca"}, "euc1":{"type":"necklace"}, "euc2":{"type":"necklace"},
+        "kick":{"type":"impact"}, "snare":{"type":"strike"}, "hat":{"type":"strike"},
+        "noise":{"type":"static"}, "rnd":{"type":"chaosfield"}, "slew":{"type":"glide"},
+        "shift":{"type":"garden"}, "mix":{"type":"desk"}, "drive":{"type":"diode"},
+        "chorus":{"type":"echo","params":{"time":14,"mix":55}}, "delay":{"type":"echo"}, "verb":{"type":"chamber"},
+        "atten":{"type":"affine"}},
       "cables":[
-        ["clock.out_1","seq.clock"], ["clock.out_2","euc1.clock"], ["clock.out_1","euc2.clock"],
-        ["clock.out_3","kick.trigger"], ["euc1.gate","snare.trigger"], ["euc2.gate","hat.trigger"],
-        ["clock.out_4","rnd.clock"], ["clock.out_1","shift.clock"],
-        ["seq.pitch","quant.pitch"], ["quant.out","osc1.pitch"], ["quant.out","filt1.pitch"],
-        ["seq.gate","env1.gate"], ["shift.out","osc2.pitch"], ["shift.bit_1","env2.gate"],
+        ["clock.tick","seq.clock"], ["clock.beat","euc1.clock"], ["clock.tick","euc2.clock"],
+        ["clock.down","kick.trigger"], ["euc1.gate","snare.trigger"], ["euc2.gate","hat.trigger"],
+        ["clock.gate","rnd.clock"], ["clock.tick","shift.clock"],
+        ["seq.pitch","quant.in"], ["quant.pitch","osc1.pitch"], ["quant.pitch","filt1.pitch"],
+        ["seq.gate","env1.gate"], ["shift.pitch","osc2.pitch"], ["shift.gate","env2.gate"],
         ["osc1.saw","filt1.in"], ["osc1.pulse","filt1.in"], ["osc2.saw","filt2.in"],
-        ["lfo1.out","osc1.pulse_width",20], ["lfo2.out","filt2.cutoff",1],
+        ["lfo1.out","osc1.pulse_width",20], ["lfo2.out","filt2.pole",1],
         ["env1.envelope","amp1.cv"], ["env1.envelope","filt1.cutoff",2],
         ["env2.envelope","amp2.cv"], ["filt1.low","amp1.in"], ["filt2.out","amp2.in"],
-        ["rnd.smooth","slew.in"], ["slew.out","filt1.fm"], ["rnd.gate_a","env2.retrigger"],
+        ["rnd.y","slew.in"], ["slew.out","filt1.fm"], ["rnd.jump","env2.retrigger"],
         ["amp1.out","mix.in_1"], ["amp2.out","mix.in_2"], ["kick.out","mix.in_3"],
         ["snare.out","mix.in_4"], ["hat.out","drive.in"], ["drive.out","chorus.in_l"],
         ["mix.left","delay.in_l"], ["mix.right","delay.in_r"], ["delay.out_l","verb.in_l"],
-        ["delay.out_r","verb.in_r"], ["chorus.out_l","verb.in_l"], ["lfo1.out","atten.in_1"],
-        ["atten.out_1","chorus.rate",0.5], ["noise.pink","snare.accent"],
+        ["delay.out_r","verb.in_r"], ["chorus.out_l","verb.in_l"], ["lfo1.out","atten.a"],
+        ["atten.out_a","chorus.rate",0.5], ["noise.pink","snare.surface"],
         {"from":"verb.out_l","to":")" +
                               out + R"(.l"}, {"from":"verb.out_r","to":")" + out + R"(.r"}]})";
     f.exec("rack.patch", patch);
@@ -1128,6 +1130,143 @@ TEST_CASE("rack window: a display hears the pointer; its edits are one undo step
     CHECK(f.app->head().modules.find(scope)->x > 620);
 }
 
+TEST_CASE("rack window: one brush stroke edits a whole stock wave and undoes together") {
+    Fixture f;
+    if (!f.ok) return;
+    auto made = f.exec("rack.add", R"({"name":"Drawing"})");
+    const auto table = *model::Id::parse(f.add(made["rack"].asString(), "table", 42, 32));
+    f.open();
+    auto& space = *f.racks->space();
+    space.setView({0, 0, 1.0});
+    f.frame();
+    const auto steps = f.steps();
+    auto at = [&](float x, float y) { return space.toWindow({42 + x, 32 + y}); };
+    // Just four mouse moves must paint every point between the two ends.
+    f.drag(at(19, 41), at(349, 101));
+    const auto& points = f.app->head().modules.find(table)->params;
+    for (int i = 0; i < 16; ++i) {
+        const auto* v = points.find("a_" + std::to_string(i + 1));
+        REQUIRE(v);
+        CHECK(v->asDouble() == doctest::Approx(100.0 - 200.0 * i / 15));
+        CHECK_FALSE(points.find("b_" + std::to_string(i + 1)));
+    }
+    CHECK(f.steps() == steps + 1);
+    f.snapshot("rack-wave-sketch.png");
+    f.exec("history.undo", "{}");
+    f.frame();
+    CHECK(f.app->head().modules.find(table)->params.size() == 0);
+}
+
+TEST_CASE("rack window: categories cover the catalog, narrow tags and remember each view") {
+    Fixture f;
+    if (!f.ok) return;
+    f.open();
+    auto* category = dynamic_cast<ui::Dropdown*>(f.r().find("rack.browser.category"));
+    REQUIRE(category);
+    const auto all = f.racks->browserShows();
+    std::set<std::string> seen;
+    const auto choices = category->choices();
+    for (const auto& choice : choices) {
+        if (choice.value.empty()) continue;
+        CAPTURE(choice.label);
+        CHECK(choice.value != "Stock");  // every stock type has a more specific home
+        category->choose(choice.value);
+        f.frame();
+        const auto group = f.racks->browserShows();
+        REQUIRE_FALSE(group.empty());
+        for (const auto& id : group) CHECK(seen.insert(id).second);
+    }
+    CHECK(seen == std::set<std::string>(all.begin(), all.end()));
+
+    category->choose("");
+    f.frame();
+    const auto b = category->bounds();
+    f.click({b.x + 20, b.y + b.h / 2});
+    f.snapshot("rack-categories.png");
+    auto circuits = std::find_if(choices.begin(), choices.end(),
+                                 [](const auto& c) { return c.value == "Circuit parts"; });
+    REQUIRE(circuits != choices.end());
+    REQUIRE(f.pick("rack.browser.category.menu", circuits->label));
+    f.frame();
+    auto has = [&](const std::string& id) {
+        const auto shown = f.racks->browserShows();
+        return std::find(shown.begin(), shown.end(), id) != shown.end();
+    };
+    CHECK(has("com.suppleaudio.rack.tube"));
+    CHECK_FALSE(has("com.suppleaudio.rack.vco"));
+    CHECK(f.racks->tagChips().front() == "circuit");
+    f.snapshot("rack-circuits.png");
+    f.racks->showPatches(true);
+    f.frame();
+    CHECK(category->value().empty());
+    category->choose("Generative");
+    CHECK(has("preset:Paper Theatre"));
+    CHECK_FALSE(has("preset:Ink Wash"));
+    category->choose("Instruments");
+    CHECK(has("preset:Ink Wash"));
+    CHECK_FALSE(has("preset:Copper & Pine"));
+    category->choose("Effects");
+    CHECK(has("preset:Copper & Pine"));
+    CHECK_FALSE(has("preset:Glass Orchard"));
+    f.racks->showPatches(false);
+    f.frame();
+    CHECK(category->value() == "Circuit parts");
+    f.racks->showPatches(true);
+    f.frame();
+    CHECK(category->value() == "Effects");
+    auto* search = dynamic_cast<ui::TextField*>(f.r().find("rack.browser.search"));
+    REQUIRE(search);
+    f.r().focus(search);
+    f.r().text("tone stack");
+    f.frame();
+    CHECK(f.racks->browserShows() == std::vector<std::string>{"preset:Copper & Pine"});
+    f.snapshot("rack-effect-search.png");
+}
+
+TEST_CASE("rack window: the browser and quick add agree on short keys and separate search words") {
+    Fixture f;
+    if (!f.ok) return;
+    Patch p(f);
+    f.open();
+    auto* search = dynamic_cast<ui::TextField*>(f.r().find("rack.browser.search"));
+    REQUIRE(search);
+    f.r().focus(search);
+    auto first = [&](const char* text, const char* key) {
+        INFO("query " << text);
+        search->selectAll();
+        f.r().text(text);
+        f.frame();
+        const auto results = f.racks->browserShows();
+        REQUIRE_FALSE(results.empty());
+        CHECK(results.front() == std::string("com.suppleaudio.rack.") + key);
+    };
+    first("  LOWpass  ", "filter");
+    first("band pass", "filter");
+    first("BPF", "filter");
+    first("LPF", "filter");
+    first("high-pass", "filter");
+    first("mid/side", "stereo");
+    first("S&H", "sample");
+    first("markov", "afteryou");
+    search->selectAll();
+    f.r().text("tube");
+    f.frame();
+    const auto matches = f.racks->browserShows();
+    REQUIRE_FALSE(matches.empty());
+    CHECK(matches.front() == "com.suppleaudio.rack.tube");
+    f.r().key(SDLK_RETURN);
+    f.frame();
+    auto& space = *f.racks->space();
+    REQUIRE(space.selection().size() == 1);
+    CHECK(space.scene().module(*space.selection().begin())->typeId == "com.suppleaudio.rack.tube");
+    const auto b = space.bounds();
+    f.click({b.right() - 40, b.bottom() - 40}, 1, 0, 2);
+    REQUIRE(f.r().find("rack.add"));
+    f.r().text("tube circuit");
+    f.frame();
+    CHECK(f.r().find("rack.add")->valueText().starts_with("Triode"));
+}
+
 TEST_CASE("rack window: the browser's tags fold into one row, opened by +N") {
     Fixture f;
     if (!f.ok) return;
@@ -1747,7 +1886,7 @@ TEST_CASE("rack window: modules saved as a patch load into another rack from the
     shows = f.racks->browserShows();
     REQUIRE_FALSE(shows.empty());
     CHECK(shows.front() == "preset:Voice");
-    CHECK(std::find(shows.begin(), shows.end(), "preset:Init Voice") != shows.end());
+    CHECK(std::find(shows.begin(), shows.end(), "preset:Ink Wash") != shows.end());
     f.snapshot("rack-presets-browser.png");
     // The same name again: replaced only when the user says so.
     f.racks->savePreset(std::vector<model::Id>{osc});
@@ -1795,7 +1934,7 @@ TEST_CASE("rack window: modules saved as a patch load into another rack from the
                             std::abs(m.y - double(at.y) + 12) < 1);
     CHECK(placed);
     // Deleted from the browser's menu; a factory patch cannot be.
-    f.racks->browserMenu("preset:Init Voice", {b.x + 40, b.y + 40});
+    f.racks->browserMenu("preset:Ink Wash", {b.x + 40, b.y + 40});
     CHECK_FALSE(f.pick("rack.browser.menu", "Delete patch"));
     f.r().closePopups();
     f.racks->browserMenu("preset:Voice", {b.x + 40, b.y + 40});
@@ -1836,15 +1975,15 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
     f.r().focus(search);
     f.r().text("subtractive");
     f.frame();
-    CHECK(f.racks->browserShows() == std::vector<std::string>{"preset:Init Voice"});
+    CHECK(f.racks->browserShows() == std::vector<std::string>{"preset:Ink Wash"});
     // A hovered row shows its whole description beside the browser.
-    const auto row = f.racks->browserRowAt("preset:Init Voice");
+    const auto row = f.racks->browserRowAt("preset:Ink Wash");
     REQUIRE(row);
     f.pointer(ui::PointerEvent::Type::Move, *row, 0);
     f.frame();
     const ui::Node* card = f.r().find("rack.browser.card");
     REQUIRE(card);
-    CHECK(card->valueText().find("A plain subtractive voice") != std::string::npos);
+    CHECK(card->valueText().find("Play a subtractive voice") != std::string::npos);
     CHECK(card->valueText().find("Factory patch") != std::string::npos);
     CHECK(card->bounds().x >= f.racks->space()->bounds().x);
     f.snapshot("rack-patches.png");
@@ -1891,7 +2030,7 @@ TEST_CASE("rack window: a Notes module's menu picks its MIDI input and the track
     auto made = f.exec("rack.add", R"({"name":"Voice"})");
     const std::string rack = made["rack"].asString();
     const model::Id home = *model::Id::parse(made["track"].asString());
-    f.exec("rack.preset.load", R"({"rack":")" + rack + R"(","name":"Init Voice"})");
+    f.exec("rack.preset.load", R"({"rack":")" + rack + R"(","name":"Ink Wash"})");
     auto other = f.exec("track.add", R"({"name":"Part"})");
     const model::Id part = *model::Id::parse(other["track"].asString());
     std::optional<model::Id> found;
@@ -2035,14 +2174,14 @@ TEST_CASE("rack window: stopped, a patch that follows the song says to press pla
 #endif
     CHECK_FALSE(hinted());  // nothing in it follows the song
     // An instrument plays from notes: no hint.
-    f.exec("rack.preset.load", R"({"rack":")" + rack + R"(","name":"Init Voice"})");
+    f.exec("rack.preset.load", R"({"rack":")" + rack + R"(","name":"Ink Wash"})");
     f.frame();
     CHECK_FALSE(hinted());
-    // Rain Bells runs from its Transport module and sequencers.
+    // Glass Orchard follows the song through Pulse Bank.
     f.exec("rack.remove", R"({"rack":")" + rack + R"("})");
     made = f.exec("rack.add", R"({"name":"Bells"})");
     f.exec("rack.preset.load",
-           R"({"rack":")" + made["rack"].asString() + R"(","name":"Rain Bells"})");
+           R"({"rack":")" + made["rack"].asString() + R"(","name":"Glass Orchard"})");
     f.racks->open(model::Id::parse(made["rack"].asString()));
     f.frame();
     CHECK(hinted());
@@ -2070,6 +2209,46 @@ TEST_CASE("rack window: stopped, a patch that follows the song says to press pla
     f.app->stopEngine();
 }
 
+TEST_CASE("rack window: each factory patch fits, has room for every face and cues the player") {
+    Fixture f(ui::Theme::dark(), {}, 1400, 900);
+    if (!f.ok) return;
+    for (const auto& patch : rack::factoryPatches()) {
+        CAPTURE(patch.file);
+        auto doc = json::parse(patch.text);
+        REQUIRE(doc);
+        auto made = f.exec("rack.add", R"({"name":"Stage"})");
+        const std::string id = made["rack"].asString();
+        const auto name = (*doc)["name"].asString();
+        f.exec("rack.preset.load",
+               json::writeCanonical(json::Value::object({{"rack", id}, {"name", name}})));
+        f.racks->open(model::Id::parse(id));
+        f.frame();
+        auto& space = *f.racks->space();
+        space.frameAll();
+        f.frame();
+        const ui::Rect seen = space.visibleSpace();
+        const auto& modules = space.scene().modules;
+        CHECK(modules.size() == (*doc)["modules"].size());
+        CHECK(space.scene().cables.size() == (*doc)["cables"].size());
+        bool selfPlaying = true;
+        for (std::size_t i = 0; i < modules.size(); ++i) {
+            const auto& m = modules[i];
+            CAPTURE(m.title);
+            REQUIRE(m.type);
+            if (m.typeId == model::kNotesModule || m.typeId == model::kInModule)
+                selfPlaying = false;
+            const auto r = m.rect();
+            CHECK(seen.contains({r.x, r.y}));
+            CHECK(seen.contains({r.right(), r.bottom()}));
+            for (std::size_t j = 0; j < i; ++j) CHECK(r.intersect(modules[j].rect()).empty());
+        }
+        if (selfPlaying) CHECK(f.racks->status().find("press play") != std::string::npos);
+        f.snapshot(("rack-factory-" + std::string(patch.file) + ".png").c_str());
+        f.exec("rack.remove", R"({"rack":")" + id + R"("})");
+        f.frame();
+    }
+}
+
 TEST_CASE("rack window: an empty rack invites a start, and a patch lands in it whole") {
     Fixture f;
     if (!f.ok) return;
@@ -2088,30 +2267,30 @@ TEST_CASE("rack window: an empty rack invites a start, and a patch lands in it w
     // A double-click loads one: the rack's Out is its Out (nothing replaced),
     // moved into the patch's own layout, all in view, one undo step.
     // Find it via the focused search independent of the number of presets.
-    f.r().text("Init Voice");
+    f.r().text("Ink Wash");
     f.frame();
-    const auto row = f.racks->browserRowAt("preset:Init Voice");
+    const auto row = f.racks->browserRowAt("preset:Ink Wash");
     REQUIRE(row);
     f.click(*row, 1);
     f.pointer(ui::PointerEvent::Type::Down, *row, 1, 0, 2);
     f.pointer(ui::PointerEvent::Type::Up, *row, 1);
     f.frame();
     const auto& modules = space.scene().modules;
-    CHECK(modules.size() == 6);
+    CHECK(modules.size() == 7);
     std::size_t outs = 0;
     for (const auto& m : modules) outs += m.out;
     CHECK(outs == 1);
     CHECK(space.scene().module(out));
-    CHECK(space.scene().cables.size() == 9);
-    // Init Voice's own places: its Out 792 right of and 98 under its Keys.
+    CHECK(space.scene().cables.size() == 13);
+    // Ink Wash places Out 1130 units to the right of Keys and 138 units lower.
     const auto* keys = [&]() -> const gui::RackScene::Module* {
         for (const auto& m : modules)
             if (m.title == "Keys") return &m;
         return nullptr;
     }();
     REQUIRE(keys);
-    CHECK(space.scene().module(out)->x - keys->x == doctest::Approx(792));
-    CHECK(space.scene().module(out)->y - keys->y == doctest::Approx(98));
+    CHECK(space.scene().module(out)->x - keys->x == doctest::Approx(1130));
+    CHECK(space.scene().module(out)->y - keys->y == doctest::Approx(138));
     const ui::Rect seen = space.visibleSpace();
     for (std::size_t i = 0; i < modules.size(); ++i) {
         const ui::Rect r = modules[i].rect();
@@ -2140,7 +2319,7 @@ TEST_CASE("rack window: a cable glows with its source's signal, even from out of
     if (!f.ok) return;
     const std::string rack = f.exec("rack.add", R"({"name":"Glow"})")["rack"].asString();
     const std::string lfo = f.add(rack, "lfo", 0, 0), vca = f.add(rack, "vca", 1600, 0);
-    const std::string far = f.add(rack, "drift", -2000, 0);
+    const std::string far = f.add(rack, "wander", -2000, 0);
     f.cable(lfo + ".out", vca + ".in");
     f.open();
     const model::Id lfoId = *model::Id::parse(lfo), vcaId = *model::Id::parse(vca);
@@ -2302,7 +2481,7 @@ TEST_CASE("rack window: a sequencer's notes are captured to a track from its men
     Unhold unhold{gate};
     if (!f.ok) return;
     const std::string rack = f.exec("rack.add", R"({"name":"Seq"})")["rack"].asString();
-    const std::string seq = f.add(rack, "sequencer", 40, 40), vca = f.add(rack, "vca", 400, 40);
+    const std::string seq = f.add(rack, "arpeggio", 40, 40), vca = f.add(rack, "vca", 400, 40);
     const model::Id track = f.app->head().racks.find(*model::Id::parse(rack))->track;
     f.open();
     auto menuOf = [&](const std::string& module) {
@@ -2357,7 +2536,7 @@ TEST_CASE("rack window: a sequencer's notes are captured to a track from its men
     CHECK_FALSE(f.racks->capturing());
     CHECK_FALSE(f.r().find("rack.capture.stop")->visible);
     // A MIDI item of a bar (4/4) on the channel, from the song's start:
-    // the sequencer's sixteenths, each step a note.
+    // the arpeggio's sixteenths, each step a note.
     const model::Session& s = f.app->head();
     const model::Item* item = nullptr;
     for (const auto& e : s.items)
@@ -2432,7 +2611,7 @@ TEST_CASE("rack window: linked captures are listed and refreshed from the captur
     Unhold unhold{gate};
     if (!f.ok) return;
     const std::string rack = f.exec("rack.add", R"({"name":"Seq"})")["rack"].asString();
-    const std::string seq = f.add(rack, "sequencer", 40, 40);
+    const std::string seq = f.add(rack, "arpeggio", 40, 40);
     const model::Id track = f.app->head().racks.find(*model::Id::parse(rack))->track;
     const std::string trackLabel = model::trackLabel(f.app->head(), track);
     f.open();
@@ -2566,7 +2745,7 @@ TEST_CASE("rack window: linked captures are listed and refreshed from the captur
     f.exec("history.undo", "{}");
     CHECK(listed().asArray()[0]["status"].asString() == "stale");
     f.exec("module.remove", R"({"module":")" + seq + R"("})");
-    const std::string other = f.add(rack, "sequencer", 40, 40);
+    const std::string other = f.add(rack, "arpeggio", 40, 40);
     f.frame();
     {
         const auto rows = links(other);
@@ -2706,7 +2885,7 @@ TEST_CASE("rack window: every stock module's face, at 100 %") {
     for (const auto* e : gui::racks::catalog(*f.app)->list()) {
         if (e->type->origin() != rack::Origin::Stock) continue;
         const auto& l = e->type->layout();
-        if (x > 0 && x + l.width > 1120) {
+        if (x > 0 && x + l.width > 1060) {
             rows.emplace_back();
             x = 0;
         }

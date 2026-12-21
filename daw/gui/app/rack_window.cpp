@@ -5,10 +5,12 @@
 #include <SDL3/SDL_keycode.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <set>
 
 #include "learn_dialog.h"
@@ -17,6 +19,7 @@
 #include "supple/engine/midi_control.h"
 #include "supple/engine/music.h"
 #include "supple/rack/host_modules.h"
+#include "supple/ui/forms.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
@@ -199,6 +202,107 @@ class RackTabs : public ui::Node {
 
 // --- the browser ---------------------------------------------------------------------
 
+namespace {
+
+// A stock module's first tag chooses its home. The rest still work as
+// cross-category filters. Library and project modules keep their own sections.
+struct Category {
+    std::string_view name;
+    std::size_t order = 0;
+};
+
+Category moduleCategory(rack::Origin origin, const std::vector<std::string>& tags) {
+    if (origin == rack::Origin::Host) return {"Host"};
+    if (origin == rack::Origin::Library) return {"Library"};
+    if (origin == rack::Origin::Project) return {"Project"};
+    struct Group {
+        std::string_view name;
+        std::array<std::string_view, 2> primary;
+    };
+    static constexpr Group groups[] = {
+        {"Clocks & rhythm", {"clock", "rhythm"}},
+        {"Composition", {"sequencer", "generative"}},
+        {"Pitch & harmony", {"pitch"}},
+        {"Motion & chance", {"modulation", "random"}},
+        {"Performance", {"controller"}},
+        {"Oscillators & sources", {"oscillator", "source"}},
+        {"Physical models", {"instrument"}},
+        {"Circuit parts", {"circuit"}},
+        {"Filters & shaping", {"filter", "shaper"}},
+        {"Gain & dynamics", {"amplifier", "dynamics"}},
+        {"Delay & space", {"delay", "space"}},
+        {"Sampling & spectrum", {"sampler", "spectral"}},
+        {"Math & logic", {"utility", "logic"}},
+        {"Routing & voices", {"routing", "poly"}},
+        {"Analysis", {"analysis"}},
+    };
+    if (!tags.empty() && !tags.front().empty())
+        for (std::size_t i = 0; i < std::size(groups); ++i)
+            for (const auto tag : groups[i].primary)
+                if (tags.front() == tag) return {groups[i].name, i};
+    return {"Stock", std::size(groups)};
+}
+
+// Both ways of adding a module should offer the same first match. A short
+// type key such as "tube" is as useful as the name on its face ("Triode").
+struct RackSearch {
+    std::string query;
+    std::vector<std::string> words;
+
+    explicit RackSearch(const std::string& text) {
+        for (char ch : lower(text)) {
+            if (ch != ' ' && ch != '\t')
+                query += ch;
+            else if (!query.empty() && query.back() != ' ')
+                query += ' ';
+        }
+        if (!query.empty() && query.back() == ' ') query.pop_back();
+        // Keep the query for exact names and IDs. A slash also separates
+        // search terms, so mid/side finds Mid & Side.
+        for (auto i = query.find_first_not_of(" /"); i != std::string::npos;) {
+            const auto end = query.find_first_of(" /", i);
+            auto word = query.substr(i, end - i);
+            std::erase(word, '-');
+            if (!word.empty()) words.push_back(std::move(word));
+            i = query.find_first_not_of(" /", end);
+        }
+    }
+
+    static std::size_t findTerm(const std::string& text, const std::string& word) {
+        const auto pos = text.find(word);
+        if (pos != std::string::npos) return pos;
+        // Standard panel abbreviations also find the spelled-out function.
+        if (word == "lpf") return text.find("lowpass");
+        if (word == "hpf") return text.find("highpass");
+        if (word == "bpf") return text.find("bandpass");
+        if (word == "s&h") return std::min(text.find("sample and hold"), text.find("samplehold"));
+        return std::string::npos;
+    }
+
+    int rank(const std::string& label, const std::string& id, const std::string& terms) const {
+        if (words.empty()) return 0;
+        const std::string name = lower(label);
+        const std::string key = lower(id);
+        if (name == query || key == query || key.ends_with("." + query)) return 0;
+        if (name.starts_with(query)) return 1;
+        if (name.find(" " + query) != std::string::npos) return 2;
+        if (name.find(query) != std::string::npos) return 3;
+        std::string hay = name + " " + key + " " + lower(terms);
+        // Prefer a function named up front to one mentioned in passing.
+        // This also lets “bandpass”, “band-pass” and “band pass” agree.
+        std::erase(hay, '-');
+        std::size_t last = 0;
+        for (const auto& word : words) {
+            const auto at = findTerm(hay, word);
+            if (at == std::string::npos) return -1;
+            last = std::max(last, at);
+        }
+        return 4 + static_cast<int>(std::min<std::size_t>(last, 1024));
+    }
+};
+
+}  // namespace
+
 class RackBrowser : public ui::Node {
   public:
     struct Entry {
@@ -209,6 +313,10 @@ class RackBrowser : public ui::Node {
         // user's saved preset, or a factory patch that ships with the app.
         bool preset = false, factory = false;
         std::string detail;  // the hover card's last line (what it holds)
+        Category category{};
+        std::string terms() const {
+            return description + " " + std::string(category.name) + " " + detail;
+        }
     };
     struct Hooks {
         std::function<void(const std::string& type)> add;
@@ -230,6 +338,17 @@ class RackBrowser : public ui::Node {
         search_->onChange = [this](const std::string&) { filter(); };
         search_->onOtherKey = [this](const ui::KeyEvent& e) { return list_->key(e); };
         search_->onSubmit = [this](const std::string&) { list_->activate(); };
+        category_ = &emplace<ui::Dropdown>("rack.browser.category", std::vector<ui::Choice>{});
+        category_->layout.height = ui::SizeRule::fixed(27);
+        category_->onChange = [this](const std::string& value) {
+            category() = value;
+            if (!patches_) {
+                tag_.reset();
+                tagsOpen_ = false;
+                updateTags();
+            }
+            filter();
+        };
         tagView_ = &emplace<ui::ScrollView>("rack.browser.filters");
         tagView_->layout.height = ui::SizeRule::content();
         tags_ = &tagView_->content().emplace<Tags>(*this);
@@ -237,14 +356,40 @@ class RackBrowser : public ui::Node {
     }
     void arrange(const ui::Canvas& c, const ui::Rect& b) override {
         // Expanded tags must leave room to see the results on small displays.
-        tagView_->layout.maxHeight = std::max(20.f, (b.h - 105) * 0.62f);
+        tagView_->layout.maxHeight = std::max(20.f, (b.h - 140) * 0.62f);
         Node::arrange(c, b);
     }
     void setEntries(std::vector<Entry> entries) {
         entries_ = std::move(entries);
+        updateCategories();
+        updateTags();
+        filter();
+    }
+
+  private:
+    std::string& category() { return patches_ ? patchCategory_ : moduleCategory_; }
+    void updateCategories() {
+        std::vector<ui::Choice> choices{{"", patches_ ? "All patches" : "All modules"}};
+        std::map<std::string, std::size_t> counts;
+        std::size_t total = 0;
+        for (const auto& e : entries_) {
+            if (e.preset != patches_) continue;
+            const std::string label(e.category.name);
+            if (++counts[label] == 1) choices.push_back({label, label});
+            ++total;
+        }
+        choices.front().label += "  ·  " + std::to_string(total);
+        for (std::size_t i = 1; i < choices.size(); ++i)
+            choices[i].label += "  ·  " + std::to_string(counts[choices[i].value]);
+        if (!counts.contains(category())) category().clear();
+        category_->setChoices(std::move(choices));
+        category_->setValue(category());
+    }
+    void updateTags() {
         std::map<std::string, int> tags;
         for (const auto& e : entries_)
-            for (const auto& t : e.tags) ++tags[t];
+            if (!e.preset && (moduleCategory_.empty() || e.category.name == moduleCategory_))
+                for (const auto& t : e.tags) ++tags[t];
         allTags_.clear();
         for (const auto& [t, n] : tags) allTags_.push_back(t);
         // The folded row's order: the most used first.
@@ -253,9 +398,10 @@ class RackBrowser : public ui::Node {
             commonTags_.begin(), commonTags_.end(),
             [&](const std::string& a, const std::string& b) { return tags[a] > tags[b]; });
         if (tag_ && !tags.contains(*tag_)) tag_.reset();
-        filter();
         tags_->relayout();
     }
+
+  public:
     std::vector<std::string> shown() const {
         std::vector<std::string> out;
         for (const auto& r : rows_)
@@ -272,6 +418,7 @@ class RackBrowser : public ui::Node {
         search_->setText("");
         search_->setPlaceholder(on ? "Search patches" : "Search modules");
         tagView_->visible = tags_->visible = !on;
+        updateCategories();
         filter();
         tags_->relayout();
         views_->invalidate();
@@ -317,40 +464,33 @@ class RackBrowser : public ui::Node {
 
   private:
     struct Row {
-        std::optional<std::size_t> entry;  // none: an origin's heading
+        std::optional<std::size_t> entry;  // none: a section heading
         std::string heading;
     };
     void filter() {
         rows_.clear();
-        std::vector<std::string> words;
-        {
-            std::string q = lower(search_->text()), w;
-            for (char ch : q + " ")
-                if (ch == ' ') {
-                    if (!w.empty()) words.push_back(w);
-                    w.clear();
-                } else {
-                    w += ch;
-                }
-        }
-        std::optional<std::string> group;
+        const RackSearch search(search_->text());
+        std::vector<std::pair<int, std::size_t>> matches;
         for (std::size_t i = 0; i < entries_.size(); ++i) {
             const Entry& e = entries_[i];
-            if (e.preset != patches_) continue;
+            if (e.preset != patches_ || (!category().empty() && e.category.name != category()))
+                continue;
             if (!patches_ && tag_ && std::find(e.tags.begin(), e.tags.end(), *tag_) == e.tags.end())
                 continue;
-            std::string hay = lower(e.name + " " + e.id + " " + e.description);
-            for (const auto& t : e.tags) hay += " " + t;
-            if (!std::all_of(words.begin(), words.end(), [&](const std::string& w) {
-                    return hay.find(w) != std::string::npos;
-                }))
-                continue;
-            const std::string heading = !e.preset   ? std::string(rack::originName(e.origin))
-                                        : e.factory ? std::string("factory")
-                                                    : std::string("yours");
-            if (group != heading) {
+            const int rank = search.words.empty() ? 0 : search.rank(e.name, e.id, e.terms());
+            if (rank >= 0) matches.emplace_back(rank, i);
+        }
+        std::sort(matches.begin(), matches.end());
+        std::string_view group;
+        for (const auto& [rank, i] : matches) {
+            std::string_view heading = entries_[i].category.name;
+            if (!search.words.empty())
+                heading = rank < 4                    ? "Names"
+                          : matches.front().first < 4 ? "Other matches"
+                                                      : "Matches";
+            if (category().empty() && group != heading) {
                 group = heading;
-                rows_.push_back({std::nullopt, heading});
+                rows_.push_back({std::nullopt, std::string(heading)});
             }
             rows_.push_back({i, {}});
         }
@@ -588,7 +728,9 @@ class RackBrowser : public ui::Node {
             selected_.reset();
             for (std::size_t i = 0; i < b_.rows_.size(); ++i)
                 if (b_.rows_[i].entry) {
-                    if (!b_.search_->text().empty() || b_.tag_) selected_ = i;
+                    if (!b_.search_->text().empty() || (!b_.patches_ && b_.tag_) ||
+                        !b_.category().empty())
+                        selected_ = i;
                     break;
                 }
             invalidate();
@@ -816,6 +958,8 @@ class RackBrowser : public ui::Node {
     Card* cardNode_ = nullptr;
     Views* views_ = nullptr;
     ui::TextField* search_ = nullptr;
+    ui::Dropdown* category_ = nullptr;
+    std::string moduleCategory_, patchCategory_;
     ui::ScrollView* tagView_ = nullptr;
     Tags* tags_ = nullptr;
     List* list_ = nullptr;
@@ -1243,15 +1387,25 @@ std::vector<RackBrowser::Entry> entriesOf(const rack::Catalog& catalog,
     };
     // Plug-ins are modules too: picked from the plug-in browser.
     const auto& plugin = racks::pluginType()->info();
-    entries.push_back({plugin.id, "Plugin\u2026",
-                       "A CLAP or VST3 plug-in; a click opens its editor.", plugin.tags,
-                       rack::Origin::Host, false, false, tagsLine(plugin.tags)});
+    entries.push_back({plugin.id,
+                       "Plugin\u2026",
+                       "A CLAP or VST3 plug-in; a click opens its editor.",
+                       plugin.tags,
+                       rack::Origin::Host,
+                       false,
+                       false,
+                       tagsLine(plugin.tags),
+                       {"Host"}});
     for (const rack::Catalog::Entry* e : catalog.list()) {
         const auto& info = e->type->info();
         if (info.id == plugin.id) continue;
         entries.push_back({info.id, info.name, info.description, info.tags, e->type->origin(),
-                           false, false, tagsLine(info.tags)});
+                           false, false, tagsLine(info.tags),
+                           moduleCategory(e->type->origin(), info.tags)});
     }
+    std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+        return std::pair{a.origin, a.category.order} < std::pair{b.origin, b.category.order};
+    });
     // Rack patches: whole patches, loaded as a module type is added.
     std::vector<RackBrowser::Entry> saved, factory;
     if (const json::Value* list = presets.find("presets"); list && list->isArray())
@@ -1262,7 +1416,7 @@ std::vector<RackBrowser::Entry> entriesOf(const rack::Catalog& catalog,
             e.preset = true;
             const json::Value* f = p.find("factory");
             e.factory = f && f->isBool() && f->asBool();
-            // "Factory patch · 6 modules, 9 cables: ADSR, Filter, …"
+            e.category = e.factory ? Category{"Generative"} : Category{"Yours"};
             auto count = [&](const char* key) {
                 const json::Value* n = p.find(key);
                 return n && n->isNumber() ? static_cast<long>(n->asInt()) : 0L;
@@ -1275,6 +1429,10 @@ std::vector<RackBrowser::Entry> entriesOf(const rack::Catalog& catalog,
             if (const json::Value* types = p.find("types"); types && types->isArray()) {
                 std::string names;
                 for (const auto& t : types->asArray()) {
+                    if (e.factory) {
+                        if (t.asString() == model::kInModule) e.category = {"Effects", 2};
+                        if (t.asString() == model::kNotesModule) e.category = {"Instruments", 1};
+                    }
                     const rack::Catalog::Entry* ce = catalog.find(t.asString());
                     names +=
                         (names.empty() ? ": " : ", ") + (ce ? ce->type->info().name : t.asString());
@@ -1287,6 +1445,9 @@ std::vector<RackBrowser::Entry> entriesOf(const rack::Catalog& catalog,
                 std::string(e.factory ? "Factory patch" : "Your patch") + " \u00b7 " + contents;
             (e.factory ? factory : saved).push_back(std::move(e));
         }
+    std::stable_sort(factory.begin(), factory.end(), [](const auto& a, const auto& b) {
+        return a.category.order < b.category.order;
+    });
     for (auto* group : {&saved, &factory})
         entries.insert(entries.end(), std::make_move_iterator(group->begin()),
                        std::make_move_iterator(group->end()));
@@ -1712,26 +1873,15 @@ class PickList : public ui::Node {
     }
 
   private:
-    // Names that start with the text first, then a word of the name, then
-    // the name containing it, then the other words.
     void filter(const std::string& q) {
-        const std::string want = lower(q);
+        const RackSearch search(q);
         std::vector<std::pair<int, std::size_t>> ranked;
         for (std::size_t i = 0; i < rows_.size(); ++i) {
-            const std::string name = lower(rows_[i].label);
-            int rank = -1;
-            if (want.empty() || name.starts_with(want))
-                rank = 0;
-            else if (name.find(" " + want) != std::string::npos)
-                rank = 1;
-            else if (name.find(want) != std::string::npos)
-                rank = 2;
-            else if (lower(rows_[i].detail + " " + rows_[i].search).find(want) != std::string::npos)
-                rank = 3;
+            const auto& row = rows_[i];
+            const int rank = search.rank(row.label, row.key, row.detail + " " + row.search);
             if (rank >= 0) ranked.emplace_back(rank, i);
         }
-        std::stable_sort(ranked.begin(), ranked.end(),
-                         [](const auto& x, const auto& y) { return x.first < y.first; });
+        std::sort(ranked.begin(), ranked.end());
         matches_.clear();
         for (const auto& r : ranked) matches_.push_back(r.second);
         list_->setCount(matches_.size());
@@ -1855,9 +2005,8 @@ void RackWindow::quickAdd(ui::Point at, ui::Point sp, const std::string& text,
     for (const auto& e : entriesOf(*catalog_, presets_)) {
         // A cable needs a module it can plug into now: no plug-in browser, no preset.
         if (from && (e.preset || e.id == model::kPluginModule)) continue;
-        std::string tags;
-        for (const auto& t : e.tags) tags += t + " ";
-        rows.push_back({e.name, e.description, e.id, e.id + " " + tags});
+        rows.push_back(
+            {e.name, e.description, e.id, std::string(e.category.name) + " " + e.detail});
     }
     const std::string title = !from        ? "Add a module"
                               : fromOutput ? "Add a module for this cable"
@@ -2150,7 +2299,7 @@ bool RackWindow::waitsForPlay() const {
         if (m.typeId == rack::host::kTransport) return true;
         if (!m.type) continue;
         for (const auto& tag : m.type->info().tags)
-            if (tag == "sequencer" || tag == "clock") return true;
+            if (tag == "sequencer" || tag == "clock" || tag == "song") return true;
     }
     return false;
 }

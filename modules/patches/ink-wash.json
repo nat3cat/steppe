@@ -1,0 +1,208 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Ink Wash",
+  "description": "Play a subtractive voice drawn in two waves. Redraw either cycle and blend them with the mod wheel.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.notes",
+      "version": "1.0.0",
+      "label": "Keys",
+      "x": 0.0,
+      "y": 176.0
+    },
+    {
+      "type": "com.suppleaudio.rack.table",
+      "version": "1.0.0",
+      "x": 148.0,
+      "y": 0.0,
+      "params": {
+        "morph": 18.0,
+        "edge": 43.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.adsr",
+      "version": "1.0.0",
+      "x": 200.0,
+      "y": 426.0,
+      "params": {
+        "attack": 8.0,
+        "decay": 450.0,
+        "sustain": 44.0,
+        "release": 285.0,
+        "decay_curve": 24.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.filter",
+      "version": "1.0.0",
+      "x": 566.0,
+      "y": 116.0,
+      "params": {
+        "cutoff": 710.0,
+        "resonance": 24.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.vca",
+      "version": "1.0.0",
+      "x": 720.0,
+      "y": 286.0,
+      "params": {
+        "response": "linear"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.panorama",
+      "version": "1.0.0",
+      "x": 875.0,
+      "y": 245.0,
+      "params": {
+        "spread": 32.0,
+        "level": -10.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1130.0,
+      "y": 314.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 1,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "gate"
+      },
+      "to": {
+        "module": 2,
+        "port": "gate"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 2,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "modwheel"
+      },
+      "to": {
+        "module": 1,
+        "port": "morph"
+      },
+      "amount": 54.0
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 3,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "envelope"
+      },
+      "to": {
+        "module": 3,
+        "port": "cutoff"
+      },
+      "amount": 2.7
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "envelope"
+      },
+      "to": {
+        "module": 1,
+        "port": "morph"
+      },
+      "amount": 28.0
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "out"
+      },
+      "to": {
+        "module": 3,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "low"
+      },
+      "to": {
+        "module": 4,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "envelope"
+      },
+      "to": {
+        "module": 4,
+        "port": "cv"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "out"
+      },
+      "to": {
+        "module": 5,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "left"
+      },
+      "to": {
+        "module": 6,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "right"
+      },
+      "to": {
+        "module": 6,
+        "port": "r"
+      }
+    }
+  ]
+}
+

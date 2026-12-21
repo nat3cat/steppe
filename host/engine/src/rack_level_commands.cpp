@@ -24,7 +24,7 @@ void registerRackLevelCommands(cmd::Registry& registry) {
     c.examples = {
         {"Read output peaks while stopped", json::parse(R"({"rack":"rk_1"})").value(),
          json::parse(
-             R"({"modules":{"mo_1":{},"mo_2":{"pitch":0.0,"gate":0.0,"velocity":0.0,"pressure":0.0,"retrigger":0.0,"modwheel":0.0,"bend":0.0},"mo_3":{"out":0.0}}})")
+             R"({"modules":{"mo_1":{},"mo_2":{"pitch":0.0,"gate":0.0,"velocity":0.0,"pressure":0.0,"retrigger":0.0,"modwheel":0.0,"bend":0.0},"mo_3":{"out":0.0,"rest":0.0,"factor":0.0}}})")
              .value(),
          "song_with_rack"}};
     c.run = [](const Args& a, cmd::Context& ctx) -> Result<json::Value> {

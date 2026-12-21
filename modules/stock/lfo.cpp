@@ -2,88 +2,33 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-// A low-frequency oscillator: seven shapes, a free rate in Hz or a note
-// division locked to the song, a phase offset, a width that skews the
-// triangle and sine and sets the square's duty, and poly spread. At Voices
-// above 1 it sends that many channels, each a share of a cycle apart: four
-// voices at 100 % spread are four LFOs in quadrature, one cable to four
-// filters. Synced, its phase comes from the song position, so a sweep lands
-// on the same beat on every play and in every render; the random shapes
-// draw their values from the cycle's number too, so they repeat with the
-// song. A cable into Shape morphs between neighbouring shapes; a phase into
-// Phase In (a bar's phase from Transport) drives it instead of its own rate.
-
-constexpr int kShapes = 7;
-
-// A random value for cycle n of a channel, -1..1: the same wherever the cycle
-// plays.
-double cycleValue(int n, int salt) {
-    int h = n * 668265261 + salt * 374761393 + 1013904223;
-    h = h ^ ((h >> 15) & 131071);
-    h = h * 739982445;
-    h = h ^ ((h >> 12) & 1048575);
-    h = h * 695872825;
-    h = h ^ ((h >> 15) & 131071);
-    return static_cast<double>((h >> 8) & 65535) / 32767.5 - 1.0;
+// Address random values by cycle, so locating into a song and playing up to
+// the same point agree. Neighbouring cycles share the ends of a smooth span.
+double randomLevel(int cycle, int salt) {
+    int bits = (cycle ^ salt) + 1735194073;
+    bits = (bits ^ shr(bits, 16)) * 1015072437;
+    bits = (bits ^ shr(bits, 13)) * 1726654099;
+    bits = bits ^ shr(bits, 15);
+    return shr(bits, 8) / 8388607.5 - 1.0;
 }
 
-// Quarter notes in a cycle for each division.
-double divisionBeats(int k) {
-    switch (k) {
-        case 0:
-            return 64.0;
-        case 1:
-            return 32.0;
-        case 2:
-            return 16.0;
-        case 3:
-            return 8.0;
-        case 4:
-            return 4.0;
-        case 5:
-            return 2.0;
-        case 6:
-            return 1.0;
-        case 7:
-            return 0.5;
-        case 8:
-            return 0.25;
-        case 9:
-            return 0.125;
-        case 10:
-            return 3.0;
-        case 11:
-            return 1.5;
-        case 12:
-            return 0.75;
-        case 13:
-            return 0.375;
-        case 14:
-            return 4.0 / 3.0;
-        case 15:
-            return 2.0 / 3.0;
-        case 16:
-            return 1.0 / 3.0;
-        default:
-            return 1.0 / 6.0;
+double wave(int kind, double t, double skew, int cycle, int salt) {
+    if (kind < 2) {
+        const double ramp = t <= skew ? t / skew : (1.0 - t) / (1.0 - skew);
+        return kind == 0 ? -cos(pi * ramp) : 2.0 * ramp - 1.0;
     }
+    if (kind == 2) return 1.0 - 2.0 * t;
+    if (kind == 3) return 2.0 * t - 1.0;
+    if (kind == 4) return t < skew ? 1.0 : -1.0;
+    const double a = randomLevel(cycle, salt);
+    if (kind == 5) return a;
+    return lerp(a, randomLevel(cycle + 1, salt), t * t * (3.0 - 2.0 * t));
 }
 
-// Shape k at phase p (0..1) of cycle n, -1..1. Width w skews the sine and
-// triangle (their peak at w) and is the square's duty.
-double shapeAt(int k, double p, double w, int n, int salt) {
-    if (k == 0) {
-        const double q = p < w ? 0.5 * p / w : 0.5 + 0.5 * (p - w) / (1.0 - w);
-        return -cos(twoPi * q);
-    }
-    if (k == 1) return p < w ? -1.0 + 2.0 * p / w : 1.0 - 2.0 * (p - w) / (1.0 - w);
-    if (k == 2) return 1.0 - 2.0 * p;
-    if (k == 3) return -1.0 + 2.0 * p;
-    if (k == 4) return p < w ? 1.0 : -1.0;
-    if (k == 5) return cycleValue(n, salt);
-    const double a = cycleValue(n, salt);
-    const double b = cycleValue(n + 1, salt);
-    return a + (b - a) * (0.5 - 0.5 * cos(pi * p));
+double cycleBeats(int note) {
+    if (note < 10) return exp2(6.0 - note);
+    if (note < 14) return 3.0 * exp2(10.0 - note);
+    return (4.0 / 3.0) * exp2(14.0 - note);
 }
 
 struct Lfo : Module {
@@ -91,25 +36,26 @@ struct Lfo : Module {
         .name = "LFO",
         .id = "com.suppleaudio.rack.lfo",
         .vendor = "Supple Audio",
-        .description = "A low-frequency oscillator, free or synced to the song, with poly spread.",
-        .tags = {"lfo", "modulation", "poly"}};
+        .description =
+            "Spread seven moving shapes across voices, free, in song time or driven by phase.",
+        .tags = {"modulation", "lfo", "sync", "random"}};
 
     Param shape =
         choice("Shape",
                {"Sine", "Triangle", "Saw", "Ramp", "Square", "Stepped Random", "Smooth Random"}, 0)
+            .keys({"sine", "triangle", "saw", "ramp", "square", "stepped_random", "smooth_random"})
             .in("Wave")
             .help(
-                "The wave: saw falls, ramp rises; stepped random holds a new value "
-                "each cycle, smooth random glides between them. A cable morphs "
-                "between neighbours.");
-    Param rate =
-        frequency("Rate", 0.01, 100, 1).in("Time").help("Cycles a second while not synced.");
+                "Saw falls and Ramp rises. A cable blends adjacent shapes. Random changes each "
+                "cycle.");
+    Param rate = frequency("Rate", 0.01, 100, 1)
+                     .in("Timing")
+                     .help("Free speed in Hz, overridden by Sync or Phase In.");
     Param sync = toggle("Sync", false)
-                     .in("Time")
+                     .in("Timing")
                      .help(
-                         "One cycle a division. Playing, the cycle is locked to the song's "
-                         "position; stopped, it runs on at the tempo from the stop position's "
-                         "phase, and locks again when play starts.");
+                         "Follow song position while playing. While stopped, keep moving from the "
+                         "cursor at song tempo.");
     Param division =
         choice("Division",
                {"16/1", "8/1", "4/1", "2/1", "1/1", "1/2", "1/4", "1/8", "1/16", "1/32",
@@ -120,75 +66,150 @@ struct Lfo : Module {
                    "d1_32", "d1_2_dotted", "d1_4_dotted", "d1_8_dotted", "d1_16_dotted",
                    "d1_2_triplet", "d1_4_triplet", "d1_8_triplet", "d1_16_triplet"})
             .activeWhen(sync)
-            .in("Time")
-            .help(
-                "The length of a cycle while synced, in notes: 1/1 is four beats, "
-                "16/1 sixteen whole notes.");
+            .in("Timing")
+            .help("One cycle per note. A quarter note takes one beat.");
     Param offset = degrees("Offset", 0, 360, 0)
                        .in("Wave")
-                       .help("Where in its cycle it is, 0 to 360 degrees: 180 starts at the top.");
-    Param width =
-        percent("Width", 50, 1, 99)
-            .in("Wave")
-            .help(
-                "The square's time high, and where the sine and triangle peak: low is a quick "
-                "rise and long fall.");
+                       .help("Advance the start in degrees. Drag the display to place it.");
+    Param width = percent("Width", 50, 1, 99)
+                      .in("Wave")
+                      .help(
+                          "Set the peak time of Sine and Triangle or the high part of Square. "
+                          "Shift-drag the display.");
     Param voices =
         integer("Voices", 1, 16, 1)
-            .in("Poly")
-            .help("How many channels it sends, each a share of a cycle apart by the spread.");
+            .in("Spread")
+            .help("Minimum channel count, read from voice one at each 32-frame grid line.");
     Param spread =
         percent("Spread", 100)
-            .in("Poly")
-            .help(
-                "How far apart the channels' phases are: 100 % shares one cycle among them evenly "
-                "(four voices in quadrature), 0 % keeps them together.");
+            .in("Spread")
+            .help("At 100% all channels share a cycle evenly. At zero their phases match.");
     Param polarity = choice("Polarity", {"Bipolar", "Unipolar"}, 0)
                          .in("Output")
-                         .help("Bipolar swings -1 to 1; unipolar 0 to 1, for levels and mixes.");
+                         .help("Choose -1 to 1 or 0 to 1 before Level.");
     Param level = percent("Level", 100)
                       .smoothed(10)
                       .in("Output")
-                      .help("How far it swings: 100 % is the full range.");
+                      .help("Output depth as a percentage of the full swing.");
 
-    Input reset = gateIn("Reset").help(
-        "A rising edge starts the cycle over: free, from the offset; synced, from this beat.");
-    Input drive =
-        phaseIn("Phase In")
-            .withKey("phase_in")
-            .help("A 0..1 ramp that drives it instead of its rate (a bar's phase from Transport).");
+    Input reset =
+        gateIn("Reset").help("A rising edge restarts the cycle and random sequence from Offset.");
+    Input drive = phaseIn("Phase In")
+                      .withKey("phase_in")
+                      .help(
+                          "Use this 0 to 1 ramp in place of the clock. Wraps in either direction "
+                          "count cycles.");
+    Output out = cvOut("Out").help("The shaped wave at the selected polarity and level.");
+    Output phase = phaseOut("Phase").help("Position from 0 to 1 including each channel's offset.");
+    Output trigger = gateOut("Trigger").help("A 1 ms pulse at a reset or cycle boundary.");
 
-    Output out = cvOut("Out").help("The wave, one channel a voice.");
-    Output phase = phaseOut("Phase").help("Each channel's place in its cycle, 0 to 1.");
-    Output trigger = gateOut("Trigger").help("A 1 ms trigger as each channel's cycle begins.");
-
-    struct Voice {
-        double cycles = 0.0;  // free running: whole cycles and the phase
-        int index = 0;        // the cycle playing
-        bool started = false;
-        double lastIn = 0.0;  // Phase In's last value, to count its wraps
+    struct Osc {
+        Trigger restart;
+        Pulse edge;
+        double accumulator = 0.0;
+        int turns = 0;
+        double origin = 0.0;
+        double previous = 0.0;
         int wraps = 0;
-        int pulse = 0;
+        bool driving = false;
+        int cycle = 0;
+        bool ready = false;
     };
-    Array<Voice, 16> state;
-    bool resetHigh = false;
-    double anchor = 0.0;  // the beat a synced reset started from
-    // Stopped: the song position run on at tempo from where it stopped, so
-    // a synced cycle keeps moving (a gate opens while auditioning). It starts
-    // again from the stop position when play stops, or when that position
-    // moves by more than 10 ms (a seek): not on a host's stopped position
-    // that jitters by a few samples (review round 78 K2).
-    double freeBeats = 0.0;
-    double stoppedAt = 0.0;
-    bool runningOn = false;
-    int pulseFrames = 48;
+    Array<Osc, 16> lane;
+    int count = 0;
+    double cursor = 0.0;
+    double audition = 0.0;
+    bool stopped = false;
     int salt = 0;
+    Shared<int> displaySeed;
+    Shared<int> displayCycle;
+    Shared<int> active;
+    SharedArray<double, 16> marker;
+    SharedArray<double, 16> value;
 
-    SharedArray<float, 16> shownPhase;
-    Shared<int> shownVoices;
+    void prepare() { salt = seed(); }
+
+    // Keep the free accumulator in Hz-samples. Integer rates then wrap on
+    // the exact frame even after hours of playback.
+    double position(Osc& v, int i, int c, bool retrig, double beat) {
+        if (retrig) {
+            v.accumulator = 0.0;
+            v.turns = 0;
+            v.wraps = 0;
+            v.origin = beat;
+        }
+        if (drive.connected()) {
+            const double incoming = clamp(drive[c][i], 0.0, 1.0);
+            if (!retrig && v.driving) {
+                if (incoming - v.previous < -0.5) ++v.wraps;
+                if (incoming - v.previous > 0.5) --v.wraps;
+            }
+            v.driving = true;
+            v.previous = incoming;
+            return v.wraps + incoming;
+        }
+        v.driving = false;
+        if (sync.on()) return (beat - v.origin) / cycleBeats(roundToInt(division.at(i, c)));
+        const double now = v.turns + v.accumulator / sampleRate();
+        v.accumulator += rate.at(i, c);
+        if (v.accumulator >= sampleRate()) {
+            v.accumulator -= sampleRate();
+            ++v.turns;
+        }
+        return now;
+    }
+
+    void process(int frames) {
+        const Transport t = gridTransport();
+        if (count == 0 || t.offset == 0) count = roundToInt(voices.at(0, 0));
+        const int n = max(channels(), count);
+        out.setChannels(n);
+        phase.setChannels(n);
+        trigger.setChannels(n);
+        const double step = t.tempo / (60.0 * sampleRate());
+        // Ignore small stopped-host position jitter, but follow explicit moves.
+        if (!t.playing && (!stopped || abs(t.beats - cursor) > 0.01 * t.tempo / 60.0)) {
+            cursor = t.beats;
+            audition = cursor;
+        }
+        stopped = !t.playing;
+        for (int i = 0; i < frames; ++i) {
+            const double beat = stopped ? audition : t.beats + (t.offset + i) * step;
+            if (stopped) audition += step;
+            for (int c = 0; c < n; ++c) {
+                Osc& v = lane[c];
+                const bool retrig = v.restart.rose(reset[c][i]);
+                const double base = position(v, i, c, retrig, beat);
+                const double total = base + offset.at(i, c) / 360.0 + spread.at(i, c) * c / n;
+                const double whole = floor(total);
+                const double f = total - whole;
+                const int cycle = floorToInt(whole);
+                if (retrig || (v.ready && cycle != v.cycle)) v.edge.fire();
+                v.ready = true;
+                v.cycle = cycle;
+                const double mix = shape.at(i, c);
+                const int k = floorToInt(mix);
+                const double w = width.at(i, c);
+                const int key = salt + c * 1476689;
+                double y = wave(k, f, w, cycle, key);
+                if (mix > k) y = lerp(y, wave(k + 1, f, w, cycle, key), mix - k);
+                if (polarity.at(i, c) >= 0.5) y = 0.5 + 0.5 * y;
+                out[c][i] = level.at(i, c) * y;
+                phase[c][i] = f;
+                trigger[c][i] = v.edge.next();
+            }
+        }
+        active.set(n);
+        displayCycle.set(lane[0].cycle);
+        displaySeed.set(salt);
+        for (int c = 0; c < n; ++c) {
+            marker[c] = phase[c][frames - 1];
+            value[c] = out[c][frames - 1];
+        }
+    }
 
     void factoryPatches(Patches& p) {
-        p.add("Slow Sweep").set(shape, "sine").set(rate, 0.1);
+        p.add("Slow Sweep").set(rate, 0.1);
         p.add("Bar Swell").set(shape, "triangle").set(sync, true).set(division, "d1_1");
         p.add("Quadrature").set(voices, 4).set(spread, 100).set(rate, 0.5);
         p.add("Random Steps").set(shape, "stepped_random").set(sync, true).set(division, "d1_8");
@@ -201,158 +222,88 @@ struct Lfo : Module {
             .set(polarity, "unipolar");
     }
 
-    void prepare() {
-        pulseFrames = max(1, roundToInt(0.001 * sampleRate()));
-        salt = seed();
-    }
-
-    void process(int frames) {
-        const int n = max(channels(), voices.index());
-        out.setChannels(n);
-        phase.setChannels(n);
-        trigger.setChannels(n);
-        const Transport t = gridTransport();
-        const double beatStep = t.tempo / 60.0 / sampleRate();
-        const bool unipolar = polarity.index() == 1;
-        const bool driven = drive.connected();
-        if (t.playing) {
-            runningOn = false;
-        } else if (!runningOn || abs(t.beats - stoppedAt) > 0.01 * t.tempo / 60.0) {
-            runningOn = true;
-            stoppedAt = t.beats;
-            freeBeats = t.beats;
-        }
-        for (int i = 0; i < frames; ++i) {
-            // The song position; stopped, run on at tempo from the stop
-            // position.
-            double beats = freeBeats;
-            if (t.playing)
-                beats = t.beats + (t.offset + i) * beatStep;
-            else
-                freeBeats += beatStep;
-            const double r = reset[0][i];
-            bool restart = false;
-            if (!resetHigh && r >= 0.5) {
-                resetHigh = true;
-                restart = true;
-                anchor = beats;
-            } else if (resetHigh && r < 0.25) {
-                resetHigh = false;
-            }
-            for (int c = 0; c < n; ++c) {
-                Voice& v = state[c];
-                const double shift =
-                    offset.at(i, c) / 360.0 + clamp(spread.at(i, c), 0.0, 1.0) * c / n;
-                double position = 0.0;
-                if (driven) {
-                    const double x = drive[c][i];
-                    if (restart) v.wraps = 0;
-                    if (v.started && x < v.lastIn - 0.5) ++v.wraps;
-                    if (v.started && x > v.lastIn + 0.5) --v.wraps;
-                    v.lastIn = x;
-                    position = v.wraps + x + shift;
-                } else if (sync.on()) {
-                    const double div = divisionBeats(roundToInt(division.at(i, c)));
-                    position = (beats - anchor) / div + shift;
-                } else {
-                    if (restart) v.cycles = 0.0;
-                    position = v.cycles + shift;
-                    v.cycles += max(0.0, rate.at(i, c)) / sampleRate();
-                    if (v.cycles > 1048576.0) v.cycles -= 1048576.0;
-                }
-                const int index = floorToInt(position);
-                const double p = position - index;
-                if (restart || (v.started && index != v.index)) v.pulse = pulseFrames;
-                v.index = index;
-                v.started = true;
-
-                // The shape, morphed between neighbours when a cable moves it.
-                const double k = clamp(shape.at(i, c), 0.0, kShapes - 1.0);
-                const int k0 = floorToInt(k);
-                const int k1 = min(k0 + 1, kShapes - 1);
-                const double w = clamp(width.at(i, c), 0.01, 0.99);
-                const int s = salt + c * 7919;
-                double y = shapeAt(k0, p, w, index, s);
-                if (k > k0) y += (shapeAt(k1, p, w, index, s) - y) * (k - k0);
-                const double amount = clamp(level.at(i, c), 0.0, 1.0);
-                out[c][i] = unipolar ? amount * 0.5 * (y + 1.0) : amount * y;
-                phase[c][i] = p;
-                trigger[c][i] = v.pulse > 0 ? 1.0 : 0.0;
-                if (v.pulse > 0) --v.pulse;
-            }
-        }
-        for (int c = 0; c < 16; ++c)
-            shownPhase[c] = c < n ? static_cast<float>(phase[c][frames - 1]) : 0.0f;
-        shownVoices.set(n);
-    }
-
-    // --- the face ------------------------------------------------------------------------
-
     void panel(Panel& p) {
-        p.size(176, 326);
-        p.display(8, 28, 160, 48);
-        p.choice(shape, 8, 82, 160, 18);
-        p.knob(rate, 22, 130);
-        p.knob(offset, 66, 130);
-        p.knob(width, 110, 130);
-        p.knob(level, 154, 130);
-        p.knob(voices, 22, 186);
-        p.knob(spread, 66, 186);
-        p.toggle(sync, 96, 168, 72, 18);
-        p.choice(division, 96, 190, 72, 18);
-        p.choice(polarity, 8, 220, 160, 18);
-        p.input(reset, 22, 258);
-        p.input(drive, 66, 258);
-        p.output(out, 66, 298);
-        p.output(phase, 110, 298);
-        p.output(trigger, 154, 298);
+        p.size(240, 364);
+        p.display(8, 32, 224, 72);
+        p.choice(shape, 10, 112, 144, 22);
+        p.toggle(sync, 160, 112, 70, 22);
+        p.knob(rate, 42, 164);
+        p.knob(offset, 120, 164);
+        p.knob(width, 198, 164);
+        p.knob(voices, 42, 230);
+        p.knob(spread, 120, 230);
+        p.knob(level, 198, 230);
+        p.choice(division, 10, 272, 100, 22);
+        p.choice(polarity, 116, 272, 114, 22);
+        p.input(reset, 24, 326);
+        p.input(drive, 72, 326);
+        p.output(out, 120, 326);
+        p.output(phase, 168, 326);
+        p.output(trigger, 216, 326);
+    }
+
+    double guide(double f, int relative) {
+        const double v =
+            wave(shape.index(), f, width.value(), displayCycle.get() + relative, displaySeed.get());
+        return level.value() * (polarity.index() == 1 ? 0.5 + 0.5 * v : v);
     }
 
     void draw(Canvas& g) {
-        const double x0 = 8.0;
-        const double y0 = 28.0;
-        const double w = 160.0;
-        const double h = 48.0;
-        g.well(x0, y0, w, h);
-        const double mid = y0 + h * 0.5;
-        const double half = h * 0.5 - 5.0;
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1.0);
+        g.shadedWell(8, 32, 224, 72, Theme::ground, Theme::recess);
+        // A single sample-and-hold cycle is just a flat line. Show the
+        // neighbouring cycles and mark the one playing in the middle.
+        const bool random = shape.index() >= 5;
+        const double span = random ? 208.0 / 5.0 : 208.0;
+        const double left = random ? 16.0 + 2.0 * span : 16.0;
+        if (random) {
+            g.fillStyle(Theme::raised);
+            g.fillRect(left, 37, span, 62);
+        }
+        g.setStroke(Theme::line, 1);
+        const int divisions = random ? 5 : 4;
+        for (int k = 0; k <= divisions; ++k) {
+            const double x = 16.0 + 208.0 * k / divisions;
+            g.strokeLine(x, 37, x, 99);
+        }
+        g.strokeLine(16, 68, 224, 68);
+        const double origin = left + span * offset.value() / 360.0;
+        g.setStroke(Theme::accent2, 1.5);
+        g.strokeLine(origin, 37, origin, 99);
+        g.fillStyle(Theme::accent2);
+        g.fillCircle(origin, 38, 2.5);
+        g.setStroke(Theme::modulation, 1.8);
         g.beginPath();
-        g.moveTo(x0 + 4, mid);
-        g.lineTo(x0 + w - 4, mid);
-        g.stroke();
-
-        // Two cycles of the shape as it is set.
-        const int k = clamp(shape.index(), 0, kShapes - 1);
-        const double pw = clamp(width.value(), 0.01, 0.99);
-        const int steps = 120;
-        g.strokeStyle(Theme::accent);
-        g.lineWidth(1.6);
-        g.lineJoin(LineJoin::Round);
-        g.beginPath();
-        for (int j = 0; j <= steps; ++j) {
-            const double u = 2.0 * j / steps;
-            const int cycle = floorToInt(u);
-            const double p = u - cycle;
-            const double y = shapeAt(k, p, pw, cycle + 3, 11);
-            const double x = x0 + 6.0 + (w - 12.0) * j / steps;
-            if (j == 0)
-                g.moveTo(x, mid - half * y);
-            else
-                g.lineTo(x, mid - half * y);
+        const int side = random ? 2 : 0;
+        const int points = random ? 42 : 208;
+        g.moveTo(16, 68 - 27 * guide(0, -side));
+        for (int k = -side; k <= side; ++k) {
+            for (int j = 0; j <= points; ++j) {
+                const double f = j * 1.0 / points;
+                g.lineTo(left + span * (k + f), 68 - 27 * guide(f, k));
+            }
         }
         g.stroke();
-
-        // Each voice's place in the cycle, as a dot on the first cycle.
-        const int n = clamp(shownVoices.get(), 1, 16);
-        for (int c = 0; c < n; ++c) {
-            const double p = clamp(static_cast<double>(shownPhase[c]), 0.0, 1.0);
-            const double y = k >= 5 ? 0.0 : shapeAt(k, p, pw, 3, 11);
-            g.fillStyle(c == 0 ? Theme::text : Theme::accent2);
-            g.beginPath();
-            g.circle(x0 + 6.0 + (w - 12.0) * 0.5 * p, mid - half * y, c == 0 ? 3.0 : 2.2);
-            g.fill();
+        const int n = active.get() > 0 ? active.get() : voices.index();
+        for (int k = n - 1; k >= 0; --k) {
+            const double start = offset.value() / 360.0 + spread.value() * k / n;
+            const double pos = active.get() > 0 ? marker[k] : start - floor(start);
+            const double v = active.get() > 0 ? value[k] : guide(pos, 0);
+            g.fillStyle(k == 0 ? Theme::text : Theme::accent);
+            g.fillCircle(left + span * pos, 68 - 27 * v, k == 0 ? 3.6 : 2.3);
         }
+    }
+
+    bool holding = false;
+    void pointer(const Pointer& p) {
+        if (p.action() == PointerAction::Release) holding = false;
+        if (p.action() == PointerAction::Press) holding = p.over(8, 32, 224, 72);
+        if (!holding || (p.action() != PointerAction::Press && p.action() != PointerAction::Drag))
+            return;
+        const double span = shape.index() >= 5 ? 208.0 / 5.0 : 208.0;
+        const double f = clamp(0.5 + (p.x() - 120.0) / span, 0.0, 1.0);
+        if (p.shift())
+            width.editNormalized(clamp((f - 0.01) / 0.98, 0.0, 1.0));
+        else
+            offset.edit(f * 360.0);
     }
 };

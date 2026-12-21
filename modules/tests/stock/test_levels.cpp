@@ -6,9 +6,9 @@
 // full scale, must keep every audio output's peak under a ceiling, and an
 // effect at its defaults must not go silent.
 //
-// An effect (a module with a main audio input: in, in_l, in_1 or voice)
-// hears the standard input there, and otherwise only what it cannot sound
-// without (a vocoder's carrier, a low-pass gate's ping); its other inputs
+// A processor receives the near-full-scale signal at its first main audio jack,
+// and otherwise only what it needs to sound (the optocoupler gets a ping).
+// Its other inputs
 // sit at their normals (In R follows In L, a sidechain is unpatched). It
 // gets no second source on top of its input (a resonator's strike, a
 // mixer's other channels): two full-scale sources at once add up, as they
@@ -96,7 +96,8 @@ double standard(std::int64_t n) { return n < kFrames ? standardInput()[n] : 0.0;
 double gate(std::int64_t n) { return n % 24000 < 9600 ? 1.0 : 0.0; }
 
 bool isMainInput(const std::string& key) {
-    return key == "in" || key == "in_l" || key == "in_1" || key == "voice";
+    return key == "in" || key == "in_l" || key == "in_1" || key == "a" || key == "row_a" ||
+           key == "bus";
 }
 bool isTriggerInput(const std::string& key) {
     return key == "trigger" || key == "gate" || key == "ping" || key == "strike" || key == "pluck";
@@ -132,11 +133,7 @@ Loudest run(const sd::ModuleCode& code, const sd::FactoryPatchModel* patch) {
         if (m.output) continue;
         if (effect && m.signal == sd::PortModel::Signal::Audio && isMainInput(m.key))
             h.input(m.key, 1, [](int, std::int64_t n) { return standard(n); });
-        // What an effect needs beside its input to sound at all: the
-        // vocoder's voice something to speak through, a low-pass gate (shut
-        // while nothing opens it) its ping.
-        if (effect && m.key == "carrier")
-            h.input(m.key, 1, [](int, std::int64_t n) { return n < kFrames ? chord()[n] : 0.0; });
+        // The optocoupler is closed until a light or a pulse opens it.
         if (effect && m.key == "ping")
             h.input(m.key, 1, [](int, std::int64_t n) { return gate(n); });
         if (!effect && m.signal == sd::PortModel::Signal::Gate && isTriggerInput(m.key))

@@ -27,109 +27,363 @@ struct Fold : Module {
 
 ## Stock modules
 
-All `com.suppleaudio.rack.<name>`. Host modules (written in the engine:
-Out, In, Notes, Transport, Plugin) are in `docs/specs/rack.md` §5.
+Start with the question you want to ask the patch. The 15 sections below
+match the rack browser. Each links to the complete source of its modules.
+Use the short keys in `rack.patch` or type one in the browser. Their full
+IDs start with `com.suppleaudio.rack.`.
 
-### Sources, filters, shapers and effects
+- [From a pulse to a score](../docs/guides/rack-recipes.md) builds a pedal,
+  makes a self-playing band and prints four tracks of editable notes.
+- [The generated reference](../skill/generated/rack-modules.md) lists every
+  port, knob, unit and preset. [The rack manual](../docs/guides/manual.md#racks)
+  covers patching and performance.
+- The host supplies **In**, **Out**, **Notes**, **Note Out**, **Mod Out**,
+  **Transport** and **Plugin**. Their [connections](../docs/specs/rack.md)
+  lead out of the rack into the rest of the session.
 
-| Module | What it is |
-|---|---|
-| `vca` | An amplifier a CV opens, exponential or linear |
-| `vco` | The analog-style workhorse: sine, triangle, saw, pulse and sub at once, exp and through-zero FM, hard sync, poly |
-| `filter` | A multimode state-variable filter: low, band, high, notch and 24 dB low pass at once, pitch tracking, steady self-oscillation, drive |
-| `noise` | White, pink, brown and blue noise, crackle and clocked digital noise (hiss, metallic buzz, steps), poly |
-| `delay` | A stereo tape-style delay up to 10 s: free or synced, ping-pong, feedback past 100 %, tone, wow and flutter, a send and return to patch into the loop |
-| `reverb` | A lush stereo reverb, an eight-line feedback delay network: size, decay to freeze, damping, diffusion, modulation, shimmer, pre-delay |
-| `ladder` | A four-pole ladder low pass with saturating feedback and bass compensation; 12 dB and resonant high-pass taps, poly |
-| `fold` | A west-coast wavefolder, 4x oversampled: fold, symmetry, stages; and a soft-clip output |
-| `lpg` | A vactrol-style low-pass gate: a ping makes plucks and bongos of any source; CV mode, resonance, its envelope as an output, poly |
-| `string` | A plucked string, a waveguide per channel: decay, damping, brightness, pluck position, stiffness, velocity and an exciter input |
-| `resonator` | A 24-mode modal resonator: structure morphs string, beam, bar, bell and plate; brightness, decay, damping, position, stereo spread, poly |
-| `drum` | An analog-style drum voice, eight models on a knob (kick, snare, tom, closed and open hat, clap, cowbell, rimshot): tune, tone, decay, snap, accent, poly |
-| `morph` | A morphing oscillator: one Shape from sine through triangle, saw, square and narrow pulse to formant bursts, a phase Warp, a sub; anti-aliased, poly |
-| `operator` | A phase-modulation operator for FM stacks: ratio, fine, Hz offset, PM index, self-feedback, level; outputs its sine and its phase, poly |
-| `phasor` | A phase generator: a 0..1 ramp at the pitch with skew, offset, sync and a wrap trigger, poly |
-| `shaper` | Phase in, wave out by a curve (sine, triangle, saw, pulse, smooth step, window) with skew and fold: phase distortion by cables, poly |
-| `harmonic` | An additive oscillator, up to 32 partials: brightness, odd/even, stretch, a spectral comb that sweeps; odd and even outputs, never aliases, poly |
-| `drive` | A distortion with seven curves (soft, tube, hard clip, fold, rectify, bitcrush, downsample): drive, bias, tone, mix, 4x oversampled, poly |
-| `chorus` | A stereo chorus ensemble of up to six voices, and a flanger: rate, depth, spread, feedback either way, mix, poly |
-| `shift` | A frequency shifter through zero, up and down at once, 50 dB+ sideband rejection: shift, fine, CV depth, spiralling feedback; a ring modulator with its own carrier or a patched one, poly |
-| `granular` | A granular processor on a live four-second buffer, 32 grains: size, density, position, spray, pitch and scatter, reverse chance, stereo spread, freeze by toggle or gate |
-| `vowel` | A formant filter of four bands morphing through a, e, i, o, u at audio rate: size (formant shift), resonance, mix, poly |
-| `comb` | A tuned comb filter that rings at the pitch: feedback positive (every harmonic) or negative (odd only), damping in the loop kept in tune, mix, poly |
-| `wavetable` | A wavetable oscillator with seven tables of its own (classic, sync, fold, formant, vowel, organ, digital): position to sweep, unison with detune, a display of the wave, never aliases, poly |
-| `pitchshift` | A pitch shifter, two octaves either way: two delay taps cross-fading in step with the input (a held note keeps its pitch), fine, window size, feedback for shimmer, mix, poly |
-| `freeze` | A spectral freeze: a gate or switch holds the spectrum and plays it on, partials at their exact pitches; blur to smear in time, shift by semitones keeping each partial whole, tilt, poly |
-| `orbit` | A circular panner: the sound turns round four or eight speakers at a rate either way, angle, width from a point to everywhere, poly voices spread round the ring, Doppler in a room to 10 m across, a stereo fold-down, reset |
-| `glitch` | A clocked glitch: at each step (clock or the song's grid) a chance of a stutter, a reverse, a pitch drop or a tape stop, by weights; slices in note values that Vary halves for rolls; seeded, with a reset; an active gate, poly |
-| `compressor` | A compressor: threshold, ratio, soft knee, attack, release, makeup, mix; a key input to duck by with a high-pass on what it hears; linked or per channel; its gain as a CV; a curve and gain-reduction display, poly |
-| `noisegate` | A noise gate: threshold with hysteresis so it does not chatter, attack, hold, release, a range from silence to a gentle expander; a key input to open it by, filtered high and low; linked or per channel; its open state as a gate and its gain as a CV, poly |
-| `width` | Stereo width by mid and side: 0 to 200 %, the bass kept mono below a frequency, level; mid and side outputs, and a Mid/Side input mode to rebuild a pair, poly |
-| `eq` | An equaliser: low and high shelves, two bells with width, 12 dB low and high cuts, level; flat at its defaults; a response display, poly |
-| `phaser` | A stereo phaser: 4 to 12 all-pass stages swept round a centre by an LFO, depth, spread between the sides, feedback either way, mix, poly |
-| `transient` | A transient shaper: each hit's attack and sustain turned up or down apart, at any level and with no threshold; the length that counts as the attack, level, poly |
-| `vocoder` | A vocoder: 4 to 32 bands from Low to High, the voice's level in each on the carrier's; width, attack and release, a shift of the carrier's bands for a smaller or larger throat, noise in the upper bands for sibilance; a poly carrier is summed |
+### First cables
 
-### Modulation, sequencing, generative and utilities
+A pitch of zero plays C4. Add one for an octave or 1/12 for a semitone.
+Patch pitch, gate and velocity together to preserve phrasing. A short
+trigger starts a pluck. A long gate can also sustain an envelope. Mono
+signals play across a chord. A cable carries up to 16 channels. Multiple
+cables into a jack add, and Out sums the voices. Leave room for the loudest
+chord. A cable back around a loop is dashed and introduces one sample of
+memory. Bring its gain up slowly.
 
-| Module | What it is |
-|---|---|
-| `adsr` | An envelope with curved stages, gated, triggered or looping, with an end trigger |
-| `lfo` | Seven shapes, free or locked to the song position, morphable, with poly spread |
-| `sequencer` | Sixteen steps of notes, gates, lengths (ties) and chances; five walks; clock or song sixteenths |
-| `random` | Clocked random notes and three gates with a looping memory that mutates by Change; scales; poly |
-| `function` | Rise and fall with a curve: an envelope, a cycling LFO, a slew limiter or a follower |
-| `quantizer` | Pitch to the nearest note of 22 scales or a custom one, transposed in degrees; keyboard face |
-| `clock` | Six ratios (/16 to x8) of the song, a free tempo or an incoming clock, with swing and a reset out |
-| `euclid` | A Euclidean rhythm with its own accent spread, gate, accent and off-beat outputs, circle face |
-| `turing` | Shift Register: a looping random register, locked to chaotic by Flip, with a CV and four bit gates |
-| `chance` | A coin toss per gate to A or B, latched as a random switch, or a burst of ratchets; poly |
-| `chord` | A note to a poly chord: 22 types or a key's own thirds, inversions, voicings and a strum |
-| `arp` | An arpeggiator over held poly notes: six orders, octaves, gate length, latch |
-| `slew` | A slew limiter and portamento, linear to exponential, that can leave leaps alone; poly |
-| `hold` | Sample and hold or track and hold, noise when nothing is in, a value per voice; poly |
-| `follower` | An envelope follower, peak or RMS, with a gate above a threshold and an onset trigger; poly |
-| `chaos` | A Lorenz or Thomas attractor: X, Y and Z as slow organic CVs, poly copies that drift apart |
-| `rhythm` | Drum patterns from a map of nine grooves morphed by X and Y, densities per voice, chaos, accents |
-| `mixer` | Four channels with level, pan and mute to stereo and mono, through a master; poly summed |
-| `scale` | Four attenuverters with offsets; a row with nothing in it is a constant |
-| `math` | Sum, difference, product, min, max, abs, a crossfade and a comparator of A and B; poly |
-| `logic` | AND, OR, XOR, NOT, a flip-flop and a trigger on every change; poly |
-| `switcher` | A sequential switch both ways (four to one, one to four), stepped or selected, with a crossfade; poly |
-| `macro` | Eight knobs out of eight jacks, unipolar or bipolar, glided: a patch's performance controls |
-| `keygates` | Eight gates and velocities from poly notes, one per key (General MIDI drum keys at first): a drum kit played from notes; a note on a held key hits again |
-| `poly` | Merge eight monos to a poly cable, split one to eight, sum it, or spread it across stereo |
-| `scope` | An oscilloscope: two traces with afterglow, triggered, free or locked to the song, and X-Y |
-| `pitch` | A constant pitch or a transposer: octave, semitone and fine on a poly pitch, with a tuner display |
-| `drift` | Slow, smooth random motion across poly voices, apart or following one shared path |
-| `ratchet` | Gates into bursts of quick pulses, by chance or every Nth gate, curved and fading; poly |
-| `markov` | A melody by the odds of which note follows which: four styles, or learned from a melody played in |
-| `cellular` | A 1-D cellular automaton: up to sixteen cells grown by a rule, as poly gates, four taps and a CV |
-| `looper` | Records a CV and a gate over a beat to eight bars in time with the song and loops them; punch in by the loop |
-| `stages` | A function generator of two to six stages (level, time, curve): once, looping, or gated with a hold; poly |
-| `matrix` | Four inputs to four outputs through sixteen attenuverters; an unpatched input is an offset; poly |
-| `polyrhythm` | Four rhythms of 1 to 16 beats against a beat to four bars of the song: ramps, gates, Any and Hits |
-| `life` | An 8x8 Game of Life (five rules) played a column a clock: eight poly gates, a CV, counts and a generation trigger |
-| `lsystem` | L-System: a self-similar melody grown by rewriting A, B and C, each moving the tune by scale degrees |
-| `bounce` | A bouncing ball: hits that come quicker and softer until it settles, its height and each hit's strength; poly |
-| `swarm` | Two to eight coupled LFOs that pull into step, or push apart, like fireflies; how in step they are as Sync; poly |
-| `canon` | A round from any line: up to three followers replay the lead's notes and gates some steps later, transposed; poly out for one voice |
-| `changes` | A chord progression that writes itself in a key and mode: functional moves, a loop that slowly changes, voice leading; poly chord, root and gate |
-| `dust` | Random triggers with no clock, evenly scattered or in bursts, optionally held to the song's grid; a velocity and a random value each; poly |
-| `fit` | A quantizer that follows the harmony: each pitch to the nearest tone of the chord on a poly cable (Changes', Chord's), Degree and Walk along its tones; poly |
-| `phrase` | Melodies in phrases: a call on a metrical rhythm ending open, an answer on the same rhythm that comes home; three forms, renewed by chance |
-| `form` | A song's sections over minutes in four plans: gates for verse, chorus, bridge and the ends, an energy arc, fills before each change |
-| `counter` | A counter-melody against a lead, note against note: consonances of the key, contrary motion, no parallel fifths or octaves, held notes tied |
-| `groove` | Feel for gates: velocities by step (downbeats, backbeat, offbeats, pushed), swing on sixteenths or eighths, lay-back and a human hand; poly |
-| `layers` | An arrangement for four parts: each part's gates pass from a level (Form's energy) upward, parts entering and leaving on the bar, with seeded rests; poly |
+### Where to start
 
-## Factory rack patches
+- [Clocks & rhythm](#clocks--rhythm) (14)
+- [Composition](#composition) (14)
+- [Pitch & harmony](#pitch--harmony) (14)
+- [Motion & chance](#motion--chance) (12)
+- [Performance](#performance) (5)
+- [Oscillators & sources](#oscillators--sources) (11)
+- [Physical models](#physical-models) (5)
+- [Circuit parts](#circuit-parts) (16)
+- [Filters & shaping](#filters--shaping) (16)
+- [Gain & dynamics](#gain--dynamics) (4)
+- [Delay & space](#delay--space) (8)
+- [Sampling & spectrum](#sampling--spectrum) (5)
+- [Math & logic](#math--logic) (12)
+- [Routing & voices](#routing--voices) (12)
+- [Analysis](#analysis) (4)
 
-The 26 presets in `patches/` retain their relative loudness under ADR-0066's
-unity Console 9 staging. Each has 6.52 dB less gain at its last stage before
-Out than the original patch: an existing VCA, mixer master or distortion
-output level, or a pair of output VCAs after a stereo effect. Oscillator
-levels, envelopes, drive and feedback stay at their original settings.
-The patch regression loads and analyzes every preset with notes, a saw input
-or the running song, as appropriate; each must sound and peak below +1 dBFS.
-Measurements and the exact render setup: `../docs/research/factory-rack-levels.md`.
+### Clocks & rhythm
+
+How do two players affect one another? Send two divisions of Ratios to
+Flam Window. Play a low drum on a pair and a different rim on each
+miss. Widen the window as the piece opens up. Try **Counterweights**.
+
+| Source | Short key | Use |
+|---|---|---|
+| [Accent Pair](stock/accent.cpp) | `accent` | Shape two rhythms by the strength each player regains between strikes. |
+| [Beat Bridges](stock/breakbeat.cpp) | `breakbeat` | Move hits between two editable rhythms, splitting and merging on the way. |
+| [Clock Tree](stock/divider.cpp) | `divider` | Divide a clock in parallel or in stages, with a pickup before the slow pulse. |
+| [Echo Sieve](stock/sieve.cpp) | `sieve` | Grow a rhythm from echoes and play the hits each generation gains or loses. |
+| [Flam Window](stock/coincidence.cpp) | `coincidence` | Pair nearby strikes, catch the misses and measure who played ahead. |
+| [Gate Delay](stock/gatehold.cpp) | `gatehold` | Delay gates with their velocity and keep, replace or extend their duration. |
+| [Kit Writer](stock/kit.cpp) | `kit` | Turn six rhythms into one drum part to capture, play or send to an instrument. |
+| [Meter Wheel](stock/wheel.cpp) | `wheel` | Build an uneven meter from four groups and rotate their order on each bar. |
+| [Necklace](stock/necklace.cpp) | `necklace` | Gather an even rhythm into clusters and turn it a little further each lap. |
+| [Pulse Bank](stock/pulsebank.cpp) | `pulsebank` | Conduct a clock from the song, a tapped tempo or an external beat. |
+| [Pulse Density](stock/density.cpp) | `density` | Turn a changing level into a measured share of ticks, singly or in groups. |
+| [Ratchet Roll](stock/burst.cpp) | `burst` | Fit a swelling or accelerating roll into a fixed time or a measured beat. |
+| [Ratios](stock/ratios.cpp) | `ratios` | Run two polyrhythms over different beat spans and catch their phase crossings. |
+| [Shuffle](stock/shuffle.cpp) | `shuffle` | Push or drag three subdivisions inside a beat by moving the timing marks. |
+
+### Composition
+
+Can a phrase conduct the band? Send Motif Book's pitch and gate to Phrase
+Watch. Its Found, Mirror and Back outputs can cue three different players
+in any key. Try **Bellwether**. For larger sections, use Cue Sheet to
+change who plays and which gestures Scenes recalls in **Paper Theatre**.
+
+To teach the rack a tune, open **Second Nature** and play C D C E C G.
+After You has heard three ways out of C. Increase Order from one to two.
+Now D C leads to E and E C leads to G. Use Fork to signal the moments
+where it has a choice.
+
+| Source | Short key | Use |
+|---|---|---|
+| [After You](stock/afteryou.cpp) | `afteryou` | Learn which notes follow one another and improvise a reply on a second clock. |
+| [Cell Garden](stock/garden.cpp) | `garden` | Grow a drum score and a sliding melody from a row of cells and a local rule. |
+| [Cue Sheet](stock/cue.cpp) | `cue` | Arrange eight timed cues, queue live jumps and preview the next scene before it arrives. |
+| [CV Loom](stock/loom.cpp) | `loom` | Play a grid of CV with two clocks and slide between neighbouring cells. |
+| [CV Tapehead](stock/tapehead.cpp) | `tapehead` | Overdub a ring of CV samples and scrub two read heads across it at any speed. |
+| [Event Album](stock/memory.cpp) | `memory` | Reorder the last 32 played notes, keeping their velocities and a CV with each one. |
+| [Guided Walk](stock/walk.cpp) | `walk` | Improvise between two notes, steering each step while landing exactly on the chosen goal. |
+| [Motif Book](stock/motifs.cpp) | `motifs` | Write four notes and arrange eight playable variations into a miniature score. |
+| [Mutation](stock/mutation.cpp) | `mutation` | Cut, reverse or trade pieces of a recorded theme and bring back the original on cue. |
+| [Painted Paths](stock/paths.cpp) | `paths` | Paint notes, velocity and an independent CV loop, then play them from any step. |
+| [Phrase Watch](stock/phrasewatch.cpp) | `phrasewatch` | Cue a new part when a melody returns, turns upside down or plays backwards. |
+| [Route Book](stock/routebook.cpp) | `routebook` | Choose paths between four scenes, then retrace every turn to play the journey backwards. |
+| [Seedbed](stock/seedbed.cpp) | `seedbed` | Grow melodies between four fixed notes and let a cycle of variations return home. |
+| [Turnstile Maze](stock/maze.cpp) | `maze` | Follow arrows through a melody and let each tile turn as you leave it. |
+
+### Pitch & harmony
+
+Give the melody and accompaniment one Key Ring. Send its scale to Degree
+Stack, keep the chord changes small with Voice Lead, then pass the parts
+between players with Hocket. For a chord outside equal temperament, open
+**Three Bridges** and drag the point on Ratio Lattice.
+
+| Source | Short key | Use |
+|---|---|---|
+| [Arpeggio](stock/arpeggio.cpp) | `arpeggio` | Pick a path through a chord and hear a second line trace it from the other end. |
+| [Chord Pull](stock/chordtones.cpp) | `chordtones` | Draw a melody into a chord, or let each suspension resolve on a later beat. |
+| [Contrary](stock/contrary.cpp) | `contrary` | Reflect a melody in scale steps and let its answer enter on a different rhythm. |
+| [Degree Stack](stock/degrees.cpp) | `degrees` | Harmonize a line in any scale, with the player on top, inside or in the bass. |
+| [Equal Divisions](stock/tuning.cpp) | `tuning` | Divide any period into equal steps and play it by pitch or one key per step. |
+| [Hocket](stock/hocket.cpp) | `hocket` | Pass notes between two players, from alternating a melody to trading chord parts. |
+| [Key Ring](stock/keyring.cpp) | `keyring` | Build a scale, rotate its modes and share every degree on one pitch cable. |
+| [Memory Chord](stock/round.cpp) | `round` | Gather a chord from the notes of a melody and replay its intervals under a new root. |
+| [Pure Intervals](stock/interval.cpp) | `interval` | Tune each note to a small frequency ratio above a bass line or the lowest held key. |
+| [Ratio Lattice](stock/lattice.cpp) | `lattice` | Play three neighbouring points on a grid of pure ratios and temper them by ear. |
+| [Strum](stock/strum.cpp) | `strum` | Brush through a chord on a beat or drag a pick across individual strings with CV. |
+| [Transpose](stock/transpose.cpp) | `transpose` | Transpose by semitones or an exact ratio and follow the motion of a second line. |
+| [Triad Moves](stock/pivot.cpp) | `pivot` | Change one note of a triad at a time and see where each move would take it. |
+| [Voice Lead](stock/voicing.cpp) | `voicing` | Find smooth inversions by keeping common tones and moving the other parts together. |
+
+### Motion & chance
+
+Let the motion have a memory. Compare the mean of Flock with one of its
+voices. As the voices lock together, use Unity to open a filter. For a
+random decision with a definite end, deal a Ticket Bag until it empties.
+
+| Source | Short key | Use |
+|---|---|---|
+| [ADSR](stock/adsr.cpp) | `adsr` | A curved envelope generator for held notes, single hits and repeating contours. |
+| [Chaos Field](stock/chaosfield.cpp) | `chaosfield` | Clock two linked rotors from repeating figures into chaotic motion. |
+| [Flock](stock/flock.cpp) | `flock` | Let a group of LFOs drift, pull into unison or settle into a travelling wave. |
+| [Follower](stock/follower.cpp) | `follower` | Follow audio level to open a gate, duck another sound or catch each attack. |
+| [Gate Branches](stock/branches.cpp) | `branches` | Split gates three ways by weight, encourage streaks or cap how long a run can last. |
+| [Glide](stock/glide.cpp) | `glide` | Slew a melody or CV, with a separate bend signal and a pulse on arrival. |
+| [LFO](stock/lfo.cpp) | `lfo` | Spread seven moving shapes across voices, free, in song time or driven by phase. |
+| [Loop Envelope](stock/segments.cpp) | `segments` | Draw a five-part envelope and let the middle two points rock back and forth. |
+| [Pendulum](stock/pendulum.cpp) | `pendulum` | Pull and release two linked pendulums to trade motion between a pair of controls. |
+| [Sample Window](stock/sample.cpp) | `sample` | Sample and hold a step, track a gate or catch the mean and extremes inside it. |
+| [Ticket Bag](stock/dice.cpp) | `dice` | Draw one of six values without replacement and decide how often each one can appear. |
+| [Wander](stock/wander.cpp) | `wander` | Explore a smooth random curve with finer ripples, a slope output and seamless loops. |
+
+### Performance
+
+Separate the score from the controls you want to play. Send the four
+outputs of Scenes to different destinations. Use one Macro knob to set
+how quickly the next scene arrives. A wired Macro is also playable from
+the channel's FX chain.
+
+| Source | Short key | Use |
+|---|---|---|
+| [Cast](stock/cast.cpp) | `cast` | Paint who plays in each scene and let held notes finish across a scene change. |
+| [Gesture Tape](stock/gesture.cpp) | `gesture` | Record two CV gestures together, then loop, reverse or scrub them by phase. |
+| [Macro](stock/macro.cpp) | `macro` | Eight performance knobs you can play together by drawing across the strip. |
+| [Scenes](stock/scenes.cpp) | `scenes` | Recall four banks of CV and let the lanes arrive together or chase one another. |
+| [Vector Pad](stock/vectorpad.cpp) | `vectorpad` | Play two controls with one touch and crossfade four voices at the corners. |
+
+### Oscillators & sources
+
+Choose the clock of a waveform separately from its shape. Send Phase
+Rotor to the phase inputs of two Wave Sketches, one straight and one bent.
+Use a single short Strike to excite a bank of pitched resonators.
+
+| Source | Short key | Use |
+|---|---|---|
+| [FM Operator](stock/fm.cpp) | `fm` | Shape one sine with another and chain operators into your own FM algorithms. |
+| [Impact](stock/impact.cpp) | `impact` | Bend a drum tone up or down and send the same pitch sweep to another oscillator. |
+| [Partials](stock/partials.cpp) | `partials` | Mix sixteen harmonics, sweep a band through them and take odd or even tones apart. |
+| [Particle Rain](stock/particle.cpp) | `particle` | Scatter ringing drops in stereo and patch each drop's note into another voice. |
+| [Phase Rotor](stock/rotor.cpp) | `rotor` | Multiply, divide or reverse a cycle and send its phase to other oscillators. |
+| [Pitch Prism](stock/prism.cpp) | `prism` | Move eight tones past a steady pitch, from beating unison to endless octave glides. |
+| [Pulsar](stock/pulsar.cpp) | `pulsar` | Repeat a short packet of sound at one pitch while its center sings at another. |
+| [Static](stock/static.cpp) | `static` | Blend five noise colors, link the stereo channels or replay a texture on each gate. |
+| [Strike](stock/strike.cpp) | `strike` | Hit a surface with a solid pulse and a brush of noise, then let the mallet bounce. |
+| [VCO](stock/vco.cpp) | `vco` | Five band-limited waves share hard sync, pulse width and through-zero FM. |
+| [Wave Sketch](stock/table.cpp) | `table` | Draw two repeating waves and move between them with a knob or cable. |
+
+### Physical models
+
+What changes when a sound drives another sound? Patch audio into Wire
+or Resonant Plate and play the pitch from Notes. Compare the bridge and
+pickup, or the near and far sides of the plate. Put Voice Pool before
+the model if the next note should leave the previous one ringing.
+
+| Source | Short key | Use |
+|---|---|---|
+| [Friction Bow](stock/bow.cpp) | `bow` | Bow a string and send the changing friction force into another resonator. |
+| [Reed Pipe](stock/reeds.cpp) | `reeds` | Blow a pressure-sensitive reed or feed another sound through the tuned air column. |
+| [Resonant Plate](stock/plates.cpp) | `plates` | Strike a rectangular surface or play its sixteen resonances with incoming audio. |
+| [Twin Heads](stock/membrane.cpp) | `membrane` | Play two drumheads coupled by air, with rattling wires against the lower skin. |
+| [Wire](stock/wire.cpp) | `wire` | Pluck a tuned string or drive it with audio and move the pickup along its length. |
+
+### Circuit parts
+
+In **Copper & Pine**, follow Plate from one Triode through a Capacitor,
+then follow Draw back to the supply. These blocks model particular
+connections. Changing a load means setting its resistance or patching a
+return signal. A downstream jack alone cannot load an upstream one.
+Use Pickup before the first stage for an electric string model, or
+replace the preamp with a Transistor Pair.
+
+| Source | Short key | Use |
+|---|---|---|
+| [Bucket Brigade](stock/bucket.cpp) | `bucket` | Clock a charge delay from audio rates down to one event at a time. |
+| [Capacitor](stock/capacitor.cpp) | `capacitor` | Couple amp stages, smooth a control or discharge a capacitor on a beat. |
+| [Diode Pair](stock/diode.cpp) | `diode` | Clip each polarity with a different diode and patch out the conduction. |
+| [Inductor](stock/inductor.cpp) | `inductor` | Ring a series RLC network and listen across any of its three parts. |
+| [JFET Shunt](stock/jfet.cpp) | `jfet` | Pull a signal to ground with a JFET. Feed a follower into CV for compression. |
+| [Op Amp](stock/opamp.cpp) | `opamp` | Amplify a difference with finite slew, bandwidth and supply rails. |
+| [Optocoupler](stock/photocell.cpp) | `photocell` | Light a slow photocell for a low-pass gate, a pluck or a lingering control. |
+| [Pickup](stock/pickup.cpp) | `pickup` | Load a guitar pickup with a cable and a volume pot before the first amp stage. |
+| [Power Supply](stock/supply.cpp) | `supply` | Let several gain stages draw from one sagging rail and share its recovery. |
+| [Rectifier](stock/rectifier.cpp) | `rectifier` | Separate the two halves of a wave for octave fuzz or independent processing. |
+| [Resistor Pair](stock/resistors.cpp) | `resistors` | Mix two voltages through resistors, or leave B unpatched for a voltage divider. |
+| [Speaker Cone](stock/speaker.cpp) | `speaker` | Move a virtual mic across a cone and patch the speaker motion back into the amp. |
+| [Tone Stack](stock/tonestack.cpp) | `tonestack` | Tune a passive guitar amp network from the three pots down to the capacitors. |
+| [Transformer](stock/transformer.cpp) | `transformer` | Saturate low notes in a magnetic core and take opposite secondary windings. |
+| [Transistor Pair](stock/transistor.cpp) | `transistor` | Steer current between two BJTs for fuzz, phase splitting or a multiplying VCA. |
+| [Triode](stock/tube.cpp) | `tube` | Drive a tube into cutoff, starve the plate or let a loud hit shift the grid bias. |
+
+### Filters & shaping
+
+Start with a response you can draw, or enter coefficients directly.
+In Biquad the triangle shows the stable denominator region. Compare
+the all-pass tap against the filtered signal. For parallel distortion,
+try the three bands in **Split Rail**. **Second Nature** sends only the
+Peaks from Rail Clipper into the reverb, so light notes stay close and a
+harder pluck lights up the room.
+
+| Source | Short key | Use |
+|---|---|---|
+| [Band Scanner](stock/bandbank.cpp) | `bandbank` | Scan a row of 16 tuned filters and patch each band on a polyphonic cable. |
+| [Biquad](stock/biquad.cpp) | `biquad` | Set five coefficients, move the feedback pair inside its triangle and tap an all-pass. |
+| [Bit Sampler](stock/bits.cpp) | `bits` | Crush samples to a clock and listen to the discarded detail on its own. |
+| [Crossover](stock/crossover.cpp) | `crossover` | Split three bands with a flat sum and match a parallel path to their phase. |
+| [Draw Curve](stock/curve.cpp) | `curve` | Draw a transfer curve for audio or CV and take its local slope as a signal. |
+| [Filter](stock/filter.cpp) | `filter` | Sweep from low-pass through band-pass and high-pass to notch, or play a sine at cutoff. |
+| [FIR Taps](stock/fir.cpp) | `fir` | Build a five-tap filter, delay by a sample or isolate the change since a tap. |
+| [Peak EQ](stock/peak.cpp) | `peak` | Boost or cut a moving band and split it out for separate processing. |
+| [Phase Ladder](stock/phasestage.cpp) | `phasestage` | Tap an all-pass chain or scan a moving pattern of one to four notches. |
+| [Pole & Zero](stock/poles.cpp) | `poles` | Place a dip beside a resonance and take two versions with different phase. |
+| [Rail Clipper](stock/clipper.cpp) | `clipper` | Set hard or soft clipping for each polarity and process just the discarded peaks. |
+| [Sideband](stock/sideband.cpp) | `sideband` | Shift each partial by the same number of hertz and take both sidebands. |
+| [Tilt EQ](stock/tilt.cpp) | `tilt` | Tip the bass and treble in opposite directions around a fixed pivot. |
+| [Tuned Comb](stock/combline.cpp) | `combline` | Tune a comb to a note, split its teeth from the gaps and patch the loop. |
+| [Vowel Plane](stock/vowelbank.cpp) | `vowelbank` | Move through vowel sounds with two controls and three tunable formants. |
+| [Wave Folder](stock/folder.cpp) | `folder` | Fold a wave into rounded peaks and patch its odd and even parts separately. |
+
+### Gain & dynamics
+
+Build a compressor by sending Follower to Gain Map, its target through
+Gain Timing and the resulting gain to a linear VCA. Share one detector
+between both channels to link the stereo image. Try **Pressure Test**.
+
+| Source | Short key | Use |
+|---|---|---|
+| [Gain Map](stock/dynamics.cpp) | `dynamics` | Turn a follower envelope into compressor and expander gains for a linear VCA. |
+| [Gain Timing](stock/gaincell.cpp) | `gaincell` | Add attack, hold and release to a gain signal and link channels for stereo. |
+| [Loop Guard](stock/feedback.cpp) | `feedback` | Build a feedback path with a DC blocker, a linked stereo limiter and a kill gate. |
+| [VCA](stock/vca.cpp) | `vca` | Open one path as another closes, or reverse polarity with a bipolar signal. |
+
+### Delay & space
+
+Put a different processor on each return. In **Fire Escape** swap two
+cables so echoes cross sides. In **Map Room** move the source before
+lengthening the tail. Loop Guard in Gain & dynamics can protect a return
+while you experiment.
+
+| Source | Short key | Use |
+|---|---|---|
+| [Chamber](stock/chamber.cpp) | `chamber` | Grow a stereo reverb from eight circulating paths and hold its tail with a gate. |
+| [Diffuser](stock/diffuser.cpp) | `diffuser` | Scatter attacks through four all-pass sections and tap the cascade as it grows. |
+| [Fine Delay](stock/head.cpp) | `head` | Delay audio by fractional samples or tune a feedback loop to a note. |
+| [Pitch Pair](stock/transposefx.cpp) | `transposefx` | Shift a signal up and down together, matching the splice to an optional root pitch. |
+| [Scatter](stock/scatter.cpp) | `scatter` | Rotate four signals without changing total energy, even inside a reverb tank. |
+| [Slip Deck](stock/timewarp.cpp) | `timewarp` | Pull stereo audio into reverse and catch up to the live signal right on cue. |
+| [Turn Echo](stock/echo.cpp) | `echo` | Bounce stereo repeats across the room and patch effects into each return. |
+| [Wall Taps](stock/taps.cpp) | `taps` | Drag a source around a room and patch the first reflection off each wall. |
+
+### Sampling & spectrum
+
+Feed a rhythm to **Cut Paper**. Compare the original rhythm with the
+order of its slices. Feed a held sound to **First Snow** and listen for
+the chord in the grains. Both examples take their source from an In.
+
+| Source | Short key | Use |
+|---|---|---|
+| [Grain Field](stock/grain.cpp) | `grain` | Scatter tiny cuts of live audio across stereo or play each one with a trigger. |
+| [Reel](stock/reel.cpp) | `reel` | Sample a live phrase, drag a loop on its waveform and play it with many heads. |
+| [Slice](stock/slice.cpp) | `slice` | Slice a loop into beats, reverse or stutter the cuts and drive one or more Reels. |
+| [Spectral Cut](stock/spectral.cpp) | `spectral` | Split audio into frequencies shared with a second sound and everything left over. |
+| [Spectral Trail](stock/blur.cpp) | `blur` | Turn a chord into a cascade by delaying each band of frequencies separately. |
+
+### Math & logic
+
+Subtract two envelopes and watch the sign change. Compare that
+difference with a threshold or use it as a pitch bend. A gate is a signal
+too. Accumulate pulses, route the carry back or use it as a slower clock.
+
+| Source | Short key | Use |
+|---|---|---|
+| [4x Return](stock/downsample.cpp) | `downsample` | Filter and unpack a 4x Send bus, with an aligned dry blend. |
+| [4x Send](stock/upsample.cpp) | `upsample` | Oversample up to four voices for a memoryless shaper chain into 4x Return. |
+| [Accumulator](stock/accumulator.cpp) | `accumulator` | Integrate a signal or add a step on each tick and fire at the boundary. |
+| [Arithmetic](stock/algebra.cpp) | `algebra` | Calculate with any two signals, from ring modulation to envelopes in parallel. |
+| [Bit Exchange](stock/binary.cpp) | `binary` | Turn CV into eight gates, replace individual bits and play the result as CV. |
+| [Flip Flop](stock/latch.cpp) | `latch` | Store a gate, alternate on every hit or hold a decision until reset. |
+| [Polar](stock/polar.cpp) | `polar` | Rotate two signals and convert between a pair of coordinates and phase. |
+| [Powers & Logs](stock/powers.cpp) | `powers` | Curve an envelope, turn pitch into a ratio or translate between gain and dB. |
+| [Range Map](stock/bounds.cpp) | `bounds` | Remap a voltage, then clip, wrap or reflect at the ends of the range. |
+| [Scale & Offset](stock/affine.cpp) | `affine` | Attenuvert two signals, add constants and take their sum or difference. |
+| [Truth Table](stock/boolean.cpp) | `boolean` | Patch AND, OR, XOR and NOT together or paint a custom rule for three gates. |
+| [Window](stock/compare.cpp) | `compare` | Compare two moving voltages and catch entry into a narrow band. |
+
+### Routing & voices
+
+Keep the channels of a chord separate for as long as possible. Put a
+different effect on each voice with Unpack and Pack. Use a pin on Pin
+Matrix to send an inverted copy of one modulator to a second destination.
+
+| Source | Short key | Use |
+|---|---|---|
+| [Crossfade](stock/blend.cpp) | `blend` | Blend two stereo paths and use the same fade weights elsewhere. |
+| [Drum Map](stock/keysplit.cpp) | `keysplit` | Split keyboard notes into six velocity-sensitive triggers and a spare melody. |
+| [Four Faders](stock/desk.cpp) | `desk` | Mix four parts with a separate effects send and a pan position per voice. |
+| [Gather](stock/reduce.cpp) | `reduce` | Extract peaks, sums or one selected voice from a polyphonic cable. |
+| [Mid & Side](stock/stereo.cpp) | `stereo` | Split stereo into centre and sides, insert a processor on either and rebuild. |
+| [Pack](stock/pack.cpp) | `pack` | Join eight separate signals as voices, with room for a second bank. |
+| [Panorama](stock/panorama.cpp) | `panorama` | Place each voice in stereo or move it among four speakers or delay lines. |
+| [Pin Matrix](stock/crosspoint.cpp) | `crosspoint` | Mix four rows into four columns with signed gains at every intersection. |
+| [Switchboard](stock/router.cpp) | `router` | Select one of four sources and send a second signal to the matching jack. |
+| [Unpack](stock/unpack.cpp) | `unpack` | Separate the first eight voices and pass the rest to another Unpack. |
+| [Voice Fan](stock/fan.cpp) | `fan` | Make a unison stack or give each voice a different place in a modulation cycle. |
+| [Voice Pool](stock/allocator.cpp) | `allocator` | Turn one line into overlapping notes and give each decay its own voice. |
+
+### Analysis
+
+Follow a signal without breaking a patch. Branch a cable before and
+after a circuit stage into Trace Scope, then compare its harmonics with
+Spectrum Tap. Pitch Tracker turns a solo voice back into control signals
+as in **Wire Choir**.
+
+| Source | Short key | Use |
+|---|---|---|
+| [Pitch Tracker](stock/tracker.cpp) | `tracker` | Tune a guitar or play a synth with a single sung or plucked note. |
+| [Poly Meter](stock/voltmeter.cpp) | `voltmeter` | See every voice and measure DC, RMS and peak level between two beats. |
+| [Spectrum Tap](stock/analyzer.cpp) | `analyzer` | Drag across the spectrum to extract a control signal from a band of sound. |
+| [Trace Scope](stock/monitor.cpp) | `monitor` | Compare two waveforms, plot a transfer curve or sync a sweep to a gate. |
+
+### Working at 4x
+
+Everything starts at the project's sample rate, including every factory
+preset. FM Operator, Triode and Diode Pair each offer a 4x switch. For
+a chain like Draw Curve into JFET Shunt, connect **4x Send** Bus through
+the chain to **4x Return** Bus. Wire Dry directly between the two. Set
+both switches to 4x. Dry keeps the blend aligned and lets the return
+detect mismatched settings.
+
+Each group of four channels now represents four moments of a single
+voice. Use up to four voices. Use only operations that act independently
+on each sample. Keep feedback, phase accumulators, smoothing of signal
+history, filters, delays, channel mixing and other stateful processes
+outside this pair.

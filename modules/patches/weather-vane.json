@@ -1,0 +1,320 @@
+{
+  "schema": "supple.rack-preset/1.0",
+  "name": "Weather Vane",
+  "description": "Hold a chord and drag the pendulums. Their motion steers the partials and the stereo image while each bowing hand traces its own path.",
+  "modules": [
+    {
+      "type": "com.suppleaudio.rack.notes",
+      "version": "1.0.0",
+      "x": 0.0,
+      "y": 249.0,
+      "params": {
+        "voices": 4
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.pendulum",
+      "version": "1.0.0",
+      "x": 146.0,
+      "y": 0.0,
+      "params": {
+        "rate": 0.23,
+        "link": 38.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.chaosfield",
+      "version": "1.0.0",
+      "x": 146.0,
+      "y": 433.0,
+      "params": {
+        "voices": 4,
+        "rate": 1.31,
+        "glide": 380.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.partials",
+      "version": "1.0.0",
+      "x": 432.0,
+      "y": 0.0,
+      "params": {
+        "center": 5.0,
+        "width": 5.5,
+        "tilt": -3.0,
+        "turn": 30.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.adsr",
+      "version": "1.0.0",
+      "x": 432.0,
+      "y": 369.0,
+      "params": {
+        "attack": 428.0,
+        "decay": 2100.0,
+        "sustain": 76.0,
+        "release": 1640.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.bow",
+      "version": "1.0.0",
+      "x": 738.0,
+      "y": 386.0,
+      "params": {
+        "speed": 49.0,
+        "weight": 61.0,
+        "rosin": 22.0,
+        "point": 34.0,
+        "loss": 39.0,
+        "grain": 18.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.vca",
+      "version": "1.0.0",
+      "x": 842.0,
+      "y": 10.0,
+      "params": {
+        "level": -1.0,
+        "response": "linear"
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.blend",
+      "version": "1.0.0",
+      "x": 988.0,
+      "y": 202.0,
+      "params": {
+        "position": 47.0,
+        "power": 75.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.panorama",
+      "version": "1.0.0",
+      "x": 1134.0,
+      "y": 172.0,
+      "params": {
+        "spread": 67.0,
+        "level": 9.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.chamber",
+      "version": "1.0.0",
+      "x": 1388.0,
+      "y": 154.0,
+      "params": {
+        "mix": 36.0,
+        "decay": 4240.0,
+        "size": 126.0
+      }
+    },
+    {
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 1534.0,
+      "y": 315.0
+    }
+  ],
+  "cables": [
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 3,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "pitch"
+      },
+      "to": {
+        "module": 5,
+        "port": "pitch"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "gate"
+      },
+      "to": {
+        "module": 5,
+        "port": "gate"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "gate"
+      },
+      "to": {
+        "module": 4,
+        "port": "gate"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "velocity"
+      },
+      "to": {
+        "module": 4,
+        "port": "velocity"
+      }
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "left"
+      },
+      "to": {
+        "module": 3,
+        "port": "center"
+      },
+      "amount": 4.0
+    },
+    {
+      "from": {
+        "module": 1,
+        "port": "right"
+      },
+      "to": {
+        "module": 8,
+        "port": "pan"
+      },
+      "amount": 34.0
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "x"
+      },
+      "to": {
+        "module": 5,
+        "port": "weight"
+      },
+      "amount": 18.0
+    },
+    {
+      "from": {
+        "module": 2,
+        "port": "y"
+      },
+      "to": {
+        "module": 5,
+        "port": "point"
+      },
+      "amount": 11.0
+    },
+    {
+      "from": {
+        "module": 3,
+        "port": "out"
+      },
+      "to": {
+        "module": 6,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 4,
+        "port": "envelope"
+      },
+      "to": {
+        "module": 6,
+        "port": "cv"
+      }
+    },
+    {
+      "from": {
+        "module": 6,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "module": 5,
+        "port": "out"
+      },
+      "to": {
+        "module": 7,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "module": 0,
+        "port": "modwheel"
+      },
+      "to": {
+        "module": 7,
+        "port": "position"
+      },
+      "amount": 50.0
+    },
+    {
+      "from": {
+        "module": 7,
+        "port": "left"
+      },
+      "to": {
+        "module": 8,
+        "port": "in"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "left"
+      },
+      "to": {
+        "module": 9,
+        "port": "in_l"
+      }
+    },
+    {
+      "from": {
+        "module": 8,
+        "port": "right"
+      },
+      "to": {
+        "module": 9,
+        "port": "in_r"
+      }
+    },
+    {
+      "from": {
+        "module": 9,
+        "port": "out_l"
+      },
+      "to": {
+        "module": 10,
+        "port": "l"
+      }
+    },
+    {
+      "from": {
+        "module": 9,
+        "port": "out_r"
+      },
+      "to": {
+        "module": 10,
+        "port": "r"
+      }
+    }
+  ]
+}
+

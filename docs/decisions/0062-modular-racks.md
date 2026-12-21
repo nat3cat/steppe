@@ -2,6 +2,9 @@
 
 **Status:** Accepted, 2026-11-05.
 
+**2026-12-21 amendment.** [ADR-0161](0161-stock-rack-library.md)
+defines the stock library, signal conventions and optional oversampling.
+
 **2026-11-10 amendment:** [ADR-0067](0067-midi-sends.md) adds channel MIDI sends,
 Notes destinations and Source None, and exposes Note Out in the MIDI routing
 matrix. Existing audio routing rules remain unchanged.

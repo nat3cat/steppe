@@ -1161,7 +1161,7 @@ void registerModuleListCommand(cmd::Registry& registry) {
                  .field("query", &ModuleList::query)
                  .field("tag", &ModuleList::tag)
                  .build();
-    c.examples = {{"Find the VCA", j(R"({"query": "vca"})"),
+    c.examples = {{"Find the VCA", j(R"({"query": "vca", "tag": "amplifier"})"),
                    j(R"({"types": [{"type": "com.suppleaudio.rack.vca", "name": "VCA",
                          "tags": ["amplifier", "utility"], "origin": "stock",
                          "description": "<any>"}]})"),
@@ -1218,7 +1218,8 @@ void registerModuleDescribeCommand(cmd::Registry& registry) {
                    j(R"({"type": "com.suppleaudio.rack.vca", "name": "VCA", "origin": "stock",
                          "vendor": "Supple Audio", "version": "1.0.0", "description": "<any>",
                          "tags": ["amplifier", "utility"], "width": "<any>", "height": "<any>",
-                         "knobs": "<any>", "inputs": "<any>", "outputs": "<any>"})"),
+                         "knobs": "<any>", "inputs": "<any>", "outputs": "<any>",
+                         "presets": "<any>"})"),
                    "empty"}};
     c.run = [](const ModuleDescribe& a, Context& ctx) -> Result<json::Value> {
         EngineApp& e = app(ctx);
@@ -1274,7 +1275,7 @@ void registerModuleAddCommand(cmd::Registry& registry) {
         {"A VCA, half open", j(R"({"rack": "rk_1", "type": "vca", "params": {"level": -6}})"),
          j(R"({"module": "mo_4", "type": "com.suppleaudio.rack.vca", "x": "<any>",
                          "y": 40.0, "width": "<any>", "height": "<any>",
-                         "inputs": ["in", "cv"], "outputs": ["out"],
+                         "inputs": ["in", "cv"], "outputs": ["out", "rest", "factor"],
                          "knobs": ["level", "response"]})"),
          "song_with_rack"},
         {"An instrument plug-in, played by cables from Notes",
@@ -2549,12 +2550,13 @@ void registerRackPresetCommands(cmd::Registry& registry) {
                              "types": ["com.suppleaudio.rack.notes", "com.suppleaudio.rack.out",
                                        "com.suppleaudio.rack.vca"]}]})"),
                        "song_with_rack_preset"},
-                      {"A factory patch", j(R"({"query": "Init Voice", "factory": true})"),
-                       j(R"({"presets": [{"name": "Init Voice", "factory": true,
-                             "description": "<any>", "modules": 6, "cables": 9,
+                      {"A factory patch", j(R"({"query": "Ink Wash", "factory": true})"),
+                       j(R"({"presets": [{"name": "Ink Wash", "factory": true,
+                             "description": "<any>", "modules": 7, "cables": 13,
                              "types": ["com.suppleaudio.rack.adsr", "com.suppleaudio.rack.filter",
                                        "com.suppleaudio.rack.notes", "com.suppleaudio.rack.out",
-                                       "com.suppleaudio.rack.vca", "com.suppleaudio.rack.vco"]}]})"),
+                                       "com.suppleaudio.rack.panorama", "com.suppleaudio.rack.table",
+                                       "com.suppleaudio.rack.vca"]}]})"),
                        "song_with_rack"}};
         c.run = [](const PresetList& a, Context& ctx) -> Result<json::Value> {
             const fs::path dir = app(ctx).rackPresetDir();
@@ -3104,7 +3106,7 @@ void registerRackArrangeCommand(cmd::Registry& registry) {
                  .build();
     c.examples = {{"Tidy up a rack", j(R"({"rack": "rk_1"})"),
                    j(R"({"modules": {"mo_1": {"x": 328, "y": 138},
-                   "mo_2": {"x": 40, "y": 40}, "mo_3": {"x": 184, "y": 115}}})"),
+                   "mo_2": {"x": 40, "y": 40}, "mo_3": {"x": 184, "y": 92}}})"),
                    "song_with_rack"}};
     c.errors = {{"rack.module", "a module that is not in the rack", "name modules of this rack"}};
     c.run = [](const RackArrangeArgs& a, Context& ctx) -> Result<json::Value> {
