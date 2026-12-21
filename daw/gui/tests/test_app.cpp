@@ -1263,7 +1263,7 @@ TEST_CASE("appearance previews keep keyboard focus in the chooser and apply only
     CHECK(selected == 2);
 }
 
-TEST_CASE("appearance saves design and transport position independently and reads 2.0") {
+TEST_CASE("appearance saves design and transport position independently; other schemas reset") {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-appearance-" + std::to_string(testProcessId()));
     const auto file = dir / "appearance.json";
@@ -1285,17 +1285,23 @@ TEST_CASE("appearance saves design and transport position independently and read
         }
     }
     for (auto contents :
-         {R"({"schema":"supple.appearance/2.0","design":"ion"})",
+         {R"({"schema":"supple.appearance/2.1","design":"ion"})",
           R"({"schema":"supple.appearance/2.1","design":"ion","transport":"side"})",
           R"({"schema":"supple.appearance/2.1","design":"ion","transport":true})"}) {
         REQUIRE(writeFileAtomic(file, contents));
         CHECK(gui::Appearance::load(file).design == ui::Design::Ion);
         CHECK_FALSE(gui::Appearance::load(file).transportAtBottom);
     }
-    for (auto old : {R"({"schema":"supple.appearance/1.0","mode":"light","accent":"rose"})",
-                     R"({"schema":"supple.appearance/2.0","design":7})",
-                     R"({"schema":"supple.appearance/2.0","design":"bad"})", "{"}) {
+    for (auto old :
+         {R"({"schema":"supple.appearance/1.0","mode":"light","accent":"rose"})",
+          R"({"schema":"supple.appearance/2.0","design":"ion","transport":"bottom"})", "{"}) {
         REQUIRE(writeFileAtomic(file, old));
+        CHECK(gui::Appearance::load(file).design == ui::Design::Slate);
+        CHECK_FALSE(gui::Appearance::load(file).transportAtBottom);
+    }
+    for (auto bad : {R"({"schema":"supple.appearance/2.1","design":7})",
+                     R"({"schema":"supple.appearance/2.1","design":"bad"})"}) {
+        REQUIRE(writeFileAtomic(file, bad));
         CHECK(gui::Appearance::load(file).design == ui::Design::Slate);
     }
     std::filesystem::remove_all(dir);

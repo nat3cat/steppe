@@ -5375,8 +5375,8 @@ produces this canonical JSON.
 
 Valid designs are `slate`, `linen`, `ion` and `ochre`. Transport placement
 is `top` or `bottom`. Missing or invalid fields default independently to
-Slate and Top. Version 2.0 retains its design and starts at Top. Older
-palette settings, unknown schemas and unreadable files use both defaults.
+Slate and Top. Older palette settings, other schemas and unreadable files
+use both defaults.
 The app saves atomically after an explicit change in an interactive
 window. `--theme NAME` overrides the starting design for one launch.
 Moving the bar during that launch preserves the saved design.

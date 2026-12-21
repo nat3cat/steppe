@@ -31,7 +31,6 @@ Design changes preserve both the placement and the size of this area.
 The visual order follows the order in which the controls are created. The
 project card can narrow to make room. The host records the placement
 alongside the design in version 2.1 of the appearance file. Both settings
-apply across projects and screensets. A version 2.0 file, which holds the
-design alone, keeps its design and defaults to Top. A one-run design
-override stays temporary even if the user moves the transport. The
-engine's preferences format is unaffected.
+apply across projects and screensets. A one-run design override stays
+temporary even if the user moves the transport. The engine's preferences
+format is unaffected.

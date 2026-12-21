@@ -202,14 +202,11 @@ Appearance Appearance::load(const std::filesystem::path& file) {
     if (!doc || !doc->isObject()) return a;
     const auto* schema = doc->find("schema");
     if (!schema || !schema->isString()) return a;
-    const auto& version = schema->asString();
-    if (version != "supple.appearance/2.0" && version != "supple.appearance/2.1") return a;
+    if (schema->asString() != "supple.appearance/2.1") return a;
     if (const auto* design = doc->find("design"); design && design->isString())
         a.design = ui::designFrom(design->asString()).value_or(ui::Design::Slate);
-    if (version == "supple.appearance/2.1") {
-        if (const auto* position = doc->find("transport"); position && position->isString())
-            a.transportAtBottom = position->asString() == "bottom";
-    }
+    if (const auto* position = doc->find("transport"); position && position->isString())
+        a.transportAtBottom = position->asString() == "bottom";
     return a;
 }
 
