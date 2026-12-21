@@ -1605,10 +1605,10 @@ summing") fills the space before **Close**. They replace the Console 9 on/off
 toggle. Meters update only when
 their entire ancestor chain is visible, and clear peak hold on reopening.
 
-Strips share available room between 108 and 158 units each. Additional
+Strips share available room between 104 and 116 units each. Additional
 channels scroll horizontally while masters stay pinned at the right.
-State cells are 20 units high. From top to bottom each strip has these
-controls.
+State cells are 20 units high with two units between them.
+From top to bottom each strip has these controls.
 
 1. **The colour bar** (`mixer.color.<track>`): the track's own colour,
    across the strip's top.
@@ -1631,8 +1631,8 @@ controls.
    runs `track.set {hw_output}`. While the engine is stopped the menu
    offers None and says the engine lists the outputs).
 6. **Stereo** (`mixer.util.<track>`) groups polarity and mono (ADR-0022)
-   on opposite sides of the rotary pan. Split pan modes divide the control
-   into two rows.
+   on opposite sides of the rotary pan. The pointer and arc indicate direction
+   without side labels. Split modes show two dials side by side.
 7. **The state row** (`mixer.state.<track>`): arm, monitor, mute and solo,
    four cells in that order, directly over the fader. A buss has no arm or
    monitor and a master no monitor (a master records its output,

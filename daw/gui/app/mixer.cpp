@@ -66,10 +66,10 @@ std::string_view consoleName(model::ConsoleAlgorithm a) {
 }
 // Let a small set of strips share the available width. Once a mix
 // grows dense, the channel bank scrolls and the masters stay fixed.
-constexpr float kStripW = 108, kStripMax = 158, kStripGap = 2;
+constexpr float kStripW = 104, kStripMax = 116, kStripGap = 2;
 constexpr float kSlotH = 20, kSlotGap = 2;
 constexpr float kGripH = 5, kHeaderH = 40, kFaderH = 146;
-constexpr float kCellH = 20, kCellGap = 3;
+constexpr float kCellH = 20, kCellGap = 2;
 constexpr float kColourBar = 3, kNameH = 22, kFxRowH = 20, kPositionH = 38, kReadoutH = 20;
 constexpr float kRowGap = 4, kFooter = 6;
 constexpr float kStripChrome =
@@ -926,7 +926,7 @@ class StripFrame : public ui::Node {
         : Node(std::move(id)), viewport_(viewport), menu_(std::move(menu)) {
         interactive = true;
         layout.dir = ui::Layout::Dir::Column;
-        layout.padding = ui::Insets{7, 0, 7, kFooter};
+        layout.padding = ui::Insets{6, 0, 6, kFooter};
         layout.gap = kRowGap;
     }
     ui::Node& addBody() {
@@ -1399,7 +1399,7 @@ void Mixer::rebuild(bool keepLists) {
         nameRow.layout.dir = ui::Layout::Dir::Row;
         nameRow.layout.height = ui::SizeRule::fixed(kNameH);
         nameRow.layout.align = ui::Layout::Align::Center;
-        nameRow.layout.gap = 4;
+        nameRow.layout.gap = t.type == model::StripType::Buss ? 2.f : 4.f;
         if (trackNumber && t.type != model::StripType::Master)
             nameRow.emplace<ChannelNumber>(id, t.color, trackNumber);
         if (t.type != model::StripType::Channel)
@@ -1433,7 +1433,7 @@ void Mixer::rebuild(bool keepLists) {
             auto args = json::Value::object({{"track", tid}});
             run("ui.fx.chain", std::move(args));
         });
-        st.fx->layout.width = ui::SizeRule::fixed(34);
+        st.fx->layout.width = ui::SizeRule::fixed(28);
         st.fx->layout.height = ui::SizeRule::fixed(kFxRowH);
         fxRow.emplace<RuleLine>("mixer.fxrule." + tid);
         st.addFx = &fxRow.emplace<ui::Button>("mixer.addfx." + tid, "+", [this, tid] {

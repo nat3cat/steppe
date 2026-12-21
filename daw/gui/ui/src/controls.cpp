@@ -485,14 +485,6 @@ void PanControl::paint(Canvas& c) {
             else
                 c.line(point(inner * 0.18f), point(inner - 0.5f), t.color(paper ? "white" : "ink"),
                        1.7f);
-            if (split_ == Split::None && tr.w >= 58) {
-                for (int side : {-1, 1}) {
-                    const bool lit = value * side > 0.5;
-                    c.text({mid + static_cast<float>(side) * (tr.w / 4 + 9) - 6, cy - 7, 12, 14},
-                           side < 0 ? "L" : "R", Font::Mono, t.type("micro"),
-                           t.color(lit ? "accent" : "ink-faint"), kCenter | kMiddle);
-                }
-            }
         } else {
             c.fillRound({tr.x, cy - 2, tr.w, 4}, 2, t.color("rail"));
             c.fillRect({std::min(mid, x), cy - 2, std::abs(x - mid), 4},

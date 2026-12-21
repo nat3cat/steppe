@@ -314,11 +314,13 @@ TEST_CASE("mixer: a strip is one grid: routing, stereo, pan, the state row, then
     // State: four equal cells in one order, arm, monitor, mute, solo.
     const std::vector<ui::Rect> cells = {box("mixer.arm." + a), box("mixer.monitor." + a),
                                          box("mixer.mute." + a), box("mixer.solo." + a)};
+    CHECK(near(f.strip(a).node->bounds().w, 116));
+    CHECK(near(cells.front().w, 24.5f));
     CHECK(near(cells.front().x, left));
     CHECK(near(cells.back().right(), right));
     for (std::size_t i = 1; i < cells.size(); ++i) {
         CHECK_MESSAGE(near(cells[i].w, cells[0].w), i);
-        CHECK_MESSAGE(near(cells[i].x - cells[i - 1].right(), 3), i);
+        CHECK_MESSAGE(near(cells[i].x - cells[i - 1].right(), 2), i);
         CHECK_MESSAGE(near(cells[i].y, cells[0].y), i);
     }
     // Every cell takes a click anywhere inside it: its corner arms the track.

@@ -450,9 +450,10 @@ the pan, and then a line with the input, **fx**, **+**, **env** and **out**.
 A new project's rows are just tall enough for all three lines; drag a row's
 bottom edge to make it taller, or lower, which hides the lines from the
 bottom up.
-On a mixer strip, from the top: the name, **fx** and **+** over the
-plug-ins, the sends, the input and **out**, **Ø** and **mono**, the pan,
-then arm, monitor, **M** and **S** directly above the fader.
+Each mixer strip shows its name, **fx** and **+** above the plug-ins,
+then sends, input and **out**. The pan dial sits between **Ø** and **mono**.
+Its pointer and arc show the pan position. Split modes show two dials side
+by side. Arm, monitor, **M** and **S** sit directly above the fader.
 
 A buss has no arm, monitor or input, and their places stay empty. A buss is
 marked by a small sign of lines joining before its name, and a master by the
