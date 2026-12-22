@@ -133,6 +133,20 @@ class MusicJobs {
         return cancelled;
     }
 
+    // How far the running job has come, {fraction, message}, or null.
+    Value progress() const {
+        if (!job_) return {};
+        const auto snapshot = jobs_.status(job_->id);
+        const auto* progress = snapshot ? snapshot->find("progress") : nullptr;
+        return progress ? *progress : Value();
+    }
+
+    // Asks the job to stop and keeps it: poll() still hands over how it
+    // ended, which may be with everything done.
+    void requestStop() {
+        if (job_) (void)jobs_.cancel(job_->id);
+    }
+
     // Drops the job without reading it. The manager forgets it and tells its
     // worker to stop, but no status is read and nothing is reported.
     void release() {

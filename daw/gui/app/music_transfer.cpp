@@ -53,7 +53,7 @@ std::string join(const std::set<std::string>& names) {
 }
 }  // namespace
 
-MusicTransfer::MusicTransfer(MusicEditor& editor) : editor_(editor) {
+MusicTransfer::MusicTransfer(MusicEditor& editor) : MusicSheet(editor) {
     editor.actions_.addUi("ui.music.instruments", "File: project instruments…",
                           [this] { open(Mode::Auto); });
     editor.actions_.addUi("ui.music.collect", "Music: collect project instruments…",
@@ -63,18 +63,7 @@ MusicTransfer::MusicTransfer(MusicEditor& editor) : editor_(editor) {
 }
 
 void MusicTransfer::mount(ui::Node& pages, ui::Node& draft) {
-    auto& page = pages.emplace<ui::Node>("music.transfer.page");
-    w_.page = &page;
-    w_.draft = &draft;
-    page.visible = writing_;
-    if (writing_) draft.visible = false;
-    page.layout.dir = Dir::Column;
-    auto& header = page.emplace<ui::PanelBar>("music.transfer.header", 50);
-    header.layout.padding = ui::Insets::xy(15, 8);
-    auto& body = page.emplace<ui::Node>("music.transfer.body");
-    body.layout.dir = Dir::Column;
-    body.layout.padding = ui::Insets::xy(16, 10);
-    body.layout.gap = 6;
+    auto [page, header, body] = frame(pages, draft, "music.transfer");
     auto& title =
         header.emplace<ui::Heading>("music.transfer.title", ui::Icon::Piano, "Project instruments");
     title.layout.width = SizeRule::fraction();
@@ -97,7 +86,7 @@ void MusicTransfer::mount(ui::Node& pages, ui::Node& draft) {
     w_.empty->align = ui::kCenter | ui::kMiddle;
     w_.empty->visible = false;
     auto& list = body.emplace<CheckedList>("music.transfer.list", 52);
-    w_.list = &list;
+    list_ = &list;
     list.layout.height = SizeRule::fraction();
     list.checkboxes = true;
     list.paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool chosen) {
@@ -112,8 +101,8 @@ void MusicTransfer::mount(ui::Node& pages, ui::Node& draft) {
     w_.folder->layout.height = SizeRule::fixed(20);
     w_.additional = &label(body, "music.transfer.additional", "");
     w_.additional->layout.height = SizeRule::fixed(20);
-    w_.notice = &label(body, "music.transfer.notice", "");
-    w_.notice->layout.height = SizeRule::fixed(21);
+    notice_ = &label(body, "music.transfer.notice", "");
+    notice_->layout.height = SizeRule::fixed(21);
 
     auto& actions = page.emplace<ui::PanelBar>("music.transfer.actions", 50);
     w_.all = &button(actions, "music.transfer.all", "Select all", [this] { select(true); }, 90);
@@ -130,54 +119,27 @@ void MusicTransfer::mount(ui::Node& pages, ui::Node& draft) {
     w_.write = &button(actions, "music.transfer.write", "Collect", [this] { write(); }, 168);
     w_.write->primary = true;
     w_.write->icon = ui::Icon::Check;
-    if (writing_) {
+    if (writing()) {
         list.setCount(rows_.size());
         if (!rows_.empty()) list.select(0);
         display();
     }
 }
 
-bool MusicTransfer::visible() const { return w_.page && w_.page->visible; }
-
 void MusicTransfer::open(Mode mode) {
-    const bool busy = editor_.publishing();
-    if (!visible()) {
-        if (auto ok = editor_.show(); !ok) {
-            editor_.actions_.commands().notices().error(ok.error());
-            return;
-        }
-    } else
-        editor_.panel_.raise();
-    if (busy) return;
-    editor_.enterSheet(*w_.page, *w_.draft, *w_.list);
-    read(mode);
+    if (enter()) read(mode);
 }
 
-void MusicTransfer::closed() {
-    stopChecking();
-    w_ = {};
-    if (!writing_) rows_.clear();
-}
-void MusicTransfer::showEditor() {
-    stopChecking();
-    rows_.clear();
-    editor_.leaveSheet(*w_.page, *w_.draft);
-}
-void MusicTransfer::back() {
-    if (!visible() || writing_) return;
-    if (!editor_.history_.clean() && !editor_.draft_.dirty) return editor_.panel_.close();
-    showEditor();
-}
 bool MusicTransfer::key(const ui::KeyEvent& e) {
     if (e.key == SDLK_ESCAPE) {
         if (!e.repeat) back();
         return true;
     }
-    if (e.key == SDLK_SPACE && w_.list->focused()) {
-        if (auto i = w_.list->selected(); i && !e.repeat) toggle(*i);
+    if (e.key == SDLK_SPACE && list_->focused()) {
+        if (auto i = list_->selected(); i && !e.repeat) toggle(*i);
         return true;
     }
-    if ((e.mods & ui::kCtrl) && e.key == SDLK_A && w_.list->focused()) {
+    if ((e.mods & ui::kCtrl) && e.key == SDLK_A && list_->focused()) {
         if (!e.repeat) select(true);
         return true;
     }
@@ -185,9 +147,7 @@ bool MusicTransfer::key(const ui::KeyEvent& e) {
 }
 
 bool MusicTransfer::current() const {
-    return !stale_ && project_ == editor_.app_.projectGeneration() &&
-           version_ == editor_.app_.head().version && branch_ == editor_.app_.versions().branch() &&
-           projectPath_ == editor_.app_.projectPath();
+    return MusicSheet::current() && projectPath_ == editor_.app_.projectPath();
 }
 bool MusicTransfer::consent() const { return collecting() && count(plan_, "new_recordings") > 0; }
 // A second window may already have restored the missing recording.
@@ -209,7 +169,7 @@ bool MusicTransfer::reload(const Value& entry) const {
 }
 
 bool MusicTransfer::canWrite() const {
-    return !writing_ && job_.empty() && !written_ && current() && plan_.find("ready") &&
+    return !running() && !written_ && current() && plan_.find("ready") &&
            *plan_.find("ready") == true &&
            std::any_of(rows_.begin(), rows_.end(),
                        [](const auto& row) { return row.ticked && row.available(); }) &&
@@ -217,62 +177,47 @@ bool MusicTransfer::canWrite() const {
 }
 
 void MusicTransfer::read(Mode mode) {
-    if (writing_) return;
+    if (writing()) return;
     stopChecking();
     mode_ = mode;
-    project_ = editor_.app_.projectGeneration();
-    branch_ = editor_.app_.versions().branch();
-    version_ = editor_.app_.head().version;
+    pin();
     projectPath_ = editor_.app_.projectPath();
-    stale_ = written_ = unsaved_ = false;
+    written_ = unsaved_ = false;
     rows_.clear();
-    w_.list->setCount(0);
+    list_->setCount(0);
     w_.recordings->setOn(false);
-    notice_.clear();
+    message_.clear();
     folder_.clear();
     additional_.clear();
     if (projectPath_.empty()) {
-        notice_ = "Save the song in a folder of its own, then refresh to check its instruments.";
+        message_ = "Save the song in a folder of its own, then refresh to check its instruments.";
         return display();
     }
-    start(Value::object({{"job", true}}), false);
+    run(Value::object({{"job", true}}), false);
 }
 
-void MusicTransfer::stopChecking() {
-    if (writing_) return;
-    if (!job_.empty()) {
-        editor_.bus_.jobs().release(job_);
-        job_.clear();
-    }
-    plan_ = {};
-}
-
-void MusicTransfer::start(Value options, bool writeFiles) {
+void MusicTransfer::run(Value options, bool writeFiles) {
     options_ = std::move(options);
-    auto result =
-        editor_.bus_.execute({collecting() ? "music.collect" : "music.bring", options_, kOrigin});
-    if (!result) {
-        notice_ = result.error().message + ". " + result.error().hint;
+    if (auto job = start(collecting() ? "music.collect" : "music.bring", options_, writeFiles);
+        !job) {
+        message_ = job.error().message + ". " + job.error().hint;
         plan_ = {};
-    } else {
-        job_ = str(*result, "job");
-        writing_ = writeFiles;
-        notice_ = !writing_      ? "Checking instruments…"
-                  : collecting() ? "Collecting instruments…"
-                                 : "Installing instruments…";
-    }
+    } else
+        message_ = !writeFiles    ? "Checking instruments…"
+                   : collecting() ? "Collecting instruments…"
+                                  : "Installing instruments…";
     display();
 }
 
 void MusicTransfer::toggle(std::size_t index) {
-    if (index >= rows_.size() || !current() || writing_ || written_) return;
+    if (index >= rows_.size() || !current() || writing() || written_) return;
     auto& row = rows_[index];
     if (!row.available()) return;
     row.ticked = !row.ticked;
     recheck();
 }
 void MusicTransfer::select(bool all) {
-    if (!current() || writing_ || written_) return;
+    if (!current() || writing() || written_) return;
     for (auto& row : rows_) row.ticked = row.available() && all;
     recheck();
 }
@@ -283,11 +228,11 @@ void MusicTransfer::recheck() {
     for (const auto& row : rows_)
         if (row.ticked) chosen.push_back(row.key);
     if (!chosen.size() || chosen.size() > 128) {
-        notice_ = chosen.size() ? "Choose up to 128 instruments at a time."
-                                : "Select the instruments you want to take.";
+        message_ = chosen.size() ? "Choose up to 128 instruments at a time."
+                                 : "Select the instruments you want to take.";
         return display();
     }
-    start(Value::object({{"only", std::move(chosen)}, {"job", true}}), false);
+    run(Value::object({{"only", std::move(chosen)}, {"job", true}}), false);
 }
 void MusicTransfer::write() {
     if (!current()) return sync();
@@ -296,14 +241,8 @@ void MusicTransfer::write() {
     args["dry_run"] = false;
     args["expect_hash"] = *plan_.find("plan_hash");
     if (consent()) args["include_recordings"] = true;
-    start(std::move(args), true);
+    run(std::move(args), true);
 }
-void MusicTransfer::cancel() {
-    if (!writing_) return;
-    (void)editor_.bus_.jobs().cancel(job_);
-    poll();
-}
-
 void MusicTransfer::accept(const Value& report) {
     const bool first = !options_.find("only");
     const auto& entries = *report.find("instruments");
@@ -411,8 +350,8 @@ void MusicTransfer::accept(const Value& report) {
         }
     }
     if (first) {
-        w_.list->setCount(rows_.size());
-        if (!rows_.empty()) w_.list->select(0);
+        list_->setCount(rows_.size());
+        if (!rows_.empty()) list_->select(0);
     }
     const auto selected =
         std::count_if(rows_.begin(), rows_.end(), [](const auto& entry) { return entry.ticked; });
@@ -421,59 +360,41 @@ void MusicTransfer::accept(const Value& report) {
     if (selected && (changed || (first && static_cast<std::size_t>(selected) != rows_.size())))
         return recheck();
     plan_ = report;
-    notice_.clear();
+    message_.clear();
     const auto blocked = std::count_if(rows_.begin(), rows_.end(),
                                        [](const auto& entry) { return !entry.issue.empty(); });
     if (rows_.empty())
-        notice_ =
+        message_ =
             "In Music code, choose Make playable… to put a named voice on a track. Written audio "
             "travels with its media.";
     else if (report.find("limit"))
-        notice_ = "Select fewer instruments. Each pass can carry 128 instruments and 256 MiB.";
+        message_ = "Select fewer instruments. Each pass can carry 128 instruments and 256 MiB.";
     else if (*report.find("ready") != true)
-        notice_ = "Check the highlighted instruments and select the ones you can carry.";
+        message_ = "Check the highlighted instruments and select the ones you can carry.";
     else if (blocked)
-        notice_ =
+        message_ =
             quantity(static_cast<std::size_t>(blocked), "instrument needs", "instruments need") +
             " attention. The other players can travel.";
     else if (selected && !count(plan_, "create"))
-        notice_ = "The files are here. Reload the selected instruments for the running song.";
+        message_ = "The files are here. Reload the selected instruments for the running song.";
     else if (!count(plan_, "create"))
-        notice_ = collect ? "These instruments are already in the project folder."
-                          : "These instruments are already installed in this studio.";
+        message_ = collect ? "These instruments are already in the project folder."
+                           : "These instruments are already installed in this studio.";
     display();
 }
 
-void MusicTransfer::poll() {
-    if (job_.empty()) return;
-    auto state = editor_.bus_.jobs().status(job_);
-    if (state && str(*state, "status") == "running") {
-        if (visible()) {
-            const auto& progress = (*state)["progress"];
-            auto text = str(progress, "message");
-            if (!text.empty())
-                w_.notice->setText(
-                    text + "    ·    " +
-                    std::to_string(static_cast<int>(progress.find("fraction")->asDouble() * 100.)) +
-                    "%");
-        }
-        return;
-    }
-    editor_.bus_.jobs().release(job_);
-    job_.clear();
-    const bool wasWriting = std::exchange(writing_, false);
-    if (!wasWriting && (!visible() || !current())) return;
+void MusicTransfer::finished(const Jobs::Finished& job) {
+    const bool write = job.job.write;
+    if (!write && (!visible() || !current())) return;
     plan_ = {};
     if (w_.recordings) w_.recordings->setOn(false);
-    if (!state)
-        notice_ = state.error().message;
-    else if (const auto* problem = state->find("error")) {
-        notice_ = str(*problem, "message") + ". " + str(*problem, "hint");
-    } else if (str(*state, "status") != "done") {
-        notice_ = "Cancelled. Refresh to check again.";
+    if (const auto problem = job.error()) {
+        message_ = str(*problem, "message") + ". " + str(*problem, "hint");
+    } else if (!job.done()) {
+        message_ = "Cancelled. Refresh to check again.";
     } else {
-        const auto& result = *state->find("result");
-        if (!wasWriting) return accept(result);
+        const auto& result = *job.result();
+        if (!write) return accept(result);
         written_ = true;
         const auto n = count(result, "written");
         for (auto& entry : rows_)
@@ -481,24 +402,24 @@ void MusicTransfer::poll() {
                 entry.status = collecting() ? "collected" : "installed";
                 entry.ticked = false;
             }
-        notice_ = !collecting() && !n
-                      ? "Asked Script Player to reload the restored instruments."
-                      : (collecting() ? "Collected " : "Installed ") +
-                            quantity(n, "instrument", "instruments") +
-                            (collecting() ? " in the project's media folder."
-                                          : " in this studio. The project is unchanged.");
+        message_ = !collecting() && !n
+                       ? "Asked Script Player to reload the restored instruments."
+                       : (collecting() ? "Collected " : "Installed ") +
+                             quantity(n, "instrument", "instruments") +
+                             (collecting() ? " in the project's media folder."
+                                           : " in this studio. The project is unchanged.");
     }
     if (visible())
         display();
     else {
         rows_.clear();
-        if (wasWriting) editor_.actions_.commands().notices().say(notice_);
+        if (write) editor_.actions_.commands().notices().say(message_);
     }
 }
 
 void MusicTransfer::sync() {
     poll();
-    if (!visible() || writing_ || stale_) return;
+    if (!visible() || writing() || stale()) return;
     if (current()) {
         // Save can leave the version and path unchanged. Keep the checked
         // selection and the recording permission in that case.
@@ -509,16 +430,16 @@ void MusicTransfer::sync() {
         return;
     }
     stopChecking();
-    stale_ = true;
+    setStale(true);
     w_.recordings->setOn(false);
-    notice_ = "The project changed. Refresh before continuing.";
+    message_ = "The project changed. Refresh before continuing.";
     display();
 }
 
 void MusicTransfer::display() {
     if (!visible()) return;
     const bool collect = collecting();
-    const bool ask = consent() && !written_ && !writing_ && current();
+    const bool ask = consent() && !written_ && !writing() && current();
     std::size_t eligible = 0, chosen = 0, reloads = 0, present = 0;
     double seconds = 0, included = 0;
     for (const auto& entry : rows_) {
@@ -536,15 +457,15 @@ void MusicTransfer::display() {
             included += entry.seconds;
         }
     }
-    w_.back->setText(editor_.history_.clean() || editor_.draft_.dirty ? "Back to draft" : "Close");
-    for (auto* control : {w_.back, w_.refresh, w_.collect, w_.bring}) enable(*control, !writing_);
+    w_.back->setText(backText());
+    for (auto* control : {w_.back, w_.refresh, w_.collect, w_.bring}) enable(*control, !writing());
     w_.collect->invalidate();
     w_.bring->invalidate();
-    const bool canChoose = !writing_ && !written_ && current();
+    const bool canChoose = !writing() && !written_ && current();
     enable(*w_.all, canChoose && eligible > 0);
     enable(*w_.clear, canChoose && chosen > 0);
     enable(*w_.write, canWrite());
-    show(*w_.cancel, writing_);
+    show(*w_.cancel, writing());
     show(*w_.recordings, ask);
     w_.recordings->setText(ask && count(plan_, "new_recordings") == 1 ? "Include whole recording"
                                                                       : "Include whole recordings");
@@ -566,8 +487,8 @@ void MusicTransfer::display() {
     }
     if (rows_.empty()) {
         auto title = projectPath_.empty()  ? "Save this song first"
-                     : stale_              ? "Refresh to check this song"
-                     : !job_.empty()       ? "Looking for instruments…"
+                     : stale()             ? "Refresh to check this song"
+                     : running()           ? "Looking for instruments…"
                      : plan_.find("ready") ? "No live music code instruments in this project"
                                            : "Could not check this project";
         w_.empty->setText(title);
@@ -576,11 +497,11 @@ void MusicTransfer::display() {
                       : "Check this studio for the instruments used on all branches.";
     }
     show(*w_.empty, rows_.empty());
-    show(*w_.list, !rows_.empty());
+    show(*list_, !rows_.empty());
     w_.summary->setText(summary);
 
     std::string detail;
-    if (auto i = w_.list->selected(); i && *i < rows_.size()) {
+    if (auto i = list_->selected(); i && *i < rows_.size()) {
         const auto& row = rows_[*i];
         if (!row.issue.empty())
             detail = row.issue + ". " + row.hint;
@@ -610,7 +531,7 @@ void MusicTransfer::display() {
         unsaved_ ? "Save the latest changes before sending.    " + folder_ : folder_;
     w_.folder->setText(folder);
     w_.folder->hint.name = folder;
-    std::string notice = notice_;
+    std::string notice = message_;
     if (notice.empty()) {
         if (ask)
             notice = w_.recordings->on()
@@ -622,9 +543,9 @@ void MusicTransfer::display() {
                              : "Install only instruments you trust. This adds them to your Script "
                                "Player library.";
     }
-    w_.notice->setText(notice);
-    w_.notice->hint.name = notice;
-    w_.list->invalidate();
+    notice_->setText(notice);
+    notice_->hint.name = notice;
+    list_->invalidate();
 }
 
 void MusicTransfer::paint(ui::Canvas& c, std::size_t i, const ui::Rect& r, bool chosen) {

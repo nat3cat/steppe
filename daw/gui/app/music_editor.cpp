@@ -316,15 +316,14 @@ void MusicEditor::follow() {
 }
 
 std::string MusicEditor::draftKey() const {
-    if (scores_->writing() || transfer_->writing())
-        return "writing:" + jobId() + ":" + std::to_string(revision_);
-    if (publishing()) return "writing:" + jobs_.id() + ":" + std::to_string(revision_);
+    if (publishing()) return "writing:" + jobId() + ":" + std::to_string(revision_);
     return draft_.dirty ? (draft_.env ? "drawing-" : "music-") + std::to_string(revision_)
                         : std::string();
 }
 std::string MusicEditor::jobId() const {
-    if (!scores_->jobId().empty()) return scores_->jobId();
-    if (!transfer_->jobId().empty()) return transfer_->jobId();
+    for (const MusicSheet* list :
+         {static_cast<MusicSheet*>(scores_.get()), static_cast<MusicSheet*>(transfer_.get())})
+        if (!list->jobId().empty()) return list->jobId();
     return jobs_.running() ? jobs_.id() : trace_.id();
 }
 bool MusicEditor::publishing() const {
@@ -466,8 +465,7 @@ void MusicEditor::stop() {
 }
 
 bool MusicEditor::shortcut(const ui::KeyEvent& e) {
-    if (scores_->visible()) return scores_->key(e);
-    if (transfer_->visible()) return transfer_->key(e);
+    if (auto* list = sheet()) return list->key(e);
     if (w_.code && w_.code->adjusting()) return false;  // the area owns Escape and editing keys
     if (panel_.root().focused() == w_.readings && (e.key == SDLK_Z || e.key == SDLK_Y))
         return false;
@@ -706,7 +704,7 @@ void MusicEditor::poll() {
 void MusicEditor::sync(Clock::time_point now) {
     transfer_->sync();
     scores_->sync();
-    if (scores_->visible() || transfer_->visible()) return;
+    if (sheet()) return;
     poll();
     if (!w_.code) return;
     follow();
@@ -760,7 +758,7 @@ void MusicEditor::sync(Clock::time_point now) {
 std::optional<MusicEditor::Clock::time_point> MusicEditor::nextDeadline() const {
     if (!scores_->jobId().empty() || !transfer_->jobId().empty())
         return Clock::now() + std::chrono::milliseconds(30);
-    if (!w_.code || scores_->visible() || transfer_->visible()) return {};
+    if (!w_.code || sheet()) return {};
     return jobs_.running() ? animation_ : due_ ? due_ : animation_;
 }
 }  // namespace supple::gui

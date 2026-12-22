@@ -223,6 +223,7 @@ add_library(gui-app STATIC
   app/music_phrase.cpp
   app/music_report.cpp
   app/music_scores.cpp
+  app/music_sheet.cpp
   app/music_signals.cpp
   app/music_transfer.cpp
   app/music_voice_files.cpp

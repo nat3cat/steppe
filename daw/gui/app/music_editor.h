@@ -39,6 +39,7 @@ namespace music_results = engine::music_results;
 class MusicPhrase;
 class MusicKeyboard;
 class MusicInside;
+class MusicSheet;
 class MusicScores;
 class MusicTransfer;
 
@@ -73,6 +74,7 @@ class MusicEditor {
     std::string jobId() const;
 
   private:
+    friend class MusicSheet;
     friend class MusicScores;
     friend class MusicTransfer;
     using Clock = std::chrono::steady_clock;
@@ -120,6 +122,8 @@ class MusicEditor {
     void buildSettings(ui::Node& right);
     void buildInstrument(ui::Node& right);
     std::optional<ui::TextArea::Adjustment> tuneNumber(std::string_view source, std::size_t byte);
+    // The list page open in place of the draft's, or null.
+    MusicSheet* sheet() const;
     void enterSheet(ui::Node& sheet, ui::Node& draft, ui::Node& focus);
     void leaveSheet(ui::Node& sheet, ui::Node& draft);
     void closed();

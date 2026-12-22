@@ -46,7 +46,7 @@ std::string sourceName(const model::Session& song, Id id, bool recording) {
 
 }  // namespace
 
-MusicScores::MusicScores(MusicEditor& editor) : editor_(editor) {
+MusicScores::MusicScores(MusicEditor& editor) : MusicSheet(editor) {
     editor.actions_.addUi("ui.music.scores", "View: music scores…", [this] { browse(); });
     editor.actions_.addUi("ui.music.at_playhead", "Music: edit score at playhead",
                           [this] { browse(true); });
@@ -54,8 +54,8 @@ MusicScores::MusicScores(MusicEditor& editor) : editor_(editor) {
         "ui.music.update", "Music: update scores from an audio or MIDI item", "item",
         [this](const Value& value) -> Status {
             auto id = value.isString() ? Id::parse(value.asString()) : std::nullopt;
-            if (!value.isString() && !editor_.selection_.items().empty())
-                id = editor_.selection_.items().front();
+            if (!id && !value.isString() && !editor_.selection_.items().empty())
+                id = Id::parse(*editor_.selection_.items().begin());
             const auto& song = editor_.app_.head();
             const auto* item = id ? song.items.find(*id) : nullptr;
             if (!item)
@@ -68,18 +68,7 @@ MusicScores::MusicScores(MusicEditor& editor) : editor_(editor) {
 }
 
 void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
-    auto& page = pages.emplace<ui::Node>("music.scores.page");
-    w_.page = &page;
-    w_.editor = &editor;
-    page.visible = writing_;
-    editor.visible = !writing_;
-    page.layout.dir = Dir::Column;
-    auto& header = page.emplace<ui::PanelBar>("music.scores.header", 50);
-    header.layout.padding = ui::Insets::xy(15, 8);
-    auto& body = page.emplace<ui::Node>("music.scores.body");
-    body.layout.dir = Dir::Column;
-    body.layout.padding = ui::Insets::xy(16, 10);
-    body.layout.gap = 6;
+    auto [page, header, body] = frame(pages, editor, "music.scores");
     w_.title = &header.emplace<ui::Heading>("music.scores.title", ui::Icon::Notes, "Scores");
     w_.title->layout.width = SizeRule::fraction();
     w_.search =
@@ -89,7 +78,7 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
     w_.search->onChange = [this](const auto&) { filter(); };
     w_.search->onSubmit = [this](const auto&) { open(); };
     w_.search->onOtherKey = [this](const auto& e) {
-        return (e.key == SDLK_UP || e.key == SDLK_DOWN) && w_.list->onKey(e);
+        return (e.key == SDLK_UP || e.key == SDLK_DOWN) && list_->onKey(e);
     };
     w_.amount = &header.emplace<ui::TextField>("music.scores.amount");
     w_.amount->layout.width = SizeRule::fixed(110);
@@ -101,7 +90,7 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
     w_.refresh = &button(
         header, "music.scores.refresh", "Refresh",
         [this] {
-            if (writing_) return;
+            if (writing()) return;
             if (!sameSong() || written_) return browse();
             if (mode_ == Mode::Here) return browse(true);
             read(true);
@@ -115,7 +104,7 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
     w_.summary->layout.height = SizeRule::fixed(22);
 
     auto& list = body.emplace<CheckedList>("music.scores.list", 48);
-    w_.list = &list;
+    list_ = &list;
     list.layout.height = SizeRule::fraction();
     list.paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool selected) {
         paint(c, i, r, selected);
@@ -128,13 +117,13 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
     };
     w_.detail = &label(body, "music.scores.detail", "", true);
     w_.detail->layout.height = SizeRule::fixed(22);
-    w_.notice = &label(body, "music.scores.notice", "");
-    w_.notice->layout.height = SizeRule::fixed(21);
+    notice_ = &label(body, "music.scores.notice", "");
+    notice_->layout.height = SizeRule::fixed(21);
     auto& actions = page.emplace<ui::PanelBar>("music.scores.actions", 50);
     w_.clear = &button(
         actions, "music.scores.clear", "Clear selection",
         [this] {
-            if (!current() || writing_ || written_) return;
+            if (!current() || writing() || written_) return;
             for (auto& item : rows_) item.ticked = false;
             check();
         },
@@ -168,47 +157,17 @@ void MusicScores::mount(ui::Node& pages, ui::Node& editor) {
     w_.write = &button(actions, "music.scores.write", "Update", [this] { write(); }, 171);
     w_.write->primary = true;
     w_.write->icon = ui::Icon::Check;
-    if (writing_) {
+    if (writing()) {
         if (const auto* controls = checked_.find("controls"))
             w_.amount->setText(number(controls->find(name_)->asDouble()));
         filter();
     }
 }
 
-bool MusicScores::visible() const { return w_.page && w_.page->visible; }
-
-void MusicScores::closed() {
-    stopChecking();
-    w_ = {};
-    if (!writing_) rows_.clear();
-}
-
-bool MusicScores::sameSong() const {
-    return project_ == editor_.app_.projectGeneration() &&
-           branch_ == editor_.app_.versions().branch();
-}
-
-bool MusicScores::current() const {
-    return !stale_ && sameSong() && version_ == editor_.app_.head().version;
-}
-
 bool MusicScores::begin(Mode mode) {
-    if (editor_.publishing()) {
-        if (auto ok = editor_.show(); !ok) editor_.actions_.commands().notices().error(ok.error());
-        return false;
-    }
-    if (!visible()) {
-        if (auto ok = editor_.show(); !ok) {
-            editor_.actions_.commands().notices().error(ok.error());
-            return false;
-        }
-    } else
-        editor_.panel_.raise();
-    editor_.enterSheet(*w_.page, *w_.editor, *w_.list);
-    stopChecking();
+    if (!enter()) return false;
     mode_ = mode;
     written_.reset();
-    redo_.reset();
     anchor_.reset();
     track_.reset();
     name_.clear();
@@ -250,22 +209,9 @@ void MusicScores::update(Id id, Mode mode) {
     read();
 }
 
-void MusicScores::showEditor() {
-    stopChecking();
-    editor_.leaveSheet(*w_.page, *w_.editor);
-    rows_.clear();
-    filtered_.clear();
-}
-
-void MusicScores::back() {
-    if (writing_ || !visible()) return;
-    if (!editor_.history_.clean() && !editor_.draft_.dirty) return editor_.panel_.close();
-    showEditor();
-}
-
 bool MusicScores::key(const ui::KeyEvent& e) {
     if (e.key == SDLK_ESCAPE) {
-        if (!e.repeat && !writing_) back();
+        if (!e.repeat && !writing()) back();
         return true;
     }
     if ((e.mods & ui::kCtrl) && e.key == SDLK_F) {
@@ -289,13 +235,9 @@ void MusicScores::read(bool keepSelection) {
     stopChecking();
     message_.clear();
     written_.reset();
-    redo_.reset();
     rows_.clear();
-    project_ = editor_.app_.projectGeneration();
-    branch_ = editor_.app_.versions().branch();
+    pin();
     const auto& song = editor_.app_.head();
-    observed_ = version_ = song.version;
-    stale_ = false;
 
     // The same command, order and revision guards as a client outside
     // the window. Fetch every page before choosing the related scores.
@@ -447,13 +389,13 @@ void MusicScores::filter() {
             continue;
         filtered_.push_back(i);
     }
-    w_.list->setCount(filtered_.size());
-    w_.list->select(filtered_.empty() ? std::nullopt : std::optional<std::size_t>(0));
+    list_->setCount(filtered_.size());
+    list_->select(filtered_.empty() ? std::nullopt : std::optional<std::size_t>(0));
     display();
 }
 
 const MusicScores::Score* MusicScores::selected() const {
-    const auto i = w_.list->selected();
+    const auto i = list_->selected();
     return i && *i < filtered_.size() ? &rows_[filtered_[*i]] : nullptr;
 }
 
@@ -476,7 +418,7 @@ void MusicScores::open() {
 }
 
 void MusicScores::toggle(std::size_t row) {
-    if (!changing() || !current() || written_ || writing_ || row >= filtered_.size()) return;
+    if (!changing() || !current() || written_ || writing() || row >= filtered_.size()) return;
     auto& item = rows_[filtered_[row]];
     if (!item.eligible()) return;
     item.ticked = !item.ticked;
@@ -532,7 +474,7 @@ void MusicScores::paint(ui::Canvas& c, std::size_t i, const ui::Rect& r, bool ch
 void MusicScores::display() {
     if (!visible()) return;
     const bool done = written_.has_value();
-    const bool editable = changing() && !writing_ && !done && current();
+    const bool editable = changing() && !writing() && !done && current();
     const auto count = static_cast<std::size_t>(
         std::count_if(rows_.begin(), rows_.end(), [](const Score& s) { return s.ticked; }));
     const auto countLabel = countText(count);
@@ -544,13 +486,13 @@ void MusicScores::display() {
     w_.title->layout.width = mode_ == Mode::Control ? SizeRule::content() : SizeRule::fraction();
     w_.title->layout.maxWidth = mode_ == Mode::Control ? 280 : 1e9f;
     show(*w_.space, mode_ == Mode::Control);
-    w_.back->setText(editor_.history_.clean() || editor_.draft_.dirty ? "Back to draft" : "Close");
-    enable(*w_.back, !writing_);
+    w_.back->setText(backText());
+    enable(*w_.back, !writing());
     w_.location->setText(mode_ == Mode::Song ? "At playhead" : "All scores");
     w_.refresh->setText(done || !sameSong() ? "All scores" : "Refresh");
     show(*w_.location, !done && sameSong());
-    enable(*w_.location, !writing_);
-    enable(*w_.refresh, !writing_);
+    enable(*w_.location, !writing());
+    enable(*w_.refresh, !writing());
     show(*w_.amount, mode_ == Mode::Control);
     enable(*w_.amount, editable);
     show(*w_.search, !changing());
@@ -567,16 +509,16 @@ void MusicScores::display() {
         ((lead->kind == "audio" && engine::music_code::recordingReaders(song, lead->id)) ||
          (lead->kind == "midi" && engine::music_code::readers(song, lead->id).total));
     show(*w_.answers, answers);
-    show(*w_.write, changing() && !writing_ && !done);
+    show(*w_.write, changing() && !writing() && !done);
     enable(*w_.write, ready_ && editable);
     w_.write->setText("Update " + countLabel);
-    show(*w_.clear, changing() && !writing_ && !done);
+    show(*w_.clear, changing() && !writing() && !done);
     enable(*w_.clear, editable && count);
     show(*w_.undo, done);
     enable(*w_.undo, done && current());
-    show(*w_.cancel, writing_);
-    static_cast<CheckedList*>(w_.list)->checkboxes = changing();
-    w_.list->invalidate();
+    show(*w_.cancel, writing());
+    static_cast<CheckedList*>(list_)->checkboxes = changing();
+    list_->invalidate();
     std::string summary;
     if (done && !current())
         summary = "This list shows an earlier update.";
@@ -660,32 +602,32 @@ void MusicScores::display() {
                                       : "All these scores already use the latest notes and pedal.";
     else if (!count && !rows_.empty())
         notice = "Tick a row or press Enter to include it.";
-    else if (!job_.empty())
+    else if (running())
         notice = "Checking " + countLabel + "…";
     else if (ready_)
         notice = "Ready to update " + countLabel + " in one undo step.";
-    if (!writing_ && !current())
+    if (!writing() && !current())
         notice = !sameSong() ? "The project or branch changed. Choose All scores to start again."
                  : done      ? "History has moved. Choose All scores to see the current takes."
                              : "The song changed. Refresh and check your selection again.";
     w_.detail->setText(detail);
-    w_.notice->setText(notice);
+    notice_->setText(notice);
     w_.detail->hint.name = detail;
-    w_.notice->hint.name = notice;
+    notice_->hint.name = notice;
 }
 
-void MusicScores::stopChecking() {
-    if (writing_) return;
+void MusicScores::forgetCheck() {
     ready_ = false;
     checked_ = {};
-    if (!job_.empty()) {
-        editor_.bus_.jobs().release(job_);
-        job_.clear();
-    }
+}
+
+void MusicScores::forgetRows() {
+    rows_.clear();
+    filtered_.clear();
 }
 
 void MusicScores::check() {
-    if (writing_ || written_ || !current()) return;
+    if (writing() || written_ || !current()) return;
     stopChecking();
     message_.clear();
     auto targets = Value::array();
@@ -722,35 +664,19 @@ void MusicScores::check() {
             checked_["refresh_input"] = true;
         else
             checked_["controls"] = Value::object({{name_, amount}});
-        auto job = editor_.bus_.execute({"music.revise", checked_, kOrigin});
-        if (!job)
-            message_ = job.error().message;
-        else
-            job_ = str(*job, "job");
+        if (auto job = start("music.revise", checked_, false); !job) message_ = job.error().message;
     }
     display();
 }
 
 void MusicScores::write() {
-    if (!current() || !ready_ || writing_ || written_ || !job_.empty()) return;
+    if (!current() || !ready_ || written_ || running()) return;
     auto args = checked_;
     args["dry_run"] = false;
     ready_ = false;
-    auto started = editor_.bus_.execute({"music.revise", std::move(args), kOrigin});
-    if (!started)
-        message_ = started.error().message;
-    else {
-        writing_ = true;
-        job_ = str(*started, "job");
-        message_ = "Updating scores…";
-    }
+    auto started = start("music.revise", std::move(args), true);
+    message_ = started ? "Updating scores…" : started.error().message;
     display();
-}
-
-void MusicScores::cancel() {
-    if (!writing_) return;
-    (void)editor_.bus_.jobs().cancel(job_);
-    poll();
 }
 
 void MusicScores::reloadDraft(bool before) {
@@ -777,7 +703,7 @@ void MusicScores::reloadDraft(bool before) {
         auto next = editor_.read(item.id.str());
         if (next) {
             editor_.load(std::move(*next), true);
-            if (visible()) editor_.panel_.root().focus(w_.list);
+            if (visible()) editor_.panel_.root().focus(list_);
         }
         return;
     }
@@ -794,131 +720,78 @@ void MusicScores::undo() {
 }
 
 void MusicScores::undone() {
-    const auto step = written_;
     reloadDraft(true);
     read(true);
-    redo_ = step;
     message_ = mode_ == Mode::Input  ? "Update undone. The lead recording is unchanged."
                : mode_ == Mode::Part ? "Update undone. The MIDI item still has your edits."
                                      : "Update undone. The earlier settings are back.";
     display();
 }
 
-void MusicScores::poll() {
-    if (job_.empty()) return;
-    auto state = editor_.bus_.jobs().status(job_);
-    if (state && str(*state, "status") == "running") {
-        if (writing_ && visible()) {
-            const auto& progress = (*state)["progress"];
-            const auto message = str(progress, "message");
-            if (!message.empty())
-                w_.notice->setText(
-                    message + "    •    " +
-                    std::to_string(static_cast<int>(progress.find("fraction")->asDouble() * 100)) +
-                    "%");
-        }
-        return;
-    }
-    editor_.bus_.jobs().release(job_);
-    job_.clear();
-    const bool write = std::exchange(writing_, false);
-    if (!state)
-        message_ = state.error().message;
-    else if (auto* e = state->find("error"))
-        message_ = str(*e, "message");
-    else if (str(*state, "status") != "done") {
+void MusicScores::finished(const Jobs::Finished& job) {
+    if (const auto error = job.error()) {
+        message_ = str(*error, "message");
+    } else if (!job.done()) {
         message_ = "Update cancelled. No scores changed.";
-        if (write && current()) ready_ = true;
-    } else {
-        const auto& reply = (*state)["result"];
-        if (write) {
-            version_ = static_cast<std::uint64_t>(reply.find("version")->asInt());
-            written_ = version_;
-            redo_.reset();
-            const auto count = static_cast<std::size_t>(reply.find("written")->asInt());
-            pendingAnswers_ = static_cast<std::size_t>(reply.find("pending_answers")->asInt());
-            message_ = "Updated " + countText(count) + " in one undo step.";
-            if (mode_ == Mode::Control) {
-                last_ = {project_, branch_, name_, anchor_, {}};
-                std::size_t i = 0;
-                for (const auto& row : rows_)
-                    if (row.ticked) last_.results[row.id] = identity(reply.find("scores")->at(i++));
-            }
-            reloadDraft();
-            observed_ = version_;
-            applied_.clear();
-            // A write may complete after the panel and its fields have gone.
-            if (const auto* controls = checked_.find("controls"))
-                appliedAmount_ = number(controls->find(name_)->asDouble());
-            for (auto& item : rows_) {
-                if (!item.ticked) continue;
-                if (following()) item.info = "Updated";
-                applied_[item.id] = item.info;
-            }
-        } else if (current()) {
-            ready_ = reply.find("ready")->asBool();
-            std::size_t i = 0, errors = 0;
-            for (auto& item : rows_) {
-                if (!item.ticked) continue;
-                const auto& row = reply.find("scores")->at(i++);
-                if (const auto* error = row.find("error")) {
-                    item.issue = str(*error, "message");
-                    const auto prefix = item.id.str() + " — ";
-                    if (item.issue.starts_with(prefix)) item.issue.erase(0, prefix.size());
-                    ++errors;
-                }
-            }
-            if (!ready_)
-                message_ = countText(errors) + (errors == 1 ? " needs" : " need") +
-                           " attention. Untick a blocked row to update the others.";
+        if (job.job.write && current()) ready_ = true;
+    } else if (job.job.write) {
+        updated(*job.result());
+    } else if (current()) {
+        checked(*job.result());
+    }
+    if (visible()) return display();
+    if (job.job.write) editor_.actions_.commands().notices().say(message_);
+    forgetRows();
+}
+
+void MusicScores::updated(const Value& reply) {
+    version_ = static_cast<std::uint64_t>(reply.find("version")->asInt());
+    written_ = version_;
+    const auto count = static_cast<std::size_t>(reply.find("written")->asInt());
+    pendingAnswers_ = static_cast<std::size_t>(reply.find("pending_answers")->asInt());
+    message_ = "Updated " + countText(count) + " in one undo step.";
+    if (mode_ == Mode::Control) {
+        last_ = {project_, branch_, name_, anchor_, {}};
+        std::size_t i = 0;
+        for (const auto& row : rows_)
+            if (row.ticked) last_.results[row.id] = identity(reply.find("scores")->at(i++));
+    }
+    if (following())
+        for (auto& item : rows_)
+            if (item.ticked) item.info = "Updated";
+    reloadDraft();
+}
+
+void MusicScores::checked(const Value& reply) {
+    ready_ = reply.find("ready")->asBool();
+    std::size_t i = 0, errors = 0;
+    for (auto& item : rows_) {
+        if (!item.ticked) continue;
+        const auto& row = reply.find("scores")->at(i++);
+        if (const auto* error = row.find("error")) {
+            item.issue = str(*error, "message");
+            const auto prefix = item.id.str() + " — ";
+            if (item.issue.starts_with(prefix)) item.issue.erase(0, prefix.size());
+            ++errors;
         }
     }
-    if (!visible()) {
-        if (write) editor_.actions_.commands().notices().say(message_);
-        rows_.clear();
-    } else
-        display();
+    if (!ready_)
+        message_ = countText(errors) + (errors == 1 ? " needs" : " need") +
+                   " attention. Untick a blocked row to update the others.";
 }
 
 void MusicScores::sync() {
     poll();
-    if (!visible() || writing_) return;
-    const auto head = editor_.app_.head().version;
-    if (redo_ && sameSong() && *redo_ == head) {
-        // Reuse the before/after rows from the parent. Re-reading the
-        // updated scores would select a new group and lose the undo target.
-        stopChecking();
-        written_ = std::exchange(redo_, std::nullopt);
-        observed_ = version_ = head;
-        stale_ = false;
-        if (mode_ == Mode::Control) w_.amount->setText(appliedAmount_);
-        for (auto& item : rows_) {
-            item.issue.clear();
-            auto found = applied_.find(item.id);
-            item.ticked = found != applied_.end();
-            if (item.ticked)
-                item.info = found->second;
-            else if (mode_ == Mode::Control)
-                item.info = number(item.facts.find("controls")->find(name_)->asDouble(), 7);
-        }
-        reloadDraft();
-        message_ = "Update restored. The new settings are back.";
-        return display();
-    }
-    if (written_ && sameSong() && observed_ != head) {
-        observed_ = head;
+    if (!visible() || writing() || stale() || current()) return;
+    // The update was undone from somewhere else, so the page and a clean
+    // draft go back with it. Anything else that moved makes the list stale.
+    if (written_ && sameSong()) {
         const auto* step = editor_.app_.versions().version(*written_);
-        if (step && !step->parents.empty() && step->parents.front() == head) return undone();
-        if (head == *written_) {
-            stale_ = false;
-            reloadDraft();
-            return display();
-        }
+        if (step && !step->parents.empty() && step->parents.front() == editor_.app_.head().version)
+            return undone();
     }
-    if (!stale_ && !current()) {
-        stale_ = true;
-        stopChecking();
-        display();
-    }
+    setStale(true);
+    stopChecking();
+    display();
 }
 }  // namespace supple::gui

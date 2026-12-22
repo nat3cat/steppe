@@ -109,9 +109,10 @@ void apply(ui::Button& button, const music_view::Action& action) {
 Status MusicEditor::show() {
     if (panel_.isOpen()) {
         panel_.raise();
-        if (scores_->writing() || transfer_->writing()) return {};
-        if (transfer_->visible()) transfer_->showEditor();
-        if (scores_->visible()) scores_->showEditor();
+        if (auto* list = sheet()) {
+            if (list->writing()) return {};
+            list->showEditor();
+        }
         follow();
         return {};
     }
@@ -394,6 +395,11 @@ void MusicEditor::buildInstrument(ui::Node& right) {
         "How long to hold a test key before release. Written notes keep their length.";
     w_.live = &button(*w_.liveRow, "music.live", "Make playable…", [this] { live(); });
     w_.live->layout.width = SizeRule::fraction();
+}
+
+MusicSheet* MusicEditor::sheet() const {
+    if (scores_->visible()) return scores_.get();
+    return transfer_->visible() ? transfer_.get() : nullptr;
 }
 
 void MusicEditor::enterSheet(ui::Node& sheet, ui::Node& draft, ui::Node& focus) {

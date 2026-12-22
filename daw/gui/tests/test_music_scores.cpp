@@ -149,29 +149,29 @@ TEST_CASE("music scores: tone goes to the related sections only, with one guarde
         f.settle();
         CHECK(f.facts() == before);
         CHECK(f.text("music.scores.notice").find("undone") != std::string::npos);
-        bool restored = false;
-        SUBCASE("another client restores the group") {
+        SUBCASE("leave it undone") {
+            f.click("music.scores.back");
+            f.settle();
+            CHECK(f.text("music.ctrl.1.value") == "0.4");
+            CHECK(f.node("music.write").enabled);
+        }
+        SUBCASE("a redo from elsewhere asks for a fresh list") {
             f.exec("history.redo");
             f.settle();
-            CHECK(f.text("music.scores.notice").find("restored") != std::string::npos);
-            restored = true;
+            CHECK(f.tone(0) == .76);
+            CHECK_FALSE(f.node("music.scores.undo").visible);
+            CHECK_FALSE(f.node("music.scores.write").enabled);
+            CHECK(f.text("music.scores.notice").find("Refresh") != std::string::npos);
+            // The draft was read before the redo, so it asks as for any new take.
+            f.click("music.scores.back");
+            f.settle();
+            CHECK_FALSE(f.node("music.write").enabled);
+            f.click("music.draft");
+            f.choose("Reload active take");
+            f.settle();
+            CHECK(f.text("music.ctrl.1.value") == "0.76");
+            CHECK(f.node("music.write").enabled);
         }
-        SUBCASE("follow repeated project history changes while the sheet stays open") {
-            for (int i = 0; i < 2; ++i) {
-                f.exec("history.redo");
-                f.settle();
-                CHECK(f.node("music.scores.undo").enabled);
-                f.exec("history.undo");
-                f.settle();
-                CHECK(f.facts() == before);
-                CHECK(f.text("music.scores.notice").find("undone") != std::string::npos);
-            }
-        }
-        SUBCASE("leave it undone") {}
-        f.click("music.scores.back");
-        f.settle();
-        CHECK(f.text("music.ctrl.1.value") == (restored ? "0.76" : "0.4"));
-        CHECK(f.node("music.write").enabled);
     }
     SUBCASE("clean draft follows the new take") {
         f.click("music.scores.back");
@@ -772,9 +772,6 @@ TEST_CASE("music scores: find the answers by a plain vocal track and follow the 
     f.settle();
     CHECK(f.reading("it_4") == "current");
     CHECK(f.text("music.scores.summary").find("1 score still uses") == std::string::npos);
-    f.exec("history.redo");
-    f.settle();
-    CHECK(f.text("music.scores.summary").find("1 score still uses") != std::string::npos);
 }
 
 TEST_CASE("music scores: a score sampling only its own take offers neither update") {
