@@ -291,11 +291,40 @@ int shr(int x, int n) {
 int bit(int x, int n) { return shr(x, n) & 1; }
 int popcount(int x) { return std::popcount(std::bit_cast<std::uint32_t>(x)); }
 
-void Pulse::fire() {
+namespace {
+// Inside an instance's call, its rate.
+double currentRate() {
     const auto* in = detail::current();
-    const double rate = in ? in->sampleRate : 48000.0;
-    fire(max(1, ceilToInt(rate * 0.001)));
+    return in ? in->sampleRate : 48000.0;
 }
+}  // namespace
+
+double Transport::at(int i) const { return beats + (offset + i) * tempo / 60.0 / currentRate(); }
+
+void StepClock::clear() { *this = {}; }
+
+bool StepClock::starts(const Transport& song, int i, double beats) {
+    if (!song.playing || !(beats > 0.0)) {
+        playing_ = false;
+        return false;
+    }
+    // Positions are sums and products of rounded numbers: one that is
+    // mathematically on a step can come out just before it.
+    constexpr double kRounding = 1.0e-9;
+    const double at = song.at(i) / beats;
+    const double frame = song.tempo / 60.0 / currentRate() / beats;
+    // The frame before, as it was asked for unless playback jumped since: a
+    // new tempo moves it, and a step could fall between the two or in both.
+    const bool follows = playing_ && at_ <= at && at - at_ < 2.0 * frame;
+    const double before = follows ? at_ : at - frame;
+    playing_ = true;
+    at_ = at;
+    step_ = floor(at + kRounding);
+    phase_ = max(0.0, at - step_);
+    return floor(before + kRounding) != step_;
+}
+
+void Pulse::fire() { fire(max(1, ceilToInt(currentRate() * 0.001))); }
 
 int toInt(double x) { return saturate(x); }
 int floorToInt(double x) {

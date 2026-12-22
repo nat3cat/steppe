@@ -5,8 +5,10 @@
 // that a compiled module computes what the same file computes as C++.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <limits>
@@ -20,6 +22,7 @@
 namespace supple::script::module_test {
 #include "module_array_bounds.h"
 #include "module_arrays.h"
+#include "module_song.h"
 #include "module_surface.h"
 }  // namespace supple::script::module_test
 
@@ -755,5 +758,90 @@ TEST_CASE("module banks and gate helpers run in real-time native and generated h
                 CHECK(std::bit_cast<std::uint64_t>(audio[i]) ==
                       std::bit_cast<std::uint64_t>(expected[i]));
         code->destroy(self);
+    }
+}
+
+TEST_CASE("a step clock starts each of the song's steps once") {
+    const std::string file = __FILE__;
+    std::ifstream in(file.substr(0, file.find_last_of("/\\") + 1) + "module_song.h");
+    REQUIRE(in);
+    std::stringstream text;
+    text << in.rdbuf();
+    using Song = script::module_test::ModuleSong;
+    const sd::NativeModuleCode<Song> native(
+        [](const Song& s) { return sd::NamedMembers{{&s.length, "length"}, {&s.out, "out"}}; });
+    constexpr double kStep = 0.001;  // quarter notes: 21 frames at 137.5 BPM
+    constexpr double kRate = 48000.0;
+
+    // What the module says of every frame: whether a step starts, and which.
+    struct Heard {
+        std::vector<double> starts, all;
+    };
+    // Plays `intervals` of the rack's 32-frame grid in calls of 4 frames.
+    // move(k, song) sets the transport of interval k.
+    const auto play = [&](const sd::ModuleCode& code, bool interpret, int intervals, auto move) {
+        ModuleRun run(code, 2, 0);
+        Heard heard;
+        script::Transport song;
+        song.playing = true;
+        song.tempo = 137.5;
+        for (int k = 0; k < intervals; ++k) {
+            move(k, song);
+            for (int call = 0; call < 8; ++call) {
+                run.record.gridTransport = song;
+                run.record.gridTransport.offset = 4 * call;
+                run.run(interpret);
+                for (std::size_t i = 0; i < 4; ++i) {
+                    if (run.output[i] != 0.0) heard.starts.push_back(run.output[4 + i]);
+                    for (std::size_t c = 0; c < 4; ++c) heard.all.push_back(run.output[4 * c + i]);
+                }
+            }
+            song.beats += 32 * song.tempo / 60.0 / kRate;
+        }
+        return heard;
+    };
+    const auto consecutive = [](const std::vector<double>& starts, double first) {
+        for (std::size_t i = 0; i < starts.size(); ++i)
+            if (starts[i] != first + double(i)) return false;
+        return !starts.empty();
+    };
+    const auto steady = [](int, script::Transport&) {};
+    // Every tempo a whole-number ratio away, up and down, so that steps fall
+    // on every place around a change.
+    const auto ramp = [](int k, script::Transport& song) { song.tempo = 90.0 + (k * 37) % 80; };
+    const auto stopped = [](int, script::Transport& song) { song.playing = false; };
+    const auto jumps = [](int k, script::Transport& song) {
+        if (k == 4) song.beats = 50.4 * kStep;  // into the middle of a step
+        if (k == 8) song.beats = 80 * kStep;    // onto one
+    };
+    // A loop as long as one step, 32 frames.
+    const auto loop = [](int, script::Transport& song) {
+        song.tempo = kStep * kRate * 60.0 / 32.0;
+        song.beats = 7 * kStep;
+    };
+
+    const Heard even = play(native, false, 400, steady);
+    CHECK(consecutive(even.starts, 0));
+    CHECK(even.starts.size() == std::size_t(std::ceil(400 * 32 * 137.5 / 60.0 / kRate / kStep)));
+    const Heard ramped = play(native, false, 4000, ramp);
+    CHECK(consecutive(ramped.starts, 0));
+    CHECK(ramped.starts.size() > 5000);
+    CHECK(play(native, false, 4, stopped).starts.empty());
+    const Heard jumped = play(native, false, 12, jumps);
+    CHECK(std::count(jumped.starts.begin(), jumped.starts.end(), 50.0) == 0);
+    CHECK(std::count(jumped.starts.begin(), jumped.starts.end(), 51.0) == 1);
+    CHECK(std::count(jumped.starts.begin(), jumped.starts.end(), 80.0) == 1);
+    CHECK(play(native, false, 6, loop).starts == std::vector<double>(6, 7.0));
+    // Two channels of ModuleRun's input: the mean of 0 and 4 / 32.
+    CHECK(even.all[3] == 0.0625);
+
+    for (bool interpret : {false, true}) {
+        CAPTURE(interpret);
+        auto r = compileOk(text.str(), {.interpret = interpret});
+        auto compiled = scriptc::moduleCode(std::move(r.program));
+        REQUIRE(compiled);
+        CHECK(play(*compiled, interpret, 40, steady).all == play(native, false, 40, steady).all);
+        CHECK(play(*compiled, interpret, 40, ramp).all == play(native, false, 40, ramp).all);
+        CHECK(play(*compiled, interpret, 12, jumps).all == jumped.all);
     }
 }

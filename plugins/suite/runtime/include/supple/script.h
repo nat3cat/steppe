@@ -913,10 +913,9 @@ class Channel {
     double* spare_ = nullptr;
 };
 
-// The host's transport, read `offset` frames before the block's first frame,
-// so frame i of the block is at song position
-// `beats + (offset + i) * tempo / 60 / sampleRate`. A plugin's, and a
-// module's transport(), are read at the block's start (offset 0). A module's
+// The host's transport, read `offset` frames before the block's first frame.
+// A plugin's, and a module's transport(), are read at the block's start
+// (offset 0). A module's
 // gridTransport() is read at the start of the rack's 32-frame grid interval,
 // offset being how far into it the block starts: computed from it, a frame's
 // position is the same however host blocks split the grid (rack.md §4.2).
@@ -927,6 +926,9 @@ struct Transport {
     double barStart = 0.0;
     int timeSigNumerator = 4, timeSigDenominator = 4;
     int offset = 0;  // frames from where it was read to the block's start
+    // The song position of the block's frame i, in quarter notes:
+    // beats + (offset + i) * tempo / 60 / sampleRate.
+    double at(int i) const;
 };
 
 // One block of audio, processed in place: io[channel][frame]. For an effect
@@ -1190,6 +1192,13 @@ class Input {
     // 0 while nothing is connected; else the cable's channels (the widest).
     int channels() const { return channels_; }
     bool connected() const { return channels_ > 0; }
+    // Frame i as one signal: the mean of the cable's channels, or the normal
+    // value while nothing is connected.
+    double mono(int i) const {
+        double sum = (*this)[0][i];
+        for (int c = 1; c < channels_; ++c) sum += (*this)[c][i];
+        return channels_ > 1 ? sum / channels_ : sum;
+    }
 
   private:
     friend struct detail::Layout;
@@ -1344,6 +1353,31 @@ class Trigger {
 
   private:
     bool high_ = false;
+};
+
+// Finds where the steps of the song's grid start, for a module that follows
+// the song while its clock is unpatched. One per voice, asked for each frame
+// in order:
+//   const Transport song = gridTransport();
+//   const bool step = clock.connected() ? v.edge.rose(clock[c][i])
+//                                       : v.steps.starts(song, i, 0.25);
+// A step starts once, on the first frame at or after its place in the song,
+// however host blocks split the grid and through a change of tempo. When
+// playback starts in or jumps to the middle of a step, the next one is first.
+class StepClock {
+  public:
+    // Whether a step of `beats` quarter notes starts on frame i.
+    bool starts(const Transport& song, int i, double beats);
+    // The step that frame is in, counted from the song's start: 0 is the
+    // first, and before the start they are negative.
+    double step() const { return step_; }
+    // How far into the step that frame is, from 0 to 1.
+    double phase() const { return phase_; }
+    void clear();
+
+  private:
+    double at_ = 0.0, step_ = 0.0, phase_ = 0.0;
+    bool playing_ = false;
 };
 
 // A 1 ms gate at the current instance's sample rate, or an explicit number

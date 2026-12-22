@@ -76,7 +76,8 @@ one. Ports and parameters share one key namespace. A module has at most
 
 `in[c][i]` reads a channel's frame. `in.channels()` is 0 unconnected,
 otherwise the widest cable into it; `in.connected()` says whether there
-is a cable. Several cables into an input sum. Outputs arrive zeroed;
+is a cable. `in.mono(i)` is the frame as one signal, the mean of the
+channels. Several cables into an input sum. Outputs arrive zeroed;
 write `out[c][i]`. Indices outside 0..15 or outside the current frames
 are reported; invalid sample reads are 0 and writes go to a spare sample.
 
@@ -180,7 +181,25 @@ between. `t.high()` reads its state; `t.clear()` returns it low.
 sample rate, rounded up to a whole frame (45 frames at 44.1 kHz).
 `p.fire(frames)` chooses an explicit length; zero or negative clears it.
 Each `p.next()` returns 1 while consuming a frame, then 0; `p.clear()`
-clears it. Both are small, copyable value types. Keep one per channel:
+clears it.
+
+`StepClock s` finds where the steps of the song start, for a module that
+follows the song while its clock is unpatched:
+
+```cpp
+const Transport song = gridTransport();
+const bool step = clock.connected() ? v.edge.rose(clock[c][i])
+                                    : v.steps.starts(song, i, 0.25);  // sixteenths
+```
+
+`starts(song, i, beats)` is asked for every frame, in order. It is true on the
+first frame at or after each step's place in the song: once per step, however
+calls fall and through a change of tempo. Playback that starts in or jumps to
+the middle of a step waits for the next one, and a stopped song has none.
+`s.step()` then counts the step from the song's start (0 is the first) and
+`s.phase()` is how far into it the frame is, 0 to 1.
+
+All three are small, copyable value types. Keep one per channel:
 
 ```cpp
 #include <supple/script.h>
@@ -242,8 +261,9 @@ The runtime calls hooks; scripts do not call them. `sampleRate()`,
 `playing`, `tempo`, `beats`, `barStart`, `timeSigNumerator`,
 `timeSigDenominator` and `offset`, the frames from where they were read to
 the block's first frame. `transport()` is read at the block's start
-(offset 0), and computed, as it always was; `gridTransport()` at the start of the block's
-grid interval (offset 0 unless a host block split the interval).
+(offset 0); `gridTransport()` at the start of the block's grid interval
+(offset 0 unless a host block split the interval). `t.at(i)` is the song
+position of the block's frame i, in quarter notes.
 `offline()` exists; making sound depend on it defeats
 the same-render guarantee.
 
@@ -261,13 +281,10 @@ calls fall: advance state per frame, and do work you would do "once a
 block" (a random wander, retuning filters from a cable, planning partials)
 on a count of frames you keep yourself, every 32 frames from `prepare()`,
 reading the cables at that frame. Do not clear a "first frame" flag at the
-end of a call: test it for the first frame only. Compute frame i's song
-position from `const Transport t = gridTransport();` as
-`t.beats + (t.offset + i) * t.tempo / 60.0 / sampleRate()`: it is read at
-the grid interval's start and `offset` says how far into it the call
-starts, so the position is exact however calls fall. The same expression
-on `transport()` (offset 0, as modules written before `gridTransport()`
-have it) can differ in the last bits when a call starts off the grid.
+end of a call: test it for the first frame only. Frame i is at
+`gridTransport().at(i)` quarter notes in the song, exactly, however calls
+fall. `transport().at(i)` can differ in the last bits when a call starts off
+the grid.
 A process loop has a budget of `65536 * frames`; exhaustion stops that
 module, silences its outputs and reports the problem.
 

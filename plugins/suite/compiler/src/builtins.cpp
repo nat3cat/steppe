@@ -44,14 +44,25 @@ std::vector<Abi> abiList(R (*)(A...)) {
     return {abiOf<R>(), abiOf<A>()...};
 }
 
-// The JIT passes enums and booleans as int. Direct member bindings keep
-// that calling convention without a second hand-written signature per method.
+// The JIT passes enums and booleans as int and references as pointers. Direct
+// member bindings keep that calling convention without a second hand-written
+// signature per method.
 template <class T>
-using Wire = std::conditional_t<std::is_enum_v<T> || std::is_same_v<T, bool>, int, T>;
+using Wire =
+    std::conditional_t<std::is_reference_v<T>, std::add_pointer_t<T>,
+                       std::conditional_t<std::is_enum_v<T> || std::is_same_v<T, bool>, int, T>>;
+
+template <class T>
+T fromWire(Wire<T> x) {
+    if constexpr (std::is_reference_v<T>)
+        return *x;
+    else
+        return static_cast<T>(x);
+}
 
 template <auto Member, class R, class C, class... A>
 Wire<R> callMember(C* self, Wire<A>... args) {
-    return static_cast<Wire<R>>((self->*Member)(static_cast<A>(args)...));
+    return static_cast<Wire<R>>((self->*Member)(fromWire<A>(args)...));
 }
 
 template <auto Member, class R, class C, class... A>
@@ -416,6 +427,7 @@ void Builtins::addClasses() {
         {"timeSigDenominator", int_, static_cast<int>(offsetof(S::Transport, timeSigDenominator))},
         {"offset", int_, static_cast<int>(offsetof(S::Transport, offset))}};
     transport->declarable = false;
+    r.method<&S::Transport::at>(transport, "double at(int i) const");
     transport_ = transport;
 
     auto* channel = addClass("Channel", sizeof(S::Channel), alignof(S::Channel));
@@ -549,6 +561,7 @@ void Builtins::addClasses() {
     auto* in = addClass("Input", sizeof(S::Input), alignof(S::Input));
     r.method<&S::Input::channels>(in, "int channels() const", kInit | kAudio);
     r.method<&S::Input::connected>(in, "bool connected() const", kInit | kAudio);
+    r.method<&S::Input::mono>(in, "double mono(int i) const", kAudio);
     auto* out = addClass("Output", sizeof(S::Output), alignof(S::Output));
     r.method<&S::Output::channels>(out, "int channels() const", kInit | kAudio);
     r.method<&S::Output::setChannels>(out, "void setChannels(int n)", kAudio);
@@ -732,6 +745,13 @@ void Builtins::addClasses() {
     r.method<&S::Trigger::rose>(trigger, "bool rose(double x)");
     r.method<&S::Trigger::high>(trigger, "bool high() const");
     r.method<&S::Trigger::clear>(trigger, "void clear()");
+    auto* stepClock = addClass("StepClock", sizeof(S::StepClock), alignof(S::StepClock));
+    r.lifetime<S::StepClock>(stepClock);
+    r.method<&S::StepClock::starts>(stepClock,
+                                    "bool starts(const Transport& song, int i, double beats)");
+    r.method<&S::StepClock::step>(stepClock, "double step() const");
+    r.method<&S::StepClock::phase>(stepClock, "double phase() const");
+    r.method<&S::StepClock::clear>(stepClock, "void clear()");
     auto* pulse = addClass("Pulse", sizeof(S::Pulse), alignof(S::Pulse));
     r.lifetime<S::Pulse>(pulse);
     r.method(pulse, "void fire()", +[](S::Pulse* p) { p->fire(); });
