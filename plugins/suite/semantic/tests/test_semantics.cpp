@@ -71,18 +71,7 @@ size_t index(const Definition& d, uint32_t id) {
 
 }  // namespace
 
-TEST_CASE("the shared parser preserves patch diagnostics and state wrapping") {
-    const auto duplicate = parsePatch(R"({"key":1,"\u006bey"})");
-    REQUIRE_FALSE(duplicate);
-    CHECK(duplicate.error().code == "json.parse.duplicate_key");
-    CHECK(duplicate.error().hint == "keep one of them");
-    REQUIRE(duplicate.error().loc);
-    CHECK(duplicate.error().loc->column == 20);
-    for (const auto text : {"[1", "{\"x\":1", "\"unfinished\\"}) {
-        auto error = parsePatch(text);
-        REQUIRE_FALSE(error);
-        CHECK(error.error().code == "json.parse.unexpected_end");
-    }
+TEST_CASE("a patch's text wraps where the first saved patches wrapped") {
     json::Value a = json::Value::array();
     a.push_back(std::string(96, 'x'));
     CHECK(patchText(a) == "[\n  \"" + std::string(96, 'x') + "\"\n]\n");

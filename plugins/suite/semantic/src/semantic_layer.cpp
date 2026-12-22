@@ -189,7 +189,7 @@ bool SemanticLayer::setPatch(uint32_t mode, const char* text, uint32_t size,
         found.emplace_back("patch.input", "the patch text is null", "", "send the text");
         return fail();
     }
-    auto doc = parsePatch(std::string_view(text ? text : "", size));
+    auto doc = json::parse(std::string_view(text ? text : "", size));
     if (!doc) {
         found.push_back(std::move(doc).error());
         return fail();
@@ -261,7 +261,7 @@ bool SemanticLayer::loadChunk(const uint8_t* data, size_t size, state::Snapshot&
     std::string text;
     if (!unframe(data, size, state::fourcc(snapshot.definition->info().stateTag.c_str()), text))
         return false;
-    auto doc = parsePatch(text);
+    auto doc = json::parse(text);
     if (!doc || !doc->isObject()) return false;
     PatchCodec codec(*snapshot.definition);
     codec.restore(*doc, snapshot, envelope_);

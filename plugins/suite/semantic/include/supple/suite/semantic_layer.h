@@ -8,10 +8,10 @@
 // the editor-picture extension (supple/clap/editor_picture.h): the editor
 // drawn without a window, for a host that cannot look at a screen.
 //
-// The patch also travels in the state, as a chunk ("PTCH", framed as
-// core-patch §4) after the framework's: loading prefers its values by key to
-// the framework's by ID, so a session survives a parameter's ID changing,
-// and keeps the patch's name, author, tags and notes. A key the plugin no
+// The patch also travels in the state, as a chunk ("PTCH", see frame())
+// after the framework's: loading prefers its values by key to the
+// framework's by ID, so a session survives a parameter's ID changing, and
+// keeps the patch's name, author, tags and notes. A key the plugin no
 // longer has is skipped there, not refused: a session must load.
 //
 // A product's layer derives from this one to add its own work (the player's

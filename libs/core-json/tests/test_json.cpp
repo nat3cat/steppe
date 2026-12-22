@@ -62,6 +62,8 @@ TEST_CASE("all parse diagnostics") {
         const char* code;
     };
     const Case cases[] = {{"", "unexpected_end"},
+                          {"[1", "unexpected_end"},
+                          {"{\"x\":1", "unexpected_end"},
                           {"\"unfinished\\", "invalid_escape"},
                           {"?", "unexpected_char"},
                           {"{\"a\":1 \"b\":2}", "expected_comma_or_end"},

@@ -3,7 +3,7 @@
 //
 // What a plugin means, beyond the framework's tables: the documents of the
 // com.suppleaudio.semantic-params/1 extension (Steppe's
-// docs/specs/semantic-params-extension.md, core-params and core-patch).
+// docs/specs/semantic-params-extension.md and core-params.md).
 //
 //   - Meaning: each parameter's key ("filter.cutoff"), role tags and choice
 //     keys, each property's key, the patch type and a paragraph of docs. A
@@ -40,10 +40,6 @@ namespace supple::suite {
 // Patch bytes are also stored in project state. The original writer
 // counted the terminating newline towards the 100-byte line limit.
 inline std::string patchText(const json::Value& value) { return json::writeCanonical(value, 99); }
-
-inline Result<json::Value> parsePatch(std::string_view text) {
-    return json::parse(text, {.maxBytes = UINT32_MAX, .patchDiagnostics = true});
-}
 
 // The compact array of problems returned by set_patch.
 std::string patchErrors(const std::vector<Error>& errors);
@@ -187,7 +183,7 @@ std::string meaningProblems(const Definition& definition, const Meaning& meaning
 std::vector<bool> activity(const Definition& definition, const Meaning& meaning,
                            const std::function<double(size_t)>& host);
 
-// The patch envelope (core-patch §1): what a patch says about itself.
+// The patch's envelope: what it says about itself.
 struct Envelope {
     std::optional<std::string> name, author, notes;
     std::vector<std::string> tags;
@@ -281,7 +277,7 @@ class PatchCodec {
     std::vector<std::string> factoryFiles_;
 };
 
-// The patch framed as a state chunk (core-patch §4): the magic, version 2,
+// The patch framed as a chunk of the plug-in's state: the magic, version 2,
 // the byte length and the canonical JSON.
 std::vector<uint8_t> frame(const std::string& canonicalJson, uint32_t magic);
 bool unframe(const uint8_t* data, size_t size, uint32_t magic, std::string& json);

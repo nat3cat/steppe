@@ -24,9 +24,6 @@ An error has a code (`json.parse.*`), line and column, the line itself with a ma
 mistakes people and models make have codes of their own: trailing commas, single quotes, comments, `NaN`, duplicate
 keys, a byte order mark.
 
-`patchDiagnostics` keeps the error codes that plug-ins built with older versions of the framework returned, for hosts that
-compare them.
-
 ## Writing
 
 `writeCanonical` is what we save: two spaces, members in their order, a list of plain values on one line if it fits in 100
@@ -84,14 +81,3 @@ auto filter = schema::object<FilterSpec>("filter")
 `units.h` in core-base has the closed list, with aliases (`k`, `sec`, `4:1`). Each dimension has one unit that is stored:
 **Hz, ms** (never seconds), dB, LUFS, LU, st, ct, oct, % as 0 to 100, m, degrees, bpm, beats, samples. Octaves and
 semitones are not converted into each other. `dBFS` is refused.
-
-### Documents with a version
-
-`DocumentType` reads and writes files with a `schema` member such as `supple.eq-patch/1.2`:
-
-| The file is | Then |
-|---|---|
-| the same version, or an older minor | unknown members are errors |
-| a newer minor | unknown members are warnings |
-| an older major | it is migrated, one major at a time |
-| a newer major | `document.too_new` |
