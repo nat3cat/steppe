@@ -3768,30 +3768,6 @@ TEST_CASE("toolbar, menu and key actions that need typed arguments ask for them"
     }
 }
 
-TEST_CASE("a macro passes its typed arguments to the steps that ask for them") {
-    App a;
-    REQUIRE(a.ok);
-    std::string seen;
-    a.actions->addUi("probe.typed", "Typed step", "name", [&](const json::Value& v) -> Status {
-        seen = v.isString() ? v.asString() : "?";
-        return {};
-    });
-    actions::Action macro;
-    macro.id = "macro:typed";
-    macro.name = "Typed macro";
-    macro.prompts = {{"name"}};
-    macro.steps = {"probe.typed"};
-    REQUIRE(a.actions->run(macro, json::parse(R"({"name":"provided"})").value()));
-    CHECK(seen == "provided");
-    actions::Action loop;  // a macro that contains itself stops instead of recursing
-    loop.id = "macro:loop";
-    loop.name = "Loop";
-    loop.steps = {"macro:loop"};
-    a.actions->registry().add(loop);
-    auto r = requireError(a.actions->run(*a.actions->registry().find("macro:loop")));
-    CHECK(r.code == "action.macro_depth");
-}
-
 TEST_CASE("meter frames end at the floor including holds; hidden meters do not animate") {
     using Clock = std::chrono::steady_clock;
     const auto now = Clock::time_point(std::chrono::seconds(10));
@@ -7213,9 +7189,9 @@ TEST_CASE("input menu: a rack's Out that would loop a modulation is refused in t
     CHECK(error.find("parent send") == std::string::npos);
     for (const char* id : {"tr_", "mr_", "rk_", "mo_", "modulation."})
         CHECK(error.find(id) == std::string::npos);
-    // With the parent send turned off in the same edit (a macro's or an
-    // agent's), the refusal is still the rack's Out's (round 200 F3): a
-    // parent send turned off makes no edge.
+    // With the parent send turned off in the same edit (an agent's), the
+    // refusal is still the rack's Out's: a parent send turned off makes no
+    // edge.
     auto both = requireError(a.dispatcher->execute(
         {"track.set",
          *json::parse(R"({"track":")" + cee + R"(","parent_send":false,"record_rack":")" + out +

@@ -94,9 +94,7 @@ TEST_CASE("fuzzy search ranks word starts and runs first") {
     CHECK(play.front().action->id == "transport.play");
 }
 
-TEST_CASE(
-    "the runner resolves the selection, runs per item in one undo step, and runs macros as one "
-    "batch") {
+TEST_CASE("the runner resolves the selection and runs per item in one undo step") {
     Engine e;
     ActionRegistry reg;
     reg.addCommands(e.registry);
@@ -150,18 +148,19 @@ TEST_CASE(
     auto prompted = json::Value::object({{"at", 9.0}});
     CHECK(runner.run(*reg.find("item.split"), ctx, prompted));
 
-    // A macro: two track adds, one undo step.
-    Action macro;
-    macro.id = "macro:two-busses";
-    macro.name = "Two busses";
-    macro.steps = {"track.add:buss", "track.add:buss"};
-    reg.add(macro);
-    const auto count = [&] { return e.exec("track.list")["tracks"].asArray().size(); };
-    const auto n = count();
-    REQUIRE(runner.run("macro:two-busses", ctx));
-    CHECK(count() == n + 2);
+    // Every selected item goes, and one undo brings them all back.
+    Action remove;
+    remove.id = "item.remove:selected";
+    remove.name = "Item: remove selected";
+    remove.command = "item.remove";
+    remove.args["item"] = "$each.item";
+    reg.add(remove);
+    ctx.selectedItems = items;
+    const auto full = e.exec("session.describe");
+    REQUIRE(runner.run("item.remove:selected", ctx));
+    CHECK(json::writeCanonical(e.exec("session.describe")) != json::writeCanonical(full));
     e.exec("history.undo");
-    CHECK(count() == n);
+    CHECK(json::writeCanonical(e.exec("session.describe")) == json::writeCanonical(full));
 }
 
 TEST_CASE("chords print and parse; keymaps resolve sections and sequences") {

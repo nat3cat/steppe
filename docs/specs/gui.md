@@ -431,9 +431,7 @@ only what the DAW needs, designed for virtualized, data-heavy views.
   here. They are
   said where the GUI runs those commands: the timeline's gestures (one
   runner for every item edit), the launcher (`ArrangeView::runLauncher`)
-  and Capture as scene, the bound actions (Item: split, explode takes) and
-  a macro's bound steps (worded by the step's command; a built-in, alone
-  or as a step, words its own),
+  and Capture as scene, the bound actions (Item: split, explode takes),
   track duplication, the clip paste, the capture's commit and the
   consolidation's job; and where it deletes what a route reaches: the FX
   window's and the mixer's Remove (a plug-in), the mixer's and the routing
@@ -4928,9 +4926,6 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   nothing without one). Space is never a button's: buttons and
   toggles take Enter, so Space after a click still plays or stops, and a
   rename that ends gives the keys back to the shortcuts.
-- **Macros:** a sequence of actions (or a Lua script) run as one batch (one
-  undo step), with typed prompts; the values given reach every step, each
-  taking the ones its own prompts name. Macros nest up to 16 deep.
 - **Prompts:** an action run from a menu, the toolbar or a key that still
   needs typed arguments the selection does not supply opens the same form
   as the actions list.

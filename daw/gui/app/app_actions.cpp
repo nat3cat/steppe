@@ -759,8 +759,7 @@ void AppActions::sayModulation(const actions::Action& action, const model::Sessi
                                Result<json::Value>& r) {
     if (!r) {
         // A built-in words its own refusals, with the verb of what it ran:
-        // they stand. A bound action's, or a macro step's, is worded by the
-        // command that refused it.
+        // they stand. A bound action's is worded by the command that refused it.
         if (action.builtin) return;
         if (const std::string& command = runner_.refusedCommand(); !command.empty())
             r = views::modulationRefusal(before, command, r.error());

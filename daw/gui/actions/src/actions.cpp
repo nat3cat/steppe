@@ -189,30 +189,6 @@ Result<json::Value> Runner::step(const Action& a, const Context& c, const json::
         withArgs.prompted = prompted;
         return a.builtin(withArgs);
     }
-    if (!a.steps.empty()) {
-        // The macro's values reach every step; each takes the ones its own
-        // prompts name. Macros may nest, but not without end.
-        if (depth_ >= 16)
-            return Error("action.macro_depth", a.name + " nests macros more than 16 deep", {},
-                         "remove the macro step that leads back to itself");
-        ++depth_;
-        json::Value results = json::Value::array();
-        for (const std::string& id : a.steps) {
-            const Action* s = registry_.find(id);
-            if (!s) {
-                --depth_;
-                return Error("action.unknown", "macro step " + id + " is not an action");
-            }
-            auto r = step(*s, c, prompted);
-            if (!r) {
-                --depth_;
-                return r;
-            }
-            results.push_back(std::move(*r));
-        }
-        --depth_;
-        return results;
-    }
     auto args = resolve(a.args, c);
     if (!args) return args;
     for (const Prompt& p : a.prompts) {
@@ -249,13 +225,12 @@ Result<json::Value> Runner::step(const Action& a, const Context& c, const json::
 
 Result<json::Value> Runner::run(const Action& a, const Context& c, const json::Value& prompted) {
     refused_.clear();
-    bool many = !a.steps.empty();
+    bool many = false;  // "$each.*": one undo step for them all
     if (a.args.isObject())
         for (const auto& m : a.args.asObject())
             many = many || (m.value.isString() && m.value.asString().rfind("$each.", 0) == 0);
     if (!many || a.builtin) return step(a, c, prompted);
-    return dispatcher_.transact(a.name, kOrigin,
-                                [&] { return step(a, c, prompted); });  // one undo step
+    return dispatcher_.transact(a.name, kOrigin, [&] { return step(a, c, prompted); });
 }
 
 Result<json::Value> Runner::run(std::string_view id, const Context& c) {

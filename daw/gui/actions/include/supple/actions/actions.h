@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Actions, keymaps and macros (docs/specs/gui.md §6). An action is a command
-// with bound arguments (strings starting with "$" resolve from the context:
-// the selection, the playhead), a macro (actions run as one batch, one undo
-// step) or a built-in UI function. The command registry generates the base
-// set, so every command is searchable and bindable.
+// Actions and keymaps (docs/specs/gui.md §6). An action is a command with
+// bound arguments (strings starting with "$" resolve from the context: the
+// selection, the playhead) or a built-in UI function. The command registry
+// generates the base set, so every command is searchable and bindable.
 #pragma once
 
 #include <cstdint>
@@ -57,16 +56,15 @@ struct Prompt {
 };
 
 struct Action {
-    std::string id;    // "history.undo", "track.add:buss", "macro:…", "ui.actions"
+    std::string id;    // "history.undo", "track.add:buss", "ui.actions"
     std::string name;  // "Track: add buss"
     std::string description;
-    std::string command;  // a registry command; empty for macros and built-ins
+    std::string command;  // a registry command; empty for built-ins
     // Bound arguments. Placeholders: "$selection.track(s)", "$selection.item(s)",
     // "$playhead" (seconds), "$playhead.beats"; "$each.track" / "$each.item"
     // run the command once per selected id, all in one transaction.
     json::Value args = json::Value::object();
-    std::vector<Prompt> prompts;     // arguments asked for when run
-    std::vector<std::string> steps;  // a macro's action ids
+    std::vector<Prompt> prompts;  // arguments asked for when run
     std::function<Result<json::Value>(const Context&)> builtin;
     // Set: the action follows a controller's value ("(MIDI CC)" actions:
     // a volume, a pan, a scroll) instead of running once per press.
@@ -114,8 +112,7 @@ class Runner {
     // Resolves "$…" placeholders in `args`.
     static Result<json::Value> resolve(const json::Value& args, const Context& context);
     // The command the last run's refused step ran ("" when no command
-    // refused it: a built-in, a prompt, a selection), so a macro's refusal
-    // can be worded by its step's command.
+    // refused it: a built-in, a prompt, a selection).
     const std::string& refusedCommand() const { return refused_; }
 
   private:
@@ -123,7 +120,6 @@ class Runner {
                              const json::Value& prompted);
     const ActionRegistry& registry_;
     cmd::Dispatcher& dispatcher_;
-    int depth_ = 0;  // macro nesting while a step runs
     std::string refused_;
 };
 
