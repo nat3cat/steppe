@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "inspector_page.h"
+#include "supple/model/active_take.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/views/lanes.h"
@@ -33,7 +34,7 @@ class Swatch : public ui::Node {
         if (subject.kind == Kind::Items) symbol = ui::Icon::Arrange;
         if (subject.kind == Kind::Item && !subject.ids.empty()) {
             const auto* item = s.items.find(subject.ids.front());
-            const auto* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+            const auto* take = model::activeTake(s, item);
             symbol = take && take->source && s.midi.find(*take->source) ? ui::Icon::Midi
                                                                         : ui::Icon::Audio;
         }
@@ -111,7 +112,7 @@ InspectorSubject inspectorSubject(const model::Session& s, const views::Selectio
         out.kind = InspectorSubject::Kind::Item;
         out.ids = {id};
         out.title = views::objectName(s, id);
-        const model::Take* take = item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+        const model::Take* take = model::activeTake(s, item);
         const char* what = !take || !take->source                   ? "Empty item"
                            : s.media.find(*take->source) != nullptr ? "Audio item"
                                                                     : "MIDI item";

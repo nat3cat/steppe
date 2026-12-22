@@ -5,6 +5,7 @@
 #include <set>
 #include "sound_json.h"
 #include "supple/base/sha256.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
@@ -48,7 +49,7 @@ Result<std::vector<ItemEditGroup>> consolidationGroups(const Session& s, std::sp
     std::map<std::pair<Id, bool>, std::vector<Id>> partitions;
     for (Id id : std::set<Id>(ids.begin(), ids.end())) {
         const auto& item = *s.items.find(id);
-        const auto* take = item.activeTake ? s.takes.find(*item.activeTake) : nullptr;
+        const auto* take = activeTake(s, &item);
         if (!take || !take->source ||
             (!s.media.contains(*take->source) && !s.midi.contains(*take->source)))
             return Error("item.consolidate_source", id.str() + " has no active material", "/items",

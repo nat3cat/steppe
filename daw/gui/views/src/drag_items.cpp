@@ -10,10 +10,10 @@
 #include <tuple>
 
 #include "drag_tool.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/root.h"
-#include "supple/views/active_take.h"
 #include "supple/views/launcher.h"
 #include "supple/views/object_name.h"
 
@@ -69,7 +69,7 @@ struct ScoreEdges {
     bool attack = false, release = false;
 };
 ScoreEdges scoreEdges(const model::Session& s, const model::Item& item, double from, double to) {
-    const auto* take = activeTake(s, &item);
+    const auto* take = model::activeTake(s, &item);
     if (!take || !take->music || !take->source) return {};
     const auto* media = s.media.find(*take->source);
     if (!media || media->frames <= 0 || media->sampleRate <= 0 ||
@@ -393,7 +393,7 @@ class TrimItems : public ItemTool {
             c.fillRect({start_ ? r->x : r->right() - 2, r->y, 2, r->h}, t.color("focus"));
         }
         const model::Item* pressed = item();
-        const model::Take* take = activeTake(session(), pressed);
+        const model::Take* take = model::activeTake(session(), pressed);
         if (!stretch_ || !take || isMidi(take)) return;
         if (const auto r = itemFace(view(), *pressed, by)) {  // the rate the take will play at
             char buf[32];
@@ -446,7 +446,8 @@ class TrimItems : public ItemTool {
             const double end = start + length + beats_;
             double seconds = s.timeMap->secondsAt(end) - s.timeMap->secondsAt(start);
             // Stretching audio: convert the end back to the old take's clock.
-            if (const model::Take* take = activeTake(s, it); stretch_ && take && !isMidi(take)) {
+            if (const model::Take* take = model::activeTake(s, it);
+                stretch_ && take && !isMidi(take)) {
                 const double rate = rateFor(*it, *take);
                 steps.push_back({"take.set", json::Value::object({{"take", it->activeTake->str()},
                                                                   {"playrate", rate}})});
@@ -518,7 +519,7 @@ class SlipTake : public ItemTool {
     void drop(const ui::PointerEvent&) override {
         const model::Session& s = session();
         const model::Item* it = item();
-        const model::Take* take = activeTake(s, it);
+        const model::Take* take = model::activeTake(s, it);
         if (!take || it->locked || beats_ == 0) return;
         const double start = startBeat(s, *it);
         const double moved =
@@ -809,7 +810,7 @@ DragPtr dragMarquee(ItemGestures& g, const ui::PointerEvent& e, bool adds,
 DragPtr dragWarp(ItemGestures& g, const ui::PointerEvent& e, const Hit& hit) {
     const model::Session& s = g.view().session();
     const model::Item* it = itemOf(s, hit.item);
-    const model::Take* take = activeTake(s, it);
+    const model::Take* take = model::activeTake(s, it);
     if (!take || it->locked || e.pos.y < hit.rect.y + 17 || !take->source ||
         take->source->kind != model::Kind::Media)
         return nullptr;

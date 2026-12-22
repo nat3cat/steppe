@@ -11,6 +11,7 @@
 #include "new_media.h"
 #include "owner_args.h"
 #include "render_view.h"
+#include "supple/model/active_take.h"
 #include "supple/model/item_edits.h"
 #include "supple/model/schemas.h"
 
@@ -68,7 +69,7 @@ Result<Plan> planMix(const model::Session& s, const std::vector<Id>& items) {
                          "select items on channels only");
         if (auto owner = model::frozenOwner(s, items[i]))
             return model::frozenError(s, *owner, path);
-        const model::Take* take = it->activeTake ? s.takes.find(*it->activeTake) : nullptr;
+        const model::Take* take = model::activeTake(s, it);
         material = material || (take && take->source && !it->mute);
         const auto span = model::itemSpan(s, *it);
         plan.start = first ? span.startSec : std::min(plan.start, span.startSec);

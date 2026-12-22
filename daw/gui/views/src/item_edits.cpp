@@ -9,6 +9,7 @@
 #include <cctype>
 #include <set>
 
+#include "supple/model/active_take.h"
 #include "supple/model/groups.h"
 #include "supple/model/item_edits.h"
 #include "supple/ui/root.h"
@@ -188,7 +189,7 @@ Status ItemGestures::splitSelection(bool zeroCrossing) {
         if (!item) continue;
         const auto span = model::itemSpan(s, *item);
         if (!(seconds > span.startSec && seconds < span.endSec)) continue;
-        const auto* take = activeTake(s, item);
+        const auto* take = model::activeTake(s, item);
         if (zeroCrossing && (!take || !take->source || take->source->kind != model::Kind::Media))
             continue;
         for (auto peer : model::linkedItems(s, id)) visited.insert(peer);
@@ -210,7 +211,7 @@ Status ItemGestures::addStretchMarkerAtCursor() {
     std::vector<EditStep> steps;
     for (auto id : selection()) {
         const auto* item = s.items.find(id);
-        const auto* take = activeTake(s, item);
+        const auto* take = model::activeTake(s, item);
         if (!take || !take->source || take->source->kind != model::Kind::Media ||
             visited.contains(*item->activeTake))
             continue;

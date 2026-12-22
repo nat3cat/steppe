@@ -6,6 +6,7 @@
 #include <set>
 
 #include "clip_context_edit.h"
+#include "supple/model/active_take.h"
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
 #include "supple/time/timeline.h"
@@ -18,7 +19,7 @@ namespace {
 
 const model::Take* heardTake(const model::Session& s, model::Id item) {
     const model::Item* it = s.items.find(item);
-    return it && it->activeTake ? s.takes.find(*it->activeTake) : nullptr;
+    return model::activeTake(s, it);
 }
 
 }  // namespace

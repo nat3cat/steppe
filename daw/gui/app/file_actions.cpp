@@ -10,6 +10,7 @@
 #include "supple/base/paths.h"
 #include "supple/gui/process.h"
 #include "supple/json/get.h"
+#include "supple/model/active_take.h"
 #include "supple/views/item_gestures.h"
 #include "supple/views/object_name.h"
 
@@ -165,7 +166,7 @@ void FileActions::chooseInstrument(std::string suggested, std::function<void(std
 void FileActions::exportItem(model::Id item) {
     const model::Session& s = app_.head();
     const model::Item* it = s.items.find(item);
-    const model::Take* take = it && it->activeTake ? s.takes.find(*it->activeTake) : nullptr;
+    const model::Take* take = model::activeTake(s, it);
     if (!take || !take->source)
         return commands_.notices().error("Export: the item has no material");
     const bool midi = take->source->kind == model::Kind::Midi;

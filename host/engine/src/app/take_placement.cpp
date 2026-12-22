@@ -10,6 +10,7 @@
 #include "app/recording_check.h"
 #include "music_midi.h"
 #include "supple/audio/wav_stream.h"
+#include "supple/model/active_take.h"
 #include "supple/model/comp.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
@@ -169,7 +170,7 @@ StackTarget stackTarget(const model::Session& s, const RecordedTake& r, const It
         return out;
     }
     auto holds = [&](const model::Item& it) {  // 1: audio, 2: MIDI, 0: neither
-        const model::Take* active = it.activeTake ? s.takes.find(*it.activeTake) : nullptr;
+        const model::Take* active = model::activeTake(s, &it);
         if (!active || !active->source) return 0;
         return active->source->kind == model::Kind::Midi    ? 2
                : active->source->kind == model::Kind::Media ? 1

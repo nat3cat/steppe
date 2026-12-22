@@ -9,6 +9,7 @@
 
 #include "command_helpers.h"
 #include "command_validation.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/time/timeline.h"
 
@@ -236,7 +237,7 @@ class RunComper {
         const model::Session now = app_.view();
         const auto isMidi = [&](const Core& core) {
             const model::Item& item = *now.items.find(core.item);
-            const model::Take* take = item.activeTake ? now.takes.find(*item.activeTake) : nullptr;
+            const model::Take* take = model::activeTake(now, &item);
             return take && take->source && take->source->kind == model::Kind::Midi;
         };
         std::string beats;

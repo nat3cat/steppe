@@ -10,6 +10,7 @@
 #include "command_helpers.h"
 #include "launcher_args.h"
 #include "media_import.h"
+#include "supple/model/active_take.h"
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
 #include "supple/model/launcher.h"
@@ -276,9 +277,7 @@ class ClipAdder {
             SUPPLE_TRY(checkClipMemory(app_, after, args_.item ? "/item" : "/audio_file"));
         result_.clip = id.str();
         result_.takes = idStrings(clip_.takes);
-        if (const model::Take* take =
-                clip_.activeTake ? after.takes.find(*clip_.activeTake) : nullptr;
-            take && take->source)
+        if (const model::Take* take = model::activeTake(after, &clip_); take && take->source)
             result_.source = take->source->str();
         result_.kind = std::string(model::clipKindName(clip_.kind));
         result_.length = clip_.length;

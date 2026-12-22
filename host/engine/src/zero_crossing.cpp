@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "supple/engine/app.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
 #include "supple/time/timeline.h"
@@ -109,7 +110,7 @@ bool crosses(float before, float x) {
 
 Result<double> priorZeroCrossing(EngineApp& app, const model::Session& s, const model::Item& item,
                                  double cursor) {
-    const auto* take = item.activeTake ? s.takes.find(*item.activeTake) : nullptr;
+    const auto* take = model::activeTake(s, &item);
     if (!take || !take->source || take->source->kind != model::Kind::Media)
         return Error("item.split_not_audio", "zero-crossing split needs an active audio take",
                      "/item", "use snap none to split MIDI or empty items at the cursor");

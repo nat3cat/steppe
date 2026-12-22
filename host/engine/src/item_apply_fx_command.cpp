@@ -8,6 +8,7 @@
 #include "media_files.h"
 #include "new_media.h"
 #include "owner_args.h"
+#include "supple/model/active_take.h"
 
 namespace supple::engine {
 namespace {
@@ -29,7 +30,7 @@ Result<ApplyFxResult> itemApplyFx(const ApplyFxArgs& a, Context& ctx) {
     if (!item) return std::move(item).error();
     SUPPLE_TRY(checkUnlocked(s, *item));
     const model::Item& it = *s.items.find(*item);
-    const model::Take* heard = it.activeTake ? s.takes.find(*it.activeTake) : nullptr;
+    const model::Take* heard = model::activeTake(s, &it);
     if (!heard || !heard->source)
         return Error("take.empty", a.item + " has no take with material", "/item",
                      "record or import into it first");

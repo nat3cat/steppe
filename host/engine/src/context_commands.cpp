@@ -9,6 +9,7 @@
 #include "command_helpers.h"
 #include "lead_sheet.h"
 #include "supple/harmony/harmony.h"
+#include "supple/model/active_take.h"
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
 
@@ -274,7 +275,7 @@ auto chordInfoSchema() {
 void warnFollowingNoKey(Context& ctx, const model::Session& after) {
     for (const auto& e : after.items) {
         const model::Item& it = *e.value;
-        const model::Take* tk = it.activeTake ? after.takes.find(*it.activeTake) : nullptr;
+        const model::Take* tk = model::activeTake(after, &it);
         if (!tk || tk->follow == model::ClipFollow::None) continue;
         std::int64_t count = 0;
         double first = 0;

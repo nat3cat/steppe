@@ -18,6 +18,7 @@
 #include "music_list_widgets.h"
 #include "music_phrase.h"
 #include "music_widgets.h"
+#include "supple/model/active_take.h"
 
 namespace supple::gui {
 using namespace music_ui;
@@ -60,7 +61,7 @@ MusicScores::MusicScores(MusicEditor& editor) : MusicSheet(editor) {
             const auto* item = id ? song.items.find(*id) : nullptr;
             if (!item)
                 return Error("gui.music", "Choose the audio or MIDI item used by the scores.");
-            const auto* take = item->activeTake ? song.takes.find(*item->activeTake) : nullptr;
+            const auto* take = model::activeTake(song, item);
             const auto audio = take && take->source && take->source->kind == Kind::Media;
             update(*id, audio ? Mode::Input : Mode::Part);
             return {};

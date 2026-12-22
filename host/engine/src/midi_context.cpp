@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <functional>
 
+#include "supple/model/active_take.h"
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
 #include "supple/model/source_mapping.h"
@@ -22,7 +23,7 @@ std::vector<double> soundingBeats(const model::Session& s, model::Id source, std
     const double loopBeats = static_cast<double>(seq.length) / seq.ppq;
     for (const auto& entry : s.items) {
         const model::Item& item = *entry.value;
-        const model::Take* take = item.activeTake ? s.takes.find(*item.activeTake) : nullptr;
+        const model::Take* take = model::activeTake(s, &item);
         if (!take || !take->source || *take->source != source) continue;
         const model::ItemSpan span = model::itemSpan(s, item);
         const double itemBeats = s.timeMap->beatAt(span.endSec) - span.startBeat;
@@ -178,7 +179,7 @@ Result<NoteContext> clipNoteContext(const model::Clip& clip, const model::Take& 
 Result<NoteContext> takeNoteContext(const model::Session& s, model::Id itemId, std::int64_t tick,
                                     bool needKey, bool needChord, const std::string& path) {
     const model::Item* item = s.items.find(itemId);
-    const model::Take* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+    const model::Take* take = model::activeTake(s, item);
     const model::MidiSource* source = take && take->source ? s.midi.find(*take->source) : nullptr;
     if (!source)
         return Error("midi.source", "the item's MIDI is missing from the model", path,

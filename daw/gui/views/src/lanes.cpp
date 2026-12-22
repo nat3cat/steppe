@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/views/lanes.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
-#include "supple/views/active_take.h"
 #include "supple/views/follow_words.h"
 
 #include "supple/views/envelope_lane.h"
@@ -86,7 +86,7 @@ class LaneLabels : public ui::Node {
                 // view, it takes its label and marks with it: they are not
                 // redrawn lower down, on the body.
                 const bool barShown = full.y >= bounds().y - 0.5f;
-                const model::Take* take = activeTake(s, item);
+                const model::Take* take = model::activeTake(s, item);
                 // An unnamed item draws no name on its lane (its place says
                 // where it is); elsewhere views::objectName says it.
                 std::string name = Lanes::itemLabel(s, *item);
@@ -716,7 +716,7 @@ ui::Color Lanes::noteColor(const ui::Theme& theme, ui::Color item) {
 }
 
 std::string Lanes::itemLabel(const model::Session& session, const model::Item& item) {
-    const model::Take* take = activeTake(session, &item);
+    const model::Take* take = model::activeTake(session, &item);
     if (take && !take->name.empty()) return take->name;
     if (take && take->source)
         if (const model::MediaSource* media = session.media.find(*take->source)) {
@@ -820,7 +820,7 @@ void Lanes::paintGl(const ui::GlFrame& frame) {
                          hasNameBar(r) ? kNameBar : 0, ui::packRgba(style.title));
             if (t.design() == ui::Design::Linen && r.w >= 8)
                 bodies_->add({r.x, r.y, r.w, 2}, ui::packRgba(style.rim));
-            const model::Take* take = activeTake(s, item);
+            const model::Take* take = model::activeTake(s, item);
             if (!take || !take->source) continue;
             if (showsTakeLanes(r, item->takes.size())) {  // every take in its lane
                 for (std::size_t ti = 0; ti < item->takes.size(); ++ti) {

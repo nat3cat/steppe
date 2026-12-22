@@ -9,6 +9,7 @@
 #include "launcher_args.h"
 #include "scene_launch.h"
 #include "supple/engine/app.h"
+#include "supple/model/active_take.h"
 #include "supple/model/context.h"
 #include "supple/model/launcher.h"
 #include "supple/model/schemas.h"
@@ -165,7 +166,7 @@ class SessionText {
 
     std::string item(Id id, const model::Item& it) const {
         const double start = model::itemSpan(s_, it).startBeat;
-        const model::Take* take = it.activeTake ? s_.takes.find(*it.activeTake) : nullptr;
+        const model::Take* take = model::activeTake(s_, &it);
         std::string row = id.str() +
                           (take && !take->name.empty() ? " \"" + take->name + "\"" : "") + " " +
                           bar(start) + "–" + bar(start + model::itemLengthBeats(s_, it));
@@ -372,7 +373,7 @@ class SessionText {
         if (c.loop.on)
             row += " · loop " + number(c.loop.start) + "–" + number(c.loop.start + c.loop.length);
         row += midi ? " · MIDI" : " · audio";
-        const model::Take* take = c.activeTake ? s_.takes.find(*c.activeTake) : nullptr;
+        const model::Take* take = model::activeTake(s_, &c);
         if (!take || !take->source)
             row += ", empty";
         else if (take->source->kind == model::Kind::Midi)

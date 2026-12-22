@@ -5,11 +5,11 @@
 #include <algorithm>
 #include <cmath>
 
+#include "supple/model/active_take.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/root.h"
-#include "supple/views/active_take.h"
 #include "supple/views/arrange.h"
 #include "supple/views/comp_view.h"
 #include "supple/views/envelope_lane.h"
@@ -395,7 +395,7 @@ DragPtr ItemGestures::pressLane(const ui::PointerEvent& e, const TrackRow& lane)
 DragPtr ItemGestures::pressItem(const ui::PointerEvent& e, const Hit& h) {
     const model::Item& item = *itemOf(view_.session(), h.item);
     if (e.clicks >= 2) {
-        const auto* take = activeTake(view_.session(), &item);
+        const auto* take = model::activeTake(view_.session(), &item);
         if (isMidi(take) && onOpenMidi)
             onOpenMidi(h.item);
         else if (take && take->music && onOpenMusic)

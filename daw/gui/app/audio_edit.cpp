@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "supple/engine/app.h"
+#include "supple/model/active_take.h"
 #include "supple/model/schemas.h"
 #include "supple/views/modulation_words.h"
 
@@ -24,7 +25,7 @@ std::optional<Error> jobError(const json::Value& job) {
 }
 
 const model::MediaSource* heardAudio(const model::Session& s, const model::Item& item) {
-    const model::Take* take = item.activeTake ? s.takes.find(*item.activeTake) : nullptr;
+    const model::Take* take = model::activeTake(s, &item);
     return take && take->source ? s.media.find(*take->source) : nullptr;
 }
 

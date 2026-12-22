@@ -6,6 +6,7 @@
 #include "music_hash.h"
 #include "music_publish.h"
 #include "supple/base/sha256.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 
 #include <algorithm>
@@ -70,7 +71,7 @@ struct Selection {
 
 Result<Selection> selectRecording(const model::Session& s, Id id) {
     const auto* item = s.items.find(id);
-    const auto* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+    const auto* take = model::activeTake(s, item);
     if (!take || !take->source || take->source->kind != model::Kind::Media)
         return inputError("the input needs an active audio take",
                           "choose an audio item or render the MIDI first");

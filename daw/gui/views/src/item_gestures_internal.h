@@ -6,7 +6,6 @@
 
 #include <optional>
 
-#include "supple/views/active_take.h"
 #include "supple/views/arrange.h"
 #include "supple/views/item_gestures.h"
 

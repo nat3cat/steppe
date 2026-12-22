@@ -9,6 +9,7 @@
 #include <set>
 #include <utility>
 #include "music_widgets.h"
+#include "supple/model/active_take.h"
 #include "supple/ui/popup.h"
 #include "supple/views/lanes.h"
 
@@ -20,7 +21,7 @@ using model::Kind;
 
 const model::Item* sourceItem(const model::Session& s, Id id, bool midi) {
     const auto* item = s.items.find(id);
-    const auto* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+    const auto* take = model::activeTake(s, item);
     if (!take || !take->source || take->source->kind != (midi ? Kind::Midi : Kind::Media))
         return nullptr;
     return item;

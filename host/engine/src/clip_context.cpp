@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "lead_sheet.h"
+#include "supple/model/active_take.h"
 #include "supple/model/context.h"
 #include "supple/model/launcher.h"
 
@@ -335,7 +336,7 @@ std::optional<ClipNote> mismatchNote(const model::Session& s, model::Id clipId,
     if (clip.kind != model::ClipKind::Midi || !(clip.length > 0) || !(length > 0)) return {};
     if (clip.context.empty()) return {};
     // Notes off channel 10 (stored 9): a drum clip, or an empty one, has no pitch to move.
-    const model::Take* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
+    const model::Take* take = model::activeTake(s, &clip);
     const model::MidiSource* src = take && take->source && take->source->kind == model::Kind::Midi
                                        ? s.midi.find(*take->source)
                                        : nullptr;

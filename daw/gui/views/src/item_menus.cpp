@@ -6,11 +6,11 @@
 
 #include <algorithm>
 
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
 #include "supple/model/freeze.h"
 #include "supple/ui/root.h"
-#include "supple/views/active_take.h"
 #include "supple/views/object_name.h"
 
 namespace supple::views {
@@ -36,7 +36,7 @@ class ItemMenu {
         if (selection().empty()) return;
         id_ = place.item && g_.isSelected(*place.item) ? *place.item : selection().front();
         item_ = s_.items.find(id_);
-        heard_ = activeTake(s_, item_);
+        heard_ = model::activeTake(s_, item_);
     }
     std::vector<ui::MenuItem> rows;
 
@@ -129,7 +129,8 @@ void ItemMenu::addEdits(bool onItem) {
     edit("Split item at cursor", "item.split:playhead", any, [g] { return g->splitSelection(); });
     edit("Split item at prior zero crossing", "ui.item.split-zero",
          std::ranges::any_of(
-             selection(), [&](model::Id id) { return isAudio(activeTake(s_, s_.items.find(id))); }),
+             selection(),
+             [&](model::Id id) { return isAudio(model::activeTake(s_, s_.items.find(id))); }),
          [g] { return g->splitSelection(true); });
     edit("Mix to new track", "ui.item.mix-to-track", any && g_.onMixToTrack, [g] {
         g->onMixToTrack(g->selection());
@@ -179,7 +180,7 @@ void ItemMenu::addRenders() {
     for (model::Id id : selection()) {
         const model::Item* it = itemOf(s_, id);
         if (!it || it->locked) continue;
-        const model::Take* tk = id == id_ ? s_.takes.find(take) : activeTake(s_, it);
+        const model::Take* tk = id == id_ ? s_.takes.find(take) : model::activeTake(s_, it);
         if (tk && tk->source) render.push_back(id);
     }
     divide();
@@ -266,7 +267,7 @@ void ItemMenu::addTimebases() {
 
 void ItemMenu::addAudioEdits() {
     const auto isStored = [&](model::Id id) {
-        const auto* take = activeTake(s_, s_.items.find(id));
+        const auto* take = model::activeTake(s_, s_.items.find(id));
         return take && take->source && s_.media.contains(*take->source);
     };
     for (const auto& [label, op] : {std::pair{"Detect hits", "detect"},
@@ -289,7 +290,7 @@ void ItemMenu::addAudioEdits() {
 // Whether a stretch marker can go into the item's audio at the playhead.
 bool ItemMenu::takesMarkerAtCursor(model::Id id) const {
     const model::Item* item = itemOf(s_, id);
-    const model::Take* take = activeTake(s_, item);
+    const model::Take* take = model::activeTake(s_, item);
     const auto span = model::itemSpan(s_, *item);
     const double at = g_.view_.playhead();
     if (item->locked || model::frozenOwner(s_, id) || item->loop || !take->preservePitch ||
@@ -361,7 +362,7 @@ void ItemMenu::addFollows() {
     // The selection when the item is in it, else the item.
     std::vector<model::Id> targets = g_.isSelected(id_) ? selection() : std::vector{id_};
     std::erase_if(targets, [&](model::Id id) {
-        const model::Take* take = activeTake(s_, itemOf(s_, id));
+        const model::Take* take = model::activeTake(s_, itemOf(s_, id));
         return !take || take->follow == model::ClipFollow::None;
     });
     action("Bake into notes", "ui.take.bake", [&g = g_, targets] {

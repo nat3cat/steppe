@@ -9,6 +9,7 @@
 #include <tuple>
 
 #include "supple/harmony/harmony.h"
+#include "supple/model/active_take.h"
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
 #include "supple/model/schemas.h"
@@ -211,7 +212,7 @@ Result<FollowedInfo> followPlacedItem(const model::Session& s, model::EditTxn& t
     const model::ClipFollow wanted = requested.value_or(clip.follow);
 
     // What the laid takes follow, and when a clip that cannot follow is copied, why.
-    const model::Take* active = item.activeTake ? now.takes.find(*item.activeTake) : nullptr;
+    const model::Take* active = model::activeTake(now, &item);
     const model::MidiSource* source =
         active && active->source && active->source->kind == model::Kind::Midi
             ? now.midi.find(*active->source)

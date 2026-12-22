@@ -18,6 +18,7 @@
 #include "supple/engine/app.h"
 #include "supple/engine/media_cache.h"
 #include "supple/midi/midi.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
 
@@ -208,7 +209,7 @@ Result<ExportResult> itemExport(const ExportArgs& a, cmd::Context& ctx) {
     // one period, its loop as an item loops (ADR-0097).
     if (const model::Clip* clip =
             id && id->kind == model::Kind::Clip ? s.clips.find(*id) : nullptr) {
-        const model::Take* take = clip->activeTake ? s.takes.find(*clip->activeTake) : nullptr;
+        const model::Take* take = model::activeTake(s, clip);
         if (!take || !take->source)
             return Error("item.export_empty", a.item + " has no material to export", "/item",
                          "pick a take with material (take.activate) or write into the clip");
@@ -221,7 +222,7 @@ Result<ExportResult> itemExport(const ExportArgs& a, cmd::Context& ctx) {
     if (auto item = existing<model::Item>(s, a.item, "/item"); !item)
         return std::move(item).error();
     const model::Item* it = s.items.find(*id);
-    const model::Take* take = it->activeTake ? s.takes.find(*it->activeTake) : nullptr;
+    const model::Take* take = model::activeTake(s, it);
     if (!take || !take->source)
         return Error("item.export_empty", a.item + " has no material to export", "/item",
                      "pick a take with material (take.activate) or record into the item");

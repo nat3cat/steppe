@@ -15,6 +15,7 @@
 #include "image_checks.h"
 #include "supple/engine/app.h"
 #include "supple/gui/window.h"
+#include "supple/model/active_take.h"
 #include "supple/peaks/peaks.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
@@ -97,8 +98,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::U
         double bestPos = 1e300;
         for (const auto& e : s.items) {
             if (e.value->track != track) continue;
-            const model::Take* t =
-                e.value->activeTake ? s.takes.find(*e.value->activeTake) : nullptr;
+            const model::Take* t = model::activeTake(s, &*e.value);
             const bool isMidi = t && t->source && t->source->kind == model::Kind::Midi;
             if (isMidi != midi || e.value->position >= bestPos) continue;
             best = e.id;

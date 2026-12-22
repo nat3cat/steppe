@@ -6,6 +6,7 @@
 #include "heard_midi.h"
 #include "music_publish.h"
 #include "supple/engine/music.h"
+#include "supple/model/active_take.h"
 #include "supple/model/follow.h"
 
 #include <algorithm>
@@ -38,7 +39,7 @@ struct Source {
 
 Source origin(const model::Session& s, Id id) {
     const auto* item = s.items.find(id);
-    const auto* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+    const auto* take = model::activeTake(s, item);
     const auto* midi = take && take->source ? s.midi.find(*take->source) : nullptr;
     return {item, take, midi};
 }

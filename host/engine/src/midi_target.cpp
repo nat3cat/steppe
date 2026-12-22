@@ -4,13 +4,14 @@
 
 #include "command_helpers.h"
 #include "owner_args.h"
+#include "supple/model/active_take.h"
 #include "supple/model/source_mapping.h"
 
 namespace supple::engine::detail {
 
 bool followingTake(const model::Session& s, model::Id owner) {
     const model::Item* item = s.items.find(owner);
-    const model::Take* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+    const model::Take* take = model::activeTake(s, item);
     return take && take->follow != model::ClipFollow::None;
 }
 

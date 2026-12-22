@@ -16,6 +16,7 @@
 #include "plan.h"
 #include "plan_takes.h"
 #include "rack_process.h"
+#include "supple/model/active_take.h"
 #include "supple/model/source_mapping.h"
 #include "track_midi.h"
 
@@ -191,7 +192,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
         pl.midi = clip.kind == model::ClipKind::Midi;
         pl.once = clip.mode == model::ClipMode::Once;
         pl.muted = clip.mute;
-        const model::Take* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
+        const model::Take* take = model::activeTake(s, &clip);
         if (pl.midi) {
             pl.periodBeats = clip.length;
             const model::MidiSource* src =
@@ -333,7 +334,7 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
         pl.once = clip.mode == model::ClipMode::Once;
         pl.muted = clip.mute;
         pl.periodBeats = clip.length;
-        const model::Take* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
+        const model::Take* take = model::activeTake(s, &clip);
         const model::MidiSource* src =
             take && take->source && take->source->kind == model::Kind::Midi
                 ? s.midi.find(*take->source)

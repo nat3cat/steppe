@@ -11,6 +11,7 @@
 #include "stretch.h"
 #include "supple/base/files.h"
 #include "supple/dsp/dsp.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
 #include "supple/model/take_owner.h"
@@ -189,7 +190,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
     // Clips' active takes, in launch order: the order decides which fit.
     for (const model::Id id : clipsInLaunchOrder(s)) {
         const model::Clip& clip = *s.clips.find(id);
-        const auto* t = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
+        const auto* t = model::activeTake(s, &clip);
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
         if (!md) continue;
         json::Value entry = json::Value::array();
@@ -306,7 +307,7 @@ ResidentSamples residentSamples(const model::Session& s, const std::filesystem::
     double fitted = 0;
     for (const model::Id id : clipsInLaunchOrder(s)) {
         const model::Clip& clip = *s.clips.find(id);
-        const auto* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
+        const auto* take = model::activeTake(s, &clip);
         const auto* md = take && take->source ? s.media.find(*take->source) : nullptr;
         if (!md || md->sampleRate <= 0) continue;
         const double share = add(*take, *md, nullptr, fitted, false);
@@ -431,7 +432,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             continue;
         if (stopped()) return stoppedError();
         const model::Clip& clip = *s.clips.find(id);
-        const auto* t = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
+        const auto* t = model::activeTake(s, &clip);
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
         if (!md || out->takes.contains(*clip.activeTake)) continue;
         const MediaVariant variant = variantOf(*t);

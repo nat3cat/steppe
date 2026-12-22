@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/views/follow_words.h"
+#include "supple/model/active_take.h"
 
 #include <algorithm>
 #include <map>
@@ -12,7 +13,6 @@
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
 #include "supple/time/timeline.h"
-#include "supple/views/active_take.h"
 #include "supple/views/lanes.h"
 
 namespace supple::views {
@@ -238,7 +238,7 @@ struct Heard {
 Heard heardOf(const model::Session& s, model::Id id) {
     Heard h;
     const model::Item* item = s.items.find(id);
-    const model::Take* take = activeTake(s, item);
+    const model::Take* take = model::activeTake(s, item);
     if (!take || take->follow == model::ClipFollow::None) return h;
     h.notes = model::soundingNotes(s, id, -1e18, 1e18);
     for (const model::SoundingNote& n : h.notes) h.at[{n.note, n.pass}] = &n;

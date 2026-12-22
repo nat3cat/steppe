@@ -19,6 +19,7 @@
 #include "command_helpers.h"
 #include "follow_tables.h"
 #include "plan.h"
+#include "supple/model/active_take.h"
 #include "supple/model/follow.h"
 #include "supple/time/timeline.h"
 
@@ -125,7 +126,7 @@ class ArrangementCutter {
         const PerformanceClock& clock = in_.clock;
         const model::Session s = app_.view();
         const model::Item& item = *s.items.find(id);
-        const model::Take* take = item.activeTake ? s.takes.find(*item.activeTake) : nullptr;
+        const model::Take* take = model::activeTake(s, &item);
         const bool audio = take && take->source && take->source->kind == model::Kind::Media;
         const double cut0 =
             double(clock.start() + from + (audio && fadeOut ? clock.switchFade() : 0));
