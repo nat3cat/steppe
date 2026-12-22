@@ -153,7 +153,11 @@ add_library(gui-app STATIC
   app/floating_panel.cpp
   app/frame_loop.cpp
   app/fx_attention.cpp
+  app/fx_chain.cpp
+  app/fx_chain_rows.cpp
+  app/fx_menus.cpp
   app/fx_params.cpp
+  app/fx_preset_menus.cpp
   app/fx_window.cpp
   app/generate.cpp
   app/hardware_audio_matrix.cpp
