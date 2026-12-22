@@ -196,7 +196,7 @@ std::string lengthText(double seconds) {
 }  // namespace
 
 SideBrowser::SideBrowser(ui::Root& root, UiCommands& commands, const views::Selection& selection,
-                         FxWindow& fx, PluginDrag& drag)
+                         FxWindow& fx, BrowserDrag& drag)
     : root_(root),
       commands_(commands),
       app_(commands.app()),
@@ -216,19 +216,24 @@ std::unique_ptr<ui::Node> SideBrowser::build() {
         const ui::Node* browser = root_.find("side.browser");
         return browser ? browser->bounds() : ui::Rect{};
     };
-    // A plugin dragged out of the list lands on the track under the pointer.
-    drag_.onDrop = [this](const model::Id& track, const Status& added) {
-        fx_.sideBrowser().setStatus(added ? "Added to " + model::trackLabel(app_.head(), track)
-                                          : added.error().message);
-    };
-    plugins_ = &pane->add(fx_.buildSideBrowser(
-        selection_, [this](const std::string& plugin, const std::string& name, ui::DragPhase phase,
-                           ui::Point at) { drag_.drag(plugin, name, phase, at); }));
+    plugins_ = &pane->add(
+        fx_.buildSideBrowser(selection_, [this](const std::string& plugin, const std::string& name,
+                                                ui::DragPhase phase, ui::Point at) {
+            drag_.toTrack(name.empty() ? plugin : name, phase, at,
+                          [&](const model::Id& track) { addPlugin(plugin, track); });
+        }));
     buildChains(*pane);
     buildFiles(*pane);
     buildMedia(*pane);
     for (ui::Node* page : {chains_, files_, media_}) page->visible = false;
     return pane;
+}
+
+void SideBrowser::addPlugin(const std::string& plugin, const model::Id& track) {
+    auto args = json::Value::object({{"track", track.str()}, {"plugin", plugin}});
+    const auto added = commands_.tryRun("fx.add", std::move(args));
+    fx_.sideBrowser().setStatus(added ? "Added to " + model::trackLabel(app_.head(), track)
+                                      : added.error().message);
 }
 
 void SideBrowser::buildChains(ui::Node& pane) {
@@ -237,8 +242,8 @@ void SideBrowser::buildChains(ui::Node& pane) {
         loadChain(chain, selection_.tracksIn(app_.head()));
     };
     chains_->onDrag = [this](const BrowserItem& chain, ui::DragPhase phase, ui::Point at) {
-        drag_.drag(chain.name, phase, at,
-                   [this, chain](const model::Id& track) { loadChain(chain, {track}); });
+        drag_.toTrack(chain.name, phase, at,
+                      [&](const model::Id& track) { loadChain(chain, {track}); });
     };
     chains_->addResults({.search = "Search chains…",
                          // Nothing saved yet: say where chains come from, in the list's place.
@@ -295,7 +300,7 @@ void SideBrowser::addAudioFiles(BrowserPage& page, BrowserPage::Texts texts) {
             place(file, [&] { return files.add(file.path); });
     };
     page.onDrag = [this, place](const BrowserItem& file, ui::DragPhase phase, ui::Point at) {
-        drag_.dragTo(file.name, phase, at, files.where, [this, place, file](ui::Point released) {
+        drag_.toPlace(file.name, phase, at, files.where, [&](ui::Point released) {
             if (files.drop) place(file, [&] { return files.drop(file.path, released); });
         });
     };

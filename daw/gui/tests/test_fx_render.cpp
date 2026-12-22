@@ -24,12 +24,12 @@
 #include "test_support.h"
 
 #include "app_actions.h"
+#include "browser_drag.h"
 #include "fx_window.h"
 #include "generate.h"
 #include "learn_dialog.h"
 #include "mod_source.h"
 #include "plugin_browser.h"
-#include "plugin_drag.h"
 #include "plugin_scales.h"
 #include "rack_controls.h"
 #include "render_dialog.h"
@@ -3203,7 +3203,7 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
 TEST_CASE("the short Browser sidebar preserves a full result in all four catalogues") {
     Fixture f;
     if (!f.ok) return;
-    gui::PluginDrag drag(*f.root, *f.dispatcher);
+    gui::BrowserDrag drag(*f.root);
     gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
@@ -3247,11 +3247,12 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
     auto chain = [&](const model::Id& track) {
         return f.app->head().tracks.find(track)->chain.size();
     };
-    gui::PluginDrag drag(*f.root, *f.dispatcher);
+    gui::BrowserDrag drag(*f.root);
     // The test's drop target: anything left of x = 100 is track Two.
-    drag.addTargets([&](ui::Point p) -> std::optional<gui::TrackTarget> {
+    model::Id target = two;
+    drag.addTracks([&](ui::Point p) -> std::optional<gui::TrackTarget> {
         if (p.x >= 100) return std::nullopt;
-        return gui::TrackTarget{two, {0, 0, 100, 400}};
+        return gui::TrackTarget{target, {0, 0, 100, 400}};
     });
     gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     gui::SidePanel side(*f.root);
@@ -3366,15 +3367,15 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
     f.root->pointer({ui::PointerEvent::Type::Move, {row.x - 30, row.y}, 1});
     CHECK(drag.view().active);
     CHECK(drag.view().label == "Vocal bus");
-    CHECK_FALSE(drag.view().target);
+    CHECK_FALSE(drag.view().track);
     // Still over the Browser it came from, the pointer is the move cursor:
     // its own place refuses nothing.
     f.root->pointer({ui::PointerEvent::Type::Move, {row.x + 8, row.y}, 1});
-    CHECK_FALSE(drag.view().target);
+    CHECK_FALSE(drag.view().track);
     CHECK(f.root->cursor() == ui::Cursor::Move);
     f.root->pointer({ui::PointerEvent::Type::Move, {50, 50}, 1});
-    REQUIRE(drag.view().target);
-    CHECK(drag.view().target->track == two);
+    REQUIRE(drag.view().track);
+    CHECK(*drag.view().track == two);
     f.root->pointer({ui::PointerEvent::Type::Up, {50, 50}, 1});
     f.root->frame(false);
     CHECK_FALSE(drag.view().active);
@@ -3411,14 +3412,31 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
     auto* plugins = dynamic_cast<ui::List*>(f.root->find("side.browser.plugins.results"));
     REQUIRE(plugins);
     const ui::Point first{plugins->bounds().x + 20, plugins->bounds().y + plugins->rowHeight / 2};
-    const auto twoBefore = chain(two);
+    const auto chainBefore = f.app->head().tracks.find(two)->chain;
+    const auto twoBefore = chainBefore.size();
     f.root->pointer({ui::PointerEvent::Type::Down, first, 1});
     f.root->pointer({ui::PointerEvent::Type::Move, {first.x - 30, first.y}, 1});
-    CHECK(drag.view().plugin == f.fx->sideBrowser().shown().front());
+    CHECK(drag.view().active);
+    const std::string dragged = f.fx->sideBrowser().shown().front();
+    before = f.historyCount();
     f.root->pointer({ui::PointerEvent::Type::Up, {50, 50}, 1});
     f.root->frame(false);
-    CHECK(chain(two) == twoBefore + 1);
+    REQUIRE(chain(two) == twoBefore + 1);
+    // Wherever fx.add puts it: an instrument goes before the effects.
+    CHECK(std::ranges::any_of(f.app->head().tracks.find(two)->chain, [&](model::Id id) {
+        return std::ranges::count(chainBefore, id) == 0 &&
+               f.app->head().fx.find(id)->plugin.id == dragged;
+    }));
+    CHECK(f.historyCount() == before + 1);
     CHECK(text("side.browser.plugins.status") == "Added to Two");
+    // What the command refuses is said there, and nothing changes.
+    target = {model::Kind::Track, 999};
+    f.root->pointer({ui::PointerEvent::Type::Down, first, 1});
+    f.root->pointer({ui::PointerEvent::Type::Move, {first.x - 30, first.y}, 1});
+    f.root->pointer({ui::PointerEvent::Type::Up, {50, 50}, 1});
+    f.root->frame(false);
+    CHECK(f.historyCount() == before + 1);
+    CHECK(text("side.browser.plugins.status").find("tr_999") != std::string::npos);
 }
 
 TEST_CASE("the side panel's browser lists a folder's files; a file is added or dragged") {
@@ -3438,7 +3456,7 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
         touch(media / name);
     touch(media / "Loops" / "x.mp3");
 
-    gui::PluginDrag drag(*f.root, *f.dispatcher);
+    gui::BrowserDrag drag(*f.root);
     gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     std::vector<std::pair<std::filesystem::path, ui::Point>> dropped;
@@ -3583,7 +3601,7 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
     f.root->pointer({ui::PointerEvent::Type::Move, {60, 70}, 1});
     REQUIRE(drag.view().place);
     CHECK(drag.view().place->w == 100);
-    CHECK_FALSE(drag.view().target);
+    CHECK_FALSE(drag.view().track);
     f.root->pointer({ui::PointerEvent::Type::Up, {61, 71}, 1});
     f.root->frame(false);
     CHECK_FALSE(drag.view().active);
@@ -3708,7 +3726,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
         return f.call("item.add", add);
     };
 
-    gui::PluginDrag drag(*f.root, *f.dispatcher);
+    gui::BrowserDrag drag(*f.root);
     gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     std::vector<std::pair<std::filesystem::path, ui::Point>> dropped;
@@ -3926,7 +3944,7 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
     const std::string stored = f.app->head().media.begin()->value->path;
     REQUIRE(std::filesystem::path(stored).is_relative());  // the project's own copy
 
-    gui::PluginDrag drag(*f.root, *f.dispatcher);
+    gui::BrowserDrag drag(*f.root);
     gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     browser.files.add = [&](const std::filesystem::path& file) -> Status {
@@ -4008,7 +4026,7 @@ TEST_CASE("the side panel's browser lists the opened project's media, not the la
     project(tone("snare.wav", 5), "two.json");
     REQUIRE(f.app->open(f.dir / "one.json"));
 
-    gui::PluginDrag drag(*f.root, *f.dispatcher);
+    gui::BrowserDrag drag(*f.root);
     gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
@@ -4080,7 +4098,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     const auto snare = tone("snare.wav", 0.5f);
     std::ofstream(sounds / "tune.mid") << "MThd";
 
-    gui::PluginDrag drag(*f.root, *f.dispatcher);
+    gui::BrowserDrag drag(*f.root);
     gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     browser.files.add = [&](const std::filesystem::path& file) -> Status {

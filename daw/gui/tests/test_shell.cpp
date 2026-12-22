@@ -12,9 +12,9 @@
 #include <vector>
 
 #include "app_rig.h"
+#include "browser_drag.h"
 #include "mixer.h"
 #include "param_menu.h"
-#include "plugin_drag.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
@@ -729,47 +729,38 @@ TEST_CASE("a plugin dragged from the browser lands on the track row or strip und
     CHECK(onStrip->rect.w == strip->node->bounds().w);
     CHECK_FALSE(mixer.trackTargetAt(centre(arrange.rowRect(*bassRow))));
 
-    // The drag: a chip follows the pointer, the target is outlined, and the
-    // release runs fx.add there, whatever the command then says.
-    gui::PluginDrag drag(*a.root, *a.dispatcher);
-    drag.addTargets([&](ui::Point p) { return mixer.trackTargetAt(p); });
-    drag.addTargets([&](ui::Point p) { return shell.trackTargetAt(p); });
-    struct Drop {
-        model::Id track;
-        bool ok;
-        std::string code;
+    // The drag: a chip follows the pointer, the track under it is outlined,
+    // and the release there runs the drop.
+    gui::BrowserDrag drag(*a.root);
+    drag.addTracks([&](ui::Point p) { return mixer.trackTargetAt(p); });
+    drag.addTracks([&](ui::Point p) { return shell.trackTargetAt(p); });
+    std::vector<model::Id> drops;
+    auto move = [&](ui::DragPhase phase, ui::Point at) {
+        drag.toTrack("Nothing", phase, at, [&](const model::Id& track) { drops.push_back(track); });
     };
-    std::vector<Drop> drops;
-    drag.onDrop = [&](const model::Id& track, const Status& added) {
-        drops.push_back({track, added.ok(), added ? std::string() : added.error().code});
-    };
-    auto chain = [&](const model::Id& track) {
-        return a.app->head().tracks.find(track)->chain.size();
-    };
-    auto steps = [&] { return a.exec("history.list", "{}", origin)["versions"].size(); };
     const ui::Point nowhere = centre(a.root->find("transport.play")->bounds());
     const auto overlays = a.root->overlay().children().size();
-    auto before = steps();
 
-    drag.drag("com.example.none", "Nothing", ui::DragPhase::Begin, nowhere);
+    move(ui::DragPhase::Begin, nowhere);
     CHECK(drag.view().active);
     CHECK(drag.view().label == "Nothing");
-    CHECK_FALSE(drag.view().target);
+    CHECK_FALSE(drag.view().track);
+    CHECK_FALSE(drag.view().place);
     CHECK(a.root->overlay().children().size() == overlays + 1);
-    REQUIRE(a.root->overlay().find("plugin.drag"));
+    REQUIRE(a.root->overlay().find("browser.drag"));
     // The pointer: "not allowed" where a release would do nothing, the move
     // cursor over a track.
     CHECK(a.root->cursor() == ui::Cursor::NotAllowed);
-    drag.drag("com.example.none", "Nothing", ui::DragPhase::Move, centre(lane));
-    REQUIRE(drag.view().target);
-    CHECK(drag.view().target->track == bass);
+    move(ui::DragPhase::Move, centre(lane));
+    REQUIRE(drag.view().track);
+    CHECK(*drag.view().track == bass);
     CHECK(a.root->cursor() == ui::Cursor::Move);
     a.snapshot("plugin-drag.png");
-    drag.drag("com.example.none", "Nothing", ui::DragPhase::Move, centre(strip->node->bounds()));
-    REQUIRE(drag.view().target);
-    CHECK(drag.view().target->track == keys);
-    // Released over nothing: no command, no report.
-    drag.drag("com.example.none", "Nothing", ui::DragPhase::End, nowhere);
+    move(ui::DragPhase::Move, centre(strip->node->bounds()));
+    REQUIRE(drag.view().track);
+    CHECK(*drag.view().track == keys);
+    // Released over nothing: no drop.
+    move(ui::DragPhase::End, nowhere);
     CHECK_FALSE(drag.view().active);
     CHECK_FALSE(a.root->dragCursor());  // the pointer is the nodes' again
     CHECK(a.root->overlay().children().size() == overlays);
@@ -777,83 +768,59 @@ TEST_CASE("a plugin dragged from the browser lands on the track row or strip und
     // Cancelled over a track: the same. Over the place the thing was picked
     // from (the browser gives it) the pointer is the move cursor: its own
     // place refuses nothing.
-    drag.drag("com.example.none", "Nothing", ui::DragPhase::Begin, nowhere);
+    move(ui::DragPhase::Begin, nowhere);
     CHECK(a.root->dragCursor() == ui::Cursor::NotAllowed);
     drag.home = [&] { return a.root->find("transport.play")->bounds(); };
-    drag.drag("com.example.none", "Nothing", ui::DragPhase::Move, nowhere);
-    CHECK_FALSE(drag.view().target);
+    move(ui::DragPhase::Move, nowhere);
+    CHECK_FALSE(drag.view().track);
     CHECK(a.root->dragCursor() == ui::Cursor::Move);
     drag.home = {};
-    drag.drag("com.example.none", "Nothing", ui::DragPhase::Move, centre(lane));
+    move(ui::DragPhase::Move, centre(lane));
     CHECK(a.root->dragCursor() == ui::Cursor::Move);
-    drag.drag("com.example.none", "Nothing", ui::DragPhase::Cancel, {});
+    move(ui::DragPhase::Cancel, centre(lane));
     CHECK_FALSE(a.root->dragCursor());
     CHECK_FALSE(drag.view().active);
     CHECK(a.root->overlay().children().size() == overlays);
     CHECK(drops.empty());
     // A move or an end with no drag begun does nothing.
-    drag.drag("com.example.none", "Nothing", ui::DragPhase::End, centre(lane));
+    move(ui::DragPhase::End, centre(lane));
     CHECK(drops.empty());
-    // Dropped on a track: the command's refusal of a plugin that is not
-    // installed reaches the owner, and nothing changed.
-    drag.drag("com.example.none", "Nothing", ui::DragPhase::Begin, nowhere);
-    drag.drag("com.example.none", "Nothing", ui::DragPhase::End, centre(lane));
-    REQUIRE(drops.size() == 1);
-    CHECK(drops[0].track == bass);
-    CHECK_FALSE(drops[0].ok);
-    CHECK_FALSE(drops[0].code.empty());
-    CHECK(chain(bass) == 0);
-    CHECK(steps() == before);
+    // Released on a track: the drop runs once, with that track.
+    move(ui::DragPhase::Begin, nowhere);
+    move(ui::DragPhase::End, centre(lane));
+    CHECK(drops == std::vector{bass});
+    move(ui::DragPhase::Begin, nowhere);
+    move(ui::DragPhase::End, centre(strip->node->bounds()));
+    CHECK(drops == std::vector{bass, keys});
 
     // A drag to a place (a file): the place under the pointer is outlined,
     // and the release there hands over the point; elsewhere, nothing.
     std::vector<ui::Point> landed;
-    const gui::PluginDrag::Place where = [&](ui::Point p) { return shell.fileTargetAt(p); };
-    auto land = [&](ui::Point p) { landed.push_back(p); };
+    const gui::BrowserDrag::Place where = [&](ui::Point p) { return shell.fileTargetAt(p); };
+    auto carry = [&](ui::DragPhase phase, ui::Point at) {
+        drag.toPlace("loop.wav", phase, at, where, [&](ui::Point p) { landed.push_back(p); });
+    };
     const ui::Point inBass = centre(arrange.rowRect(*bassRow));
-    drag.dragTo("loop.wav", ui::DragPhase::Begin, nowhere, where, land);
+    carry(ui::DragPhase::Begin, nowhere);
     CHECK(drag.view().active);
     CHECK(drag.view().label == "loop.wav");
     CHECK_FALSE(drag.view().place);
-    drag.dragTo("loop.wav", ui::DragPhase::Move, inBass, where, land);
+    carry(ui::DragPhase::Move, inBass);
     REQUIRE(drag.view().place);
     CHECK(drag.view().place->y == arrange.rowRect(*bassRow).y);
-    CHECK_FALSE(drag.view().target);
-    drag.dragTo("loop.wav", ui::DragPhase::End, inBass, where, land);
+    CHECK_FALSE(drag.view().track);
+    carry(ui::DragPhase::End, inBass);
     CHECK_FALSE(drag.view().active);
     CHECK(a.root->overlay().children().size() == overlays);
     REQUIRE(landed.size() == 1);
     CHECK(landed[0].x == inBass.x);
-    drag.dragTo("loop.wav", ui::DragPhase::Begin, nowhere, where, land);
-    drag.dragTo("loop.wav", ui::DragPhase::End, centre(arrange.tcpRowRect(*bassRow)), where, land);
+    carry(ui::DragPhase::Begin, nowhere);
+    carry(ui::DragPhase::End, centre(arrange.tcpRowRect(*bassRow)));
     CHECK(landed.size() == 1);
-    drag.dragTo("loop.wav", ui::DragPhase::Begin, nowhere, where, land);
-    drag.dragTo("loop.wav", ui::DragPhase::Cancel, inBass, where, land);
+    carry(ui::DragPhase::Begin, nowhere);
+    carry(ui::DragPhase::Cancel, inBass);
     CHECK(landed.size() == 1);
     CHECK_FALSE(drag.view().active);
-
-    // With a plugin that is installed: one fx.add, one undo step, on the
-    // track under the pointer only.
-    auto listed = a.exec("plugin.list", "{}", origin);
-    if (listed["plugins"].asArray().empty()) {
-        MESSAGE("skipped the successful drop: no plugins (a partial build)");
-        return;
-    }
-    const std::string plugin = listed["plugins"].asArray().front()["id"].asString();
-    drops.clear();
-    drag.drag(plugin, "", ui::DragPhase::Begin, nowhere);
-    CHECK(drag.view().label == plugin);  // unnamed: its id
-    drag.drag(plugin, "", ui::DragPhase::End, centre(strip->node->bounds()));
-    REQUIRE(drops.size() == 1);
-    CHECK(drops[0].ok);
-    CHECK(drops[0].track == keys);
-    CHECK(chain(keys) == 1);
-    CHECK(chain(bass) == 0);
-    CHECK(steps() == before + 1);
-    drag.drag(plugin, "", ui::DragPhase::Begin, nowhere);
-    drag.drag(plugin, "", ui::DragPhase::End, centre(tcp));
-    CHECK(chain(bass) == 1);
-    CHECK(steps() == before + 2);
 }
 
 TEST_CASE("a scene inserted from the launcher says in the status line what its clips' keys did") {

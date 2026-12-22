@@ -16,12 +16,12 @@
 #include <vector>
 
 #include "app_actions.h"
+#include "browser_drag.h"
 #include "fx_attention.h"
 #include "launch_capture.h"
 #include "launch_views.h"
 #include "meter_feed.h"
 #include "modulation_status.h"
-#include "plugin_drag.h"
 #include "selection_edit.h"
 #include "status_line.h"
 #include "strip_menus.h"

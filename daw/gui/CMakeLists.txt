@@ -132,6 +132,7 @@ add_library(gui-app STATIC
   app/audio_words.cpp
   app/base_actions.cpp
   app/bench.cpp
+  app/browser_drag.cpp
   app/browser_page.cpp
   app/chrome.cpp
   app/clip_clipboard.cpp
@@ -202,7 +203,6 @@ add_library(gui-app STATIC
   app/pan_menu.cpp
   app/param_menu.cpp
   app/plugin_browser.cpp
-  app/plugin_drag.cpp
   app/plugin_scales.cpp
   app/plugin_windows.cpp
   app/preferences.cpp

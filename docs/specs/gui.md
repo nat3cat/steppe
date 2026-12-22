@@ -207,7 +207,7 @@ only what the DAW needs, designed for virtualized, data-heavy views.
   where the thing may land; while set it replaces the nodes' answer, the
   carrier clears it when the drag ends or is given up, and a new press
   clears one left behind. It applies to a plug-in, a chain preset or a
-  file out of the side panel's browser (`PluginDrag`), a strip, a plug-in
+  file out of the side panel's browser (`BrowserDrag`), a strip, a plug-in
   or an output dragged in the mixer, a module type out of the rack's
   browser, and a track row dragged to a new place (the row answers that
   one itself). Files dragged in from the desktop keep the desktop's own
@@ -4152,7 +4152,7 @@ stays. Up from a root lists the roots as folders under the name
 "Computer" where there are several (the drives on Windows); elsewhere Up
 is disabled at the root. **Play** (below) hears an audio file first.
 
-A file **drags into the arrangement** (`PluginDrag::dragTo`): the chip
+A file **drags into the arrangement** (`BrowserDrag::toPlace`): the chip
 carries its name, and the place it would land is outlined, the lane of a
 row that holds items or the empty space under the last row
 (`Shell::fileTargetAt`; not the control panel, a buss or an automation
@@ -4218,8 +4218,8 @@ frames: ten minutes at 48 kHz, less at higher rates), "the first *m:ss* of
 
 A row of the Plug-ins and Chains pages **drags onto a track**. A left press on a row that
 moves more than four units (`ui::List::onDrag`, `List::kDragSlop`) starts
-the drag (`PluginDrag`): a chip with the plugin's or the chain's name
-follows the pointer on the overlay layer (`plugin.drag`), and the track
+the drag (`BrowserDrag`): a chip with the plugin's or the chain's name
+follows the pointer on the overlay layer (`browser.drag`), and the track
 under it is outlined in the focus colour. A track is under the pointer on
 its row of the arrange view, the control panel and the lane together
 (`Shell::trackTargetAt`; not an automation lane or the ruler), or on its strip while the mixer is shown

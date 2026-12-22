@@ -23,6 +23,7 @@
 #include "audio_device.h"
 #include "audio_edit.h"
 #include "bench.h"
+#include "browser_drag.h"
 #include "chrome.h"
 #include "clip_clipboard.h"
 #include "file_actions.h"
@@ -40,7 +41,6 @@
 #include "native_dialogs.h"
 #include "options.h"
 #include "plugin_browser.h"
-#include "plugin_drag.h"
 #include "plugin_windows.h"
 #include "preferences.h"
 #include "preferences_dialog.h"
@@ -156,8 +156,8 @@ class Application {
     HelpActions help;
     const std::filesystem::path favouritesFile;
     FxWindow fx;
-    PluginDrag pluginDrag{root, dispatcher};
-    SideBrowser browser{root, commands, selection, fx, pluginDrag};
+    BrowserDrag browserDrag{root};
+    SideBrowser browser{root, commands, selection, fx, browserDrag};
     RenderDialog render{root, commands, dialogs, preferences};
     AudioEdit audioEdit{commands};
     Workspace& workspace;  // buildWindow: from here on the panels are in the root's tree

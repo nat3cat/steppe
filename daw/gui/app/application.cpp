@@ -371,8 +371,8 @@ void Application::joinWindows() {
     // A plug-in dragged out of the browser lands on the strip or the track row
     // under the pointer (gui.md §4.14); a file lands as one dropped from
     // outside the app does, and its Add is File > Import's own path.
-    pluginDrag.addTargets([this](ui::Point p) { return mixer.trackTargetAt(p); });
-    pluginDrag.addTargets([this](ui::Point p) { return shell.trackTargetAt(p); });
+    browserDrag.addTracks([this](ui::Point p) { return mixer.trackTargetAt(p); });
+    browserDrag.addTracks([this](ui::Point p) { return shell.trackTargetAt(p); });
     browser.files.add = [this](const fs::path& file) { return files.import({file}); };
     browser.files.where = [this](ui::Point p) { return shell.fileTargetAt(p); };
     browser.files.drop = [this](const fs::path& file, ui::Point at) {

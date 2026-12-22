@@ -18,8 +18,8 @@
 #include <string_view>
 #include <vector>
 
+#include "browser_drag.h"
 #include "browser_page.h"
-#include "plugin_drag.h"
 #include "supple/engine/app.h"
 #include "supple/ui/root.h"
 #include "supple/views/selection.h"
@@ -37,7 +37,7 @@ class SideBrowser {
   public:
     // `ui` (the selection) and the others outlive the browser.
     SideBrowser(ui::Root& root, UiCommands& commands, const views::Selection& selection,
-                FxWindow& fx, PluginDrag& drag);
+                FxWindow& fx, BrowserDrag& drag);
     // What the Files page does with a file; set before build(). The app
     // gives File > Import's own path and the arrange view's file drop.
     struct FileHooks {
@@ -45,7 +45,7 @@ class SideBrowser {
         std::function<Status(const std::filesystem::path&)> add;
         // A drag: where it may land (the part of the window to outline),
         // and the drop at the release point.
-        PluginDrag::Place where;
+        BrowserDrag::Place where;
         std::function<Status(const std::filesystem::path&, ui::Point)> drop;
         // The file system's roots, for a test. Unset: the drives on
         // Windows, and none elsewhere (one root, nothing to choose).
@@ -109,6 +109,7 @@ class SideBrowser {
     void addAudioFiles(BrowserPage& page, BrowserPage::Texts texts);
     ui::Node& shownPage();
     void reload();  // the kind in view
+    void addPlugin(const std::string& plugin, const model::Id& track);
     void loadChains();
     void loadChain(const BrowserItem& chain, const std::vector<model::Id>& tracks);
     // From the session. `whenChanged`: only when its sources or its media
@@ -127,7 +128,7 @@ class SideBrowser {
     engine::EngineApp& app_;
     const views::Selection& selection_;
     FxWindow& fx_;
-    PluginDrag& drag_;
+    BrowserDrag& drag_;
     std::string kind_ = "plugins";
     bool visible_ = false;
     ui::Node* plugins_ = nullptr;

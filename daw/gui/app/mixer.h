@@ -26,10 +26,10 @@
 #include <vector>
 
 #include "app_actions.h"
+#include "browser_drag.h"
 #include "fx_attention.h"
 #include "meter_feed.h"
 #include "modulation_status.h"
-#include "plugin_drag.h"
 #include "selection_edit.h"
 #include "supple/ui/edge_scroll.h"
 #include "supple/ui/root.h"
