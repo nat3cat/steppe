@@ -142,7 +142,7 @@ Back to [`engine.start@1`](engine.md#enginestart1).
 | `bridge_threads_refused` | array of string | yes |  |
 | `dropped` | integer | yes |  |
 | `voice_dropped` | integer | yes |  |
-| `modulation_deferred` | integer | yes | Modulation events that waited past their grid point for room in a block (ADR-0096) |
+| `modulation_deferred` | integer | yes | Modulation events that waited past their grid point for room in a block |
 | `failed_errors` | value | yes |  |
 | `sync` | object | yes |  |
 | `sync.source` | string | yes |  |
@@ -300,7 +300,7 @@ Back to [`engine.status@1`](engine.md#enginestatus1).
 | `bridge_threads_refused` | array of string | yes |  |
 | `dropped` | integer | yes |  |
 | `voice_dropped` | integer | yes |  |
-| `modulation_deferred` | integer | yes | Modulation events that waited past their grid point for room in a block (ADR-0096) |
+| `modulation_deferred` | integer | yes | Modulation events that waited past their grid point for room in a block |
 | `failed_errors` | value | yes |  |
 | `sync` | object | yes |  |
 | `sync.source` | string | yes |  |

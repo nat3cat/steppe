@@ -225,7 +225,7 @@ The result schema is 16 KB, so this lists its top-level fields. Every nested fie
 | `bridge_threads_refused` | array of string | yes |  |
 | `dropped` | integer | yes |  |
 | `voice_dropped` | integer | yes |  |
-| `modulation_deferred` | integer | yes | Modulation events that waited past their grid point for room in a block (ADR-0096) |
+| `modulation_deferred` | integer | yes | Modulation events that waited past their grid point for room in a block |
 | `failed_errors` | value | yes |  |
 | `sync` | object | yes |  |
 
@@ -432,7 +432,7 @@ The result schema is 16 KB, so this lists its top-level fields. Every nested fie
 | `bridge_threads_refused` | array of string | yes |  |
 | `dropped` | integer | yes |  |
 | `voice_dropped` | integer | yes |  |
-| `modulation_deferred` | integer | yes | Modulation events that waited past their grid point for room in a block (ADR-0096) |
+| `modulation_deferred` | integer | yes | Modulation events that waited past their grid point for room in a block |
 | `failed_errors` | value | yes |  |
 | `sync` | object | yes |  |
 

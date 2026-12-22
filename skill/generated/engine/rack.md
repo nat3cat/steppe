@@ -151,7 +151,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `async` | boolean |  |  | false |  |
-| `link` | boolean |  |  | false | Keep the take, MIDI or audio, linked to the rack (ADR-0156). |
+| `link` | boolean |  |  | false | Keep the take, MIDI or audio, linked to the rack. |
 | `rack` | string |  |  |  | Rack id |
 | `pitch` | string |  |  |  | an output port |
 | `gate` | string |  |  |  | an output port |

@@ -1014,7 +1014,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `path` | string |  |  |  |  |
-| `history` | boolean |  |  | false | Also keep undo and redo history (ADR-0076) |
+| `history` | boolean |  |  | false | Also keep undo and redo history |
 
 ### Result
 
