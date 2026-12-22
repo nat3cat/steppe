@@ -23,6 +23,7 @@
 #include <libproc.h>
 #endif
 #if defined(__linux__)
+#include <sys/syscall.h>
 #include <cerrno>
 #endif
 #include <algorithm>
@@ -796,7 +797,13 @@ TEST_CASE("a bridge that faults writes its crash to the file it was handed") {
     auto process = requireValue(createBridgeProcess());
     const auto file = makeRunFile();
     REQUIRE(process->exchange(bridge::Op::KeepRun, 0, runRequest(), file));
-    REQUIRE(::kill(process->pid(), SIGSEGV) == 0);  // the handler runs as for a fault
+    // The handler runs as for a fault. A signal to the process may go to any of its threads, so
+    // where the system can, it is sent to the main one, whose role is checked below.
+#if defined(__linux__)
+    REQUIRE(::syscall(SYS_tgkill, process->pid(), process->pid(), SIGSEGV) == 0);
+#else
+    REQUIRE(::kill(process->pid(), SIGSEGV) == 0);
+#endif
     // The loop ends the moment the bridge is gone. The deadline is a safety stop against a lost
     // fault, not a timing assertion.
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(120);
