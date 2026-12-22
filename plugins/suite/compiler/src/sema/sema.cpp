@@ -68,14 +68,22 @@ void Sema::run() {
 
 void Sema::collect() {
     bool included = false;
-    auto declare = [&](Decl* d, const std::string& what) {
-        if (b_.reserved(d->name)) {
+    const auto taken = [&](const Decl* d, const std::string& what) {
+        if (!b_.reserved(d->name)) return false;
+        if (Builtins::base(d->name))
+            error(d->loc, "script.name.builtin",
+                  "'" + d->name + "' is what every " + (d->name == "Plugin" ? "plugin" : "module") +
+                      " derives from, and inside one C++ finds that before your " + what,
+                  "name your " + what + " differently");
+        else
             error(d->loc, "script.name.builtin",
                   "'" + d->name + "' is the runtime's; name your " + what + " differently",
                   "choose another name: the runtime's functions and constants (the dsp-language "
                   "guide) are taken");
-            return false;
-        }
+        return true;
+    };
+    auto declare = [&](Decl* d, const std::string& what) {
+        if (taken(d, what)) return false;
         if (reservedIdentifier(d->name)) {
             error(d->loc, "script.name.reserved",
                   "'" + d->name +
@@ -99,12 +107,7 @@ void Sema::collect() {
                 s->holdsParams |=
                     f->spec && !f->spec->path.empty() && f->spec->path.back() == "Param";
         for (StructDecl* n : s->nested) {
-            if (b_.reserved(n->name))
-                error(
-                    n->loc, "script.name.builtin",
-                    "'" + n->name + "' is the runtime's; name your struct differently",
-                    "choose another name: the runtime's functions and constants (the dsp-language "
-                    "guide) are taken");
+            if (!Builtins::base(n->name)) taken(n, "struct");
             addStruct(n);
         }
         for (EnumDecl* e : s->enums) allEnums_.push_back(e);

@@ -63,7 +63,9 @@ right operand's value, never the variable: `(a, b) = 1` is refused.
 
 A struct, enum, function or constant of the script's own may have the name of
 one of the runtime's types (`Trigger`, `Group`), which it then hides; only
-the runtime's functions' and constants' names are taken.
+the runtime's functions' and constants' names are taken, and `Plugin` and
+`Module`, which yours derive from. A function or constant leaves no way to
+write the type, so none can be called `Block` or `Info` in a plugin.
 
 ## Defined behaviour
 

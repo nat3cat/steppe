@@ -367,8 +367,11 @@ bool Builtins::reserved(const std::string& name) const {
         "cvIn",       "cvOut",     "unipolarIn",      "unipolarOut",  "phaseIn",     "phaseOut"};
     // Younger than many a saved script, whose own function hides it.
     if (name == "restoreShared") return false;
-    return byName_.count(name) || factories.count(name) || name == "pi" || name == "twoPi";
+    return byName_.count(name) || factories.count(name) || name == "pi" || name == "twoPi" ||
+           base(name);
 }
+
+bool Builtins::base(const std::string& name) { return name == "Plugin" || name == "Module"; }
 
 const BuiltinClass* Builtins::shared(const Type* value) const {
     auto it = sharedByValue_.find(value);

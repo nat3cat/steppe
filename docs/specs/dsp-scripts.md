@@ -94,7 +94,8 @@ the accepted way to write it.
 
 A script's own name wins over a type of the runtime's, as in C++, so a type the
 runtime gains takes no name from a saved script. Its functions' and constants' names
-are taken.
+are taken, but for ones younger than saved scripts (`restoreShared`), and so are
+`Plugin` and `Module`, which C++ finds first inside a struct that derives from them.
 
 A script is at most 1 MiB (`kMaxScriptBytes`), wherever it is written, read or
 compiled, and nests to a fixed depth, so no text can exhaust the compiler's own stack. Compiling is safe on any thread, several at a time.

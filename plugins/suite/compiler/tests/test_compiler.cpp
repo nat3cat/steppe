@@ -261,15 +261,25 @@ TEST_CASE("a script's own name wins over every type of the runtime's") {
         bool inside;                // declared in the plugin's struct
         const char *declare, *use;  // with every type's name for each N
         double each;
+        bool bases = true;  // what plugins and modules derive from, too
     };
     const Kind kinds[] = {
         {"struct", false, "struct N { double v = 2.0; };\n",
-         "N xN; N yN{.v = 1.0}; sum += xN.v + yN.v;\n", 3.0},
+         "N xN; N yN{.v = 1.0}; sum += xN.v + yN.v;\n", 3.0, false},
         {"enum", false, "enum class N { A = 3, B };\n",
-         "N xN = N::B; if (xN == N::B) sum += static_cast<int>(N::A);\n", 3.0},
-        {"function", false, "double N(double x) { return x + 1.0; }\n", "sum += N(1.0);\n", 2.0},
+         "N xN = N::B; if (xN == N::B) sum += static_cast<int>(N::A);\n", 3.0, false},
+        {"function", false, "double N(double x) { return x + 1.0; }\n", "sum += N(1.0);\n", 2.0,
+         false},
         {"constant", false, "constexpr double N = 0.5;\n",
-         "if (N < 1.0) sum += N;\ndouble xN = 1.0; if (xN > N) sum += (N) + 1.0;\n", 2.0},
+         "if (N < 1.0) sum += N;\ndouble xN = 1.0; if (xN > N) sum += (N) + 1.0;\n", 2.0, false},
+        {"member", true, "int N = 1;\n", "if (N < 2) sum += (N) + 1;\n", 2.0},
+        {"member function", true, "int N() { return 1; }\n", "if (N() < 2) sum += (N()) + 1;\n",
+         2.0},
+        {"local", true, "",
+         "{ int N = 1; for (N = 0; N < 2; ++N) sum += 1; if (N < 3 && N > 1) sum -= (N) - 1; }\n",
+         1.0},
+        {"parameter", true, "int fN(int N) { return N < 2 ? (N) - 3 : N; }\n", "sum += fN(4);\n",
+         4.0},
         {"nested struct", true, "struct N { double v = 2.0; };\nN mN;\n", "sum += mN.v;\n", 2.0},
         {"nested enum", true, "enum class N { A = 3, B };\nN mN = N::A;\n",
          "sum += static_cast<int>(mN);\n", 3.0},
@@ -277,7 +287,12 @@ TEST_CASE("a script's own name wins over every type of the runtime's") {
     for (const Kind& kind : kinds) {
         INFO(kind.what);
         std::string declared, used;
+        int count = 0;
         for (const std::string& name : names) {
+            const bool base = name == "Plugin" || name == "Module";
+            CHECK(scriptc::Builtins::get().reserved(name) == base);
+            if (base && !kind.bases) continue;
+            ++count;
             for (const auto& [from, to] : {std::pair{kind.declare, &declared}, {kind.use, &used}})
                 for (const char* c = from; *c; ++c)
                     if (*c == 'N')
@@ -300,8 +315,33 @@ TEST_CASE("a script's own name wins over every type of the runtime's") {
         JitRunner run(compiled.program);
         Audio audio(1, 1);
         run.process(audio);
-        CHECK(audio.data[0][0] == kind.each * static_cast<double>(names.size()));
+        CHECK(audio.data[0][0] == kind.each * count);
     }
+    auto plugin = [](const std::string& top, const std::string& members, const char* audio) {
+        return "#include <supple/script.h>\n" + top +
+               "struct T : Effect {\nstatic constexpr Info info = {.name = \"T\", .id = "
+               "\"com.example.t\"};\n" +
+               members + "\nvoid process(Block& io) { " + audio + " }\n};\n";
+    };
+    // A count may have a type's name, and so may a function younger than it.
+    CHECK(firstError(plugin("", "static constexpr int Group = 3;\nArray<double, Group> a;", "")) ==
+          "");
+    CHECK(firstError(plugin("constexpr int StepClock = 3;\n", "Array<double, StepClock> a;", "")) ==
+          "");
+    CHECK(firstError(plugin("double restoreShared(double x) { return x; }\n", "",
+                            "io[0][0] = restoreShared(0.5);")) == "");
+    CHECK(firstError(plugin("", "void restoreShared() {}\nvoid prepare() { restoreShared(); }",
+                            "restoreShared();")) == "");
+    CHECK(firstError(plugin("", "", "restoreShared();")) == "script.rt.allocation");
+    // What could play here and not be exported: in C++ a plugin's bases come
+    // first, and a function or constant is no type.
+    for (const char* own : {"struct Plugin { int x = 0; };\n", "enum class Plugin { A };\n",
+                            "double Plugin(double x) { return x; }\n",
+                            "constexpr int Plugin = 1;\n", "struct Module { int x = 0; };\n"})
+        CHECK_MESSAGE(firstError(plugin(own, "", "")) == "script.name.builtin", own);
+    for (const char* own : {"double Block(double x) { return x; }\n", "constexpr int Block = 1;\n",
+                            "double Info(double x) { return x; }\n", "constexpr int Info = 1;\n"})
+        CHECK_MESSAGE(firstError(plugin(own, "", "")) == "script.name.hidden", own);
     // What the runtime's name means is then out of reach without a prefix.
     CHECK(firstError(R"cpp(#include <supple/script.h>
                            struct Array {

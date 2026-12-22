@@ -108,6 +108,14 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
                   " another name to use the runtime's " + first);
         return nullptr;
     }
+    if (!runtimes && !ownStruct && !ownEnum && b_.typeNames().count(first) &&
+        (functions_.count(first) || globals_.count(first))) {
+        const std::string what = functions_.count(first) ? "function" : "constant";
+        error(spec->loc, "script.name.hidden",
+              "'" + first + "' is this script's own " + what + ", which hides the runtime's type",
+              "give your " + what + " another name");
+        return nullptr;
+    }
     if (path.size() == 1) {
         if (ownStruct) {
             declaredBefore(ownStruct, spec->loc);

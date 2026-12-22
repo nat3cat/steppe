@@ -266,7 +266,6 @@ class Parser {
                 Parser sampler(tokens, unit_, diags_);
                 sampler.run();
                 types_.merge(sampler.types_);
-                values_.merge(sampler.values_);
                 return nullptr;
             }
             return d;
@@ -322,29 +321,48 @@ class Parser {
                 while (peek(k + 1).punct("::") && peek(k + 2).kind == Tok::Ident) k += 2;
                 const Token& after = peek(k + 1);
                 if (!isTypeLike(peek(k).text)) return false;
-                return after.kind == Tok::Ident || after.punct("&") || after.punct("<") ||
-                       after.punct("*") || after.punct("&&") || after.keyword("const") ||
-                       after.keyword("operator");
+                if (after.punct("<")) return opensArguments(k + 1);
+                return after.kind == Tok::Ident || after.punct("&") || after.punct("*") ||
+                       after.punct("&&") || after.keyword("const") || after.keyword("operator");
             }
         }
         return false;
     }
-    // The script's own types, and the runtime's where no function or constant
-    // of the script has taken the name.
+    // The script's own types and the runtime's. A script may give a runtime
+    // type's name to a value too, so what follows the name decides: a value is
+    // never followed by a name, nor by what opensArguments() finds.
     bool namesType(const std::string& name) const {
-        return types_.count(name) ||
-               (Builtins::get().typeNames().count(name) && !values_.count(name));
+        return types_.count(name) || Builtins::get().typeNames().count(name);
+    }
+    // Whether the < at peek(k) opens template arguments rather than compares:
+    // a type follows it, or its > has the declared name after it (Params<16> knobs).
+    bool opensArguments(size_t k) const {
+        if (startsTypeArgument(k + 1)) return true;
+        int depth = 0;
+        for (size_t i = k + 1; !(peek(i).kind == Tok::End); ++i) {
+            const Token& t = peek(i);
+            if (t.punct("("))
+                ++depth;
+            else if (t.punct(")") && --depth < 0)
+                return false;
+            else if (depth == 0 && (t.punct(">") || t.punct(">>")))
+                return peek(i + 1).kind == Tok::Ident;
+            else if (t.punct(";") || t.punct("{") || t.punct("}") || t.punct("&&") ||
+                     t.punct("||") || t.punct("?"))
+                return false;
+        }
+        return false;
     }
     bool isTypeLike(const std::string& name) const {
         return namesType(name) || runtimeNestedTypes().count(name);
     }
     // A template argument that is a type: a type keyword or a type's name.
-    bool startsTypeArgument() const {
-        const Token& t = cur();
+    bool startsTypeArgument(size_t at = 0) const {
+        const Token& t = peek(at);
         if (isTypeKeyword(t) || t.keyword("const")) return true;
         if (t.kind != Tok::Ident) return false;
-        if (t.text == "std" && peek().punct("::")) return true;
-        size_t k = 0;
+        if (t.text == "std" && peek(at + 1).punct("::")) return true;
+        size_t k = at;
         while (peek(k + 1).punct("::") && peek(k + 2).kind == Tok::Ident) k += 2;
         return isTypeLike(peek(k).text);
     }
@@ -484,8 +502,11 @@ class Parser {
             advance();
             return;
         }
-        while (true) {
-            if (startsTypeArgument()) {
+        // Only the first is ever a type, and a module's arrays have a count alone.
+        const std::string& name = s->path.back();
+        bool type = name != "Params" && name != "Inputs" && name != "Outputs";
+        for (;; type = false) {
+            if (type ? startsTypeArgument() : isTypeKeyword(cur())) {
                 s->typeArgs.push_back(typeSpec(false));
                 s->argIsType.push_back(true);
             } else {
@@ -703,7 +724,6 @@ class Parser {
             return nullptr;
         }
         const Token& nameTok = advance();
-        if (!owner) values_.insert(nameTok.text);
         if (atPunct("::")) {
             error(nameTok.loc, "script.unsupported.out_of_line",
                   "member functions are defined inside their struct",
@@ -745,7 +765,6 @@ class Parser {
                 break;
             }
             const Token& next = advance();
-            if (!owner) values_.insert(next.text);
             name = next.text;
             nameLoc = next.loc;
         }
@@ -1285,6 +1304,10 @@ class Parser {
             ++k;
         }
         const Token& after = peek(k + 1);
+        // (Group) - 1 is a value's: nothing converts to the runtime's types.
+        if (k == 2 && first.kind == Tok::Ident && !types_.count(first.text) &&
+            (after.punct("-") || after.punct("+")))
+            return false;
         // (Type) followed by something that can start an operand.
         return !(after.kind == Tok::Punct &&
                  !(after.text == "(" || after.text == "-" || after.text == "+" ||
@@ -1457,7 +1480,7 @@ class Parser {
             if (atPunct("<")) skipTemplateArgs();
             return n;
         }
-        if (atPunct("<") && runtimeTemplates().count(n->path[0]) && namesType(n->path[0])) {
+        if (atPunct("<") && runtimeTemplates().count(n->path[0]) && startsTypeArgument(1)) {
             // Array<float, 4>(...) as a value.
             auto* tn = unit_.expr<TypeNameExpr>(n->loc);
             tn->spec = unit_.spec();
@@ -1570,7 +1593,6 @@ class Parser {
     bool abandoned_ = false;
     bool samplerIncluded_ = false;
     std::set<std::string> types_;
-    std::set<std::string> values_;  // its functions and constants so far, at the top level
 };
 
 }  // namespace

@@ -146,6 +146,9 @@ class Builtins {
     // again. Its types' names are free: a script's own name hides the type, as
     // in C++, so a type the runtime gains takes no name from a saved script.
     bool reserved(const std::string& name) const;
+    // The structs plugins and modules derive from, whose own names C++ finds
+    // first inside them: the types a script may not hide.
+    static bool base(const std::string& name);
     // Every type a script can name, its templates and constant groups too.
     const std::set<std::string>& typeNames() const { return typeNames_; }
 
