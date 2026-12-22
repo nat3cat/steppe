@@ -336,6 +336,10 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 ```
 
+### Errors
+
+- `modulation.unknown`: no such route Hint: use modulation.list
+
 ### Examples
 
 **Remove** (`song_with_modulation`)
@@ -406,6 +410,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 - `modulation.depth`: the depth is outside the target's range Hint: -1..1 for a plug-in parameter, -48..48 dB for volume, -200..200 % for pan or width
 - `modulation.duplicate`: the same source already reaches that parameter Hint: change that route's depth with modulation.set instead
 - `modulation.cycle`: the route would let its rack hear what it modulates Hint: modulate another track, or remove the send into the rack's In module
+- `modulation.unknown`: no such route Hint: use modulation.list
 
 ### Examples
 

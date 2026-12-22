@@ -240,7 +240,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 - `render.performance.too_many`: more than 100,000 launches Hint: launch.commit it and render the timeline
 - `render.performance.no_clip`: a clip launch names no clip Hint: give the launch's clip, or action arrangement or stop
 - `render.performance.clip_track`: a clip on another track Hint: give the clip's own track
-- `cl.unknown`: a launch's clip is not in the version Hint: render a version that has it
+- `clip.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
 
@@ -269,7 +269,7 @@ Result:
 
 Render the mix offline to audio files using project defaults.
 
-Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). performance plays a launcher performance instead of the arrangement alone: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses one that is not as heard (render.not_as_heard). Refusals name the launch: /performance/launches/N. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several masters, a file each (the first on top, all in files); a pattern without {track} then gets -{track}, the master's name.
+Arguments override project.render (then your default, then built-ins) for this call; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs it as a job (job.get, job.cancel). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). add_to_project puts each file on a new track, rendered without the master playrate, which plays it there. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses any other (render.not_as_heard). Refusals name the launch: /performance/launches/N. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several, a file each (the first on top, all in files); a pattern without {track} then gets -{track}.
 
 Kind: `action`. Exposure: `mcp-tool`.
 
@@ -417,7 +417,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `render.performance.too_many`: more than 100,000 launches Hint: launch.commit it and render the timeline
 - `render.performance.no_clip`: a clip launch names no clip Hint: give the launch's clip, or action arrangement or stop
 - `render.performance.clip_track`: a clip on another track Hint: give the clip's own track
-- `cl.unknown`: a launch's clip is not in the version Hint: render a version that has it
+- `clip.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
 - `launch.memory`: a launch's clip is past the memory budget Hint: launch.commit it and render the timeline
@@ -764,7 +764,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.performance.too_many`: more than 100,000 launches Hint: launch.commit it and render the timeline
 - `render.performance.no_clip`: a clip launch names no clip Hint: give the launch's clip, or action arrangement or stop
 - `render.performance.clip_track`: a clip on another track Hint: give the clip's own track
-- `cl.unknown`: a launch's clip is not in the version Hint: render a version that has it
+- `clip.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
 
@@ -963,7 +963,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.performance.too_many`: more than 100,000 launches Hint: launch.commit it and render the timeline
 - `render.performance.no_clip`: a clip launch names no clip Hint: give the launch's clip, or action arrangement or stop
 - `render.performance.clip_track`: a clip on another track Hint: give the clip's own track
-- `cl.unknown`: a launch's clip is not in the version Hint: render a version that has it
+- `clip.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
 - `launch.memory`: a launch's clip is past the memory budget Hint: launch.commit it and render the timeline
@@ -990,7 +990,7 @@ Result:
 
 Render each region (or the render matrix's tracks per region) to files.
 
-Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip).
+Arguments override project.render (then your default, then built-ins) for this call; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs it as a job (job.get, job.cancel). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). add_to_project puts each file on a new track, rendered without the master playrate, which plays it there.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -1285,7 +1285,7 @@ Result:
 
 Render each selected track to its own file (stems).
 
-Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). Without tracks, skipped also omits a channel with no audio source (reason no_audio: e.g. modulate's Modulators); name it in tracks to render it. performance plays a launcher performance instead of the arrangement alone: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses one that is not as heard (render.not_as_heard). Refusals name the launch: /performance/launches/N.
+Arguments override project.render (then your default, then built-ins) for this call; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs it as a job (job.get, job.cancel). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). add_to_project puts each file on a new track, rendered without the master playrate, which plays it there. Without tracks, skipped also omits a channel with no audio source (reason no_audio: e.g. modulate's Modulators); name it in tracks to render it. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses any other (render.not_as_heard). Refusals name the launch: /performance/launches/N.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -1433,7 +1433,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.performance.too_many`: more than 100,000 launches Hint: launch.commit it and render the timeline
 - `render.performance.no_clip`: a clip launch names no clip Hint: give the launch's clip, or action arrangement or stop
 - `render.performance.clip_track`: a clip on another track Hint: give the clip's own track
-- `cl.unknown`: a launch's clip is not in the version Hint: render a version that has it
+- `clip.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
 - `launch.memory`: a launch's clip is past the memory budget Hint: launch.commit it and render the timeline

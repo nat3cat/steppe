@@ -82,7 +82,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 ### Errors
 
 - `clip.track`: the track is not a channel Hint: put clips on a channel
-- `clip.scene`: no such scene Hint: see scene.list, or add one with scene.add
+- `scene.unknown`: no such scene Hint: see scene.list, or add one with scene.add
 - `clip.occupied`: the cell holds a clip Hint: choose an empty cell
 - `clip.source`: more than one source Hint: give one of notation, audio_file, midi_file or item
 - `clip.mixed`: the item holds MIDI and audio takes Hint: copy one kind

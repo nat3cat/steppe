@@ -163,7 +163,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 
 - `notation.*`: the notation does not compile Hint: line:col and a hint in the error
 - `item.follow`: follow with a source other than clip Hint: follow applies to a clip's copy: give clip, or leave follow out
-- `tr.unknown`: no such track Hint: see track.list
+- `track.unknown`: no such track Hint: see track.list
 - `modulation.limit`: the copy's routes would pass the project's route limit Hint: remove routes first (modulation.list), for instance the copied chain's
 
 ### Examples

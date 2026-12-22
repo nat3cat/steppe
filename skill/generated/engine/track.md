@@ -774,7 +774,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 ### Errors
 
-- `tr.cycle`: the destination is inside the track Hint: choose another parent
+- `track.cycle`: the destination is inside the track Hint: choose another parent
 - `modulation.cycle`: the track's parent send would feed a rack what it modulates Hint: remove the modulation route first (modulation.remove), or choose another parent
 
 ### Examples
