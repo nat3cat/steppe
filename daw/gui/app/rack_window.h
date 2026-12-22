@@ -252,6 +252,7 @@ class RackWindow {
     bool waiting_ = false;  // waitsForPlay() as the status line last showed it
     json::Value presets_ = json::Value::object();  // rack.preset.list's
     bool presetsRead_ = false;
+    bool browserStale_ = false;  // the catalogue or the presets changed since it was filled
     racks::PluginParamCache pluginParams_;  // paramsOf's, shared with other views
 };
 

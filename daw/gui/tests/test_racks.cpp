@@ -2027,6 +2027,28 @@ TEST_CASE("rack window: modules saved as a patch load into another rack from the
     CHECK(std::find(shows.begin(), shows.end(), "preset:Voice") == shows.end());
 }
 
+TEST_CASE("rack window: an edit leaves the browser where it was scrolled") {
+    Fixture f;
+    if (!f.ok) return;
+    Patch p(f);
+    f.open();
+    const ui::Rect list = f.r().find("rack.browser.list")->bounds();
+    ui::PointerEvent wheel;
+    wheel.type = ui::PointerEvent::Type::Wheel;
+    wheel.pos = {list.x + list.w / 2, list.y + list.h / 2};
+    wheel.wheelY = -20;
+    f.r().pointer(wheel);
+    f.frame();
+    const std::string type = f.racks->browserShows()[20];
+    const auto before = f.racks->browserRowAt(type);
+    REQUIRE(before);
+    f.exec("module.set", R"({"module":")" + p.vca + R"(","params":{"level":-3}})");
+    f.frame();
+    const auto after = f.racks->browserRowAt(type);
+    REQUIRE(after);
+    CHECK(after->y == before->y);
+}
+
 TEST_CASE("rack window: patches have a view of their own, searchable, with a card on hover") {
     Fixture f;
     if (!f.ok) return;

@@ -1498,7 +1498,9 @@ std::vector<RackBrowser::Entry> entriesOf(const rack::Catalog& catalog,
 
 Status RackWindow::reload() {
     const model::Session& s = app_.head();
-    catalog_ = racks::catalog(app_);
+    auto catalog = racks::catalog(app_);
+    browserStale_ = browserStale_ || catalog != catalog_;
+    catalog_ = std::move(catalog);
     projectGeneration_ = app_.projectGeneration();
     version_ = s.version;
     (void)attention_.poll();
@@ -1507,7 +1509,9 @@ Status RackWindow::reload() {
     refreshTabs();
     if (browser_) {
         if (!presetsRead_) readPresets();
-        browser_->setEntries(entriesOf(*catalog_, presets_));
+        // Not on every version: a new list starts at its top.
+        if (std::exchange(browserStale_, false))
+            browser_->setEntries(entriesOf(*catalog_, presets_));
     }
     if (!space_) return {};
     const bool other = !(rack_ ? space_->scene().rack == *rack_ : false);
@@ -2746,7 +2750,7 @@ void RackWindow::paramMenu(model::Id module, int index, ui::Point at) {
 }
 
 void RackWindow::readPresets() {
-    presetsRead_ = true;
+    presetsRead_ = browserStale_ = true;
     auto r = dispatcher_.execute({"rack.preset.list", json::Value::object(), kOrigin});
     presets_ = r ? std::move(*r) : json::Value::object();
 }
