@@ -132,6 +132,14 @@ class Handler : public Steinberg::U::Implements<
     // The instance's processing flag and its process request (State's).
     const std::atomic<bool>* processing = nullptr;
     std::atomic<bool>* request = nullptr;
+    // The instance goes: whatever the plug-in still calls here reaches nothing of it.
+    void detach() {
+        signals = nullptr;
+        edit = nullptr;
+        processing = nullptr;
+        request = nullptr;
+        open.clear();
+    }
     // Who commits the state an editor edit made. A processing instance reports the edit as its
     // gesture, and that commit carries the state: it asks to process (so that a bypassed stage
     // runs), and nothing captures the state apart, because in the anticipative executor a

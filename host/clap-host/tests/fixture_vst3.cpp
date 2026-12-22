@@ -57,6 +57,10 @@ constexpr double kTau = 6.28318530717958647692;
 std::atomic<int> gControllerCallsOffThread{0};
 std::atomic<int> gLayoutMode{0};
 std::atomic<bool> gUnterminatedText{false};
+// The component handler of an instance made while `gKeepHandler`: kept after the
+// instance has gone, as some plug-ins do.
+bool gKeepHandler = false;
+IPtr<IComponentHandler> gKeptHandler;
 // The audio path's answer (0: kResultOk, 1: kResultFalse, 2: kInternalError)
 // and how many main output channels it writes (-1: all).
 std::atomic<int> gProcessAnswer{0}, gWrittenChannels{-1};
@@ -315,6 +319,10 @@ class Fixture final : public SingleComponentEffect {
         value_ = std::clamp(value, 0.0, 1.0);
         parameters.getParameter(1)->setNormalized(value_);
         return kResultOk;
+    }
+    tresult PLUGIN_API setComponentHandler(IComponentHandler* handler) override {
+        if (handler && gKeepHandler) gKeptHandler = handler;
+        return SingleComponentEffect::setComponentHandler(handler);
     }
     tresult PLUGIN_API getState(IBStream* stream) override {
         if (controller_ && (kind_ == Stateless || kind_ == Bare)) return kNotImplemented;
@@ -635,6 +643,21 @@ extern "C" int fixtureContentScaleCalls() { return gContentScaleCalls.load(); }
 extern "C" int fixtureFdCalls() { return gRunLoopFdCalls.load(); }
 extern "C" int fixtureNoteOffs(int id) {
     return id == -1 ? gNoteOffs.load() : id == -2 ? gWildcardOffs.load() : gNoteIdOffs[id].load();
+}
+
+// Whether instances made from now on keep their component handler (false lets go of it), and an
+// edit through the one that was kept: what the host answers.
+extern "C" void fixtureKeepHandler(bool keep) {
+    gKeepHandler = keep;
+    if (!keep) gKeptHandler = nullptr;
+}
+extern "C" int fixtureLateEdit() {
+    if (!gKeptHandler) return -1;
+    gKeptHandler->beginEdit(1);
+    const tresult answer = gKeptHandler->performEdit(1, 0.7);
+    gKeptHandler->endEdit(1);
+    gKeptHandler->restartComponent(kParamValuesChanged);
+    return static_cast<int>(answer);
 }
 
 extern "C" void fixtureLayoutMode(int mode) { gLayoutMode = mode; }

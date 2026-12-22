@@ -936,6 +936,27 @@ TEST_CASE("a VST3 that renames or adds parameters has its list read again") {
     CHECK(made->setParam(3, 0.25));
 }
 
+TEST_CASE("a VST3 that edits through the handler of an instance that has gone is refused") {
+    auto module = requireValue(platform::openLibrary(FIXTURE_VST3_MODULE));
+    struct ModuleGuard {
+        void* module;
+        void (*keep)(bool);
+        ~ModuleGuard() {
+            if (keep) keep(false);
+            platform::closeLibrary(module);
+        }
+    } guard{module,
+            reinterpret_cast<void (*)(bool)>(platform::symbol(module, "fixtureKeepHandler"))};
+    const auto lateEdit = reinterpret_cast<int (*)()>(platform::symbol(module, "fixtureLateEdit"));
+    REQUIRE(guard.keep);
+    REQUIRE(lateEdit);
+    guard.keep(true);
+    auto made = create(findVst3("Test VST3 Gain"));
+    CHECK(lateEdit() == 0);  // kResultOk: the instance is there to take it
+    made.reset();
+    CHECK(lateEdit() == 1);  // kResultFalse
+}
+
 TEST_CASE("a VST3 can mark its project changed through IComponentHandler2") {
     auto made = create(findVst3("Test VST3 Presets"));
     REQUIRE(made->setParam(2, 0.75));

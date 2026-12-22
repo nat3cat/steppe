@@ -76,7 +76,7 @@ Vst3Backend::~Vst3Backend() {
         if (s.separateController) s.controller->terminate();
     }
     if (s.component) s.component->terminate();
-    s.handler->signals = nullptr;
+    s.handler->detach();
     s.frame->signals = nullptr;
 }
 
