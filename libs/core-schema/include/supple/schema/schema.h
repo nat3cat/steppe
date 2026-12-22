@@ -627,6 +627,17 @@ class ObjectBuilder {
         }
     };
 
+    struct Retired final : detail::Binding {
+        Schema<json::Value> codec =
+            any().deprecated("Ignored. Files from earlier versions have it.");
+
+        Retired() { optional = true; }
+        const detail::SchemaInfo& info() const override { return *codec.data_; }
+        void read(const json::Value&, void*, DecodeCtx&, const std::string&) const override {}
+        std::optional<json::Value> write(const void*) const override { return std::nullopt; }
+        json::Value encodeDefault(const std::any&) const override { return {}; }
+    };
+
   public:
     explicit ObjectBuilder(std::string title) { layout_.title = std::move(title); }
     ObjectBuilder& doc(std::string text) {
@@ -657,6 +668,12 @@ class ObjectBuilder {
     }
     ObjectBuilder& field(std::string name, float T::* member, Schema<double> schema) {
         return field(std::move(name), member, detail::floatSchema(std::move(schema)));
+    }
+    // A member T no longer has. Saved values are accepted without a warning,
+    // ignored, and never written again.
+    ObjectBuilder& retired(std::string name) {
+        layout_.fields.push_back({std::move(name), std::make_shared<Retired>(), {}});
+        return *this;
     }
     template <class M>
     ObjectBuilder& defaultValue(M value) {

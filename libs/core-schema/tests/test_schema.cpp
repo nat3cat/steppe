@@ -201,6 +201,22 @@ TEST_CASE("an unknown member that belongs elsewhere says where") {
     auto other = requireError(schema.decode(*json::parse("{\"value\":1,\"speed\":1}")));
     CHECK(other.hint == "valid members: value");
 }
+TEST_CASE("a retired member is accepted without a warning and never written") {
+    struct Config {
+        int value = 0;
+    };
+    const auto schema = object<Config>("config")
+                            .retired("speed")
+                            .field("value", &Config::value, integerOf<int>())
+                            .build();
+    std::vector<Warning> warnings;
+    for (const char* saved : {R"({"speed":"fast","value":2})", R"({"value":2})"}) {
+        const auto config = requireValue(schema.decode(*json::parse(saved), {}, &warnings));
+        CHECK(json::writeCompact(schema.encode(config)) == R"({"value":2})");
+    }
+    CHECK(warnings.empty());
+    CHECK(schema.jsonSchema()["properties"]["speed"]["deprecated"] == true);
+}
 TEST_CASE("unit aliases") {
     struct Alias {
         const char* text;
