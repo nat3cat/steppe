@@ -203,22 +203,27 @@ add_library(gui-app STATIC
   app/mod_source.cpp
   app/modulation_status.cpp
   app/mouse_dialog.cpp
-  app/music_controllers.cpp
   app/music_editor.cpp
-  app/music_gesture.cpp
+  app/music_editor_inspect.cpp
+  app/music_editor_instrument.cpp
+  app/music_editor_lanes.cpp
+  app/music_editor_menus.cpp
+  app/music_editor_page.cpp
+  app/music_editor_results.cpp
+  app/music_editor_sources.cpp
+  app/music_editor_words.cpp
   app/music_harmonics.cpp
   app/music_inside.cpp
-  app/music_inspection.cpp
+  app/music_inspector.cpp
   app/music_keyboard.cpp
+  app/music_lanes.cpp
   app/music_library_window.cpp
   app/music_phrase.cpp
   app/music_report.cpp
-  app/music_revision.cpp
   app/music_scores.cpp
   app/music_signals.cpp
-  app/music_sources.cpp
   app/music_transfer.cpp
-  app/music_voice_file.cpp
+  app/music_voice_files.cpp
   app/music_wires.cpp
   app/music_words.cpp
   app/native_dialogs.cpp

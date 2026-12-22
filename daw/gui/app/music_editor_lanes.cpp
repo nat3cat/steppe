@@ -5,6 +5,7 @@
 #include "music_editor.h"
 
 #include <algorithm>
+#include "music_phrase.h"
 #include "music_widgets.h"
 #include "supple/ui/popup.h"
 #include "supple/views/envelope_lane.h"
@@ -170,5 +171,41 @@ void MusicEditor::laneActions(std::vector<ui::MenuItem>& items) {
                          },
                          app_.head().autoItems.contains(*draft_.drawing)});
     }
+}
+
+void MusicEditor::midiWidgets(ui::Node& right) {
+    lanes_.onLaneMenu = [this] { midiMenu(); };
+    lanes_.onCodeLane = [this](const std::string& lane, bool on) {
+        if (!draft_.keepEdits) return;
+        if (on)
+            draft_.codeLanes.insert(lane);
+        else
+            draft_.codeLanes.erase(lane);
+        alert_.clear();
+        schedule(Clock::now());
+        if (app_.engine()) request({Action::Preview});
+    };
+    lanes_.buildMidi(right);
+}
+
+void MusicEditor::midiSelect() {
+    if (const auto* lane = lanes_.select(check_, draft_.codeLanes))
+        w_.phrase->setMidiLane(check_, lane);
+}
+
+void MusicEditor::midiDisplay(bool ready) {
+    lanes_.showMidi(check_, !draft_.env && !draft_.source.empty() && !checkedSource_.empty(), ready,
+                    draft_.keepEdits);
+}
+
+void MusicEditor::midiMenu() {
+    const auto& lanes = check_.midiLanes;
+    if (!lanes) return;
+    popup(lanes_.midiAnchor(), lanes_.menu(*lanes, [this](std::string id) {
+        if (publishing() || conflict_) return;
+        lanes_.choose(std::move(id));
+        midiSelect();
+        refresh();
+    }));
 }
 }  // namespace supple::gui

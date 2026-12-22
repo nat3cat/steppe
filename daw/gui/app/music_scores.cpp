@@ -275,44 +275,6 @@ bool MusicScores::key(const ui::KeyEvent& e) {
     return false;
 }
 
-// Navigation is silent. Pick the latest attack sounding now, or the
-// nearest attack in a rest. The engine has already mapped the item through
-// trims, loops, time stretches, audio warps and the played MIDI period.
-void MusicEditor::markPlayhead(const music_results::Check& report) {
-    if (report.at) {
-        w_.phrase->setPlayhead(report.at->sourceBeat);
-        jump(report.at->line);
-        return;
-    }
-    if (!report.sourceBeat) return;
-    const auto at = *report.sourceBeat;
-    if (at < 0) return status("The playhead is outside the score's recorded span.");
-    w_.phrase->setPlayhead(at);
-    static const std::vector<music_results::Event> none;
-    const auto& notes = report.outline ? *report.outline : none;
-    const auto& active = report.active ? *report.active : none;
-    const auto& choices = active.size() ? active : notes;
-    if (choices.empty()) return;
-    auto distance = [at](const music_results::Event& note) { return std::abs(note.beat - at); };
-    const auto& nearest =
-        *std::min_element(choices.begin(), choices.end(),
-                          [&](const auto& a, const auto& b) { return distance(a) < distance(b); });
-    const auto event = static_cast<int>(nearest.event);
-    const auto line = nearest.line;
-    const bool limited = event > static_cast<int>(notes.size()) ||
-                         (active.empty() && static_cast<std::size_t>(report.events) > notes.size());
-    if (limited && active.empty())
-        return status("The playhead is in a rest. Only the first 1,024 notes are visible.");
-    if (line > 0) jump(line, nearest.column.value_or(1));
-    if (limited) return status("This note falls outside the first 1,024 shown below the code.");
-    w_.phrase->setSelectedEvent(event);
-    if (report.kind == "audio") {
-        strike_ = {Action::Preview, event};
-        refresh();
-    }
-    if (!line) status("This note came from the piano roll.");
-}
-
 bool MusicScores::Score::eligible() const {
     return !draft && sourceState != "missing" && sourceState != "unavailable" &&
            sourceState != "self";

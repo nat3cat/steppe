@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <supple/cmd/bus.h>
+#include <supple/ui/popup.h>
 #include <supple/ui/widgets.h>
 #include <functional>
 #include <string>
@@ -17,6 +18,13 @@ inline void enable(ui::Node& node, bool on) {
     if (node.enabled == on) return;
     node.enabled = on;
     node.invalidate();
+}
+inline ui::MenuItem menuEntry(std::string text, std::function<void()> run, bool enabled = true) {
+    ui::MenuItem item;
+    item.label = std::move(text);
+    item.run = std::move(run);
+    item.enabled = enabled;
+    return item;
 }
 inline ui::Node& row(ui::Node& in, const char* id, float height, float gap = 8) {
     auto& node = in.emplace<ui::Node>(id);
