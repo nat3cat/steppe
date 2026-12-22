@@ -22,10 +22,13 @@
 #include <thread>
 #include <vector>
 
+#include "audition_player.h"
 #include "executors.h"
 #include "launch_control.h"
 #include "launch_queue.h"
+#include "metronome.h"
 #include "playback_view.h"
+#include "plugin_output_queue.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/handoff.h"
 #include "supple/base/main_thread_wake.h"
@@ -97,10 +100,10 @@ struct Engine::Impl {
     Status prepareSeek(double seconds);
     void setLoop(double startSeconds, double endSeconds, bool on);
     LoopRange loop() const { return readLoop(); }
-    void setMetronome(bool on, double gainDb);
     void playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar);
-    std::uint64_t audition(std::shared_ptr<const AuditionVoice> voice);
-    AuditionState auditionState() const;
+    detail::AuditionPlayer& audition() { return audition_; }
+    detail::Metronome& metronome() { return metronome_; }
+    detail::PluginOutputQueue& pluginOutputs() { return pluginOutputs_; }
     void takeControlMidi(std::vector<ControlMidiEvent>& out);
     std::uint64_t controlMidiDrops() const { return shared_.outputs.controlDrops_.load(); }
     std::vector<std::string> midiPorts() const {
@@ -173,7 +176,6 @@ struct Engine::Impl {
     std::vector<std::thread::native_handle_type> deadlineThreads();
     const Scheduling& scheduling() const { return control().scheduling_; }
     void service(const BackendStatus* device = nullptr);
-    PluginOutputs takePluginOutputs();
     std::vector<model::Id> takeDirtyStates();
     std::int64_t playedStream(std::uint64_t epoch) const;
     std::optional<RackLatencyInfo> rackLatencies(model::Id rack, std::uint64_t version) const;
@@ -182,10 +184,6 @@ struct Engine::Impl {
         return shared_.handoff.patchSeq_.load(std::memory_order_relaxed);
     }
     bool bridgedLive() const { return control().bridgedLive_; }
-    std::uint64_t pluginOutputDrops() const {
-        return shared_.outputs.outputDrops_.load() + control().idleOutputDrops_;
-    }
-    std::uint64_t modulationDeferred() const { return shared_.outputs.modDeferred_.load(); }
     std::map<model::Id, double> modulationOffsets() const;
     detail::LaunchControl& launcher() noexcept {
         checkOwner(Owner::Control);
@@ -228,29 +226,6 @@ struct Engine::Impl {
                            std::uint32_t midiBase) SUPPLE_RT;
     // Returns the frames rendered (fewer than asked at a loop wrap).
     // `offset`: where this part starts in the cycle (for the device MIDI).
-    // Mixes the metronome into device output: `k` frames at `out[c] + offset`
-    // that play timeline frames from `pos`. Audio thread.
-    void addClicks(const detail::Plan& p, float* const* out, std::uint32_t offset, std::int64_t pos,
-                   std::uint32_t k) SUPPLE_RT;
-    // File audition (ADR-0094): requests the main thread publishes, each an
-    // immutable voice (or a stop) with a serial; it frees those below the
-    // smallest serial the callback still reads (auditionKeep_).
-    struct AuditionRequest {
-        std::shared_ptr<const AuditionVoice> voice;  // null: a stop
-        std::uint64_t serial = 0;
-    };
-    struct AuditionPlay {
-        const AuditionVoice* voice = nullptr;
-        std::size_t position = 0;
-        std::uint64_t serial = 0;
-    };
-    static constexpr double kAuditionFadeSeconds = 0.005;
-    void mixAudition(float* const* out, std::uint32_t frames) SUPPLE_RT;
-    void reclaimAuditions();  // main thread
-    void resetAuditions();    // main thread, no callback running
-    void startClick(bool accent, double rate) SUPPLE_RT;
-    float clickSample() SUPPLE_RT;  // the sounding click's next sample (0 when none)
-    void countClicks(float* const* out, std::uint32_t k) SUPPLE_RT;
     // The device outputs from `offset` (ADR-0056): silence, or the plan's
     // output masters.
     void silence(float* const* out, std::uint32_t offset, std::uint32_t k) const SUPPLE_RT;
@@ -386,21 +361,14 @@ struct Engine::Impl {
     // the shape it needs.
     void recycleRings(std::uint64_t oldest);
     std::unique_ptr<detail::ChunkRing> takeRing(std::size_t capacity, std::uint32_t frames);
-    // `patchSequence`: read before the block was processed.
-    void publishPluginOutputs(detail::Plan& plan, bool renderer, std::uint64_t epoch,
-                              std::int64_t pos, std::int64_t stream,
-                              std::uint64_t patchSequence) SUPPLE_RT;
-
+    void publishPluginOutputs(detail::Plan& plan, Side side,
+                              const detail::PluginOutputQueue::Block& at) SUPPLE_RT {
+        if (pluginOutputs_.publish(plan, side, start_.options_.anticipative, at)) notifyMain();
+    }
     void pushControlMidi() SUPPLE_RT;
-    using OutputQueue = SpscRing<PluginOutput, 4096>;
-    // FX whose plug-in outputs were dropped, written on the audio thread:
-    // slots hold (kind + 1) << 32 | n; more than fit set droppedFxAll_.
-    static constexpr std::size_t kDroppedFx = 512;
-    void noteDroppedFx(model::Id fx) SUPPLE_RT;
     void notifyMain() SUPPLE_RT {
         if (start_.mainWake_) start_.mainWake_->notify();
     }
-    void wakeOutputConsumed() SUPPLE_RT;
     // The capacity the executors' instance lists are preallocated with
     // (ExecutorState::processing_): they never grow on the audio path.
     static constexpr std::size_t kMaxInstances = 4096;
@@ -444,12 +412,7 @@ struct Engine::Impl {
         SyncConfig syncConfig_;
         double syncScale_ = 1.0;
         std::vector<std::unique_ptr<detail::SyncRuntime>> syncRuntimes_;
-        std::uint32_t syncRuntimeIds_ = 0;                            // main thread
-        std::deque<std::unique_ptr<AuditionRequest>> auditionOwned_;  // main thread
-        std::uint64_t auditionSerial_ = 0;                            // main thread
-        std::vector<PluginOutput> idleOutputs_;                       // bounded main-thread queue
-        std::uint64_t modDeferredWarned_ = 0;  // main thread: what service() has reported
-        std::uint64_t idleOutputDrops_ = 0;
+        std::uint32_t syncRuntimeIds_ = 0;  // main thread
         bool notificationReload_ = false;
         // A reload service() wanted while an edit was deferred: the next
         // published compile carries it; a failed deferred one leaves it to
@@ -663,24 +626,13 @@ struct Engine::Impl {
         // The clip launcher's exchange (ADR-0097).
         detail::LaunchQueue launch;
 
-        // Outputs and meters: the executors push plug-in outputs, control MIDI and
-        // meter entries and count what they drop; the main thread drains them
-        // and arms the output wake. meters_ is set by start() before the
-        // backend runs.
+        // Control MIDI and meters: the callback pushes the MIDI, and counts what
+        // it drops, and the executors the meter entries; the main thread drains
+        // them. meters_ is set by start() before the backend runs.
         struct Outputs {
             std::unique_ptr<SpscRing<ControlMidiEvent, kControlRing>> controlMidi_ =
                 std::make_unique<SpscRing<ControlMidiEvent, kControlRing>>();
             std::atomic<std::uint64_t> controlDrops_{0};
-            std::unique_ptr<OutputQueue> rendererOutputs_, callbackOutputs_;
-            std::atomic<std::uint64_t> outputDrops_{0}, voiceDrops_{0};
-            std::atomic<std::uint64_t> modDeferred_{0};
-            std::array<std::atomic<std::uint64_t>, kDroppedFx> droppedFx_{};
-            std::atomic<std::uint32_t> droppedFxCount_{0};
-            std::atomic<bool> droppedFxAll_{false};
-            std::atomic<std::uint64_t> outputWakeSerial_{0}, outputWakeEpoch_{0};
-            std::atomic<std::int64_t> outputWakeAt_{INT64_MAX};
-            // The meter bank (P5.3c): created by start(), kept across plan swaps, and
-            // written by the renderer and the callback.
             std::shared_ptr<MeterBank> meters_;
         };
         Outputs outputs;
@@ -715,20 +667,7 @@ struct Engine::Impl {
         };
         Sync sync;
 
-        // File audition (ADR-0094): the main thread publishes requests; the
-        // callback reports what it plays and what it took.
-        struct Audition {
-            std::atomic<const AuditionRequest*> auditionNext_{nullptr};
-            std::atomic<std::uint64_t> auditionKeep_{0}, auditionPlaying_{0}, auditionTaken_{0};
-            std::atomic<std::int64_t> auditionPosition_{0};
-        };
-        Audition audition;
-
-        // Metronome and count-in: the main thread sets them; the callback takes
-        // them at the start of a cycle.
         struct CountIn {
-            std::atomic<bool> metroOn_{false};
-            std::atomic<float> metroGain_{0.5f};
             // Count-in (playCountIn): requested by the main thread with its play
             // request under Transport::xportSeq_ (countSeq_ changes on a
             // count-in or a pause, which cancels it), taken
@@ -795,6 +734,11 @@ struct Engine::Impl {
     };
     Shared shared_;
 
+    detail::AuditionPlayer audition_;
+    detail::Metronome metronome_;
+    detail::PluginOutputQueue pluginOutputs_;
+    detail::PlayedAlarm outputAlarm_;  // Engine::armOutputWake
+
     // The clip launcher's main-thread half (launcher()).
     const detail::PlaybackView playback_{*this};
     detail::LaunchControl launcher_{playback_, shared_.launch};
@@ -804,15 +748,6 @@ struct Engine::Impl {
         detail::SyncRuntime* syncRt_ = nullptr;  // audio thread
         std::int64_t syncDevice_ = 0;            // audio thread: device frames since start
         bool syncPlayed_ = false;                // audio thread: the previous cycle played
-        // Audio thread: the request last taken, the voice playing and the one
-        // fading out (a newer request cuts an older fade).
-        const AuditionRequest* auditionSeen_ = nullptr;
-        AuditionPlay auditionPlay_, auditionFade_;
-        std::uint32_t auditionFadeLeft_ = 0, auditionFadeFrames_ = 0;
-        // The click sounding now (audio thread only).
-        std::int64_t clickAge_ = -1, clickLength_ = 0;
-        double clickPhase_ = 0, clickStep_ = 0;
-        float clickAmp_ = 0, clickEnv_ = 0, clickDecay_ = 0;
         // One snapshot for the entire callback, including a cycle split by
         // the end of a count-in or a plan handoff.
         TransportSnapshot xport_;
@@ -820,7 +755,6 @@ struct Engine::Impl {
         std::int64_t countLeft_ = 0, countPos_ = 0;
         bool countHold_ = false;
         std::span<const MidiInputEvent> deviceMidi_;
-        std::uint64_t outputWakeSeen_ = 0;  // callback only
         // The callback: the last handoff it skipped since its adoption; kept
         // alive while the callback's own plan is (oldestInUse), reset at the
         // adoption and by start() and stop() (round 180 F2).

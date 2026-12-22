@@ -352,7 +352,8 @@ void Engine::Impl::rendererLoop(std::uint64_t seen) {
                     notifyMain();
                 }
                 releaseQuarantined(rx);
-                publishPluginOutputs(*rx.plan_, true, seen, rx.pos_, rx.stream_, patchSequence);
+                publishPluginOutputs(*rx.plan_, Side::Renderer,
+                                     {seen, rx.pos_, rx.stream_, patchSequence});
                 // An early block replaces the next regular block; repeated
                 // requests must not push its deadline ever farther ahead.
                 idleNext = now < idleNext ? now + blockTime
@@ -443,7 +444,7 @@ void Engine::Impl::rendererLoop(std::uint64_t seen) {
             notifyMain();
         }
         releaseQuarantined(rx);
-        publishPluginOutputs(*rx.plan_, true, seen, rx.pos_, rx.stream_, patchSequence);
+        publishPluginOutputs(*rx.plan_, Side::Renderer, {seen, rx.pos_, rx.stream_, patchSequence});
         auto fill = [&](detail::Chunk* c, const detail::Stereo& from) {
             if (ok) {
                 std::copy_n(from.l.begin(), n, c->l.begin());

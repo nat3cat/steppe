@@ -108,12 +108,7 @@ std::uint64_t midiPortMask(const std::vector<std::string>& ports, std::string_vi
 // --- engine --------------------------------------------------------------------------
 
 Engine::Impl::Impl(InstancePool& plugins, MediaCache& media, EngineOptions options)
-    : plugins_(plugins),
-      media_(media),
-      shared_{.outputs = {.rendererOutputs_ = std::make_unique<OutputQueue>(),
-                          .callbackOutputs_ = std::make_unique<OutputQueue>()}},
-      start_{.options_ = options} {
-    control().idleOutputs_.reserve(4096);
+    : plugins_(plugins), media_(media), start_{.options_ = options} {
     shared_.counters.deadlines_ = std::make_unique<detail::DeadlineStats>();
     callback().smoother_ = std::make_unique<detail::DeviceSmoother>();  // its curve, off RT
     start_.options_.renderBlock = std::clamp<std::uint32_t>(start_.options_.renderBlock, 64, 8192);
@@ -208,7 +203,6 @@ Status Engine::Impl::start(Backend& backend, const BackendConfig& config) {
         return Error("engine.config", "the engine needs a block size and two outputs", {},
                      "provide a positive block_size and at least two output channels");
     start_.hardwareMidi_ = std::make_unique<detail::HardwareMidiRuntime>();
-    resetAuditions();                      // the callback starts with nothing to play (ADR-0094)
     shared_.counters.deadlines_->reset();  // this run's
     shared_.shutdown.shutDown_ = false;
     shared_.shutdown.shutdownRequested_ = false;
@@ -251,9 +245,7 @@ Status Engine::Impl::start(Backend& backend, const BackendConfig& config) {
     start_.deviceInputs_ =
         std::min<std::uint32_t>(config.inputs, 64);  // the callback's copy, set before it runs
     start_.deviceOutputs_ = std::min<std::uint32_t>(config.outputs, 64);
-    shared_.outputs.outputWakeAt_.store(INT64_MAX);
-    shared_.outputs.outputWakeSerial_.fetch_add(1);
-    callback().outputWakeSeen_ = 0;
+    outputAlarm_.set(0, INT64_MAX);
     // Before any callback: nothing of an earlier run sounds or waits to be
     // smoothed (its first play is never shaped), and no miss is re-priming.
     callback().smoother_->reset(start_.options_.smoothTransport);
@@ -620,7 +612,7 @@ void Engine::Impl::stop() {
     for (ExecutorState& x : exec_) x.plan_ = nullptr;
     callback().classBase_ = nullptr;  // freed with plans_ below
     callback().syncRt_ = nullptr;     // no callback runs now
-    resetAuditions();                 // a voice playing is dropped (ADR-0094)
+    audition_.clear();
     shared_.sync.syncNext_.store(nullptr);
     shared_.sync.syncAdopted_.store(nullptr);
     control().syncRuntimes_.clear();
@@ -1076,6 +1068,13 @@ Status Engine::Impl::preparePlay() {
 
 void Engine::Impl::play() { startPlay(nullptr); }
 
+void Engine::Impl::playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar) {
+    const CountRequest count{.frames = std::max<std::int64_t>(0, frames),
+                             .beat = std::max<std::int64_t>(1, beatFrames),
+                             .bar = std::max(1, beatsPerBar)};
+    startPlay(&count);
+}
+
 void Engine::Impl::startPlay(const CountRequest* count) {
     if (const auto ready = preparePlay(); !ready) {
         control().warnings_.push_back(ready.error().toString());
@@ -1525,27 +1524,8 @@ std::vector<model::Id> Engine::Impl::takeDirtyStates() {
 }
 
 void Engine::Impl::armOutputWake(std::uint64_t epoch, std::int64_t stream) {
-    shared_.outputs.outputWakeEpoch_.store(epoch, std::memory_order_relaxed);
-    shared_.outputs.outputWakeAt_.store(stream, std::memory_order_relaxed);
-    // Paired SC operations with the callback's stream store and serial load:
-    // either it sees this arm, or our following recheck sees its consumption.
-    shared_.outputs.outputWakeSerial_.fetch_add(1);
+    outputAlarm_.set(epoch, stream);
     if (stream != INT64_MAX && playedStream(epoch) >= stream) notifyMain();
-}
-void Engine::Impl::wakeOutputConsumed() SUPPLE_RT {
-    const auto serial = shared_.outputs.outputWakeSerial_.load();
-    if (serial == callback().outputWakeSeen_) return;
-    const auto epoch = shared_.outputs.outputWakeEpoch_.load(std::memory_order_relaxed);
-    const auto target = shared_.outputs.outputWakeAt_.load(std::memory_order_relaxed);
-    if (shared_.outputs.outputWakeSerial_.load() != serial) return;  // next cycle retries
-    if (target == INT64_MAX) {
-        callback().outputWakeSeen_ = serial;
-        return;
-    }
-    if (epoch == callback().rtEpoch_ && shared_.played.rtStream_.load() >= target) {
-        callback().outputWakeSeen_ = serial;
-        notifyMain();
-    }
 }
 
 std::optional<RackLatencyInfo> Engine::Impl::rackLatencies(model::Id id,
@@ -1568,7 +1548,7 @@ void Engine::Impl::service(const BackendStatus* device) {
     // The device's period and latencies now: a JACK period or latency may
     // move while the engine runs (the backend wakes the main thread).
     if (control().backend_) takeDevice(device ? *device : control().backend_->status());
-    reclaimAuditions();  // voices the callback has moved past (ADR-0094)
+    audition_.reclaim();
     // Sync runtimes the callback has moved past (ADR-0071).
     if (const auto* adopted = shared_.sync.syncAdopted_.load(std::memory_order_acquire)) {
         const auto at = std::find_if(control().syncRuntimes_.begin(), control().syncRuntimes_.end(),
@@ -1593,14 +1573,10 @@ void Engine::Impl::service(const BackendStatus* device) {
     }
     launcher().service();
     // ADR-0096: modulation events that had to wait are reported, not lost.
-    if (const auto deferred = shared_.outputs.modDeferred_.load();
-        deferred != control().modDeferredWarned_) {
-        control().warnings_.push_back(
-            "modulation: " + std::to_string(deferred - control().modDeferredWarned_) +
-            " events waited past their grid point for room in a block "
-            "(modulation.events)");
-        control().modDeferredWarned_ = deferred;
-    }
+    if (const auto deferred = pluginOutputs_.takeModulationDeferred())
+        control().warnings_.push_back("modulation: " + std::to_string(deferred) +
+                                      " events waited past their grid point for room in a block "
+                                      "(modulation.events)");
     const auto reseek = shared_.rate.rateReseekGeneration_.load(std::memory_order_acquire);
     if (reseek != 0 && reseek != control().rateReseekServiced_) {
         control().rateReseekServiced_ = reseek;
@@ -1639,14 +1615,8 @@ void Engine::Impl::service(const BackendStatus* device) {
         std::set<host::Instance*> serviced;
         auto drainIdle = [&](host::Instance& instance, model::Id fx, std::uint64_t generation) {
             auto idle = instance.takeIdleOutputs();
-            control().idleOutputDrops_ += idle.dropped;
-            if (idle.dropped != 0) noteDroppedFx(fx);
+            pluginOutputs_.dropIdle(fx, idle.dropped);
             for (const auto& event : idle.events) {
-                if (control().idleOutputs_.size() == 4096) {
-                    ++control().idleOutputDrops_;
-                    noteDroppedFx(fx);
-                    continue;
-                }
                 PluginOutput output;
                 output.fx = fx;
                 output.planGeneration = generation;
@@ -1655,7 +1625,7 @@ void Engine::Impl::service(const BackendStatus* device) {
                 output.timelineSample = clock.sample;
                 output.event = event;
                 output.idle = true;
-                control().idleOutputs_.push_back(output);
+                pluginOutputs_.addIdle(output);
             }
         };
         for (const auto& fx : control().latest_->fx) {
@@ -1751,99 +1721,6 @@ void Engine::Impl::service(const BackendStatus* device) {
         plugins_.prune(*control().compiled_, live);
         control().prunePending_ = false;
     }
-}
-
-PluginOutputs Engine::Impl::takePluginOutputs() {
-    PluginOutputs out;
-    out.events = std::move(control().idleOutputs_);
-    control().idleOutputs_.clear();
-    control().idleOutputs_.reserve(4096);
-    for (auto* queue :
-         {shared_.outputs.rendererOutputs_.get(), shared_.outputs.callbackOutputs_.get()}) {
-        const auto count = queue->size();
-        PluginOutput event;
-        for (std::size_t i = 0; i < count && queue->pop(event); ++i) out.events.push_back(event);
-    }
-    out.dropped = pluginOutputDrops();
-    out.voiceDropped = shared_.outputs.voiceDrops_.load();
-    // A slot not yet written (a drop racing this take) or a full table: all.
-    const auto count = shared_.outputs.droppedFxCount_.exchange(0, std::memory_order_acq_rel);
-    out.droppedAll = shared_.outputs.droppedFxAll_.exchange(false, std::memory_order_acq_rel) ||
-                     count > kDroppedFx;
-    for (std::uint32_t i = 0; i < std::min<std::uint32_t>(count, kDroppedFx); ++i) {
-        const auto v = shared_.outputs.droppedFx_[i].exchange(0, std::memory_order_acq_rel);
-        if (v == 0) {
-            out.droppedAll = true;
-            continue;
-        }
-        const model::Id id{static_cast<model::Kind>((v >> 32) - 1),
-                           static_cast<std::uint32_t>(v & 0xffffffffu)};
-        if (std::find(out.droppedFx.begin(), out.droppedFx.end(), id) == out.droppedFx.end())
-            out.droppedFx.push_back(id);
-    }
-    return out;
-}
-
-void Engine::Impl::noteDroppedFx(model::Id fx) SUPPLE_RT {
-    const std::uint64_t v = (static_cast<std::uint64_t>(fx.kind) + 1) << 32 | fx.n;
-    const auto known =
-        std::min<std::uint32_t>(shared_.outputs.droppedFxCount_.load(std::memory_order_acquire),
-                                static_cast<std::uint32_t>(kDroppedFx));
-    for (std::uint32_t i = 0; i < known; ++i)
-        if (shared_.outputs.droppedFx_[i].load(std::memory_order_relaxed) == v) return;
-    const auto slot = shared_.outputs.droppedFxCount_.fetch_add(1, std::memory_order_acq_rel);
-    if (slot < kDroppedFx)
-        shared_.outputs.droppedFx_[slot].store(v, std::memory_order_release);
-    else
-        shared_.outputs.droppedFxAll_.store(true, std::memory_order_release);
-}
-
-void Engine::Impl::publishPluginOutputs(detail::Plan& p, bool renderer, std::uint64_t epoch,
-                                        std::int64_t pos, std::int64_t stream,
-                                        std::uint64_t patchSequence) SUPPLE_RT {
-    auto& queue = renderer ? *shared_.outputs.rendererOutputs_ : *shared_.outputs.callbackOutputs_;
-    bool changed = false;
-    for (auto& node : p.nodes) {
-        if (start_.options_.anticipative && node.live == renderer) continue;
-        // A MIDI send's notes or events past its prepared capacity (ADR-0067)
-        // count with the voices an instrument could not track.
-        changed |= node.midiDropped != 0;
-        shared_.outputs.voiceDrops_.fetch_add(node.midiDropped, std::memory_order_relaxed);
-        node.midiDropped = 0;
-        detail::forEachStage(node, [&](detail::Stage& st) {
-            changed |= st.voiceDropped != 0 || st.outEvents.dropped != 0;
-            shared_.outputs.voiceDrops_.fetch_add(st.voiceDropped, std::memory_order_relaxed);
-            st.voiceDropped = 0;
-            shared_.outputs.modDeferred_.fetch_add(st.modDeferred, std::memory_order_relaxed);
-            st.modDeferred = 0;
-            // The FX before its count, so a drain that sees the count can name it.
-            if (st.outEvents.dropped != 0) noteDroppedFx(st.fx);
-            shared_.outputs.outputDrops_.fetch_add(st.outEvents.dropped, std::memory_order_release);
-            for (std::size_t i = 0; i < st.outEvents.count; ++i) {
-                const auto& event = st.outEvents.storage[i];
-                // Voice ends and note/MIDI output stay on the audio path;
-                // the main thread takes parameter outputs only.
-                if (event.kind == host::OutputEvent::Kind::NoteEnd || event.midiOutput()) continue;
-                changed = true;
-                PluginOutput output;
-                output.fx = st.fx;
-                output.planGeneration = p.generation;
-                output.epoch = epoch;
-                output.patchSequence = patchSequence;
-                output.timelineSample = time::samplesAt(p.startSeconds, p.rate) +
-                                        static_cast<std::int64_t>(std::llround(p.rateSample(
-                                            pos + event.time - st.inputLatency, node.live)));
-                output.streamSample = stream + event.time;
-                output.event = event;
-                output.anticipative = renderer;
-                if (!queue.push(output)) {
-                    noteDroppedFx(st.fx);
-                    shared_.outputs.outputDrops_.fetch_add(1, std::memory_order_release);
-                }
-            }
-        });
-    }
-    if (changed) notifyMain();
 }
 
 namespace {
@@ -2056,7 +1933,8 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
                     frames == 0 ||
                         e.shared_.shutdown.shutdownRequested_.load(std::memory_order_relaxed));
             e.shared_.recording.cycleSeq_.fetch_add(1, std::memory_order_release);
-            e.wakeOutputConsumed();
+            if (e.outputAlarm_.reached(e.callback().rtEpoch_, e.shared_.played.rtStream_.load()))
+                e.notifyMain();
             if (errors != e.shared_.counters.processErrors_.load() ||
                 misses != e.shared_.counters.misses_.load() ||
                 generation != e.shared_.handoff.callbackGen_.load() ||
@@ -2201,7 +2079,10 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
     cycleTransport(in, out, frames);
     // After the project's output, before LTC (runSync) and the hardware
     // MIDI lead's delay (~InCycle), which apply to every channel.
-    mixAudition(out, frames);
+    const bool audible = start_.deviceOutputs_ >= 2 &&
+                         !shared_.shutdown.shutdownRequested_.load(std::memory_order_acquire);
+    if (audition_.mix(out, frames, start_.deviceRate_.load(std::memory_order_relaxed), audible))
+        notifyMain();
     runSync(in, out, frames, timelineBefore, epochBefore, callback().syncPlayed_);
     callback().syncDevice_ += frames;
     // The last line, after the audition and LTC and before the hardware MIDI
@@ -2231,7 +2112,9 @@ void Engine::Impl::cycleTransport(const float* const* in, float* const* out,
         callback().countHold_ = true;
         cycleBody(in, out, k, 0);
         callback().countHold_ = false;
-        countClicks(out, k);
+        metronome_.count(out, k, callback().countPos_, xport.countBeat, xport.countBar,
+                         start_.deviceRate_.load(std::memory_order_relaxed));
+        callback().countPos_ += k;
         callback().countLeft_ -= k;
         if (k < frames) {
             std::array<const float*, 64> inAt{};
@@ -2477,7 +2360,7 @@ void Engine::Impl::cycleBody(const float* const* in, float* const* out, std::uin
         // in-callback executor once kept them across a loop change while
         // playing, and across a pause and play with no block between,
         // classes C, G and H of the launch sequence test).
-        if (xport.seekSeq != cx.seekSeen_) callback().clickAge_ = -1;
+        if (xport.seekSeq != cx.seekSeen_) metronome_.silence();
         smoothCut();  // what it plays next does not continue what it played
         // (a) Where the epoch it leaves stopped being heard (ADR-0097, dated
         // 2026-11-26): everything it processed there was handed to the
@@ -2521,8 +2404,9 @@ void Engine::Impl::cycleBody(const float* const* in, float* const* out, std::uin
                 frames, false, false, &cx.processing_)) {
             start_.hardwareMidi_->collect(*plan, cx.pos_, frames, midiBase, false,
                                           callback().rtEpoch_);
-            publishPluginOutputs(*plan, false, callback().rtEpoch_, cx.pos_,
-                                 shared_.played.rtStream_.load(), patchSequence);
+            publishPluginOutputs(
+                *plan, Side::Callback,
+                {callback().rtEpoch_, cx.pos_, shared_.played.rtStream_.load(), patchSequence});
             writeDevice(*plan, out, 0, frames);
             smoothDevice(plan, out, 0, frames, 0);  // stopped: no program plays
             // Metering (P5.3c): monitored input is heard as it is produced —
@@ -2566,11 +2450,11 @@ void Engine::Impl::cycleBody(const float* const* in, float* const* out, std::uin
         }
         start_.hardwareMidi_->collect(*plan, cx.pos_, k, midiBase + done, true,
                                       callback().rtEpoch_);
-        publishPluginOutputs(*plan, false, callback().rtEpoch_, cx.pos_, meterStream,
-                             patchSequence);
+        publishPluginOutputs(*plan, Side::Callback,
+                             {callback().rtEpoch_, cx.pos_, meterStream, patchSequence});
         writeDevice(*plan, out, done, k);
         smoothDevice(plan, out, done, k, k);  // before the clicks
-        addClicks(*plan, out, done, cx.pos_, k);
+        metronome_.play(*plan, start_.options_.anticipative, out, done, cx.pos_, k);
         if (detail::Recorder* r = shared_.recording.recorder_.load()) {
             const auto timeline =
                 static_cast<std::int64_t>(std::llround(plan->rateSample(cx.pos_)));
@@ -3114,7 +2998,7 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
     // progress: the one before, until a later cycle reads it whole).
     if (const TransportSnapshot& xport = callback().xport_; xport.epoch != callback().rtEpoch_) {
         if (callback().clickSeekSeen_ != xport.seekSeq) {
-            callback().clickAge_ = -1;
+            metronome_.silence();
             callback().clickSeekSeen_ = xport.seekSeq;
         }
         smoothCut();  // what it plays next does not continue what it played
@@ -3194,7 +3078,7 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
             // What it played is program audio, the rest pre-roll or a gap.
             smoothDevice(lx.plan_, outAt.data(), 0, k, played.frames);
             if (played.first != kNothingPlayed && lx.plan_)
-                addClicks(*lx.plan_, outAt.data(), 0, played.first, played.frames);
+                metronome_.play(*lx.plan_, true, outAt.data(), 0, played.first, played.frames);
             if (lx.plan_ && played.first != kNothingPlayed)
                 pullRecordTaps(*lx.plan_, e, played.stream, played.frames);
             // Only input that went with played audio is recorded; what came
@@ -3329,7 +3213,8 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     }
     releaseQuarantined(lx);
     if (ok) start_.hardwareMidi_->collect(p, lx.pos_, k, offset, playing, callback().rtEpoch_);
-    publishPluginOutputs(p, false, callback().rtEpoch_, lx.pos_, lx.stream_, patchSequence);
+    publishPluginOutputs(p, Side::Callback,
+                         {callback().rtEpoch_, lx.pos_, lx.stream_, patchSequence});
     // Metering (P5.3c): the callback measures the live nodes it just played, at
     // the position it played them from. While the transport is stopped nothing
     // is rendered ahead, so a monitored input is heard as it is produced.
@@ -3345,7 +3230,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
         silence(out, 0, k);
         smoothDrop();
     }
-    if (playing) addClicks(p, out, 0, lx.pos_, k);
+    if (playing) metronome_.play(p, true, out, 0, lx.pos_, k);
     if (playing) {
         if (detail::Recorder* r = shared_.recording.recorder_.load()) {
             const auto timeline =

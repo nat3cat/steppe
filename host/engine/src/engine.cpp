@@ -45,14 +45,14 @@ void Engine::setLoop(double startSeconds, double endSeconds, bool on) {
     impl_->setLoop(startSeconds, endSeconds, on);
 }
 LoopRange Engine::loop() const { return impl_->loop(); }
-void Engine::setMetronome(bool on, double gainDb) { impl_->setMetronome(on, gainDb); }
+void Engine::setMetronome(bool on, double gainDb) { impl_->metronome().set(on, gainDb); }
 void Engine::playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar) {
     impl_->playCountIn(frames, beatFrames, beatsPerBar);
 }
 std::uint64_t Engine::audition(std::shared_ptr<const AuditionVoice> voice) {
-    return impl_->audition(std::move(voice));
+    return impl_->audition().play(std::move(voice));
 }
-AuditionState Engine::auditionState() const { return impl_->auditionState(); }
+AuditionState Engine::auditionState() const { return impl_->audition().state(); }
 void Engine::takeControlMidi(std::vector<ControlMidiEvent>& out) { impl_->takeControlMidi(out); }
 std::uint64_t Engine::controlMidiDrops() const { return impl_->controlMidiDrops(); }
 std::vector<std::string> Engine::midiPorts() const { return impl_->midiPorts(); }
@@ -107,7 +107,7 @@ std::vector<std::thread::native_handle_type> Engine::deadlineThreads() {
 }
 const Engine::Scheduling& Engine::scheduling() const { return impl_->scheduling(); }
 void Engine::service(const BackendStatus* device) { impl_->service(device); }
-PluginOutputs Engine::takePluginOutputs() { return impl_->takePluginOutputs(); }
+PluginOutputs Engine::takePluginOutputs() { return impl_->pluginOutputs().take(); }
 std::vector<model::Id> Engine::takeDirtyStates() { return impl_->takeDirtyStates(); }
 std::int64_t Engine::playedStream(std::uint64_t epoch) const { return impl_->playedStream(epoch); }
 std::optional<RackLatencyInfo> Engine::rackLatencies(model::Id rack, std::uint64_t version) const {
@@ -116,8 +116,10 @@ std::optional<RackLatencyInfo> Engine::rackLatencies(model::Id rack, std::uint64
 std::uint64_t Engine::planGeneration() const { return impl_->planGeneration(); }
 std::uint64_t Engine::patchSequence() const { return impl_->patchSequence(); }
 bool Engine::bridgedLive() const { return impl_->bridgedLive(); }
-std::uint64_t Engine::pluginOutputDrops() const { return impl_->pluginOutputDrops(); }
-std::uint64_t Engine::modulationDeferred() const { return impl_->modulationDeferred(); }
+std::uint64_t Engine::pluginOutputDrops() const { return impl_->pluginOutputs().dropped(); }
+std::uint64_t Engine::modulationDeferred() const {
+    return impl_->pluginOutputs().modulationDeferred();
+}
 std::map<model::Id, double> Engine::modulationOffsets() const { return impl_->modulationOffsets(); }
 Result<LaunchPlaced> Engine::launch(std::span<const LaunchRequest> requests,
                                     model::LaunchQuantize quantize) {

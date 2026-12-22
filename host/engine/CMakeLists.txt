@@ -6,6 +6,9 @@ supple_add_library(engine
   SOURCES
     src/analysis_commands.cpp
     src/app.cpp
+    src/audition_player.cpp
+    src/metronome.cpp
+    src/plugin_output_queue.cpp
     src/app/audition_player.cpp
     src/app/automation_writer.cpp
     src/app/edit_history.cpp
@@ -26,7 +29,6 @@ supple_add_library(engine
     src/app_recovery.cpp
     src/audio_args.cpp
     src/audio_quantize_command.cpp
-    src/audition.cpp
     src/audition_commands.cpp
     src/automation_item_commands.cpp
     src/automation_points.cpp
@@ -182,7 +184,6 @@ supple_add_library(engine
     src/rate_sources.cpp
     src/realtime.cpp
     src/realtime_dummy.cpp
-    src/realtime_metronome.cpp
     src/realtime_recording.cpp
     src/realtime_renderer.cpp
     src/record_commands.cpp

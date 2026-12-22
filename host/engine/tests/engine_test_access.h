@@ -35,11 +35,11 @@ struct EngineTestAccess {
         e.impl_->callback_.rtEpoch_ = epoch;
         e.impl_->shared_.played.rtStream_.store(stream);
         e.impl_->shared_.played.rtPosEpoch_.store(epoch);
-        e.impl_->wakeOutputConsumed();
+        if (e.impl_->outputAlarm_.reached(epoch, stream)) e.impl_->notifyMain();
     }
-    static std::uint64_t outputSeen(const Engine& e) { return e.impl_->callback_.outputWakeSeen_; }
+    static std::uint64_t outputSeen(const Engine& e) { return e.impl_->outputAlarm_.seen_; }
     static std::uint64_t outputSerial(const Engine& e) {
-        return e.impl_->shared_.outputs.outputWakeSerial_.load();
+        return e.impl_->outputAlarm_.serial_.load();
     }
     static void liveHooks(Engine& e, detail::LiveWorkers::Hooks hooks) {
         e.impl_->shared_.handoff.liveWorkersReady_.store(nullptr);
@@ -498,13 +498,13 @@ struct EngineTestAccess {
         p.event.kind = kind;
         p.event.paramId = param;
         p.event.value = value;
-        REQUIRE(e.impl_->shared_.outputs.callbackOutputs_->push(p));
+        REQUIRE(e.impl_->pluginOutputs_.rings_[Side::Callback]->push(p));
     }
     // The two halves of a counted, named drop, to order them as a preempted
     // callback could.
     static void countOutputDrop(Engine& e) {
-        e.impl_->shared_.outputs.outputDrops_.fetch_add(1, std::memory_order_relaxed);
+        e.impl_->pluginOutputs_.dropped_.fetch_add(1, std::memory_order_relaxed);
     }
-    static void nameOutputDrop(Engine& e, model::Id fx) { e.impl_->noteDroppedFx(fx); }
+    static void nameOutputDrop(Engine& e, model::Id fx) { e.impl_->pluginOutputs_.nameDropped(fx); }
 };
 }  // namespace supple::engine
