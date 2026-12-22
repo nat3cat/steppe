@@ -839,7 +839,7 @@ TEST_CASE("the playhead overlay moves without damaging the content") {
     if (!g.ok) return;
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
     views::ArrangeView* arrange = mount(root);
-    REQUIRE(arrange->installOverlay(root));
+    arrange->installOverlay(root);
     arrange->setFollow(views::Follow::Off);
     views::Viewport v;
     v.pixelsPerSecond = 40;
@@ -1311,7 +1311,7 @@ TEST_CASE("a selected item's outline is set off from its body by a hairline of t
     arrange->setViewport({0, 60, 0});
     arrange->setFollow(views::Follow::Off);
     root.setContent(std::move(arrange));
-    REQUIRE(view->installOverlay(root));
+    view->installOverlay(root);
     view->gestures().setSelection({o.item});
     root.damageAll();
     root.frame(false);
@@ -2370,7 +2370,7 @@ TEST_CASE("mixer curves retain their anchors in elapsed time on either side of a
     ai.points = {{0, -14}, {2, -6}};
     t.create(ai);
     const auto s = requireValue(t.commit());
-    views::EnvelopeCurve curve(s, id, views::EnvScale{}, 0, 8);
+    views::EnvelopeCurve curve(s, id, views::EnvScale{});
     CHECK(curve.valueAt(4, 0) == doctest::Approx(-18. * 7. / 27.));  // 2 s of 6 s
     CHECK(curve.valueAt(2, 0) == doctest::Approx(-10.));
     CHECK(curve.valueAt(3, 0) == doctest::Approx(-18. * .15625));
@@ -2413,7 +2413,7 @@ TEST_CASE("automation drawing samples playback boundaries without expanding loop
     auto expanded = model::effectivePoints(session, id);
     if (normalized)
         for (auto& point : expanded) point.value = scale.toNorm(point.value);
-    views::EnvelopeCurve curve(session, id, scale, 5, 12);
+    views::EnvelopeCurve curve(session, id, scale);
     for (int i = 0; i <= 160; ++i) {
         const double beat = i * 0.125;
         INFO(beat);
@@ -2425,10 +2425,10 @@ TEST_CASE("automation drawing samples playback boundaries without expanding loop
               doctest::Approx(normalized ? scale.fromNorm(value) : value));
     }
     txn.modify<model::AutomationItem>(ai, [](auto& x) { x.length = 1e9; });
-    views::EnvelopeCurve huge(txn.preview(), id, scale, 1e8, 1e8 + 2);
+    views::EnvelopeCurve huge(txn.preview(), id, scale);
     if (loop) CHECK(huge.valueAt(100000004.5, 0) == doctest::Approx(curve.valueAt(4.5, 0)));
     txn.modify<model::AutomationItem>(ai, [](auto& x) { x.sourceLength = 1e-300; });
-    views::EnvelopeCurve tiny(txn.preview(), id, scale, 1e8, 1e8 + 2);
+    views::EnvelopeCurve tiny(txn.preview(), id, scale);
     CHECK(std::isfinite(tiny.valueAt(1e8, 0)));
 }
 
@@ -2445,10 +2445,10 @@ TEST_CASE("plugin automation drawing interpolates logarithmic parameters in norm
     views::EnvScale scale;
     scale.kind = views::EnvScale::Kind::Plugin;
     scale.param = spec;
-    views::EnvelopeCurve curve(txn.preview(), id, scale, 0, 4);
+    views::EnvelopeCurve curve(txn.preview(), id, scale);
     CHECK(curve.valueAt(2, 100) == doctest::Approx(1000));
     scale.normalizedInterpolation = false;
-    views::EnvelopeCurve plain(txn.preview(), id, scale, 0, 4);
+    views::EnvelopeCurve plain(txn.preview(), id, scale);
     CHECK(plain.valueAt(2, 100) == doctest::Approx(5050));
 }
 

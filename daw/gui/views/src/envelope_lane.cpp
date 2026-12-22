@@ -199,12 +199,9 @@ double envValueAt(const model::Envelope& env, double beat, double fallback) {
     return a.value + (b.value - a.value) * model::shapeCurve(a.shape, a.tension, t);
 }
 
-EnvelopeCurve::EnvelopeCurve(const model::Session& session, model::Id envelope, EnvScale scale,
-                             double from, double to)
+EnvelopeCurve::EnvelopeCurve(const model::Session& session, model::Id envelope, EnvScale scale)
     : scale_(std::move(scale)) {
     // Index source definitions and boundary points, never expanded loop passes.
-    (void)from;
-    (void)to;
     normalized_ = scale_.kind == EnvScale::Kind::Plugin && scale_.normalizedInterpolation;
     const auto* env = session.envelopes.find(envelope);
     if (!env) return;

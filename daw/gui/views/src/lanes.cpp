@@ -556,7 +556,7 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
     // the curve, a header band (name or pool), a tick at each loop pass.
     const double visibleFrom = s.timeMap->beatAt(std::max(0.0, timeAt(bounds().x)));
     const double visibleTo = s.timeMap->beatAt(std::max(0.0, timeAt(bounds().right())));
-    const EnvelopeCurve played(s, envId, *scale, visibleFrom, visibleTo);
+    const EnvelopeCurve played(s, envId, *scale);
     drawBand([&](float x) {
         return played.valueAt(s.timeMap->beatAt(std::max(0.0, timeAt(x))), fallback);
     });

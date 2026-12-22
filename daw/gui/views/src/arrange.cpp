@@ -37,24 +37,21 @@ class Corner : public ui::Node {
 
 class Playhead : public ui::Node {
   public:
-    explicit Playhead(std::shared_ptr<ArrangeView*> alive)
-        : Node("playhead"), alive_(std::move(alive)) {}
+    explicit Playhead(const ArrangeView& view) : Node("playhead"), view_(view) {}
     // The overlay's children are arranged with their own bounds, so take the
     // parent's (the full window).
     void arrange(const ui::Canvas&, const ui::Rect&) override {
         if (parent()) setBounds(parent()->bounds());
     }
     void paint(ui::Canvas& c) override {
-        if (!*alive_) return;
-        const ArrangeView& view = **alive_;
-        if (!view.visibleInTree()) return;
-        const ui::Rect a = view.lanesRect();
+        if (!view_.visibleInTree()) return;
+        const ui::Rect a = view_.lanesRect();
         if (a.empty()) return;
-        const float x = view.playheadX();
+        const float x = view_.playheadX();
         if (x < a.x - 1 || x > a.right() + 1) return;
         const ui::Color col = c.theme().color("accent");
         const auto left = std::round(x);
-        const float y = a.y - view.rulerRows().height() + view.rulerRows().beat - 10;
+        const float y = a.y - view_.rulerRows().height() + view_.rulerRows().beat - 10;
         const auto shadow = c.theme().color("shadow").withAlpha(0.50f);
         c.fillRect({left - 1, y + 9, 1, a.bottom() - y - 9}, shadow);
         c.fillRect({left, y + 8, 1, a.bottom() - y - 8}, col);
@@ -67,7 +64,7 @@ class Playhead : public ui::Node {
     }
 
   private:
-    std::shared_ptr<ArrangeView*> alive_;
+    const ArrangeView& view_;
 };
 
 // Where the last item, region or marker ends, in seconds.
@@ -88,7 +85,6 @@ ArrangeView::ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSo
       peaks_(peaks),
       resolve_(std::move(resolve)),
       transportSource_(std::move(transport)) {
-    alive_ = std::make_shared<ArrangeView*>(this);
     gestures_ = std::make_unique<ItemGestures>(*this);
     interactive = true;
     focusable = true;
@@ -144,7 +140,7 @@ ArrangeView::ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSo
     };
 }
 
-ArrangeView::~ArrangeView() { *alive_ = nullptr; }
+ArrangeView::~ArrangeView() = default;
 
 void ArrangeView::show(const model::Session& session, const std::vector<model::Change>* changes,
                        std::uint64_t generation) {
@@ -230,7 +226,7 @@ void ArrangeView::show(const model::Session& session, const std::vector<model::C
         for (const model::Session* at : {&before, &session})
             if (const model::TrackGroup* g = at->groups.find(id))
                 tracks.insert(g->members.begin(), g->members.end());
-    tcp_->updateSession(session, tracks, envelopes, routes, !modulations.empty());
+    tcp_->updateSession(session, tracks, routes);
     for (auto id : changedObjects(before.autoItems, session.autoItems, changes)) {
         if (const auto* old = before.autoItems.find(id)) dirtyEnvelopes.insert(old->envelope);
         if (const auto* now = session.autoItems.find(id)) dirtyEnvelopes.insert(now->envelope);
@@ -503,12 +499,10 @@ void ArrangeView::applyFollow() {
     setViewport(v);
 }
 
-bool ArrangeView::installOverlay(ui::Root& root) {
-    if (overlayInstalled_) return true;
-    overlayInstalled_ = true;
-    overlay_ = root.addOverlay(std::make_unique<Playhead>(alive_));
+void ArrangeView::installOverlay(ui::Root& root) {
+    if (overlay_) return;
+    overlay_ = root.addOverlay(std::make_unique<Playhead>(*this));
     gestures_->installOverlay(root);
-    return true;
 }
 
 ui::Node& ArrangeView::tcp() { return *tcp_; }

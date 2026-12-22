@@ -63,7 +63,6 @@ class StripRenderer {
         vertices_.push_back({x, bottom, rgba});
     }
     void endRun();
-    std::size_t vertexCount() const { return vertices_.size(); }
     // Draws and clears what was added.
     void flush(const GlFrame& frame);
 

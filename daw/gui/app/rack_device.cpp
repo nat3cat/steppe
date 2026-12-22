@@ -101,7 +101,7 @@ bool RackDevice::follow() {
     bool moved = false;
     for (std::size_t g = 0; g < macros_.size(); ++g) {
         const rack::Instance* in = app_.moduleInstance(macros_[g]);
-        const bool live = in && in->readTelemetry(telemetry_[g]);
+        if (in) in->readTelemetry(telemetry_[g]);
         const bool known = in && telemetry_[g].serial > 0;
         const model::RackModule* m = s.modules.find(macros_[g]);
         for (Knob& k : knobs_) {
@@ -118,7 +118,6 @@ bool RackDevice::follow() {
             show(k, v);
             moved = true;
         }
-        (void)live;
     }
     if (moved) invalidate();
     return moved;

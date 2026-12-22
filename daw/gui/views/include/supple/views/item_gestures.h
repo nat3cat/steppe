@@ -327,7 +327,6 @@ class ItemGestures {
     std::vector<model::Id> selection_;
     std::unique_ptr<DragTool> tool_;
     ui::Root::OverlayHandle overlay_;
-    std::shared_ptr<ItemGestures*> alive_;  // the overlay's ghost checks it
     struct Clip {
         std::uint64_t generation = 0, version = 0;
         std::shared_ptr<const model::Session> pin;

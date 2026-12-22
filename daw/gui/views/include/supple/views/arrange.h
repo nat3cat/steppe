@@ -169,7 +169,7 @@ class ArrangeView : public ui::Node {
     bool punchEnabled() const { return transport_.punchEnabled; }
     double punchStart() const { return transport_.punchStart; }
     double punchEnd() const { return transport_.punchEnd; }
-    bool installOverlay(ui::Root& root);  // the playhead node; false if none
+    void installOverlay(ui::Root& root);  // the playhead, over the whole window
     // Modulation telemetry (ADR-0096), each pass: the modulated controls' live
     // values and the lanes' live dot at the playhead follow.
     void setModulationOffsets(std::map<model::Id, double> offsets);
@@ -185,13 +185,11 @@ class ArrangeView : public ui::Node {
     // The chord row (gui.md §4.3): shown while the project has a chord, unless
     // View > Chords chose (`shown`, saved in the UI file); nullopt: that rule.
     void setChordRow(std::optional<bool> shown);
-    std::optional<bool> chordRowChoice() const { return chordRowChoice_; }
     bool chordRowShown() const { return rulerRows_.chord > 0; }
     // The clip launcher pane (gui.md §4.15): shown while View > Clip launcher
     // chose it (`shown`, saved in the UI file) or, with no choice, while the
     // project has scenes.
     void setLauncherShown(std::optional<bool> shown);
-    std::optional<bool> launcherChoice() const { return launcherChoice_; }
     // How scenes are laid on the timeline (the scene menu's checks; saved in
     // the layout's "clips" object).
     const SceneLaying& sceneLaying() const { return sceneLaying_; }
@@ -369,8 +367,6 @@ class ArrangeView : public ui::Node {
     ui::EdgeScrollClock edgeClock_;  // the time poll steps the edge scroll by
     bool dragging() const;           // held_ is still in hand
     ui::Root::OverlayHandle overlay_;
-    std::shared_ptr<ArrangeView*> alive_;
-    bool overlayInstalled_ = false;
 };
 
 }  // namespace supple::views

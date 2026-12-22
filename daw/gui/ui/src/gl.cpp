@@ -33,13 +33,9 @@ Result<unsigned> compile(GLenum type, std::string_view source) {
 // Grows (never shrinks) a stream buffer and uploads `bytes` into it.
 void upload(GLuint vbo, std::size_t& capacity, const void* data, std::size_t bytes) {
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    if (bytes > capacity) {
-        capacity = std::max(bytes, capacity * 2);
-        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(capacity), nullptr, GL_STREAM_DRAW);
-    } else {
-        // Orphan the old storage so the driver need not wait for the last draw.
-        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(capacity), nullptr, GL_STREAM_DRAW);
-    }
+    if (bytes > capacity) capacity = std::max(bytes, capacity * 2);
+    // New storage each time, so the driver need not wait for the last draw.
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(capacity), nullptr, GL_STREAM_DRAW);
     glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(bytes), data);
 }
 

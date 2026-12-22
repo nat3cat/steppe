@@ -138,8 +138,7 @@ double targetValue(const model::Session& session, const model::EnvTarget& target
 // Samples visible automation directly, without expanding repeated source points.
 class EnvelopeCurve {
   public:
-    EnvelopeCurve(const model::Session& session, model::Id envelope, EnvScale scale, double from,
-                  double to);
+    EnvelopeCurve(const model::Session& session, model::Id envelope, EnvScale scale);
     double valueAt(double beat, double fallback) const;
 
   private:

@@ -94,14 +94,12 @@ class TcpPanel::OutButton : public ui::Button {
 
 class TcpPanel::SendGhost : public ui::Node {
   public:
-    explicit SendGhost(std::shared_ptr<TcpPanel*> alive)
-        : Node("tcp.send-ghost"), alive_(std::move(alive)) {}
+    explicit SendGhost(const TcpPanel& panel) : Node("tcp.send-ghost"), panel_(panel) {}
     void arrange(const ui::Canvas&, const ui::Rect&) override {
         if (parent()) setBounds(parent()->bounds());
     }
     void paint(ui::Canvas& c) override {
-        if (!*alive_) return;
-        const auto& panel = **alive_;
+        const TcpPanel& panel = panel_;
         if (!panel.sendFrom_ || !panel.sendMoved_) return;
         const auto colour = c.theme().color("focus");
         if (const auto row = panel.sendTargetAt(panel.sendPointer_)) {
@@ -120,7 +118,7 @@ class TcpPanel::SendGhost : public ui::Node {
     }
 
   private:
-    std::shared_ptr<TcpPanel*> alive_;
+    const TcpPanel& panel_;
 };
 
 // One strip's controls. Rows are pooled: a row is bound to a track and
@@ -813,7 +811,6 @@ class RowsHost : public ui::Node {
 TcpPanel::TcpPanel(const TrackLayout& rowLayout, const Viewport& view)
     : Node("tcp", ui::Role::List), layout_(rowLayout), view_(view) {
     clipsChildren = true;
-    alive_ = std::make_shared<TcpPanel*>(this);
     interactive = true;  // its empty space takes a double-click
     rowsHost_ = &emplace<RowsHost>();
 }
@@ -837,7 +834,6 @@ void TcpPanel::openAddMenu(const ui::Rect& anchor, ui::Placement placement) {
 }
 
 TcpPanel::~TcpPanel() {
-    *alive_ = nullptr;
     // The app's meter feed must not keep pointers to nodes that are going away.
     if (cb_.meterHidden)
         for (Row* row : rows_)
@@ -877,7 +873,7 @@ bool TcpPanel::sendPointer(const ui::PointerEvent& e, const model::Id& from,
         sendPress_ = sendPointer_ = e.pos;
         sendMoved_ = false;
         if (root() && !sendOverlay_) {
-            sendOverlayHandle_ = root()->addOverlay(std::make_unique<SendGhost>(alive_));
+            sendOverlayHandle_ = root()->addOverlay(std::make_unique<SendGhost>(*this));
             sendOverlay_ = true;
         }
         return true;
@@ -908,14 +904,12 @@ bool TcpPanel::sendPointer(const ui::PointerEvent& e, const model::Id& from,
 // A line between rows where the dragged track would land.
 class TcpPanel::ReorderGhost : public ui::Node {
   public:
-    explicit ReorderGhost(std::shared_ptr<TcpPanel*> alive)
-        : Node("tcp.reorder-ghost"), alive_(std::move(alive)) {}
+    explicit ReorderGhost(const TcpPanel& panel) : Node("tcp.reorder-ghost"), panel_(panel) {}
     void arrange(const ui::Canvas&, const ui::Rect&) override {
         if (parent()) setBounds(parent()->bounds());
     }
     void paint(ui::Canvas& c) override {
-        if (!*alive_) return;
-        const auto& panel = **alive_;
+        const TcpPanel& panel = panel_;
         if (!panel.reorder_ || !panel.reorder_->moved || panel.reorder_->moves.empty()) return;
         const ui::Rect tcp = panel.bounds();
         const float y = panel.reorder_->markerY;
@@ -926,7 +920,7 @@ class TcpPanel::ReorderGhost : public ui::Node {
     }
 
   private:
-    std::shared_ptr<TcpPanel*> alive_;
+    const TcpPanel& panel_;
 };
 
 void TcpPanel::beginReorder(const model::Id& track, ui::Point press) {
@@ -941,7 +935,7 @@ void TcpPanel::moveReorder(ui::Point p) {
         if (std::hypot(p.x - reorder_->press.x, p.y - reorder_->press.y) < 4) return;
         reorder_->moved = true;
         if (root())
-            reorderOverlayHandle_ = root()->addOverlay(std::make_unique<ReorderGhost>(alive_));
+            reorderOverlayHandle_ = root()->addOverlay(std::make_unique<ReorderGhost>(*this));
     }
     updateReorder(p);
     invalidate();
@@ -1227,8 +1221,7 @@ void TcpPanel::setSession(const model::Session& session) {
 }
 
 void TcpPanel::updateSession(const model::Session& session, const std::set<model::Id>& tracks,
-                             const std::set<model::Id>& envelopes,
-                             const std::set<model::Id>& routes, bool modulations) {
+                             const std::set<model::Id>& routes) {
     session_ = session;
     for (auto* row : rows_) {
         if (!row->visible || !row->bound()) continue;
@@ -1242,8 +1235,6 @@ void TcpPanel::updateSession(const model::Session& session, const std::set<model
     // Every shown lane header: its title names effects, sends and groups that
     // may have been renamed, and its "mod" follows the routes. A refresh that
     // changes nothing redraws nothing.
-    (void)envelopes;
-    (void)modulations;
     for (auto* row : envRows_)
         if (row->visible && row->bound()) row->refresh(session_);
 }

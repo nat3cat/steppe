@@ -107,11 +107,8 @@ class TcpPanel : public ui::Node {
     // Values come from this session snapshot; the rows are rebound.
     void setSession(const model::Session& session);
     // Geometry stayed fixed: refresh only affected controls without rebinding.
-    // `modulations`: some route changed; the lanes' "mod" cells are refreshed
-    // (the tracks of the routes' targets are in `tracks`).
     void updateSession(const model::Session& session, const std::set<model::Id>& tracks,
-                       const std::set<model::Id>& envelopes, const std::set<model::Id>& routes,
-                       bool modulations = false);
+                       const std::set<model::Id>& routes);
     void refresh();  // values only (after a bus edit)
     // The modulated controls only, with the layout's live offsets (each pass
     // while they change).
@@ -191,7 +188,6 @@ class TcpPanel : public ui::Node {
     ui::Root::OverlayHandle sendOverlayHandle_;
     std::optional<Reorder> reorder_;
     ui::Root::OverlayHandle reorderOverlayHandle_;
-    std::shared_ptr<TcpPanel*> alive_;
 };
 
 }  // namespace supple::views

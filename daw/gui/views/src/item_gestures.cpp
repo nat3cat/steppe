@@ -82,13 +82,11 @@ constexpr float kHandle = 9;  // the fade handles' square at the top corners
 // so a drag never damages the cached content.
 class Ghost : public ui::Node {
   public:
-    explicit Ghost(std::shared_ptr<ItemGestures*> alive)
-        : Node("arrange.ghost"), alive_(std::move(alive)) {
+    explicit Ghost(const ItemGestures& gestures) : Node("arrange.ghost"), gestures_(gestures) {
         setBounds({0, 0, 1e6f, 1e6f});
     }
     void paint(ui::Canvas& c) override {
-        if (!*alive_) return;  // the view went first (the root outlives it)
-        const ItemGestures& g = **alive_;
+        const ItemGestures& g = gestures_;
         const ArrangeView& v = g.view();
         if (!v.visibleInTree()) return;  // the overlay outlives the visible arrangement tab
         const model::Session& s = v.session();
@@ -156,20 +154,17 @@ class Ghost : public ui::Node {
     }
 
   private:
-    std::shared_ptr<ItemGestures*> alive_;
+    const ItemGestures& gestures_;
 };
 
 }  // namespace
 
-ItemGestures::ItemGestures(ArrangeView& view)
-    : view_(view), alive_(std::make_shared<ItemGestures*>(this)) {}
-
-// The registration releases the ghost; its token also covers deferred deletion.
-ItemGestures::~ItemGestures() { *alive_ = nullptr; }
+ItemGestures::ItemGestures(ArrangeView& view) : view_(view) {}
+ItemGestures::~ItemGestures() = default;
 
 void ItemGestures::installOverlay(ui::Root& root) {
     root_ = &root;
-    if (!overlay_) overlay_ = root.addOverlay(std::make_unique<Ghost>(alive_));
+    if (!overlay_) overlay_ = root.addOverlay(std::make_unique<Ghost>(*this));
 }
 
 void ItemGestures::showSceneGhost(std::optional<SceneGhost> ghost) {

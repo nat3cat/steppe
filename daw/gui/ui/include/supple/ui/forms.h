@@ -71,8 +71,7 @@ class EditableDropdown : public Node {
     EditableDropdown(std::string id, std::vector<Choice> suggestions, std::string text = {},
                      std::string placeholder = {});
     std::function<void(const std::string& text)> onChange;  // edits and picks
-    void setSuggestions(std::vector<Choice> suggestions);
-    void setText(const std::string& text);  // no callback
+    void setText(const std::string& text);                  // no callback
     void setPlaceholder(std::string placeholder);
     const std::string& text() const;
     TextField& field() { return *field_; }

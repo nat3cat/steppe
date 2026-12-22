@@ -184,9 +184,6 @@ EditableDropdown::EditableDropdown(std::string id, std::vector<Choice> suggestio
     button_->layout.height = SizeRule::fixed(26);
 }
 
-void EditableDropdown::setSuggestions(std::vector<Choice> suggestions) {
-    suggestions_ = std::move(suggestions);
-}
 void EditableDropdown::setText(const std::string& text) {
     if (text != field_->text()) field_->setText(text);
 }

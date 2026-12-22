@@ -428,7 +428,6 @@ const char* importArg(const std::filesystem::path& file) {
 
 Status ItemGestures::drop(const std::vector<std::filesystem::path>& files, ui::Point at) {
     if (files.empty() || !run) return {};
-    const model::Session& s = view_.session();
     const double position =
         view_.lanesRect().contains(at) ? std::max(0.0, snap(beatAtX(at.x), false)) : 0.0;
     const auto row = view_.rowAt(at.y);
@@ -448,7 +447,6 @@ Status ItemGestures::drop(const std::vector<std::filesystem::path>& files, ui::P
         item[importArg(files[i])] = files[i].string();
         steps.push_back({"item.add", std::move(item)});
     }
-    (void)s;
     auto r = run(files.size() == 1 ? "Drop file" : "Drop files", steps);
     if (!r) return std::move(r).error();
     return {};
