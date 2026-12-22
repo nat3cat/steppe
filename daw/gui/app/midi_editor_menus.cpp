@@ -172,8 +172,8 @@ void MidiEditor::openPassMenu() {
     for (int k = 0; k < state_.passes; ++k) {
         std::string text = "Pass " + std::to_string(k + 1);
         const auto i = static_cast<std::size_t>(k);
-        if (i < passStarts_.size() && passStarts_[i] >= 0)
-            text += " \u00b7 bar " + std::to_string(map.barBeat(passStarts_[i]).bar);
+        if (i < state_.passStarts.size() && state_.passStarts[i] >= 0)
+            text += " \u00b7 bar " + std::to_string(map.barBeat(state_.passStarts[i]).bar);
         items.push_back({std::move(text), "", [this, k] {
                              state_.pass = k;
                              (void)reload();

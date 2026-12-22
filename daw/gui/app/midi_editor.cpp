@@ -1,44 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "midi_editor.h"
-#include "clip_context_edit.h"
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+#include <string>
+#include <utility>
+
 #include "midi_editor_internal.h"
 #include "midi_event_list.h"
 #include "panel_grip.h"
 #include "panel_height.h"
-#include "param_menu.h"
 #include "plugin_scales.h"
 #include "supple/engine/music.h"
-#include "supple/harmony/harmony.h"
-#include "supple/ui/shortcut.h"
-#include "take_follow.h"
-#include "workspace.h"
-
-#include <algorithm>
-#include <cmath>
-#include <cstdio>
-#include <limits>
-
 #include "supple/model/context.h"
-#include "supple/model/follow.h"
-#include "supple/model/schemas.h"
-#include "supple/model/source_mapping.h"
-#include "supple/notation/notation.h"
-#include "supple/peaks/peaks.h"
 #include "supple/ui/controls.h"
-#include "supple/ui/gl.h"
-#include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/text_area.h"
-#include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
-#include "supple/views/chord_field.h"
-#include "supple/views/follow_words.h"
-#include "supple/views/item_body.h"
 #include "supple/views/lanes.h"
 #include "supple/views/launcher.h"
 #include "supple/views/mouse_map.h"
-#include "supple/views/object_name.h"
+#include "workspace.h"
 
 namespace supple::gui {
 
@@ -597,84 +581,6 @@ void MidiEditor::scrollPitch(float wheel) {
     if (keys_) keys_->invalidate();
 }
 
-// A clip's take lanes, in its unit (beats, or seconds for an audio clip);
-// an item's are on the timeline.
-void MidiEditor::collectEnvLanes(const MidiOwner& owner) {
-    state_.envLanes.clear();
-    if (owner.clip && owner.clip->activeTake) {
-        const model::Session& head = app_.head();
-        const model::Id takeId = *owner.clip->activeTake;
-        std::vector<std::pair<std::pair<int, std::uint32_t>, RollEnvLane>> lanes;
-        for (const auto& e : head.envelopes) {
-            const model::Envelope& env = *e.value;
-            if (!env.visible) continue;
-            int order = 0;
-            std::optional<views::EnvScale> scale;
-            if (env.target.object == takeId) {
-                scale = views::envScale(env);
-                order = views::envOrder(env);
-            } else if (env.target.object.kind == model::Kind::Fx) {
-                const auto at = std::find(owner.take->chain.begin(), owner.take->chain.end(),
-                                          env.target.object);
-                if (at == owner.take->chain.end()) continue;
-                scale = (*scales_)(env);
-                order = 100 + static_cast<int>(at - owner.take->chain.begin());
-            }
-            if (!scale) continue;
-            RollEnvLane lane;
-            lane.env = e.id;
-            lane.target = env.target;
-            lane.envelope = env;
-            lane.scale = *scale;
-            lane.fallback = views::targetValue(head, env.target, *scale);
-            lane.title = env.target.object == takeId ? views::envTitle(env) + " (take)"
-                                                     : views::envTitle(env, head, &*scale);
-            lanes.push_back({{order, e.id.n}, std::move(lane)});
-        }
-        // A take FX parameter a route shows without an envelope (ADR-0096
-        // M5): its value and the band, after the FX's envelopes. A hidden
-        // envelope on it gives the lane its curve, as on the timeline.
-        std::set<std::pair<model::Id, std::string>> laned;
-        for (const auto& l : lanes)
-            laned.emplace(l.second.envelope.target.object, l.second.envelope.target.param);
-        for (const auto& m : head.modulations) {
-            const model::EnvTarget& target = m.value->target;
-            if (!m.value->lane || target.object.kind != model::Kind::Fx ||
-                laned.contains({target.object, target.param}))
-                continue;
-            const auto at =
-                std::find(owner.take->chain.begin(), owner.take->chain.end(), target.object);
-            if (at == owner.take->chain.end()) continue;
-            laned.emplace(target.object, target.param);
-            const model::Envelope* hidden = nullptr;
-            model::Id hiddenId;
-            for (const auto& e : head.envelopes)
-                if (e.value->target == target) {
-                    hidden = e.value.get();
-                    hiddenId = e.id;
-                }
-            model::Envelope probe;
-            probe.target = target;
-            const auto scale = (*scales_)(hidden ? *hidden : probe);
-            if (!scale) continue;
-            RollEnvLane lane;
-            lane.modOnly = !hidden;
-            lane.target = target;
-            lane.env = hiddenId;
-            lane.envelope = hidden ? *hidden : probe;
-            lane.scale = *scale;
-            lane.fallback = views::targetValue(head, target, *scale);
-            lane.title = views::envTitle(lane.envelope, head, &*scale);
-            lanes.push_back({{100 + static_cast<int>(at - owner.take->chain.begin()),
-                              hidden ? hiddenId.n : std::numeric_limits<std::uint32_t>::max()},
-                             std::move(lane)});
-        }
-        std::sort(lanes.begin(), lanes.end(),
-                  [](const auto& x, const auto& y) { return x.first < y.first; });
-        for (auto& l : lanes) state_.envLanes.push_back(std::move(l.second));
-    }
-}
-
 const model::Session& MidiEditor::head() const { return app_.head(); }
 
 const views::UnipolarSource& MidiEditor::unipolarSource() const {
@@ -682,534 +588,82 @@ const views::UnipolarSource& MidiEditor::unipolarSource() const {
     return unipolar_ ? *unipolar_ : none;
 }
 
-namespace {
-
-RollState::ChordMark chordMarkOf(double beat, const model::ContextPoint& p) {
-    const bool known = p.symbol.empty() || model::parseChordPoint(p).has_value();
-    return {beat, p.symbol + (known ? "" : "?"), known};
-}
-
-// A take's own context on the roll's axis (gui.md §4.7): its points at roll
-// beats (item time, the content's first pass) in [lo, hi), each at every
-// repeat of its context beat, and the key and chord holding at lo carried in
-// there; as project beats (itemPosition + roll beat), as the strip and keyAt
-// read them. A note at roll beat t starts at unwrapped source beat
-// start_offset + t × playrate, whose context beat is the phase plus that
-// (model::contextBeatOf), so a point at context beat c falls at
-// (c + k × period − phase − start_offset) / playrate.
-void takeContextMarks(const model::Take& take, double itemPosition, double lo, double hi,
-                      std::vector<RollState::ChordMark>& chords,
-                      std::vector<RollState::KeySpan>& keys) {
-    const double rate = take.playrate > 0 ? take.playrate : 1.0;
-    struct Mark {
-        double at;
-        const model::ContextPoint* point;
-    };
-    std::vector<Mark> marks;
-    for (const model::ContextPoint& p : take.context) {
-        const double base = (p.beat - take.contextPhase - take.startOffset) / rate;
-        if (!take.contextPeriod || !(*take.contextPeriod > 0)) {
-            if (base >= lo && base < hi) marks.push_back({base, &p});
-            continue;
-        }
-        const double step = *take.contextPeriod / rate;
-        std::size_t n = 0;
-        for (double t = base + std::ceil((lo - base) / step) * step; t < hi && n < 4096;
-             t += step, ++n)
-            marks.push_back({t, &p});
-    }
-    std::stable_sort(marks.begin(), marks.end(),
-                     [](const Mark& a, const Mark& b) { return a.at < b.at; });
-    // What holds at lo is carried in there; a mark that repeats the point
-    // already holding (the first point, which holds before itself) adds no
-    // cell, so it is drawn once, from the left.
-    const double from = model::contextBeatOf(take, take.startOffset + lo * rate);
-    const model::ContextPoint* lastKey = model::contextKeyPointAt(take.context, from);
-    const model::ContextPoint* lastChord = model::contextChordPointAt(take.context, from);
-    if (lastKey) keys.push_back({itemPosition + lo, model::parseKey(*lastKey)});
-    if (lastChord) chords.push_back(chordMarkOf(itemPosition + lo, *lastChord));
-    std::vector<std::pair<double, std::string>> keyChanges;
-    for (const Mark& m : marks) {
-        if (m.point->type == model::ContextType::Key) {
-            if (m.point == lastKey) continue;
-            lastKey = m.point;
-            keys.push_back({itemPosition + m.at, model::parseKey(*m.point)});
-            keyChanges.emplace_back(itemPosition + m.at, model::keyWords(*m.point));
-        } else {
-            if (m.point == lastChord) continue;
-            lastChord = m.point;
-            chords.push_back(chordMarkOf(itemPosition + m.at, *m.point));
-        }
-    }
-    // Each key change after the one holding at lo is named in the row (gui.md
-    // §4.7): on the cell of a chord at the same beat, else on a cell of its
-    // own over the chord holding there.
-    const std::vector<RollState::ChordMark> plain = chords;  // the chords alone, unnamed
-    for (const auto& [beat, words] : keyChanges) {
-        auto at = std::find_if(chords.begin(), chords.end(), [&](const RollState::ChordMark& c) {
-            return c.beat >= beat - model::kPlaceSlack;
-        });
-        if (at != chords.end() && at->beat <= beat + model::kPlaceSlack) {
-            at->keyPrefix = at->text.empty() ? words.size() : words.size() + 2;
-            at->text = at->text.empty() ? words : words + ": " + at->text;
-            continue;
-        }
-        RollState::ChordMark own{beat, words, true, true};
-        const auto holding = std::find_if(
-            plain.rbegin(), plain.rend(),
-            [&](const RollState::ChordMark& c) { return c.beat < beat - model::kPlaceSlack; });
-        if (holding != plain.rend()) {
-            if (!holding->text.empty()) own.text += ": " + holding->text;
-            own.known = holding->known;
-        }
-        chords.insert(at, std::move(own));
-    }
-}
-
-}  // namespace
-
 Status MidiEditor::reload() {
-    const auto owner = midiOwner(app_.head(), state_.item);
-    if (!owner) return Error("gui.midi", "no MIDI source", "/item");
-    state_.frameShift = rollFrameShift(*owner);
-    if (owner->audio) {
-        // An audio clip neither follows nor has a written view.
-        state_.following = false;
-        state_.sounds.clear();
-        state_.soundsAt = nullptr;
-        state_.writtenKeyAt = nullptr;
-        state_.writtenPlace = nullptr;
-        state_.songPlace = nullptr;
-        state_.otherChords.clear();
-        state_.rowLabel.clear();
-        state_.otherLabel.clear();
-        if (writtenButton_) writtenButton_->visible = false;
-        if (passButton_) passButton_->visible = false;
-        return reloadAudio();
+    const model::Session& head = app_.head();
+    const auto owner = midiOwner(head, state_.item);
+    auto model =
+        loadRoll(head, state_.item,
+                 {.ccNumber = state_.ccNumber,
+                  .written = state_.written,
+                  .pass = state_.pass,
+                  .mediaDir = app_.mediaDir(),
+                  .pluginScale = [this](const model::Envelope& e) { return (*scales_)(e); }});
+    if (!model) return std::move(model).error();
+    json::Value played;
+    if (!model->audio) {
+        auto args = json::Value::object({{"item", state_.item}, {"knobs", true}});
+        auto r = dispatcher_.execute({"midi.notes", std::move(args), kOrigin});
+        if (!r) return std::move(r).error();
+        played = std::move(*r);
     }
-    auto args = json::Value::object({{"item", state_.item}, {"knobs", true}});
-    auto r = dispatcher_.execute({"midi.notes", std::move(args), kOrigin});
-    if (!r) return std::move(r).error();
-    // A reload replaces note indices and CC data; an old preview cannot be
-    // committed against the new sequence (including undo and item switches).
+    // A reload replaces note indices and CC data: an old preview cannot be
+    // committed against the new sequence.
     state_.cancelGesture();
-    state_.audio = false;
-    state_.wave.reset();
-    const model::Take* take = owner->take;
-    const model::MidiSource* source = owner->source;
-    // A clip sits at beat 0 for the roll: its bars count from its start.
-    state_.clip = owner->clip != nullptr;
-    state_.itemPosition = owner->item ? model::itemSpan(app_.head(), *owner->item).startBeat : 0.0;
-    state_.itemLength =
-        owner->item ? model::itemLengthBeats(app_.head(), *owner->item) : owner->clip->length;
-    const double rate = take->playrate > 0 ? take->playrate : 1.0;
-    std::vector<RollNote> previous;
-    if (laneOwner_ == state_.item && projectGeneration_ == app_.projectGeneration())
-        previous.swap(state_.notes);
-    if (turnLane_) static_cast<TurnLane*>(turnLane_)->forgetClick();
-    state_.notes.clear();
-    state_.notes.reserve(source->sequence.notes.size());
-    state_.turnedNotes = 0;
-    for (const auto& n : source->sequence.notes) {
-        RollNote note;
-        note.pitch = n.pitch;
-        note.start =
-            (static_cast<double>(n.start) / source->sequence.ppq - take->startOffset) / rate +
-            state_.frameShift;
-        note.length = static_cast<double>(n.length) / (source->sequence.ppq * rate);
-        note.velocity = n.velocity;
-        note.channel = n.channel + 1;
-        if (!n.turns.empty()) {
-            note.turns = std::make_shared<const std::vector<midi::Turn>>(n.turns);
-            ++state_.turnedNotes;
-        }
-        note.releaseVelocity = n.offVelocity;
-        state_.notes.push_back(std::move(note));
-    }
-    placeTurnHandles(previous, state_.notes);
-    collectKnobs(*r);
-    applyMode();
+    const bool same = laneOwner_ == state_.item && projectGeneration_ == app_.projectGeneration();
+    placeTurnHandles(same ? state_.notes : std::vector<RollNote>{}, model->notes);
+    static_cast<RollModel&>(state_) = std::move(*model);
     std::erase_if(state_.selected, [&](std::size_t i) { return i >= state_.notes.size(); });
-    // A following take (ADR-0098 amended, gui.md §4.7): what each note sounds
-    // as, from model::soundingNotes as the engine compiles it, in the pass
-    // shown; and a reading for previews and the pencil (model::placeAt). A
-    // clip has no place: its roll is as written.
-    state_.following = false;
-    state_.sounds.clear();
-    state_.soundsAt = nullptr;
-    state_.writtenKeyAt = nullptr;
-    state_.passes = 1;
-    {
-        // The places notes are named by, as midi.get names them (ADR-0100):
-        // an item's written note at its unwrapped source beat (the roll's
-        // beat less frameShift, through the offset and playrate), a clip's
-        // where it first sounds (ClipContextAxis, as midi.edit), and a heard
-        // note at its song beat.
-        const auto ownerId = model::Id::parse(state_.item);
-        const auto takeId = owner->item ? owner->item->activeTake : owner->clip->activeTake;
-        if (ownerId && takeId) {
-            state_.writtenPlace = [this, id = *ownerId, takeId = *takeId, clip = state_.clip,
-                                   start = state_.itemPosition, shift = state_.frameShift,
-                                   offset = take->startOffset,
-                                   rate](double rollBeat) -> harmony::Place {
-                const model::Session& s = app_.head();
-                const model::Take* t = s.takes.find(takeId);
-                if (!t) return {};
-                if (clip) {
-                    const model::Clip* c = s.clips.find(id);
-                    if (!c) return {};
-                    return model::clipNamePlace(*c, clipContextAxis(*c).contextBeat(rollBeat));
-                }
-                return model::writtenNamePlace(s, *t, start, offset + (rollBeat - shift) * rate);
-            };
-        } else {
-            state_.writtenPlace = nullptr;
-        }
-        state_.songPlace = nullptr;
-        if (owner->item)
-            state_.songPlace = [this](double songBeat) {
-                return model::songNamePlace(app_.head(), songBeat);
-            };
-    }
-    state_.passShift = 0;
-    state_.passesDiffer = false;
-    const auto itemId = owner->item ? model::Id::parse(state_.item) : std::nullopt;
-    if (itemId && take->follow != model::ClipFollow::None) {
-        state_.following = true;
-        const model::Session& head = app_.head();
-        const auto heard = model::soundingNotes(head, *itemId, state_.itemPosition,
-                                                state_.itemPosition + state_.itemLength);
-        int last = 0;
-        std::vector<int> first(state_.notes.size(), -1);
-        for (const model::SoundingNote& o : heard) {
-            last = std::max(last, static_cast<int>(o.pass));
-            if (o.pass < 0 || o.note >= first.size()) continue;
-            int& f = first[o.note];
-            if (f < 0)
-                f = o.sounds.pitch;
-            else if (f != o.sounds.pitch)
-                state_.passesDiffer = true;
-        }
-        state_.passes = last + 1;
-        state_.pass = std::clamp(state_.pass, 0, state_.passes - 1);
-        state_.sounds.assign(state_.notes.size(), {});
-        // Every occurrence in a pass has the same shift (the pass's whole
-        // loop lengths over the playrate), a chased note's too: its song beat
-        // is where its start would have sounded. So a pass whose heard notes
-        // all lie before the take's offset still gives the pass's shift.
-        bool shiftSet = false;
-        for (const model::SoundingNote& o : heard) {
-            if (o.pass != state_.pass || o.note >= state_.sounds.size()) continue;
-            const double shift = o.songBeat - (state_.itemPosition + state_.notes[o.note].start);
-            state_.sounds[o.note] = {o.sounds.pitch, shift};
-            if (!shiftSet) {
-                state_.passShift = shift;
-                shiftSet = true;
-            }
-        }
-        // A note not heard in this pass (before the item's start, past its
-        // end): what it would sound as there, by the place rule past the
-        // edges (model::notePlace at its unwrapped source beat, then
-        // soundingKey), not its written pitch.
-        for (std::size_t i = 0; i < state_.notes.size(); ++i) {
-            if (state_.sounds[i].pitch >= 0) continue;
-            const RollNote& n = state_.notes[i];
-            const model::NotePlace place =
-                model::notePlace(*take, state_.itemPosition,
-                                 take->startOffset + (n.start + state_.passShift) * rate);
-            // Before the song's start no item can sound, and the song has no
-            // key there: its context at beat 0 is read, as its first point
-            // holds before itself.
-            const harmony::Followed f = model::soundingKey(
-                take->context, take->follow, *head.contextView, place.contextBeat,
-                std::max(0.0, place.songBeat), n.channel - 1, n.pitch);
-            state_.sounds[i] = {f.pitch, state_.passShift, false};
-        }
-        state_.soundsAt = [this, id = *itemId](int pitch, int channel, double beat) {
-            const auto place = model::placeAt(app_.head(), id, beat);
-            if (!place) return pitch;
-            return model::soundsAt(*place, channel - 1, pitch).pitch;
-        };
-        state_.writtenKeyAt = [this, id = *itemId](double beat) -> std::optional<harmony::Key> {
-            const auto place = model::placeAt(app_.head(), id, beat);
-            return place ? place->take.key : std::nullopt;
-        };
-        // Where each pass starts sounding: its first heard note's song beat.
-        passStarts_.assign(static_cast<std::size_t>(state_.passes), -1.0);
-        for (const model::SoundingNote& o : heard) {
-            if (o.pass < 0) continue;
-            double& at = passStarts_[static_cast<std::size_t>(o.pass)];
-            if (at < 0 || o.songBeat < at) at = o.songBeat;
-        }
+    if (state_.audio) {
+        state_.degrees = false;
+        if (keyButton_) keyButton_->setOn(false);
     } else {
-        state_.pass = 0;
-        passStarts_.clear();
+        if (turnLane_) static_cast<TurnLane*>(turnLane_)->forgetClick();
+        collectKnobs(played);
     }
-    {
-        // The header's Written and Pass cells, only while they apply.
-        const bool written = state_.following, pass = state_.following && state_.passesDiffer;
-        bool moved = false;
-        if (writtenButton_) {
-            moved = moved || writtenButton_->visible != written;
-            writtenButton_->visible = written;
-            writtenButton_->setOn(state_.written);
-        }
-        if (passButton_) {
-            moved = moved || passButton_->visible != pass;
-            passButton_->visible = pass;
-            const std::string text =
-                "Pass " + std::to_string(state_.pass + 1) + " of " + std::to_string(state_.passes);
-            if (passButton_->valueText() != text) {
-                passButton_->setText(text);
-                moved = true;
-            }
-        }
-        // The notation and the list are the take's text: written notes,
-        // said while the roll may show others (gui.md §4.7).
-        if (notationTitle_) {
-            const std::string title = state_.following ? "Notation \u00b7 written" : "Notation";
-            if (notationTitle_->text() != title) notationTitle_->setText(title);
-        }
-        if (moved) root_.relayout();
-    }
-    state_.cc.clear();
-    for (const json::Value& c : (*r)["cc"].asArray()) {
-        if (c.find("number")->asInt() != state_.ccNumber || c.find("channel"))
-            continue;  // channel 1
-        state_.cc.push_back({c.find("beat")->asDouble() + state_.frameShift,
-                             static_cast<int>(c.find("value")->asInt())});
-    }
-    collectEnvLanes(*owner);
+    projectGeneration_ = app_.projectGeneration();
+    version_ = head.version;
+    applyMode();
     refreshEnvLanes();
-    // Bars in a generous window around the item.
-    state_.barLines.clear();
-    const auto& map = *app_.head().timeMap;
-    const int firstBar = std::max(1, map.barBeat(std::max(0.0, state_.itemPosition - 64)).bar);
-    state_.firstBar = firstBar;
-    for (int bar = firstBar; bar < firstBar + 512; ++bar) {
-        const double at = map.beatOfBar(bar);
-        if (at > state_.itemPosition + state_.itemLength + 64) break;
-        state_.barLines.push_back(at);
-    }
-    // The context in the same window (ADR-0095): what holds at its start and
-    // the changes in it. A clip has no place in time: it reads its own
-    // context (ADR-0098), in clip beats, as midi.edit does, so the shading,
-    // the spelling and a degree drag's preview agree with what the engine
-    // commits. Without one no key holds.
-    state_.keys.clear();
-    state_.chords.clear();
-    state_.keyMarks.clear();
-    state_.contextShift = 0;
-    state_.contextEnd = 0;
-    if (state_.clip) {
-        // The roll's axis is the take's content; a looped clip's context is
-        // read through its loop window, as midi.edit reads it (review round
-        // 77, L1). The strip shows the first pass.
-        const model::Clip& clip = *owner->clip;
-        const ClipContextAxis axis = clipContextAxis(clip);
-        for (const auto& [beat, key] : clipKeySpans(clip)) state_.keys.push_back({beat, key});
-        state_.contextShift = axis.from;
-        state_.contextEnd = axis.from + axis.shownEnd();
-        for (const model::ContextPoint& p : clip.context) {
-            if (p.beat >= axis.shownEnd() - 1e-9) continue;  // a later pass
-            const double at = p.beat + axis.from;
-            if (p.type == model::ContextType::Key) {
-                state_.keyMarks.push_back({at, model::keyWords(p), model::parseKey(p).has_value()});
-                continue;
-            }
-            const bool known = p.symbol.empty() || model::parseChordPoint(p).has_value();
-            state_.chords.push_back({at, p.symbol + (known ? "" : "?"), known});
-        }
-    } else {
-        const model::Session& head = app_.head();
-        const double lo = state_.itemPosition - 64;
-        const double hi = state_.itemPosition + state_.itemLength + 64;
-        for (const auto& k : head.contextView->keys) {
-            if (k.beat > hi) break;
-            const model::ContextPoint* p = head.context.find(k.id);
-            if (!p) continue;
-            if (k.beat <= lo) state_.keys.clear();
-            state_.keys.push_back({k.beat, model::parseKey(*p)});
-        }
-        for (const auto& k : head.contextView->chords) {
-            if (k.beat > hi) break;
-            const model::ContextPoint* p = head.context.find(k.id);
-            if (!p) continue;
-            if (k.beat <= lo) state_.chords.clear();
-            const bool known = p->symbol.empty() || model::parseChordPoint(*p).has_value();
-            state_.chords.push_back({k.beat, p->symbol + (known ? "" : "?"), known});
-        }
-    }
-    // A take's own context (gui.md §4.7): the strip's second row, dim; in the
-    // written view of a following take its first, the song's second, and the
-    // shading, the spelling and the key button read the take's.
-    state_.otherChords.clear();
-    state_.rowLabel.clear();
-    state_.otherLabel.clear();
-    state_.chordsEnd.reset();
-    state_.otherEnd.reset();
-    if (!state_.clip && !take->context.empty()) {
-        std::vector<RollState::ChordMark> takeChords;
-        std::vector<RollState::KeySpan> takeKeys;
-        takeContextMarks(*take, state_.itemPosition, -64.0, state_.itemLength, takeChords,
-                         takeKeys);
-        if (state_.following && state_.written) {
-            state_.otherChords = std::move(state_.chords);
-            state_.chords = std::move(takeChords);
-            state_.keys = std::move(takeKeys);
-            state_.rowLabel = "take";
-            state_.otherLabel = "song";
-            state_.chordsEnd = state_.itemLength;
-        } else {
-            state_.otherChords = std::move(takeChords);
-            state_.rowLabel = "song";
-            state_.otherLabel = "take";
-            state_.otherEnd = state_.itemLength;
-        }
-    }
+    refreshFollowCells();
     refreshKeyButton();
+    refreshScores();
+    if (pressureLane_) static_cast<PressureLane*>(pressureLane_)->refresh(true);
     if (bars_) {
-        const float h = static_cast<BarStrip*>(bars_)->wanted();
-        if (bars_->layout.height.value != h) {
-            bars_->layout.height = ui::SizeRule::fixed(h);
+        const auto height = ui::SizeRule::fixed(static_cast<BarStrip*>(bars_)->wanted());
+        if (bars_->layout.height.value != height.value) {
+            bars_->layout.height = height;
             root_.relayout();
             root_.damageAll();
         }
     }
-    projectGeneration_ = app_.projectGeneration();
-    version_ = app_.head().version;
-    if (pressureLane_) static_cast<PressureLane*>(pressureLane_)->refresh(true);
-    refreshScores();
-    if (title_) {
-        // The track, then the item or clip as the arrangement names it;
-        // an unnamed one by views::objectName's words, which say its track.
-        const model::Session& head = app_.head();
-        std::string name;
-        if (const auto id = model::Id::parse(state_.item)) name = views::objectName(head, *id);
-        if (owner->clip) {
-            name = owner->clip->name.empty() ? name + " · clip"
-                                             : views::objectName(head, owner->track) + " — " +
-                                                   owner->clip->name + " · clip";
-        }
-        if (auto id = model::Id::parse(state_.item))
-            if (const model::Item* it = head.items.find(*id)) {
-                const std::string label = views::Lanes::itemLabel(head, *it);
-                const auto track = views::objectName(head, it->track);
-                if (!label.empty()) name = label == track ? label : track + " — " + label;
-            }
-        titleName_ = std::move(name);
-        titleShared_ = source->pooled;
-        titleDetails_ =
-            std::to_string(state_.notes.size()) + (state_.notes.size() == 1 ? " note" : " notes");
-        if (r->find("poly_pressure_count")) titleDetails_ += " · Finger pressure";
-        // A following take says how: "follows D major → E minor" (its own key
-        // at the item's start, the song's there), or "written in D major".
-        if (state_.following) {
-            const model::ContextPoint* own = model::contextKeyPointAt(
-                take->context, model::contextBeatOf(*take, take->startOffset));
-            const std::string written = own ? model::keyWords(*own) : "no key";
-            if (state_.written) {
-                titleDetails_ += " · written in " + written;
-            } else {
-                const auto songId = model::keyPointAt(app_.head(), state_.itemPosition);
-                const model::ContextPoint* song =
-                    songId ? app_.head().context.find(*songId) : nullptr;
-                titleDetails_ += " · follows " + written + " " + std::string(views::kFollowMark) +
-                                 " " + (song ? model::keyWords(*song) : std::string("no key"));
-            }
-        }
-        // Named when one key holds over every such note: "3 outside A minor".
-        // The notes as the view draws them (a following take's sounding ones).
-        std::size_t outside = 0;
-        std::optional<harmony::Key> which;
-        bool one = true;
-        for (std::size_t i = 0; i < state_.notes.size(); ++i) {
-            RollNote n = state_.notes[i];
-            n.pitch = state_.drawnPitch(i, n);
-            if (!state_.outsideKey(n)) continue;
-            const auto key = state_.keyAt(state_.itemPosition + n.start);
-            one = one && (!which || which == key);
-            which = key;
-            ++outside;
-        }
-        if (outside > 0) {
-            std::string scale(harmony::scaleName(which->scale));
-            std::replace(scale.begin(), scale.end(), '_', ' ');
-            titleDetails_ += " · " + std::to_string(outside) + " outside " +
-                             (one ? harmony::printPitchClass(which->tonic) + " " + scale
-                                  : std::string("the key"));
-        }
-        refreshTitle();
-    }
+    titleName_ = rollTitle(head, *owner);
+    titleDetails_ = rollDetails(head, *owner, state_);
+    titleShared_ = owner->source && owner->source->pooled;
+    refreshTitle();
     repaint();
     return {};
 }
 
-// An audio clip (gui.md §4.7, mock 93): its active take's waveform in
-// seconds of played time from the clip's start, the clip's end marked, the
-// key button its one key point; no notes, chords, grid or notation.
-Status MidiEditor::reloadAudio() {
-    const model::Session& head = app_.head();
-    const auto owner = midiOwner(head, state_.item);
-    if (!owner || !owner->audio || !owner->clip) return Error("gui.midi", "no audio", "/item");
-    state_.cancelGesture();
-    state_.audio = true;
-    state_.clip = true;
-    state_.itemPosition = 0;
-    state_.itemLength = owner->clip->length;  // seconds: an audio clip's unit
-    state_.notes.clear();
-    state_.selected.clear();
-    state_.cc.clear();
-    state_.barLines.clear();
-    state_.keys.clear();
-    state_.chords.clear();
-    state_.keyMarks.clear();
-    state_.contextShift = 0;
-    state_.contextEnd = 0;
-    state_.degrees = false;
-    if (keyButton_) keyButton_->setOn(false);
-    RollState::Wave wave;
-    wave.take = *owner->take;
-    wave.hash = owner->audio->hash;
-    const std::filesystem::path path(owner->audio->path);
-    wave.path = path.is_absolute() ? path : app_.mediaDir() / path;
-    wave.gain =
-        static_cast<float>(std::pow(10.0, (owner->clip->gainDb + owner->take->gainDb) / 20));
-    wave.loop = owner->clip->loop.on;
-    wave.label = owner->take->name;
-    if (wave.label.empty()) {
-        const auto& takes = owner->clip->takes;
-        const auto at = std::find(takes.begin(), takes.end(), *owner->clip->activeTake);
-        wave.label = "Take " + std::to_string(at - takes.begin() + 1);
-    }
-    state_.wave = std::move(wave);
-    collectEnvLanes(*owner);  // in seconds, the clip's unit
-    refreshEnvLanes();
-    applyMode();
-    refreshKeyButton();
-    if (bars_ && bars_->layout.height.value != static_cast<BarStrip*>(bars_)->wanted()) {
-        bars_->layout.height = ui::SizeRule::fixed(static_cast<BarStrip*>(bars_)->wanted());
+// The header's Written and Pass cells, only while they apply, and the
+// notation's title: the text is the take's written notes, said while the roll
+// may show others.
+void MidiEditor::refreshFollowCells() {
+    const auto show = [this](ui::Node* cell, bool shown) {
+        if (!cell || cell->visible == shown) return;
+        cell->visible = shown;
+        root_.relayout();
+    };
+    show(writtenButton_, state_.following);
+    if (writtenButton_) writtenButton_->setOn(state_.written);
+    show(passButton_, state_.following && state_.passesDiffer);
+    const std::string pass =
+        "Pass " + std::to_string(state_.pass + 1) + " of " + std::to_string(state_.passes);
+    if (passButton_ && passButton_->valueText() != pass) {
+        passButton_->setText(pass);
         root_.relayout();
     }
-    projectGeneration_ = app_.projectGeneration();
-    version_ = head.version;
-    refreshScores();
-    if (title_) {
-        char seconds[32];
-        std::snprintf(seconds, sizeof seconds, "%.2f s", owner->clip->length);
-        // An unnamed clip by views::objectName's words, which say its track.
-        const auto clipId = model::Id::parse(state_.item);
-        const std::string clipName =
-            owner->clip->name.empty() && clipId
-                ? views::objectName(head, *clipId)
-                : views::objectName(head, owner->track) + " \u2014 " + owner->clip->name;
-        titleName_ = clipName;
-        titleShared_ = false;
-        titleDetails_ = std::string("clip · ") + seconds;
-        refreshTitle();
-    }
-    root_.damageAll();
-    return {};
+    const std::string title = state_.following ? "Notation \u00b7 written" : "Notation";
+    if (notationTitle_ && notationTitle_->text() != title) notationTitle_->setText(title);
 }
 
 void MidiEditor::peaksReady() {

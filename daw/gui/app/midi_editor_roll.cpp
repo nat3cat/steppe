@@ -22,19 +22,6 @@ namespace {
 
 constexpr float kEdge = 5;  // px at a note's ends that resize it
 
-// The pitch classes a key's rows show light, as a mask; where no key holds,
-// the white keys' (so C major looks as the roll always has).
-std::uint16_t scaleMask(const std::optional<harmony::Key>& key) {
-    std::uint16_t mask = 0;
-    if (!key) {
-        for (int pc : {0, 2, 4, 5, 7, 9, 11}) mask = static_cast<std::uint16_t>(mask | 1u << pc);
-        return mask;
-    }
-    for (int pc : harmony::keyPitchClasses(*key))
-        mask = static_cast<std::uint16_t>(mask | 1u << pc);
-    return mask;
-}
-
 // The scale degrees that take `pitch` nearest to `pitch + semitones` (the
 // row under the pointer): what a degree drag previews and commits. Ties go to
 // fewer degrees; none nearer than staying put: 0.
@@ -98,11 +85,11 @@ void Roll::paint(ui::Canvas& c) {
     const int top = g.pitchOf(b.y), bottom = g.pitchOf(b.bottom());
     {
         std::vector<std::pair<float, std::uint16_t>> spans{{b.x, scaleMask(std::nullopt)}};
-        for (const RollState::KeySpan& k : s_.keys) {
+        for (const RollKeySpan& k : s_.keys) {
             const float x = std::max(b.x, g.xOf(k.beat - s_.itemPosition));
             if (x > b.right()) break;
             if (x <= b.x) spans.clear();  // it holds from the left edge
-            spans.push_back({x, scaleMask(k.key)});
+            spans.push_back({x, k.scale});
         }
         for (std::size_t i = 0; i < spans.size(); ++i) {
             const float xa = spans[i].first;

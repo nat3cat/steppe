@@ -196,7 +196,7 @@ bool BarStrip::onPointer(const ui::PointerEvent& e) {
         moved_ = false;
         copy_ = (e.mods & ui::kAlt) != 0;
         heldText_.clear();
-        for (const RollState::ChordMark& m : hit ? s_.chords : s_.keyMarks)
+        for (const RollMark& m : hit ? s_.chords : s_.keyMarks)
             if (std::abs(m.beat - from_) < 1e-6) heldText_ = m.text.empty() ? "r" : m.text;
         if (ui::Root* r = root()) r->capture(this);
         return true;
@@ -349,8 +349,7 @@ void BarStrip::rowLabel(ui::Canvas& c, const ui::Rect& row, const std::string& t
            t.type("caption") - 1, t.color("ink-quiet"), ui::kLeft | ui::kMiddle);
 }
 
-void BarStrip::paintChords(ui::Canvas& c, const ui::Rect& row,
-                           const std::vector<RollState::ChordMark>& marks,
+void BarStrip::paintChords(ui::Canvas& c, const ui::Rect& row, const std::vector<RollMark>& marks,
                            std::optional<float> lastEnd, bool dim, std::vector<ChordHit>* hits) {
     const ui::Theme& t = c.theme();
     const Geometry g{s_, row};
@@ -358,7 +357,7 @@ void BarStrip::paintChords(ui::Canvas& c, const ui::Rect& row,
     c.save();
     c.clip(row);
     for (std::size_t i = 0; i < marks.size(); ++i) {
-        const RollState::ChordMark& m = marks[i];
+        const RollMark& m = marks[i];
         const float x = g.xOf(m.beat - s_.itemPosition);
         if (x > row.right()) break;
         const float end = i + 1 < marks.size() ? g.xOf(marks[i + 1].beat - s_.itemPosition)
@@ -404,7 +403,7 @@ void BarStrip::paintKeys(ui::Canvas& c, const ui::Rect& row) {
     c.save();
     c.clip(row);
     for (std::size_t i = 0; i < s_.keyMarks.size(); ++i) {
-        const RollState::ChordMark& m = s_.keyMarks[i];
+        const RollMark& m = s_.keyMarks[i];
         const float x = g.xOf(m.beat - s_.itemPosition);
         if (x > row.right()) break;
         const float next = i + 1 < s_.keyMarks.size()

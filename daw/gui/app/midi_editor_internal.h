@@ -271,9 +271,8 @@ class BarStrip : public ui::Node {
     // last cell ends at `lastEnd` when given, else runs on. A `dim` row is
     // drawn quieter and counted apart; each cell's start and name go to
     // `hits` when given (the row that takes edits).
-    void paintChords(ui::Canvas& c, const ui::Rect& row,
-                     const std::vector<RollState::ChordMark>& marks, std::optional<float> lastEnd,
-                     bool dim, std::vector<ChordHit>* hits);
+    void paintChords(ui::Canvas& c, const ui::Rect& row, const std::vector<RollMark>& marks,
+                     std::optional<float> lastEnd, bool dim, std::vector<ChordHit>* hits);
     // A clip's key points: a tick at each and its name, as the ruler's key
     // row draws them; a name this build cannot read is quiet.
     void paintKeys(ui::Canvas& c, const ui::Rect& row);

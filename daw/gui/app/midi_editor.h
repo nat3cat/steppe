@@ -272,8 +272,7 @@ class MidiEditor {
     bool audioShown_ = false;       // the pane is in its audio form
     bool notationWasShown_ = true;  // the notation pane, before an audio clip hid it
     void applyMode();
-    Status reloadAudio();                          // reload() for an audio clip
-    void collectEnvLanes(const MidiOwner& owner);  // state_.envLanes from the clip's take
+    void refreshFollowCells();
     std::unique_ptr<MidiEventList> eventList_;
     ui::Node* listPane_ = nullptr;
     ui::Node* rollPane_ = nullptr;
@@ -359,7 +358,6 @@ class MidiEditor {
     std::map<model::Id, double> liveDrawn_;  // the offsets the lanes last drew
     ui::Toggle* writtenButton_ = nullptr;    // a following take's Written cell
     ui::Button* passButton_ = nullptr;       // its Pass cell, while passes differ
-    std::vector<double> passStarts_;         // each pass's first heard song beat
     void openPassMenu();
     ui::Toggle* keyButton_ = nullptr;
     std::string keyText_ = "No key";  // the key button's words (its width follows them)
