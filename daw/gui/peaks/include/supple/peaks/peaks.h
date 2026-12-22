@@ -93,8 +93,9 @@ class PeakService {
     // Called on the owner's thread when a pyramid becomes ready (or fails),
     // with the key: the hash, or "path:<media>:<size>:<mtime>".
     std::function<void(const std::string& key)> onReady;
-    // A failure is remembered for that media revision; file changes permit retry.
-    std::optional<Error> failure(const std::string& hash, const std::filesystem::path& media) const;
+    // Why this file, as it is now, has no pyramid. A file that is replaced or
+    // comes back is another one and is read again, whatever its media's hash.
+    std::optional<Error> failure(const std::filesystem::path& media) const;
 
     struct Stats {
         int built = 0, loaded = 0, failed = 0;
@@ -123,7 +124,7 @@ class PeakService {
     std::filesystem::path cacheDir_;
     Post post_;
     mutable std::mutex mutex_;
-    // Hashless media: the key last read for a path, and when.
+    // The key by path, size and mtime last read for a file, and when.
     mutable std::map<std::string, std::pair<std::string, std::chrono::steady_clock::time_point>>
         pathKeys_;
     std::condition_variable_any wake_;
@@ -133,7 +134,7 @@ class PeakService {
     };
     std::deque<Job> queue_;
     std::map<std::string, std::shared_ptr<const Pyramid>> ready_;
-    std::map<std::string, Error> failed_;
+    std::map<std::string, Error> failed_;  // by the file, not the media's hash
     std::map<std::string, bool> pending_;
     Stats stats_;
     // holdUnder: the folders held, the media being read now (empty: none) and

@@ -347,14 +347,17 @@ std::function<void()> PeakService::holdUnder(const std::filesystem::path& dir) {
 std::shared_ptr<const Pyramid> PeakService::get(const std::string& hash,
                                                 const std::filesystem::path& media) {
     const std::string key = this->key(hash, media);
-    const bool holding = [&] {
+    bool holding = false;
+    {
         std::lock_guard lock(mutex_);
-        return !held_.empty();
-    }();
+        if (auto it = ready_.find(key); it != ready_.end()) return it->second;
+        if (pending_.count(key)) return nullptr;
+        holding = !held_.empty();
+    }
+    const std::string file = this->key({}, media);
     const auto where = holding ? held(media) : std::filesystem::path{};
     std::lock_guard lock(mutex_);
-    if (auto it = ready_.find(key); it != ready_.end()) return it->second;
-    if (failed_.count(key) || pending_.count(key)) return nullptr;
+    if (failed_.count(file) || pending_.count(key)) return nullptr;
     if (!held_.empty() && heldLocked(holding ? where : held(media))) {
         stopped_.push_back(key);  // asked for again when the hold ends
         return nullptr;
@@ -365,11 +368,10 @@ std::shared_ptr<const Pyramid> PeakService::get(const std::string& hash,
     return nullptr;
 }
 
-std::optional<Error> PeakService::failure(const std::string& hash,
-                                          const std::filesystem::path& media) const {
-    const std::string k = key(hash, media);
+std::optional<Error> PeakService::failure(const std::filesystem::path& media) const {
+    const std::string file = key({}, media);
     std::lock_guard lock(mutex_);
-    auto it = failed_.find(k);
+    auto it = failed_.find(file);
     return it == failed_.end() ? std::nullopt : std::optional<Error>(it->second);
 }
 
@@ -390,6 +392,7 @@ void PeakService::run(supple::StopToken stop) {
         }
         const auto& [key, hash, media] = job;
         const std::filesystem::path where = held(media);
+        const std::string file = this->key({}, media);  // as it is before the read
         {
             std::lock_guard lock(mutex_);
             if (heldLocked(where)) {  // not opened while held: asked for again after
@@ -457,7 +460,7 @@ void PeakService::run(supple::StopToken stop) {
                 ready_[key] = pyramid;
                 ++(loaded ? stats_.loaded : stats_.built);
             } else {
-                failed_.emplace(key, *error);
+                failed_.emplace(file, *error);
                 ++stats_.failed;
             }
         }

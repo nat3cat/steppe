@@ -162,7 +162,7 @@ TEST_CASE("the peak service builds once off-thread, caches on disk and loads the
         service.onReady = [&](const std::string&) { ready = true; };
         CHECK(service.get("sha256:abcd", dir / "missing.wav") == nullptr);
         REQUIRE(drainUntil([&] { return ready; }));
-        CHECK(service.failure("sha256:abcd", dir / "missing.wav").has_value());
+        CHECK(service.failure(dir / "missing.wav").has_value());
         CHECK(service.get("sha256:abcd", dir / "missing.wav") == nullptr);  // no retry loop
         CHECK(service.stats().failed == 1);
     }
@@ -287,7 +287,7 @@ TEST_CASE("a hold makes the peak worker let go of the files under a folder until
     CHECK_FALSE(removed);
     CHECK(service.stats().built == 0);
     CHECK(service.stats().failed == 0);
-    CHECK_FALSE(service.failure("", wav));
+    CHECK_FALSE(service.failure(wav));
     // While held, nothing under the folder is queued.
     REQUIRE(writeFileAtomic(media / "Vocal-2.wav",
                             std::span<const std::uint8_t>(*audio::encodeWav(tone(4800)))));
@@ -337,7 +337,7 @@ TEST_CASE("peak cache rejects inconsistent metadata") {
     CHECK(back.serialize() == serialized);
 }
 
-TEST_CASE("unhashed peaks rebuild replaced files and retry after a missing file appears") {
+TEST_CASE("peaks rebuild replaced files and retry after a missing file appears") {
     const auto dir = scratch("revisions");
     const auto wav = dir / "tone.wav";
     std::mutex mutex;
@@ -359,11 +359,11 @@ TEST_CASE("unhashed peaks rebuild replaced files and retry after a missing file 
     };
     CHECK_FALSE(service.get("", wav));
     drain();
-    CHECK(service.failure("", wav).has_value());
+    CHECK(service.failure(wav).has_value());
     REQUIRE(audio::writeWav(wav, tone(24000)));
     // Sizes and mtimes are remembered for two seconds; the app revalidates on
     // every session version (an import, a recording) and the test does here.
-    CHECK(service.failure("", wav).has_value());
+    CHECK(service.failure(wav).has_value());
     service.revalidate();
     CHECK_FALSE(service.get("", wav));
     drain();
@@ -377,5 +377,17 @@ TEST_CASE("unhashed peaks rebuild replaced files and retry after a missing file 
     CHECK(service.get("", wav)->frames() == 48000);
     CHECK(service.stats().failed == 1);
     CHECK(service.stats().built == 2);
+    // Media with a content hash too: found again where it was, it is drawn.
+    const auto lost = dir / "lost.wav";
+    CHECK_FALSE(service.get("sha256:beef", lost));
+    drain();
+    CHECK_FALSE(service.get("sha256:beef", lost));
+    CHECK(service.stats().failed == 2);
+    REQUIRE(audio::writeWav(lost, tone(12000)));
+    service.revalidate();
+    CHECK_FALSE(service.get("sha256:beef", lost));
+    drain();
+    REQUIRE(service.get("sha256:beef", lost));
+    CHECK(service.get("sha256:beef", lost)->frames() == 12000);
     std::filesystem::remove_all(dir);
 }
