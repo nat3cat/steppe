@@ -52,7 +52,7 @@
 #include "command_validation.h"
 #include "engine_fixture.h"
 #include "history_sequence.h"
-#include "recording.h"
+#include "recording_files.h"
 
 using namespace supple;
 using namespace supple::engine;

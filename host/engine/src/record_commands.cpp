@@ -6,7 +6,7 @@
 #include <cstdint>
 
 #include "command_helpers.h"
-#include "recording.h"
+#include "recording_files.h"
 
 namespace supple::engine {
 namespace {

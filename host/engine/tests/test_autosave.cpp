@@ -13,7 +13,8 @@
 
 #include "../../../tests/file_platform.h"
 #include "engine_fixture.h"
-#include "recording.h"
+#include "recording_files.h"
+#include "supple/audio/wav_stream.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/engine/app.h"

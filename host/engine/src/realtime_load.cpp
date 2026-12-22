@@ -14,7 +14,7 @@
 #include "plan_compile.h"
 #include "rack_runtime.h"
 #include "realtime_internal.h"
-#include "recording.h"
+#include "recorder.h"
 
 namespace supple::engine {
 

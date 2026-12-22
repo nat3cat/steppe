@@ -6,11 +6,9 @@
 // leaves readable takes. The callback never blocks; overflow is counted.
 #pragma once
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -18,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "recording_files.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/base/main_thread_wake.h"
 #include "supple/base/rt.h"
@@ -25,10 +24,8 @@
 #include "supple/engine/device_midi.h"
 #include "supple/engine/recording_types.h"
 #include "supple/engine/transport.h"
-#include "supple/json/json.h"
 
 namespace supple::engine {
-struct TransportRange;
 struct RecordingErrorTestAccess;
 }  // namespace supple::engine
 
@@ -55,20 +52,6 @@ class FrameRing {
     alignas(64) std::atomic<std::size_t> read_{0};
 };
 
-// A recording's sidecar (ADR-0014 §3), next to its WAV file: where the take
-// belongs. Written as soon as capture starts, so a crash before the stop
-// commits the take still leaves enough to place it (project.recover).
-struct RecordingInfo {
-    model::Id track;
-    std::int64_t startSample = 0;  // timeline sample of the file's first frame
-    double sampleRate = 0;
-    // Written when the recording ends (loop passes, ADR-0015); empty before.
-    std::vector<RecordedSegment> segments;
-    std::int64_t loopStart = 0, loopEnd = 0;
-    std::string hash = {};                    // optional; finalized by the background recording job
-    std::optional<std::int64_t> frames = {};  // trusted placement prefix, sidecar 1.1
-    std::optional<RecordedPunch> punch = {};  // sidecar 1.2; old files default disabled
-};
 // A track's input after its input FX (ADR-0014): what it records
 // instead of the raw device channels, and the latency of those FX. For a
 // recorded master (ADR-0057), its output before its own items; the recorder
@@ -86,123 +69,6 @@ struct RoutedMidiEvent {
     model::Id route = {};
     int voice = -1;
 };
-
-// A MIDI message as captured (ADR-0016): `at` counts captured frames, as an
-// audio file's frames do; the runs place it on the timeline.
-struct CapturedMidiEvent {
-    std::int64_t at = 0;
-    std::uint8_t bytes[3] = {0, 0, 0};
-    model::Id route = {};
-    int voice = -1;
-};
-
-// What placing a MIDI take needs. The recorder has it when recording stops;
-// a crash leaves it in the take's journal (ADR-0080).
-struct MidiCapture {
-    model::Id track;
-    double rate = 0;
-    std::int64_t start = 0;    // timeline sample of captured frame 0, less the device round trip
-    std::int64_t latency = 0;  // the device round trip
-    RecordTarget::Midi midi;   // ports: only whether there are any
-    std::vector<RecordedSegment> runs;  // after the first: {captured frame, timeline}
-    std::int64_t captured = 0;          // frames captured
-    LoopRange loop;                     // inactive: runs split by seeks
-    std::vector<CapturedMidiEvent> events;
-    std::uint64_t overflow = 0;
-    bool runsFull = false;
-    std::int64_t audioFrames = 0;  // audio journal: complete physical prefix
-    std::uint32_t channels = 0;
-    RecordedPunch punch;
-};
-// The clock a MIDI target's events are captured on: the device round trip,
-// or a Note Out destination's input shift (ADR-0016).
-std::int64_t midiClock(const RecordTarget::Midi& midi, std::int64_t latency) SUPPLE_RT;
-// The take stop commits, from what was captured (events in time order).
-RecordedTake placeMidi(const MidiCapture& capture);
-
-// Every clock a recording's file (its MIDI journal) or replayed commit
-// (record.commit) holds is within this many frames of zero (over 23 years at
-// 384 kHz). A value beyond it is damage, and the bound keeps placement's
-// sums, of at most six such terms, far inside int64.
-inline constexpr std::int64_t kRecordingClockLimit = std::int64_t(1) << 48;
-
-// A MIDI take's crash-recovery journal (ADR-0080), <name>.midi.jsonl beside
-// the WAVs: a header line, then events, runs and how far capture got, one
-// canonical JSON value per line, appended by the recorder's writer thread.
-bool isMidiJournal(const std::filesystem::path& file);
-std::filesystem::path audioJournalPath(const std::filesystem::path& wav);
-bool isAudioJournal(const std::filesystem::path& file);
-Result<RecordingInfo> readAudioJournal(const std::filesystem::path& wav,
-                                       const std::filesystem::path& root, bool* torn = nullptr);
-// Reads one, only inside `root` (media_files.h). A torn last line (the
-// write a crash interrupted) is left out and `torn` set; so is everything
-// from the first line that does not read. record.journal when the header
-// does not read.
-Result<MidiCapture> readMidiJournal(const std::filesystem::path& file,
-                                    const std::filesystem::path& root, bool* torn = nullptr);
-
-// The channels of an audio target's file.
-std::uint32_t recordedChannels(const RecordTarget& target);
-
-// Writes a take's journal while it records: the header once, then what is new
-// since the last call. After a failure nothing more is written.
-class RecordingJournal {
-  public:
-    struct Take {  // the header's facts
-        const RecordTarget& target;
-        double rate = 0;
-        std::int64_t start = 0, latency = 0;
-        LoopRange loop;
-        RecordedPunch punch;
-    };
-    struct Progress {  // each from the start of the take
-        std::span<const RecordedSegment> runs;
-        std::span<const CapturedMidiEvent> events;
-        std::int64_t captured = 0;
-        std::int64_t frames = 0;  // audio: whole frames in the file
-        RecordedPunch punch;
-    };
-    RecordingJournal() = default;
-    RecordingJournal(const RecordingJournal&) = delete;
-    RecordingJournal& operator=(const RecordingJournal&) = delete;
-    ~RecordingJournal() { close(); }
-    void open(const std::filesystem::path& file);  // never over an existing one
-    // Hands the lines to the OS; `sync`: to the disk too.
-    void append(const Take& take, const Progress& progress, bool sync);
-    void close();
-    bool created() const { return created_; }
-    const std::filesystem::path& file() const { return file_; }
-    const Status& status() const { return status_; }
-
-  private:
-    std::string lines(const Take& take, const Progress& progress);
-    void fail(std::string message, std::string hint);
-
-    std::FILE* stream_ = nullptr;
-    std::filesystem::path file_;
-    bool created_ = false, header_ = false;
-    Status status_ = okStatus();
-    // What the file holds.
-    std::size_t runs_ = 0, events_ = 0;
-    std::int64_t captured_ = -1, frames_ = -1;
-    std::optional<RecordedPunch> punch_;
-};
-
-// record.commit's arguments for takes committed with `punch` (take_commands.cpp):
-// files relative to `media` when inside it, so they resolve after a save
-// moves the project (ADR-0076).
-Status validateRecordingPunch(RecordedPunch punch);
-
-// `stack`: the commit made takes of the items under the passes (ADR-0103); a replay does the same.
-json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const TransportRange& punch,
-                             const std::filesystem::path& media, bool stack);
-
-std::filesystem::path sidecarPath(const std::filesystem::path& wav);
-Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info);
-// `root` (optional): the sidecar is read only if it resolves inside it
-// (recover.outside otherwise; media_files.h).
-Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
-                                  const std::filesystem::path& root = {});
 
 class Recorder {
   public:

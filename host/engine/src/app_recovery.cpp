@@ -20,7 +20,7 @@
 #include "app_internal.h"
 #include "media_files.h"
 #include "rack_runtime.h"
-#include "recording.h"
+#include "recording_files.h"
 #include "session_lock.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/base/files.h"

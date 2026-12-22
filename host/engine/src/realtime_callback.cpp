@@ -20,7 +20,7 @@
 #include "rack_runtime.h"
 #include "rate_sources.h"
 #include "realtime_internal.h"
-#include "recording.h"
+#include "recorder.h"
 #include "supple/diagctx/table.h"
 #include "supple/engine/bench_probe.h"
 #include "supple/host/clap_host.h"

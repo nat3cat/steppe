@@ -201,7 +201,8 @@ supple_add_library(engine
     src/realtime_recording.cpp
     src/realtime_renderer.cpp
     src/record_commands.cpp
-    src/recording.cpp
+    src/recorder.cpp
+    src/recording_files.cpp
     src/render_args.cpp
     src/render_audition_command.cpp
     src/render_chain.cpp

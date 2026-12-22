@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "plan.h"
-#include "recording.h"
+#include "recorder.h"
 #include "supple/base/sleep.h"
 
 namespace supple::engine {

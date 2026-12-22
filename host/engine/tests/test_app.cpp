@@ -52,7 +52,7 @@
 #include "engine_fixture.h"
 #include "engine_test_access.h"
 #include "history_sequence.h"
-#include "recording.h"
+#include "recorder.h"
 #include "render_chain.h"
 #include "render_names.h"
 #include "render_run.h"

@@ -11,7 +11,7 @@
 #include <optional>
 #include <string_view>
 
-#include "recording.h"
+#include "recording_files.h"
 #include "supple/engine/app.h"
 
 namespace supple::engine {

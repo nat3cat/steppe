@@ -14,7 +14,7 @@
 #include "app_rig.h"
 #include "engine_fixture.h"
 #include "engine_test_access.h"
-#include "recording.h"
+#include "recorder.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/main_thread_wake.h"

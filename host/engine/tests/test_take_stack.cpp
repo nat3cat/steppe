@@ -20,7 +20,7 @@
 #include "command_helpers.h"
 #include "engine_fixture.h"
 #include "realtime_common.h"
-#include "recording.h"
+#include "recording_files.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"

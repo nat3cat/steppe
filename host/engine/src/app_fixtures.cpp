@@ -8,7 +8,7 @@
 #include <string_view>
 #include "module_library.h"
 #include "rack_runtime.h"
-#include "recording.h"
+#include "recording_files.h"
 #include "session_lock.h"
 #include "supple/audio/audio_file.h"
 #include "supple/audio/wav_stream.h"

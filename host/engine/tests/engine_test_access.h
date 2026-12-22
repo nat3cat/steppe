@@ -16,7 +16,7 @@
 #include "engine_impl.h"
 #include "live_workers.h"
 #include "plan.h"
-#include "recording.h"
+#include "recorder.h"
 
 namespace supple::engine {
 // A main-thread transport write stalled halfway (preempted after the odd

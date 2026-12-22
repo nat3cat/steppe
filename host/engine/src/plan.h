@@ -26,7 +26,7 @@
 #include "plan_signal.h"
 #include "plan_stage.h"
 #include "playrate_timeline.h"
-#include "recording.h"
+#include "recorder.h"
 #include "strip.h"
 #include "supple/engine/instance_pool.h"
 #include "supple/engine/media_cache.h"

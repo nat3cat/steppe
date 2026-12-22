@@ -16,7 +16,7 @@
 #include "live_workers.h"
 #include "plan.h"
 #include "plan_compile.h"
-#include "recording.h"
+#include "recorder.h"
 #include "sync_runtime.h"
 #include "workers.h"
 

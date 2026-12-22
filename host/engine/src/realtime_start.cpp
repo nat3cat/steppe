@@ -18,7 +18,7 @@
 #include "midi_output.h"
 #include "plan.h"
 #include "rack_runtime.h"
-#include "recording.h"
+#include "recorder.h"
 #include "supple/base/sleep.h"
 #include "supple/base/thread.h"
 #include "supple/diagctx/table.h"

@@ -24,7 +24,7 @@
 #include <string_view>
 #include <tuple>
 #include "meters.h"
-#include "recording.h"
+#include "recording_files.h"
 #include "supple/audio/audio_file.h"
 
 namespace supple::engine {

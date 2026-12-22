@@ -29,7 +29,7 @@
 #include "../../../tests/wav_stream_test_support.h"
 #include "engine_test_access.h"
 #include "realtime_support.h"
-#include "recording.h"
+#include "recorder.h"
 
 using namespace supple;
 using namespace supple::engine;

@@ -36,7 +36,7 @@
 #include "meters.h"
 #include "plan.h"
 #include "realtime_common.h"
-#include "recording.h"
+#include "recording_files.h"
 
 using namespace supple;
 using namespace supple::engine;
