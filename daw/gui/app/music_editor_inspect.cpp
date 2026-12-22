@@ -8,7 +8,6 @@
 #include "music_phrase.h"
 #include "music_widgets.h"
 #include "supple/ui/popup.h"
-#include "supple/ui/scroll_view.h"
 #include "supple/ui/text_area.h"
 
 namespace supple::gui {
@@ -32,21 +31,7 @@ void MusicEditor::wireInspector() {
             entry.run = [this, name, check = checkRevision_] {
                 if (!inspecting() || !checked_ || check != checkRevision_ || conflict_ || !valid())
                     return;
-                int index = 0;
-                auto& view = *w_.controls;
-                if (!knobs_) return;
-                for (const auto& known : *knobs_) {
-                    const auto id = "music.ctrl." + std::to_string(++index);
-                    if (known.name != name) continue;
-                    auto* knob = view.content().find(id);
-                    auto* title = view.content().find(id + ".row");
-                    if (!knob || !title) return;
-                    if (title->bounds().y < view.bounds().y ||
-                        knob->bounds().bottom() > view.bounds().bottom())
-                        view.scrollTo(view.scroll() + title->bounds().y - view.bounds().y);
-                    panel_.root().focus(knob);
-                    return;
-                }
+                controls_.reveal(name);
             };
             menu.push_back(std::move(entry));
         }

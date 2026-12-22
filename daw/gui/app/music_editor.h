@@ -14,6 +14,7 @@
 #include <vector>
 #include "app_actions.h"
 #include "floating_panel.h"
+#include "music_controls.h"
 #include "music_draft.h"
 #include "music_inspector.h"
 #include "music_jobs.h"
@@ -29,7 +30,6 @@ class TextField;
 class Toggle;
 class Label;
 class Button;
-class ScrollView;
 struct MenuItem;
 }  // namespace supple::ui
 
@@ -94,7 +94,6 @@ class MusicEditor {
         ui::TextArea *code = nullptr, *readings = nullptr;
         ui::TextField *length = nullptr, *seed = nullptr;
         ui::Node *voiceRow = nullptr, *liveRow = nullptr;
-        ui::ScrollView* controls = nullptr;
         ui::Toggle *loop = nullptr, *mix = nullptr, *keep = nullptr;
         ui::Label *liveLabel = nullptr, *editInfo = nullptr;
         MusicPhrase* phrase = nullptr;
@@ -136,7 +135,8 @@ class MusicEditor {
     void refresh();
     bool instrumentOnly() const;
     bool auditioning(bool phraseOnly = false) const;
-    void controls(const std::vector<music_results::Control>& list);
+    void wireControls();
+    void showControls(const std::vector<music_results::Control>& list);
     void jump(int line, int column = 1);
     void markPlayhead(const music_results::Check& report);
     void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);
@@ -219,7 +219,6 @@ class MusicEditor {
     void changed();
     void schedule(Clock::time_point when);
     void resumeCheck();
-    bool adjustingControls() const;
     void request(Request request);
     // The draft and the page's choices, as the engine's commands read them.
     music_requests::Page page() const;
@@ -262,6 +261,7 @@ class MusicEditor {
     std::unique_ptr<MusicScores> scores_;
     std::unique_ptr<MusicTransfer> transfer_;
     // Each view owns its widget pointers and clears them when the panel closes.
+    MusicControls controls_;
     MusicWords words_;
     MusicLanes lanes_;
     MusicVoiceFiles voiceFiles_{panel_};
@@ -270,7 +270,7 @@ class MusicEditor {
     std::shared_ptr<LibraryFile> file_ = std::make_shared<LibraryFile>();
     music_draft::History<Request> history_;
     std::string alert_;
-    bool checkAlert_ = false, pendingControls_ = false;
+    bool checkAlert_ = false;
     bool emptyWrite_ = false;
     // Set only on an unpinned, non-lane draft; load() and a write clear it.
     std::optional<RackNotes> rackNotes_;
@@ -287,7 +287,7 @@ class MusicEditor {
     std::uint64_t takeRev_ = 0, itemRev_ = 0, sourceRev_ = 0;
     music_draft::SourceWatch sources_;
     std::uint64_t revision_ = 0, checkRevision_ = 0;
-    bool conflict_ = false, checked_ = false, dragging_ = false, loop_ = false;
+    bool conflict_ = false, checked_ = false, loop_ = false;
     bool mix_ = false, cover_ = false, laneLocked_ = false;
     model::IdMap<model::AutomationItem> drawings_;
     std::shared_ptr<const model::Envelope> lane_;
@@ -304,15 +304,6 @@ class MusicEditor {
         std::string name, about, source;
     };
     std::vector<Example> examples_, gestures_;
-    // What the controls on screen were built for. A new value moves a slider;
-    // anything here that changes builds them again.
-    struct Knob {
-        std::string name;
-        double minimum = 0, maximum = 0, initial = 0;
-        bool signal = false;
-        bool operator==(const Knob&) const = default;
-    };
-    std::optional<std::vector<Knob>> knobs_;
     music_results::Check check_;
     std::string status_, voice_, word_, playing_;
 };

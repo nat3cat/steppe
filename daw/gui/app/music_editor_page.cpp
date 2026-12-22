@@ -18,7 +18,6 @@
 #include "music_transfer.h"
 #include "music_widgets.h"
 #include "supple/ui/controls.h"
-#include "supple/ui/scroll_view.h"
 #include "supple/ui/text_area.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
@@ -97,38 +96,6 @@ class KeyPressure final : public ui::Button {
             return true;
         }
         return Button::onKey(e);
-    }
-};
-
-// Resetting a tuned control releases its setting even if the program
-// now declares exactly the value the musician picked.
-class ScoreSlider final : public ui::Slider {
-  public:
-    using Slider::Slider;
-    std::function<void()> menu;
-    bool retained = false;
-    bool onKey(const ui::KeyEvent& e) override {
-        if (menu && !e.repeat &&
-            (e.key == SDLK_APPLICATION || (e.key == SDLK_F10 && e.mods == ui::kShift))) {
-            auto context = menu;
-            context();
-            return true;
-        }
-        return Slider::onKey(e);
-    }
-    bool onPointer(const ui::PointerEvent& e) override {
-        if (menu && e.type == ui::PointerEvent::Type::Down && e.button == 3) {
-            auto context = menu;
-            context();
-            return true;
-        }
-        if (retained && e.type == ui::PointerEvent::Type::Down && e.button == 1 && e.clicks >= 2 &&
-            value() == defaultValue()) {
-            auto reset = onChange;
-            if (reset) reset(defaultValue(), ui::Gesture::Set);
-            return true;
-        }
-        return Slider::onPointer(e);
     }
 };
 }  // namespace
@@ -339,8 +306,8 @@ Status MusicEditor::show() {
     scores.hint.action = "ui.music.scores";
     scores.hint.name =
         "Find a written score in this song or update scores that use the same MIDI part";
-    w_.controls = &right.emplace<ui::ScrollView>("music.controls");
-    w_.controls->content().layout.gap = 5;
+    wireControls();
+    controls_.build(right);
     w_.keep = &right.emplace<ui::Toggle>("music.keep-edits", "Keep piano-roll edits",
                                          "track-orange", [this](bool on) {
                                              draft_.keepEdits = on;
@@ -441,9 +408,9 @@ void MusicEditor::closed() {
     lanes_.clear();
     inspector_.clear();
     clearWordEdit();
-    knobs_.reset();
+    controls_.clear();
     checkedSource_.clear();
-    pendingControls_ = dragging_ = checked_ = false;
+    checked_ = false;
     due_.reset();
     if (!publishing()) stop();
 }
@@ -716,121 +683,34 @@ void MusicEditor::refresh() {
     w_.status->setText(w_.status->hint.name);
 }
 
-bool MusicEditor::adjustingControls() const {
-    const auto* focus = panel_.root().focused();
-    return dragging_ ||
-           (focus && focus->id().starts_with("music.ctrl.") && focus->id().ends_with(".value"));
+void MusicEditor::wireControls() {
+    controls_.onStart = [this] { remember(); };
+    controls_.onSet = [this](const std::string& name, double value, double initial) {
+        if (value == initial)
+            draft_.values.erase(name);
+        else
+            draft_.values[name] = value;
+        // Keep hidden and temporarily renamed controls recoverable.
+        // Evict only unused names if the draft outgrows the score limit.
+        if (draft_.values.size() > 64)
+            std::erase_if(draft_.values,
+                          [this](const auto& kept) { return !controls_.declares(kept.first); });
+        changed();
+    };
+    controls_.onRest = [this] {
+        if (check_.kind != "analysis") hearChange();
+    };
+    controls_.onRefused = [this](std::string why) { status(std::move(why)); };
+    controls_.onMenu = [this](ui::Node& at, const std::string& name, double initial) {
+        if (publishing() || !valid() || (!draft_.item && !draft_.drawing)) return;
+        popup(at, {menuEntry("Set in other scores…", [this, name, initial] {
+                  const auto it = draft_.values.find(name);
+                  scores_->control(name, it == draft_.values.end() ? initial : it->second);
+              })});
+    };
 }
 
-void MusicEditor::controls(const std::vector<music_results::Control>& list) {
-    if (!w_.controls) return;
-    // Keeping the same widgets while a slider is down preserves mouse capture
-    // across a quick check and avoids resetting the controls' scroll position.
-    std::vector<Knob> definitions;
-    for (const auto& c : list)
-        definitions.push_back({c.name, c.minimum, c.maximum, c.initial, c.signal});
-    const bool rebuild = definitions != knobs_;
-    // A score may add a knob when another crosses a threshold. Never
-    // destroy the active slider or uncommitted text during a check.
-    pendingControls_ = rebuild && adjustingControls();
-    if (pendingControls_) return;
-    auto& group = w_.controls->content();
-    if (rebuild) {
-        group.clear();
-        knobs_ = std::move(definitions);
-        if (list.empty()) {
-            auto& text = group.emplace<ui::TextBlock>(
-                "music.knobs.help", "Declare a knob or control in the score to adjust it here.",
-                ui::Font::Ui, "small", "ink-quiet");
-            text.layout.height = SizeRule::content();
-        }
-    }
-    int index = 0;
-    for (const auto& c : list) {
-        const auto id = "music.ctrl." + std::to_string(++index);
-        const std::string name = c.name;
-        const double low = c.minimum, high = c.maximum;
-        const double initial = c.initial, value = c.value;
-        const auto normalized = [low, high](double x) {
-            if (std::isfinite(high - low)) return (x - low) / (high - low);
-            return (x * .5 - low * .5) / (high * .5 - low * .5);
-        };
-        if (rebuild) {
-            auto& caption = row(group, (id + ".row").c_str(), 23);
-            label(caption, id + ".label", name, true).layout.width = SizeRule::fraction();
-            auto& field = caption.emplace<ui::TextField>(id + ".value");
-            field.layout.width = SizeRule::fixed(86);
-            auto& knob = group.emplace<ScoreSlider>(id);
-            knob.layout.height = SizeRule::fixed(22);
-            knob.wheel = false;
-            knob.menu = [this, &knob, name, initial] {
-                if (publishing() || !valid() || (!draft_.item && !draft_.drawing)) return;
-                popup(knob, {menuEntry("Set in other scores…", [this, name, initial] {
-                          const auto it = draft_.values.find(name);
-                          scores_->control(name, it == draft_.values.end() ? initial : it->second);
-                      })});
-            };
-            knob.setDefault(normalized(initial));
-            auto set = [this, name, initial](double v) {
-                if (initial == v)
-                    draft_.values.erase(name);
-                else
-                    draft_.values[name] = v;
-                // Keep hidden and temporarily renamed controls recoverable.
-                // Evict only unused names if the draft outgrows the score limit.
-                if (draft_.values.size() > 64) {
-                    std::erase_if(draft_.values, [&](const auto& pair) {
-                        return std::none_of(knobs_->begin(), knobs_->end(),
-                                            [&](const Knob& k) { return k.name == pair.first; });
-                    });
-                }
-                changed();
-            };
-            knob.onChange = [this, low, high, initial, &field, &knob, set](double v,
-                                                                           ui::Gesture g) {
-                if (g == ui::Gesture::Begin) {
-                    dragging_ = false;
-                    return;
-                }
-                if (g != ui::Gesture::End) {
-                    if (!dragging_) remember();
-                    dragging_ = true;
-                    const double actual =
-                        v == knob.defaultValue() ? initial : std::lerp(low, high, v);
-                    field.setText(number(actual, 5));
-                    set(actual);
-                }
-                if ((g == ui::Gesture::End || g == ui::Gesture::Set) &&
-                    std::exchange(dragging_, false) && check_.kind != "analysis")
-                    hearChange();
-            };
-            field.onBlur = field.onSubmit = [this, low, high, normalized, &knob, &field,
-                                             set](const std::string& text) {
-                const auto current = std::lerp(low, high, knob.value());
-                if (text == number(current, 5)) return;
-                double n = 0;
-                if (!parse(text, n) || n < low || n > high) {
-                    field.setText(number(current, 5));
-                    return status("Choose a number from " + number(low) + " to " + number(high));
-                }
-                remember();
-                knob.setValue(normalized(n));
-                field.setText(number(n, 5));
-                set(n);
-            };
-        }
-        auto& field = *static_cast<ui::TextField*>(group.find(id + ".value"));
-        auto& knob = *static_cast<ScoreSlider*>(group.find(id));
-        knob.retained =
-            value == initial && draft_.values.contains(name) && draft_.values.at(name) == value;
-        knob.hint.name = name + "    " + number(low) + " to " + number(high);
-        if (knob.retained)
-            knob.hint.name += "    •    Kept at the default. Double-click to follow the code.";
-        if (draft_.item || draft_.drawing)
-            knob.hint.name += "    •    Right-click to set in other scores";
-        if (!knob.dragging()) knob.setValue(normalized(value));
-        if (panel_.root().focused() != &field) field.setText(number(value, 5));
-    }
-    if (rebuild) group.relayout();
+void MusicEditor::showControls(const std::vector<music_results::Control>& list) {
+    controls_.show(list, draft_.values, draft_.item || draft_.drawing);
 }
 }  // namespace supple::gui

@@ -264,7 +264,7 @@ void MusicEditor::load(Draft draft, bool keepFile) {
     w_.seed->setText(draft_.seed);
     w_.length->setText(draft_.length);
     panel_.root().focus(w_.code);
-    controls({});
+    showControls({});
     schedule(Clock::now());
 }
 
@@ -404,7 +404,7 @@ void MusicEditor::showProgram() {
     panel_.root().focus(w_.code);
     voice_.clear();
     word_.clear();
-    controls({});
+    showControls({});
     changed();
     schedule(Clock::now());
 }
@@ -718,7 +718,7 @@ void MusicEditor::sync(Clock::time_point now) {
         due_.reset();
         if (!conflict_) run({Action::Check});
     }
-    if (pendingControls_ && checked_ && !adjustingControls()) controls(check_.controls);
+    if (checked_ && controls_.overdue()) showControls(check_.controls);
     pollTrace();
     w_.phrase->setLine(inspecting() ? 0 : w_.code->caretLineColumn().first);
     auto* hover = panel_.root().hovered();

@@ -203,6 +203,7 @@ add_library(gui-app STATIC
   app/mod_source.cpp
   app/modulation_status.cpp
   app/mouse_dialog.cpp
+  app/music_controls.cpp
   app/music_editor.cpp
   app/music_editor_inspect.cpp
   app/music_editor_instrument.cpp

@@ -97,7 +97,7 @@ void MusicEditor::checked(music_results::Check latest) {
         status_.clear();
     }
     checked_ = true;
-    controls(report.controls);
+    showControls(report.controls);
     const auto& names = report.instruments;
     // A temporary single-voice result while typing may be a rename.
     // Never let that fallback decide which of several voices replaces an FX.
