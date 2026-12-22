@@ -240,6 +240,68 @@ TEST_CASE("rack: Transport's clock counts the divisions") {
     CHECK(rises == 8);  // one second: eight sixteenths, the first at 0
 }
 
+TEST_CASE("rack: Transport triggers once at each bar and beat, on the grid or off it") {
+    // The timeline's bars: barStart is the bar the grid interval starts in.
+    struct BarClock final : Clock {
+        double rate = 48000, tempo = 120, bar = 4;
+        int numerator = 4;
+        supple::script::Transport transport(std::int64_t position) override {
+            supple::script::Transport t;
+            t.playing = true;
+            t.tempo = tempo;
+            t.beats = static_cast<double>(position) * tempo / 60.0 / rate;
+            t.timeSigNumerator = numerator;
+            t.timeSigDenominator = 4;
+            t.barStart = std::floor(t.beats / bar + 1e-12) * bar;
+            return t;
+        }
+    };
+    struct Case {
+        double rate, tempo;
+        int numerator;
+    };
+    // At 120 bpm and 48 kHz every bar line falls on the 32-frame grid, at 123 none
+    // after the first; at 16 kHz a trigger is shorter than a grid interval.
+    for (const Case k : {Case{48000, 120, 4}, Case{48000, 123, 4}, Case{44100, 120, 4},
+                         Case{48000, 120, 1}, Case{16000, 123, 3}}) {
+        CAPTURE(k.rate);
+        CAPTURE(k.tempo);
+        CAPTURE(k.numerator);
+        Instance::Setup setup;
+        setup.sampleRate = k.rate;
+        auto transport = host::make(host::transportType(), setup);
+        Patch p;
+        p.modules = {{1, transport.get(), false, {}}};
+        auto s = Schedule::build(p);
+        REQUIRE(s);
+        BarClock clock;
+        clock.rate = k.rate;
+        clock.tempo = k.tempo;
+        clock.numerator = k.numerator;
+        clock.bar = k.numerator;
+        const double beatFrames = k.rate * 60.0 / k.tempo;
+        std::vector<int> bars, beats;
+        double lastBar = 0, lastBeat = 0;
+        const int frames = static_cast<int>(beatFrames * 12.5) / kGrid * kGrid;
+        for (int at = 0; at < frames; at += kGrid) {
+            s->process(at, kGrid, clock);
+            const double *bar = s->output(0, 2), *beat = s->output(0, 3);
+            for (int i = 0; i < kGrid; ++i) {
+                if (bar[i] >= 0.5 && lastBar < 0.5) bars.push_back(at + i);
+                if (beat[i] >= 0.5 && lastBeat < 0.5) beats.push_back(at + i);
+                lastBar = bar[i];
+                lastBeat = beat[i];
+            }
+        }
+        REQUIRE(beats.size() == 13);
+        REQUIRE(bars.size() == static_cast<std::size_t>(12 / k.numerator + 1));
+        for (std::size_t b = 0; b < beats.size(); ++b)
+            CHECK(std::abs(beats[b] - static_cast<double>(b) * beatFrames) <= 1.0);
+        for (std::size_t b = 0; b < bars.size(); ++b)
+            CHECK(bars[b] == beats[b * static_cast<std::size_t>(k.numerator)]);
+    }
+}
+
 namespace {
 // A module whose one output is the constant it is given.
 class Constant final : public HostModule {

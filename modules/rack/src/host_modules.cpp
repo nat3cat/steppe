@@ -649,8 +649,9 @@ void Notes::process(const HostContext& ctx) SUPPLE_RT {
 
 void Transport::restart(Instance&) SUPPLE_RT {
     expected_ = 0;
-    wasPlaying_ = started_ = false;
-    lastTicks_ = lastBar_ = lastBeat_ = -1;
+    wasPlaying_ = false;
+    lastTicks_ = -1;
+    barAt_ = beatAt_ = kNoneYet;
     reset_ = bar_ = beat_ = clock_ = 0;
 }
 
@@ -681,7 +682,8 @@ void Transport::process(const HostContext& ctx) SUPPLE_RT {
                         std::abs(startBeat - expected_) > 1e-9 * (1 + std::abs(startBeat));
     if (t.playing && (!wasPlaying_ || jumped)) {
         reset_ = triggerFrames_;
-        lastTicks_ = lastBar_ = lastBeat_ = -1;
+        lastTicks_ = -1;
+        barAt_ = beatAt_ = kNoneYet;
     }
     for (int i = 0; i < ctx.frames; ++i) {
         const double beat = t.beats + (t.offset + i) * perFrame;
@@ -691,21 +693,28 @@ void Transport::process(const HostContext& ctx) SUPPLE_RT {
         double beatPhase = std::fmod(inBar, beatLen) / beatLen;
         if (beatPhase < 0) beatPhase += 1.0;
         if (t.playing) {
-            // A count that rises at each event: fire when it moves, or on the
-            // first frame when playback starts on the event itself.
-            const double bars = std::floor(inBar / barLen), beats = std::floor(inBar / beatLen);
+            // Fire when a new bar, beat or division begins, or on the first
+            // frame when playback starts on one. Bars and beats are told
+            // apart by the song position they begin at: t.barStart moves
+            // when a bar line falls on the grid, so a count from it does
+            // not. The timeline may place a bar line a rounding error after
+            // the frame it is on.
+            const double since = std::max(0.0, inBar);
+            const double barAt = t.barStart + std::floor(since / barLen) * barLen;
+            const double beatAt = t.barStart + std::floor(since / beatLen) * beatLen;
             const double k = std::floor(beat / step);
             const double frac = beat / step - k;
             const bool odd = std::fmod(k, 2.0) != 0.0;
             const double ticks = k + (frac >= (odd ? swing : 0.0) ? 1.0 : 0.0);
             const double eps = perFrame * 0.5;
-            if (lastBar_ < 0 ? barPhase * barLen < eps : bars != lastBar_) bar_ = triggerFrames_;
-            if (lastBeat_ < 0 ? beatPhase * beatLen < eps : beats != lastBeat_)
+            if (barAt_ == kNoneYet ? beat < barAt + eps : barAt > barAt_ + eps)
+                bar_ = triggerFrames_;
+            if (beatAt_ == kNoneYet ? beat < beatAt + eps : beatAt > beatAt_ + eps)
                 beat_ = triggerFrames_;
             if (lastTicks_ < 0 ? (!odd && frac * step < eps) : ticks != lastTicks_)
                 clock_ = triggerFrames_;
-            lastBar_ = bars;
-            lastBeat_ = beats;
+            barAt_ = barAt;
+            beatAt_ = beatAt;
             lastTicks_ = ticks;
         }
         (*outs[0])[0][i] = t.playing ? 1.0 : 0.0;

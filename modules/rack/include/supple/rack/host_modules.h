@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -29,7 +30,7 @@ inline constexpr std::string_view kPlugin = "com.suppleaudio.rack.plugin";
 inline constexpr std::string_view kModOut = "com.suppleaudio.rack.mod-out";
 inline constexpr int kModOutInputs = 16;
 
-// The four types, described (each made once).
+// Their types, described (each made once).
 std::shared_ptr<const ModuleType> outType();
 std::shared_ptr<const ModuleType> inType();
 std::shared_ptr<const ModuleType> notesType();
@@ -221,8 +222,11 @@ class Transport final : public HostModule {
 
   private:
     double expected_ = 0;  // the song position the next block should start at
-    bool wasPlaying_ = false, started_ = false;
-    double lastTicks_ = -1, lastBar_ = -1, lastBeat_ = -1;
+    bool wasPlaying_ = false;
+    double lastTicks_ = -1;
+    // The song positions the current bar and beat began at.
+    static constexpr double kNoneYet = -std::numeric_limits<double>::infinity();
+    double barAt_ = kNoneYet, beatAt_ = kNoneYet;
     int reset_ = 0, bar_ = 0, beat_ = 0, clock_ = 0;
     int triggerFrames_ = 48;
 };
