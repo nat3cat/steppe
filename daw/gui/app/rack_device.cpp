@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "rack_labels.h"
 #include "rack_scene.h"
 #include "supple/ui/canvas.h"
 
@@ -16,16 +17,9 @@ constexpr float kPad = 10, kHeader = 31, kCaption = 26, kCellW = 104, kCellH = 8
 
 // `s` cut to `width` with an ellipsis.
 std::string fit(const ui::Canvas& c, const std::string& s, ui::Font font, float size, float width) {
-    if (c.textWidth(s, font, size) <= width) return s;
-    std::string cut = s;
-    while (!cut.empty()) {
-        std::size_t n = cut.size() - 1;
-        while (n > 0 && (static_cast<unsigned char>(cut[n]) & 0xC0) == 0x80) --n;  // UTF-8
-        cut.resize(n);
-        while (!cut.empty() && cut.back() == ' ') cut.pop_back();
-        if (c.textWidth(cut + "…", font, size) <= width) return cut + "…";
-    }
-    return "…";
+    return racks::elide(
+        s, [&](std::string_view text, float at) { return c.textWidth(text, font, at); }, size,
+        width);
 }
 
 }  // namespace

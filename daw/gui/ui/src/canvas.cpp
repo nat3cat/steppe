@@ -10,6 +10,7 @@
 namespace supple::ui {
 namespace {
 NVGcolor nvg(Color c) { return nvgRGBAf(c.r, c.g, c.b, c.a); }
+const std::string kEllipsis = "\xE2\x80\xA6";  // U+2026
 }  // namespace
 
 int Canvas::face(Font f) const {
@@ -193,30 +194,20 @@ void Canvas::text(const Rect& box, std::string_view s, Font font, float size, Co
     nvgTextAlign(vg_, a);
     const float x = (align & kCenter) ? box.x + box.w / 2 : (align & kRight) ? box.right() : box.x;
     const float y = (align & kTop) ? box.y : (align & kBottom) ? box.bottom() : box.y + box.h / 2;
-    std::string shown(s);
-    if (textWidth(shown, font, size) > box.w && box.w > 0) {
-        // Shorten to fit, ending in an ellipsis (U+2026).
-        const std::string ellipsis = "\xE2\x80\xA6";
-        while (!shown.empty() && textWidth(shown + ellipsis, font, size) > box.w) {
-            std::size_t end = shown.size() - 1;
-            while (end > 0 && (static_cast<unsigned char>(shown[end]) & 0xC0) == 0x80) --end;
-            shown.resize(end);  // remove the whole UTF-8 character
-        }
-        shown += ellipsis;
-    }
+    std::string shown = elide(s, font, size, box.w);
+    if (shown.empty()) shown = kEllipsis;  // no room for a character: say there is one
     nvgText(vg_, x, y, shown.c_str(), nullptr);
 }
 
 std::string Canvas::elide(std::string_view s, Font font, float size, float width) const {
     std::string shown(s);
     if (textWidth(shown, font, size) <= width) return shown;
-    const std::string ellipsis = "\xE2\x80\xA6";
-    while (!shown.empty() && textWidth(shown + ellipsis, font, size) > width) {
+    while (!shown.empty() && textWidth(shown + kEllipsis, font, size) > width) {
         std::size_t end = shown.size() - 1;
         while (end > 0 && (static_cast<unsigned char>(shown[end]) & 0xC0) == 0x80) --end;
         shown.resize(end);  // remove the whole UTF-8 character
     }
-    return shown.empty() ? std::string() : shown + ellipsis;
+    return shown.empty() ? std::string() : shown + kEllipsis;
 }
 
 void Canvas::save() { nvgSave(vg_); }

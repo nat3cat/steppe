@@ -18,10 +18,6 @@ namespace S = script;
 constexpr std::int64_t kBudget = std::int64_t{1} << 22;
 constexpr int kTextRoom = 1 << 14;
 
-ui::Color mix(ui::Color a, ui::Color b, float t) {
-    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1};
-}
-
 // The script palette (script.h Theme) in the app's theme: a display looks
 // like the module it is on, in either theme.
 ui::Color colourOf(int c, const ui::Theme& t) {
@@ -32,13 +28,13 @@ ui::Color colourOf(int c, const ui::Theme& t) {
         case S::Theme::surface:
             return t.color("module-title");
         case S::Theme::raised:
-            return mix(t.color("module-title"), t.color("ink"), 0.08f);
+            return t.color("module-title").toward(t.color("ink"), 0.08f);
         case S::Theme::recess:
             return t.color("module-well");
         case S::Theme::line:
             return t.color("rule");
         case S::Theme::lineLit:
-            return mix(t.color("rule"), t.color("ink"), 0.25f);
+            return t.color("rule").toward(t.color("ink"), 0.25f);
         case S::Theme::textFaint:
             return t.color("ink-faint");
         case S::Theme::textMuted:
@@ -246,7 +242,7 @@ class NvgPainter final : public sd::Painter {
                 nvgBeginPath(vg_);
                 nvgMoveTo(vg_, F(gx), F(y));
                 nvgLineTo(vg_, F(gx), F(y + h));
-                nvgStrokeColor(vg_, nvg(m == 1.0 ? mix(t_.color("rule"), t_.color("ink"), 0.25f)
+                nvgStrokeColor(vg_, nvg(m == 1.0 ? t_.color("rule").toward(t_.color("ink"), 0.25f)
                                                  : t_.color("rule"),
                                         alpha_));
                 nvgStroke(vg_);
@@ -263,10 +259,10 @@ class NvgPainter final : public sd::Painter {
             nvgBeginPath(vg_);
             nvgMoveTo(vg_, F(x), F(gy));
             nvgLineTo(vg_, F(x + w), F(gy));
-            nvgStrokeColor(vg_,
-                           nvg(std::fabs(db) < 1e-9 ? mix(t_.color("rule"), t_.color("ink"), 0.25f)
-                                                    : t_.color("rule"),
-                               alpha_));
+            nvgStrokeColor(
+                vg_, nvg(std::fabs(db) < 1e-9 ? t_.color("rule").toward(t_.color("ink"), 0.25f)
+                                              : t_.color("rule"),
+                         alpha_));
             nvgStroke(vg_);
         }
         nvgRestore(vg_);

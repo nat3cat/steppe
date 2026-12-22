@@ -302,7 +302,7 @@ void Button::setTextColor(std::string token) {
 void Button::paint(Canvas& canvas) {
     const Theme& t = canvas.theme();
     const Rect b = bounds();
-    KeyState state{enabled, hovered(), pressed_, focused(), quiet};
+    KeyState state{enabled, hovered(), press_.held(), focused(), quiet};
     if (primary) state.active = t.color("accent");
     auto ink = drawKey(canvas, b, state);
     if (enabled && !primary) {
@@ -315,28 +315,9 @@ void Button::paint(Canvas& canvas) {
 }
 
 bool Button::onPointer(const PointerEvent& e) {
-    if (e.button != 1 && e.type != PointerEvent::Type::Move && e.type != PointerEvent::Type::Cancel)
-        return false;
-    switch (e.type) {
-        case PointerEvent::Type::Down:
-            pressed_ = true;
-            invalidate();
-            return true;
-        case PointerEvent::Type::Cancel:
-            pressed_ = false;
-            invalidate();
-            return true;
-        case PointerEvent::Type::Up: {
-            const bool fire = pressed_ && bounds().contains(e.pos);
-            pressed_ = false;
-            invalidate();
-            auto callback = onClick;
-            if (fire && callback) callback();
-            return true;
-        }
-        default:
-            return false;
-    }
+    return press_.handle(*this, e, [this] {
+        if (auto callback = onClick) callback();
+    });
 }
 
 // Enter activates; Space is never a button's (it is play/stop everywhere).

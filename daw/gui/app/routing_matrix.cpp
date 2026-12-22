@@ -469,12 +469,7 @@ class Grid : public ui::Node {
     float scrollX_ = 0, scrollY_ = 0, cellSize_ = 22;
 };
 
-std::string panText(double pan) {
-    const long p = std::lround(pan);
-    return p == 0 ? std::string("C") : (p < 0 ? "L " : "R ") + std::to_string(std::labs(p));
-}
-
-std::string dbText(double db) {
+std::string levelText(double db) {
     return db <= ui::kFaderSilenceDb ? std::string("-inf dB") : fmt(db, 1) + " dB";
 }
 
@@ -994,7 +989,7 @@ std::string RoutingMatrix::hoverText(std::size_t row, std::size_t col) const {
     if (!sends.empty() && sends.front()->allInputs)
         return pair + ": All inputs (*) — one shared assignment";
     if (!sends.empty())
-        return pair + ": " + dbText(sends.front()->volumeDb) +
+        return pair + ": " + levelText(sends.front()->volumeDb) +
                (home.empty() ? ", " + sends.front()->tap : std::string()) +
                (sends.front()->mute ? ", muted" : "") + home + " — click to select";
     if (const std::string why = model_.blocked(row, col); !why.empty())
@@ -1395,7 +1390,7 @@ bool RoutingMatrix::learnAt(ui::Point p) {
 }
 
 void RoutingMatrix::level(double db, ui::Gesture g) {
-    if (volumeText_) volumeText_->setText(dbText(db));
+    if (volumeText_) volumeText_->setText(levelText(db));
     const auto shown = selectedSend();
     if (g == ui::Gesture::Begin) {
         ++gesture_;
@@ -1428,7 +1423,7 @@ void RoutingMatrix::level(double db, ui::Gesture g) {
 }
 
 void RoutingMatrix::panTo(double pan, ui::Gesture g) {
-    if (panText_) panText_->setText(panText(pan));
+    if (panText_) panText_->setText(ui::panText(pan));
     const auto shown = selectedSend();
     if (g == ui::Gesture::Begin) {
         ++gesture_;
@@ -1568,10 +1563,10 @@ void RoutingMatrix::refresh() {
     }
     if (!volume_->dragging()) {
         volume_->setValue(x->volumeDb);
-        volumeText_->setText(dbText(x->volumeDb));
+        volumeText_->setText(levelText(x->volumeDb));
     }
     pan_->setValue(x->pan);
-    panText_->setText(panText(x->pan));
+    panText_->setText(ui::panText(x->pan));
     mute_->setText(allMuted ? "Unmute" : "Mute");
     channels_->setText(channelsText(*x));
     phase_->setText(allInverted ? "ø on" : "ø");

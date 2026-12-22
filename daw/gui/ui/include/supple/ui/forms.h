@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "supple/ui/node.h"
+#include "supple/ui/press.h"
 
 namespace supple::ui {
 
@@ -60,7 +61,7 @@ class Dropdown : public Node {
     void open();
     std::vector<Choice> choices_;
     std::string value_;
-    bool pressed_ = false;
+    Press press_;
 };
 
 // A text field with a "▾" that lists suggestions (each fills the field).
@@ -107,7 +108,8 @@ class Checkbox : public Node {
 
   private:
     std::string text_;
-    bool checked_ = false, pressed_ = false;
+    bool checked_ = false;
+    Press press_;
 };
 
 // A titled section whose body folds away; the header shows a summary while

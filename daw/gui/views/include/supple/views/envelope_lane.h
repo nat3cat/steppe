@@ -27,7 +27,7 @@ struct EnvScale {
     bool normalizedInterpolation = true;                  // semantic and normalized plug-in lanes
     double toNorm(double value) const;                    // 0 = the lane's bottom, 1 = its top
     double fromNorm(double norm) const;                   // the inverse, clamped to the range
-    std::string text(double value) const;                 // "-6.0 dB", "L 30", "muted", "1.20 kHz"
+    std::string text(double value) const;                 // "-6.0 dB", "30L", "muted", "1.20 kHz"
     double reference() const;  // the lane's guide line: unity, centre, default
     // Modulation (ADR-0096, "Depth units"): the domain a route's depth adds
     // in. A plug-in parameter's is its CLAP value (a stock plug-in's float

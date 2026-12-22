@@ -62,10 +62,7 @@ bool luaKeyword(std::string_view word) {
 }
 
 // A syntax colour, drawn toward the ink: quieter, and it reads on both themes.
-Color towardInk(Color c, Color ink) {
-    constexpr float k = 0.3f;
-    return {c.r + (ink.r - c.r) * k, c.g + (ink.g - c.g) * k, c.b + (ink.b - c.b) * k, ink.a};
-}
+Color towardInk(Color c, Color ink) { return c.toward(ink, 0.3f); }
 
 }  // namespace
 

@@ -83,20 +83,14 @@ std::string EnvScale::text(double value) const {
     char buf[32];
     switch (kind) {
         case Kind::Volume:
-            if (value <= -150.0 || !std::isfinite(value)) return "-inf dB";
-            std::snprintf(buf, sizeof buf, "%+.1f dB", value);
-            return buf;
+            return ui::dbText(value) + " dB";
         case Kind::Percent:
             std::snprintf(buf, sizeof buf, "%+.0f %%", value);
             return buf;
         case Kind::Boost:
             return value >= .5 ? "on" : "off";
-        case Kind::Pan: {
-            const long p = std::lround(value);
-            if (p == 0) return "C";
-            std::snprintf(buf, sizeof buf, "%s %ld", p < 0 ? "L" : "R", std::labs(p));
-            return buf;
-        }
+        case Kind::Pan:
+            return ui::panText(value);
         case Kind::Mute:
             return value >= 0.5 ? "muted" : "on";
         case Kind::Playrate:

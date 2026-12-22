@@ -9,6 +9,7 @@
 
 #include "supple/ui/design.h"
 #include "supple/ui/node.h"
+#include "supple/ui/press.h"
 
 namespace supple::ui {
 
@@ -102,13 +103,14 @@ class Button : public Node {
     const std::string& narrowText() const { return narrowText_; }
 
   protected:
-    bool pressed() const { return pressed_; }
+    bool pressed() const { return press_.held(); }
 
   private:
     // The text, and the mark after it when there is one, centred in `b`.
     void paintText(Canvas& canvas, const Rect& b, Color ink) const;
     std::string text_;
-    bool pressed_ = false, emphasis_ = false;
+    Press press_;
+    bool emphasis_ = false;
     std::string textColor_, mark_, markColor_, narrowText_;
 };
 

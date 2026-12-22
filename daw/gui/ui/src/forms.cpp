@@ -128,7 +128,7 @@ Size Dropdown::measure(const Canvas& canvas, Size) {
 void Dropdown::paint(Canvas& canvas) {
     const Theme& t = canvas.theme();
     const Rect b = bounds();
-    drawKey(canvas, b, {enabled, hovered(), pressed_, focused()});
+    drawKey(canvas, b, {enabled, hovered(), press_.held(), focused()});
     const Rect inner{b.x + t.space("s"), b.y, std::max(0.0f, b.w - t.space("s") - 20), b.h};
     const Color ink = !enabled ? t.color("ink-faint")
                       : quiet  ? t.color("ink-quiet")
@@ -148,26 +148,7 @@ void Dropdown::open() {
 }
 
 bool Dropdown::onPointer(const PointerEvent& e) {
-    if (e.button != 1 && e.type != PointerEvent::Type::Cancel) return false;
-    switch (e.type) {
-        case PointerEvent::Type::Down:
-            pressed_ = true;
-            invalidate();
-            return true;
-        case PointerEvent::Type::Cancel:
-            pressed_ = false;
-            invalidate();
-            return true;
-        case PointerEvent::Type::Up: {
-            const bool fire = pressed_ && bounds().contains(e.pos);
-            pressed_ = false;
-            invalidate();
-            if (fire) open();
-            return true;
-        }
-        default:
-            return false;
-    }
+    return press_.handle(*this, e, [this] { open(); });
 }
 
 bool Dropdown::onKey(const KeyEvent& e) {
@@ -275,23 +256,7 @@ void Checkbox::paint(Canvas& canvas) {
 }
 
 bool Checkbox::onPointer(const PointerEvent& e) {
-    if (e.button != 1 && e.type != PointerEvent::Type::Cancel) return false;
-    switch (e.type) {
-        case PointerEvent::Type::Down:
-            pressed_ = true;
-            return true;
-        case PointerEvent::Type::Cancel:
-            pressed_ = false;
-            return true;
-        case PointerEvent::Type::Up: {
-            const bool fire = pressed_ && bounds().contains(e.pos);
-            pressed_ = false;
-            if (fire) toggle();
-            return true;
-        }
-        default:
-            return false;
-    }
+    return press_.handle(*this, e, [this] { toggle(); });
 }
 
 bool Checkbox::onKey(const KeyEvent& e) {

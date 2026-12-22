@@ -456,7 +456,7 @@ void TcpPanel::Row::refresh(const model::Session& session) {
     fx_->setTextColor(
         panel_.cb_.fxNeedsAttention && panel_.cb_.fxNeedsAttention(*track_) ? "meter-hot" : "");
     fader_->setValue(tr->volumeDb);
-    level_->setText(ui::Fader::dbText(tr->volumeDb));
+    level_->setText(ui::dbText(tr->volumeDb));
     // A master's pan is a balance; a channel's or buss's follows its mode.
     const bool master = tr->type == model::StripType::Master;
     const auto split = master || tr->panMode == model::PanMode::Pan ? ui::PanControl::Split::None

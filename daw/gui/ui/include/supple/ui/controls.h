@@ -16,6 +16,7 @@
 
 #include "supple/ui/design.h"
 #include "supple/ui/node.h"
+#include "supple/ui/press.h"
 
 namespace supple::ui {
 
@@ -55,17 +56,21 @@ double faderPosition(double db);
 double faderDb(double position);
 constexpr double kFaderSilenceDb = -150.0;
 
+// How a level and a pan position read wherever one is shown: "-6.0", "+3.0",
+// "-inf"; "30L", "C", "100R".
+std::string dbText(double db);
+std::string panText(double pan);
+
 class Fader : public Node {
   public:
     bool wheel = true;  // false: wheel events pass to the parent (a scrolled list)
     enum class Orientation { Vertical, Horizontal };
     Fader(std::string id, Orientation orientation = Orientation::Vertical);
-    static std::string dbText(double db);
     std::function<void(double db, Gesture)> onChange;
     void setValue(double db);  // from the model; no callback during a drag
     double value() const { return db_; }
-    bool dragging() const { return dragging_; }
-    void cancelGesture() { dragging_ = depthDrag_ = false; }
+    bool dragging() const { return drag_.value(); }
+    void cancelGesture() { drag_.drop(); }
     unsigned gestureModifiers() const { return gestureMods_; }
     // Modulation in dB (depth -48..48); unset: none drawn, no depth drag.
     void setModulation(std::optional<ModulationView> m);
@@ -84,11 +89,12 @@ class Fader : public Node {
 
   private:
     Rect track() const;
+    Rect cap() const;
+    double travel(Point to) const;  // from the press, as a share of the track
     void change(double db, Gesture g);
     Orientation orientation_;
-    double db_ = 0, pressDb_ = 0, pressDepth_ = 0;
-    Point press_{};
-    bool dragging_ = false, depthDrag_ = false;
+    double db_ = 0;
+    RangeDrag drag_;  // the value by its position, the depth in dB
     unsigned gestureMods_ = 0;
     std::optional<ModulationView> mod_;
 };
@@ -108,9 +114,9 @@ class Slider : public Node {
     // What a double click (and the caller's "reset") returns to.
     void setDefault(double value) { defaultValue_ = std::clamp(value, 0.0, 1.0); }
     double defaultValue() const { return defaultValue_; }
-    bool dragging() const { return dragging_; }
-    bool depthDragging() const { return depthDrag_; }  // a drag on the modulation bar
-    static constexpr float kInset = 10;                // knob travel inset per side
+    bool dragging() const { return drag_.value(); }
+    bool depthDragging() const { return drag_.depth(); }  // a drag on the modulation bar
+    static constexpr float kInset = 10;                   // knob travel inset per side
     // Modulation on the 0..1 travel (depth -1..1); unset: none drawn.
     void setModulation(std::optional<ModulationView> m);
     const std::optional<ModulationView>& modulation() const { return mod_; }
@@ -135,9 +141,8 @@ class Slider : public Node {
   private:
     Rect track() const;
     void change(double value, Gesture g);
-    double value_ = 0, pressValue_ = 0, defaultValue_ = 0, pressDepth_ = 0;
-    Point press_{};
-    bool dragging_ = false, depthDrag_ = false;
+    double value_ = 0, defaultValue_ = 0;
+    RangeDrag drag_;
 };
 
 // A normalized round knob, with the slider's gestures/default/keys and a
@@ -177,7 +182,7 @@ class PanControl : public Node {
     double second() const { return second_; }
     Split split() const { return split_; }
     int part() const { return part_; }  // the bar the last gesture moved: 0 or 1
-    void cancelGesture() { dragging_ = depthDrag_ = false; }
+    void cancelGesture() { drag_.drop(); }
     unsigned gestureModifiers() const { return gestureMods_; }
     // Modulation of a bar (0: the pan or dual's left, 1: the second) in
     // percent (depth -200..200); unset: none drawn.
@@ -198,11 +203,11 @@ class PanControl : public Node {
     void change(int part, double value, Gesture g);
     double home(int part) const;  // a double-click's value
     Rect track(int part) const;
-    double pan_ = 0, second_ = 100, pressValue_ = 0, pressDepth_ = 0;
+    double travel(Point to) const;  // from the press, as a share of the bar (or the dial's drag)
+    double pan_ = 0, second_ = 100;
     Split split_ = Split::None;
     int part_ = 0;
-    Point press_{};
-    bool dragging_ = false, depthDrag_ = false;
+    RangeDrag drag_;
     unsigned gestureMods_ = 0;
     std::optional<ModulationView> mod_[2];
 };
@@ -277,11 +282,13 @@ class Toggle : public Node {
     std::string textSize = "caption", offInk = "ink-quiet";
 
   protected:
-    bool pressed() const { return pressed_; }
+    bool pressed() const { return press_.held(); }
 
   private:
+    void flip();
     std::string text_, onColor_;
-    bool on_ = false, pressed_ = false;
+    bool on_ = false;
+    Press press_;
 };
 
 // The face every strip button shares, in the mixer and the track panel: a
@@ -328,7 +335,7 @@ class MonitorButton : public Node {
 
   private:
     Mode mode_ = Mode::Off;
-    bool pressed_ = false;
+    Press press_;
 };
 
 }  // namespace supple::ui

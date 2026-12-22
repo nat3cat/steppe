@@ -36,11 +36,6 @@ constexpr double D(float x) { return static_cast<double>(x); }
 
 NVGcolor nvg(ui::Color c) { return nvgRGBAf(c.r, c.g, c.b, c.a); }
 
-ui::Color mix(ui::Color a, ui::Color b, float t) {
-    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t,
-            a.a + (b.a - a.a) * t};
-}
-
 // A label in its box: shrunk to fit, down to three quarters of its size,
 // before the canvas cuts it with an ellipsis.
 void fitText(ui::Canvas& c, const ui::Rect& box, std::string_view s, ui::Font font, float size,
@@ -665,7 +660,7 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
             const float o = kArc0 + static_cast<float>(paramOrigin(p)) * kArcSpan;
             const float track = std::max(1.5f, r * 0.11f);
             c.strokeArc(centre, r - track / 2, kArc0, kArc0 + kArcSpan,
-                        mix(t.color("rule"), t.color("ink"), 0.12f), track);
+                        t.color("rule").toward(t.color("ink"), 0.12f), track);
             if (std::fabs(a - o) > 0.01f)
                 c.strokeArc(centre, r - track / 2, std::min(a, o), std::max(a, o), accent, track);
             // Steps of a choice or a short integer range, as dots.
@@ -1115,7 +1110,7 @@ void RackSpace::paintCables(ui::Canvas& c) const {
         nvgBezierTo(vg, k.c0.x, k.c0.y, k.c1.x, k.c1.y, k.p1.x, k.p1.y);
         nvgLineCap(vg, NVG_ROUND);
         nvgStrokeWidth(vg, width + 1.6f);
-        nvgStrokeColor(vg, nvg(mix(col, {0, 0, 0, 1}, 0.55f).withAlpha(0.85f * alpha)));
+        nvgStrokeColor(vg, nvg(col.toward({0, 0, 0, 1}, 0.55f).withAlpha(0.85f * alpha)));
         nvgStroke(vg);
         nvgStrokeWidth(vg, width);
         nvgStrokeColor(vg, nvg(col.withAlpha(alpha)));
@@ -1132,7 +1127,7 @@ void RackSpace::paintCables(ui::Canvas& c) const {
     };
     auto plug = [&](ui::Point p, ui::Color col, float alpha, bool small) {
         const float r = small ? 3.5f : kJackR - 3.0f;
-        c.fillCircle(p, r + 1.2f, mix(col, {0, 0, 0, 1}, 0.55f).withAlpha(alpha));
+        c.fillCircle(p, r + 1.2f, col.toward({0, 0, 0, 1}, 0.55f).withAlpha(alpha));
         c.fillCircle(p, r, col.withAlpha(alpha));
         c.fillCircle(p, r * 0.61f, col.toward(t.color("jack-hole"), 0.82f).withAlpha(alpha));
         if (!small) {
@@ -1211,7 +1206,7 @@ void RackSpace::paintCables(ui::Canvas& c) const {
         const Curve curve = curveOf(*a, *b);
         if (const float g = glowOf(k); g > 0.02f) {
             glow(curve, col, width, g * alpha);
-            col = mix(col, {1, 1, 1, 1}, 0.3f * g);
+            col = col.toward({1, 1, 1, 1}, 0.3f * g);
         }
         if (k.feedback) {
             stroke(curve, col, width, alpha * 0.35f);

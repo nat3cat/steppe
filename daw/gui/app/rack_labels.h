@@ -36,6 +36,9 @@ struct FaceLabel {
 // A text's width at a size, in the face's units (the canvas's textWidth).
 using MeasureText = std::function<float(std::string_view text, float size)>;
 
+// `s` as it fits in `width`: whole, or cut at a character with an ellipsis.
+std::string elide(const std::string& s, const MeasureText& measure, float size, float width);
+
 // What an item covers on the face, with the marks around it (a knob's
 // steps, a jack's ring), in module units. An output's plate is under the
 // labels, not counted.

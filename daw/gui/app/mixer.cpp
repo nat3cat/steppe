@@ -97,7 +97,7 @@ std::string sendText(const model::Session& session, const model::Route& route) {
     if (route.to.track && session.tracks.find(*route.to.track))
         to = model::trackLabel(session, *route.to.track);
     if (route.to.fx) to = views::objectName(session, *route.to.fx) + " key";
-    return "→ " + to + " " + ui::Fader::dbText(route.volumeDb);
+    return "→ " + to + " " + ui::dbText(route.volumeDb);
 }
 
 // A left-button press that becomes a drag once it moves a few pixels; a press
@@ -583,9 +583,7 @@ class SendRow : public ui::Button {
     ui::Color ink(const ui::Theme& t) const {
         const ui::Color base = t.color(muted_ ? "ink-faint" : "ink-quiet");
         if (!hovered() && !pressed()) return base;
-        const ui::Color full = t.color(muted_ ? "ink-quiet" : "ink");
-        const auto mix = [](float a, float b) { return a + (b - a) * 0.4f; };
-        return {mix(base.r, full.r), mix(base.g, full.g), mix(base.b, full.b), base.a};
+        return base.toward(t.color(muted_ ? "ink-quiet" : "ink"), 0.4f);
     }
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
@@ -1760,12 +1758,12 @@ void Mixer::rebuild(bool keepLists) {
         values.layout.dir = ui::Layout::Dir::Row;
         frame->values = &values;
         values.layout.height = ui::SizeRule::fixed(kReadoutH);
-        st.value = &values.emplace<ui::Label>("mixer.value." + tid, ui::Fader::dbText(t.volumeDb),
+        st.value = &values.emplace<ui::Label>("mixer.value." + tid, ui::dbText(t.volumeDb),
                                               ui::Font::MonoBold, "small", "ink");
         st.fader->onChange = [this, tid, control = st.fader, label = st.value](double db,
                                                                                ui::Gesture g) {
             if (g == ui::Gesture::End) edited_.insert(tid);
-            label->setText(ui::Fader::dbText(db));
+            label->setText(ui::dbText(db));
             if (g == ui::Gesture::Begin) ++gesture_;
             if (g == ui::Gesture::Begin || g == ui::Gesture::End) return;
             (void)set(tid, "volume_db", json::Value(db),
@@ -1870,12 +1868,12 @@ void Mixer::rebuild(bool keepLists) {
         st.fader->hint = views::names::kVolume;
         st.fader->layout.height = ui::SizeRule::fixed(kFaderH);
         st.fader->setValue(e.value->vca->volumeDb);
-        st.value = &body.emplace<ui::Label>("mixer.vca.value." + tid,
-                                            ui::Fader::dbText(e.value->vca->volumeDb),
-                                            ui::Font::Mono, "caption", "ink-quiet");
+        st.value =
+            &body.emplace<ui::Label>("mixer.vca.value." + tid, ui::dbText(e.value->vca->volumeDb),
+                                     ui::Font::Mono, "caption", "ink-quiet");
         st.fader->onChange = [this, setVca, tid, label = st.value](double db, ui::Gesture g) {
             if (g == ui::Gesture::End) edited_.insert(tid);
-            label->setText(ui::Fader::dbText(db));
+            label->setText(ui::dbText(db));
             if (g == ui::Gesture::Begin) ++gesture_;
             if (g == ui::Gesture::Move || g == ui::Gesture::Set)
                 setVca("volume_db", db,
@@ -2449,7 +2447,7 @@ void Mixer::update() {
         if (!g || !g->vca) continue;
         if (!st.fader->dragging() && st.fader->value() != g->vca->volumeDb) {
             st.fader->setValue(g->vca->volumeDb);
-            st.value->setText(ui::Fader::dbText(g->vca->volumeDb));
+            st.value->setText(ui::dbText(g->vca->volumeDb));
         }
         st.mute->setOn(g->vca->mute);
         st.solo->setOn(g->vca->solo);
@@ -2466,7 +2464,7 @@ void Mixer::update() {
             st.out->setText(outputText(id));
         if (!st.fader->dragging() && st.fader->value() != t->volumeDb) {
             st.fader->setValue(t->volumeDb);
-            st.value->setText(ui::Fader::dbText(t->volumeDb));
+            st.value->setText(ui::dbText(t->volumeDb));
         }
         if (sameModulation && t == displayed_->tracks.find(id) && !edited_.contains(st.track))
             continue;

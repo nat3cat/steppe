@@ -64,21 +64,17 @@ float meterPos(float db) {
 // under 0 dB, upwards; blended between them.
 constexpr float kMeterGreenDb = -18, kMeterYellowDb = -9, kMeterOrangeDb = -4, kMeterRedDb = -1;
 
-Color blend(Color a, Color b, float t) {
-    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1.0f};
-}
-
 Color levelColor(const Theme& t, float db) {
     const Color green = t.color("meter"), yellow = t.color("meter-hot"),
                 red = t.color("meter-clip");
-    const Color orange = blend(yellow, red, 0.5f);
+    const Color orange = yellow.toward(red, 0.5f);
     if (db <= kMeterGreenDb) return green;
     if (db <= kMeterYellowDb)
-        return blend(green, yellow, (db - kMeterGreenDb) / (kMeterYellowDb - kMeterGreenDb));
+        return green.toward(yellow, (db - kMeterGreenDb) / (kMeterYellowDb - kMeterGreenDb));
     if (db <= kMeterOrangeDb)
-        return blend(yellow, orange, (db - kMeterYellowDb) / (kMeterOrangeDb - kMeterYellowDb));
+        return yellow.toward(orange, (db - kMeterYellowDb) / (kMeterOrangeDb - kMeterYellowDb));
     if (db < kMeterRedDb)
-        return blend(orange, red, (db - kMeterOrangeDb) / (kMeterRedDb - kMeterOrangeDb));
+        return orange.toward(red, (db - kMeterOrangeDb) / (kMeterRedDb - kMeterOrangeDb));
     return red;
 }
 
@@ -87,6 +83,18 @@ Color levelColor(const Theme& t, float db) {
 double faderPosition(double db) { return fader::position(db); }
 
 double faderDb(double position) { return fader::db(position); }
+
+std::string dbText(double db) {
+    if (!(db > kFaderSilenceDb + 1e-9)) return "-inf";
+    char buf[24];
+    std::snprintf(buf, sizeof buf, "%+.1f", db);
+    return buf;
+}
+
+std::string panText(double pan) {
+    const long p = std::lround(pan);
+    return p == 0 ? "C" : std::to_string(std::labs(p)) + (p < 0 ? "L" : "R");
+}
 
 ModulationView modulationSpan(std::span<const ModulationRoute> routes) {
     ModulationView v;
@@ -114,15 +122,8 @@ Fader::Fader(std::string id, Orientation orientation)
     }
 }
 
-std::string Fader::dbText(double db) {
-    if (db <= kFaderSilenceDb + 1e-9) return "-inf";
-    char buf[24];
-    std::snprintf(buf, sizeof buf, "%+.1f", db);
-    return buf;
-}
-
 void Fader::setValue(double db) {
-    if (dragging_ || db == db_) return;
+    if (dragging() || db == db_) return;
     db_ = db;
     invalidate();
 }
@@ -132,7 +133,7 @@ std::string Fader::valueText() const { return dbText(db_) + " dB"; }
 void Fader::setModulation(std::optional<ModulationView> m) {
     if (m == mod_) return;
     mod_ = std::move(m);
-    if (!mod_) depthDrag_ = false;
+    if (!mod_ && drag_.depth()) drag_.drop();
     invalidate();
 }
 
@@ -166,6 +167,22 @@ Rect Fader::track() const {
                : Rect{b.x + 6, b.y + b.h / 2 - 2, std::max(0.0f, b.w - 12), 4};
 }
 
+Rect Fader::cap() const {
+    const Rect tr = track();
+    const auto at = static_cast<float>(faderPosition(db_));
+    return orientation_ == Orientation::Vertical
+               ? Rect{bounds().x + 2, tr.bottom() - at * tr.h - 7, bounds().w - 4, 14}
+               : Rect{tr.x + at * tr.w - 5, bounds().y + 2, 10, bounds().h - 4};
+}
+
+double Fader::travel(Point to) const {
+    const Rect tr = track();
+    const Point from = drag_.press();
+    return static_cast<double>(orientation_ == Orientation::Vertical
+                                   ? (from.y - to.y) / std::max(1.0f, tr.h)
+                                   : (to.x - from.x) / std::max(1.0f, tr.w));
+}
+
 void Fader::change(double db, Gesture g) {
     db = std::clamp(db, kFaderSilenceDb, kTopDb);
     if (db != db_ || g == Gesture::Begin || g == Gesture::End) {
@@ -181,7 +198,6 @@ void Fader::paint(Canvas& c) {
     const Rect tr = track();
     c.fillRound(tr, 2, t.color("rail"));
     const auto pos = static_cast<float>(faderPosition(db_));
-    const float unity = static_cast<float>(faderPosition(0));
     if (orientation_ == Orientation::Vertical) {
         // Scale marks: +6, 0, -6, -12, -24, -48.
         for (double mark : {6.0, 0.0, -6.0, -12.0, -24.0, -48.0}) {
@@ -191,10 +207,10 @@ void Fader::paint(Canvas& c) {
         }
         const float y = tr.bottom() - pos * tr.h;
         c.fillRect({tr.x, y, tr.w, tr.bottom() - y}, t.color("accent").withAlpha(0.55f));
-        const Rect cap{bounds().x + 2, y - 7, bounds().w - 4, 14};
+        const Rect cap = this->cap();
         const bool paper = t.design() == Design::Linen;
         const bool ion = t.design() == Design::Ion;
-        const auto trim = t.color(focused() || dragging_ ? "focus" : "cap");
+        const auto trim = t.color(focused() || dragging() ? "focus" : "cap");
         const float radius = paper ? 1.f : ion ? 5.f : 3.f;
         if (t.design() == Design::Ochre) {
             const auto face = trim.toward(t.color("white"), 0.23f);
@@ -221,13 +237,12 @@ void Fader::paint(Canvas& c) {
                 const double db = std::clamp(db_ + offset, kFaderSilenceDb, kTopDb);
                 return tr.bottom() - static_cast<float>(faderPosition(db)) * tr.h;
             });
-        (void)unity;
     } else {
         const float x = tr.x + pos * tr.w;
+        const auto unity = static_cast<float>(faderPosition(0));
         c.fillRect({tr.x + unity * tr.w, tr.y - 3, 1, tr.h + 6}, t.color("ink-quiet"));
         c.fillRect({tr.x, tr.y, x - tr.x, tr.h}, t.color("accent").withAlpha(0.55f));
-        const Rect cap{x - 5, bounds().y + 2, 10, bounds().h - 4};
-        drawThumb(c, cap, dragging_ || focused() || hovered());
+        drawThumb(c, cap(), dragging() || focused() || hovered());
         if (mod_)
             paintModBar(c, t, modulationBar(), true, *mod_, [&](double offset) {
                 const double db = std::clamp(db_ + offset, kFaderSilenceDb, kTopDb);
@@ -237,76 +252,46 @@ void Fader::paint(Canvas& c) {
 }
 
 bool Fader::onPointer(const PointerEvent& e) {
-    if (e.type == PointerEvent::Type::Down || e.type == PointerEvent::Type::Wheel)
-        gestureMods_ = e.mods;
     using T = PointerEvent::Type;
+    if (e.type == T::Down || e.type == T::Wheel) gestureMods_ = e.mods;
     switch (e.type) {
-        case T::Down: {
+        case T::Down:
             if (e.button != 1) return false;
             if (Root* r = root()) r->focus(this);
-            const Rect tr = track();
-            const float at = static_cast<float>(faderPosition(db_));
-            const Rect cap =
-                orientation_ == Orientation::Vertical
-                    ? Rect{bounds().x + 2, tr.bottom() - at * tr.h - 7, bounds().w - 4, 14}
-                    : Rect{tr.x + at * tr.w - 5, bounds().y + 2, 10, bounds().h - 4};
             // A press in the bar's zone, clear of the cap: depth.
-            if (depthZone().contains(e.pos) && !cap.contains(e.pos)) {
-                depthDrag_ = true;
-                press_ = e.pos;
-                pressDepth_ = mod_->depth;
-                if (Root* r = root()) r->capture(this);
-                onDepth(pressDepth_, Gesture::Begin);
+            if (depthZone().contains(e.pos) && !cap().contains(e.pos)) {
+                drag_.begin(*this, RangeDrag::What::Depth, e.pos, mod_->depth);
+                onDepth(mod_->depth, Gesture::Begin);
                 return true;
             }
             if (e.clicks >= 2) {  // reset to unity
                 change(0.0, Gesture::Set);
                 return true;
             }
-            dragging_ = true;
-            press_ = e.pos;
-            pressDb_ = db_;
-            if (Root* r = root()) r->capture(this);
+            drag_.begin(*this, RangeDrag::What::Value, e.pos, faderPosition(db_));
             change(db_, Gesture::Begin);
             return true;
-        }
-        case T::Move: {
-            if (depthDrag_) {
-                const Rect tr = track();
-                const float delta = orientation_ == Orientation::Vertical
-                                        ? (press_.y - e.pos.y) / std::max(1.0f, tr.h)
-                                        : (e.pos.x - press_.x) / std::max(1.0f, tr.w);
-                const double scale = (e.mods & kShift) ? 0.1 : 1.0;
-                const double depth =
-                    std::clamp(pressDepth_ + static_cast<double>(delta) * kFaderTravelDb * scale,
-                               -kFaderDepthDb, kFaderDepthDb);
+        case T::Move:
+            if (drag_.depth()) {
+                const double depth = std::clamp(drag_.moved(travel(e.pos), e.mods, kFaderTravelDb),
+                                                -kFaderDepthDb, kFaderDepthDb);
                 if (mod_) mod_->depth = depth;
                 if (onDepth) onDepth(depth, Gesture::Move);
                 return true;
             }
-            if (!dragging_) return false;
-            // Relative drags: grabbing the cap never jumps; Shift is fine.
-            const Rect tr = track();
-            const float delta = orientation_ == Orientation::Vertical
-                                    ? (press_.y - e.pos.y) / std::max(1.0f, tr.h)
-                                    : (e.pos.x - press_.x) / std::max(1.0f, tr.w);
-            const double scale = (e.mods & kShift) ? 0.1 : 1.0;
-            const double pos =
-                std::clamp(faderPosition(pressDb_) + static_cast<double>(delta) * scale, 0.0, 1.0);
-            change(faderDb(pos), Gesture::Move);
+            if (!drag_.value()) return false;
+            change(faderDb(std::clamp(drag_.moved(travel(e.pos), e.mods), 0.0, 1.0)),
+                   Gesture::Move);
             return true;
-        }
         case T::Cancel:
         case T::Up:
-            if (depthDrag_) {
-                depthDrag_ = false;
-                if (Root* r = root()) r->capture(nullptr);
-                if (onDepth) onDepth(mod_ ? mod_->depth : pressDepth_, Gesture::End);
+            if (drag_.depth()) {
+                drag_.end(*this);
+                if (onDepth) onDepth(mod_ ? mod_->depth : drag_.held(), Gesture::End);
                 return true;
             }
-            if (!dragging_) return false;
-            dragging_ = false;
-            if (Root* r = root()) r->capture(nullptr);
+            if (!drag_.value()) return false;
+            drag_.end(*this);
             change(db_, Gesture::End);
             return true;
         case T::Wheel: {
@@ -352,13 +337,13 @@ PanControl::PanControl(std::string id) : Node(std::move(id), Role::Slider) {
 }
 
 void PanControl::setValue(double pan) {
-    if ((dragging_ && part_ == 0) || pan == pan_) return;
+    if ((drag_.value() && part_ == 0) || pan == pan_) return;
     pan_ = pan;
     invalidate();
 }
 
 void PanControl::setSecond(double value) {
-    if ((dragging_ && part_ == 1) || value == second_) return;
+    if ((drag_.value() && part_ == 1) || value == second_) return;
     second_ = value;
     invalidate();
 }
@@ -366,31 +351,22 @@ void PanControl::setSecond(double value) {
 void PanControl::setSplit(Split split) {
     if (split == split_) return;
     split_ = split;
-    dragging_ = depthDrag_ = false;
+    drag_.drop();
     part_ = 0;
     invalidate();
 }
-
-namespace {
-std::string position(double pan) {
-    if (std::abs(pan) < 0.5) return "C";
-    char buf[16];
-    std::snprintf(buf, sizeof buf, "%.0f%s", std::abs(pan), pan < 0 ? "L" : "R");
-    return buf;
-}
-}  // namespace
 
 std::string PanControl::valueText() const {
     char buf[16];
     switch (split_) {
         case Split::Dual:
-            return position(pan_) + " / " + position(second_);
+            return panText(pan_) + " / " + panText(second_);
         case Split::Width:
             std::snprintf(buf, sizeof buf, "%.0f%%", second_);
-            return position(pan_) + ", width " + buf;
+            return panText(pan_) + ", width " + buf;
         case Split::None:
         default:
-            return position(pan_);
+            return panText(pan_);
     }
 }
 
@@ -399,7 +375,7 @@ Size PanControl::measure(const Canvas&, Size available) { return {available.w, 1
 void PanControl::setModulation(int part, std::optional<ModulationView> m) {
     if (part < 0 || part > 1 || m == mod_[part]) return;
     mod_[part] = std::move(m);
-    if (!mod_[part]) depthDrag_ = false;
+    if (!mod_[part] && drag_.depth()) drag_.drop();
     invalidate();
 }
 
@@ -434,6 +410,11 @@ Rect PanControl::track(int part) const {
     return {part == 0 ? whole.x : whole.x + half + 2, whole.y, half, whole.h};
 }
 
+double PanControl::travel(Point to) const {
+    return static_cast<double>((to.x - drag_.press().x) /
+                               std::max(rotary ? 96.f : 1.f, track(part_).w));
+}
+
 void PanControl::change(int part, double value, Gesture g) {
     value = std::clamp(std::round(value * 10) / 10, -100.0, 100.0);
     double& held = part == 0 ? pan_ : second_;
@@ -454,7 +435,8 @@ void PanControl::paint(Canvas& c) {
         const float mid = tr.x + tr.w / 2, cy = tr.y + tr.h / 2;
         const float x = mid + static_cast<float>(value / 100.0) * (tr.w / 2);
         const bool width = split_ == Split::Width && part == 1;
-        const bool active = (dragging_ || focused()) && (split_ == Split::None || part == part_);
+        const bool active =
+            (drag_.value() || focused()) && (split_ == Split::None || part == part_);
         if (rotary && tr.w >= 18 && tr.h >= 16) {
             constexpr float centre = -1.57079633f, sweep = 2.32f;
             const float angle = centre + sweep * static_cast<float>(value / 100.);
@@ -503,71 +485,50 @@ void PanControl::paint(Canvas& c) {
 }
 
 bool PanControl::onPointer(const PointerEvent& e) {
-    if (e.type == PointerEvent::Type::Down || e.type == PointerEvent::Type::Wheel)
-        gestureMods_ = e.mods;
     using T = PointerEvent::Type;
+    if (e.type == T::Down || e.type == T::Wheel) gestureMods_ = e.mods;
     // Split: the bar under the pointer (the right half is the second).
     const int under = split_ != Split::None && e.pos.x >= track(1).x - 1 ? 1 : 0;
+    constexpr double kTravel = 200;  // -100 to 100
     switch (e.type) {
-        case T::Down: {
+        case T::Down:
             if (e.button != 1) return false;
             if (Root* r = root()) r->focus(this);
             part_ = under;
             // A press in a bar's modulation zone: a depth drag.
             if (depthZone(under).contains(e.pos)) {
-                depthDrag_ = true;
-                press_ = e.pos;
-                pressDepth_ = mod_[under]->depth;
-                if (Root* r = root()) r->capture(this);
-                onDepth(under, pressDepth_, Gesture::Begin);
+                drag_.begin(*this, RangeDrag::What::Depth, e.pos, mod_[under]->depth);
+                onDepth(under, mod_[under]->depth, Gesture::Begin);
                 return true;
             }
             if (e.clicks >= 2) {
                 change(under, home(under), Gesture::Set);
                 return true;
             }
-            dragging_ = true;
-            press_ = e.pos;
-            pressValue_ = under == 0 ? pan_ : second_;
-            if (Root* r = root()) r->capture(this);
-            change(under, pressValue_, Gesture::Begin);
+            drag_.begin(*this, RangeDrag::What::Value, e.pos, under == 0 ? pan_ : second_);
+            change(under, drag_.held(), Gesture::Begin);
             return true;
-        }
-        case T::Move: {
-            if (depthDrag_) {
-                const double scale = (e.mods & kShift) ? 0.1 : 1.0;
-                const double depth = std::clamp(
-                    pressDepth_ +
-                        static_cast<double>((e.pos.x - press_.x) /
-                                            std::max(rotary ? 96.f : 1.f, track(part_).w)) *
-                            200 * scale,
-                    -kPanDepth, kPanDepth);
+        case T::Move:
+            if (drag_.depth()) {
+                const double depth =
+                    std::clamp(drag_.moved(travel(e.pos), e.mods, kTravel), -kPanDepth, kPanDepth);
                 if (mod_[part_]) mod_[part_]->depth = depth;
                 if (onDepth) onDepth(part_, depth, Gesture::Move);
                 return true;
             }
-            if (!dragging_) return false;
-            const double scale = (e.mods & kShift) ? 0.1 : 1.0;
-            change(
-                part_,
-                pressValue_ + static_cast<double>((e.pos.x - press_.x) /
-                                                  std::max(rotary ? 96.f : 1.f, track(part_).w)) *
-                                  200 * scale,
-                Gesture::Move);
+            if (!drag_.value()) return false;
+            change(part_, drag_.moved(travel(e.pos), e.mods, kTravel), Gesture::Move);
             return true;
-        }
         case T::Cancel:
         case T::Up:
-            if (depthDrag_) {
-                depthDrag_ = false;
-                if (Root* r = root()) r->capture(nullptr);
+            if (drag_.depth()) {
+                drag_.end(*this);
                 if (onDepth)
-                    onDepth(part_, mod_[part_] ? mod_[part_]->depth : pressDepth_, Gesture::End);
+                    onDepth(part_, mod_[part_] ? mod_[part_]->depth : drag_.held(), Gesture::End);
                 return true;
             }
-            if (!dragging_) return false;
-            dragging_ = false;
-            if (Root* r = root()) r->capture(nullptr);
+            if (!drag_.value()) return false;
+            drag_.end(*this);
             change(part_, part_ == 0 ? pan_ : second_, Gesture::End);
             return true;
         case T::Wheel: {
@@ -631,7 +592,7 @@ Size Slider::measure(const Canvas&, Size available) { return {available.w, 20}; 
 void Slider::setModulation(std::optional<ModulationView> m) {
     if (m == mod_) return;
     mod_ = std::move(m);
-    if (!mod_) depthDrag_ = false;
+    if (!mod_ && drag_.depth()) drag_.drop();
     invalidate();
 }
 
@@ -693,7 +654,7 @@ void Slider::paint(Canvas& c) {
     c.fillRound({start, y - 1.5f, width, 3}, 1.5f, t.color("rail"));
     c.fillRound({start, y - 1.5f, hx - start, 3}, 1.5f, t.color(enabled ? "accent" : "ink-faint"));
     const float h = std::min(14.f, b.h - 3);
-    drawThumb(c, {hx - 4, y - h / 2, 8, h}, dragging_ || hovered() || focused());
+    drawThumb(c, {hx - 4, y - h / 2, 8, h}, dragging() || hovered() || focused());
     paintModulationBar(c);  // over the cap, as a fader's
 }
 
@@ -705,48 +666,38 @@ bool Slider::onPointer(const PointerEvent& e) {
             if (Root* r = root()) r->focus(this);
             // A press on the bar (the knob's ring): depth.
             if (onModulation(e.pos)) {
-                depthDrag_ = true;
-                press_ = e.pos;
-                pressDepth_ = mod_->depth;
-                if (Root* r = root()) r->capture(this);
-                onDepth(pressDepth_, Gesture::Begin);
+                drag_.begin(*this, RangeDrag::What::Depth, e.pos, mod_->depth);
+                onDepth(mod_->depth, Gesture::Begin);
                 return true;
             }
             if (e.clicks >= 2) {  // reset to the caller's default
                 change(defaultValue_, Gesture::Set);
                 return true;
             }
-            dragging_ = true;
-            press_ = e.pos;
-            pressValue_ = value_;
-            if (Root* r = root()) r->capture(this);
-            change(value_, Gesture::Begin);  // a press never jumps the value
+            drag_.begin(*this, RangeDrag::What::Value, e.pos, value_);
+            change(value_, Gesture::Begin);
             return true;
         case T::Move: {
-            if (depthDrag_) {
-                const double scale = (e.mods & kShift) ? 0.1 : 1.0;
-                const double depth =
-                    std::clamp(pressDepth_ + dragDelta(press_, e.pos) * scale, -1.0, 1.0);
+            const double travel = dragDelta(drag_.press(), e.pos);
+            if (drag_.depth()) {
+                const double depth = std::clamp(drag_.moved(travel, e.mods), -1.0, 1.0);
                 if (mod_) mod_->depth = depth;
                 if (onDepth) onDepth(depth, Gesture::Move);
                 return true;
             }
-            if (!dragging_) return false;
-            const double scale = (e.mods & kShift) ? 0.1 : 1.0;
-            change(pressValue_ + dragDelta(press_, e.pos) * scale, Gesture::Move);
+            if (!drag_.value()) return false;
+            change(drag_.moved(travel, e.mods), Gesture::Move);
             return true;
         }
         case T::Cancel:
         case T::Up:
-            if (depthDrag_) {
-                depthDrag_ = false;
-                if (Root* r = root()) r->capture(nullptr);
-                if (onDepth) onDepth(mod_ ? mod_->depth : pressDepth_, Gesture::End);
+            if (drag_.depth()) {
+                drag_.end(*this);
+                if (onDepth) onDepth(mod_ ? mod_->depth : drag_.held(), Gesture::End);
                 return true;
             }
-            if (!dragging_) return false;
-            dragging_ = false;
-            if (Root* r = root()) r->capture(nullptr);
+            if (!drag_.value()) return false;
+            drag_.end(*this);
             change(value_, Gesture::End);
             return true;
         case T::Wheel:
@@ -1144,16 +1095,16 @@ void drawTrackGlyph(Canvas& c, const Rect& box, TrackGlyph glyph, Color ink) {
 
 void Toggle::paint(Canvas& c) {
     if (tab) {
-        drawTab(c, bounds(), icon, text_, on_, hovered() || pressed_, focused());
+        drawTab(c, bounds(), icon, text_, on_, hovered() || press_.held(), focused());
         return;
     }
     const Theme& t = c.theme();
     const Rect b = bounds();
     if (cell) {
-        const Color ink = quiet && !on_ && !hovered() && !pressed_ && !focused()
+        const Color ink = quiet && !on_ && !hovered() && !press_.held() && !focused()
                               ? t.color(enabled ? "ink-quiet" : "ink-faint")
-                              : drawStateCell(c, b, t.color(onColor_), on_, hovered() || pressed_,
-                                              pressed_, focused());
+                              : drawStateCell(c, b, t.color(onColor_), on_,
+                                              hovered() || press_.held(), press_.held(), focused());
         if (icon != Icon::None)
             drawIcon(c, icon, b, ink, std::min(18.f, b.h - 1));
         else
@@ -1161,7 +1112,7 @@ void Toggle::paint(Canvas& c) {
                    kCenter | kMiddle);
         return;
     }
-    KeyState state{enabled, hovered(), pressed_, focused()};
+    KeyState state{enabled, hovered(), press_.held(), focused()};
     if (on_) state.active = t.color(onColor_);
     Color ink = drawKey(c, b, state);
     if (enabled && !on_) ink = t.color(offInk);
@@ -1172,39 +1123,18 @@ void Toggle::paint(Canvas& c) {
 }
 
 bool Toggle::onPointer(const PointerEvent& e) {
-    if (e.button != 1 && e.type != PointerEvent::Type::Move && e.type != PointerEvent::Type::Cancel)
-        return false;
-    switch (e.type) {
-        case PointerEvent::Type::Down:
-            pressed_ = true;
-            invalidate();
-            return true;
-        case PointerEvent::Type::Cancel:
-            pressed_ = false;
-            invalidate();
-            return true;
-        case PointerEvent::Type::Up: {
-            const bool fire = pressed_ && bounds().contains(e.pos);
-            pressed_ = false;
-            invalidate();
-            if (fire) {
-                on_ = !on_;
-                auto callback = onToggle;
-                if (callback) callback(on_);
-            }
-            return true;
-        }
-        default:
-            return false;
-    }
+    return press_.handle(*this, e, [this] { flip(); });
+}
+
+void Toggle::flip() {
+    on_ = !on_;
+    invalidate();
+    if (auto callback = onToggle) callback(on_);
 }
 
 bool Toggle::onKey(const KeyEvent& e) {
     if (e.key == SDLK_RETURN || e.key == SDLK_KP_ENTER) {
-        on_ = !on_;
-        invalidate();
-        auto callback = onToggle;
-        if (callback) callback(on_);
+        flip();
         return true;
     }
     return false;
@@ -1276,8 +1206,9 @@ void MonitorButton::paint(Canvas& c) {
     // cell is never filled. Off, a faint outline of a speaker; on, the
     // speaker solid in full ink; auto, the speaker and the outline in green.
     const Color green = t.color("meter");
-    Color cellInk = drawStateCell(c, b, green, false, hovered() || pressed_, pressed_, focused());
-    if (mode_ == Mode::On && !(hovered() || pressed_)) cellInk = t.color("ink");
+    Color cellInk =
+        drawStateCell(c, b, green, false, hovered() || press_.held(), press_.held(), focused());
+    if (mode_ == Mode::On && !(hovered() || press_.held())) cellInk = t.color("ink");
     if (mode_ == Mode::Auto) {
         c.strokeRound(b, t.radius("s"), green.withAlpha(0.8f));
         cellInk = green;
@@ -1302,28 +1233,9 @@ void MonitorButton::paint(Canvas& c) {
 }
 
 bool MonitorButton::onPointer(const PointerEvent& e) {
-    if (e.button != 1 && e.type != PointerEvent::Type::Move && e.type != PointerEvent::Type::Cancel)
-        return false;
-    switch (e.type) {
-        case PointerEvent::Type::Down:
-            pressed_ = true;
-            invalidate();
-            return true;
-        case PointerEvent::Type::Cancel:
-            pressed_ = false;
-            invalidate();
-            return true;
-        case PointerEvent::Type::Up: {
-            const bool fire = pressed_ && bounds().contains(e.pos);
-            pressed_ = false;
-            invalidate();
-            auto callback = onClick;
-            if (fire && callback) callback();
-            return true;
-        }
-        default:
-            return false;
-    }
+    return press_.handle(*this, e, [this] {
+        if (auto callback = onClick) callback();
+    });
 }
 
 bool MonitorButton::onKey(const KeyEvent& e) {

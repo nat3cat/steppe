@@ -75,8 +75,10 @@ std::optional<std::pair<std::string, std::string>> split(const std::string& s,
     return best;
 }
 
-// `s` cut, at a character, to fit `width` with an ellipsis.
+}  // namespace
+
 std::string elide(const std::string& s, const MeasureText& measure, float size, float width) {
+    if (measure(s, size) <= width) return s;
     std::string cut = s;
     while (!cut.empty()) {
         std::size_t n = cut.size() - 1;
@@ -88,8 +90,6 @@ std::string elide(const std::string& s, const MeasureText& measure, float size, 
     }
     return "…";
 }
-
-}  // namespace
 
 ui::Rect footprint(const PanelItem& item) {
     const float x = static_cast<float>(item.x), y = static_cast<float>(item.y);
