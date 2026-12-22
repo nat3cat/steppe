@@ -269,59 +269,31 @@ std::shared_ptr<const ScriptDefinition> makeScriptDefinition(
 }
 
 namespace {
-std::string_view text(const char* s) { return s ? std::string_view(s) : std::string_view(); }
+// What a script declares, without where its members lie and what the code
+// calls them: moving or renaming one changes nothing outside the script.
+script::detail::Description outline(const ScriptDefinition& plugin) {
+    script::detail::Description d = plugin.code()->description();
+    d.shared.clear();
+    const auto forget = [](auto& members) {
+        for (auto& m : members) {
+            m.member.clear();
+            m.offset = 0;
+        }
+    };
+    forget(d.params);
+    forget(d.files);
+    forget(d.sources);
+    return d;
+}
 }  // namespace
 
 bool sameShape(const Definition& a, const Definition& b) {
-    // The framework's preset table is immutable; patch edits need redefinition.
-    if (a.info().presets != b.info().presets || a.presets().size() != b.presets().size())
-        return false;
-    for (size_t i = 0; i < a.presets().size(); ++i)
-        if (a.presets()[i].name != b.presets()[i].name ||
-            a.presets()[i].values != b.presets()[i].values ||
-            a.presets()[i].texts != b.presets()[i].texts)
-            return false;
     // A swap keeps the running Definition, so whatever it says of the plugin
-    // -- names, help, keys -- must be what the new code would say too.
-    const PluginInfo &x = a.info(), &y = b.info();
-    if (x.id != y.id || x.name != y.name || x.vendor != y.vendor || x.url != y.url ||
-        x.version != y.version || x.description != y.description || x.features != y.features ||
-        x.stateTag != y.stateTag || x.kind != y.kind || x.channels != y.channels ||
-        x.sidechain != y.sidechain || x.auxOutputs != y.auxOutputs || x.noteInput != y.noteInput ||
-        x.noteOutput != y.noteOutput || x.noteExpressions != y.noteExpressions ||
-        x.presets != y.presets || x.voices != y.voices ||
-        x.overlappingNotes != y.overlappingNotes || a.params().count() != b.params().count() ||
-        a.properties().count() != b.properties().count())
-        return false;
-    for (size_t k = 0; k < a.properties().count(); ++k) {
-        const PropertyDef &p = a.properties().at(k), &q = b.properties().at(k);
-        if (p.id != q.id || p.kind != q.kind || text(p.name) != text(q.name) ||
-            text(p.def) != text(q.def) || p.limit != q.limit || p.flags != q.flags ||
-            text(p.extensions) != text(q.extensions) || text(p.description) != text(q.description))
-            return false;
-    }
-    for (size_t k = 0; k < a.params().count(); ++k) {
-        const ParamDef &p = a.params().at(k), &q = b.params().at(k);
-        if (p.id != q.id || p.kind != q.kind || p.unit != q.unit || p.taper != q.taper ||
-            p.min != q.min || p.max != q.max || p.def != q.def || p.curve != q.curve ||
-            p.flags != q.flags || p.smoothing != q.smoothing || text(p.name) != text(q.name) ||
-            text(p.group) != text(q.group) || text(p.description) != text(q.description) ||
-            p.labelCount != q.labelCount)
-            return false;
-        for (int c = 0; c < p.labelCount; ++c)
-            if (text(p.labels[c]) != text(q.labels[c])) return false;
-    }
-    const auto* m = dynamic_cast<const SemanticDefinition*>(&a);
-    const auto* n = dynamic_cast<const SemanticDefinition*>(&b);
-    if ((m == nullptr) != (n == nullptr) || (m && m->meaning() != n->meaning())) return false;
-    // The latency and tail the host was told stay until it restarts us.
+    // -- names, help, keys, factory patches, latency -- must be what the new
+    // code would say too.
     const auto* s = dynamic_cast<const ScriptDefinition*>(&a);
     const auto* t = dynamic_cast<const ScriptDefinition*>(&b);
-    if (s && t &&
-        (s->code()->info().latency != t->code()->info().latency ||
-         s->code()->info().tail != t->code()->info().tail))
-        return false;
-    return true;
+    return s && t && outline(*s) == outline(*t);
 }
 
 }  // namespace supple::suite

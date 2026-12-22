@@ -115,6 +115,8 @@ struct ParamModel {
         return {};
     }
 
+    bool operator==(const ParamModel&) const = default;
+
     ParamModel repeated(const std::string& label, const std::string& patchKey,
                         const std::string& section, double initial) const {
         ParamModel p = *this;
@@ -174,6 +176,7 @@ struct FileModel {
     std::string name, description;
     std::string def;  // its default: a factory file, or "" for none
     int offset = 0;   // of the member in the plugin struct
+    bool operator==(const FileModel&) const = default;
 };
 
 // "factory:<name>": one of the plugin's own files, inside its binary (the
@@ -199,6 +202,7 @@ struct SharedModel {
     std::string member;  // the member's name (empty when compiled as C++)
     int offset = 0;      // in the plugin struct
     int bytes = 0;
+    bool operator==(const SharedModel&) const = default;
 };
 
 struct InfoModel {
@@ -277,6 +281,7 @@ struct Description {
     std::vector<PortModel> ports;  // a module's, each with its index in its direction
     std::vector<SharedModel> shared;
     std::vector<FactoryPatchModel> factoryPatches;
+    bool operator==(const Description&) const = default;
 };
 
 // The functions of a script that others call; null where it has none. `ctx` is
@@ -309,6 +314,7 @@ class Code {
   public:
     virtual ~Code() = default;
 
+    const Description& description() const { return about_; }
     PluginKind kind() const { return about_.kind; }
     const InfoModel& info() const { return about_.info; }
     const std::vector<ParamModel>& params() const { return about_.params; }

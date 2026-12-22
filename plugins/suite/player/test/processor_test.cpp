@@ -632,6 +632,11 @@ struct L : Effect {
         return compileText(text);
     };
     CHECK(sameShape(*edited("void process(Block& io) {}", "void process(Block& io) { }"), *d));
+    // The struct is laid out differently, which is no one else's business.
+    CHECK(sameShape(*edited("    Param level", "    double before = 0;\n    Param level"), *d));
+    CHECK(sameShape(*edited("Param level = decibels(\"Level\", -12, 12, 0)",
+                            "Param loud = decibels(\"Level\", -12, 12, 0).withKey(\"level\")"),
+                    *d));
     CHECK(!sameShape(*edited("12, 0)", "12, 0).withKey(\"gain\")"), *d));
     CHECK(!sameShape(*edited("12, 0)", "12, 0).help(\"How loud.\")"), *d));
     CHECK(!sameShape(*edited("\"com.example.level\"", "\"com.example.level\", .latency = 4"), *d));
