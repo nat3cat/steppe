@@ -392,6 +392,7 @@ void RackWindow::refreshTabs() {
 }
 
 void RackWindow::show(std::optional<model::Id> rack) {
+    if (!isOpen()) return;  // the window could not be made
     if (rack && !app_.head().racks.find(*rack)) return;
     if (rack == rack_ && space_->scene().rack == rack_.value_or(model::Id{})) return;
     watchers_.set({});

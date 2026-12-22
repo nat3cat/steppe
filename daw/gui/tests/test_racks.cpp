@@ -114,6 +114,23 @@ TEST_CASE("rack window: empty, then a rack's tab with its Out module on the patc
     f.golden("rack-empty.png");
 }
 
+TEST_CASE("rack window: a rack is added also when the window cannot be made") {
+    Fixture f;
+    if (!f.ok) return;
+    f.racks.reset();
+    f.panel = std::make_unique<gui::FloatingPanel>(
+        *f.platform, *f.window, *f.root, f.dir / "no-fonts", "Racks", 1180, 720, 640, 400);
+    f.racks = std::make_unique<gui::RackWindow>(*f.panel, *f.actions);
+    std::vector<std::string> said;
+    f.notices.onError = [&](const std::string& text) { said.push_back(text); };
+    f.exec("track.add", R"({"name":"Keys"})");
+    REQUIRE(f.actions->tryRun("ui.rack.add"));
+    CHECK(f.app->head().racks.size() == 1);
+    CHECK_FALSE(f.racks->isOpen());
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].find("font") != std::string::npos);
+}
+
 TEST_CASE("rack window: a patch draws its faces, cables and modulation") {
     Fixture f;
     if (!f.ok) return;
