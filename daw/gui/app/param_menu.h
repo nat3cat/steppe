@@ -51,6 +51,10 @@ bool laneShown(const model::Session& s, const model::EnvTarget& target);
 // sets them on the envelope and routes there are; with neither it adds an
 // envelope flat at `startValue` (`envArgs`: env.add's target fields, such
 // as {"track": "tr_1"} or {"fx": "fx_1"}).
+Status setLaneShown(cmd::Dispatcher& dispatcher, const model::Session& s,
+                    const model::EnvTarget& target, bool shown, json::Value envArgs,
+                    double startValue);
+
 // Modulate…: a menu at `anchor` of the sources `modulate` makes for
 // `target` (its {"track" | "fx" | "route", "param"}): LFO, Random, Macro,
 // then "Follower: <name>" for each channel and buss but `ownTrack` (a
@@ -64,9 +68,5 @@ ui::MenuItem modulateItem(ui::Root& root, cmd::Dispatcher& dispatcher,
                           std::function<model::Session()> head, const std::string& name,
                           json::Value target, std::optional<model::Id> ownTrack, bool modulatable,
                           const ui::Rect& anchor, std::function<void(const std::string&)> onError);
-
-Status setLaneShown(cmd::Dispatcher& dispatcher, const model::Session& s,
-                    const model::EnvTarget& target, bool shown, json::Value envArgs,
-                    double startValue);
 
 }  // namespace supple::gui

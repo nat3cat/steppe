@@ -17,8 +17,7 @@ namespace supple::gui {
 
 class SelectionEdit {
   public:
-    SelectionEdit(cmd::Dispatcher& dispatcher, engine::EngineApp& app, UiState& ui)
-        : dispatcher_(dispatcher), app_(app), ui_(ui) {}
+    SelectionEdit(UiCommands& commands, UiState& ui) : commands_(commands), ui_(ui) {}
     // A track.set from a strip ({track, field: value}); `gesture` names a drag
     // (empty: a single edit). A drag's level and pan are relative to where each
     // track was when it began; a single edit sets the same value everywhere.
@@ -27,8 +26,7 @@ class SelectionEdit {
     const std::string& inputReplacement() const { return inputReplacement_; }
 
   private:
-    cmd::Dispatcher& dispatcher_;
-    engine::EngineApp& app_;
+    UiCommands& commands_;
     UiState& ui_;
     std::string inputReplacement_;
     std::string gesture_;                        // the drag start_ belongs to

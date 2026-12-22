@@ -14,8 +14,6 @@
 namespace supple::gui {
 namespace {
 
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 bool isRoute(const model::Id& id) { return id.kind == model::Kind::Route; }
 bool isVca(const model::Id& id) { return id.kind == model::Kind::Group; }
 
@@ -113,34 +111,28 @@ void openStripLearn(ui::Root& root, AppActions& actions, StripControl control) {
         }
     AppActions* a = &actions;
     request.onOk = [a, control](const LearnChoice& choice) {
-        const auto r =
-            a->dispatcher().transact("MIDI learn", kOrigin, [&]() -> Result<json::Value> {
-                for (const model::Id& id : control.objects) {
-                    json::Value args = learnArgs(choice);
-                    args[keyOf(id)] = id.str();
-                    args["param"] = control.param;
-                    SUPPLE_TRY(a->dispatcher().execute(
-                        {prefixOf(id) + ".learn.set", std::move(args), kOrigin}));
-                }
-                return json::Value::object();
-            });
-        if (!r && a->onError) a->onError(r.error().message);
+        a->commands().transact("MIDI learn", [&]() -> Status {
+            for (const model::Id& id : control.objects) {
+                json::Value args = learnArgs(choice);
+                args[keyOf(id)] = id.str();
+                args["param"] = control.param;
+                SUPPLE_TRY(a->commands().tryRun(prefixOf(id) + ".learn.set", std::move(args)));
+            }
+            return {};
+        });
     };
     request.onRemove = [a, control] {
         const model::Session now = a->app().head();
-        const auto r =
-            a->dispatcher().transact("Remove MIDI learn", kOrigin, [&]() -> Result<json::Value> {
-                for (const model::Id& id : control.objects) {
-                    if (!bindingOf(now, id, control.param)) continue;
-                    json::Value args = json::Value::object();
-                    args[keyOf(id)] = id.str();
-                    args["param"] = control.param;
-                    SUPPLE_TRY(a->dispatcher().execute(
-                        {prefixOf(id) + ".learn.remove", std::move(args), kOrigin}));
-                }
-                return json::Value::object();
-            });
-        if (!r && a->onError) a->onError(r.error().message);
+        a->commands().transact("Remove MIDI learn", [&]() -> Status {
+            for (const model::Id& id : control.objects) {
+                if (!bindingOf(now, id, control.param)) continue;
+                json::Value args = json::Value::object();
+                args[keyOf(id)] = id.str();
+                args["param"] = control.param;
+                SUPPLE_TRY(a->commands().tryRun(prefixOf(id) + ".learn.remove", std::move(args)));
+            }
+            return {};
+        });
     };
     openLearnDialog(root, actions, actions.app(), std::move(request));
 }

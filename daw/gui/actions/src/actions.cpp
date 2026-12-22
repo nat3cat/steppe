@@ -10,8 +10,6 @@
 namespace supple::actions {
 namespace {
 
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 // "track.add" → "Track: add"; the summary becomes the description.
 std::string titleOf(const std::string& command) {
     std::string out;
@@ -209,28 +207,29 @@ Result<json::Value> Runner::step(const Action& a, const Context& c, const json::
         for (const std::string& id : ids) {
             json::Value one = *args;
             one[key] = id;
-            auto r = dispatcher_.execute({a.command, std::move(one), kOrigin});
-            if (!r) {
-                refused_ = a.command;
-                return r;
-            }
+            auto r = commands_.run(a.command, std::move(one));
+            if (!r) return r;
             results.push_back(std::move(*r));
         }
         return results;
     }
-    auto r = dispatcher_.execute({a.command, std::move(*args), kOrigin});
-    if (!r) refused_ = a.command;
-    return r;
+    return commands_.run(a.command, std::move(*args));
 }
 
 Result<json::Value> Runner::run(const Action& a, const Context& c, const json::Value& prompted) {
-    refused_.clear();
     bool many = false;  // "$each.*": one undo step for them all
     if (a.args.isObject())
         for (const auto& m : a.args.asObject())
             many = many || (m.value.isString() && m.value.asString().rfind("$each.", 0) == 0);
     if (!many || a.builtin) return step(a, c, prompted);
-    return dispatcher_.transact(a.name, kOrigin, [&] { return step(a, c, prompted); });
+    json::Value results;
+    SUPPLE_TRY(commands_.transact(a.name, [&]() -> Status {
+        auto r = step(a, c, prompted);
+        if (!r) return std::move(r).error();
+        results = std::move(*r);
+        return {};
+    }));
+    return results;
 }
 
 Result<json::Value> Runner::run(std::string_view id, const Context& c) {

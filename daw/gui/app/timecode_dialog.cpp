@@ -11,8 +11,6 @@
 namespace supple::gui {
 namespace {
 
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 std::string message(const Error& e) {
     return e.hint.empty() ? e.message : e.message + "; " + e.hint;
 }
@@ -44,46 +42,23 @@ std::vector<ui::Choice> rateChoices() {
 
 }  // namespace
 
-TimecodeDialog::TimecodeDialog(ui::Root& root, cmd::Dispatcher& dispatcher, engine::EngineApp& app)
-    : root_(root), dispatcher_(dispatcher), app_(app) {}
-
 bool TimecodeDialog::isOpen() const { return root_.find("timecode") != nullptr; }
 
 void TimecodeDialog::open() { build(); }
 
-Status TimecodeDialog::setRate(const std::string& rate) {
-    json::Value args = json::Value::object();
-    args["timecode"] = json::Value::object();
-    args["timecode"]["rate"] = rate;
-    auto r = dispatcher_.execute({"project.set", args, kOrigin});
-    if (!r) {
-        show(message(r.error()));
-        return std::move(r).error();
-    }
-    show({});
-    return {};
-}
+Status TimecodeDialog::setRate(const std::string& rate) { return set("rate", rate); }
+Status TimecodeDialog::setStart(const std::string& start) { return set("start", start); }
 
-Status TimecodeDialog::setStart(const std::string& start) {
-    json::Value args = json::Value::object();
-    args["timecode"] = json::Value::object();
-    args["timecode"]["start"] = start;
-    auto r = dispatcher_.execute({"project.set", args, kOrigin});
-    if (!r) {
-        show(message(r.error()));
-        return std::move(r).error();
-    }
-    show({});
-    return {};
-}
-
-void TimecodeDialog::show(const std::string& error) {
-    if (!error.empty() && onError) onError("timecode: " + error);
-    if (!isOpen()) return;
+Status TimecodeDialog::set(const char* key, const std::string& value) {
+    json::Value args = json::Value::object({{"timecode", json::Value::object({{key, value}})}});
+    auto r = commands_.tryRun("project.set", std::move(args));
+    if (!r) commands_.notices().error(r.error(), "Timecode");
     if (auto* status = dynamic_cast<ui::Label*>(root_.find("timecode.status")))
-        status->setText(error);
+        status->setText(r ? std::string() : message(r.error()));
     shown_.clear();  // re-read the project
     refresh();
+    if (!r) return std::move(r).error();
+    return {};
 }
 
 void TimecodeDialog::build() {
@@ -100,7 +75,7 @@ void TimecodeDialog::build() {
     start.layout.width = ui::SizeRule::fraction();
     start.onSubmit = [this](const std::string& text) { (void)setStart(text); };
     start.onBlur = [this](const std::string& text) {
-        const auto& tc = app_.head().project->timecode;
+        const auto& tc = commands_.app().head().project->timecode;
         if (text != sync::format(tc.start, tc.rate)) (void)setStart(text);
     };
     auto& note = body.emplace<ui::Label>(
@@ -117,7 +92,7 @@ void TimecodeDialog::build() {
 
 void TimecodeDialog::refresh() {
     if (!isOpen()) return;
-    const auto& tc = app_.head().project->timecode;
+    const auto& tc = commands_.app().head().project->timecode;
     const std::string start = sync::format(tc.start, tc.rate);
     const std::string now = std::string(sync::rateName(tc.rate)) + " " + start;
     if (now == shown_) return;

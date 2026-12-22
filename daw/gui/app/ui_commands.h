@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// How the windows run commands and what they tell the person using them.
+// Every edit from the GUI goes through UiCommands (gui.md §1), and every
+// refusal ends in Notices: a sentence in the status line (gui.md §4.1), with
+// the code, path and hint in the log.
+#pragma once
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "supple/base/result.h"
+#include "supple/cmd/bus.h"
+#include "supple/engine/app.h"
+#include "supple/json/value.h"
+
+namespace supple::gui {
+
+// One per app, shared by reference. A sink that is not set hears nothing.
+struct Notices {
+    std::function<void(const std::string&)> onSay;    // the status line
+    std::function<void(const std::string&)> onError;  // the status line, for refusals
+    std::function<void(const std::string&)> onLog;    // for developers: stderr
+
+    // What an edit did, or what to do next ("Export: select an item").
+    void say(const std::string& text) const;
+    // A refusal. `what` names the action: "Paste: the track is frozen".
+    void error(const Error& error, std::string_view what = {}) const;
+    void error(const std::string& text) const;  // already in words
+};
+
+// The dispatcher as the GUI uses it. A refusal is in the GUI's words
+// (views::modulationRefusal), and what a committed edit did to modulation
+// routes besides (views::modulationNote) is said in the status line. run()
+// and transact() say a refusal there too (`what` as for Notices::error) and
+// return nothing then; the try… forms leave it to the caller. UI thread only.
+class UiCommands {
+  public:
+    UiCommands(engine::EngineApp& app, cmd::Dispatcher& dispatcher, Notices& notices)
+        : app_(app), dispatcher_(dispatcher), notices_(notices) {}
+    UiCommands(const UiCommands&) = delete;
+    UiCommands& operator=(const UiCommands&) = delete;
+
+    std::optional<json::Value> run(const std::string& command,
+                                   json::Value args = json::Value::object(),
+                                   std::string_view what = {});
+    Result<json::Value> tryRun(const std::string& command, json::Value args = json::Value::object(),
+                               const cmd::Origin& origin = cmd::Origin::gui());
+    // Several commands (tryRun inside `body`) as one undo step.
+    using Body = std::function<Status()>;
+    bool transact(std::string_view label, const Body& body, std::string_view what = {});
+    Status tryTransact(std::string_view label, const Body& body,
+                       const cmd::Origin& origin = cmd::Origin::gui());
+
+    engine::EngineApp& app() const { return app_; }
+    cmd::Dispatcher& dispatcher() const { return dispatcher_; }
+    Notices& notices() const { return notices_; }
+
+  private:
+    engine::EngineApp& app_;
+    cmd::Dispatcher& dispatcher_;
+    Notices& notices_;
+    int open_ = 0;      // tryTransact calls in progress
+    std::string note_;  // what the open one will say once committed
+};
+
+}  // namespace supple::gui

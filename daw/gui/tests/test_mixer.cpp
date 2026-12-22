@@ -79,7 +79,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *dispatcher, *app, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
         actions->addUi("ui.fx.editor", "FX: open or close editor", "fx",
                        [this](const json::Value& v) -> Status {
                            editors.push_back(v.asString());
@@ -4308,7 +4308,7 @@ TEST_CASE("pan controls: selected width drags keep offsets and skip masters") {
     const auto b = f.addTrack("buss", "B");
     f.exec("track.set", R"({"track":")" + b + R"(","width":20})");
     f.ui.selectedTracks = {a, b, "tr_0"};
-    gui::SelectionEdit selection(*f.dispatcher, *f.app, f.ui);
+    gui::SelectionEdit selection(*f.commands, f.ui);
     for (double width : {80., 60., 40.}) {
         auto args = json::Value::object({{"track", a}, {"width", width}});
         REQUIRE(selection.set(args, "width:1"));

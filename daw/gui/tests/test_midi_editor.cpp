@@ -85,7 +85,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *dispatcher, *app, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
         editor = std::make_unique<gui::MidiEditor>(*root, *actions, *dispatcher, *app, ui);
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
@@ -2042,7 +2042,7 @@ TEST_CASE(
     "history dock: versions, jump back, redo, branches, the command log with agents attributed") {
     Fixture f;
     if (!f.ok) return;
-    gui::HistoryPanel history(*f.root, *f.actions, *f.dispatcher, *f.app);
+    gui::HistoryPanel history(*f.root, *f.actions);
     f.editor->close();
     {  // the app's layout: the dock is a full-height column on the right
         auto frame = std::make_unique<ui::Node>("window");

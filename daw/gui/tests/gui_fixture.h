@@ -78,6 +78,7 @@ struct OffscreenWindow {
 #include "supple/engine/app.h"
 #include "supple/engine/dummy_backend.h"
 #include "supple/host/clap_host.h"
+#include "ui_commands.h"
 
 namespace supple::gui::test {
 
@@ -118,6 +119,8 @@ struct TestEngine {
     std::unique_ptr<engine::EngineApp> app;
     cmd::Registry registry = engine::engineCommands();
     std::unique_ptr<cmd::Dispatcher> dispatcher;
+    gui::Notices notices;  // unset: what a window says goes nowhere
+    std::unique_ptr<gui::UiCommands> commands;
 
     // Capture tests can drive the device as fast as the renderer fills it.
     void startManualPlayback() {
@@ -143,6 +146,7 @@ struct TestEngine {
         if (!pluginPath.empty()) installScanned(*app, pluginPath);
         if (extra) extra(registry);
         dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
+        commands = std::make_unique<gui::UiCommands>(*app, *dispatcher, notices);
         if (attach == Attach::Yes) app->attachCommands(*dispatcher);
     }
 };

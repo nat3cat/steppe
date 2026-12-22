@@ -26,15 +26,14 @@ const model::Track* trackOf(const model::Session& s, const std::string& text) {
 
 Result<json::Value> SelectionEdit::set(json::Value args, const std::string& gesture) {
     inputReplacement_.clear();
-    cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
-    origin.gesture = gesture;
+    const auto origin = cmd::Origin::gui("gui", gesture);
     if (const auto* bypass = args.find("bypass_groups"); bypass && bypass->asBool())
-        return dispatcher_.execute({"track.set", std::move(args), origin});
+        return commands_.tryRun("track.set", std::move(args), origin);
     const auto* named = args.find("track");
     const std::string track = named && named->isString() ? named->asString() : std::string();
-    const model::Session s = app_.head();
+    const model::Session s = commands_.app().head();
     const auto* source = trackOf(s, track);
-    if (!source) return dispatcher_.execute({"track.set", std::move(args), origin});
+    if (!source) return commands_.tryRun("track.set", std::move(args), origin);
     std::vector<std::string> seeds{track};
     const bool shared = std::any_of(std::begin(kShared), std::end(kShared),
                                     [&](const char* k) { return args.find(k) != nullptr; });
@@ -95,8 +94,8 @@ Result<json::Value> SelectionEdit::set(json::Value args, const std::string& gest
                 replaced +=
                     (replaced.empty() ? "" : ", ") + model::trackLabel(s, *model::Id::parse(seed));
         }
-    auto apply = [&]() -> Result<json::Value> {
-        Result<json::Value> last = json::Value::object();
+    json::Value last = json::Value::object();
+    auto apply = [&]() -> Status {
         for (auto& [id, each] : edits) {
             const auto* t = trackOf(s, id);
             if (!t) continue;
@@ -133,17 +132,19 @@ Result<json::Value> SelectionEdit::set(json::Value args, const std::string& gest
             if (t->type == model::StripType::Master && id != track)
                 for (const char* field : {"width", "pan_left", "pan_right", "pan_mode", "pan_law"})
                     each.asObject().erase(field);
-            last = dispatcher_.execute({"track.set", each, origin});
-            if (!last) return last;
+            auto one = commands_.tryRun("track.set", each, origin);
+            if (!one) return std::move(one).error();
+            last = std::move(*one);
         }
-        return last;
+        return {};
     };
-    auto result = edits.size() <= 1
-                      ? apply()
-                      : dispatcher_.transact("Edit " + std::to_string(edits.size()) + " tracks",
-                                             origin, apply);
-    if (result && !replaced.empty()) inputReplacement_ = "Replaced rack inputs on " + replaced;
-    return result;
+    if (edits.size() <= 1)
+        SUPPLE_TRY(apply());
+    else
+        SUPPLE_TRY(commands_.tryTransact("Edit " + std::to_string(edits.size()) + " tracks", apply,
+                                         origin));
+    if (!replaced.empty()) inputReplacement_ = "Replaced rack inputs on " + replaced;
+    return last;
 }
 
 }  // namespace supple::gui

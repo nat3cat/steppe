@@ -12,41 +12,30 @@
 #include <vector>
 
 #include "supple/base/result.h"
-#include "supple/cmd/bus.h"
-#include "supple/engine/app.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
+#include "ui_commands.h"
 
 namespace supple::gui {
 
 // Removes the tracks (a selection) as one undo step: the main master stays,
 // children go before their folders, and any refusal rolls the whole step back.
-// `warnings` (when given) collects the steps' warnings (views::collectWarnings).
-Status removeTracks(cmd::Dispatcher& dispatcher, const model::Session& session,
-                    const std::vector<std::string>& tracks, json::Value* warnings = nullptr);
+Status removeTracks(UiCommands& commands, const std::vector<std::string>& tracks);
 
 // Duplicates the tracks (a selection; masters are left out) as one undo step
-// (track.duplicate); the copies' ids, each right after its original. A
-// modulation refusal is in the GUI's words, and `note` (when given) gets
-// the modulation warnings' note (ADR-0096 M5).
-Result<std::vector<std::string>> duplicateTracks(cmd::Dispatcher& dispatcher,
-                                                 const model::Session& session,
-                                                 const std::vector<std::string>& tracks,
-                                                 std::string* note = nullptr);
+// (track.duplicate); the copies' ids, each right after its original.
+Result<std::vector<std::string>> duplicateTracks(UiCommands& commands,
+                                                 const std::vector<std::string>& tracks);
 
 struct TrackMenu {
     ui::Root& root;
-    cmd::Dispatcher& dispatcher;
-    engine::EngineApp& app;
-    std::function<void(const std::string&)> onError;  // a refused command (status line)
+    UiCommands& commands;
     // The selected tracks: Delete on one of them removes them all, Duplicate
     // duplicates them all, and the copies become the selection.
     std::function<std::vector<std::string>()> selection;
     std::function<void(std::vector<std::string>)> select;
     // Runs a UI action with {"track": id} (a channel's Show rack, Add rack).
     std::function<void(const char* action, const model::Id& track)> action;
-    // A note for the status line (a copy's modulation warnings).
-    std::function<void(const std::string&)> onNotice;
 
     // `rename` starts the view's own rename (the TCP edits in place); empty:
     // a small rename field opens at the anchor (the mixer).
@@ -67,7 +56,7 @@ struct TrackMenu {
     void bussItems(std::vector<ui::MenuItem>& items, model::Id track, ui::Rect anchor) const;
     void moveTracks(std::vector<model::Id> tracks, model::Id target,
                     std::optional<std::string> newName, std::optional<model::Id> after) const;
-    void commit(std::string_view command, json::Value args) const;
+    const model::Session& head() const { return commands.app().head(); }
 };
 
 }  // namespace supple::gui

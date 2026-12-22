@@ -392,7 +392,14 @@ int frontendMain(int argc, char** argv) {
         }
         return out;
     });
-    gui::Shell shell(**app, dispatcher, uiState, status, peaks, meterFeed);
+    // What a window tells the person using it goes to the status line (gui.md
+    // §4.1); refusals to stderr as well, which is not seen from Finder or a
+    // desktop entry.
+    gui::Notices notices;
+    gui::UiCommands commands(**app, dispatcher, notices);
+    gui::Shell shell(commands, uiState, status, peaks, meterFeed);
+    notices.onSay = notices.onError = [&shell](const std::string& text) { shell.setStatus(text); };
+    notices.onLog = [](const std::string& text) { std::fprintf(stderr, "%s\n", text.c_str()); };
     eventShell = &shell;
     peaks.onReady = [&](const std::string&) { shell.arrange()->lanes().invalidate(); };
     const fs::path appearanceFile = gui::Appearance::defaultFile(product::kSlug);
@@ -409,16 +416,9 @@ int frontendMain(int argc, char** argv) {
     bool quit = false;
     std::vector<std::filesystem::path> dropped;  // files of a drop in progress
     ui::Point dropAt{};
-    gui::AppActions appActions(registry, dispatcher, **app, uiState,
+    gui::AppActions appActions(registry, commands, uiState,
                                actions::Keymap::defaultFile(product::kSlug),
                                gui::ControlMap::defaultFile(product::kSlug));
-    // An action that fails says so in the status line (gui.md §4.1): stderr
-    // is not seen from Finder or a desktop entry. It is still written there.
-    appActions.onError = [&shell](const std::string& message) {
-        std::fprintf(stderr, "%s\n", message.c_str());
-        shell.setStatus(message);
-    };
-    appActions.onNotice = [&shell](const std::string& message) { shell.setStatus(message); };
     // Before the chrome: the toolbar and menus list the actions it adds.
     gui::RackWindow racks(rackPanel, appActions, dispatcher, **app, uiState);
     gui::MusicEditor musicEditor(musicPanel, appActions, dispatcher, **app, uiState);
@@ -444,9 +444,7 @@ int frontendMain(int argc, char** argv) {
     gui::Chrome chrome(root, appActions,
                        chromeLayout ? *chromeLayout : gui::ChromeLayout::defaults(),
                        o.offscreen ? fs::path{} : gui::ChromeLayout::defaultFile(product::kSlug));
-    chrome.onError = [](const std::string& message) {
-        std::fprintf(stderr, "%s\n", message.c_str());
-    };
+    chrome.onError = [&](const std::string& message) { notices.error(message); };
     // The engine readout, which the transport bar reads, is shown in the top bar.
     shell.onEngineReadout = [&chrome](const gui::EngineReadout& readout) {
         chrome.setEngineReadout(readout.format, readout.problems);
@@ -456,7 +454,7 @@ int frontendMain(int argc, char** argv) {
     auto saveLook = [&] {
         if (o.offscreen) return;
         if (auto saved = look.save(appearanceFile); !saved)
-            appActions.onError("Could not save appearance: " + saved.error().toString());
+            notices.error(saved.error(), "Could not save appearance");
     };
     appActions.addUi("ui.theme", "View: appearance…", [&] {
         gui::openAppearance(
@@ -474,9 +472,7 @@ int frontendMain(int argc, char** argv) {
     });
     gui::PluginWindows pluginWindows(**platform, **app, [p = platform->get()] { p->wake(); });
     pluginWindows.setModelWake(loop.waitable());
-    pluginWindows.onError = [&](const Error& error) {
-        if (shell.onError) shell.onError(error.message);
-    };
+    pluginWindows.onError = [&](const Error& error) { notices.error(error); };
     pluginWindows.setOwner(window->get());
     gui::MidiEditor midiEditor(root, appActions, dispatcher, **app, uiState);
     // An audio clip's waveform reads the arrangement's peaks, and repaints
@@ -516,7 +512,7 @@ int frontendMain(int argc, char** argv) {
     mixer.envelopes = [&shell](const model::Id& id, const ui::Rect& anchor) {
         shell.openEnvelopeMenu(id, anchor);
     };
-    gui::HistoryPanel history(root, appActions, dispatcher, **app);
+    gui::HistoryPanel history(root, appActions);
     // The side panel (gui.md §4.14): the inspector and the history as tabs at
     // the window's right edge, shown only when asked.
     gui::SidePanel side(root);
@@ -565,10 +561,7 @@ int frontendMain(int argc, char** argv) {
             [&](model::Id rack) { racks.open(rack); },
             // Enable, on a disabled plug-in's row: the action below.
             [&](model::Id fx) {
-                auto args = json::Value::object({{"fx", fx.str()}});
-                if (const actions::Action* a = appActions.registry().find("ui.fx.enable"))
-                    if (auto r = appActions.run(*a, args); !r && shell.onError)
-                        shell.onError(r.error().message);
+                appActions.run("ui.fx.enable", json::Value::object({{"fx", fx.str()}}));
             },
             // The viewer is a popup of the main window: bring that window up first.
             [&](const std::string& incident) {
@@ -641,14 +634,12 @@ int frontendMain(int argc, char** argv) {
     appActions.addUi("ui.fx.move_down", "FX: move the selected plugin down the chain",
                      [&] { fxWindow.moveSelected(1); });
     // How many channels the first selected track has (one track: the count is its own).
-    appActions.addUi("ui.track.channels", "Track: channels…", [&] {
+    appActions.addUi("ui.track.channels", "Track: channels…", [&]() -> Status {
         const auto id = uiState.selectedTracks.empty()
                             ? std::nullopt
                             : model::Id::parse(uiState.selectedTracks.front());
-        Status st = id ? shell.openChannelsMenu(*id, {})
-                       : Status(Error("gui.track", "nothing is selected", "/track",
-                                      "select a track first"));
-        if (!st && appActions.onError) appActions.onError("Track: channels: " + st.error().message);
+        if (!id) return Error("gui.track", "select a track first", "/track");
+        return shell.openChannelsMenu(*id, {});
     });
     // The colour menu on the first selected track colours every selected one.
     appActions.addUiFor("ui.track.color", "Track: color…", "track",
@@ -710,9 +701,7 @@ int frontendMain(int argc, char** argv) {
                              &shell.arrange()->trackLayout().liveOffsets);
     gui::MouseDialog mouseDialog(root, shell.arrange()->gestures().mouse,
                                  o.offscreen ? fs::path{} : mouseFile);
-    mouseDialog.onError = [](const std::string& message) {
-        std::fprintf(stderr, "%s\n", message.c_str());
-    };
+    mouseDialog.onError = [&](const std::string& message) { notices.error(message); };
     appActions.addUi("ui.mouse", "Edit: mouse modifiers…", [&] { mouseDialog.open(); });
     // Preferences (Edit menu): the default monitoring of new channels, a way
     // into the mouse modifiers.
@@ -733,9 +722,7 @@ int frontendMain(int argc, char** argv) {
                                        o.offscreen ? fs::path{} : prefsFile);
     preferences.fileNotice = prefsNotice;
     if (!prefsNotice.empty()) shell.setStatus(prefsNotice);
-    preferences.onError = [](const std::string& message) {
-        std::fprintf(stderr, "%s\n", message.c_str());
-    };
+    preferences.onError = [&](const std::string& message) { notices.error(message); };
     preferences.onTransportPosition = [&](bool bottom) {
         look.transportAtBottom = bottom;
         saveLook();
@@ -759,10 +746,7 @@ int frontendMain(int argc, char** argv) {
             return safeLoad.enable(fx->plugin.id);
         });
     racks.enableFx = [&](model::Id fx) {
-        auto args = json::Value::object({{"fx", fx.str()}});
-        if (const actions::Action* a = appActions.registry().find("ui.fx.enable"))
-            if (auto r = appActions.run(*a, args); !r && shell.onError)
-                shell.onError(r.error().message);
+        appActions.run("ui.fx.enable", json::Value::object({{"fx", fx.str()}}));
     };
     // The audio device: saved with the preferences, applied to the engine at once.
     gui::AudioDeviceDialog audioDevice(
@@ -772,21 +756,14 @@ int frontendMain(int argc, char** argv) {
     preferences.onAudioDevice = [&] { audioDevice.open(); };
     preferences.audioSummary = [&] { return audioDevice.summary(); };
     appActions.addUi("ui.audio.device", "Edit: audio device…", [&] { audioDevice.open(); });
-    gui::TimecodeDialog timecodeDialog(root, dispatcher, **app);
-    timecodeDialog.onError = [](const std::string& message) {
-        std::fprintf(stderr, "%s\n", message.c_str());
-    };
+    gui::TimecodeDialog timecodeDialog(root, commands);
     appActions.addUi("ui.project.timecode", "Project: timecode…", [&] { timecodeDialog.open(); });
     // External sync (ADR-0071): the saved wiring reaches the engine, and the
     // dialog saves every change, an agent's sync.set included.
     if (auto applied = (*app)->setSyncSettings(prefs.sync); !applied)
-        std::fprintf(stderr, "sync: %s\n", applied.error().toString().c_str());
-    gui::SyncDialog syncDialog(root, dispatcher, **app, [&](const engine::SyncSettings& s) {
-        return preferences.setSync(s);
-    });
-    syncDialog.onError = [](const std::string& message) {
-        std::fprintf(stderr, "%s\n", message.c_str());
-    };
+        notices.error(applied.error(), "Sync");
+    gui::SyncDialog syncDialog(
+        root, commands, [&](const engine::SyncSettings& s) { return preferences.setSync(s); });
     syncDialog.onTimecode = [&] { timecodeDialog.open(); };
     appActions.addUi("ui.sync.settings", "Transport: sync settings…", [&] { syncDialog.open(); });
     renderDialog.onStatus = [&](const std::string& message) { shell.setStatus(message); };
@@ -798,7 +775,7 @@ int frontendMain(int argc, char** argv) {
     renderDialog.openFolderWhenDone = [&] { return preferences.preferences().renderOpenFolder; };
     renderDialog.setOpenFolderWhenDone = [&](bool on) {
         if (auto set = preferences.setRenderOpenFolder(on); !set)
-            std::fprintf(stderr, "preferences: %s\n", set.error().toString().c_str());
+            notices.error(set.error(), "Preferences");
     };
     renderDialog.onChooseCover = [&] {
         const fs::path folder = (*app)->projectPath().empty() ? fs::path() : (*app)->projectDir();
@@ -818,7 +795,7 @@ int frontendMain(int argc, char** argv) {
     renderDialog.onChooseFolder = [&] {
         fileActions.chooseFolder((*app)->rendersDir(), [&](const fs::path& dir) {
             if (auto set = preferences.setRenderDirectory(dir); !set)
-                std::fprintf(stderr, "preferences: %s\n", set.error().toString().c_str());
+                notices.error(set.error(), "Render folder");
             renderDialog.showFolder();
         });
     };
@@ -837,39 +814,29 @@ int frontendMain(int argc, char** argv) {
         };
         g.onFollow = [&](model::Id item, model::ClipFollow follow) {
             auto args = gui::takeFollowArgs((*app)->head(), item, follow);
-            if (args)
-                args = dispatcher.execute(
-                    {"take.set", std::move(*args), {cmd::Origin::Type::Ui, "gui", {}}});
-            if (!args && appActions.onError) appActions.onError("Follow: " + args.error().message);
+            if (!args) return notices.error(args.error(), "Follow");
+            commands.run("take.set", std::move(*args), "Follow");
         };
         g.onBake = [&](const std::vector<model::Id>& items) {
-            auto r = gui::bakeItems(dispatcher, {cmd::Origin::Type::Ui, "gui", {}}, (*app)->head(),
-                                    items);
-            if (!r) {
-                if (appActions.onError) appActions.onError("Bake: " + r.error().message);
-                return;
-            }
-            shell.setStatus(*r);
+            auto baked = gui::bakeItems(dispatcher, cmd::Origin::gui(), (*app)->head(), items);
+            if (!baked) return notices.error(baked.error(), "Bake");
+            notices.say(*baked);
         };
         g.onExport = [&](model::Id item) {
             fileActions.exportItem(item, [&](const std::string& text) { shell.setStatus(text); });
         };
         g.pinVersion = [&app](std::uint64_t version) { return (*app)->versions().pin(version); };
-        const cmd::Origin ui{cmd::Origin::Type::Ui, "gui", {}};
         if (auto mouse = views::MouseMap::load(mouseFile))
             g.mouse = std::move(*mouse);
         else
             std::fprintf(stderr, "mouse: %s (using the defaults)\n",
                          mouse.error().toString().c_str());
-        g.run = [&dispatcher, &app, &shell, ui](
+        g.run = [&commands, &app](
                     const std::string& label,
                     const std::vector<views::EditStep>& steps) -> Result<json::Value> {
-            // What ADR-0096 M5 adds to a copy, a move or a join, in the GUI's
-            // words: a refusal's (views::modulationRefusal), and the steps'
-            // warnings as the status line's note (views::modulationNote).
-            std::string note;
             const auto before = (*app)->view();
-            auto ran = dispatcher.transact(label, ui, [&]() -> Result<json::Value> {
+            json::Value last = json::Value::object();  // the last step's result
+            SUPPLE_TRY(commands.tryTransact(label, [&]() -> Status {
                 std::map<std::string, std::set<model::Id>> explicitItems;
                 for (const auto& step : steps)
                     if (const auto* item = step.args.find("item"); item && item->isString())
@@ -910,21 +877,14 @@ int frontendMain(int argc, char** argv) {
                                 if (const json::Value* v = results[at].find(ref.substr(dot + 1)))
                                     value = *v;
                         }
-                    // The step's notes name its routes from the session before
-                    // it (a route a delete took is gone after it).
-                    const model::Session prior = (*app)->view();
-                    auto r = dispatcher.execute({step.command, step.args, ui});
-                    if (!r) return views::modulationRefusal(before, step.command, r.error());
-                    if (const std::string said = views::modulationNote(prior, step.command, *r);
-                        !said.empty())
-                        note += (note.empty() ? "" : " ") + said;
+                    auto r = commands.tryRun(step.command, step.args);
+                    if (!r) return std::move(r).error();
                     results.push_back(std::move(*r));
                 }
-                return results.empty() ? json::Value::object()
-                                       : results.back();  // the last step's result
-            });
-            if (ran && !note.empty()) shell.setStatus(note);
-            return ran;
+                if (!results.empty()) last = std::move(results.back());
+                return {};
+            }));
+            return last;
         };
         g.onSelection = [&](const std::vector<model::Id>& items) {
             uiState.selectedItems.clear();
@@ -942,33 +902,30 @@ int frontendMain(int argc, char** argv) {
             }
         };
         g.onOpenMusic = [&](model::Id item) {
-            if (auto opened = musicEditor.open(item.str()); !opened && appActions.onError)
-                appActions.onError(opened.error().message);
+            if (auto opened = musicEditor.open(item.str()); !opened)
+                notices.error(opened.error(), "Music code");
         };
         g.onDrawMusic = [&](model::Id target, double beat) {
             const auto& map = *(*app)->head().timeMap;
             const int bar = map.barBeat(beat).bar;
             if (auto opened =
                     musicEditor.draw(target, beat, map.beatOfBar(bar + 1) - map.beatOfBar(bar));
-                !opened && appActions.onError)
-                appActions.onError(opened.error().message);
+                !opened)
+                notices.error(opened.error(), "Music code");
         };
         g.onSampleMusic = [&](model::Id item) {
-            if (auto opened = musicEditor.fromAudio(item); !opened && appActions.onError)
-                appActions.onError(opened.error().message);
+            if (auto opened = musicEditor.fromAudio(item); !opened)
+                notices.error(opened.error(), "Music code");
         };
         g.recordingReaders = [&](model::Id item) {
             return engine::music_code::recordingReaders((*app)->head(), item);
         };
         g.onUpdateMusic = [&](model::Id item) {
-            if (const auto* action = appActions.registry().find("ui.music.update")) {
-                auto opened = appActions.run(*action, json::Value::object({{"item", item.str()}}));
-                if (!opened && appActions.onError) appActions.onError(opened.error().message);
-            }
+            appActions.run("ui.music.update", json::Value::object({{"item", item.str()}}));
         };
         g.onAnswerMusic = [&](model::Id item) {
-            if (auto opened = musicEditor.fromPart(item); !opened && appActions.onError)
-                appActions.onError(opened.error().message);
+            if (auto opened = musicEditor.fromPart(item); !opened)
+                notices.error(opened.error(), "Music code");
         };
         g.onNewMusic = [&](std::optional<model::Id> track, double beat) {
             if (!track) return appActions.invoke("ui.music.new");
@@ -976,16 +933,14 @@ int frontendMain(int argc, char** argv) {
             const int bar = map.barBeat(beat).bar;
             if (auto opened =
                     musicEditor.create(track, beat, map.beatOfBar(bar + 1) - map.beatOfBar(bar));
-                !opened && appActions.onError)
-                appActions.onError(opened.error().message);
+                !opened)
+                notices.error(opened.error(), "Music code");
         };
         g.onOpenMidi = [&](model::Id item) {
-            if (auto r = midiEditor.open(item.str()); !r)
-                std::fprintf(stderr, "midi: %s\n", r.error().toString().c_str());
+            if (auto r = midiEditor.open(item.str()); !r) notices.error(r.error(), "MIDI");
         };
         g.onTakeFx = [&](model::Id take) {
-            if (auto r = fxWindow.openTake(take); !r)
-                std::fprintf(stderr, "take fx: %s\n", r.error().toString().c_str());
+            if (auto r = fxWindow.openTake(take); !r) notices.error(r.error(), "Take FX");
         };
         g.onMixToTrack = [&](const std::vector<model::Id>& items) { audioEdit.mixToTrack(items); };
         g.onToggleMidiEditor = [&] { appActions.invoke("ui.midi.toggle"); };
@@ -993,28 +948,24 @@ int frontendMain(int argc, char** argv) {
         // leaves out (gui.md).
         chrome.setMenuSource("Item", [&] { return shell.arrange()->gestures().itemBarMenu(); });
         g.keysFor = [&](std::string_view action) { return appActions.keysFor(action); };
-        g.onSeek = [&dispatcher, ui](double seconds) {
-            auto args = json::Value::object({{"seconds", seconds}});
-            (void)dispatcher.execute({"transport.seek", std::move(args), ui});
+        g.onSeek = [&commands](double seconds) {
+            // Without an engine there is nothing to move but the shown playhead.
+            (void)commands.tryRun("transport.seek", json::Value::object({{"seconds", seconds}}));
         };
     }
     // The clip launcher (gui.md §4.15): its commands, its errors in the status
     // line, its editors and its selection (Delete takes the clips).
     shell.arrange()->setLauncherCallbacks(
-        {[&dispatcher](const std::string& command, json::Value args) {
-             return dispatcher.execute(
-                 {command, std::move(args), {cmd::Origin::Type::Ui, "gui", {}}});
+        {[&commands](const std::string& command, json::Value args) {
+             return commands.tryRun(command, std::move(args));
          },
-         [&appActions](const Error& e) {
-             if (appActions.onError) appActions.onError("Clip launcher: " + e.message);
-         },
+         [&notices](const Error& e) { notices.error(e, "Clip launcher"); },
          [&](model::Id clip) {
              const model::Clip* c = (*app)->head().clips.find(clip);
              if (!c) return;
              // A MIDI clip's roll, or an audio clip's waveform and lanes.
-             if (auto r = midiEditor.open(clip.str()); !r && appActions.onError)
-                 appActions.onError((c->kind == model::ClipKind::Midi ? "MIDI: " : "Audio: ") +
-                                    r.error().message);
+             if (auto r = midiEditor.open(clip.str()); !r)
+                 notices.error(r.error(), c->kind == model::ClipKind::Midi ? "MIDI" : "Audio");
          },
          [&](const std::vector<model::Id>& clips) {
              uiState.selectedClips.clear();
@@ -1029,37 +980,21 @@ int frontendMain(int argc, char** argv) {
          [&](const std::vector<model::Id>& clips) {
              std::vector<std::string> ids;
              for (model::Id id : clips) ids.push_back(id.str());
-             // A route that went with them is named from the session before.
-             const model::Session before = (*app)->head();
-             json::Value warnings = json::Value::object();
-             if (auto r = gui::removeClips(dispatcher, ids, &warnings); !r) {
-                 if (appActions.onError)
-                     appActions.onError("Clip launcher: " +
-                                        views::objectNames((*app)->head(), r.error()).message);
-             } else if (const std::string note =
-                            views::modulationNote(before, "clip.remove", warnings);
-                        !note.empty()) {
-                 shell.setStatus(note);
-             }
+             if (auto r = gui::removeClips(commands, ids); !r)
+                 notices.error(r.error(), "Clip launcher");
          },
          [&](bool on) {
-             if (auto r = shell.capture().set(on); !r && appActions.onError)
-                 appActions.onError("Capture: " +
-                                    views::objectNames((*app)->head(), r.error()).message);
+             if (auto r = shell.capture().set(on); !r) notices.error(r.error(), "Capture");
          },
          [&](model::Id take) {
-             if (auto r = fxWindow.openTake(take); !r && appActions.onError)
-                 appActions.onError("Take FX: " + r.error().message);
+             if (auto r = fxWindow.openTake(take); !r) notices.error(r.error(), "Take FX");
          },
          // What a clip or scene laid on the timeline did with its key.
-         [&shell](const std::string& notice) { shell.setStatus(notice); }});
+         [&notices](const std::string& notice) { notices.say(notice); }});
     // A capture's commit at stop, or the next one's arming, refused.
-    shell.capture().onError = [&appActions, &app](const Error& e) {
-        if (appActions.onError)
-            appActions.onError("Capture: " + views::objectNames((*app)->head(), e).message);
-    };
+    shell.capture().onError = [&notices](const Error& e) { notices.error(e, "Capture"); };
     // What a commit copied under another key (gui.md §4.15), as a lay says it.
-    shell.capture().onNotice = [&shell](const std::string& notice) { shell.setStatus(notice); };
+    shell.capture().onNotice = [&notices](const std::string& notice) { notices.say(notice); };
     shell.arrange()->setRulerCallbacks(
         {[&](const std::string& command, json::Value args) {
              // A key or chord edit: what it moved of the items that follow
@@ -1068,21 +1003,18 @@ int frontendMain(int argc, char** argv) {
                                   command == "chord.set" || command == "chord.remove";
              std::optional<model::Session> before;
              if (context) before = (*app)->head();
-             auto r =
-                 dispatcher.execute({command, std::move(args), {cmd::Origin::Type::Ui, "gui", {}}});
+             auto r = commands.tryRun(command, std::move(args));
              if (r && before)
                  if (const auto notice =
                          views::contextFollowNotice(*before, (*app)->head(), command))
-                     shell.setStatus(*notice);
+                     notices.say(*notice);
              return r;
          },
          // A refusal (a tempo, a section captured as a scene) in the status line.
-         [&appActions](const Error& e) {
-             if (appActions.onError) appActions.onError("Ruler: " + e.message);
-         }});
+         [&notices](const Error& e) { notices.error(e, "Ruler"); }});
     // A new, empty MIDI item on the selected channel (else the first), over the
     // loop range when it is on, else one bar at the playhead; opened.
-    appActions.addUi("ui.midi.new", "Item: new MIDI item", [&] {
+    appActions.addUi("ui.midi.new", "Item: new MIDI item", [&]() -> Status {
         views::ArrangeView& a = *shell.arrange();
         const model::Session& s = (*app)->head();
         std::optional<model::Id> track;
@@ -1094,18 +1026,15 @@ int frontendMain(int argc, char** argv) {
             }
         for (const auto& row : a.trackLayout().rows())
             if (!track && !row.lane() && row.type == model::StripType::Channel) track = row.track;
-        if (!track) return;
+        if (!track) return Error("gui.track", "add a channel first", "/track");
         const bool looping = a.loopEnabled() && a.loopEnd() > a.loopStart();
         const double from = s.timeMap->beatAt(looping ? a.loopStart() : a.playhead());
         const std::optional<double> to =
             looping ? std::optional<double>(s.timeMap->beatAt(a.loopEnd())) : std::nullopt;
-        if (auto made = a.gestures().newMidiItem(*track, from, to); !made)
-            std::fprintf(stderr, "new MIDI item: %s\n", made.error().toString().c_str());
+        SUPPLE_TRY(a.gestures().newMidiItem(*track, from, to));
+        return {};
     });
     // The item clipboard: paste at the playhead, onto the selected channel.
-    auto reportEdit = [](const char* what, const Status& st) {
-        if (!st) std::fprintf(stderr, "%s: %s\n", what, st.error().toString().c_str());
-    };
     // After a click on an automation lane they take its selected points; after
     // a marquee that took items too, Delete removes both and the clipboard
     // keys take the items.
@@ -1115,40 +1044,35 @@ int frontendMain(int argc, char** argv) {
     };
     appActions.addUi("ui.env.points.delete", "Envelope: delete the selected points", [&] {
         auto& g = shell.arrange()->gestures();
-        reportEdit("delete points", g.mixedSelection() ? g.deleteAll() : g.deletePoints());
+        return g.mixedSelection() ? g.deleteAll() : g.deletePoints();
     });
     appActions.addUi("ui.env.points.copy", "Envelope: copy the selected points",
                      [&] { shell.arrange()->gestures().copyPoints(); });
     appActions.addUi("ui.env.points.cut", "Envelope: cut the selected points",
-                     [&] { reportEdit("cut points", shell.arrange()->gestures().cutPoints()); });
-    appActions.addUi("ui.env.points.paste", "Envelope: paste points at the playhead", [&] {
-        reportEdit("paste points", shell.arrange()->gestures().pastePoints(playheadBeat()));
-    });
+                     [&] { return shell.arrange()->gestures().cutPoints(); });
+    appActions.addUi("ui.env.points.paste", "Envelope: paste points at the playhead",
+                     [&] { return shell.arrange()->gestures().pastePoints(playheadBeat()); });
     // With the launcher's keys (a clip or cell clicked last) they take its
     // clips; a paste lands in the selected cell.
-    auto pasteClips = [&] {
+    auto pasteClips = [&]() -> Status {
         views::ArrangeView& a = *shell.arrange();
         const auto& cell = a.selectedCell();
-        if (!cell) return shell.setStatus("Paste: select an empty cell in the launcher");
+        if (!cell) return Error("clip.paste", "select an empty cell in the launcher");
         std::vector<std::string> channels;
         for (const views::TrackRow& row : a.trackLayout().rows())
             if (!row.lane() && row.type == model::StripType::Channel)
                 channels.push_back(row.track.str());
         gui::ClipClipboard& board = uiState.clipClipboard;
         const std::vector<std::string> clips = board.in((*app)->projectGeneration());
-        std::string note;
-        auto made = gui::pasteClips(dispatcher, (*app)->head(), clips, cell->track.str(),
-                                    cell->scene.str(), channels, board.cut, &note);
-        if (!made) {
-            if (appActions.onError) appActions.onError("Clip launcher: " + made.error().message);
-            return;
-        }
-        if (!note.empty()) shell.setStatus(note);
+        auto made = gui::pasteClips(commands, clips, cell->track.str(), cell->scene.str(), channels,
+                                    board.cut);
+        if (!made) return std::move(made).error();
         if (board.cut) board = {};  // the clips have moved
         std::vector<model::Id> ids;
         for (const std::string& id : *made)
             if (auto parsed = model::Id::parse(id)) ids.push_back(*parsed);
         a.selectClips(std::move(ids));
+        return {};
     };
     appActions.addUi("ui.item.copy", "Item: copy selected (or automation points)", [&] {
         if (uiState.clipsFocused) {
@@ -1161,39 +1085,31 @@ int frontendMain(int argc, char** argv) {
         else
             shell.arrange()->gestures().copySelection();
     });
-    appActions.addUi("ui.item.cut", "Item: cut selected (or automation points)", [&] {
+    appActions.addUi("ui.item.cut", "Item: cut selected (or automation points)", [&]() -> Status {
         if (uiState.clipsFocused) {
             // A clip has no place to wait in, so a cut clip stays until the
             // paste moves it.
-            if (uiState.selectedClips.empty()) return;
+            if (uiState.selectedClips.empty()) return {};
             uiState.clipClipboard.fill(uiState.selectedClips, true, (*app)->projectGeneration());
             const std::size_t n = uiState.selectedClips.size();
-            shell.setStatus(n == 1 ? "Cut 1 clip: paste moves it"
-                                   : "Cut " + std::to_string(n) + " clips: paste moves them");
-            return;
+            notices.say(n == 1 ? "Cut 1 clip: paste moves it"
+                               : "Cut " + std::to_string(n) + " clips: paste moves them");
+            return {};
         }
         auto& g = shell.arrange()->gestures();
-        if (pointKeys())
-            reportEdit("cut points", g.cutPoints());
-        else
-            reportEdit("cut", g.cutSelection());
+        return pointKeys() ? g.cutPoints() : g.cutSelection();
     });
     appActions.addUi("ui.item.paste", "Item: paste at the playhead (or automation points)", [&] {
         if (uiState.clipsFocused) return pasteClips();
-        if (pointKeys()) {
-            reportEdit("paste points", shell.arrange()->gestures().pastePoints(playheadBeat()));
-            return;
-        }
-        views::ArrangeView& a = *shell.arrange();
+        auto& g = shell.arrange()->gestures();
+        if (pointKeys()) return g.pastePoints(playheadBeat());
         std::optional<model::Id> track;
         if (!uiState.selectedTracks.empty())
             track = model::Id::parse(uiState.selectedTracks.front());
-        reportEdit("paste",
-                   a.gestures().paste((*app)->head().timeMap->beatAt(a.playhead()), track));
+        return g.paste(playheadBeat(), track);
     });
-    appActions.addUi("ui.item.duplicate", "Item: duplicate selected after itself", [&] {
-        reportEdit("duplicate", shell.arrange()->gestures().duplicateSelection());
-    });
+    appActions.addUi("ui.item.duplicate", "Item: duplicate selected after itself",
+                     [&] { return shell.arrange()->gestures().duplicateSelection(); });
     appActions.addUi("ui.item.consolidate", "Item: consolidate selected items",
                      [&] { shell.arrange()->gestures().consolidateSelection(); });
     // The selected items whose MIDI take follows the song: what they sound
@@ -1215,12 +1131,11 @@ int frontendMain(int argc, char** argv) {
     appActions.setEnabled("ui.item.mix-to-track",
                           [](const actions::Context& c) { return !c.selectedItems.empty(); });
     appActions.addUi("ui.item.heal", "Item: heal selected audio splits",
-                     [&] { reportEdit("heal", shell.arrange()->gestures().healSelection()); });
+                     [&] { return shell.arrange()->gestures().healSelection(); });
     appActions.addUi("item.split:playhead", "Item: split selected at cursor",
-                     [&] { reportEdit("split", shell.arrange()->gestures().splitSelection()); });
-    appActions.addUi("ui.item.split-zero", "Item: split selected at prior zero crossing", [&] {
-        reportEdit("split", shell.arrange()->gestures().splitSelection(true));
-    });
+                     [&] { return shell.arrange()->gestures().splitSelection(); });
+    appActions.addUi("ui.item.split-zero", "Item: split selected at prior zero crossing",
+                     [&] { return shell.arrange()->gestures().splitSelection(true); });
     // Navigation: the previous/next marker or region start from the playhead.
     auto jump = [&](bool forward) {
         views::ArrangeView& a = *shell.arrange();
@@ -1238,9 +1153,7 @@ int frontendMain(int argc, char** argv) {
             if (forward ? t > now + 1e-6 : t < now - 1e-6)
                 if (!best || (forward ? t < *best : t > *best)) best = t;
         if (!best) return;
-        auto args = json::Value::object({{"seconds", *best}});
-        if (!dispatcher.execute(
-                {"transport.seek", std::move(args), {cmd::Origin::Type::Ui, "gui", {}}}))
+        if (!commands.tryRun("transport.seek", json::Value::object({{"seconds", *best}})))
             a.setPlayhead(*best);  // the engine is stopped: move the shown playhead
     };
     appActions.addUi("ui.marker.prev", "Marker: go to the previous one", [jump] { jump(false); });
@@ -1275,9 +1188,7 @@ int frontendMain(int argc, char** argv) {
     // device), nothing offscreen; --audio picks a backend with its defaults.
     if (!o.audio.empty() && o.audio != "none") {
         auto args = json::Value::object({{"backend", o.audio}});
-        if (auto started = dispatcher.execute(
-                {"engine.start", std::move(args), {cmd::Origin::Type::Ui, "gui", {}}});
-            !started)
+        if (auto started = commands.tryRun("engine.start", std::move(args)); !started)
             std::fprintf(stderr, "audio: %s (choose a device in Edit > Audio device)\n",
                          started.error().toString().c_str());
     } else if (o.audio.empty() && !o.offscreen && o.frames == 0) {
@@ -1441,8 +1352,7 @@ int frontendMain(int argc, char** argv) {
         appActions.addUi("ui.screenset.save:" + n, "View: save screenset " + n,
                          [&, n] { (void)screensets.save(n); });
         appActions.addUi("ui.screenset.load:" + n, "View: recall screenset " + n, [&, n] {
-            if (auto r = screensets.load(n); !r && appActions.onError)
-                appActions.onError(r.error().message);
+            if (auto r = screensets.load(n); !r) notices.error(r.error(), "Screenset");
         });
     }
     uiFile.tick((*app)->projectPath(), (*app)->projectGeneration());
@@ -1585,15 +1495,10 @@ int frontendMain(int argc, char** argv) {
             inputChanged = true;
             const auto space = spec.find(' ');
             const std::string id = spec.substr(0, space);
-            const actions::Action* action = appActions.registry().find(id);
             Result<json::Value> inputs = json::Value::object();
             if (space != std::string::npos) inputs = json::parse(spec.substr(space + 1));
             Result<json::Value> r = json::Value();
-            preserveUi([&] {
-                r = !action   ? Result<json::Value>(Error("action.unknown", "no action " + id))
-                    : !inputs ? Result<json::Value>(inputs.error())
-                              : appActions.run(*action, *inputs);
-            });
+            preserveUi([&] { r = inputs ? appActions.tryRun(id, *inputs) : std::move(inputs); });
             if (!r) {
                 std::fprintf(stderr, "action %s: %s\n", id.c_str(), r.error().toString().c_str());
                 return 1;

@@ -23,21 +23,13 @@
 namespace supple::gui {
 namespace {
 
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
-void run(AppActions& actions, const std::string& command, json::Value args) {
-    const auto r = actions.dispatcher().execute({command, std::move(args), kOrigin});
-    if (!r && actions.onError) actions.onError(r.error().message);
-}
-
 // A strip control's value, as a double-click or the fader would set it: the
 // whole selection when the track is selected, groups linked.
 void setTrack(AppActions& actions, const model::Id& track, json::Value fields) {
     json::Value args = std::move(fields);
     args["track"] = track.str();
-    const auto r =
-        SelectionEdit(actions.dispatcher(), actions.app(), actions.ui()).set(std::move(args), {});
-    if (!r && actions.onError) actions.onError(r.error().message);
+    const auto r = SelectionEdit(actions.commands(), actions.ui()).set(std::move(args), {});
+    if (!r) actions.commands().notices().error(r.error());
 }
 
 std::string lawText(double db) {
@@ -85,9 +77,7 @@ struct Builder {
             std::move(target),
             object.kind == model::Kind::Track ? std::optional(object) : std::nullopt,
             views::stripModulatable(s, object, param), anchor,
-            [a](const std::string& message) {
-                if (a->onError) a->onError(message);
-            }));
+            [a](const std::string& message) { a->commands().notices().error(message); }));
         if (auto idle = inertItem(actions.dispatcher(), s, {object, param}))
             items.push_back(std::move(*idle));
         const auto catalog = racks::catalog(actions.app());
@@ -106,7 +96,7 @@ struct Builder {
             [a, target, shown, envArgs, value = envelopeStartValue(s, object, param)] {
                 const model::Session now = a->app().head();
                 const auto r = setLaneShown(a->dispatcher(), now, target, !shown, envArgs, value);
-                if (!r && a->onError) a->onError(r.error().message);
+                if (!r) a->commands().notices().error(r.error());
             });
     }
 };
@@ -209,7 +199,7 @@ void openModulateMenu(ui::Root& root, cmd::Dispatcher& dispatcher, const model::
         return [d, target, onError, source = std::move(source), from] {
             auto args = json::Value::object({{"target", target}, {"source", source}});
             if (from) args["from"] = from->str();
-            const auto r = d->execute({"modulate", std::move(args), kOrigin});
+            const auto r = d->execute({"modulate", std::move(args), cmd::Origin::gui()});
             if (!r && onError) onError(r.error().message);
         };
     };
@@ -285,9 +275,9 @@ Status setLaneShown(cmd::Dispatcher& dispatcher, const model::Session& s,
     }
     if (edits.empty()) return {};
     auto r = dispatcher.transact(
-        shown ? "Show lane" : "Hide lane", kOrigin, [&]() -> Result<json::Value> {
+        shown ? "Show lane" : "Hide lane", cmd::Origin::gui(), [&]() -> Result<json::Value> {
             for (auto& [command, args] : edits)
-                SUPPLE_TRY(dispatcher.execute({command, std::move(args), kOrigin}));
+                SUPPLE_TRY(dispatcher.execute({command, std::move(args), cmd::Origin::gui()}));
             return json::Value::object();
         });
     if (!r) return std::move(r).error();
@@ -321,7 +311,7 @@ void openParamMenu(ui::Root& root, AppActions& actions, const model::Id& object,
                         return;
                     }
                     auto args = json::Value::object({{"group", o.str()}, {"volume_db", 0.0}});
-                    run(*a, "vca.set", std::move(args));
+                    a->commands().run("vca.set", std::move(args));
                 },
                 false, "Double-click");
         }

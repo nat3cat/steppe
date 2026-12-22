@@ -33,7 +33,7 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::unique_ptr<peaks::PeakService> peaks;
     std::unique_ptr<ui::Root> root;
     views::ArrangeView* view = nullptr;
-    std::vector<std::string> commands;
+    std::vector<std::string> ran;
     std::vector<Error> errors;
 
     RulerFixture() {
@@ -44,8 +44,7 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         engine::AppOptions options;
         options.workdir = dir;
         startEngine(std::move(options), gui::test::Attach::Yes);
-        actions = std::make_unique<gui::AppActions>(registry, *dispatcher, *app, state,
-                                                    dir / "keys.json");
+        actions = std::make_unique<gui::AppActions>(registry, *commands, state, dir / "keys.json");
         peaks = std::make_unique<peaks::PeakService>(dir / "cache", [](std::function<void()>) {});
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         auto arrange = std::make_unique<views::ArrangeView>(
@@ -53,7 +52,7 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         view = arrange.get();
         root->setContent(std::move(arrange));
         view->setRulerCallbacks({[this](const std::string& command, json::Value args) {
-                                     commands.push_back(command);
+                                     ran.push_back(command);
                                      return dispatcher->execute(
                                          {command, std::move(args), kRulerUi});
                                  },
@@ -202,7 +201,7 @@ TEST_CASE("ruler: loop selection, seek, edges, body and cancellation are transpo
     CHECK_FALSE(f.app->loop().enabled);
     CHECK(f.app->loop().start == doctest::Approx(1));
     CHECK(f.app->loop().end == doctest::Approx(3));
-    CHECK(f.commands == std::vector<std::string>{"transport.loop"});
+    CHECK(f.ran == std::vector<std::string>{"transport.loop"});
     f.drag(f.at(2), f.at(1));
     CHECK(f.app->loop().start == doctest::Approx(0.5));
     f.drag(f.at(6), f.at(7));
@@ -234,12 +233,12 @@ TEST_CASE("ruler: loop selection, seek, edges, body and cancellation are transpo
     auto t =
         requireValue(f.dispatcher->execute({"transport.get", json::Value::object(), kRulerUi}));
     CHECK(t.find("seconds")->asDouble() == doctest::Approx(6.065));
-    const auto count = f.commands.size();
+    const auto count = f.ran.size();
     f.pointer(Pointer::Down, f.at(15));
     f.pointer(Pointer::Move, f.at(18));
     f.root->key(SDLK_ESCAPE);
     f.pointer(Pointer::Up, f.at(18));
-    CHECK(f.commands.size() == count);
+    CHECK(f.ran.size() == count);
     CHECK(f.history() == n);
     CHECK(f.errors.empty());
 }
@@ -510,12 +509,12 @@ TEST_CASE("ruler: region captures outside the ruler, clamps at zero and undoes o
     f.sync();
     CHECK(f.app->head().regions.find(id)->start == 4);
     CHECK(f.app->head().regions.find(id)->end == 8);
-    const auto count = f.commands.size();
+    const auto count = f.ran.size();
     f.pointer(Pointer::Down, f.at(6, f.regionY()));
     f.pointer(Pointer::Move, f.at(9, f.regionY()));
     f.root->key(SDLK_ESCAPE);
     f.pointer(Pointer::Up, f.at(9, f.regionY()));
-    CHECK(f.commands.size() == count);
+    CHECK(f.ran.size() == count);
     CHECK(f.app->head().regions.find(id)->start == 4);
     CHECK(f.errors.empty());
 }
@@ -609,7 +608,7 @@ TEST_CASE("ruler: a meter change's flag drags to another bar; bar 1's stays") {
     f.drag(f.at(8.2, 55), f.at(12.4, 55));
     CHECK(meters() == Meters{{1, "4/4"}, {4, "3/4"}, {5, "7/8"}});
     CHECK(f.history() == ++n);
-    CHECK(f.commands.back() == "batch");
+    CHECK(f.ran.back() == "batch");
     // Undo puts it back in one step.
     f.root->key(SDLK_Z, ui::kCtrl);
     f.sync();
@@ -623,17 +622,17 @@ TEST_CASE("ruler: a meter change's flag drags to another bar; bar 1's stays") {
     CHECK(meters() == Meters{{1, "4/4"}, {2, "3/4"}});
     CHECK(f.history() == ++n);
     // Bar 1's meter does not move, and a click alone moves nothing.
-    const auto count = f.commands.size();
+    const auto count = f.ran.size();
     f.drag(f.at(0.2, 55), f.at(6.2, 55));
     f.click(f.at(4.2, 55));
-    CHECK(f.commands.size() == count);
+    CHECK(f.ran.size() == count);
     CHECK(f.history() == n);
     // Escape cancels a drag in flight.
     f.pointer(Pointer::Down, f.at(4.2, 55));
     f.pointer(Pointer::Move, f.at(12.2, 55));
     f.root->key(SDLK_ESCAPE);
     f.pointer(Pointer::Up, f.at(12.2, 55));
-    CHECK(f.commands.size() == count);
+    CHECK(f.ran.size() == count);
     CHECK(f.errors.empty());
 }
 
@@ -654,16 +653,16 @@ TEST_CASE("ruler: a tempo point drags to another beat with its BPM and ramp; the
     f.drag(f.at(8.4, 42), f.at(10.4, 42));
     CHECK(points() == Points{{0, 120, false}, {10, 90, true}, {16, 140, false}});
     CHECK(f.history() == ++n);
-    CHECK(f.commands.back() == "tempo.set");
+    CHECK(f.ran.back() == "tempo.set");
     // Never onto beat 0: it stops a grid step after it.
     f.drag(f.at(10.2, 42), f.at(0.0, 42));
     CHECK(points() == Points{{0, 120, false}, {0.25, 90, true}, {16, 140, false}});
     CHECK(f.history() == ++n);
     // The first point does not move; a click alone moves nothing.
-    const auto count = f.commands.size();
+    const auto count = f.ran.size();
     f.drag(f.at(0.05, 42), f.at(4.05, 42));
     f.click(f.at(16.2, 42));
-    CHECK(f.commands.size() == count);
+    CHECK(f.ran.size() == count);
     CHECK(f.history() == n);
     // Dropped onto another point: that one gives way.
     f.drag(f.at(16.2, 42), f.at(0.45, 42));
@@ -1159,7 +1158,7 @@ TEST_CASE("ruler: a right-click anywhere below the time row adds a chord, key, r
     CHECK(f.app->head().markers.begin()->value->pos == doctest::Approx(6.0));
     CHECK(f.app->head().markers.begin()->value->name == "Marker 1");
     CHECK(f.history() == ++n);
-    CHECK(f.commands.back() == "marker.add");
+    CHECK(f.ran.back() == "marker.add");
     // Named in the field; the next default skips a name taken.
     f.rightClick(f.at(9.9, f.markerY()));
     f.pickRow("Add marker here…");
@@ -1185,7 +1184,7 @@ TEST_CASE("ruler: a right-click anywhere below the time row adds a chord, key, r
         CHECK(rg.start == doctest::Approx(4.0));  // bar 2
         CHECK(rg.end == doctest::Approx(20.0));   // bar 6
     }
-    CHECK(f.commands.back() == "region.add");
+    CHECK(f.ran.back() == "region.add");
     CHECK(f.history() == ++n);
     // Inside the loop range, over the loop range.
     f.loop(16, 20, false);
@@ -1286,7 +1285,7 @@ TEST_CASE("ruler: a double-click in a chord ends it there; its whole cell drags 
     CHECK_FALSE(f.root->popupOpen());
     CHECK(f.chords() == Chords{{4, "Am7"}, {9, ""}, {12, "G7"}});
     CHECK(f.history() == ++n);
-    CHECK(f.commands.back() == "chord.set");
+    CHECK(f.ran.back() == "chord.set");
     // On its start (on the grid): the chord stays.
     f.click(f.at(4.05, kRow), 0, 2);
     CHECK_FALSE(f.root->popupOpen());

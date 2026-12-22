@@ -93,7 +93,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
                     [this](cmd::Registry& r) { gui::registerGuiCommands(r, ui); });
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *dispatcher, *app, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
         panel = std::make_unique<gui::FloatingPanel>(
             *platform, *window, *root, SUPPLE_GUI_FONTS_DIR, "FX", 840, 560, 800, 360);
         panel->onUnhandledKey = [this](const ui::KeyEvent& e, ui::Root& source) {
@@ -6232,9 +6232,10 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
         CHECK(wordsOf[command].size() == arguments.size());
     }
     // The lists against the GUI's sources (round 194): a file that names a
-    // declaring command runs it through the words (it includes
-    // modulation_words.h) or is listed here with the path it runs it by; a
-    // command listed as not run is named only where that holds. What this
+    // declaring command runs it through the words (UiCommands puts them in; a
+    // file that executes on a dispatcher itself includes modulation_words.h)
+    // or is listed here with the path it runs it by; a command listed as not
+    // run is named only where that holds. What this
     // cannot see: a call through a variable command name, or a listed file
     // whose words skip one of its call sites.
     const std::filesystem::path gui =
@@ -6266,7 +6267,13 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
             const std::string source((std::istreambuf_iterator<char>(in)),
                                      std::istreambuf_iterator<char>());
             ++scanned;
-            const bool words = source.find("supple/views/modulation_words.h") != std::string::npos;
+            auto has = [&](std::string_view text) {
+                return source.find(text) != std::string::npos;
+            };
+            const bool own = has("dispatcher_.execute(") || has("dispatcher().execute(") ||
+                             has("dispatcher.execute(");
+            const bool words = has("supple/views/modulation_words.h") ||
+                               (!own && (has("commands_.") || has("commands.")));
             for (const auto& [name, path] : runs) {
                 // track.set raises modulation.cycle only for its parent_send
                 // and record_rack, which the next check follows; its other
@@ -6537,10 +6544,9 @@ TEST_CASE("names: a copy of a named take reads apart from the original") {
 }
 
 TEST_CASE("modulation words: a built-in action's own words stand on the action path") {
-    // Round 194 G3: a built-in action (Track: duplicate selected) words its
-    // M5 refusal with the verb of what it ran; AppActions must not word it
-    // again with no command ("The copy would…"). (A bound action, with a
-    // command of its own, is worded by it: the walk's words, per command.)
+    // A built-in action (Track: duplicate selected) words its refusal with the
+    // verb of what it ran: it must not be worded again without a command
+    // ("The copy would…").
     Fixture f;
     if (!f.ok) return;
     std::vector<std::string> said;
@@ -6555,8 +6561,8 @@ TEST_CASE("modulation words: a built-in action's own words stand on the action p
         return Error("modulation.limit", own, "/args/tracks");
     };
     f.actions->registry().add(builtin);
-    auto r = requireError(f.actions->run("test.duplicate"));
-    CHECK(r.message == own);
+    CHECK(requireError(f.actions->tryRun("test.duplicate")).message == own);
+    CHECK_FALSE(f.actions->run("test.duplicate"));
     REQUIRE(said.size() == 1);
     CHECK(said.back() == "Test: duplicate: " + own);
     CHECK(said.back().find("The copy") == std::string::npos);
@@ -6640,10 +6646,7 @@ TEST_CASE("modulation words: a send or a track move that would loop says so as i
     }
 }
 
-TEST_CASE("modulation words: a macro's refused step is worded by the step's command") {
-    // Round 196 F2: a macro words nothing itself, so its refused step is
-    // worded by the command that refused it (actions::Runner::
-    // refusedCommand); a built-in's own words stand, alone or as a step.
+TEST_CASE("modulation words: a bound action's refusal is worded by its command") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
@@ -6671,47 +6674,21 @@ TEST_CASE("modulation words: a macro's refused step is worded by the step's comm
     move.args["item"] = "$selection.item";
     move.args["track"] = drums.str();
     f.actions->registry().add(move);
-    actions::Action macro;
-    macro.id = "macro:send_over";
-    macro.name = "Send over";
-    macro.steps = {"test.move_to_drums"};
-    f.actions->registry().add(macro);
     std::vector<std::string> said;
     f.actions->onError = [&](const std::string& message) { said.push_back(message); };
     const std::string words = "Moving the item there would loop its modulation";
-    for (const char* id : {"test.move_to_drums", "macro:send_over"}) {
-        INFO(id);
-        said.clear();
-        f.ui.selectedItems = {item};
-        const auto version = f.app->head().version;
-        auto r = requireError(f.actions->run(id));
-        CHECK(r.code == "modulation.cycle");
-        CHECK(r.message.starts_with(words));
-        REQUIRE(said.size() == 1);
-        INFO(said.back());
-        CHECK(said.back().find(words) != std::string::npos);
-        CHECK(said.back().find("mr_") == std::string::npos);
-        CHECK(said.back().find("tr_") == std::string::npos);
-        CHECK(f.app->head().version == version);
-    }
-    // A built-in as a macro's step keeps its own words.
-    const std::string own =
-        "Duplicating the track would make more than 4096 modulation routes, the most a "
-        "project holds.";
-    actions::Action builtin;
-    builtin.id = "test.duplicate_step";
-    builtin.name = "Test: duplicate";
-    builtin.builtin = [own](const actions::Context&) -> Result<json::Value> {
-        return Error("modulation.limit", own, "/args/tracks");
-    };
-    f.actions->registry().add(builtin);
-    actions::Action wrapping;
-    wrapping.id = "macro:duplicate";
-    wrapping.name = "Duplicate macro";
-    wrapping.steps = {"test.duplicate_step"};
-    f.actions->registry().add(wrapping);
-    auto wrapped = requireError(f.actions->run("macro:duplicate"));
-    CHECK(wrapped.message == own);
+    f.ui.selectedItems = {item};
+    const auto version = f.app->head().version;
+    auto r = requireError(f.actions->tryRun("test.move_to_drums"));
+    CHECK(r.code == "modulation.cycle");
+    CHECK(r.message.starts_with(words));
+    CHECK_FALSE(f.actions->run("test.move_to_drums"));
+    REQUIRE(said.size() == 1);
+    INFO(said.back());
+    CHECK(said.back().find(words) != std::string::npos);
+    CHECK(said.back().find("mr_") == std::string::npos);
+    CHECK(said.back().find("tr_") == std::string::npos);
+    CHECK(f.app->head().version == version);
 }
 
 TEST_CASE("modulation words: every route warning reason has its own words") {
@@ -6770,8 +6747,9 @@ TEST_CASE("modulation words: deleting a track a Notes module plays, when that wo
     f.actions->onError = [&](const std::string& message) { said.push_back(message); };
     f.ui.selectedTracks = {bravo.str()};
     const auto version = f.app->head().version;
-    auto r = requireError(f.actions->run("track.remove:selected"));
+    auto r = requireError(f.actions->tryRun("track.remove:selected"));
     CHECK(r.code == "modulation.cycle");
+    CHECK_FALSE(f.actions->run("track.remove:selected"));
     CHECK(f.app->head().version == version);
     REQUIRE(said.size() == 1);
     INFO(said.back());

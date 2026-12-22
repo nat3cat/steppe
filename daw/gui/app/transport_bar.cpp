@@ -27,8 +27,6 @@
 namespace supple::gui {
 namespace {
 
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 template <class Base>
 class RateMenuControl : public Base {
   public:
@@ -308,9 +306,8 @@ EngineReadout engineReadout(const engine::DeviceReadout& st) {
     return out;
 }
 
-TransportBar::TransportBar(engine::EngineApp& app, AppActions& actions, cmd::Dispatcher& dispatcher,
-                           ui::Root& root)
-    : app_(app), actions_(actions), dispatcher_(dispatcher), root_(root) {}
+TransportBar::TransportBar(AppActions& actions, ui::Root& root)
+    : app_(actions.app()), actions_(actions), commands_(actions.commands()), root_(root) {}
 
 std::unique_ptr<ui::Node> TransportBar::build() {
     auto bar = std::make_unique<TransportDeck>();
@@ -337,10 +334,7 @@ std::unique_ptr<ui::Node> TransportBar::build() {
         return &b;
     };
     auto actionButton = [&](const char* id, Symbol symbol, const char* text, const char* action) {
-        auto* b = symbolButton(id, symbol, text, [this, action] {
-            auto r = actions_.run(action);
-            if (!r && actions_.onError) actions_.onError(r.error().message);
-        });
+        auto* b = symbolButton(id, symbol, text, [this, action] { actions_.run(action); });
         b->hint = {{}, action};  // the status line says the action's name and keys
         return b;
     };
@@ -351,14 +345,12 @@ std::unique_ptr<ui::Node> TransportBar::build() {
     punch_ = symbolButton("transport.punch", Symbol::Punch, "punch", [this] {
         // No action: the punch range is set elsewhere (P5.6); the button only
         // toggles it.
-        auto args = json::Value::object({{"enabled", !app_.punch().enabled}});
-        auto r = dispatcher_.execute({"transport.punch", std::move(args), kOrigin});
-        if (!r && actions_.onError) actions_.onError(r.error().message);
+        commands_.run("transport.punch", json::Value::object({{"enabled", !app_.punch().enabled}}),
+                      "Punch");
     });
     click_ = symbolButton("transport.metronome", Symbol::Click, "click", [this] {
-        auto args = json::Value::object({{"enabled", !app_.metronome().enabled}});
-        auto r = dispatcher_.execute({"transport.metronome", std::move(args), kOrigin});
-        if (!r && actions_.onError) actions_.onError(r.error().message);
+        commands_.run("transport.metronome",
+                      json::Value::object({{"enabled", !app_.metronome().enabled}}), "Metronome");
         sync();
     });
     // Count-in before recording: none, 1, 2 or 4 bars (transport.metronome).
@@ -369,16 +361,14 @@ std::unique_ptr<ui::Node> TransportBar::build() {
                                                           : now < 2 ? 2
                                                           : now < 4 ? 4
                                                                     : 0);
-        auto r = dispatcher_.execute({"transport.metronome", std::move(args), kOrigin});
-        if (!r && actions_.onError) actions_.onError(r.error().message);
+        commands_.run("transport.metronome", std::move(args), "Count-in");
         sync();
     });
     // How the view follows the playhead (by page, not at all, or smoothly),
     // and with it where the wheel zooms (the playhead, or the pointer when off).
     if (follow_)
         followButton_ = symbolButton("transport.follow", Symbol::FollowPage, "follow page", [this] {
-            auto r = actions_.run("ui.follow.cycle");
-            if (!r && actions_.onError) actions_.onError(r.error().message);
+            actions_.run("ui.follow.cycle");
             sync();
         });
     punch_->hint = {"Punch in and out", {}};
@@ -405,11 +395,11 @@ std::unique_ptr<ui::Node> TransportBar::build() {
         }
         const double value = positionRate(position, actions_.playrateRange);
         auto args = json::Value::object({{"rate", value}});
-        cmd::Origin origin = kOrigin;
-        if (g == ui::Gesture::Move)
-            origin.gesture = "transport.rate:" + std::to_string(rateGesture_);
-        const auto r = dispatcher_.execute({"transport.playrate.set", std::move(args), origin});
-        if (!r && actions_.onError) actions_.onError(r.error().message);
+        const std::string gesture =
+            g == ui::Gesture::Move ? "transport.rate:" + std::to_string(rateGesture_) : "";
+        const auto r = commands_.tryRun("transport.playrate.set", std::move(args),
+                                        cmd::Origin::gui("gui", gesture));
+        if (!r) commands_.notices().error(r.error(), "Playrate");
         if (r && rateValue_) setIfChanged(rateValue_, rateText(value));
         if (g == ui::Gesture::Set) sync();
     };
@@ -630,7 +620,7 @@ void TransportBar::openTempoForm() {
     auto apply = [this, &field] {
         const auto bpm = parseNumber(field.text());
         if (!bpm || *bpm < 1.0 || *bpm > 1000.0) {
-            if (actions_.onError) actions_.onError("tempo: 1..1000 BPM");
+            commands_.notices().error("Tempo: enter 1 to 1000 BPM");
             return;
         }
         // Keep the map; the session tempo is the first point.
@@ -644,11 +634,7 @@ void TransportBar::openTempoForm() {
             first = false;
         }
         auto args = json::Value::object({{"points", std::move(points)}});
-        auto r = dispatcher_.execute({"tempo.set", std::move(args), kOrigin});
-        if (!r && actions_.onError)
-            actions_.onError(r.error().message);
-        else
-            root_.closePopup();
+        if (commands_.run("tempo.set", std::move(args), "Tempo")) root_.closePopup();
     };
     field.onSubmit = [apply](const std::string&) { apply(); };
     form->confirm("tempo", [this] { root_.closePopup(); }, "tempo.set", "Set", apply);
@@ -679,11 +665,7 @@ void TransportBar::openMeterForm() {
     }
     auto apply = [this, &field] {
         auto args = json::Value::object({{"bar", 1}, {"meter", field.text()}});
-        auto r = dispatcher_.execute({"timesig.set", std::move(args), kOrigin});
-        if (!r && actions_.onError)
-            actions_.onError(r.error().message);
-        else
-            root_.closePopup();
+        if (commands_.run("timesig.set", std::move(args), "Time signature")) root_.closePopup();
     };
     field.onSubmit = [apply](const std::string&) { apply(); };
     form->confirm("meter", [this] { root_.closePopup(); }, "meter.set", "Set", apply);

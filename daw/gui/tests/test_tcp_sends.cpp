@@ -47,12 +47,11 @@ struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         startEngine(std::move(options), gui::test::Attach::Yes);
         a = add(busses ? "buss" : "channel", "A");
         b = add("buss", "B");
-        actions = std::make_unique<gui::AppActions>(registry, *dispatcher, *app, state,
-                                                    dir / "keys.json");
+        actions = std::make_unique<gui::AppActions>(registry, *commands, state, dir / "keys.json");
         peaks = std::make_unique<peaks::PeakService>(dir / "cache", [](std::function<void()>) {});
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
-        shell = std::make_unique<gui::Shell>(*app, *dispatcher, state, "", *peaks, meters);
-        shell->onError = [this](const std::string& error) { errors.push_back(error); };
+        shell = std::make_unique<gui::Shell>(*commands, state, "", *peaks, meters);
+        notices.onError = [this](const std::string& error) { errors.push_back(error); };
         shell->onRouting = [this](model::Id track, const ui::Rect& anchor) {
             opened.emplace_back(track, anchor);
         };
@@ -202,7 +201,7 @@ TEST_CASE("TCP sends: cycles and strip-type rules are reported without edits") {
     CHECK(f.routes().size() == 1);
     CHECK(f.history() == before);
     REQUIRE(f.errors.size() == 1);
-    CHECK(f.errors.back().find("route.cycle") != std::string::npos);
+    CHECK(f.errors.back().find("creates a cycle") != std::string::npos);
     const auto channel = f.add("channel", "C");
     f.sync();
     const auto n = f.history();
@@ -210,7 +209,7 @@ TEST_CASE("TCP sends: cycles and strip-type rules are reported without edits") {
     CHECK(f.routes().size() == 1);
     CHECK(f.history() == n);
     REQUIRE(f.errors.size() == 2);
-    CHECK(f.errors.back().find("route.strip_type") != std::string::npos);
+    CHECK(f.errors.back() == "a channel accepts only hardware audio");
 }
 
 TEST_CASE("TCP sends: a send into a child is refused by the parent path") {
@@ -223,7 +222,7 @@ TEST_CASE("TCP sends: a send into a child is refused by the parent path") {
     CHECK(f.routes().size() == 0);
     CHECK(f.history() == before);
     REQUIRE(f.errors.size() == 1);
-    CHECK(f.errors.back().find("route.cycle") != std::string::npos);
+    CHECK(f.errors.back().find("creates a cycle") != std::string::npos);
 }
 
 TEST_CASE("TCP sends: click anchors the routing callback; short rows hide output") {
@@ -916,7 +915,9 @@ TEST_CASE("TCP: a selected row's controls act on every selected track; Space sta
     const bool muted = f.app->head().tracks.find(f.a)->mute;
     f.root->key(SDLK_SPACE);
     CHECK(f.app->head().tracks.find(f.a)->mute == muted);
-    CHECK(f.errors.empty());
+    // It went to the transport, which has no engine here.
+    CHECK(f.errors ==
+          std::vector<std::string>{"Transport: play/stop: the real-time engine is not running"});
 }
 
 TEST_CASE("TCP: a click anywhere else ends a rename and keeps the edit") {

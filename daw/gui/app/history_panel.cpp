@@ -14,8 +14,6 @@
 namespace supple::gui {
 namespace {
 
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 std::string clock(std::int64_t ms) {
     const std::time_t t = static_cast<std::time_t>(ms / 1000);
     const std::tm tm = localTime(t);
@@ -30,16 +28,9 @@ bool agentOrigin(const std::string& o) {
 
 }  // namespace
 
-HistoryPanel::HistoryPanel(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
-                           engine::EngineApp& app)
-    : root_(root), actions_(actions), dispatcher_(dispatcher), app_(app) {
+HistoryPanel::HistoryPanel(ui::Root& root, AppActions& actions)
+    : root_(root), actions_(actions), commands_(actions.commands()), app_(actions.app()) {
     actions_.addUi("ui.history", "View: history and command log", [this] { toggle(); });
-}
-
-Result<json::Value> HistoryPanel::exec(const std::string& command, json::Value args) {
-    auto r = dispatcher_.execute({command, std::move(args), kOrigin});
-    if (!r && actions_.onError) actions_.onError(command + ": " + r.error().message);
-    return r;
 }
 
 std::unique_ptr<ui::Node> HistoryPanel::build() {
@@ -70,18 +61,16 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
     branchLabel_ = &branchRow.emplace<ui::Heading>("history.branch", ui::Icon::Branch, "main");
     branchLabel_->layout.width = ui::SizeRule::fraction();
     auto& merge = branchRow.emplace<ui::Button>("history.merge", "Merge into main", [this] {
-        if (current_ == "main") {
-            if (actions_.onError) actions_.onError("switch to a branch to merge it into main");
-            return;
-        }
+        if (current_ == "main")
+            return commands_.notices().error("Merge: switch to a branch to merge it into main");
         auto args = json::Value::object({{"from", current_}});
-        if (exec("branch.merge", std::move(args))) (void)switchBranch("main");
+        if (commands_.run("branch.merge", std::move(args), "Merge")) switchBranch("main");
     });
     auto& remove = branchRow.emplace<ui::Button>("history.delete", "Delete", [this] {
         if (!branchList_ || !branchList_->selected()) return;
         const std::string name = branches_[*branchList_->selected()];
         auto args = json::Value::object({{"name", name}});
-        if (exec("branch.delete", std::move(args))) reloadHistory();
+        if (commands_.run("branch.delete", std::move(args), "Delete branch")) reloadHistory();
     });
     remove.symbol(ui::Icon::Trash).hint = {"Delete selected branch", {}};
     merge.symbol(ui::Icon::Routing).hint = {"Merge current branch into main", {}};
@@ -99,13 +88,13 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
                current ? ui::Font::UiBold : ui::Font::Ui, t.type("small"),
                t.color(branches_[i].rfind("agent/", 0) == 0 ? "agent" : "ink"));
     };
-    branchList_->onActivate = [this](std::size_t i) { (void)switchBranch(branches_[i]); };
+    branchList_->onActivate = [this](std::size_t i) { switchBranch(branches_[i]); };
     auto& newRow = row(*panel, "history.newrow");
     newBranch_ = &newRow.emplace<ui::TextField>("history.newname", "", "New branch name");
     newBranch_->layout.width = ui::SizeRule::fraction();
-    newBranch_->onSubmit = [this](const std::string& name) { (void)createBranch(name); };
+    newBranch_->onSubmit = [this](const std::string& name) { createBranch(name); };
     auto& create = newRow.emplace<ui::Button>("history.create", "Branch",
-                                              [this] { (void)createBranch(newBranch_->text()); });
+                                              [this] { createBranch(newBranch_->text()); });
     create.icon = ui::Icon::Plus;
 
     // Versions.
@@ -114,10 +103,10 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
         undoRow.emplace<ui::Heading>("history.versions.title", ui::Icon::History, "Versions");
     vtitle.layout.width = ui::SizeRule::fraction();
     auto& undo = undoRow.emplace<ui::Button>("history.undo", "Undo", [this] {
-        if (exec("history.undo", json::Value::object())) reloadHistory();
+        if (commands_.run("history.undo", json::Value::object(), "Undo")) reloadHistory();
     });
     auto& redo = undoRow.emplace<ui::Button>("history.redo", "Redo", [this] {
-        if (exec("history.redo", json::Value::object())) reloadHistory();
+        if (commands_.run("history.redo", json::Value::object(), "Redo")) reloadHistory();
     });
     undo.icon = ui::Icon::Undo;
     redo.icon = ui::Icon::Redo;
@@ -146,7 +135,7 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
         c.text({r.x + r.w * 0.6f, r.y, r.w * 0.4f - 6, r.h}, v.origin, ui::Font::Mono,
                t.type("caption"), t.color(agent ? "agent" : "ink-faint"), ui::kRight | ui::kMiddle);
     };
-    versionList_->onActivate = [this](std::size_t i) { (void)jumpTo(i); };
+    versionList_->onActivate = [this](std::size_t i) { jumpTo(i); };
 
     // Command log.
     panel->emplace<ui::Heading>("history.log.title", ui::Icon::Code, "Commands").layout.height =
@@ -195,8 +184,8 @@ void HistoryPanel::setVisible(bool visible) {
 }
 
 void HistoryPanel::reloadHistory() {
-    auto h = dispatcher_.execute({"history.list", json::Value::object(), kOrigin});
-    auto b = dispatcher_.execute({"branch.list", json::Value::object(), kOrigin});
+    auto h = commands_.tryRun("history.list");
+    auto b = commands_.tryRun("branch.list");
     if (!h || !b) return;
     versions_.clear();
     for (const auto& v : h->find("versions")->asArray())
@@ -228,7 +217,7 @@ void HistoryPanel::pollLog() {
     const auto& records = app_.records();
     if (records.empty() || static_cast<std::int64_t>(records.back().seq) <= lastSeq_) return;
     auto args = json::Value::object({{"since", lastSeq_}, {"limit", 500}});
-    auto r = dispatcher_.execute({"log.list", std::move(args), kOrigin});
+    auto r = commands_.tryRun("log.list", std::move(args));
     if (!r) return;
     const bool atEnd =
         !logList_ || !logList_->selected() || *logList_->selected() + 1 >= entries_.size();
@@ -266,32 +255,31 @@ void HistoryPanel::showEntry(std::size_t row) {
     root_.relayout();
 }
 
-Status HistoryPanel::jumpTo(std::size_t row) {
-    if (row >= versions_.size()) return Error("gui.history", "no such version");
-    for (std::size_t i = 0; i < row; ++i) {
-        auto r = exec("history.undo", json::Value::object());
-        if (!r) return std::move(r).error();
+bool HistoryPanel::jumpTo(std::size_t row) {
+    if (row >= versions_.size()) return false;
+    for (std::size_t i = 0; i < row; ++i)
+        if (!commands_.run("history.undo", json::Value::object(), "Undo")) return false;
+    reloadHistory();
+    return true;
+}
+
+bool HistoryPanel::switchBranch(const std::string& name) {
+    auto args = json::Value::object({{"name", name}});
+    if (!commands_.run("branch.switch", std::move(args), "Switch branch")) return false;
+    reloadHistory();
+    return true;
+}
+
+bool HistoryPanel::createBranch(const std::string& name) {
+    if (name.empty()) {
+        commands_.notices().error("New branch: give it a name");
+        return false;
     }
-    reloadHistory();
-    return {};
-}
-
-Status HistoryPanel::switchBranch(const std::string& name) {
     auto args = json::Value::object({{"name", name}});
-    auto r = exec("branch.switch", std::move(args));
-    if (!r) return std::move(r).error();
-    reloadHistory();
-    return {};
-}
-
-Status HistoryPanel::createBranch(const std::string& name) {
-    if (name.empty()) return Error("gui.history", "give the branch a name");
-    auto args = json::Value::object({{"name", name}});
-    auto r = exec("branch.create", std::move(args));
-    if (!r) return std::move(r).error();
+    if (!commands_.run("branch.create", std::move(args), "New branch")) return false;
     if (newBranch_) newBranch_->setText("");
     reloadHistory();
-    return {};
+    return true;
 }
 
 void HistoryPanel::sync() {

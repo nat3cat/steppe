@@ -20,27 +20,18 @@
 #include "supple/ui/node.h"
 #include "supple/ui/root.h"
 #include "supple/views/launcher.h"
-#include "supple/views/modulation_words.h"
 #include "supple/views/track_layout.h"
 
 namespace supple::gui {
 
-Status removeClips(cmd::Dispatcher& dispatcher, const std::vector<std::string>& clips,
-                   json::Value* warnings) {
+Status removeClips(UiCommands& commands, const std::vector<std::string>& clips) {
     if (clips.empty()) return {};
-    const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
-    auto r = dispatcher.transact(
-        clips.size() == 1 ? "Delete clip" : "Delete clips", origin, [&]() -> Result<json::Value> {
-            for (const std::string& id : clips) {
-                auto args = json::Value::object({{"clip", id}});
-                auto one = dispatcher.execute({"clip.remove", std::move(args), origin});
-                if (!one) return one;
-                if (warnings) views::collectWarnings(*warnings, *one);
-            }
-            return json::Value::object();
+    return commands.tryTransact(
+        clips.size() == 1 ? "Delete clip" : "Delete clips", [&]() -> Status {
+            for (const std::string& id : clips)
+                SUPPLE_TRY(commands.tryRun("clip.remove", json::Value::object({{"clip", id}})));
+            return {};
         });
-    if (!r) return std::move(r).error();
-    return {};
 }
 
 void ClipClipboard::fill(std::vector<std::string> ids, bool cutting,
@@ -55,11 +46,11 @@ const std::vector<std::string>& ClipClipboard::in(std::uint64_t projectGeneratio
     return clips;
 }
 
-Result<std::vector<std::string>> pasteClips(cmd::Dispatcher& dispatcher, const model::Session& s,
+Result<std::vector<std::string>> pasteClips(UiCommands& commands,
                                             const std::vector<std::string>& clips,
                                             const std::string& track, const std::string& scene,
-                                            const std::vector<std::string>& channels, bool move,
-                                            std::string* note) {
+                                            const std::vector<std::string>& channels, bool move) {
+    const model::Session s = commands.app().head();
     if (clips.empty())
         return Error("clip.paste", "no clips are copied", "", "select clips and copy them first");
     std::vector<std::string> scenes;
@@ -118,32 +109,24 @@ Result<std::vector<std::string>> pasteClips(cmd::Dispatcher& dispatcher, const m
         std::stable_sort(order.begin(), order.end(),
                          [&](std::size_t a, std::size_t b) { return along(a) > along(b); });
     }
-    const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
     std::vector<std::string> made;
-    auto r = dispatcher.transact(
-        move ? (copies.size() == 1 ? "Move clip" : "Move clips")
-             : (copies.size() == 1 ? "Paste clip" : "Paste clips"),
-        origin, [&]() -> Result<json::Value> {
-            if (move)
-                for (const Copy& c : copies) made.push_back(c.clip);
-            for (std::size_t i : order) {
-                const Copy& c = copies[i];
-                auto args = json::Value::object(
-                    {{"clip", c.clip}, {"track", channels[c.row]}, {"scene", scenes[c.column]}});
-                const char* command = move ? "clip.move" : "clip.duplicate";
-                auto one = dispatcher.execute({command, std::move(args), origin});
-                if (!one) return views::modulationRefusal(s, command, one.error());
-                if (note)
-                    if (const std::string said = views::modulationNote(s, command, *one);
-                        !said.empty())
-                        *note += (note->empty() ? "" : " ") + said;
-                if (move) continue;
-                if (const json::Value* id = one->find("id"); id && id->isString())
-                    made.push_back(id->asString());
-            }
-            return json::Value::object();
-        });
-    if (!r) return std::move(r).error();
+    const char* label = move ? (copies.size() == 1 ? "Move clip" : "Move clips")
+                             : (copies.size() == 1 ? "Paste clip" : "Paste clips");
+    SUPPLE_TRY(commands.tryTransact(label, [&]() -> Status {
+        if (move)
+            for (const Copy& c : copies) made.push_back(c.clip);
+        for (std::size_t i : order) {
+            const Copy& c = copies[i];
+            auto args = json::Value::object(
+                {{"clip", c.clip}, {"track", channels[c.row]}, {"scene", scenes[c.column]}});
+            auto one = commands.tryRun(move ? "clip.move" : "clip.duplicate", std::move(args));
+            if (!one) return std::move(one).error();
+            if (move) continue;
+            if (const json::Value* id = one->find("id"); id && id->isString())
+                made.push_back(id->asString());
+        }
+        return {};
+    }));
     return made;
 }
 
@@ -207,8 +190,6 @@ bool trackSelected(const UiState& ui, const std::string& track) {
 }
 namespace {
 
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 actions::Action bound(std::string id, std::string name, std::string command, json::Value args) {
     actions::Action a;
     a.id = std::move(id);
@@ -227,6 +208,11 @@ json::Value obj(std::initializer_list<std::pair<const char*, json::Value>> field
 struct Selection {
     std::vector<std::string> tracks, items;
 };
+
+// A controller's edits are their own origin, one undo step per movement.
+cmd::Origin controlOrigin(const actions::ControlValue& v) {
+    return {cmd::Origin::Type::Ui, "midi", {}, v.gesture};
+}
 
 // An encoder's move of a value now at `current` (0..1): its steps of `step`.
 std::optional<double> stepped(const actions::ControlValue& v, double current, double step) {
@@ -256,18 +242,24 @@ void registerGuiCommands(cmd::Registry& registry, const UiState& ui) {
     registry.add(std::move(c));
 }
 
-AppActions::AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatcher,
-                       engine::EngineApp& app, UiState& ui, std::filesystem::path keymapFile,
-                       std::filesystem::path controlsFile)
-    : keymapFile_(std::move(keymapFile)),
+AppActions::AppActions(const cmd::Registry& registry, UiCommands& commands, UiState& ui,
+                       std::filesystem::path keymapFile, std::filesystem::path controlsFile)
+    : onError(commands.notices().onError),
+      onNotice(commands.notices().onSay),
+      keymapFile_(std::move(keymapFile)),
       controlsFile_(std::move(controlsFile)),
-      dispatcher_(dispatcher),
-      app_(app),
+      commands_(commands),
+      app_(commands.app()),
       ui_(ui),
-      runner_(registry_, dispatcher) {
+      runner_(registry_, {[this](const std::string& command, json::Value args) {
+                              return commands_.tryRun(command, std::move(args));
+                          },
+                          [this](const std::string& label, const std::function<Status()>& body) {
+                              return commands_.tryTransact(label, body);
+                          }}) {
     registry_.addCommands(registry);
     auto exec = [this](const char* command, json::Value args) {
-        return dispatcher_.execute({command, std::move(args), kOrigin});
+        return commands_.tryRun(command, std::move(args));
     };
     actions::Action toggle;
     toggle.id = "transport.toggle";
@@ -353,54 +345,45 @@ AppActions::AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatche
     dropFx.description =
         "Render each selected item through its FX in place, then delete the FX the renders went "
         "through (the takes' and the tracks' chains), one undo step.";
-    dropFx.builtin = [this](const actions::Context&) -> Result<json::Value> {
+    dropFx.builtin = [this, exec](const actions::Context&) -> Result<json::Value> {
         if (ui_.selectedItems.empty()) return Error("action.selection", "select items first");
-        return dispatcher_.transact("Render items", kOrigin, [&]() -> Result<json::Value> {
+        SUPPLE_TRY(commands_.tryTransact("Render items", [&]() -> Status {
             const model::Session s = app_.head();
-            json::Value out = json::Value::object();  // the steps' warnings
             std::vector<model::Id> tracks;
             for (const std::string& text : ui_.selectedItems) {
                 const auto id = model::Id::parse(text);
                 const model::Item* it = id ? s.items.find(*id) : nullptr;
                 if (!it) continue;
-                auto r = dispatcher_.execute(
-                    {"item.apply-fx", obj({{"item", text}, {"mode", "replace"}}), kOrigin});
-                if (!r) return r;
+                SUPPLE_TRY(exec("item.apply-fx", obj({{"item", text}, {"mode", "replace"}})));
                 if (std::find(tracks.begin(), tracks.end(), it->track) == tracks.end())
                     tracks.push_back(it->track);
             }
             for (model::Id tr : tracks)  // after every render: they go through them
                 if (const model::Track* t = s.tracks.find(tr))
-                    for (model::Id fx : t->chain) {
-                        auto r =
-                            dispatcher_.execute({"fx.remove", obj({{"fx", fx.str()}}), kOrigin});
-                        if (!r) return r;
-                        views::collectWarnings(out, *r);
-                    }
-            return out;
-        });
+                    for (model::Id fx : t->chain)
+                        SUPPLE_TRY(exec("fx.remove", obj({{"fx", fx.str()}})));
+            return {};
+        }));
+        return json::Value::object();
     };
     registry_.add(dropFx);
     actions::Action dropTake;
     dropTake.id = "take.remove:active";
     dropTake.name = "Item: delete the heard take";
     dropTake.description = "Delete each selected item's heard take (an item goes with its last).";
-    dropTake.builtin = [this](const actions::Context&) -> Result<json::Value> {
+    dropTake.builtin = [this, exec](const actions::Context&) -> Result<json::Value> {
         if (ui_.selectedItems.empty()) return Error("action.selection", "select items first");
-        return dispatcher_.transact("Delete take", kOrigin, [&]() -> Result<json::Value> {
+        SUPPLE_TRY(commands_.tryTransact("Delete take", [&]() -> Status {
             const model::Session s = app_.head();
-            json::Value out = json::Value::object();  // the steps' warnings
             for (const std::string& text : ui_.selectedItems) {
                 const auto id = model::Id::parse(text);
                 const model::Item* it = id ? s.items.find(*id) : nullptr;
                 if (!it || !it->activeTake) continue;
-                auto r = dispatcher_.execute(
-                    {"take.remove", obj({{"take", it->activeTake->str()}}), kOrigin});
-                if (!r) return r;
-                views::collectWarnings(out, *r);
+                SUPPLE_TRY(exec("take.remove", obj({{"take", it->activeTake->str()}})));
             }
-            return out;
-        });
+            return {};
+        }));
+        return json::Value::object();
     };
     registry_.add(dropTake);
     actions::Action removeTracks;
@@ -409,9 +392,8 @@ AppActions::AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatche
     removeTracks.description = "Delete every selected track (not the main master), one undo step.";
     removeTracks.builtin = [this](const actions::Context&) -> Result<json::Value> {
         if (ui_.selectedTracks.empty()) return Error("action.selection", "select tracks first");
-        json::Value out = json::Value::object();  // the steps' warnings
-        SUPPLE_TRY(gui::removeTracks(dispatcher_, app_.head(), ui_.selectedTracks, &out));
-        return out;
+        SUPPLE_TRY(gui::removeTracks(commands_, ui_.selectedTracks));
+        return json::Value::object();
     };
     registry_.add(removeTracks);
     actions::Action duplicateTracks;
@@ -422,11 +404,9 @@ AppActions::AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatche
         "one undo step; the copies become the selection.";
     duplicateTracks.builtin = [this](const actions::Context&) -> Result<json::Value> {
         if (ui_.selectedTracks.empty()) return Error("action.selection", "select tracks first");
-        std::string note;
-        auto copies = gui::duplicateTracks(dispatcher_, app_.head(), ui_.selectedTracks, &note);
+        auto copies = gui::duplicateTracks(commands_, ui_.selectedTracks);
         if (!copies) return std::move(copies).error();
         if (!copies->empty()) ui_.selectedTracks = std::move(*copies);
-        if (!note.empty() && onNotice) onNotice(note);
         return json::Value::object();
     };
     registry_.add(duplicateTracks);
@@ -439,16 +419,14 @@ AppActions::AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatche
         "clicked last, the selected clips (or nothing) when a launcher cell was, "
         "the selected tracks when tracks were selected last, else the selected items.";
     remove.builtin = [this](const actions::Context&) -> Result<json::Value> {
-        if (ui_.envelopeFocused) return run("ui.env.points.delete");
+        if (ui_.envelopeFocused) return tryRun("ui.env.points.delete");
         if (ui_.clipsFocused) {  // a launcher cell was clicked last: clips or nothing
-            json::Value out = json::Value::object();  // the steps' warnings
-            if (auto r = removeClips(dispatcher_, ui_.selectedClips, &out); !r)
-                return std::move(r).error();
+            SUPPLE_TRY(removeClips(commands_, ui_.selectedClips));
             ui_.selectedClips.clear();
-            return out;
+            return json::Value::object();
         }
-        return run(ui_.tracksFocused && !ui_.selectedTracks.empty() ? "track.remove:selected"
-                                                                    : "item.remove:selected");
+        const bool tracks = ui_.tracksFocused && !ui_.selectedTracks.empty();
+        return tryRun(tracks ? "track.remove:selected" : "item.remove:selected");
     };
     registry_.add(remove);
     for (auto [name, label] : {std::pair{"beats", "Project: items follow the beat"},
@@ -483,12 +461,9 @@ AppActions::AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatche
         law.description =
             "Pan channels and busses that follow the project with this law: the centre's cut, "
             "or with gain compensation the sides' boost.";
-        law.builtin = [this, db](const actions::Context&) -> Result<json::Value> {
-            return dispatcher_.execute(
-                {"project.set",
-                 obj({{"pan_law",
-                       obj({{"db", db}, {"boost", app_.head().project->panLaw.boost}})}}),
-                 kOrigin});
+        law.builtin = [this, exec, db](const actions::Context&) {
+            const bool boost = app_.head().project->panLaw.boost;
+            return exec("project.set", obj({{"pan_law", obj({{"db", db}, {"boost", boost}})}}));
         };
         law.checked = [this, db](const actions::Context&) {
             return app_.head().project->panLaw.db == db;
@@ -502,11 +477,10 @@ AppActions::AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatche
         boost.description =
             "Keep a centred source at 0 dB and boost the sides by the pan law instead of "
             "cutting the centre (channels and busses that follow the project).";
-        boost.builtin = [this](const actions::Context&) -> Result<json::Value> {
+        boost.builtin = [this, exec](const actions::Context&) {
             const model::PanLaw law = app_.head().project->panLaw;
-            return dispatcher_.execute(
-                {"project.set", obj({{"pan_law", obj({{"db", law.db}, {"boost", !law.boost}})}}),
-                 kOrigin});
+            return exec("project.set",
+                        obj({{"pan_law", obj({{"db", law.db}, {"boost", !law.boost}})}}));
         };
         boost.checked = [this](const actions::Context&) {
             return app_.head().project->panLaw.boost;
@@ -526,8 +500,8 @@ AppActions::AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatche
         follow.description =
             "Follow an external master (or none): the transport and a live chase rate follow "
             "it; Sync settings... chooses its input.";
-        follow.builtin = [this, source](const actions::Context&) -> Result<json::Value> {
-            return dispatcher_.execute({"sync.set", obj({{"source", source}}), kOrigin});
+        follow.builtin = [exec, source](const actions::Context&) {
+            return exec("sync.set", obj({{"source", source}}));
         };
         follow.checked = [this, source](const actions::Context&) {
             return app_.syncSettings().source == source;
@@ -540,35 +514,24 @@ AppActions::AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatche
         "control.track.volume", "Track: volume of selected tracks (MIDI CC)",
         "A knob or fader sets the selected tracks' volume along the fader's travel; an "
         "encoder moves it.",
-        [this](const actions::ControlValue& v) -> Status {
-            SUPPLE_TRY(controlTracks(v, false, false));
-            return {};
-        },
+        [this](const actions::ControlValue& v) { return controlTracks(v, false, false); },
         actions::SoftTakeover::Offered);
     addControl(
         "control.track.pan", "Track: pan of selected tracks (MIDI CC)",
         "A knob sets the selected tracks' pan, left to right; an encoder moves it.",
-        [this](const actions::ControlValue& v) -> Status {
-            SUPPLE_TRY(controlTracks(v, true, false));
-            return {};
-        },
+        [this](const actions::ControlValue& v) { return controlTracks(v, true, false); },
         actions::SoftTakeover::Offered);
     addControl(
         "control.master.volume", "Master: volume (MIDI CC)",
         "A knob or fader sets the main master's volume along the fader's travel.",
-        [this](const actions::ControlValue& v) -> Status {
-            SUPPLE_TRY(controlTracks(v, false, true));
-            return {};
-        },
+        [this](const actions::ControlValue& v) { return controlTracks(v, false, true); },
         actions::SoftTakeover::Offered);
     addControl("control.transport.jog", "Transport: move the play cursor by beats (MIDI CC)",
                "An encoder (a relative mode) moves the play cursor a beat per step.",
-               [this](const actions::ControlValue& v) -> Status {
+               [this, exec](const actions::ControlValue& v) -> Status {
                    if (!v.relative || v.steps == 0) return {};
-                   const actions::Context c = context();
-                   SUPPLE_TRY(dispatcher_.execute(
-                       {"transport.seek", obj({{"beat", std::max(0.0, c.playheadBeats + v.steps)}}),
-                        kOrigin}));
+                   const double beat = std::max(0.0, context().playheadBeats + v.steps);
+                   SUPPLE_TRY(exec("transport.seek", obj({{"beat", beat}})));
                    return {};
                });
 
@@ -595,9 +558,8 @@ AppActions::AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatche
             }
             rate = std::clamp(rate, 0.25, 4.0);
             if (rate == now) return {};
-            SUPPLE_TRY(
-                dispatcher_.execute({"transport.playrate.set", obj({{"rate", rate}}),
-                                     cmd::Origin{cmd::Origin::Type::Ui, "midi", {}, v.gesture}}));
+            SUPPLE_TRY(commands_.tryRun("transport.playrate.set", obj({{"rate", rate}}),
+                                        controlOrigin(v)));
             held(v, kRate, ratePosition(app_.head().project->playrate.rate, playrateRange));
             return {};
         },
@@ -678,12 +640,12 @@ void AppActions::endLearn(std::uint64_t owner) {
     app_.setLearning(false);
 }
 
-void AppActions::addUi(std::string id, std::string name, std::function<void()> run) {
+void AppActions::addBuiltin(std::string id, std::string name, std::function<Status()> run) {
     actions::Action a;
     a.id = std::move(id);
     a.name = std::move(name);
     a.builtin = [run = std::move(run)](const actions::Context&) -> Result<json::Value> {
-        run();
+        SUPPLE_TRY(run());
         return json::Value::object();
     };
     registry_.add(std::move(a));
@@ -753,61 +715,35 @@ actions::Context AppActions::context(std::vector<std::string> sections) const {
     return c;
 }
 
-// What ADR-0096 M5 adds to a bound copy or move (Item: split, explode takes,
-// …) in the GUI's words: a refusal's, or the warnings' note.
-void AppActions::sayModulation(const actions::Action& action, const model::Session& before,
-                               Result<json::Value>& r) {
-    if (!r) {
-        // A built-in words its own refusals, with the verb of what it ran:
-        // they stand. A bound action's is worded by the command that refused it.
-        if (action.builtin) return;
-        if (const std::string& command = runner_.refusedCommand(); !command.empty())
-            r = views::modulationRefusal(before, command, r.error());
-        return;
-    }
-    // Worded on the session from before, so a route a delete took with it
-    // is named; a builtin action returns its steps' warnings (collectWarnings).
-    std::string note;
-    auto add = [&](const json::Value& one) {
-        views::appendModulationNote(note, before, action.command, one);
-    };
-    if (r->isArray())  // once per selected id
-        for (const json::Value& one : r->asArray()) add(one);
-    else
-        add(*r);
-    if (!note.empty() && onNotice) onNotice(note);
+bool AppActions::run(const actions::Action& action, const json::Value& args) {
+    auto r = runner_.run(action, context(), args);
+    if (!r) commands_.notices().error(r.error(), action.name);
+    return r.ok();
 }
 
-Result<json::Value> AppActions::run(const actions::Action& action, const json::Value& prompted) {
-    const model::Session before = app_.head();
-    auto r = runner_.run(action, context(), prompted);
-    sayModulation(action, before, r);
-    if (!r && onError) onError(action.name + ": " + r.error().message);
-    return r;
+bool AppActions::run(std::string_view id, const json::Value& args) {
+    if (const actions::Action* a = registry_.find(id)) return run(*a, args);
+    commands_.notices().error("There is no action " + std::string(id));
+    return false;
 }
 
-Result<json::Value> AppActions::run(std::string_view id) {
-    const actions::Action* a = registry_.find(id);
-    if (!a) return Error("action.unknown", "no action " + std::string(id));
-    return run(*a);
+Result<json::Value> AppActions::tryRun(std::string_view id, const json::Value& args) {
+    if (const actions::Action* a = registry_.find(id)) return runner_.run(*a, context(), args);
+    return Error("action.unknown", "no action " + std::string(id));
 }
 
 void AppActions::invoke(const actions::Action& action) {
-    const model::Session before = app_.head();
     auto r = runner_.run(action, context());
-    sayModulation(action, before, r);
-    if (!r && r.error().code == "action.prompt" && onPrompt) {
-        onPrompt(action);
-        return;
-    }
-    if (!r && onError) onError(action.name + ": " + r.error().message);
+    if (r) return;
+    if (r.error().code == "action.prompt" && onPrompt) return onPrompt(action);
+    commands_.notices().error(r.error(), action.name);
 }
 
 void AppActions::invoke(std::string_view id) {
     if (const actions::Action* a = registry_.find(id))
         invoke(*a);
-    else if (onError)
-        onError("no action " + std::string(id));
+    else
+        commands_.notices().error("There is no action " + std::string(id));
 }
 
 bool AppActions::key(int keycode, unsigned mods, bool typing,
@@ -818,8 +754,9 @@ bool AppActions::key(int keycode, unsigned mods, bool typing,
     if (action) {
         if (const actions::Action* a = registry_.find(*action))
             invoke(*a);
-        else if (onError)
-            onError("no action " + *action + " (bound to a key)");
+        else
+            commands_.notices().error("The key is bound to " + *action +
+                                      ", which is not an action");
         return true;
     }
     return keymap_.pending() || wasPending;
@@ -874,8 +811,7 @@ void AppActions::held(const actions::ControlValue& v, const std::string& key, do
     if (!v.relative) takeover_[key].set = value;
 }
 
-Result<json::Value> AppActions::controlTracks(const actions::ControlValue& v, bool pan,
-                                              bool master) {
+Status AppActions::controlTracks(const actions::ControlValue& v, bool pan, bool master) {
     const model::Session s = app_.head();
     std::vector<model::Id> tracks;
     if (master)
@@ -883,8 +819,7 @@ Result<json::Value> AppActions::controlTracks(const actions::ControlValue& v, bo
     else
         for (const std::string& text : ui_.selectedTracks)
             if (auto id = model::Id::parse(text); id && s.tracks.find(*id)) tracks.push_back(*id);
-    if (tracks.empty()) return json::Value::object();
-    const cmd::Origin origin{cmd::Origin::Type::Ui, "midi", {}, v.gesture};
+    if (tracks.empty()) return {};
     // A knob's position for each track's value now (0..1); soft takeover per track.
     const std::string action = pan      ? "control.track.pan"
                                : master ? "control.master.volume"
@@ -893,8 +828,10 @@ Result<json::Value> AppActions::controlTracks(const actions::ControlValue& v, bo
         return pan ? (t.pan + 100.0) / 200.0 : ui::faderPosition(t.volumeDb);
     };
     std::vector<model::Id> moved;
-    auto r = dispatcher_.transact(
-        pan ? "Track pan" : "Track volume", origin, [&]() -> Result<json::Value> {
+    const cmd::Origin origin = controlOrigin(v);
+    auto r = commands_.tryTransact(
+        pan ? "Track pan" : "Track volume",
+        [&]() -> Status {
             for (const model::Id& id : tracks) {
                 const model::Track& t = *s.tracks.find(id);
                 std::optional<double> to = v.value;
@@ -912,11 +849,12 @@ Result<json::Value> AppActions::controlTracks(const actions::ControlValue& v, bo
                     p = std::clamp(v.relative ? p + v.steps / 128.0 : *to, 0.0, 1.0);
                     args["volume_db"] = std::clamp(ui::faderDb(p), model::kSilenceDb, 12.0);
                 }
-                SUPPLE_TRY(dispatcher_.execute({"track.set", std::move(args), origin}));
+                SUPPLE_TRY(commands_.tryRun("track.set", std::move(args), origin));
                 moved.push_back(id);
             }
-            return json::Value::object();
-        });
+            return {};
+        },
+        origin);
     if (r) {
         const model::Session now = app_.head();
         for (const model::Id& id : moved)
@@ -983,8 +921,8 @@ void AppActions::control(const std::vector<engine::EngineApp::ControlEvent>& eve
                                     (a->takeover == actions::SoftTakeover::Offered &&
                                      b.softTakeover && b.mode == model::ControlMode::Absolute));
             const actions::Action copy = *a;
-            if (auto r = copy.control(value, context()); !r && onError)
-                onError(copy.name + ": " + r.error().message);
+            if (auto r = copy.control(value, context()); !r)
+                commands_.notices().error(r.error(), copy.name);
             continue;
         }
         const actions::Action copy = *a;  // a run may replace the registry's entry

@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// UiCommands and Notices: a refusal is said once and in words, and what a
+// committed edit did to modulation routes is said once it is committed.
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+#include "gui_fixture.h"
+#include "supple/test/result.h"
+
+using namespace supple;
+
+namespace {
+
+struct Fixture : gui::test::TestEngine {
+    gui::test::ScratchDir dir{"ui-commands"};
+    std::vector<std::string> said, refused, logged;
+
+    Fixture() {
+        engine::AppOptions options;
+        options.workdir = dir.path;
+        startEngine(std::move(options), gui::test::Attach::No);
+        notices.onSay = [this](const std::string& text) { said.push_back(text); };
+        notices.onError = [this](const std::string& text) { refused.push_back(text); };
+        notices.onLog = [this](const std::string& text) { logged.push_back(text); };
+    }
+    std::string addTrack(const char* name) {
+        auto made = requireValue(commands->tryRun(
+            "track.add", json::Value::object({{"type", "channel"}, {"name", name}})));
+        return made["track"].asString();
+    }
+    // An LFO on the track's volume, in a rack of another track.
+    void modulate(const std::string& track) {
+        auto target = json::Value::object({{"track", track}, {"param", "volume"}});
+        REQUIRE(commands->tryRun(
+            "modulate", json::Value::object({{"target", std::move(target)}, {"source", "lfo"}})));
+    }
+    static json::Value of(const std::string& track) {
+        return json::Value::object({{"track", track}});
+    }
+};
+
+}  // namespace
+
+TEST_CASE("UI commands: a refusal is said once, named, and logged in full") {
+    Fixture f;
+    CHECK_FALSE(f.commands->run("track.remove", Fixture::of("tr_99"), "Delete"));
+    REQUIRE(f.refused.size() == 1);
+    CHECK(f.refused.front().starts_with("Delete: "));
+    CHECK(f.refused.front().find(".unknown") == std::string::npos);
+    REQUIRE(f.logged.size() == 1);
+    CHECK(f.logged.front().starts_with("Delete: "));
+    CHECK(f.logged.front().size() > f.refused.front().size());  // the code and the hint too
+    // The try… form leaves it to the caller.
+    CHECK_FALSE(f.commands->tryRun("track.remove", Fixture::of("tr_99")));
+    CHECK(f.refused.size() == 1);
+    CHECK(f.said.empty());
+}
+
+TEST_CASE("UI commands: a refused step rolls the whole edit back and is said once") {
+    Fixture f;
+    const auto version = f.app->head().version;
+    CHECK_FALSE(f.commands->transact(
+        "Two steps",
+        [&]() -> Status {
+            SUPPLE_TRY(f.commands->tryRun("track.add", json::Value::object({{"type", "buss"}})));
+            SUPPLE_TRY(f.commands->tryRun("track.remove", Fixture::of("tr_99")));
+            return {};
+        },
+        "Edit"));
+    CHECK(f.app->head().version == version);
+    REQUIRE(f.refused.size() == 1);
+    CHECK(f.refused.front().starts_with("Edit: "));
+}
+
+TEST_CASE("UI commands: modulation routes that go with an edit are said when it commits") {
+    Fixture f;
+    const std::string a = f.addTrack("Bass"), b = f.addTrack("Lead");
+    f.modulate(a);
+    f.modulate(b);
+    f.said.clear();
+    SUBCASE("one command") {
+        REQUIRE(f.commands->run("track.remove", Fixture::of(a)));
+        REQUIRE(f.said.size() == 1);
+        CHECK(f.said.front().find("modulation of Bass") != std::string::npos);
+    }
+    SUBCASE("several, in one note after the commit") {
+        REQUIRE(f.commands->transact("Remove tracks", [&]() -> Status {
+            for (const auto& track : {a, b})
+                SUPPLE_TRY(f.commands->tryRun("track.remove", Fixture::of(track)));
+            CHECK(f.said.empty());
+            return {};
+        }));
+        REQUIRE(f.said.size() == 1);
+        CHECK(f.said.front().find("Bass") != std::string::npos);
+        CHECK(f.said.front().find("Lead") != std::string::npos);
+    }
+    SUBCASE("nothing when the edit is rolled back") {
+        CHECK_FALSE(f.commands->transact("Remove tracks", [&]() -> Status {
+            SUPPLE_TRY(f.commands->tryRun("track.remove", Fixture::of(a)));
+            return Error("test.stop", "stop");
+        }));
+        CHECK(f.said.empty());
+        REQUIRE(f.commands->run("track.remove", Fixture::of(b)));
+        REQUIRE(f.said.size() == 1);
+        CHECK(f.said.front().find("Bass") == std::string::npos);
+    }
+}

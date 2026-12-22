@@ -173,7 +173,7 @@ struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
                     [this](cmd::Registry& r) { gui::registerGuiCommands(r, ui); });
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *dispatcher, *app, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
         actions->addUi("ui.actions", "View: actions list",
                        [this] { gui::openActionsList(*root, *actions); });
         root->onUnhandledKey = [this](const ui::KeyEvent& e) {
@@ -229,15 +229,21 @@ struct AppShell {
     peaks::PeakService peaks;
     gui::MeterFeed meters;
     gui::Shell shell;
-    ui::Root& root;
+    App& app;
     explicit AppShell(App& a, gui::Shell::InputsSource inputs = {}, bool runPeaks = true)
         : peaks(a.dir / "cache",
                 [runPeaks](std::function<void()> job) {
                     if (runPeaks) job();
                 }),
-          shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters, std::move(inputs)),
-          root(*a.root) {}
-    ~AppShell() { root.setContent(std::make_unique<ui::Node>("detached")); }
+          shell(*a.commands, a.ui, "", peaks, meters, std::move(inputs)),
+          app(a) {
+        a.notices.onSay =
+            a.notices.onError = [this](const std::string& text) { shell.setStatus(text); };
+    }
+    ~AppShell() {
+        app.root->setContent(std::make_unique<ui::Node>("detached"));
+        app.notices = {};
+    }
 };
 
 TEST_CASE("recording writer errors stay visible while healthy targets continue") {
@@ -436,7 +442,7 @@ struct RateApp : App {
     RateApp() {
         REQUIRE(ok);
         actions->onError = [this](const std::string& error) { errors.push_back(error); };
-        bar = std::make_unique<gui::TransportBar>(*app, *actions, *dispatcher, *root);
+        bar = std::make_unique<gui::TransportBar>(*actions, *root);
         auto frame = std::make_unique<ui::Node>("rate.test");
         frame->layout.dir = ui::Layout::Dir::Column;
         frame->add(bar->build());
@@ -588,7 +594,9 @@ TEST_CASE("app actions: the context reads the playhead without servicing the eng
     };
     exec("track.add", R"({"type": "channel"})");
     exec("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.edge"})");
-    gui::AppActions actions(registry, dispatcher, app, ui,
+    gui::Notices notices;
+    gui::UiCommands commands(app, dispatcher, notices);
+    gui::AppActions actions(registry, commands, ui,
                             actions::Keymap::defaultFile(gui::test::slug()));
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     gui::test::EngineStop stop{app};
@@ -919,7 +927,7 @@ TEST_CASE("native dialog completions respect shutdown before posting and running
 TEST_CASE("hidden docks release their own focus and preserve focus elsewhere") {
     App a;
     if (!a.ok) return;
-    gui::HistoryPanel history(*a.root, *a.actions, *a.dispatcher, *a.app);
+    gui::HistoryPanel history(*a.root, *a.actions);
     gui::MeterFeed feed;
     gui::Mixer mixer(*a.root, *a.actions, *a.dispatcher, *a.app, feed);
     auto frame = std::make_unique<ui::Node>("window");
@@ -2535,7 +2543,7 @@ TEST_CASE("MIDI learn: the actions list binds a controller to an action, saved; 
     App a;
     if (!a.ok) return;
     const auto controlsFile = a.dir / "config" / "controls.json";
-    a.actions = std::make_unique<gui::AppActions>(a.registry, *a.dispatcher, *a.app, a.ui,
+    a.actions = std::make_unique<gui::AppActions>(a.registry, *a.commands, a.ui,
                                                   actions::Keymap::defaultFile(gui::test::slug()),
                                                   controlsFile);
     gui::openActionsList(*a.root, *a.actions);
@@ -2646,7 +2654,7 @@ TEST_CASE("MIDI learn: the actions list offers soft takeover for a knob's action
     App a;
     if (!a.ok) return;
     const auto controlsFile = a.dir / "config" / "controls.json";
-    a.actions = std::make_unique<gui::AppActions>(a.registry, *a.dispatcher, *a.app, a.ui,
+    a.actions = std::make_unique<gui::AppActions>(a.registry, *a.commands, a.ui,
                                                   actions::Keymap::defaultFile(gui::test::slug()),
                                                   controlsFile);
     // A press-only action has nothing to take over.
@@ -2840,7 +2848,7 @@ TEST_CASE("an action binds the selected tracks ($selection.track)") {
 TEST_CASE("tap tempo fills the tempo form and applies only on Set or Enter") {
     App a;
     REQUIRE_MESSAGE(a.ok, "tap tempo needs an offscreen GL context");
-    gui::TransportBar bar(*a.app, *a.actions, *a.dispatcher, *a.root);
+    gui::TransportBar bar(*a.actions, *a.root);
     a.root->setContent(bar.build());
     a.root->frame(false);
     REQUIRE(a.root->click("transport.tempo"));
@@ -2882,7 +2890,7 @@ TEST_CASE("the tempo form keeps the exact tempo and refuses what is not one") {
     REQUIRE(a.exec("tempo.set", R"({"points":[{"beat":0,"bpm":128.256}]})").isObject());
     std::string error;
     a.actions->onError = [&](const std::string& e) { error = e; };
-    gui::TransportBar bar(*a.app, *a.actions, *a.dispatcher, *a.root);
+    gui::TransportBar bar(*a.actions, *a.root);
     a.root->setContent(bar.build());
     a.root->frame(false);
     REQUIRE(a.root->click("transport.tempo"));
@@ -2892,7 +2900,7 @@ TEST_CASE("the tempo form keeps the exact tempo and refuses what is not one") {
     CHECK(field->text() == "128.256");
     field->setText("90 or so");
     a.root->key(SDLK_RETURN, 0);
-    CHECK(error == "tempo: 1..1000 BPM");
+    CHECK(error == "Tempo: enter 1 to 1000 BPM");
     CHECK(a.app->head().timeMap->bpmAt(0) == 128.256);
     field->setText("128.256");
     a.root->key(SDLK_RETURN, 0);
@@ -3206,7 +3214,7 @@ TEST_CASE("the transport bar drives the transport, the tempo and the meter (P5.5
     start["backend"] = "dummy";  // no device: the transport still moves
     start["block"] = 256;
     REQUIRE(a.dispatcher->execute({"engine.start", std::move(start), ui}));
-    auto bar = std::make_unique<gui::TransportBar>(*a.app, *a.actions, *a.dispatcher, *a.root);
+    auto bar = std::make_unique<gui::TransportBar>(*a.actions, *a.root);
     auto frame = std::make_unique<ui::Node>("frame");
     frame->layout.dir = ui::Layout::Dir::Column;
     frame->add(bar->build());
@@ -3701,7 +3709,7 @@ TEST_CASE("audit3: screenset import trims names and keeps the first collision") 
 TEST_CASE("audit3: history notices branches that share the current head") {
     App a;
     REQUIRE(a.ok);
-    gui::HistoryPanel panel(*a.root, *a.actions, *a.dispatcher, *a.app);
+    gui::HistoryPanel panel(*a.root, *a.actions);
     a.root->setContent(panel.build());
     panel.setVisible(true);
     panel.sync();
@@ -4409,7 +4417,7 @@ TEST_CASE("input menu: No input clears channels in a mixed strip selection") {
     AppShell rig(a);
     gui::Shell& shell = rig.shell;
     std::string error;
-    shell.onError = [&](const std::string& text) { error = text; };
+    a.notices.onError = [&](const std::string& text) { error = text; };
     a.root->setContent(shell.build(*a.root, *a.actions));
     shell.sync();
     a.root->frame(false);
@@ -4459,7 +4467,7 @@ TEST_CASE("shell: a refused edit from the track panel or the timeline reaches th
     a.root->closePopups();
     a.exec("project.new", "{}", origin);
     clear();
-    CHECK(status->text() == "the project changed; edit the control again");
+    CHECK(status->text() == "The project changed: edit the control again");
     // The timeline's gestures report there too.
     shell.sync();
     a.root->frame(false);
@@ -4829,7 +4837,7 @@ struct NoticeShell {
     // `withMenus`: the window as the app builds it, the menu row above the shell.
     explicit NoticeShell(App& a, bool withMenus = false)
         : peaks(a.dir / "cache", [](std::function<void()> f) { f(); }),
-          shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters) {
+          shell(*a.commands, a.ui, "", peaks, meters) {
         if (!withMenus) {
             a.root->setContent(shell.build(*a.root, *a.actions));
         } else {
@@ -7168,7 +7176,7 @@ TEST_CASE("input menu: a rack's Out that would loop a modulation is refused in t
     AppShell rig(a);
     gui::Shell& shell = rig.shell;
     std::string error;
-    shell.onError = [&](const std::string& text) { error = text; };
+    a.notices.onError = [&](const std::string& text) { error = text; };
     a.root->setContent(shell.build(*a.root, *a.actions));
     shell.sync();
     a.root->frame(false);

@@ -176,7 +176,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         root = std::make_unique<ui::Root>(*window, fonts, std::move(theme));
         root->setContent(std::make_unique<ui::Node>("window"));
         actions = std::make_unique<gui::AppActions>(
-            registry, *dispatcher, *app, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
         auto c = std::make_shared<rack::Catalog>(*gui::racks::catalog(*app));
         REQUIRE(c->add(compiled(kOsc)).empty());
         REQUIRE(c->add(compiled(kScope)).empty());

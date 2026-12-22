@@ -28,6 +28,7 @@
 #include "supple/ui/geometry.h"
 #include "supple/ui/node.h"
 #include "supple/views/arrange.h"
+#include "ui_commands.h"
 #include "workspace.h"
 
 namespace supple::ui {
@@ -91,8 +92,8 @@ class Shell {
     // passes a stub. Empty: the shell asks the bus.
     using InputsSource = std::function<json::Value()>;
 
-    Shell(engine::EngineApp& app, cmd::Dispatcher& dispatcher, UiState& ui, std::string status,
-          peaks::PeakService& peaks, MeterFeed& meters, InputsSource inputs = {});
+    Shell(UiCommands& commands, UiState& ui, std::string status, peaks::PeakService& peaks,
+          MeterFeed& meters, InputsSource inputs = {});
     ~Shell();
     // The tree to hand to ui::Root::setContent (the shell keeps pointers into
     // it). Needs the root (the transport bar's forms are popups) and the
@@ -125,10 +126,6 @@ class Shell {
     // The engine's record inputs, refreshed at most twice a second (force asks
     // now — the picker does, so it lists what the device has right now).
     const json::Value& inputs(bool force = false);
-    // A refused edit from the track panel, its menus, plug-in windows and the
-    // timeline's gestures. By default it is written to stderr and shown in
-    // the status line (setStatus).
-    std::function<void(const std::string&)> onError;
     // The restart notice's "Show report": the app opens the crash report viewer on the incident.
     std::function<void(const std::string& incident)> showCrashReport;
     // Model-thread recording diagnostic, shown without stopping healthy targets.
@@ -175,10 +172,10 @@ class Shell {
     std::string inputText(const model::Id& track, const std::string& channels) const;
 
     std::vector<std::string> shownSelection_;  // the track selection the TCP shows
+    UiCommands& commands_;
     engine::EngineApp& app_;
-    cmd::Dispatcher& dispatcher_;
     LiveModulation liveModulation_;  // the live offsets, inert routes left out
-    CaptureControl capture_{app_, dispatcher_};
+    CaptureControl capture_{app_, commands_.dispatcher()};
     FxAttention attention_{app_};           // the "fx" mark's rule (disabled or failed plug-ins)
     AppActions* actions_ = nullptr;         // from build()
     SelectionEdit selectionEdit_;           // a strip control on a selected track: all of them

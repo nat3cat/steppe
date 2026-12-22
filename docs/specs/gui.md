@@ -679,17 +679,13 @@ Browser, History and zoom. It shows the track count ("7 tracks"), scene
 count when present and the session version. The count is of channels and busses
 (`views::countTracks`): a master is not counted, and an automation lane is
 a row of its track (the track panel's header shows no count). Then a note: "Preparing audio…", a preparation error, or the last
-message a view or an action reported. An action that fails (`AppActions`'
-`onError`: a menu entry, a key, a toolbar or transport button, an inspector
-field) puts its message there, and on stderr as before; the message stays
-until the next one, for at most 8 seconds (`Shell::kNoteLife`), and goes at
-once when another project is opened or made (a note said while it opens,
-such as a safe-load's, stays). So does a refused edit from the track
-panel and its menus (strip controls, the envelope, input and output
-menus), a plug-in
-window, or a timeline gesture (an item drag, an envelope point, the item and
-take menus): `Shell::onError`, which defaults to the status line, and the
-item gestures' `onError`, which the shell routes to it.
+message a window reported (`Notices`): what an edit did, or why one was
+refused. Every command a window runs goes through `UiCommands`, which says a
+refusal once, named after what was asked for ("Tempo: …") and in the GUI's
+words, with its code, path and hint on stderr. A settings file that cannot be
+saved says so there too. The message stays until the next one, for at most 8
+seconds (`Shell::kNoteLife`), and goes at once when another project is opened
+or made (a note said while it opens, such as a safe-load's, stays).
 While the pointer rests on a control that has a name (§2, Names), the name
 takes the note's place: "7 tracks  version 12 · Mute", and with the keys
 bound to the control's action after it, every binding, as the actions list

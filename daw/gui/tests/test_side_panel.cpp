@@ -74,8 +74,8 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *dispatcher, *app, ui, actions::Keymap::defaultFile(gui::test::slug()));
-        history = std::make_unique<gui::HistoryPanel>(*root, *actions, *dispatcher, *app);
+            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
+        history = std::make_unique<gui::HistoryPanel>(*root, *actions);
         inspector = std::make_unique<gui::Inspector>(*root, *app, ui, *dispatcher, *actions);
         side = std::make_unique<gui::SidePanel>(*root);
         side->addToggleAction(*actions);

@@ -73,7 +73,7 @@ struct Studio : gui::test::OffscreenWindow, gui::test::TestEngine {
                                           small ? ui::Theme::light() : ui::Theme::dark());
         root->setContent(std::make_unique<ui::Node>("window"));
         actions = std::make_unique<gui::AppActions>(
-            registry, *dispatcher, *app, state, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, state, actions::Keymap::defaultFile(gui::test::slug()));
         panel = std::make_unique<gui::FloatingPanel>(
             *platform, *window, *root, SUPPLE_GUI_FONTS_DIR, "Music code", small ? 820 : 1040,
             small ? 480 : 680, 820, 480);

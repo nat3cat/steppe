@@ -47,7 +47,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *dispatcher, *app, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
         frame->emplace<ui::Node>("arrange").layout.height = ui::SizeRule::fraction();
@@ -78,9 +78,9 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
 TEST_CASE("project timecode: the dialog edits the project's rate and start") {
     Fixture f;
     if (!f.ok) return;
-    gui::TimecodeDialog dialog(*f.root, *f.dispatcher, *f.app);
+    gui::TimecodeDialog dialog(*f.root, *f.commands);
     std::vector<std::string> errors;
-    dialog.onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     dialog.open();
     f.root->frame(false);
     REQUIRE(dialog.isOpen());
@@ -131,7 +131,7 @@ TEST_CASE("sync: the tempo button's menu chooses the source and shows the state"
     std::vector<std::string> opened;
     f.actions->addUi("ui.sync.settings", "Transport: sync settings…",
                      [&] { opened.push_back("settings"); });
-    gui::TransportBar bar(*f.app, *f.actions, *f.dispatcher, *f.root);
+    gui::TransportBar bar(*f.actions, *f.root);
     f.root->setContent(bar.build());
     bar.sync();
     f.root->frame(false);
@@ -169,7 +169,7 @@ TEST_CASE("sync: the smallest transport shows tenths of the external tempo") {
     Fixture f;
     if (!f.ok) return;
     f.window->setSize(480, 400);
-    gui::TransportBar bar(*f.app, *f.actions, *f.dispatcher, *f.root);
+    gui::TransportBar bar(*f.actions, *f.root);
     bar.setFollow([] { return views::Follow::Page; });
     f.root->setContent(bar.build());
     f.exec("sync.set", R"({"source":"mtc"})");
@@ -195,7 +195,7 @@ TEST_CASE("sync: the settings dialog sets, saves and follows an agent's changes"
     Fixture f;
     if (!f.ok) return;
     std::vector<engine::SyncSettings> saved;
-    gui::SyncDialog dialog(*f.root, *f.dispatcher, *f.app, [&](const engine::SyncSettings& s) {
+    gui::SyncDialog dialog(*f.root, *f.commands, [&](const engine::SyncSettings& s) {
         saved.push_back(s);
         return Status{};
     });

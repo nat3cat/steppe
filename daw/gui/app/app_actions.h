@@ -5,20 +5,20 @@
 // (selection, playhead) comes from UiState.
 #pragma once
 
+#include <concepts>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
-#include <string>
-#include <vector>
-
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "control_map.h"
 #include "supple/actions/actions.h"
 #include "supple/engine/app.h"
+#include "ui_commands.h"
 
 namespace supple::ui {
 class Root;
@@ -54,9 +54,7 @@ struct UiState {
 };
 
 // Removes clips in one undo step (the launcher's Delete).
-// `warnings` (when given) collects the steps' warnings (views::collectWarnings).
-Status removeClips(cmd::Dispatcher& dispatcher, const std::vector<std::string>& clips,
-                   json::Value* warnings = nullptr);
+Status removeClips(UiCommands& commands, const std::vector<std::string>& clips);
 
 // Pastes the launcher's clipboard from a cell (gui.md §4.15): each clip lands
 // as far from (track, scene) as it was from the copied clips' top-left cell,
@@ -65,15 +63,12 @@ Status removeClips(cmd::Dispatcher& dispatcher, const std::vector<std::string>& 
 // last channel or scene, or an occupied one refuses the whole paste. With
 // `move` (after a cut) the clips themselves move there (clip.move), front
 // first, so new cells that overlap the old ones are free in time. The pasted
-// clips' ids, in the clipboard's order. A modulation refusal is in the
-// GUI's words, and `note` (when given) gets the modulation warnings' note
-// (views::modulationRefusal, views::modulationNote; ADR-0096 M5).
-Result<std::vector<std::string>> pasteClips(cmd::Dispatcher& dispatcher,
-                                            const model::Session& session,
+// clips' ids, in the clipboard's order.
+Result<std::vector<std::string>> pasteClips(UiCommands& commands,
                                             const std::vector<std::string>& clips,
                                             const std::string& track, const std::string& scene,
                                             const std::vector<std::string>& channels,
-                                            bool move = false, std::string* note = nullptr);
+                                            bool move = false);
 
 // A click on a track in a view that lists `order` (its row or strip order):
 // plain selects it alone, Ctrl toggles it, Shift extends from the anchor
@@ -96,9 +91,8 @@ void registerGuiCommands(cmd::Registry& registry, const UiState& ui);
 
 class AppActions {
   public:
-    AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatcher, engine::EngineApp& app,
-               UiState& ui, std::filesystem::path keymapFile,
-               std::filesystem::path controlsFile = {});
+    AppActions(const cmd::Registry& registry, UiCommands& commands, UiState& ui,
+               std::filesystem::path keymapFile, std::filesystem::path controlsFile = {});
     ~AppActions();
 
     actions::ActionRegistry& registry() { return registry_; }
@@ -106,13 +100,18 @@ class AppActions {
     // Every binding back to the defaults; the keymap file then holds no changes.
     Status resetKeymap();
     UiState& ui() { return ui_; }
+    UiCommands& commands() { return commands_; }
     engine::EngineApp& app() { return app_; }
-    cmd::Dispatcher& dispatcher() { return dispatcher_; }
+    cmd::Dispatcher& dispatcher() { return commands_.dispatcher(); }
     const std::filesystem::path& keymapFile() const { return keymapFile_; }
     actions::Context context(std::vector<std::string> sections = {"arrange", "global"}) const;
-    Result<json::Value> run(const actions::Action& action,
-                            const json::Value& prompted = json::Value::object());
-    Result<json::Value> run(std::string_view id);
+    // Runs an action; false when it was refused, which the status line then
+    // says. `args`: its prompted arguments, or what an addUiFor action acts on.
+    bool run(const actions::Action& action, const json::Value& args = json::Value::object());
+    bool run(std::string_view id, const json::Value& args = json::Value::object());
+    // The same, with the refusal left to the caller.
+    Result<json::Value> tryRun(std::string_view id,
+                               const json::Value& args = json::Value::object());
     // From a menu, the toolbar or a key: runs the action, or, when it still
     // needs typed arguments the selection does not give, asks for them
     // (onPrompt opens the same form as the actions list).
@@ -124,8 +123,20 @@ class AppActions {
     // through; `sections` are the keymap's, innermost first.
     bool key(int keycode, unsigned mods, bool typing,
              const std::vector<std::string>& sections = {"arrange", "global"});
-    // Built-in UI actions the app provides (open the actions list, …).
-    void addUi(std::string id, std::string name, std::function<void()> run);
+    // Built-in UI actions the app provides (open the actions list, …). `run`
+    // returns nothing, or a Status.
+    template <class Run>
+        requires std::invocable<Run&>
+    void addUi(std::string id, std::string name, Run run) {
+        addBuiltin(std::move(id), std::move(name), [run = std::move(run)]() mutable -> Status {
+            if constexpr (std::is_void_v<std::invoke_result_t<Run&>>) {
+                run();
+                return {};
+            } else {
+                return run();
+            }
+        });
+    }
     // Menus grey the action while `when` is false (Action::enabled).
     void setEnabled(std::string_view id, std::function<bool(const actions::Context&)> when);
     // Ticks the action in menus while `when` holds (a View toggle).
@@ -138,11 +149,10 @@ class AppActions {
     // which `run` receives (null when none was given).
     void addUiFor(std::string id, std::string name, std::string key,
                   std::function<Status(const json::Value& value)> run);
-    // Shown by the app (status line): the last action's error, if any.
-    std::function<void(const std::string&)> onError;
-    // Shown by the app (status line): what an edit did, when it is news (a
-    // bake's "Riff baked: 6 notes written as they sound").
-    std::function<void(const std::string&)> onNotice;
+    // The status line, for windows that do not use commands() yet:
+    // Notices::onError and onSay.
+    std::function<void(const std::string&)>& onError;
+    std::function<void(const std::string&)>& onNotice;
     // The action's first key binding ("Ctrl+Z", or ""), for menus; with
     // all, every binding ("Ctrl+Shift+Z, Ctrl+Y"), for the actions list.
     std::string keysFor(std::string_view action, bool all = false) const;
@@ -183,8 +193,7 @@ class AppActions {
                     actions::SoftTakeover takeover = actions::SoftTakeover::None);
 
   private:
-    void sayModulation(const actions::Action& action, const model::Session& before,
-                       Result<json::Value>& r);
+    void addBuiltin(std::string id, std::string name, std::function<Status()> run);
     std::uint64_t learnSerial_ = 0, learnOwner_ = 0;
     std::function<void()> closeLearn_;
     actions::ActionRegistry registry_;
@@ -208,8 +217,8 @@ class AppActions {
     void held(const actions::ControlValue& v, const std::string& key, double value);
     std::optional<TouchedSend> touchedSend_;
     // Track volume / pan of the selection (or the master) by a controller.
-    Result<json::Value> controlTracks(const actions::ControlValue& v, bool pan, bool master);
-    cmd::Dispatcher& dispatcher_;
+    Status controlTracks(const actions::ControlValue& v, bool pan, bool master);
+    UiCommands& commands_;
     engine::EngineApp& app_;
     UiState& ui_;
     actions::Runner runner_;

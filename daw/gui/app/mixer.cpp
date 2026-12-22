@@ -1103,27 +1103,14 @@ Mixer::Mixer(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
       dispatcher_(dispatcher),
       app_(app),
       meters_(meters),
-      selectionEdit_(dispatcher, app, actions.ui()),
-      trackMenu_{root,
-                 dispatcher,
-                 app,
-                 [this](const std::string& e) {
-                     if (actions_.onError) actions_.onError(e);
-                 },
-                 [this] { return actions_.ui().selectedTracks; },
+      selectionEdit_(actions.commands(), actions.ui()),
+      trackMenu_{root, actions.commands(), [this] { return actions_.ui().selectedTracks; },
                  [this](std::vector<std::string> tracks) {
                      if (!tracks.empty()) actions_.ui().trackAnchor = tracks.front();
                      actions_.ui().selectedTracks = std::move(tracks);
                  },
                  [this](const char* id, const model::Id& track) {
-                     const actions::Action* a = actions_.registry().find(id);
-                     if (!a) return;
-                     auto args = json::Value::object({{"track", track.str()}});
-                     if (auto r = actions_.run(*a, args); !r && actions_.onError)
-                         actions_.onError(r.error().message);
-                 },
-                 [this](const std::string& note) {
-                     if (actions_.onNotice) actions_.onNotice(note);
+                     actions_.run(id, json::Value::object({{"track", track.str()}}));
                  }} {
     actions_.addUi("ui.mixer", "View: mixer", [this] { toggle(); });
     // Checked in View while shown; the track panel header's Mixer toggle reads it too.
@@ -1166,13 +1153,6 @@ void Mixer::applyHeight() {
 void Mixer::showSelection() {
     shownSelection_ = actions_.ui().selectedTracks;
     for (const Strip& st : strips_) st.node->invalidate();
-}
-
-void Mixer::run(std::string_view action, json::Value args) {
-    const actions::Action* a = actions_.registry().find(action);
-    if (!a) return;
-    if (auto r = actions_.run(*a, args); !r && actions_.onError)
-        actions_.onError(r.error().message);
 }
 
 std::unique_ptr<ui::Node> Mixer::build() {
@@ -1418,14 +1398,14 @@ void Mixer::rebuild(bool keepLists) {
         fxRow.layout.gap = 4;
         st.fx = &fxRow.emplace<ui::Button>("mixer.fxadd." + tid, "FX", [this, tid] {
             auto args = json::Value::object({{"track", tid}});
-            run("ui.fx.chain", std::move(args));
+            actions_.run("ui.fx.chain", std::move(args));
         });
         st.fx->layout.width = ui::SizeRule::fixed(28);
         st.fx->layout.height = ui::SizeRule::fixed(kFxRowH);
         fxRow.emplace<RuleLine>("mixer.fxrule." + tid);
         st.addFx = &fxRow.emplace<ui::Button>("mixer.addfx." + tid, "+", [this, tid] {
             auto args = json::Value::object({{"track", tid}});
-            run("ui.fx.add", std::move(args));
+            actions_.run("ui.fx.add", std::move(args));
         });
         st.addFx->icon = ui::Icon::Plus;
         st.addFx->iconOnly = true;
@@ -1442,7 +1422,7 @@ void Mixer::rebuild(bool keepLists) {
             if (track == tid) chain.setScroll(scroll);
         chain.onDoubleClick = [this, tid] {
             auto args = json::Value::object({{"track", tid}});
-            run("ui.fx.add", std::move(args));
+            actions_.run("ui.fx.add", std::move(args));
         };
         // The racks that feed it (their Outs route to its input), first, then
         // its modulator racks (mod slots). A modulator that also feeds it
@@ -1494,7 +1474,7 @@ void Mixer::rebuild(bool keepLists) {
                         return;
                     }
                     auto args = json::Value::object({{"fx", fx.str()}});
-                    run("ui.fx.editor", std::move(args));
+                    actions_.run("ui.fx.editor", std::move(args));
                 },
                 at);
             slot->drag.notify = [this, tid, fx, s = slot.get()](DragPhase phase, ui::Point p) {
@@ -1590,7 +1570,7 @@ void Mixer::rebuild(bool keepLists) {
             auto row = std::make_unique<SendRow>(
                 "mixer.send." + route.str(), sendText(s, *e.value), e.value->mute, [this, tid] {
                     auto args = json::Value::object({{"track", tid}});
-                    run("ui.routing", std::move(args));
+                    actions_.run("ui.routing", std::move(args));
                 });
             row->remove = [this, route] { removeSend(route); };
             row->menu = [this, route](ui::Point p) { openSendMenu(route, p); };
@@ -1623,7 +1603,7 @@ void Mixer::rebuild(bool keepLists) {
             }
             auto out = std::make_unique<DragButton>("mixer.out." + tid, "out", [this, tid] {
                 auto args = json::Value::object({{"track", tid}});
-                run("ui.routing", std::move(args));
+                actions_.run("ui.routing", std::move(args));
             });
             out->drag.notify = [this, tid](DragPhase phase, ui::Point p) {
                 dragSend(tid, phase, p);
@@ -2153,7 +2133,7 @@ void Mixer::openFxMenu(model::Id fx, const ui::Rect& slot, ui::Point at) {
         enable.label = "Enable";
         enable.run = [this, fx] {
             auto args = json::Value::object({{"fx", fx.str()}});
-            run("ui.fx.enable", std::move(args));
+            actions_.run("ui.fx.enable", std::move(args));
         };
         items.push_back(std::move(enable));
     }

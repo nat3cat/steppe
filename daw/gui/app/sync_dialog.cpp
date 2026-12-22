@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "supple/base/chars.h"
 #include "supple/json/write.h"
 #include "supple/product.h"
 #include "supple/sync/timecode.h"
@@ -17,8 +18,6 @@
 
 namespace supple::gui {
 namespace {
-
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
 
 std::string message(const Error& e) {
     return e.hint.empty() ? e.message : e.message + "; " + e.hint;
@@ -59,13 +58,12 @@ std::string lossValue(const engine::SyncSettings& s) {
 
 }  // namespace
 
-SyncDialog::SyncDialog(ui::Root& root, cmd::Dispatcher& dispatcher, engine::EngineApp& app,
-                       Save save)
+SyncDialog::SyncDialog(ui::Root& root, UiCommands& commands, Save save)
     : root_(root),
-      dispatcher_(dispatcher),
-      app_(app),
+      commands_(commands),
+      app_(commands.app()),
       save_(std::move(save)),
-      saved_(app.syncSettings()) {}
+      saved_(app_.syncSettings()) {}
 
 bool SyncDialog::isOpen() const { return root_.find("sync") != nullptr; }
 
@@ -73,9 +71,9 @@ void SyncDialog::open() { build(); }
 
 Status SyncDialog::set(const json::Value& members) {
     const auto before = app_.syncSettings();
-    auto r = dispatcher_.execute({"sync.set", members, kOrigin});
+    auto r = commands_.tryRun("sync.set", members);
     if (!r) {
-        if (onError) onError("sync: " + message(r.error()));
+        commands_.notices().error(r.error(), "Sync");
         if (auto* status = dynamic_cast<ui::Label*>(root_.find("sync.status.0")))
             status->setText(message(r.error()));
         return std::move(r).error();
@@ -90,8 +88,8 @@ Status SyncDialog::set(const json::Value& members) {
 void SyncDialog::watch() {
     if (app_.syncSettings() == saved_) return;
     if (save_)
-        if (auto saved = save_(app_.syncSettings()); !saved && onError)
-            onError("sync: " + message(saved.error()));
+        if (auto saved = save_(app_.syncSettings()); !saved)
+            commands_.notices().error(saved.error(), "Sync settings");
     saved_ = app_.syncSettings();
 }
 
@@ -147,19 +145,14 @@ void SyncDialog::build() {
         box.onToggle = [member](bool on) { member("follow_tempo", on); };
     }
     if (s.source != "off") {
-        char offset[32];
-        std::snprintf(offset, sizeof offset, "%g", s.offsetMs);
         auto& field = row(body, "sync.offset", "Offset (ms)")
-                          .emplace<ui::TextField>("sync.offset.set", offset, "0");
+                          .emplace<ui::TextField>("sync.offset.set", numberText(s.offsetMs), "0");
         field.layout.width = ui::SizeRule::fraction();
         auto commit = [this, member](const std::string& text) {
-            char* end = nullptr;
-            const double ms = std::strtod(text.c_str(), &end);
-            if (end == text.c_str() || *end != '\0') {
-                if (onError) onError("sync: the offset is a number of milliseconds");
-                return;
-            }
-            if (ms != app_.syncSettings().offsetMs) member("offset_ms", ms);
+            const auto ms = parseNumber(text);
+            if (!ms)
+                return commands_.notices().error("Sync: the offset is a number of milliseconds");
+            if (*ms != app_.syncSettings().offsetMs) member("offset_ms", *ms);
         };
         field.onSubmit = commit;
         field.onBlur = commit;

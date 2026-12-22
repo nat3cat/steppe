@@ -6,18 +6,16 @@
 // LTC sync and LTC output use it.
 #pragma once
 
-#include <functional>
 #include <string>
 
-#include "supple/cmd/bus.h"
-#include "supple/engine/app.h"
 #include "supple/ui/root.h"
+#include "ui_commands.h"
 
 namespace supple::gui {
 
 class TimecodeDialog {
   public:
-    TimecodeDialog(ui::Root& root, cmd::Dispatcher& dispatcher, engine::EngineApp& app);
+    TimecodeDialog(ui::Root& root, UiCommands& commands) : root_(root), commands_(commands) {}
     void open();
     bool isOpen() const;
     // Open dialog only: shows the project's current settings (an undo, an
@@ -26,14 +24,12 @@ class TimecodeDialog {
     // As the dialog's controls do (tests): one project.set each.
     Status setRate(const std::string& rate);
     Status setStart(const std::string& start);
-    std::function<void(const std::string&)> onError;
 
   private:
     void build();
-    void show(const std::string& error);
+    Status set(const char* key, const std::string& value);
     ui::Root& root_;
-    cmd::Dispatcher& dispatcher_;
-    engine::EngineApp& app_;
+    UiCommands& commands_;
     std::string shown_;  // the settings the controls show ("rate start")
 };
 

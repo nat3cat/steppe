@@ -49,7 +49,7 @@ std::vector<model::Id> modRoutesOfTrack(const model::Session& s, model::Id track
 // The routes into the FX of `take`'s chain (ADR-0096 M5), in id order.
 std::vector<model::Id> modRoutesOfTake(const model::Session& s, model::Id take);
 
-// Runs ui.modulation.source for `route`; its error goes to actions.onError.
+// Runs ui.modulation.source for `route`.
 void showModSource(AppActions& actions, model::Id route);
 
 // A control's parameter menu rows (none without a route on `target`):
@@ -63,8 +63,8 @@ std::vector<ui::MenuItem> modSourceItems(AppActions& actions, const model::Sessi
 
 // "Remove modulation: LFO (Modulators)": one row per route on `target`, by
 // source, each one modulation.remove (one undo step), greyed for a route in a
-// frozen track's print; its refusal goes to actions.onError in
-// removeRefusalWords. None without a route.
+// frozen track's print; a refusal is said in removeRefusalWords. None
+// without a route.
 std::vector<ui::MenuItem> modRemoveItems(AppActions& actions, const model::Session& s,
                                          const rack::Catalog* catalog,
                                          const model::EnvTarget& target);

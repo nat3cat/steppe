@@ -24,8 +24,7 @@ namespace supple::gui {
 
 class HistoryPanel {
   public:
-    HistoryPanel(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
-                 engine::EngineApp& app);
+    HistoryPanel(ui::Root& root, AppActions& actions);
     // Set before build() when the side panel holds this panel as a tab
     // (gui.md §4.14): `toggle` then asks the host, which shows and hides the
     // panel with setVisible, and the panel leaves out its own title row and
@@ -50,18 +49,18 @@ class HistoryPanel {
     const std::vector<Version>& versions() const { return versions_; }
     const std::vector<std::string>& branches() const { return branches_; }
     const std::vector<Entry>& entries() const { return entries_; }
-    Status jumpTo(std::size_t versionRow);  // 0 is the head
-    Status switchBranch(const std::string& name);
-    Status createBranch(const std::string& name);
+    // False when refused, which the status line then says.
+    bool jumpTo(std::size_t versionRow);  // 0 is the head
+    bool switchBranch(const std::string& name);
+    bool createBranch(const std::string& name);
 
   private:
     void reloadHistory();
     void pollLog();
     void showEntry(std::size_t row);
-    Result<json::Value> exec(const std::string& command, json::Value args);
     ui::Root& root_;
     AppActions& actions_;
-    cmd::Dispatcher& dispatcher_;
+    UiCommands& commands_;
     engine::EngineApp& app_;
     ui::Node* panel_ = nullptr;
     ui::Label* branchLabel_ = nullptr;

@@ -147,7 +147,6 @@ class Mixer {
     const DragView& drag() const { return *drag_; }
 
   private:
-    void run(std::string_view action, json::Value args);  // an app action; errors to onError
     void addStrip(const std::string& type);
     float maxHeight() const;
     void applyHeight();

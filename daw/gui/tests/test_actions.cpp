@@ -54,6 +54,19 @@ struct Engine {
         return requireValue(
             dispatcher->execute({command, std::move(args), {cmd::Origin::Type::Test, "test", {}}}));
     }
+    Commands commands() {
+        return {[this](const std::string& command, json::Value args) {
+                    return dispatcher->execute({command, std::move(args), cmd::Origin::gui()});
+                },
+                [this](const std::string& label, const std::function<Status()>& body) -> Status {
+                    SUPPLE_TRY(dispatcher->transact(label, cmd::Origin::gui(),
+                                                    [&]() -> Result<json::Value> {
+                                                        SUPPLE_TRY(body());
+                                                        return json::Value();
+                                                    }));
+                    return {};
+                }};
+    }
 };
 
 }  // namespace
@@ -108,7 +121,7 @@ TEST_CASE("the runner resolves the selection and runs per item in one undo step"
     channel.id = "track.add:channel";
     channel.args["type"] = "channel";
     reg.add(channel);
-    Runner runner(reg, *e.dispatcher);
+    Runner runner(reg, e.commands());
     Context ctx;
     REQUIRE(runner.run("track.add:buss", ctx));
     auto added = runner.run("track.add:channel", ctx);  // only channels hold items

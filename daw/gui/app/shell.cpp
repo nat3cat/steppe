@@ -234,23 +234,16 @@ std::string portOf(const json::Value& inputs, int channel) {
 
 }  // namespace
 
-Shell::Shell(engine::EngineApp& app, cmd::Dispatcher& dispatcher, UiState& ui, std::string status,
-             peaks::PeakService& peaks, MeterFeed& meters, InputsSource inputs)
-    : app_(app),
-      dispatcher_(dispatcher),
-      selectionEdit_(dispatcher, app, ui),
+Shell::Shell(UiCommands& commands, UiState& ui, std::string status, peaks::PeakService& peaks,
+             MeterFeed& meters, InputsSource inputs)
+    : commands_(commands),
+      app_(commands.app()),
+      selectionEdit_(commands, ui),
       ui_(ui),
       status_(std::move(status)),
       peaks_(peaks),
       meters_(meters),
-      inputsSource_(std::move(inputs)) {
-    // A refused edit from the shell's own controls (the track panel, its
-    // menus, a plug-in window) says so in the status line (gui.md §4.1).
-    onError = [this](const std::string& message) {
-        std::fprintf(stderr, "%s\n", message.c_str());
-        setStatus(message);
-    };
-}
+      inputsSource_(std::move(inputs)) {}
 
 Shell::~Shell() {
     if (transport_ && transport_->masterMeter()) meters_.detach(transport_->masterMeter());
@@ -260,7 +253,7 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
     root_ = &root;
     actions_ = &actions;
     if (transport_ && transport_->masterMeter()) meters_.detach(transport_->masterMeter());
-    transport_ = std::make_unique<TransportBar>(app_, actions, dispatcher_, root);
+    transport_ = std::make_unique<TransportBar>(actions, root);
     transport_->setFollow(
         [this] { return arrange_ ? arrange_->follow() : views::Follow::Page; });  // ui.follow.*
     transport_->onEngineReadout = [this](const EngineReadout& readout) {
@@ -333,15 +326,15 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
     arrange_->gestures().projectGeneration = [this] { return app_.projectGeneration(); };
     // The timeline's gestures (item drags, envelope points, the item and take
     // menus): a refusal goes to the status line too.
-    arrange_->gestures().onError = [this](const Error& e) {
-        if (onError) onError(e.message);
-    };
+    arrange_->gestures().onError = [this](const Error& e) { commands_.notices().error(e); };
     // A comp's warnings: the status line's note, until the next one.
-    arrange_->gestures().onNotice = [this](const std::string& notice) { setStatus(notice); };
+    arrange_->gestures().onNotice = [this](const std::string& notice) {
+        commands_.notices().say(notice);
+    };
     // Whether a comp on an edit-grouped track differs from its group, as the
     // engine reads it back (the lanes break its seam lines).
     arrange_->lanes().compQuery = [this](const json::Value& args) -> std::optional<json::Value> {
-        auto r = dispatcher_.execute({"take.comp.get", args, {cmd::Origin::Type::Ui, "gui", {}}});
+        auto r = commands_.tryRun("take.comp.get", args);
         if (!r) return std::nullopt;
         return std::move(*r);
     };
@@ -376,23 +369,14 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
         openParamMenu(root, actions, track, param, anchor);
     };
     trackMenu_ = std::make_unique<TrackMenu>(
-        TrackMenu{root, dispatcher_, app_,
-                  [this](const std::string& e) {
-                      if (onError) onError(e);
-                  },
-                  [this] { return ui_.selectedTracks; },
+        TrackMenu{root, commands_, [this] { return ui_.selectedTracks; },
                   [this](std::vector<std::string> tracks) {
                       if (!tracks.empty()) ui_.trackAnchor = tracks.front();
                       ui_.selectedTracks = std::move(tracks);
                   },
-                  [this](const char* id, const model::Id& track) {
-                      const actions::Action* a = actions_ ? actions_->registry().find(id) : nullptr;
-                      if (!a) return;
-                      auto args = json::Value::object({{"track", track.str()}});
-                      if (auto r = actions_->run(*a, args); !r && onError)
-                          onError(r.error().message);
-                  },
-                  [this](const std::string& note) { setStatus(note); }});
+                  [&actions](const char* id, const model::Id& track) {
+                      actions.run(id, json::Value::object({{"track", track.str()}}));
+                  }});
     // The panel header's Mixer and Racks toggles: the actions (their windows
     // are the app's), lit while the action is checked.
     auto checked = [&actions](const char* id) {
@@ -408,11 +392,8 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
         trackMenu_->open(track, anchor, std::move(rename));
     };
     // "fx": the chain window; "+": the plugin browser on its own.
-    auto runFor = [this, &actions](const char* id, const model::Id& track) {
-        const actions::Action* action = actions.registry().find(id);
-        if (!action) return;
-        auto args = json::Value::object({{"track", track.str()}});
-        if (auto r = actions.run(*action, args); !r && onError) onError(r.error().message);
+    auto runFor = [&actions](const char* id, const model::Id& track) {
+        actions.run(id, json::Value::object({{"track", track.str()}}));
     };
     tcp.fx = [runFor](const model::Id& track) { runFor("ui.fx.chain", track); };
     tcp.addFx = [runFor](const model::Id& track) { runFor("ui.fx.add", track); };
@@ -422,18 +403,9 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
     };
     tcp.addSend = [this](const model::Id& from, const model::Id& to) {
         auto args = json::Value::object({{"from", from.str()}, {"to", to.str()}});
-        return dispatcher_.execute(
-            {"route.add", std::move(args), {cmd::Origin::Type::Ui, "gui", {}}});
+        return commands_.tryRun("route.add", std::move(args));
     };
-    tcp.onError = [this](const Error& error) {  // addSend's refusal
-        if (const auto words = views::modulationRefusalWords(app_.head(), "route.add", error);
-            words && onError)
-            onError(*words);
-        else if (onError)
-            onError(error.toString());
-        else
-            std::fprintf(stderr, "send refused: %s\n", error.toString().c_str());
-    };
+    tcp.onError = [this](const Error& error) { commands_.notices().error(error); };
     tcp.routing = [this, &actions](const model::Id& track, const ui::Rect& anchor) {
         if (onRouting)
             onRouting(track, anchor);
@@ -450,9 +422,8 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
     arrange_->setTcpCallbacks(std::move(tcp));
     // Plugin parameter lanes take their scale from the effect's description.
     arrange_->trackLayout().pluginScales =
-        [scales = std::make_shared<PluginScales>(dispatcher_, &app_)](const model::Envelope& env) {
-            return (*scales)(env);
-        };
+        [scales = std::make_shared<PluginScales>(commands_.dispatcher(), &app_)](
+            const model::Envelope& env) { return (*scales)(env); };
     // A modulated lane's band spans 0..1 sources one way (ADR-0096).
     arrange_->trackLayout().unipolarSource = [this](const model::Session& s,
                                                     const model::ModSource& source) {
@@ -600,7 +571,7 @@ void Shell::sync(bool event) {
         arrange_->gestures().setSelection(std::move(selected));
     // Modulation telemetry (ADR-0096, M2): live values on the modulated
     // controls and lanes (nothing is redrawn while it holds still).
-    arrange_->setModulationOffsets(liveModulation_.read(dispatcher_, app_));
+    arrange_->setModulationOffsets(liveModulation_.read(commands_.dispatcher(), app_));
     // What each track with clips plays (ADR-0097): the launcher's playing,
     // queued and held cells, its Arr dots and the held tracks' lanes.
     arrange_->setLaunchState(launchViews(app_.launchState()));
@@ -696,8 +667,7 @@ const json::Value& Shell::inputs(bool force) {
     if (inputsSource_) {
         inputs_ = inputsSource_();
     } else {
-        cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
-        auto r = dispatcher_.execute({"engine.inputs", json::Value::object(), std::move(origin)});
+        auto r = commands_.tryRun("engine.inputs");
         inputs_ = r ? *r : json::Value::object();
     }
     if (!inputs_.isObject()) inputs_ = json::Value::object();
@@ -889,12 +859,8 @@ void Shell::openEnvelopeMenu(const model::Id& track, const ui::Rect& anchor) {
 
 void Shell::addStrip(std::string_view type) {
     auto args = json::Value::object({{"type", std::string(type)}});
-    cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
-    auto r = dispatcher_.execute({"track.add", std::move(args), std::move(origin)});
-    if (!r) {
-        if (onError) onError(r.error().message);
-        return;
-    }
+    auto r = commands_.run("track.add", std::move(args));
+    if (!r) return;
     const std::string created = (*r)["track"].asString();
     ui_.selectedTracks = {created};  // §4.2: the new strip is selected
     ui_.trackAnchor = created;
@@ -1059,14 +1025,13 @@ void Shell::openInputMenu(const model::Id& track, const ui::Rect& anchor) {
                   [](const ui::MenuItem& a, const ui::MenuItem& b) { return a.label < b.label; });
         if (!items.empty()) items.push_back({"", "", {}, true, true});
         for (auto& m : racks) items.push_back(std::move(m));
-        const actions::Action* add = actions_ ? actions_->registry().find("ui.rack.add") : nullptr;
+        const bool rackAction = actions_ && actions_->registry().find("ui.rack.add");
         items.push_back({"New rack on this channel", "",
-                         [this, add, track] {
-                             auto args = json::Value::object({{"track", track.str()}});
-                             if (auto r = actions_->run(*add, args); !r && onError)
-                                 onError(r.error().message);
+                         [this, track] {
+                             actions_->run("ui.rack.add",
+                                           json::Value::object({{"track", track.str()}}));
                          },
-                         add != nullptr});
+                         rackAction});
     }
     root_->openPopup(
         ui::makeMenu("tcp.input." + track.str(), std::move(items), [this] { root_->closePopup(); }),
@@ -1181,29 +1146,23 @@ void Shell::selectTrack(const model::Id& track, unsigned mods) {
 
 void Shell::commit(std::string_view command, json::Value args, std::string gesture) {
     if (arrange_ && arrange_->projectGeneration() != app_.projectGeneration()) {
-        if (onError) onError("the project changed; edit the control again");
+        commands_.notices().error("The project changed: edit the control again");
         return;
     }
     if (command == "track.set") {  // a strip control: the whole selection when it is selected
         const bool input =
             args.find("record_input") || args.find("record_midi") || args.find("record_rack");
         if (auto r = selectionEdit_.set(std::move(args), gesture); !r) {
-            // A parent send or a rack's Out as the input that would loop a
-            // modulation in the GUI's words; any other refusal with names.
-            if (onError)
-                onError(views::objectNames(app_.head(), views::modulationRefusal(
-                                                            app_.head(), "track.set", r.error()))
-                            .message);
-        } else if (input && !selectionEdit_.inputReplacement().empty())
-            setStatus(selectionEdit_.inputReplacement());
+            commands_.notices().error(r.error());
+        } else if (input && !selectionEdit_.inputReplacement().empty()) {
+            commands_.notices().say(selectionEdit_.inputReplacement());
+        }
         return;
     }
 
-    cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
-    origin.gesture = std::move(gesture);
-    auto r = dispatcher_.execute({std::string(command), std::move(args), std::move(origin)});
-    // A refusal changes nothing: the head is the session it ran on.
-    if (!r && onError) onError(views::modulationRefusal(app_.head(), command, r.error()).message);
+    auto r = commands_.tryRun(std::string(command), std::move(args),
+                              cmd::Origin::gui("gui", std::move(gesture)));
+    if (!r) commands_.notices().error(r.error());
 }
 
 }  // namespace supple::gui

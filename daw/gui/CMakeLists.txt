@@ -210,6 +210,7 @@ add_library(gui-app STATIC
   app/track_menu.cpp
   app/transport_bar.cpp
   app/transport_deck.cpp
+  app/ui_commands.cpp
   app/workspace.cpp)
 target_include_directories(gui-app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(gui-app PUBLIC supple::gui-music-draft supple::gui-persistence supple::gui-service-watcher supple::gui-actions supple::gui-views supple::gui-ui supple::gui-platform
@@ -294,7 +295,8 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_ruler.cpp
     tests/test_side_panel.cpp
     tests/test_sync.cpp
-    tests/test_tcp_sends.cpp)
+    tests/test_tcp_sends.cpp
+    tests/test_ui_commands.cpp)
   supple_add_tests(gui-app SOURCES ${gui_app_sources} DEPS supple::script-compiler LABELS gui SPLIT)
   supple_precompile(gui-app.tests doctest/doctest.h supple/engine/app.h supple/ui/root.h)
   target_compile_definitions(gui-app.tests PRIVATE SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"

@@ -336,10 +336,7 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     title_ = &header.emplace<EditorTitle>(state_);
     scores_ = &header.emplace<ui::Button>("midi.scores", "Scores…", [this] {
         if (state_.clip || app_.projectGeneration() != projectGeneration_) return;
-        if (const auto* action = actions_.registry().find("ui.music.update")) {
-            auto status = actions_.run(*action, json::Value::object({{"item", state_.item}}));
-            if (!status && actions_.onError) actions_.onError(status.error().message);
-        }
+        actions_.run("ui.music.update", json::Value::object({{"item", state_.item}}));
     });
     scores_->visible = false;
     for (auto [label, grid] : {std::pair{"1/4", 1.0},

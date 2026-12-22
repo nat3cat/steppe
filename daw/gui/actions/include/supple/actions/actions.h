@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "supple/base/result.h"
@@ -101,26 +102,28 @@ class ActionRegistry {
 // the query's characters do not all appear in order.
 std::optional<int> fuzzyScore(std::string_view query, std::string_view text);
 
-// Runs actions through the dispatcher with Origin::Ui.
+// How the runner reaches the command bus: one command, or everything `body`
+// runs as one undo step.
+struct Commands {
+    std::function<Result<json::Value>(const std::string& command, json::Value args)> run;
+    std::function<Status(const std::string& label, const std::function<Status()>& body)> transact;
+};
+
 class Runner {
   public:
-    Runner(const ActionRegistry& registry, cmd::Dispatcher& dispatcher)
-        : registry_(registry), dispatcher_(dispatcher) {}
+    Runner(const ActionRegistry& registry, Commands commands)
+        : registry_(registry), commands_(std::move(commands)) {}
     Result<json::Value> run(const Action& action, const Context& context,
                             const json::Value& prompted = json::Value::object());
     Result<json::Value> run(std::string_view id, const Context& context);
     // Resolves "$…" placeholders in `args`.
     static Result<json::Value> resolve(const json::Value& args, const Context& context);
-    // The command the last run's refused step ran ("" when no command
-    // refused it: a built-in, a prompt, a selection).
-    const std::string& refusedCommand() const { return refused_; }
 
   private:
     Result<json::Value> step(const Action& action, const Context& context,
                              const json::Value& prompted);
     const ActionRegistry& registry_;
-    cmd::Dispatcher& dispatcher_;
-    std::string refused_;
+    Commands commands_;
 };
 
 // --- keys

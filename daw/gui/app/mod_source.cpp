@@ -16,8 +16,6 @@ namespace supple::gui {
 
 namespace {
 
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 // The cables into the route's Mod Out input, in id order.
 std::vector<model::Id> feeders(const model::Session& s, const model::Modulation& m) {
     std::vector<std::pair<model::Id, model::Id>> found;  // cable, module
@@ -135,11 +133,7 @@ std::vector<model::Id> modRoutesOfTake(const model::Session& s, model::Id take) 
 }
 
 void showModSource(AppActions& actions, model::Id route) {
-    const actions::Action* action = actions.registry().find("ui.modulation.source");
-    if (!action) return;
-    auto args = json::Value::object({{"modulation", route.str()}});
-    if (auto r = actions.run(*action, args); !r && actions.onError)
-        actions.onError(r.error().message);
+    actions.run("ui.modulation.source", json::Value::object({{"modulation", route.str()}}));
 }
 
 std::vector<ui::MenuItem> modSourceItems(AppActions& actions, const model::Session& s,
@@ -182,8 +176,9 @@ std::vector<ui::MenuItem> modRemoveItems(AppActions& actions, const model::Sessi
         m.enabled = !model::frozenOwner(s, routes[i]);
         m.run = [a, route = routes[i]] {
             auto args = json::Value::object({{"modulation", route.str()}});
-            const auto r = a->dispatcher().execute({"modulation.remove", std::move(args), kOrigin});
-            if (!r && a->onError) a->onError(removeRefusalWords(a->app().head(), route, r.error()));
+            if (const auto r = a->commands().tryRun("modulation.remove", std::move(args)); !r)
+                a->commands().notices().error(
+                    removeRefusalWords(a->app().head(), route, r.error()));
         };
         items.push_back(std::move(m));
     }

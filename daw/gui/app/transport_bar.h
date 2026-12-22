@@ -47,8 +47,7 @@ EngineReadout engineReadout(const engine::DeviceReadout& status);
 
 class TransportBar {
   public:
-    TransportBar(engine::EngineApp& app, AppActions& actions, cmd::Dispatcher& dispatcher,
-                 ui::Root& root);
+    TransportBar(AppActions& actions, ui::Root& root);
     std::unique_ptr<ui::Node> build();
     ui::Meter* masterMeter() const { return master_; }
     // Reads transport each pass. Counters have a 4 Hz deadline only during
@@ -77,7 +76,7 @@ class TransportBar {
 
     engine::EngineApp& app_;
     AppActions& actions_;
-    cmd::Dispatcher& dispatcher_;
+    UiCommands& commands_;
     ui::Root& root_;
     TransportButton* play_ = nullptr;
     TransportButton* record_ = nullptr;

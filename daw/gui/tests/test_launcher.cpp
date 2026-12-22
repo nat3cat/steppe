@@ -61,7 +61,7 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::unique_ptr<peaks::PeakService> peaks;
     std::unique_ptr<ui::Root> root;
     views::ArrangeView* view = nullptr;
-    std::vector<std::string> commands;
+    std::vector<std::string> ran;
     std::vector<json::Value> sent;  // each command's arguments, as sent
     std::vector<Error> errors;
     std::vector<std::string> notices;  // the status line's notes (onNotice)
@@ -85,7 +85,7 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         root->setContent(std::move(arrange));
         view->setLauncherCallbacks(
             {[this](const std::string& command, json::Value args) {
-                 commands.push_back(command);
+                 ran.push_back(command);
                  sent.push_back(args);
                  return dispatcher->execute({command, std::move(args), kLauncherUi});
              },
@@ -401,7 +401,7 @@ TEST_CASE("launcher: click zones: a clip's ▶ launches, its body selects, the s
     f.click(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 1))));
     CHECK(f.view->selectedClips() == std::vector<model::Id>{kitB});
     CHECK(f.selected == std::vector<model::Id>{kitB});
-    CHECK(f.commands.empty());
+    CHECK(f.ran.empty());
     // Ctrl adds one.
     f.click(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 0))), ui::kCtrl);
     CHECK(f.view->selectedClips() == std::vector<model::Id>{kitB, kitA});
@@ -409,23 +409,23 @@ TEST_CASE("launcher: click zones: a clip's ▶ launches, its body selects, the s
     f.snapshot("launcher-selected.png");
     // A click on a ▶ launches and keeps the selection.
     f.click(centre(views::LauncherPane::playZone(pane.cellRect(drums, 0))));
-    CHECK(f.commands == std::vector<std::string>{"launch.clip"});
+    CHECK(f.ran == std::vector<std::string>{"launch.clip"});
     CHECK(f.view->selectedClips() == std::vector<model::Id>{kitB, kitA});
     // An empty cell's square stops the track and selects nothing.
-    f.commands.clear();
+    f.ran.clear();
     f.click(centre(views::LauncherPane::stopZone(pane.cellRect(bass, 0))));
-    CHECK(f.commands == std::vector<std::string>{"launch.stop"});
+    CHECK(f.ran == std::vector<std::string>{"launch.stop"});
     CHECK(f.view->selectedClips() == std::vector<model::Id>{kitB, kitA});
     CHECK_FALSE(f.view->selectedCell());
     // Beside the square, a click selects the cell and stops nothing; so does
     // the middle of a cell on a track without clips.
-    f.commands.clear();
+    f.ran.clear();
     f.click({pane.cellRect(bass, 2).x + 8, pane.cellRect(bass, 2).bottom() - 8});
-    CHECK(f.commands.empty());
+    CHECK(f.ran.empty());
     CHECK(f.view->selectedCell()->scene == model::Id::parse("sc_3"));
     const ui::Rect cell = pane.cellRect(keys, 0);
     f.click(centre(views::LauncherPane::stopZone(cell)));
-    CHECK(f.commands.empty());
+    CHECK(f.ran.empty());
     REQUIRE(f.view->selectedCell());
     CHECK(f.view->selectedCell()->scene == model::Id::parse("sc_1"));
     CHECK(f.view->selectedClips().empty());
@@ -454,7 +454,7 @@ TEST_CASE("launcher: a double-click opens a clip, or makes a one-bar MIDI clip a
     CHECK(clip->length == doctest::Approx(4));  // one 4/4 bar
     CHECK(f.opened.back() == *made);
     CHECK(f.view->selectedClips() == std::vector<model::Id>{*made});
-    CHECK(f.commands == std::vector<std::string>{"clip.add"});
+    CHECK(f.ran == std::vector<std::string>{"clip.add"});
 }
 
 TEST_CASE("launcher: a clip drags to an empty cell (Ctrl copies); an occupied one refuses it") {
@@ -465,20 +465,20 @@ TEST_CASE("launcher: a clip drags to an empty cell (Ctrl copies); an occupied on
     const ui::Point kitA = centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 0)));
     // Onto Root's cell: refused, nothing changes.
     f.drag(kitA, centre(pane.cellRect(bass, 1)));
-    CHECK(f.commands.empty());
+    CHECK(f.ran.empty());
     // Onto the Keys' empty Chorus cell: moved.
     const ui::Rect target = pane.cellRect(keys, 2);
     f.drag(kitA, {target.x + 8, target.bottom() - 8});
-    CHECK(f.commands == std::vector<std::string>{"clip.move"});
+    CHECK(f.ran == std::vector<std::string>{"clip.move"});
     const model::Clip* moved = f.app->head().clips.find(*model::Id::parse("cl_1"));
     CHECK(moved->track == model::Id::parse("tr_3"));
     CHECK(moved->scene == model::Id::parse("sc_3"));
     // With Ctrl, Kit B is copied into the Drums' Chorus cell and the copy selected.
-    f.commands.clear();
+    f.ran.clear();
     const ui::Rect empty = pane.cellRect(drums, 2);
     f.drag(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 1))),
            {empty.x + 8, empty.bottom() - 8}, ui::kCtrl);
-    CHECK(f.commands == std::vector<std::string>{"clip.duplicate"});
+    CHECK(f.ran == std::vector<std::string>{"clip.duplicate"});
     const auto copy =
         views::clipIn(f.app->head(), *model::Id::parse("tr_1"), *model::Id::parse("sc_3"));
     REQUIRE(copy);
@@ -528,7 +528,7 @@ TEST_CASE("launcher: a cancelled drag lets go of what it held") {
     const ui::Rect intro = header.sceneRect(0);
     cancelled({intro.x + 40, intro.y + 8}, lane, {header.sceneRect(2).x + 40, intro.y + 8});
     CHECK_FALSE(f.view->gestures().sceneGhost());
-    CHECK(f.commands.empty());
+    CHECK(f.ran.empty());
     const float width = pane.bounds().w;
     const ui::Point edge{pane.bounds().right() - 2, pane.bounds().y + 200};
     cancelled(edge, {edge.x + 6, edge.y}, {edge.x + 60, edge.y});
@@ -545,10 +545,9 @@ TEST_CASE("launcher: the header's buttons, scene ▶, rename, move, + and the sc
     f.click(centre(header.arrangementRect()));
     const ui::Rect verse = header.sceneRect(1);
     f.click({verse.x + 8, verse.y + verse.h / 2});
-    CHECK(f.commands ==
-          std::vector<std::string>{"launch.stop", "launch.arrangement", "launch.scene"});
+    CHECK(f.ran == std::vector<std::string>{"launch.stop", "launch.arrangement", "launch.scene"});
     // A double-click on a name renames the scene.
-    f.commands.clear();
+    f.ran.clear();
     f.click({verse.x + 40, verse.y + verse.h / 2}, 0, 2);
     REQUIRE(f.root->find("launcher-name"));
     f.root->frame(false);
@@ -687,7 +686,7 @@ TEST_CASE(
     f.pointer(Pointer::Up, to);
     f.sync();
     CHECK_FALSE(f.view->gestures().clipGhost());
-    CHECK(f.commands == std::vector<std::string>{"item.add"});
+    CHECK(f.ran == std::vector<std::string>{"item.add"});
     const model::Item* laid = nullptr;
     for (const auto& e : f.app->head().items)
         if (e.value->track == keysTrack) laid = &*e.value;
@@ -696,7 +695,7 @@ TEST_CASE(
     CHECK(f.app->head().clips.find(*model::Id::parse("cl_1")));  // the clip stays
 
     // That item into the Keys' empty Intro cell: outlined while held, a clip on drop.
-    f.commands.clear();
+    f.ran.clear();
     const std::size_t items = f.app->head().items.size();
     const ui::Point grab{beatX(4.5), lane.y + 8};
     const ui::Rect cell = pane.cellRect(keys, 0);
@@ -709,7 +708,7 @@ TEST_CASE(
     f.pointer(Pointer::Up, into);
     f.sync();
     CHECK(pane.stats.dropShown == 0);
-    CHECK(f.commands == std::vector<std::string>{"clip.add"});
+    CHECK(f.ran == std::vector<std::string>{"clip.add"});
     const auto made = views::clipIn(f.app->head(), keysTrack, *model::Id::parse("sc_1"));
     REQUIRE(made);
     CHECK(f.view->selectedClips() == std::vector<model::Id>{*made});
@@ -726,7 +725,7 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
         return f.dispatcher->transact(label, kLauncherUi, [&]() -> Result<json::Value> {
             json::Value last = json::Value::object();
             for (const views::EditStep& step : steps) {
-                f.commands.push_back(step.command);
+                f.ran.push_back(step.command);
                 auto r = f.dispatcher->execute({step.command, step.args, kLauncherUi});
                 if (!r) return r;
                 last = std::move(*r);
@@ -775,7 +774,7 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
     const std::size_t before = steps();
     CHECK(dragInto(bass, rowOf(bass), 2, true) == 2);
     CHECK(f.errors.empty());
-    CHECK(f.commands == std::vector<std::string>{"clip.add", "clip.add"});
+    CHECK(f.ran == std::vector<std::string>{"clip.add", "clip.add"});
     const auto onBassClip = views::clipIn(f.app->head(), bass, chorus);
     const auto onKeysClip = views::clipIn(f.app->head(), keys, chorus);
     REQUIRE(onBassClip);
@@ -793,10 +792,10 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
     CHECK(f.app->head().clips.size() == clips);  // both go with one undo
     // A taken cell refuses the whole drop with clip.add's message: Bass's
     // Verse cell holds Root, so the Keys' Verse cell stays empty too.
-    f.commands.clear();
+    f.ran.clear();
     CHECK(dragInto(bass, rowOf(bass), 1, false) == 2);
     REQUIRE(f.errors.size() == 1);
-    CHECK(f.commands == std::vector<std::string>{"clip.add"});  // the first refused: rolled back
+    CHECK(f.ran == std::vector<std::string>{"clip.add"});  // the first refused: rolled back
     CHECK(f.errors[0].code == "clip.occupied");
     CHECK(f.errors[0].message == "Root is already in Bass's Verse");  // names, not ids
     CHECK_FALSE(views::clipIn(f.app->head(), keys, verse));
@@ -812,12 +811,12 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
     // Off the rows: the Keys' item pressed, Bass's one row up from the Drums
     // row is above the first track. Refused before anything is sent.
     f.errors.clear();
-    f.commands.clear();
+    f.ran.clear();
     CHECK(dragInto(keys, rowOf(*model::Id::parse("tr_1")), 2, false) == 1);
     REQUIRE(f.errors.size() == 1);
     CHECK(f.errors[0].code == "gui.launcher.drop");
     CHECK(f.errors[0].message.find("above the first track") != std::string::npos);
-    CHECK(f.commands.empty());
+    CHECK(f.ran.empty());
     CHECK(f.app->head().clips.size() == clips);
     // One item alone onto a taken cell: clip.add says so too.
     f.errors.clear();
@@ -842,7 +841,7 @@ TEST_CASE("launcher: items on one track dropped into cells take the scenes after
         return f.dispatcher->transact(label, kLauncherUi, [&]() -> Result<json::Value> {
             json::Value last = json::Value::object();
             for (const views::EditStep& step : steps) {
-                f.commands.push_back(step.command);
+                f.ran.push_back(step.command);
                 auto r = f.dispatcher->execute({step.command, step.args, kLauncherUi});
                 if (!r) return r;
                 last = std::move(*r);
@@ -875,7 +874,7 @@ TEST_CASE("launcher: items on one track dropped into cells take the scenes after
     // `press`: the item pressed (at its start); `at`: the point in the cell.
     auto drop = [&](std::vector<model::Id> selection, model::Id press, double beat, std::size_t row,
                     std::size_t column, bool centre, const char* shot = nullptr) {
-        f.commands.clear();
+        f.ran.clear();
         f.errors.clear();
         f.view->gestures().setSelection(selection);
         const model::Item* it = f.app->head().items.find(press);
@@ -913,7 +912,7 @@ TEST_CASE("launcher: items on one track dropped into cells take the scenes after
                 "launcher-items-run.png");
     CHECK(held == std::pair<std::size_t, bool>{4, true});
     CHECK(f.errors.empty());
-    CHECK(f.commands.size() == 4);
+    CHECK(f.ran.size() == 4);
     CHECK(lengthIn(keys, intro) == doctest::Approx(2));
     CHECK(lengthIn(keys, verse) == doctest::Approx(4));
     CHECK(lengthIn(keys, chorus) == doctest::Approx(6));
@@ -930,7 +929,7 @@ TEST_CASE("launcher: items on one track dropped into cells take the scenes after
     CHECK(f.errors[0].code == "gui.launcher.drop");
     CHECK(f.errors[0].message == "Keys's 3 items need 3 scenes from Verse, and there are 2");
     CHECK(f.errors[0].hint == "add 1 scene after the last, or drop further left");
-    CHECK(f.commands.empty());
+    CHECK(f.ran.empty());
     CHECK(f.app->head().clips.size() == clips);
     // A taken cell in a run refuses the whole drop with clip.add's answer:
     // two on Bass from Intro reach Verse, which holds Root.
@@ -997,7 +996,7 @@ TEST_CASE("launcher: an item on a hidden track refuses a drop of the selection i
     REQUIRE_FALSE(f.view->trackLayout().indexOf(*model::Id::parse("tr_5")));
     const model::Id onBass = *model::Id::parse("it_1"), hidden = *model::Id::parse("it_2");
     REQUIRE(f.app->head().items.find(hidden));
-    f.commands.clear();
+    f.ran.clear();
     f.view->gestures().setSelection({onBass, hidden});
     views::LauncherPane& pane = f.view->launcherPane();
     const ui::Rect lane = f.view->rowRect(f.row("tr_2"));
@@ -1014,7 +1013,7 @@ TEST_CASE("launcher: an item on a hidden track refuses a drop of the selection i
     REQUIRE(f.errors.size() == 1);
     CHECK(f.errors[0].code == "gui.launcher.drop");
     CHECK(f.errors[0].message.find("is on a hidden track") != std::string::npos);
-    CHECK(f.commands.empty());
+    CHECK(f.ran.empty());
     CHECK_FALSE(views::clipIn(f.app->head(), *model::Id::parse("tr_2"), *model::Id::parse("sc_3")));
 }
 
@@ -1072,10 +1071,10 @@ TEST_CASE("launcher: Stop all, Arrangement and Capture share one row; narrow, th
     // The glyph cells still press: Stop all and Capture at the narrowest.
     f.view->setLauncherWidth(views::LauncherColumns::kMinWidth);
     f.sync();
-    f.commands.clear();
+    f.ran.clear();
     const ui::Rect stop = header.stopRect();
     f.click({stop.x + stop.w / 2, stop.y + stop.h / 2});
-    CHECK(f.commands == std::vector<std::string>{"launch.stop"});
+    CHECK(f.ran == std::vector<std::string>{"launch.stop"});
 }
 
 TEST_CASE("launcher: Lay out's rows follow the rows before them until edited by hand") {
@@ -2784,7 +2783,7 @@ TEST_CASE("launcher: a scene dragged onto the timeline lies there; its menu inse
     f.pointer(Pointer::Up, to);
     f.sync();
     CHECK_FALSE(f.view->gestures().sceneGhost());
-    CHECK(f.commands == std::vector<std::string>{"scene.insert"});
+    CHECK(f.ran == std::vector<std::string>{"scene.insert"});
     s = &f.app->head();
     REQUIRE(s->regions.size() == 1);
     CHECK(s->regions.begin()->value->name == "Verse");
@@ -2861,7 +2860,7 @@ TEST_CASE("launcher: the scene menu's checks say how scenes are laid; Lay out sc
     CHECK_FALSE(rows[4].checked);
     CHECK_FALSE(rows[5].checked);
     menuRun(0, 3);  // Intro at the end: bar 1
-    REQUIRE(f.commands.back() == "scene.insert");
+    REQUIRE(f.ran.back() == "scene.insert");
     CHECK_FALSE(f.sent.back().find("follow"));
     CHECK_FALSE(f.sent.back().find("write_context"));
     // Checked, each pick toggling one: the menu shows them, Insert sends them.
@@ -2875,7 +2874,7 @@ TEST_CASE("launcher: the scene menu's checks say how scenes are laid; Lay out sc
     f.snapshot("launcher-scene-menu-checks.png");
     f.root->closePopups();
     menuRun(1, 3);  // Verse at the end: bar 2, its harmony written under it
-    REQUIRE(f.commands.back() == "scene.insert");
+    REQUIRE(f.ran.back() == "scene.insert");
     CHECK(f.errors.empty());
     CHECK(f.sent.back().find("follow")->asString() == "chords");
     CHECK(f.sent.back().find("write_context")->asBool());
@@ -2908,7 +2907,7 @@ TEST_CASE("launcher: the scene menu's checks say how scenes are laid; Lay out sc
     const double bar5 = f.app->head().timeMap->beatOfBar(5) + 0.5;
     const ui::Point to{f.view->xAt(f.app->head().timeMap->secondsAt(bar5)), lane.y + lane.h / 2};
     f.drag({intro.x + 40, intro.y + intro.h / 2}, to);
-    REQUIRE(f.commands.back() == "scene.insert");
+    REQUIRE(f.ran.back() == "scene.insert");
     CHECK(f.sent.back().find("bar")->asInt() == 5);
     CHECK(f.sent.back().find("follow")->asString() == "chords");
     CHECK(f.sent.back().find("write_context")->asBool());
@@ -2971,19 +2970,19 @@ TEST_CASE("launcher: the scene menu's checks say how scenes are laid; Lay out sc
     // not a number.
     check("launcher.layout.use.2")->toggle();
     f.errors.clear();
-    const std::size_t sentBefore = f.commands.size();
+    const std::size_t sentBefore = f.ran.size();
     for (const char* bad : {"two", "0", "1 6", "-2", "1.5", ""}) {
         field("launcher.layout.bars.1")->setText(bad);
         REQUIRE(f.root->click("launcher.layout.run"));
         f.sync();
-        CHECK(f.commands.size() == sentBefore);
+        CHECK(f.ran.size() == sentBefore);
         CHECK(status->valueText() == "Verse: give its bars as a whole number from 1");
         CHECK(mark("1") == "•");
     }
     field("launcher.layout.bars.1")->setText("2");
     field("launcher.layout.bar")->setText("");
     REQUIRE(f.root->click("launcher.layout.run"));
-    CHECK(f.commands.size() == sentBefore);
+    CHECK(f.ran.size() == sentBefore);
     CHECK(status->valueText() == "From bar: give a whole number from 1");
     CHECK(mark("from") == "•");
     CHECK(mark("1").empty());
@@ -3024,7 +3023,7 @@ TEST_CASE("launcher: the scene menu's checks say how scenes are laid; Lay out sc
     CHECK_FALSE(f.root->find("launcher.layout.run")->enabled);
     (void)f.root->click("launcher.layout.run");
     f.sync();
-    CHECK(f.commands.size() == sentBefore + 5);
+    CHECK(f.ran.size() == sentBefore + 5);
     check("launcher.layout.use.0")->toggle();
     check("launcher.layout.use.1")->toggle();
     CHECK(f.root->find("launcher.layout.run")->enabled);
@@ -3034,7 +3033,7 @@ TEST_CASE("launcher: the scene menu's checks say how scenes are laid; Lay out sc
     f.sync();
     CHECK(f.errors.size() == 1);  // the one above
     CHECK_FALSE(f.root->find("launcher.layout"));
-    REQUIRE(f.commands.back() == "arrangement.build");
+    REQUIRE(f.ran.back() == "arrangement.build");
     const json::Value& args = f.sent.back();
     CHECK(args.find("bar")->asInt() == 6);
     CHECK(args.find("follow")->asString() == "chords");
@@ -3109,11 +3108,11 @@ TEST_CASE("launcher: copied clips paste from the selected cell, in their layout,
     // Kit B (Drums, Verse) and Root (Bass, Verse) pasted from Keys' Chorus... runs
     // past the last channel: refused, nothing changes.
     const std::vector<std::string> both{"cl_2", "cl_3"};
-    auto refused = requireError(gui::pasteClips(*f.dispatcher, *s, both, "tr_3", "sc_3", channels));
+    auto refused = requireError(gui::pasteClips(*f.commands, both, "tr_3", "sc_3", channels));
     CHECK(refused.code == "clip.paste");
     // From Drums' Chorus: Kit B there, Root under it.
     const std::uint64_t before = f.app->head().version;
-    auto made = requireValue(gui::pasteClips(*f.dispatcher, *s, both, "tr_1", "sc_3", channels));
+    auto made = requireValue(gui::pasteClips(*f.commands, both, "tr_1", "sc_3", channels));
     REQUIRE(made.size() == 2);
     s = &f.app->head();
     CHECK(s->version == before + 1);
@@ -3125,12 +3124,12 @@ TEST_CASE("launcher: copied clips paste from the selected cell, in their layout,
     CHECK(s->clips.find(*kit)->name == "Kit B");
     CHECK(s->clips.find(*root)->name == "Root");
     // Onto an occupied cell: refused whole, one transaction rolled back.
-    auto onto = gui::pasteClips(*f.dispatcher, *s, both, "tr_1", "sc_3", channels);
+    auto onto = gui::pasteClips(*f.commands, both, "tr_1", "sc_3", channels);
     REQUIRE_FALSE(onto);
     CHECK(f.app->head().version == before + 1);
     // After a cut the paste moves them: Kit A from Intro to Keys' Intro.
-    auto moved = requireValue(
-        gui::pasteClips(*f.dispatcher, f.app->head(), {"cl_1"}, "tr_3", "sc_1", channels, true));
+    auto moved =
+        requireValue(gui::pasteClips(*f.commands, {"cl_1"}, "tr_3", "sc_1", channels, true));
     CHECK(moved == std::vector<std::string>{"cl_1"});
     CHECK(f.app->head().clips.find(*model::Id::parse("cl_1"))->track == model::Id::parse("tr_3"));
 }
@@ -3141,8 +3140,8 @@ TEST_CASE("launcher: a cut pasted over its own cells moves front first") {
     // Kit A (Drums, Intro) and Root (Bass, Verse), cut and pasted from Bass'
     // Verse: Kit A lands where Root is, so Root has to move first.
     const std::uint64_t before = f.app->head().version;
-    auto moved = requireValue(gui::pasteClips(*f.dispatcher, f.app->head(), {"cl_1", "cl_3"},
-                                              "tr_2", "sc_2", {"tr_1", "tr_2", "tr_3"}, true));
+    auto moved = requireValue(gui::pasteClips(*f.commands, {"cl_1", "cl_3"}, "tr_2", "sc_2",
+                                              {"tr_1", "tr_2", "tr_3"}, true));
     CHECK(moved == std::vector<std::string>{"cl_1", "cl_3"});  // the clipboard's order
     const model::Session& s = f.app->head();
     CHECK(s.version == before + 1);
@@ -3167,8 +3166,8 @@ TEST_CASE("launcher: the clip clipboard holds only for the project it was filled
     CHECK(clips.empty());
     CHECK_FALSE(board.cut);
     const std::uint64_t before = f.app->head().version;
-    auto pasted = requireError(gui::pasteClips(*f.dispatcher, f.app->head(), clips, "tr_3", "sc_1",
-                                               {"tr_1", "tr_2", "tr_3"}, board.cut));
+    auto pasted = requireError(
+        gui::pasteClips(*f.commands, clips, "tr_3", "sc_1", {"tr_1", "tr_2", "tr_3"}, board.cut));
     CHECK(pasted.code == "clip.paste");
     CHECK(f.app->head().version == before);
     CHECK(f.app->head().clips.find(*model::Id::parse("cl_1"))->track == model::Id::parse("tr_1"));
@@ -3224,7 +3223,7 @@ TEST_CASE("launcher: laying clips on the timeline says in the status line what t
     const ui::Point from = centre(views::LauncherPane::bodyRect(pane.cellRect(f.row("tr_2"), 1)));
     const ui::Rect lane = f.view->rowRect(f.row("tr_2"));
     f.drag(from, {beatX(16) + 1, lane.y + lane.h / 2});
-    REQUIRE(f.commands == std::vector<std::string>{"item.add"});
+    REQUIRE(f.ran == std::vector<std::string>{"item.add"});
     REQUIRE(f.notices.size() == 1);
     CHECK(f.notices[0] == "Root follows: sounds in C minor, −2");
     // The clip menu's Lay on timeline at playhead: Pad at bar 9 is copied
@@ -3572,7 +3571,7 @@ TEST_CASE("launcher: Stop all, Arrangement and Capture highlight under the point
                 f.pointer(Pointer::Move, {centre(r).x + 1, centre(r).y});
                 CHECK_FALSE(f.root->wantsFrame());
                 // Pressed: the selection, until the release, wherever the pointer goes.
-                f.commands.clear();
+                f.ran.clear();
                 f.pointer(Pointer::Down, centre(r));
                 CHECK(f.root->wantsFrame());
                 CHECK(header.pressedCell() == cell);
@@ -3582,7 +3581,7 @@ TEST_CASE("launcher: Stop all, Arrangement and Capture highlight under the point
                 CHECK(pressed != hot);
                 CHECK(pressed != idle);
                 if (*command)
-                    CHECK(f.commands == std::vector<std::string>{command});  // runs on the press
+                    CHECK(f.ran == std::vector<std::string>{command});  // runs on the press
                 f.pointer(Pointer::Move, away);
                 CHECK(header.pressedCell() == cell);
                 f.pointer(Pointer::Up, away);
