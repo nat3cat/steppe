@@ -4,9 +4,11 @@
 MCP server (the path an agent uses), as 16-bit FLAC. Usage:
   tools/factory-samples/render.py <recipes.json> [--out DIR] [--check]
       [--sandbox PATH] [--plugin PATH] [--flac PATH]
-Defaults: build/dev binaries, and the folder holding recipes.json. --check
-renders into a temporary folder and compares every file with the one there:
-a render depends only on the recipe and the build, so the bytes match.
+Defaults: build/dev binaries, and the folder holding recipes.json. A file that
+is already there is kept: factory samples are permanent, because projects play
+them, so a changed sound needs a new name. --out renders all of them elsewhere,
+to listen to. --check writes nothing and names the files this build would render
+differently, which is every sample made before Marram's sound last changed.
 
 recipes.json: {"schema": "supple.factory-samples/1.0", "rate": 48000,
 "sounds": [...]}. A sound is either a note, rendered from a Marram patch:
@@ -162,9 +164,11 @@ def main():
             made[sound["name"]] = finish(sound, raw, rate)
             if sound.get("internal"):
                 continue
+            flac = os.path.join(out, sound["name"] + ".flac")
+            if not a.out and os.path.exists(flac):
+                continue
             wav = os.path.join(work, sound["name"] + ".wav")
             write_wav(wav, made[sound["name"]], rate)
-            flac = os.path.join(out, sound["name"] + ".flac")
             subprocess.run([a.flac, wav, flac], check=True)
             written.append(sound["name"] + ".flac")
             print("%-12s %6.2f s  %3d KB" % (sound["name"], len(made[sound["name"]][0]) / rate,
@@ -173,7 +177,7 @@ def main():
                                                     filecmp.cmp(os.path.join(out, n), os.path.join(folder, n), False))]
     shutil.rmtree(work, ignore_errors=True)
     for n in differ:
-        print("differs from the committed file:", n)
+        print("differs from the file that ships:", n)
     return 1 if differ else 0
 
 
