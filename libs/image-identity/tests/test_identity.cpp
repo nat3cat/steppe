@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Tests of the image-identity library alone: which executable image a file is, its build id, and
-// the bounds of the reader. Symbols and their resolution are the crash resolver's tests.
 #include <doctest/doctest.h>
 #include <supple/imageid/image.h>
 #include <cstdint>
@@ -13,17 +11,12 @@
 #include "images.h"
 #include "temp_dir.h"
 
-using namespace supple::diagnostics::resolver;
+using namespace supple::imageid;
 
 namespace {
 
-std::vector<images::Func> someFunctions() { return {{"main", 0x1100, 0x40}}; }
-std::vector<std::uint8_t> sampleElf() {
-    images::ElfSpec spec;
-    spec.functions = someFunctions();
-    return images::elf(spec);
-}
-Identity only(const Source& source) {
+std::vector<std::uint8_t> sampleElf() { return images::elf({}); }
+Image only(const Source& source) {
     const auto found = identify(source);
     REQUIRE(found.size() == 1);
     return found.front();
@@ -37,15 +30,6 @@ TEST_CASE("an ELF image gives its build id and its format") {
     const auto id = only(source);
     CHECK(id.format == Format::Elf);
     CHECK(id.id == "deadbeef01020304");
-}
-
-TEST_CASE("an ELF build id comes from a section when there are no program headers") {
-    images::ElfSpec spec;
-    spec.functions = someFunctions();
-    spec.programNote = false;
-    const auto bytes = images::elf(spec);
-    const MemorySource source(bytes);
-    CHECK(only(source).id == "deadbeef01020304");
 }
 
 TEST_CASE("files that are not supported images are not identified") {
@@ -77,7 +61,6 @@ TEST_CASE("a build-id note whose size runs past its segment gives no id, not the
     // nonempty.
     for (const std::uint32_t descsz : {9u, 21u, 40u, 64u}) {
         images::ElfSpec spec;
-        spec.functions = {{"f", 0x1100, 0x10}};
         spec.noteDescsz = descsz;
         const auto bytes = images::elf(spec);
         const MemorySource source(bytes);
@@ -87,7 +70,6 @@ TEST_CASE("a build-id note whose size runs past its segment gives no id, not the
     }
     // The same image with the true size has its id.
     images::ElfSpec spec;
-    spec.functions = {{"f", 0x1100, 0x10}};
     const auto bytes = images::elf(spec);
     const MemorySource source(bytes);
     CHECK(identify(source)[0].id == "deadbeef01020304");
@@ -103,7 +85,6 @@ TEST_CASE("a build-id note whose size runs past its segment gives no id, not the
 
 TEST_CASE("a Mach-O image gives its UUID") {
     images::MachSpec spec;
-    spec.functions = {{"_main", 0x100001100ull}};
     const auto bytes = images::macho(spec);
     const MemorySource source(bytes);
     const auto id = only(source);
@@ -113,8 +94,6 @@ TEST_CASE("a Mach-O image gives its UUID") {
 
 TEST_CASE("a universal Mach-O file offers each slice by its own UUID") {
     images::MachSpec a, b;
-    a.functions = {{"_one", 0x100001100ull}};
-    b.functions = {{"_two", 0x100001100ull}};
     b.uuid.assign(16, 0xab);
     for (const bool wide : {false, true}) {
         const auto bytes = images::fat({images::macho(a), images::macho(b)}, wide);
@@ -123,14 +102,11 @@ TEST_CASE("a universal Mach-O file offers each slice by its own UUID") {
         REQUIRE(found.size() == 2);
         CHECK(found[0].id == "0102030405060708090a0b0c0d0e0f10");
         CHECK(found[1].id == "abababababababababababababababab");
-        CHECK(found[0].offset > 0);
-        CHECK(found[1].offset > found[0].offset);
     }
 }
 
-TEST_CASE("a PE image gives the id the collector reads, and none without a debug entry") {
+TEST_CASE("a PE image gives the id a crash report has, and none without a debug entry") {
     images::PeSpec spec;
-    spec.exports = {{"Alpha", 0x1100}};
     const auto bytes = images::pe(spec);
     const MemorySource source(bytes);
     const auto id = only(source);

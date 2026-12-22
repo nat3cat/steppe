@@ -43,7 +43,6 @@ using supple::engine::detail::SuspectOptions;
 using supple::engine::detail::SuspicionVerdict;
 namespace fs = std::filesystem;
 namespace diag = supple::diagnostics;
-namespace imageid = supple::diagnostics::resolver;
 
 namespace {
 

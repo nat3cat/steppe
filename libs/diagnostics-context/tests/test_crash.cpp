@@ -233,7 +233,7 @@ TEST_CASE("the listed images are the loaded ones, each with the id its file has"
     const Image* own = imageOf(reinterpret_cast<const void*>(&failHere));
     REQUIRE(own != nullptr);
     CHECK(detail::imageAt(8) == nullptr);
-    namespace imageid = supple::diagnostics::resolver;
+    namespace imageid = supple::imageid;
     imageid::FileSource source(programPath());
     REQUIRE(source.ok());
     const auto identities = imageid::identify(source);

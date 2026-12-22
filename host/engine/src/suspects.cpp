@@ -10,7 +10,6 @@
 namespace supple::engine::detail {
 
 namespace {
-namespace imageid = supple::diagnostics::resolver;
 
 std::optional<std::vector<std::string>> readImageIds(const std::filesystem::path& file) {
     imageid::FileSource source(file);
