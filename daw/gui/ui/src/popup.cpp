@@ -78,8 +78,8 @@ class MenuList : public PopupRows {
             const MenuItem& item = items_[i];
             if (item.separator || !item.enabled) return;
             auto run = item.run;  // the menu is destroyed by close
-            if (auto close = close_)
-                close();
+            if (auto closing = close_)
+                closing();
             else if (Root* r = root())
                 r->closePopup();
             if (run) run();
