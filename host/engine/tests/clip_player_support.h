@@ -479,17 +479,12 @@ struct AppLive {
         p.app->tick();
         return primes;
     }
-    // The renderer as far ahead as it goes, where it stays until more is
-    // played (by condition, no clock): an edit prepared now finds the
-    // frontier fixed, so no attempt is late and its switch S is the one an
-    // unloaded run gets. until() leaves it catching up, and an attempt it
-    // overtakes prepares again with S later. The in-callback executor's
-    // frontier is what has played: fixed already. Says so while it waits,
-    // so a renderer that never fills is not a silent hang.
+    // An edit prepared after it is never late, so its switch S is the one an
+    // unloaded run gets. until() leaves the renderer catching up, and an
+    // attempt it overtakes prepares again with S later. The in-callback
+    // executor's frontier is what has played: fixed already.
     void settle() {
-        if (!options.anticipative) return;
-        while (!p.app->engine()->awaitRendered(std::numeric_limits<std::int64_t>::max()))
-            MESSAGE("the renderer has not settled yet");
+        if (options.anticipative) engine_fixture::settle(*p.app->engine());
     }
     // Runs 16 blocks at a time, while under `limit` frames, until the engine
     // has logged `n` launches.

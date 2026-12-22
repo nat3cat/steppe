@@ -343,7 +343,7 @@ TEST_CASE("a compensated take around the loop plays every pass as the first" *
             const auto offline =
                 renderOffline(session, pool, {.startSeconds = 0, .endSeconds = 1.0}).value();
             REQUIRE(offline.audio.channels[0].size() >= 2 * pass);
-            REQUIRE(peakOf(offline.audio.channels[0], pass, pass) > 0.05);
+            REQUIRE(peakOf(offline.audio.channels[0], pass, 2 * pass) > 0.05);
             for (const std::uint32_t block : {256u, 37u})
                 for (const EngineOptions& options : kBothExecutors) {
                     INFO(std::string(shape.name)
@@ -378,7 +378,7 @@ TEST_CASE("a compensated take around the loop plays every pass as the first" *
                             : offline.audio.channels[0].begin() + static_cast<std::ptrdiff_t>(pass),
                         (shape.crossing ? L.begin() : offline.audio.channels[0].begin()) +
                             static_cast<std::ptrdiff_t>((shape.crossing ? 3 : 2) * pass));
-                    if (shape.crossing) CHECK(peakOf(first, pass / 4, pass / 2) == 0.0);
+                    if (shape.crossing) CHECK(peakOf(first, pass / 4, pass / 4 + pass / 2) == 0.0);
                     for (int k = shape.crossing ? 2 : 1; k < kPasses; ++k) {
                         INFO("pass " << k);
                         CHECK(maxDiff(L, (static_cast<std::size_t>(k) + 1) * pass, first, pass) ==
@@ -512,8 +512,8 @@ TEST_CASE("a loop edit inside a compensated take's look-ahead is a locate in the
         renderOffline(session, pool, {.startSeconds = 0, .endSeconds = 2.0}).value();
     const auto& O = offline.audio.channels[0];
     REQUIRE(O.size() >= 96000);
-    REQUIRE(peakOf(O, 72000, 24000) > 0.05);
-    REQUIRE(peakOf(O, 48000, 24000) == 0.0);
+    REQUIRE(peakOf(O, 72000, 96000) > 0.05);
+    REQUIRE(peakOf(O, 48000, 72000) == 0.0);
     const std::vector<float> onTime(O.begin() + 72000, O.begin() + 96000);
     for (const bool off : {true, false})
         for (const std::uint32_t block : {37u, 32u})
@@ -550,7 +550,7 @@ TEST_CASE("a loop edit inside a compensated take's look-ahead is a locate in the
                 const auto& L = backend.capture().channels[0];
                 CHECK(maxDiff(L, 0, O, static_cast<std::size_t>(edit)) == 0.0);
                 // The note taken early, ended there, is past by a block.
-                CHECK(peakOf(L, 48000 + 256, 72000 - 48000 - 256) == 0.0);
+                CHECK(peakOf(L, 48000 + 256, 72000) == 0.0);
                 for (int k = 0; k < 4; ++k) {
                     INFO("pass " << k);
                     CHECK(maxDiff(L, 72000 + static_cast<std::size_t>(k) * 24000, onTime, 24000) ==

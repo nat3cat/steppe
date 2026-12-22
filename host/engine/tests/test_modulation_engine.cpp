@@ -37,32 +37,12 @@ namespace sets = supple::engine::test;
 
 constexpr const char* kGain = "com.suppleaudio.test.gain";
 
-Id addChannel(model::EditTxn& t) {
-    model::Track tr;
-    tr.parent = kMaster;
-    const Id id = t.create(tr);
-    t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(id); });
-    return id;
-}
-
-Id addModule(model::EditTxn& t, Id rack, std::string_view type) {
-    model::RackModule m;
-    m.rack = rack;
-    m.type = std::string(type);
-    m.version = "1.0.0";
-    return t.create(m);
-}
+using engine_fixture::addChannel;
+using engine_fixture::addModule;
+using engine_fixture::fxOf;
 
 Id addFx(model::EditTxn& t, Id track, bool latency = false) {
-    model::FxInstance fx;
-    fx.plugin.id = kGain;
-    if (latency)
-        fx.patch =
-            json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})")
-                .value();
-    const Id id = t.create(fx);
-    t.modify<model::Track>(track, [&](model::Track& tr) { tr.chain.push_back(id); });
-    return id;
+    return engine_fixture::addFx(t, track, fxOf(kGain, latency));
 }
 
 void cable(model::EditTxn& t, Id from, std::string fromKey, Id to, std::string toKey) {

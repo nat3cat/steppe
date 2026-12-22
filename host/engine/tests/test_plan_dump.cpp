@@ -36,32 +36,11 @@ constexpr const char* kSine = "com.suppleaudio.test.sine";
 constexpr const char* kGain = "com.suppleaudio.test.gain";
 constexpr const char* kKeymix = "com.suppleaudio.test.keymix";
 
+using engine_fixture::addChannel;
+using engine_fixture::addFx;
+using engine_fixture::addModule;
+using engine_fixture::fxOf;
 using engine_fixture::makePool;
-
-Id addChannel(model::EditTxn& t, model::StripType type = model::StripType::Channel) {
-    model::Track tr;
-    tr.parent = kMaster;
-    tr.type = type;
-    const Id id = t.create(tr);
-    t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(id); });
-    return id;
-}
-
-model::FxInstance fxOf(const char* plugin, bool latency = false) {
-    model::FxInstance fx;
-    fx.plugin.id = plugin;
-    if (latency)
-        fx.patch =
-            json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})")
-                .value();
-    return fx;
-}
-
-Id addFx(model::EditTxn& t, Id track, model::FxInstance fx) {
-    const Id id = t.create(fx);
-    t.modify<model::Track>(track, [&](auto& tr) { tr.chain.push_back(id); });
-    return id;
-}
 
 // An item of four notes on `track`; `chain`: its take's own FX.
 void addNotes(model::EditTxn& t, Id track, std::vector<Id> chain = {}) {
@@ -81,14 +60,6 @@ void addNotes(model::EditTxn& t, Id track, std::vector<Id> chain = {}) {
     item.takes = {tk};
     item.activeTake = tk;
     t.create(item);
-}
-
-Id addModule(model::EditTxn& t, Id rack, std::string_view type) {
-    model::RackModule m;
-    m.rack = rack;
-    m.type = std::string(type);
-    m.version = "1.0.0";
-    return t.create(m);
 }
 
 model::Session commit(model::EditTxn& t) { return requireValue(t.commit()); }

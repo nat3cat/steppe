@@ -237,16 +237,10 @@ struct Sequence {
                std::to_string(step) + ", cycle " + std::to_string(done) + "; steps:" + trail;
     }
     // The renderer relocated for the transport as it stands and, playing, as
-    // far ahead as it goes, where it stays until more is played (by
-    // condition, no clock): the first render block's end at or past the
-    // render-ahead span from what was played, a fixed horizon for a given
-    // play position, so what a main-thread action finds is the same on every
-    // run, under load too (where it differed, a service had run before it
-    // settled).
+    // far ahead as it goes: the first render block's end at or past the
+    // render-ahead span from what was played.
     void settle() {
-        if (!anticipative) return;
-        while (!engine.awaitRendered(std::numeric_limits<std::int64_t>::max()))
-            MESSAGE("the renderer has not settled yet");
+        if (anticipative) engine_fixture::settle(engine);
     }
     void run(std::int64_t cycles) {
         unpin();

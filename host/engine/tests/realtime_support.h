@@ -322,13 +322,6 @@ inline model::Session compensatedTakeSession(double rate, std::vector<std::pair<
     return t.commit().value();
 }
 
-inline double peakOf(const std::vector<float>& v, std::size_t from, std::size_t n) {
-    double peak = 0;
-    for (std::size_t i = from; i < from + n && i < v.size(); ++i)
-        peak = std::max(peak, std::fabs(double(v[i])));
-    return peak;
-}
-
 // `s` with its first track monitoring device inputs 1-2 (monitor on, armed:
 // monitoring needs the arm).
 inline model::Session monitoring(model::Session s, model::Monitor mode = model::Monitor::On,

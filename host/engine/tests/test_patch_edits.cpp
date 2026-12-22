@@ -80,12 +80,6 @@ model::Session repatched(const Patched& p, std::uint64_t version) {
     return t.commit().value();
 }
 
-double peakOf(const std::vector<float>& x, std::size_t from, std::size_t to) {
-    double m = 0;
-    for (std::size_t i = from; i < to; ++i) m = std::max(m, std::fabs(double(x[i])));
-    return m;
-}
-
 }  // namespace
 
 TEST_CASE("a patch-only edit compiles no plan and plays as the compiled session" *

@@ -31,7 +31,7 @@
 #include "../../clap-host/src/platform.h"
 #include "engine_fixture.h"
 #include "engine_test_access.h"
-#include "playback_fixture.h"
+#include "realtime_common.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -40,10 +40,6 @@ using model::Id;
 using model::kMaster;
 
 namespace {
-const std::filesystem::path kFixture = FIXTURE_CLAP_PATH;
-
-const EngineOptions kInCallback{.anticipative = false, .workers = 0};
-
 Id synthTrack(model::EditTxn& t, Id parent, std::uint8_t key) {
     model::Track tr;
     tr.name = "Synth";
@@ -127,30 +123,6 @@ model::Session moved(const Mix& m, std::uint64_t version = 2) {
     t.modify<model::Route>(m.sendB, [](auto& r) { r.volumeDb = -1.5; });
     t.modify<model::TrackGroup>(m.vca, [](auto& g) { g.vca->volumeDb = -5; });
     return t.commit().value();
-}
-
-double maxDiff(const std::vector<float>& a, std::size_t aFrom, const std::vector<float>& b,
-               std::size_t n) {
-    double worst = 0;
-    for (std::size_t i = 0; i < n; ++i)
-        worst = std::max(worst, std::fabs(double(a[aFrom + i]) - double(b[i])));
-    return worst;
-}
-
-void runAhead(Engine& engine, DummyBackend& backend, std::int64_t cycles, std::uint32_t block) {
-    while (cycles > 0) {
-        REQUIRE(engine.awaitRendered(4096));
-        const std::int64_t n =
-            std::min<std::int64_t>(cycles, std::max<std::int64_t>(1, 4096 / block));
-        backend.run(n);
-        cycles -= n;
-    }
-}
-
-double peakOf(const std::vector<float>& x, std::size_t from, std::size_t to) {
-    double m = 0;
-    for (std::size_t i = from; i < to; ++i) m = std::max(m, std::fabs(double(x[i])));
-    return m;
 }
 
 }  // namespace

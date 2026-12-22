@@ -236,15 +236,10 @@ struct Manual {
             backend.run(until - done);
         done = until;
     }
-    // Anticipative: the renderer as far ahead as it goes (by condition), so
-    // an unquantized launch made now switches at a frontier fixed by what was
-    // played, not by when the renderer's thread last ran (on a loaded runner
-    // it had filled the render-ahead span, a launch switched past the cycles
-    // a test ran, and a bounded loop of cycles never saw it applied).
+    // An unquantized launch made after it switches at a frontier fixed by what
+    // was played, so within the cycles a test runs.
     void settle() {
-        if (!anticipative) return;
-        while (!engine.awaitRendered(std::numeric_limits<std::int64_t>::max())) {
-        }
+        if (anticipative) engine_fixture::settle(engine);
     }
     // Plays until the callback has played `stream` of the running epoch.
     void runPast(std::int64_t stream) {

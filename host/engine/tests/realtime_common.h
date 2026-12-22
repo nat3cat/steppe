@@ -17,6 +17,8 @@ const std::filesystem::path kFixture = FIXTURE_CLAP_PATH;
 
 using engine_fixture::makePool;
 using engine_fixture::ManualRig;
+using engine_fixture::maxDiff;
+using engine_fixture::peakOf;
 
 // A track playing a sine instrument: notes on beats 0, 1, 2, 3 (quarter notes).
 inline model::Session synthSession(double volumeDb = 0.0, const char* extraFx = nullptr,
@@ -94,14 +96,6 @@ inline model::Session clusterSession(std::initializer_list<int> ticks) {
     return t.commit().value();
 }
 
-inline double maxDiff(const std::vector<float>& a, std::size_t aFrom, const std::vector<float>& b,
-                      std::size_t n) {
-    double worst = 0;
-    for (std::size_t i = 0; i < n; ++i)
-        worst = std::max(worst, std::fabs(double(a[aFrom + i]) - double(b[i])));
-    return worst;
-}
-
 // Exact comparisons with offline or replay use program audio before the
 // device's transport fades. test_device_transitions covers the fades.
 inline EngineOptions withoutDeviceFades(EngineOptions options) {
@@ -114,15 +108,14 @@ const EngineOptions kInCallback{.anticipative = false, .workers = 0};
 // Runs a manual backend for what is rendered ahead of `cycles` (at most 4096
 // frames) and returns how many cycles it ran: called once awaitRendered has
 // returned, so that no cycle's audio depends on when the renderer's thread
-// runs (a seed's repeat differed by a cycle at play starts under load). - It
-// plays only frames already rendered: past them the renderer races it. - With
-// nothing of the epoch rendered while playing (awaitRendered also
-//   returns for a renderer that can do nothing until the callback runs:
-//   its rings full of an older epoch's chunks, which the callback drops, or
-//   holding for the end the callback's next cycle records), one cycle,
-//   with the renderer held: a pre-roll on every run. Unheld, the renderer,
-//   woken in that cycle, rendered the block its pre-roll waits for before
-//   the cycle looked, or after, as the load had it.
+// runs:
+// - It plays only frames already rendered: past them the renderer races it.
+// - With nothing of the epoch rendered while playing, it runs one cycle with
+//   the renderer held: a pre-roll on every run. (awaitRendered also returns for
+//   a renderer that can do nothing until the callback runs: its rings are full
+//   of an older epoch's chunks, or it holds for the end the next cycle
+//   records.) Unheld, the renderer, woken in that cycle, could render the
+//   block the pre-roll waits for before the cycle looks.
 inline std::int64_t runRendered(Engine& engine, DummyBackend& backend, std::int64_t cycles,
                                 std::uint32_t block) {
     const std::int64_t ahead = engine.renderedAhead();
