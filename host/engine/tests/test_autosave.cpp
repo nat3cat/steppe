@@ -324,6 +324,30 @@ TEST_CASE("saving over a file whose branches did not load keeps a copy of it onc
     CHECK_FALSE(fs::exists(p.root / "song.json.pre-branches-2.bak"));
 }
 
+TEST_CASE(
+    "recovering an autosave over a file whose branches did not load still keeps a copy of it") {
+    Project p;
+    p.diverge();
+    REQUIRE(p.app->save("song.json"));
+    auto doc = json::parse(*readTextFile(p.root / "song.json")).value();
+    doc["project"]["name"] = "Changed elsewhere";
+    const std::string stale = json::writeCanonical(doc) + "\n";
+    REQUIRE(writeFileAtomic(p.root / "song.json", stale));
+    REQUIRE(p.app->open("song.json"));
+    p.rename("Edited");
+    p.app->setFixedClock(1'060'000);
+    p.app->tick();
+    REQUIRE(p.app->open("song.json"));  // as after a crash
+    REQUIRE(p.app->recoverAutosave());
+    CHECK(p.app->head().project->name == "Edited");
+
+    std::vector<schema::Warning> warnings;
+    REQUIRE(p.app->save("song.json", &warnings));
+    CHECK(hasWarning(warnings, "project.history_backup"));
+    REQUIRE(fs::exists(p.root / "song.json.pre-branches.bak"));
+    CHECK(*readTextFile(p.root / "song.json.pre-branches.bak") == stale);
+}
+
 TEST_CASE("the pre-branches backup is synced and never replaces another backup") {
     // Two apps that open the same file can choose the same free name: the second does not replace
     // the first's backup, and the backup is synced before the file is replaced.
@@ -1067,13 +1091,26 @@ TEST_CASE("a saved project's recovered autosave keeps what it could not restore 
     CHECK(r["autosave"].asString() == "autosave-1.json");
     CHECK(p.app->head().project->name == "After the save");
     CHECK(p.app->versions().branches() == std::vector<std::string>{"main"});
+    SUBCASE("saved at once") {}
+    SUBCASE("recovered once more before the save") {
+        run("project.recover", R"({"autosave": true})");
+    }
+    SUBCASE("another autosave recovered before the save") {
+        p.rename("Later");
+        p.app->setFixedClock(1'120'000);
+        p.app->tick();
+        CHECK(run("project.recover", R"({"autosave": true})")["autosave"].asString() ==
+              "autosave-3.json");
+    }
     std::vector<schema::Warning> warnings;
     REQUIRE(p.app->save("song.json", &warnings));
     CHECK(hasWarning(warnings, "project.history_backup"));
     REQUIRE(fs::exists(p.root / "song.json.pre-branches.bak"));
     CHECK(*readTextFile(p.root / "song.json.pre-branches.bak") == crafted);
+    CHECK_FALSE(fs::exists(p.root / "song.json.pre-branches-2.bak"));
     REQUIRE(fs::exists(p.root / "song.json.unreadable-autosave.bak"));
     CHECK(*readTextFile(p.root / "song.json.unreadable-autosave.bak") == "garbage");
+    CHECK_FALSE(fs::exists(p.root / "song.json.unreadable-autosave-2.bak"));
     CHECK_FALSE(fs::exists(p.root / "victim.txt"));
 }
 

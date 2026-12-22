@@ -42,7 +42,7 @@ Status publishProject(const fs::path& path, const std::string& text) {
     return okStatus();
 }
 
-void ProjectFile::noteOpened() {
+void FileOnDisk::noteOpened() {
     opened.reset();
     std::error_code ec;
     if (path.empty()) return;
@@ -51,8 +51,8 @@ void ProjectFile::noteOpened() {
 
 // The file at `saving` may be the only copy of branches that could not be restored from it when it
 // was opened: a copy goes beside it before the project, with main alone, is written over it.
-Status ProjectFile::keepUnreadBranches(const fs::path& saving,
-                                       std::vector<schema::Warning>* warnings) {
+Status FileOnDisk::keepUnreadBranches(const fs::path& saving,
+                                      std::vector<schema::Warning>* warnings) {
     std::error_code ec;
     if (branchesUnread.empty() || !fs::exists(saving, ec) ||
         !fs::equivalent(saving, branchesUnread, ec))
@@ -76,7 +76,7 @@ Status ProjectFile::keepUnreadBranches(const fs::path& saving,
     return okStatus();
 }
 
-Status ProjectFile::publishKeeps(const fs::path& saving, std::vector<schema::Warning>* warnings) {
+Status FileOnDisk::publishKeeps(const fs::path& saving, std::vector<schema::Warning>* warnings) {
     while (!keeps.empty()) {
         const Keep& keep = keeps.front();
         auto bytes =
@@ -161,7 +161,7 @@ void ProjectFile::moveJournals(const fs::path& from, const fs::path& to,
     journals = std::move(kept);
 }
 
-Status ProjectFile::copyMedia(const fs::path& from, const fs::path& to) {
+Status FileOnDisk::copyMedia(const fs::path& from, const fs::path& to) {
     std::vector<fs::path> made;
     Status copied = detail::copyFolder(from, to, &made);
     for (const fs::path& file : made)

@@ -31,14 +31,14 @@ using model::Id;
 
 // --- project files ----------------------------------------------------------------------
 
-Status EngineApp::replaceProject(model::Session session, fs::path path,
+Status EngineApp::replaceProject(model::Session session, FileOnDisk file,
                                  const std::function<Status()>& prepare,
                                  std::vector<schema::Warning>* warnings) {
-    return replaceProject(model::VersionStore(std::move(session)), std::move(path), prepare,
+    return replaceProject(model::VersionStore(std::move(session)), std::move(file), prepare,
                           warnings);
 }
 
-Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
+Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
                                  const std::function<Status()>& prepare,
                                  std::vector<schema::Warning>* warnings) {
     // A recording that cannot be saved keeps the project open. From there on the old project goes
@@ -67,7 +67,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     failures_.clear();
     renders_.clear();
     // The project's copies of the user's modules (ADR-0062), or none.
-    const fs::path moduleFolder = projectModuleDir(path);
+    const fs::path moduleFolder = projectModuleDir(file.path);
     std::vector<std::string> skipped;
     modules_ = detail::loadProjectModules(modules_, moduleFolder, &skipped);
     if (warnings && !skipped.empty()) {
@@ -94,15 +94,14 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     observedFx_ = {};
     pool_ = plugins_.makePool();
     pool_->racks().setCatalog(modules_);
-    nameProjectScripts(path, store.head()->project->mediaDir, warnings);
+    nameProjectScripts(file.path, store.head()->project->mediaDir, warnings);
     edits_.clear();
     clearScripts_ = scripts_->active();
     if (!clearScripts_) scripts_->clear();
     history_.replace(std::move(store));
     // A saved project's journals stay on disk, offered on its next open; an unsaved one's went with
     // its folder above (ADR-0078, ADR-0080).
-    *file_ = ProjectFile{.path = std::move(path), .heads = versions().heads()};
-    file_->noteOpened();
+    *file_ = ProjectFile{std::move(file), versions().heads(), {}};
     written_ = {file_->heads, serviceClockMs()};
     const Status prepared = prepare ? prepare() : Status{};
     if (file_->path.empty()) scratchSession_->hold();  // an unsaved project's folder is this run's
@@ -336,14 +335,14 @@ Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warn
                              why.path.empty() ? "/branches" : why.path});
     }
     const auto current = opened->store.head();
-    const bool dropped = opened->branchesDropped.has_value();
-    const auto through = opened->autosavedThrough;
-    SUPPLE_TRY(replaceProject(std::move(opened->store), path, {}, warnings));
+    FileOnDisk file;
+    file.path = path;
+    file.through = opened->autosavedThrough;
+    file.noteOpened();
+    if (opened->branchesDropped) file.branchesUnread = path;
+    SUPPLE_TRY(replaceProject(std::move(opened->store), std::move(file), {}, warnings));
     // The plug-ins it names can be scripts beside it, found from here on.
     if (warnings) warnParamLinks(*current, plugins_, fx_, *warnings);
-    file_->through = through;
-    if (file_->opened) file_->opened->through = through;
-    if (dropped) file_->branchesUnread = path;
     return okStatus();
 }
 

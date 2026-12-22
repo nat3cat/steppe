@@ -16,10 +16,10 @@ namespace supple::engine {
 // opened, listed or recovered, checks its steps with this.
 Status replayableStep(const model::Invocation& step);
 
-// The open project's file and what this run still owes it. A new project starts with a new one.
-struct ProjectFile {
-    std::filesystem::path path;        // empty while unsaved
-    model::VersionStore::Heads heads;  // the versions it holds
+// The open project's file as it is on the disk, and what this run still owes it. None of it depends
+// on the versions that are open: recovering an autosave over the project keeps it whole.
+struct FileOnDisk {
+    std::filesystem::path path;  // empty while unsaved
     // Its autosaved_through: an autosave numbered above it is newer than the file (ADR-0078).
     // Absent for a file without one, whose autosaves go by file time.
     std::optional<std::uint64_t> through;
@@ -52,6 +52,18 @@ struct ProjectFile {
     Status publishKeeps(const std::filesystem::path& saving,
                         std::vector<schema::Warning>* warnings);
 
+    // What a save as copied into another media folder, until its file is published: when that
+    // fails, a retry finds these already there, yet they are still this project's copies.
+    std::vector<std::filesystem::path> unpublishedCopies;
+    // Gives a save into another folder its own copy of the media; the old file keeps its own.
+    Status copyMedia(const std::filesystem::path& from, const std::filesystem::path& to);
+};
+
+// With what ties the open versions to that file. Another project starts with a new one, and so does
+// an autosave opened over it.
+struct ProjectFile : FileOnDisk {
+    model::VersionStore::Heads heads;  // the versions it holds
+
     // Audio/MIDI journals (ADR-0080/0082) of takes committed in this project and not yet in a saved
     // file or autosave: not leftovers; deleted once one is.
     std::vector<std::filesystem::path> journals;
@@ -64,12 +76,6 @@ struct ProjectFile {
     // file is this save's, and is no longer this project's otherwise.
     void moveJournals(const std::filesystem::path& from, const std::filesystem::path& to,
                       const std::function<bool(const std::filesystem::path& moved)>& came);
-
-    // What a save as copied into another media folder, until its file is published: when that
-    // fails, a retry finds these already there, yet they are still this project's copies.
-    std::vector<std::filesystem::path> unpublishedCopies;
-    // Gives a save into another folder its own copy of the media; the old file keeps its own.
-    Status copyMedia(const std::filesystem::path& from, const std::filesystem::path& to);
 };
 
 // Whether two spellings name one file, as the file system says: through `.`, links or a

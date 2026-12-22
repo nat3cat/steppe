@@ -132,22 +132,20 @@ Result<SessionRecovery> EngineApp::recoverAutosave(const std::string& name) {
     }
     // Kept before anything is replaced: without the copies, the first save would delete the only
     // source of what this cannot restore.
-    auto kept = keepForFirstSave(folder, found.keep, "/autosave");
+    auto kept = keepForFirstSave(folder, found.keep, file_->keeps, "/autosave");
     if (!kept) return std::move(kept).error();
-    // The file is unchanged: what it holds, and how it was opened, stay.
-    const ProjectFile before = *file_;
+    // The file is as it was, whatever versions are open: all this run knows and owes of it stays.
+    FileOnDisk file = *file_;
+    file.keeps.insert(file.keeps.end(), kept->begin(), kept->end());
     std::vector<schema::Warning> replaced;
-    if (Status st = replaceProject(std::move(*found.store), before.path, {}, &replaced); !st) {
+    if (Status st = replaceProject(std::move(*found.store), std::move(file), {}, &replaced); !st) {
         std::error_code ec;
         for (const auto& k : *kept) fs::remove(k.copy, ec);
         return std::move(st).error();
     }
-    file_->through = before.through;
-    file_->opened = before.opened;
     // The recovered heads came from another file, though their version numbers may coincide with
     // the last save's.
     file_->heads = {};
-    file_->keeps = std::move(*kept);
     for (auto& w : replaced) out.warnings.push_back({w.code, w.message, w.path, "", "", ""});
     out.autosave = std::move(found.name);
     return out;
@@ -201,11 +199,13 @@ Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
     }
     // Kept before anything is replaced: without the copies, the first save
     // would delete the only source of what this cannot restore.
-    auto kept = keepForFirstSave(*folder, found.keep, "/session");
+    auto kept = keepForFirstSave(*folder, found.keep, {}, "/session");
     if (!kept) return std::move(kept).error();
+    FileOnDisk unsaved;
+    unsaved.keeps = *kept;
     std::vector<schema::Warning> replaced;
     Status replacing = (replaceProject(
-        std::move(*store), {},
+        std::move(*store), std::move(unsaved),
         [&]() -> Status {
             // The left-behind folder becomes this run's: its media resolve
             // there, autosaves continue its numbering.
@@ -218,7 +218,6 @@ Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
         for (const auto& k : *kept) fs::remove(k.copy, removeError);
         return std::move(replacing).error();
     }
-    file_->keeps = std::move(*kept);
     for (auto& w : replaced) out.warnings.push_back({w.code, w.message, w.path, "", "", ""});
     if (std::error_code ec;
         fs::exists(recordDir(), ec) && !detail::resolvedInside(*folder, recordDir()))

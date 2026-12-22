@@ -40,8 +40,9 @@ RecoveredAutosave readForRecovery(const std::filesystem::path& folder,
                                   const std::string& path, PluginSuspects& crashed,
                                   std::vector<RecordingWarning>& warnings);
 // Copies each into `folder` out of the autosave rotation, all or none ("recover.keep" at `path`):
-// before a recovery replaces anything, as the first save deletes the autosaves.
-Result<std::vector<ProjectFile::Keep>> keepForFirstSave(const std::filesystem::path& folder,
-                                                        const std::vector<RawAutosave>& raw,
-                                                        const std::string& path);
+// before a recovery replaces anything, as the first save deletes the autosaves. Not again what is
+// among `already`, from an earlier recovery.
+Result<std::vector<ProjectFile::Keep>> keepForFirstSave(
+    const std::filesystem::path& folder, const std::vector<RawAutosave>& raw,
+    const std::vector<ProjectFile::Keep>& already, const std::string& path);
 }  // namespace supple::engine

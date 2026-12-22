@@ -440,7 +440,8 @@ Recovering one takes its newest autosave that can be read, puts recordings back 
 - **Nothing changes until it is sure to work.** If nothing can be recovered, the open project and every file stay as
   they are.
 - **What could not be restored is kept.** An unreadable autosave, or one whose branches did not open, is copied aside
-  first, and the next save puts it beside the project.
+  first, and the next save puts it beside the project. What is owed to the project's own file stays owed: if its
+  branches did not open, that save still copies it first.
 - **Only ordinary files inside the folder are opened**, with links followed to where they end. A path that leads out,
   a pipe or a device is refused and left alone. Someone else may have made the folder.
 

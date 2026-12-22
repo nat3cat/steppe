@@ -63,6 +63,7 @@ struct RackClip;
 class PlanMedia;
 struct Placement;
 class PluginSuspects;
+struct FileOnDisk;
 struct ProjectFile;
 class RecordingHashes;
 class ScratchSession;
@@ -536,12 +537,13 @@ class EngineApp : public cmd::Host,
     void autosave();
     Status writeAutosave();
 
-    // `prepare` runs once the new project is in place, before the engine
-    // starts on it (a template's media copied into its folder).
-    Status replaceProject(model::Session session, std::filesystem::path path,
+    // `file` is the new project's, or none yet. `prepare` runs once the new
+    // project is in place, before the engine starts on it (a template's media
+    // copied into its folder).
+    Status replaceProject(model::Session session, FileOnDisk file,
                           const std::function<Status()>& prepare = {},
                           std::vector<schema::Warning>* warnings = nullptr);
-    Status replaceProject(model::VersionStore store, std::filesystem::path path,
+    Status replaceProject(model::VersionStore store, FileOnDisk file,
                           const std::function<Status()>& prepare = {},
                           std::vector<schema::Warning>* warnings = nullptr);
     bool copyImports_ = false;

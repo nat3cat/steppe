@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "app/autosave_recovery.h"
+#include <algorithm>
 #include <span>
 #include <utility>
 #include "app/autosaves.h"
 #include "app/plugin_suspects.h"
+#include "media_files.h"
 
 namespace supple::engine {
 namespace fs = std::filesystem;
@@ -79,11 +81,18 @@ RecoveredAutosave readForRecovery(const fs::path& folder, const std::vector<fs::
     return out;
 }
 
-Result<std::vector<ProjectFile::Keep>> keepForFirstSave(const fs::path& folder,
-                                                        const std::vector<RawAutosave>& raw,
-                                                        const std::string& path) {
+Result<std::vector<ProjectFile::Keep>> keepForFirstSave(
+    const fs::path& folder, const std::vector<RawAutosave>& raw,
+    const std::vector<ProjectFile::Keep>& already, const std::string& path) {
     std::vector<ProjectFile::Keep> kept;
     for (const RawAutosave& autosave : raw) {
+        if (std::any_of(already.begin(), already.end(), [&](const ProjectFile::Keep& keep) {
+                if (keep.kind != autosave.kind) return false;
+                const auto text = detail::readRecoveryText(keep.copy.parent_path(), keep.copy,
+                                                           std::size_t(1) << 30);
+                return text && *text == autosave.bytes;
+            }))
+            continue;
         const auto copy =
             writeCopy(folder, autosave.name + autosave.kind, ".keep",
                       std::span(reinterpret_cast<const std::uint8_t*>(autosave.bytes.data()),
