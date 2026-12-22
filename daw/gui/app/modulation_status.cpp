@@ -5,15 +5,10 @@
 #include <utility>
 
 namespace supple::gui {
-namespace {
-
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
-}  // namespace
 
 std::map<model::Id, std::string> inertRoutes(cmd::Dispatcher& dispatcher) {
     std::map<model::Id, std::string> out;
-    auto r = dispatcher.execute({"modulation.list", json::Value::object(), kOrigin});
+    auto r = dispatcher.execute({"modulation.list", json::Value::object(), cmd::Origin::gui()});
     if (!r) return out;
     const json::Value* list = r->find("modulations");
     if (!list || !list->isArray()) return out;

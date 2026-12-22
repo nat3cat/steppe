@@ -25,7 +25,6 @@ using gui::test::ids;
 using gui::test::texts;
 
 namespace {
-const cmd::Origin kSendUi{cmd::Origin::Type::Ui, "gui", {}};
 using Pointer = ui::PointerEvent::Type;
 
 struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {
@@ -76,7 +75,7 @@ struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::te
         std::filesystem::remove_all(dir);
     }
     json::Value exec(const std::string& command, json::Value args = json::Value::object()) {
-        auto r = dispatcher->execute({command, std::move(args), kSendUi});
+        auto r = dispatcher->execute({command, std::move(args), gui::test::kUser});
         INFO((r ? std::string() : r.error().toString()));
         REQUIRE(r);
         return *r;

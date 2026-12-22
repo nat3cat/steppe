@@ -73,8 +73,7 @@ std::optional<views::EnvScale> PluginScales::operator()(const model::Envelope& e
     if (it == cache_.end() || it->second.first != plugin) {
         std::shared_ptr<const params::DescribedParam> found;
         auto args = json::Value::object({{"fx", env.target.object.str()}, {"full", true}});
-        auto described = dispatcher_.execute(
-            {"fx.describe", std::move(args), {cmd::Origin::Type::Ui, "gui", {}}});
+        auto described = dispatcher_.execute({"fx.describe", std::move(args), cmd::Origin::gui()});
         // A semantic plug-in describes its parameters by key; another (a
         // VST3, an unmarked CLAP) as a list whose ids are the envelope's
         // param ("1").

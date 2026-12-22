@@ -24,7 +24,8 @@
 using namespace supple;
 
 namespace {
-const cmd::Origin kRulerUi{cmd::Origin::Type::Ui, "gui", {}};
+
+using gui::test::kUser;
 using Pointer = ui::PointerEvent::Type;
 
 struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {
@@ -55,8 +56,7 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::te
         root->setContent(std::move(arrange));
         view->setRulerCallbacks({[this](const std::string& command, json::Value args) {
                                      ran.push_back(command);
-                                     return dispatcher->execute(
-                                         {command, std::move(args), kRulerUi});
+                                     return dispatcher->execute({command, std::move(args), kUser});
                                  },
                                  [this](const Error& error) { errors.push_back(error); }});
         actions->addUi("ui.marker.add", "Marker: add at playhead", [this] { view->addMarker(); });
@@ -88,12 +88,11 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::te
         root->frame(false);
     }
     void exec(const std::string& command, json::Value args) {
-        REQUIRE(dispatcher->execute({command, std::move(args), kRulerUi}));
+        REQUIRE(dispatcher->execute({command, std::move(args), kUser}));
         sync();
     }
     std::size_t history() {
-        auto r =
-            requireValue(dispatcher->execute({"history.list", json::Value::object(), kRulerUi}));
+        auto r = requireValue(dispatcher->execute({"history.list", json::Value::object(), kUser}));
         return r.find("versions")->size();
     }
     float markerY() const {
@@ -197,8 +196,7 @@ TEST_CASE("ruler: loop selection, seek, edges, body and cancellation are transpo
     f.drag(f.at(9), f.at(11.13), {.mods = ui::kShift});
     CHECK(f.app->transport().loop().end == doctest::Approx(5.565));
     f.click(f.at(12.13));
-    auto t =
-        requireValue(f.dispatcher->execute({"transport.get", json::Value::object(), kRulerUi}));
+    auto t = requireValue(f.dispatcher->execute({"transport.get", json::Value::object(), kUser}));
     CHECK(t.find("seconds")->asDouble() == doctest::Approx(6.065));
     const auto count = f.ran.size();
     f.pointer(Pointer::Down, f.at(15));

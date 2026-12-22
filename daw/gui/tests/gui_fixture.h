@@ -144,7 +144,7 @@ struct EngineStop {
 // (EngineApp::attachCommands), as the app's do.
 enum class Attach : bool { No, Yes };
 
-inline const cmd::Origin kUser{cmd::Origin::Type::Ui, "gui", {}};
+inline const cmd::Origin kUser = cmd::Origin::gui();
 
 struct TestEngine {
     std::unique_ptr<engine::DummyBackend> manualBackend;  // outlives the app

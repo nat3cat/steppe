@@ -54,7 +54,8 @@ using gui::test::ids;
 using gui::test::texts;
 
 namespace {
-const cmd::Origin kLauncherUi{cmd::Origin::Type::Ui, "gui", {}};
+
+using gui::test::kUser;
 using Pointer = ui::PointerEvent::Type;
 // Geometry is in floats; doctest compares in doubles.
 template <typename T>
@@ -93,7 +94,7 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui:
             {[this](const std::string& command, json::Value args) {
                  ran.push_back(command);
                  sent.push_back(args);
-                 return dispatcher->execute({command, std::move(args), kLauncherUi});
+                 return dispatcher->execute({command, std::move(args), kUser});
              },
              [this](const Error& error) { errors.push_back(error); },
              [this](model::Id clip) { opened.push_back(clip); },
@@ -159,8 +160,8 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui:
             else
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        auto state = dispatcher->execute({"launch.state", json::Value::object(), kLauncherUi});
-        auto transport = dispatcher->execute({"transport.get", json::Value::object(), kLauncherUi});
+        auto state = dispatcher->execute({"launch.state", json::Value::object(), kUser});
+        auto transport = dispatcher->execute({"transport.get", json::Value::object(), kUser});
         MESSAGE(
             what << ": " << why << "\n  launch.state "
                  << (state ? json::writeCompact(*state) : state.error().toString())

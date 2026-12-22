@@ -43,7 +43,7 @@ using namespace supple;
 
 namespace {
 
-const cmd::Origin kUi{cmd::Origin::Type::Ui, "gui", {}};
+using gui::test::kUser;
 
 struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {
     std::filesystem::path dir;
@@ -151,7 +151,7 @@ TEST_CASE("arrange gestures: copy validates the unselected anchor's destination"
                                json::parse(R"({"track":")" + f.item(anchor).track.str() +
                                            R"(","param":"volume","points":[]})")
                                    .value(),
-                               kUi});
+                               kUser});
     REQUIRE(env);
     f.sync();
     g.setSelection({selected});
@@ -181,7 +181,7 @@ TEST_CASE(
     for (std::size_t row : {5u, 4u}) {
         const auto track = f.view->trackLayout().rows()[row].track;
         REQUIRE(f.dispatcher->execute(
-            {"track.remove", json::parse(R"({"track":")" + track.str() + R"("})").value(), kUi}));
+            {"track.remove", json::parse(R"({"track":")" + track.str() + R"("})").value(), kUser}));
     }
     f.sync();
     const auto count = f.app->head().items.size();
@@ -278,7 +278,8 @@ TEST_CASE("arrange gestures: select, move (snapped, free, across tracks), trim, 
 
     // A locked item does not move.
     REQUIRE(f.dispatcher->execute(
-        {"item.set", json::parse(R"({"item":")" + b.str() + R"(","locked":true})").value(), kUi}));
+        {"item.set", json::parse(R"({"item":")" + b.str() + R"(","locked":true})").value(),
+         kUser}));
     f.sync();
     const ui::Rect rlk = f.rectOf(b);
     const double posB = f.item(b).position;
@@ -379,7 +380,7 @@ TEST_CASE("automation lanes: shown under their strip, points added, moved and de
     views::TcpCallbacks cb;
     cb.commit = [&](std::string_view command, json::Value args, std::string) {
         committed.emplace_back(std::string(command), args);
-        REQUIRE(f.dispatcher->execute({std::string(command), std::move(args), kUi}));
+        REQUIRE(f.dispatcher->execute({std::string(command), std::move(args), kUser}));
     };
     f.view->setTcpCallbacks(std::move(cb));
     const model::Id track = f.view->trackLayout().rows()[0].track;
@@ -389,7 +390,7 @@ TEST_CASE("automation lanes: shown under their strip, points added, moved and de
              R"({"track":")" + track.str() +
              R"(","param":"volume","points":[{"beat":0,"value":0},{"beat":16,"value":-12}]})")
              .value(),
-         kUi}));
+         kUser}));
     const model::Id env = *model::Id::parse(added["env"].asString());
     f.sync();
     // The lane is the row right under its strip, shorter, with no items on it.
@@ -447,7 +448,7 @@ TEST_CASE("automation lanes: draw from a snapped position, edit and detach the c
     auto add = requireValue(f.dispatcher->execute(
         {"env.add",
          json::Value::object({{"track", track.str()}, {"param", "volume"}, {"points", values}}),
-         kUi}));
+         kUser}));
     const auto env = *model::Id::parse(add["env"].asString());
     std::optional<model::Id> target;
     double at = -1;
@@ -483,7 +484,7 @@ TEST_CASE("automation lanes: draw from a snapped position, edit and detach the c
                               {"position", at},
                               {"length", 4},
                               {"source", "curve(0,0) curve(2,-8) curve(4,0)"}}),
-         kUi}));
+         kUser}));
     const auto id = *model::Id::parse(made["automation_item"].asString());
     f.sync();
     choose(6, "Edit music code…");
@@ -494,7 +495,7 @@ TEST_CASE("automation lanes: draw from a snapped position, edit and detach the c
     REQUIRE(f.steps() == before + 1);
     CHECK_FALSE(f.app->head().autoItems.find(id)->music);
     CHECK(f.app->head().autoItems.find(id)->points == points);
-    requireValue(f.dispatcher->execute({"history.undo", json::Value::object(), kUi}));
+    requireValue(f.dispatcher->execute({"history.undo", json::Value::object(), kUser}));
     CHECK(f.app->head().autoItems.find(id)->music);
 }
 
@@ -507,7 +508,7 @@ TEST_CASE("automation lanes: items inserted, edited inside, moved, resized, pool
          json::parse(R"({"track":")" + track.str() +
                      R"(","param":"volume","points":[{"beat":0,"value":0},{"beat":32,"value":0}]})")
              .value(),
-         kUi}));
+         kUser}));
     const model::Id env = *model::Id::parse(added["env"].asString());
     f.sync();
     const auto lane = f.view->trackLayout().indexOfEnv(env);
@@ -593,8 +594,9 @@ TEST_CASE("automation lanes: items inserted, edited inside, moved, resized, pool
     f.pointer(ui::PointerEvent::Type::Down, point);
     f.pointer(ui::PointerEvent::Type::Move, {point.x, point.y - 3});
     REQUIRE(f.view->gestures().dragInfo().autoItem == remaining);
-    REQUIRE(f.dispatcher->execute(
-        {"autoitem.remove", json::parse(R"({"item":")" + remaining.str() + R"("})").value(), kUi}));
+    REQUIRE(f.dispatcher->execute({"autoitem.remove",
+                                   json::parse(R"({"item":")" + remaining.str() + R"("})").value(),
+                                   kUser}));
     f.sync();
     const auto underlying = f.app->head().envelopes.find(env)->points;
     const auto version = f.app->head().version;
@@ -699,7 +701,7 @@ TEST_CASE("arrange gestures: a generated release rings under the next score's do
     Fixture f;
     if (!f.ok) return;
     auto command = [&](const char* name, json::Value args) {
-        return requireValue(f.dispatcher->execute({name, std::move(args), kUi}));
+        return requireValue(f.dispatcher->execute({name, std::move(args), kUser}));
     };
     auto track =
         command("track.add", json::Value::object({{"index", 0}, {"name", "Tines"}}))["track"]
@@ -797,7 +799,7 @@ TEST_CASE("arrange gestures: cut edges of a score crossfade across a split") {
     Fixture f;
     if (!f.ok) return;
     auto run = [&](const char* name, json::Value args) {
-        return requireValue(f.dispatcher->execute({name, std::move(args), kUi}));
+        return requireValue(f.dispatcher->execute({name, std::move(args), kUser}));
     };
     auto track =
         run("track.add", json::Value::object({{"index", 0}, {"name", "Long note"}}))["track"]
@@ -838,7 +840,8 @@ TEST_CASE("arrange gestures: cut edges of a score crossfade across a split") {
 TEST_CASE("automation lanes: a plugin parameter's lane uses the plugin's range and curve") {
     Fixture f;
     if (!f.ok) return;
-    auto listed = requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUi}));
+    auto listed =
+        requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUser}));
     // A stock effect with a continuous semantic parameter (partial builds have none).
     std::string fxId, key;
     std::shared_ptr<params::DescribedParam> spec;
@@ -850,11 +853,11 @@ TEST_CASE("automation lanes: a plugin parameter's lane uses the plugin's range a
                                    json::parse(R"({"track":")" + track.str() + R"(","plugin":")" +
                                                p.find("id")->asString() + R"("})")
                                        .value(),
-                                   kUi});
+                                   kUser});
         if (!added) continue;
         const std::string id = (*added)["fx"].asString();
         auto described = f.dispatcher->execute(
-            {"fx.describe", json::parse(R"({"fx":")" + id + R"(","full":true})").value(), kUi});
+            {"fx.describe", json::parse(R"({"fx":")" + id + R"(","full":true})").value(), kUser});
         if (described)
             if (const json::Value* ps = described->find("params"); ps && ps->isObject())
                 for (const auto& m : ps->asObject()) {
@@ -880,7 +883,7 @@ TEST_CASE("automation lanes: a plugin parameter's lane uses the plugin's range a
                      R"(","points":[{"beat":0,"value":)" + std::to_string(spec->spec.def) +
                      R"(},{"beat":16,"value":)" + std::to_string(high) + "}]}")
              .value(),
-         kUi}));
+         kUser}));
     const model::Id env = *model::Id::parse(added["env"].asString());
     // Without the app's scale source the lane is not shown; with it, it is.
     f.sync();
@@ -890,7 +893,8 @@ TEST_CASE("automation lanes: a plugin parameter's lane uses the plugin's range a
         return (*scales)(e);
     };
     (void)f.dispatcher->execute(
-        {"env.set", json::parse(R"({"env":")" + env.str() + R"(","visible":true})").value(), kUi});
+        {"env.set", json::parse(R"({"env":")" + env.str() + R"(","visible":true})").value(),
+         kUser});
     f.sync();
     const auto lane = f.view->trackLayout().indexOfEnv(env);
     REQUIRE(lane);
@@ -959,7 +963,7 @@ TEST_CASE("TCP: a chain with a modulated plug-in marks its fx as the mixer does"
     Fixture f;
     if (!f.ok) return;
     auto run = [&](const char* command, const std::string& args) {
-        return f.dispatcher->execute({command, json::parse(args).value(), kUi});
+        return f.dispatcher->execute({command, json::parse(args).value(), kUser});
     };
     const model::Id track = f.item(f.itemOnRow(0)).track;
     auto added = run("fx.add", R"({"track":")" + track.str() + R"(","plugin":"Hickory"})");
@@ -1010,7 +1014,7 @@ TEST_CASE(
     Fixture f;
     if (!f.ok) return;
     auto run = [&](const char* command, const std::string& args) {
-        auto r = f.dispatcher->execute({command, json::parse(args).value(), kUi});
+        auto r = f.dispatcher->execute({command, json::parse(args).value(), kUser});
         INFO((r ? std::string() : r.error().toString()));
         return r;
     };
@@ -1114,7 +1118,7 @@ TEST_CASE(
     views::TcpCallbacks cb;
     cb.modulationSource = [&](const model::EnvTarget& t, const ui::Rect&) { asked.push_back(t); };
     cb.commit = [&](std::string_view command, json::Value args, std::string) {
-        REQUIRE(f.dispatcher->execute({std::string(command), std::move(args), kUi}));
+        REQUIRE(f.dispatcher->execute({std::string(command), std::move(args), kUser}));
     };
     f.view->setTcpCallbacks(std::move(cb));
     f.root->click(control(modOnly, "mod")->id());
@@ -1134,7 +1138,7 @@ TEST_CASE("automation lanes: twin lanes' titles say their chain place or their i
     Fixture f;
     if (!f.ok) return;
     auto run = [&](const char* command, const std::string& args) {
-        return f.dispatcher->execute({command, json::parse(args).value(), kUi});
+        return f.dispatcher->execute({command, json::parse(args).value(), kUser});
     };
     const model::Id first = f.itemOnRow(0);
     const model::Id track = f.item(first).track;
@@ -1192,7 +1196,8 @@ TEST_CASE("automation lanes: twin lanes' titles say their chain place or their i
 TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item's track") {
     Fixture f;
     if (!f.ok) return;
-    auto listed = requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUi}));
+    auto listed =
+        requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUser}));
     const model::Id item = f.itemOnRow(0);
     const model::Id track = f.item(item).track;
     const model::Id take = *f.item(item).activeTake;
@@ -1206,11 +1211,11 @@ TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item
                                    json::parse(R"({"take":")" + take.str() + R"(","plugin":")" +
                                                p.find("id")->asString() + R"("})")
                                        .value(),
-                                   kUi});
+                                   kUser});
         if (!added) continue;
         const std::string id = (*added)["fx"].asString();
         auto described = f.dispatcher->execute(
-            {"fx.describe", json::parse(R"({"fx":")" + id + R"(","full":true})").value(), kUi});
+            {"fx.describe", json::parse(R"({"fx":")" + id + R"(","full":true})").value(), kUser});
         if (described)
             if (const json::Value* ps = described->find("params"); ps && ps->isObject())
                 for (const auto& m : ps->asObject()) {
@@ -1241,10 +1246,11 @@ TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item
                      R"(","points":[{"beat":0,"value":)" + std::to_string(spec->spec.def) +
                      R"(},{"beat":16,"value":)" + std::to_string(high) + "}]}")
              .value(),
-         kUi}));
+         kUser}));
     const model::Id env = *model::Id::parse(added["env"].asString());
     (void)f.dispatcher->execute(
-        {"env.set", json::parse(R"({"env":")" + env.str() + R"(","visible":true})").value(), kUi});
+        {"env.set", json::parse(R"({"env":")" + env.str() + R"(","visible":true})").value(),
+         kUser});
     f.sync();
     // Visible, it has a lane under the item's track, as a track effect's has.
     auto lane = f.view->trackLayout().indexOfEnv(env);
@@ -1291,13 +1297,13 @@ TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item
     auto second = requireValue(f.dispatcher->execute(
         {"take.add",
          json::parse(R"({"item":")" + item.str() + R"(","from":")" + take.str() + R"("})").value(),
-         kUi}));
+         kUser}));
     const std::string secondTake = second["id"].asString();
     auto activate = [&](const std::string& which) {
         auto r = f.dispatcher->execute(
             {"take.activate",
              json::parse(R"({"item":")" + item.str() + R"(","take":")" + which + R"("})").value(),
-             kUi});
+             kUser});
         REQUIRE(r);
         f.sync();
         paint();
@@ -1348,7 +1354,7 @@ TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item
         {"item.move",
          json::parse(R"({"item":")" + item.str() + R"(","track":")" + other.str() + R"("})")
              .value(),
-         kUi});
+         kUser});
     REQUIRE(moved);
     f.sync();
     lane = f.view->trackLayout().indexOfEnv(env);
@@ -1531,8 +1537,8 @@ TEST_CASE("take comping: a click hears a take, a swipe comps with take.comp as a
     CHECK(pieces[2]->fadeOut.length == doctest::Approx(0.75));
     // The same call from an agent gives the same items.
     const std::string byGui = trackJson(f, track);
-    REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUi}));
-    REQUIRE(f.dispatcher->execute({"take.comp", swipe, kUi}));
+    REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUser}));
+    REQUIRE(f.dispatcher->execute({"take.comp", swipe, kUser}));
     f.sync();
     CHECK(trackJson(f, track) == byGui);
 
@@ -1542,7 +1548,7 @@ TEST_CASE("take comping: a click hears a take, a swipe comps with take.comp as a
     json::Value set = swipe;
     set["crossfade"] = 0.05;
     set["crossfade_shape"] = "linear";
-    REQUIRE(f.dispatcher->execute({"take.comp", set, kUi}));
+    REQUIRE(f.dispatcher->execute({"take.comp", set, kUser}));
     f.sync();
     pieces = piecesOf(f, track);
     REQUIRE(pieces.size() == 3);
@@ -1600,7 +1606,7 @@ TEST_CASE("a comp's seam: found and hit where the take changes, dragged with tak
                                      {"index", static_cast<std::int64_t>(1 - heard)}});
     args["spans"] = json::Value::array();
     args["spans"].push_back(span);
-    REQUIRE(f.dispatcher->execute({"take.comp", args, kUi}));
+    REQUIRE(f.dispatcher->execute({"take.comp", args, kUser}));
     f.sync();
     (void)s0;
     const std::size_t row = *f.view->trackLayout().indexOf(track);
@@ -1721,7 +1727,7 @@ TEST_CASE("a seam dragged against the next one: the comp is still one comp from 
     Fixture f;
     if (!f.ok) return;
     REQUIRE(f.dispatcher->execute(
-        {"tempo.set", json::parse(R"({"points":[{"beat":0,"bpm":125}]})").value(), kUi}));
+        {"tempo.set", json::parse(R"({"points":[{"beat":0,"bpm":125}]})").value(), kUser}));
     f.sync();
     auto [it, heard] = twoTakeItem(f);
     const model::Id track = f.item(it).track;
@@ -1732,7 +1738,7 @@ TEST_CASE("a seam dragged against the next one: the comp is still one comp from 
                                      {"index", static_cast<std::int64_t>(1 - heard)}});
     args["spans"] = json::Value::array();
     args["spans"].push_back(span);
-    REQUIRE(f.dispatcher->execute({"take.comp", args, kUi}));
+    REQUIRE(f.dispatcher->execute({"take.comp", args, kUser}));
     f.sync();
     const std::size_t row = *f.view->trackLayout().indexOf(track);
     const auto seams = f.view->lanes().compSeams(row);
@@ -1807,7 +1813,7 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
                                  {"index", static_cast<std::int64_t>(k % 2 == 0 ? heard : other)}});
         args["spans"].push_back(span);
     }
-    REQUIRE(f.dispatcher->execute({"take.comp", args, kUi}));
+    REQUIRE(f.dispatcher->execute({"take.comp", args, kUser}));
     f.sync();
     auto ids = [&] {
         std::vector<model::Id> out;
@@ -1823,12 +1829,12 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
                                    json::parse(R"({"item":")" + pieces[0].str() +
                                                R"(","fade_out":0.01,"fade_out_shape":"linear"})")
                                        .value(),
-                                   kUi}));
+                                   kUser}));
     REQUIRE(f.dispatcher->execute({"item.set",
                                    json::parse(R"({"item":")" + pieces[1].str() +
                                                R"(","fade_in":0.01,"fade_in_shape":"linear"})")
                                        .value(),
-                                   kUi}));
+                                   kUser}));
     f.sync();
     // The two pieces beside it, item and takes, as stored.
     auto stored = [&](model::Id id) {
@@ -1844,7 +1850,7 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
     auto handSet = [&] {
         auto got = requireValue(f.dispatcher->execute(
             {"take.comp.get", json::parse(R"({"item":")" + pieces[0].str() + R"("})").value(),
-             kUi}));
+             kUser}));
         CHECK_FALSE(got.find("uniform")->asBool());
         const json::Value* differing = got.find("differing_seams");
         REQUIRE(differing);
@@ -1902,7 +1908,7 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
     REQUIRE(sent.size() == 3);
     REQUIRE(sent[2][0].args.find("crossfade"));
     const auto got = requireValue(f.dispatcher->execute(
-        {"take.comp.get", json::parse(R"({"item":")" + pieces[0].str() + R"("})").value(), kUi}));
+        {"take.comp.get", json::parse(R"({"item":")" + pieces[0].str() + R"("})").value(), kUser}));
     CHECK(got.find("uniform")->asBool());
     CHECK(f.item(pieces[0]).fadeOut.shape == model::FadeShape::Cos);
 }
@@ -1921,7 +1927,7 @@ TEST_CASE("a comp piece's take badge switches it with take.comp, joining its nei
                                      {"index", static_cast<std::int64_t>(1 - heard)}});
     args["spans"] = json::Value::array();
     args["spans"].push_back(span);
-    REQUIRE(f.dispatcher->execute({"take.comp", args, kUi}));
+    REQUIRE(f.dispatcher->execute({"take.comp", args, kUser}));
     f.sync();
     auto pieces = piecesOf(f, track);
     REQUIRE(pieces.size() == 3);
@@ -1958,7 +1964,7 @@ TEST_CASE("a swipe on a looped item splits it and switches the middle, with hard
     auto [it, heard] = twoTakeItem(f);
     const model::Id track = f.item(it).track;
     auto loop = json::Value::object({{"item", it.str()}, {"loop", true}});
-    REQUIRE(f.dispatcher->execute({"item.set", loop, kUi}));
+    REQUIRE(f.dispatcher->execute({"item.set", loop, kUser}));
     f.sync();
     auto& sent = recordSteps(f);
     const auto steps = f.steps();
@@ -1996,7 +2002,7 @@ namespace {
 // The lanes' read-back (the shell gives the app's): take.comp.get on the bus.
 void wireCompQuery(Fixture& f) {
     f.view->lanes().compQuery = [&f](const json::Value& args) -> std::optional<json::Value> {
-        auto r = f.dispatcher->execute({"take.comp.get", args, kUi});
+        auto r = f.dispatcher->execute({"take.comp.get", args, kUser});
         if (!r) return std::nullopt;
         return std::move(*r);
     };
@@ -2023,24 +2029,24 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
     // over the same span (the same takes, so take.comp gives both the same
     // crossfades).
     const auto other = requireValue(
-        f.dispatcher->execute({"track.add", json::parse(R"({"name":"Room"})").value(), kUi}));
+        f.dispatcher->execute({"track.add", json::parse(R"({"name":"Room"})").value(), kUser}));
     const model::Id room = *model::Id::parse(other.find("track")->asString());
     auto copy = json::Value::object({{"item", it.str()}, {"to", position + length + 8}});
-    const auto copied = requireValue(f.dispatcher->execute({"item.duplicate", copy, kUi}));
+    const auto copied = requireValue(f.dispatcher->execute({"item.duplicate", copy, kUser}));
     json::Value move = json::Value::object();
     REQUIRE(copied.find("id"));
     move["item"] = copied.find("id")->asString();
     move["track"] = room.str();
     move["position"] = position;
-    REQUIRE(f.dispatcher->execute({"item.move", move, kUi}));
+    REQUIRE(f.dispatcher->execute({"item.move", move, kUser}));
     auto group = json::Value::object({{"name", "Kit"}, {"members", json::Value::array()}});
     group["members"].push_back(track.str());
     group["members"].push_back(room.str());
-    auto made = requireValue(f.dispatcher->execute({"group.add", group, kUi}));
+    auto made = requireValue(f.dispatcher->execute({"group.add", group, kUser}));
     auto links = json::Value::object(
         {{"group", made.find("group")->asString()}, {"links", json::Value::array()}});
     links["links"].push_back("edit");
-    REQUIRE(f.dispatcher->execute({"group.set", links, kUi}));
+    REQUIRE(f.dispatcher->execute({"group.set", links, kUser}));
     f.sync();
     REQUIRE(model::linkedItems(f.app->head(), it).size() == 2);
     auto& sent = recordSteps(f);
@@ -2057,7 +2063,7 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
         const auto roomPieces = piecesOf(f, room);
         REQUIRE(roomPieces.size() == 1);
         CHECK(heardOf(*roomPieces[0]) == 1 - heard);
-        REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUi}));
+        REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUser}));
         f.sync();
     }
     // A swipe: one take.comp, which comps both tracks alike.
@@ -2093,11 +2099,11 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
     // lists it in differing_members), and its seams, only its, are broken.
     auto fade = json::Value::object(
         {{"item", idOf(f, roomPieces[1]).str()}, {"fade_in", 0.3}, {"bypass_groups", true}});
-    REQUIRE(f.dispatcher->execute({"item.set", fade, kUi}));
+    REQUIRE(f.dispatcher->execute({"item.set", fade, kUser}));
     f.sync();
     {
         auto ask = json::Value::object({{"item", it.str()}});
-        const auto back = requireValue(f.dispatcher->execute({"take.comp.get", ask, kUi}));
+        const auto back = requireValue(f.dispatcher->execute({"take.comp.get", ask, kUser}));
         const json::Value* differing = back.find("differing_members");
         REQUIRE(differing);
         REQUIRE(differing->asArray().size() == 1);
@@ -2110,7 +2116,7 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
     }
     auto differing = [&] {
         auto ask = json::Value::object({{"item", it.str()}});
-        const auto back = requireValue(f.dispatcher->execute({"take.comp.get", ask, kUi}));
+        const auto back = requireValue(f.dispatcher->execute({"take.comp.get", ask, kUser}));
         std::vector<std::string> out;
         for (const auto& t : back.find("differing_members")->asArray()) out.push_back(t.asString());
         return out;
@@ -2200,33 +2206,33 @@ Band bandOf(Fixture& f, bool locked) {
     const double position = f.item(it).position, length = f.item(it).length;
     const auto other = requireValue(f.dispatcher->execute(
         {"track.add", json::parse(locked ? R"({"name":"Room"})" : R"({"name":"Bass"})").value(),
-         kUi}));
+         kUser}));
     b.other = *model::Id::parse(other.find("track")->asString());
     if (locked) {
         auto copy = json::Value::object({{"item", it.str()}, {"to", position + length + 8}});
-        const auto copied = requireValue(f.dispatcher->execute({"item.duplicate", copy, kUi}));
+        const auto copied = requireValue(f.dispatcher->execute({"item.duplicate", copy, kUser}));
         b.otherItem = *model::Id::parse(copied.find("id")->asString());
         auto move = json::Value::object(
             {{"item", b.otherItem.str()}, {"track", b.other.str()}, {"position", position}});
-        REQUIRE(f.dispatcher->execute({"item.move", move, kUi}));
+        REQUIRE(f.dispatcher->execute({"item.move", move, kUser}));
         auto lock = json::Value::object({{"item", b.otherItem.str()}, {"locked", true}});
-        REQUIRE(f.dispatcher->execute({"item.set", lock, kUi}));
+        REQUIRE(f.dispatcher->execute({"item.set", lock, kUser}));
     } else {
         auto add = json::Value::object(
             {{"track", b.other.str()}, {"position", position}, {"notation", "1: C2:q r:*"}});
-        auto bass = requireValue(f.dispatcher->execute({"item.add", add, kUi}));
+        auto bass = requireValue(f.dispatcher->execute({"item.add", add, kUser}));
         b.otherItem = *model::Id::parse(bass.find("item")->asString());
         auto len = json::Value::object({{"item", b.otherItem.str()}, {"length", length}});
-        REQUIRE(f.dispatcher->execute({"item.set", len, kUi}));
+        REQUIRE(f.dispatcher->execute({"item.set", len, kUser}));
     }
     auto group = json::Value::object({{"name", "Band"}, {"members", json::Value::array()}});
     group["members"].push_back(b.track.str());
     group["members"].push_back(b.other.str());
-    auto made = requireValue(f.dispatcher->execute({"group.add", group, kUi}));
+    auto made = requireValue(f.dispatcher->execute({"group.add", group, kUser}));
     auto links = json::Value::object(
         {{"group", made.find("group")->asString()}, {"links", json::Value::array()}});
     links["links"].push_back("edit");
-    REQUIRE(f.dispatcher->execute({"group.set", links, kUi}));
+    REQUIRE(f.dispatcher->execute({"group.set", links, kUser}));
     f.sync();
     return b;
 }
@@ -2346,7 +2352,7 @@ TEST_CASE("a comp's warnings go to the status note; the badge wins over a seam b
     args["spans"] = json::Value::array();
     args["spans"].push_back(span);
     args["crossfade"] = 2.0;
-    REQUIRE(f.dispatcher->execute({"take.comp", args, kUi}));
+    REQUIRE(f.dispatcher->execute({"take.comp", args, kUser}));
     f.sync();
     const std::size_t row = *f.view->trackLayout().indexOf(track);
     const auto seams = f.view->lanes().compSeams(row);
@@ -2382,7 +2388,7 @@ model::Id fourTakeItem(Fixture& f) {
     REQUIRE(it);
     for (int k = 0; k < 2; ++k) {
         auto add = json::Value::object({{"item", it->str()}, {"from", f.item(*it).takes[0].str()}});
-        REQUIRE(f.dispatcher->execute({"take.add", std::move(add), kUi}));
+        REQUIRE(f.dispatcher->execute({"take.add", std::move(add), kUser}));
     }
     f.sync();
     REQUIRE(f.item(*it).takes.size() == 4);
@@ -2553,7 +2559,7 @@ TEST_CASE("the Item menu inserts a stretch marker at the cursor and skips MIDI")
         args[std::string(command) == "take.set" ? "take" : "item"] =
             std::string(command) == "take.set" ? take.str() : audio.str();
         args[field] = value;
-        REQUIRE(f.dispatcher->execute({command, args, kUi}));
+        REQUIRE(f.dispatcher->execute({command, args, kUser}));
         f.sync();
         barMenu(f, audio);
         CHECK_FALSE(
@@ -2584,7 +2590,7 @@ TEST_CASE("arrange menu consolidates audio and heals compatible splits with shar
     auto args = json::Value::object({{"item", audio.str()}});
     const auto span = model::itemSpan(f.app->head(), f.item(audio));
     args["at"] = f.app->head().timeMap->beatAt((span.startSec + span.endSec) / 2);
-    auto split = requireValue(f.dispatcher->execute({"item.split", args, kUi}));
+    auto split = requireValue(f.dispatcher->execute({"item.split", args, kUser}));
     const auto right = *model::Id::parse(split.find("right")->asString());
     f.sync();
     f.view->gestures().setSelection({audio, right});
@@ -2624,7 +2630,7 @@ TEST_CASE("arrange menu consolidates audio and heals compatible splits with shar
     args = json::Value::object();
     args["item"] = midi.str();
     args["from"] = f.item(midi).takes.front().str();
-    REQUIRE(f.dispatcher->execute({"take.add", args, kUi}));
+    REQUIRE(f.dispatcher->execute({"take.add", args, kUser}));
     f.sync();
     f.view->gestures().setSelection({midi});
     rightClick(f, onItem(f, midi, f.rectOf(midi).y + f.rectOf(midi).h / 2));
@@ -2752,14 +2758,15 @@ TEST_CASE("the renders act on every selected item; deleting FX empties their tra
     if (!f.ok) return;
     const model::Id audio = f.itemOnRow(0), midi = f.itemOnRow(1, true);
     const model::Id track = f.item(audio).track;
-    auto listed = requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUi}));
+    auto listed =
+        requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUser}));
     for (const json::Value& p : listed["plugins"].asArray())  // an effect, where there is one
         if (!(p.find("instrument") && p.find("instrument")->asBool()) &&
             f.dispatcher->execute({"fx.add",
                                    json::parse(R"({"track":")" + track.str() + R"(","plugin":")" +
                                                p.find("id")->asString() + R"("})")
                                        .value(),
-                                   kUi}))
+                                   kUser}))
             break;
     f.sync();
     f.view->gestures().setSelection({audio, midi});
@@ -2837,7 +2844,7 @@ TEST_CASE("arrange gestures: the menus paste where they open; the menu bar's has
     f.view->trackLayout().setGlobalHeight(60);
     // Two MIDI items four bars apart on a new channel.
     auto exec = [&](const char* command, const char* args) {
-        return requireValue(f.dispatcher->execute({command, json::parse(args).value(), kUi}));
+        return requireValue(f.dispatcher->execute({command, json::parse(args).value(), kUser}));
     };
     const std::string track = exec("track.add", R"({"name":"Keys"})")["track"].asString();
     const std::string add =
@@ -2888,7 +2895,7 @@ TEST_CASE("arrange gestures: the Item menu sets how a MIDI take sounds against t
     if (!f.ok) return;
     auto& g = f.view->gestures();
     auto exec = [&](const std::string& command, const std::string& args) {
-        return requireValue(f.dispatcher->execute({command, json::parse(args).value(), kUi}));
+        return requireValue(f.dispatcher->execute({command, json::parse(args).value(), kUser}));
     };
     const std::string track = exec("track.add", R"({"name":"Keys"})")["track"].asString();
     const model::Id midi = *model::Id::parse(
@@ -3063,7 +3070,7 @@ TEST_CASE("cursors: an item's ends and fade corners, a locked item, a move, a ro
                                        json::parse(R"({"item":")" + a.str() + R"(","locked":)" +
                                                    (on ? "true" : "false") + "}")
                                            .value(),
-                                       kUi}));
+                                       kUser}));
         f.sync();
     };
     lock(true);
@@ -3303,7 +3310,7 @@ TEST_CASE("a press on a frozen track's item selects it, and tells the app so") {
     press(a);
     REQUIRE(told == std::vector<model::Id>{a});
     REQUIRE(f.dispatcher->execute(
-        {"track.freeze", json::Value::object({{"track", f.item(b).track.str()}}), kUi}));
+        {"track.freeze", json::Value::object({{"track", f.item(b).track.str()}}), kUser}));
     f.sync();
     press(b);
     CHECK(g.selection() == std::vector<model::Id>{b});
@@ -3335,7 +3342,7 @@ TEST_CASE("left trim moves every take offset at its own play rate in one undo st
     const auto takes = f.item(*id).takes;
     REQUIRE(f.dispatcher->execute(
         {"take.set", json::parse(R"({"take":")" + takes[1].str() + R"(","playrate":2})").value(),
-         kUi}));
+         kUser}));
     f.sync();
     const auto before = f.app->head();
     const auto span = model::itemSpan(before, f.item(*id));
@@ -3349,7 +3356,7 @@ TEST_CASE("left trim moves every take offset at its own play rate in one undo st
         CHECK(f.app->head().takes.find(take)->startOffset ==
               doctest::Approx(before.takes.find(take)->startOffset +
                               delta * before.takes.find(take)->playrate));
-    REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUi}));
+    REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUser}));
     for (auto take : takes)
         CHECK(f.app->head().takes.find(take)->startOffset == before.takes.find(take)->startOffset);
 }
@@ -3388,12 +3395,12 @@ TEST_CASE("the left edge extends an item before its material; slip goes both way
         // Somewhere with room before it: two bars in, the offset at zero.
         REQUIRE(f.dispatcher->execute(
             {"item.move", json::parse(R"({"item":")" + id.str() + R"(","position":8})").value(),
-             kUi}));
+             kUser}));
         REQUIRE(f.dispatcher->execute(
             {"take.set",
              json::parse(R"({"take":")" + f.item(id).activeTake->str() + R"(","start_offset":0})")
                  .value(),
-             kUi}));
+             kUser}));
         f.sync();
         const auto before = f.app->head();
         const double start = model::itemSpan(before, f.item(id)).startBeat;
@@ -3435,7 +3442,7 @@ TEST_CASE("clipboard channel offsets skip envelope rows and report missing targe
     REQUIRE(f.dispatcher->execute(
         {"env.add",
          json::parse(R"({"track":")" + target.str() + R"(","param":"volume","points":[]})").value(),
-         kUi}));
+         kUser}));
     f.sync();
     REQUIRE(gestures.paste(200, target));
     f.sync();
@@ -3462,9 +3469,9 @@ TEST_CASE("clipboard keeps a discarded redo version available until replaced") {
     const auto copiedVersion = f.app->head().version;
     std::weak_ptr<const model::Session> weak = f.app->versions().pin(copiedVersion);
     g.copySelection();
-    REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUi}));
+    REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUser}));
     REQUIRE(f.dispatcher->execute(
-        {"track.set", json::parse(R"({"track":"tr_1","name":"new edit"})").value(), kUi}));
+        {"track.set", json::parse(R"({"track":"tr_1","name":"new edit"})").value(), kUser}));
     f.sync();
     REQUIRE(f.app->versions().version(copiedVersion));
     REQUIRE(g.paste(200));
@@ -3486,7 +3493,7 @@ TEST_CASE("an envelope drag over points another client changed is not applied") 
              R"({"track":")" + track.str() +
              R"(","param":"volume","points":[{"beat":0,"value":0},{"beat":16,"value":-12}]})")
              .value(),
-         kUi}));
+         kUser}));
     const auto env = *model::Id::parse(r["env"].asString());
     f.sync();
     const auto lane = f.view->trackLayout().indexOfEnv(env);
@@ -3501,7 +3508,7 @@ TEST_CASE("an envelope drag over points another client changed is not applied") 
              R"({"env":")" + env.str() +
              R"(","points":[{"beat":0,"value":0},{"beat":4,"value":-30},{"beat":16,"value":-12}]})")
              .value(),
-         kUi}));
+         kUser}));
     f.sync();
     f.pointer(ui::PointerEvent::Type::Up, p);
     const auto& points = f.app->head().envelopes.find(env)->points;
@@ -3521,7 +3528,7 @@ TEST_CASE("a point pressed off its centre moves by the drag alone, up to the poi
              R"(","param":"volume","points":[{"beat":0,"value":0},{"beat":4,"value":-12},)" +
              R"({"beat":8,"value":-12}]})")
              .value(),
-         kUi}));
+         kUser}));
     const auto env = *model::Id::parse(r["env"].asString());
     f.sync();
     const auto lane = f.view->trackLayout().indexOfEnv(env);
@@ -3550,7 +3557,7 @@ TEST_CASE("automation points: select, move together, marquee, menu, clipboard, s
                      R"(","param":"volume","points":[{"beat":0,"value":-12},{"beat":4,"value":-6},)"
                      R"({"beat":8,"value":-12},{"beat":12,"value":-6}]})")
              .value(),
-         kUi}));
+         kUser}));
     const model::Id env = *model::Id::parse(added["env"].asString());
     f.sync();
     const auto lane = f.view->trackLayout().indexOfEnv(env);
@@ -3597,7 +3604,7 @@ TEST_CASE("automation points: select, move together, marquee, menu, clipboard, s
     CHECK(f.steps() == steps + 2);
     REQUIRE(points().size() == 1);
     CHECK(g.selectedPoints().empty());
-    REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUi}));
+    REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUser}));
     f.sync();
     REQUIRE(points().size() == 4);
     // Select all, copy, paste at beat 16: four more points from there.
@@ -3623,7 +3630,7 @@ TEST_CASE("automation points: select, move together, marquee, menu, clipboard, s
     // Pasting into a pan lane converts the values through the lanes.
     auto pan = requireValue(f.dispatcher->execute(
         {"env.add", json::parse(R"({"track":")" + track.str() + R"(","param":"pan"})").value(),
-         kUi}));
+         kUser}));
     const model::Id panEnv = *model::Id::parse(pan["env"].asString());
     f.sync();
     REQUIRE(g.pastePoints(0, panEnv));
@@ -3640,7 +3647,7 @@ TEST_CASE("automation item point edits require an invertible amplitude") {
     Fixture f;
     if (!f.ok) return;
     auto exec = [&](const char* name, const std::string& text) {
-        return requireValue(f.dispatcher->execute({name, json::parse(text).value(), kUi}));
+        return requireValue(f.dispatcher->execute({name, json::parse(text).value(), kUser}));
     };
     const auto env = exec("env.add", R"({"track":"tr_1","param":"pan"})")["env"].asString();
     const auto id =
@@ -3681,7 +3688,7 @@ TEST_CASE("automation item drags reject concurrent transform and geometry edits"
     Fixture f;
     if (!f.ok) return;
     auto exec = [&](const char* name, const std::string& text) {
-        return requireValue(f.dispatcher->execute({name, json::parse(text).value(), kUi}));
+        return requireValue(f.dispatcher->execute({name, json::parse(text).value(), kUser}));
     };
     const auto env = exec("env.add", R"({"track":"tr_1","param":"pan"})")["env"].asString();
     const auto id =
@@ -3741,12 +3748,12 @@ TEST_CASE("audio warp handles drag once and render hits on the waveform") {
     const auto item = f.itemOnRow(0);
     const auto take = *f.item(item).activeTake;
     auto set = json::Value::object({{"item", item.str()}, {"loop", false}});
-    REQUIRE(f.dispatcher->execute({"item.set", set, kUi}));
+    REQUIRE(f.dispatcher->execute({"item.set", set, kUser}));
     auto hits =
         json::Value::object({{"take", take.str()}, {"positions", *json::parse("[0.4,0.7,1.1]")}});
-    REQUIRE(f.dispatcher->execute({"take.hits.set", hits, kUi}));
+    REQUIRE(f.dispatcher->execute({"take.hits.set", hits, kUser}));
     auto anchor = json::Value::object({{"take", take.str()}, {"source_pos", .7}, {"item_pos", .6}});
-    REQUIRE(f.dispatcher->execute({"take.stretch.add", anchor, kUi}));
+    REQUIRE(f.dispatcher->execute({"take.stretch.add", anchor, kUser}));
     auto viewport = f.view->viewport();
     viewport.pixelsPerSecond = 150;
     f.view->setViewport(viewport);
@@ -3811,7 +3818,7 @@ TEST_CASE("audio slice menu workflow detects missing hits then commits its pure 
     auto args = json::Value::object({{"track", f.item(f.itemOnRow(0)).track.str()},
                                      {"audio_file", path.string()},
                                      {"position", 0}});
-    auto added = requireValue(f.dispatcher->execute({"item.add", args, kUi}));
+    auto added = requireValue(f.dispatcher->execute({"item.add", args, kUser}));
     const auto item = *model::Id::parse(added.find("item")->asString());
     const auto count = f.app->head().items.size();
     const auto steps = f.steps();
@@ -3833,12 +3840,13 @@ TEST_CASE("audio slice menu workflow detects missing hits then commits its pure 
 TEST_CASE("modulation: a route into an item's take FX has a lane, dimmed outside the item") {
     Fixture f;
     if (!f.ok) return;
-    auto listed = requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUi}));
+    auto listed =
+        requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUser}));
     const model::Id item = f.itemOnRow(0);
     const model::Id track = f.item(item).track;
     const model::Id take = *f.item(item).activeTake;
     auto run = [&](const char* command, const std::string& args) {
-        return requireValue(f.dispatcher->execute({command, json::parse(args).value(), kUi}));
+        return requireValue(f.dispatcher->execute({command, json::parse(args).value(), kUser}));
     };
     std::string fx, key;
     for (const json::Value& p : listed["plugins"].asArray()) {
@@ -3848,7 +3856,7 @@ TEST_CASE("modulation: a route into an item's take FX has a lane, dimmed outside
                                    json::parse(R"({"take":")" + take.str() + R"(","plugin":")" +
                                                p.find("id")->asString() + R"("})")
                                        .value(),
-                                   kUi});
+                                   kUser});
         if (!added) continue;
         const std::string id = (*added)["fx"].asString();
         const json::Value d = run("fx.describe", R"({"fx":")" + id + R"(","full":true})");
