@@ -155,6 +155,8 @@ Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info)
 Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
                                   const std::filesystem::path& root = {});
 
+// Why no second recording starts.
+Error alreadyRecording();
 // Why a take stops where its segment ring overflowed.
 Error segmentOverflowError();
 

@@ -306,6 +306,45 @@ TEST_CASE_FIXTURE(AppRig, "two armed tracks with one name record to two files") 
     }
 }
 
+TEST_CASE_FIXTURE(AppRig,
+                  "record again while a master records changes nothing it plays or records") {
+    // The master holds an earlier print, silent while the master records.
+    audio::AudioData print;
+    print.sampleRate = 48000;
+    print.channels.assign(2, std::vector<float>(48000, 0.25f));
+    REQUIRE(audio::writeWav(root.path / "print.wav", print));
+    auto add = j(R"({"track":"tr_0","bar":1})");
+    add["audio_file"] = (root.path / "print.wav").string();
+    run("item.add", std::move(add));
+    run("track.set", R"({"track":"tr_0","armed":true})");
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
+    REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                             {.anticipative = false}));
+    const auto loudest = [](const std::vector<float>& samples) {
+        float peak = 0;
+        for (const float x : samples) peak = std::max(peak, std::fabs(x));
+        return peak;
+    };
+    const auto play = [&] {
+        for (int block = 0; block < 40; ++block) {
+            backend.run(1);
+            app->tick();
+        }
+    };
+    run("transport.record");
+    play();
+    CHECK(refusal("transport.record", "{}").code == "record.running");
+    play();
+    auto stopped = run("transport.stop");
+    app->stopEngine();
+    REQUIRE(stopped["recorded"].size() == 1);
+    CHECK(loudest(backend.capture().channels[0]) == 0.0f);
+    const auto take =
+        requireValue(audio::readAudio(stopped["recorded"].at(0).find("file")->asString()));
+    CHECK(take.frames() > 15000);
+    CHECK(loudest(take.channels[0]) == 0.0f);
+}
+
 TEST_CASE_FIXTURE(AppRig, "a stop that cannot move the position back still keeps the take") {
     run("track.add", R"({"name": "Vocal"})");
     run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");

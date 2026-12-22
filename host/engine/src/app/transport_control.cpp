@@ -192,6 +192,8 @@ void TransportControl::startPlaying(int countInBars) {
 
 Result<TransportInfo> TransportControl::record() {
     SUPPLE_TRY(requireEngine());
+    // Here already: what follows changes the masters of the recording that runs.
+    if (engine_->recording()) return detail::alreadyRecording();
     const model::Session session = client_.view();
     SUPPLE_TRY(model::validateRecordingPlayrate(session));
     auto targets = recordTargets(session, client_.recordDir(), engine_->midiPorts());

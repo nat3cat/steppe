@@ -34,6 +34,11 @@ std::optional<RecordedPunch> parsePunch(const json::Value* value) {
 }
 }  // namespace
 
+Error alreadyRecording() {
+    return Error("record.running", "already recording", {},
+                 "stop the current recording with transport.stop before starting another");
+}
+
 Error segmentOverflowError() {
     return Error("recording.loop_runs_full",
                  "recording stopped adding input because its segment transition ring overflowed",

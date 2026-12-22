@@ -71,9 +71,7 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
     if (!control().backend_)
         return Error("engine.stopped", "start the engine first", {},
                      "call engine.start with a valid backend before loading or recording");
-    if (control().recorderOwned_)
-        return Error("record.running", "already recording", {},
-                     "stop the current recording with transport.stop before starting another");
+    if (control().recorderOwned_) return detail::alreadyRecording();
     if (control().latest_) SUPPLE_TRY(model::validateRecordingPlayrate(*control().latest_));
     SUPPLE_TRY(detail::validateRecordingPunch(punch));
     // While slaved the chase rate stays close to 1 and is not part of the
