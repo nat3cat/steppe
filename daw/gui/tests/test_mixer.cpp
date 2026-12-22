@@ -2718,18 +2718,22 @@ TEST_CASE("audio device: each start error reads as gui.md's table says, per audi
         {"coreaudio driver", settings("portaudio"), mac, error("backend.driver", "/backend"),
          unknown},
     };
+    std::vector<std::string> errors, logs;
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onLog = [&](const std::string& e) { logs.push_back(e); };
     for (const Case& c : cases) {
         CAPTURE(c.what);
-        std::vector<std::string> errors, logs;
-        gui::AudioDeviceDialog audio(*f.root, *f.dispatcher, *f.app, c.settings, {});
+        errors.clear();
+        logs.clear();
+        gui::AudioDeviceDialog audio(*f.root, *f.commands, c.settings, {});
         audio.enumerate = [&] { return Result<std::vector<engine::AudioDevice>>(c.devices); };
         audio.startEngine = [&](const json::Value&) -> Result<json::Value> { return c.error; };
         audio.stopEngine = [] {};
-        audio.onError = [&](const std::string& e) { errors.push_back(e); };
-        audio.onLog = [&](const std::string& e) { logs.push_back(e); };
         audio.open();
         CHECK_FALSE(audio.start());
         CHECK(audio.lastError() == c.words);
+        REQUIRE(errors.size() == 1);
+        CHECK(errors[0] == "Audio device: " + c.words);
         // The hint is for command callers: in the log, not the dialog.
         CHECK(audio.lastError().find(hint) == std::string::npos);
         REQUIRE(logs.size() == 1);
@@ -2761,7 +2765,7 @@ TEST_CASE("audio device: each start error reads as gui.md's table says, per audi
                  {settings("portaudio", "", "Interface"), fakeDevices()},
                  {settings("portaudio", "ASIO", "Interface ASIO"), fakeDevices()},
                  {settings("portaudio", "Core Audio", "MacBook Pro Speakers"), mac}}) {
-            gui::AudioDeviceDialog audio(*f.root, *f.dispatcher, *f.app, s, {});
+            gui::AudioDeviceDialog audio(*f.root, *f.commands, s, {});
             audio.enumerate = [&] { return Result<std::vector<engine::AudioDevice>>(devices); };
             audio.startEngine = [&](const json::Value&) -> Result<json::Value> {
                 return Error(spec.code, text, path, hint);
@@ -2843,7 +2847,7 @@ TEST_CASE("audio device: Refresh stops the engine, lists the devices again and s
     if (!f.ok) return;
     gui::AudioDeviceSettings initial;
     initial.backend = "portaudio";
-    gui::AudioDeviceDialog audio(*f.root, *f.dispatcher, *f.app, initial, {});
+    gui::AudioDeviceDialog audio(*f.root, *f.commands, initial, {});
     std::vector<std::string> calls;  // the order: stop, list, start
     std::vector<engine::AudioDevice> present = fakeDevices();
     bool refuse = false;
@@ -2867,8 +2871,8 @@ TEST_CASE("audio device: Refresh stops the engine, lists the devices again and s
         (void)f.dispatcher->execute({"engine.stop", json::Value::object(), test});
     };
     std::vector<std::string> errors, logs;
-    audio.onError = [&](const std::string& e) { errors.push_back(e); };
-    audio.onLog = [&](const std::string& e) { logs.push_back(e); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onLog = [&](const std::string& e) { logs.push_back(e); };
     REQUIRE(audio.start());
     audio.open();
     f.root->frame(false);
@@ -2913,7 +2917,7 @@ TEST_CASE("audio device: Refresh stops the engine, lists the devices again and s
     CHECK(audio.lastError() ==
           "The default output device was not found. Choose another device, "
           "or Refresh once it is connected.");
-    CHECK(errors[0] == "audio device: " + audio.lastError());
+    CHECK(errors[0] == "Audio device: " + audio.lastError());
     REQUIRE(logs.size() == 1);
     CHECK(logs[0].find("choose an exact name from engine.devices") != std::string::npos);
     REQUIRE(audio.isOpen());
@@ -2922,15 +2926,15 @@ TEST_CASE("audio device: Refresh stops the engine, lists the devices again and s
     errors.clear();
     REQUIRE(f.root->click("audio.restart"));
     REQUIRE(errors.size() == 1);
-    CHECK(errors[0] == "audio device: " + audio.lastError());
+    CHECK(errors[0] == "Audio device: " + audio.lastError());
     CHECK(errors[0].find("engine.") == std::string::npos);
-    CHECK(logs.size() == 1);  // the same detail is logged once
+    CHECK(logs.size() == 2);  // each refusal is logged
     // An engine on the defaults because the saved device was refused at app
     // start: Refresh starts it the same way, so it keeps running, and on the
-    // saved device once that is back (round 165 F1).
+    // saved device once that is back.
     gui::AudioDeviceSettings saved = initial;
     saved.outputDevice = "Interface";
-    gui::AudioDeviceDialog fallback(*f.root, *f.dispatcher, *f.app, saved, {});
+    gui::AudioDeviceDialog fallback(*f.root, *f.commands, saved, {});
     bool missing = true;
     std::vector<std::string> starts;
     fallback.enumerate = audio.enumerate;
@@ -2946,7 +2950,6 @@ TEST_CASE("audio device: Refresh stops the engine, lists the devices again and s
         return f.dispatcher->execute({"engine.start", dummy, test});
     };
     errors.clear();
-    fallback.onError = audio.onError;
     REQUIRE(fallback.start(true));  // as at app start
     REQUIRE(f.app->backend() != nullptr);
     // Said in the dialog's own words, as sentences: no command or hint.
@@ -2954,7 +2957,7 @@ TEST_CASE("audio device: Refresh stops the engine, lists the devices again and s
           "The output device \"Interface\" was not found. Audio is running on the default "
           "device. The choice is kept for when it returns.");
     REQUIRE(errors.size() == 1);
-    CHECK(errors[0] == "audio device: " + fallback.lastError());
+    CHECK(errors[0] == "Audio device: " + fallback.lastError());
     CHECK(errors[0].find("engine.") == std::string::npos);
     // The row says it too, so the row and the status agree.
     fallback.open();
@@ -3090,7 +3093,7 @@ TEST_CASE("audio device: the dialog saves each choice and restarts the engine wi
     prefs.onLinux = true;  // the rows every platform can test
     gui::AudioDeviceSettings initial;
     initial.backend = "portaudio";
-    gui::AudioDeviceDialog audio(*f.root, *f.dispatcher, *f.app, initial,
+    gui::AudioDeviceDialog audio(*f.root, *f.commands, initial,
                                  [&](const gui::AudioDeviceSettings& s) {
                                      return store.change([&](gui::Preferences& p) { p.audio = s; });
                                  });
@@ -3119,7 +3122,7 @@ TEST_CASE("audio device: the dialog saves each choice and restarts the engine wi
         running = false;
     };
     std::vector<std::string> errors;
-    audio.onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
 
     REQUIRE(audio.start(true));
     REQUIRE(starts.size() == 1);

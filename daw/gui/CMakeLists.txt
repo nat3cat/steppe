@@ -128,6 +128,8 @@ add_library(gui-app STATIC
   app/application_state.cpp
   app/audio_device.cpp
   app/audio_edit.cpp
+  app/audio_settings.cpp
+  app/audio_words.cpp
   app/base_actions.cpp
   app/bench.cpp
   app/browser_page.cpp

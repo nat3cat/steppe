@@ -1541,7 +1541,7 @@ TEST_CASE(
     capture.onNotice = [&](const std::string& n) { said.push_back(n); };
     gui::AudioDeviceSettings settings;
     settings.backend = "dummy";
-    gui::AudioDeviceDialog audio(*f.root, *f.dispatcher, *f.app, settings, {});
+    gui::AudioDeviceDialog audio(*f.root, *f.commands, settings, {});
     REQUIRE(audio.start());
     captureKitA(f, capture);
     const std::uint64_t before = f.app->head().version;
@@ -1759,15 +1759,15 @@ TEST_CASE(
     CHECK_FALSE(header.stats.captureLit);
     CHECK(header.hintAt(centre(header.captureRect())).name == line);
     // Refresh is not held by a kept take (the stop keeps it); it is while a
-    // capture is armed or runs (gui::refreshHeldBy, the app's hook).
+    // capture is armed or runs (CaptureControl::lit, the app's hook).
     {
         gui::AudioDeviceSettings settings;
         settings.backend = "dummy";
-        gui::AudioDeviceDialog audio(*f.root, *f.dispatcher, *f.app, settings, {});
+        gui::AudioDeviceDialog audio(*f.root, *f.commands, settings, {});
         audio.enumerate = [] {
             return Result<std::vector<engine::AudioDevice>>(std::vector<engine::AudioDevice>{});
         };
-        audio.captureHeld = gui::refreshHeldBy(capture);
+        audio.captureHeld = [&] { return capture.lit(); };
         REQUIRE(audio.start());  // Refresh restarts a running engine
         CHECK(audio.refreshBlocked().empty());
         REQUIRE(audio.rescan());
@@ -1793,7 +1793,7 @@ TEST_CASE(
     CHECK_FALSE(f.app->captureUncommitted());
     CHECK(capture.armed());
     CHECK(capture.keptLine().empty());
-    CHECK(gui::refreshHeldBy(capture)());  // armed: Refresh would cut it short
+    CHECK(capture.lit());  // armed: Refresh would cut it short
     f.view->setCaptureKept(capture.keptLine());
     f.sync();
     CHECK_FALSE(header.stats.captureKept);

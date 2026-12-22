@@ -5215,7 +5215,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   name was recorded), what was chosen in `ink` where the other rows' controls start ("In a
   separate process", "Disabled", "Normally"), and a quiet **Forget** at the right edge. With none,
   one quiet sentence says nothing is remembered. More than six rows scroll. Forgetting is
-  saved at once (`PreferencesDialog::setRememberedLoads`) and takes effect the next time a project
+  saved at once (`PreferencesStore::change`) and takes effect the next time a project
   opens: the plug-in is asked about again if a report still points at it.
   **Audio device** (1.5): the row shows the audio system, output device,
   rate and buffer, and opens the audio device dialog (also Edit > Audio
@@ -5257,7 +5257,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   while recording", and refused (`audio.recording`); likewise while a
   launcher capture is armed or running, which the stop would cut short
   ("Refresh is off while the launcher captures", `audio.capture`,
-  `gui::refreshHeldBy`). A kept take does not hold it: the stop keeps the
+  `CaptureControl::lit`). A kept take does not hold it: the stop keeps the
   take, and the pane commits it. The hint is said in the status
   line on hover. A refused start shows
   why in the dialog's status and the status line, the
@@ -5268,8 +5268,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   gives no step, chosen by the audio system and the error's code and path.
   An error with no row shows the engine's message alone, as a sentence. A
   command name or the engine's hint, written for command callers, never
-  shows; the full error with its hint goes to the log (`onLog`: stderr), once
-  until a start succeeds. The status lines wrap at plain spaces only; a number and
+  shows; the full error with its hint goes to the log (stderr). The status lines wrap at plain spaces only; a number and
   its unit are joined by a no-break space ("48000 Hz", "0.0 ms"). Each choice is saved, then a
   running engine (or one whose start failed) restarts with it at once; a
   stopped one stays stopped. A restart keeps the fallback the last start had:

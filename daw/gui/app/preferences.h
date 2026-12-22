@@ -13,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-#include "audio_device.h"
+#include "audio_settings.h"
 #include "supple/engine/app.h"
 #include "supple/json/config.h"
 

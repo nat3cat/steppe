@@ -232,7 +232,7 @@ Application::Application(Options given, MainWindow window,
       workspace(buildWindow()),
       mouseFile(views::MouseMap::defaultFile(product::kSlug)),
       safeLoad(root, commands, app->diagnosticsDir()),
-      audioDevice(root, dispatcher, *app, preferences.values().audio,
+      audioDevice(root, commands, preferences.values().audio,
                   [this](const AudioDeviceSettings& audio) {
                       return preferences.change([&](Preferences& p) { p.audio = audio; });
                   }),
@@ -556,7 +556,8 @@ void Application::joinSettings() {
         look.transportAtBottom = bottom;
         saveLook();
     };
-    connectAudioDevice(audioDevice, shell);
+    // An engine stop would cut a capture short, the toggle's own or another caller's.
+    audioDevice.captureHeld = [this] { return shell.capture().lit(); };
     preferencesDialog.onAudioDevice = [this] { audioDevice.open(); };
     preferencesDialog.audioSummary = [this] { return audioDevice.summary(); };
     safeLoad.remembered = [this] { return preferences.values().rememberedLoads; };
@@ -698,21 +699,15 @@ void Application::saveLook() {
 // The saved device for interactive use (Edit > Audio device), nothing
 // offscreen; --audio picks a backend with its defaults.
 void Application::startAudio() {
-    Status started;
     if (!options.audio.empty() && options.audio != "none") {
-        auto run =
-            commands.tryRun("engine.start", json::Value::object({{"backend", options.audio}}));
-        if (!run) started = std::move(run).error();
+        commands.run("engine.start", json::Value::object({{"backend", options.audio}}), "Audio");
     } else if (options.audio.empty() && options.interactive()) {
-        started = audioDevice.start(true);
+        (void)audioDevice.start(true);
         // Launched from Finder or a desktop entry, stderr goes nowhere: a
         // refused device (or the fallback to the default) opens the dialog,
         // which says why and offers the others.
         if (!audioDevice.lastError().empty()) audioDevice.open();
     }
-    if (!started)
-        notices.onLog("audio: " + started.error().toString() +
-                      " (choose a device in Edit > Audio device)");
 }
 
 bool Application::runStartActions() {
