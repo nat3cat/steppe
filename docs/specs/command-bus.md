@@ -1,886 +1,291 @@
-# Spec: command bus, control protocol and MCP adapter
-
-**Status:** Implemented. Interface changes go through an ADR.
-**Decision record:** ADR-0007, ADR-0063, ADR-0077, ADR-0079, ADR-0110.
-**Libraries:** `libs/command-bus` (`supple::cmd`), `libs/control-protocol`
-(`supple::rpc`), `mcp/` (`supple::mcp`). All run on the model thread only
-(transports marshal requests onto it). Depend on core-json and core-schema.
-
----
-
-## 1. Commands
-
-### 1.1 Naming
-
-`<noun>[.<noun>].<verb>`: lowercase segments `[a-z][a-z0-9-]*` joined by
-dots. **No underscores** (so the MCP mapping `.`→`_` is reversible). Verbs:
-`add`, `remove`, `get`, `set`, `list`, `describe`, `move`, `rename`,
-`merge`, `render`, `analyze`, `compare`, `load`, `save`, `scan`, `reset`.
-Examples: `plugin.load`, `patch.merge`, `track.add`, `fx.param.set`,
-`render.stems`. Names are permanent once released.
-
-### 1.2 Declaration
-
-```cpp
-namespace supple::cmd {
-
-enum class Kind : std::uint8_t { Query, Edit, Action };
-enum class Exposure : std::uint8_t { McpTool, McpExec, Internal };
-
-struct ErrorSpec { std::string code; std::string when; std::string hint; };
-
-struct Example {
-    std::string title;         // "Set a cutoff with a unit string"
-    json::Value args;
-    json::Value result;        // expected; strings "<any>" match any value
-    std::string fixture;       // named fixture the example runs against
-};
-
-struct NoArgs {};
-struct Empty {};
-
-struct CommandMetadata {
-    CommandMetadata() = default;
-    CommandMetadata(std::string commandName, Kind commandKind,
-                    Exposure visibility = Exposure::McpExec);
-
-    std::string name;
-    int version = 1;
-    Kind kind = Kind::Query;
-    Exposure exposure = Exposure::McpExec;
-    std::string summary;       // imperative, ≤ 80 chars: "Merge a partial patch into a plugin instance."
-    std::string description;   // when/why to use; limits; related commands
-    std::string mcpHint;       // optional brief usage for dedicated tools (§4.2)
-    std::vector<std::string> tags;
-    std::vector<ErrorSpec> errors;
-    std::vector<Example> examples;          // ≥ 1 required for every non-Internal command
-};
-
-// Canonical defaults for NoArgs ("no_args"), Empty ("empty") and raw
-// json::Value (schema::any()); commands may override either field.
-template <class T> schema::Schema<T> commandSchema();
-
-template <class Args, class Res>
-struct Command : CommandMetadata {
-    using CommandMetadata::CommandMetadata;
-    schema::Schema<Args> args = commandSchema<Args>();
-    schema::Schema<Res> result = commandSchema<Res>();
-    std::function<Status(Args&, Context&)> resolve;  // optional: settles what the caller left open
-    std::function<Result<Res>(const Args&, Context&)> run;
-};
-}
-```
-
-`Command` and `CommandInfo` inherit their descriptive fields from `CommandMetadata`. Custom argument or result types must supply explicit schemas (asserted by `Registry::addInfo`); raw JSON handlers may override the `schema::any()` default with a narrower schema. Published JSON command schemas and wire contracts are unchanged.
-
-`Context` is supplied by the host application (sandbox, engine) through `Host::makeContext` and carries typed services registered with `Context::provide`. The dispatcher adds `const Registry`, `JobManager` and `Dispatcher` before running a handler.
-
-```cpp
-class Context {
-  public:
-    const Origin& origin() const;
-    template <class S> void provide(S& service);
-    template <class S> bool has() const;
-    template <class S> S& service() const;            // asserts presence and constness
-    void warn(std::string code, std::string message, std::string path = {},
-              std::string reason = {});
-    const std::vector<Warning>& warnings() const;
-    void setResolvedArgs(json::Value value);
-    const std::optional<json::Value>& resolvedArgs() const;
-    std::optional<json::Value> takeResolvedArgs();
-    class InvocationScope;                            // restores outer resolved args on nested invoke
-};
-
-struct Origin {
-    enum class Type : std::uint8_t { Ui, Lua, Mcp, Rpc, Test, Internal, Agent } type;
-    std::string client;   // "claude-code", "gui", "script:tidy.lua"
-    std::string agent;    // agent/session label if any
-    std::string gesture;  // non-empty UI gesture key for coalesced undo
-};
-```
-
-A command whose arguments leave something open (the zero crossing `item.split` cuts at, the capture `launch.commit` lays down) settles it in the optional `Command::resolve` hook, which changes the decoded `Args`. The bus stores the resolved JSON on `Context` for logging and replay history. A handler may call another command directly through `CommandInfo::invoke` on its own `Context`. `Context::InvocationScope` saves and restores the outer resolved arguments on every exit path, so the command log and `Host::invoked` keep the caller's command and arguments without recording the inner call separately.
-
-`Edit` commands mutate host state through services (the engine's
-`EngineApp` and `EditTxn` make them pure `(Session, Args) → Session` functions under
-the hood, ADR-0008). The bus itself is state-agnostic.
-
-### 1.3 Registry
-
-```cpp
-class Registry {
-  public:
-    template <class Args, class Res> void add(Command<Args, Res>);   // asserts: name rules, unique (name, version), ≥1 example unless Internal
-    const CommandInfo* find(std::string_view name, int version = 0) const;  // 0 = latest
-    std::vector<const CommandInfo*> all() const;                     // sorted by name, then version
-    Result<const CommandInfo*> lookup(std::string_view name, int version = 0) const;  // command.unknown with closest names, or command.version
-    json::Value exportJson() const;                                  // registry document (§1.6)
-};
-
-struct CommandInfo : CommandMetadata {
-    using CommandMetadata::CommandMetadata;
-    std::uint32_t id = 0;                       // registration index for crash breadcrumbs
-    json::Value argsSchema, resultSchema;       // JSON Schema 2020-12
-    Status validate(const json::Value& args) const;
-    Result<json::Value> invoke(const json::Value& args, Context&) const;
-    std::function<Status(const json::Value&)> validateResult;
-};
-```
-
-Each registered `CommandInfo` lives behind an immutable `std::shared_ptr<CommandInfo>`. Copying a `Registry` shares all existing schemas, examples and handlers while allowing the copy to register additional commands (such as the GUI copying the engine registry to append UI commands). In the engine, `supple::engine::engineCommands()` exposes one process-wide immutable registry reused by project file step validation, headless dispatch, the GUI and benchmarks. Underneath, `core-schema` shares immutable schema descriptors across fluent modifiers and compiles regex patterns once on first match with `std::call_once`, keeping shared registries cheap to copy and safe for concurrent readers.
-
-The library registers its own meta commands: `registry.list` (filter by
-tag/kind/text/group; returns name, version, kind, summary, exposure), `registry.describe`
-(one command: full schemas, errors, examples) and `registry.groups` (the command groups, one
-line each). All `Query`, `McpExec`.
-
-*Groups.* A command's group is the part of its name before the first `.` (the whole name for
-one without a dot: `batch`). Each binary declares one line per group beside its commands
-(`Registry::describeGroup(prefix, summary)`, at most 70 characters, once per group; the library
-declares `registry`, `batch` and `job` itself). `registry.groups {group?}` returns
-`{groups: [{name, count, summary}]}` for the groups that have a public (not `internal`)
-command, by name, `count` being those commands (a command with several versions counts once);
-`group` narrows it to one. `registry.list {group}` lists one group's commands, every version
-and every exposure as before. A `group`, `kind` (`query`, `edit` or `action`) or `tag` that does
-not exist is an error, never an empty list: `command.unknown_group` at `/args/group` (also from
-`registry.groups`) or `command.invalid_args` at `/args/kind` or `/args/tag`, the hint naming the
-valid values. When an unknown group matches a group's name ignoring
-ASCII case, or at least three characters match part of a group's summary,
-the hint first suggests a group to describe. The command still fails.
-A search that matches nothing public (internal commands, which the list still shows, do not count) carries `filters` (the ones given)
-and, for a `text`, `groups`: the groups other than the `group` searched whose line has the word,
-for the wrong group is what the pointer is for. `Registry::groupInfos()` and `Registry::groups()` let a test
-say which prefix has no line and which line has no commands (each binary's tests fail on both).
-`exportJson` carries the lines as `groups: {prefix: summary}`. The Markdown reference for the
-skill is split by group: `registry --markdown-dir DIR` writes `index.md` (the groups, one line
-each, linked) and `<group>.md` (every public command of the group with its arguments, result,
-errors and examples) for each group with a public command, plus `<group>.results.md` for a
-group with a result too large to print whole (§1.6). Internal commands are left out of
-the reference, as of the index and the MCP tools: they stay registered and callable, and
-`registry.list`, `registry.describe` and the registry export still show them;
-`skill/generated/{engine,sandbox}/` holds them and the drift tests compare the whole tree, its
-file list included. (`registry --markdown` still prints the one long reference.)
-
-Each `registry.list` row identifies one registered command version. `exposure`
-is `mcp-tool`, `mcp-exec` or `internal`, matching that version's declaration.
-Filters retain all five fields. This additive protocol-1 extension (ADR-0079)
-lets consumers select tool definitions without fetching every full description.
-
-### 1.4 Dispatch
-
-```cpp
-struct Invocation {
-    std::string command;          // "patch.merge" or "patch.merge@1"
-    json::Value args;             // object; absent = {}
-    Origin origin;
-};
-
-class Dispatcher {
-  public:
-    Dispatcher(const Registry&, Host&);
-    Result<json::Value> execute(const Invocation&);
-};
-
-class Host {    // implemented by the application
-  public:
-    virtual ~Host() = default;
-    virtual Context makeContext(const Origin&) = 0;
-    virtual Result<std::uint64_t> beginTransaction(const Origin&, std::string_view label) = 0;
-    virtual Status commitTransaction(std::uint64_t) = 0;
-    virtual Status rollbackTransaction(std::uint64_t) = 0;
-    virtual Result<std::function<Status()>> invocationSavepoint() { return {}; }
-    virtual void log(LogRecord) = 0;                                       // audit/command log (§1.7)
-    virtual void emit(std::string_view topic, json::Value payload) = 0;    // events (§3)
-    virtual void commandFinished() {}
-    virtual bool actionTransactional(std::string_view) const { return false; }
-    virtual void invoked(std::string_view command, int version, const json::Value& args, Kind) {}
-    virtual void stopJobs() {}
-    virtual void dispatcherAttached(Dispatcher*) {}
-    virtual void workQueued() {}
-};
-```
-
-`Dispatcher::execute` runs through one prepared-call path on the model thread.
-
-1. Run any active scoped admission checks installed via `Dispatcher::guarded` (these apply to nested batch and Lua calls as well).
-2. Resolve the command name and optional `@version` (`command.unknown` with up to three closest names in the hint, or `command.version` listing available versions).
-3. Decode and validate `args` once through `CommandInfo::prepare` before opening any transaction. Failure returns `command.invalid_args` with all schema errors in `details` and `/args`-prefixed paths. Show the first detail’s path and hint in the outer hint when they fit in 300 bytes and it has a hint. Success produces a synchronous `Prepared` call holding decode warnings and the decoded typed input (`CommandInfo::validate` and `CommandInfo::invoke` share this same path).
-4. Reject non-transactional `Action` commands and nested `batch` calls inside an open transaction (`batch.not_transactional`).
-5. Wrap top-level `Edit` commands in a single-step transaction (`transact`). Inside an open transaction or batch, request a host `invocationSavepoint()` before running the command. Capture failure refuses the invocation.
-6. Run the prepared call inside `Context::InvocationScope`, emit its decode warnings, run optional `resolve`, run the handler, and encode the output through the result schema. Handler errors pass through with their own codes, with any leading-slash `path` that does not already start with `/args` prefixed by `/args` (a handler path may be a text locator such as `take.comp`'s `/members/<track id>[/items/<item id>]`, delivered as `/args/members/...`, which consumers read as text without resolving against the input).
-7. Validate the encoded raw output with `CommandInfo::validateResult` before recording `Host::invoked`. A mismatch returns `command.bad_result` and triggers savepoint restoration.
-8. On failure inside a transaction, run the savepoint restore closure. If restoration itself fails, attach the restore error to `details` and poison the outer transaction so it rolls back with `transaction.restore_failed` even if a script catches the invocation error. Subsequent calls in a poisoned transaction fail immediately until the outer transaction ends.
-9. After transaction commit and on success, append any context warnings, move a `LogRecord` into `Host::log(LogRecord)`, flush job events and posted work (`flushJobEvents`), and call `Host::commandFinished`.
-
-Successful replies may have a `warnings` array. After validating the raw
-handler result and committing any transaction, dispatch appends each
-`Context::warn()` diagnostic, including argument-decoder warnings, as
-`{code: string, message: string, path: string}`, with `reason: string`
-where the warning's code names its causes: a short fixed word for this
-cause, listed with the code (session-model.md for `modulation.not_copied`
-and `modulation.removed`), so a client branches on it rather than on the
-message. It is left out when empty. The path is preserved as
-supplied: decoder JSON Pointers are relative to the arguments object;
-handler paths identify arguments or documents as that command describes.
-An empty path is global, and non-pointer source positions are unchanged.
-
-Command-owned warnings remain first (strings and richer objects included).
-A matching command diagnostic with the same code, message and path already
-reports a context warning, so dispatch does not duplicate it. Other context
-warnings follow in emission order. An existing non-array `warnings` value
-is retained as the first array entry when context warnings are added. For
-non-object results, a warning-bearing reply is
-`{result: <original value>, warnings: [...]}`. With no context warnings,
-replies retain their original shape. Failed invocations use the existing
-structured Error contract, without a success warning payload.
-
-The registry's result JSON Schema includes optional
-warning metadata: `warnings: {type: "array", items: {type: "object"}}`,
-without repeating the entry fields or their description per command. Legacy
-non-object command warnings retain mixed item schemas. The shared entry
-shape is defined above and in the generated reference header; MCP
-`initialize.instructions` states it once for both server deployments.
-`validateResult` continues to validate the raw handler output before this
-metadata is added; handlers cannot hide invalid results behind warnings.
-Lua receives the same result table, MCP emits the same object as structured
-content and JSON text, and RPC places it in the JSON-RPC `result`. This is
-an additive extension of protocol 1 (ADR-0063).
-
-### 1.5 `batch`
-
-Registered by the library, `Kind::Edit`, `McpTool`.
-
-```json
-{
-  "label": "Bass patch: darker, shorter release",
-  "steps": [
-    { "command": "plugin.load", "args": { "plugin": "com.suppleaudio.marram" }, "as": "synth" },
-    { "command": "patch.merge", "args": { "instance": "${synth.instance}", "patch": { "params": { "filter1.cutoff": "800 Hz" } } } },
-    { "command": "render", "args": { "notation": "1: C2:q r:q C2:q r:q", "analyze": "summary" }, "as": "r1" }
-  ]
-}
-```
-
-- The batch object permits only `label` (optional string) and `steps`
-  (required array). Each step permits only `command` (required string),
-  `args` (optional object) and `as` (optional string). Structural validation
-  aggregates errors across the batch and its steps before any transaction
-  begins: `command.invalid_args` carries individual schema errors in
-  `details`, with `/args`-prefixed JSON Pointer paths and closest-member
-  hints for misspelled keys.
-- Steps run in order inside **one transaction** (one undo step in the
-  engine). If any step fails, the transaction rolls back and the error is
-  `batch.step_failed` with `path` `/steps/<i>` (and the step's own error in
-  `details`, its paths prefixed with `/steps/<i>/args`).
-- **Step references:** a string that is exactly `"${<name>.<path>}"` is
-  replaced, before that step is validated, by the value at `<path>` (dot
-  separated keys / array indices) in the result of the earlier step with
-  `"as": "<name>"`. Unknown names/paths → `batch.bad_reference` with the
-  available names. References are the only templating; there is no
-  expression language.
-- All steps are resolvable before running (`command` names checked first,
-  so a misspelled step fails before anything runs).
-- Result: `{"label": …, "results": [ … one per step … ]}`. Each step's
-  warnings stay at `results[i].warnings`, including warnings from queries;
-  they are not duplicated in a batch-wide list.
-- `Query` commands are allowed inside batches (they see earlier steps'
-  effects). `Action` commands are allowed only if the host declares them
-  transaction-safe (the sandbox's `render`/`analyze` are).
-- Limits: ≤ 256 steps.
-
-### 1.6 Registry export
-
-`exportJson()` →
-
-```json
-{
-  "schema": "supple.command-registry/1.0",
-  "product": "<name from product.h>", "version": "<version>",
-  "groups": { "<group>": "<its one line>", … },
-  "commands": {
-    "patch.merge@1": { "name": "patch.merge", "version": 1, "kind": "edit", "exposure": "mcp-tool",
-                        "summary": "…", "description": "…", "tags": [...],
-                        "args": { JSON Schema }, "result": { JSON Schema },
-                        "errors": [ {"code", "when", "hint"} ], "examples": [ … ] }
-  }
-}
-```
-
-Generators (each a function in the library, deterministic output, committed
-results checked by a drift test):
-
-- `mcpTool(metadata, input)` builds a single definition from command metadata and its
-  argument schema. The socket proxy and direct server use the same builder.
-- `mcpToolList(registry, bool allTools = false)` — dedicated MCP definitions (§4.2);
-  false selects McpTool, true selects every non-Internal command.
-- `markdownReference(registry)`: the whole reference as one text (`registry --markdown`): per
-  public (not Internal) command, heading, summary, description, an args table (field, type,
-  unit, range, default, description: the `.doc` line, else a pattern's label, else
-  ``Matches `<pattern>`.``), the result
-  schema as exported (a typed result lists every member, those that may be absent left out of
-  `required`), errors with hints, examples as JSON.
-- `markdownIndex(registry)` and `markdownGroup(registry, group)` split it by group, and
-  `writeMarkdownDirectory(registry, dir)` writes `index.md` and `<group>.md` for each group
-  with a public command → `skill/generated/{engine,sandbox}/` (`registry --markdown-dir`); the
-  drift tests compare the whole tree, its file list included. A group file prints a result
-  schema whole while its canonical JSON fits `kMarkdownResultBudget` (8000 bytes). A larger one
-  (such as `music.check`'s typed result or its job ticket) gets, per shape of a top-level
-  `oneOf`/`anyOf` (title, type and description, so a job form says when it is returned), a
-  table of its top-level fields (field, type, required, description with unit, range and
-  choices), and a link to `<group>.results.md#<command anchor>`. That flat sibling file
-  (`markdownGroupResults`) lists every field of each such result, nested ones as paths
-  (`a.b`, `a[].b`, `a.<key>`), each section linking back. `index.md` links it beside the
-  group. The exact schema stays in `registry.describe`, the registry export and
-  `registry --markdown`, which always prints results whole. `writeMarkdownDirectory` removes a
-  `<group>.results.md` its group no longer needs, so rerunning into a directory yields the same
-  tree.
-- `groupIndex`, `rowIndex` and `unknownGroup`: the answers `describe` and `registry --groups` /
-  `--group` give (§1.3, §4.2); not generated files.
-- `luaStubs(registry)` → LuaLS annotations (`skill/generated/*.lua`).
-
-### 1.7 Command log
-
-Every executed invocation (including each batch step) builds a `LogRecord`
-containing `seq`, `time_ms` (from the host clock, fixed in tests), `origin`,
-`command`, `version`, `args` (moving resolved arguments from `Context::takeResolvedArgs()`
-when present), `ok`, `errorCode`, `resultDigest` and `duration_us`.
-`resultDigest` is formatted directly with `json::writeCompactPrefix(*result, 200)`
-so large replies stop serializing at 200 bytes (a prefix may end inside a UTF-8
-sequence). `Dispatcher` moves the finished `LogRecord` by value into
-`Host::log(LogRecord)` so the host can store it without copying (the sandbox
-writes an NDJSON file per session and the engine stores records in its bounded
-in-memory log).
-
-### 1.8 Examples are tests
-
-`runExamples(const Registry&, FixtureFactory, FixtureAvailable = {})` (test
-helper in the library) executes every example against
-`factory(example.fixture)`, calling `Host::setupFixture(dispatcher, example.fixture)`
-before running the command, and checks the result matches (`"<any>"`
-wildcards allowed). Every `Example` of every non-Internal command must pass.
-Each application registers its fixtures. `available(fixture)`, when given,
-says whether this build can provide a fixture, and examples whose fixture it
-cannot are skipped (such as `dsp_player_editor`, a script player with its editor,
-in builds without a GUI like the `rtsan` preset). Editor-enabled builds run
-its PNG and pointer examples on Linux, macOS and Windows, and CI requires the
-native offscreen renderer to succeed. The binary `dsp_player_export` fixture runs
-on Linux, macOS and Windows. Deterministic registry, MCP tool and Markdown
-outputs are checked against committed goldens under `libs/command-bus/tests/golden/`.
-
-### 1.9 Error encoding and codes owned by the bus
-
-`cmd::encodeError(const Error&, ErrorFormat = ErrorFormat::Command)`
-(`supple/cmd/bus.h`) recursively encodes `code`, `message` and
-nested `details` in one place:
-
-- `ErrorFormat::Command` (default — command results, scan-report
-  details and events): always emits `path` and `hint`; omits `line`/`column`.
-- `ErrorFormat::Rpc` (`libs/control-protocol` and job snapshots): always emits `path` and `hint`;
-  includes `line` and `column` when `error.loc` is set.
-- `ErrorFormat::Cli` (`cmd::cli::print(const Error&)`): includes `line` and
-  `column` when `error.loc` is set; omits empty `path` and `hint`.
-
-Bus error codes: `command.unknown`, `command.version`, `command.invalid_args` (also an unknown
-`registry.list` `kind` or `tag`), `command.unknown_group` (a `group` that no public command
-has across `registry.list`, `registry.groups` and MCP `describe`), `command.bad_result`,
-`transaction.restore_failed`, `batch.step_failed`, `batch.bad_reference`,
-`batch.not_transactional` (an Action that is not
-transaction-safe inside a batch), `cli.invocation`, `rpc.*` (§3), `mcp.*` (§4).
-
-### 1.10 Jobs and posted work
-
-`Dispatcher` owns a thread-safe `JobManager` and installs a waker calling
-`Host::workQueued()` after releasing the job store lock whenever an event is
-queued. Handlers create jobs via `ctx.service<JobManager>().create()` and return
-the job ID while host-owned workers run off the model thread. `~Dispatcher` calls
-`Host::stopJobs()` so workers stop and join before the `JobManager` is destroyed.
-
-- `job.get` reads status and progress (`job.status` is an alias). `job.cancel`
-  marks a job cancelled immediately and sets its cancellation flag. `job.wait`
-  blocks up to `timeout_s` seconds (default and cap 30, reporting
-  `timeout_clamped_s` when clamped) while flushing posted service work so
-  completions can finish on the model thread.
-- Progress events throttle to 2 Hz while retaining the latest progress snapshot.
-  `JobManager::fail` and `cancel` accept an optional partial `result` (such as
-  files already written by a render job) so failed or cancelled snapshots can
-  carry both `error` and `result`.
-- `JobManager::Retention::Transient` is for work with an in-process owner,
-  such as a debounced editor check. The owner calls `release(id)` after reading
-  the result or abandoning the work. Release also signals cancellation. These
-  jobs emit no progress or completion events and consume none of the public
-  history budget. Releasing a public job has no effect.
-- `Dispatcher::post(label, work, PostKind)` queues model-thread follow-up work
-  and wakes the host via `Host::workQueued()` outside the queue lock.
-  `Dispatcher::flushJobEvents()` drains posted work and pending job events after
-  every `execute()` and on loop ticks, emitting `bus.post_failed` if a posted
-  callback returns an error. Work posted with `PostKind::Edit` (such as a render
-  job's `add_to_project` import) stays queued while a `transact()` transaction
-  is open so a batch or script waiting in `job.wait` sees the job finish without
-  pulling the import into its own undo step or rollback. `PostKind::Service` runs
-  at any flush.
-
-### 1.11 Shared CLI helpers (`supple/cmd/cli.h`)
-
-`supple::cmd::cli` (`libs/command-bus/src/cli.cpp`) is shared by `<slug>-engine`
-and `<slug>-sandbox`:
-
-- `arguments(argc, argv)` sets binary stdio mode on Windows and returns the
-  argument vector; `inputDescriptor()` / `outputDescriptor()` expose portable
-  stdio descriptors.
-- `print(const json::Value&)` writes canonical JSON plus a newline;
-  `print(const Error&)` writes `encodeError(error, ErrorFormat::Cli)`.
-- `showRegistry(registry, args, usage)` handles `registry` with no flag (JSON
-  export), `--markdown`, `--mcp-tools`, `--markdown-dir DIR`, `--groups`,
-  `--group NAME` and `--lua`.
-- `execute(dispatcher, request, example)` dispatches a parsed JSON object
-  carrying `batch` or `command` (plus optional `args`) with
-  `Origin{Rpc, "cli", ""}`, returning `cli.invocation` when neither key is
-  present (the caller verifies an object before opening a session).
-
----
-
-## 2. Conventions for command designers
-
-- **Units:** numeric args with physical meaning declare `.unit()` and accept
-  unit strings.
-- **References:** object references are ID strings.
-- **Results** are compact: return IDs and the few fields an agent needs next,
-  not whole objects; offer `detail` args (`summary` / `full`) where outputs
-  can be large.
-- **Idempotence:** `set`/`merge` commands are idempotent; `add` returns the
-  new object's ID.
-- **Descriptions** say when to use the command, what it does not do, and
-  which command to use instead.
-
----
-
-## 3. Control protocol (`libs/control-protocol`)
-
-- **Transport:** Unix domain stream socket at
-  `$XDG_RUNTIME_DIR/<slug>/<instance>.sock` (directory 0700, socket 0600).
-  Without `XDG_RUNTIME_DIR` (some MCP clients start servers with a reduced
-  environment) the root is `/run/user/<uid>` when that is a private
-  directory of the user, else `/tmp` (`paths::runtime()`). macOS uses
-  `TMPDIR`, else the per-user temporary directory it normally names; Windows
-  uses `LOCALAPPDATA\Temp`, else the native temporary directory (by default
-  the same folder).
-  Before binding, the product runtime directory itself must be a real directory:
-  POSIX opens it without following links, checks the effective user's ownership,
-  and applies 0700 through that handle; Windows refuses reparse points and retains
-  inherited directory ACLs (ADR-0035). A refusal returns `rpc.path`, names the
-  directory and explains how to choose a private owned directory without aliases.
-  This checks the product directory, not every ancestor or arbitrary explicit
-  socket parent. Endpoint-lock acquisition never waits (ADR-0089).
-  Accepted connection descriptors are nonblocking and close-on-exec.
-  Framing: one JSON value per line (UTF-8, `\n`-terminated, compact JSON; no
-  embedded newlines), max 16 MiB per message.
-- **JSON-RPC 2.0.** Request `{"jsonrpc":"2.0","id":…,"method":"<command>","params":{…}}`;
-  `method` is a command name (optionally `@version`). Notifications from
-  clients (no `id`) are rejected with no response (logged). JSON-RPC array
-  batches are rejected with `-32600` and a hint to use the atomic `batch`
-  command.
-- **Errors:** `-32700` parse error, `-32600` invalid request, `-32601`
-  method not found, `-32602` invalid params, `-32000` command error. `data`
-  is always `cmd::encodeError(error, ErrorFormat::Rpc)` (`code`, `message`,
-  `path`, `hint`, optional `line`/`column`, recursive `details`).
-  Invalid request ID types receive `id: null`, never the invalid value; a valid
-  ID is preserved when another envelope field is invalid. MCP follows the same rule.
-- **Handshake:** `rpc.hello {"client": "...", "agent": "...", "protocol": 1}`
-  → `{"server": "<slug>", "product": "<name>", "version": "...",
-  "protocol": 1, "commands": N}`; required before other methods. Sets the
-  connection's `Origin` (type `Rpc`, or `Mcp` when the MCP proxy connects).
-- **Events:** `rpc.subscribe {"topics": ["session.changed", …], "filter": {…}}`
-  → `{"subscription": "sub_1"}`; server pushes
-  `{"jsonrpc":"2.0","method":"event","params":{"subscription":"sub_1","topic":…,"payload":…}}`.
-  `rpc.unsubscribe {"subscription": …}`. Per-connection bounded outbound
-  queue; on overflow the connection gets one `event.dropped` notification
-  with a count, never blocking the model thread.
-- **Threading:** one thread accepts connections and one per connection
-  frames its messages; requests are posted to the model thread's queue and
-  answered in order per connection.
-
-The synchronous `rpc::Client::connectionGeneration()` returns zero when it is
-disconnected, including when a nonblocking probe observes a closed peer. A live
-connection has a generation incremented after every successful `rpc.hello`
-connection handshake, including automatic reconnects. Closing the client does
-not reset the counter. Observation consumes no data and sends no requests;
-ordinary `call` retains its existing no-replay transport contract. This lets
-adapters refresh peer metadata before relying on cached admission decisions.
-
----
-
-## 4. MCP adapter (`mcp/`)
-
-- **Protocol:** MCP over stdio (JSON-RPC 2.0, newline-delimited), protocol
-  version negotiation per the MCP spec: support `2025-06-18` and newer
-  revisions that are backward compatible; reply with the client's requested
-  version if supported, else the newest supported. Capabilities: `tools`; the proxy declares
-  `tools.listChanged: true`. `ping` supported. `logging`/`resources`
-  later.
-- **Envelopes:** validate JSON-RPC fields before suppressing replies to valid
-  notifications. Malformed objects without `id` receive Invalid Request
-  (`-32600`) with `id: null`; `params`, when present, must be an object or
-  array. Array params in requests to this adapter return Invalid params
-  (`-32602`).
-- **Deployments:** in-process (`mcp::Server` wraps a `Dispatcher` directly —
-  the sandbox or engine CLI `--mcp` mode) and proxy (`<slug>-mcp` forwarding to a
-  control-protocol socket).
-
-### 4.1 Tool naming
-
-Tool name = command name with `.` replaced by `_` (`patch.merge` →
-`patch_merge`); `@version` is not exposed (tools always call the latest
-version). Generic tools: `describe` (→ `registry.groups`/`registry.list`/`registry.describe`),
-`exec` (→ one invocation or a batch: `{"command", "args"}` or
-`{"batch": {...}}`), and in the engine, `query`.
-
-### 4.2 Tool definitions
-
-Both `<slug>-mcp` and `<slug>-engine --mcp` accept `--tools core|all`,
-defaulting to `core`; invalid or missing values fail with usage (exit 2).
-Core lists only `McpTool` commands; `all` lists every non-Internal command,
-including existing `McpExec` commands. Both use the latest command version.
-The sandbox exposure declarations and the GUI's additional `gui.selection`
-context query are unchanged.
-
-The proxy makes one `registry.list` request, selects the latest version of
-each command, then fetches exactly one `registry.describe` per dedicated tool
-selected by the chosen mode. Its startup command-request count is therefore
-`1 + dedicated tools` (excluding RPC handshakes). Internal commands are never
-hydrated at startup. Kind metadata from the full index supports `query` for
-commands outside the dedicated set. A named `describe` fetches its full contract
-on demand; `exec` forwards directly to the dispatcher for validation and
-execution without a schema-prefetch request. The describe index (below) carries only names,
-kinds, summaries and group lines; the full index is fetched only as the proxy's startup list.
-
-The proxy requires a valid exposure on each latest index row. Missing or
-unknown values fail startup with `mcp.registry` at `/commands` and a hint to
-update the running application and proxy to matching versions, rather than
-silently fetching every description. Older proxies can ignore the added field.
-
-The engine core is exactly these 49 commands, plus `describe`, `exec`, `query`:
-
-```
-project.get project.open project.save session.describe
-music.examples music.list music.write
-rack.add rack.list rack.get rack.patch rack.probe module.list dsp.check
-track.add track.set track.list track.remove
-item.add item.set item.remove midi.write midi.get
-fx.add fx.describe fx.patch.get fx.patch.merge fx.remove plugin.list
-route.add env.add env.points.set tempo.set modulate
-transport.play transport.stop transport.seek
-render.mix render.audition analyze.track analyze.render analyze.compare
-branch.create branch.switch branch.diff branch.merge history.undo batch engine.start
-```
-
-All other formerly dedicated engine commands use `McpExec`. Every command
-remains callable via `exec`, read-only commands via `query`, and discoverable
-via `describe`. The complete core `tools/list` JSON-RPC frame (UTF-8, including
-newline) must be at most 60,000 bytes; tests pin both this budget and the set.
-
-Each dedicated definition starts its `description` with the command summary, so
-clients indexing just the first sentence can find the action. Append the command's
-`mcpHint` when supplied, otherwise the full description, skipping empty or identical
-text. A nonempty hint travels as `mcp_hint` with the full command metadata for the
-proxy. The index stays small and `describe` retains the full usage text.
-
-The other fields are `name`, `title` (summary), `inputSchema` (args JSON Schema,
-with `x-unit` hints folded into field descriptions because clients ignore
-unknown keywords: `(dB)` after core-schema's own note that quantity strings are
-range-checked, which also replaces the redundant `x-unit-strings` flag, or
-`(dB; accepts quantity strings)` for a schema without that flag), and
-`annotations` (`readOnlyHint` for Query, `destructiveHint: false` for Edit —
-undoable — and `idempotentHint` where true).
-Dedicated definitions omit `outputSchema` in both modes and deployments;
-`describe` still exposes the result schema (complete unless the answer would exceed its
-budget; then a compact view pointing to the complete one, below), and results still carry
-structured content. MCP 2025-06-18 Tools / Output Schema makes the schema
-optional and Structured Content permits JSON-object results independently:
-<https://modelcontextprotocol.io/specification/2025-06-18/server/tools>.
-
-*Describe, in three steps.* An agent reads what it needs and no more:
-
-1. `describe {}` returns the groups (§1.3), one line each:
-   `{columns: ["group", "count", "summary"], groups: [[<group>, <count>, <summary>], ...],
-   hint}`, by group name; `count` is the group's public commands and `summary` its line (at
-   most 70 characters). Budget: under 5,000 UTF-8 bytes (compact JSON) and at most 60 groups.
-2. `describe {group: <name>}` returns that group's commands:
-   `{columns: ["name", "kind", "summary"], namespaces: {<group>: [[<name>, <kind>,
-   <summary>], ...]}}`, in the registry's name order; the public commands only (not
-   `internal` ones); summaries at most 80 characters. Budget: under 4,000 bytes for any group.
-   An unknown group is `command.unknown_group` at `/group`, its hint listing the groups.
-3. `describe {command: <name>}` returns `registry.describe`'s answer: full args/result
-   schemas, errors, examples and command metadata. Budget: under 16,000 bytes for any command
-   (`cmd::kDescribeCommandBudget`). An answer over it keeps everything but `result` whole and
-   replaces `result` with a compact view of the result schema (`cmd::compactDescribe`), adding
-   `result_view: "compact"` and a `hint`. The view keeps each schema's `title`, `type`,
-   `description`, `enum`/`const`, enumerating patterns (`^(audio|midi)$`), `oneOf`/`anyOf`,
-   `items` and `required`, and drops strictness and long patterns. It spells out object
-   properties as deep as fits (from six levels down to the top level), each deeper object
-   listing only its field names as `fields`; if the top level alone does not fit, each object
-   of the result becomes `{title, description, columns: ["field", "type", "description"], rows,
-   required}` with a type phrase per field (`integer`, `array of object`,
-   `string (audio|midi)`). Every top-level field is always named. The hint names the step taken
-   and where the full schema is: `exec` of `registry.describe {command: <name>@<version>}`, the
-   registry export (`<slug>-engine registry`) and the generated Markdown reference
-   (`skill/generated/<host>/<group>.md`, whose results over `kMarkdownResultBudget` list every
-   field in `<group>.results.md`, §1.6). The compact view is only what `describe` shows:
-   replies are validated against, and the registry export, `registry.describe` and
-   `registry --markdown` carry, the full schema. A large result schema is therefore no reason to shorten
-   its field descriptions; large argument schemas and docs still count against the budget.
-
-`tag`, `kind` and `text` (names and summaries, ASCII letters in either case: `automate` finds
-"Automate a parameter") search across all groups, alone or with `group`,
-and answer in the step-2 shape. At most 60 rows come back; a longer answer is never cut
-silently: it carries `truncated: true` and a `hint` to narrow the filter with `group`, `kind`,
-`tag` or a longer `text`, and no count. An answer with no rows carries a `hint` too, fitted to the filters given (it names them; it
-explains text search only when a `text` was given; inside a group it says `describe {group}`
-alone lists the whole group), and names the other groups whose line has the word. An unknown `group`, `kind` or `tag` is the error above. Search budget: under 6,000 bytes. Tests with the real
-registries (`engine.cli-numbers`) fail with the name of the group or command that breaks a
-budget; split the group or shorten its summaries rather than raising a budget. The command line
-shows the same answers: `<slug>-engine registry --groups` and `registry --group NAME` (and the
-sandbox's). The old whole-registry `describe {}` (`namespaces` for every command, about 25 KB)
-is gone. `<slug>-engine registry` is the complete document. The opening 512 characters of
-`initialize.instructions` identify the host, distinguish tool names from dotted registry
-names and explain discovery and execution. Engine instructions also point to
-`session_describe` and `query`. Both `describe` and `query` carry `readOnlyHint: true`.
-
-### 4.3 Calls and results
-
-The adapter validates the generic describe/exec/query envelopes against their
-advertised member names, types and required fields before invoking any command.
-An invalid envelope returns structured `mcp.arguments` with the offending
-`/arguments/...` path and a corrective hint. A present batch does not bypass
-validation of sibling fields. The inner command still uses dispatcher validation.
-
-`tools/call` → dispatcher `execute` with `Origin{Mcp, client name from
-initialize, agent}`. Every valid `initialize` replaces the client and agent
-identity; an absent `_meta.agent` clears the agent. Present `clientInfo` and
-`_meta` must be objects;
-present `clientInfo.name`, `clientInfo.version` and `_meta.agent` must be strings.
-Invalid identity fields return Invalid params before changing the accepted
-identity or sending a new handshake. The proxy forwards the accepted
-identity in its RPC handshake. Success: `structuredContent` = result JSON
-when the result is an object (MCP structured content is an object) and
-`content: [{"type":"text","text": <compact JSON of the result>}]`. Failure:
-`isError: true`, `content: [{"type":"text","text": <error rendered as
-"code at path: message\nHint: hint" plus details>}]`, `structuredContent` =
-the Error JSON. Protocol-level problems (unknown tool) are JSON-RPC errors
-per MCP.
-
-The proxy checks its RPC connection generation before consulting cached tool
-names or query kinds. A disconnected peer is detected with a nonblocking,
-non-consuming socket probe; explicit and automatic reconnects both change the
-generation. After reconnect it fetches `registry.list` once. An identical index
-retains the existing definitions without a notification or description requests.
-A changed index stages fresh kinds, dedicated-tool mappings and descriptions
-for the selected mode, then replaces them together. Failed or interrupted
-refreshes leave catalogue admission invalid until a later refresh succeeds.
-
-After initialization, a successful changed-index refresh queues
-`notifications/tools/list_changed` (JSON-RPC 2.0, no id) on the existing MCP
-stream. `serve` drains and flushes notifications before the triggering request's
-response; embedders using `handle` must drain `takeNotifications()` after each
-call. Multiple pending changes may coalesce into one notification. In-process
-catalogues are fixed and omit the `listChanged` capability. MCP Tools /
-[List Changed Notification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#list-changed-notification)
-says servers advertising that capability SHOULD notify when their tools change.
-
-*Audio content* (ADR-0105). A render result asked for `include_audio` names
-its files in `inline_audio: [{path, mime_type, bytes}]`
-(`supple/cmd/inline_audio.h`; never the audio itself, so `exec` over RPC, the
-CLI and the GUI see a small result). For `render`, `render.mix`,
-`render.stems`, `render.regions`, `render.audition`, `music.preview` and
-`midi.preview` only (dedicated tool or `exec`, any `@version`, outside
-`batch`), the adapter reads each named
-file, in order, and appends `{"type":"audio","data":<base64>,"mimeType":...}`
-after the text block. The text and `structuredContent` keep the descriptors;
-the base64 appears once. The proxy does this too: it runs on the same machine
-and reads the files itself, so no audio crosses the 16 MiB RPC frame. A file
-is attached only with an absolute path and an extension that matches its
-`mime_type` (`audio/wav`, `audio/mpeg`, `audio/ogg`, `audio/flac`,
-`audio/aiff`). The command caps what it names at 16 MiB of file bytes and 8
-files per result (the rest go to `inline_audio_omitted: [{path, bytes?,
-reason}]`, `reason` `too_large`, `too_many` or `unreadable`, with one warning
-`render.inline_audio` at `/include_audio`). The adapter charges each block
-against the 64 MiB output budget (`wire_size.h`) after the text and structured
-copies. A descriptor it cannot attach (unreadable, wrong type, or past either
-budget) stops the list there: the blocks before it stay, and the result gains
-`inline_audio_error` (Error JSON: `mcp.audio`, or `mcp.audio_too_large` with a
-hint to use `preview: true` or a shorter range) at `/inline_audio/<i>`.
-
-A failed invocation proved unsent by local RPC delivery provenance
-may be retried once, after refreshing the catalogue and rerouting the original
-tool call through current query admission and tool lookup. A sent but unanswered
-invocation (`rpc.read`, timeout or interruption) is never automatically replayed,
-including edits whose committed result was lost. A sent transport failure may reconnect
-and refresh metadata for subsequent calls while returning the original error.
-
-The standalone MCP proxy gives its RPC client twice the command bus's maximum
-job-wait duration (currently 60 seconds versus 30). Dispatch and response delivery
-therefore have headroom when `job.wait` consumes its full server-side budget.
-The generic RPC client's configurable 30-second default and no-resend recovery
-contract remain unchanged.
-
-### 4.4 Tests
-
-Fixed-seed schema-derived argument mutations cover all registered engine and
-sandbox commands, including nested/optional fields and numeric limits. Rejected
-inputs pass through dispatch, must retain structured errors, and must leave
-project/session state unchanged. The engine repeats this while recording in both
-executors with manual dummy blocks and interleaved saves. Schema-accepted actions
-are counted rather than executed without domain fixtures; see `tests/fuzz/README.md`
-for the conservative contract oracle and replay output.
-
-`mcp.tests` covers audio content in process and through the proxy: the
-base64 round trip, MIME types, block order, `exec`, the command allowlist,
-refused descriptors and the size cap (`test_mcp_audio.cpp`).
-
-The scripts in `tests/integration/` drive the real programs over MCP: `mcp_server.py` (any server's
-basics), `mcp_proxy.py`, `mcp_sound_design.py` (the sandbox, directly and through the proxy) and
-`mcp_journey.py` (a whole song in the DAW). `mcp_stdio.py` is their client.
-
-## 5. Runtime boundaries, scripting and scheduling
-
-### 5.1 Transport ownership, framing and Lua boundaries
-
-- **Endpoint ownership and CLI serving.** Headless CLIs expose `serve` with
-  optional `--instance` (default `default`) and `--socket`, plus `--mcp`.
-  `rpc::Server` owns its endpoint through an exclusive non-waiting lock on
-  `<socket>.lock` (ADR-0089, `LockFileEx` on Windows) held until shutdown
-  unlinks the socket. A held lock or a live connect probe reports
-  `rpc.address_in_use`, and only refused or missing sockets are treated as
-  stale. The connect probe is nonblocking on every platform. On macOS, a
-  connect to a full backlog returns refused just like a dead socket, so a
-  listener without the lock is only protected while its backlog has room.
-  Failed bind never unlinks the path, and shutdown checks device and inode
-  (volume and file identity on Windows) before unlinking. macOS socket paths
-  must fit 104 bytes including the terminator, Windows uses AF_UNIX over
-  Winsock with UTF-8 paths and inherited user-profile ACLs, and explicit socket
-  directories must be private to the user.
-- **Per-peer, response and client bounds.** `rpc::Server` scans each read once.
-  An NDJSON frame over 16 MiB closes the connection with `rpc.message_size`.
-  Each peer can queue 16 requests, 32 MiB of posted request data and 32 MiB
-  of unsent output, including 64 KiB reserved for error replies. The server
-  pauses `POLLIN` at these limits or while a complete frame awaits room.
-  Oversized or queue-exhausting replies return `rpc.response_too_large`
-  (`-32000`) with a hint to narrow the query. `rpc::Server` assigns per-topic
-  event sequence numbers and publishes only on the model thread. `rpc::Client`
-  is synchronous, belongs off the server's model thread, carries source `loc`
-  with structured errors, enforces the response size bound before parsing, and
-  disconnects after timeout, interruption or framing errors so the next call
-  reconnects and repeats `rpc.hello`. RPC distinguishes invalid top-level JSON
-  (`-32600`, `id: null`) from malformed `params` (`-32602`, structured
-  `rpc.invalid_params` data).
-- **MCP framing and versions.** `mcp::Server` supports MCP `2025-06-18` and
-  `2025-11-25`, falling back to `2025-11-25` for incompatible newer revisions.
-  The reader consumes up to a newline, a 4 KiB service boundary or the end
-  of buffered input. It retains at most 16 MiB per line, discards the rest
-  of an oversized frame through newline or EOF and replies `-32600`.
-- **Lua sandbox boundaries (`libs/lua-bus`).** Dynamic loading uses a text-only
-  `load` wrapper for string and reader-function chunks, rejecting modes
-  containing `b` with `nil` and an error while preserving chunk names and
-  custom environments. `dofile`, `loadfile`, `require` and `package` are
-  absent. Initialization, host JSON pushes and raw error decoding guard against
-  memory and stack failures. Error decoding bounds host expansion to 1,000,000
-  values and 16 MiB of text, counting shared details once per use and returning
-  `script.value_too_large` when exceeded. Once the instruction budget expires,
-  every subsequent hook check raises until the outermost run returns (a
-  deterministic instruction cap is available to embedding tests). The time
-  budget excludes time spent inside called commands and counts in-script event
-  handlers. `print` and `q.log` keep at most 64 KiB per line with a visible
-  ` ... [truncated N bytes]` suffix, and retained logs hold at most 1 MiB of
-  text and the configured line limit (default 1000), evicting oldest lines and
-  counting evictions in `log_dropped` until script state is discarded
-  (truncated lines do not count as evicted). Schema `$ref` resolution uses
-  bounded root JSON Pointer lookup with local `$defs` fallback, and LuaLS types
-  derive their namespace from generated product metadata.
-- **Provider SSE and credentials.** Provider SSE fields are type-checked and
-  incomplete streams refuse unless the provider completion marker arrived.
-  Credential files publish through an exclusive 0600 temporary file and atomic
-  rename.
-- **Fuzzing.** A libFuzzer target exercises JSON invocations including batches
-  and step references, with a smoke corpus under `SUPPLE_BUILD_FUZZERS=ON`.
-
-### 5.2 Main-thread scheduling and portable wait sources (ADR-0030, ADR-0035)
-
-`ModelLoop::watch(Waitable, pollEvents, callback)` returns a cancellable watch
-(retaining POSIX descriptor calls through `Waitable`'s implicit constructor),
-and `at(steadyDeadline, callback)` returns a one-shot `Timer`. `run()` polls
-the wake source and watched sources until the earliest deadline, or
-indefinitely without a timer, and `pump()` handles ready sources without
-blocking. Positive sub-millisecond waits round up and huge waits clamp.
-Model-thread cancellation suppresses callbacks even within an already-ready
-pass, so owners cancel before freeing state or reusing descriptors.
-Cross-thread cancellation can leave one callback that already passed its final
-check, requiring owner destruction to synchronize with the model thread.
-`waitable()` borrows the loop's native wake source. Signals write the wake source
-directly without invoking an embedding waker, so native embedders watch it even
-with no timer active. Windows accepts up to 64 unique manual-reset event
-handles including the loop's own wake source.
-
-MCP `Tick` keeps its legacy `fn` and periodic `interval` while optional
-`watches` (carrying `source: Waitable`) and `deadline` suppliers select
-event-and-deadline scheduling. The descriptor reader polls stdin with those
-watches and checks readiness at frame boundaries, every 4 KiB of buffered input
-and whenever buffering empties, preventing partial frames or continuous input
-from starving asynchronous service. On Windows, the descriptor reader uses a
-joined bounded input thread to keep service responsive during partial frames
-and targets pipes or file-backed descriptors (interactive console input is a
-known limit because `CancelSynchronousIo` may wait for a keypress on teardown).
-Windows signal teardown clears the borrowed wake handle and joins lock-free
-handler claims before closing the event. Stream overloads remain synchronous
-for tests and embedding.
-
-### 5.3 Boundary budgets and FD-backed output (ADR-0087)
-
-- **Explicit local delivery (D4).** `rpc::Client::callWithDelivery` returns
-  `{result, delivery}` where `Delivery::Unsent` proves no complete
-  newline-terminated command frame was transmitted and `Delivery::Sent` means
-  it may have executed. Reconnect handshakes track delivery separately. Plain
-  `call` returns only `result` and never retries. Remote structured errors
-  preserve their code, path and hint with `Sent` provenance. The proxy retries
-  once only on `Unsent` after refreshing and rerouting, never on error-code
-  strings or local adapter validation failures.
-- **Request ID budget (D5).** RPC and MCP request IDs must fit within 1,024
-  bytes of compact serialized JSON including quotes and escape expansion.
-  Longer IDs fail with `-32600`, `id: null` and structured `rpc.id_size` at
-  `/id` before handshake, dispatch or identity updates. IDs are never
-  truncated, ensuring even fallback error frames fit the 16 MiB wire limit.
-- **Optional null leniency (D7).** Exported argument schemas describe optional
-  members without `null` so callers omit absent fields, while the decoder
-  accepts `null` as omitted for LLM caller leniency without relaxing other
-  types or numeric bounds on present values.
-- **Untrusted JSON value budget (D3).** RPC frames and MCP stdin frames admit
-  at most 1,000,000 JSON values (containers and primitives, excluding object
-  keys), checked before constructing each value. Excess fails with
-  `json.parse.too_many_values` while keeping subsequent newline-delimited
-  frames usable. Trusted file loads keep the parser's unlimited default. MCP
-  `handle` and transports move parsed requests and params to avoid deep copies
-  (lvalue overloads still copy).
-- **Global admission (D1).** `rpc::Server` admits at most 1,024 posted
-  unexecuted requests and 64 MiB of frame bytes globally across all peers,
-  including disconnected ones. Credits return when execution starts or an
-  unexecuted closure is destroyed (closure copies share credit ownership).
-  Excess live requests fail in bounded I/O preflight with structured `rpc.busy`
-  and the request's bounded ID without model dispatch. Each peer may hold at
-  most 64 subscriptions (`rpc.subscriptions` on excess).
-- **FD-backed output (D2).** Production engine, sandbox and proxy stdio run
-  `serve(inputFd, outputFd, Tick)`. A joined writer thread owns a
-  noninheritable output duplicate, and the single producer reserves one
-  complete packet's worst-case byte size before dispatch so queued plus
-  in-flight bytes (notifications and reply with newlines) never exceed 64 MiB.
-  Packet ownership uses atomic SPSC publication and native wakes, freeing
-  storage before returning capacity. During backpressure or drain, the serving
-  thread waits on writer progress and `Tick` watches/deadlines without reading
-  more stdin (Windows may keep one already-buffered 64 KiB read-ahead). POSIX
-  requires exclusive descriptor use, sets nonblocking output and restores that
-  flag after join, and blocks `SIGPIPE` on the writer thread (also setting and
-  restoring `F_SETNOSIGPIPE` on macOS). Windows abort teardown retries
-  `CancelSynchronousIo` across the entry race and retains handles until join.
-  Normal EOF drains all replies while servicing `Tick` before joining (an
-  unread open stdout delays completion without silently dropping replies).
-  Counting serialization precedes wire allocation so oversized or over-deep
-  replies become structured `mcp.response_too_large` errors retaining their
-  bounded ID, charging both text and structured content once. The `istream` and
-  `ostream` `serve` overloads stay synchronous for tests and embedding.
+# The command bus
+
+Everything that changes or reads a project is a command, and the interface, agents, scripts and the command line all
+call the same ones ([why](../decisions/0007-command-bus-and-control-protocol.md)).
+
+| code | what it does |
+|---|---|
+| `libs/command-bus` (`supple::cmd`) | the registry, running a command, batches, jobs, the generated references |
+| `libs/control-protocol` (`supple::rpc`) | commands over a local socket, and the model thread's event loop |
+| `mcp` (`supple::mcp`) | commands as tools for language models, in the process or as a proxy to the socket |
+| `libs/lua-bus` (`supple::lua`) | commands from Lua scripts |
+
+**All commands run on the model thread.** Transports read and write on threads of their own and post each request to
+it. Other threads may use only `JobManager`, `Dispatcher::post` and the model loop.
+
+## Commands
+
+A command has a name, a version, typed arguments and a typed result, declared once in C++ (`Command<Args, Res>` in
+`libs/command-bus/include/supple/cmd/bus.h`). Everything else is made from that declaration: checking, the reference
+in `skill/generated/`, the MCP tools, the Lua functions, and one test for each example.
+
+- **Names** are lowercase words with hyphens, joined by dots: `fx.param.set`. There are no underscores, so that an MCP
+  tool name (`fx_param_set`) can be turned back. The part before the first dot is the command's *group*.
+- **A released name keeps its meaning.** An incompatible change is a new version, which callers choose with `name@2`.
+  Without a version they get the newest.
+- **The kind** says what a call can do:
+
+  | kind | may | undo |
+  |---|---|---|
+  | query | read | |
+  | edit | change the project, through the host's transaction | one step |
+  | action | do things outside the project: play, render, open a device, save | none |
+
+- **The exposure** says who sees it. `McpTool` commands are tools of their own in MCP. `McpExec` commands are found
+  with `describe` and called with `exec`. `Internal` ones can be called but are left out of the reference, the tools
+  and the counts.
+- A summary has at most 80 characters. Every command that is not internal has an example, and `runExamples` runs all
+  of them against the fixtures of each application.
+
+### Writing a command
+
+- `set` and `merge` commands can be repeated without harm; `add` returns the new object's id.
+- A number with a unit declares it and then accepts text such as `"-6 dB"`.
+- Return ids and what the caller needs next, not whole objects.
+- The description says when to use the command, what it does not do, and which one to use instead. It is the only
+  documentation an agent reads, so surprises belong there.
+- An error has a code with one spelling per kind (`track.unknown`), the path of the argument at fault, and a hint that
+  says what to do. The hint for a missing object lists the ones that exist, or names the command that adds one.
+- **What the caller leaves open is settled in `resolve`**, before `run`: a random seed, the zero crossing where
+  `item.split` cuts. The log and the history hold the arguments as `resolve` leaves them, so that a replay does the
+  same thing again. If a handler runs another command through `CommandInfo::invoke`, that one's settled arguments
+  don't replace the caller's.
+
+### The registry
+
+A registry never changes what it has published, so a copy shares all of it and costs little: the interface copies the
+engine's registry and adds its own commands. Each application gives every group one line of at most 70 characters
+(`describeGroup`). Its tests fail for a group without a line and for a line without a group.
+
+## Running a command
+
+`Dispatcher::execute` is the only way in. In this order:
+
+1. **Admission.** Checks installed with `guarded` can refuse the call, also inside a batch or a script.
+2. **Lookup.** An unknown name gives `command.unknown` with up to three close ones, an unknown version
+   `command.version`.
+3. **Arguments** are checked against the schema once, before any transaction. `command.invalid_args` lists every
+   problem in `details`, and repeats the first correction in its own hint for clients that show only that.
+4. **Transaction.** An edit opens one, unless one is open already.
+5. **The handler** runs: `resolve`, then `run`. It may name the member at fault as `/track`; the caller sees
+   `/args/track`. A path that does not start with a slash is a place in a text and stays as it is.
+6. **The result** is checked against its schema. `command.bad_result` is a fault in the command, and an edit is taken
+   back.
+7. **After it:** the transaction is committed, warnings are added to the reply, the call is logged, and posted work
+   and the events of jobs go out.
+
+Every call is logged, failed ones and the steps of a batch too: who, what, with which arguments, how long, and the
+first 200 bytes of the result. A crash report holds the names of the last commands, never their arguments
+([diagnostics](diagnostics.md)).
+
+### Transactions
+
+- One transaction is one undo step. If anything in it fails, all of it is rolled back. Commands called while it is
+  open join it.
+- **An action can't run in a transaction** (`batch.not_transactional`), because it could not be taken back. A host may
+  except single actions through `actionTransactional`.
+- A script can catch the error of one command and go on. Therefore the host makes a savepoint before each command in
+  an open transaction and restores it when that command fails. If it can't be restored, the whole transaction fails
+  with `transaction.restore_failed`, whatever the script catches.
+
+### Batches
+
+`batch` runs up to 256 steps in one transaction.
+
+- The names, the kinds and the form of all steps are checked before the first one runs.
+- The first step that fails ends the batch with `batch.step_failed` at `/steps/<i>`. Its own error is in `details`.
+- A step named with `as` can be used later: a string that is exactly `"${name.member.0}"` becomes that value of its
+  result. `batch.bad_reference` lists the names there are. There are no expressions.
+- Batches don't nest.
+
+### Warnings
+
+A command that did its work can still have something to say. A successful reply then has `warnings`, a list of
+`{code, message, path}`. Where a code has several causes, `reason` is a fixed word for this one; a client compares
+that and never the message.
+
+- The command's own warnings come first and those of the bus after them, without repeating one.
+- A result that is not an object becomes `{result, warnings}`.
+- In a batch they stay with the step.
+- The result is checked before they are added, so warnings can't hide a bad one.
+
+## Jobs
+
+Work that takes long runs on a thread of the host. The command returns a job at once; `job.get` shows its progress,
+and the events `job.progress` (at most twice a second) and `job.done` go to subscribers.
+
+- `job.wait` blocks the model thread for at most 30 seconds. A longer wish is cut to that, and the reply says so.
+- **Cancelling takes effect at once for the caller**: the job is `cancelled`, and its thread stops when it next looks
+  at its flag. A job that fails or is cancelled may still have a `result`, such as the files it wrote until then.
+- The last 100 finished jobs are kept. A `Transient` job belongs to one part of the program instead: it has no events,
+  is not in the list, and lives until its owner releases it.
+- **A thread that needs the model thread uses `Dispatcher::post`.** The work runs after the next command, or when the
+  host's loop wakes, and also while `job.wait` waits. Work that changes the project is posted as `PostKind::Edit`; it
+  waits until no transaction is open, so that it can't become part of a stranger's undo step.
+- The dispatcher's destructor stops the host's workers first (`Host::stopJobs`), then the jobs go.
+
+## Finding a command
+
+An agent reads in three steps, each with a budget in bytes of compact JSON. When one is full, split the group or
+shorten the text; never raise the budget (`engine.cli-numbers`, in `host/engine/tests/test_cli.py`, holds them for the
+real registry).
+
+| MCP | command line | answer | budget |
+|---|---|---|---:|
+| `describe {}` | `registry --groups` | all groups, one line each, at most 60 | 5,000 |
+| `describe {group}` | `registry --group NAME` | the group's commands with their summaries | 4,000 |
+| `describe {command}` | | everything about one command | 16,000 |
+| `describe {text, kind, tag}` | | commands from all groups, at most 60 | 6,000 |
+
+- **Nothing is cut silently.** A search with more than 60 results says `truncated` and how to narrow it.
+- **An empty answer says why.** It repeats the filters and names other groups whose line has the word. A group, kind
+  or tag that doesn't exist is an error that lists the valid ones.
+- A command over its budget keeps its arguments whole and shows a shorter view of the result
+  (`result_view: "compact"`), with a hint where the full schema is. That is only what `describe` shows:
+  `registry.describe`, the export and the checks use the full one. So a large result needs no shorter descriptions,
+  but large arguments do.
+
+`registry` alone prints the whole registry as JSON. `registry --markdown-dir` writes the reference in
+`skill/generated/`, one file per group, and moves results over 8,000 bytes to `<group>.results.md`. Tests compare the
+references with the registry, so run `tools/gen/update-generated.sh` after a change.
+
+## The control socket
+
+A running application listens on `<runtime folder>/<slug>/<instance>.sock`. The protocol is JSON-RPC 2.0 with one JSON
+value per line, and a method is a command name.
+
+- **`rpc.hello` comes first**, with a client name and protocol 1. The name is what the log and the history show.
+- `rpc.subscribe {topics, filter}` sends events until `rpc.unsubscribe`. Each has a number per topic, so that a gap
+  can be seen.
+- Requests of one connection are answered in order. Arrays of requests are refused in favour of `batch`, and requests
+  without an `id` are ignored.
+- `data` of an error is the command's error with its code, path, hint and details.
+
+| situation | JSON-RPC code |
+|---|---|
+| not JSON | -32700 |
+| not a request, an `id` over 1,024 bytes, a frame that is too large | -32600 |
+| no such command or version | -32601 |
+| arguments don't fit | -32602 |
+| any other error of a command | -32000 |
+
+### Who may connect
+
+The socket can be opened by its user only. The runtime folder must be a real folder that the user owns, not a link;
+otherwise the server refuses to start (`rpc.path`). Where it is on each system is decided by `paths::runtime` in
+core-base.
+
+**The server holds a lock on `<socket>.lock` as long as it lives.** The lock says who owns the address. Trying to
+connect does not: macOS refuses a connection to a busy server as it does for a dead one. A socket file without a
+holder is left over from a crash and is replaced. When it stops, a server removes only the file it made itself.
+
+### Limits
+
+They keep one client from stopping the application or the other clients.
+
+| what | limit | beyond it |
+|---|---:|---|
+| one message, either way | 16 MiB | `rpc.message_size` and the connection closes; `rpc.response_too_large` |
+| JSON values in a message | 1,000,000 | `json.parse.too_many_values` |
+| connections | 64 | closed at once |
+| subscriptions of a connection | 64 | `rpc.subscriptions` |
+| waiting requests of a connection | 16, or 32 MiB | the server stops reading from it |
+| unsent replies of a connection | 32 MiB | `rpc.response_too_large`, and it stops reading |
+| waiting events of a connection | 256, or 1 MiB | dropped; `event.dropped` says how many |
+| waiting requests of all connections | 1,024, or 64 MiB | `rpc.busy` |
+
+### The client
+
+`rpc::Client` waits for each answer, 30 seconds unless told otherwise, so it must not run on the model thread it talks
+to.
+
+- Any failure of the transport closes the connection, so that a late answer can never be taken for the next one. The
+  next call connects again and repeats `rpc.hello`.
+- **A request that failed is never sent again by itself.** After a timeout it may have run. `callWithDelivery` says
+  `Unsent` only if no complete request can have left.
+
+## MCP
+
+`<slug>-engine --mcp` and `<slug>-sandbox --mcp` are MCP servers on their standard input and output. `<slug>-mcp` is
+one for a running application, over its socket. Versions 2025-06-18 and 2025-11-25 of the protocol are supported.
+
+### Tools
+
+- A tool has its command's name with underscores and always calls the newest version. Beside them are `describe`,
+  `exec` for any command or a batch, and in the DAW `query` for any query, which clients may allow without asking.
+- **By default only the `McpTool` commands are listed**, about fifty for the DAW. The complete list must stay below
+  60,000 bytes, because many clients put it into the model's context. `--tools all` lists every command.
+- A tool's description begins with the summary, since some clients index the first sentence only. After it comes the
+  short `mcpHint` if there is one, else the description. Units are written into the text, because clients ignore
+  keywords they don't know. Tools have no output schema; `describe` shows it.
+- The first 512 characters of `instructions` say what the program is and how to find commands.
+
+### Calls
+
+A result comes as text and, if it is an object, as `structuredContent`. An error of a command is a result with
+`isError`; a tool that doesn't exist is an error of the protocol. The client's name from `initialize` goes into the
+log and the history, and each `initialize` replaces it.
+
+**Sound.** A render that was asked for `include_audio` names its files in `inline_audio`, and the MCP server reads
+them and adds them as audio. The commands' results never hold the sound itself, so they stay small for everyone else
+and nothing large crosses the socket. Only the render and preview commands listed in `mcp/src/server.cpp` can do this,
+so that no other result can make the server read a file. One result names at most 8 files and 16 MiB; the rest are
+listed in `inline_audio_omitted`.
+
+### The proxy
+
+- At start it reads the list of commands once and the description of each tool it shows. Everything else it asks for
+  when it is needed.
+- After the application restarts, the next call finds a new connection and reads the list again before it decides
+  anything. If the list changed, the client gets `notifications/tools/list_changed` before the answer.
+- **A call is repeated once, and only if it was certainly not sent.** It then goes through the new list from the
+  start. An edit whose answer was lost is not repeated (`mcp/tests/test_mcp.cpp`).
+- An application of a version without `exposure` in its list is refused with a hint to update both, not served from
+  guesses.
+- It waits 60 seconds for an answer, twice what `job.wait` may take.
+
+### Standard input and output
+
+**A client that doesn't read its output stops its own requests, not the program.** Output has a thread of its own and
+at most 64 MiB. While that is not written, no more input is read, but the program's timers, devices and events go on.
+They also run while a request arrives in pieces, at least every 4 KiB. When the input ends, all answers are written
+before the program ends. An answer that is too large becomes `mcp.response_too_large`.
+
+On Windows, a program that reads from a console rather than a pipe may wait for a key before it ends.
+
+## Scripts
+
+`script.run` runs Lua 5.4 on the model thread ([why Lua](../decisions/0006-embedded-scripting.md)). The functions come
+from the registry: `q.track.add{name = "Bass"}` calls `track.add` with the same checks, history and errors as everyone
+else. `q.batch(label, function)` is one transaction, `q.run(name, args)` calls a command by its name,
+`q.on(topic, function)` subscribes to events.
+
+- **A script reaches nothing but commands.** It has the string, table, math, utf8 and coroutine libraries. `load`
+  takes text only. Finalizers are refused, since they run where the limits can't see them.
+- **A limit that is reached stays reached** until the outermost call returns, also if the script catches the error.
+  Time spent inside commands doesn't count. Memory has a hard limit.
+- A script keeps its variables and subscriptions under its name until the project is closed. Its commands appear as
+  `lua:<name>` in the history.
+- An event reaches the scripts after the command that sent it has finished. A handler may run commands; when handlers
+  answer each other more than 8 deep, the rest is dropped.
+- Errors are tables with `code`, `message`, `path`, `hint` and `details`. One that is caught and raised again is
+  unchanged.
+- A table becomes a list or an object as the schema says; without a schema, an empty one is an object.
+- What a script prints is kept up to 1,000 lines and 1 MiB. The oldest lines go first, and `log_dropped` counts them.
+
+## The model thread's loop
+
+`rpc::ModelLoop` runs posted work, timers and watched sources of a program without a window. The interface runs the
+same loop inside its own (`setWaker`, `waitable`, `pump`).
+
+- It sleeps until something happens. There is no polling, and a wait never ends before its time.
+- **Cancel on the model thread before you free what a callback uses.** There it takes effect at once, even for a
+  callback that is already due. From another thread, one call may still be running.
+- A signal wakes the loop only through `waitable()`, because the waker must not be called in a signal handler. A
+  program that embeds the loop has to watch it.
+
+## Tests beyond the libraries' own
+
+`tests/integration` drives the real programs over MCP, up to a whole song in `mcp_journey.py`.
+`engine-command-inputs.tests` changes the arguments of every command at random and checks that a refused one gives a
+complete error and leaves the project as it was ([how](../../tests/fuzz/README.md)).

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Inline audio for audio-capable agents (command-bus.md §4.3).
+// Inline audio for audio-capable agents (command-bus.md#calls).
 // A render command asked for `include_audio` names the files an MCP adapter
 // attaches as `type: "audio"` content blocks: its result carries
 // `inline_audio: [{path, mime_type, bytes}]`, never the audio itself, so the

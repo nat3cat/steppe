@@ -74,7 +74,7 @@ auto filter = schema::object<FilterSpec>("filter")
 - **Decoding reports every problem at once**, each with its path, up to 50.
 - Every error has a hint: the range with its unit, the closest name, the valid choices, or an example.
 - A number with a unit also accepts text such as `"1.2 kHz"`. Integers are compared exactly.
-- `any()` passes JSON through.
+- `any()` passes JSON through, `anyObject()` only objects.
 - `retired("name")` accepts a member that older files have and the type no longer does. It is ignored and never written.
 - In exported schemas an optional value has no `null`, though decoding accepts one.
 - A built schema can't change and is safe to share between threads. Copies share their contents.

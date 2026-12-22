@@ -4851,7 +4851,7 @@ and the inspector's, the piano roll's and `edit.delete`'s in their suites).
 ## 5. Agent panel (removed)
 
 The app has no built-in agent (ADR-0043). Agents drive it from an external
-harness through the MCP server (`command-bus.md` §4), with the same commands,
+harness through the MCP server ([command-bus.md](command-bus.md#mcp)), with the same commands,
 origins, undo history and branches. UI files that still carry `panels.agent`
 load; the key is ignored.
 

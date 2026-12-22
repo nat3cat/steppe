@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Audio content for audio-capable agents (ADR-0105, command-bus.md §4.3): a
+// Audio content for audio-capable agents (ADR-0105, command-bus.md#calls): a
 // render result's `inline_audio` descriptors become `type: "audio"` blocks,
 // in process and through the proxy.
 #include <doctest/doctest.h>

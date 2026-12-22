@@ -35,7 +35,7 @@ One file per part. The last column is the length to aim for, in lines.
 | [diagnostics](specs/diagnostics.md) | crash reports, suspects, safe loading | `host/diagnostics`, `libs/diagnostics-context` | 180 |
 | [sandbox](specs/sandbox.md) | the standalone plug-in sandbox | `host/sandbox` | 250 |
 | [optimizer](specs/optimizer.md) | tuning parameters towards a sound | `libs/optimize`, `host/sandbox` | 100 |
-| [command-bus](specs/command-bus.md) | commands, transactions, jobs, control socket, MCP | `libs/command-bus`, `mcp` | 350 |
+| [command-bus](specs/command-bus.md) | commands, transactions, jobs, control socket, MCP, Lua scripts | `libs/command-bus`, `libs/control-protocol`, `libs/lua-bus`, `mcp` | 350 |
 | [gui](specs/gui.md) | toolkit, app, threads, saved interface state | `daw/gui` | 500 |
 | `gui-arrange` | arrange view, launcher, mixer | `daw/gui` | 550 |
 | `gui-editors` | MIDI, music code, racks, FX windows | `daw/gui` | 550 |
