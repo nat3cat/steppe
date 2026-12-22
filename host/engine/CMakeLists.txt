@@ -39,6 +39,7 @@ supple_add_library(engine
     src/command_validation.cpp
     src/commands.cpp
     src/comp_commands.cpp
+    src/comp_run.cpp
     src/consolidate_commands.cpp
     src/context_commands.cpp
     src/control_learn.cpp
