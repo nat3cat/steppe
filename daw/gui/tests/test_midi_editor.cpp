@@ -1840,7 +1840,7 @@ TEST_CASE(
     cc.midi.bytes[0] = 0xb0;
     cc.midi.bytes[1] = 30;
     cc.midi.bytes[2] = 100;
-    f.actions->control({cc});
+    f.actions->controls().hear({cc});
     auto before = f.steps();
     REQUIRE(routing.root().click("learn.ok"));
     CHECK(f.steps() == before + 1);
@@ -1857,10 +1857,10 @@ TEST_CASE(
     binding.action = "control.route.last";
     binding.control = {model::ControlKind::Cc, 1, 31, ""};
     binding.mode = model::ControlMode::Relative1;
-    f.actions->controls().bind(binding);
+    f.actions->controls().map().bind(binding);
     cc.midi.bytes[1] = 31;
     cc.midi.bytes[2] = 2;  // two steps up
-    f.actions->control({cc});
+    f.actions->controls().hear({cc});
     CHECK(route(verbSend).volumeDb == doctest::Approx(fader::db(fader::position(-6) + 2.0 / 128)));
     CHECK(route(drumsSend).volumeDb == doctest::Approx(-6.0));
 }

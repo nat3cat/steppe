@@ -4068,7 +4068,7 @@ TEST_CASE("mixer: a right-click on a VCA's fader learns MIDI for it, elsewhere t
     e.midi.bytes[0] = 0xb0;
     e.midi.bytes[1] = 9;
     e.midi.bytes[2] = 127;
-    f.actions->control({e});
+    f.actions->controls().hear({e});
     REQUIRE(f.root->click("learn.ok"));
     const model::Session s = f.app->head();
     const auto& learn = s.groups.find(*model::Id::parse("gr_1"))->vca->learn;

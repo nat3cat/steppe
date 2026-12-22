@@ -86,7 +86,7 @@ class LearnPanel : public ui::Dialog {
         ok_ = &buttons.emplace<ui::Button>("learn.ok", "Assign", [this] { finish(true); });
         ok_->primary = true;
         ok_->icon = ui::Icon::Check;
-        owner_ = actions_.beginLearn(
+        owner_ = actions_.controls().beginLearn(
             [this](const std::vector<engine::EngineApp::ControlEvent>& events) { heard(events); },
             [root = &root_, panel = this] {
                 // Close this dialog and its menus. Capture the root separately:
@@ -95,7 +95,7 @@ class LearnPanel : public ui::Dialog {
             });
         refresh();
     }
-    ~LearnPanel() override { actions_.endLearn(owner_); }
+    ~LearnPanel() override { actions_.controls().endLearn(owner_); }
     void paint(ui::Canvas&) override {}
 
   private:

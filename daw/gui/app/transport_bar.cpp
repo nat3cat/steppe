@@ -393,7 +393,7 @@ std::unique_ptr<ui::Node> TransportBar::build() {
             sync();
             return;
         }
-        const double value = positionRate(position, actions_.playrateRange);
+        const double value = positionRate(position, actions_.controls().playrateRange);
         auto args = json::Value::object({{"rate", value}});
         const std::string gesture =
             g == ui::Gesture::Move ? "transport.rate:" + std::to_string(rateGesture_) : "";
@@ -494,7 +494,7 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
         // curve or renderer lookahead. The accessor executes no logged command.
         const auto state = app_.playrateState();
         const double shown = state.envelope ? state.effectiveRate : state.requestedRate;
-        rate_->setValue(ratePosition(shown, actions_.playrateRange));
+        rate_->setValue(ratePosition(shown, actions_.controls().playrateRange));
         if (rateValue_) setIfChanged(rateValue_, rateText(shown));
     }
     const bool moving = info.playing || info.recording;
@@ -515,15 +515,16 @@ std::optional<std::chrono::steady_clock::time_point> TransportBar::nextDeadline(
 }
 
 json::Value TransportBar::saveLayout() const {
-    return json::Value::object({{"playrate_range", kRateRanges[actions_.playrateRange].name}});
+    return json::Value::object(
+        {{"playrate_range", kRateRanges[actions_.controls().playrateRange].name}});
 }
 
 void TransportBar::loadLayout(const json::Value& value) {
     if (rate_ && rate_->dragging()) root_.releaseWithin(rate_);
-    actions_.playrateRange = 0;
+    actions_.controls().playrateRange = 0;
     if (const auto* name = value.find("playrate_range"); name && name->isString())
         for (std::size_t i = 0; i < kRateRanges.size(); ++i)
-            if (name->asString() == kRateRanges[i].name) actions_.playrateRange = i;
+            if (name->asString() == kRateRanges[i].name) actions_.controls().playrateRange = i;
     sync();
 }
 
@@ -550,9 +551,9 @@ void TransportBar::openRateMenu() {
         ui::MenuItem item;
         item.label = std::string("Playrate range: ") + kRateRanges[i].name;
         if (i == 0) item.label += " (default)";
-        item.checked = i == actions_.playrateRange;
+        item.checked = i == actions_.controls().playrateRange;
         item.run = [this, i] {
-            actions_.playrateRange = i;
+            actions_.controls().playrateRange = i;
             sync();
         };
         items.push_back(std::move(item));

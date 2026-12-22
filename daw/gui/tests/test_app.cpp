@@ -267,6 +267,7 @@ TEST_CASE("app actions: the context reads the playhead without servicing the eng
 TEST_CASE("menu entries grey while their action does not apply") {
     App a;
     if (!a.ok) return;
+    a.actions->addUi("item.split:playhead", "Item: split selected at playhead", [] {});
     a.actions->addUi("ui.test.gated", "Item: mix to new track", [] {});
     a.actions->setEnabled("ui.test.gated",
                           [](const actions::Context& c) { return !c.selectedItems.empty(); });

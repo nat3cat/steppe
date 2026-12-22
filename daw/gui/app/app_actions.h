@@ -5,16 +5,14 @@
 #pragma once
 
 #include <concepts>
-#include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <optional>
 #include <string>
 #include <type_traits>
 #include <vector>
 
-#include "control_map.h"
+#include "action_controls.h"
 #include "supple/actions/actions.h"
 #include "supple/engine/app.h"
 #include "supple/views/selection.h"
@@ -42,7 +40,6 @@ class AppActions {
   public:
     AppActions(const cmd::Registry& registry, UiCommands& commands, views::Selection& selection,
                std::filesystem::path keymapFile, std::filesystem::path controlsFile = {});
-    ~AppActions();
 
     actions::ActionRegistry& registry() { return registry_; }
     actions::Keymap& keymap() { return keymap_; }
@@ -106,71 +103,18 @@ class AppActions {
     // all, every binding ("Ctrl+Shift+Z, Ctrl+Y"), for the actions list.
     std::string keysFor(std::string_view action, bool all = false) const;
 
-    // MIDI learn for actions (ADR-0027): the controls bound to them, saved
-    // in controlsFile() (nothing is saved without one).
-    ControlMap& controls() { return controls_; }
-    const std::filesystem::path& controlsFile() const { return controlsFile_; }
-    Status saveControls() const;
-    std::string controlsFor(std::string_view action) const;  // "CC 21 · ch 1", or ""
-    // The devices' messages: a press runs its action once (a note on, a CC
-    // above 0, an encoder step); a "(MIDI CC)" action follows the value.
-    void control(const std::vector<engine::EngineApp::ControlEvent>& events);
-    // One app-wide learn dialog across roots. Replacement closes the old
-    // dialog; its deferred destruction cannot end the new owner's session.
-    using LearnSink = std::function<void(const std::vector<engine::EngineApp::ControlEvent>&)>;
-    std::uint64_t beginLearn(LearnSink sink, std::function<void()> close);
-    void endLearn(std::uint64_t owner);
-    LearnSink learnSink;  // active listener (also read by tests)
-
-    // The "(MIDI CC)" action that follows a knob for `action`, when `action`
-    // only runs per press (a command whose value a knob cannot pass); "" if none.
-    std::string followingControl(std::string_view action) const;
-    // The playrate knob's range (kRateRanges in playrate_range.h), chosen in
-    // the transport bar's menu; "Transport: playrate (MIDI CC)" follows it.
-    std::size_t playrateRange = 0;
-    // The send whose level or pan the routing matrix moved last (ADR-0058),
-    // for "Routing: last touched send (MIDI CC)"; none once it is removed.
-    struct TouchedSend {
-        model::Id route;
-        std::string param;  // volume or pan
-    };
-    void touchSend(model::Id route, std::string param);
-    std::optional<TouchedSend> lastTouchedSend() const;
-    // A built-in that follows a controller (listed as "… (MIDI CC)").
-    void addControl(std::string id, std::string name, std::string description,
-                    std::function<Status(const actions::ControlValue&)> run,
-                    actions::SoftTakeover takeover = actions::SoftTakeover::None);
+    ActionControls& controls() { return controls_; }
 
   private:
     void addBuiltin(std::string id, std::string name, std::function<Status()> run);
-    std::uint64_t learnSerial_ = 0, learnOwner_ = 0;
-    std::function<void()> closeLearn_;
     actions::ActionRegistry registry_;
-    actions::Keymap keymap_;
     std::filesystem::path keymapFile_;
-    ControlMap controls_;
-    std::filesystem::path controlsFile_;
-    struct ControlState {
-        std::uint64_t lastMs = 0, serial = 0;
-    };
-    std::map<std::string, ControlState, std::less<>> controlState_;
-    // Soft takeover's memory, per value a followed action moves ("fx_2:gain",
-    // "control.track.volume:tr_1").
-    std::map<std::string, engine::Takeover> takeover_;
-    // An absolute `v`'s knob position (0..1) for the value `key` now at
-    // `current`; with soft takeover, none until the knob reaches it. `step`:
-    // one step of a stepped value.
-    std::optional<double> knob(const actions::ControlValue& v, const std::string& key,
-                               double current, double step = 0);
-    // What `v` left the value at (0..1): a knob holds it from there.
-    void held(const actions::ControlValue& v, const std::string& key, double value);
-    std::optional<TouchedSend> touchedSend_;
-    // Track volume / pan of the selection (or the master) by a controller.
-    Status controlTracks(const actions::ControlValue& v, bool pan, bool master);
+    actions::Keymap keymap_;
     UiCommands& commands_;
     engine::EngineApp& app_;
     views::Selection& selection_;
     actions::Runner runner_;
+    ActionControls controls_;
 };
 
 }  // namespace supple::gui

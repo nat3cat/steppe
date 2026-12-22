@@ -133,7 +133,7 @@ class ActionsPanel : public ui::Node {
             const actions::Action& a = *matches_[i];
             // Keys in the mono face; a MIDI control (its "·" needs the UI face) after them.
             const std::string keys = actions_.keysFor(a.id, true);
-            const std::string midi = actions_.controlsFor(a.id);
+            const std::string midi = actions_.controls().describe(a.id);
             const float size = t.type("caption");
             const float midiW =
                 midi.empty() ? 0
@@ -224,25 +224,25 @@ class ActionsPanel : public ui::Node {
         request.title = a->name;
         request.pressOnly = !a->control;
         request.takeover = a->takeover == actions::SoftTakeover::Offered;
-        if (const std::string follow = actions_.followingControl(id); !follow.empty())
+        if (const std::string follow = actions_.controls().following(id); !follow.empty())
             if (const actions::Action* f = actions_.registry().find(follow))
                 request.alternative = f->name;
-        if (const auto bound = actions_.controls().bindingsFor(id); !bound.empty())
+        if (const auto bound = actions_.controls().map().bindingsFor(id); !bound.empty())
             request.current = LearnChoice(bound.front());
         request.onOk = [this, id](const LearnChoice& choice) {
-            const std::string had = actions_.controls().bind({choice, id});
+            const std::string had = actions_.controls().map().bind({choice, id});
             std::string note = engine::describe(choice.control) + " → " + id;
             if (!had.empty()) note += " (was " + had + ")";
-            if (auto saved = actions_.saveControls(); !saved)
+            if (auto saved = actions_.controls().save(); !saved)
                 note += " (not saved: " + saved.error().message + ")";
             hint_->setText(note);
             list_->invalidate();
             root_.focus(search_);
         };
         request.onRemove = [this, id] {
-            actions_.controls().unbindAction(id);
+            actions_.controls().map().unbindAction(id);
             std::string note = "No MIDI control for " + id;
-            if (auto saved = actions_.saveControls(); !saved)
+            if (auto saved = actions_.controls().save(); !saved)
                 note += " (not saved: " + saved.error().message + ")";
             hint_->setText(note);
             list_->invalidate();

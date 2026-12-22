@@ -595,7 +595,7 @@ void Application::joinSettings() {
 // and the windows.
 void Application::joinLearn() {
     app->onControl = [this](const std::vector<engine::EngineApp::ControlEvent>& events) {
-        actions.control(events);
+        actions.controls().hear(events);
     };
     app->learnGate = [this](model::Id id, const model::ParamLearn& learn) {
         if (learn.whenSelected && !fxSelected(app->head(), selection, id)) return false;

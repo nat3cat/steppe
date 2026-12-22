@@ -1969,7 +1969,7 @@ TEST_CASE("replacing an FX plug-in closes its learn dialog, presets and unsent t
     f.fx->syncProject();
     CHECK_FALSE(root.popupOpen());
     CHECK_FALSE(f.app->learning());
-    CHECK_FALSE(f.actions->learnSink);
+    CHECK_FALSE(f.actions->controls().learning());
     f.paramSlider("attack");
     root.focus(root.find("fx.param.text.attack"));
     f.key("Ctrl+A");
@@ -2470,7 +2470,7 @@ TEST_CASE("the FX window's MIDI button learns a controller for a parameter (fx.l
     e.midi.bytes[1] = 21;
     e.midi.bytes[2] = 64;
     e.device = "nanoKONTROL2";
-    f.actions->control({e});
+    f.actions->controls().hear({e});
     f.frame();
     CHECK(f.uiRoot().find("learn.control.value")->valueText() == "CC 21 · ch 2 · nanoKONTROL2");
     f.snapshot("fx-midi-learn.png");
@@ -2870,14 +2870,14 @@ TEST_CASE("a knob bound to the last touched parameter follows the panel's last e
         binding.action = "control.fx.last";
         binding.control = {model::ControlKind::Cc, 1, number, ""};
         binding.mode = mode;
-        f.actions->controls().bind(binding);
+        f.actions->controls().map().bind(binding);
     }
     auto cc = [&](std::uint8_t number, std::uint8_t value) {
         engine::EngineApp::ControlEvent e;
         e.midi.bytes[0] = 0xb0;
         e.midi.bytes[1] = number;
         e.midi.bytes[2] = value;
-        f.actions->control({e});
+        f.actions->controls().hear({e});
     };
     // Nothing touched yet: the action says so.
     std::string error;
@@ -5337,7 +5337,7 @@ TEST_CASE("FX project replacement closes overlays and clears pending prompts") {
     CHECK(f.panel->root().find("fx.chain.name")->valueText().empty());
     CHECK_FALSE(f.fx->browser().onAdd());
     CHECK_FALSE(f.app->learning());
-    CHECK_FALSE(f.actions->learnSink);
+    CHECK_FALSE(f.actions->controls().learning());
     CHECK_FALSE(applied);
 }
 
@@ -6293,8 +6293,9 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
             };
             const bool own = has("dispatcher_.execute(") || has("dispatcher().execute(") ||
                              has("dispatcher.execute(");
-            const bool words = has("supple/views/modulation_words.h") ||
-                               (!own && (has("commands_.") || has("commands.")));
+            const bool words =
+                has("supple/views/modulation_words.h") ||
+                (!own && (has("commands_.") || has("commands.") || has("commands().")));
             for (const auto& [name, path] : runs) {
                 // track.set raises modulation.cycle only for its parent_send
                 // and record_rack, which the next check follows; its other

@@ -1411,7 +1411,7 @@ TEST_CASE("rack window: a knob learns a MIDI controller from its menu, shows it 
     e.midi.bytes[0] = 0xb0;
     e.midi.bytes[1] = 9;
     e.midi.bytes[2] = 127;
-    f.actions->control({e});
+    f.actions->controls().hear({e});
     f.frame();
     REQUIRE(f.r().click("learn.ok"));
     f.frame();
@@ -1602,7 +1602,7 @@ TEST_CASE("rack window: a knob learned in the window turns on screen when its co
     heard.midi.bytes[0] = 0xb0;
     heard.midi.bytes[1] = 21;
     heard.midi.bytes[2] = 64;
-    f.actions->control({heard});
+    f.actions->controls().hear({heard});
     f.frame();
     REQUIRE(f.r().click("learn.ok"));
     f.frame();

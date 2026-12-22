@@ -1400,7 +1400,7 @@ void RoutingMatrix::level(double db, ui::Gesture g) {
         return;
     }
     if (g == ui::Gesture::End || !shown) return;
-    if (auto id = model::Id::parse(*shown)) actions_.touchSend(*id, "volume");
+    if (auto id = model::Id::parse(*shown)) actions_.controls().touchSend(*id, "volume");
     // A drag moves each send by the same dB from where it began (silence
     // stays put unless the shown send goes there); a one-shot sets them all.
     const bool drag = g == ui::Gesture::Move && dragStart_.contains(*shown);
@@ -1433,7 +1433,7 @@ void RoutingMatrix::panTo(double pan, ui::Gesture g) {
         return;
     }
     if (g == ui::Gesture::End || !shown) return;
-    if (auto id = model::Id::parse(*shown)) actions_.touchSend(*id, "pan");
+    if (auto id = model::Id::parse(*shown)) actions_.controls().touchSend(*id, "pan");
     const bool drag = g == ui::Gesture::Move && dragStart_.contains(*shown);
     const double ref = drag ? dragStart_.at(*shown).second : 0;
     (void)setSends(

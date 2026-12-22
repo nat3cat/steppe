@@ -119,6 +119,7 @@ target_include_directories(gui-music-draft PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ap
 
 # The app's pieces (shell, generator, actions UI, chrome), shared with tests.
 add_library(gui-app STATIC
+  app/action_controls.cpp
   app/actions_list.cpp
   app/app_actions.cpp
   app/appearance.cpp
@@ -127,6 +128,7 @@ add_library(gui-app STATIC
   app/application_state.cpp
   app/audio_device.cpp
   app/audio_edit.cpp
+  app/base_actions.cpp
   app/bench.cpp
   app/chrome.cpp
   app/clip_clipboard.cpp

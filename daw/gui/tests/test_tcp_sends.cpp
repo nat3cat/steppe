@@ -1159,7 +1159,7 @@ TEST_CASE("TCP: a right-click on a strip's fader or button opens its parameter m
         e.midi.bytes[0] = 0xb0;
         e.midi.bytes[1] = cc;
         e.midi.bytes[2] = 127;
-        f.actions->control({e});
+        f.actions->controls().hear({e});
         const std::string mode = f.root->find("learn.mode.set")->valueText();
         const auto before = f.history();
         REQUIRE(f.root->click("learn.ok"));

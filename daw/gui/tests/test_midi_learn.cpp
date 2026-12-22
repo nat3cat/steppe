@@ -68,7 +68,7 @@ TEST_CASE("MIDI learn: the actions list binds a controller to an action, saved; 
     CHECK_FALSE(a.root->click("learn.ok"));  // nothing heard yet: OK is off
     REQUIRE(a.root->find("learn"));
     // The control moved last is the one shown.
-    a.actions->control({controlEvent(0xb0, 40, 127), controlEvent(0xb0, 41, 127)});
+    a.actions->controls().hear({controlEvent(0xb0, 40, 127), controlEvent(0xb0, 41, 127)});
     a.root->frame(false);
     CHECK(a.root->find("learn.control.value")->valueText() == "CC 41 · ch 1 · nanoKONTROL2");
     CHECK(a.root->find("learn.device.set")->valueText() == "Any MIDI input");
@@ -78,8 +78,8 @@ TEST_CASE("MIDI learn: the actions list binds a controller to an action, saved; 
     REQUIRE(a.root->click("learn.ok"));
     CHECK_FALSE(a.root->find("learn"));
     CHECK_FALSE(a.app->learning());
-    CHECK_FALSE(a.actions->learnSink);
-    CHECK(a.actions->controlsFor("track.add:master") == "CC 41 · ch 1");
+    CHECK_FALSE(a.actions->controls().learning());
+    CHECK(a.actions->controls().describe("track.add:master") == "CC 41 · ch 1");
     a.snapshot("actions-midi-learn.png");
     auto saved = gui::ControlMap::load(controlsFile);
     REQUIRE(saved);
@@ -90,39 +90,39 @@ TEST_CASE("MIDI learn: the actions list binds a controller to an action, saved; 
 
     // A press runs it once; the release, another input or another CC do not.
     const std::size_t masters = a.tracks("master");
-    a.actions->control({controlEvent(0xb0, 41, 127)});
+    a.actions->controls().hear({controlEvent(0xb0, 41, 127)});
     CHECK(a.tracks("master") == masters + 1);
-    a.actions->control({controlEvent(0xb0, 41, 0)});
-    a.actions->control({controlEvent(0xb0, 41, 127, "USB Keyboard")});
-    a.actions->control({controlEvent(0xb0, 42, 127)});
+    a.actions->controls().hear({controlEvent(0xb0, 41, 0)});
+    a.actions->controls().hear({controlEvent(0xb0, 41, 127, "USB Keyboard")});
+    a.actions->controls().hear({controlEvent(0xb0, 42, 127)});
     CHECK(a.tracks("master") == masters + 1);
 
     // Learning the same control for another action moves it there.
     gui::openActionsList(*a.root, *a.actions);
     a.type("add buss");
     a.key("Ctrl+L");
-    a.actions->control({controlEvent(0xb0, 41, 127)});
+    a.actions->controls().hear({controlEvent(0xb0, 41, 127)});
     a.root->frame(false);
     REQUIRE(a.root->click("learn.device.set"));
     REQUIRE(a.root->click("learn.ok"));
-    CHECK(a.actions->controlsFor("track.add:master").empty());
-    CHECK(a.actions->controlsFor("track.add:buss") == "CC 41 · ch 1");
+    CHECK(a.actions->controls().describe("track.add:master").empty());
+    CHECK(a.actions->controls().describe("track.add:buss") == "CC 41 · ch 1");
     // Remove takes it off again.
     a.key("Ctrl+L");
     a.root->frame(false);
     CHECK(a.root->find("learn.control.value")->valueText() == "CC 41 · ch 1 · nanoKONTROL2");
     REQUIRE(a.root->click("learn.remove"));
-    CHECK(a.actions->controlsFor("track.add:buss").empty());
+    CHECK(a.actions->controls().describe("track.add:buss").empty());
     saved = gui::ControlMap::load(controlsFile);
     REQUIRE(saved);
     CHECK(saved->empty());
     // Cancel leaves everything as it was, and stops listening.
     a.key("Ctrl+L");
-    a.actions->control({controlEvent(0xb0, 50, 127)});
+    a.actions->controls().hear({controlEvent(0xb0, 50, 127)});
     a.root->frame(false);
     REQUIRE(a.root->click("learn.cancel"));
-    CHECK(a.actions->controlsFor("track.add:buss").empty());
-    CHECK_FALSE(a.actions->learnSink);
+    CHECK(a.actions->controls().describe("track.add:buss").empty());
+    CHECK_FALSE(a.actions->controls().learning());
 }
 
 TEST_CASE("MIDI learn: knobs drive the selected tracks' volume and pan, a step per movement") {
@@ -134,27 +134,27 @@ TEST_CASE("MIDI learn: knobs drive the selected tracks' volume and pan, a step p
                                        *json::parse(std::string(R"({"name":")") + name + R"("})"),
                                        cmd::Origin{cmd::Origin::Type::Test, "t", {}}}));
     a.selection.selectTracks(ids({"tr_1", "tr_2"}));
-    a.actions->controls().bind(actionControl("control.track.volume", 7));
-    a.actions->controls().bind(
+    a.actions->controls().map().bind(actionControl("control.track.volume", 7));
+    a.actions->controls().map().bind(
         actionControl("control.track.pan", 10, model::ControlMode::Relative2));
     auto track = [&](const char* id) { return *a.app->head().tracks.find(*model::Id::parse(id)); };
     const std::size_t before = a.app->versions().history(1000).size();
-    a.actions->control({controlEvent(0xb0, 7, 127)});
+    a.actions->controls().hear({controlEvent(0xb0, 7, 127)});
     CHECK(track("tr_1").volumeDb == doctest::Approx(12.0));
     CHECK(track("tr_2").volumeDb == doctest::Approx(12.0));
-    a.actions->control({controlEvent(0xb0, 7, 0)});
+    a.actions->controls().hear({controlEvent(0xb0, 7, 0)});
     CHECK(track("tr_1").volumeDb <= model::kSilenceDb);
-    a.actions->control({controlEvent(0xb0, 7, 90)});
+    a.actions->controls().hear({controlEvent(0xb0, 7, 90)});
     CHECK(track("tr_2").volumeDb == doctest::Approx(ui::faderDb(90.0 / 127)).epsilon(0.001));
     CHECK(a.app->versions().history(1000).size() == before + 1);  // one movement, one step
     // An encoder nudges the pan.
-    a.actions->control({controlEvent(0xb0, 10, 65), controlEvent(0xb0, 10, 65)});
+    a.actions->controls().hear({controlEvent(0xb0, 10, 65), controlEvent(0xb0, 10, 65)});
     CHECK(track("tr_1").pan == doctest::Approx(2.0));
-    a.actions->control({controlEvent(0xb0, 10, 63)});
+    a.actions->controls().hear({controlEvent(0xb0, 10, 63)});
     CHECK(track("tr_1").pan == doctest::Approx(1.0));
     // A pause starts a new undo step.
     a.app->setFixedClock(1'010'000);
-    a.actions->control({controlEvent(0xb0, 7, 127)});
+    a.actions->controls().hear({controlEvent(0xb0, 7, 127)});
     CHECK(a.app->versions().history(1000).size() == before + 3);
     // Run from the list, it says what it needs.
     std::string error;
@@ -189,7 +189,7 @@ TEST_CASE("MIDI learn: the actions list offers soft takeover for a knob's action
           "MIDI learn: Track: volume of selected tracks (MIDI CC)");
     REQUIRE(a.root->find("learn.soft.set"));
     CHECK(a.root->find("learn.soft.set")->valueText() == "Off");
-    a.actions->control({controlEvent(0xb0, 7, 20)});
+    a.actions->controls().hear({controlEvent(0xb0, 7, 20)});
     a.root->frame(false);
     REQUIRE(a.root->click("learn.soft.set"));
     CHECK(a.root->find("learn.soft.set")->valueText() == "On");
@@ -245,8 +245,8 @@ TEST_CASE(
     a.selection.selectTracks(ids({"tr_1", "tr_2"}));
     gui::ActionControl volume =
         actionControl("control.track.volume", 7, model::ControlMode::Absolute, true);
-    a.actions->controls().bind(volume);
-    a.actions->controls().bind(
+    a.actions->controls().map().bind(volume);
+    a.actions->controls().map().bind(
         actionControl("control.track.pan", 10, model::ControlMode::Absolute, true));
     auto track = [&](const char* id) { return *a.app->head().tracks.find(*model::Id::parse(id)); };
     REQUIRE(a.dispatcher->execute({"track.set", *json::parse(R"({"track":"tr_2","volume_db":-12})"),
@@ -258,31 +258,31 @@ TEST_CASE(
     const std::uint8_t at1 = cc(ui::faderPosition(db1)), at2 = cc(ui::faderPosition(db2));
     REQUIRE(at2 + 10 < at1);
     // Far below both: nothing moves.
-    a.actions->control({controlEvent(0xb0, 7, 0)});
-    a.actions->control({controlEvent(0xb0, 7, 3)});
+    a.actions->controls().hear({controlEvent(0xb0, 7, 0)});
+    a.actions->controls().hear({controlEvent(0xb0, 7, 3)});
     CHECK(track("tr_1").volumeDb == db1);
     CHECK(track("tr_2").volumeDb == db2);
     // Reaching the lower track takes it alone; it follows from there.
-    a.actions->control({controlEvent(0xb0, 7, at2)});
+    a.actions->controls().hear({controlEvent(0xb0, 7, at2)});
     CHECK(track("tr_1").volumeDb == db1);
     CHECK(track("tr_2").volumeDb == doctest::Approx(ui::faderDb(at2 / 127.0)).epsilon(0.001));
-    a.actions->control({controlEvent(0xb0, 7, static_cast<std::uint8_t>(at2 + 5))});
+    a.actions->controls().hear({controlEvent(0xb0, 7, static_cast<std::uint8_t>(at2 + 5))});
     CHECK(track("tr_1").volumeDb == db1);
     CHECK(track("tr_2").volumeDb == doctest::Approx(ui::faderDb((at2 + 5) / 127.0)).epsilon(0.001));
     // Passing the higher one takes it too.
-    a.actions->control({controlEvent(0xb0, 7, static_cast<std::uint8_t>(at1 + 3))});
+    a.actions->controls().hear({controlEvent(0xb0, 7, static_cast<std::uint8_t>(at1 + 3))});
     CHECK(track("tr_1").volumeDb == doctest::Approx(ui::faderDb((at1 + 3) / 127.0)).epsilon(0.001));
     CHECK(track("tr_2").volumeDb == track("tr_1").volumeDb);
     // Pan waits for the knob to reach the centre.
-    a.actions->control({controlEvent(0xb0, 10, 127)});
+    a.actions->controls().hear({controlEvent(0xb0, 10, 127)});
     CHECK(track("tr_1").pan == 0.0);
-    a.actions->control({controlEvent(0xb0, 10, 64)});
-    a.actions->control({controlEvent(0xb0, 10, 127)});
+    a.actions->controls().hear({controlEvent(0xb0, 10, 64)});
+    a.actions->controls().hear({controlEvent(0xb0, 10, 127)});
     CHECK(track("tr_1").pan == doctest::Approx(100.0));
     // Without it, the knob jumps the value at once.
     volume.softTakeover = false;
-    a.actions->controls().bind(volume);
-    a.actions->control({controlEvent(0xb0, 7, 0)});
+    a.actions->controls().map().bind(volume);
+    a.actions->controls().hear({controlEvent(0xb0, 7, 0)});
     CHECK(track("tr_1").volumeDb <= model::kSilenceDb);
 }
 
@@ -290,35 +290,35 @@ TEST_CASE("MIDI learn: a knob drives the master playrate along the transport kno
     App a;
     if (!a.ok) return;
     a.app->setFixedClock(1'000'000);
-    a.actions->controls().bind(actionControl("control.transport.playrate", 20));
-    a.actions->controls().bind(
+    a.actions->controls().map().bind(actionControl("control.transport.playrate", 20));
+    a.actions->controls().map().bind(
         actionControl("control.transport.playrate", 21, model::ControlMode::Relative2));
     auto rate = [&] { return a.app->head().project->playrate.rate; };
     const std::size_t before = a.app->versions().history(1000).size();
-    a.actions->control({controlEvent(0xb0, 20, 127)});
+    a.actions->controls().hear({controlEvent(0xb0, 20, 127)});
     CHECK(rate() == doctest::Approx(4.0));
-    a.actions->control({controlEvent(0xb0, 20, 0)});
+    a.actions->controls().hear({controlEvent(0xb0, 20, 0)});
     CHECK(rate() == doctest::Approx(0.25));
-    a.actions->control({controlEvent(0xb0, 20, 64)});
+    a.actions->controls().hear({controlEvent(0xb0, 20, 64)});
     CHECK(rate() == 1.0);  // the middle of the travel is exactly 1.0
     CHECK(a.app->versions().history(1000).size() == before + 1);  // one movement, one step
     // The range chosen for the transport knob applies.
-    a.actions->playrateRange = 2;  // 0.75-1.5
-    a.actions->control({controlEvent(0xb0, 20, 127)});
+    a.actions->controls().playrateRange = 2;  // 0.75-1.5
+    a.actions->controls().hear({controlEvent(0xb0, 20, 127)});
     CHECK(rate() == doctest::Approx(1.5));
     // An encoder moves it ten cents a step.
-    a.actions->control({controlEvent(0xb0, 21, 63)});
+    a.actions->controls().hear({controlEvent(0xb0, 21, 63)});
     CHECK(rate() == doctest::Approx(1.5 * std::exp2(-10 / 1200.0)));
     // With soft takeover the knob waits until it reaches the rate, then follows.
-    a.actions->controls().bind(
+    a.actions->controls().map().bind(
         actionControl("control.transport.playrate", 20, model::ControlMode::Absolute, true));
     const double held = rate();
-    a.actions->control({controlEvent(0xb0, 20, 0)});
-    a.actions->control({controlEvent(0xb0, 20, 10)});
+    a.actions->controls().hear({controlEvent(0xb0, 20, 0)});
+    a.actions->controls().hear({controlEvent(0xb0, 20, 10)});
     CHECK(rate() == held);
-    a.actions->control({controlEvent(0xb0, 20, 127)});  // crossing it takes over
+    a.actions->controls().hear({controlEvent(0xb0, 20, 127)});  // crossing it takes over
     CHECK(rate() == doctest::Approx(1.5));
-    a.actions->control({controlEvent(0xb0, 20, 64)});
+    a.actions->controls().hear({controlEvent(0xb0, 20, 64)});
     CHECK(rate() == 1.0);
 }
 
@@ -333,13 +333,13 @@ TEST_CASE("MIDI learn: a knob learned for a press-only action gets a warning") {
     CHECK(a.root->find("learn.title")->valueText() == "MIDI learn: Transport: playrate set");
     auto warning = [&] { return a.root->find("learn.warning"); };
     // A button sends 127 and 0: no warning.
-    a.actions->control({controlEvent(0xb0, 30, 127)});
-    a.actions->control({controlEvent(0xb0, 30, 0)});
+    a.actions->controls().hear({controlEvent(0xb0, 30, 127)});
+    a.actions->controls().hear({controlEvent(0xb0, 30, 0)});
     a.root->frame(false);
     CHECK_FALSE(warning()->visibleInTree());
     // A knob sends many values: the dialog names the action that follows it.
-    a.actions->control({controlEvent(0xb0, 31, 10), controlEvent(0xb0, 31, 11)});
-    a.actions->control({controlEvent(0xb0, 31, 12)});
+    a.actions->controls().hear({controlEvent(0xb0, 31, 10), controlEvent(0xb0, 31, 11)});
+    a.actions->controls().hear({controlEvent(0xb0, 31, 12)});
     a.root->frame(false);
     REQUIRE(warning()->visibleInTree());
     CHECK(warning()->valueText().find("Transport: playrate (MIDI CC)") != std::string::npos);
@@ -371,11 +371,11 @@ TEST_CASE("MIDI learn has one owner across roots, including deferred destruction
     CHECK_FALSE(panel.root().find("learn"));
     REQUIRE(f.root->find("learn"));
     CHECK(f.app->learning());
-    REQUIRE(f.actions->learnSink);
+    REQUIRE(f.actions->controls().learning());
     panel.close();  // closing the old window must not disable the surviving learn
-    f.actions->control({controlEvent(0xb0, 21, 64)});
+    f.actions->controls().hear({controlEvent(0xb0, 21, 64)});
     CHECK(f.root->find("learn.control.value")->valueText().find("CC 21") == 0);
     f.root->closePopup();
     CHECK_FALSE(f.app->learning());
-    CHECK_FALSE(f.actions->learnSink);
+    CHECK_FALSE(f.actions->controls().learning());
 }
