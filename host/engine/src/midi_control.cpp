@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/engine/midi_control.h"
+#include "supple/base/ascii.h"
 #include "supple/harmony/harmony.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 
 namespace supple::engine {
 namespace {
-
-std::string lower(std::string_view s) {
-    std::string out(s);
-    for (char& ch : out) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    return out;
-}
 
 // Middle C (60) is C4. A control is a key on a device, not a pitch in the song: its label uses the
 // default table whatever the key or chord (ADR-0100; specs/harmony.md#spelling-a-pitch).
@@ -53,7 +47,7 @@ bool matches(const model::MidiControl& c, const ControlMidiEvent& e, std::string
     const auto heard = controlOf(e, device);
     if (!heard || heard->kind != c.kind || heard->channel != c.channel) return false;
     if (c.kind != model::ControlKind::PitchBend && heard->number != c.number) return false;
-    return c.device.empty() || lower(device).find(lower(c.device)) != std::string::npos;
+    return ascii::containsIgnoreCase(device, c.device);
 }
 
 ControlReading read(const ControlMidiEvent& e, model::ControlMode mode) {

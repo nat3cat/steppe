@@ -3,19 +3,13 @@
 #include "hardware_midi.h"
 #include <algorithm>
 #include <bit>
-#include <cctype>
 #include <cmath>
 #include "midi_message.h"
 #include "midi_output.h"
 #include "rack_runtime.h"
+#include "supple/base/ascii.h"
 namespace supple::engine::detail {
 namespace {
-bool sameName(const std::string& a, const std::string& b) {
-    return a.size() == b.size() &&
-           std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
-               return std::tolower(x) == std::tolower(y);
-           });
-}
 bool later(const auto& a, const auto& b) {
     return a.at > b.at || (a.at == b.at && a.order > b.order);
 }
@@ -35,46 +29,29 @@ struct ConvertedMidi {
     ConvertedKind kind = ConvertedKind::Ignored;
     MidiOutputEvent event{};
 };
-ConvertedMidi convertShortMidi(std::uint32_t frame, std::uint8_t b0, std::uint8_t b1,
-                               std::uint8_t b2, int fromChannel) SUPPLE_RT {
-    if (b0 >= 0x80 && b0 < 0xf0 && fromChannel && (b0 & 15) != fromChannel - 1)
+bool filteredOut(int channel, int fromChannel) SUPPLE_RT {
+    return fromChannel && channel >= 0 && channel <= 15 && channel != fromChannel - 1;
+}
+ConvertedMidi convert(std::uint32_t frame, const std::uint8_t (&midi)[3],
+                      int fromChannel) SUPPLE_RT {
+    if (midi[0] >= 0x80 && midi[0] < 0xf0 && filteredOut(midi[0] & 15, fromChannel))
         return {ConvertedKind::Ignored, {}};
     MidiOutputEvent result;
     result.frame = frame;
-    result.size = shortMidiLength(b0);
-    if (result.size > 0) result.bytes[0] = b0;
-    if (result.size > 1) result.bytes[1] = b1;
-    if (result.size > 2) result.bytes[2] = b2;
-    if (!validMidiOutput(result)) return {ConvertedKind::Malformed, {}};
+    result.size = shortMidiLength(midi[0]);
+    std::copy_n(midi, 3, result.bytes);
+    if (!cleanShortMidi(result.bytes)) return {ConvertedKind::Malformed, {}};
     return {ConvertedKind::Valid, result};
 }
 ConvertedMidi convert(const host::Event& event, int fromChannel) SUPPLE_RT {
-    if (event.kind == host::Event::Kind::NoteOn || event.kind == host::Event::Kind::NoteOff ||
-        event.kind == host::Event::Kind::NoteChoke) {
-        if (event.channel >= 0 && event.channel <= 15 && fromChannel &&
-            event.channel != fromChannel - 1)
-            return {ConvertedKind::Ignored, {}};
-        if (event.channel < 0 || event.channel > 15 || event.key < 0 || event.key > 127)
-            return {ConvertedKind::Malformed, {}};
-        if (event.kind == host::Event::Kind::NoteOn && !std::isfinite(event.velocity))
-            return {ConvertedKind::Malformed, {}};
-        MidiOutputEvent result;
-        result.frame = event.time;
-        result.size = 3;
-        result.bytes[0] = static_cast<std::uint8_t>(
-            (event.kind == host::Event::Kind::NoteOn ? 0x90 : 0x80) | event.channel);
-        result.bytes[1] = static_cast<std::uint8_t>(event.key);
-        result.bytes[2] =
-            event.kind == host::Event::Kind::NoteOn
-                ? static_cast<std::uint8_t>(std::clamp<long>(
-                      std::lround(std::clamp(event.velocity, 0.0, 1.0) * 127.0), 1, 127))
-                : 0;
-        return {ConvertedKind::Valid, result};
-    }
-    if (event.kind == host::Event::Kind::Midi)
-        return convertShortMidi(event.time, event.midi[0], event.midi[1], event.midi[2],
-                                fromChannel);
-    return {ConvertedKind::Ignored, {}};
+    using Kind = host::Event::Kind;
+    if (event.kind == Kind::Midi) return convert(event.time, event.midi, fromChannel);
+    if (event.kind != Kind::NoteOn && event.kind != Kind::NoteOff && event.kind != Kind::NoteChoke)
+        return {ConvertedKind::Ignored, {}};
+    if (filteredOut(event.channel, fromChannel)) return {ConvertedKind::Ignored, {}};
+    std::uint8_t midi[3];
+    if (!shortMidiOf(event, midi)) return {ConvertedKind::Malformed, {}};
+    return convert(event.time, midi, fromChannel);
 }
 }  // namespace
 std::int64_t hardwareMidiLead(const Plan& plan, std::size_t port, double offsetMs) {
@@ -125,7 +102,7 @@ Status prepareHardwareMidi(Plan& plan, const Backend& backend, const MidiPortPre
         if (route.rackNotes >= 0)
             route.noteOutId = node.rack->notesOut[static_cast<std::size_t>(route.rackNotes)].id;
         for (std::size_t p = 0; p < ports.size() && p < 16; ++p)
-            if (sameName(ports[p], route.device)) {
+            if (ascii::equalsIgnoreCase(ports[p], route.device)) {
                 if (route.port >= 0)
                     return Error("engine.midi_port", "MIDI output name is ambiguous",
                                  "/routes/" + route.id.str() + "/to/midi_device",
@@ -587,8 +564,7 @@ void HardwareMidiRuntime::collect(Plan& plan, std::int64_t pos, std::uint32_t fr
                 while (next < rack->count && rack->events[next].midi.frame == f) {
                     const auto& e = rack->events[next++].midi;
                     if (!playing) continue;
-                    const auto converted =
-                        convertShortMidi(f, e.status, e.data1, e.data2, state->from);
+                    const auto converted = convert(f, {e.status, e.data1, e.data2}, state->from);
                     if (converted.kind != ConvertedKind::Valid) {
                         if (converted.kind == ConvertedKind::Malformed)
                             outputDrops_[static_cast<std::size_t>(state->port)].fetch_add(

@@ -2,9 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include "supple/engine/device_midi.h"
+#include "supple/host/process.h"
 
 namespace supple::engine::detail {
 
@@ -28,6 +31,41 @@ inline constexpr std::uint8_t shortMidiLength(std::uint8_t status) noexcept SUPP
         default:
             return 0;
     }
+}
+
+// A plug-in's message has three bytes, whatever its length: zeroes those it
+// does not use. False when it is malformed.
+inline bool cleanShortMidi(std::uint8_t* bytes) noexcept SUPPLE_RT {
+    const std::uint8_t size = shortMidiLength(bytes[0]);
+    if (!size || (size > 1 && bytes[1] >= 0x80) || (size > 2 && bytes[2] >= 0x80)) return false;
+    if (size < 2) bytes[1] = 0;
+    if (size < 3) bytes[2] = 0;
+    return true;
+}
+
+// 1 to 127: a note-on at zero would be a note-off.
+inline std::uint8_t velocityTo7Bit(double velocity) noexcept SUPPLE_RT {
+    if (!std::isfinite(velocity)) return 1;
+    return static_cast<std::uint8_t>(
+        std::clamp<long>(std::lround(std::clamp(velocity, 0.0, 1.0) * 127.0), 1, 127));
+}
+
+// A note or a MIDI event as the three bytes of a short message. False for other
+// events and for what MIDI 1.0 cannot say.
+inline bool shortMidiOf(const host::Event& e, std::uint8_t* bytes) noexcept SUPPLE_RT {
+    using Kind = host::Event::Kind;
+    if (e.kind == Kind::Midi) {
+        std::copy_n(e.midi, 3, bytes);
+        return cleanShortMidi(bytes);
+    }
+    const bool on = e.kind == Kind::NoteOn;
+    if (!on && e.kind != Kind::NoteOff && e.kind != Kind::NoteChoke) return false;
+    if (e.channel < 0 || e.channel > 15 || e.key < 0 || e.key > 127) return false;
+    if (on && !std::isfinite(e.velocity)) return false;
+    bytes[0] = static_cast<std::uint8_t>((on ? 0x90 : 0x80) | e.channel);
+    bytes[1] = static_cast<std::uint8_t>(e.key);
+    bytes[2] = on ? velocityTo7Bit(e.velocity) : std::uint8_t{0};
+    return true;
 }
 
 // Whether `bytes` is one complete MIDI 1.0 message, SysEx of any length included.

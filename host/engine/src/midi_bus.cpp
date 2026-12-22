@@ -173,12 +173,7 @@ void feedMidiBus(Node& node, Stage& st, std::size_t k) SUPPLE_RT {
                 !st.turns.notes.empty())
                 st.turns.bus.push_back(b.compiled);
         } else if (e.kind == host::Event::Kind::Midi) {
-            const std::uint8_t msgSize = shortMidiLength(e.midi[0]);
-            if (e.port < 0 || msgSize == 0 || (msgSize > 1 && e.midi[1] >= 0x80) ||
-                (msgSize > 2 && e.midi[2] >= 0x80))
-                continue;
-            if (msgSize < 2) e.midi[1] = 0;
-            if (msgSize < 3) e.midi[2] = 0;
+            if (e.port < 0 || !cleanShortMidi(e.midi)) continue;
         }
         st.blockEvents.push_back(e);
     }
@@ -285,15 +280,12 @@ void stageMidiBus(Node& node, Stage& st) SUPPLE_RT {
                                 o.noteId);
                     break;
                 case host::OutputEvent::Kind::Midi: {
-                    // MIDI 1.0. Validate port, status and 7-bit data bytes before
-                    // turning notes into held bus voices or indexing controller bits.
-                    if (o.port < 0) break;
-                    const std::uint8_t msgSize = shortMidiLength(o.midi[0]);
-                    if (msgSize == 0 || (msgSize > 1 && o.midi[1] >= 0x80) ||
-                        (msgSize > 2 && o.midi[2] >= 0x80))
-                        break;
-                    const std::uint8_t d1 = msgSize > 1 ? o.midi[1] : 0;
-                    const std::uint8_t d2 = msgSize > 2 ? o.midi[2] : 0;
+                    // Checked before a note becomes a held bus voice, or a
+                    // controller's number an index.
+                    std::uint8_t midi[3];
+                    std::copy_n(o.midi, 3, midi);
+                    if (o.port < 0 || !cleanShortMidi(midi)) break;
+                    const std::uint8_t d1 = midi[1], d2 = midi[2];
                     const int status = o.midi[0] & 0xf0;
                     const auto channel = static_cast<std::int16_t>(o.midi[0] & 0x0f);
                     const auto key = static_cast<std::int16_t>(d1);

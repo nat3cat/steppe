@@ -48,28 +48,6 @@ host::Event message(std::uint8_t status, int key, int velocity, int voice,
     }
     return e;
 }
-int velocity7(double velocity) SUPPLE_RT { return static_cast<int>(velocityTo7Bit(velocity)); }
-bool bytes(const host::Event& e, std::uint8_t* out) SUPPLE_RT {
-    if (note(e)) {
-        if (e.channel < 0 || e.channel > 15 || e.key < 0 || e.key > 127) return false;
-        if (e.kind == host::Event::Kind::NoteOn && !std::isfinite(e.velocity)) return false;
-        out[0] = static_cast<std::uint8_t>((e.kind == host::Event::Kind::NoteOn ? 0x90 : 0x80) |
-                                           e.channel);
-        out[1] = static_cast<std::uint8_t>(e.key);
-        out[2] = e.kind == host::Event::Kind::NoteOn
-                     ? static_cast<std::uint8_t>(velocity7(e.velocity))
-                     : 0;
-        return true;
-    }
-    if (e.kind != host::Event::Kind::Midi) return false;
-    const std::uint8_t msgSize = shortMidiLength(e.midi[0]);
-    if (msgSize == 0 || (msgSize > 1 && e.midi[1] >= 0x80) || (msgSize > 2 && e.midi[2] >= 0x80))
-        return false;
-    out[0] = e.midi[0];
-    out[1] = msgSize > 1 ? e.midi[1] : 0;
-    out[2] = msgSize > 2 ? e.midi[2] : 0;
-    return true;
-}
 template <class T>
 bool put(std::vector<T>& into, const T& value, std::uint64_t& dropped) SUPPLE_RT {
     if (into.size() == into.capacity()) {
@@ -120,7 +98,7 @@ void deliver(Node& target, Edge& edge, host::Event e, int voice) SUPPLE_RT {
     if (target.rack) {
         auto& feed = target.rack->notes[static_cast<std::size_t>(edge.midiNotes)];
         std::uint8_t m[3];
-        if (bytes(e, m))
+        if (shortMidiOf(e, m))
             put(feed.block, {e.time, m[0], m[1], m[2], false, routeNamespace(edge), address},
                 target.midiDropped);
         return;
@@ -138,7 +116,7 @@ void deliver(Node& target, Edge& edge, host::Event e, int voice) SUPPLE_RT {
     midi.frame = e.time;
     midi.route = *edge.route;
     midi.voice = voice < 0 ? 0 : address;  // all delivered events use the internal input clock
-    if (bytes(e, midi.bytes)) put(target.routedMidi, midi, target.midiDropped);
+    if (shortMidiOf(e, midi.bytes)) put(target.routedMidi, midi, target.midiDropped);
 }
 void emit(Node& target, Edge& edge, int voice, std::uint32_t frame, bool on) SUPPLE_RT {
     auto& v = edge.midiVoices[static_cast<std::size_t>(voice)];
@@ -157,12 +135,7 @@ void queue(Node& target, Edge& edge, std::int64_t sample, host::Event e, int voi
             (!validNoteOnAddress(e.port, e.channel, e.key, voice) || !std::isfinite(e.velocity)))
             return;
     } else if (e.kind == host::Event::Kind::Midi) {
-        const std::uint8_t msgSize = shortMidiLength(e.midi[0]);
-        if (msgSize == 0 || (msgSize > 1 && e.midi[1] >= 0x80) ||
-            (msgSize > 2 && e.midi[2] >= 0x80))
-            return;
-        if (msgSize < 2) e.midi[1] = 0;
-        if (msgSize < 3) e.midi[2] = 0;
+        if (!cleanShortMidi(e.midi)) return;
     }
     const bool channel = channelMessage(e);
     if (channel && edge.midiFrom &&
@@ -498,7 +471,7 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
             midi.frame = time;
             midi.route = v.route;
             midi.voice = v.address;
-            bytes(off, midi.bytes);
+            (void)shortMidiOf(off, midi.bytes);
             put(node.routedMidi, midi, node.midiDropped);
         }
         freeSlot(node, slot);
@@ -508,13 +481,8 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
     unsigned swept = 0;  // CC 120/123 can repeat in a burst. Only a new onset refills a channel.
     for (const auto& e : events) {
         if (e.kind == host::Event::Kind::Midi) {
-            const std::uint8_t msgSize = shortMidiLength(e.midi[0]);
-            if (msgSize == 0 || (msgSize > 1 && e.midi[1] >= 0x80) ||
-                (msgSize > 2 && e.midi[2] >= 0x80))
-                continue;
             host::Event clean = e;
-            if (msgSize < 2) clean.midi[1] = 0;
-            if (msgSize < 3) clean.midi[2] = 0;
+            if (!cleanShortMidi(clean.midi)) continue;
             const int channel = clean.midi[0] & 15;
             if ((clean.midi[0] & 0xf0) == 0xb0 && (clean.midi[1] == 120 || clean.midi[1] == 123) &&
                 !(swept & (1u << channel))) {
@@ -748,7 +716,7 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
                 v.high = e.kind == host::Event::Kind::NoteOn;
                 v.key = e.key;
                 v.channel = e.channel;
-                v.velocity = velocity7(e.velocity);
+                v.velocity = velocityTo7Bit(e.velocity);
                 if (v.high && !muted) emit(target, edge, pending.voice, frame, true);
             }
             if (muted != edge.midiMuted) {

@@ -53,12 +53,6 @@ inline bool validNoteEndAddress(std::int16_t port, std::int16_t channel, std::in
     return port >= -1 && channel >= -1 && channel <= 15 && key >= -1 && key <= 127 && noteId >= -1;
 }
 
-inline std::uint8_t velocityTo7Bit(double velocity) noexcept SUPPLE_RT {
-    if (!std::isfinite(velocity)) return 1;
-    return static_cast<std::uint8_t>(
-        std::clamp<long>(std::lround(std::clamp(velocity, 0.0, 1.0) * 127.0), 1, 127));
-}
-
 // Prepared scratch keeps sorting allocation-free. Releases normally precede
 // onsets, except when that would reverse a voice's own chronology at a frame
 // (late events and playrate compression can put an entire note at one frame).

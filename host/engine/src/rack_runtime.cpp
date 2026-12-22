@@ -946,37 +946,14 @@ void locateRack(Node& n, std::int64_t pos, bool restart, bool restartModules) SU
 namespace {
 // A host event as a MIDI short message at a frame.
 bool toMidi(const host::Event& e, std::uint32_t frame, rack::host::MidiEvent& out) SUPPLE_RT {
+    std::uint8_t bytes[3];
+    if (!shortMidiOf(e, bytes)) return false;
     out.frame = frame;
     out.noteId = e.noteId;
-    switch (e.kind) {
-        case host::Event::Kind::NoteOn:
-            if (e.channel < 0 || e.channel > 15 || e.key < 0 || e.key > 127 ||
-                !std::isfinite(e.velocity))
-                return false;
-            out.status = static_cast<std::uint8_t>(0x90 | e.channel);
-            out.data1 = static_cast<std::uint8_t>(e.key);
-            out.data2 = velocityTo7Bit(e.velocity);
-            return true;
-        case host::Event::Kind::NoteOff:
-        case host::Event::Kind::NoteChoke:
-            if (e.channel < 0 || e.channel > 15 || e.key < 0 || e.key > 127) return false;
-            out.status = static_cast<std::uint8_t>(0x80 | e.channel);
-            out.data1 = static_cast<std::uint8_t>(e.key);
-            out.data2 = 0;
-            return true;
-        case host::Event::Kind::Midi: {
-            const std::uint8_t msgSize = shortMidiLength(e.midi[0]);
-            if (msgSize == 0 || (msgSize > 1 && e.midi[1] >= 0x80) ||
-                (msgSize > 2 && e.midi[2] >= 0x80))
-                return false;
-            out.status = e.midi[0];
-            out.data1 = msgSize > 1 ? e.midi[1] : 0;
-            out.data2 = msgSize > 2 ? e.midi[2] : 0;
-            return true;
-        }
-        default:
-            return false;
-    }
+    out.status = bytes[0];
+    out.data1 = bytes[1];
+    out.data2 = bytes[2];
+    return true;
 }
 }  // namespace
 
