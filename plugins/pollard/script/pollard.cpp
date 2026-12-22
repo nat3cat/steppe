@@ -1190,6 +1190,10 @@ struct Pollard : Instrument {
         newestPad.set(newest >= 0 && padOf[newest] >= 0 ? padOf[newest] : -1);
     }
 
+    void noteNames(NoteNames& names) {
+        for (int p = 0; p < kPads; ++p) names.add(firstKey.index() + p, format("Pad %d", p + 1));
+    }
+
     // --- The editor ---------------------------------------------------------------------------
     //
     // A header with the level; the sixteen pads, four by four with pad 1 at

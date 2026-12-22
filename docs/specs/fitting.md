@@ -179,10 +179,8 @@ tmpfs and can vanish; keep a copy of anything expensive to recompute):
    `stock_plugin(<Name> "<Knob>" INSTRUMENT [LATENCY "<Control>"])`. The
    shared build compiles `plugins/<name>/script/<name>.cpp`, generates its
    `Catalog.cpp` at build time through `stock-catalog` using `catalogFields`,
-   derives the state tag from `Info.id` to match `Script Player`, embeds any
-   `plugins/<name>/samples/*.flac` files automatically, and links a custom
-   `plugins/<name>/Layer.cpp` when present (such as Drumlin's
-   `CLAP_EXT_NOTE_NAME` layer).
+   derives the state tag from `Info.id` to match `Script Player`, and embeds any
+   `plugins/<name>/samples/*.flac` files automatically.
 3. **Close the loop:** render the built plugin at the reference's keys and
    velocities and run those renders through the *same* analyzer. Compare
    side by side per register (see `docs/specs/larch.md` §6 or

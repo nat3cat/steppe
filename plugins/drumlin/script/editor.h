@@ -323,6 +323,56 @@ int mapKey(int a) const {
     return clamp(roundToInt(mapParam(a).value()), -1, 127);
 }
 
+// The articulations by name.
+void artNames(Array<const char*, kArts>& names) const {
+    names = {"Kick (Hard)",
+             "Kick (Round)",
+             "Snare 1",
+             "Snare 1 Ghost",
+             "Snare 1 Cross-Stick",
+             "Snare 1 Wires Off",
+             "Snare 2",
+             "Snare 2 Ghost",
+             "Snare 2 Wires Off",
+             "Floor Tom",
+             "Low Tom",
+             "Mid Tom",
+             "High Tom",
+             "Hi-Hat Closed",
+             "Hi-Hat Half Open",
+             "Hi-Hat Open",
+             "Hi-Hat Chick",
+             "Hi-Hat Foot Splash",
+             "Bright Ride",
+             "Bright Ride Bell",
+             "Dark Ride",
+             "Dark Ride Bell",
+             "Dark Ride Edge",
+             "Crash 1",
+             "Crash 2",
+             "Crash 3",
+             "China 1",
+             "China 2",
+             "Splash",
+             "Accent Bell",
+             "Cowbell",
+             "Choke Rides",
+             "Choke Crashes",
+             "Choke Chinas",
+             "Hi-Hat Tip"};
+}
+
+// The kit's keys by name, as artForKey() reads the map: a key two
+// articulations share plays the first of them.
+void noteNames(NoteNames& names) {
+    Array<const char*, kArts> arts;
+    artNames(arts);
+    for (int a = 0; a < kArts; ++a) names.add(mapKey(a), arts[a]);
+    if (mapKey(aSnare1Off) == 27) names.add(39, arts[aSnare1Off]);
+    if (mapKey(aTomFloor) == 41) names.add(43, arts[aTomFloor]);
+    if (mapKey(aTomMid) == 47) names.add(48, arts[aTomMid]);
+}
+
 // how: 2 reset to default, 3 set integer MIDI key (-1..127).
 void mapSet(int a, int how, int key) {
     if (a >= 0 && a < kArts) ctlOne(mapParam(a), how, clamp(key, -1, 127));
@@ -365,45 +415,6 @@ void mapShortName(Canvas& g, int a, double x, double y) const {
         "HH Half",  "HH Open",  "HH Chick",  "HH Splash", "Ride 1",    "R1 Bell",   "Ride 2",
         "R2 Bell",  "R2 Edge",  "Crash 1",   "Crash 2",   "Crash 3",   "China 1",   "China 2",
         "Splash",   "Bell",     "Cowbell",   "Chk Ride",  "Chk Crash", "Chk China", "HH Tip"};
-    g.fillText(names[a], x, y);
-}
-
-void mapFullName(Canvas& g, int a, double x, double y) const {
-    const Array<const char*, kArts> names = {"Kick (Hard)",
-                                             "Kick (Round)",
-                                             "Snare 1",
-                                             "Snare 1 Ghost",
-                                             "Snare 1 Cross-Stick",
-                                             "Snare 1 Wires Off",
-                                             "Snare 2",
-                                             "Snare 2 Ghost",
-                                             "Snare 2 Wires Off",
-                                             "Floor Tom",
-                                             "Low Tom",
-                                             "Mid Tom",
-                                             "High Tom",
-                                             "Hi-Hat Closed",
-                                             "Hi-Hat Half Open",
-                                             "Hi-Hat Open",
-                                             "Hi-Hat Chick",
-                                             "Hi-Hat Foot Splash",
-                                             "Bright Ride",
-                                             "Bright Ride Bell",
-                                             "Dark Ride",
-                                             "Dark Ride Bell",
-                                             "Dark Ride Edge",
-                                             "Crash 1",
-                                             "Crash 2",
-                                             "Crash 3",
-                                             "China 1",
-                                             "China 2",
-                                             "Splash",
-                                             "Accent Bell",
-                                             "Cowbell",
-                                             "Choke Rides",
-                                             "Choke Crashes",
-                                             "Choke Chinas",
-                                             "Hi-Hat Tip"};
     g.fillText(names[a], x, y);
 }
 

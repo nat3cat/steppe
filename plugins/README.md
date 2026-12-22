@@ -10,7 +10,6 @@ lists them; [effects](../docs/specs/effects.md) has their ids and the instrument
 | `plugins/common/script/` | parts several stock scripts share: palettes, editor widgets, small DSP |
 | `plugins/<name>/test/` or `tests/` | processor tests in C++, where it needs its own |
 | `plugins/<name>/samples/` | factory audio, embedded as `factory:<name>`, CC0 |
-| `plugins/<name>/Layer.cpp` | an extra CLAP extension, such as Drumlin's note names |
 | `plugins/stock/` | the shared build, its checks, and `response/` with a measurement for each plug-in |
 | `plugins/suite/` | compiler, runtime, Script Player, semantic parameters |
 | `plugins/template/` | the framework, and what a source export contains |
@@ -51,5 +50,5 @@ beside the plug-in's other generated files. Scripts outside `plugins/` cannot in
 
 `plugin.<name>.embedding` opens each editor in a real host window. On macOS it runs with the other tests. On
 Linux and Windows it needs `SUPPLE_EDITOR_PROBE_TEST=1`, which CI sets, because it takes over the screen.
-Gain, Drumlin and the player get the long version with overlapping windows and no host timer;
+Gain and the player get the long version with overlapping windows and no host timer;
 `SUPPLE_TESTS_FULL=1` gives it to all.

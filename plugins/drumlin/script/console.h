@@ -166,7 +166,9 @@ void drawReadout(Canvas& g) {
         } else {
             const int a = mapOrder[ms];
             const int mk = mapKey(a);
-            mapFullName(g, a, lx, cy);
+            Array<const char*, kArts> arts;
+            artNames(arts);
+            g.fillText(arts[a], lx, cy);
             if (mapDuplicate(a)) {
                 g.fillStyle(kAmber);
                 g.boldFont(7.5);

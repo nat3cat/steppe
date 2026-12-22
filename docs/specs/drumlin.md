@@ -424,8 +424,8 @@ a non-automatable integer parameter in the `MIDI Map` group (`map_*`, range
 −1 to 127, with −1 = `Off` / unmapped), so any piece can be placed on any
 MIDI note or disabled.
 
-Drumlin exposes its live mapping through CLAP's `CLAP_EXT_NOTE_NAME`
-extension (`plugins/drumlin/Layer.cpp`), and Steppe surfaces it to agents as
+The script's `noteNames()` gives hosts the live mapping (CLAP's
+`CLAP_EXT_NOTE_NAME`), and Steppe surfaces it to agents as
 `note_names` in `fx.describe` and `plugin.describe` (key, C4=60 note name,
 and articulation name, reflecting any current remapping). Explicit `map_*`
 entries take precedence; while `map_snare_off`, `map_tom_floor` or

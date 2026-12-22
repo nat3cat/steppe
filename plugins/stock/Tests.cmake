@@ -124,10 +124,9 @@ function(stock_tests name id knob)
   if(SUPPLE_BUILD_GUI)
     set(probe stock-probe)
     set(extra OFF)
-    if(name STREQUAL "gain" OR EXISTS "${folder}/Layer.cpp" OR
-       (APPLE AND name MATCHES "^(yarrow|larch)$"))
-      # Full host matrix for the basic editor and each custom layer. Include
-      # a scripted effect and instrument in the Cocoa lifecycle checks.
+    if(name STREQUAL "gain" OR (APPLE AND name MATCHES "^(yarrow|larch)$"))
+      # Full host matrix for the basic editor. Include a scripted effect and
+      # instrument in the Cocoa lifecycle checks.
       set(extra ON)
     endif()
     if(WIN32)

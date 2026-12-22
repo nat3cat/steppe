@@ -214,11 +214,7 @@ const char* const kVendor = "@PRODUCT_VENDOR@";
     target_include_directories(${target} PRIVATE "${folder}")
     # Every consumer of the catalog needs its layer, including processor
     # tests when the linker pulls in the framework's plug-in entry points.
-    if(EXISTS "${folder}/Layer.cpp")
-      target_sources(${target} PRIVATE "${folder}/Layer.cpp")
-    else()
-      target_sources(${target} INTERFACE $<TARGET_OBJECTS:stock-layer>)
-    endif()
+    target_sources(${target} INTERFACE $<TARGET_OBJECTS:stock-layer>)
   endif()
   target_link_libraries(${target} PUBLIC product-impl)
   supple_defaults(${target})
