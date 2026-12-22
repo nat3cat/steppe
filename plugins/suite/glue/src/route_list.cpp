@@ -586,8 +586,8 @@ void RouteList::paint(NVGcontext* vg, const gui::Theme& t) {
         nvgStrokeWidth(vg, 1.0f);
         nvgStroke(vg);
         if (full) {
-            w::label(vg, add.x + 12.0f, add.cy(), "64 routes: the most a patch holds", 11.5f,
-                     gui::rgb(t.textFaint));
+            const std::string most = std::to_string(kMaxRoutes) + " routes: the most a patch holds";
+            w::label(vg, add.x + 12.0f, add.cy(), most.c_str(), 11.5f, gui::rgb(t.textFaint));
         } else {
             const NVGcolor c = gui::rgb(lit ? t.text : t.accent);
             w::hairline(vg, add.x + 10.0f, add.cy(), add.x + 18.0f, add.cy(), c, 1.4f);
