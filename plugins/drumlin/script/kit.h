@@ -472,7 +472,7 @@ void blankKit(Kit& k) {
     k.wireSymDb.fill(-120.0);
 }
 
-// The fitted block's words.
+// The words kit_data.h is written in.
 void setPiece(Model& m, int modes, int bands, double hp, double pan, double offsetMs,
               double offsetSpread, double shimmer, double shimmerHz, double chokeMs, double grab) {
     m.modes = modes;

@@ -1,9 +1,8 @@
 # drumlin-fit
 
 Offline fitting and measurement tools for Drumlin (`plugins/drumlin`).
-Drumlin plays no samples: its runtime engine (`docs/specs/drumlin.md` §2)
-is driven by fitted constants between `// --- fitted models begin ---` and
-`// --- fitted models end ---` in `plugins/drumlin/script/drumlin.cpp`.
+Drumlin plays no samples: its engine is driven by the fitted numbers in
+`plugins/drumlin/script/kit_data.h`, which `drumlin-fit` writes.
 
 Two tools live here:
 
@@ -50,7 +49,7 @@ drumlin-fit render <spec> <dir>
 drumlin-fit listen <spec> <dir>
 drumlin-fit floor <spec>
 drumlin-fit judge <spec> <dir>
-drumlin-fit emit <spec>
+drumlin-fit emit [<spec>]
 drumlin-fit bench <spec> [--rate Hz] [--block frames] [--seconds S]
 ```
 
@@ -61,7 +60,7 @@ and with Humanize and the velocity law off, because each target is scored
 at its recordings' own level.
 
 - **`fit-cymbals`**: fits all ten cymbals (40 layers) directly from
-  `<oh_dir>`, writes the emitted C++ block to stdout and the per-layer
+  `<oh_dir>`, writes the kit's code to stdout and the per-layer
   report to stderr (§"Cymbal fitting").
 - **`sheet-check`**: verifies single-partial overlap-add IFFT accuracy
   against an analytic sine (at 44.1, 48 and 96 kHz) and checks passive
@@ -86,8 +85,8 @@ at its recordings' own level.
   `r<recipe>_l<layer>.wav` files from `<dir>` against the spec's targets.
 - **`floor`**: scores each take in a target against the next take in its
   set — the irreducible take-to-take floor a render can aim for.
-- **`emit`**: prints the spec's kit as the C++ block for
-  `plugins/drumlin/script/drumlin.cpp`.
+- **`emit`**: prints the spec's kit as the script's code, `kit_data.h`; without
+  a spec, the kit that is compiled in.
 - **`bench`**: times the engine block by block (default 96 kHz, 128 frames,
   6 s) across four stress scenes (busy bar of all pieces, all pieces at
   once, six pieces twice a second, and both rides' bow/bell/edge with kick,
@@ -254,7 +253,7 @@ search. Fit in stages, each with few free variables and many evaluations:
    fundamental under a snare), load the answering drum's fit, and fit
    `sym.<from>.<to>` / `wiresym` in stage 5 with `--sympathetic 1`.
 8. **Audit and emit**: check `score` (and every layer's `ring`), audition
-   with `listen`, run `emit`, splice into `drumlin.cpp`, rebuild, and
+   with `listen`, write `emit`'s output to `kit_data.h`, rebuild, and
    re-`score` with no `load` lines to confirm the compiled-in kit matches.
 
 ### What a later drum pass must hold fixed
@@ -277,7 +276,7 @@ with:
 build/release/plugins/drumlin/fit/drumlin-fit fit-cymbals <oh_dir> [--renders DIR] [--verbose 1]
 ```
 
-It runs in ~20 seconds, prints the complete fitted C++ block to stdout and
+It runs in ~20 seconds, prints the whole `kit_data.h` to stdout and
 a per-layer report to stderr. Each layer is measured in closed form from
 its first take (`<name>_1.wav`) with no take averaging, no cross-layer
 sharing, no render-in-the-loop search and no room.
@@ -416,10 +415,9 @@ for `sheetMix < 1` the time-domain RMS error, peak-tick delta, `click`,
 swells, group onsets and `common`. `--renders <dir>` writes `<name>_fit.wav`
 and `<name>_ref.wav`; `--verbose 1` prints every `BAND` and `MODE` line.
 
-### Verification after splicing
+### After a fit
 
-1. Splice emitted code between `// --- fitted models begin ---` and
-   `// --- fitted models end ---` in `plugins/drumlin/script/drumlin.cpp`.
+1. Write the emitted code to `plugins/drumlin/script/kit_data.h`.
 2. Run `tools/ci/format.sh`, rebuild `drumlin-fit` and `plugin-drumlin`.
 3. Run `drumlin-fit sheet-check` and `drumlin-fit cuts`, then the plugin's
    `dev`, `gcc` and `rtsan` CTest suites (`docs/specs/fitting.md` §7).

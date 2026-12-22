@@ -674,8 +674,7 @@ directly, and `analyze.py`, which measures recordings and renders in
 Python). Neither tool ships in the plugin, and the reference recordings
 (48 kHz stereo overheads, one hit a file, in dynamic layers of round-robin
 takes) stay outside the repository (`docs/specs/fitting.md` §1). Only the
-emitted constants live between `// --- fitted models begin ---` and
-`// --- fitted models end ---` in the script.
+emitted constants live in `plugins/drumlin/script/kit_data.h`.
 
 Two fitting paths cover the kit:
 

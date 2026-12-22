@@ -26,12 +26,12 @@
 //                                      against its sine, every cymbal's passivity and rest
 //   drumlin-fit cuts [<spec>] [--seconds S]
 //                                      a tick cut in two plays the same, checked
-//   drumlin-fit emit <spec>            the kit as the script's code
+//   drumlin-fit emit [<spec>]          the kit as the script's code, kit_data.h
 //   drumlin-fit bench <spec> [--rate Hz] [--block frames] [--seconds S]
 //                                      what the engine costs, a block at a time
 //   drumlin-fit fit-cymbals <oh dir> [--renders DIR] [--verbose 1]
 //                                      every cymbal's sheet, noise and modes fitted to
-//                                      the overhead recordings; prints the fitted block
+//                                      the overhead recordings; prints kit_data.h
 //
 // The recordings never leave the machine they are on: nothing here copies
 // them anywhere but into memory, and the kit's numbers are all that is kept.
@@ -2518,10 +2518,11 @@ std::string num(double v) {
     return s;
 }
 
-void list(const char* head, const double* v, int n, int used, const char* indent) {
+void list(const char* head, const double* v, int n, const char* indent) {
+    if (n == 0) return;
     std::string line = std::string(indent) + head + " = {";
     for (int i = 0; i < n; ++i) {
-        const std::string word = num(i < used ? v[i] : -120.0) + (i + 1 < n ? ", " : "};");
+        const std::string word = num(v[i]) + (i + 1 < n ? ", " : "};");
         if (line.size() + word.size() > 98) {
             std::printf("%s\n", line.c_str());
             line = std::string(indent) + "    ";
@@ -2531,14 +2532,13 @@ void list(const char* head, const double* v, int n, int used, const char* indent
     std::printf("%s\n", line.c_str());
 }
 
-// The kit as the script's code, for the block between its markers.
+// The kit as the script's code: plugins/drumlin/script/kit_data.h, before clang-format.
 void emit(const E::Kit& k) {
     std::printf(
-        "// --- fitted models begin "
-        "-------------------------------------------------------------------\n");
-    std::printf(
-        "//\n// The kit as measured, written by drumlin-fit (plugins/drumlin/fit): every\n"
-        "// number is a fitted constant or a smoothed curve's anchor.\n\n");
+        "// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Supple Audio\n"
+        "// The kit as measured, written by drumlin-fit (plugins/drumlin/fit): every\n"
+        "// number is a fitted constant or a smoothed curve's anchor. Included after\n"
+        "// kit.h.\n\n");
     for (int o = 0; o < E::kObjects; ++o) {
         const E::Model& m = k.model[o];
         if (m.modes == 0 && m.bands == 0) continue;
@@ -2572,12 +2572,10 @@ void emit(const E::Kit& k) {
                                 num(m.drawSigma[d]).c_str());
         }
         if (o == E::kHat) {
-            list("k.hatFast", &k.hatFast[0], E::kSteps * E::kBands, E::kSteps * E::kBands, "    ");
-            list("k.hatSlow", &k.hatSlow[0], E::kSteps * E::kBands, E::kSteps * E::kBands, "    ");
-            if (sheet)
-                list("k.hatTurb", &k.hatTurb[0], E::kSteps * E::kBands, E::kSteps * E::kBands,
-                     "    ");
-            list("k.hatModeMs", &k.hatModeMs[0], E::kSteps, E::kSteps, "    ");
+            list("k.hatFast", &k.hatFast[0], E::kSteps * E::kBands, "    ");
+            list("k.hatSlow", &k.hatSlow[0], E::kSteps * E::kBands, "    ");
+            if (sheet) list("k.hatTurb", &k.hatTurb[0], E::kSteps * E::kBands, "    ");
+            list("k.hatModeMs", &k.hatModeMs[0], E::kSteps, "    ");
         }
         std::printf("}\n\n");
         for (int i = 0; i < E::kRecipes; ++i) {
@@ -2606,19 +2604,17 @@ void emit(const E::Kit& k) {
                                 num(l.sheetMix).c_str(), num(l.click).c_str(),
                                 num(l.common[0]).c_str(), num(l.common[1]).c_str(),
                                 num(l.common[2]).c_str());
-                // A list is as long as the piece's modes, and no shorter than
-                // the fourteen every piece's had before the plate.
-                list("l.mode", &l.mode[0], std::max(m.modes, 14), m.modes, "        ");
-                list("l.fast", &l.fast[0], E::kBands, m.bands, "        ");
-                list("l.slow", &l.slow[0], E::kBands, m.bands, "        ");
+                list("l.mode", &l.mode[0], m.modes, "        ");
+                list("l.fast", &l.fast[0], m.bands, "        ");
+                list("l.slow", &l.slow[0], m.bands, "        ");
                 if (sheet) {
-                    list("l.turb", &l.turb[0], E::kBands, m.bands, "        ");
-                    list("l.bloomMs", &l.bloomMs[0], E::kBands, E::kBands, "        ");
-                    list("l.beta", &l.beta[0], E::kBands, E::kBands, "        ");
-                    list("l.fastMs", &l.fastMs[0], E::kBands, E::kBands, "        ");
-                    list("l.slowMs", &l.slowMs[0], E::kBands, E::kBands, "        ");
-                    list("l.turbMs", &l.turbMs[0], E::kBands, E::kBands, "        ");
-                    list("l.ild", &l.ild[0], E::kBands, E::kBands, "        ");
+                    list("l.turb", &l.turb[0], m.bands, "        ");
+                    list("l.bloomMs", &l.bloomMs[0], E::kBands, "        ");
+                    list("l.beta", &l.beta[0], E::kBands, "        ");
+                    list("l.fastMs", &l.fastMs[0], E::kBands, "        ");
+                    list("l.slowMs", &l.slowMs[0], E::kBands, "        ");
+                    list("l.turbMs", &l.turbMs[0], E::kBands, "        ");
+                    list("l.ild", &l.ild[0], E::kBands, "        ");
                 }
                 std::printf("    }\n");
             }
@@ -2631,12 +2627,12 @@ void emit(const E::Kit& k) {
         if (body.modes <= 0) continue;
         std::printf("void fittedBody%d(Kit& k) {\n    Body& b = k.body[%d];\n    b.modes = %d;\n",
                     i, i, body.modes);
-        list("b.hz", &body.hz[0], body.modes, body.modes, "    ");
-        list("b.ms", &body.ms[0], body.modes, body.modes, "    ");
-        list("b.riseMs", &body.riseMs[0], body.modes, body.modes, "    ");
-        list("b.level", &body.level[0], body.modes, body.modes, "    ");
-        list("b.side", &body.side[0], body.modes, body.modes, "    ");
-        list("b.turn", &body.turn[0], body.modes, body.modes, "    ");
+        list("b.hz", &body.hz[0], body.modes, "    ");
+        list("b.ms", &body.ms[0], body.modes, "    ");
+        list("b.riseMs", &body.riseMs[0], body.modes, "    ");
+        list("b.level", &body.level[0], body.modes, "    ");
+        list("b.side", &body.side[0], body.modes, "    ");
+        list("b.turn", &body.turn[0], body.modes, "    ");
         std::printf("}\n\n");
     }
     std::printf("void fittedKit(Kit& k) {\n    blankKit(k);\n");
@@ -2648,25 +2644,22 @@ void emit(const E::Kit& k) {
             std::printf("    fittedStroke%d(k);\n", i);
     for (int i = 0; i < E::kBodies; ++i)
         if (k.body[i].modes > 0) std::printf("    fittedBody%d(k);\n", i);
-    list("k.symDb", &k.symDb[0], E::kDrums * E::kDrums, E::kDrums * E::kDrums, "    ");
-    list("k.wireSymDb", &k.wireSymDb[0], E::kDrums * 2, E::kDrums * 2, "    ");
-    list("k.tapMs", &k.tapMs[0], E::kTaps, E::kTaps, "    ");
-    list("k.tapDb", &k.tapDb[0], E::kTaps, E::kTaps, "    ");
-    list("k.humanLevel", &k.humanLevel[0], E::kFamilies, E::kFamilies, "    ");
-    list("k.humanHit", &k.humanHit[0], E::kFamilies, E::kFamilies, "    ");
-    list("k.humanBody", &k.humanBody[0], E::kFamilies, E::kFamilies, "    ");
-    list("k.humanBands", &k.humanBands[0], E::kFamilies, E::kFamilies, "    ");
-    list("k.humanDecay", &k.humanDecay[0], E::kFamilies, E::kFamilies, "    ");
-    list("k.humanPitch", &k.humanPitch[0], E::kFamilies, E::kFamilies, "    ");
-    list("k.humanPlace", &k.humanPlace[0], E::kFamilies, E::kFamilies, "    ");
+    list("k.symDb", &k.symDb[0], E::kDrums * E::kDrums, "    ");
+    list("k.wireSymDb", &k.wireSymDb[0], E::kDrums * 2, "    ");
+    list("k.tapMs", &k.tapMs[0], E::kTaps, "    ");
+    list("k.tapDb", &k.tapDb[0], E::kTaps, "    ");
+    list("k.humanLevel", &k.humanLevel[0], E::kFamilies, "    ");
+    list("k.humanHit", &k.humanHit[0], E::kFamilies, "    ");
+    list("k.humanBody", &k.humanBody[0], E::kFamilies, "    ");
+    list("k.humanBands", &k.humanBands[0], E::kFamilies, "    ");
+    list("k.humanDecay", &k.humanDecay[0], E::kFamilies, "    ");
+    list("k.humanPitch", &k.humanPitch[0], E::kFamilies, "    ");
+    list("k.humanPlace", &k.humanPlace[0], E::kFamilies, "    ");
     std::printf(
         "    k.roomLow = %s;\n    k.roomHigh = %s;\n    k.roomWet = %s;\n    k.roomCut = "
-        "%s;\n    k.roomFloor = %s;\n}\n\n",
+        "%s;\n    k.roomFloor = %s;\n}\n",
         num(k.roomLow).c_str(), num(k.roomHigh).c_str(), num(k.roomWet).c_str(),
         num(k.roomCut).c_str(), num(k.roomFloor).c_str());
-    std::printf(
-        "// --- fitted models end "
-        "---------------------------------------------------------------------\n");
 }
 
 // The sheet, checked. First its pipeline alone: one partial that does not
@@ -5160,9 +5153,13 @@ int main(int argc, char** argv) {
         }
         return fitCymbals(argv[2], renders, verbose);
     }
-    if ((first == "sheet-check" || first == "cuts") && bare) {
+    if ((first == "sheet-check" || first == "cuts" || first == "emit") && bare) {
         Spec spec;
         E::fittedKit(spec.kit);
+        if (first == "emit") {
+            emit(spec.kit);
+            return 0;
+        }
         E::deriveToms(spec.kit);
         for (int o = 0; o < E::kObjects; ++o) spec.objects.push_back(o);
         for (int i = 0; i < E::kRecipes; ++i)
@@ -5183,7 +5180,7 @@ int main(int argc, char** argv) {
             "  fit <spec> [--evals N] [--seed S] [--sigma X] [--threads T]\n"
             "  score <spec>\n  render <spec> <dir>\n  listen <spec> <dir>\n  floor <spec>\n"
             "  judge <spec> <dir>\n  sheet-check [<spec>]\n  cuts [<spec>] [--seconds S]\n"
-            "  emit <spec>\n  bench <spec> [--rate Hz] [--block frames] [--seconds S]\n"
+            "  emit [<spec>]\n  bench <spec> [--rate Hz] [--block frames] [--seconds S]\n"
             "  fit-cymbals <oh dir> [--renders DIR] [--verbose 1]\n");
         return 2;
     }
