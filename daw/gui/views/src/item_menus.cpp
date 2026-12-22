@@ -2,12 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 // The menus of the lanes: an item's, the menu bar's Item menu, empty space's
 // and an automation lane's.
-#include "item_gestures_internal.h"
+#include "drag_tool.h"
 
 #include <algorithm>
 
-#include "supple/model/follow.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/follow.h"
 #include "supple/model/freeze.h"
 #include "supple/ui/root.h"
 #include "supple/views/object_name.h"
@@ -25,10 +25,9 @@ ItemGestures::MenuPlace ItemGestures::placeAt(ui::Point at) const {
     return place;
 }
 
-std::optional<model::Id> ItemGestures::menuTarget() const {
+std::optional<model::Id> ItemGestures::menuTarget(const MenuPlace& place) const {
     if (selection_.empty()) return {};
-    if (state_.anchor.kind == model::Kind::Item && isSelected(state_.anchor)) return state_.anchor;
-    return selection_.front();
+    return place.item && isSelected(*place.item) ? *place.item : selection_.front();
 }
 
 void ItemGestures::addEditItems(std::vector<ui::MenuItem>& items, const MenuPlace& place,
@@ -83,7 +82,7 @@ void ItemGestures::addEditItems(std::vector<ui::MenuItem>& items, const MenuPlac
     });
     add("Split item at prior zero crossing", "ui.item.split-zero", audio,
         [this] { return splitSelection(true); });
-    const std::optional<model::Id> target = menuTarget();
+    const std::optional<model::Id> target = menuTarget(place);
     const model::Item* item = target ? itemOf(s, *target) : nullptr;
     const model::Take* heard = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
     add("Mix to new track", "ui.item.mix-to-track", any && onMixToTrack, [this] {
@@ -125,9 +124,11 @@ void ItemGestures::openSpaceMenu(ui::Point at) {
     root_->openMenu("arrange.space.menu", std::move(items), {at.x, at.y, 0, 0});
 }
 
-void ItemGestures::openItemMenu(ui::Point at) {
+void ItemGestures::openItemMenu(ui::Point at, model::Id item) {
     if (!root_ || selection_.empty()) return;
-    root_->openMenu("item.menu", itemMenu(placeAt(at)), {at.x, at.y, 1, 1});
+    MenuPlace place = placeAt(at);
+    place.item = item;
+    root_->openMenu("item.menu", itemMenu(place), {at.x, at.y, 1, 1});
 }
 
 void ItemGestures::addRecordingUpdate(std::vector<ui::MenuItem>& items,
@@ -154,7 +155,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
     std::vector<ui::MenuItem> items;
     const ui::MenuItem rule = ui::MenuItem::divider();
     const model::Session& s = view_.session();
-    const std::optional<model::Id> target = menuTarget();
+    const std::optional<model::Id> target = menuTarget(place);
     const model::Item* item = target ? itemOf(s, *target) : nullptr;
     const model::Id itemId = target.value_or(model::Id{});
     // The take under the pointer (a take lane), else the heard one.
@@ -483,22 +484,14 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
     auto report = [this](const Status& st) {
         if (!st && onError) onError(st.error());
     };
-    const double beat = std::max(0.0, snap(beatAtX(at.x), free_));
+    const double beat = std::max(0.0, snap(beatAtX(at.x), false));
     EnvPointMenu points;
     points.anyPoints = !en->points.empty();
     points.anySelected = !selectedPoints().empty();  // in any lane
     points.canPaste = canPastePoints();
     points.insert = [this, env, at] {  // a press there adds one (the same as a click)
-        ui::PointerEvent e;
-        e.type = ui::PointerEvent::Type::Down;
-        e.pos = at;
-        e.button = 1;
-        pressAt(at);
-        moved_ = false;
-        envPress(env, e, std::nullopt);
-        if (state_.drag == Drag::EnvPoint) commit(e);
-        state_ = State{};
-        if (root_) root_->capture(nullptr);
+        const ui::PointerEvent press{ui::PointerEvent::Type::Down, at, 1};
+        if (const auto added = pressPoints(*this, press, env, {})) added->release(press);
     };
     points.selectAll = [this, env] { selectAllPoints(env); };
     points.copy = [this] { copyPoints(); };

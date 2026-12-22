@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What the files of ItemGestures share (item_gestures.cpp, item_edits.cpp,
-// item_menus.cpp): where items and envelopes are, in beats and on screen.
+// What the files of ItemGestures and its drags share: where items and
+// envelopes are, in beats and on screen.
 #pragma once
 
 #include <optional>
@@ -20,7 +20,7 @@ inline double lengthBeats(const model::Session& s, const model::Item& it) {
 }
 
 // Where an envelope's points live on screen: its lane (track, route and
-// plugin envelopes) or its item (a take's, gap log #22: positions are beats
+// plugin envelopes) or its item (a take's: positions are beats
 // from the item's start).
 struct EnvFrame {
     ui::Rect area;
@@ -34,6 +34,18 @@ struct EnvFrame {
     }
 };
 std::optional<EnvFrame> envFrame(const ArrangeView& v, model::Id id, const model::Envelope& env);
+
+// An item's face on screen, moved in time and rows, or with an end moved
+// (beats). Nullopt off the rows.
+struct FaceChange {
+    double beats = 0;
+    int rows = 0;
+    double start = 0, end = 0;
+};
+std::optional<ui::Rect> itemFace(const ArrangeView& v, const model::Item& it,
+                                 const FaceChange& by = {});
+
+inline constexpr double kMinLength = 1.0 / 64;  // the shortest an item can be, in beats
 
 inline const model::Item* itemOf(const model::Session& s, model::Id id) { return s.items.find(id); }
 

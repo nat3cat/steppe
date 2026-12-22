@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-#include "item_gestures_internal.h"
+#include "drag_tool.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
-#include <cstdio>
-#include <map>
-#include <set>
-#include <tuple>
 
-#include "supple/model/audio_warp.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
 #include "supple/ui/canvas.h"
@@ -40,179 +34,49 @@ std::optional<EnvFrame> envFrame(const ArrangeView& v, model::Id id, const model
     return EnvFrame{Lanes::envArea(v.rowRect(*row)), 0.0, *scale};
 }
 
+std::optional<ui::Rect> itemFace(const ArrangeView& v, const model::Item& it,
+                                 const FaceChange& by) {
+    const model::Session& s = v.session();
+    const auto row = v.trackLayout().indexOf(it.track);
+    if (!row) return std::nullopt;
+    const auto target = static_cast<std::ptrdiff_t>(*row) + by.rows;
+    if (target < 0 || static_cast<std::size_t>(target) >= v.trackLayout().rowCount())
+        return std::nullopt;
+    const double start = startBeat(s, it) + by.beats;
+    const float x0 = v.xAtBeat(start + by.start),
+                x1 = v.xAtBeat(start + lengthBeats(s, it) + by.end);
+    return Lanes::clipFace(
+        Lanes::itemFrame(v.rowRect(static_cast<std::size_t>(target)), x0, std::max(x0 + 2, x1)));
+}
+
+DragTool::DragTool(ItemGestures& gestures, const ui::PointerEvent& press)
+    : g_(gestures),
+      mods_(press.mods),
+      free_((press.mods & ui::kShift) != 0),
+      pressSeconds_(view().timeAt(press.pos.x)),
+      pressY_(press.pos.y - view().lanesRect().y + view().viewport().scrollY) {}
+
+ui::Point DragTool::pressPoint() const {
+    return {view().xAt(pressSeconds_), pressY_ + view().lanesRect().y - view().viewport().scrollY};
+}
+
+double DragTool::pressBeat() const {
+    return session().timeMap->beatAt(std::max(0.0, pressSeconds_));
+}
+
+bool DragTool::pointer(const ui::PointerEvent& e) {
+    if (!holds()) return false;
+    moved_ = moved_ || movedX(e) + movedY(e) > 3;
+    move(e);
+    return true;
+}
+
+void DragTool::release(const ui::PointerEvent& e) { moved_ ? drop(e) : click(e); }
+
 namespace {
 
-constexpr float kEdge = 6;               // px at an item's ends that trim it
-constexpr float kHandle = 9;             // the fade handles' square at the top corners
-constexpr double kMinLength = 1.0 / 64;  // beats
-
-// The items a drop on the launcher pane makes clips of: the pressed one and
-// each other selected item, each with its cell from the cell dropped on: its
-// track row's offset from the pressed item's (a move's offset), and its
-// place in its track's run, in time order (the first item on a track takes
-// the dropped scene, the next the scene after, each track's run its own).
-// Ordered by row, then time. `hidden`: the first selected item on a track
-// without a row (a collapsed folder's child, a hidden track), which refuses
-// the drop as it refuses a move.
-struct LauncherDrop {
-    struct Entry {
-        model::Id item;
-        LauncherPane::DropCell cell;
-    };
-    std::vector<Entry> entries;
-    std::optional<model::Id> hidden;
-};
-LauncherDrop launcherDropItems(const model::Session& s, const TrackLayout& layout, model::Id anchor,
-                               const std::vector<model::Id>& selection) {
-    LauncherDrop out;
-    const model::Item* pressed = itemOf(s, anchor);
-    const auto from = pressed ? layout.indexOf(pressed->track) : std::nullopt;
-    if (!from) return out;
-    std::vector<std::tuple<std::size_t, double, model::Id>> all{{*from, pressed->position, anchor}};
-    for (model::Id id : selection) {
-        const model::Item* it = id == anchor ? nullptr : itemOf(s, id);
-        if (!it) continue;
-        if (const auto row = layout.indexOf(it->track))
-            all.emplace_back(*row, it->position, id);
-        else if (!out.hidden)
-            out.hidden = id;
-    }
-    std::sort(all.begin(), all.end());
-    std::ptrdiff_t place = 0;
-    for (std::size_t i = 0; i < all.size(); ++i) {
-        const auto& [row, position, id] = all[i];
-        place = i > 0 && std::get<0>(all[i - 1]) == row ? place + 1 : 0;
-        out.entries.push_back(
-            {id, {static_cast<std::ptrdiff_t>(row) - static_cast<std::ptrdiff_t>(*from), place}});
-    }
-    return out;
-}
-// A finished section has its own attack and release. A split through
-// a note needs an ordinary crossfade, even if both pieces still have code.
-// Use the source interval *after* the gesture, in the old take's clock.
-struct ScoreEdges {
-    bool attack = false, release = false;
-};
-ScoreEdges scoreEdges(const model::Session& s, const model::Item& item, double from, double to) {
-    const auto* take = activeTake(s, item);
-    if (!take || !take->music || !take->source) return {};
-    const auto* media = s.media.find(*take->source);
-    if (!media || media->frames <= 0 || media->sampleRate <= 0 ||
-        media->hash != take->music->outputHash)
-        return {};
-    const model::AudioWarpMap warp(*take);
-    const double first = warp.sourceAt(from) * media->sampleRate;
-    const double last = warp.sourceAt(to) * media->sampleRate;
-    const double frames = static_cast<double>(media->frames);
-    // A render rounds the requested duration up to a complete frame.
-    if (item.loop)
-        return {std::abs(std::remainder(first, frames)) < 1,
-                std::abs(std::remainder(last, frames)) < 1};
-    return {first<1, last> frames - 1};
-}
-ScoreEdges scoreEdges(const model::Session& s, const model::Item& item) {
-    const auto span = model::itemSpan(s, item);
-    return scoreEdges(s, item, 0, span.endSec - span.startSec);
-}
-
-// Where a gesture puts an item: its reference in the steps (an id, or
-// "$stepN.id" for a copy made by an earlier step), its track and beats.
-struct Placed {
-    std::string ref;
-    std::optional<model::Id> id;
-    model::Id track;
-    double start = 0, end = 0;
-    ScoreEdges edges;
-};
-
-Placed moved(const model::Session& s, const model::Item& source, std::string ref,
-             std::optional<model::Id> id, model::Id track, double beat) {
-    auto item = source;
-    model::moveItem(s, item, track, beat);
-    const auto span = model::itemSpan(s, item);
-    return {std::move(ref),
-            id,
-            track,
-            span.startBeat,
-            s.timeMap->beatAt(span.endSec),
-            scoreEdges(s, item, 0, span.endSec - span.startSec)};
-}
-
-// The comp `item` belongs to and the stretch (compSpans) that ends at the
-// seam after piece `left`: the seam is that stretch's `to`.
-struct SeamAt {
-    CompView comp;
-    std::vector<CompSpan> spans;
-    std::size_t k = 0;
-};
-std::optional<SeamAt> seamAt(const model::Session& s, model::Id item, model::Id left) {
-    auto comp = compOf(s, item);
-    if (!comp) return std::nullopt;
-    auto spans = compSpans(s, *comp);
-    for (std::size_t i = 0; i < comp->pieces.size(); ++i)
-        if (comp->pieces[i].item == left) {
-            const double at = s.timeMap->beatAt(static_cast<double>(comp->pieces[i].coreEnd) /
-                                                s.project->sampleRate);
-            for (std::size_t j = 0; j + 1 < spans.size(); ++j)
-                if (std::abs(spans[j].to - at) < 1e-6) return SeamAt{*comp, spans, j};
-        }
-    return std::nullopt;
-}
-// The same seam found again by its beat (the pieces may have been rebuilt).
-std::optional<SeamAt> seamAtBeat(const model::Session& s, model::Id item, double beat) {
-    auto comp = compOf(s, item);
-    if (!comp) return std::nullopt;
-    auto spans = compSpans(s, *comp);
-    for (std::size_t j = 0; j + 1 < spans.size(); ++j)
-        if (std::abs(spans[j].to - beat) < 1e-6) return SeamAt{*comp, spans, j};
-    return std::nullopt;
-}
-
-// Crossfades for the overlaps the placed items make with the items they do
-// not move: the earlier item fades out and the later fades in over the
-// overlap (seconds). An item inside another is left alone.
-void addCrossfades(const model::Session& s, const std::vector<Placed>& placed,
-                   std::vector<EditStep>& steps) {
-    if (placed.empty()) return;
-    std::map<model::Id, std::vector<const Placed*>> byTrack;
-    std::set<model::Id> moving;
-    for (const auto& p : placed) {
-        byTrack[p.track].push_back(&p);
-        if (p.id) moving.insert(*p.id);  // a copy can crossfade with its original
-    }
-    std::map<std::string, std::pair<std::optional<double>, std::optional<double>>> fades;
-    auto seconds = [&](double a, double b) {
-        return s.timeMap->secondsAt(b) - s.timeMap->secondsAt(a);
-    };
-    // A stationary edge sees placements in gesture order. A placed edge
-    // sees stationary items in id order. The last overlap on each edge wins.
-    for (const auto& e : s.items) {
-        const auto track = byTrack.find(e.value->track);
-        if (track == byTrack.end() || moving.contains(e.id)) continue;
-        const double os = startBeat(s, *e.value), oe = os + lengthBeats(s, *e.value);
-        const auto edges = scoreEdges(s, *e.value);
-        for (const Placed* placement : track->second) {
-            const auto& p = *placement;
-            if (os < p.start && p.start < oe && oe < p.end) {  // o, then p
-                if (edges.release && p.edges.attack) continue;
-                const double len = seconds(p.start, oe);
-                fades[e.id.str()].second = len;
-                fades[p.ref].first = len;
-            } else if (p.start < os && os < p.end && p.end < oe) {  // p, then o
-                if (p.edges.release && edges.attack) continue;
-                const double len = seconds(os, p.end);
-                fades[p.ref].second = len;
-                fades[e.id.str()].first = len;
-            }
-        }
-    }
-    for (const auto& [ref, fade] : fades) {
-        auto args = json::Value::object({{"item", ref}});
-        if (fade.first) args["fade_in"] = *fade.first;
-        if (fade.second) args["fade_out"] = *fade.second;
-        steps.push_back({"item.set", std::move(args)});
-    }
-}
+constexpr float kEdge = 6;    // px at an item's ends that trim it
+constexpr float kHandle = 9;  // the fade handles' square at the top corners
 
 // The ghost and selection layer on the root's overlay: repainted every frame,
 // so a drag never damages the cached content.
@@ -233,28 +97,13 @@ class Ghost : public ui::Node {
         const ui::Theme& t = c.theme();
         c.save();
         c.clip(lanes);
-        const auto& st = g.state();
-        auto rectFor = [&](const model::Item& it, double beatDelta, int rowDelta, double lenDelta,
-                           double startDelta) -> std::optional<ui::Rect> {
-            auto row = v.trackLayout().indexOf(it.track);
-            if (!row) return std::nullopt;
-            const auto target = static_cast<std::ptrdiff_t>(*row) + rowDelta;
-            if (target < 0 || static_cast<std::size_t>(target) >= v.trackLayout().rowCount())
-                return std::nullopt;
-            const ui::Rect r = v.rowRect(static_cast<std::size_t>(target));
-            const double start = startBeat(s, it) + beatDelta + startDelta;
-            const double end = startBeat(s, it) + beatDelta + lengthBeats(s, it) + lenDelta;
-            const float x0 = v.xAt(s.timeMap->secondsAt(start)),
-                        x1 = v.xAt(s.timeMap->secondsAt(end));
-            return Lanes::clipFace(Lanes::itemFrame(r, x0, std::max(x0 + 2, x1)));
-        };
         // The selection: each selected item is lit (a wash of its own colour
         // over its body) and outlined in the focus colour, with a hairline of
         // the ground inside the outline: on an orange or red item the outline
         // and the body are close in hue, and the hairline keeps them apart.
         for (model::Id id : g.selection())
             if (const model::Item* it = itemOf(s, id))
-                if (auto r = rectFor(*it, 0, 0, 0, 0)) {
+                if (auto r = itemFace(v, *it)) {
                     const model::Track* track = s.tracks.find(it->track);
                     const ui::Color own = Lanes::itemColor(
                         t, *it, track, track ? track->type : model::StripType::Channel);
@@ -266,7 +115,7 @@ class Ghost : public ui::Node {
                         c.strokeRound(r->inset(2), std::max(0.f, corner - 2), t.color("ground"), 1);
                 }
         // Selected automation points (filled), unless a drag draws them moved.
-        if (st.drag != ItemGestures::Drag::EnvPoint)
+        if (!g.tool() || !g.tool()->drawsPoints())
             for (model::Id pe : g.pointEnvelopes())
                 if (const model::Envelope* env = s.envelopes.find(pe))
                     if (const auto frame = envFrame(v, pe, *env))
@@ -302,213 +151,7 @@ class Ghost : public ui::Node {
                 }
             c.fillRect({x0 - 1, lanes.y, 2, lanes.h}, t.color("focus"));
         }
-        // The drag's ghost.
-        const model::Item* anchor =
-            st.anchor.kind == model::Kind::Item ? itemOf(s, st.anchor) : nullptr;
-        switch (st.drag) {
-            case ItemGestures::Drag::Warp:
-                if (anchor)
-                    if (auto r = rectFor(*anchor, 0, 0, 0, 0)) {
-                        const float x =
-                            v.xAt(model::itemSpan(s, *anchor).startSec + st.warpPosition);
-                        c.fillRect({x - 1, r->y + 17, 2, std::max(0.f, r->h - 17)},
-                                   t.color("focus"));
-                        c.fillRect({x - 4, r->y + 17, 9, 5}, t.color("focus"));
-                    }
-                break;
-            case ItemGestures::Drag::Move: {
-                std::vector<model::Id> moving = g.selection();
-                if (anchor && std::find(moving.begin(), moving.end(), st.anchor) == moving.end())
-                    moving.push_back(st.anchor);
-                for (model::Id id : moving)
-                    if (const model::Item* it = itemOf(s, id))
-                        if (auto r = rectFor(*it, st.deltaBeats, st.deltaRows, 0, 0)) {
-                            c.fillRect(*r, t.color("focus").withAlpha(0.25f));
-                            c.strokeRect(*r, t.color("focus"), 1.5f);
-                        }
-                break;
-            }
-            case ItemGestures::Drag::TakeOut:
-                if (anchor && st.takeLane < anchor->takes.size())
-                    if (auto r = rectFor(*anchor, st.deltaBeats, st.deltaRows, 0, 0)) {
-                        c.fillRect(*r, t.color("focus").withAlpha(0.25f));
-                        c.strokeRect(*r, t.color("focus"), 1.5f);
-                        const model::Take* tk = s.takes.find(anchor->takes[st.takeLane]);
-                        c.text({r->x + 4, r->y + 1, std::max(0.0f, r->w - 8), 14},
-                               tk && !tk->name.empty() ? tk->name : std::string("Take"),
-                               ui::Font::Ui, t.type("caption"), t.color("ink"));
-                    }
-                break;
-            case ItemGestures::Drag::TrimLeft:
-                for (model::Id id : g.dragItems())
-                    if (const model::Item* it = itemOf(s, id); it && !it->locked)
-                        if (auto r = rectFor(*it, 0, 0, 0, st.deltaBeats)) {
-                            c.fillRect(*r, t.color("focus").withAlpha(0.2f));
-                            c.fillRect({r->x, r->y, 2, r->h}, t.color("focus"));
-                        }
-                break;
-            case ItemGestures::Drag::TrimRight:
-                for (model::Id id : g.dragItems())
-                    if (const model::Item* it = itemOf(s, id); it && !it->locked)
-                        if (auto r = rectFor(*it, 0, 0, st.deltaBeats, 0)) {
-                            c.fillRect(*r, t.color("focus").withAlpha(0.2f));
-                            c.fillRect({r->right() - 2, r->y, 2, r->h}, t.color("focus"));
-                        }
-                if (anchor)
-                    if (auto r = rectFor(*anchor, 0, 0, st.deltaBeats, 0)) {
-                        const model::Take* tk = activeTake(s, *anchor);
-                        if (st.stretch && tk && !isMidi(tk)) {  // the rate the take will play at
-                            char buf[32];
-                            std::snprintf(buf, sizeof buf, "%.3gx",
-                                          g.stretchRate(*anchor, *tk, st.deltaBeats));
-                            c.text({r->right() - 70, r->y + 2, 64, 14}, buf, ui::Font::Mono,
-                                   t.type("caption"), t.color("ink"), ui::kRight | ui::kMiddle);
-                        }
-                    }
-                break;
-            case ItemGestures::Drag::Slip:
-                if (anchor)
-                    if (auto r = rectFor(*anchor, 0, 0, 0, 0)) {
-                        const float dx =
-                            v.xAt(s.timeMap->secondsAt(startBeat(s, *anchor) + st.deltaBeats)) -
-                            v.xAt(s.timeMap->secondsAt(startBeat(s, *anchor)));
-                        c.strokeRect(*r, t.color("focus"), 1.5f);
-                        c.line({r->x + r->w / 2, r->y + r->h / 2},
-                               {r->x + r->w / 2 + dx, r->y + r->h / 2}, t.color("focus"), 2);
-                    }
-                break;
-            case ItemGestures::Drag::FadeIn:
-            case ItemGestures::Drag::FadeOut:
-                if (anchor)
-                    if (auto r = rectFor(*anchor, 0, 0, 0, 0)) {
-                        const float w =
-                            static_cast<float>(st.fadeSeconds * v.viewport().pixelsPerSecond);
-                        const ui::Rect body = Lanes::fadeArea(*r);  // where the fade draws
-                        if (st.drag == ItemGestures::Drag::FadeIn)
-                            c.line({body.x, body.bottom()}, {body.x + w, body.y}, t.color("focus"),
-                                   2);
-                        else
-                            c.line({body.right() - w, body.y}, {body.right(), body.bottom()},
-                                   t.color("focus"), 2);
-                    }
-                break;
-            case ItemGestures::Drag::Marquee:
-                c.fillRect(st.marquee, t.color("selection").withAlpha(0.3f));
-                c.strokeRect(st.marquee, t.color("focus"));
-                break;
-            case ItemGestures::Drag::EnvPoint: {
-                const model::Envelope* env = st.env ? s.envelopes.find(*st.env) : nullptr;
-                auto frame = env ? envFrame(v, *st.env, *env) : std::nullopt;
-                if (!frame) break;
-                frame->offsetBeats += st.envOffset;
-                float x0 = std::max(lanes.x, frame->area.x),
-                      x1 = std::min(lanes.right(), frame->area.right());
-                if (const model::AutomationItem* ai =
-                        st.autoItem ? s.autoItems.find(*st.autoItem) : nullptr) {
-                    x0 = std::max(x0, v.xAt(s.timeMap->secondsAt(st.envOffset)));
-                    x1 = std::min(
-                        x1, v.xAt(s.timeMap->secondsAt(std::min(st.envOffset + ai->sourceLength,
-                                                                ai->position + ai->length))));
-                }
-                // The drafted lines, and the points that move.
-                auto xOf = [&](const EnvFrame& f, const model::EnvPoint& pt) {
-                    return v.xAt(s.timeMap->secondsAt(f.offsetBeats + pt.pos));
-                };
-                auto curve = [&](const EnvFrame& f, model::Envelope drawn, const EnvEdit& now,
-                                 float from, float to) {
-                    drawn.points = now.points;
-                    ui::Point prev{};
-                    for (float x = from; x <= to; x += 3) {
-                        const double beat =
-                            s.timeMap->beatAt(std::max(0.0, v.timeAt(x))) - f.offsetBeats;
-                        const ui::Point p{x, f.y(envValueAt(drawn, beat, 0.0))};
-                        if (x > from) c.line(prev, p, t.color("focus"), 2);
-                        prev = p;
-                    }
-                    for (const model::EnvPoint& pt : now.selected)
-                        c.fillRect({xOf(f, pt) - 4, f.y(pt.value) - 4, 8, 8}, t.color("focus"));
-                };
-                for (const auto& lane : st.lanes) {
-                    const bool pressed = &lane == &st.lanes.front();
-                    const model::Envelope* other = s.envelopes.find(lane.env);
-                    const auto f = pressed ? frame
-                                   : other ? envFrame(v, lane.env, *other)
-                                           : std::nullopt;
-                    if (!f) continue;
-                    curve(*f, *other, lane.drag.now, pressed ? x0 : std::max(lanes.x, f->area.x),
-                          pressed ? x1 : std::min(lanes.right(), f->area.right()));
-                }
-                if (st.onePoint()) {  // it says its value
-                    const model::EnvPoint& pt = st.lanes.front().drag.current();
-                    c.text({xOf(*frame, pt) + 8, frame->y(pt.value) - 16, 120, 14},
-                           frame->scale.text(pt.value), ui::Font::Mono, t.type("caption"),
-                           t.color("ink"));
-                }
-                break;
-            }
-            case ItemGestures::Drag::AutoItemMove:
-            case ItemGestures::Drag::AutoItemLength: {
-                const model::AutomationItem* ai =
-                    st.autoItem ? s.autoItems.find(*st.autoItem) : nullptr;
-                const auto row = ai ? v.trackLayout().indexOfEnv(ai->envelope) : std::nullopt;
-                if (!row) break;
-                const bool move = st.drag == ItemGestures::Drag::AutoItemMove;
-                const double from = ai->position + (move ? st.deltaBeats : 0.0);
-                const double to = ai->position + ai->length + st.deltaBeats;
-                const ui::Rect lane = v.rowRect(*row);
-                const float x0 = v.xAt(s.timeMap->secondsAt(from)),
-                            x1 = v.xAt(s.timeMap->secondsAt(to));
-                const ui::Rect box{x0, lane.y + 1, std::max(2.0f, x1 - x0), lane.h - 2};
-                c.fillRect(box, t.color("selection").withAlpha(0.25f));
-                c.strokeRect(box, t.color("focus"));
-                break;
-            }
-            case ItemGestures::Drag::Seam:
-                if (anchor)
-                    if (const auto row = v.trackLayout().indexOf(anchor->track)) {
-                        const ui::Rect ir = v.lanes().itemRect(*row, *anchor);
-                        const float x = v.xAt(s.timeMap->secondsAt(st.seamBeat + st.deltaBeats));
-                        c.fillRect({x - 1, ir.y, 2, ir.h}, t.color("focus"));
-                    }
-                break;
-            case ItemGestures::Drag::CompFade:
-                if (anchor)
-                    if (const auto row = v.trackLayout().indexOf(anchor->track)) {
-                        // The crossfade's extent about its seam, and its length
-                        // while it is dragged (as a stretch shows its rate).
-                        const ui::Rect ir = v.lanes().itemRect(*row, *anchor);
-                        const double seam = s.timeMap->secondsAt(st.seamBeat);
-                        const float x0 = v.xAt(seam - st.fadeSeconds / 2),
-                                    x1 = v.xAt(seam + st.fadeSeconds / 2);
-                        c.fillRect({x0, ir.y, std::max(1.0f, x1 - x0), ir.h},
-                                   t.color("focus").withAlpha(0.25f));
-                        c.fillRect({x0 - 0.75f, ir.y, 1.5f, ir.h}, t.color("focus"));
-                        c.fillRect({x1 - 0.75f, ir.y, 1.5f, ir.h}, t.color("focus"));
-                        char buf[32];
-                        if (st.fadeSeconds < 1)
-                            std::snprintf(buf, sizeof buf, "%.0f ms", st.fadeSeconds * 1000);
-                        else
-                            std::snprintf(buf, sizeof buf, "%.2f s", st.fadeSeconds);
-                        c.text({x1 + 4, ir.y + 2, 64, 14}, buf, ui::Font::Mono, t.type("caption"),
-                               t.color("ink"), ui::kLeft | ui::kMiddle);
-                    }
-                break;
-            case ItemGestures::Drag::Comp:
-                if (anchor && st.compTo > st.compFrom) {
-                    const auto row = v.trackLayout().indexOf(anchor->track);
-                    if (!row) break;
-                    const ui::Rect ir = v.lanes().itemRect(*row, *anchor);
-                    const ui::Rect lane =
-                        Lanes::takeLaneRect(ir, anchor->takes.size(), st.takeLane);
-                    const float x0 = v.xAt(s.timeMap->secondsAt(st.compFrom));
-                    const float x1 = v.xAt(s.timeMap->secondsAt(st.compTo));
-                    c.fillRect({x0, lane.y, x1 - x0, lane.h}, t.color("focus").withAlpha(0.3f));
-                    c.strokeRect({x0, lane.y, x1 - x0, lane.h}, t.color("focus"), 1.5f);
-                }
-                break;
-            case ItemGestures::Drag::None:
-                break;
-        }
+        if (g.tool()) g.tool()->paint(c);
         c.restore();
     }
 
@@ -550,20 +193,9 @@ bool ItemGestures::isSelected(model::Id item) const {
     return std::find(selection_.begin(), selection_.end(), item) != selection_.end();
 }
 
-std::vector<model::Id> ItemGestures::dragItems() const {
-    std::vector<model::Id> items = selection_;
-    if (state_.anchor.kind == model::Kind::Item && !isSelected(state_.anchor))
-        items.push_back(state_.anchor);
-    return items;
-}
-
-std::vector<model::Id> ItemGestures::trimmedItems() const {
-    std::vector<model::Id> items = dragItems();
-    std::erase_if(items, [&](model::Id id) {
-        const model::Item* it = itemOf(view_.session(), id);
-        return !it || it->locked;
-    });
-    return items;
+void ItemGestures::select(std::vector<model::Id> items) {
+    selection_ = std::move(items);
+    changed();
 }
 
 void ItemGestures::changed() {
@@ -579,17 +211,6 @@ void ItemGestures::changed() {
     if (onSelection) onSelection(selection_);
 }
 
-double ItemGestures::stretchRate(const model::Item& item, const model::Take& take,
-                                 double deltaBeats) const {
-    const model::Session& s = view_.session();
-    const double rate = take.playrate > 0 ? take.playrate : 1.0;
-    const double start = s.timeMap->secondsAt(startBeat(s, item));
-    const double before = s.timeMap->secondsAt(startBeat(s, item) + lengthBeats(s, item)) - start;
-    const double after =
-        s.timeMap->secondsAt(startBeat(s, item) + lengthBeats(s, item) + deltaBeats) - start;
-    return std::clamp(after > 0 ? rate * before / after : rate, 0.01, 100.0);
-}
-
 double ItemGestures::gridBeats() const {
     const model::Session& s = view_.session();
     const double secondsPerBeat = std::max(1e-6, s.timeMap->secondsAt(1) - s.timeMap->secondsAt(0));
@@ -601,26 +222,6 @@ double ItemGestures::gridBeats() const {
 
 double ItemGestures::beatAtX(float x) const {
     return view_.session().timeMap->beatAt(std::max(0.0, view_.timeAt(x)));
-}
-
-void ItemGestures::pressAt(ui::Point p) {
-    press_ = {view_.timeAt(p.x), p.y - view_.lanesRect().y + view_.viewport().scrollY};
-}
-
-ui::Point ItemGestures::pressPoint() const {
-    return {view_.xAt(press_.seconds), press_.y + view_.lanesRect().y - view_.viewport().scrollY};
-}
-
-double ItemGestures::pressBeat() const {
-    return view_.session().timeMap->beatAt(std::max(0.0, press_.seconds));
-}
-
-float ItemGestures::movedX(const ui::PointerEvent& e) const {
-    return std::abs(e.pos.x - pressPoint().x);
-}
-
-float ItemGestures::movedY(const ui::PointerEvent& e) const {
-    return std::abs(e.pos.y - pressPoint().y);
 }
 
 double ItemGestures::snap(double beat, bool free) const {
@@ -657,7 +258,7 @@ std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {
                 h.item = seam.left;
                 h.row = *row;
                 h.rect = lr;
-                h.zone = Drag::Move;
+                h.zone = Zone::Move;
                 h.takeBadge = true;
                 return h;
             }
@@ -669,7 +270,7 @@ std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {
         h.row = *row;
         h.rect = view_.lanes().itemRect(*row, *right);
         if (p.y < h.rect.y || p.y >= h.rect.bottom()) continue;
-        h.zone = p.y < h.rect.y + kHandle ? Drag::CompFade : Drag::Seam;
+        h.zone = p.y < h.rect.y + kHandle ? Zone::CompFade : Zone::Seam;
         h.seamLeft = seam.left;
         return h;
     }
@@ -692,1163 +293,227 @@ std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {
             p.y < r.y + 16)
             h.takeBadge = true;
         if (roomy && p.y < r.y + kHandle && p.x < r.x + kHandle)
-            h.zone = Drag::FadeIn;
+            h.zone = Zone::FadeIn;
         else if (roomy && p.y < r.y + kHandle && p.x > r.right() - kHandle)
-            h.zone = Drag::FadeOut;
+            h.zone = Zone::FadeOut;
         else if (r.w > 3 * kEdge && p.x < r.x + kEdge)
-            h.zone = Drag::TrimLeft;
+            h.zone = Zone::TrimLeft;
         else if (r.w > 3 * kEdge && p.x > r.right() - kEdge)
-            h.zone = Drag::TrimRight;
+            h.zone = Zone::TrimRight;
         else
-            h.zone = Drag::Move;
+            h.zone = Zone::Move;
         // Below the name bar of an item showing its take lanes: comping.
-        if (h.zone == Drag::Move && !h.takeBadge && p.y >= r.y + 15 &&
+        if (h.zone == Zone::Move && !h.takeBadge && p.y >= r.y + 15 &&
             Lanes::showsTakeLanes(r, it.takes.size())) {
             const ui::Rect first = Lanes::takeLaneRect(r, it.takes.size(), 0);
             const auto index = static_cast<std::size_t>(std::max(0.0f, (p.y - first.y) / first.h));
             h.takeLane = std::min(index, it.takes.size() - 1);
-            h.zone = Drag::Comp;
+            h.zone = Zone::Comp;
         }
         return h;
     }
     return std::nullopt;
 }
 
+bool ItemGestures::dragCrossesRows() const { return tool_ && tool_->crossesRows(); }
+
+ItemGestures::DragInfo ItemGestures::dragInfo() const { return tool_ ? tool_->info() : DragInfo{}; }
+
 ui::Cursor ItemGestures::cursorAt(ui::Point p) const {
-    auto of = [](Drag drag) {
-        switch (drag) {
-            case Drag::TrimLeft:
-            case Drag::TrimRight:
-            case Drag::FadeIn:
-            case Drag::FadeOut:
-            case Drag::Slip:
-            case Drag::Warp:
-            case Drag::AutoItemLength:
-            case Drag::Seam:
-            case Drag::CompFade:
-                return ui::Cursor::ResizeHorizontal;
-            case Drag::Move:
-            case Drag::AutoItemMove:
-            case Drag::TakeOut:
-                return ui::Cursor::Move;
-            case Drag::None:
-            case Drag::Marquee:
-            case Drag::EnvPoint:
-            case Drag::Comp:
-                break;
-        }
-        return ui::Cursor::Arrow;
-    };
-    // A press that has not moved yet is still a click: the item keeps the
-    // arrow until it goes somewhere.
-    if (state_.drag != Drag::None) {
-        const ui::Cursor cursor = of(state_.drag);
-        return cursor == ui::Cursor::Move && !moved_ ? ui::Cursor::Arrow : cursor;
-    }
+    if (tool_) return tool_->cursor();
     // At rest only the places whose press is not a plain move or selection
     // say so: an item's body keeps the arrow.
     if (const auto lane = rowAt(p.y); lane && view_.trackLayout().rows()[*lane].lane()) {
         const auto& env = view_.trackLayout().rows()[*lane].env;
         const auto ai = env ? autoItemAt(*env, p) : std::nullopt;
-        return ai && ai->zone == Drag::AutoItemLength ? ui::Cursor::ResizeHorizontal
-                                                      : ui::Cursor::Arrow;
+        return ai && ai->zone == AutoZone::Length ? ui::Cursor::ResizeHorizontal
+                                                  : ui::Cursor::Arrow;
     }
     const auto h = hit(p);
-    if (!h || h->zone == Drag::Move || h->zone == Drag::Comp || h->takeBadge)
+    if (!h || h->zone == Zone::Move || h->zone == Zone::Comp || h->takeBadge)
         return ui::Cursor::Arrow;
     // A locked item is not trimmed or faded.
     const model::Item* it = itemOf(view_.session(), h->item);
-    return it && !it->locked ? of(h->zone) : ui::Cursor::Arrow;
+    return it && !it->locked ? ui::Cursor::ResizeHorizontal : ui::Cursor::Arrow;
 }
 
 bool ItemGestures::pointer(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
-    const model::Session& s = view_.session();
     if (e.type == T::Cancel) {
-        state_ = State{};
-        moved_ = false;
-        view_.launcherPane().showDrop(std::nullopt);
+        if (const auto dropped = std::move(tool_)) dropped->cancelled();
         changed();
         return true;
     }
-    if (e.type == T::Down && (e.button == 1 || e.button == 3)) {
+    if (e.type == T::Down) {
+        if (e.button != 1 && e.button != 3) return false;
         if (!view_.lanesRect().contains(e.pos)) return false;
-        pressAt(e.pos);
-        moved_ = false;
-        free_ = (e.mods & ui::kShift) != 0;
-        copy_ = false;
-        cycleFade_ = false;
-        alone_ = (e.mods & ui::kAlt) != 0;
-        marqueeAdd_ = false;
         mixed_ = false;
-        state_ = State{};
-        // A marquee takes the items and the automation points inside it; with
-        // these modifiers it adds them to what is selected.
-        auto startMarquee = [&](bool add) {
-            state_.drag = Drag::Marquee;
-            state_.marquee = {e.pos.x, e.pos.y, 0, 0};
-            marqueeAdd_ = add;
-            if (add) {
-                state_.marqueeBase = selection_;
-                state_.pointBase = pointSel_;
-            }
-        };
-        if (const auto lane = rowAt(e.pos.y); lane && view_.trackLayout().rows()[*lane].lane()) {
-            // A lane without an envelope (a modulated parameter)
-            // has no points to edit yet: the press stops there.
-            if (!view_.trackLayout().rows()[*lane].env) return true;
-            const model::Id env = *view_.trackLayout().rows()[*lane].env;
-            const auto ai = autoItemAt(env, e.pos);
-            if (onEnvelopeFocus) onEnvelopeFocus(true);
-            if (e.button == 3) {  // a marquee; without a drag, the lane's menu
-                startMarquee(mouse.behaviour("lane.drag", e.mods) == "add");
-                state_.env = env;
-                if (root_) root_->capture(&view_);
-                return true;
-            }
-            if (ai && ai->zone != Drag::EnvPoint) {
-                state_.drag = ai->zone;
-                state_.autoItem = ai->item;
-                state_.autoBase = s.autoItems.entry(ai->item)->value;
-                if (ai->zone == Drag::AutoItemLength) {  // its shape stretches, or repeats
-                    const std::string_view b = mouse.behaviour("autoitem.edge", e.mods);
-                    state_.stretch = b.starts_with("stretch");
-                    free_ = b.ends_with("_free");
-                }
-                if (root_) root_->capture(&view_);
-                return true;
-            }
-            return envPress(env, e, ai);
-        }
-        const auto h = hit(e.pos);
-        if (h && e.button == 1)
-            if (const auto owner = model::frozenOwner(s, h->item)) {
-                selection_ = {h->item};
-                changed();
-                if (e.clicks >= 2 && onError) onError(model::frozenError(s, *owner, "/item"));
-                return true;
-            }
-        // A take envelope drawn on the item takes the press near its line.
-        if (e.button == 1 && h && e.clicks < 2)
-            if (const auto env = takeEnvelopeAt(h->item, e.pos)) {
-                if (onEnvelopeFocus) onEnvelopeFocus(true);
-                return envPress(*env, e);
-            }
-        const bool marquee = e.button == 3 || !h;
-        const bool add = marquee && mouse.behaviour("lane.drag", e.mods) == "add";
-        if (!add) clearPoints();  // a press elsewhere leaves the automation points
-        if (onEnvelopeFocus) onEnvelopeFocus(false);
-        pressRow_ = rowAt(e.pos.y).value_or(0);
-        if (e.button == 1 && e.clicks >= 2 && !h) {  // empty space on a channel: a new MIDI item
-            if (const auto row = rowAt(e.pos.y)) {
-                const TrackRow& spec = view_.trackLayout().rows()[*row];
-                if (!spec.lane() && spec.type == model::StripType::Channel) {
-                    if (auto made = newMidiItem(spec.track, beatAtX(e.pos.x)); !made && onError)
-                        onError(made.error());
-                    state_ = State{};
-                    return true;
-                }
-            }
-        }
-        if (marquee) {  // a marquee (right-drag anywhere, or from empty space)
-            // A right-click that does not drag opens the item's menu instead.
-            if (e.button == 3 && h) state_.anchor = h->item;
-            startMarquee(add);
-        } else {
-            state_.anchor = h->item;
-            if (e.clicks >= 2) {
-                const auto* take = activeTake(s, *itemOf(s, h->item));
-                if (isMidi(take) && onOpenMidi)
-                    onOpenMidi(h->item);
-                else if (take && take->music && onOpenMusic)
-                    onOpenMusic(h->item);
-                state_ = State{};
-                return true;
-            }
-            // Ctrl below the name bar of an item with several takes: that take
-            // comes out on its own (the lane under the pointer, else the heard one).
-            const model::Item* pressed = itemOf(s, h->item);
-            if ((e.mods & ui::kCtrl) && pressed && pressed->takes.size() > 1 &&
-                e.pos.y >= h->rect.y + 15 && (h->zone == Drag::Move || h->zone == Drag::Comp)) {
-                state_.drag = Drag::TakeOut;
-                std::size_t heard = 0;
-                for (std::size_t k = 0; k < pressed->takes.size(); ++k)
-                    if (pressed->activeTake == pressed->takes[k]) heard = k;
-                state_.takeLane = h->takeLane.value_or(heard);
-                if (root_) root_->capture(&view_);
-                return true;
-            }
-            state_.drag = h->zone;
-            if (h->takeLane) state_.takeLane = *h->takeLane;
-            if (state_.drag == Drag::Comp && pressed) {  // a swipe reaches across the comp
-                state_.compLo = startBeat(s, *pressed);
-                state_.compHi = startBeat(s, *pressed) + lengthBeats(s, *pressed);
-                if (const auto comp =
-                        compsWithTakeComp(s, h->item) ? compOf(s, h->item) : std::nullopt) {
-                    const auto spans = compSpans(s, *comp);
-                    state_.compLo = spans.front().from;
-                    state_.compHi = spans.back().to;
-                }
-            }
-            if (state_.drag == Drag::Seam || state_.drag == Drag::CompFade) {
-                const auto at = h->seamLeft ? seamAt(s, h->item, *h->seamLeft) : std::nullopt;
-                if (!at) {
-                    state_ = State{};
-                    return true;
-                }
-                const auto& spans = at->spans;
-                const std::size_t k = at->k;
-                state_.seamBeat = spans[k].to;
-                state_.seamLo = spans[k].from + kMinLength;  // a seam stops short of the next
-                state_.seamHi = spans[k + 1].to - kMinLength;
-                // A crossfade is centred on its seam, as long as the shorter side allows.
-                const double seam = s.timeMap->secondsAt(spans[k].to);
-                state_.fadeMax = 2 * std::min(seam - s.timeMap->secondsAt(spans[k].from),
-                                              s.timeMap->secondsAt(spans[k + 1].to) - seam);
-                const auto crossfade = compCrossfade(s, at->comp);
-                state_.fadeSeconds = crossfade ? crossfade->seconds : model::kDefaultCompCrossfade;
-                cycleFade_ = state_.drag == Drag::CompFade &&
-                             mouse.behaviour("fade", e.mods) == "cycle_shape";
-            }
-            if (state_.drag == Drag::Move && pressed && !pressed->locked && pressed->activeTake &&
-                e.pos.y >= h->rect.y + 17 && !(e.mods & ui::kAlt)) {
-                const auto* take = s.takes.find(*pressed->activeTake);
-                if (take && take->source && take->source->kind == model::Kind::Media) {
-                    const auto span = model::itemSpan(s, *pressed);
-                    float distance = 5;
-                    auto candidate = [&](double source, double local,
-                                         std::optional<std::size_t> index) {
-                        const float d = std::abs(view_.xAt(span.startSec + local) - e.pos.x);
-                        if (local > 0 && local < span.endSec - span.startSec && d <= distance) {
-                            distance = d;
-                            state_.drag = Drag::Warp;
-                            state_.warpIndex = index;
-                            state_.warpSource = source;
-                            state_.warpPosition = local;
-                            state_.warpVersion = s.version;
-                            state_.warpGeneration = view_.projectGeneration();
-                        }
-                    };
-                    if (take->transients)
-                        for (double pos : take->transients->positions)
-                            candidate(pos, model::audioItemAt(*take, pos), {});
-                    for (std::size_t i = 1; i + 1 < take->stretchMarkers.size(); ++i) {
-                        const auto& m = take->stretchMarkers[i];
-                        candidate(m.sourcePos, m.itemPos, i);
-                    }
-                }
-            }
-            // The mouse map says what this press does with these modifiers.
-            std::string_view b;
-            if (state_.drag == Drag::Move) {
-                b = mouse.behaviour("item.drag", e.mods);
-                copy_ = b.starts_with("copy");
-                if (b.starts_with("slip")) state_.drag = Drag::Slip;
-            } else if (state_.drag == Drag::TrimLeft || state_.drag == Drag::TrimRight) {
-                b = mouse.behaviour("item.edge", e.mods);
-                state_.stretch = state_.drag == Drag::TrimRight && b.starts_with("stretch");
-            } else if (state_.drag == Drag::FadeIn || state_.drag == Drag::FadeOut) {
-                b = mouse.behaviour("fade", e.mods);
-                cycleFade_ = b == "cycle_shape";
-            }
-            if (!b.empty()) free_ = b.ends_with("_free");
-            // A press on an unselected item selects it, unless these modifiers
-            // make a click toggle or extend the selection, or the drag copies.
-            if (!isSelected(h->item) && !copy_ &&
-                mouse.behaviour("item.click", e.mods) == "select") {
-                selection_ = {h->item};
-                changed();
-            }
-        }
-        if (root_) root_->capture(&view_);
-        return true;
-    }
-    if (e.type == T::Move && state_.autoItem && !checkAutoItem()) {
-        state_ = State{};
-        moved_ = false;
-        if (root_) {
-            root_->capture(nullptr);
-            root_->requestAnimationFrame();
-        }
-        return true;
-    }
-    if (e.type == T::Move &&
-        (state_.drag == Drag::AutoItemMove || state_.drag == Drag::AutoItemLength)) {
-        moved_ = moved_ || movedX(e) > 3;
-        const model::AutomationItem* ai =
-            state_.autoItem ? s.autoItems.find(*state_.autoItem) : nullptr;
-        if (ai) {
-            const double raw = beatAtX(e.pos.x) - pressBeat();
-            if (state_.drag == Drag::AutoItemMove)
-                state_.deltaBeats = std::max(0.0, snap(ai->position + raw, free_)) - ai->position;
-            else
-                state_.deltaBeats = std::max(ai->position + kMinLength,
-                                             snap(ai->position + ai->length + raw, free_)) -
-                                    (ai->position + ai->length);
-        }
+        tool_ = press(e);
+        if (tool_ && root_) root_->capture(&view_);
         if (root_) root_->requestAnimationFrame();
         return true;
     }
-    if (e.type == T::Move && state_.drag == Drag::EnvPoint) {
-        moved_ = moved_ || movedX(e) + movedY(e) > 3;
-        envDrag(e);
-        if (root_) root_->requestAnimationFrame();
-        return true;
-    }
-    if (e.type == T::Move && state_.drag != Drag::None) {
-        moved_ = moved_ || movedX(e) + movedY(e) > 3;
-        const double raw = beatAtX(e.pos.x) - pressBeat();
-        const model::Item* anchor =
-            state_.anchor.kind == model::Kind::Item ? itemOf(s, state_.anchor) : nullptr;
-        switch (state_.drag) {
-            case Drag::Warp:
-                if (anchor)
-                    state_.warpPosition = std::clamp(
-                        s.timeMap->secondsAt(snap(beatAtX(e.pos.x), (e.mods & ui::kShift) != 0)) -
-                            model::itemSpan(s, *anchor).startSec,
-                        0.,
-                        model::itemSpan(s, *anchor).endSec - model::itemSpan(s, *anchor).startSec);
-                break;
-            case Drag::Move: {
-                if (!anchor) break;
-                std::vector<model::Id> items = selection_;
-                if (!isSelected(state_.anchor)) items.push_back(state_.anchor);
-                double d = snap(startBeat(s, *anchor) + raw, free_) - startBeat(s, *anchor);
-                for (model::Id id : items)  // nothing before the start
-                    if (const model::Item* it = itemOf(s, id)) d = std::max(d, -startBeat(s, *it));
-                state_.deltaBeats = d;
-                // Rows: every selected item must land on a channel.
-                const int dr = static_cast<int>(rowAt(e.pos.y).value_or(pressRow_)) -
-                               static_cast<int>(pressRow_);
-                bool ok = true;
-                for (model::Id id : items) {
-                    const model::Item* it = itemOf(s, id);
-                    const auto row = it ? view_.trackLayout().indexOf(it->track) : std::nullopt;
-                    const auto target = row ? static_cast<std::ptrdiff_t>(*row) + dr : -1;
-                    ok = ok && target >= 0 &&
-                         static_cast<std::size_t>(target) < view_.trackLayout().rowCount() &&
-                         holdsItem(s, view_.trackLayout().rows()[static_cast<std::size_t>(target)],
-                                   it);
-                }
-                state_.deltaRows = ok ? dr : 0;
-                // Over the clip launcher: the cells they would become clips
-                // in, each selected item's at its row offset from the pressed one.
-                if (view_.launcherShown()) {
-                    LauncherPane& pane = view_.launcherPane();
-                    const LauncherDrop drop =
-                        launcherDropItems(s, view_.trackLayout(), state_.anchor, selection_);
-                    std::vector<LauncherPane::DropCell> cells;
-                    for (const auto& entry : drop.entries) cells.push_back(entry.cell);
-                    pane.showDrop(
-                        pane.bounds().contains(e.pos) ? std::optional(e.pos) : std::nullopt,
-                        std::move(cells), drop.hidden.has_value());
-                }
-                break;
-            }
-            case Drag::TakeOut: {
-                if (!anchor) break;
-                state_.deltaBeats =
-                    std::max(snap(startBeat(s, *anchor) + raw, free_), 0.0) - startBeat(s, *anchor);
-                const auto row = view_.trackLayout().indexOf(anchor->track);
-                const auto target = rowAt(e.pos.y);
-                const auto& rows = view_.trackLayout().rows();
-                if (row && target && holdsItem(s, rows[*target], anchor))
-                    state_.deltaRows = static_cast<int>(*target) - static_cast<int>(*row);
-                break;
-            }
-            case Drag::TrimLeft:
-                if (anchor) {  // snapped at the anchor; every item out to the
-                               // timeline's start, in to the minimum length
-                    double d = snap(startBeat(s, *anchor) + raw, free_) - startBeat(s, *anchor);
-                    for (model::Id id : trimmedItems())
-                        d = std::min(d, lengthBeats(s, *itemOf(s, id)) - kMinLength);
-                    for (model::Id id : trimmedItems())
-                        d = std::max(d, -startBeat(s, *itemOf(s, id)));
-                    state_.deltaBeats = d;
-                }
-                break;
-            case Drag::TrimRight:
-                if (anchor) {
-                    const double end = startBeat(s, *anchor) + lengthBeats(s, *anchor);
-                    double d = snap(end + raw, free_) - end;
-                    for (model::Id id : trimmedItems())
-                        d = std::max(d, kMinLength - lengthBeats(s, *itemOf(s, id)));
-                    state_.deltaBeats = d;
-                }
-                break;
-            case Drag::Slip:
-                state_.deltaBeats = raw;
-                break;
-            case Drag::FadeIn:
-            case Drag::FadeOut:
-                if (anchor) {
-                    const double startSec = s.timeMap->secondsAt(startBeat(s, *anchor));
-                    const double endSec =
-                        s.timeMap->secondsAt(startBeat(s, *anchor) + lengthBeats(s, *anchor));
-                    const double at = view_.timeAt(e.pos.x);
-                    state_.fadeSeconds =
-                        std::clamp(state_.drag == Drag::FadeIn ? at - startSec : endSec - at, 0.0,
-                                   endSec - startSec);
-                }
-                break;
-            case Drag::Marquee: {
-                const ui::Point press = pressPoint();
-                state_.marquee = {std::min(press.x, e.pos.x), std::min(press.y, e.pos.y),
-                                  std::abs(e.pos.x - press.x), std::abs(e.pos.y - press.y)};
-                if (!moved_) break;  // a click: the selection stays (a right-click opens a menu)
-                marqueePoints();
-                selection_ = state_.marqueeBase;
-                const std::set<model::Id> base(selection_.begin(), selection_.end());
-                const auto& lanes = view_.lanes();
-                const auto& m = state_.marquee;
-                for (std::size_t r = 0; r < lanes.rowCount(); ++r) {
-                    const auto row = lanes.rowRect(r);
-                    if (row.y >= m.bottom()) break;
-                    if (row.bottom() <= m.y) continue;
-                    const auto first = selection_.size();
-                    for (auto id : lanes.itemsInRow(r)) {
-                        const auto ir = lanes.itemRect(r, *s.items.find(id));
-                        if (ir.x >= m.right()) break;  // the row is in time order
-                        if (ir.right() > m.x && ir.y < m.bottom() && ir.bottom() > m.y &&
-                            !base.contains(id))
-                            selection_.push_back(id);
-                    }
-                    // Keep the gesture's row, then item-id order for later edits.
-                    std::sort(selection_.begin() + static_cast<std::ptrdiff_t>(first),
-                              selection_.end());
-                }
-                // Published as it grows: the app re-applies its selection every
-                // frame, which would otherwise undo the marquee before release.
-                changed();
-                break;
-            }
-            case Drag::Comp:
-                if (anchor) {
-                    const double start = state_.compLo, end = state_.compHi;
-                    const double a0 = std::clamp(snap(pressBeat(), free_), start, end);
-                    const double a1 = std::clamp(snap(beatAtX(e.pos.x), free_), start, end);
-                    state_.compFrom = std::min(a0, a1);
-                    state_.compTo = std::max(a0, a1);
-                }
-                break;
-            case Drag::CompFade:
-                state_.fadeSeconds = std::clamp(
-                    2 * std::abs(view_.timeAt(e.pos.x) - s.timeMap->secondsAt(state_.seamBeat)),
-                    0.0, std::max(0.0, state_.fadeMax));
-                break;
-            case Drag::Seam:
-                if (state_.seamHi > state_.seamLo)
-                    state_.deltaBeats = std::clamp(snap(state_.seamBeat + raw, free_),
-                                                   state_.seamLo, state_.seamHi) -
-                                        state_.seamBeat;
-                break;
-            case Drag::EnvPoint:
-            case Drag::AutoItemMove:
-            case Drag::AutoItemLength:
-            case Drag::None:
-                break;
-        }
-        if (root_) root_->requestAnimationFrame();
-        return true;
-    }
-    if (e.type == T::Up && state_.drag != Drag::None) {
+    if (!tool_) return false;
+    if (e.type == T::Move && !tool_->pointer(e)) {
+        tool_.reset();
         if (root_) root_->capture(nullptr);
-        commit(e);
-        state_ = State{};
-        if (root_) root_->requestAnimationFrame();
-        return true;
     }
-    return false;
-}
-
-void ItemGestures::commit(const ui::PointerEvent& e) {
-    const model::Session& s = view_.session();
-    const model::Item* anchor =
-        state_.anchor.kind == model::Kind::Item ? itemOf(s, state_.anchor) : nullptr;
-    auto runSteps = [&](const std::string& label, std::vector<EditStep> steps) {
-        if (steps.empty() || !run) return;
-        // Alt at the press comps this track alone, as Alt on the fader moves
-        // it alone: take.comp with bypass_groups, past an edit group.
-        if (alone_)
-            for (EditStep& step : steps)
-                if (step.command == "take.comp") step.args["bypass_groups"] = true;
-        auto r = run(label, steps);
-        if (!r) {
-            if (onError)
-                onError(steps.back().command == "take.comp" ? compRefusal(r.error()) : r.error());
-            return;
-        }
-        // take.comp's warnings say why a seam is shorter or hard, or a note
-        // is struck again: a transient note, not text on the lanes.
-        if (onNotice && steps.back().command == "take.comp")
-            if (const std::string w = resultWarnings(*r); !w.empty()) onNotice(w);
-    };
-    if (state_.drag == Drag::Marquee && state_.env && !moved_) {
-        if (e.button == 3) openEnvMenu(*state_.env, pressPoint());  // a right-click on a lane
-        return;
+    if (e.type == T::Up) {
+        // Out of hand before its edit runs: the edit shows a new version.
+        const auto done = std::move(tool_);
+        if (root_) root_->capture(nullptr);
+        done->release(e);
     }
-    if (state_.drag == Drag::EnvPoint) {
-        const EnvPointDrag& pressed = state_.lanes.front().drag;
-        const bool edited = moved_ || pressed.added;
-        if (edited)
-            commitPoints(pressed.added       ? "Add envelope point"
-                         : state_.onePoint() ? "Move envelope point"
-                                             : "Move envelope points");
-        if (!state_.autoItem) {
-            // The points stay selected where they went; a click selects one.
-            selectPoints(*state_.env,
-                         edited ? pressed.now.selected : std::vector{pressed.pressed()});
-            if (edited)
-                for (std::size_t i = 1; i < state_.lanes.size(); ++i)
-                    if (const auto& now = state_.lanes[i].drag.now; !now.selected.empty())
-                        pointSel_[state_.lanes[i].env] = now.selected;
-        }
-        return;
-    }
-    if ((state_.drag == Drag::AutoItemMove || state_.drag == Drag::AutoItemLength) &&
-        state_.autoItem && moved_ && std::abs(state_.deltaBeats) > 1e-9) {
-        if (!checkAutoItem()) return;
-        if (const model::AutomationItem* ai = s.autoItems.find(*state_.autoItem)) {
-            auto args = json::Value::object({{"item", state_.autoItem->str()}});
-            std::vector<EditStep> steps;
-            if (state_.drag == Drag::AutoItemMove) {
-                args["position"] = ai->position + state_.deltaBeats;
-            } else {
-                const double length = ai->length + state_.deltaBeats;
-                args["length"] = length;
-                if (state_.stretch && ai->length > 0) {
-                    // The shape stretches with the item: its points and the
-                    // span they repeat over scale (for its whole pool, whose
-                    // items keep their share of it).
-                    const double k = length / ai->length;
-                    args["source_length"] = ai->sourceLength * k;
-                    std::vector<model::EnvPoint> points = ai->points;
-                    for (model::EnvPoint& pt : points) pt.pos *= k;
-                    args["points"] = pointsJson(points);
-                    if (ai->pool > 0)
-                        for (const auto& other : s.autoItems)
-                            if (other.id != *state_.autoItem && other.value->pool == ai->pool) {
-                                auto o = json::Value::object({{"item", other.id.str()},
-                                                              {"length", other.value->length * k}});
-                                steps.push_back({"autoitem.set", std::move(o)});
-                            }
-                }
-            }
-            steps.insert(steps.begin(), {"autoitem.set", std::move(args)});
-            runSteps(state_.drag == Drag::AutoItemMove ? "Move automation item"
-                     : state_.stretch                  ? "Stretch automation item"
-                                                       : "Resize automation item",
-                     steps);
-        }
-        return;
-    }
-    if (state_.drag == Drag::Comp && anchor && !anchor->locked) {
-        // take.comp, as an agent would call it (session-model §1.5.1): a
-        // swipe paints its range with the lane's take, a click in a comp
-        // that piece. No crossfade is sent: take.comp keeps the seams the
-        // call does not touch as they are, hand-set ones included, and gives
-        // the seams it makes the comp's own crossfade (take.comp's default
-        // on a first comp). On an edit-grouped track take.comp comps every
-        // member with it. A click on a lone item hears that take throughout:
-        // take.activate (which a looped item also takes), or take.comp over
-        // the whole item in an edit group, so the members follow.
-        const bool takeComp = compsWithTakeComp(s, state_.anchor);
-        const auto comp = compOf(s, state_.anchor);
-        const bool inComp = takeComp && comp && comp->pieces.size() > 1;
-        const double start = startBeat(s, *anchor),
-                     end = startBeat(s, *anchor) + lengthBeats(s, *anchor);
-        const bool click = !moved_ || state_.compTo - state_.compFrom < kMinLength;
-        const bool whole =
-            click || (state_.compFrom <= start + 1e-9 && state_.compTo >= end - 1e-9);
-        if (!inComp && whole) {
-            if (anchor->activeTake && state_.takeLane < anchor->takes.size() &&
-                anchor->takes[state_.takeLane] == *anchor->activeTake)
-                return;
-            if (const auto lone = takeComp ? compPieceOf(s, state_.anchor) : std::nullopt) {
-                runSteps("Switch take",
-                         {{"take.comp", compPieceArgs(s, *lone, state_.anchor, state_.takeLane)}});
-                return;
-            }
-            auto activate =
-                json::Value::object({{"index", static_cast<std::int64_t>(state_.takeLane)},
-                                     {"item", state_.anchor.str()}});
-            runSteps("Switch take", {{"take.activate", std::move(activate)}});
-            return;
-        }
-        if (!takeComp) {
-            // take.comp refuses a looped item (comp.loop): the swipe splits it
-            // at the range and hears that take there, with hard cuts, as it
-            // did before take.comp (an agent can do the same with item.split
-            // and take.activate).
-            std::vector<EditStep> steps;
-            std::string target = state_.anchor.str();
-            if (state_.compFrom > start + 1e-9) {
-                auto split = json::Value::object({{"item", target}, {"at", state_.compFrom}});
-                steps.push_back({"item.split", std::move(split)});
-                target = "$step" + std::to_string(steps.size() - 1) + ".right";
-            }
-            if (state_.compTo < end - 1e-9) {
-                auto split = json::Value::object({{"item", target}, {"at", state_.compTo}});
-                steps.push_back({"item.split", std::move(split)});
-                target = "$step" + std::to_string(steps.size() - 1) + ".left";
-            }
-            auto activate = json::Value::object(
-                {{"item", target}, {"index", static_cast<std::int64_t>(state_.takeLane)}});
-            steps.push_back({"take.activate", std::move(activate)});
-            runSteps("Comp take", steps);
-            return;
-        }
-        if (click) {
-            if (compPieceIndex(*comp, state_.anchor) == state_.takeLane) return;
-            runSteps("Comp take",
-                     {{"take.comp", compPieceArgs(s, *comp, state_.anchor, state_.takeLane)}});
-            return;
-        }
-        const CompSpan span{state_.compFrom, state_.compTo, state_.takeLane};
-        runSteps("Comp take", {{"take.comp", compArgs(state_.anchor, {span}, std::nullopt)}});
-        return;
-    }
-    if (state_.drag == Drag::Seam) {
-        if (!moved_ || std::abs(state_.deltaBeats) < 1e-9) return;
-        // The two stretches beside the seam, as they are now, with their
-        // shared edge moved; what they do not cover keeps its take. No
-        // crossfade: the seam keeps its own length and shape, and the others
-        // are not touched.
-        auto at = seamAtBeat(s, state_.anchor, state_.seamBeat);
-        if (!at) return;
-        auto& spans = at->spans;
-        const double to = state_.seamBeat + state_.deltaBeats;
-        spans[at->k].to = to;
-        spans[at->k + 1].from = to;
-        runSteps("Move comp seam",
-                 {{"take.comp",
-                   compArgs(state_.anchor, {spans[at->k], spans[at->k + 1]}, std::nullopt)}});
-        return;
-    }
-    if (state_.drag == Drag::CompFade) {
-        // The comp's crossfade, at every seam: its length dragged, or its
-        // shape toggled by the fade handles' cycle_shape click. The one
-        // gesture that sends a crossfade, so take.comp rebuilds every seam
-        // with it, hand-set ones included. The stretches beside the seam stay
-        // as they are.
-        if (!moved_ && !cycleFade_) return;
-        auto at = seamAtBeat(s, state_.anchor, state_.seamBeat);
-        if (!at) return;
-        model::CompCrossfade crossfade =
-            compCrossfade(s, at->comp).value_or(model::CompCrossfade{});
-        if (moved_)
-            crossfade.seconds = state_.fadeSeconds;
-        else
-            crossfade.shape = crossfade.shape == model::FadeShape::Linear
-                                  ? model::FadeShape::Cos
-                                  : model::FadeShape::Linear;
-        runSteps(moved_ ? "Comp crossfade" : "Comp crossfade shape",
-                 {{"take.comp",
-                   compArgs(state_.anchor, {at->spans[at->k], at->spans[at->k + 1]}, crossfade)}});
-        return;
-    }
-    if (state_.drag == Drag::TakeOut) {
-        if (!moved_ || !anchor || anchor->locked || state_.takeLane >= anchor->takes.size() || !run)
-            return;
-        const auto row = view_.trackLayout().indexOf(anchor->track);
-        if (!row) return;
-        const auto target =
-            static_cast<std::size_t>(static_cast<std::ptrdiff_t>(*row) + state_.deltaRows);
-        if (target >= view_.trackLayout().rowCount()) return;
-        auto args = json::Value::object({{"take", anchor->takes[state_.takeLane].str()},
-                                         {"track", view_.trackLayout().rows()[target].track.str()},
-                                         {"position", startBeat(s, *anchor) + state_.deltaBeats}});
-        auto r = run("Take out take", {{"take.extract", std::move(args)}});
-        if (!r) {
-            if (onError) onError(r.error());
-            return;
-        }
-        if (const json::Value* made = r->find("item"); made && made->isString())
-            if (auto id = model::Id::parse(made->asString())) {
-                selection_ = {*id};
-                changed();
-            }
-        return;
-    }
-    // A click on a fade handle with the cycle_shape modifier (Ctrl) cycles its shape.
-    if (!moved_ && anchor && !anchor->locked && cycleFade_ &&
-        (state_.drag == Drag::FadeIn || state_.drag == Drag::FadeOut)) {
-        static constexpr const char* kShapes[] = {"linear",    "slow", "fast", "slow_fast",
-                                                  "fast_slow", "cos",  "exp"};
-        const bool in = state_.drag == Drag::FadeIn;
-        const auto now =
-            static_cast<std::size_t>(in ? anchor->fadeIn.shape : anchor->fadeOut.shape);
-        json::Value args = json::Value::object();
-        args["item"] = state_.anchor.str();
-        args[in ? "fade_in_shape" : "fade_out_shape"] = kShapes[(now + 1) % 7];
-        runSteps(in ? "Fade-in shape" : "Fade-out shape", {{"item.set", std::move(args)}});
-        return;
-    }
-    if (state_.drag == Drag::Warp) {
-        if (!moved_ || !anchor || !anchor->activeTake) return;
-        if (state_.warpVersion != s.version || state_.warpGeneration != view_.projectGeneration() ||
-            (projectGeneration && projectGeneration() != state_.warpGeneration)) {
-            if (onError)
-                onError(Error("warp.changed", "audio changed during marker drag", {},
-                              "drag the marker again"));
-            return;
-        }
-        auto args = json::Value::object(
-            {{"take", anchor->activeTake->str()}, {"item_pos", state_.warpPosition}});
-        if (state_.warpIndex)
-            args["index"] = static_cast<std::uint64_t>(*state_.warpIndex);
-        else
-            args["source_pos"] = state_.warpSource;
-        runSteps("Warp audio",
-                 {{state_.warpIndex ? "take.stretch.move" : "take.stretch.add", args}});
-        return;
-    }
-    if (!moved_) {  // a click
-        if (state_.drag == Drag::Marquee && e.button == 3 &&
-            state_.anchor.kind == model::Kind::Item) {
-            if (!isSelected(state_.anchor)) {
-                selection_ = {state_.anchor};
-                changed();
-            }
-            openItemMenu(e.pos);
-            return;
-        }
-        if (state_.drag == Drag::Marquee && e.button == 3 && view_.lanesRect().contains(e.pos)) {
-            openSpaceMenu(e.pos);  // empty space
-            return;
-        }
-        if (state_.drag == Drag::Marquee) {
-            if (e.button == 1 && !marqueeAdd_) {
-                selection_.clear();
-                changed();
-                if (onSeek) onSeek(std::max(0.0, press_.seconds));
-            }
-            return;
-        }
-        if (const auto h = hit(pressPoint()); h && h->takeBadge && anchor && anchor->activeTake) {
-            const auto& takes = anchor->takes;
-            auto at = std::find(takes.begin(), takes.end(), *anchor->activeTake);
-            const model::Id next =
-                (at == takes.end() || at + 1 == takes.end()) ? takes.front() : *(at + 1);
-            // A piece of a comp, or a lone item of an edit group, switches as a
-            // lane click does: take.comp (the group's members follow).
-            if (const auto comp = compPieceOf(s, state_.anchor)) {
-                const auto index = static_cast<std::size_t>(
-                    std::find(takes.begin(), takes.end(), next) - takes.begin());
-                runSteps("Switch take",
-                         {{"take.comp", compPieceArgs(s, *comp, state_.anchor, index)}});
-                return;
-            }
-            auto args = json::Value::object({{"item", state_.anchor.str()}, {"take", next.str()}});
-            runSteps("Switch take", {{"take.activate", std::move(args)}});
-            return;
-        }
-        const std::string_view click = mouse.behaviour("item.click", e.mods);
-        if (click == "toggle") {
-            if (isSelected(state_.anchor)) {
-                for (auto peer : model::linkedItems(view_.session(), state_.anchor))
-                    std::erase(selection_, peer);
-            } else
-                selection_.push_back(state_.anchor);
-        } else if (click == "extend") {
-            if (!isSelected(state_.anchor)) selection_.push_back(state_.anchor);
-        } else {
-            selection_ = {state_.anchor};
-        }
-        changed();
-        return;
-    }
-    switch (state_.drag) {
-        case Drag::Warp:
-            return;  // committed above, with version guard
-        case Drag::Marquee:
-            // Points selected: the keys act on them (with items too: deleteAll).
-            mixed_ = !selection_.empty() && !pointSel_.empty();
-            if (onEnvelopeFocus) onEnvelopeFocus(!pointSel_.empty());
-            changed();
-            return;
-        case Drag::Move: {
-            // Dropped in a launcher cell: a clip from a copy of the pressed
-            // item's takes (clip.add {item}); an occupied cell is refused by
-            // clip.add, whose message goes to the status line, and the item
-            // stays. With other items selected, one clip each, each at its
-            // row offset from the pressed item's cell, items on one track in
-            // the scenes from the dropped one in time order, in one
-            // transaction (one undo step): a refusal of any (a taken cell, a
-            // track that holds no clips) refuses them all with clip.add's
-            // message; an offset past the rows or onto an automation lane, a
-            // run past the last scene, or an item on a hidden track refuses
-            // the drop before anything is sent.
-            if (view_.launcherShown()) {
-                LauncherPane& pane = view_.launcherPane();
-                pane.showDrop(std::nullopt);
-                if (pane.bounds().contains(e.pos)) {
-                    // Any cell of a scene column, taken or not: clip.add
-                    // says when it is taken.
-                    const LauncherPane::Hit over = pane.hitAt(e.pos);
-                    if (!over.scene || over.kind == LauncherPane::Hit::Kind::None ||
-                        over.kind == LauncherPane::Hit::Kind::Arr)
-                        return;
-                    const LauncherDrop drop =
-                        launcherDropItems(s, view_.trackLayout(), state_.anchor, selection_);
-                    auto refuse = [&](std::string message, std::string hint) {
-                        const Error refused = objectNames(
-                            s, Error("gui.launcher.drop", std::move(message), {}, std::move(hint)));
-                        if (const auto& onRefused = view_.launcherCallbacks().onError)
-                            onRefused(refused);
-                        else if (onError)
-                            onError(refused);
-                    };
-                    auto nameOf = [&](model::Id id) {
-                        const model::Item* it = itemOf(s, id);
-                        std::string name = it ? Lanes::itemLabel(s, *it) : std::string();
-                        return name.empty() ? std::string("An item") : name;
-                    };
-                    if (drop.hidden) {
-                        refuse(nameOf(*drop.hidden) + " is on a hidden track",
-                               "show its track (open its folder) or leave it out of the selection");
-                        return;
-                    }
-                    if (drop.entries.size() <= 1 || !run) {
-                        auto args = json::Value::object({{"track", over.track.str()},
-                                                         {"scene", over.scene->str()},
-                                                         {"item", state_.anchor.str()}});
-                        if (auto r = view_.runLauncher("clip.add", std::move(args)))
-                            if (const json::Value* made = r->find("clip"); made && made->isString())
-                                if (auto id = model::Id::parse(made->asString()))
-                                    view_.selectClips({*id});
-                        return;
-                    }
-                    const TrackLayout& layout = view_.trackLayout();
-                    const std::vector<model::Id> scenes = pane.columns().scenes;
-                    const auto column = static_cast<std::ptrdiff_t>(
-                        std::find(scenes.begin(), scenes.end(), *over.scene) - scenes.begin());
-                    std::vector<EditStep> steps;
-                    std::vector<ArrangeView::Cell> cells;
-                    for (const auto& [id, at] : drop.entries) {
-                        const std::ptrdiff_t row = static_cast<std::ptrdiff_t>(over.row) + at.row;
-                        if (row < 0 || static_cast<std::size_t>(row) >= layout.rowCount() ||
-                            layout.rows()[static_cast<std::size_t>(row)].lane()) {
-                            refuse(nameOf(id) + " would land " +
-                                       (row < 0 ? std::string("above the first track")
-                                        : static_cast<std::size_t>(row) >= layout.rowCount()
-                                            ? std::string("below the last track")
-                                            : std::string("on an automation lane")),
-                                   "drop the items where each one's row offset lands on a track");
-                            return;
-                        }
-                        const model::Id track = layout.rows()[static_cast<std::size_t>(row)].track;
-                        if (column + at.scene >= static_cast<std::ptrdiff_t>(scenes.size())) {
-                            // The track's whole run, against the scenes from the dropped one.
-                            std::ptrdiff_t length = 0;
-                            for (const auto& other : drop.entries)
-                                if (other.cell.row == at.row) ++length;
-                            const auto left = static_cast<std::ptrdiff_t>(scenes.size()) - column;
-                            refuse(track.str() + "'s " + std::to_string(length) + " items need " +
-                                       std::to_string(length) + " scenes from " +
-                                       over.scene->str() + ", and there " +
-                                       (left == 1 ? std::string("is 1")
-                                                  : "are " + std::to_string(left)),
-                                   "add " + std::to_string(length - left) +
-                                       (length - left == 1 ? " scene" : " scenes") +
-                                       " after the last, or drop further left");
-                            return;
-                        }
-                        const model::Id scene = scenes[static_cast<std::size_t>(column + at.scene)];
-                        auto args = json::Value::object(
-                            {{"track", track.str()}, {"scene", scene.str()}, {"item", id.str()}});
-                        steps.push_back({"clip.add", std::move(args)});
-                        cells.push_back({track, scene});
-                    }
-                    auto r = run("Clips from items", steps);
-                    if (!r) {
-                        const Error refused = objectNames(s, r.error());
-                        if (const auto& onRefused = view_.launcherCallbacks().onError)
-                            onRefused(refused);
-                        else if (onError)
-                            onError(refused);
-                        return;
-                    }
-                    view_.selectClipsIn(std::move(cells));
-                    return;
-                }
-            }
-            if (state_.deltaBeats == 0 && state_.deltaRows == 0) return;
-            // The anchor joins the set even if it was not selected (a press
-            // whose modifiers copy, toggle or extend does not select it).
-            const auto items = dragItems();
-            std::vector<EditStep> steps;
-            std::vector<Placed> placed;
-            for (model::Id id : items) {
-                const model::Item* it = itemOf(s, id);
-                if (!it || (it->locked && !copy_)) continue;
-                std::optional<model::Id> track;
-                if (state_.deltaRows != 0) {
-                    const auto row = view_.trackLayout().indexOf(it->track);
-                    if (!row) continue;
-                    const auto target = static_cast<std::ptrdiff_t>(*row) + state_.deltaRows;
-                    const auto& rows = view_.trackLayout().rows();
-                    if (target < 0 || static_cast<std::size_t>(target) >= rows.size() ||
-                        !holdsItem(s, rows[static_cast<std::size_t>(target)], it))
-                        return;
-                    track = rows[static_cast<std::size_t>(target)].track;
-                }
-                if (copy_) {
-                    auto dup = json::Value::object(
-                        {{"item", id.str()}, {"to", startBeat(s, *it) + state_.deltaBeats}});
-                    steps.push_back({"item.duplicate", std::move(dup)});
-                    placed.push_back(moved(
-                        s, *it, "$step" + std::to_string(steps.size() - 1) + ".id", std::nullopt,
-                        track.value_or(it->track), startBeat(s, *it) + state_.deltaBeats));
-                    if (!track) continue;
-                    auto mv = json::Value::object(
-                        {{"item", "$step" + std::to_string(steps.size() - 1) + ".id"},
-                         {"track", track->str()}});
-                    steps.push_back({"item.move", std::move(mv)});
-                    continue;
-                }
-                auto args = json::Value::object(
-                    {{"item", id.str()}, {"position", startBeat(s, *it) + state_.deltaBeats}});
-                if (track) args["track"] = track->str();
-                steps.push_back({"item.move", std::move(args)});
-                placed.push_back(moved(s, *it, id.str(), id, track.value_or(it->track),
-                                       startBeat(s, *it) + state_.deltaBeats));
-            }
-            const std::size_t edits = steps.size();
-            if (autoCrossfade) addCrossfades(s, placed, steps);
-            if (copy_)
-                runSteps(items.size() == 1 ? "Copy item" : "Copy items", steps);
-            else
-                runSteps(edits == 1 ? "Move item" : "Move items", steps);
-            return;
-        }
-        case Drag::TrimLeft: {
-            const std::vector<model::Id> items = trimmedItems();
-            if (items.empty() || state_.deltaBeats == 0) return;
-            const double d = state_.deltaBeats;
-            std::vector<EditStep> steps;
-            std::vector<Placed> placed;
-            for (model::Id id : items) {
-                const model::Item& it = *itemOf(s, id);
-                const double start = startBeat(s, it);
-                const double shift = s.timeMap->secondsAt(start + d) - s.timeMap->secondsAt(start);
-                auto args = json::Value::object({{"item", id.str()},
-                                                 {"position", start + d},
-                                                 {"length", lengthBeats(s, it) - d}});
-                steps.push_back({"item.set", std::move(args)});
-                // Extending before a take's material starts gives it silence
-                // first (a negative offset), as slipping does.
-                for (auto tid : it.takes)
-                    if (const auto* take = s.takes.find(tid)) {
-                        auto targs = json::Value::object({{"take", tid.str()}});
-                        if (isMidi(take))
-                            targs["start_offset"] =
-                                take->startOffset + d * (take->playrate > 0 ? take->playrate : 1.0);
-                        else
-                            targs["rebase_seconds"] = shift;
-                        steps.push_back({"take.set", std::move(targs)});
-                    }
-                const auto span = model::itemSpan(s, it);
-                placed.push_back({id.str(), id, it.track, start + d, start + lengthBeats(s, it),
-                                  scoreEdges(s, it, shift, span.endSec - span.startSec)});
-            }
-            if (autoCrossfade) addCrossfades(s, placed, steps);
-            runSteps(items.size() == 1 ? "Trim item start" : "Trim item starts", steps);
-            return;
-        }
-        case Drag::TrimRight: {
-            const std::vector<model::Id> items = trimmedItems();
-            if (items.empty() || state_.deltaBeats == 0) return;
-            const double d = state_.deltaBeats;
-            std::vector<EditStep> steps;
-            std::vector<Placed> placed;
-            bool stretched = false;
-            for (model::Id id : items) {
-                const model::Item& it = *itemOf(s, id);
-                auto args =
-                    json::Value::object({{"item", id.str()}, {"length", lengthBeats(s, it) + d}});
-                steps.push_back({"item.set", std::move(args)});
-                const double start = startBeat(s, it), end = start + lengthBeats(s, it) + d;
-                double seconds = s.timeMap->secondsAt(end) - s.timeMap->secondsAt(start);
-                // Alt stretches audio. Convert the end back to the old take's clock.
-                if (const model::Take* take = activeTake(s, it);
-                    state_.stretch && take && !isMidi(take)) {
-                    const auto rate = stretchRate(it, *take, d);
-                    steps.push_back(
-                        {"take.set", json::Value::object(
-                                         {{"take", it.activeTake->str()}, {"playrate", rate}})});
-                    seconds *= rate / take->playrate;
-                    stretched = true;
-                }
-                placed.push_back(
-                    {id.str(), id, it.track, start, end, scoreEdges(s, it, 0, seconds)});
-            }
-            if (autoCrossfade) addCrossfades(s, placed, steps);
-            const bool one = items.size() == 1;
-            runSteps(stretched ? (one ? "Stretch item" : "Stretch items")
-                               : (one ? "Trim item end" : "Trim item ends"),
-                     steps);
-            return;
-        }
-        case Drag::Slip: {
-            const model::Take* take = anchor ? activeTake(s, *anchor) : nullptr;
-            if (!take || anchor->locked || state_.deltaBeats == 0) return;
-            const double rate = take->playrate > 0 ? take->playrate : 1.0;
-            const double shift =
-                isMidi(take) ? state_.deltaBeats * rate
-                             : (s.timeMap->secondsAt(startBeat(s, *anchor) + state_.deltaBeats) -
-                                s.timeMap->secondsAt(startBeat(s, *anchor))) *
-                                   rate;
-            auto args = json::Value::object({{"take", anchor->activeTake->str()}});
-            // Past the source's start is silence first (a negative offset).
-            args["start_offset"] = take->startOffset - shift;
-            runSteps("Slip item", {{"take.set", std::move(args)}});
-            return;
-        }
-        case Drag::FadeIn:
-        case Drag::FadeOut: {
-            if (!anchor || anchor->locked) return;
-            json::Value args = json::Value::object();
-            args["item"] = state_.anchor.str();
-            args[state_.drag == Drag::FadeIn ? "fade_in" : "fade_out"] = state_.fadeSeconds;
-            runSteps(state_.drag == Drag::FadeIn ? "Fade in" : "Fade out",
-                     {{"item.set", std::move(args)}});
-            return;
-        }
-        case Drag::Comp:
-        case Drag::Seam:
-        case Drag::CompFade:
-        case Drag::TakeOut:
-        case Drag::EnvPoint:
-        case Drag::AutoItemMove:
-        case Drag::AutoItemLength:
-        case Drag::None:
-            return;
-    }
-}
-
-bool ItemGestures::envPress(model::Id envId, const ui::PointerEvent& e,
-                            std::optional<AutoHit> autoItem) {
-    const model::Session& s = view_.session();
-    const model::Envelope* env = s.envelopes.find(envId);
-    auto frame = env ? envFrame(view_, envId, *env) : std::nullopt;
-    if (!frame) return true;
-    state_.drag = Drag::EnvPoint;
-    state_.env = envId;
-    std::vector<model::EnvPoint> points = env->points;
-    // Inside an automation item the press edits the item's points (as played,
-    // in the loop pass under the pointer); elsewhere the envelope's own.
-    double end = std::numeric_limits<double>::infinity();
-    if (const model::AutomationItem* ai = autoItem ? s.autoItems.find(autoItem->item) : nullptr) {
-        if (std::abs(ai->amplitude) <= 1e-9) {
-            state_ = State{};
-            if (onError)
-                onError(Error("autoitem.amplitude", "restore the amplitude before editing points",
-                              {},
-                              "set the automation item's amplitude magnitude above 0.000000001"));
-            return true;
-        }
-        state_.autoItem = autoItem->item;
-        state_.autoBase = s.autoItems.entry(autoItem->item)->value;
-        state_.envOffset = autoItem->passStart;
-        frame->offsetBeats += autoItem->passStart;
-        end = ai->sourceLength;
-        points = ai->points;
-    }
-    std::vector<model::EnvPoint> before = points;
-    if (state_.autoItem)
-        for (model::EnvPoint& pt : points)
-            pt.value = Lanes::autoItemValue(*state_.autoBase, pt.value);
-    const auto nearest = pointAt(points, e.pos, [&](const model::EnvPoint& pt) {
-        return ui::Point{view_.xAt(s.timeMap->secondsAt(frame->offsetBeats + pt.pos)),
-                         frame->y(pt.value)};
-    });
-    const std::string_view press = mouse.behaviour("envelope", e.mods);
-    free_ = press == "edit_free";
-    if (press == "toggle" && !state_.autoItem) {
-        if (nearest) {  // in or out of the selection (other lanes' points stay)
-            std::vector<model::EnvPoint> picked = selectedPoints(envId);
-            togglePoint(picked, points[*nearest]);
-            pointEnv_ = envId;
-            if (picked.empty())
-                pointSel_.erase(envId);
-            else
-                pointSel_[envId] = std::move(picked);
-            if (root_) root_->requestAnimationFrame();
-            state_ = State{};
-            return true;
-        }
-        // From empty space: a marquee that adds to the selection.
-        state_ = State{};
-        state_.drag = Drag::Marquee;
-        state_.env = envId;
-        state_.marquee = {e.pos.x, e.pos.y, 0, 0};
-        state_.marqueeBase = selection_;
-        state_.pointBase = pointSel_;
-        marqueeAdd_ = true;
-        if (root_) root_->capture(&view_);
-        return true;
-    }
-    if (nearest && press == "delete") {
-        const model::EnvPoint pressed = points[*nearest];
-        EnvPointDrag drag = EnvPointDrag::grab(std::move(points), {pressed}, *nearest);
-        drag.now = views::deletePoints(drag.base, drag.held);
-        state_.lanes = {{envId, std::move(before), std::move(drag)}};
-        commitPoints("Delete envelope point");
-        state_ = State{};
-        return true;
-    }
-    if (nearest && !state_.autoItem) {
-        // A point outside the selection becomes it; one in it drags them
-        // all, in every lane.
-        if (!containsPoint(selectedPoints(envId), points[*nearest]))
-            selectPoints(envId, {points[*nearest]});
-        pointEnv_ = envId;
-        state_.lanes = {{envId, std::move(before),
-                         EnvPointDrag::grab(std::move(points), selectedPoints(envId), *nearest)}};
-        for (model::Id other : pointEnvelopes())
-            if (const model::Envelope* en = other == envId ? nullptr : s.envelopes.find(other))
-                state_.lanes.push_back(
-                    {other, en->points, EnvPointDrag::grab(en->points, selectedPoints(other))});
-    } else if (nearest) {
-        const model::EnvPoint pressed = points[*nearest];
-        state_.lanes = {
-            {envId, std::move(before), EnvPointDrag::grab(std::move(points), {pressed}, *nearest)}};
-    } else {  // a new point under the pointer
-        model::EnvPoint pt;
-        pt.pos = std::clamp(snap(beatAtX(e.pos.x), free_) - frame->offsetBeats, 0.0, end);
-        pt.value = frame->value(e.pos.y);
-        state_.lanes = {{envId, std::move(before), EnvPointDrag::add(std::move(points), pt)}};
-    }
-    if (root_) {
-        root_->capture(&view_);
-        root_->requestAnimationFrame();
-    }
+    if (root_) root_->requestAnimationFrame();
     return true;
 }
 
-void ItemGestures::envDrag(const ui::PointerEvent& e) {
-    const model::Session& s = view_.session();
-    auto frameOf = [&](model::Id id) {
-        const model::Envelope* env = s.envelopes.find(id);
-        return env ? envFrame(view_, id, *env) : std::nullopt;
-    };
-    const auto frame = frameOf(*state_.env);
-    if (!frame) return;
-    // A mostly vertical drag keeps the points' time (snapping would move it).
-    double beats = 0;
-    if (movedX(e) >= 4) {
-        const double from =
-            frame->offsetBeats + state_.envOffset + state_.lanes.front().drag.pressed().pos;
-        beats = snap(from + beatAtX(e.pos.x) - pressBeat(), free_) - from;
+DragPtr ItemGestures::press(const ui::PointerEvent& e) {
+    const auto row = rowAt(e.pos.y);
+    const TrackRow* at = row ? &view_.trackLayout().rows()[*row] : nullptr;
+    if (at && at->lane()) return pressLane(e, *at);
+    const auto h = hit(e.pos);
+    if (h && e.button == 1) {
+        const model::Session& s = view_.session();
+        if (const auto owner = model::frozenOwner(s, h->item)) {
+            select({h->item});
+            if (e.clicks >= 2 && onError) onError(model::frozenError(s, *owner, "/item"));
+            return nullptr;
+        }
+        // A take envelope drawn on the item takes the press near its line.
+        if (const auto env = e.clicks < 2 ? takeEnvelopeAt(h->item, e.pos) : std::nullopt) {
+            if (onEnvelopeFocus) onEnvelopeFocus(true);
+            return pressPoints(*this, e, *env, {});
+        }
+        clearPoints();  // a press elsewhere leaves the automation points
+        if (onEnvelopeFocus) onEnvelopeFocus(false);
+        return pressItem(e, *h);
     }
-    // Other lanes' points go by the same time and the same share of their lane.
-    const double norm = static_cast<double>((pressPoint().y - e.pos.y) / frame->area.h);
-    const double end =
-        state_.autoItem ? state_.autoBase->sourceLength : std::numeric_limits<double>::infinity();
-    const bool alone = state_.onePoint();
-    for (State::LanePoints& lane : state_.lanes)
-        if (const auto f = frameOf(lane.env)) lane.drag.move(beats, norm, f->scale, end, alone);
+    // A marquee: a right-drag anywhere, or a drag from empty space.
+    const bool adds = mouse.behaviour("lane.drag", e.mods) == "add";
+    if (!adds) clearPoints();
+    if (onEnvelopeFocus) onEnvelopeFocus(false);
+    if (e.button == 1 && e.clicks >= 2 && at && at->type == model::StripType::Channel) {
+        if (auto made = newMidiItem(at->track, beatAtX(e.pos.x)); !made && onError)
+            onError(made.error());
+        return nullptr;
+    }
+    return dragMarquee(*this, e, adds, {}, h ? std::optional(h->item) : std::nullopt);
+}
+
+DragPtr ItemGestures::pressLane(const ui::PointerEvent& e, const TrackRow& lane) {
+    // A lane without an envelope (a modulated parameter) has no points to
+    // edit yet: the press stops there.
+    if (!lane.env) return nullptr;
+    const model::Id env = *lane.env;
+    if (onEnvelopeFocus) onEnvelopeFocus(true);
+    if (e.button == 3)  // a marquee; without a drag, the lane's menu
+        return dragMarquee(*this, e, mouse.behaviour("lane.drag", e.mods) == "add", env, {});
+    const auto ai = autoItemAt(env, e.pos);
+    if (ai && ai->zone != AutoZone::Points) return dragAutoItem(*this, e, *ai);
+    return pressPoints(*this, e, env, ai);
+}
+
+DragPtr ItemGestures::pressItem(const ui::PointerEvent& e, const Hit& h) {
+    const model::Item& item = *itemOf(view_.session(), h.item);
+    if (e.clicks >= 2) {
+        const auto* take = activeTake(view_.session(), item);
+        if (isMidi(take) && onOpenMidi)
+            onOpenMidi(h.item);
+        else if (take && take->music && onOpenMusic)
+            onOpenMusic(h.item);
+        return nullptr;
+    }
+    // Ctrl below the name bar of an item with several takes: that take comes
+    // out on its own (the lane under the pointer, else the heard one).
+    if ((e.mods & ui::kCtrl) && item.takes.size() > 1 && e.pos.y >= h.rect.y + 15 &&
+        (h.zone == Zone::Move || h.zone == Zone::Comp))
+        return takeOut(*this, e, h);
+    // The mouse map says what a press there does with these modifiers.
+    const bool body = h.zone == Zone::Move,
+               edge = h.zone == Zone::TrimLeft || h.zone == Zone::TrimRight;
+    const std::string_view does = mouse.behaviour(body   ? "item.drag"
+                                                  : edge ? "item.edge"
+                                                         : "fade",
+                                                  e.mods);
+    const bool copies = body && does.starts_with("copy");
+    // The press selects an unselected item, unless these modifiers make a
+    // click toggle or extend the selection, or the drag copies.
+    if (!isSelected(h.item) && !copies && mouse.behaviour("item.click", e.mods) == "select")
+        select({h.item});
+    const bool cycles = does == "cycle_shape";
+    switch (h.zone) {
+        case Zone::Move:
+            if (!(e.mods & ui::kAlt))
+                if (auto warp = dragWarp(*this, e, h)) return warp;
+            if (does.starts_with("slip")) return slipTake(*this, e, h);
+            return moveItems(*this, e, h, copies, does.ends_with("_free"));
+        case Zone::TrimLeft:
+        case Zone::TrimRight:
+            return trimItems(*this, e, h, does.starts_with("stretch"), does.ends_with("_free"));
+        case Zone::FadeIn:
+        case Zone::FadeOut:
+            return dragFade(*this, e, h, cycles);
+        case Zone::Comp:
+            return swipeComp(*this, e, h);
+        case Zone::Seam:
+            return dragSeam(*this, e, h);
+        case Zone::CompFade:
+            return dragCrossfade(*this, e, h, cycles);
+    }
+    return nullptr;
+}
+
+std::optional<json::Value> ItemGestures::runSteps(const std::string& label,
+                                                  const std::vector<EditStep>& steps) {
+    if (steps.empty() || !run) return std::nullopt;
+    auto r = run(label, steps);
+    if (r) return std::move(*r);
+    if (onError) onError(r.error());
+    return std::nullopt;
+}
+
+void ItemGestures::runComp(const std::string& label, json::Value args, bool alone) {
+    if (!run) return;
+    if (alone) args["bypass_groups"] = true;
+    const auto r = run(label, {{"take.comp", std::move(args)}});
+    if (!r) {
+        if (onError) onError(compRefusal(r.error()));
+        return;
+    }
+    // Its warnings say why a seam is shorter or hard, or a note is struck
+    // again: a transient note, not text on the lanes.
+    if (const std::string w = resultWarnings(*r); !w.empty() && onNotice) onNotice(w);
+}
+
+void ItemGestures::clickItem(model::Id id, bool badge, unsigned mods, unsigned pressMods) {
+    const model::Session& s = view_.session();
+    const model::Item* item = itemOf(s, id);
+    if (badge && item && item->activeTake) {
+        const auto& takes = item->takes;
+        const auto at = std::ranges::find(takes, *item->activeTake);
+        const auto next = at == takes.end() || at + 1 == takes.end()
+                              ? std::size_t{0}
+                              : static_cast<std::size_t>(at + 1 - takes.begin());
+        // A piece of a comp, or a lone item of an edit group, switches as a
+        // lane click does: take.comp (the group's members follow).
+        if (const auto comp = compPieceOf(s, id))
+            return runComp("Switch take", compPieceArgs(s, *comp, id, next),
+                           (pressMods & ui::kAlt) != 0);
+        runSteps("Switch take",
+                 {{"take.activate",
+                   json::Value::object({{"item", id.str()}, {"take", takes[next].str()}})}});
+        return;
+    }
+    const std::string_view click = mouse.behaviour("item.click", mods);
+    if (click == "toggle" && isSelected(id)) {
+        for (auto peer : model::linkedItems(s, id)) std::erase(selection_, peer);
+    } else if (click == "toggle" || click == "extend") {
+        if (!isSelected(id)) selection_.push_back(id);
+    } else {
+        selection_ = {id};
+    }
+    changed();
 }
 
 std::optional<model::Id> ItemGestures::takeEnvelopeAt(model::Id item, ui::Point p) const {
@@ -1891,9 +556,9 @@ std::optional<ItemGestures::AutoHit> ItemGestures::autoItemAt(model::Id env, ui:
         foundStart = ai.position;
         AutoHit h;
         h.item = e.id;
-        h.zone = p.x >= x1 - kEdge                       ? Drag::AutoItemLength
-                 : p.y < lane.y + 1 + Lanes::kAutoHeader ? Drag::AutoItemMove
-                                                         : Drag::EnvPoint;
+        h.zone = p.x >= x1 - kEdge                       ? AutoZone::Length
+                 : p.y < lane.y + 1 + Lanes::kAutoHeader ? AutoZone::Header
+                                                         : AutoZone::Points;
         const double pass = ai.loop && ai.sourceLength > 0
                                 ? std::floor(std::max(0.0, beat - ai.position) / ai.sourceLength)
                                 : 0.0;
@@ -1903,10 +568,9 @@ std::optional<ItemGestures::AutoHit> ItemGestures::autoItemAt(model::Id env, ui:
     return found;
 }
 
-void ItemGestures::marqueePoints() {
+void ItemGestures::selectPointsIn(const ui::Rect& m, PointSelection base) {
     const model::Session& s = view_.session();
-    const ui::Rect& m = state_.marquee;
-    pointSel_ = state_.pointBase;
+    pointSel_ = std::move(base);
     std::optional<model::Id> first;
     for (model::Id id : shownEnvelopes()) {
         const model::Envelope* env = s.envelopes.find(id);
@@ -1940,49 +604,11 @@ void ItemGestures::marqueePoints() {
         pointEnv_.reset();
 }
 
-bool ItemGestures::checkAutoItem() const {
-    const auto* now = state_.autoItem ? view_.session().autoItems.find(*state_.autoItem) : nullptr;
-    const auto* before = state_.autoBase.get();
-    if (!now || !before) return false;
-    if (now->amplitude == before->amplitude && now->baseline == before->baseline &&
-        now->position == before->position && now->length == before->length &&
-        now->sourceLength == before->sourceLength && now->loop == before->loop &&
-        now->envelope == before->envelope && now->pool == before->pool)
-        return true;
-    if (onError)
-        onError(Error("env.changed", "the automation changed while you were dragging", {},
-                      "drag the item or point again"));
-    return false;
-}
-
-void ItemGestures::commitPoints(const std::string& label) {
-    if (!run) return;
-    const model::Session& s = view_.session();
-    if (state_.autoItem && !checkAutoItem()) return;
-    // What is in hand replaces every point: if another client changed them
-    // since the press, applying it would undo that change, so it is dropped.
-    std::vector<EditStep> steps;
-    for (const State::LanePoints& lane : state_.lanes) {
-        const auto* ai = state_.autoItem ? s.autoItems.find(*state_.autoItem) : nullptr;
-        const auto* env = s.envelopes.find(lane.env);
-        if (!env) continue;
-        if ((ai ? ai->points : env->points) != lane.before) {
-            if (onError)
-                onError(Error("env.changed", "the automation changed while you were dragging", {},
-                              "drag the point again"));
-            return;
-        }
-        std::vector<model::EnvPoint> points = lane.drag.now.points;
-        if (ai)  // back from the played values to the item's own (amplitude scales them)
-            for (model::EnvPoint& pt : points)
-                pt.value = ai->baseline + (pt.value - ai->baseline) / ai->amplitude;
-        steps.push_back({ai ? "autoitem.set" : "env.points.set",
-                         json::Value::object(
-                             {{ai ? "item" : "env", ai ? state_.autoItem->str() : lane.env.str()},
-                              {"points", pointsJson(points)}})});
-    }
-    if (steps.empty()) return;
-    if (auto r = run(label, steps); !r && onError) onError(r.error());
+void ItemGestures::finishMarquee() {
+    // The keys act on the points it took (with items too: deleteAll).
+    mixed_ = !selection_.empty() && !pointSel_.empty();
+    if (onEnvelopeFocus) onEnvelopeFocus(!pointSel_.empty());
+    changed();
 }
 
 }  // namespace supple::views

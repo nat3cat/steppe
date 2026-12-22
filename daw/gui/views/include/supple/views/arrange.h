@@ -274,6 +274,7 @@ class ArrangeView : public ui::Node {
     const model::Session& session() const { return layout_.session(); }
     double timeAt(float x) const { return lanes_->timeAt(x); }
     float xAt(double seconds) const { return lanes_->xAt(seconds); }
+    float xAtBeat(double beat) const { return xAt(session().timeMap->secondsAt(beat)); }
     ui::Rect lanesRect() const { return lanes_->bounds(); }
     float playheadX() const { return lanes_->xAt(playhead_); }
     double viewWidthSeconds() const;

@@ -6243,6 +6243,8 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
         {"item_gestures.cpp", "ItemGestures::run (main's runner)"},
         {"item_edits.cpp", "ItemGestures::run"},
         {"item_menus.cpp", "ItemGestures::run"},
+        {"drag_items.cpp", "ItemGestures::run and ArrangeView::runLauncher"},
+        {"drag_comp.cpp", "ItemGestures::run"},
         {"launcher.cpp", "ArrangeView::runLauncher"},
         {"generate.cpp", "the --generate demo, whose project has no routes"},
         {"file_actions.cpp", "item.add of a media file, which copies no route"},

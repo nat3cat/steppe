@@ -267,11 +267,22 @@ std::vector<model::Id> ItemGestures::pointEnvelopes() const {
 }
 
 void ItemGestures::selectPoints(model::Id env, std::vector<model::EnvPoint> points) {
-    pointEnv_ = env;
-    pointSel_.clear();
-    if (!points.empty()) pointSel_[env] = std::move(points);
+    selectPoints(PointSelection{{env, std::move(points)}}, env);
+}
+
+void ItemGestures::selectPoints(PointSelection points, std::optional<model::Id> last) {
+    pointEnv_ = last;
+    pointSel_ = std::move(points);
+    std::erase_if(pointSel_, [](const auto& entry) { return entry.second.empty(); });
     mixed_ = false;
     if (root_) root_->requestAnimationFrame();
+}
+
+void ItemGestures::togglePoint(model::Id env, const model::EnvPoint& point) {
+    PointSelection points = pointSel_;  // other lanes' points stay
+    points[env] = selectedPoints(env);
+    views::togglePoint(points[env], point);
+    selectPoints(std::move(points), env);
 }
 
 void ItemGestures::selectAllPoints(model::Id env) {
@@ -309,15 +320,10 @@ std::vector<EditStep> ItemGestures::pointSteps(const EnvEdits& edits) const {
 }
 
 void ItemGestures::adoptPoints(const EnvEdits& edits) {
-    const std::optional<model::Id> last = pointEnv_;
-    pointSel_.clear();
-    mixed_ = false;
-    for (const auto& [env, edit] : edits)
-        if (!edit.selected.empty()) pointSel_[env] = edit.selected;
-    const bool kept = std::any_of(edits.begin(), edits.end(),
-                                  [&](const auto& edit) { return edit.first == last; });
-    pointEnv_ = kept || edits.empty() ? last : std::optional(edits.front().first);
-    if (root_) root_->requestAnimationFrame();
+    PointSelection points;
+    for (const auto& [env, edit] : edits) points[env] = edit.selected;
+    const bool kept = !pointEnv_ || edits.empty() || points.contains(*pointEnv_);
+    selectPoints(std::move(points), kept ? pointEnv_ : std::optional(edits.front().first));
 }
 
 Status ItemGestures::setPoints(const EnvEdits& edits, const std::string& label) {

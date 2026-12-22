@@ -208,7 +208,7 @@ TEST_CASE("arrange gestures: copy validates the unselected anchor's destination"
     const ui::Rect lane = f.view->rowRect(1);
     f.pointer(ui::PointerEvent::Type::Down, press, 1, 1, ui::kCtrl);
     f.pointer(ui::PointerEvent::Type::Move, {press.x + 16, lane.y + lane.h / 2}, 1, 1, ui::kCtrl);
-    CHECK(g.state().deltaRows == 0);  // the anchor would land on an envelope lane
+    CHECK(g.dragInfo().rows == 0);  // the anchor would land on an envelope lane
     f.pointer(ui::PointerEvent::Type::Up, {press.x + 16, lane.y + lane.h / 2}, 1, 1, ui::kCtrl);
 }
 
@@ -224,7 +224,7 @@ TEST_CASE(
     const ui::Point target{press.x + 16, f.view->rowRect(4).y + r.h / 2};
     f.pointer(ui::PointerEvent::Type::Down, press, 1, 1, ui::kCtrl);
     f.pointer(ui::PointerEvent::Type::Move, target, 1, 1, ui::kCtrl);
-    REQUIRE(g.state().deltaRows == 3);
+    REQUIRE(g.dragInfo().rows == 3);
     for (std::size_t row : {5u, 4u}) {
         const auto track = f.view->trackLayout().rows()[row].track;
         REQUIRE(f.dispatcher->execute(
@@ -643,7 +643,7 @@ TEST_CASE("automation lanes: items inserted, edited inside, moved, resized, pool
                           area.y + area.h * 0.85f};
     f.pointer(ui::PointerEvent::Type::Down, point);
     f.pointer(ui::PointerEvent::Type::Move, {point.x, point.y - 3});
-    REQUIRE(f.view->gestures().state().autoItem == remaining);
+    REQUIRE(f.view->gestures().dragInfo().autoItem == remaining);
     REQUIRE(f.dispatcher->execute(
         {"autoitem.remove", json::parse(R"({"item":")" + remaining.str() + R"("})").value(), kUi}));
     f.sync();
@@ -1664,14 +1664,14 @@ TEST_CASE("a comp's seam: found and hit where the take changes, dragged with tak
     for (float y : {right.y + 12, right.y + right.h / 2, right.bottom() - 2}) {
         const auto h = g.hit({x + 2, y});
         REQUIRE(h);
-        CHECK(h->zone == views::ItemGestures::Drag::Seam);
+        CHECK(h->zone == views::ItemGestures::Zone::Seam);
         CHECK(h->item == seams[0].right);
         CHECK(h->seamLeft == seams[0].left);
     }
     CHECK(g.cursorAt({x, right.y + right.h / 2}) == ui::Cursor::ResizeHorizontal);
     // The comp's outer start still trims.
     const ui::Rect first = f.rectOf(seams[0].left);
-    CHECK(g.hit({first.x + 2, first.y + first.h / 2})->zone == views::ItemGestures::Drag::TrimLeft);
+    CHECK(g.hit({first.x + 2, first.y + first.h / 2})->zone == views::ItemGestures::Zone::TrimLeft);
     // A free drag (Shift) moves the seam right by 20 px: one take.comp with
     // the two stretches beside it and no crossfade; the seam keeps its own.
     auto& sent = recordSteps(f);
@@ -1698,7 +1698,7 @@ TEST_CASE("a comp's seam: found and hit where the take changes, dragged with tak
     const float xs = f.view->lanes().xAt(now[0].seconds);
     const ui::Rect r2 = f.rectOf(now[0].right);
     REQUIRE(g.hit({xs, r2.y + 3}));
-    CHECK(g.hit({xs, r2.y + 3})->zone == views::ItemGestures::Drag::CompFade);
+    CHECK(g.hit({xs, r2.y + 3})->zone == views::ItemGestures::Zone::CompFade);
     const double pps = f.view->viewport().pixelsPerSecond;
     f.drag({xs, r2.y + 3}, {xs + static_cast<float>(0.25 * pps), r2.y + 3}, ui::kShift);
     REQUIRE(sent.size() == 2);
@@ -1755,7 +1755,7 @@ TEST_CASE("a comp's seam: found and hit where the take changes, dragged with tak
     const auto again =
         g.hit({f.view->lanes().xAt(far[0].seconds) + 1, farRight.y + farRight.h / 2});
     REQUIRE(again);
-    CHECK(again->zone == views::ItemGestures::Drag::Seam);
+    CHECK(again->zone == views::ItemGestures::Zone::Seam);
 }
 
 // A seam dragged all the way to the next one leaves the piece between them
@@ -1818,7 +1818,7 @@ TEST_CASE("a seam dragged against the next one: the comp is still one comp from 
         const ui::Rect r = f.rectOf(seam.right);
         const auto h = g.hit({f.view->lanes().xAt(seam.seconds) + 1, r.y + r.h / 2});
         REQUIRE(h);
-        CHECK(h->zone == views::ItemGestures::Drag::Seam);
+        CHECK(h->zone == views::ItemGestures::Zone::Seam);
         CHECK(h->seamLeft == seam.left);
     }
     if (const char* out = std::getenv("SUPPLE_SCREENSHOT_DIR")) {
@@ -1911,7 +1911,7 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
     const float x = f.view->lanes().xAt(seams[2].seconds);
     const ui::Rect right = f.rectOf(seams[2].right);
     const float y = right.y + right.h / 2;
-    REQUIRE(f.view->gestures().hit({x + 2, y})->zone == views::ItemGestures::Drag::Seam);
+    REQUIRE(f.view->gestures().hit({x + 2, y})->zone == views::ItemGestures::Zone::Seam);
     auto steps = f.steps();
     f.drag({x, y}, {x - 12, y}, ui::kShift);
     REQUIRE(sent.size() == 1);
@@ -1944,7 +1944,7 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
     const auto now = f.view->lanes().compSeams(row);
     const float xs = f.view->lanes().xAt(now[1].seconds);
     const ui::Rect r2 = f.rectOf(now[1].right);
-    REQUIRE(f.view->gestures().hit({xs, r2.y + 3})->zone == views::ItemGestures::Drag::CompFade);
+    REQUIRE(f.view->gestures().hit({xs, r2.y + 3})->zone == views::ItemGestures::Zone::CompFade);
     f.drag({xs, r2.y + 3}, {xs + 8, r2.y + 3}, ui::kShift);
     REQUIRE(sent.size() == 3);
     REQUIRE(sent[2][0].args.find("crossfade"));
@@ -2033,7 +2033,7 @@ TEST_CASE("a swipe on a looped item splits it and switches the middle, with hard
     const ui::Rect b = f.rectOf(second);
     const auto edge = f.view->gestures().hit({b.x + 2, b.y + b.h / 2});
     REQUIRE(edge);
-    CHECK(edge->zone == views::ItemGestures::Drag::TrimLeft);
+    CHECK(edge->zone == views::ItemGestures::Zone::TrimLeft);
 }
 
 // Round 119 G3: take.comp refuses an item edited with a group (comp.linked),
@@ -2133,7 +2133,7 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
         const ui::Rect b = f.rectOf(idOf(f, pieces[1]));
         const auto edge = f.view->gestures().hit({b.x + 2, b.y + b.h * 0.6f});
         REQUIRE(edge);
-        CHECK(edge->zone == views::ItemGestures::Drag::Seam);
+        CHECK(edge->zone == views::ItemGestures::Zone::Seam);
     }
     // A fade of the member's middle piece set for it alone (bypass_groups, as
     // an agent can): its comp no longer reads like the group's (take.comp.get
@@ -2190,7 +2190,7 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
         const ui::Rect hr = f.rectOf(seam.right);
         const float x = f.view->lanes().xAt(seam.seconds);
         REQUIRE(f.view->gestures().hit({x, hr.y + 3}));
-        REQUIRE(f.view->gestures().hit({x, hr.y + 3})->zone == views::ItemGestures::Drag::CompFade);
+        REQUIRE(f.view->gestures().hit({x, hr.y + 3})->zone == views::ItemGestures::Zone::CompFade);
         f.drag({x, hr.y + 3}, {x + static_cast<float>(seconds / 2 * pps), hr.y + 3}, mods);
     };
     dragHandle(leadRow, 0.5, ui::kShift);
@@ -2406,7 +2406,7 @@ TEST_CASE("a comp's warnings go to the status note; the badge wins over a seam b
     CHECK(onBadge->takeBadge);
     CHECK(onBadge->item == seams[0].left);
     // Below the name bar the seam keeps its press.
-    CHECK(g.hit({x, left.y + left.h / 2})->zone == views::ItemGestures::Drag::Seam);
+    CHECK(g.hit({x, left.y + left.h / 2})->zone == views::ItemGestures::Zone::Seam);
     // A swipe of a narrow stretch keeps the 2 s crossfade, which the short
     // piece clamps: take.comp's warning goes to the note.
     std::vector<std::string> notices;
@@ -3183,19 +3183,19 @@ TEST_CASE("a drag held at the lanes' edge scrolls the view and takes the item wi
     const auto beatAt = [&](float x) { return f.app->head().timeMap->beatAt(f.view->timeAt(x)); };
     const double grab = beatAt(body.x) - position;
     const auto pinned = [&](ui::Point pointer) {
-        return position + g.state().deltaBeats - (beatAt(pointer.x) - grab);
+        return position + g.dragInfo().beats - (beatAt(pointer.x) - grab);
     };
     f.pointer(T::Move, edge);
     REQUIRE(f.view->autoScrolling());
     CHECK(std::abs(pinned(edge)) <= g.gridBeats() / 2);
-    const double before = g.state().deltaBeats;
+    const double before = g.dragInfo().beats;
     CHECK(f.view->autoScroll(0.5));
     const double once = f.view->viewport().startSeconds;
     CHECK(once > start);
-    CHECK(g.state().deltaBeats > before);
+    CHECK(g.dragInfo().beats > before);
     // The item stayed under the pointer: it moved by what the view scrolled,
     // many grid steps.
-    CHECK(g.state().deltaBeats - before > 10 * g.gridBeats());
+    CHECK(g.dragInfo().beats - before > 10 * g.gridBeats());
     CHECK(std::abs(pinned(edge)) <= g.gridBeats() / 2);
     CHECK(f.view->autoScroll(0.5));
     CHECK(f.view->viewport().startSeconds > once);
@@ -3226,7 +3226,7 @@ TEST_CASE("a drag held at the lanes' edge scrolls the view and takes the item wi
     const double held = f.view->viewport().startSeconds;
     CHECK_FALSE(f.view->autoScroll(1.0));
     CHECK(f.view->viewport().startSeconds == held);
-    const double delta = g.state().deltaBeats;
+    const double delta = g.dragInfo().beats;
     const auto steps = f.steps();
     f.pointer(T::Up, {lanes.x + lanes.w / 2, body.y});
     f.sync();
@@ -3296,7 +3296,7 @@ TEST_CASE("the view may scroll, zoom or play on under a drag: what is in hand st
     // How far (beats) the item in hand is from where the pointer holds it.
     const ui::Point to{body.x + 60, body.y};
     const auto pinned = [&] {
-        return std::abs(position + g.state().deltaBeats - (beatAt(to.x) - grab));
+        return std::abs(position + g.dragInfo().beats - (beatAt(to.x) - grab));
     };
     const auto wheel = [&](float y, unsigned mods) {
         ui::PointerEvent e;
@@ -3310,10 +3310,10 @@ TEST_CASE("the view may scroll, zoom or play on under a drag: what is in hand st
     f.pointer(T::Move, to);
     REQUIRE(pinned() <= g.gridBeats() / 2);
     SUBCASE("a wheel scroll") {
-        const double before = g.state().deltaBeats, start = f.view->viewport().startSeconds;
+        const double before = g.dragInfo().beats, start = f.view->viewport().startSeconds;
         wheel(-4, ui::kShift);
         REQUIRE(f.view->viewport().startSeconds > start);
-        CHECK(g.state().deltaBeats > before + 1);
+        CHECK(g.dragInfo().beats > before + 1);
         CHECK(pinned() <= g.gridBeats() / 2);
     }
     SUBCASE("a zoom") {
@@ -3326,11 +3326,11 @@ TEST_CASE("the view may scroll, zoom or play on under a drag: what is in hand st
     SUBCASE("the song playing out of view, which waits for the drop to be followed") {
         REQUIRE(f.view->follow() == views::Follow::Page);
         const views::Viewport view = f.view->viewport();
-        const double before = g.state().deltaBeats;
+        const double before = g.dragInfo().beats;
         const double far = f.view->timeAt(f.view->lanesRect().right()) + 5;
         f.view->setPlayhead(far);
         CHECK(f.view->viewport().startSeconds == view.startSeconds);
-        CHECK(g.state().deltaBeats == before);
+        CHECK(g.dragInfo().beats == before);
         f.pointer(T::Up, to);
         f.sync();
         CHECK(f.item(a).position == doctest::Approx(position + before));
@@ -3338,7 +3338,7 @@ TEST_CASE("the view may scroll, zoom or play on under a drag: what is in hand st
         CHECK(f.view->viewport().startSeconds > view.startSeconds);
         return;
     }
-    const double delta = g.state().deltaBeats;
+    const double delta = g.dragInfo().beats;
     f.pointer(T::Up, to);
     f.sync();
     CHECK(f.item(a).position == doctest::Approx(position + delta));
@@ -3549,7 +3549,7 @@ TEST_CASE("an envelope drag over points another client changed is not applied") 
     const auto area = views::Lanes::envArea(f.view->rowRect(*lane));
     const ui::Point p{f.view->xAt(f.app->head().timeMap->secondsAt(8)), area.y + area.h * .25f};
     f.pointer(ui::PointerEvent::Type::Down, p);
-    REQUIRE(f.view->gestures().state().lanes.front().drag.added);
+    REQUIRE(f.view->gestures().dragging());
     REQUIRE(f.dispatcher->execute(
         {"env.points.set",
          json::parse(
@@ -3750,11 +3750,11 @@ TEST_CASE("automation item drags reject concurrent transform and geometry edits"
                 .asString();
     std::string error;
     f.view->gestures().onError = [&](const Error& e) { error = e.code; };
-    using Drag = views::ItemGestures::Drag;
-    for (const auto drag : {Drag::EnvPoint, Drag::AutoItemMove, Drag::AutoItemLength}) {
+    using Zone = views::ItemGestures::AutoZone;
+    for (const auto zone : {Zone::Points, Zone::Header, Zone::Length}) {
         for (const char* edit : {"\"amplitude\":0.5", "\"baseline\":10", "\"position\":5",
                                  "\"length\":10", "\"source_length\":4", "\"loop\":false"}) {
-            CAPTURE(static_cast<int>(drag));
+            CAPTURE(static_cast<int>(zone));
             CAPTURE(std::string(edit));
             exec(
                 "autoitem.set",
@@ -3766,19 +3766,19 @@ TEST_CASE("automation item drags reject concurrent transform and geometry edits"
             const auto rect = f.view->rowRect(*lane);
             const auto area = views::Lanes::envArea(rect);
             const ui::Point press{f.view->xAt(f.app->head().timeMap->secondsAt(
-                                      drag == Drag::AutoItemLength ? 12 : 8)),
-                                  drag == Drag::AutoItemMove ? rect.y + 3 : area.y + area.h * 0.6f};
+                                      zone == Zone::Length ? 12 : 8)),
+                                  zone == Zone::Header ? rect.y + 3 : area.y + area.h * 0.6f};
             f.pointer(ui::PointerEvent::Type::Down, press);
-            REQUIRE(f.view->gestures().state().autoItem == model::Id::parse(id));
-            const ui::Point release{press.x + (drag != Drag::EnvPoint ? 16 : 0), press.y};
-            if (drag != Drag::EnvPoint) f.pointer(ui::PointerEvent::Type::Move, release);
+            REQUIRE(f.view->gestures().dragInfo().autoItem == model::Id::parse(id));
+            const ui::Point release{press.x + (zone != Zone::Points ? 16 : 0), press.y};
+            if (zone != Zone::Points) f.pointer(ui::PointerEvent::Type::Move, release);
             exec("autoitem.set", "{\"item\":\"" + id + "\"," + edit + "}");
             f.sync();
             const auto version = f.app->head().version;
             error.clear();
-            if (drag != Drag::EnvPoint) {
+            if (zone != Zone::Points) {
                 f.pointer(ui::PointerEvent::Type::Move, release);
-                CHECK(f.view->gestures().state().drag == Drag::None);
+                CHECK_FALSE(f.view->gestures().dragging());
             }
             f.pointer(ui::PointerEvent::Type::Up, release);
             f.sync();

@@ -1,33 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Editing gestures in the arrange view (docs/specs/gui.md §4.3, P5.6)
-// Select (click, Shift add, Ctrl toggle, marquee on empty
-// space or a right-drag anywhere: it takes the items and the automation points
-// inside it, on any track), move in time and across channels (snapped
-// to the grid at the current zoom; Shift moves freely; Ctrl-drag copies), trim either edge of
-// every selected item by the same amount (the left edge moves the takes' source offsets so the
-// audio stays put; Alt on the right edge stretches audio: the play rate follows the length), slip
-// (Alt-drag: the source moves under the item), fade handles at the top
-// corners (Ctrl+click cycles a fade's shape), the take badge cycles takes, double-click opens a
-// MIDI item, and files dropped on the lanes. An item showing its take lanes: click a lane to hear
-// that take (in a comp, for that piece), swipe across one to comp that range (take.comp, keeping
-// the comp's crossfade), drag a comp's seam to move it or the top of the seam to set the comp's
-// crossfade (the fade handles' shape click toggles equal power and linear), drag the name bar to
-// move the item. On
-// an automation lane: click selects a point (Ctrl toggles; a right-drag or a Ctrl-drag from empty
-// space is the marquee) or adds one on empty space, drag moves the selected points, in every
-// lane (snapped; Shift frees), Alt+click deletes one, a right-click opens the lane's menu (points,
-// automation items, the envelope). Ctrl-drag below the name bar of an item with several takes takes
-// that take (the one under the pointer, else the heard one) out into an item of its own, on any
-// channel. A right-click on an item (without dragging) opens its menu: Cut, Copy, Paste (at the
-// pointer), Duplicate, Delete, Consolidate items (also one MIDI item's takes), Heal splits,
-// the splits, Mix to new track, the MIDI editor, and rendering the selected items through their
-// FX (MIDI to audio) in place, in place deleting the FX, or as a new take (itemMenu). The menu
-// bar's Item menu (itemBarMenu) has the rest: Export… (the item's raw audio or its MIDI to a file,
-// through onExport), timebase, audio warping, take FX and envelopes, and for several takes: show
-// all takes, explode them onto tracks or along the track, delete a take, keep only the heard takes.
-// On empty lane space, a menu with Paste. Each gesture previews as a ghost on the root's overlay
-// and commits ONE transaction on release.
+// Editing in the arrange view's lanes (docs/specs/gui.md §4.3): what a press
+// takes hold of, the selection of items and automation points, the clipboard,
+// the menus and files dropped on the lanes. The drags themselves are classes
+// of their own (src/drag_tool.h); each shows a ghost on the root's overlay and
+// commits one transaction on release.
 #pragma once
 
 #include <filesystem>
@@ -55,6 +32,8 @@ struct PointerEvent;
 namespace supple::views {
 
 class ArrangeView;
+class DragTool;
+struct TrackRow;
 
 struct EditStep {
     std::string command;
@@ -112,16 +91,13 @@ class ItemGestures {
     // REAPER's default: a move, copy or trim that makes two items overlap on a
     // track fades both over the overlap (in the same transaction).
     bool autoCrossfade = true;
-    // What each modifier does where the press lands (gap log #37); the ruler
-    // reads it too.
+    // What each modifier does where the press lands; the ruler reads it too.
     MouseMap mouse;
 
     const std::vector<model::Id>& selection() const { return selection_; }
     void setSelection(std::vector<model::Id> items);  // no onSelection call
+    void select(std::vector<model::Id> items);        // tells onSelection
     bool isSelected(model::Id item) const;
-    // What a move or trim drag acts on: the selection, and the pressed item
-    // when it is not selected.
-    std::vector<model::Id> dragItems() const;
 
     // From ArrangeView::onPointer (everything but the wheel); true when used.
     bool pointer(const ui::PointerEvent& e);
@@ -129,11 +105,18 @@ class ItemGestures {
     // press there would start (an item's edge or fade corner, an automation
     // item's end).
     ui::Cursor cursorAt(ui::Point p) const;
+    bool dragging() const { return tool_ != nullptr; }
+    const DragTool* tool() const { return tool_.get(); }  // the drag in hand
     // A drag that can cross rows (a move, a take leaving its item, a marquee).
-    bool dragCrossesRows() const {
-        return state_.drag == Drag::Move || state_.drag == Drag::TakeOut ||
-               state_.drag == Drag::Marquee;
-    }
+    bool dragCrossesRows() const;
+    // How far the drag in hand has come, where it moves by time or rows, and
+    // the automation item it holds.
+    struct DragInfo {
+        double beats = 0;
+        int rows = 0;
+        std::optional<model::Id> autoItem = {};
+    };
+    DragInfo dragInfo() const;
     void installOverlay(ui::Root& root);  // the ghost / selection layer
     // Files dropped at a window point: one transaction (an item per file, on
     // the channel under the point, further files on new tracks below).
@@ -141,6 +124,8 @@ class ItemGestures {
 
     // The snap grid at the current zoom, in beats (1/16 .. 32).
     double gridBeats() const;
+    double snap(double beat, bool free) const;
+    double beatAtX(float x) const;
     // The beat under a window x, snapped to the grid unless `free`, never
     // before the start.
     double snappedBeatAt(float x, bool free) const { return std::max(0.0, snap(beatAtX(x), free)); }
@@ -200,6 +185,7 @@ class ItemGestures {
         double beat = 0;
         std::optional<model::Id> track;
         std::optional<ui::Point> at;
+        std::optional<model::Id> item;  // the one clicked, when the menu is an item's
     };
     std::vector<ui::MenuItem> itemMenu(const MenuPlace& place);
     std::vector<ui::MenuItem> itemBarMenu();
@@ -219,7 +205,12 @@ class ItemGestures {
     std::vector<model::EnvPoint> selectedPoints(model::Id env) const;
     // `points` of `env` become the whole point selection.
     void selectPoints(model::Id env, std::vector<model::EnvPoint> points);
+    // Each envelope's selected points, with `last` the lane keys and pastes go to.
+    using PointSelection = std::map<model::Id, std::vector<model::EnvPoint>>;
+    void selectPoints(PointSelection points, std::optional<model::Id> last);
+    const PointSelection& pointSelection() const { return pointSel_; }
     void selectAllPoints(model::Id env);
+    void togglePoint(model::Id env, const model::EnvPoint& point);  // in or out
     void clearPoints();
     // A marquee took items and points: Delete removes both (deleteAll), and
     // the clipboard keys take the items.
@@ -237,77 +228,42 @@ class ItemGestures {
     // A press on an automation lane (true) or elsewhere in the lanes (false).
     std::function<void(bool)> onEnvelopeFocus;
 
-    // The play rate that keeps a take's material filling the item when its
-    // end moves by `deltaBeats` (the stretch gesture).
-    double stretchRate(const model::Item& item, const model::Take& take, double deltaBeats) const;
+    // For the drags (src/drag_tool.h). An edit as one transaction, a refusal
+    // to onError; runComp for take.comp, whose refusals and warnings are put
+    // in the lanes' words. `alone`: past the track's edit group.
+    std::optional<json::Value> runSteps(const std::string& label,
+                                        const std::vector<EditStep>& steps);
+    void runComp(const std::string& label, json::Value args, bool alone);
+    // A click on an item: its take badge switches the take, else it is
+    // selected as the modifiers at the release say.
+    void clickItem(model::Id item, bool badge, unsigned mods, unsigned pressMods);
+    // A marquee's selection while it is drawn (what it adds to: the points in
+    // `base`), and at its end, when the keys go to the points it took.
+    void selectPointsIn(const ui::Rect& marquee, PointSelection base);
+    void finishMarquee();
+    void openItemMenu(ui::Point at, model::Id item);
+    void openSpaceMenu(ui::Point at);
+    // A right-click on an automation lane: its points (insert, select, copy,
+    // paste, delete, shape), automation items (insert, or edit the one under
+    // the pointer) and the envelope (bypass, hide, remove).
+    void openEnvMenu(model::Id env, ui::Point at);
 
-    // What a drag is doing (the overlay and tests read it).
-    enum class Drag {
-        None,
-        Warp,
+    // What a press at a point takes hold of on an item.
+    enum class Zone {
         Move,
         TrimLeft,
         TrimRight,
-        Slip,
         FadeIn,
         FadeOut,
-        Marquee,  // items and automation points (on a lane, a right-click without a drag: its menu)
-        EnvPoint,
-        Comp,
-        AutoItemMove,
-        AutoItemLength,
-        TakeOut,  // Ctrl-drag on a take: it leaves its item for a place of its own
-        Seam,     // a comp's seam between two takes: take.comp with the span edge moved
-        CompFade  // the top of a comp's seam: the comp's crossfade length (a drag) or shape
+        Comp,     // a take's lane
+        Seam,     // a comp's seam between two takes
+        CompFade  // the top of a comp's seam: the comp's crossfade
     };
-    struct State {
-        Drag drag = Drag::None;
-        std::optional<std::size_t> warpIndex;
-        double warpSource = 0, warpPosition = 0;
-        std::uint64_t warpVersion = 0, warpGeneration = 0;
-        model::Id anchor{};               // the item under the press
-        double deltaBeats = 0;            // move / trim-left / trim-right / slip, snapped
-        int deltaRows = 0;                // move
-        double fadeSeconds = 0;           // fade in/out (comp fade: crossfade) length being drawn
-        double fadeMax = 0;               // comp fade: the longest the pieces beside allow
-        bool stretch = false;             // Alt on the right edge: length and play rate together
-        std::size_t takeLane = 0;         // comp / take out: the take (index) under the press
-        double compFrom = 0, compTo = 0;  // comp: the range being swiped (beats)
-        double compLo = 0, compHi = 0;    // comp: where a swipe may reach (the run's core)
-        // seam: the seam's beat at the press and how far it may go (beats);
-        // deltaBeats is the move.
-        double seamBeat = 0, seamLo = 0, seamHi = 0;
-        ui::Rect marquee{};
-        std::vector<model::Id> marqueeBase;  // what a marquee adds to
-        std::map<model::Id, std::vector<model::EnvPoint>> pointBase;
-        // The automation lane in hand (points, an automation item, a marquee
-        // that began on it).
-        std::optional<model::Id> env;
-        // Points being added or dragged: the pressed lane's, then the other
-        // lanes' selected points, which move along.
-        struct LanePoints {
-            model::Id env;
-            std::vector<model::EnvPoint> before;  // the model's points at the press
-            EnvPointDrag drag;
-        };
-        std::vector<LanePoints> lanes;
-        bool onePoint() const { return lanes.size() == 1 && lanes.front().drag.held.size() == 1; }
-        // An automation item: its points in hand (as played, in the loop pass
-        // `envOffset` beats in), or the item moved by its header or resized
-        // by its right edge (deltaBeats).
-        std::optional<model::Id> autoItem;
-        // Retain the immutable press-time item without copying its point buffer.
-        std::shared_ptr<const model::AutomationItem> autoBase;
-        double envOffset = 0;
-    };
-    const State& state() const { return state_; }
-
-    // Geometry helpers (also the overlay's).
     struct Hit {
         model::Id item{};
         std::size_t row = 0;
         ui::Rect rect{};
-        Drag zone = Drag::None;
+        Zone zone = Zone::Move;
         bool takeBadge = false;
         std::optional<std::size_t> takeLane;  // a take lane under the point (comping)
         std::optional<model::Id> seamLeft;    // Seam: the piece before the seam (item: after it)
@@ -317,12 +273,13 @@ class ItemGestures {
     // near its line), if any: a press there edits the envelope, not the item.
     std::optional<model::Id> takeEnvelopeAt(model::Id item, ui::Point p) const;
     std::optional<std::size_t> rowAt(float y) const;
-    // The automation item of envelope `env` under `p`, the part pressed
-    // (AutoItemMove: its header band, AutoItemLength: its right edge, EnvPoint:
-    // its body) and the beat its loop pass there starts at.
+    // The automation item of envelope `env` under `p`, the part pressed (its
+    // points, its header band or its right edge) and the beat its loop pass
+    // there starts at.
+    enum class AutoZone { Points, Header, Length };
     struct AutoHit {
         model::Id item{};
-        Drag zone = Drag::None;
+        AutoZone zone = AutoZone::Points;
         double passStart = 0;
     };
     std::optional<AutoHit> autoItemAt(model::Id env, ui::Point p) const;
@@ -330,25 +287,19 @@ class ItemGestures {
     const ArrangeView& view() const { return view_; }
 
   private:
-    double beatAtX(float x) const;
-    // A right-click on an item (no drag): itemMenu at that point.
-    void openItemMenu(ui::Point at);
-    void openSpaceMenu(ui::Point at);
+    // What a press takes hold of; null when it did all it does.
+    std::unique_ptr<DragTool> press(const ui::PointerEvent& e);
+    std::unique_ptr<DragTool> pressLane(const ui::PointerEvent& e, const TrackRow& lane);
+    std::unique_ptr<DragTool> pressItem(const ui::PointerEvent& e, const Hit& hit);
     MenuPlace placeAt(ui::Point at) const;
     std::vector<ui::MenuItem> buildItemMenu(const MenuPlace& place, bool bar);
-    // The item the menu acts on: the clicked one if selected, else the first.
-    std::optional<model::Id> menuTarget() const;
+    // The item a menu acts on: the clicked one if selected, else the first.
+    std::optional<model::Id> menuTarget(const MenuPlace& place) const;
     void addRecordingUpdate(std::vector<ui::MenuItem>& items, std::optional<model::Id> target,
                             const model::Take* heard);
-    // dragItems that a trim changes: the ones there and not locked.
-    std::vector<model::Id> trimmedItems() const;
     // The clipboard, consolidate/heal, split, mix and MIDI editor entries
     // (empty space: Paste alone).
     void addEditItems(std::vector<ui::MenuItem>& items, const MenuPlace& place, bool onItem);
-    // A right-click on an automation lane: its points (insert, select, copy,
-    // paste, delete, shape), automation items (insert, or edit the one under
-    // the pointer) and the envelope (bypass, hide, remove).
-    void openEnvMenu(model::Id env, ui::Point at);
     void openShapeMenu(ui::Point at);
     using EnvEdits = std::vector<std::pair<model::Id, EnvEdit>>;
     // One env.points.set per envelope; adoptPoints makes their selections the
@@ -359,9 +310,8 @@ class ItemGestures {
     EnvEdits pointDeletions(std::size_t* count) const;
     // Lanes in row order, then visible take envelopes: what a marquee covers.
     std::vector<model::Id> shownEnvelopes() const;
-    void marqueePoints();  // the points inside the marquee, added to its base
     std::optional<model::Id> pointEnv_;
-    std::map<model::Id, std::vector<model::EnvPoint>> pointSel_;  // none empty
+    PointSelection pointSel_;  // none empty
     bool mixed_ = false;
     struct PointClip {
         struct Part {
@@ -371,36 +321,12 @@ class ItemGestures {
         };
         std::vector<Part> parts;
     } pointClip_;
-    bool envPress(model::Id env, const ui::PointerEvent& e,
-                  std::optional<AutoHit> autoItem = std::nullopt);
-    void envDrag(const ui::PointerEvent& e);
-    void commitPoints(const std::string& label);
-    bool checkAutoItem() const;
-    double snap(double beat, bool free) const;
-    void commit(const ui::PointerEvent& e);
     void changed();
     ArrangeView& view_;
     std::optional<ClipGhost> clipGhost_;
     std::optional<SceneGhost> sceneGhost_;
     std::vector<model::Id> selection_;
-    State state_;
-    // The press, held in the content rather than on the screen: the view can
-    // scroll, zoom or follow the song under a drag, and what is in hand still
-    // measures from the time and row it was taken at.
-    struct Press {
-        double seconds = 0;
-        float y = 0;  // from the first row's top
-    } press_;
-    void pressAt(ui::Point p);
-    ui::Point pressPoint() const;  // where the press is in the window now
-    double pressBeat() const;
-    // How far the pointer is from the press on screen.
-    float movedX(const ui::PointerEvent& e) const;
-    float movedY(const ui::PointerEvent& e) const;
-    bool moved_ = false, free_ = false, copy_ = false, cycleFade_ = false, marqueeAdd_ = false;
-    // Alt at the press: a comp gesture comps this track alone (bypass_groups).
-    bool alone_ = false;
-    std::size_t pressRow_ = 0;
+    std::unique_ptr<DragTool> tool_;
     ui::Root::OverlayHandle overlay_;
     std::shared_ptr<ItemGestures*> alive_;  // the overlay's ghost checks it
     struct Clip {
