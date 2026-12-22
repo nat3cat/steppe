@@ -11,10 +11,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -1475,14 +1477,52 @@ TEST(marram_synced_factory_patch_is_identical_across_transport_block_splits) {
     const auto jit = compileText(text.str());
     using Native = supple::script::native_marram::Marram;
     using Code = supple::script::detail::NativeCode<Native>;
-    const auto native = makeScriptDefinition(std::make_shared<const Code>([](const Native& m) {
-        return script::detail::NamedMembers{{&m.lfo1, "lfo1"},     {&m.lfo2, "lfo2"},
-                                            {&m.lfo3, "lfo3"},     {&m.macro1, "macro1"},
-                                            {&m.macro2, "macro2"}, {&m.macro3, "macro3"},
-                                            {&m.macro4, "macro4"}};
-    }));
-    CHECK(jit && native);
+    std::string problems;
+    const auto members = [](const Native& m) {
+        script::detail::NamedMembers named{{&m.lfo1, "lfo1"},     {&m.lfo2, "lfo2"},
+                                           {&m.lfo3, "lfo3"},     {&m.macro1, "macro1"},
+                                           {&m.macro2, "macro2"}, {&m.macro3, "macro3"},
+                                           {&m.macro4, "macro4"}};
+        using Knobs = std::initializer_list<std::pair<const script::Param*, const char*>>;
+        const auto group = [&](const std::string& key, Knobs knobs) {
+            for (const auto& [knob, name] : knobs)
+                named.emplace_back(knob, (key + '.' + name).c_str());
+        };
+        for (int n = 0; n < 2; ++n) {
+            const auto& f = m.filterKnobs[n];
+            group("filter" + std::to_string(n + 1), {{&f.type, "type"},
+                                                     {&f.cutoff, "cutoff"},
+                                                     {&f.resonance, "resonance"},
+                                                     {&f.slope, "slope"},
+                                                     {&f.mode, "mode"},
+                                                     {&f.feedback, "feedback"},
+                                                     {&f.damping, "damping"},
+                                                     {&f.vowel, "vowel"},
+                                                     {&f.shift, "shift"},
+                                                     {&f.keytrack, "keytrack"},
+                                                     {&f.env, "env"},
+                                                     {&f.velocity, "velocity"},
+                                                     {&f.drive, "drive"}});
+        }
+        for (int n = 0; n < 3; ++n) {
+            const auto& l = m.lfoKnobs[n];
+            group("lfo" + std::to_string(n + 1), {{&l.shape, "shape"},
+                                                  {&l.sync, "sync"},
+                                                  {&l.rate, "rate"},
+                                                  {&l.division, "division"},
+                                                  {&l.mode, "mode"},
+                                                  {&l.phase, "phase"},
+                                                  {&l.delay, "delay"}});
+        }
+        return named;
+    };
+    const auto native =
+        makeScriptDefinition(std::make_shared<const Code>(members), {}, {}, &problems);
+    CHECK_MSG(native != nullptr, "%s", problems.c_str());
     if (!jit || !native) return;
+    CHECK(native->params().count() == jit->params().count());
+    for (size_t i = 0; i < jit->params().count(); ++i)
+        CHECK(native->params().at(i).id == jit->params().at(i).id);
     const auto play = [&](const std::shared_ptr<const ScriptDefinition>& d, int partition,
                           bool changes) {
         Engine engine(d);

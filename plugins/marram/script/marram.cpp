@@ -591,6 +591,104 @@ struct FilterSet {
     double velocity = 0.0;
 };
 
+// What one filter is set to.
+struct FilterKnobs {
+    Param type = choice("Type", {"Off", "Ladder", "SVF", "Comb", "Formant"}, 1)
+                     .defaults({1, 0})
+                     .help(
+                         "A warm transistor ladder, a clean state-variable filter, a tuned comb, "
+                         "or a bank of vowel formants.");
+    Param cutoff = frequency("Cutoff", 20, 20000, 2000)
+                       .defaults({2000, 1000})
+                       .polyModulated()
+                       .activeWhen(type, {"ladder", "svf", "comb"})
+                       .help(
+                           "The corner frequency (a comb's pitch). Key tracking, the envelope "
+                           "and velocity move it from here.");
+    Param resonance = percent("Resonance", 10)
+                          .polyModulated()
+                          .activeWhen(type, {"ladder", "svf"})
+                          .help(
+                              "The peak at the cutoff: 40 % a bump, 70 % clearly resonant, near "
+                              "100 % it rings and the ladder sings.");
+    Param slope = choice("Slope", {"12 dB/oct", "24 dB/oct"}, 1)
+                      .keys({"db12", "db24"})
+                      .activeWhen(type, {"ladder"})
+                      .help("How steeply the ladder cuts above the cutoff.");
+    Param mode = choice("Mode", {"Low Pass", "Band Pass", "High Pass", "Notch"}, 0)
+                     .keys({"lowpass", "bandpass", "highpass", "notch"})
+                     .activeWhen(type, {"svf"})
+                     .help("What the state-variable filter keeps.");
+    Param feedback = percent("Feedback", 50, -99, 99)
+                         .polyModulated()
+                         .activeWhen(type, {"comb"})
+                         .help(
+                             "How long the comb rings; negative feedback keeps the odd "
+                             "harmonics, an octave down and hollow.");
+    Param damping = percent("Damping", 20)
+                        .polyModulated()
+                        .activeWhen(type, {"comb"})
+                        .help("How much the comb darkens as it rings, like a plucked string.");
+    Param vowel = continuous("Vowel", 0, 4, 0)
+                      .polyModulated()
+                      .activeWhen(type, {"formant"})
+                      .help("The vowel, from a (0) through e, i and o to u (4), blending between.");
+    Param shift = semitones("Shift", -12, 12, 0)
+                      .polyModulated()
+                      .activeWhen(type, {"formant"})
+                      .help("Moves the formants up or down: a smaller or larger throat.");
+    Param keytrack = percent("Keytrack", 0, 0, 200)
+                         .activeUnless(type, {"off"})
+                         .help(
+                             "How far the cutoff follows the note from middle C: 100 % moves it "
+                             "an octave per octave.");
+    Param env =
+        octaves("Env", -8, 8, 2)
+            .defaults({2, 0})
+            .activeUnless(type, {"off"})
+            .help("How far the mod envelope (Env 2) moves the cutoff at its peak, in octaves.");
+    Param velocity =
+        octaves("Velocity", 0, 4, 0)
+            .activeUnless(type, {"off"})
+            .help("How far the hardest notes open the cutoff, in octaves; softer ones less.");
+    Param drive = decibels("Drive", 0, 24, 0)
+                      .polyModulated()
+                      .activeUnless(type, {"off"})
+                      .help(
+                          "Gain into the filter: the ladder saturates and thickens, the others "
+                          "simply get louder.");
+};
+
+// What one LFO is set to.
+struct LfoKnobs {
+    Param shape =
+        choice("Shape", {"Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Random", "Drift"}, 0)
+            .keys({"sine", "triangle", "saw_up", "saw_down", "square", "random", "drift"})
+            .help("Its wave: random holds a new value each cycle, drift glides between them.");
+    Param sync = toggle("Sync", false).help("Follow the song's tempo: a cycle per note value.");
+    Param rate =
+        frequency("Rate", 0.01, 50, 2)
+            .polyModulated()
+            .activeUnless(sync)
+            .help("Cycles a second. Routes move it for each note's LFO, not a free one's.");
+    Param division = choice("Division",
+                            {"1/32", "1/16", "1/8T", "1/8", "1/8.", "1/4T", "1/4", "1/4.", "1/2",
+                             "1 Bar", "2 Bars", "4 Bars"},
+                            6)
+                         .keys({"n1_32", "n1_16", "n1_8t", "n1_8", "n1_8d", "n1_4t", "n1_4",
+                                "n1_4d", "n1_2", "bar1", "bar2", "bar4"})
+                         .activeWhen(sync)
+                         .help("How long a cycle lasts, in notes of the song's tempo.");
+    Param mode = choice("Mode", {"Note", "Free"}, 0)
+                     .help(
+                         "Note: each note's own, from its start. Free: one for every voice, "
+                         "running on (synced, it follows the song's position).");
+    Param phase = degrees("Phase", 0, 360, 0)
+                      .help("Where in its cycle it starts (Note), or how far it is moved (Free).");
+    Param delay = milliseconds("Delay", 0, 10000, 0)
+                      .help("How long it takes to fade in after a note starts: a late vibrato.");
+};
+
 struct Marram : Instrument {
     static constexpr Info info = {
         .name = "Marram",
@@ -907,126 +1005,13 @@ struct Marram : Instrument {
 
     // --- Filters -------------------------------------------------------------------------
 
-    Param f1Type = choice("Filter 1 Type", {"Off", "Ladder", "SVF", "Comb", "Formant"}, 1)
-                       .withKey("filter1.type")
-                       .in("Filter 1")
-                       .help(
-                           "A warm transistor ladder, a clean state-variable filter, a tuned comb, "
-                           "or a bank of vowel formants.");
-    Param f1Cutoff = frequency("Filter 1 Cutoff", 20, 20000, 2000)
-                         .withKey("filter1.cutoff")
-                         .polyModulated()
-                         .in("Filter 1")
-                         .activeWhen(f1Type, {"ladder", "svf", "comb"})
-                         .help(
-                             "The corner frequency (a comb's pitch). Key tracking, the envelope "
-                             "and velocity move it from here.");
-    Param f1Resonance = percent("Filter 1 Resonance", 10)
-                            .withKey("filter1.resonance")
-                            .polyModulated()
-                            .in("Filter 1")
-                            .activeWhen(f1Type, {"ladder", "svf"})
-                            .help(
-                                "The peak at the cutoff: 40 % a bump, 70 % clearly resonant, near "
-                                "100 % it rings and the ladder sings.");
-    Param f1Slope = choice("Filter 1 Slope", {"12 dB/oct", "24 dB/oct"}, 1)
-                        .keys({"db12", "db24"})
-                        .withKey("filter1.slope")
-                        .in("Filter 1")
-                        .activeWhen(f1Type, {"ladder"})
-                        .help("How steeply the ladder cuts above the cutoff.");
-    Param f1Mode = choice("Filter 1 Mode", {"Low Pass", "Band Pass", "High Pass", "Notch"}, 0)
-                       .keys({"lowpass", "bandpass", "highpass", "notch"})
-                       .withKey("filter1.mode")
-                       .in("Filter 1")
-                       .activeWhen(f1Type, {"svf"})
-                       .help("What the state-variable filter keeps.");
-    Param f1Feedback = percent("Filter 1 Feedback", 50, -99, 99)
-                           .withKey("filter1.feedback")
-                           .polyModulated()
-                           .in("Filter 1")
-                           .activeWhen(f1Type, {"comb"})
-                           .help(
-                               "How long the comb rings; negative feedback keeps the odd "
-                               "harmonics, an octave down and hollow.");
-    Param f1Damping = percent("Filter 1 Damping", 20)
-                          .withKey("filter1.damping")
-                          .polyModulated()
-                          .in("Filter 1")
-                          .activeWhen(f1Type, {"comb"})
-                          .help("How much the comb darkens as it rings, like a plucked string.");
-    Param f1Vowel =
-        continuous("Filter 1 Vowel", 0, 4, 0)
-            .withKey("filter1.vowel")
-            .polyModulated()
-            .in("Filter 1")
-            .activeWhen(f1Type, {"formant"})
-            .help("The vowel, from a (0) through e, i and o to u (4), blending between.");
-    Param f1Shift = semitones("Filter 1 Shift", -12, 12, 0)
-                        .withKey("filter1.shift")
-                        .polyModulated()
-                        .in("Filter 1")
-                        .activeWhen(f1Type, {"formant"})
-                        .help("Moves the formants up or down: a smaller or larger throat.");
-    Param f1Keytrack = percent("Filter 1 Keytrack", 0, 0, 200)
-                           .withKey("filter1.keytrack")
-                           .in("Filter 1")
-                           .activeUnless(f1Type, {"off"})
-                           .help(
-                               "How far the cutoff follows the note from middle C: 100 % moves it "
-                               "an octave per octave.");
-    Param f1Env =
-        octaves("Filter 1 Env", -8, 8, 2)
-            .withKey("filter1.env")
-            .in("Filter 1")
-            .activeUnless(f1Type, {"off"})
-            .help("How far the mod envelope (Env 2) moves the cutoff at its peak, in octaves.");
-    Param f1Velocity =
-        octaves("Filter 1 Velocity", 0, 4, 0)
-            .withKey("filter1.velocity")
-            .in("Filter 1")
-            .activeUnless(f1Type, {"off"})
-            .help("How far the hardest notes open the cutoff, in octaves; softer ones less.");
-    Param f1Drive = decibels("Filter 1 Drive", 0, 24, 0)
-                        .withKey("filter1.drive")
-                        .polyModulated()
-                        .in("Filter 1")
-                        .activeUnless(f1Type, {"off"})
-                        .help(
-                            "Gain into the filter: the ladder saturates and thickens, the others "
-                            "simply get louder.");
-
-    Param f2Type = f1Type.repeat("Filter 2 Type", "filter2.type", "Filter 2", 0);
-    Param f2Cutoff = f1Cutoff.repeat("Filter 2 Cutoff", "filter2.cutoff", "Filter 2", 1000)
-                         .activeWhen(f2Type, {"ladder", "svf", "comb"});
-    Param f2Resonance = f1Resonance.repeat("Filter 2 Resonance", "filter2.resonance", "Filter 2")
-                            .activeWhen(f2Type, {"ladder", "svf"});
-    Param f2Slope = f1Slope.repeat("Filter 2 Slope", "filter2.slope", "Filter 2")
-                        .activeWhen(f2Type, {"ladder"});
-    Param f2Mode =
-        f1Mode.repeat("Filter 2 Mode", "filter2.mode", "Filter 2").activeWhen(f2Type, {"svf"});
-    Param f2Feedback = f1Feedback.repeat("Filter 2 Feedback", "filter2.feedback", "Filter 2")
-                           .activeWhen(f2Type, {"comb"});
-    Param f2Damping = f1Damping.repeat("Filter 2 Damping", "filter2.damping", "Filter 2")
-                          .activeWhen(f2Type, {"comb"});
-    Param f2Vowel = f1Vowel.repeat("Filter 2 Vowel", "filter2.vowel", "Filter 2")
-                        .activeWhen(f2Type, {"formant"});
-    Param f2Shift = f1Shift.repeat("Filter 2 Shift", "filter2.shift", "Filter 2")
-                        .activeWhen(f2Type, {"formant"});
-    Param f2Keytrack = f1Keytrack.repeat("Filter 2 Keytrack", "filter2.keytrack", "Filter 2")
-                           .activeUnless(f2Type, {"off"});
-    Param f2Env =
-        f1Env.repeat("Filter 2 Env", "filter2.env", "Filter 2", 0).activeUnless(f2Type, {"off"});
-    Param f2Velocity = f1Velocity.repeat("Filter 2 Velocity", "filter2.velocity", "Filter 2")
-                           .activeUnless(f2Type, {"off"});
-    Param f2Drive =
-        f1Drive.repeat("Filter 2 Drive", "filter2.drive", "Filter 2").activeUnless(f2Type, {"off"});
+    Group<FilterKnobs, 2> filterKnobs = group("Filter");
 
     Param routing = choice("Filter Routing", {"Serial", "Parallel"}, 0)
                         .withKey("filters.routing")
                         .in("Filter 2")
-                        .activeUnless(f1Type, {"off"})
-                        .activeUnless(f2Type, {"off"})
+                        .activeUnless(filterKnobs[0].type, {"off"})
+                        .activeUnless(filterKnobs[1].type, {"off"})
                         .help(
                             "Serial runs filter 1 into filter 2; parallel runs them side by side "
                             "and mixes them.");
@@ -1112,67 +1097,7 @@ struct Marram : Instrument {
     Param env3Sustain = envSustain.repeat("Env 3 Sustain", "env3.sustain", "Env 3", 0);
     Param env3Release = envRelease.repeat("Env 3 Release", "env3.release", "Env 3");
 
-    Param l1Shape =
-        choice("LFO 1 Shape",
-               {"Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Random", "Drift"}, 0)
-            .keys({"sine", "triangle", "saw_up", "saw_down", "square", "random", "drift"})
-            .withKey("lfo1.shape")
-            .in("LFO 1")
-            .help("Its wave: random holds a new value each cycle, drift glides between them.");
-    Param l1Sync = toggle("LFO 1 Sync", false)
-                       .withKey("lfo1.sync")
-                       .in("LFO 1")
-                       .help("Follow the song's tempo: a cycle per note value.");
-    Param l1Rate =
-        frequency("LFO 1 Rate", 0.01, 50, 2)
-            .withKey("lfo1.rate")
-            .polyModulated()
-            .in("LFO 1")
-            .activeUnless(l1Sync)
-            .help("Cycles a second. Routes move it for each note's LFO, not a free one's.");
-    Param l1Division = choice("LFO 1 Division",
-                              {"1/32", "1/16", "1/8T", "1/8", "1/8.", "1/4T", "1/4", "1/4.", "1/2",
-                               "1 Bar", "2 Bars", "4 Bars"},
-                              6)
-                           .keys({"n1_32", "n1_16", "n1_8t", "n1_8", "n1_8d", "n1_4t", "n1_4",
-                                  "n1_4d", "n1_2", "bar1", "bar2", "bar4"})
-                           .withKey("lfo1.division")
-                           .in("LFO 1")
-                           .activeWhen(l1Sync)
-                           .help("How long a cycle lasts, in notes of the song's tempo.");
-    Param l1Mode = choice("LFO 1 Mode", {"Note", "Free"}, 0)
-                       .withKey("lfo1.mode")
-                       .in("LFO 1")
-                       .help(
-                           "Note: each note's own, from its start. Free: one for every voice, "
-                           "running on (synced, it follows the song's position).");
-    Param l1Phase =
-        degrees("LFO 1 Phase", 0, 360, 0)
-            .withKey("lfo1.phase")
-            .in("LFO 1")
-            .help("Where in its cycle it starts (Note), or how far it is moved (Free).");
-    Param l1Delay = milliseconds("LFO 1 Delay", 0, 10000, 0)
-                        .withKey("lfo1.delay")
-                        .in("LFO 1")
-                        .help("How long it takes to fade in after a note starts: a late vibrato.");
-
-    Param l2Shape = l1Shape.repeat("LFO 2 Shape", "lfo2.shape", "LFO 2");
-    Param l2Sync = l1Sync.repeat("LFO 2 Sync", "lfo2.sync", "LFO 2");
-    Param l2Rate = l1Rate.repeat("LFO 2 Rate", "lfo2.rate", "LFO 2").activeUnless(l2Sync);
-    Param l2Division =
-        l1Division.repeat("LFO 2 Division", "lfo2.division", "LFO 2").activeWhen(l2Sync);
-    Param l2Mode = l1Mode.repeat("LFO 2 Mode", "lfo2.mode", "LFO 2");
-    Param l2Phase = l1Phase.repeat("LFO 2 Phase", "lfo2.phase", "LFO 2");
-    Param l2Delay = l1Delay.repeat("LFO 2 Delay", "lfo2.delay", "LFO 2");
-
-    Param l3Shape = l1Shape.repeat("LFO 3 Shape", "lfo3.shape", "LFO 3");
-    Param l3Sync = l1Sync.repeat("LFO 3 Sync", "lfo3.sync", "LFO 3");
-    Param l3Rate = l1Rate.repeat("LFO 3 Rate", "lfo3.rate", "LFO 3").activeUnless(l3Sync);
-    Param l3Division =
-        l1Division.repeat("LFO 3 Division", "lfo3.division", "LFO 3").activeWhen(l3Sync);
-    Param l3Mode = l1Mode.repeat("LFO 3 Mode", "lfo3.mode", "LFO 3");
-    Param l3Phase = l1Phase.repeat("LFO 3 Phase", "lfo3.phase", "LFO 3");
-    Param l3Delay = l1Delay.repeat("LFO 3 Delay", "lfo3.delay", "LFO 3");
+    Group<LfoKnobs, 3> lfoKnobs = group("LFO");
 
     Param m1 = percent("Macro 1", 0)
                    .withKey("macro1")
@@ -1302,10 +1227,7 @@ struct Marram : Instrument {
         osc[1].sync = o2Sync.on();
         osc[2].sync = o3Sync.on();
         osc[3].sync = o4Sync.on();
-        loadFilter(filt[0], f1Type, f1Cutoff, f1Resonance, f1Slope, f1Mode, f1Feedback, f1Damping,
-                   f1Vowel, f1Shift, f1Keytrack, f1Env, f1Velocity);
-        loadFilter(filt[1], f2Type, f2Cutoff, f2Resonance, f2Slope, f2Mode, f2Feedback, f2Damping,
-                   f2Vowel, f2Shift, f2Keytrack, f2Env, f2Velocity);
+        for (int f = 0; f < 2; ++f) loadFilter(filt[f], filterKnobs[f]);
         // Routing: in series an oscillator sent to both enters filter 1.
         parallel = routing.index() == 1;
         for (int o = 0; o < 4; ++o) {
@@ -1348,22 +1270,19 @@ struct Marram : Instrument {
         c.retrigger = retrigger.on();
     }
 
-    void loadFilter(FilterSet& f, const Param& type, const Param& cutoff, const Param& resonance,
-                    const Param& slope, const Param& svfMode, const Param& feedback,
-                    const Param& damping, const Param& vowel, const Param& shift,
-                    const Param& keytrack, const Param& env, const Param& velocity) {
-        f.type = type.index();
-        f.cutoff = cutoff;
-        f.resonance = resonance;
-        f.steep = slope.index() == 1;
-        f.mode = svfMode.index();
-        f.feedback = feedback;
-        f.damping = damping;
-        f.vowel = vowel;
-        f.shift = shift;
-        f.keytrack = keytrack;
-        f.env = env;
-        f.velocity = velocity;
+    void loadFilter(FilterSet& f, const FilterKnobs& k) {
+        f.type = k.type.index();
+        f.cutoff = k.cutoff;
+        f.resonance = k.resonance;
+        f.steep = k.slope.index() == 1;
+        f.mode = k.mode.index();
+        f.feedback = k.feedback;
+        f.damping = k.damping;
+        f.vowel = k.vowel;
+        f.shift = k.shift;
+        f.keytrack = k.keytrack;
+        f.env = k.env;
+        f.velocity = k.velocity;
     }
 
     // --- Notes ------------------------------------------------------------------------------
@@ -1416,9 +1335,7 @@ struct Marram : Instrument {
             s.amp.gate();
             s.mod.gate();
             s.env3.gate();
-            s.lfoPhase[0] = l1Phase / 360.0;
-            s.lfoPhase[1] = l2Phase / 360.0;
-            s.lfoPhase[2] = l3Phase / 360.0;
+            for (int n = 0; n < 3; ++n) s.lfoPhase[n] = lfoKnobs[n].phase / 360.0;
             s.lfoCycle.fill(0);
             s.lfoSeed = dice.below(1000000);
             s.age = 0.0;
@@ -1489,9 +1406,9 @@ struct Marram : Instrument {
         ampSource.set(v, ampEnv);
         env2Source.set(v, modEnv);
         env3Source.set(v, thirdEnv);
-        lfo1.set(v, lfo(s, v, 0, i, l1Shape, l1Sync, l1Rate, l1Division, l1Mode, l1Phase, l1Delay));
-        lfo2.set(v, lfo(s, v, 1, i, l2Shape, l2Sync, l2Rate, l2Division, l2Mode, l2Phase, l2Delay));
-        lfo3.set(v, lfo(s, v, 2, i, l3Shape, l3Sync, l3Rate, l3Division, l3Mode, l3Phase, l3Delay));
+        lfo1.set(v, lfo(s, v, 0, i));
+        lfo2.set(v, lfo(s, v, 1, i));
+        lfo3.set(v, lfo(s, v, 2, i));
         s.age += kTick;
 
         // Drift: a new random target about every 3 seconds, eased toward.
@@ -1587,12 +1504,7 @@ struct Marram : Instrument {
                     filter.combLp = 0.0;
                 }
             }
-            if (f == 0)
-                readFilter(v, c, r, f1Cutoff, f1Resonance, f1Feedback, f1Damping, f1Vowel, f1Shift,
-                           f1Drive);
-            else
-                readFilter(v, c, r, f2Cutoff, f2Resonance, f2Feedback, f2Damping, f2Vowel, f2Shift,
-                           f2Drive);
+            readFilter(v, c, r, filterKnobs[f]);
             const double octs =
                 c.keytrack * keyOct + c.env * modEnv + c.velocity * s.velocity + driftCut;
             const double hz = clamp(r.cutoff * exp2(octs), 10.0, min(22000.0, 0.45 * rate));
@@ -1654,21 +1566,20 @@ struct Marram : Instrument {
 
     // LFO n's value for voice v at frame i of the block, faded in over its
     // delay from the note's start. A note's own moves on by a tick.
-    double lfo(Voice& s, int v, int n, int i, const Param& shape, const Param& sync,
-               const Param& rate, const Param& division, const Param& mode, const Param& phase,
-               const Param& delay) {
-        const double fade = delay > 0.0 ? min(1.0, s.age / ms(delay)) : 1.0;
-        const double beatHz = tempo / 60.0 / divisionBeats(division.index());
+    double lfo(Voice& s, int v, int n, int i) {
+        const LfoKnobs& k = lfoKnobs[n];
+        const double fade = k.delay > 0.0 ? min(1.0, s.age / ms(k.delay)) : 1.0;
+        const double beatHz = tempo / 60.0 / divisionBeats(k.division.index());
         double t = 0.0;
         int cycle = 0;
         int seed = n + 1;
-        if (mode.index() == 1) {
+        if (k.mode.index() == 1) {
             // Free: one for every voice, from where it was at the block's
             // start, or synced to a playing song, from the song's position.
-            const bool song = sync.on() && playing;
+            const bool song = k.sync.on() && playing;
             const double total = (song ? freeLfo[n].songPhase(i, sampleRate())
                                        : freeLfo[n].freePhase(i, sampleRate())) +
-                                 phase / 360.0;
+                                 k.phase / 360.0;
             if (!song) cycle = freeLfo[n].cycle;
             const double whole = floor(total);
             t = total - whole;
@@ -1677,19 +1588,20 @@ struct Marram : Instrument {
             t = s.lfoPhase[n];
             cycle = s.lfoCycle[n];
             seed = s.lfoSeed + n * 7919;
-            const double hz = sync.on() ? beatHz : rate.forVoice(v);
+            const double hz = k.sync.on() ? beatHz : k.rate.forVoice(v);
             const double next = t + hz * kTick / sampleRate();
             const double whole = floor(next);
             s.lfoPhase[n] = next - whole;
             s.lfoCycle[n] = cycle + toInt(whole);
         }
-        return lfoWave(shape.index(), t, cycle, seed) * fade;
+        return lfoWave(k.shape.index(), t, cycle, seed) * fade;
     }
 
-    void runFree(int n, const Param& sync, const Param& rate, const Param& division) {
-        const double span = divisionBeats(division.index());
-        freeLfo[n].run(sync.on() ? tempo / 60.0 / span : rate.value(), sampleRate());
-        if (playing && sync.on())
+    void runFree(int n) {
+        const LfoKnobs& k = lfoKnobs[n];
+        const double span = divisionBeats(k.division.index());
+        freeLfo[n].run(k.sync.on() ? tempo / 60.0 / span : k.rate.value(), sampleRate());
+        if (playing && k.sync.on())
             freeLfo[n].follow(beats, tempo, span, sampleRate());
         else
             freeLfo[n].synced = false;
@@ -1729,17 +1641,15 @@ struct Marram : Instrument {
 
     // A filter's settings for voice v, with their routes: only those its
     // type uses.
-    void readFilter(int v, const FilterSet& c, FilterRead& r, const Param& cutoff,
-                    const Param& resonance, const Param& feedback, const Param& damping,
-                    const Param& vowel, const Param& shift, const Param& drive) {
+    void readFilter(int v, const FilterSet& c, FilterRead& r, const FilterKnobs& k) {
         const bool tuned = c.type == kLadder || c.type == kSvf;
-        r.cutoff = c.type == kFormant ? c.cutoff : cutoff.forVoice(v);
-        r.resonance = tuned ? resonance.forVoice(v) : c.resonance;
-        r.feedback = c.type == kComb ? feedback.forVoice(v) : c.feedback;
-        r.damping = c.type == kComb ? damping.forVoice(v) : c.damping;
-        r.vowel = c.type == kFormant ? vowel.forVoice(v) : c.vowel;
-        r.shift = c.type == kFormant ? shift.forVoice(v) : c.shift;
-        r.drive = dbToGain(drive.forVoice(v));
+        r.cutoff = c.type == kFormant ? c.cutoff : k.cutoff.forVoice(v);
+        r.resonance = tuned ? k.resonance.forVoice(v) : c.resonance;
+        r.feedback = c.type == kComb ? k.feedback.forVoice(v) : c.feedback;
+        r.damping = c.type == kComb ? k.damping.forVoice(v) : c.damping;
+        r.vowel = c.type == kFormant ? k.vowel.forVoice(v) : c.vowel;
+        r.shift = c.type == kFormant ? k.shift.forVoice(v) : c.shift;
+        r.drive = dbToGain(k.drive.forVoice(v));
     }
 
     // A wavetable oscillator's band level (the most harmonics that stay
@@ -1957,9 +1867,7 @@ struct Marram : Instrument {
         tempo = io.transport.tempo;
         beats = io.transport.beats;
         playing = io.transport.playing;
-        runFree(0, l1Sync, l1Rate, l1Division);
-        runFree(1, l2Sync, l2Rate, l2Division);
-        runFree(2, l3Sync, l3Rate, l3Division);
+        for (int n = 0; n < 3; ++n) runFree(n);
         macro1.set(m1);
         macro2.set(m2);
         macro3.set(m3);
@@ -2066,9 +1974,8 @@ struct Marram : Instrument {
         stageShown[0] = on ? voice[newest].amp.stage : 0;
         stageShown[1] = on ? voice[newest].mod.stage : 0;
         stageShown[2] = on ? voice[newest].env3.stage : 0;
-        lfoShown[0] = lfoPlace(0, l1Mode.index() == 1, on, l1Phase / 360.0);
-        lfoShown[1] = lfoPlace(1, l2Mode.index() == 1, on, l2Phase / 360.0);
-        lfoShown[2] = lfoPlace(2, l3Mode.index() == 1, on, l3Phase / 360.0);
+        for (int n = 0; n < 3; ++n)
+            lfoShown[n] = lfoPlace(n, lfoKnobs[n].mode.index() == 1, on, lfoKnobs[n].phase / 360.0);
     }
     // Where LFO n is in the two cycles the editor draws from its start phase,
     // 0..1, so its dot crosses both: a free one from its anchor and the frames
@@ -2514,6 +2421,32 @@ struct Marram : Instrument {
     int choiceOf(int code) const { return roundToInt(readParam(code, 2)); }
     double valueOf(int code) const { return readParam(code, 1); }
 
+    const Param& filterParam(int f, int field) const {
+        if (field == 0) return filterKnobs[f].type;
+        if (field == 1) return filterKnobs[f].cutoff;
+        if (field == 2) return filterKnobs[f].resonance;
+        if (field == 3) return filterKnobs[f].slope;
+        if (field == 4) return filterKnobs[f].mode;
+        if (field == 5) return filterKnobs[f].feedback;
+        if (field == 6) return filterKnobs[f].damping;
+        if (field == 7) return filterKnobs[f].vowel;
+        if (field == 8) return filterKnobs[f].shift;
+        if (field == 9) return filterKnobs[f].keytrack;
+        if (field == 10) return filterKnobs[f].env;
+        if (field == 11) return filterKnobs[f].velocity;
+        return filterKnobs[f].drive;
+    }
+
+    const Param& lfoParam(int n, int field) const {
+        if (field == 0) return lfoKnobs[n].shape;
+        if (field == 1) return lfoKnobs[n].sync;
+        if (field == 2) return lfoKnobs[n].rate;
+        if (field == 3) return lfoKnobs[n].division;
+        if (field == 4) return lfoKnobs[n].mode;
+        if (field == 5) return lfoKnobs[n].phase;
+        return lfoKnobs[n].delay;
+    }
+
     // Each control resolves to the same parameter when drawn, read and edited.
     // A code for a tab or another editor-only control has no parameter.
     const Param& parameter(int code, bool& found) const {
@@ -2550,29 +2483,8 @@ struct Marram : Instrument {
         if (code == 42) return env3Sustain;
         if (code == 43) return env3Release;
 
-        if (code == 50) return l1Shape;
-        if (code == 51) return l1Sync;
-        if (code == 52) return l1Rate;
-        if (code == 53) return l1Division;
-        if (code == 54) return l1Mode;
-        if (code == 55) return l1Phase;
-        if (code == 56) return l1Delay;
-
-        if (code == 60) return l2Shape;
-        if (code == 61) return l2Sync;
-        if (code == 62) return l2Rate;
-        if (code == 63) return l2Division;
-        if (code == 64) return l2Mode;
-        if (code == 65) return l2Phase;
-        if (code == 66) return l2Delay;
-
-        if (code == 70) return l3Shape;
-        if (code == 71) return l3Sync;
-        if (code == 72) return l3Rate;
-        if (code == 73) return l3Division;
-        if (code == 74) return l3Mode;
-        if (code == 75) return l3Phase;
-        if (code == 76) return l3Delay;
+        if (code >= 50 && code < 80 && code % 10 < 7)
+            return lfoParam(idiv(code - 50, 10), code % 10);
 
         if (code == 80) return m1;
         if (code == 81) return m2;
@@ -2659,35 +2571,8 @@ struct Marram : Instrument {
         if (code == 176) return o4To;
         if (code == 177) return o4Retrigger;
 
-        if (code == 200) return f1Type;
-        if (code == 201) return f1Cutoff;
-        if (code == 202) return f1Resonance;
-        if (code == 203) return f1Slope;
-        if (code == 204) return f1Mode;
-        if (code == 205) return f1Feedback;
-        if (code == 206) return f1Damping;
-        if (code == 207) return f1Vowel;
-        if (code == 208) return f1Shift;
-        if (code == 209) return f1Keytrack;
-
-        if (code == 210) return f1Env;
-        if (code == 211) return f1Velocity;
-        if (code == 212) return f1Drive;
-
-        if (code == 220) return f2Type;
-        if (code == 221) return f2Cutoff;
-        if (code == 222) return f2Resonance;
-        if (code == 223) return f2Slope;
-        if (code == 224) return f2Mode;
-        if (code == 225) return f2Feedback;
-        if (code == 226) return f2Damping;
-        if (code == 227) return f2Vowel;
-        if (code == 228) return f2Shift;
-        if (code == 229) return f2Keytrack;
-
-        if (code == 230) return f2Env;
-        if (code == 231) return f2Velocity;
-        if (code == 232) return f2Drive;
+        if (code >= 200 && code < 240 && (code - 200) % 20 < 13)
+            return filterParam(idiv(code - 200, 20), (code - 200) % 20);
         found = false;
         return mode;
     }
@@ -4265,9 +4150,9 @@ struct Marram : Instrument {
             .set(o2Type, "analog")
             .set(o2Fine, 7)
             .set(o2Level, -6)
-            .set(f1Cutoff, 1200)
-            .set(f1Resonance, 25)
-            .set(f1Env, 2)
+            .set(filterKnobs[0].cutoff, 1200)
+            .set(filterKnobs[0].resonance, 25)
+            .set(filterKnobs[0].env, 2)
             .set(envAttack, 1500)
             .set(envDecay, 3000)
             .set(envSustain, 30)
@@ -4276,8 +4161,8 @@ struct Marram : Instrument {
             .set(ampDecay, 1200)
             .set(ampSustain, 80)
             .set(ampRelease, 1500)
-            .set(l1Rate, 0.12)
-            .set(l1Mode, "free")
+            .set(lfoKnobs[0].rate, 0.12)
+            .set(lfoKnobs[0].mode, "free")
             .route("lfo1>filter1.cutoff", 0.6)
             .route("modwheel>filter1.cutoff", 1.5);
         p.add("Pluck Bass")
@@ -4286,10 +4171,10 @@ struct Marram : Instrument {
             .set(o2Wave, "sine")
             .set(o2Level, -2)
             .set(o2Retrigger, true)
-            .set(f1Cutoff, 600)
-            .set(f1Resonance, 30)
-            .set(f1Env, 3.5)
-            .set(f1Keytrack, 50)
+            .set(filterKnobs[0].cutoff, 600)
+            .set(filterKnobs[0].resonance, 30)
+            .set(filterKnobs[0].env, 3.5)
+            .set(filterKnobs[0].keytrack, 50)
             .set(envDecay, 250)
             .set(envSustain, 0)
             .set(envRelease, 200)
@@ -4303,17 +4188,17 @@ struct Marram : Instrument {
             .set(glide, 70)
             .set(o1Wave, "saw")
             .set(o1Retrigger, true)
-            .set(f1Cutoff, 320)
-            .set(f1Resonance, 80)
-            .set(f1Env, 3)
-            .set(f1Velocity, 1)
+            .set(filterKnobs[0].cutoff, 320)
+            .set(filterKnobs[0].resonance, 80)
+            .set(filterKnobs[0].env, 3)
+            .set(filterKnobs[0].velocity, 1)
             .set(envDecay, 220)
             .set(envSustain, 0)
-            .set(f2Type, "ladder")
-            .set(f2Cutoff, 20000)
-            .set(f2Resonance, 0)
-            .set(f2Slope, "db12")
-            .set(f2Drive, 9)
+            .set(filterKnobs[1].type, "ladder")
+            .set(filterKnobs[1].cutoff, 20000)
+            .set(filterKnobs[1].resonance, 0)
+            .set(filterKnobs[1].slope, "db12")
+            .set(filterKnobs[1].drive, 9)
             .set(ampLevel, 1.2)
             .set(ampDecay, 300)
             .set(ampSustain, 70)
@@ -4324,10 +4209,10 @@ struct Marram : Instrument {
             .set(detune, 28)
             .set(spread, 90)
             .set(o1Level, -4.5)
-            .set(f1Slope, "db12")
-            .set(f1Cutoff, 6000)
-            .set(f1Resonance, 5)
-            .set(f1Env, 1)
+            .set(filterKnobs[0].slope, "db12")
+            .set(filterKnobs[0].cutoff, 6000)
+            .set(filterKnobs[0].resonance, 5)
+            .set(filterKnobs[0].env, 1)
             .set(envDecay, 800)
             .set(envSustain, 40)
             .set(ampAttack, 5)
@@ -4339,7 +4224,7 @@ struct Marram : Instrument {
             .set(o1Wave, "sine")
             .set(o1Level, -10)
             .set(o1Retrigger, true)
-            .set(f1Type, "off")
+            .set(filterKnobs[0].type, "off")
             .set(ampAttack, 3)
             .set(ampDecay, 300)
             .set(ampSustain, 100)
@@ -4359,7 +4244,7 @@ struct Marram : Instrument {
             .set(o3Ratio, 14)
             .set(o3Level, -34)
             .set(o3Retrigger, true)
-            .set(f1Type, "off")
+            .set(filterKnobs[0].type, "off")
             .set(envFm, 100)
             .set(envAttack, 0)
             .set(envDecay, 1600)
@@ -4370,8 +4255,8 @@ struct Marram : Instrument {
             .set(ampSustain, 0)
             .set(ampRelease, 450)
             .set(ampVelocity, 70)
-            .set(l1Rate, 3.5)
-            .set(l1Mode, "free")
+            .set(lfoKnobs[0].rate, 3.5)
+            .set(lfoKnobs[0].mode, "free")
             .route("velocity>osc1.fm", 1.5)
             .route("lfo1>amp.pan", 35, "modwheel");
         p.add("Glass Bell")
@@ -4384,7 +4269,7 @@ struct Marram : Instrument {
             .set(o2Ratio, 3.5)
             .set(o2Level, -60)
             .set(o2Retrigger, true)
-            .set(f1Type, "off")
+            .set(filterKnobs[0].type, "off")
             .set(envFm, 70)
             .set(envAttack, 0)
             .set(envDecay, 2500)
@@ -4400,19 +4285,19 @@ struct Marram : Instrument {
             .set(unison, 2)
             .set(detune, 8)
             .set(spread, 30)
-            .set(f1Type, "formant")
-            .set(f1Vowel, 1.5)
-            .set(f1Keytrack, 30)
+            .set(filterKnobs[0].type, "formant")
+            .set(filterKnobs[0].vowel, 1.5)
+            .set(filterKnobs[0].keytrack, 30)
             .set(ampAttack, 30)
             .set(ampDecay, 400)
             .set(ampSustain, 85)
             .set(ampRelease, 250)
             .set(o1Level, -2)
-            .set(l1Rate, 5.5)
-            .set(l1Delay, 350)
-            .set(l2Rate, 0.3)
-            .set(l2Mode, "free")
-            .set(l2Phase, 90)
+            .set(lfoKnobs[0].rate, 5.5)
+            .set(lfoKnobs[0].delay, 350)
+            .set(lfoKnobs[1].rate, 0.3)
+            .set(lfoKnobs[1].mode, "free")
+            .set(lfoKnobs[1].phase, 90)
             .route("lfo1>voice.tune", 25)
             .route("modwheel>filter1.vowel", 2)
             .route("lfo2>filter1.vowel", 0.5);
@@ -4425,18 +4310,18 @@ struct Marram : Instrument {
             .set(o2Wave, "pulse")
             .set(o2Width, 30)
             .set(o2Level, -13)
-            .set(f1Type, "svf")
-            .set(f1Cutoff, 3500)
-            .set(f1Resonance, 10)
-            .set(f1Env, 0)
-            .set(f1Keytrack, 40)
+            .set(filterKnobs[0].type, "svf")
+            .set(filterKnobs[0].cutoff, 3500)
+            .set(filterKnobs[0].resonance, 10)
+            .set(filterKnobs[0].env, 0)
+            .set(filterKnobs[0].keytrack, 40)
             .set(ampAttack, 350)
             .set(ampDecay, 1)
             .set(ampSustain, 100)
             .set(ampRelease, 900)
             .set(o1Level, -9)
-            .set(l1Rate, 5.2)
-            .set(l1Delay, 600)
+            .set(lfoKnobs[0].rate, 5.2)
+            .set(lfoKnobs[0].delay, 600)
             .route("lfo1>voice.tune", 10)
             .route("modwheel>filter1.cutoff", 1);
         p.add("Noise Snare")
@@ -4448,10 +4333,10 @@ struct Marram : Instrument {
             .set(o2Level, -3)
             .set(o2Retrigger, true)
             .set(o2To, "direct")
-            .set(f1Type, "svf")
-            .set(f1Mode, "lowpass")
-            .set(f1Cutoff, 6000)
-            .set(f1Env, 0)
+            .set(filterKnobs[0].type, "svf")
+            .set(filterKnobs[0].mode, "lowpass")
+            .set(filterKnobs[0].cutoff, 6000)
+            .set(filterKnobs[0].env, 0)
             .set(envPitch, 12)
             .set(envAttack, 0)
             .set(envDecay, 45)
@@ -4461,28 +4346,28 @@ struct Marram : Instrument {
             .set(ampSustain, 0)
             .set(ampRelease, 120)
             .set(ampVelocity, 60)
-            .set(f2Type, "svf")
-            .set(f2Mode, "highpass")
-            .set(f2Cutoff, 350)
-            .set(f2Env, 0);
+            .set(filterKnobs[1].type, "svf")
+            .set(filterKnobs[1].mode, "highpass")
+            .set(filterKnobs[1].cutoff, 350)
+            .set(filterKnobs[1].env, 0);
         p.add("Drawbar Organ")
             .set(o1Type, "wavetable")
             .set(o1Table, "organ")
             .set(o1Position, 70)
             .set(o1Level, -12)
-            .set(f1Cutoff, 20000)
-            .set(f1Resonance, 0)
-            .set(f1Slope, "db12")
-            .set(f1Env, 0)
-            .set(f1Drive, 4)
+            .set(filterKnobs[0].cutoff, 20000)
+            .set(filterKnobs[0].resonance, 0)
+            .set(filterKnobs[0].slope, "db12")
+            .set(filterKnobs[0].env, 0)
+            .set(filterKnobs[0].drive, 4)
             .set(drift, 15)
             .set(ampAttack, 4)
             .set(ampDecay, 1)
             .set(ampSustain, 100)
             .set(ampRelease, 60)
             .set(ampVelocity, 0)
-            .set(l1Rate, 6.5)
-            .set(l1Mode, "free")
+            .set(lfoKnobs[0].rate, 6.5)
+            .set(lfoKnobs[0].mode, "free")
             .route("lfo1>amp.pan", 25)
             .route("lfo1>voice.tune", 4);
         p.add("Wobble Bass")
@@ -4493,23 +4378,23 @@ struct Marram : Instrument {
             .set(o2Wave, "sine")
             .set(o2Level, -1)
             .set(o1Level, -3)
-            .set(f1Cutoff, 180)
-            .set(f1Resonance, 45)
-            .set(f1Env, 0)
-            .set(f2Type, "ladder")
-            .set(f2Cutoff, 20000)
-            .set(f2Resonance, 0)
-            .set(f2Slope, "db12")
-            .set(f2Drive, 8)
+            .set(filterKnobs[0].cutoff, 180)
+            .set(filterKnobs[0].resonance, 45)
+            .set(filterKnobs[0].env, 0)
+            .set(filterKnobs[1].type, "ladder")
+            .set(filterKnobs[1].cutoff, 20000)
+            .set(filterKnobs[1].resonance, 0)
+            .set(filterKnobs[1].slope, "db12")
+            .set(filterKnobs[1].drive, 8)
             .set(ampLevel, 1)
             .set(ampDecay, 1)
             .set(ampSustain, 100)
             .set(ampRelease, 80)
-            .set(l1Sync, true)
-            .set(l1Division, "n1_8")
-            .set(l1Mode, "free")
-            .set(l1Shape, "triangle")
-            .set(l1Phase, 270)
+            .set(lfoKnobs[0].sync, true)
+            .set(lfoKnobs[0].division, "n1_8")
+            .set(lfoKnobs[0].mode, "free")
+            .set(lfoKnobs[0].shape, "triangle")
+            .set(lfoKnobs[0].phase, 270)
             .route("lfo1>filter1.cutoff", 2.5)
             .route("modwheel>lfo1.rate", 4);
         p.add("Sync Lead")
@@ -4518,15 +4403,15 @@ struct Marram : Instrument {
             .set(o2Sync, true)
             .set(o2Coarse, 7)
             .set(o2Level, -4)
-            .set(f1Cutoff, 5000)
-            .set(f1Resonance, 15)
-            .set(f1Env, 0)
+            .set(filterKnobs[0].cutoff, 5000)
+            .set(filterKnobs[0].resonance, 15)
+            .set(filterKnobs[0].env, 0)
             .set(env3Attack, 0)
             .set(env3Decay, 700)
             .set(env3Sustain, 25)
             .set(env3Release, 300)
-            .set(l1Rate, 5.5)
-            .set(l1Delay, 250)
+            .set(lfoKnobs[0].rate, 5.5)
+            .set(lfoKnobs[0].delay, 250)
             .set(ampAttack, 3)
             .set(ampDecay, 400)
             .set(ampSustain, 85)
@@ -4542,9 +4427,9 @@ struct Marram : Instrument {
             .set(o2Width, 50)
             .set(o2Fine, 6)
             .set(o2Level, -9)
-            .set(f1Cutoff, 2400)
-            .set(f1Resonance, 15)
-            .set(f1Env, 0.5)
+            .set(filterKnobs[0].cutoff, 2400)
+            .set(filterKnobs[0].resonance, 15)
+            .set(filterKnobs[0].env, 0.5)
             .set(envAttack, 1200)
             .set(envDecay, 2000)
             .set(envSustain, 50)
@@ -4552,9 +4437,9 @@ struct Marram : Instrument {
             .set(ampDecay, 1000)
             .set(ampSustain, 85)
             .set(ampRelease, 1400)
-            .set(l1Rate, 0.4)
-            .set(l2Rate, 0.53)
-            .set(l2Phase, 90)
+            .set(lfoKnobs[0].rate, 0.4)
+            .set(lfoKnobs[1].rate, 0.53)
+            .set(lfoKnobs[1].phase, 90)
             .route("lfo1>osc1.width", 38)
             .route("lfo2>osc2.width", 38)
             .route("velocity>filter1.cutoff", 1);
@@ -4565,14 +4450,14 @@ struct Marram : Instrument {
             .set(unison, 3)
             .set(detune, 10)
             .set(spread, 70)
-            .set(f1Cutoff, 6000)
-            .set(f1Env, 0)
+            .set(filterKnobs[0].cutoff, 6000)
+            .set(filterKnobs[0].env, 0)
             .set(env3Attack, 2500)
             .set(env3Decay, 3000)
             .set(env3Sustain, 40)
             .set(env3Release, 1500)
-            .set(l1Rate, 0.25)
-            .set(l1Shape, "drift")
+            .set(lfoKnobs[0].rate, 0.25)
+            .set(lfoKnobs[0].shape, "drift")
             .set(ampAttack, 200)
             .set(ampDecay, 1000)
             .set(ampSustain, 85)

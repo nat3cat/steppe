@@ -5,12 +5,28 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <string_view>
 
 #include "supple/script_native.h"
 
 namespace supple::script::test_marram {
 #include "../../marram/script/marram.cpp"
 }
+
+namespace {
+// Sets the parameter a host shows by this name.
+void set(supple::script::test_marram::Marram& plugin, const supple::script::detail::Code& code,
+         std::string_view name, double value) {
+    for (const auto& spec : code.params())
+        if (spec.name == name) {
+            auto* at = reinterpret_cast<unsigned char*>(&plugin) + spec.offset;
+            supple::script::detail::ParamBinding::setValue(
+                *reinterpret_cast<supple::script::Param*>(at), value, true);
+            return;
+        }
+    FAIL("no parameter is named " << name);
+}
+}  // namespace
 
 TEST_CASE("Marram's ladder follows four serial trapezoidal poles while the cutoff moves") {
     namespace M = supple::script::test_marram;
@@ -62,7 +78,7 @@ TEST_CASE("Marram free LFOs do not depend on the block partition") {
                 *param, spec.unit == D::ParamModel::Unit::Percent ? spec.def * 0.01 : spec.def,
                 true);
         }
-        D::ParamBinding::setValue(p->l1Mode, 1, true);
+        set(*p, code, "LFO 1 Mode", 1);
         p->prepare();
         p->update();
         return p;
@@ -86,15 +102,12 @@ TEST_CASE("Marram free LFOs do not depend on the block partition") {
         }
     };
     for (double hz : {0.12, 3.5, 0.3, 5.5}) {
-        D::ParamBinding::setValue(a->l1Rate, hz, true);
-        D::ParamBinding::setValue(b->l1Rate, hz, true);
+        set(*a, code, "LFO 1 Rate", hz);
+        set(*b, code, "LFO 1 Rate", hz);
         for (int step = 0; step < 4; ++step) {
             process(*a, 1);
             process(*b, 511);
-            const auto value = [](T& p) {
-                return p.lfo(p.voice[0], 0, 0, 0, p.l1Shape, p.l1Sync, p.l1Rate, p.l1Division,
-                             p.l1Mode, p.l1Phase, p.l1Delay);
-            };
+            const auto value = [](T& p) { return p.lfo(p.voice[0], 0, 0, 0); };
             CHECK(value(*a) == value(*b));
         }
     }
@@ -117,9 +130,9 @@ TEST_CASE("Marram transport sync follows jumps and preserves tempo-change phase"
         D::ParamBinding::setValue(
             *param, spec.unit == D::ParamModel::Unit::Percent ? spec.def * 0.01 : spec.def, true);
     }
-    D::ParamBinding::setValue(p->l1Mode, 1, true);
-    D::ParamBinding::setValue(p->l1Sync, 1, true);
-    D::ParamBinding::setValue(p->l1Shape, 2, true);  // saw up: phase * 2 - 1
+    set(*p, code, "LFO 1 Mode", 1);
+    set(*p, code, "LFO 1 Sync", 1);
+    set(*p, code, "LFO 1 Shape", 2);  // saw up: phase * 2 - 1
     p->prepare();
     p->update();
     std::array<double, 512> left{}, right{};
@@ -140,10 +153,7 @@ TEST_CASE("Marram transport sync follows jumps and preserves tempo-change phase"
         io.frames = frames;
         p->process(io);
     };
-    const auto value = [&] {
-        return p->lfo(p->voice[0], 0, 0, 0, p->l1Shape, p->l1Sync, p->l1Rate, p->l1Division,
-                      p->l1Mode, p->l1Phase, p->l1Delay);
-    };
+    const auto value = [&] { return p->lfo(p->voice[0], 0, 0, 0); };
     process(0);
     CHECK(value() == -0.75);
     // Exact whole frames, with host beat rounding below the seek tolerance.
@@ -170,7 +180,7 @@ TEST_CASE("Marram transport sync follows jumps and preserves tempo-change phase"
     io.transport.beats = 0.1;  // loop back
     process(0);
     CHECK(value() == doctest::Approx(-0.8));
-    D::ParamBinding::setValue(p->l1Division, 3, true);  // eighth notes
+    set(*p, code, "LFO 1 Division", 3);  // eighth notes
     io.transport.beats += 5e-10;
     process(0);
     CHECK(value() == 0.1 / 0.5 * 2.0 - 1.0);
