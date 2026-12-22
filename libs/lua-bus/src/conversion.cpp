@@ -11,6 +11,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -79,32 +80,43 @@ Node child(const Node& parent, const json::Value* schema) {
     return {schema, parent.root, parent.scope};
 }
 
-// The kind of a Lua value at `index` as the schema sees it: a table is an
-// object unless the schema names an array (or a sequence with no schema).
-Kind kindOf(lua_State* L, int index, const Node& at) {
-    const Node node = resolve(at);
-    const json::Value* s = node.schema;
-    if (s && s->isObject()) {
-        if (const auto* choices = s->find("oneOf"); choices && choices->isArray()) {
-            // Prefer the alternative matching the value (a reference is an ID
-            // string or a selector object).
-            const Kind table = lua_istable(L, index) ? Kind::Object : Kind::Any;
-            for (const auto& alternative : choices->asArray()) {
-                const json::Value* alt = resolve(child(node, &alternative)).schema;
-                const auto* type = alt && alt->isObject() ? alt->find("type") : nullptr;
-                Kind kind = type ? kindFromType(*type) : Kind::Any;
-                if (table == Kind::Object && kind == Kind::Object) return Kind::Object;
-                if (table == Kind::Object && kind == Kind::Array) return Kind::Array;
-            }
-            return table;
-        }
-        if (const auto* type = s->find("type")) return kindFromType(*type);
-        if (s->find("anyOf")) return lua_istable(L, index) ? Kind::Object : Kind::Any;
+// What the schema makes of the table at `index`, and the schema of its contents.
+struct TableShape {
+    Kind kind;
+    Node node;
+};
+
+// Among alternatives, a non-empty sequence is the array one and any other
+// table the object one. With several of that kind the schema says nothing about the contents.
+TableShape shapeAmong(lua_State* L, int index, const Node& node, const json::Value& choices) {
+    std::optional<Node> found[2];  // object, array
+    bool several[2] = {false, false};
+    for (const auto& choice : choices.asArray()) {
+        const Node alternative = resolve(child(node, &choice));
+        const auto* type = alternative.schema && alternative.schema->isObject()
+                               ? alternative.schema->find("type")
+                               : nullptr;
+        const Kind kind = type ? kindFromType(*type) : Kind::Any;
+        if (kind != Kind::Object && kind != Kind::Array) continue;
+        const int k = kind == Kind::Array;
+        if (found[k]) several[k] = true;
+        found[k] = alternative;
     }
-    if (!lua_istable(L, index)) return Kind::Any;
-    // No schema, or a schema that says nothing about the type: a non-empty
-    // sequence is an array, anything else is an object.
-    return lua_rawlen(L, index) > 0 ? Kind::Array : Kind::Object;
+    const int k = found[1] && (!found[0] || lua_rawlen(L, index) > 0);
+    return {k ? Kind::Array : Kind::Object,
+            found[k] && !several[k] ? *found[k] : child(node, nullptr)};
+}
+
+TableShape shapeOf(lua_State* L, int index, const Node& at) {
+    const Node node = resolve(at);
+    if (const json::Value* s = node.schema; s && s->isObject()) {
+        for (const char* key : {"oneOf", "anyOf"})
+            if (const auto* choices = s->find(key); choices && choices->isArray())
+                return shapeAmong(L, index, node, *choices);
+        if (const auto* type = s->find("type")) return {kindFromType(*type), node};
+    }
+    // No schema, or a schema that says nothing about the type.
+    return {lua_rawlen(L, index) > 0 ? Kind::Array : Kind::Object, node};
 }
 
 // Every key is an integer in 1..len (a Lua sequence) with no holes.
@@ -216,7 +228,7 @@ Result<json::Value> valueToJson(lua_State* L, int index, const Node& schema,
 Result<json::Value> tableToJson(lua_State* L, int index, const Node& schema,
                                 const std::string& path, int depth, Budget& budget) {
     const int table = lua_absindex(L, index);
-    const Kind kind = kindOf(L, table, schema);
+    const auto [kind, contents] = shapeOf(L, table, schema);
     const std::size_t length = lua_rawlen(L, table);
     if (kind == Kind::Array) {
         if (!sequenceOnly(L, table, length))
@@ -224,7 +236,7 @@ Result<json::Value> tableToJson(lua_State* L, int index, const Node& schema,
                          "expected a sequence for " + (path.empty() ? "arguments" : path), path,
                          "use {value, value, ...} (a table with string keys is an object)");
         json::Value out = json::Value::array();
-        const Node items = itemSchema(schema);
+        const Node items = itemSchema(contents);
         for (std::size_t i = 1; i <= length; ++i) {
             lua_rawgeti(L, table, static_cast<lua_Integer>(i));
             auto item =
@@ -263,7 +275,7 @@ Result<json::Value> tableToJson(lua_State* L, int index, const Node& schema,
             return fail(
                 Error("script.table", "an object key is not valid UTF-8", path, "use text keys"));
         if (auto taken = budget.take(0, key.size(), path); !taken) return fail(taken.error());
-        const Node member = memberSchema(schema, key);
+        const Node member = memberSchema(contents, key);
         auto value = valueToJson(L, -1, member, json::pointerJoin(path, key), depth + 1, budget);
         if (!value) return fail(value.error());
         lua_pop(L, 1);

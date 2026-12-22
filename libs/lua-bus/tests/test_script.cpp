@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "supple/lua/script.h"
+#include "supple/product.h"
 #include "toy_host.h"
 
 using namespace supple;
@@ -656,6 +657,62 @@ TEST_CASE("named arrays resolve JSON pointer refs and preserve an empty Lua arra
     // Empty result tables have no schema on the return boundary; the command
     // succeeds only if the argument converted as the named array.
     CHECK(cmd::luaStubs(registry).find("values integer[]") != std::string::npos);
+}
+
+TEST_CASE("a table takes the array or the object alternative that fits it") {
+    // track.set's record_input is [channel, ...] or null.
+    struct Args {
+        std::optional<json::Value> value;
+    };
+    const auto echo = [](const char* choices) {
+        const auto shape = schema::Schema<std::optional<json::Value>>(
+            "choice",
+            [](const json::Value& v, std::optional<json::Value>& out, schema::DecodeCtx&,
+               const std::string&) {
+                out = v;
+                return true;
+            },
+            [](const std::optional<json::Value>& v) { return v.value_or(json::Value()); },
+            obj(choices));
+        cmd::Command<Args, json::Value> c("test.choice", cmd::Kind::Query, cmd::Exposure::Internal);
+        c.args = schema::object<Args>("choice_args").field("value", &Args::value, shape).build();
+        c.run = [](const Args& a, cmd::Context&) -> Result<json::Value> {
+            return json::Value(json::writeCompact(*a.value));
+        };
+        return c;
+    };
+    const auto sent = [&](const char* choices, const std::string& value) {
+        cmd::Registry registry;
+        registry.add(echo(choices));
+        ToyHost host;
+        cmd::Dispatcher bus(registry, host);
+        Script script(&registry, &bus);
+        return requireValue(script.run("return q.test.choice{value=" + value + "}"))
+            .result.asString();
+    };
+    const char* channels =
+        R"({"anyOf":[{"type":"array","items":{"type":"integer"}},{"type":"null"}]})";
+    CHECK(sent(channels, "{1, 2}") == "[1,2]");
+    CHECK(sent(channels, "{}") == "[]");
+    CHECK(sent(channels, "q.null") == "null");
+    const char* either = R"({"oneOf":[
+        {"type":"object","properties":{"list":{"type":"array"}}},{"type":"array"}]})";
+    CHECK(sent(either, "{3}") == "[3]");
+    CHECK(sent(either, "{list={}}") == R"({"list":[]})");
+    CHECK(sent(either, "{}") == "{}");
+}
+
+TEST_CASE("LuaLS stubs reach nested namespaces from their parents") {
+    cmd::Registry registry;
+    cmd::Command<cmd::NoArgs, cmd::Empty> c("fx.param.learn.set", cmd::Kind::Edit,
+                                            cmd::Exposure::Internal);
+    c.run = [](const cmd::NoArgs&, cmd::Context&) -> Result<cmd::Empty> { return cmd::Empty{}; };
+    registry.add(std::move(c));
+    const auto stubs = cmd::luaStubs(registry);
+    const std::string root = "---@class " + std::string(product::kName);
+    CHECK(stubs.find(root + ".fx\n---@field param ") != std::string::npos);
+    CHECK(stubs.find(root + ".fx.param\n---@field learn ") != std::string::npos);
+    CHECK(stubs.find(root + ".fx.param.learn\n---@field set ") != std::string::npos);
 }
 
 TEST_CASE("sandbox refuses finalizers before installation, including under an instruction cap") {
