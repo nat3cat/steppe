@@ -643,7 +643,7 @@ Status install(EngineApp& host, Transfer& work) {
     }
     // Scan just once for the whole band. Explicit plug-in overrides
     // (including a disabled player) remain in force.
-    auto plugins = host.plugins(true);
+    auto plugins = host.plugins(host::Rescan::Changed);
     if (!plugins) return plugins.error();
     std::vector<Id> restart;
     for (const auto& [key, row] : work.rows) {

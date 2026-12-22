@@ -116,7 +116,7 @@ TEST_CASE("supervised scan isolates entry crashes/hangs and caches results until
     CHECK(hung->empty());
     REQUIRE(report.failures.size() == 1);
     CHECK(report.failures[0].reason.code == "host.scan.timeout");
-    CHECK(report.failures[0].reason.hint == "repair/reinstall the module to retry its scan");
+    CHECK(report.failures[0].reason.hint == "rescan to try it again, or repair or reinstall it");
     CHECK(report.failures[0].reason.message == "plugin scanner timed out after 2000 ms");
     CHECK_FALSE(report.failures[0].cached);
     CHECK(report.cachedModules == 0);
@@ -142,6 +142,15 @@ TEST_CASE("supervised scan isolates entry crashes/hangs and caches results until
     CHECK(report.failures[1].cached);
     CHECK(fixture.calls() == base);
     fixture.options.bridgeExecutable = BRIDGE_PATH;
+    // A rescan someone asked for tries what failed again, and only that.
+    fixture.options.retryFailed = true;
+    REQUIRE(scan(goodAndCrash, fixture.options, &report));
+    fixture.options.retryFailed = false;
+    CHECK(report.cachedModules == 1);
+    REQUIRE(report.failures.size() == 1);
+    CHECK_FALSE(report.failures[0].cached);
+    CHECK(callsOf(fixture.calls(), 0) == 1);
+    CHECK(callsOf(fixture.calls(), 1) == 2);
     for (const auto& path : paths) touch(path);
     auto third = scan(goodAndCrash, fixture.options, &report);
     REQUIRE(third);
@@ -153,7 +162,7 @@ TEST_CASE("supervised scan isolates entry crashes/hangs and caches results until
     CHECK(report.cachedModules == 0);
     const auto again = fixture.calls();
     CHECK(callsOf(again, 0) == 2);
-    CHECK(callsOf(again, 1) == 2);
+    CHECK(callsOf(again, 1) == 3);
     CHECK(callsOf(again, 2) >= callsOf(base, 2));
     CHECK(callsOf(again, 2) <= callsOf(base, 2) + 1);
     CHECK(fdCount() == beforeFds);

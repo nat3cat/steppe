@@ -2359,13 +2359,21 @@ TEST_CASE(
     auto second = run(bus, "plugin.scan", "{}");
     CHECK(second["plugins"].size() == 0);
     CHECK(second["scan"]["warnings"].asArray()[0]["code"] == "host.scan.unsupervised");
-    CHECK(second["scan"]["failures"].asArray()[0]["cached"].asBool());
-    CHECK(second["scan"]["cached_modules"].asInt() == 1);
+    // A rescan tries the plug-in again; only another start believes the cache.
+    CHECK_FALSE(second["scan"]["failures"].asArray()[0]["cached"].asBool());
+    CHECK(second["scan"]["cached_modules"].asInt() == 0);
     const std::vector<fs::path> empty;
     REQUIRE(host::scan(empty));
     auto retained = run(bus, "plugin.list", R"({"filter":"nothing"})");
     CHECK(retained["scan"] == second["scan"]);
     CHECK(retained["scan"]["warnings"].isArray());
+    options.workdir = dir.path / "another start";
+    REQUIRE(fs::create_directories(options.workdir));
+    auto again = createApp(options);
+    cmd::Dispatcher againBus(registry, *again);
+    auto listed = run(againBus, "plugin.list", "{}");
+    CHECK(listed["scan"]["failures"].asArray()[0]["cached"].asBool());
+    CHECK(listed["scan"]["cached_modules"].asInt() == 1);
 }
 
 TEST_CASE_FIXTURE(Commands, "MIDI selections apply each original note once") {

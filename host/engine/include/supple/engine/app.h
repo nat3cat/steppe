@@ -485,7 +485,7 @@ class EngineApp : public cmd::Host {
 
     // --- plugins ----------------------------------------------------------------
     const host::ScanReport& pluginScanReport() const { return scanReport_; }
-    Result<std::span<const host::PluginInfo>> plugins(bool rescan = false);
+    Result<std::span<const host::PluginInfo>> plugins(host::Rescan rescan = host::Rescan::No);
     // The catalogue as it stands, never a scan: empty before the first one.
     std::span<const host::PluginInfo> knownPlugins() const {
         return catalogue_ ? std::span<const host::PluginInfo>(*catalogue_)

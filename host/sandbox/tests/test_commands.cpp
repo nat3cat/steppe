@@ -495,13 +495,20 @@ TEST_CASE("sandbox plugin list exposes cached failures even for an empty catalog
     host::setBridgeExecutable(root.path / "missing-bridge");
     auto second = requireValue(bus.execute({"plugin.list", j(R"({"rescan":true})"), kTest}));
     CHECK(second["scan"]["warnings"].asArray()[0]["code"] == "host.scan.unsupervised");
-    CHECK(second["scan"]["failures"].asArray()[0]["cached"].asBool());
-    CHECK(second["scan"]["cached_modules"].asInt() == 1);
+    // A rescan tries the plug-in again; only another start believes the cache.
+    CHECK_FALSE(second["scan"]["failures"].asArray()[0]["cached"].asBool());
+    CHECK(second["scan"]["cached_modules"].asInt() == 0);
     const std::vector<fs::path> empty;
     REQUIRE(host::scan(empty));
     auto retained = requireValue(bus.execute({"plugin.list", j("{}"), kTest}));
     CHECK(retained["scan"] == second["scan"]);
     CHECK(retained["scan"]["warnings"].isArray());
+    options.workdir = root.path / "another start";
+    SandboxHost againHost(requireValue(Session::open(options)));
+    cmd::Dispatcher againBus(registry, againHost);
+    auto listed = requireValue(againBus.execute({"plugin.list", j("{}"), kTest}));
+    CHECK(listed["scan"]["failures"].asArray()[0]["cached"].asBool());
+    CHECK(listed["scan"]["cached_modules"].asInt() == 1);
 }
 
 TEST_CASE("plugin queries report missing current values as contract errors") {

@@ -24,7 +24,7 @@ struct Host {
           settings(render),
           identity(app.options().identity),
           findPlugin([&app](std::string_view id) { return app.findPlugin(id); }),
-          rescan([&app] { return app.plugins(true); }) {}
+          rescan([&app] { return app.plugins(host::Rescan::Changed); }) {}
 
     std::filesystem::path scriptDir, outputDir;
     sandbox::RenderSettings settings;

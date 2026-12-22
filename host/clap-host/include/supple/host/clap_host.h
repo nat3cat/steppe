@@ -61,15 +61,20 @@ struct PluginInfo {
 
 // Scans files or directories (recursively) for .clap binaries and .vst3 bundles.
 // Third-party modules run in one supervised bridge child per module (ADR-0013).
-// Successful and failed scans are cached until the module changes.
+// Its outcome is cached until the module changes; Rescan::Failed tries a failed one again.
 Result<std::vector<PluginInfo>> scan(std::span<const std::filesystem::path> dirsOrFiles);
+// What the owner of a catalogue wants read again: nothing it knows already, the
+// modules that changed since, or those and the ones whose last scan failed (what
+// a person asking for a rescan means; a slow first load is no reason to stay hidden).
+enum class Rescan { No, Changed, Failed };
 struct ScanOptions {
-    int timeoutMs = 5000;
+    int timeoutMs = 20000;
     std::size_t maxOutputBytes = 1u << 20;
     // Empty uses XDG_CACHE_HOME (or HOME/.cache), with the product slug.
     std::filesystem::path cacheDirectory;
     // Empty discovers the configured/build/installed bridge.
     std::filesystem::path bridgeExecutable;
+    bool retryFailed = false;  // scan again what the cache says failed
     // Test-only: bypass supervision and the cache, like trusted stock modules.
     bool forceInProcess = false;
     // Supervise every module, stock ones too, and refuse when the scanner is

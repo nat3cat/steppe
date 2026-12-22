@@ -121,9 +121,9 @@ void registerPluginCommands(cmd::Registry& registry) {
         Command<ScanArgs, PluginList> c("plugin.scan", Kind::Action);
         c.summary = "Rescan configured plugin paths and return the available plugins.";
         c.description =
-            "wait: false scans in the background (every module through the supervised "
-            "scanner) and returns at once with the current list (empty before the first "
-            "scan) and the scan's job; the "
+            "Reads new and changed plug-ins, and tries those that failed again. wait: false "
+            "scans in the background (every module in its own process) and returns at once "
+            "with the current list (empty before the first scan) and the scan's job; the "
             "catalogue changes when the job is done. A background scan already running is "
             "returned instead of a second one.";
         c.tags = {"plugin"};
@@ -153,6 +153,7 @@ void registerPluginCommands(cmd::Registry& registry) {
                         host::ScanReport report;
                         host::ScanOptions options;
                         options.superviseAll = true;  // nothing loads in this thread
+                        options.retryFailed = true;
                         auto found = host::scan(paths, options, &report);
                         if (!found) {
                             (void)jobs.fail(id, std::move(found).error());
@@ -172,7 +173,7 @@ void registerPluginCommands(cmd::Registry& registry) {
                 job = running;
             }
             if (wait)
-                if (auto scanned = engine.plugins(true); !scanned)
+                if (auto scanned = engine.plugins(host::Rescan::Failed); !scanned)
                     return std::move(scanned).error();
             auto out = pluginList(Listing::Scan, engine.knownPlugins(), engine.pluginScanReport());
             out.job = std::move(job);

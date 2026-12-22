@@ -244,7 +244,7 @@ Result<std::vector<PluginInfo>> supervise(const fs::path& executable, const fs::
             return Error(
                 "host.scan.timeout",
                 "plugin scanner timed out after " + std::to_string(options.timeoutMs) + " ms",
-                "/path", "repair/reinstall the module to retry its scan");
+                "/path", "rescan to try it again, or repair or reinstall it");
         if (error.code == "child.output_limit")
             return Error("host.scan.output_limit",
                          "plugin scanner output exceeds " + std::to_string(options.maxOutputBytes) +
@@ -263,7 +263,7 @@ Result<std::vector<PluginInfo>> supervise(const fs::path& executable, const fs::
         return Error(
             "host.scan.crashed",
             "plugin scanner crashed with " + std::string(cause) + std::to_string(output->exitCode),
-            "/path", "repair/reinstall the module to retry its scan");
+            "/path", "rescan to try it again, or repair or reinstall it");
     }
     auto parsed = json::parse(output->text, {.maxDepth = 32, .maxBytes = options.maxOutputBytes});
     if (!parsed) return invalidOutput();
@@ -425,7 +425,8 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
         auto outcome = [&]() -> Result<std::vector<PluginInfo>> {
             if (cached) {
                 auto parsed = parseScanReply(*cached, canonical, module.extension() == ".vst3");
-                if (parsed || (cached->find("error") && scanReply(parsed) == *cached)) {
+                if (parsed || (!options.retryFailed && cached->find("error") &&
+                               scanReply(parsed) == *cached)) {
                     cacheHit = true;
                     if (parsed)
                         for (auto& info : *parsed) info.path = module;

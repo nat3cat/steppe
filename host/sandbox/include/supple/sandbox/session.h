@@ -113,8 +113,8 @@ class Session {
     }
 
     // --- plugins ---------------------------------------------------------------
-    // The scanned catalogue (scanned on first use; `rescan` forces it).
-    Result<std::span<const host::PluginInfo>> plugins(bool rescan = false);
+    // The scanned catalogue (scanned on first use).
+    Result<std::span<const host::PluginInfo>> plugins(host::Rescan rescan = host::Rescan::No);
     const host::ScanReport& pluginScanReport() const { return scanReport_; }
     // Resolves a plugin id (exact, then case-insensitive) or a .clap path.
     // Error "sandbox.unknown_plugin" with the closest ids in the hint.

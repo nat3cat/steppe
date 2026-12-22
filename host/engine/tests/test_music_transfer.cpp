@@ -1008,7 +1008,7 @@ TEST_CASE("music transfer: a ready plan identifies other plug-ins and missing de
     k.file("project.open", song);
     // Script Player without installed scripts lists nothing. The absence
     // of a catalogue must not be interpreted as a clean bill of health.
-    REQUIRE(k.app->plugins(true));
+    REQUIRE(k.app->plugins(host::Rescan::Changed));
     auto unknown = k.run("music.bring");
     CHECK(unknown["catalogue_empty"] == true);
     REQUIRE(unknown["other_plugins"].size() == 1);

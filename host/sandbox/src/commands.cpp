@@ -405,10 +405,11 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
     // plugin.list
     {
         Command<PluginListArgs, PluginList> c("plugin.list", Kind::Query, Exposure::McpTool);
-        c.summary = "List the CLAP plugins the sandbox can load.";
+        c.summary = "List the CLAP and VST3 plugins the sandbox can load.";
         c.description =
-            "Scans the plugin path once (rescan: true to scan again). filter matches the id or "
-            "name, case-insensitively. Load one with plugin.load.";
+            "Scans the plugin path once. rescan: true reads new and changed plugins, and tries "
+            "those that failed again. filter matches the id or name, case-insensitively. Load "
+            "one with plugin.load.";
         c.tags = {"plugin"};
         c.args = schema::object<PluginListArgs>("plugin_list_args")
                      .field("filter", &PluginListArgs::filter,
@@ -420,7 +421,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         c.examples = {{"List everything", obj("{}"),
                        obj(R"({"plugins": "<any>", "scan": "<any>"})"), "empty"}};
         c.run = [](const PluginListArgs& a, Context& ctx) -> Result<PluginList> {
-            auto list = S(ctx).plugins(a.rescan);
+            auto list = S(ctx).plugins(a.rescan ? host::Rescan::Failed : host::Rescan::No);
             if (!list) return std::move(list).error();
             return pluginList(Listing::Sandbox, *list, S(ctx).pluginScanReport(),
                               a.filter.value_or(""));

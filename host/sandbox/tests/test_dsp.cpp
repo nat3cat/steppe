@@ -742,7 +742,7 @@ TEST_CASE("dsp.export makes a plugin that plays its version of the script, and n
     write(library, "boost", boost(12));
     write(library, "other", script("Other", "com.example.other", "    void process(Block& io) {}"));
     Host anywhere = open("anywhere", output);
-    auto listed = requireValue(anywhere.host->session().plugins(true));
+    auto listed = requireValue(anywhere.host->session().plugins(host::Rescan::Changed));
     REQUIRE(listed.size() == 1);
     CHECK(listed.front().id == "com.example.boost");
     CHECK(gainDb(anywhere) == doctest::Approx(6.0).epsilon(0.002));

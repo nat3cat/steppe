@@ -937,7 +937,10 @@ contains `{module, reason: {code, message, path, hint, details?}, cached}`
 (nested `details` encoded via `cmd::encodeError`), `scan.warnings` carries
 structured errors and `scan.cached_modules` counts reused module results.
 The report belongs to this catalogue and survives unrelated host scans;
-`rescan: true` replaces both the catalogue and its report.
+`rescan: true` replaces both the catalogue and its report. `rescan` and the
+engine's `plugin.scan` also run a module again whose cached outcome is a failure
+(`ScanOptions::retryFailed`), so a slow first load past the 20 s limit does not
+hide a plug-in until its file changes; the rescan after a script build does not.
 
 ## Headless platform roots (2026-10-14, ADR-0035)
 
