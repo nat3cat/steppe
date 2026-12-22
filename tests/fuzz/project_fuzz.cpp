@@ -2,11 +2,13 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/engine/app.h>
 #include <supple/engine/edit_history.h>
+#include <supple/json/json.h>
 #include <supple/model/project_file.h>
 #include <supple/model/schemas.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -16,6 +18,28 @@ namespace model = supple::model;
 // The rule project.open applies to every saved step.
 supple::Status replayable(const model::Invocation& step) {
     return supple::engine::EditHistory::replayable(supple::engine::engineCommands(), step);
+}
+
+// A saved project without its branches' id counters. Opening may raise those: a version that a
+// branch shares with main's head carries main's.
+std::string withoutCounters(const std::string& text) {
+    auto doc = supple::json::parse(text);
+    if (!doc) __builtin_trap();
+    if (doc->find("branches"))
+        for (auto& ref : (*doc)["branches"]["refs"].asObject())
+            ref.value.asObject().erase("next_ids");
+    return supple::json::writeCanonical(*doc);
+}
+
+// Saving what was opened from `text` gives `text` again, or does from the second time on.
+void checkSavesAlike(const std::string& text) {
+    const auto again = model::parseProjectFile(text, nullptr, replayable);
+    if (!again || again->branchesDropped) __builtin_trap();
+    const std::string saved = model::serializeProjectFile(again->store, true);
+    if (saved == text) return;
+    if (withoutCounters(saved) != withoutCounters(text)) __builtin_trap();
+    const auto third = model::parseProjectFile(saved, nullptr, replayable);
+    if (!third || model::serializeProjectFile(third->store, true) != saved) __builtin_trap();
 }
 
 void checkHead(const model::VersionStore& store) {
@@ -34,10 +58,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     model::VersionStore& store = opened->store;
     for (const auto& branch : store.branches())
         if (!model::checkInvariants(*store.head(branch))) __builtin_trap();
-    const std::string text = model::serializeProjectFile(store, true);
-    auto again = model::parseProjectFile(text, nullptr, replayable);
-    if (!again || again->branchesDropped || model::serializeProjectFile(again->store, true) != text)
-        __builtin_trap();
+    checkSavesAlike(model::serializeProjectFile(store, true));
 
     // Every branch: all the way down and back up. Each step lands on a saved
     // version (a walk off the branch would trap in at() or here).
