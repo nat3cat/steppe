@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Studio-independent sample bindings for generated instruments (ADR-0137).
+// Studio-independent sample bindings for generated instruments (ADR-0128).
 #pragma once
 
 #include <supple/base/result.h>

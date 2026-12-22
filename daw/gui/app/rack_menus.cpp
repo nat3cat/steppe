@@ -249,7 +249,7 @@ void RackWindow::addPluginItems(std::vector<ui::MenuItem>& items, model::Id modu
                                  if (auto r = editVoice(fx); !r) report(r.error());
                              },
                          .enabled = one});
-    // An instrument's per_voice switch (music-rack-voices.md): each held note
+    // An instrument's per_voice switch (music-racks.md#play-a-voice-note-by-note): each held note
     // follows its own pitch, pressure and knob cables. A generated voice is an
     // instrument whether or not the scan lists its plug-in.
     const auto* shown = moduleShown(module);

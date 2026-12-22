@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// Shared numerical kernels (docs/specs/numerical-kernels.md). Parity cases
+// Shared numerical kernels (docs/specs/music-components.md#shared-numerical-code). Parity cases
 // keep a verbatim copy of each formula as its caller wrote it before moving
 // to supple::dsp::kernel, and require bit-identical results on this platform.
 // Contract cases check the measurable properties the spec promises.

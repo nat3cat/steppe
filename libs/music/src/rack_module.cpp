@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A module() export written as an ordinary custom rack module
-// (docs/specs/music-module-export.md). The body is the component's verified
+// (docs/specs/music-components.md#exported-modules). The body is the component's verified
 // instructions printed by Component::writeBody with generated names, as the
 // live instrument prints them; each of the module's 16 channels keeps its
 // own copy of the component's state and delay lanes.

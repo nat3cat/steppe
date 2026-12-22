@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Music code components exported as rack modules
-// (docs/specs/music-module-export.md): the generated source compiles with
+// (docs/specs/music-components.md#exported-modules): the generated source compiles with
 // the module compiler, each channel runs the component with its own state
 // and delay lanes, and music.module installs it in the library as
 // module.write would. Evaluating a program never installs anything.

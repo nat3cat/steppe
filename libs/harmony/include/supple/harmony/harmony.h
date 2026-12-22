@@ -98,7 +98,7 @@ struct Place {
     std::optional<Chord> chord;
 };
 
-// The tones of a chord, each named by its degree (specs/harmony.md §3.1).
+// The tones of a chord, each named by its degree (specs/harmony.md#spelling-a-pitch).
 struct ChordTone {
     int interval = 0;         // semitones above the root, as the quality table has it
     std::string_view degree;  // "1" "b3" "5" "b7" "9" "#5" "bb7"; "bass" for a slash bass
@@ -113,8 +113,8 @@ struct ChordTone {
 // does not know.
 std::vector<ChordTone> chordTones(const Chord& chord);
 
-// The name of a pitch class (0..11) or a MIDI pitch (with its octave, C4 = 60) at a place, by
-// the rule in specs/harmony.md §3: a slash bass as written, a chord tone by its degree, a note
+// The name of a pitch class (0..11) or a MIDI pitch (with its octave, C4 = 60) at a place
+// (harmony.md#spelling-a-pitch): a slash bass as written, a chord tone by its degree, a note
 // of the key's scale by the key, any other note by its step above the chord's root, else the
 // key's direction table, or the notation's default table with no key:
 // `C C# D Eb E F F# G Ab A Bb B`. The octave follows the letter; a name whose octave would
@@ -145,7 +145,7 @@ enum class SnapMode { Nearest, Down, Up };
 std::optional<int> snapToPitchClasses(int pitch, std::span<const int> classes,
                                       SnapMode mode = SnapMode::Nearest);
 
-// --- following (ADR-0098, specs/harmony.md §5) --------------------------------------------------
+// --- following (ADR-0098, specs/harmony.md#following) -------------------------------------------
 
 enum class FollowMode { Key, Chords };
 enum class FollowedBy { Transpose, Degree, Chords, Copy };
@@ -160,7 +160,7 @@ struct Followed {
 // going down: -6.
 int tonicInterval(PitchClass a, PitchClass b);
 
-// A MIDI pitch (0..127) written against `from`, mapped to `to` (docs/specs/harmony.md §5).
+// A MIDI pitch (0..127) written against `from`, mapped to `to` (docs/specs/harmony.md#following).
 // It never fails: what cannot be mapped is copied (`Copy`), and a result outside 0..127
 // is folded by octaves. Deterministic and allocation-free: it reads constant tables and
 // holds nothing on the heap, so a caller needs no setup before it (X4 builds tables from it).

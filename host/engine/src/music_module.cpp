@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// music.module (docs/specs/music-module-export.md): evaluates a music
+// music.module (docs/specs/music-components.md#exported-modules): evaluates a music
 // program, takes one of its module() exports and installs it as an ordinary
 // custom rack module, as module.write does. Evaluating the program never
 // installs anything; only this command does.

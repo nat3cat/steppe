@@ -145,7 +145,7 @@ struct QualityRow {
     std::string_view name;
     int count;
     std::array<int, 6> intervals;
-    // The degree of each tone (specs/harmony.md §3.1): its number gives the letter, its
+    // The degree of each tone (specs/harmony.md#spelling-a-pitch): its number gives the letter, its
     // alterations against the major scale give the interval (a test checks both).
     std::array<std::string_view, 6> degrees;
 };
@@ -386,7 +386,7 @@ const QualityRow* rowOf(const Chord& chord) {
 }
 
 // Step four: a note that is neither a chord tone nor in the key's scale is named by its step
-// above the chord's root (specs/harmony.md §3).
+// above the chord's root (specs/harmony.md#spelling-a-pitch).
 std::optional<Spelled> stepSpelling(int pitchClass, const Chord& chord, const QualityRow& row) {
     const int i = floorMod(pitchClass - pitchClassSemitone(chord.root), 12);
     int offset = 0;

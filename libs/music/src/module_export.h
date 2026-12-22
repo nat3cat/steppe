@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// module() declarations in music code (docs/specs/music-module-export.md).
+// module() declarations in music code (docs/specs/music-components.md#exported-modules).
 #pragma once
 
 #include <supple/music/rack_module.h>

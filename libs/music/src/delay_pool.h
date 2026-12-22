@@ -26,7 +26,7 @@
 //              clearing then either.
 //   push       a non-finite input is stored as 0.
 //
-// Limits (docs/specs/music-delay.md): one stage holds at most
+// Limits (docs/specs/music-components.md#delays): one stage holds at most
 // kDelayLineSeconds (2 s); one voice's stages hold at most kDelayVoiceSeconds
 // (8 s) together, counted as longest taps at kDelayCapRate so the rule does
 // not depend on the rate a voice later runs at; one component run over a

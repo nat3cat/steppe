@@ -2233,7 +2233,7 @@ TEST_CASE("every MIDI take of a laid item carries the clip's context") {
 }
 
 TEST_CASE("notes that follow to one pitch sound as they are mapped, and are stored as written") {
-    // harmony.md section 5 "Duplicates": Cmaj7's C E G B under C5 map to C C G G. The notes
+    // harmony.md#in-chord-mode: Cmaj7's C E G B under C5 map to C C G G. The notes
     // are stored as written, so an edit loses none; take.bake and the engine's compile keep
     // one of identical notes.
     Launcher l;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A plugin module's voices (docs/specs/music-rack-voices.md): per voice, a
+// A plugin module's voices (docs/specs/music-racks.md#play-a-voice-note-by-note): per voice, a
 // held note follows its pitch cable as CLAP tuning, every voice hears its
 // pressure, and a cable into a per-note parameter reaches each voice with
 // its own channel. Off (the default), a saved patch plays as it did.

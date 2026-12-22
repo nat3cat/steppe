@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Linked rack captures (rack.md §7.4, ADR-0156, rack-capture.md): a take rack.capture
+// Linked rack captures (ADR-0156, music-racks.md#linked-captures): a take rack.capture
 // {link: true} printed, notes (kind midi) or a port's samples (kind audio), keeps what renders
 // it again and fingerprints of what it heard. The listing says which links are stale (the rack
 // or what it hears changed) or edited (the take's notes or samples are not the ones it wrote),

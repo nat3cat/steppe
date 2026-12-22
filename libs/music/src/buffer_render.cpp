@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// buffer.render: one note of a signal as data (docs/specs/music-capture.md).
+// buffer.render: one note of a signal as data
+// (docs/specs/music-buffers.md#render-a-note-into-a-buffer).
 #include "buffer.h"
 
 #include <cmath>

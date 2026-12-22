@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 //
-// Rack modules exported from music code (docs/specs/music-module-export.md).
+// Rack modules exported from music code (docs/specs/music-components.md#exported-modules).
 // `module('Clay', clay, {inputs = {x = 'audio', heat = 'cv'}, output = 'audio'})`
 // in a score only declares an export: evaluating the score records it and
 // changes nothing else. rackModule() turns one declaration into the source

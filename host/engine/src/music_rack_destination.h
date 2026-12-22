@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // music.write {rack}: generated notes for a rack's Notes module
-// (docs/specs/music-rack-destination.md).
+// (docs/specs/music-racks.md#write-notes-for-a-rack).
 #pragma once
 
 #include "music_publish.h"

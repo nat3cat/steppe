@@ -443,7 +443,7 @@ TEST_CASE("snapping a pitch to a set of classes") {
         }
 }
 
-// --- following (specs/harmony.md §5) ----------------------------------------------------------
+// --- following (specs/harmony.md#following) -----------------------------------------------------
 
 namespace {
 
@@ -696,7 +696,7 @@ TEST_CASE("follow never fails: any pitch, any pair of places, lands in range") {
 
 #ifndef HARMONY_NO_ALLOCATION_COUNT
 TEST_CASE("follow allocates nothing, the first call included") {
-    // harmony.md section 5: X4 builds its tables from follow, so it must not touch the heap.
+    // harmony.md#following: X4 builds its tables from follow, so it must not touch the heap.
     // The places are built first; only the calls are counted.
     const Place cmaj7 = keyChord("C", Scale::Major, "Cmaj7");
     const Place dm7 = keyChord("D", Scale::Minor, "Dm7");
@@ -715,7 +715,7 @@ TEST_CASE("follow allocates nothing, the first call included") {
 }
 #endif
 
-// --- chord-tone spelling (specs/harmony.md §3.1) ------------------------------------------------
+// --- chord-tone spelling (specs/harmony.md#spelling-a-pitch) ------------------------------------
 
 namespace {
 

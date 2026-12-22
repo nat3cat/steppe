@@ -959,7 +959,8 @@ TEST_CASE("music: wrap needs just one finite position") {
     CHECK(requireError(music::render(r.program("emit(wrap(t/t),0,1)"))).code == "music.signal");
 }
 
-// buffer.render captures one note of a signal as data (docs/specs/music-capture.md).
+// buffer.render captures one note of a signal as data
+// (docs/specs/music-buffers.md#render-a-note-into-a-buffer).
 std::vector<double> numbers(const json::Value& report, std::string_view key) {
     const auto* v = report.find(key);
     REQUIRE(v);
@@ -1040,7 +1041,7 @@ emit(both:play(t), 0, 1)
     const auto heard = requireValue(music::render(a));
     CHECK(heard.channels == r.hear(source).channels);
     CHECK(std::abs(heard.channels[0][2300]) > .05f);
-    // The example in docs/specs/music-capture.md.
+    // The example in docs/specs/music-buffers.md#render-a-note-into-a-buffer.
     const auto example = r.hear(R"(
 local hit = buffer.render(resonate(noise() * decay(.002), pitch, .4), .5, {key = 'A3'})
 local swell = buffer.concat(hit:reverse(), hit)
@@ -1148,7 +1149,7 @@ TEST_CASE("music: a long score reports the earliest failing note and honours can
     const auto cancelled = requireError(music::render(clean, [&] { return ++calls > 3; }));
     CHECK(cancelled.code == "job.cancelled");
 }
-// docs/specs/music-graph-reuse.md
+// docs/specs/music-code.md#loops-that-build-their-voice
 const music::detail::Plan& planOf(const music::Program& p) {
     return music::detail::Inspector::plan(p);
 }

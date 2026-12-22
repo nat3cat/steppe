@@ -406,9 +406,10 @@ struct MusicRecipe {
 };
 
 // A take a `rack.capture {link: true}` printed and keeps linked to its rack (schema 2.29,
-// ADR-0156, rack.md §7.4): what renders it again, the hash of the notes it last wrote (edits by
-// hand differ from it) and the fingerprints of what it heard. Never rendered on its own: only an
-// explicit refresh replaces the take's notes. The rack may be gone; the link then reads missing.
+// ADR-0156, music-racks.md#linked-captures): what renders it again, the hash of the notes it last
+// wrote (edits by hand differ from it) and the fingerprints of what it heard. Never rendered on its
+// own: only an explicit refresh replaces the take's notes. The rack may be gone; the link then
+// reads missing.
 struct RackCaptureFingerprint {
     // "sha256:<hex>" each, of the canonical JSON of: the rack, its modules, their plug-ins and
     // the cables leaving them; the automation of those; tempo, meters, sample rate and
@@ -420,7 +421,7 @@ struct RackCaptureFingerprint {
 struct RackCapture {
     // What the listener turns into the take: "midi" (pitch, gate and velocity ports to
     // notes, a MIDI source) or "audio" (ports.audio's samples, any signal kind, to a mono float
-    // WAV media source; rack-capture.md). A kind this build does not know is kept and reads
+    // WAV media source; music-racks.md#capture). A kind this build does not know is kept and reads
     // unsupported.
     std::string kind = "midi";
     Id rack{Kind::Rack, 0};

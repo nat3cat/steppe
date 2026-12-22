@@ -431,7 +431,7 @@ TEST_CASE("scan finds the fixtures with their capabilities") {
     const auto sine = find("com.suppleaudio.test.sine");
     CHECK(sine.instrument);
     CHECK_FALSE(sine.semantic);
-    // music-rack-voices.md: note expressions and a per-note parameter.
+    // music-racks.md#play-a-voice-note-by-note: note expressions and a per-note parameter.
     CHECK(find("com.suppleaudio.test.voice-sine").instrument);
     // ADR-0096: automatable gain, not modulatable, no semantic keys.
     const auto fixed = find("com.suppleaudio.test.fixed-gain");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // `delay(signal, seconds [, feedback [, maxSeconds]])` in music code: a
-// built-in component with checked, generated text (docs/specs/music-delay.md).
+// built-in component with checked, generated text (docs/specs/music-components.md#delays).
 #include <supple/music/music.h>
 #include <supple/music/trace.h>
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// music.instrument target rack (docs/specs/music-rack-instrument.md).
+// music.instrument target rack (docs/specs/music-racks.md#make-a-voice-a-module).
 #include <doctest/doctest.h>
 #include <supple/base/files.h>
 #include <supple/test/result.h>

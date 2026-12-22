@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What rack.capture renders (rack.md §7.3, rack-capture.md) and what a linked take renders
-// again (§7.4, ADR-0156): one render per kind, shared by the capture command and the link's
+// What rack.capture renders (music-racks.md#capture) and what a linked take renders
+// again (ADR-0156): one render per kind, shared by the capture command and the link's
 // refresh, and the fingerprints that say whether a link still describes its rack.
 #pragma once
 

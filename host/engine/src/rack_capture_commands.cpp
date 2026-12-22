@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// rack.capture, which prints what a rack plays, and the commands of the takes it links (rack.md
-// §7.3 and §7.4, rack-capture.md, ADR-0156).
+// rack.capture, which prints what a rack plays, and the commands of the takes it links
+// (music-racks.md#capture, ADR-0156).
 #include <algorithm>
 #include <functional>
 #include <tuple>
@@ -27,7 +27,8 @@ using rack_capture::Reading;
 
 struct CaptureArgs {
     std::string rack, track;
-    // Notes from pitch and gate (with velocity), or the samples of one port (rack-capture.md).
+    // Notes from pitch and gate (with velocity), or the samples of one port
+    // (music-racks.md#capture).
     std::optional<std::string> pitch, gate, port;
     std::optional<std::string> velocity, notes, name;
     std::optional<double> beats, fromBeat, at, quantize;
@@ -59,7 +60,7 @@ auto captureCommitSchema() {
         .build();
 }
 
-// rack.capture with `port` (rack-capture.md): the port's samples as a mono float WAV in the
+// rack.capture with `port` (music-racks.md#capture): the port's samples as a mono float WAV in the
 // project's media folder. The commit stores the written file's reference, so branch replay and
 // redo attach the same file and never render again.
 struct SignalCommitArgs {
@@ -110,9 +111,9 @@ void addWarnings(Value& out, const std::vector<std::string>& warnings) {
 }
 
 // Whether what an async capture heard, or where it writes, changed between its snapshot `s` and
-// `now` (rack.md §7.3): the rack, its automation or the timing map as a link's fingerprints
-// compare them; the destination's existence, type and frozen state; and the items there, with
-// their takes and sources, that overlap [first, last) seconds.
+// `now` (music-racks.md#capture): the rack, its automation or the timing map as a link's
+// fingerprints compare them; the destination's existence, type and frozen state; and the items
+// there, with their takes and sources, that overlap [first, last) seconds.
 bool captureTargetChanged(const rack::Catalog& modules, const model::Session& s,
                           const model::Session& now, const model::RackCapture& what, Id track,
                           double first, double last) {
@@ -323,7 +324,7 @@ Error broken(Error err) {
 
 }  // namespace
 
-// rack.capture (rack.md §7.3): a rack's notes, printed as a MIDI item.
+// rack.capture (music-racks.md#capture): a rack's notes, printed as a MIDI item.
 void registerRackCapture(cmd::Registry& registry) {
     {
         Command<CaptureCommitArgs, Value> commit("rack.capture.commit", Kind::Edit,

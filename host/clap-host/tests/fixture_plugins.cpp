@@ -1789,7 +1789,7 @@ const clap_plugin_t* make(const clap_host_t* host, const clap_plugin_descriptor_
     return &self->plugin;
 }
 
-// --- voice sine (music-rack-voices.md) --------------------------------------------
+// --- voice sine (music-racks.md#play-a-voice-note-by-note) --------------------------------------
 // The sine fixture with each voice's own CLAP note expressions and one
 // parameter modulatable per note id: a voice sounds key + its tuning
 // (semitones), at 0.25 * velocity * (1 + its pressure) * (1 + Level's

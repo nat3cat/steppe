@@ -43,7 +43,7 @@ struct Builder {
     std::optional<Error> sourceError;
     Plan plan;
     std::vector<Node> nodes;
-    // Graph reuse (docs/specs/music-graph-reuse.md). Every construction
+    // Graph reuse (docs/specs/music-code.md#loops-that-build-their-voice). Every construction
     // gets a fresh node id until kNodes; beyond that, only an exact repeat
     // of an earlier construction at the same bytecode site can stand in.
     struct Site {

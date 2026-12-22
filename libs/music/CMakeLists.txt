@@ -38,7 +38,7 @@ supple_add_library(music-code
   DEPS supple::notation supple::timeline supple::audio-file supple::core-json
   PRIVATE_DEPS supple::lua supple::lua-source supple::core-analysis supple::product-info)
 # The per-sample kernels: the renderer compiles them, and generated scripts
-# embed the same text. A script is named by its bytes (ADR-0153), so neither
+# embed the same text. A script is named by its bytes (ADR-0128), so neither
 # the line endings (LF) nor the spacing may change. A FUNCTION follows a blank
 # line and a BLOCK is followed by one. BLOCK_PADDED also indents the empty
 # lines inside. STATEMENTS stay unindented, one emitted line each;

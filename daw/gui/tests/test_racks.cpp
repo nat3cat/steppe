@@ -591,7 +591,7 @@ TEST_CASE("rack window: a plugin module shows the plug-in's name and a click ope
     f.snapshot("rack-plugin.png");
 }
 
-// music.instrument with target "rack" (docs/specs/music-rack-editor.md):
+// music.instrument with target "rack" (docs/specs/gui-editors.md#music-code):
 // the generated voice is a Plugin module whose menu opens it as code.
 TEST_CASE("rack window: a generated voice's module opens it in music code") {
     const auto player = std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap";
@@ -648,7 +648,7 @@ TEST_CASE("rack window: a generated voice's module opens it in music code") {
 }
 
 // An instrument's Plugin module switches per_voice from its menu
-// (docs/specs/music-rack-voices.md): checked when on, one undo step a pick,
+// (docs/specs/music-racks.md#play-a-voice-note-by-note): checked when on, one undo step a pick,
 // next to Edit in music code for a generated voice; not on an effect.
 TEST_CASE("rack window: an instrument module's menu switches per-voice expression") {
     const auto player = std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap";

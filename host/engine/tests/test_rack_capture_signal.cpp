@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// rack.capture with `port` (docs/specs/rack-capture.md): an output's samples, audio or CV, as a
-// project-rate, sample-aligned, mono float audio item that music input (buffer.input) reads.
+// rack.capture with `port` (docs/specs/music-racks.md#capture): an output's samples, audio or CV,
+// as a project-rate, sample-aligned, mono float audio item that music input (buffer.input) reads.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 

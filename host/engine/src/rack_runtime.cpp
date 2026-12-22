@@ -55,7 +55,7 @@ std::shared_ptr<const rack::ModuleType> pluginModuleType() {
         port("gate", "Gate", Signal::Gate, false, "A note per voice while high.");
         port("velocity", "Velocity", Signal::Unipolar, false,
              "Each voice's velocity at its gate's rise, 0 to 1.", 0.8);
-        // music-rack-voices.md: each voice's finger pressure, 0 to 1.
+        // music-racks.md#play-a-voice-note-by-note: each voice's finger pressure, 0 to 1.
         port("pressure", "Pressure", Signal::Unipolar, false,
              "Each voice's pressure while its gate is high, 0 to 1.");
         port("out_l", "Out L", Signal::Audio, true, "The plug-in's left output.");
@@ -77,7 +77,7 @@ std::shared_ptr<const rack::ModuleType> pluginModuleType() {
             params.push_back(std::move(p));
         }
         // Hidden and off by default: a saved patch plays as it did. On, each
-        // voice is its own CLAP note (music-rack-voices.md).
+        // voice is its own CLAP note (music-racks.md#play-a-voice-note-by-note).
         {
             sd::ParamModel p;
             p.key = p.member = std::string(detail::kPerVoiceKey);
@@ -863,7 +863,7 @@ void prepareRack(Plan& p, Node& n, const Session& s) {
         st.inputLatency = n.timelineShift;
         std::size_t need = 4 * static_cast<std::size_t>(rack::kChannels) * rack::kGrid + 1 +
                            2 * static_cast<std::size_t>(kPluginMods);
-        // Per voice (music-rack-voices.md): every voice's tuning, pressure and
+        // Per voice (music-racks.md#play-a-voice-note-by-note): every voice's tuning, pressure and
         // amounts at a grid point and again at as many note-ons, and the
         // room sendVoice keeps for notes. Past that they wait for the grid.
         need += 2 * static_cast<std::size_t>(rack::kChannels) * (2 + kPluginMods) +
@@ -1316,7 +1316,7 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     }
     const bool perVoice = perVoice_;
     // Notes: a voice's gate rising plays its pitch; falling (below 0.25) ends it.
-    // Per voice (music-rack-voices.md), each note has its own id and hears its
+    // Per voice (music-racks.md#play-a-voice-note-by-note), each note has its own id and hears its
     // tuning, pressure and per-note amounts: at each grid point first, for
     // the notes then sounding, then at each note-on, from that frame.
     st.blockEvents.clear();

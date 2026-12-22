@@ -72,7 +72,7 @@ struct WriteArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, TrackArgs {
     static constexpr auto kOperation = Operation::Write;
     std::optional<std::string> name;
     // A rack's Notes module (mo_N), or a rack (rk_N) with one Notes module,
-    // that plays the written notes. See music-rack-destination.md.
+    // that plays the written notes. See music-racks.md#write-notes-for-a-rack.
     std::optional<std::string> rack;
 };
 struct InstrumentArgs : CodeArgs, VoiceArgs, ItemArgs {

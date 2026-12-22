@@ -3,7 +3,7 @@
 //
 // `delay(signal, seconds [, feedback [, maxSeconds]])` and
 // `delay(signal, seconds, {feedback = g, max = m})` in music code
-// (docs/specs/music-delay.md). It is not a new operation: each call lowers
+// (docs/specs/music-components.md#delays). It is not a new operation: each call lowers
 // to one built-in component, `struct Delay`, whose text is generated here
 // from a single number (the checked maximum) and checked once per program
 // by the same admit() that `component [[...]]` uses. The call then wires

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // module(name, component, ports) in music code
-// (docs/specs/music-module-export.md): a pure declaration that a component
+// (docs/specs/music-components.md#exported-modules): a pure declaration that a component
 // can become a rack module. Evaluating it checks the declaration and records
 // it in the plan; it schedules nothing, builds no signal and installs
 // nothing. The music.module command turns a recorded export into a module.

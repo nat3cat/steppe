@@ -100,13 +100,12 @@ void holdPlayedBuffers(std::vector<std::shared_ptr<const BufferData>>& buffers,
 // Every native buffer in this process, for leak checks in tests.
 std::int64_t liveBufferBytes();
 
-// Test hook for the parallel offline render (docs/specs/music-parallel.md).
-// While one is alive, render() asks for `helpers` helper threads (0 keeps
-// one thread; at most 8) for any score of more than one note whose work is
-// at least `minWork`, in place of the machine's CPU limit and the work
-// thresholds, so the worker path runs even on a 2-core machine. The
-// process-wide reservation still counts these helpers. Tests only, one at a
-// time, created and destroyed outside any render.
+// Test hook for the parallel offline render
+// (docs/specs/music-code.md#rendering-on-several-threads). While one is alive, render() asks for
+// `helpers` helper threads (0 keeps one thread; at most 8) for any score of more than one note
+// whose work is at least `minWork`, in place of the machine's CPU limit and the work thresholds, so
+// the worker path runs even on a 2-core machine. The process-wide reservation still counts these
+// helpers. Tests only, one at a time, created and destroyed outside any render.
 struct ParallelRenderTest {
     unsigned helpers = 0;
     std::uint64_t minWork = 0;
@@ -158,7 +157,7 @@ struct Plan {
     std::vector<Harmonics> spectra;
     std::vector<Component> components;  // distinct canonical texts, by first declaration
     // module() declarations, in call order. They never change what plays
-    // (docs/specs/music-module-export.md).
+    // (docs/specs/music-components.md#exported-modules).
     std::vector<ExportRecord> exports;
     std::vector<std::shared_ptr<const BufferData>> buffers;  // played by Op::Play
     std::map<std::string, int> instruments;

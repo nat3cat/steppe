@@ -261,7 +261,7 @@ int convolve(lua_State* L) {
 }
 
 // The offline windowed-sinc resampler shared with the rest of the host
-// (audio::resample, ADR-0149).
+// (audio::resample).
 // It works in 32-bit floats. Equal rates copy the values exactly.
 int resample(lua_State* L) {
     arity(L, 2, 2, "use b:resample(rate)");

@@ -5,8 +5,7 @@
 // windows, the sinc and Bessel functions behind Kaiser designs, windowed-sinc
 // phase design and four-point interpolation. Each formula is written once, in
 // the exact evaluation order its callers already used, so moving a caller
-// here keeps its output bit-identical (docs/specs/numerical-kernels.md,
-// ADR-0149).
+// here keeps its output bit-identical (docs/specs/music-components.md#shared-numerical-code).
 //
 // These live in supple::dsp::kernel, not supple::dsp: the standalone plug-in
 // framework (plugins/template/framework) defines inline supple::dsp::sinc,

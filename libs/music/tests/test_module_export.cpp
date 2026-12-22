@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // module(name, component, ports) in music code and the rack module source
-// written from it (docs/specs/music-module-export.md). That the source
+// written from it (docs/specs/music-components.md#exported-modules). That the source
 // compiles and plays as a rack module is tested in the engine
 // (host/engine/tests/test_music_module.cpp).
 #include <supple/music/music.h>

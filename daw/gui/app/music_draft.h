@@ -84,7 +84,7 @@ struct Song {
 // The saved recipe behind a take or drawing, if it still has one.
 const model::MusicRecipe* recipe(const model::Session& s, model::Id id);
 
-// A new draft's notes for a rack's Notes module (music-rack-destination.md):
+// A new draft's notes for a rack's Notes module (music-racks.md#write-notes-for-a-rack):
 // music.write {rack} on the channel it plays, or on a new routed track.
 struct RackNotes {
     model::Id module;

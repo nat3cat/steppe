@@ -414,7 +414,7 @@ void bindSignals(lua_State* L) {
 // Private capabilities. In particular no loader, metatable/finalizer creation,
 // unordered table iteration, protected call or coroutine can bypass the hook.
 // pairs, print, tostring, table, string and math.random are the music
-// versions from bindStandard (docs/specs/music-lua.md), never Lua's own.
+// versions from bindStandard (docs/specs/music-code.md#lua), never Lua's own.
 int initialize(lua_State* L) {
     luaopen_base(L);
     lua_newtable(L);

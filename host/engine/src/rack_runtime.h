@@ -123,7 +123,7 @@ class CaptureModule final : public rack::HostModule {
 // A plugin module's hidden knobs mod_1..mod_16: each cable into one of its
 // plug-in's parameters moves one (rack.md §6).
 inline constexpr int kPluginMods = 16;
-// The plugin module's own switch, after its mod_N knobs (music-rack-voices.md).
+// The plugin module's own switch, after its mod_N knobs (music-racks.md#play-a-voice-note-by-note).
 inline constexpr std::string_view kPerVoiceKey = "per_voice";
 inline constexpr int kPerVoiceParam = kPluginMods;
 // Its note ids: below the engine's routed and bus ids (plan.h).
@@ -136,7 +136,7 @@ struct PluginMod {
     std::uint32_t param = 0;
     double scale = 0;
     // CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID: per voice, each voice's amount
-    // (music-rack-voices.md); otherwise the first voice's, for the plug-in.
+    // (music-racks.md#play-a-voice-note-by-note); otherwise the first voice's, for the plug-in.
     bool perNote = false;
 };
 
@@ -170,7 +170,7 @@ class PluginModule final : public rack::HostModule {
         bool high = false;
         bool pending = false;  // observed edge while the plug-in was unavailable
         int key = -1;
-        // Per voice (music-rack-voices.md): the note id of the sounding
+        // Per voice (music-racks.md#play-a-voice-note-by-note): the note id of the sounding
         // note (-1: none, or a legacy keyed note), and what it was last sent:
         // its tuning, its pressure and each slot's amount (NaN: unsent).
         std::int32_t noteId = -1;
@@ -187,7 +187,7 @@ class PluginModule final : public rack::HostModule {
     };
     std::array<Voice, rack::kChannels> voices_{};
     std::int32_t nextNoteId_ = 0;  // wraps below kPluginNoteIds
-    // The addressing in force (music-rack-voices.md, "Switching while notes
+    // The addressing in force (music-racks.md#play-a-voice-note-by-note, "Switching while notes
     // sound"): the per_voice knob is adopted at a grid point while no voice
     // holds a key, or when the plug-in starts over, so a held note never
     // changes how its pressure and modulation reach it.

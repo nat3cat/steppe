@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // music.write {rack}: generated notes for a rack's Notes module, on the channel it plays or on a
 // new channel routed into it, through a reusable rack preset, with undo, save and reopen
-// (docs/specs/music-rack-destination.md).
+// (docs/specs/music-racks.md#write-notes-for-a-rack).
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 

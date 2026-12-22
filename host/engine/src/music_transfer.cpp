@@ -72,7 +72,7 @@ auto transferSchema(Direction direction) {
     return b.build();
 }
 
-// Pre-ADR-0137 histories may contain a guarded spelling change.
+// The digest in a recording's file name. A saved history may name a recording by its path.
 std::string digestOf(std::string_view location) {
     constexpr std::string_view prefix = "material-", suffix = ".wav";
     const auto name = location.substr(location.find_last_of("/\\") + 1);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The standard functions a music program may use (docs/specs/music-lua.md)
+// The standard functions a score may use (docs/specs/music-code.md#lua)
 // and the diagnostics for options, mixed calls and missing names.
 #include <supple/music/music.h>
 

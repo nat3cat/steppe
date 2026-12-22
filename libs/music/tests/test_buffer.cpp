@@ -1107,7 +1107,7 @@ TEST_CASE("buffer: the guide's mixing example builds a minute within its budgets
 }
 
 // ---------------------------------------------------------------------------
-// Grains and streamed spectra (docs/specs/music-grains.md)
+// Grains and streamed spectra (docs/specs/music-buffers.md#parts-made-one-at-a-time)
 
 namespace {
 // Catmull-Rom written from its definition, with zeros outside the buffer.

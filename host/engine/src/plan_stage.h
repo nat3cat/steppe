@@ -97,7 +97,7 @@ struct Stage {
     std::uint32_t nextNoteId = 0;
     // A plugin module's stage: its module numbers its notes itself and
     // addresses their expressions and per-note amounts by those ids
-    // (music-rack-voices.md), so they pass unchanged.
+    // (music-racks.md#play-a-voice-note-by-note), so they pass unchanged.
     bool ownNoteIds = false;
     std::size_t releases = 0;  // leading addressed releases already use running ids
     std::uint64_t voiceDropped = 0;

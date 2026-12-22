@@ -17,7 +17,7 @@ namespace supple::engine {
 Result<json::Value> mergeParams(const rack::ModuleType& t, const json::Value& base,
                                 const json::Value& given, const std::string& path);
 // The same for a plugin module, whose one knob of its own is the switch
-// per_voice (music-rack-voices.md). `fx` names its plug-in in the hint.
+// per_voice (music-racks.md#play-a-voice-note-by-note). `fx` names its plug-in in the hint.
 Result<json::Value> pluginModuleParams(const json::Value& base, const json::Value& given,
                                        const std::string& path, const std::string& fx);
 // A factory preset's knobs: its values, the others at their defaults.

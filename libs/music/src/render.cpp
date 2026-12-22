@@ -630,7 +630,7 @@ Result<audio::AudioData> renderEvent(const Program& program, size_t index,
 }
 
 namespace {
-// Thresholds and bounds: docs/specs/music-parallel.md.
+// Thresholds and bounds: docs/specs/music-code.md#rendering-on-several-threads.
 // Rendering notes in parallel pays off only when there is enough work to
 // hide thread start-up. Below this a render keeps the single-thread path.
 constexpr std::uint64_t kParallelWork = 24000000;  // about 40 ms on one core

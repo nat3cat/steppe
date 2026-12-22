@@ -48,7 +48,7 @@ TEST_CASE(
     if (!f.ok) return;
     // The song in E minor, Em from the item's start (beat 4); the take written
     // in C major over C then F, following the key: C4 E4 G4 C5 sound as E4 G4
-    // B4 E5 (harmony.md §5 step 4, C major degrees onto E minor's).
+    // B4 E5 (harmony.md#in-key-mode, C major degrees onto E minor's).
     f.exec("key.set", R"({"at":0,"tonic":"E","scale":"minor"})");
     f.exec("chord.set", R"({"at":4,"symbol":"Em"})");
     followTake(f,

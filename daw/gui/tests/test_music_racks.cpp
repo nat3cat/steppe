@@ -7,7 +7,7 @@ namespace {
 using namespace supple;
 using namespace supple::gui::test;
 
-// docs/specs/music-rack-editor.md: Make playable's "Add to rack…" lists the
+// docs/specs/gui-editors.md#music-code: Make playable's "Add to rack…" lists the
 // racks; the chosen one gets the voice as a new Plugin module.
 TEST_CASE("music editor: Make playable adds the voice to a chosen rack") {
     if (!std::filesystem::exists(kVoicePlayer)) return;
@@ -126,7 +126,7 @@ instrument("Pane",lip*sine(pitch)*decay(.3),{words={mm={Lip=.25}}}))"},
 
 // A new draft's notes can go to a rack's Notes module from the target menu:
 // on the channel the module plays or on a new routed track, as music.write
-// {rack} does (music-rack-destination.md, music-rack-editor.md §3).
+// {rack} does (music-racks.md#write-notes-for-a-rack, gui-editors.md#music-code).
 struct RackNotesStudio : Studio {
     std::string synth, rack, notes;
     RackNotesStudio() {

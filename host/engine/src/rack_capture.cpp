@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The render of a rack capture (rack.md §7.3, rack-capture.md): a copy of the project with a
+// The render of a rack capture (music-racks.md#capture): a copy of the project with a
 // listener on the ports asked for, rendered offline and read back as notes or as a port's
 // samples; and what rack.probe shares with it.
 #include "rack_capture.h"
