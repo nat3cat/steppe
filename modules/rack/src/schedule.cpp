@@ -307,6 +307,7 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_
                 mod[c * kGrid + f] = std::isfinite(v) ? std::clamp(v, pp.low, pp.high) : base;
             }
         sd::ParamBinding::setModulation(p, mod + f0, kGrid, ch);
+        pp.channels = ch;
         width = std::max(width, ch);
     }
     in.record().channels = width;
@@ -375,6 +376,15 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_
     }
 }
 
+void Schedule::bindWholeBlock(ModulePlan& m, int n) SUPPLE_RT {
+    if (!m.instance) return;
+    m.instance->bindGlides(0, n);
+    for (std::size_t i = 0; i < m.params.size(); ++i)
+        if (const ParamPlan& pp = m.params[i]; pp.modulation)
+            sd::ParamBinding::setModulation(m.instance->paramMember(static_cast<int>(i)),
+                                            pp.modulation, kGrid, pp.channels);
+}
+
 void Schedule::restart() SUPPLE_RT {
     for (ModulePlan& m : modules_) {
         for (auto& out : m.outputs) std::fill(out.begin(), out.end(), 0.0);
@@ -420,12 +430,9 @@ void Schedule::process(std::int64_t position, int frames, Clock& clock) SUPPLE_R
             }
             for (int f = 0; f < n; ++f)
                 for (int mi : step.modules) run(modules_[static_cast<std::size_t>(mi)], f, 1, ctx);
-            // Only feedback groups bind one-frame slices. Restore their full
-            // grid view before telemetry reads the last frame.
-            for (int mi : step.modules) {
-                auto& m = modules_[static_cast<std::size_t>(mi)];
-                if (m.instance) m.instance->bindGlides(0, n);
-            }
+            // Only feedback groups bind one-frame slices: telemetry reads the
+            // whole block's last frame.
+            for (int mi : step.modules) bindWholeBlock(modules_[static_cast<std::size_t>(mi)], n);
         }
         for (std::size_t k = 0; k < feedback_.size(); ++k) {
             if (!feedback_[k]) continue;

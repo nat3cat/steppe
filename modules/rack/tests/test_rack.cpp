@@ -352,6 +352,28 @@ TEST_CASE("rack: a sample that is not finite, or past any signal, leaves a modul
     CHECK(loud.second != 0.0);
 }
 
+TEST_CASE("rack: a knob's telemetry is what its cables make it, in a feedback loop too") {
+    for (const bool loop : {false, true}) {
+        CAPTURE(loop);
+        Constant* source = nullptr;
+        auto from = constant(source);
+        source->value = 1.0;
+        auto in = host::make(host::inType(), {});
+        in->watch(true);
+        Patch p;
+        p.modules = {{1, from.get(), false, {}}, {2, in.get(), false, {}}};
+        p.cables = {{0, 0, 1, true, 0, -6.0}};                  // the level, 6 dB down
+        if (loop) p.cables.push_back({1, 1, 1, true, 0, 0.0});  // its own output into it
+        auto s = Schedule::build(p);
+        REQUIRE(s);
+        FixedClock clock;
+        s->process(0, 4096, clock);
+        Telemetry t;
+        REQUIRE(in->readTelemetry(t));
+        CHECK(t.params[0] == doctest::Approx(-6.0));
+    }
+}
+
 namespace {
 class PolyLevel final : public HostModule {
   public:

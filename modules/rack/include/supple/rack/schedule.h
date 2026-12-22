@@ -115,6 +115,7 @@ class Schedule {
     struct ParamPlan {
         std::vector<Source> sources;
         double* modulation = nullptr;
+        int channels = 0;  // of `modulation`, this block
         bool octaves = false;
         double scale = 1.0, low = 0.0, high = 1.0;
     };
@@ -133,6 +134,8 @@ class Schedule {
     };
     void beginBlock(ModulePlan& m, std::int64_t grid, int frames, bool sampleAutomation) SUPPLE_RT;
     void run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_RT;
+    // Parameters' views of all `n` frames, after a feedback group's frame by frame run.
+    void bindWholeBlock(ModulePlan& m, int n) SUPPLE_RT;
     double value(const Source& s, int c, int f) const SUPPLE_RT;
     int sourceChannels(const Source& s) const SUPPLE_RT;
 
