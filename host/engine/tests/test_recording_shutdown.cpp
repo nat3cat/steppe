@@ -1535,3 +1535,19 @@ TEST_CASE("invalid recording punch is refused before creating take files") {
     if (!opened) CHECK(opened.error().code == "record.punch");
     CHECK_FALSE(fs::exists(wave));
 }
+
+TEST_CASE("a recording that cannot start leaves no file behind and keeps what was there") {
+    const auto root = fs::temp_directory_path() /
+                      ("supple-rec-refused-" + std::to_string(supple::test::processId()));
+    fs::remove_all(root);
+    fs::create_directories(root);
+    const auto taken = root / "taken.wav";
+    REQUIRE(writeFileAtomic(taken, "someone's audio"));
+    detail::Recorder recorder({{model::Id{model::Kind::Track, 1}, {0}, root / "free.wav", {}},
+                               {model::Id{model::Kind::Track, 2}, {0}, taken, {}}},
+                              48000, 0);
+    CHECK_FALSE(recorder.open());
+    CHECK(readTextFile(taken).value() == "someone's audio");
+    CHECK(std::distance(fs::directory_iterator(root), fs::directory_iterator{}) == 1);
+    fs::remove_all(root);
+}

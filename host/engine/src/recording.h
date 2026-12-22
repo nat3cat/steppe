@@ -141,6 +141,53 @@ Result<RecordingInfo> readAudioJournal(const std::filesystem::path& wav,
 Result<MidiCapture> readMidiJournal(const std::filesystem::path& file,
                                     const std::filesystem::path& root, bool* torn = nullptr);
 
+// The channels of an audio target's file.
+std::uint32_t recordedChannels(const RecordTarget& target);
+
+// Writes a take's journal while it records: the header once, then what is new
+// since the last call. After a failure nothing more is written.
+class RecordingJournal {
+  public:
+    struct Take {  // the header's facts
+        const RecordTarget& target;
+        double rate = 0;
+        std::int64_t start = 0, latency = 0;
+        LoopRange loop;
+        RecordedPunch punch;
+    };
+    struct Progress {  // each from the start of the take
+        std::span<const RecordedSegment> runs;
+        std::span<const CapturedMidiEvent> events;
+        std::int64_t captured = 0;
+        std::int64_t frames = 0;  // audio: whole frames in the file
+        RecordedPunch punch;
+    };
+    RecordingJournal() = default;
+    RecordingJournal(const RecordingJournal&) = delete;
+    RecordingJournal& operator=(const RecordingJournal&) = delete;
+    ~RecordingJournal() { close(); }
+    void open(const std::filesystem::path& file);  // never over an existing one
+    // Hands the lines to the OS; `sync`: to the disk too.
+    void append(const Take& take, const Progress& progress, bool sync);
+    void close();
+    bool created() const { return created_; }
+    const std::filesystem::path& file() const { return file_; }
+    const Status& status() const { return status_; }
+
+  private:
+    std::string lines(const Take& take, const Progress& progress);
+    void fail(std::string message, std::string hint);
+
+    std::FILE* stream_ = nullptr;
+    std::filesystem::path file_;
+    bool created_ = false, header_ = false;
+    Status status_ = okStatus();
+    // What the file holds.
+    std::size_t runs_ = 0, events_ = 0;
+    std::int64_t captured_ = -1, frames_ = -1;
+    std::optional<RecordedPunch> punch_;
+};
+
 // record.commit's arguments for takes committed with `punch` (take_commands.cpp):
 // files relative to `media` when inside it, so they resolve after a save
 // moves the project (ADR-0076).
@@ -197,18 +244,9 @@ class Recorder {
   private:
     friend struct RecorderTestAccess;
     friend struct ::supple::engine::RecordingErrorTestAccess;
-    struct Journal {
-        std::FILE* journal = nullptr;
-        std::filesystem::path journalFile;
-        bool journalCreated = false;
-        Status journalError = okStatus();
-        bool header = false;
-        std::size_t eventsJournaled = 0, runsJournaled = 0;
-        std::int64_t capturedJournaled = -1, framesJournaled = -1;
-        std::optional<RecordedPunch> punchJournaled;
-    };
-    struct Track : Journal {
+    struct Track {
         RecordTarget target;
+        RecordingJournal journal;
         FrameRing ring;
         audio::WavStreamWriter writer;
         std::atomic<std::uint64_t> overflow{0};
@@ -226,24 +264,21 @@ class Recorder {
     // MIDI: events stamped with the captured-frame position they arrived at
     // (placed on the timeline by finish(), knowing the runs).
     using MidiEvent = CapturedMidiEvent;
-    struct MidiTrack : Journal {
+    struct MidiTrack {
         RecordTarget target;
+        RecordingJournal journal;
         SpscRing<MidiEvent, 4096> ring;
         std::vector<MidiEvent> drained;  // the writer thread, then finish()
         std::atomic<std::uint64_t> overflow{0};
     };
     void writerLoop();
     Status openFiles();
+    void discardFiles();
     void closeFiles();
     void pushMidi(MidiTrack& track, const MidiEvent& event) SUPPLE_RT;
-    // Appends what the MIDI tracks drained since the last call to their
-    // journals and flushes them to the OS; `sync`: to the disk too.
+    // What was captured since the last call into the journals; `sync`: to the
+    // disk too.
     void writeJournals(bool sync);
-    void closeJournals();
-    void openJournal(Journal& journal, const std::filesystem::path& path);
-    void appendJournal(Journal& journal, const RecordTarget& target,
-                       std::span<const MidiEvent> events, std::int64_t captured,
-                       std::int64_t frames, RecordedPunch punch);
     void drainSegments();
     void drain(Track& t, std::vector<float>& scratch);
     void padTo(Track& t, std::int64_t frame);

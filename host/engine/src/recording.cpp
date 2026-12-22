@@ -10,6 +10,7 @@
 #include <future>
 #include <map>
 #include <tuple>
+#include <utility>
 
 #include "media_files.h"
 #include "supple/base/files.h"
@@ -268,160 +269,172 @@ bool isAudioJournal(const std::filesystem::path& file) {
     return file.filename().string().ends_with(".audio.jsonl");
 }
 
-static Result<MidiCapture> readJournal(const std::filesystem::path& file,
-                                       const std::filesystem::path& root, bool* torn, bool audio) {
-    auto text = readRecoveryText(root, file, std::size_t(1) << 30);
-    if (!text) return std::move(text).error();
-    auto invalid = [&](std::string path, std::string message) {
-        return Error("record.journal", file.string() + ": " + message, std::move(path),
-                     "skip this file; it is not a readable recording journal");
+namespace {
+constexpr std::string_view kAudioJournalSchema = "supple.audio-recording/1.1";
+
+Error journalError(const std::filesystem::path& file, std::string path, std::string message) {
+    return Error("record.journal", file.string() + ": " + message, std::move(path),
+                 "skip this file; it is not a readable recording journal");
+}
+
+struct JournalFormat {
+    bool audio = false;
+    bool punch = false;  // 1.1: the header and progress lines carry the punch
+};
+
+// The first line. The error is what `file` lacks.
+Status readHeader(const std::filesystem::path& file, const json::Value& v, JournalFormat& format,
+                  MidiCapture& c) {
+    const auto* schema = v.isObject() ? v.find("schema") : nullptr;
+    const std::string name = schema && schema->isString() ? schema->asString() : std::string();
+    format.punch = name == (format.audio ? kAudioJournalSchema : kJournalSchema);
+    if (!format.punch &&
+        name != (format.audio ? "supple.audio-recording/1.0" : "supple.midi-recording/1.0"))
+        return journalError(file, "/0/schema", "unsupported recording journal schema/version");
+    const auto* track = v.find("track");
+    const auto id = track && track->isString() ? model::Id::parse(track->asString()) : std::nullopt;
+    if (!id || id->kind != model::Kind::Track)
+        return journalError(file, "/0/track", "expected a tr_ track id");
+    const auto integer = [&](const char* key, std::int64_t& out,
+                             std::int64_t low = -kJournalClockLimit) {
+        const auto* f = v.find(key);
+        if (!f || !clock(*f, low)) return false;
+        out = f->asInt();
+        return true;
+    };
+    const auto flag = [&](const char* key, bool& out) {
+        const auto* f = v.find(key);
+        if (!f || !f->isBool()) return false;
+        out = f->asBool();
+        return true;
+    };
+    const auto* rate = v.find("sample_rate");
+    const auto* loop = v.find("loop");
+    bool device = false;
+    const bool timing = rate && rate->isNumber() && std::isfinite(rate->asDouble()) &&
+                        rate->asDouble() > 0 && integer("start_sample", c.start) &&
+                        integer("latency", c.latency, 0);
+    const bool source =
+        format.audio || (integer("shift", c.midi.shift) && flag("device", device) &&
+                         flag("routed", c.midi.routed) && (device || c.midi.routed));
+    if (!timing || !source || !loop || !loop->isArray() || loop->size() != 2 ||
+        !clock(loop->at(0), 0) || !clock(loop->at(1), 0))
+        return journalError(file, "/0",
+                            "expected sample_rate, start_sample, latency, shift, device, "
+                            "routed and loop, within the range a recording can have");
+    const auto from = loop->at(0).asInt(), to = loop->at(1).asInt();
+    if (to <= from && (from != 0 || to != 0))
+        return journalError(file, "/0/loop", "expected [0, 0] or an increasing loop range");
+    c.track = *id;
+    c.rate = rate->asDouble();
+    c.midi.ports = device ? 1 : 0;
+    c.loop = {from, to, to > from};
+    if (format.audio) {
+        const auto* channels = v.find("channels");
+        if (!channels || !channels->isInt() || channels->asInt() < 1 || channels->asInt() > 64)
+            return journalError(file, "/0/channels", "expected 1..64 audio channels");
+        c.channels = static_cast<std::uint32_t>(channels->asInt());
+    }
+    if (format.punch) {
+        const auto punch = parsePunch(v.find("punch"));
+        if (!punch) return journalError(file, "/0/punch", "expected a bounded punch range");
+        c.punch = *punch;
+    }
+    return okStatus();
+}
+
+// [at, status, data1, data2] (, route, voice): a channel message as captured,
+// from a device only if the take hears one, routed only if routed.
+bool readEvent(const json::Value& v, MidiCapture& c) {
+    const auto n = v.size();
+    if (!((n == 4 && c.midi.ports) || (n == 6 && c.midi.routed)) || !clock(v.at(0), 0))
+        return false;
+    CapturedMidiEvent e;
+    e.at = v.at(0).asInt();
+    for (std::size_t b = 0; b < 3; ++b) {
+        const auto& byte = v.at(b + 1);
+        if (!byte.isInt() || byte.asInt() < (b ? 0 : 0x80) || byte.asInt() > (b ? 0x7f : 0xef))
+            return false;
+        e.bytes[b] = static_cast<std::uint8_t>(byte.asInt());
+    }
+    if (n == 6) {
+        const auto& voice = v.at(5);
+        const auto route = v.at(4).isString() ? model::Id::parse(v.at(4).asString()) : std::nullopt;
+        if (!route || route->kind != model::Kind::Route || !voice.isInt() || voice.asInt() < 0 ||
+            voice.asInt() > INT32_MAX)
+            return false;
+        e.route = *route;
+        e.voice = static_cast<int>(voice.asInt());
+    }
+    c.events.push_back(e);
+    return true;
+}
+
+bool readRun(const json::Value& run, MidiCapture& c) {
+    if (!run.isArray() || run.size() != 2 || !clock(run.at(0), 0) || !clock(run.at(1)) ||
+        (!c.runs.empty() && run.at(0).asInt() < c.runs.back().fileFrame))
+        return false;
+    c.runs.push_back({run.at(0).asInt(), run.at(1).asInt()});
+    return true;
+}
+
+// How far capture got. It only ever grows.
+bool readProgress(const json::Value& v, const JournalFormat& format, MidiCapture& c) {
+    const auto &captured = *v.find("captured"), *frames = v.find("frames");
+    if (!clock(captured, 0) || ((format.punch || format.audio) && captured.asInt() < c.captured) ||
+        (format.audio && (!frames || !clock(*frames, 0) || frames->asInt() < c.audioFrames)))
+        return false;
+    if (const auto* value = v.find("punch"); format.punch && value) {
+        const auto punch = parsePunch(value);
+        if (!punch) return false;
+        c.punch = *punch;
+    }
+    c.captured = std::max(c.captured, captured.asInt());
+    if (format.audio) c.audioFrames = frames->asInt();
+    return true;
+}
+
+bool readLine(const json::Value& v, const JournalFormat& format, MidiCapture& c) {
+    if (v.isArray()) return !format.audio && readEvent(v, c);
+    if (!v.isObject()) return false;
+    if (const auto* run = v.find("run")) return readRun(*run, c);
+    return v.find("captured") && readProgress(v, format, c);
+}
+
+Result<MidiCapture> readJournal(const std::filesystem::path& file,
+                                const std::filesystem::path& root, bool* torn, bool audio) {
+    const auto text = readRecoveryText(root, file, std::size_t(1) << 30);
+    if (!text) return text.error();
+    std::size_t at = 0;
+    // None at the end, or at the write a crash interrupted.
+    const auto next = [&]() -> std::optional<std::string_view> {
+        const std::size_t end = text->find('\n', at);
+        if (end == std::string::npos) return std::nullopt;
+        const auto line = std::string_view(*text).substr(at, end - at);
+        at = end + 1;
+        return line;
     };
     if (torn) *torn = false;
     MidiCapture c;
-    bool header = false, punchAware = false;
-    std::size_t at = 0;
-    while (at < text->size()) {
-        const std::size_t end = text->find('\n', at);
-        if (end == std::string::npos) {  // the write a crash interrupted
-            if (torn) *torn = true;
-            break;
-        }
-        auto v = json::parse(std::string_view(*text).substr(at, end - at));
-        at = end + 1;
-        if (!header) {
-            const auto* schema = v ? v->find("schema") : nullptr;
-            if (!v || !v->isObject() || !schema || !schema->isString() ||
-                (schema->asString() != (audio ? "supple.audio-recording/1.1" : kJournalSchema) &&
-                 schema->asString() !=
-                     (audio ? "supple.audio-recording/1.0" : "supple.midi-recording/1.0")))
-                return invalid("/0/schema", "unsupported recording journal schema/version");
-            const auto* track = v->find("track");
-            const auto id =
-                track && track->isString() ? model::Id::parse(track->asString()) : std::nullopt;
-            if (!id || id->kind != model::Kind::Track)
-                return invalid("/0/track", "expected a tr_ track id");
-            auto integer = [&](const char* name, std::int64_t& out,
-                               std::int64_t low = -kJournalClockLimit) {
-                const auto* f = v->find(name);
-                if (!f || !clock(*f, low)) return false;
-                out = f->asInt();
-                return true;
-            };
-            auto flag = [&](const char* name, bool& out) {
-                const auto* f = v->find(name);
-                if (!f || !f->isBool()) return false;
-                out = f->asBool();
-                return true;
-            };
-            const auto* rate = v->find("sample_rate");
-            const auto* loop = v->find("loop");
-            bool device = false;
-            if (!rate || !rate->isNumber() || !std::isfinite(rate->asDouble()) ||
-                rate->asDouble() <= 0 || !integer("start_sample", c.start) ||
-                !integer("latency", c.latency, 0) ||
-                (!audio && (!integer("shift", c.midi.shift) || !flag("device", device) ||
-                            !flag("routed", c.midi.routed) || !(device || c.midi.routed))) ||
-                !loop || !loop->isArray() || loop->size() != 2 || !clock(loop->at(0), 0) ||
-                !clock(loop->at(1), 0) ||
-                (loop->at(1).asInt() <= loop->at(0).asInt() &&
-                 (loop->at(0).asInt() != 0 || loop->at(1).asInt() != 0)))
-                return invalid("/0",
-                               "expected sample_rate, start_sample, latency, shift, device, "
-                               "routed and loop, within the range a recording can have");
-            if (audio) {
-                const auto* channels = v->find("channels");
-                if (!channels || !channels->isInt() || channels->asInt() < 1 ||
-                    channels->asInt() > 64)
-                    return invalid("/0/channels", "expected 1..64 audio channels");
-                c.channels = static_cast<std::uint32_t>(channels->asInt());
-            }
-            punchAware = schema->asString().ends_with("/1.1");
-            if (punchAware) {
-                auto punch = parsePunch(v->find("punch"));
-                if (!punch) return invalid("/0/punch", "expected a bounded punch range");
-                c.punch = *punch;
-            }
-            c.track = *id;
-            c.rate = rate->asDouble();
-            c.midi.ports = device ? 1 : 0;
-            c.loop = {loop->at(0).asInt(), loop->at(1).asInt(),
-                      loop->at(1).asInt() > loop->at(0).asInt()};
-            header = true;
-            continue;
-        }
-        // A line that does not read ends what can be trusted.
-        auto stop = [&] {
-            if (torn) *torn = true;
-        };
-        if (!v) {
-            stop();
-            break;
-        }
-        if (v->isArray()) {  // [at, status, data1, data2] (, route, voice)
-            // As captured: a channel message (status 0x80..0xEF, 7-bit data),
-            // from a device only if the take hears one, routed only if routed.
-            const auto n = v->size();
-            bool ok = !audio && ((n == 4 && c.midi.ports) || (n == 6 && c.midi.routed)) &&
-                      clock(v->at(0), 0);
-            CapturedMidiEvent e;
-            for (std::size_t b = 0; ok && b < 3; ++b) {
-                const std::int64_t low = b == 0 ? 0x80 : 0, high = b == 0 ? 0xef : 0x7f;
-                ok = v->at(b + 1).isInt() && v->at(b + 1).asInt() >= low &&
-                     v->at(b + 1).asInt() <= high;
-                if (ok) e.bytes[b] = static_cast<std::uint8_t>(v->at(b + 1).asInt());
-            }
-            if (ok && n == 6) {
-                const auto route =
-                    v->at(4).isString() ? model::Id::parse(v->at(4).asString()) : std::nullopt;
-                ok = route && route->kind == model::Kind::Route && v->at(5).isInt() &&
-                     v->at(5).asInt() >= 0 && v->at(5).asInt() <= INT32_MAX;
-                if (ok) {
-                    e.route = *route;
-                    e.voice = static_cast<int>(v->at(5).asInt());
-                }
-            }
-            if (!ok) {
-                stop();
-                break;
-            }
-            e.at = v->at(0).asInt();
-            c.events.push_back(e);
-        } else if (const auto* run = v->isObject() ? v->find("run") : nullptr) {
-            if (!run->isArray() || run->size() != 2 || !clock(run->at(0), 0) ||
-                !clock(run->at(1)) ||
-                (!c.runs.empty() && run->at(0).asInt() < c.runs.back().fileFrame)) {
-                stop();
-                break;
-            }
-            c.runs.push_back({run->at(0).asInt(), run->at(1).asInt()});
-        } else if (const auto* captured = v->isObject() ? v->find("captured") : nullptr) {
-            const auto* frames = v->find("frames");
-            if (!clock(*captured, 0) || (punchAware && captured->asInt() < c.captured) ||
-                (audio && (!frames || !clock(*frames, 0) || frames->asInt() < c.audioFrames ||
-                           captured->asInt() < c.captured))) {
-                stop();
-                break;
-            }
-            if (const auto* value = v->find("punch"); punchAware && value) {
-                auto punch = parsePunch(value);
-                if (!punch) {
-                    stop();
-                    break;
-                }
-                c.punch = *punch;
-            }
-            c.captured = std::max(c.captured, captured->asInt());
-            if (audio) c.audioFrames = frames->asInt();
-        } else {
-            stop();
-            break;
-        }
+    JournalFormat format{.audio = audio};
+    const auto first = next();
+    if (!first) return journalError(file, "/0", "the journal has no header");
+    const auto header = json::parse(*first);
+    SUPPLE_TRY(readHeader(file, header ? *header : json::Value(), format, c));
+    // A line that does not read ends what can be trusted.
+    bool whole = true;
+    while (whole) {
+        const auto line = next();
+        if (!line) break;
+        const auto v = json::parse(*line);
+        whole = v && readLine(*v, format, c);
     }
-    if (!header) return invalid("/0", "the journal has no header");
+    if (torn) *torn = !whole || at < text->size();
     std::stable_sort(c.events.begin(), c.events.end(),
                      [](const auto& a, const auto& b) { return a.at < b.at; });
     return c;
 }
+}  // namespace
 
 Result<MidiCapture> readMidiJournal(const std::filesystem::path& file,
                                     const std::filesystem::path& root, bool* torn) {
@@ -441,6 +454,101 @@ Result<RecordingInfo> readAudioJournal(const std::filesystem::path& wav,
         if (frame < c.audioFrames) info.segments.push_back({frame, run.timeline});
     }
     return info;
+}
+
+std::uint32_t recordedChannels(const RecordTarget& target) {
+    if (target.output || target.rackInput) return 2;
+    return static_cast<std::uint32_t>(std::max<std::size_t>(1, target.inputs.size()));
+}
+
+void RecordingJournal::fail(std::string message, std::string hint) {
+    status_ = Error("record.journal", std::move(message), "/recording", std::move(hint));
+}
+
+void RecordingJournal::open(const std::filesystem::path& file) {
+    file_ = file;
+    std::error_code why;
+    stream_ = openRegular(file, FileOpen::Append, why);
+    created_ = stream_ != nullptr;
+    if (!stream_)
+        fail("cannot create " + file.string() + ": " + why.message(),
+             "make the recordings folder writable; retained audio is kept");
+}
+
+std::string RecordingJournal::lines(const Take& take, const Progress& now) {
+    const auto pair = [](std::int64_t a, std::int64_t b) {
+        json::Value row = json::Value::array();
+        row.push_back(static_cast<long long>(a));
+        row.push_back(static_cast<long long>(b));
+        return row;
+    };
+    const RecordTarget& target = take.target;
+    const bool audio = !target.midi;
+    std::string out;
+    if (!header_) {
+        auto h = json::Value::object(
+            {{"schema", std::string(audio ? kAudioJournalSchema : kJournalSchema)},
+             {"punch", punchJson(take.punch)},
+             {"track", target.track.str()},
+             {"sample_rate", take.rate},
+             {"start_sample", static_cast<long long>(take.start)},
+             {"latency", static_cast<long long>(take.latency)}});
+        if (audio)
+            h["channels"] = static_cast<int>(recordedChannels(target));
+        else {
+            h["device"] = target.midi->ports != 0;
+            h["routed"] = target.midi->routed;
+            h["shift"] = static_cast<long long>(target.midi->shift);
+        }
+        h["loop"] = pair(take.loop.start, take.loop.end);
+        out += journalLine(h);
+        header_ = true;
+    }
+    for (; runs_ < now.runs.size(); ++runs_)
+        out += journalLine(json::Value::object(
+            {{"run", pair(now.runs[runs_].fileFrame, now.runs[runs_].timeline)}}));
+    for (; events_ < now.events.size(); ++events_) {
+        const auto& e = now.events[events_];
+        json::Value row = json::Value::array();
+        row.push_back(static_cast<long long>(e.at));
+        for (auto byte : e.bytes) row.push_back(static_cast<long long>(byte));
+        if (e.route != model::Id{}) {
+            row.push_back(e.route.str());
+            row.push_back(static_cast<long long>(e.voice));
+        }
+        out += journalLine(row);
+    }
+    if (now.captured != captured_ || (audio && now.frames != frames_) || punch_ != now.punch) {
+        auto line = json::Value::object({{"captured", static_cast<long long>(now.captured)}});
+        if (audio) line["frames"] = static_cast<long long>(now.frames);
+        if (punch_ != now.punch) line["punch"] = punchJson(now.punch);
+        out += journalLine(line);
+        captured_ = now.captured;
+        frames_ = now.frames;
+        punch_ = now.punch;
+    }
+    return out;
+}
+
+void RecordingJournal::append(const Take& take, const Progress& progress, bool sync) {
+    if (!stream_ || !status_) return;
+    const std::string out = lines(take, progress);
+    if (!out.empty() && std::fwrite(out.data(), 1, out.size(), stream_) != out.size())
+        return fail("cannot write " + file_.string(), "free disk space; retained audio is kept");
+    if (sync ? !syncFileStream(stream_) : std::fflush(stream_) != 0)
+        return fail("cannot flush " + file_.string(),
+                    "check storage; this take has no new crash checkpoint");
+    if (sync)
+        if (const auto directory = syncParentDirectories(file_); !directory)
+            fail(directory.error().message,
+                 "check storage; this take has no new durable crash checkpoint");
+}
+
+void RecordingJournal::close() {
+    if (!stream_) return;
+    const bool failed = std::fclose(std::exchange(stream_, nullptr)) != 0;
+    if (failed && status_)
+        fail("cannot close " + file_.string(), "check storage; retained audio is kept");
 }
 
 void FrameRing::init(std::uint32_t channels, std::size_t frames) {
@@ -504,11 +612,8 @@ Recorder::Recorder(std::vector<RecordTarget> targets, double rate, std::int64_t 
         }
         auto track = std::make_unique<Track>();
         track->target = std::move(t);
-        track->ring.init(
-            track->target.output || track->target.rackInput
-                ? 2u
-                : static_cast<std::uint32_t>(std::max<std::size_t>(1, track->target.inputs.size())),
-            static_cast<std::size_t>(rate * 10.0));  // ten seconds
+        track->ring.init(recordedChannels(track->target),
+                         static_cast<std::size_t>(rate * 10.0));  // ten seconds
         // A rendered signal (a master's output or a rack input) at P belongs to
         // the timeline at P - outputShift, device input at P - latency: its
         // frames go that much later in its file (earlier when negative, the
@@ -541,16 +646,22 @@ Status Recorder::open() {
     SUPPLE_TRY(validateRecordingPunch(startPunch_));
     std::promise<Status> opened;
     auto ready = opened.get_future();
-    writer_ = std::thread([this, opened = std::move(opened)]() mutable {
-        auto status = openFiles();
-        if (!status) closeFiles();
-        const bool run = status.ok();
-        opened.set_value(std::move(status));
-        if (run) {
-            writerLoop();
-            closeFiles();
-        }
-    });
+    try {
+        writer_ = std::thread([this, opened = std::move(opened)]() mutable {
+            auto status = openFiles();
+            if (!status) discardFiles();
+            const bool run = status.ok();
+            opened.set_value(std::move(status));
+            if (run) {
+                writerLoop();
+                closeFiles();
+            }
+        });
+    } catch (const std::system_error& error) {
+        return Error("record.thread",
+                     std::string("the recording writer could not start: ") + error.what(),
+                     "/recording", "close other programs or projects and record again");
+    }
     return ready.get();
 }
 
@@ -561,18 +672,28 @@ Status Recorder::openFiles() {
         SUPPLE_TRY(t->writer.open(t->target.file, rate_, t->ring.channels()));
     }
     for (auto& t : tracks_) {
-        openJournal(*t, audioJournalPath(t->target.file));
-        rememberError(*t, t->journalError);
+        t->journal.open(audioJournalPath(t->target.file));
+        rememberError(*t, t->journal.status());
     }
     // MIDI keeps its warning/in-memory fallback if the journal cannot open.
     for (auto& t : midiTracks_) {
         if (t->target.file.empty()) continue;
         std::error_code ec;
         std::filesystem::create_directories(t->target.file.parent_path(), ec);
-        openJournal(*t, t->target.file);
+        t->journal.open(t->target.file);
     }
     updateHeaders();  // establish the initial audio file and namespace checkpoint
     return okStatus();
+}
+
+// After a failed start, whose files hold nothing: their names stay free.
+void Recorder::discardFiles() {
+    for (auto& t : tracks_) {
+        if (!t->writer.isOpen()) continue;
+        t->writer.abandon();
+        std::error_code ignored;
+        std::filesystem::remove(t->target.file, ignored);
+    }
 }
 
 void Recorder::closeFiles() {
@@ -581,7 +702,11 @@ void Recorder::closeFiles() {
         rememberError(*t, t->writer.close());
         if (opened) rememberError(*t, syncParentDirectories(t->target.file));
     }
-    closeJournals();
+    for (auto& t : tracks_) {
+        t->journal.close();
+        rememberError(*t, t->journal.status());
+    }
+    for (auto& t : midiTracks_) t->journal.close();
 }
 
 std::vector<RecordingError> Recorder::takeErrors() {
@@ -687,101 +812,16 @@ void Recorder::captureMidi(std::span<const MidiInputEvent> events, std::uint32_t
     }
 }
 
-void Recorder::openJournal(Journal& t, const std::filesystem::path& path) {
-    t.journalFile = path;
-    std::error_code why;
-    t.journal = openRegular(path, FileOpen::Append, why);
-    t.journalCreated = t.journal != nullptr;
-    if (!t.journal)
-        t.journalError =
-            Error("record.journal", "cannot create " + path.string() + ": " + why.message(),
-                  "/recording", "make the recordings folder writable; retained audio is kept");
-}
-
-void Recorder::appendJournal(Journal& t, const RecordTarget& target,
-                             std::span<const MidiEvent> events, std::int64_t captured,
-                             std::int64_t frames, RecordedPunch punch) {
-    const auto runs = segments_.size();
-    const bool audio = !target.midi;
-    std::string out;
-    if (!t.header) {
-        auto h = json::Value::object(
-            {{"schema", audio ? "supple.audio-recording/1.1" : std::string(kJournalSchema)},
-             {"punch", punchJson(startPunch_)},
-             {"track", target.track.str()},
-             {"sample_rate", rate_},
-             {"start_sample", static_cast<long long>(start_.load(std::memory_order_relaxed))},
-             {"latency", static_cast<long long>(latency_)}});
-        if (audio)
-            h["channels"] = target.output || target.rackInput
-                                ? 2
-                                : static_cast<int>(std::max<std::size_t>(1, target.inputs.size()));
-        else {
-            h["device"] = target.midi->ports != 0;
-            h["routed"] = target.midi->routed;
-            h["shift"] = static_cast<long long>(target.midi->shift);
-        }
-        json::Value loop = json::Value::array();
-        loop.push_back(static_cast<long long>(loop_.start));
-        loop.push_back(static_cast<long long>(loop_.end));
-        h["loop"] = std::move(loop);
-        out += journalLine(h);
-        t.header = true;
-    }
-    for (; t.runsJournaled < runs; ++t.runsJournaled) {
-        const auto& sg = segments_[t.runsJournaled];
-        json::Value row = json::Value::array();
-        row.push_back(static_cast<long long>(sg.fileFrame));
-        row.push_back(static_cast<long long>(sg.timeline));
-        auto line = json::Value::object({{"run", std::move(row)}});
-        out += journalLine(line);
-    }
-    for (; t.eventsJournaled < events.size(); ++t.eventsJournaled) {
-        const auto& e = events[t.eventsJournaled];
-        json::Value row = json::Value::array();
-        row.push_back(static_cast<long long>(e.at));
-        for (auto byte : e.bytes) row.push_back(static_cast<long long>(byte));
-        if (e.route != model::Id{}) {
-            row.push_back(e.route.str());
-            row.push_back(static_cast<long long>(e.voice));
-        }
-        out += journalLine(row);
-    }
-    if (captured != t.capturedJournaled || (audio && frames != t.framesJournaled) ||
-        t.punchJournaled != punch) {
-        auto line = json::Value::object({{"captured", static_cast<long long>(captured)}});
-        if (audio) line["frames"] = static_cast<long long>(frames);
-        if (t.punchJournaled != punch) line["punch"] = punchJson(punch);
-        out += journalLine(line);
-        t.capturedJournaled = captured;
-        t.framesJournaled = frames;
-        t.punchJournaled = punch;
-    }
-    if (!out.empty() && std::fwrite(out.data(), 1, out.size(), t.journal) != out.size())
-        t.journalError = Error("record.journal", "cannot write " + t.journalFile.string(),
-                               "/recording", "free disk space; retained audio is kept");
-}
-
 void Recorder::writeJournals(bool sync) {
     if (!started_.load(std::memory_order_acquire)) return;
     const auto captured = published_.load(std::memory_order_acquire);
     drainSegments();
     const auto punch = getPunch();
-    auto write = [&](Journal& t, const RecordTarget& target, std::span<const MidiEvent> events,
-                     std::int64_t frames) {
-        if (!t.journal || !t.journalError) return;
-        appendJournal(t, target, events, captured, frames, punch);
-        if (t.journalError && (sync ? !syncFileStream(t.journal) : std::fflush(t.journal) != 0))
-            t.journalError =
-                Error("record.journal", "cannot flush " + t.journalFile.string(), "/recording",
-                      "check storage; this take has no new crash checkpoint");
-        if (sync && t.journalError) {
-            auto directory = syncParentDirectories(t.journalFile);
-            if (!directory)
-                t.journalError =
-                    Error("record.journal", directory.error().message, "/recording",
-                          "check storage; this take has no new durable crash checkpoint");
-        }
+    const std::int64_t start = start_.load(std::memory_order_relaxed);
+    const auto write = [&](auto& t, std::span<const MidiEvent> events, std::uint64_t frames) {
+        t.journal.append({t.target, rate_, start, latency_, loop_, startPunch_},
+                         {segments_, events, captured, static_cast<std::int64_t>(frames), punch},
+                         sync);
     };
     for (auto& t : tracks_) {
         // Never publish progress whose complete audio bytes have not reached the OS.
@@ -790,27 +830,10 @@ void Recorder::writeJournals(bool sync) {
         auto flushed = t->writer.flush();
         rememberError(*t, flushed);
         if (!flushed) continue;
-        write(*t, t->target, {}, static_cast<std::int64_t>(t->writer.frames()));
-        rememberError(*t, t->journalError);
+        write(*t, {}, t->writer.frames());
+        rememberError(*t, t->journal.status());
     }
-    for (auto& t : midiTracks_) write(*t, t->target, t->drained, 0);
-}
-
-void Recorder::closeJournals() {
-    auto close = [](Journal& t) {
-        if (t.journal) {
-            const bool failed = std::fclose(t.journal) != 0;
-            t.journal = nullptr;
-            if (failed && t.journalError)
-                t.journalError = Error("record.journal", "cannot close " + t.journalFile.string(),
-                                       "/recording", "check storage; retained audio is kept");
-        }
-    };
-    for (auto& t : tracks_) {
-        close(*t);
-        rememberError(*t, t->journalError);
-    }
-    for (auto& t : midiTracks_) close(*t);
+    for (auto& t : midiTracks_) write(*t, t->drained, 0);
 }
 
 void Recorder::pushMidi(MidiTrack& track, const MidiEvent& event) SUPPLE_RT {
@@ -1023,8 +1046,8 @@ std::vector<RecordedTake> Recorder::finish() {
         // The journal, only if this recording created it: a file already at
         // its name (refused by the exclusive creation) is someone else's,
         // and the app deletes a take's journal once a save holds the take.
-        if (t->journalCreated) r.file = t->target.file;
-        if (!t->journalError) r.warnings.push_back(t->journalError.error());
+        if (t->journal.created()) r.file = t->target.file;
+        if (!t->journal.status()) r.warnings.push_back(t->journal.status().error());
         out.push_back(std::move(r));
     }
     for (auto& t : tracks_) {
@@ -1032,7 +1055,7 @@ std::vector<RecordedTake> Recorder::finish() {
         r.track = t->target.track;
         r.file = t->target.file;
         r.punch = punch;
-        if (t->journalCreated) r.journal = t->journalFile;
+        if (t->journal.created()) r.journal = t->journal.file();
         r.startSample = start;
         r.sampleRate = rate_;
         r.frames = static_cast<std::int64_t>(t->writer.frames());
