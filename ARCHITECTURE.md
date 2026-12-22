@@ -410,7 +410,7 @@ children. A custom retained-mode toolkit drawn with NanoVG on OpenGL,
 sharing rendering technology with the plugins' editors (arrange with context
 track and chord row, clip launcher, TCP, mixer, FX chains, modular rack window,
 routing matrix, MIDI editor with notation, history/branching sidebar, render
-dialog, actions list with bindable keys and macros, customizable toolbars and
+dialog, actions list with bindable keys, customizable toolbars and
 menus, themes) with Steppe's own visual identity. UI work never stalls
 audio: the UI reads model versions and engine telemetry rings; it cannot
 block the RT path. Agents work through the MCP server from an external

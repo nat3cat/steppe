@@ -22,12 +22,18 @@ The GUI application is the engine process with a window: one binary
 (`ARCHITECTURE.md` §3): it runs the command bus, owns the session, services
 CLAP main-thread callbacks and hosts plugin GUIs. Consequences:
 
-- **Every change is a command.** Views dispatch typed commands with
-  `Origin::Type::Ui` through the same dispatcher as MCP and Lua.
+- **Every change is a command.** Views dispatch typed commands with the GUI's
+  origin (`cmd::Origin::gui()`) through the same dispatcher as MCP and Lua.
   The GUI has no private mutation path; a gesture that needs many edits is a
   `batch` (one undo step). Continuous gestures (fader drags, item drags) use
   the bus's coalescing (one version per gesture, intermediate previews as
   coalesced edits — see §4.3).
+- **One owner.** `Application` (`daw/gui/app/application.h`) makes the engine,
+  the windows and the dialogs in order and joins them; `main.cpp` reads the
+  command line, and `frame_loop.cpp` runs the passes. A window gets what it
+  shares: `UiCommands` (commands and the status line's `Notices`),
+  `views::Selection`, and for settings a store. Tests make an `Application`
+  too when what they check is the wiring.
 - **The UI reads, never waits.** It renders from the current immutable
   session version (structural sharing makes holding a version cheap) and
   from telemetry rings (meters, playhead, scopes). Nothing in the UI calls
@@ -3539,8 +3545,8 @@ folder.
 
 ### 4.9 Recording
 
-Arm, input and monitor in TCP and mixer; record mode (normal, punch,
-loop takes, ADR-0014/0015) in the transport.
+Arm, input and monitor in TCP and mixer; Punch and Loop in the transport
+(ADR-0014/0015).
 
 ### 4.10 Command log and history
 
@@ -4429,8 +4435,7 @@ same heights, scroll and colours.
   `launch.commit` lays down): a capture begun inside a crossfade does not
   count what the crossfade faded from, and one holding only a return's
   crossfade has nothing to commit, so the pane shows no kept take, says no
-  commit at an engine stop and asks nothing before another project opens
-  (round 221 F1).
+  commit at an engine stop and asks nothing before another project opens.
 - **A kept take shows.** While a take is kept uncommitted (its commit
   refused, or one an agent's capture left), the cell is dark with its dot
   drawn in outline in `armed` (`ArrangeView::setCaptureKept`,
@@ -5058,7 +5063,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   Saved `zoom_height` bindings are ignored on load, retaining current defaults
   and unrelated customizations without changing the mouse file schema.
 - **Settings files:** the keymap, controls, menus, mouse modifiers, favourites,
-  appearance and preferences are read with `json::loadConfig` (core-json.md A.6): an entry
+  appearance and preferences are read with `json::loadConfig` (core-json.md, "Settings files"): an entry
   the app cannot use is skipped and the rest applies; a file that is damaged or
   from a newer version leaves the defaults. Each such file is kept as
   `<file>.bak`. At start the status line and a line above the settings in
@@ -5207,7 +5212,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   `inherit` as its instance is made (adding it, opening a project,
   `fx.restart`): one already running stays where it is. Stock plug-ins stay
   in the app, and a plug-in's own isolation wins. A note says so.
-  **Remembered load choices** (1.10, topic 7d): `plugin_overrides`, written by the safe-load question
+  **Remembered load choices**: `plugin_overrides`, written by the safe-load question
   (below, "Safe-load question") and read back by it. The last section of the dialog is its list, "Plug-in choices": a heading
   in bold `small` over a rule with the count in quiet `caption` after it and a quiet **Forget all** at
   its right (only with rows), then one row of 24 to a choice on the form's grid: the plug-in in bold
@@ -5506,7 +5511,7 @@ custom `Layer.cpp` plugins including `drumlin` and `player`, or all under
 `SUPPLE_TESTS_FULL=1`). See `plugins/README.md#editor-probes` for the full
 platform matrix.
 
-## Platform directory roots (2026-10-14, ADR-0035)
+## Platform directory roots (ADR-0035)
 
 Configuration, data and peak-cache defaults share core-base's paths helper.
 Linux retains its XDG/HOME locations. macOS uses Library/Application Support and
@@ -5515,8 +5520,7 @@ use paths::home(). Product slugs and explicit file overrides remain caller-owned
 Windowing portability is specified in ADR-0039; native
 plugin-editor embedding is integrated through ADR-0040. Editor integration tests
 build on all platforms; actual editor display tests still require the exact
-SUPPLE_GUI_DISPLAY_TEST=1 opt-in. Linux pipe/poll injection fixtures remain
-Linux-only alongside portable waitable coverage.
+SUPPLE_GUI_DISPLAY_TEST=1 opt-in.
 
 The app accepts `--audio jack|portaudio|dummy|none`, a backend with its
 defaults. Without it, interactive runs start the audio device saved in
@@ -5542,7 +5546,7 @@ macOS bulk rectangles align their edges to whole framebuffer pixels: Apple's
 software rasterizer can otherwise cover half-pixel edges differently under
 partial scissor clipping. Incremental/full repaint checks remain byte-exact.
 
-**Native fixture coverage (2026-10-15):** socket-agent and screenset Python
+**Native fixtures:** socket-agent and screenset Python
 integration tests run on Linux, macOS and Windows. The socket test uses the
 existing portable AF_UNIX endpoint and bounded stdio pipe readiness. It saves
 its private project before native window-close on Windows (TerminateProcess
@@ -5650,9 +5654,9 @@ for inspecting candidates first. Changing the target items/takes while analysis
 runs cancels the follow-up edit. There is no new panel or editing mode. The existing
 status line displays detection, preparation and command errors.
 
-## Crash reports and safe startup (ADR-0083; staged)
+## Crash reports and safe startup (ADR-0083)
 
-**Restart notice (topic 7b; delivered).** When an earlier run ended unexpectedly and the user has
+**Restart notice.** When an earlier run ended unexpectedly and the user has
 not yet seen it, a banner (`crash.notice`) sits under the transport, above the arrangement: two
 sentences of text (`crash.notice.text`) and the buttons (`crash.notice.show`, when there is a
 report and a viewer to open it, and `crash.notice.dismiss`). It is not modal, takes
@@ -5671,12 +5675,12 @@ only (`lastRunNotice` with `Role::Gui`): an incident of the headless engine is t
 announce, and Dismiss acknowledges only the incidents the banner covered and hides it; no report or
 marker is deleted. The banner reads the folder once, at start, reading the newest few reports to
 learn their role (`kNoticeRoleReads`, 8). It is hidden, not built, when there is nothing to say, and under `--workdir`
-it reads `<workdir>/diagnostics`. Wording is provisional (P12).
+it reads `<workdir>/diagnostics`.
 
 The paragraph is `ui::RichText`: runs of words that differ in weight or ink, broken at spaces
 across runs.
 
-**Crash report viewer (topic 7c; delivered).** Help > Crash reports… (`ui.help.crash_reports`; the
+**Crash report viewer.** Help > Crash reports… (`ui.help.crash_reports`; the
 banner's "Show report" opens it on the incident it names) is a popup, `crash.viewer`, 12 units of
 padding and 16 between groups, at most 980 units wide and as tall as its content up to the window (the
 list and the report each scroll in a `ui::ScrollView` past that). Its header is the title and Close. Under
@@ -5698,7 +5702,7 @@ seen (quiet), and Delete (quiet, at the far end); then the sentences: what stopp
 words, `std::terminate`, `abort()`, or an exit status), what the report points at and how far to
 trust it ("a clue, not proof"), and that nothing was sent: the first sentence in `small` `ink`, the rest under
 it in `caption`, `ink-quiet`. For a separate process that stopped and wrote down where it stopped itself (the
-report's `capture` is `bridge`; topic 6c) the page says that, after "kept running": "The process wrote down where it
+report's `capture` is `bridge`) the page says that, after "kept running": "The process wrote down where it
 stopped itself: inside *the plug-in's* code. A plug-in runs in that process and could have written that account too, so
 it points at the plug-in but does not prove it" (`fault_in_image`; for `active_token`, "a clue, not proof"; with no plug-in
 named, "It names no plug-in"), and the threads' note adds that the process wrote them itself and could read only the thread
@@ -5721,9 +5725,9 @@ chose to replace stays whole when the write fails (a full disk) and the status l
 opened). Delete and Delete all… ask twice: the first click changes the button's text to "Click
 again…" and says what it will do (the report, or every report and every record of a run without
 one), the second does it; choosing another row cancels the first. Open folder reveals the
-diagnostics folder in the file manager. Wording is provisional (P12).
+diagnostics folder in the file manager.
 
-**Safe-load question (topic 7d; delivered, `safe_load.{h,cpp}`).** Before the app's own File > Open
+**Safe-load question (`safe_load.{h,cpp}`).** Before the app's own File > Open
 (a project file), the recovery actions (a session, an autosave) and a project template load, it asks
 the engine `project.plugins {path | session | autosave | template}` (never scanning, loading
 nothing) and, for each plug-in the check names as a suspect and that still loads normally this run,
@@ -5763,7 +5767,7 @@ engine.md "Load overrides"; the reports stay in the viewer), so the next open do
 unless a newer run ends badly. A choice that cannot be applied (`plugin.override_unavailable`) is
 said in the status line and the open does not happen halfway.
 
-*Nothing reaches the engine until the open is about to happen* (round 6b). The check only reads and
+*Nothing reaches the engine until the open is about to happen.* The check only reads and
 asks; every remembered choice and every answer is collected, and only when the last question is
 answered do they act, in this order: (1) the overrides, remembered ones first, as a whole: one that
 fails sets back to the normal load the ones this open changed (the suspects asked about were on
@@ -5780,7 +5784,7 @@ override was set back, the restart that setting it made of that plug-in's instan
 that stayed open (the engine restarts them for any change of mode). Cancel at any question changes
 nothing, in the engine or on disk.
 
-*Two limits of the check* (round 6b; known, not closed). (1) It reads the head of every branch, not the
+*Two known limits of the check.* (1) It reads the head of every branch, not the
 history steps behind them (`project.plugins`' description says so): a plug-in that only an older step
 names loads without the question when the person undoes or restores to that step. (2) A project
 template is checked at its path but loaded by name, and `project.template.load` takes no hash: a
@@ -5790,7 +5794,7 @@ are not. Closing (2) means `project.template.load` taking the path or a hash; cl
 checking the steps too.
 
 *Remembering* is a preference, opt-in per question: `plugin_overrides` in `preferences.json`
-(`preferences.json`; an older file means none) is an array of `{format, id, build_id,
+(absent means none) is an array of `{format, id, build_id,
 mode, remembered_ms}` with the plug-in's `name`, `vendor` and `version` for the list in Settings;
 `mode` is `normal`, `bridge` or `disable`, and an entry missing a key or with another mode is
 `preferences.plugin_overrides` at `/plugin_overrides/<n>`. The key is the exact build: an entry
@@ -5804,7 +5808,7 @@ evidence the plug-in was fine, so a new report for that build makes the question
 and the entry is removed once it is answered (a cancelled question changes nothing on disk). Remembering is rewritten by `Preferences::save`; the GUI
 is its only writer.
 
-**Disabled and failed plug-ins are marked (topic 7d, delivered).** Disabled
+**Disabled and failed plug-ins are marked.** Disabled
 plug-ins (`plugin.override` mode `disable`, listed in
 `engine.status.disabled_fx`) share one label ("disabled"), one accent colour
 (`meter-hot`) and **Enable** as their recovery action. Failed plug-ins (bridge

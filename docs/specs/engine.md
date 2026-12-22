@@ -6621,7 +6621,7 @@ own persistence. Versions before this file kept the two maps in
 
 `EngineApp` is the records' only writer. A file it cannot use (damaged, or a
 newer version's) gives the defaults and a warning in `midi.inputs.get` and
-`midi.outputs.get`, and is kept as `midi_ports.json.bak` (core-json.md A.6).
+`midi.outputs.get`, and is kept as `midi_ports.json.bak` (core-json.md, "Settings files").
 Startup skips each malformed MIDI record while retaining valid peers; a malformed input/output section is skipped as a whole.
 `midi.outputs.get` / `midi.inputs.get` retain skipped names with structured
 `midi.preferences` warnings (code, path, message, hint). A successful correction
