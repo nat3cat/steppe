@@ -46,21 +46,20 @@ std::optional<std::pair<std::string, std::string>> splitKeyText(std::string_view
 }
 
 void openChordField(ui::Root& root, ChordFieldHost host, double beat, ui::Point at) {
-    auto field = std::make_unique<ui::TextField>(
-        "chord-field", host.symbolAt ? host.symbolAt(beat) : chordSymbolAt(host.session(), beat));
-    field->layout.width = ui::SizeRule::fixed(140);
-    field->selectAll();
     auto write = [run = host.run, beat](const std::string& text) {
         auto args = json::Value::object({{"at", beat}, {"symbol", text}});
         return run("chord.set", std::move(args));
     };
-    field->onSubmit = [&root, write](const std::string& text) {
-        if (write(text)) root.closePopup();
-    };
-    ui::TextField* self = field.get();
-    field->onOtherKey = [&root, host, write, beat, at, self](const ui::KeyEvent& e) {
+    ui::TextField& field = ui::openTextPrompt(
+        root, {.id = "chord-field",
+               .text = host.symbolAt ? host.symbolAt(beat) : chordSymbolAt(host.session(), beat),
+               .anchor = {at.x, at.y, 1, 1},
+               .width = 140,
+               .submit = write});
+    field.onOtherKey = [&root, &field, host = std::move(host), write, beat,
+                        at](const ui::KeyEvent& e) {
         if (e.key != SDLK_TAB || (e.mods & ui::kShift)) return false;
-        const std::string text = self->text();
+        const std::string text = field.text();
         if (!text.empty() && !write(text)) return true;
         const time::TimeMap& tm = *host.session().timeMap;
         const double next = tm.beatOfBar(tm.barBeat(beat).bar + 1);
@@ -70,7 +69,6 @@ void openChordField(ui::Root& root, ChordFieldHost host, double beat, ui::Point 
         openChordField(root, std::move(again), next, there);
         return true;
     };
-    root.openPopup(std::move(field), {at.x, at.y, 1, 1});
 }
 
 }  // namespace supple::views

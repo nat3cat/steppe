@@ -785,9 +785,7 @@ void MidiEditor::openLanesMenu() {
         for (model::Id fx : owner->take->chain)
             if (const model::FxInstance* f = head.fx.find(fx))
                 if (auto info = app_.findPlugin(f->plugin.id)) instrument |= info->instrument;
-        ui::MenuItem rule;
-        rule.separator = true;
-        if (!items.empty()) items.push_back(rule);
+        if (!items.empty()) items.push_back(ui::MenuItem::divider());
         for (const auto& [param, label] :
              {std::pair{"volume", "Take volume"}, {"pan", "Take pan"}, {"mute", "Take mute"}}) {
             const model::EnvTarget target{take, param};
@@ -805,7 +803,7 @@ void MidiEditor::openLanesMenu() {
             const model::FxInstance* f = head.fx.find(fx);
             if (!f) continue;
             const std::string effect = f->label.empty() ? f->plugin.name : f->label;
-            items.push_back(rule);
+            items.push_back(ui::MenuItem::divider());
             // Its envelopes, then the whole parameter list.
             for (const auto& e : head.envelopes) {
                 if (e.value->target.object != fx) continue;
@@ -832,9 +830,7 @@ void MidiEditor::openLanesMenu() {
             add(effect + ": parameters\u2026", false, [this, fx, at] { openFxParamsMenu(fx, at); });
         }
     }
-    root_.openPopup(
-        ui::makeMenu("midi.lanes.menu", std::move(items), [this] { root_.closePopup(); }),
-        ui::Rect{b.x, b.bottom(), 0, 0}, ui::Placement::Below);
+    root_.openMenu("midi.lanes.menu", std::move(items), ui::Rect{b.x, b.bottom(), 0, 0});
 }
 
 void MidiEditor::openFxParamsMenu(model::Id fx, ui::Point at) {
@@ -864,9 +860,7 @@ void MidiEditor::openFxParamsMenu(model::Id fx, ui::Point at) {
         none.enabled = false;
         items.push_back(std::move(none));
     }
-    root_.openPopup(
-        ui::makeMenu("midi.lanes.params", std::move(items), [this] { root_.closePopup(); }),
-        ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
+    root_.openMenu("midi.lanes.params", std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
 void MidiEditor::refreshEnvLanes() {
@@ -1816,8 +1810,7 @@ void MidiEditor::openPassMenu() {
                              (void)reload();
                          }});
     }
-    root_.openPopup(ui::makeMenu("midi.pass.menu", items, [this] { root_.closePopup(); }),
-                    passButton_->bounds(), ui::Placement::Below);
+    root_.openMenu("midi.pass.menu", items, passButton_->bounds());
 }
 
 const std::vector<std::string>& MidiEditor::otherChordLabels() const {
@@ -1915,29 +1908,28 @@ void MidiEditor::editClipKey(double beat, ui::Point at) {
     else if (const auto id = model::keyPointAt(app_.head(), 0.0))
         if (const model::ContextPoint* project = app_.head().context.find(*id))
             text = model::keyWords(*project);
-    auto field = std::make_unique<ui::TextField>("midi-key-field", text);
-    field->layout.width = ui::SizeRule::fixed(200);
-    field->selectAll();
-    const std::string item = state_.item;
-    field->onSubmit = [this, item, beat](const std::string& typed) {
+    auto submit = [this, item = state_.item, beat](const std::string& typed) {
         const auto parts = views::splitKeyText(typed);
         if (!parts) {
             if (actions_.onError)
                 actions_.onError("Key: '" + typed +
                                  "' is not a key: a tonic and a scale, "
                                  "Eb major or F# dorian");
-            return;
+            return false;
         }
         const auto clip = midiOwner(app_.head(), item);
-        if (!clip || !clip->clip) return;
+        if (!clip || !clip->clip) return false;
         model::ContextPoint p;
         p.type = model::ContextType::Key;
         p.beat = beat;
         p.tonic = parts->first;
         p.scale = parts->second;
-        if (setClipContext(withContextPoint(clip->clip->context, p))) root_.closePopup();
+        return static_cast<bool>(setClipContext(withContextPoint(clip->clip->context, p)));
     };
-    root_.openPopup(std::move(field), {at.x, at.y, 1, 1});
+    ui::openTextPrompt(root_, {.id = "midi-key-field",
+                               .text = std::move(text),
+                               .anchor = {at.x, at.y, 1, 1},
+                               .submit = std::move(submit)});
 }
 
 void MidiEditor::openContextMenu(double rollBeat, std::optional<double> rollChord, ui::Point at) {
@@ -1988,9 +1980,7 @@ void MidiEditor::openContextMenu(double rollBeat, std::optional<double> rollChor
                     (void)setClipContext(withContextPoint(o->clip->context, gone, true));
             });
     }
-    ui::MenuItem rule;
-    rule.separator = true;
-    items.push_back(rule);
+    items.push_back(ui::MenuItem::divider());
     // The project's key and chords from the playhead, for the clip's length.
     const auto t = app_.transport("get");
     const double from = t ? t->beat : 0.0;
@@ -2002,9 +1992,7 @@ void MidiEditor::openContextMenu(double rollBeat, std::optional<double> rollChor
         (void)command("clip.set", std::move(args), {}, "Context");
     });
     add("Clear context", !clip.context.empty(), [this] { (void)setClipContext({}); });
-    root_.openPopup(
-        ui::makeMenu("midi.context.menu", std::move(items), [this] { root_.closePopup(); }),
-        ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
+    root_.openMenu("midi.context.menu", std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
 void MidiEditor::openAudioKeyMenu() {
@@ -2040,8 +2028,7 @@ void MidiEditor::openAudioKeyMenu() {
             args["context_at"] = std::move(place);
             (void)command("clip.set", std::move(args), {}, "Context");
         });
-    root_.openPopup(ui::makeMenu("midi.key.menu", std::move(items), [this] { root_.closePopup(); }),
-                    ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
+    root_.openMenu("midi.key.menu", std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
 void MidiEditor::openEnvLaneMenu(model::Id env, ui::Point at, double pos, double value) {
@@ -2062,11 +2049,7 @@ void MidiEditor::openEnvLaneMenu(model::Id env, ui::Point at, double pos, double
         m.shortcut = std::move(shortcut);
         items.push_back(std::move(m));
     };
-    auto rule = [&] {
-        ui::MenuItem m;
-        m.separator = true;
-        items.push_back(std::move(m));
-    };
+    auto rule = [&] { items.push_back(ui::MenuItem::divider()); };
     add("Insert point", [this, env, points, pos, value] {
         model::EnvPoint pt;
         pt.pos = pos;
@@ -2134,15 +2117,12 @@ void MidiEditor::openEnvLaneMenu(model::Id env, ui::Point at, double pos, double
                 shapes.push_back(std::move(m));
             }
             // Opened from the lane's menu as it closes.
-            root_.openPopup(ui::makeMenu("midi.env.shape.menu", std::move(shapes),
-                                         [this] { root_.closePopup(); }),
-                            {at.x, at.y, 1, 1});
+            root_.openMenu("midi.env.shape.menu", std::move(shapes), {at.x, at.y, 1, 1});
         },
         picked);
     rule();
     add("Hide", [this, target] { (void)showEnvelope(target, false); });
-    root_.openPopup(ui::makeMenu("midi.env.menu", std::move(items), [this] { root_.closePopup(); }),
-                    ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
+    root_.openMenu("midi.env.menu", std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
 void MidiEditor::repaintLanes() {
@@ -2316,29 +2296,28 @@ void MidiEditor::editTakeKey(double projectBeat, ui::Point at) {
         text = model::keyWords(*p);
     else if (const auto id = model::keyPointAt(head, projectBeat))
         if (const model::ContextPoint* song = head.context.find(*id)) text = model::keyWords(*song);
-    auto field = std::make_unique<ui::TextField>("midi-key-field", text);
-    field->layout.width = ui::SizeRule::fixed(200);
-    field->selectAll();
-    const double contextBeat = *beat;
-    field->onSubmit = [this, contextBeat](const std::string& typed) {
+    auto submit = [this, contextBeat = *beat](const std::string& typed) {
         const auto parts = views::splitKeyText(typed);
         if (!parts) {
             if (actions_.onError)
                 actions_.onError("Key: '" + typed +
                                  "' is not a key: a tonic and a scale, "
                                  "Eb major or F# dorian");
-            return;
+            return false;
         }
         const auto o = midiOwner(app_.head(), state_.item);
-        if (!o || !o->take) return;
+        if (!o || !o->take) return false;
         model::ContextPoint p;
         p.type = model::ContextType::Key;
         p.beat = contextBeat;
         p.tonic = parts->first;
         p.scale = parts->second;
-        if (setTakeContext(withContextPoint(o->take->context, p))) root_.closePopup();
+        return static_cast<bool>(setTakeContext(withContextPoint(o->take->context, p)));
     };
-    root_.openPopup(std::move(field), {at.x, at.y, 1, 1});
+    ui::openTextPrompt(root_, {.id = "midi-key-field",
+                               .text = std::move(text),
+                               .anchor = {at.x, at.y, 1, 1},
+                               .submit = std::move(submit)});
 }
 
 void MidiEditor::openTakeContextMenu(double projectBeat, std::optional<double> chord,
@@ -2385,18 +2364,14 @@ void MidiEditor::openTakeContextMenu(double projectBeat, std::optional<double> c
                             (void)setTakeContext(withContextPoint(o->take->context, gone, true));
                     });
             }
-    ui::MenuItem rule;
-    rule.separator = true;
-    items.push_back(rule);
+    items.push_back(ui::MenuItem::divider());
     // The song's key and chords under the item: what a part written on the
     // timeline was written against.
     model::Id itemId = *model::Id::parse(state_.item);
     add("From the song's key and chords", true,
         [this, itemId] { (void)setTakeContext(songContextUnder(app_.head(), itemId)); });
     add("Clear the take's context", !take.context.empty(), [this] { (void)setTakeContext({}); });
-    root_.openPopup(
-        ui::makeMenu("midi.take.context.menu", std::move(items), [this] { root_.closePopup(); }),
-        ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
+    root_.openMenu("midi.take.context.menu", std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
 void MidiEditor::moveTakePoint(model::ContextType type, double fromProject, double toProject,
@@ -2637,8 +2612,7 @@ void MidiEditor::openNoteMenu(ui::Point at, double itemBeat) {
         [this] { hearSelection(); });
     add(pressureShown_ ? "Hide finger pressure" : "Draw finger pressure", "ui.midi.pressure",
         pressureShown_ || state_.selected.size() == 1, [this] { pressureLane(!pressureShown_); });
-    root_.openPopup(ui::makeMenu("midi.menu", std::move(items), [this] { root_.closePopup(); }),
-                    ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
+    root_.openMenu("midi.menu", std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
 bool MidiEditor::autoScrolling() const {

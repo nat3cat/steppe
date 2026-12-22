@@ -1238,9 +1238,7 @@ std::unique_ptr<ui::Node> Mixer::build() {
                 ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
             items.push_back({type, {}, [this, lower] { addStrip(lower); }, true, false, false});
         }
-        root_.openPopup(
-            ui::makeMenu("mixer.addmenu", std::move(items), [this] { root_.closePopup(); }),
-            {p.x, p.y, 1, 1});
+        root_.openMenu("mixer.addmenu", std::move(items), {p.x, p.y, 1, 1});
     };
     row_ = &viewport.content().add(std::move(row));
     return panel;
@@ -2171,9 +2169,7 @@ void Mixer::openFxMenu(model::Id fx, const ui::Rect& slot, ui::Point at) {
     items.push_back(std::move(rename));
     items.push_back(std::move(duplicate));
     items.push_back(std::move(remove));
-    root_.openPopup(
-        ui::makeMenu("mixer.fxmenu." + fx.str(), std::move(items), [this] { root_.closePopup(); }),
-        ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
+    root_.openMenu("mixer.fxmenu." + fx.str(), std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
 // A copy of the plug-in with its live settings, right after it in its chain
@@ -2212,9 +2208,7 @@ void Mixer::openSendMenu(model::Id route, ui::Point at) {
     std::vector<ui::MenuItem> items(1);
     items[0].label = "Delete";
     items[0].run = [this, route] { removeSend(route); };
-    root_.openPopup(ui::makeMenu("mixer.sendmenu." + route.str(), std::move(items),
-                                 [this] { root_.closePopup(); }),
-                    ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
+    root_.openMenu("mixer.sendmenu." + route.str(), std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
 // Alt+click on a send, or Delete in its menu (one undo step).
@@ -2236,24 +2230,19 @@ void Mixer::openFxRename(model::Id fx, const ui::Rect& slot) {
     const model::FxInstance* f = app_.head().fx.find(fx);
     if (!f) return;
     const std::string shown = f->label.empty() ? f->plugin.name : f->label;
-    auto field = std::make_unique<ui::TextField>("mixer.fxrename." + fx.str(), shown);
-    ui::TextField* edit = field.get();
-    edit->layout.width = ui::SizeRule::fixed(std::max(slot.w, 160.0f));
-    edit->layout.height = ui::SizeRule::fixed(24);
-    edit->onSubmit = [this, fx](const std::string& text) {
-        json::Value args = json::Value::object();
-        args["fx"] = fx.str();
-        args["label"] = text;  // a copy: closing destroys the field and its text
-        ui::Root& r = root_;
+    auto submit = [this, fx](const std::string& text) {
+        auto args = json::Value::object({{"fx", fx.str()}, {"label", text}});
         if (auto done = dispatcher_.execute({"fx.set", std::move(args), kOrigin});
             !done && actions_.onError)
             actions_.onError("mixer: " + done.error().message);
-        r.closePopup();  // last: it destroys this lambda's field
+        return true;
     };
-    edit->onCancel = [this] { root_.closePopup(); };
-    root_.openPopup(std::move(field), ui::Rect{slot.x, slot.y, slot.w, 0});
-    edit->selectAll();
-    root_.focus(edit);
+    ui::openTextPrompt(root_, {.id = "mixer.fxrename." + fx.str(),
+                               .text = shown,
+                               .anchor = {slot.x, slot.y, slot.w, 0},
+                               .width = std::max(slot.w, 160.0f),
+                               .height = 24,
+                               .submit = std::move(submit)});
 }
 
 // The pointer while a strip, a plug-in or a send is in hand: the move

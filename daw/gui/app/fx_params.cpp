@@ -466,9 +466,7 @@ void ParamPanel::openMenu(const std::string& key, const std::string& name, bool 
                              if (!r) error(r.error().message);
                          }});
     }
-    ui::Root* r = &root_;
-    root_.openPopup(ui::makeMenu("fx.param.menu", std::move(items), [r] { r->closePopup(); }),
-                    anchor, ui::Placement::Below);
+    root_.openMenu("fx.param.menu", std::move(items), anchor);
 }
 
 void ParamPanel::learnButton(ui::Node& row, const std::string& id, const std::string& param,

@@ -217,10 +217,7 @@ void openModSource(ui::Root& root, AppActions& actions, const model::Session& s,
         if (m && !m->enabled) label += " (off)";
         items.push_back({label, "", [a, route] { showModSource(*a, route); }});
     }
-    ui::Root* r = &root;
-    root.openPopup(
-        ui::makeMenu("modulation.source.menu", std::move(items), [r] { r->closePopup(); }), anchor,
-        ui::Placement::Below);
+    root.openMenu("modulation.source.menu", std::move(items), anchor);
 }
 
 }  // namespace supple::gui

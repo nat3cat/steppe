@@ -1205,14 +1205,14 @@ bool LauncherPane::onPointer(const ui::PointerEvent& e) {
 void LauncherPane::renameClip(model::Id clip, ui::Point at) {
     const model::Clip* c = view_.session().clips.find(clip);
     if (!root() || !c) return;
-    auto field = std::make_unique<ui::TextField>("launcher-name", c->name);
-    field->layout.width = ui::SizeRule::fixed(200);
-    field->selectAll();
-    field->onSubmit = [this, clip](const std::string& text) {
-        auto args = json::Value::object({{"clip", clip.str()}, {"name", text}});
-        if (view_.runLauncher("clip.set", std::move(args)) && root()) root()->closePopup();
-    };
-    root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
+    ui::openTextPrompt(
+        *root(), {.id = "launcher-name",
+                  .text = c->name,
+                  .anchor = {at.x, at.y, 1, 1},
+                  .submit = [this, clip](const std::string& text) {
+                      auto args = json::Value::object({{"clip", clip.str()}, {"name", text}});
+                      return static_cast<bool>(view_.runLauncher("clip.set", std::move(args)));
+                  }});
 }
 
 namespace {
@@ -1230,7 +1230,7 @@ std::vector<ui::MenuItem> colorItems(const ui::Theme& theme, const std::string& 
         m.run = [pick, colour = std::string(name)] { pick(colour); };
         items.push_back(std::move(m));
     }
-    items.push_back({"", "", {}, true, true});
+    items.push_back(ui::MenuItem::divider());
     ui::MenuItem none;
     none.label = "None";
     none.checked = current.empty();
@@ -1245,7 +1245,6 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
     const model::Session& s = view_.session();
     const model::Clip* c = s.clips.find(clip);
     if (!root() || !c) return;
-    ui::Root* r = root();
     // At the pointer, as the track and item menus open: the menu, its
     // Colour… and Quantize… menus and the Rename field (gui.md §4.15).
     const ui::Rect anchor{at.x, at.y, 1, 1};
@@ -1257,15 +1256,13 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
     };
     std::vector<ui::MenuItem> items;
     items.push_back({"Rename\u2026", "", [this, clip, at] { renameClip(clip, at); }});
-    items.push_back({"Colour\u2026", "", [r, set, anchor, current = c->color] {
-                         auto rows = colorItems(r->theme(), current, [set](std::string colour) {
-                             set("color", colour);
-                         });
-                         r->openPopup(ui::makeMenu("launcher.clip.color", std::move(rows),
-                                                   [r] { r->closePopup(); }),
-                                      anchor);
+    items.push_back({"Colour\u2026", "", [this, set, anchor, current = c->color] {
+                         auto rows =
+                             colorItems(root()->theme(), current,
+                                        [set](std::string colour) { set("color", colour); });
+                         ui::openMenu(*this, "launcher.clip.color", std::move(rows), anchor);
                      }});
-    items.push_back({"", "", {}, true, true});
+    items.push_back(ui::MenuItem::divider());
     for (const auto& [label, mode] : {std::pair{"Mode: Loop", model::ClipMode::Loop},
                                       std::pair{"Mode: Once", model::ClipMode::Once}}) {
         ui::MenuItem m;
@@ -1275,7 +1272,7 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
         items.push_back(std::move(m));
     }
     items.push_back(
-        {"Quantize\u2026", "", [r, set, anchor, current = c->quantize] {
+        {"Quantize\u2026", "", [this, set, anchor, current = c->quantize] {
              std::vector<ui::MenuItem> rows;
              ui::MenuItem project;
              project.label = "Project";
@@ -1300,11 +1297,9 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
                  m.run = [set, value = std::string(name)] { set("quantize", value); };
                  rows.push_back(std::move(m));
              }
-             r->openPopup(
-                 ui::makeMenu("launcher.clip.quantize", std::move(rows), [r] { r->closePopup(); }),
-                 anchor);
+             ui::openMenu(*this, "launcher.clip.quantize", std::move(rows), anchor);
          }});
-    items.push_back({"", "", {}, true, true});
+    items.push_back(ui::MenuItem::divider());
     items.push_back({"Duplicate", "", [this, clip] {
                          // Into the next empty cell to its right on its track.
                          const model::Session& now = view_.session();
@@ -1353,8 +1348,7 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
                              if (!view_.runLauncher("clip.remove", std::move(args))) break;
                          }
                      }});
-    r->openPopup(ui::makeMenu("launcher.clip.menu", std::move(items), [r] { r->closePopup(); }),
-                 anchor);
+    ui::openMenu(*this, "launcher.clip.menu", std::move(items), anchor);
 }
 
 ui::Cursor LauncherPane::cursorAt(ui::Point p) const {
@@ -1915,14 +1909,14 @@ void LauncherHeader::openLayOut() {
 void LauncherHeader::renameScene(model::Id scene, ui::Point at) {
     const model::Scene* sc = view_.session().scenes.find(scene);
     if (!root() || !sc) return;
-    auto field = std::make_unique<ui::TextField>("launcher-name", sc->name);
-    field->layout.width = ui::SizeRule::fixed(200);
-    field->selectAll();
-    field->onSubmit = [this, scene](const std::string& text) {
-        auto args = json::Value::object({{"scene", scene.str()}, {"name", text}});
-        if (view_.runLauncher("scene.set", std::move(args)) && root()) root()->closePopup();
-    };
-    root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
+    ui::openTextPrompt(
+        *root(), {.id = "launcher-name",
+                  .text = sc->name,
+                  .anchor = {at.x, at.y, 1, 1},
+                  .submit = [this, scene](const std::string& text) {
+                      auto args = json::Value::object({{"scene", scene.str()}, {"name", text}});
+                      return static_cast<bool>(view_.runLauncher("scene.set", std::move(args)));
+                  }});
 }
 
 void LauncherHeader::openSceneMenu(model::Id scene, ui::Point at) {
@@ -1940,9 +1934,7 @@ void LauncherHeader::openSceneMenu(model::Id scene, ui::Point at) {
                  auto args = json::Value::object({{"scene", scene.str()}, {"color", colour}});
                  (void)view_.runLauncher("scene.set", std::move(args));
              });
-             r->openPopup(
-                 ui::makeMenu("launcher.scene.color", std::move(rows), [r] { r->closePopup(); }),
-                 anchor);
+             ui::openMenu(*this, "launcher.scene.color", std::move(rows), anchor);
          }});
     // Laid on the timeline for its longest clip's whole bars: from the
     // first bar line at or after the playhead, or after the arrangement.
@@ -1971,13 +1963,12 @@ void LauncherHeader::openSceneMenu(model::Id scene, ui::Point at) {
                      },
                      true, false, laying.writeContext});
     items.push_back({"Lay out scenes\u2026", "", [this] { openLayOut(); }});
-    items.push_back({"", "", {}, true, true});
+    items.push_back(ui::MenuItem::divider());
     items.push_back({"Delete", "", [this, scene] {
                          auto args = json::Value::object({{"scene", scene.str()}});
                          (void)view_.runLauncher("scene.remove", std::move(args));
                      }});
-    r->openPopup(ui::makeMenu("launcher.scene.menu", std::move(items), [r] { r->closePopup(); }),
-                 anchor);
+    ui::openMenu(*this, "launcher.scene.menu", std::move(items), anchor);
 }
 
 }  // namespace supple::views

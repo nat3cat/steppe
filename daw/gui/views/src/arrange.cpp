@@ -454,22 +454,23 @@ class Ruler : public ui::Node {
     // The key field: "Eb major" into key.set at `beat`.
     void keyField(double beat, const std::string& text, ui::Point at) {
         if (!root()) return;
-        auto field = std::make_unique<ui::TextField>("ruler-key", text);
-        field->layout.width = ui::SizeRule::fixed(200);
-        field->selectAll();
-        field->onSubmit = [this, beat](const std::string& typed) {
-            const auto parts = splitKeyText(typed);
-            if (!parts) {
-                if (callbacks.onError)
-                    callbacks.onError(Error("key.text", "'" + typed + "' is not a key", "",
-                                            "a tonic and a scale: Eb major, F# dorian"));
-                return;
-            }
-            auto args = json::Value::object(
-                {{"at", beat}, {"tonic", parts->first}, {"scale", parts->second}});
-            if (execute("key.set", std::move(args))) root()->closePopup();
-        };
-        root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
+        ui::openTextPrompt(
+            *root(),
+            {.id = "ruler-key",
+             .text = text,
+             .anchor = {at.x, at.y, 1, 1},
+             .submit = [this, beat](const std::string& typed) {
+                 const auto parts = splitKeyText(typed);
+                 if (!parts) {
+                     if (callbacks.onError)
+                         callbacks.onError(Error("key.text", "'" + typed + "' is not a key", "",
+                                                 "a tonic and a scale: Eb major, F# dorian"));
+                     return false;
+                 }
+                 return execute("key.set", json::Value::object({{"at", beat},
+                                                                {"tonic", parts->first},
+                                                                {"scale", parts->second}}));
+             }});
     }
     // What a new key at `beat` starts from: the key holding there, else C major.
     std::string keyTextAt(double beat) const {
@@ -620,15 +621,9 @@ class Ruler : public ui::Node {
         return static_cast<bool>(result);
     }
     void rename(const std::string& stem, model::Id id, const std::string& name, ui::Point at) {
-        if (!root()) return;
-        auto field = std::make_unique<ui::TextField>("ruler-name", name);
-        field->layout.width = ui::SizeRule::fixed(240);
-        field->selectAll();
-        field->onSubmit = [this, stem, id](const std::string& text) {
-            auto args = json::Value::object({{"id", id.str()}, {"name", text}});
-            if (execute(stem + ".set", std::move(args))) root()->closePopup();
-        };
-        root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
+        nameField("ruler-name", name, at, [this, stem, id](const std::string& text) {
+            return execute(stem + ".set", json::Value::object({{"id", id.str()}, {"name", text}}));
+        });
     }
     // A right-click in the loop and punch rows: the ranges' menu. Anywhere in
     // the rows below them (tempo and key, region, chord, marker): the menu of
@@ -787,11 +782,7 @@ class Ruler : public ui::Node {
             }
         }
         if (y >= tempoTop) {
-            if (!items.empty()) {
-                ui::MenuItem rule;
-                rule.separator = true;
-                items.push_back(std::move(rule));
-            }
+            if (!items.empty()) items.push_back(ui::MenuItem::divider());
             const double beat = gridBeat(at.x);
             if (!onChord) add("Add chord here\u2026", [this, beat, at] { chordField(beat, at); });
             if (unchordAt)
@@ -815,11 +806,7 @@ class Ruler : public ui::Node {
             add("Add marker here\u2026", [this, beat, at] { markerField(beat, at); });
         }
         if (items.empty()) return true;
-        root()->openPopup(ui::makeMenu("ruler.menu", std::move(items),
-                                       [this] {
-                                           if (root()) root()->closePopup();
-                                       }),
-                          {at.x, at.y, 1, 1});
+        ui::openMenu(*this, "ruler.menu", std::move(items), {at.x, at.y, 1, 1});
         return true;
     }
     // The name field for a new region or marker, prefilled with the next
@@ -827,13 +814,11 @@ class Ruler : public ui::Node {
     void nameField(const std::string& id, std::string name, ui::Point at,
                    std::function<bool(const std::string&)> submit) {
         if (!root()) return;
-        auto field = std::make_unique<ui::TextField>(id, std::move(name));
-        field->layout.width = ui::SizeRule::fixed(240);
-        field->selectAll();
-        field->onSubmit = [this, submit = std::move(submit)](const std::string& text) {
-            if (submit(text)) root()->closePopup();
-        };
-        root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
+        ui::openTextPrompt(*root(), {.id = id,
+                                     .text = std::move(name),
+                                     .anchor = {at.x, at.y, 1, 1},
+                                     .width = 240,
+                                     .submit = std::move(submit)});
     }
     template <typename Map>
     static std::string nextName(const Map& map, const std::string& stem) {
@@ -978,10 +963,7 @@ class Ruler : public ui::Node {
     // The BPM field: a number into tempo() at `beat`.
     void bpmField(double beat, double bpm, ui::Point at) {
         if (!root()) return;
-        auto field = std::make_unique<ui::TextField>("ruler-bpm", json::formatDouble(bpm));
-        field->layout.width = ui::SizeRule::fixed(140);
-        field->selectAll();
-        field->onSubmit = [this, beat](const std::string& text) {
+        auto submit = [this, beat](const std::string& text) {
             char* end = nullptr;
             const double typed = std::strtod(text.c_str(), &end);
             while (end && std::isspace(static_cast<unsigned char>(*end))) ++end;
@@ -990,26 +972,31 @@ class Ruler : public ui::Node {
                 if (callbacks.onError)
                     callbacks.onError(Error("tempo.bpm", "BPM must be between 1 and 1000", "/bpm",
                                             "enter a number"));
-                return;
+                return false;
             }
-            if (tempo(beat, typed)) root()->closePopup();
+            return tempo(beat, typed);
         };
-        root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
+        ui::openTextPrompt(*root(), {.id = "ruler-bpm",
+                                     .text = json::formatDouble(bpm),
+                                     .anchor = {at.x, at.y, 1, 1},
+                                     .width = 140,
+                                     .submit = std::move(submit)});
     }
     // The meter field: "3/4" into timesig.set at `bar`, prefilled with the
     // meter in effect there.
     void meterField(int bar, ui::Point at) {
         if (!root()) return;
         const time::MeterChange now = view_.session().timeMap->meterAt(bar);
-        auto field = std::make_unique<ui::TextField>("ruler-meter", meterText(now));
-        field->layout.width = ui::SizeRule::fixed(100);
-        field->selectAll();
-        field->onSubmit = [this, bar](const std::string& text) {
-            auto args =
-                json::Value::object({{"bar", static_cast<std::int64_t>(bar)}, {"meter", text}});
-            if (execute("timesig.set", std::move(args))) root()->closePopup();
+        auto submit = [this, bar](const std::string& text) {
+            return execute(
+                "timesig.set",
+                json::Value::object({{"bar", static_cast<std::int64_t>(bar)}, {"meter", text}}));
         };
-        root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
+        ui::openTextPrompt(*root(), {.id = "ruler-meter",
+                                     .text = meterText(now),
+                                     .anchor = {at.x, at.y, 1, 1},
+                                     .width = 100,
+                                     .submit = std::move(submit)});
     }
     // The tempo point at `from` moved to `to`, keeping its BPM and shape: one
     // tempo.set (a point already at `to` gives way).

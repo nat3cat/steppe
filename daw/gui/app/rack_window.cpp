@@ -33,8 +33,16 @@ namespace supple::gui {
 namespace {
 
 const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-void openNameField(ui::Root& root, std::string id, std::string text, ui::Rect where,
-                   std::function<void(const std::string&)> submit);
+// The window's text prompt, over `where` and at least as wide as it.
+void openPrompt(ui::Root& root, std::string id, std::string text, const ui::Rect& where,
+                std::function<bool(const std::string&)> submit) {
+    ui::openTextPrompt(root, {.id = std::move(id),
+                              .text = std::move(text),
+                              .anchor = {where.x, where.y, where.w, 0},
+                              .width = std::max(where.w, 160.0f),
+                              .height = 31,
+                              .submit = std::move(submit)});
+}
 // A browser entry for a rack patch (a saved preset or a factory patch):
 // "preset:<name>".
 constexpr std::string_view kPresetPrefix = "preset:";
@@ -160,10 +168,7 @@ class RackTabs : public ui::Node {
                 };
                 items.push_back(std::move(entry));
             }
-            auto* owner = root();
-            owner->openPopup(
-                ui::makeMenu("rack.tabs.all", std::move(items), [owner] { owner->closePopup(); }),
-                more_);
+            ui::openMenu(*this, "rack.tabs.all", std::move(items), more_);
             return true;
         }
         if (plus_.contains(e.pos) && e.button == 1) {
@@ -2000,21 +2005,22 @@ void RackWindow::cableMenu(model::Id id, ui::Point at) {
         char text[48];
         std::snprintf(text, sizeof text, scale == 100 ? "%+.0f" : "%+.3g", *cable->amount * scale);
         const std::string shown = text + unit;
-        items.push_back({"Amount: " + shown + "…", "", [this, id, at, scale, shown] {
-                             openNameField(root(), "rack.cable.amount", shown, {at.x, at.y, 120, 0},
-                                           [this, id, scale](const std::string& typed) {
-                                               char* end = nullptr;
-                                               const double v = std::strtod(typed.c_str(), &end);
-                                               if (end == typed.c_str() || !std::isfinite(v)) {
-                                                   report(Error("cable.amount",
-                                                                "“" + typed + "” is not a number"));
-                                                   return;
-                                               }
-                                               auto args = json::Value::object(
-                                                   {{"cable", id.str()}, {"amount", v / scale}});
-                                               (void)exec("cable.set", std::move(args));
-                                           });
-                         }});
+        items.push_back(
+            {"Amount: " + shown + "…", "", [this, id, at, scale, shown] {
+                 openPrompt(
+                     root(), "rack.cable.amount", shown, {at.x, at.y, 120, 0},
+                     [this, id, scale](const std::string& typed) {
+                         char* end = nullptr;
+                         const double v = std::strtod(typed.c_str(), &end);
+                         if (end == typed.c_str() || !std::isfinite(v)) {
+                             report(Error("cable.amount", "“" + typed + "” is not a number"));
+                             return false;
+                         }
+                         auto args =
+                             json::Value::object({{"cable", id.str()}, {"amount", v / scale}});
+                         return static_cast<bool>(exec("cable.set", std::move(args)));
+                     });
+             }});
     }
     if (cable->to.object.kind == model::Kind::Fx)
         if (const auto* m = scene.moduleOfFx(cable->to.object))
@@ -2022,14 +2028,12 @@ void RackWindow::cableMenu(model::Id id, ui::Point at) {
                 {"Change parameter…", "", [this, from = cable->from, module = m->id, id, at] {
                      pickParam(from, module, id, at);
                  }});
-    items.push_back({"", "", {}, true, true});
+    items.push_back(ui::MenuItem::divider());
     items.push_back({"Remove cable", "", [this, id] {
                          auto args = json::Value::object({{"cable", id.str()}});
                          (void)exec("cable.remove", std::move(args));
                      }});
-    root().openPopup(
-        ui::makeMenu("rack.cable.menu", std::move(items), [this] { root().closePopup(); }),
-        {at.x, at.y, 0, 0});
+    root().openMenu("rack.cable.menu", std::move(items), {at.x, at.y, 0, 0});
 }
 
 void RackWindow::quickAdd(ui::Point at, ui::Point sp, const std::string& text,
@@ -2364,21 +2368,17 @@ void RackWindow::captureMenu(model::Id module, ui::Point at) {
                      lengths.push_back(
                          {std::to_string(bars) + (bars == 1 ? " bar" : " bars"), "",
                           [this, module, track, bars] { captureNotes(module, track, bars); }});
-                 root().openPopup(ui::makeMenu("rack.capture.length", std::move(lengths),
-                                               [this] { root().closePopup(); }),
-                                  {at.x, at.y, 1, 1});
+                 root().openMenu("rack.capture.length", std::move(lengths), {at.x, at.y, 1, 1});
              },
              true, false, false, root().theme().trackColor(e.value->color)});
     }
     if (items.empty()) items.push_back({"No channels to capture to", "", {}, false});
     if (const model::RackModule* m = s.modules.find(module)) {
-        items.push_back({"", "", {}, true, true});
+        items.push_back(ui::MenuItem::divider());
         items.push_back({"Linked captures\u2026", "",
                          [this, rack = m->rack, at] { linksMenu(rack, at); }, !capture_});
     }
-    root().openPopup(
-        ui::makeMenu("rack.capture.track", std::move(items), [this] { root().closePopup(); }),
-        {at.x, at.y, 1, 1});
+    root().openMenu("rack.capture.track", std::move(items), {at.x, at.y, 1, 1});
 }
 
 namespace {
@@ -2458,12 +2458,10 @@ void RackWindow::linksMenu(model::Id rack, ui::Point at) {
         }
     if (items.empty()) items.push_back({"No linked captures of this rack", "", {}, false});
     if (edited) {
-        items.push_back({"", "", {}, true, true});
+        items.push_back(ui::MenuItem::divider());
         items.push_back({"Edited takes stay unchanged", "", {}, false});
     }
-    root().openPopup(
-        ui::makeMenu("rack.capture.links", std::move(items), [this] { root().closePopup(); }),
-        {at.x, at.y, 1, 1});
+    root().openMenu("rack.capture.links", std::move(items), {at.x, at.y, 1, 1});
 }
 
 void RackWindow::refreshLink(const std::string& take, const std::string& stateHash,
@@ -2513,7 +2511,7 @@ void RackWindow::notesInputMenu(model::Id module, ui::Point at) {
     const json::Value* midi = r ? r->find("midi") : nullptr;
     bool listed = !current || current->empty();
     if (running && running->isBool() && running->asBool() && midi && midi->isArray()) {
-        if (!midi->asArray().empty()) items.push_back({"", "", {}, true, true});
+        if (!midi->asArray().empty()) items.push_back(ui::MenuItem::divider());
         for (const auto& d : midi->asArray()) {
             if (!d.isString() || d.asString().empty()) continue;
             const std::string name = d.asString();
@@ -2522,13 +2520,11 @@ void RackWindow::notesInputMenu(model::Id module, ui::Point at) {
                              current && *current == name});
         }
     } else {
-        items.push_back({"", "", {}, true, true});
+        items.push_back(ui::MenuItem::divider());
         items.push_back({"engine stopped \u2014 start it to list the devices", "", {}, false});
     }
     if (!listed) items.push_back({*current, "not connected", [] {}, true, false, true});
-    root().openPopup(
-        ui::makeMenu("rack.notes.input", std::move(items), [this] { root().closePopup(); }),
-        {at.x, at.y, 1, 1});
+    root().openMenu("rack.notes.input", std::move(items), {at.x, at.y, 1, 1});
 }
 
 void RackWindow::notesSourceMenu(model::Id module, ui::Point at) {
@@ -2552,10 +2548,10 @@ void RackWindow::notesSourceMenu(model::Id module, ui::Point at) {
             {model::trackLabel(s, e.id), "", [set, id = e.id] { set(json::Value(id.str())); }, true,
              false, !m->sourceOff && m->source == e.id, root().theme().trackColor(e.value->color)});
     }
-    if (!others.empty()) items.push_back({"", "", {}, true, true});
+    if (!others.empty()) items.push_back(ui::MenuItem::divider());
     for (auto& item : others) items.push_back(std::move(item));
     // Whether it also plays the MIDI sent into that track (ADR-0067).
-    items.push_back({"", "", {}, true, true});
+    items.push_back(ui::MenuItem::divider());
     items.push_back({"Hear MIDI sends", "",
                      [this, module, on = !m->sourceSends] {
                          auto args =
@@ -2563,9 +2559,7 @@ void RackWindow::notesSourceMenu(model::Id module, ui::Point at) {
                          (void)exec("module.set", std::move(args));
                      },
                      !m->sourceOff, false, m->sourceSends});
-    root().openPopup(
-        ui::makeMenu("rack.notes.source", std::move(items), [this] { root().closePopup(); }),
-        {at.x, at.y, 1, 1});
+    root().openMenu("rack.notes.source", std::move(items), {at.x, at.y, 1, 1});
 }
 
 void RackWindow::moduleMenu(model::Id module, ui::Point at) {
@@ -2654,21 +2648,19 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
         for (const auto& patch : type->type->code()->factoryPatches())
             presets.push_back(patch.name);
     if (!presets.empty())
-        items.push_back({"Presets…", "",
-                         [this, module, presets, at] {
-                             std::vector<ui::MenuItem> list;
-                             for (const auto& name : presets)
-                                 list.push_back(
-                                     {name, "", [this, module, name] {
-                                          auto args = json::Value::object(
-                                              {{"module", module.str()}, {"preset", name}});
-                                          (void)exec("module.set", std::move(args));
-                                      }});
-                             root().openPopup(ui::makeMenu("rack.presets.menu", std::move(list),
-                                                           [this] { root().closePopup(); }),
-                                              {at.x, at.y, 1, 1});
-                         },
-                         !several});
+        items.push_back(
+            {"Presets…", "",
+             [this, module, presets, at] {
+                 std::vector<ui::MenuItem> list;
+                 for (const auto& name : presets)
+                     list.push_back({name, "", [this, module, name] {
+                                         auto args = json::Value::object(
+                                             {{"module", module.str()}, {"preset", name}});
+                                         (void)exec("module.set", std::move(args));
+                                     }});
+                 root().openMenu("rack.presets.menu", std::move(list), {at.x, at.y, 1, 1});
+             },
+             !several});
     if (m->type == model::kNotesModule) {
         // What it plays (rack.md §2.2): its own MIDI input, and which track's MIDI.
         const std::string device = !m->device ? "none" : m->device->empty() ? "any" : *m->device;
@@ -2690,11 +2682,9 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
     items.push_back({"Save as patch\u2026", "", [this, selected] {
                          savePreset(std::vector<model::Id>(selected.begin(), selected.end()));
                      }});
-    items.push_back({"", "", {}, true, true});
+    items.push_back(ui::MenuItem::divider());
     items.push_back({several ? "Delete modules" : "Delete", "Del", [this] { deleteSelected(); }});
-    root().openPopup(
-        ui::makeMenu("rack.module.menu", std::move(items), [this] { root().closePopup(); }),
-        {at.x, at.y, 1, 1});
+    root().openMenu("rack.module.menu", std::move(items), {at.x, at.y, 1, 1});
 }
 
 void RackWindow::spaceMenu(ui::Point at, ui::Point sp) {
@@ -2711,13 +2701,13 @@ void RackWindow::spaceMenu(ui::Point at, ui::Point sp) {
         items.push_back({"Load patch\u2026", "", [this] { showPatches(true); }});
         const bool hasModules = space_ && !space_->scene().modules.empty();
         items.push_back({"Save rack as patch\u2026", "", [this] { savePreset({}); }, hasModules});
-        items.push_back({"", "", {}, true, true});
+        items.push_back(ui::MenuItem::divider());
         items.push_back({"Paste", "Ctrl+V",
                          [this, sp] {
                              if (auto r = paste(sp); !r) report(r.error());
                          },
                          app_.rackClipboard() != nullptr});
-        items.push_back({"", "", {}, true, true});
+        items.push_back(ui::MenuItem::divider());
         // With several modules selected, only they are tidied.
         const bool several = space_ && space_->selection().size() > 1;
         items.push_back({several ? "Tidy up selection" : "Tidy up", "", [this] { tidyUp(); },
@@ -2732,9 +2722,7 @@ void RackWindow::spaceMenu(ui::Point at, ui::Point sp) {
                          },
                          selected});
     }
-    root().openPopup(
-        ui::makeMenu("rack.space.menu", std::move(items), [this] { root().closePopup(); }),
-        {at.x, at.y, 1, 1});
+    root().openMenu("rack.space.menu", std::move(items), {at.x, at.y, 1, 1});
 }
 
 void RackWindow::paramMenu(model::Id module, int index, ui::Point at) {
@@ -2753,10 +2741,8 @@ void RackWindow::paramMenu(model::Id module, int index, ui::Point at) {
         param(module, index, value, ui::Gesture::Set);
     };
     hooks.learn = [this, module, index] { learn(module, index); };
-    root().openPopup(ui::makeMenu("rack.param.menu",
-                                  racks::knobMenu(app_.head(), module, p, v, std::move(hooks)),
-                                  [this] { root().closePopup(); }),
-                     {at.x, at.y, 1, 1});
+    root().openMenu("rack.param.menu", racks::knobMenu(app_.head(), module, p, v, std::move(hooks)),
+                    {at.x, at.y, 1, 1});
 }
 
 void RackWindow::readPresets() {
@@ -2828,7 +2814,7 @@ void RackWindow::savePreset(std::optional<std::vector<model::Id>> modules) {
         if (replace) args["replace"] = true;
         return dispatcher_.execute({"rack.preset.save", std::move(args), kOrigin});
     };
-    openNameField(
+    openPrompt(
         root(), "rack.preset.name", suggestion, where,
         [this, save, where](const std::string& name) {
             auto r = save(name, false);
@@ -2840,13 +2826,13 @@ void RackWindow::savePreset(std::optional<std::vector<model::Id>> modules) {
                                        presetsSaved();
                                    }});
                 confirm.push_back({"Cancel", "Esc", [] {}});
-                root().openPopup(ui::makeMenu("rack.preset.replace", std::move(confirm),
-                                              [this] { root().closePopup(); }),
-                                 where);
-                return;
+                root().closePopup();  // the question takes the field's place
+                root().openMenu("rack.preset.replace", std::move(confirm), where);
+                return false;
             }
             if (!r) report(r.error());
             presetsSaved();
+            return true;
         });
 }
 
@@ -2883,9 +2869,7 @@ void RackWindow::browserMenu(const std::string& type, ui::Point at) {
         if (e && e->type->code())
             items.push_back({"Show source", "", [this, type] { showSource(type); }});
     }
-    root().openPopup(
-        ui::makeMenu("rack.browser.menu", std::move(items), [this] { root().closePopup(); }),
-        {at.x, at.y, 1, 1});
+    root().openMenu("rack.browser.menu", std::move(items), {at.x, at.y, 1, 1});
 }
 
 void RackWindow::learn(model::Id module, int index) {
@@ -2904,7 +2888,7 @@ void RackWindow::tabMenu(model::Id rack, ui::Point at) {
     const model::Session& s = app_.head();
     std::vector<ui::MenuItem> items;
     items.push_back({"Rename…", "", [this, rack] { renameRack(rack); }});
-    items.push_back({"", "", {}, true, true});
+    items.push_back(ui::MenuItem::divider());
     const model::Rack* r = s.racks.find(rack);
     for (const auto& e : s.tracks) {
         if (e.value->type != model::StripType::Channel) continue;
@@ -2917,39 +2901,15 @@ void RackWindow::tabMenu(model::Id rack, ui::Point at) {
                          },
                          !home, false, home, root().theme().trackColor(e.value->color)});
     }
-    items.push_back({"", "", {}, true, true});
+    items.push_back(ui::MenuItem::divider());
     items.push_back({"Remove rack", "", [this, rack] {
                          auto args = json::Value::object({{"rack", rack.str()}});
                          const model::Session before = app_.head();
                          if (auto removed = exec("rack.remove", std::move(args)))
                              noteRemoved(before, "rack.remove", *removed);
                      }});
-    root().openPopup(
-        ui::makeMenu("rack.tab.menu", std::move(items), [this] { root().closePopup(); }),
-        {at.x, at.y, 1, 1});
+    root().openMenu("rack.tab.menu", std::move(items), {at.x, at.y, 1, 1});
 }
-
-namespace {
-
-// A name field over `where`: Enter submits, Escape and a click away cancel.
-void openNameField(ui::Root& root, std::string id, std::string text, ui::Rect where,
-                   std::function<void(const std::string&)> submit) {
-    auto field = std::make_unique<ui::TextField>(std::move(id), std::move(text));
-    ui::TextField* edit = field.get();
-    edit->layout.width = ui::SizeRule::fixed(std::max(where.w, 160.0f));
-    edit->layout.height = ui::SizeRule::fixed(31);
-    edit->onSubmit = [&root, submit = std::move(submit)](const std::string& t) {
-        const std::string copy = t;  // closing destroys the field
-        root.closePopup();
-        submit(copy);
-    };
-    edit->onCancel = [&root] { root.closePopup(); };
-    root.openPopup(std::move(field), {where.x, where.y, where.w, 0});
-    edit->selectAll();
-    root.focus(edit);
-}
-
-}  // namespace
 
 void RackWindow::rename(model::Id module) {
     const auto* m = space_ ? space_->scene().module(module) : nullptr;
@@ -2957,11 +2917,11 @@ void RackWindow::rename(model::Id module) {
     const ui::Point a = space_->toWindow({static_cast<float>(m->x), static_cast<float>(m->y)});
     const float w = static_cast<float>(m->w * space_->view().zoom);
     const model::RackModule* mm = app_.head().modules.find(module);
-    openNameField(root(), "rack.rename", mm && !mm->label.empty() ? mm->label : m->title,
-                  {a.x, a.y, w, 0}, [this, module](const std::string& text) {
-                      auto args = json::Value::object({{"module", module.str()}, {"label", text}});
-                      (void)exec("module.set", std::move(args));
-                  });
+    openPrompt(root(), "rack.rename", mm && !mm->label.empty() ? mm->label : m->title,
+               {a.x, a.y, w, 0}, [this, module](const std::string& text) {
+                   auto args = json::Value::object({{"module", module.str()}, {"label", text}});
+                   return static_cast<bool>(exec("module.set", std::move(args)));
+               });
 }
 
 void RackWindow::renameRack(model::Id rack) {
@@ -2969,11 +2929,11 @@ void RackWindow::renameRack(model::Id rack) {
     const auto r = tabs_->tabRect(rack);
     const model::Rack* rk = app_.head().racks.find(rack);
     if (!r || !rk) return;
-    openNameField(root(), "rack.tab.rename", model::rackLabel(app_.head(), rack),
-                  {r->x, r->y, r->w, 0}, [this, rack](const std::string& text) {
-                      auto args = json::Value::object({{"rack", rack.str()}, {"name", text}});
-                      (void)exec("rack.set", std::move(args));
-                  });
+    openPrompt(root(), "rack.tab.rename", model::rackLabel(app_.head(), rack),
+               {r->x, r->y, r->w, 0}, [this, rack](const std::string& text) {
+                   auto args = json::Value::object({{"rack", rack.str()}, {"name", text}});
+                   return static_cast<bool>(exec("rack.set", std::move(args)));
+               });
 }
 
 void RackWindow::showSource(const std::string& type) {

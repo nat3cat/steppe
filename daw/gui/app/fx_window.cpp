@@ -218,9 +218,8 @@ class ChainMenu : public ui::PopupRows {
                         file = std::filesystem::path(entry.find("path")->asString()).stem()] {
                 if (remove_(file.string())) removeRow(i);
             };
-            root_.openPopup(ui::makeMenu("fx.chain.menu.context", {std::move(item)},
-                                         [this] { root_.closePopup(); }),
-                            ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
+            ui::openMenu(*this, "fx.chain.menu.context", {std::move(item)},
+                         ui::Rect{at.x, at.y, 0, 0});
         };
     }
     bool onPointer(const ui::PointerEvent& e) override {
@@ -380,9 +379,8 @@ class PresetMenu : public ui::PopupRows {
         item.run = [this, i] {
             if (hooks_.remove(rows_[i].name)) removeRow(i);
         };
-        root_.openPopup(ui::makeMenu("fx.preset.menu.context", {std::move(item)},
-                                     [this] { root_.closePopup(); }),
-                        ui::Rect{at.x, at.y, 0, 0}, ui::Placement::Below);
+        ui::openMenu(*this, "fx.preset.menu.context", {std::move(item)},
+                     ui::Rect{at.x, at.y, 0, 0});
     }
     void removeRow(std::size_t i) {
         rows_.erase(rows_.begin() + static_cast<std::ptrdiff_t>(i));
@@ -898,9 +896,8 @@ void FxWindow::openMidiOutputMenu(model::Id fx, const ui::Rect& anchor) {
     items.push_back(
         {"Merge with the MIDI it hears", "", [set] { set("merge"); }, true, false, merge});
     menuFx_ = fx;
-    root().openPopup(
-        ui::makeMenu("fx.midiout.menu", std::move(items), [this] { root().closePopup(); }), anchor,
-        ui::Placement::Below, [this] { menuFx_ = {}; });
+    root().openMenu("fx.midiout.menu", std::move(items), anchor, ui::Placement::Below,
+                    [this] { menuFx_ = {}; });
 }
 
 void FxWindow::openChainMidiMenu(const ui::Rect& anchor) {
@@ -916,9 +913,7 @@ void FxWindow::openChainMidiMenu(const ui::Rect& anchor) {
                      true, false, !instrument});
     items.push_back({"Only the instrument hears MIDI (before 2.10)", "",
                      [set] { set("instrument"); }, true, false, instrument});
-    root().openPopup(
-        ui::makeMenu("fx.chainmidi.menu", std::move(items), [this] { root().closePopup(); }),
-        anchor, ui::Placement::Below);
+    root().openMenu("fx.chainmidi.menu", std::move(items), anchor);
 }
 
 Status FxWindow::dispatch(const char* command, json::Value args) {
@@ -1288,9 +1283,7 @@ void FxWindow::buildChain(ui::Node& body) {
             return pluginParams_.name(fx, key);
         };
         rh.menu = [this](std::vector<ui::MenuItem> items, ui::Point at) {
-            root().openPopup(
-                ui::makeMenu("fx.rack.menu", std::move(items), [this] { root().closePopup(); }),
-                {at.x, at.y, 1, 1});
+            root().openMenu("fx.rack.menu", std::move(items), {at.x, at.y, 1, 1});
         };
         devices_.push_back(&body.emplace<RackDevice>(app_, rack, std::move(rh)));
     }
@@ -1612,7 +1605,7 @@ void FxWindow::openPinsMenu(model::Id fx, const ui::Rect& anchor) {
             };
             items.push_back(std::move(m));
         }
-        items.push_back({"", "", {}, true, true});
+        items.push_back(ui::MenuItem::divider());
     }
     // Key pins need a sidechain input (when the engine runs it, it knows).
     const host::Instance* running = app_.instanceOf(fx);
@@ -1639,9 +1632,8 @@ void FxWindow::openPinsMenu(model::Id fx, const ui::Rect& anchor) {
         items.push_back(std::move(m));
     }
     menuFx_ = fx;
-    root().openPopup(
-        ui::makeMenu("fx.pins.menu", std::move(items), [this] { root().closePopup(); }), anchor,
-        ui::Placement::Below, [this] { menuFx_ = {}; });
+    root().openMenu("fx.pins.menu", std::move(items), anchor, ui::Placement::Below,
+                    [this] { menuFx_ = {}; });
 }
 
 void FxWindow::buildParams(ui::Node& body) {
@@ -1780,7 +1772,7 @@ void FxWindow::trackMenu() {
     for (model::Id id : views::stripOrder(s)) {
         const model::StripType t = s.tracks.find(id)->type;
         if (type && *type != t && t == model::StripType::Master)
-            items.push_back({"", "", {}, true, true});
+            items.push_back(ui::MenuItem::divider());
         type = t;
         ui::MenuItem m;
         m.label = model::trackLabel(s, id);
@@ -1789,10 +1781,8 @@ void FxWindow::trackMenu() {
         items.push_back(std::move(m));
     }
     trackMenuOpen_ = true;
-    root().openPopup(
-        ui::makeMenu("fx.track.menu", std::move(items), [this] { root().closePopup(); }),
-        title_ ? title_->bounds() : ui::Rect{}, ui::Placement::Below,
-        [this] { trackMenuOpen_ = false; });
+    root().openMenu("fx.track.menu", std::move(items), title_ ? title_->bounds() : ui::Rect{},
+                    ui::Placement::Below, [this] { trackMenuOpen_ = false; });
 }
 
 void FxWindow::choosePresetChain(bool input) {

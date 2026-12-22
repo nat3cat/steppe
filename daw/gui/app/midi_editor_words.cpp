@@ -293,9 +293,7 @@ class MidiEditor::WordPanel final : public ui::Node {
             menu.push_back(std::move(m));
         }
         auto& root = editor_.root_;
-        root.openPopup(ui::makeMenu("midi.words.layers", std::move(menu),
-                                    [this] { editor_.root_.closePopup(); }),
-                       layer_->bounds());
+        root.openMenu("midi.words.layers", std::move(menu), layer_->bounds());
     }
     void load(std::size_t index) {
         stop();

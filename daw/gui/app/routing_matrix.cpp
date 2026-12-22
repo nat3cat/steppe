@@ -726,18 +726,14 @@ void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
     hooks.rowContext = [this](std::size_t row, ui::Point p) {
         const auto& s = model_.sources[row];
         if (hardwareAudioMode_) {
-            root().openPopup(ui::makeMenu("routing.audio.signal", audioSignalMenu(true, row),
-                                          [this] { root().closePopup(); }),
-                             {p.x, p.y, 1, 1}, ui::Placement::Below);
+            root().openMenu("routing.audio.signal", audioSignalMenu(true, row), {p.x, p.y, 1, 1});
         } else if (s.type == "midi_input")
             portContext(false, s.name, p);
     };
     hooks.columnContext = [this](std::size_t col, ui::Point p) {
         const auto& d = model_.destinations[col];
         if (hardwareAudioMode_) {
-            root().openPopup(ui::makeMenu("routing.audio.signal", audioSignalMenu(false, col),
-                                          [this] { root().closePopup(); }),
-                             {p.x, p.y, 1, 1}, ui::Placement::Below);
+            root().openMenu("routing.audio.signal", audioSignalMenu(false, col), {p.x, p.y, 1, 1});
         } else if (d.kind == "midi_output")
             portContext(true, d.name, p);
     };
@@ -882,9 +878,7 @@ void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
             items.push_back(std::move(m));
         }
         const ui::Rect b = channels_->bounds();
-        root().openPopup(ui::makeMenu("routing.channels.menu", std::move(items),
-                                      [this] { root().closePopup(); }),
-                         b, ui::Placement::Below);
+        root().openMenu("routing.channels.menu", std::move(items), b);
     });
     channels_->layout.width = ui::SizeRule::fixed(96);
     midiFrom_ = &row.emplace<ui::Button>("routing.midi.from", "From channel: All",
@@ -1623,9 +1617,7 @@ std::vector<ui::MenuItem> RoutingMatrix::midiPortMenu(bool output, const std::st
     if (output) {
         // What the port sends to a device that follows Steppe (ADR-0073);
         // each is one midi.outputs.set.
-        ui::MenuItem rule;
-        rule.separator = true;
-        items.push_back(rule);
+        items.push_back(ui::MenuItem::divider());
         auto flag = [&](const char* label, const char* field, bool on, bool usable = true) {
             items.push_back(
                 {label, "", [change, field, on] { change(field, !on); }, usable, false, on});
@@ -1636,16 +1628,14 @@ std::vector<ui::MenuItem> RoutingMatrix::midiPortMenu(bool output, const std::st
         flag("MTC", "mtc", settings.mtc);
         flag("Clock while stopped", "clock_while_stopped", settings.clockWhileStopped,
              settings.clock);
-        items.push_back(rule);
+        items.push_back(ui::MenuItem::divider());
         flag("Reset notes on stop", "reset_on_stop", settings.resetOnStop);
     }
     items.push_back({"Timing offset…", "", [this, output, port] { portOffset(output, port); }});
     return items;
 }
 void RoutingMatrix::portContext(bool output, const std::string& port, ui::Point at) {
-    root().openPopup(ui::makeMenu("routing.port.menu", midiPortMenu(output, port),
-                                  [this] { root().closePopup(); }),
-                     {at.x, at.y, 1, 1});
+    root().openMenu("routing.port.menu", midiPortMenu(output, port), {at.x, at.y, 1, 1});
 }
 void RoutingMatrix::portOffset(bool output, const std::string& port) {
     const auto settings = engine::midiPortSettings(
@@ -1732,9 +1722,8 @@ void RoutingMatrix::midiChannelMenu(bool from) {
              },
              true, false, channel == selected});
     }
-    root().openPopup(
-        ui::makeMenu("routing.midi.channels", std::move(items), [this] { root().closePopup(); }),
-        (from ? midiFrom_ : midiTo_)->bounds(), ui::Placement::Below);
+    root().openMenu("routing.midi.channels", std::move(items),
+                    (from ? midiFrom_ : midiTo_)->bounds());
 }
 
 void RoutingMatrix::sync() {

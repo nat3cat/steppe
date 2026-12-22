@@ -170,7 +170,7 @@ std::vector<ui::MenuItem> knobMenu(const model::Session& s, model::Id module,
     items.push_back({"Reset to " + paramText(p, p.def), "Double-click",
                      [set = hooks.set, def = p.def] { set(def); }});
     if (p.kind == sd::ParamModel::Kind::Choice) {
-        items.push_back({"", "", {}, true, true});
+        items.push_back(ui::MenuItem::divider());
         for (std::size_t k = 0; k < p.choices.size(); ++k)
             items.push_back({p.choices[k], "",
                              [set = hooks.set, k] { set(static_cast<double>(k)); }, true, false,

@@ -1490,9 +1490,7 @@ void ItemGestures::addEditItems(std::vector<ui::MenuItem>& items, const MenuPlac
         onMixToTrack(selection_);
         return Status{};
     });
-    ui::MenuItem rule;
-    rule.separator = true;
-    items.push_back(rule);
+    items.push_back(ui::MenuItem::divider());
     if (onOpenMusic && heard && heard->music)
         add("Edit music code…", "ui.music.edit", true, [this, target] {
             onOpenMusic(*target);
@@ -1524,16 +1522,12 @@ void ItemGestures::openSpaceMenu(ui::Point at) {
     if (!root_) return;
     std::vector<ui::MenuItem> items;
     addEditItems(items, placeAt(at), false);
-    root_->openPopup(
-        ui::makeMenu("arrange.space.menu", std::move(items), [this] { root_->closePopup(); }),
-        {at.x, at.y, 0, 0}, ui::Placement::Below);
+    root_->openMenu("arrange.space.menu", std::move(items), {at.x, at.y, 0, 0});
 }
 
 void ItemGestures::openItemMenu(ui::Point at) {
     if (!root_ || selection_.empty()) return;
-    root_->openPopup(
-        ui::makeMenu("item.menu", itemMenu(placeAt(at)), [this] { root_->closePopup(); }),
-        {at.x, at.y, 1, 1});
+    root_->openMenu("item.menu", itemMenu(placeAt(at)), {at.x, at.y, 1, 1});
 }
 
 void ItemGestures::addRecordingUpdate(std::vector<ui::MenuItem>& items,
@@ -1558,8 +1552,7 @@ std::vector<ui::MenuItem> ItemGestures::itemBarMenu() { return buildItemMenu({},
 
 std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bool bar) {
     std::vector<ui::MenuItem> items;
-    ui::MenuItem rule;
-    rule.separator = true;
+    const ui::MenuItem rule = ui::MenuItem::divider();
     const model::Session& s = view_.session();
     const std::optional<model::Id> target = menuTarget();
     const model::Item* item = target ? itemOf(s, *target) : nullptr;
@@ -2708,11 +2701,7 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
         m.shortcut = std::move(shortcut);
         items.push_back(std::move(m));
     };
-    auto rule = [&] {
-        ui::MenuItem m;
-        m.separator = true;
-        items.push_back(std::move(m));
-    };
+    auto rule = [&] { items.push_back(ui::MenuItem::divider()); };
     const double beat = std::max(0.0, snap(beatAtX(at.x), free_));
     // Points: a press there adds one (the same as a click).
     add("Insert point", [this, env, at] {
@@ -2781,8 +2770,7 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
     add("Hide envelope", step("Hide envelope", "env.set", std::move(hide)));
     auto remove = json::Value::object({{"env", env.str()}});
     add("Remove envelope", step("Remove envelope", "env.remove", std::move(remove)));
-    root_->openPopup(ui::makeMenu("env.menu", std::move(items), [this] { root_->closePopup(); }),
-                     {at.x, at.y, 1, 1});
+    root_->openMenu("env.menu", std::move(items), {at.x, at.y, 1, 1});
 }
 
 void ItemGestures::openShapeMenu(ui::Point at) {
@@ -2806,9 +2794,7 @@ void ItemGestures::openShapeMenu(ui::Point at) {
         items.push_back(std::move(m));
     }
     // Opened from the lane's menu as it closes.
-    root_->openPopup(
-        ui::makeMenu("env.shape.menu", std::move(items), [this] { root_->closePopup(); }),
-        {at.x, at.y, 1, 1});
+    root_->openMenu("env.shape.menu", std::move(items), {at.x, at.y, 1, 1});
 }
 
 std::vector<model::EnvPoint> ItemGestures::selectedPoints(model::Id envId) const {

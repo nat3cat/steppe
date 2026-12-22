@@ -832,8 +832,7 @@ void TcpPanel::openAddMenu(const ui::Rect& anchor, ui::Placement placement) {
         }();
         items.push_back({type, {}, [this, lower] { cb_.addStrip(lower); }, true, false, false});
     }
-    r->openPopup(ui::makeMenu("tcp.addmenu", std::move(items), [r] { r->closePopup(); }), anchor,
-                 placement);
+    ui::openMenu(*this, "tcp.addmenu", std::move(items), anchor, placement);
 }
 
 TcpPanel::~TcpPanel() {

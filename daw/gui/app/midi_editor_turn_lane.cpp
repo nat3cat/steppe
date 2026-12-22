@@ -173,9 +173,7 @@ void MidiEditor::openTurnMenu(ui::Point at) {
         menu.push_back(std::move(choice));
     }
     if (!state_.selected.empty() && state_.turnedNotes) {
-        ui::MenuItem rule;
-        rule.separator = true;
-        menu.push_back(std::move(rule));
+        menu.push_back(ui::MenuItem::divider());
         auto clear = [&](std::string title, bool all) {
             ui::MenuItem item;
             item.label = std::move(title);
@@ -194,18 +192,14 @@ void MidiEditor::openTurnMenu(ui::Point at) {
         if (state_.turn) clear("Clear " + state_.turn->knob.name + " on selection", false);
         clear("Clear all turns on selection", true);
     }
-    root_.openPopup(ui::makeMenu("midi.turn.menu", std::move(menu), [this] { root_.closePopup(); }),
-                    {at.x, at.y, 1, 1});
+    root_.openMenu("midi.turn.menu", std::move(menu), {at.x, at.y, 1, 1});
 }
 
 void MidiEditor::enterTurn(ui::Point at, double amount) {
     if (!state_.turn || state_.selected.empty()) return;
-    auto field = std::make_unique<ui::TextField>("midi.turn.value", number(amount));
-    field->layout.width = ui::SizeRule::fixed(148);
-    field->selectAll();
-    field->onSubmit = [this, selection = state_.selected, version = state_.gestureVersion,
-                       owner = state_.item, generation = app_.projectGeneration(),
-                       knob = state_.turn->knob](const std::string& typed) {
+    auto submit = [this, selection = state_.selected, version = state_.gestureVersion,
+                   owner = state_.item, generation = app_.projectGeneration(),
+                   knob = state_.turn->knob](const std::string& typed) {
         double value = 0;
         const auto span = knob.maximum - knob.minimum;
         if (typed.starts_with("+-") ||
@@ -214,19 +208,21 @@ void MidiEditor::enterTurn(ui::Point at, double amount) {
             if (actions_.onError)
                 actions_.onError(knob.name + " · enter an offset from " + number(-span, 6) +
                                  " to " + number(span, 6));
-            return;
+            return false;
         }
         if (state_.item != owner || generation != app_.projectGeneration() ||
             app_.head().version != version) {
-            root_.closePopup();
             notice("The notes changed. Select the turn again.");
-            return;
+            return true;
         }
-        if (applyTurn(*this, selection, &knob, value == 0 ? Change::Clear : Change::Amount, value,
-                      version))
-            root_.closePopup();
+        return applyTurn(*this, selection, &knob, value == 0 ? Change::Clear : Change::Amount,
+                         value, version);
     };
-    root_.openPopup(std::move(field), {at.x, at.y, 1, 1});
+    ui::openTextPrompt(root_, {.id = "midi.turn.value",
+                               .text = number(amount),
+                               .anchor = {at.x, at.y, 1, 1},
+                               .width = 148,
+                               .submit = std::move(submit)});
 }
 
 namespace midi_editor_detail {
