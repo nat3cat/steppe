@@ -134,13 +134,6 @@ struct Chamber : Module {
         first = false;
     }
 
-    double mono(const Input& jack, int i) {
-        int n = max(1, jack.channels());
-        double sum = jack[0][i];
-        for (int c = 1; c < n; ++c) sum += jack[c][i];
-        return sum / n;
-    }
-
     void process(int frames) {
         outL.setChannels(1);
         outR.setChannels(1);
@@ -153,8 +146,8 @@ struct Chamber : Module {
             bool latch = freeze.rose(hold[0][i]);
             double shift = 1.0 / (0.012 * sr);
             held = clamp(held + (freeze.high() ? shift : -shift), 0.0, 1.0);
-            double x = mono(inL, i);
-            double y = inR.connected() ? mono(inR, i) : x;
+            double x = inL.mono(i);
+            double y = inR.connected() ? inR.mono(i) : x;
             double lead = predelay.at(i, 0) * sr * 0.001;
             double l = left.diffuse(x * (1.0 - held), lead);
             double r = right.diffuse(y * (1.0 - held), lead);

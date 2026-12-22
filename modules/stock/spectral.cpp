@@ -68,13 +68,6 @@ struct Spectral : Module {
             column[k] = min(55, floorToInt(log2(1.0 + 0.03 * k) * mapping));
     }
 
-    double mono(const Input& jack, int i) {
-        int n = max(1, jack.channels());
-        double sum = jack[0][i];
-        for (int c = 1; c < n; ++c) sum += jack[c][i];
-        return sum / n;
-    }
-
     void separate(int i) {
         int n = sound.bins();
         double ms = release.at(i, 0);
@@ -123,10 +116,10 @@ struct Spectral : Module {
         rest.setChannels(1);
         share.setChannels(1);
         for (int i = 0; i < frames; ++i) {
-            double x = mono(in, i);
+            double x = in.mono(i);
             direct.push(x);
             freeze.rose(hold[0][i]);
-            guide.push(mono(key, i));
+            guide.push(key.mono(i));
             if (sound.push(x)) separate(i);
             double y = sound.pull();
             out[0][i] = y;

@@ -108,13 +108,6 @@ struct Imprint : Module {
         }
     }
 
-    double mono(const Input& jack, int i) {
-        int n = max(1, jack.channels());
-        double sum = 0.0;
-        for (int c = 0; c < n; ++c) sum += jack[c][i];
-        return sum / n;
-    }
-
     void begin(int i) {
         count = clamp(roundToInt(length.at(i, 0) * sampleRate() * 0.001), 1, hop * 16);
         release = (count - 1) * taper.at(i, 0);
@@ -217,7 +210,7 @@ struct Imprint : Module {
         busy.setChannels(1);
         ready.setChannels(1);
         for (int i = 0; i < frames; ++i) {
-            double key = mono(ir, i);
+            double key = ir.mono(i);
             bool strike = trigger.rose(grab[0][i]);
             if (!grab.connected()) {
                 if (abs(key) >= dbToGain(threshold.at(i, 0))) {
@@ -230,7 +223,7 @@ struct Imprint : Module {
             }
             if (strike && !taking && !pending && !switching && !fading) begin(i);
             if (taking) record(bodies[1 - live], key);
-            double x = mono(in, i);
+            double x = in.mono(i);
             double delayed = previous[index];
             inputFrame.setSample(index, delayed);
             inputFrame.setSample(hop + index, x);

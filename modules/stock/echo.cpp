@@ -71,13 +71,6 @@ struct Echo : Module {
         to = turns.bipolar();
     }
 
-    double mono(const Input& jack, int i) {
-        int n = max(1, jack.channels());
-        double sum = jack[0][i];
-        for (int c = 1; c < n; ++c) sum += jack[c][i];
-        return sum / n;
-    }
-
     // Leave quiet passes alone. A hot insert cannot drive the record heads unbounded.
     double record(double x) {
         double excess = abs(x) - 1.0;
@@ -93,8 +86,8 @@ struct Echo : Module {
         sway.setChannels(1);
         double sr = sampleRate();
         for (int i = 0; i < frames; ++i) {
-            double x = mono(inL, i);
-            double y = inR.connected() ? mono(inR, i) : x;
+            double x = inL.mono(i);
+            double y = inR.connected() ? inR.mono(i) : x;
             double drift = lerp(from, to, phase * phase * (3.0 - 2.0 * phase));
             double u = 0.72 * sin(twoPi * phase) + 0.28 * drift;
             double v = 0.72 * cos(twoPi * phase) - 0.28 * drift;
@@ -111,8 +104,8 @@ struct Echo : Module {
             // The last sample pushed is already one frame old.
             double a = left.read((t * (1.0 + min(s, 0.0)) + depth * u) * sr * 0.001 - 1.0);
             double b = right.read((t * (1.0 - max(s, 0.0)) + depth * v) * sr * 0.001 - 1.0);
-            double l = loopL.connected() ? mono(loopL, i) : a;
-            double r = loopR.connected() ? mono(loopR, i) : b;
+            double l = loopL.connected() ? loopL.mono(i) : a;
+            double r = loopR.connected() ? loopR.mono(i) : b;
             double pan = cross.at(i, 0);
             double k = 1.0 - exp(-twoPi * tone.at(i, 0) / sr);
             filteredL += k * (lerp(l, r, pan) - filteredL);

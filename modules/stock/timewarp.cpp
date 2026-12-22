@@ -67,13 +67,6 @@ struct Timewarp : Module {
         right.line.prepare(n);
     }
 
-    double mono(const Input& jack, int i) {
-        int n = max(1, jack.channels());
-        double sum = jack[0][i];
-        for (int c = 1; c < n; ++c) sum += jack[c][i];
-        return sum / n;
-    }
-
     void process(int frames) {
         outL.setChannels(1);
         outR.setChannels(1);
@@ -81,8 +74,8 @@ struct Timewarp : Module {
         phase.setChannels(1);
         land.setChannels(1);
         for (int i = 0; i < frames; ++i) {
-            double l = mono(inL, i);
-            double r = inR.connected() ? mono(inR, i) : l;
+            double l = inL.mono(i);
+            double r = inR.connected() ? inR.mono(i) : l;
             left.line.push(l);
             right.line.push(r);
             bool edge = cue.rose(trigger[0][i]);
