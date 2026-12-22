@@ -10,7 +10,7 @@
 #include <span>
 #include <vector>
 
-#include "playrate_dsp.h"
+#include "playrate/playrate_dsp.h"
 
 using namespace supple::engine::detail;
 namespace {

@@ -7,7 +7,7 @@
 // command) fails a test that has nothing to do with deadlines, and shows as a
 // wrong sample or a missing answer rather than as the stall. Every test in
 // this binary gets a deadline no healthy plug-in misses, as the engine tests
-// do (host/engine/tests/bridge_patience.cpp); a test of the deadline itself
+// do (host/engine/tests/plugins/bridge_patience.cpp); a test of the deadline itself
 // sets a short one on the instance (Instance::setCallDeadlineMs) just before
 // the call that must hang, or puts the process-wide one back and restores it.
 #include <doctest/doctest.h>

@@ -34,8 +34,8 @@ def provides(path, depth=0):
             known[path] = True
             break
         q = QUOTED.match(line.strip())
-        if q and provides(path.parent / q.group(1), depth + 1):
-            known[path] = True
+        if q and any(provides(folder / q.group(1), depth + 1) for folder in list(path.parents)[:3]):
+            known[path] = True  # beside the file, or from the root its folder is in
             break
     return known[path]
 

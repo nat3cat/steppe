@@ -9,11 +9,11 @@
 #include <fstream>
 #include <thread>
 
-#include "browser_drag.h"
 #include "fx_fixture.h"
 #include "generated_media.h"
-#include "side_browser.h"
-#include "side_panel.h"
+#include "panels/browser_drag.h"
+#include "panels/side_browser.h"
+#include "panels/side_panel.h"
 #include "supple/audio/audio_file.h"
 #include "supple/gui/png.h"
 #include "supple/json/write.h"

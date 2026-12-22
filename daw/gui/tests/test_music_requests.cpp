@@ -5,8 +5,8 @@
 #include <doctest/doctest.h>
 #include <string>
 
+#include "music/music_requests.h"
 #include "music_desk.h"
-#include "music_requests.h"
 
 using namespace supple;
 using namespace supple::gui::music_requests;

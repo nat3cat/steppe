@@ -8,12 +8,12 @@ the launcher, and freezing a track. Why it works this way is in
 
 | Part | Where |
 | --- | --- |
-| one offline pass over a plan | `host/engine/src/offline.cpp` |
-| the session of one track, or without a track's effects | `host/engine/src/render_view.cpp` |
-| which files, which settings | `host/engine/src/render_plan.cpp`, `render_settings.cpp`, `render_args.cpp`, `render_names.cpp` |
-| running it, and what happens to the samples after the pass | `host/engine/src/render_run.cpp`, `render_chain.cpp`, `render_metadata.cpp` |
-| a performance of the launcher | `host/engine/src/render_performance.cpp` |
-| freeze | `host/engine/src/freeze_commands.cpp` |
+| one offline pass over a plan | `host/engine/src/playback/offline.cpp` |
+| the session of one track, or without a track's effects | `host/engine/src/render/render_view.cpp` |
+| which files, which settings | `host/engine/src/render/render_plan.cpp`, `render_settings.cpp`, `render_args.cpp`, `render_names.cpp` |
+| running it, and what happens to the samples after the pass | `host/engine/src/render/render_run.cpp`, `render_chain.cpp`, `render_metadata.cpp` |
+| a performance of the launcher | `host/engine/src/render/render_performance.cpp` |
+| freeze | `host/engine/src/render/freeze_commands.cpp` |
 
 ## The pass
 
@@ -126,13 +126,13 @@ answers the same question without rendering. It can't see one thing, a clip that
 because that needs the compile. `launch_unsettled` may go away when the transport has settled; all other facts
 are fixed when the capture ends.
 
-`host/engine/tests/test_render_performance.cpp` holds renders of captures against what was played.
+`host/engine/tests/render/test_render_performance.cpp` holds renders of captures against what was played.
 
 ## Errors
 
 A client puts an error into its own words from the code and the path, never from the hint. So every command
 lists all codes it can answer, including those of the steps below it. A test reads the sources that each
-command reaches and compares (in `host/engine/tests/test_render_performance.cpp`). An error in the user's
+command reaches and compares (in `host/engine/tests/render/test_render_performance.cpp`). An error in the user's
 saved default has its path under `/default`, in a preset under `/name`.
 
 ## Listening renders

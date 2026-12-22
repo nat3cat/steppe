@@ -9,7 +9,7 @@ what a plug-in named in a report means for the next start. Why it works this way
 | --- | --- |
 | the execution table, the plug-ins, the last commands, the crash record and the fault handlers | `libs/diagnostics-context` |
 | the run's file, reports, the reader, suspects, the restart notice | `host/diagnostics` |
-| whether a suspicion applies to the plug-in installed now | `host/engine/src/suspects.h` |
+| whether a suspicion applies to the plug-in installed now | `host/engine/src/app/suspects.h` |
 | build ids of files on disk | `libs/image-identity` |
 | the names of the functions in a report | `tools/crash-symbols/resolve.py` |
 

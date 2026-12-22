@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+
+#include <vector>
+
+#include "rack/rack_node.h"
+
+namespace supple::engine::detail {
+
+// Sorted, preallocated module lists. Release dropped instances only after
+// joining the old job; claim free instances atomically, without waiting.
+void adoptRackModules(const std::vector<rack::Instance*>* previous,
+                      const std::vector<rack::Instance*>* next, const void* self) SUPPLE_RT;
+void claimRackModules(const std::vector<rack::Instance*>& next, const void* self) SUPPLE_RT;
+
+// The clip launcher for a Notes feed (clip_player.cpp): its source track's
+// MIDI clips, compiled after its timeline events (main thread); the feed's
+// player for a clip (-1: none, an audio clip); a launch applied at the
+// rack's switch; this block's clip events into feed.clipEvents.
+void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s);
+int playerOf(const NotesFeed& feed, Id clip) SUPPLE_RT;
+void applyFeedLaunch(NotesFeed& feed, LaunchState::Kind kind, Id clip, std::int64_t anchorSample,
+                     double anchorBeat) SUPPLE_RT;
+void feedClipMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
+                  std::uint32_t frames) SUPPLE_RT;
+// On a playrate plan, while anything but the arrangement holds the source
+// track: the clip's notes into the feed's stage, as rateLaunchMidi.
+void feedRateMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
+                  std::uint32_t frames) SUPPLE_RT;
+
+// One block of a rack node (processNode's for racks).
+bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
+                 const host::Transport& transport, const void* self) SUPPLE_RT;
+// Cursors to `pos`; a seek (`restart`) or a loop wrap also ends held notes.
+// An executor taking the node over continues it (no restart): what the
+// other one played stays held. `restartModules` (a seek or a play from a
+// position, where plug-ins are reset; not a loop wrap, which keeps their
+// history) also starts every module afresh, once the executor owns them.
+void locateRack(Node& n, std::int64_t pos, bool restart, bool restartModules) SUPPLE_RT;
+
+}  // namespace supple::engine::detail

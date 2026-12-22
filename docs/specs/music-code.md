@@ -48,7 +48,7 @@ One word for each thing, in the interface, errors and code alike.
 
 `music::compile` turns source and a `Context` (tempo and meter map, harmony, sample rate, position, length, seed,
 control values, recording, part) into an immutable `Program`. `music::render` turns a program into audio. Neither
-touches the engine; `host/engine/src/music_request.cpp` builds the context from a snapshot of the song on the
+touches the engine; `host/engine/src/music/music_request.cpp` builds the context from a snapshot of the song on the
 model thread, and everything after that may run on a worker.
 
 - **Time.** Positions are quarter beats from the start of the source, not of a trimmed item. The two ends of an

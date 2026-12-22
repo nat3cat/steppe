@@ -19,9 +19,9 @@
 #include <vector>
 
 #include "app_rig.h"
-#include "file_actions.h"
-#include "launch_capture.h"
-#include "safe_load.h"
+#include "arrange/launch_capture.h"
+#include "shell/file_actions.h"
+#include "shell/safe_load.h"
 #include "supple/diagnostics/reports.h"
 #include "supple/engine/app.h"
 #include "supple/json/parse.h"

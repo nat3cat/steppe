@@ -8,14 +8,14 @@
 #include <string>
 #include <vector>
 
-#include "app_actions.h"
-#include "audio_device.h"
-#include "clip_clipboard.h"
+#include "arrange/clip_clipboard.h"
+#include "arrange/launch_capture.h"
+#include "arrange/launch_views.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
-#include "launch_capture.h"
-#include "launch_views.h"
 #include "launcher_fixture.h"
+#include "settings/audio_device.h"
+#include "shell/app_actions.h"
 #include "supple/audio/audio_file.h"
 #include "supple/gui/window.h"
 #include "supple/json/parse.h"

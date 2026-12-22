@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Effects on chains: fx.add, copy, move, remove, set and restart, and a plug-in's own state as
+// an edit.
+#include <algorithm>
+#include <string_view>
+#include <utility>
+
+#include "commands/command_helpers.h"
+#include "plugins/fx_presets.h"
+#include "plugins/plugin_inspect.h"
+#include "supple/model/schemas.h"
+
+namespace supple::engine {
+namespace {
+struct FxRef {
+    std::string fx;
+};
+
+struct FxAddArgs {
+    std::optional<std::string> track, take;
+    std::string plugin;
+    std::optional<std::int64_t> index;
+    std::optional<json::Value> patch;
+    std::optional<std::string> chain;  // "main" (default) or "input"
+};
+
+struct FxAddResult {
+    std::string fx, name;
+    bool semantic = false;
+    std::vector<std::string> chain;
+};
+
+struct FxSetArgs {
+    std::string fx;
+    std::optional<bool> bypass, offline;
+    std::optional<double> wet;
+    std::optional<std::string> label;
+    std::optional<model::Isolation> isolation;
+    std::optional<model::PinMap> pins;
+    std::optional<model::MidiOutputMode> midiOutput;
+};
+
+struct FxMoveArgs {
+    std::string fx;
+    std::optional<std::string> track;
+    std::int64_t index = 0;
+};
+
+struct FxCopyArgs {
+    std::string fx, track, chain = "main";
+    std::optional<std::int64_t> index;
+};
+
+struct FxCopyResult {
+    std::string fx;
+    std::vector<std::string> chain;
+};
+
+struct StateArgs {
+    std::string fx, state;
+};
+
+schema::Schema<FxRef> fxRefSchema() {
+    return schema::object<FxRef>("fx_ref")
+        .field("fx", &FxRef::fx, idArg("fx", "Plugin instance"))
+        .build();
+}
+
+// Where a plug-in goes in a track's chain when the caller does not say:
+// a note effect to the front, an instrument after the note effects there, and
+// anything else to the end (none).
+std::optional<std::int64_t> playingPlace(EngineApp& app, const model::Session& s, Id track,
+                                         const host::PluginInfo& plugin) {
+    const auto noteEffect = [](const host::PluginInfo& p) {
+        return std::find(p.features.begin(), p.features.end(), CLAP_PLUGIN_FEATURE_NOTE_EFFECT) !=
+               p.features.end();
+    };
+    if (noteEffect(plugin)) return 0;
+    if (!plugin.instrument) return {};
+    std::int64_t at = 0;
+    for (const Id fx : s.tracks.find(track)->chain) {
+        const auto known = app.plugins().find(s.fx.find(fx)->plugin.id);
+        if (!known || !noteEffect(*known)) break;
+        ++at;
+    }
+    return at;
+}
+
+// The chain fx.add names: a track's main or input chain, or a take's own.
+Result<model::FxChain> chainOf(const model::Session& s, const FxAddArgs& a) {
+    if (a.track.has_value() == a.take.has_value())
+        return Error("fx.target", "give track or take", "/track",
+                     "track: a track's chain; take: a take's own chain (take FX)");
+    const bool input = a.chain == "input";
+    if (a.track) {
+        const auto track = existing<model::Track>(s, *a.track, "/track");
+        if (!track) return track.error();
+        return model::FxChain{*track, input};
+    }
+    const auto take = existing<model::Take>(s, *a.take, "/take");
+    if (!take) return take.error();
+    if (input) return Error("fx.chain", "a take has one chain", "/chain", "leave chain out");
+    return model::FxChain{*take, false};
+}
+
+// The output pins of a multi-out instrument (ADR-0020): its main pair on 1/2, each auxiliary
+// output on a new channel after the track's own as far as the track can grow, 0 past that. Empty
+// when it has no auxiliary output or none fits.
+std::vector<int> auxiliaryPins(EngineApp& app, const model::FxInstance& fx, int channels) {
+    const auto ports = app.fx().auxOutputs(fx);
+    if (!ports) return {};
+    std::vector<int> out{1, 2};
+    for (const host::AudioPortInfo& port : *ports)
+        for (std::uint32_t ch = 0; ch < port.channels; ++ch)
+            out.push_back(channels < model::kMaxTrackChannels ? ++channels : 0);
+    return out.size() > 2 && out[2] > 0 ? out : std::vector<int>{};
+}
+
+Result<FxAddResult> fxAdd(const FxAddArgs& a, Context& ctx) {
+    EngineApp& app = engine::app(ctx);
+    const model::Session s = app.view();
+    const auto chain = chainOf(s, a);
+    if (!chain) return chain.error();
+    auto info = app.plugins().find(a.plugin);
+    if (!info) return std::move(info).error().at("/plugin");
+    model::FxInstance fx;
+    fx.plugin = detail::pluginRef(*info);
+    if (a.patch) {
+        auto merged = app.fx().mergedPatch(fx, *a.patch, false);
+        if (!merged) return patchError(std::move(merged).error());
+        fx.patch = std::move(*merged);
+    }
+    // A track's main chain is the one that plays notes and can carry more channels. A take's
+    // chain and the input chain keep the caller's order, and an effect's extra outputs stay
+    // unconnected until pinned.
+    const bool main = chain->owner.kind == model::Kind::Track && !chain->input;
+    int channels = 0;
+    if (main && info->instrument) {
+        fx.pins.out = auxiliaryPins(app, fx, std::max(s.tracks.find(chain->owner)->channels, 2));
+        if (!fx.pins.out.empty()) channels = *std::ranges::max_element(fx.pins.out);
+    }
+    model::EditTxn& t = app.txn();
+    const Id id = t.create(std::move(fx));
+    const auto index = main && !a.index ? playingPlace(app, s, chain->owner, *info) : a.index;
+    SUPPLE_TRY(model::insertFx(t, *chain, id, index));
+    if (channels)
+        t.modify<model::Track>(chain->owner, [&](model::Track& tr) { tr.channels = channels; });
+    return FxAddResult{id.str(), info->name, info->semantic, idStrings(model::chainFx(t, *chain))};
+}
+
+void addFxAdd(cmd::Registry& registry) {
+    Command<FxAddArgs, FxAddResult> c("fx.add", Kind::Edit, cmd::Exposure::McpTool);
+    c.summary = "Insert a plugin into a track's (or a take's) FX chain and return its id.";
+    c.mcpHint =
+        "Find an instrument or effect with plugin.list. For semantic plugins give knob values "
+        "in patch.params.";
+    c.description =
+        "Get an id or name from plugin.list. Try an initial patch in plugin.describe. "
+        "For semantic plug-ins put knob values under patch.params. "
+        "chain: main (default; the track's effects) or input (the recorded-input "
+        "chain). take instead of track: the take's own chain (take FX) — the item plays "
+        "through it before the track's input, cut to the item; an instrument there plays a "
+        "MIDI take on its own. An instrument with outputs past its main pair (a multi-out "
+        "sampler's Kick, Snare...) gets that many more channels on the track, and its "
+        "pins.out sends each output there; route.matrix lists them and route.add "
+        "{channels: {from: [3, 4]}} sends one to a buss. Without index, a note effect "
+        "(an arpeggiator) goes to the front of the track's chain, ahead of what it plays, and "
+        "an instrument after the note effects there.";
+    c.tags = {"fx"};
+    c.args =
+        schema::object<FxAddArgs>("fx_add_args")
+            .field("track", &FxAddArgs::track, idArg("tr", "Track"))
+            .field("take", &FxAddArgs::take, idArg("tk", "Take"))
+            .field("plugin", &FxAddArgs::plugin, schema::string().minLength(1))
+            .field("index", &FxAddArgs::index, schema::integer().min(0))
+            .field("patch", &FxAddArgs::patch,
+                   schema::any().doc("Try plugin.describe first. Put knob values under params."))
+            .field("chain", &FxAddArgs::chain,
+                   schema::string().pattern("^(main|input)$", "main or input"))
+            .build();
+    c.result = schema::object<FxAddResult>("fx_add")
+                   .field("fx", &FxAddResult::fx)
+                   .field("name", &FxAddResult::name)
+                   .field("semantic", &FxAddResult::semantic)
+                   .field("chain", &FxAddResult::chain)
+                   .build();
+    c.errors = {{"plugin.unknown", "no such plugin", "closest ids in the hint; see plugin.list"}};
+    c.examples = {
+        {"An instrument on the bass track",
+         j(R"({"track": "tr_1", "plugin": "com.suppleaudio.test.sine"})"),
+         j(R"({"fx": "fx_1", "name": "Test Sine", "semantic": false, "chain": ["fx_1"]})"), "song"},
+        {"An effect in the track's input chain",
+         j(R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain", "chain": "input"})"),
+         j(R"({"fx": "fx_1", "name": "<any>", "semantic": "<any>", "chain": ["fx_1"]})"), "song"},
+        {"Take FX: a gain on the take of an item",
+         j(R"({"take": "tk_1", "plugin": "com.suppleaudio.test.gain"})"),
+         j(R"({"fx": "fx_1", "name": "<any>", "semantic": "<any>", "chain": ["fx_1"]})"),
+         "song_with_item"}};
+    c.run = fxAdd;
+    addChecked(registry, std::move(c));
+}
+
+Result<Empty> fxRemove(const FxRef& a, Context& ctx) {
+    EngineApp& app = engine::app(ctx);
+    const auto id = existing<model::FxInstance>(app.view(), a.fx, "/fx");
+    if (!id) return id.error();
+    model::removeFx(app.txn(), *id);
+    return Empty{};
+}
+
+void addFxRemove(cmd::Registry& registry) {
+    Command<FxRef, Empty> c("fx.remove", Kind::Edit, cmd::Exposure::McpTool);
+    c.summary = "Remove a plugin instance (and its envelopes).";
+    c.tags = {"fx"};
+    c.args = fxRefSchema();
+    c.examples = {{"Remove", j(R"({"fx": "fx_1"})"), j("{}"), "song_with_fx"}};
+    c.run = fxRemove;
+    addChecked(registry, std::move(c));
+}
+
+// Pins name channels the track has. `out` may go on past its pair with a channel for each
+// auxiliary output (ADR-0020), 0 leaving one unconnected.
+Status checkPins(const model::PinMap& pins, int channels) {
+    const auto check = [&](const std::vector<int>& list, const std::string& name,
+                           std::size_t most) -> Status {
+        const std::string path = "/pins/" + name;
+        if (list.size() > most)
+            return Error("fx.pins", name + " names one or two channels", path, "e.g. [3, 4]");
+        for (std::size_t k = 0; k < list.size(); ++k) {
+            const bool auxiliary = k >= 2;
+            if (list[k] == 0 && !auxiliary)
+                return Error("fx.pins", "channels count from 1", path + "/" + std::to_string(k),
+                             "0 leaves only an auxiliary output unconnected");
+            if (list[k] > channels)
+                return Error("fx.pins", "the track has " + std::to_string(channels) + " channels",
+                             path + "/" + std::to_string(k),
+                             "track.set channels adds channels 3-128");
+        }
+        return {};
+    };
+    SUPPLE_TRY(check(pins.in, "in", 2));
+    SUPPLE_TRY(check(pins.out, "out", model::kMaxTrackChannels));
+    return check(pins.key, "key", 2);
+}
+
+Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
+    EngineApp& app = engine::app(ctx);
+    const model::Session s = app.view();
+    const auto id = existing<model::FxInstance>(s, a.fx, "/fx");
+    if (!id) return id.error();
+    if (a.pins && !a.pins->empty()) {
+        const auto track = model::trackOfFx(s, *id);
+        if (!track)
+            return Error("fx.pins", "pins are for a track's FX chain", "/pins",
+                         "take FX and input FX are stereo");
+        SUPPLE_TRY(checkPins(*a.pins, std::max(s.tracks.find(*track)->channels, 2)));
+    }
+    app.txn().modify<model::FxInstance>(*id, [&](model::FxInstance& f) {
+        if (a.bypass) f.bypass = *a.bypass;
+        if (a.offline) f.offline = *a.offline;
+        if (a.wet) f.wet = *a.wet;
+        if (a.label) f.label = *a.label;
+        if (a.isolation) f.isolation = *a.isolation;
+        if (a.pins) f.pins = *a.pins;
+        if (a.midiOutput) f.midiOutput = *a.midiOutput;
+    });
+    return Empty{};
+}
+
+void addFxSet(cmd::Registry& registry) {
+    Command<FxSetArgs, Empty> c("fx.set", Kind::Edit);
+    c.summary = "Set instance options: bypass, offline, wet, label, isolation, pins, MIDI.";
+    c.description =
+        "isolation: in_process, dedicated (the plugin runs in a process of its own: a "
+        "crash silences only it), shared_bridge (one process for all such plugins), "
+        "inherit (the project default: in_process). pins: which of the track's channels "
+        "(1-based; track.set channels adds 3-128) the plugin reads ({in: [l, r]}), writes "
+        "({out: [l, r]}) and keys from ({key: [3, 4]}: a detector on 3/4, for a plugin "
+        "with a sidechain input); {} restores 1/2 in and out. out past its first two "
+        "entries: a track channel for each of the plugin's auxiliary output channels in "
+        "order (0: unconnected); fx.add sets them for a multi-out instrument. midi_output, "
+        "for a plug-in with note output (fx.describe outputs_notes): replace (default) "
+        "gives the plug-ins after it, and the track's post-FX MIDI sends, only its output; "
+        "merge adds its output to the MIDI that reached it.";
+    c.tags = {"fx"};
+    c.args =
+        schema::object<FxSetArgs>("fx_set_args")
+            .field("fx", &FxSetArgs::fx, idArg("fx", "Plugin instance"))
+            .field("bypass", &FxSetArgs::bypass)
+            .field("offline", &FxSetArgs::offline)
+            .field("wet", &FxSetArgs::wet,
+                   schema::number().range(0, 100).unit(units::Unit::percent))
+            .field("label", &FxSetArgs::label)
+            .field("isolation", &FxSetArgs::isolation, model::schemaOf<model::Isolation>())
+            .field("pins", &FxSetArgs::pins, model::pinMapSchema())
+            .field("midi_output", &FxSetArgs::midiOutput, model::schemaOf<model::MidiOutputMode>())
+            .build();
+    c.examples = {
+        {"Half wet", j(R"({"fx": "fx_1", "wet": "50%"})"), j("{}"), "song_with_fx"},
+        {"Key the plugin from channels 3/4", j(R"({"fx": "fx_1", "pins": {"key": [3, 4]}})"),
+         j("{}"), "song_with_keymix_4ch"}};
+    c.run = fxSet;
+    addChecked(registry, std::move(c));
+}
+
+Result<Empty> fxRestart(const FxRef& a, Context& ctx) {
+    EngineApp& app = engine::app(ctx);
+    const auto id = existing<model::FxInstance>(app.view(), a.fx, "/fx");
+    if (!id) return id.error();
+    app.restartFx(*id);
+    return Empty{};
+}
+
+void addFxRestart(cmd::Registry& registry) {
+    Command<FxRef, Empty> c("fx.restart", Kind::Action);
+    c.summary = "Recreate a plugin instance from its saved patch or state.";
+    c.description =
+        "engine.status lists failed instances in failed_fx and reasons in failed_errors. "
+        "The new instance starts from the model's patch or state.";
+    c.tags = {"fx"};
+    c.args = fxRefSchema();
+    c.examples = {{"Restart", j(R"({"fx": "fx_1"})"), j("{}"), "song_with_fx"}};
+    c.run = fxRestart;
+    addChecked(registry, std::move(c));
+}
+
+Result<Empty> fxMove(const FxMoveArgs& a, Context& ctx) {
+    const auto s = app(ctx).view();
+    const auto id = existing<model::FxInstance>(s, a.fx, "/fx");
+    if (!id) return id.error();
+    auto& txn = app(ctx).txn();
+    const auto from = model::chainOf(txn, *id);
+    if (!from)
+        return Error("fx.chain", "this plugin is in no chain", "/fx",
+                     "use an fx id returned by fx.add, fx.copy or fx.chain.load");
+    model::FxChain to = *from;
+    if (a.track) {
+        auto track = existing<model::Track>(s, *a.track, "/track");
+        if (!track) return std::move(track).error();
+        if (from->owner.kind == model::Kind::Take)
+            return Error("fx.chain", "a take FX stays on its take", "/track",
+                         "give only index to reorder the take's chain");
+        if (from->input && *track != from->owner)
+            return Error("fx.chain", "an input-chain effect stays on its track", "/track",
+                         "remove it and add it to the other track's input chain");
+        to.owner = *track;
+    }
+    model::takeOutFx(txn, *id);
+    SUPPLE_TRY(model::insertFx(txn, to, *id, a.index));
+    // The pins name the old track's channels.
+    if (to.owner != from->owner)
+        txn.modify<model::FxInstance>(*id, [](model::FxInstance& fx) { fx.pins = {}; });
+    return Empty{};
+}
+
+void addFxMove(cmd::Registry& registry) {
+    Command<FxMoveArgs, Empty> c("fx.move", Kind::Edit);
+    c.summary = "Move a plugin within a track chain or to another track.";
+    c.description =
+        "Works on the track's chain, on its input chain (an input-chain effect stays on its "
+        "track) and on a take's chain (take FX stay on their take: index only).";
+    c.tags = {"fx"};
+    c.args = schema::object<FxMoveArgs>("fx_move_args")
+                 .field("fx", &FxMoveArgs::fx, idArg("fx", "Plugin instance"))
+                 .field("track", &FxMoveArgs::track, idArg("tr", "Track"))
+                 .field("index", &FxMoveArgs::index, schema::integer().min(0))
+                 .build();
+    c.examples = {{"Move a gain first", j(R"({"fx":"fx_2","index":0})"), j("{}"), "song_with_fx"}};
+    c.run = fxMove;
+    addChecked(registry, std::move(c));
+}
+
+Result<FxCopyResult> fxCopy(const FxCopyArgs& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
+    const auto s = app.view();
+    const auto source = existing<model::FxInstance>(s, a.fx, "/fx");
+    if (!source) return source.error();
+    auto target = existing<model::Track>(s, a.track, "/track");
+    if (!target) return std::move(target).error();
+    detail::PreparedFx copy{*s.fx.find(*source), {}};
+    // The pins name channels of the source's own track.
+    const auto home = model::trackOfFx(s, *source);
+    if (!home || *home != *target) copy.fx.pins = {};
+    SUPPLE_TRY(detail::captureLiveState(app, *source, copy.fx, copy.blob));
+    const Id id = detail::installEffect(app, copy);
+    const model::FxChain chain{*target, a.chain == "input"};
+    SUPPLE_TRY(model::insertFx(app.txn(), chain, id, a.index));
+    return FxCopyResult{id.str(), idStrings(model::chainFx(app.txn(), chain))};
+}
+
+void addFxCopy(cmd::Registry& registry) {
+    cmd::Command<FxCopyArgs, FxCopyResult> c("fx.copy", cmd::Kind::Edit);
+    c.summary = "Copy a plugin and its current settings into a track's FX chain.";
+    c.description =
+        "Adds a new instance of fx's plugin to track's main (default) or input chain, at index "
+        "(default: the end), with the source's options (label, bypass, offline, wet, "
+        "isolation, oversampling, parallel, pdc) and its settings as they are now: the "
+        "running plugin's own state when the engine has one (editor edits included), else the "
+        "model's patch or state. Not copied: envelopes, key routes into the source, and, "
+        "when the track differs, channel pins. The source stays where it is; "
+        "use fx.move to move it. One undo step.";
+    c.tags = {"fx"};
+    c.args =
+        schema::object<FxCopyArgs>("fx_copy_args")
+            .field("fx", &FxCopyArgs::fx, schema::string().pattern("^fx_[0-9]+$", "fx id"))
+            .field("track", &FxCopyArgs::track, schema::string().pattern("^tr_[0-9]+$", "track id"))
+            .field("index", &FxCopyArgs::index, schema::integer().min(0))
+            .field("chain", &FxCopyArgs::chain,
+                   schema::string().pattern("^(main|input)$", "main or input"))
+            .defaultValue(std::string("main"))
+            .build();
+    c.result = schema::object<FxCopyResult>("fx_copy_result")
+                   .field("fx", &FxCopyResult::fx)
+                   .field("chain", &FxCopyResult::chain)
+                   .build();
+    c.errors = {{"fx.unknown", "no such plugin instance",
+                 "use an fx id returned by fx.add, fx.copy or fx.chain.load"},
+                {"fx.index", "index is past the end of the chain", "use 0 to the chain's size"}};
+    c.examples = {{"Duplicate a plugin at the end of its own chain",
+                   j(R"({"fx":"fx_1","track":"tr_1"})"),
+                   j(R"({"fx":"<any>","chain":["fx_1","fx_2","<any>"]})"), "song_with_fx"}};
+    c.run = fxCopy;
+    addChecked(registry, std::move(c));
+}
+
+// The state is found by its hash in any kept version, so the log holds no copy of the bytes.
+Result<Empty> fxStateCapture(const StateArgs& a, Context& ctx) {
+    EngineApp& engine = app(ctx);
+    const model::Session s = engine.view();
+    auto id = existing<model::FxInstance>(s, a.fx, "/fx");
+    if (!id) return std::move(id).error();
+    std::shared_ptr<const model::Blob> blob;
+    if (const auto found = s.blobs.find(a.state); found != s.blobs.end()) blob = found->second;
+    engine.versions().forEachVersion([&](const model::Version& v) {
+        if (blob) return;
+        if (const auto found = v.session->blobs.find(a.state); found != v.session->blobs.end())
+            blob = found->second;
+    });
+    if (!blob)
+        return Error("fx.state_missing", "no kept version holds the state " + a.state, "/state",
+                     "capture the plug-in's state again on this branch");
+    model::FxInstance next = *s.fx.find(*id);
+    next.state = a.state;
+    engine.txn().putBlob(a.state, std::move(blob));
+    engine.txn().put<model::FxInstance>(*id, std::move(next));
+    return Empty{};
+}
+
+// What PluginEdits logs when a plug-in's own state changed (its editor, a preset
+// loaded inside it): merges replay it on another branch.
+void addFxStateCapture(cmd::Registry& registry) {
+    Command<StateArgs, Empty> c("fx.state.capture", Kind::Edit, cmd::Exposure::Internal);
+    c.summary = "Record a plug-in's own state change as a replayable edit.";
+    c.args = schema::object<StateArgs>("fx_state_capture_args")
+                 .field("fx", &StateArgs::fx, idArg("fx", "Plug-in"))
+                 .field("state", &StateArgs::state,
+                        schema::string()
+                            .pattern("^sha256:[0-9a-f]{64}$", "a state hash")
+                            .doc("The state's blob hash, as the plug-in's state field holds it"))
+                 .build();
+    c.run = fxStateCapture;
+    addChecked(registry, std::move(c));
+}
+
+}  // namespace
+
+void registerFxCommands(cmd::Registry& registry) {
+    addFxAdd(registry);
+    addFxCopy(registry);
+    addFxMove(registry);
+    addFxRemove(registry);
+    addFxSet(registry);
+    addFxRestart(registry);
+    addFxStateCapture(registry);
+}
+}  // namespace supple::engine

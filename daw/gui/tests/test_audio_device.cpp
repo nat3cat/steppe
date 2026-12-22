@@ -14,12 +14,12 @@
 #include <utility>
 #include <vector>
 
-#include "audio_device.h"
 #include "dialog_fixture.h"
-#include "mouse_dialog.h"
-#include "preferences.h"
-#include "preferences_dialog.h"
 #include "product_fixture.h"
+#include "settings/audio_device.h"
+#include "settings/mouse_dialog.h"
+#include "settings/preferences.h"
+#include "settings/preferences_dialog.h"
 #include "supple/base/files.h"
 #include "supple/engine/realtime.h"
 #include "supple/json/write.h"

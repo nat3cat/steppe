@@ -12,8 +12,8 @@
 #include <cstdlib>
 #include <filesystem>
 
-#include "routing_matrix.h"
-#include "shell.h"
+#include "mixer/routing_matrix.h"
+#include "shell/shell.h"
 #include "supple/gui/png.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"

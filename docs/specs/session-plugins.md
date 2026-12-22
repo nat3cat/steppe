@@ -7,10 +7,10 @@ a plug-in does by itself reaches the project. How a plug-in is loaded and called
 | part | where |
 |---|---|
 | the instances | `host/engine/include/supple/engine/instance_pool.h` |
-| a plug-in's block, with everything around it | `host/engine/src/plan_stage.cpp` |
-| what plug-ins report from the audio path | `host/engine/src/plugin_output_queue.h`, then `host/engine/src/app/plugin_edits.cpp` |
+| a plug-in's block, with everything around it | `host/engine/src/playback/plan_stage.cpp` |
+| what plug-ins report from the audio path | `host/engine/src/plugins/plugin_output_queue.h`, then `host/engine/src/app/plugin_edits.cpp` |
 | overrides for one run | `host/engine/include/supple/engine/load_overrides.h` |
-| patches and presets | `host/engine/src/fx_preset_commands.cpp`, `host/engine/src/fx_value_commands.cpp` |
+| patches and presets | `host/engine/src/plugins/fx_preset_commands.cpp`, `host/engine/src/plugins/fx_value_commands.cpp` |
 
 `InstancePool` makes an instance the first time a plan needs it and keeps it while the fx names the same
 plug-in and isolation. Renders and probes have pools of their own, so they never disturb what plays.
@@ -87,7 +87,7 @@ counted once for a run of such blocks and never blamed on the plug-in.
   `failed_errors`. The last state the project knows stays in the project.
 - **An offline render fails instead**, with the plug-in's error ([render](render.md#the-pass)).
 
-`host/engine/tests/test_realtime_plugins.cpp` and `host/engine/tests/test_realtime_bridge.cpp` prove these.
+`host/engine/tests/realtime/test_realtime_plugins.cpp` and `host/engine/tests/realtime/test_realtime_bridge.cpp` prove these.
 
 ## Edits made in its own editor
 

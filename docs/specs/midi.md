@@ -6,11 +6,11 @@ module's notes in [rack](rack.md), and how items become events in [the engine](e
 
 | Part | Where |
 | --- | --- |
-| a track's stream, and the sends | `host/engine/src/rack_midi.cpp` |
-| the effects' MIDI bus | `host/engine/src/midi_bus.cpp` |
-| routes to devices, and each port's settings | `host/engine/src/hardware_midi.cpp` |
-| the delay of all audio | `host/engine/src/audio_lead.cpp` |
-| what a message is, and sorting | `host/engine/src/midi_message.h`, `midi_order.h` |
+| a track's stream, and the sends | `host/engine/src/rack/rack_midi.cpp` |
+| the effects' MIDI bus | `host/engine/src/midi/midi_bus.cpp` |
+| routes to devices, and each port's settings | `host/engine/src/midi/hardware_midi.cpp` |
+| the delay of all audio | `host/engine/src/realtime/audio_lead.cpp` |
+| what a message is, and sorting | `host/engine/src/midi/midi_message.h`, `midi_order.h` |
 
 ## The promise
 
@@ -91,4 +91,4 @@ work while no port needs it. Monitoring gets later by as much.
 - Muting a route, its track or its VCA works without a new plan, as on every other send.
 
 Limits: 256 routes, 65,536 waiting messages, a delay of ten seconds.
-`host/engine/tests/test_hardware_midi.cpp` covers these cases, `test_midi_bus.cpp` and `test_racks.cpp` the others.
+`host/engine/tests/devices/test_hardware_midi.cpp` covers these cases, `host/engine/tests/midi/test_midi_bus.cpp` and `host/engine/tests/rack/test_racks.cpp` the others.

@@ -17,7 +17,7 @@
 #include <optional>
 #include <set>
 
-#include "midi_editor.h"
+#include "midi/midi_editor.h"
 #include "supple/json/write.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/widgets.h"

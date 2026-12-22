@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// What moves a plan's values as it plays: compiled envelopes, VCA curves,
+// plug-in parameter lanes and modulation routes.
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <tuple>
+#include <vector>
+
+#include "playback/plan_signal.h"
+#include "playrate/playrate_timeline.h"
+#include "supple/base/rt.h"
+#include "supple/model/env_shape.h"
+#include "supple/model/session.h"
+#include "supple/params/params.h"
+
+namespace supple::engine::detail {
+
+using model::Id;
+
+using model::shapeCurve;  // supple/model/env_shape.h: shared with the GUI
+
+// A compiled envelope: points at samples from the render start (already
+// shifted by the latency at the point of application), values in the
+// target's unit. Playback is monotonic, so a cursor makes lookups O(1).
+struct Automation {
+    struct Pt {
+        std::int64_t sample;
+        double value;
+        model::PointShape shape;
+        std::uint32_t original = 0;
+        double tension;
+        Pt(std::int64_t at, double v, model::PointShape curve, double amount)
+            : sample(at), value(v), shape(curve), tension(amount) {}
+    };
+    std::vector<Pt> points;
+    // Only segments cut short by a mixer automation item need an original
+    // pair. One-based indices fit in the point's padding.
+    struct Anchors {
+        Pt from, to;
+    };
+    std::vector<Anchors> originals;
+    std::size_t cursor = 0;
+    PlayrateTimeline* timeline = nullptr;
+    std::int64_t deviceShift = 0;
+    bool active() const { return !points.empty(); }
+    void shift(std::int64_t by) {
+        deviceShift += by;
+        for (auto& pt : points) pt.sample += by;
+        for (auto& a : originals) {
+            a.from.sample += by;
+            a.to.sample += by;
+        }
+    }
+    double at(std::int64_t device) SUPPLE_RT {
+        const double s =
+            timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
+                     : double(device);
+        const double origin = timeline ? timeline->origin() : 0;
+        if (s < double(points.front().sample) + origin) return points.front().value;
+        if (s < double(points[cursor].sample) + origin) cursor = 0;
+        while (cursor + 1 < points.size() && double(points[cursor + 1].sample) + origin <= s)
+            ++cursor;
+        if (cursor + 1 >= points.size()) return points.back().value;
+        const auto index = points[cursor].original;
+        const Pt& a = index ? originals[index - 1].from : points[cursor];
+        const Pt& b = index ? originals[index - 1].to : points[cursor + 1];
+        const double t =
+            (s - (double(a.sample) + origin)) / static_cast<double>(b.sample - a.sample);
+        return a.value + (b.value - a.value) * shapeCurve(a.shape, a.tension, t);
+    }
+};
+
+// Per-consumer VCA curves: each cursor belongs to exactly one executor/node.
+struct VcaControl {
+    double volumeDb = 0;
+    bool mute = false;
+    Automation volume, gate;
+    std::uint32_t slot = 0;  // into MixSlots::vcas
+    bool hold = false;       // a write pass holds the level (ADR-0061)
+    bool curve() const SUPPLE_RT { return volume.active() && !hold; }
+};
+struct VcaControls {
+    std::vector<VcaControl> values;
+    bool empty() const SUPPLE_RT { return values.empty(); }
+    bool automated() const SUPPLE_RT {
+        for (const auto& v : values)
+            if (v.curve()) return true;
+        return false;
+    }
+    void evaluate(std::int64_t at, double& db, bool& muted) SUPPLE_RT {
+        bool silence = db <= model::kSilenceDb;
+        for (auto& v : values) {
+            const double value = v.curve() ? v.volume.at(at) : v.volumeDb;
+            silence |= value <= model::kSilenceDb;
+            db += value;
+            muted |= v.gate.active() ? v.gate.at(at) >= .5 : v.mute;
+        }
+        if (silence) db = model::kSilenceDb;
+    }
+    void shift(std::int64_t at) {
+        for (auto& v : values) {
+            v.volume.shift(at);
+            v.gate.shift(at);
+        }
+    }
+    void timeline(PlayrateTimeline* clock) {
+        for (auto& v : values) {
+            v.volume.timeline = clock;
+            v.gate.timeline = clock;
+        }
+    }
+    void reset() SUPPLE_RT {
+        for (auto& v : values) {
+            v.volume.cursor = 0;
+            v.gate.cursor = 0;
+        }
+    }
+};
+
+// A modulation route (ADR-0096): from a rack's Mod Out input to the node
+// that applies its target. Every route is an edge, enabled or not
+// (amendment M-l): it orders its source first, runs both in one executor
+// (liveness goes both ways) and is compensated as a sidechain into its
+// target stage. It carries no audio.
+struct ModEdge {
+    Id route;                      // mr_*
+    std::size_t from = 0, to = 0;  // node indices: the source rack, the target's node
+    Id fromId{}, toId{};
+    int modOut = -1;  // the source rack's Mod Out (RackNode::modOuts); -1: not installed
+    int input = 0;    // 0 .. kModOutInputs - 1
+    model::EnvTarget target;
+    // Where the target is: a stage of the node's chain, of its input chain,
+    // of one of its take chains (`takeChain`, an index into Node::takeChains,
+    // and `takeStage` in it), or none of them (a mixer target).
+    int stage = -1, inputStage = -1, takeChain = -1, takeStage = -1;
+    // A take FX target whose take the plan does not play (an inactive take,
+    // an item left out, a clip chain a render without launches dropped): an
+    // edge for order and liveness, `before` 0, with no delay and nothing sent.
+    bool unplayed = false;
+    std::uint32_t clapId = 0;  // a plug-in target's parameter, bound by prepare
+    // Applied by the parameter's envelope lane, which sends the summed value
+    // (ADR-0096), rather than as PARAM_MOD.
+    bool viaLane = false;
+    double depth = 0.0;
+    bool enabled = true;
+    // Compiled but not applied, with a plan warning: a Mod Out whose type is
+    // not installed.
+    bool inert = false;
+    std::int64_t tap = 0;                // the Mod Out's latency in its rack
+    ModDelay delay;                      // sized by the latency solve
+    bool preserveDelayOnLocate = false;  // a swap just carried it (as Edge's)
+    // This block's source values, delayed: what the target reads at each
+    // frame. Sized to the block for a route that is not inert.
+    std::vector<double> values;
+};
+
+// An automated plugin parameter (automation.md, ADR-0010): semantic
+// parameters interpolate in the normalized (curve) domain from physical
+// points; plain CLAP parameters in their CLAP value. Values reach the plugin
+// as param events at every point and every kAutomationStep samples.
+inline constexpr std::uint32_t kAutomationStep = 32;
+// The top of a strip's or send's volume_db (the model's range): a modulated
+// level is clamped to it (ADR-0096).
+inline constexpr double kMixMaxDb = 12.0;
+struct ParamLane {
+    std::uint32_t clapId = 0;
+    Automation curve;
+    std::shared_ptr<const params::DescribedParam> spec;  // null: plain CLAP values
+    double lastSent = std::numeric_limits<double>::quiet_NaN();
+    // The stage block (Stage::blocks) in which it last sent the plug-in a
+    // value; 0, never. What the plug-in reports for this parameter outside
+    // its own gesture, in that block or the next, is the host's value
+    // repeated (dropEchoes), whatever the value.
+    std::uint64_t sentBlock = 0;
+    // Modulation through the envelope (ADR-0096): its routes are
+    // Stage::laneModRoutes[modFirst .. modFirst + modCount); their sum,
+    // depth x signal x modRange, is added to the curve's value and the
+    // result clamped to [lo, hi], the parameter's range in the lane's domain.
+    std::uint32_t modFirst = 0, modCount = 0;
+    double modRange = 0, lo = 0, hi = 0;
+    double modSum = 0;   // the last sum, held while a source rack's modules are elsewhere
+    int telemetry = -1;  // its Plan::modOffsets slot
+    // Write holds (ADR-0061). `writes`: its envelope is in a writing mode on
+    // a real-time plan (`latches`: not touch). From the plug-in's own gesture
+    // begin while playing, `gesture`, to its end, or for a latching mode to
+    // the pass's end, `latched`; `held`, the main thread's hold
+    // (MixSlots::lanes). While any is set the lane sends nothing, so the
+    // plug-in keeps the hand's value.
+    Id envelope;
+    bool writes = false, latches = false;
+    bool gesture = false, latched = false, held = false;
+    std::uint32_t holdReleaseGen = 0;  // last MixSlots::LaneValue::releaseGen seen
+    bool holding() const { return gesture || latched || held; }
+    // On a clip's take FX (ADR-0097): the curve is in clip time, from the
+    // clip's start (clipChainTicks' domain), and follows where the clip is on
+    // its stage's input side; `clipLast`, the position it last read (runtime:
+    // a new pass or anchor resends).
+    bool clipTime = false;
+    std::int64_t clipLast = INT64_MIN;
+    double clapAt(std::int64_t sample) SUPPLE_RT {
+        const double v = curve.at(sample);
+        return spec ? params::toClap(spec->spec, params::fromNormalized(spec->spec, v)) : v;
+    }
+};
+
+// One parameter of a stage's plug-in that modulation reaches, or reached
+// (ADR-0096), and the memo of what was last sent to it.
+struct ModParam {
+    std::uint32_t clapId = 0;
+    double range = 0.0;  // its CLAP max - min: a route's depth is a fraction of it
+    // Its routes in Stage::modRoutes from `first`; none: no route in this
+    // plan, so it is sent a 0 if the memo still lists it.
+    std::uint32_t first = 0, count = 0;
+    double sent = 0.0;    // the memo: the last amount the plug-in was sent
+    bool listed = false;  // the memo lists it: the plug-in may hold `sent`
+    bool stale = true;    // send at the next grid point whatever `sent` is
+    int telemetry = -1;   // its Plan::modOffsets slot; -1: no route this plan
+};
+
+}  // namespace supple::engine::detail

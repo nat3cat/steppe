@@ -17,8 +17,8 @@
 #include <regex>
 #include <set>
 
-#include "midi_editor.h"
-#include "midi_event_list.h"
+#include "midi/midi_editor.h"
+#include "midi/midi_event_list.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/text_area.h"
 #include "supple/ui/widgets.h"

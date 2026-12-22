@@ -10,9 +10,9 @@
 #include <cmath>
 #include <iterator>
 
-#include "history_panel.h"
-#include "midi_editor.h"
-#include "mixer.h"
+#include "midi/midi_editor.h"
+#include "mixer/mixer.h"
+#include "panels/history_panel.h"
 #include "supple/ui/widgets.h"
 
 using namespace supple;

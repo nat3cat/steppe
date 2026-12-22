@@ -7,14 +7,14 @@ edited while it plays. The other specs of `host/engine` build on this one: [who 
 
 | Part | Where |
 | --- | --- |
-| the plan, by subject | `host/engine/src/plan.h`, `plan_signal.h`, `plan_clips.h`, `plan_automation.h`, `plan_mix.h` |
-| compiling a session | `host/engine/src/plan_compile.cpp`, `plan_notes.cpp`, `plan_modulation.cpp`, `clip_player.cpp` |
-| latencies, buffers, starting plug-ins | `host/engine/src/plan_prepare.cpp`, `buffer_pool.cpp` |
-| running one block of a node | `host/engine/src/plan_process.cpp`, `plan_stage.cpp`, `plan_events.cpp`, `plan_takes.cpp` |
-| faders, pans and console stages | `host/engine/src/strip.h`, `pan.h` |
-| locating, carrying state into the next plan | `host/engine/src/plan.cpp`, `plan_carry.h` |
-| edits without a new plan | `host/engine/src/mix_runtime.cpp` |
-| plug-in instances | `host/engine/src/instance_pool.cpp` |
+| the plan, by subject | `host/engine/src/playback/plan.h`, `plan_signal.h`, `plan_clips.h`, `plan_automation.h`, `plan_mix.h` |
+| compiling a session | `host/engine/src/playback/plan_compile.cpp`, `plan_notes.cpp`, `plan_modulation.cpp`, `host/engine/src/launcher/clip_player.cpp` |
+| latencies, buffers, starting plug-ins | `host/engine/src/playback/plan_prepare.cpp`, `buffer_pool.cpp` |
+| running one block of a node | `host/engine/src/playback/plan_process.cpp`, `plan_stage.cpp`, `plan_events.cpp`, `plan_takes.cpp` |
+| faders, pans and console stages | `host/engine/src/playback/strip.h`, `pan.h` |
+| locating, carrying state into the next plan | `host/engine/src/playback/plan.cpp`, `plan_carry.h` |
+| edits without a new plan | `host/engine/src/playback/mix_runtime.cpp` |
+| plug-in instances | `host/engine/src/plugins/instance_pool.cpp` |
 
 ## What a plan is
 
@@ -24,7 +24,7 @@ the running state in it, and only of the nodes it runs.
 
 - **The audio path finds everything ready**: buffers, cursors, room for events and for the voices that can
   overlap. A block that needs more than was reserved drops and counts, and never allocates.
-- **The same session gives the same plan.** `dumpPlan` (`host/engine/tests/plan_dump.h`) writes out every
+- **The same session gives the same plan.** `dumpPlan` (`host/engine/tests/playback/plan_dump.h`) writes out every
   field. A field that is added doesn't compile there until someone says whether it belongs to the plan or to
   its running state. Tests compile each plan twice and compare.
 - **A plan must be playable, so a compile either succeeds or changes nothing.** What can't be played as asked,

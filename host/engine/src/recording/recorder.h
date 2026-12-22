@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Internal: recording (ADR-0014). The audio callback copies each armed
+// track's input channels into an SPSC frame ring; a writer thread drains the
+// rings into WAV files, rewriting their headers every few seconds so a crash
+// leaves readable takes. The callback never blocks; overflow is counted.
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <thread>
+#include <vector>
+
+#include "recording/recording_files.h"
+#include "supple/audio/wav_stream.h"
+#include "supple/base/main_thread_wake.h"
+#include "supple/base/rt.h"
+#include "supple/base/spsc.h"
+#include "supple/engine/device_midi.h"
+#include "supple/engine/recording_types.h"
+#include "supple/engine/transport.h"
+
+namespace supple::engine {
+struct RecordingErrorTestAccess;
+}  // namespace supple::engine
+
+namespace supple::engine::detail {
+
+// Interleaved float frames, one producer (the audio callback), one consumer.
+class FrameRing {
+  public:
+    void init(std::uint32_t channels, std::size_t frames);
+    // Copies `frames` of the selected input channels (missing ones: silence);
+    // returns how many fitted.
+    std::size_t write(const float* const* in, std::uint32_t inChannels, std::span<const int> select,
+                      std::uint32_t frames, std::int64_t firstFrame = 0) SUPPLE_RT;
+    // With firstFrame, read only one contiguous file-time run.
+    std::size_t read(float* out, std::size_t maxFrames, std::int64_t* firstFrame = nullptr);
+    std::uint32_t channels() const { return channels_; }
+
+  private:
+    std::vector<float> buf_;
+    std::vector<std::int64_t> positions_;
+    std::size_t capacity_ = 0;  // frames
+    std::uint32_t channels_ = 0;
+    alignas(64) std::atomic<std::size_t> write_{0};
+    alignas(64) std::atomic<std::size_t> read_{0};
+};
+
+// A track's input after its input FX (ADR-0014): what it records
+// instead of the raw device channels, and the latency of those FX. For a
+// recorded master (ADR-0056), its output before its own items; the recorder
+// places it from the target's outputShift and ignores `latency`. A rack Out
+// uses its channel's pre-FX tap, with outputShift including its input FX.
+struct ProcessedInput {
+    model::Id track;
+    const float* channels[2] = {nullptr, nullptr};
+    std::int64_t latency = 0;
+};
+
+struct RoutedMidiEvent {
+    std::uint32_t frame = 0;
+    std::uint8_t bytes[3] = {0, 0, 0};
+    model::Id route = {};
+    int voice = -1;
+};
+
+class Recorder {
+  public:
+    // `loop`: the one in effect as recording starts. Takes are cut into its
+    // passes, and the journals' headers name it (ADR-0014).
+    Recorder(std::vector<RecordTarget> targets, double rate, std::int64_t latency,
+             LoopRange loop = {}, RecordedPunch punch = {});
+    Status setPunch(RecordedPunch punch);  // model thread; writer snapshots off RT
+    ~Recorder();
+    // While slaved (ADR-0070) the timeline moves at the chase rate, not one
+    // frame per frame: a position within a block of the expected one is the
+    // same run (the take drifts by the chase rate's distance from 1); only a
+    // larger jump (a locate, a loop wrap) starts a new one. Before capture.
+    void setDriftTolerant(bool on) { driftTolerant_ = on; }
+    // Creates the files (WAVs, and the MIDI targets' journals at their
+    // `file`) and starts the writer thread.
+    Status open();
+    void setMainThreadWake(MainThreadWake* wake) { mainWake_ = wake; }
+    std::vector<RecordingError> takeErrors();  // model thread, immutable published errors
+    // Audio thread: `pos` is the timeline sample of this callback's output.
+    // A track listed in `processed` records that signal, its first `latency`
+    // frames dropped so the file lines up with what was played.
+    void capture(const float* const* in, std::uint32_t inChannels, std::uint32_t frames,
+                 std::int64_t pos, std::span<const ProcessedInput> processed = {}) SUPPLE_RT;
+    // Audio thread, after capture() for the same part of the cycle: the
+    // device MIDI in frames [offset, offset + frames) of `events` (ADR-0068).
+    void captureMidi(std::span<const MidiInputEvent> events, std::uint32_t offset,
+                     std::uint32_t frames) SUPPLE_RT;
+    void captureRoutedMidi(model::Id track, std::span<const RoutedMidiEvent> events,
+                           std::uint32_t frames) SUPPLE_RT;
+    // The consumer of the MIDI rings: the writer thread while recording, then
+    // finish() after joining it.
+    void drainMidi();
+    // Audio thread: input that could not be placed (a playback dropout).
+    void lose(std::uint32_t frames) SUPPLE_RT;
+    // Main thread, once capture() can no longer run: drains, closes, reports.
+    std::vector<RecordedTake> finish();
+
+  private:
+    friend struct RecorderTestAccess;
+    friend struct ::supple::engine::RecordingErrorTestAccess;
+    struct Track {
+        RecordTarget target;
+        RecordingJournal journal;
+        FrameRing ring;
+        audio::WavStreamWriter writer;
+        std::atomic<std::uint64_t> overflow{0};
+        Status writeError = okStatus();  // writer thread, then finish after join
+        Status sidecarError = okStatus();
+        Status firstError = okStatus();
+        std::atomic<bool> errorPending{false};
+        // Input FX latency (set at the first frame), or a master's offset
+        // (set at construction, ADR-0056): `skip` frames still to drop,
+        // `shift` how far the file runs behind the captured frames (ahead of
+        // them when negative: the start is padded with silence).
+        std::int64_t skip = 0, shift = 0;
+        std::size_t processedHint = 0;  // audio-thread index hint into processedInputs
+    };
+    // MIDI: events stamped with the captured-frame position they arrived at
+    // (placed on the timeline by finish(), knowing the runs).
+    using MidiEvent = CapturedMidiEvent;
+    struct MidiTrack {
+        RecordTarget target;
+        RecordingJournal journal;
+        SpscRing<MidiEvent, 4096> ring;
+        std::vector<MidiEvent> drained;  // the writer thread, then finish()
+        std::atomic<std::uint64_t> overflow{0};
+    };
+    void writerLoop();
+    Status openFiles();
+    void openMidiJournals();
+    void discardFiles();
+    void closeFiles();
+    void pushMidi(MidiTrack& track, const MidiEvent& event) SUPPLE_RT;
+    // What was captured since the last call into the journals; `sync`: to the
+    // disk too.
+    void writeJournals(bool sync);
+    void drainSegments();
+    void drain(Track& t, std::vector<float>& scratch);
+    void padTo(Track& t, std::int64_t frame);
+    void writeSidecars();
+    void updateHeaders();
+    void rememberError(Track& track, Status status, bool sidecar = false);
+
+    std::vector<std::unique_ptr<Track>> tracks_;
+    std::vector<std::unique_ptr<MidiTrack>> midiTracks_;
+    double rate_;
+    std::int64_t latency_;
+    std::atomic<bool> started_{false};
+    std::atomic<std::int64_t> start_{0};
+    // Audio thread: where the next captured frame would continue the run, and
+    // frames captured so far.
+    std::int64_t expected_ = 0, captured_ = 0;
+    // captured_ as of the end of the latest capture(), for the journals: a
+    // MIDI event the writer has drained was captured no later than this.
+    std::atomic<std::int64_t> published_{0};
+    RecordedPunch getPunch();  // model/writer only; no file work while locked
+    const RecordedPunch startPunch_;
+    std::mutex punchMutex_;
+    RecordedPunch punch_;
+    const LoopRange loop_;  // [0, 0) when inactive: runs split by a seek carry no loop
+    bool driftTolerant_ = false;
+    // Timeline segment transitions, drained into `segments_` on the writer
+    // thread (then read by finish() after joining it).
+    SpscRing<RecordedSegment, 4096> segmentRing_;
+    std::vector<RecordedSegment> segments_;
+    std::atomic<bool> runsFull_{false};
+    std::atomic<bool> segmentOverflowPending_{false};
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> writerStalled_{false}, writerStallAck_{false};  // test access
+    std::thread writer_;
+    bool sidecars_ = false;               // writer thread
+    MainThreadWake* mainWake_ = nullptr;  // set before starting the writer
+    // Cold writer instrumentation: deterministic cadence tests, never read by audio.
+    std::chrono::steady_clock::time_point (*nowForTests_)(void*) = nullptr;
+    void* clockContext_ = nullptr;
+    std::atomic<std::uint64_t> writerPasses_{0};
+};
+
+}  // namespace supple::engine::detail

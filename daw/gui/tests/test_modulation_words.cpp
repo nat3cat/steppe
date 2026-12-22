@@ -9,9 +9,9 @@
 #include <set>
 
 // The engine's own list of edits that close a cycle.
-#include "../../../host/engine/src/cycle_refusals.h"
+#include "../../../host/engine/src/automation/cycle_refusals.h"
 #include "fx_fixture.h"
-#include "rack_controls.h"
+#include "rack/rack_controls.h"
 #include "supple/views/modulation_words.h"
 #include "supple/views/object_name.h"
 
@@ -292,7 +292,7 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
         {"take.add", {"generate.cpp"}}, {"item.consolidate.commit", {}}, {"rack.patch", {}}};
     std::size_t scanned = 0;
     for (const char* dir : {"app", "views/src"})
-        for (const auto& entry : std::filesystem::directory_iterator(gui / dir)) {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(gui / dir)) {
             const std::string file = entry.path().filename().string();
             if (!file.ends_with(".cpp") && !file.ends_with(".h")) continue;
             if (file == "modulation_words.cpp") continue;  // the words, by command name

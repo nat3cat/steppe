@@ -110,191 +110,191 @@ supple_add_library(gui-views SOURCES
   DEPS supple::gui-ui supple::gui-peaks supple::model supple::timeline supple::core-params SDL3::SDL3)
 target_include_directories(gui-views PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/views/include)
 
-supple_add_library(gui-service-watcher SOURCES app/service_watcher.cpp
+supple_add_library(gui-service-watcher SOURCES app/shell/service_watcher.cpp
   DEPS supple::core-base supple::clap)
 target_include_directories(gui-service-watcher PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 
-supple_add_library(gui-persistence SOURCES app/ui_persistence.cpp
+supple_add_library(gui-persistence SOURCES app/shell/ui_persistence.cpp
   DEPS supple::core-base supple::core-json)
 target_include_directories(gui-persistence PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 
 # The music editor's draft, its rules, what each action sends and what the
 # page says, without widgets.
 supple_add_library(gui-music-draft SOURCES
-  app/music_draft.cpp
-  app/music_requests.cpp
-  app/music_view.cpp
+  app/music/music_draft.cpp
+  app/music/music_requests.cpp
+  app/music/music_view.cpp
   DEPS supple::model supple::engine)
 target_include_directories(gui-music-draft PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 
 # The app's pieces (shell, generator, actions UI, chrome), shared with tests.
 add_library(gui-app STATIC
-  app/action_controls.cpp
-  app/actions_list.cpp
-  app/app_actions.cpp
-  app/appearance.cpp
-  app/application.cpp
-  app/application_actions.cpp
-  app/application_state.cpp
-  app/audio_device.cpp
-  app/audio_edit.cpp
-  app/audio_settings.cpp
-  app/audio_words.cpp
-  app/base_actions.cpp
-  app/bench.cpp
-  app/browser_drag.cpp
-  app/browser_page.cpp
-  app/chrome.cpp
-  app/clip_clipboard.cpp
-  app/clip_context_edit.cpp
-  app/control_map.cpp
-  app/crash_banner.cpp
-  app/crash_report_text.cpp
-  app/crash_viewer.cpp
-  app/edit_runner.cpp
-  app/empty_arrangement.cpp
-  app/file_actions.cpp
-  app/floating_panel.cpp
-  app/frame_loop.cpp
-  app/fx_attention.cpp
-  app/fx_chain.cpp
-  app/fx_chain_rows.cpp
-  app/fx_menus.cpp
-  app/fx_params.cpp
-  app/fx_preset_menus.cpp
-  app/fx_window.cpp
-  app/generate.cpp
-  app/hardware_audio_matrix.cpp
-  app/help_actions.cpp
-  app/help_support.cpp
-  app/history_panel.cpp
-  app/inspector.cpp
-  app/inspector_clip.cpp
-  app/inspector_items.cpp
-  app/inspector_page.cpp
-  app/inspector_tracks.cpp
-  app/launch_capture.cpp
-  app/launch_views.cpp
-  app/learn_dialog.cpp
-  app/midi_editor.cpp
-  app/midi_editor_bar_strip.cpp
-  app/midi_editor_cc_lane.cpp
-  app/midi_editor_context.cpp
-  app/midi_editor_env_edit.cpp
-  app/midi_editor_env_lane.cpp
-  app/midi_editor_hear.cpp
-  app/midi_editor_keys.cpp
-  app/midi_editor_menus.cpp
-  app/midi_editor_notation.cpp
-  app/midi_editor_notes.cpp
-  app/midi_editor_panel.cpp
-  app/midi_editor_playhead.cpp
-  app/midi_editor_pressure.cpp
-  app/midi_editor_roll.cpp
-  app/midi_editor_turn_lane.cpp
-  app/midi_editor_velocity_lane.cpp
-  app/midi_editor_words.cpp
-  app/midi_event_list.cpp
-  app/midi_roll.cpp
-  app/mixer.cpp
-  app/mixer_drag.cpp
-  app/mixer_strips.cpp
-  app/mixer_widgets.cpp
-  app/mod_source.cpp
-  app/modulation_status.cpp
-  app/mouse_dialog.cpp
-  app/music_controls.cpp
-  app/music_editor.cpp
-  app/music_editor_inspect.cpp
-  app/music_editor_instrument.cpp
-  app/music_editor_lanes.cpp
-  app/music_editor_menus.cpp
-  app/music_editor_page.cpp
-  app/music_editor_results.cpp
-  app/music_editor_sources.cpp
-  app/music_editor_words.cpp
-  app/music_harmonics.cpp
-  app/music_inside.cpp
-  app/music_inspector.cpp
-  app/music_keyboard.cpp
-  app/music_lanes.cpp
-  app/music_library_window.cpp
-  app/music_phrase.cpp
-  app/music_report.cpp
-  app/music_scores.cpp
-  app/music_sheet.cpp
-  app/music_signals.cpp
-  app/music_transfer.cpp
-  app/music_voice_files.cpp
-  app/music_wires.cpp
-  app/music_words.cpp
-  app/native_dialogs.cpp
-  app/options.cpp
-  app/pan_menu.cpp
-  app/param_menu.cpp
-  app/plugin_browser.cpp
-  app/plugin_scales.cpp
-  app/plugin_windows.cpp
-  app/preferences.cpp
-  app/preferences_dialog.cpp
-  app/question.cpp
-  app/rack_browser.cpp
-  app/rack_capture.cpp
-  app/rack_controls.cpp
-  app/rack_device.cpp
-  app/rack_face.cpp
-  app/rack_labels.cpp
-  app/rack_menus.cpp
-  app/rack_pick_list.cpp
-  app/rack_plugin_params.cpp
-  app/rack_scene.cpp
-  app/rack_search.cpp
-  app/rack_source.cpp
-  app/rack_space.cpp
-  app/rack_space_paint.cpp
-  app/rack_tabs.cpp
-  app/rack_window.cpp
-  app/recovery.cpp
-  app/render_dialog.cpp
-  app/render_job.cpp
-  app/render_matrix.cpp
-  app/render_nodes.cpp
-  app/render_page.cpp
-  app/render_performance.cpp
-  app/render_replies.cpp
-  app/render_settings.cpp
-  app/render_words.cpp
-  app/routing_grid.cpp
-  app/routing_matrix.cpp
-  app/routing_model.cpp
-  app/routing_ports.cpp
-  app/safe_load.cpp
-  app/screensets.cpp
-  app/selection_edit.cpp
-  app/shell.cpp
-  app/side_browser.cpp
-  app/side_panel.cpp
-  app/status_line.cpp
-  app/strip_learn.cpp
-  app/strip_menus.cpp
-  app/sync_dialog.cpp
-  app/take_follow.cpp
-  app/templates.cpp
-  app/timecode_dialog.cpp
-  app/track_menu.cpp
-  app/transport_bar.cpp
-  app/transport_deck.cpp
-  app/typed_values.cpp
-  app/ui_commands.cpp
-  app/unsaved_work.cpp
-  app/workspace.cpp)
+  app/arrange/audio_edit.cpp
+  app/arrange/clip_clipboard.cpp
+  app/arrange/clip_context_edit.cpp
+  app/arrange/empty_arrangement.cpp
+  app/arrange/launch_capture.cpp
+  app/arrange/launch_views.cpp
+  app/arrange/selection_edit.cpp
+  app/arrange/take_follow.cpp
+  app/arrange/typed_values.cpp
+  app/help/crash_banner.cpp
+  app/help/crash_report_text.cpp
+  app/help/crash_viewer.cpp
+  app/help/help_actions.cpp
+  app/help/help_support.cpp
+  app/midi/midi_editor.cpp
+  app/midi/midi_editor_bar_strip.cpp
+  app/midi/midi_editor_cc_lane.cpp
+  app/midi/midi_editor_context.cpp
+  app/midi/midi_editor_env_edit.cpp
+  app/midi/midi_editor_env_lane.cpp
+  app/midi/midi_editor_hear.cpp
+  app/midi/midi_editor_keys.cpp
+  app/midi/midi_editor_menus.cpp
+  app/midi/midi_editor_notation.cpp
+  app/midi/midi_editor_notes.cpp
+  app/midi/midi_editor_panel.cpp
+  app/midi/midi_editor_playhead.cpp
+  app/midi/midi_editor_pressure.cpp
+  app/midi/midi_editor_roll.cpp
+  app/midi/midi_editor_turn_lane.cpp
+  app/midi/midi_editor_velocity_lane.cpp
+  app/midi/midi_editor_words.cpp
+  app/midi/midi_event_list.cpp
+  app/midi/midi_roll.cpp
+  app/mixer/hardware_audio_matrix.cpp
+  app/mixer/mixer.cpp
+  app/mixer/mixer_drag.cpp
+  app/mixer/mixer_strips.cpp
+  app/mixer/mixer_widgets.cpp
+  app/mixer/pan_menu.cpp
+  app/mixer/routing_grid.cpp
+  app/mixer/routing_matrix.cpp
+  app/mixer/routing_model.cpp
+  app/mixer/routing_ports.cpp
+  app/mixer/strip_learn.cpp
+  app/mixer/strip_menus.cpp
+  app/mixer/track_menu.cpp
+  app/music/music_controls.cpp
+  app/music/music_editor.cpp
+  app/music/music_editor_inspect.cpp
+  app/music/music_editor_instrument.cpp
+  app/music/music_editor_lanes.cpp
+  app/music/music_editor_menus.cpp
+  app/music/music_editor_page.cpp
+  app/music/music_editor_results.cpp
+  app/music/music_editor_sources.cpp
+  app/music/music_editor_words.cpp
+  app/music/music_harmonics.cpp
+  app/music/music_inside.cpp
+  app/music/music_inspector.cpp
+  app/music/music_keyboard.cpp
+  app/music/music_lanes.cpp
+  app/music/music_library_window.cpp
+  app/music/music_phrase.cpp
+  app/music/music_report.cpp
+  app/music/music_scores.cpp
+  app/music/music_sheet.cpp
+  app/music/music_signals.cpp
+  app/music/music_transfer.cpp
+  app/music/music_voice_files.cpp
+  app/music/music_wires.cpp
+  app/music/music_words.cpp
+  app/panels/actions_list.cpp
+  app/panels/browser_drag.cpp
+  app/panels/browser_page.cpp
+  app/panels/floating_panel.cpp
+  app/panels/history_panel.cpp
+  app/panels/inspector.cpp
+  app/panels/inspector_clip.cpp
+  app/panels/inspector_items.cpp
+  app/panels/inspector_page.cpp
+  app/panels/inspector_tracks.cpp
+  app/panels/side_browser.cpp
+  app/panels/side_panel.cpp
+  app/panels/status_line.cpp
+  app/plugins/fx_attention.cpp
+  app/plugins/fx_chain.cpp
+  app/plugins/fx_chain_rows.cpp
+  app/plugins/fx_menus.cpp
+  app/plugins/fx_params.cpp
+  app/plugins/fx_preset_menus.cpp
+  app/plugins/fx_window.cpp
+  app/plugins/learn_dialog.cpp
+  app/plugins/param_menu.cpp
+  app/plugins/plugin_browser.cpp
+  app/plugins/plugin_scales.cpp
+  app/plugins/plugin_windows.cpp
+  app/rack/mod_source.cpp
+  app/rack/modulation_status.cpp
+  app/rack/rack_browser.cpp
+  app/rack/rack_capture.cpp
+  app/rack/rack_controls.cpp
+  app/rack/rack_device.cpp
+  app/rack/rack_face.cpp
+  app/rack/rack_labels.cpp
+  app/rack/rack_menus.cpp
+  app/rack/rack_pick_list.cpp
+  app/rack/rack_plugin_params.cpp
+  app/rack/rack_scene.cpp
+  app/rack/rack_search.cpp
+  app/rack/rack_source.cpp
+  app/rack/rack_space.cpp
+  app/rack/rack_space_paint.cpp
+  app/rack/rack_tabs.cpp
+  app/rack/rack_window.cpp
+  app/render/render_dialog.cpp
+  app/render/render_job.cpp
+  app/render/render_matrix.cpp
+  app/render/render_nodes.cpp
+  app/render/render_page.cpp
+  app/render/render_performance.cpp
+  app/render/render_replies.cpp
+  app/render/render_settings.cpp
+  app/render/render_words.cpp
+  app/settings/action_controls.cpp
+  app/settings/appearance.cpp
+  app/settings/audio_device.cpp
+  app/settings/audio_settings.cpp
+  app/settings/audio_words.cpp
+  app/settings/control_map.cpp
+  app/settings/mouse_dialog.cpp
+  app/settings/preferences.cpp
+  app/settings/preferences_dialog.cpp
+  app/shell/app_actions.cpp
+  app/shell/application.cpp
+  app/shell/application_actions.cpp
+  app/shell/application_state.cpp
+  app/shell/base_actions.cpp
+  app/shell/bench.cpp
+  app/shell/chrome.cpp
+  app/shell/edit_runner.cpp
+  app/shell/file_actions.cpp
+  app/shell/frame_loop.cpp
+  app/shell/generate.cpp
+  app/shell/native_dialogs.cpp
+  app/shell/options.cpp
+  app/shell/question.cpp
+  app/shell/recovery.cpp
+  app/shell/safe_load.cpp
+  app/shell/screensets.cpp
+  app/shell/shell.cpp
+  app/shell/templates.cpp
+  app/shell/ui_commands.cpp
+  app/shell/unsaved_work.cpp
+  app/transport/sync_dialog.cpp
+  app/transport/timecode_dialog.cpp
+  app/transport/transport_bar.cpp
+  app/transport/transport_deck.cpp
+  app/shell/workspace.cpp)
 target_include_directories(gui-app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(gui-app PUBLIC supple::gui-music-draft supple::gui-persistence supple::gui-service-watcher supple::gui-actions supple::gui-views supple::gui-ui supple::gui-platform
                       supple::engine supple::diagnostics supple::control-protocol supple::core-params supple::product-info SDL3::SDL3 PRIVATE supple::lua-source)
 supple_target_defaults(gui-app)
 supple_precompile(gui-app supple/engine/app.h supple/ui/root.h)
 
-add_executable(${PRODUCT_SLUG} app/main.cpp)
+add_executable(${PRODUCT_SLUG} app/shell/main.cpp)
 if(WIN32)
   set_target_properties(${PRODUCT_SLUG} PROPERTIES WIN32_EXECUTABLE TRUE)
   if(EXISTS "${PROJECT_SOURCE_DIR}/assets/icon/app.ico")
@@ -338,7 +338,7 @@ if(SUPPLE_BUILD_TESTS)
   if(SUPPLE_PLATFORM_LINUX)
     # Compile the same writer handoffs with Apple's stop-token compatibility
     # types, so unsupported standard-library overloads fail locally too.
-    supple_add_library(gui-persistence-fallback SOURCES app/ui_persistence.cpp
+    supple_add_library(gui-persistence-fallback SOURCES app/shell/ui_persistence.cpp
       DEPS supple::core-base supple::core-json)
     target_include_directories(gui-persistence-fallback PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
     target_compile_definitions(gui-persistence-fallback PUBLIC SUPPLE_TEST_FALLBACK_STOP=1)

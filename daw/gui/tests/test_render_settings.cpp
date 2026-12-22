@@ -6,8 +6,8 @@
 
 #include <string>
 
-#include "render_replies.h"
-#include "render_settings.h"
+#include "render/render_replies.h"
+#include "render/render_settings.h"
 #include "supple/json/get.h"
 #include "supple/json/parse.h"
 #include "supple/model/session.h"

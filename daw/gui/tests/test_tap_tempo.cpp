@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 
-#include "../app/tap_tempo.h"
+#include "../app/transport/tap_tempo.h"
 
 using supple::gui::TapTempo;
 using namespace std::chrono_literals;

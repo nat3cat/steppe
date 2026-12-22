@@ -8,12 +8,12 @@
 #include <cmath>
 #include <filesystem>
 
-#include "audio_edit.h"
+#include "arrange/audio_edit.h"
 #include "generated_media.h"
 #include "gestures_fixture.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
-#include "plugin_scales.h"
+#include "plugins/plugin_scales.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
 #include "supple/gui/window.h"

@@ -6,8 +6,8 @@
 #include <string_view>
 #include <utility>
 #include "app/autosaves.h"
-#include "media_files.h"
-#include "recording_files.h"
+#include "project/media_files.h"
+#include "recording/recording_files.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/base/files.h"
 #include "supple/engine/commands.h"

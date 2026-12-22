@@ -6,11 +6,11 @@ playrate are in [the launcher spec](launcher.md#under-a-master-playrate).
 
 | Part | Where |
 | --- | --- |
-| the song's clock and its shared record, one per executor | `host/engine/src/playrate_dsp.h` (`PlayrateClock`), `playrate_timeline.cpp` |
-| the two converters | `host/engine/src/playrate_dsp.cpp` (`TapeReader`, `StretchReader`) |
-| sources of a plan read through converters | `host/engine/src/rate_sources.cpp` |
-| moving the rate while playing, preparing a new trajectory | `host/engine/src/rate_runtime.cpp` |
-| takes with a speed, a pitch or warp markers | `host/engine/src/media_cache.cpp`, `stretch.cpp` |
+| the song's clock and its shared record, one per executor | `host/engine/src/playrate/playrate_dsp.h` (`PlayrateClock`), `playrate_timeline.cpp` |
+| the two converters | `host/engine/src/playrate/playrate_dsp.cpp` (`TapeReader`, `StretchReader`) |
+| sources of a plan read through converters | `host/engine/src/playrate/rate_sources.cpp` |
+| moving the rate while playing, preparing a new trajectory | `host/engine/src/playrate/rate_runtime.cpp` |
+| takes with a speed, a pitch or warp markers | `host/engine/src/project/media_cache.cpp`, `host/engine/src/playrate/stretch.cpp` |
 | the background worker that prepares them | `host/engine/src/app/plan_media.cpp` |
 
 There are two different things here, and they meet only at the source of an item:
@@ -69,7 +69,7 @@ the callback each advance their own; nodes only read. The promises:
 - **An item is silent outside its span**, also to the converter. What a trimmed item sounds like doesn't
   depend on the audio that was trimmed off.
 
-`host/engine/tests/test_playrate_dsp.cpp` proves the clock, the converters' alignment, and that spreading the
+`host/engine/tests/playback/test_playrate_dsp.cpp` proves the clock, the converters' alignment, and that spreading the
 work changes no sample.
 
 ### Moving it while playing

@@ -179,7 +179,7 @@ protects against crashes, not against hostile code.
 
 **A bridged plug-in sounds the same as one in process, bit for bit**, with the
 same events kept, dropped and counted
-(`host/engine/tests/test_bridge_engine.cpp`, `host/clap-host/tests/test_note_output.cpp`).
+(`host/engine/tests/plugins/test_bridge_engine.cpp`, `host/clap-host/tests/test_note_output.cpp`).
 The bridge's audio thread sets the same floating-point mode around a block as the
 engine does.
 

@@ -13,7 +13,7 @@
 #include <iterator>
 #include <string_view>
 
-#include "routing_matrix.h"
+#include "mixer/routing_matrix.h"
 #include "supple/base/fader.h"
 #include "supple/gui/window.h"
 #include "supple/ui/popup.h"

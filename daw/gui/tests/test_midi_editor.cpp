@@ -14,8 +14,8 @@
 #include <optional>
 #include <set>
 
-#include "midi_editor.h"
-#include "midi_event_list.h"
+#include "midi/midi_editor.h"
+#include "midi/midi_event_list.h"
 #include "supple/gui/png.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"

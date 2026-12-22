@@ -8,11 +8,11 @@ group. Why it works this way is in [ADR-0061](../decisions/0061-automation-write
 | Part | Where |
 | --- | --- |
 | automation items laid into their envelope, the budget | `host/engine/model/src/automation.cpp` |
-| what copies, joins and removals do to routes | `host/engine/model/src/take_copy.cpp`, `host/engine/src/command_validation.cpp` |
-| envelopes in a plan: curves, lanes, their evaluation | `host/engine/src/plan_automation.h`, `plan_stage.cpp` |
+| what copies, joins and removals do to routes | `host/engine/model/src/take_copy.cpp`, `host/engine/src/commands/command_validation.cpp` |
+| envelopes in a plan: curves, lanes, their evaluation | `host/engine/src/playback/plan_automation.h`, `plan_stage.cpp` |
 | a pass that writes: which mode records what | `host/engine/src/app/automation_writer.cpp` |
-| values and holds published to a running plan | `host/engine/src/mix_runtime.cpp`, `plan_mix.h` |
-| modulation routes compiled, bound and delivered | `host/engine/src/plan_compile.cpp`, `plan_modulation.cpp`, `plan_stage.cpp` |
+| values and holds published to a running plan | `host/engine/src/playback/mix_runtime.cpp`, `plan_mix.h` |
+| modulation routes compiled, bound and delivered | `host/engine/src/playback/plan_compile.cpp`, `plan_modulation.cpp`, `plan_stage.cpp` |
 
 A value is built in this order, and every reader of it agrees on the order:
 
@@ -117,8 +117,8 @@ the plug-in reports. A lane also ignores a plug-in that repeats a value it was j
 the block after it as well: such an echo is not an edit. An edit without a gesture, made while the lane sends,
 is lost for that reason; the lane would have overwritten it within 32 samples.
 
-Proven by "write holds: …" in `host/engine/tests/test_modulation_engine.cpp` and by
-`host/engine/tests/test_automation_write.cpp`.
+Proven by "write holds: …" in `host/engine/tests/automation/test_modulation_engine.cpp` and by
+`host/engine/tests/automation/test_automation_write.cpp`.
 
 ## Modulation
 
@@ -203,7 +203,7 @@ the project is opened again.
 
 While the other executor still owns a rack's modules, its Mod Outs hold their last value and send nothing.
 
-`host/engine/tests/test_modulation_engine.cpp` compares real time with offline renders for all of this: both
+`host/engine/tests/automation/test_modulation_engine.cpp` compares real time with offline renders for all of this: both
 executors, several block sizes, through the bridge, from a seek and across loops.
 
 ### When an edit takes or copies a route
@@ -242,7 +242,7 @@ A rack must not hear what it modulates. The check walks four kinds of edges: a p
 hears the sends into its track, and a modulation route.
 
 **An edit that would close a loop is refused at the argument that does it**, with a hint for that argument, and never
-mended by dropping a route, since that would change the sound. `kCycleRows` in `host/engine/src/cycle_refusals.cpp`
+mended by dropping a route, since that would change the sound. `kCycleRows` in `host/engine/src/automation/cycle_refusals.cpp`
 has a row for every such argument.
 
 - When several arguments are at fault, the first one whose change would break the loop is named.

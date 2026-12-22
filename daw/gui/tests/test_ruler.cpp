@@ -14,7 +14,7 @@
 #include <map>
 #include <tuple>
 
-#include "app_actions.h"
+#include "shell/app_actions.h"
 #include "supple/gui/window.h"
 #include "supple/peaks/peaks.h"
 #include "supple/ui/root.h"

@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// crash.*: the crash reports earlier runs left (ADR-0083).
+#include <chrono>
+#include "commands/command_helpers.h"
+#include "supple/diagnostics/reports.h"
+
+namespace supple::engine {
+namespace {
+namespace diag = supple::diagnostics;
+
+constexpr const char* kIncident = "0123456789abcdef0123456789abcdef";
+
+// The reader's errors as the command bus wants them: a code of this namespace, the argument's path.
+Error failed(const Error& e) {
+    if (e.code == "diagnostics.no_report")
+        return Error("crash.no_report", e.message, "/incident",
+                     "list the reports with crash.list and use an incident from it; a report "
+                     "appears once its run has ended");
+    return Error("crash.storage", e.message, {}, e.hint);
+}
+
+// Unix milliseconds of a file time, whatever clock the standard library's file clock is.
+std::int64_t unixMs(std::filesystem::file_time_type t) {
+    const auto offset = t - std::filesystem::file_time_type::clock::now();
+    const auto at = std::chrono::system_clock::now() +
+                    std::chrono::duration_cast<std::chrono::system_clock::duration>(offset);
+    return std::chrono::duration_cast<std::chrono::milliseconds>(at.time_since_epoch()).count();
+}
+
+json::Value reportJson(const diag::ReportSummary& r) {
+    auto o = json::Value::object({{"incident", r.incident}, {"role", r.role}});
+    o["kind"] = r.kind == diag::ReportKind::Crash            ? "crash"
+                : r.kind == diag::ReportKind::UnexpectedExit ? "unexpected_exit"
+                : r.kind == diag::ReportKind::BridgeExit     ? "bridge_exit"
+                                                             : "other";
+    o["platform"] = r.platform;
+    o["build"] = json::Value::object();
+    o["build"]["version"] = r.version;
+    o["build"]["commit"] = r.commit;
+    o["written_ms"] = unixMs(r.written);
+    o["acknowledged"] = r.acknowledged;
+    o["attribution"] = r.attribution.empty() ? json::Value() : json::Value(r.attribution);
+    if (r.culprit) {
+        auto p = json::Value::object({{"name", r.culprit->name},
+                                      {"vendor", r.culprit->vendor},
+                                      {"version", r.culprit->version},
+                                      {"build_id", r.culprit->buildId}});
+        o["plugin"] = std::move(p);
+    } else {
+        o["plugin"] = json::Value();
+    }
+    o["plugin_count"] = static_cast<std::int64_t>(r.pluginCount);
+    return o;
+}
+
+struct ListArgs {
+    std::optional<std::int64_t> limit;
+};
+struct IncidentArgs {
+    std::string incident;
+};
+auto incidentSchema(std::string name) {
+    return schema::object<IncidentArgs>(std::move(name))
+        .field("incident", &IncidentArgs::incident,
+               schema::string()
+                   .pattern("^[0-9a-f]{32}$", "incident id")
+                   .doc("A report's incident id, from crash.list."))
+        .build();
+}
+
+Result<json::Value> crashList(const ListArgs& a, Context& ctx) {
+    auto listing = diag::listReports(app(ctx).diagnosticsDir());
+    if (!listing) return failed(listing.error());
+    const auto cap = static_cast<std::size_t>(a.limit.value_or(50));
+    json::Value out = json::Value::object();
+    json::Value reports = json::Value::array(), unreported = json::Value::array();
+    for (const auto& r : listing->reports) {
+        if (reports.size() == cap) break;
+        reports.push_back(reportJson(r));
+    }
+    for (const auto& r : listing->unreported) {
+        if (unreported.size() == cap) break;
+        unreported.push_back(json::Value::object(
+            {{"incident", r.incident}, {"role", r.role}, {"acknowledged", r.acknowledged}}));
+    }
+    out["reports"] = std::move(reports);
+    out["reports_total"] = static_cast<std::int64_t>(listing->reports.size());
+    out["unreported"] = std::move(unreported);
+    out["unreported_total"] = static_cast<std::int64_t>(listing->unreported.size());
+    out["live_runs"] = static_cast<std::int64_t>(listing->liveRuns);
+    out["ignored"] = static_cast<std::int64_t>(listing->ignored);
+    return out;
+}
+
+void addCrashList(cmd::Registry& registry) {
+    Command<ListArgs, json::Value> c("crash.list", Kind::Query);
+    c.summary = "The crash reports earlier runs left, newest first.";
+    c.description =
+        "Each report says when it was written, which build and role, how the run ended "
+        "(kind: crash, unexpected_exit, bridge_exit for a plug-in bridge process that died "
+        "while the app lived, or other for a kind this build does not know), the "
+        "attribution level (fault_in_image, active_token, concurrent_activity, "
+        "recent_command, bridge_exit, unknown; a stated confidence, not a verdict) and the "
+        "plug-in it names, if any, as the plug-in described itself. unreported lists runs "
+        "that ended badly and of which no report could be made. live_runs are running now, "
+        "this one included. ignored counts files that are not valid reports. limit caps "
+        "each list (default 50); the _total fields count them all. Reports hold plug-in and "
+        "command names, never project content.";
+    c.tags = {"diagnostics"};
+    c.args = schema::object<ListArgs>("crash_list_args")
+                 .field("limit", &ListArgs::limit, schema::integer().range(1, 200))
+                 .build();
+    c.examples = {{"The reports left behind", json::Value::object(),
+                   j(R"({"reports":"<any>","reports_total":1,"unreported":[],
+                        "unreported_total":0,"live_runs":0,"ignored":0})"),
+                   "song_with_crash_report"}};
+    c.run = crashList;
+    addChecked(registry, std::move(c));
+}
+
+void addCrashRead(cmd::Registry& registry) {
+    Command<IncidentArgs, json::Value> c("crash.read", Kind::Query);
+    c.summary = "One crash report in full.";
+    c.description =
+        "The report as it is on disk (schema supple.crash-report/1.0): the run, the plug-ins "
+        "it held, the threads with frames relative to their module, the last commands, the "
+        "attribution and what could not be collected (unavailable, dropped). Frames are "
+        "addresses, not function names. Reports are tens of kilobytes and at most 4 MiB.";
+    c.tags = {"diagnostics"};
+    c.args = incidentSchema("crash_read_args");
+    c.errors = {
+        {"crash.no_report", "no report has that incident id", "list the reports with crash.list"}};
+    c.examples = {{"Read a report", j(std::string(R"({"incident":")") + kIncident + "\"}"),
+                   j(R"({"incident":"0123456789abcdef0123456789abcdef","report":"<any>"})"),
+                   "song_with_crash_report"}};
+    c.run = [](const IncidentArgs& a, Context& ctx) -> Result<json::Value> {
+        auto text = diag::readReport(a.incident, app(ctx).diagnosticsDir());
+        if (!text) return failed(text.error());
+        auto parsed = json::parse(*text);
+        if (!parsed) return Error("crash.storage", "the report could not be read", {}, {});
+        return json::Value::object({{"incident", a.incident}, {"report", std::move(*parsed)}});
+    };
+    addChecked(registry, std::move(c));
+}
+
+// What the commands on one incident have in common: they change what the disk holds about it and
+// answer {incident, <done>: true}.
+struct IncidentAction {
+    const char* name;
+    const char* summary;
+    const char* description;
+    const char* missing;  // when crash.no_report is the answer
+    const char* example;
+    const char* done;
+    Status (*perform)(const std::string& incident, const fs::path& dir);
+};
+constexpr IncidentAction kAcknowledge{
+    "crash.acknowledge",
+    "Mark a crash report, or a run that left none, as seen.",
+    "Writes a small marker beside the report; the report itself is never changed. "
+    "An acknowledged report no longer counts for the restart notice. It does not end "
+    "the suspicion of a plug-in: seen is not resolved, and crash.settle does that. "
+    "Repeating it changes nothing.",
+    "no report or ended run has that incident id",
+    "Acknowledge a report",
+    "acknowledged",
+    diag::acknowledge};
+constexpr IncidentAction kSettle{
+    "crash.settle",
+    "Mark the suspicion a crash report raised as resolved.",
+    "Writes a small marker beside the report; the report itself is never changed. A "
+    "settled report no longer makes its plug-in a suspect (project.plugins, "
+    "project.open's project.suspect_plugin warning). Use it once the plug-in was "
+    "loaded normally and ran well, or when the person chose to load it normally; "
+    "crash.acknowledge only says the report was seen. Repeating it changes nothing.",
+    "no report has that incident id",
+    "Settle a report",
+    "settled",
+    diag::settle};
+constexpr IncidentAction kDelete{
+    "crash.delete",
+    "Delete one crash report, or the record of a run that left none.",
+    "Removes the report file, or the record of the run, and its acknowledgement. It "
+    "cannot be undone. A run that is still live is refused.",
+    "no report or ended run has that incident id",
+    "Delete a report",
+    "deleted",
+    diag::deleteReport};
+
+void addIncidentAction(cmd::Registry& registry, const IncidentAction& action) {
+    Command<IncidentArgs, json::Value> c(action.name, Kind::Action);
+    c.summary = action.summary;
+    c.description = action.description;
+    c.tags = {"diagnostics"};
+    c.args = incidentSchema(std::string("crash_") + std::string(c.name.substr(6)) + "_args");
+    c.errors = {{"crash.no_report", action.missing, "list the reports with crash.list"}};
+    c.examples = {{action.example, json::Value::object({{"incident", kIncident}}),
+                   json::Value::object({{"incident", kIncident}, {action.done, true}}),
+                   "song_with_crash_report"}};
+    c.run = [action](const IncidentArgs& a, Context& ctx) -> Result<json::Value> {
+        if (auto done = action.perform(a.incident, app(ctx).diagnosticsDir()); !done)
+            return failed(done.error());
+        return json::Value::object({{"incident", a.incident}, {action.done, true}});
+    };
+    addChecked(registry, std::move(c));
+}
+
+void addCrashClear(cmd::Registry& registry) {
+    Command<NoArgs, json::Value> c("crash.clear", Kind::Action);
+    c.summary = "Delete every crash report and record of an ended run.";
+    c.description =
+        "Removes what crash.list shows as over: reports and unreported runs, with their "
+        "acknowledgements. It cannot be undone. Live runs and files that are not valid "
+        "reports are left alone. Returns how many incidents went.";
+    c.tags = {"diagnostics"};
+    c.args = schema::object<NoArgs>("crash_clear_args").build();
+    c.examples = {{"Clear the reports", json::Value::object(), j(R"({"deleted":1})"),
+                   "song_with_crash_report"}};
+    c.run = [](const NoArgs&, Context& ctx) -> Result<json::Value> {
+        auto n = diag::deleteAllReports(app(ctx).diagnosticsDir());
+        if (!n) return failed(n.error());
+        return json::Value::object({{"deleted", static_cast<std::int64_t>(*n)}});
+    };
+    addChecked(registry, std::move(c));
+}
+
+}  // namespace
+
+void registerCrashReportCommands(cmd::Registry& registry) {
+    addCrashList(registry);
+    addCrashRead(registry);
+    for (const auto& action : {kAcknowledge, kSettle, kDelete}) addIncidentAction(registry, action);
+    addCrashClear(registry);
+}
+
+}  // namespace supple::engine

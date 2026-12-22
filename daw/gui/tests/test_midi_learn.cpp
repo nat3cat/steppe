@@ -10,13 +10,13 @@
 #include <string>
 #include <utility>
 
-#include "actions_list.h"
 #include "app_rig.h"
-#include "control_map.h"
-#include "floating_panel.h"
-#include "learn_dialog.h"
-#include "param_menu.h"
+#include "panels/actions_list.h"
+#include "panels/floating_panel.h"
+#include "plugins/learn_dialog.h"
+#include "plugins/param_menu.h"
 #include "product_fixture.h"
+#include "settings/control_map.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/json/parse.h"

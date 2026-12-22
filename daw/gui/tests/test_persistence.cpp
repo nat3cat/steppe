@@ -7,10 +7,10 @@
 #include <mutex>
 #include <string>
 #include <system_error>
+#include "shell/ui_persistence.h"
 #include "supple/base/files.h"
 #include "supple/json/parse.h"
 #include "test_support.h"
-#include "ui_persistence.h"
 using namespace supple;
 
 namespace {

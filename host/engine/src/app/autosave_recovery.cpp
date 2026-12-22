@@ -6,7 +6,7 @@
 #include <utility>
 #include "app/autosaves.h"
 #include "app/plugin_suspects.h"
-#include "media_files.h"
+#include "project/media_files.h"
 
 namespace supple::engine {
 namespace fs = std::filesystem;

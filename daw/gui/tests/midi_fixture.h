@@ -18,10 +18,10 @@
 #include <functional>
 #include <iterator>
 
-#include "app_actions.h"
-#include "control_map.h"
-#include "midi_editor.h"
-#include "midi_event_list.h"
+#include "midi/midi_editor.h"
+#include "midi/midi_event_list.h"
+#include "settings/control_map.h"
+#include "shell/app_actions.h"
 #include "supple/json/write.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"

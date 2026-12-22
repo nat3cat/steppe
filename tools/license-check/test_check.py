@@ -100,7 +100,7 @@ class BuildFiles(unittest.TestCase):
                     result, errors = self.check_fixture(name, include)
                     self.assertEqual(result, 1, errors)
                     self.assertIn("no MIT component provides", errors)
-            for name in ("host/engine/src/realtime.cpp", "libs/command-bus/src/bus.cpp", "daw/example.cpp",
+            for name in ("host/engine/src/realtime/realtime.cpp", "libs/command-bus/src/bus.cpp", "daw/example.cpp",
                          "plugins/common/tools/clap_bench.cpp"):
                 with self.subTest(include=include, path=name):
                     result, errors = self.check_fixture(name, include)
@@ -163,7 +163,7 @@ class ComponentPaths(unittest.TestCase):
                                ("plugins/suite/compiler/src/compiler.cpp", True),
                                ("modules/stock/vca.cpp", True),
                                ("libs/command-bus/src/bus.cpp", False),
-                               ("host/engine/src/app.cpp", False)):
+                               ("host/engine/src/app/app.cpp", False)):
             with self.subTest(path=path):
                 self.assertEqual(gate.mit_component(PureWindowsPath(path)), expected)
 

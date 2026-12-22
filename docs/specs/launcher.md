@@ -9,14 +9,14 @@ performance becomes part of the arrangement. Why it works this way is in
 | Part | Where |
 | --- | --- |
 | scenes and clips as objects, what must hold | `host/engine/model/src/launcher.cpp` |
-| clips to items and back, sections | `host/engine/src/clip_conversion.cpp`, `scene_section_commands.cpp`, `scene_capture_command.cpp` |
-| contexts, and what a note sounds as | `host/engine/model/src/follow.cpp`, `host/engine/src/clip_context.cpp` |
-| clips compiled into a channel, their phase, switching in a block | `host/engine/src/clip_player*.cpp`, `clip_launch.h`, `plan_clips.h` |
-| where a launch switches | `host/engine/src/launch_place.cpp` |
-| the slots both threads share, verdicts, taking back | `host/engine/src/launch_queue.cpp` |
-| the main thread's side: queueing, placing again, the log | `host/engine/src/launch_control.cpp`, `launch_log.cpp` |
-| capturing a performance, keeping it, laying it out | `host/engine/src/launch_capture.cpp`, `app/launch_captures.cpp`, `launch_commit.cpp` |
-| following in a plan | `host/engine/src/clip_follow.cpp`, `follow_tables.cpp` |
+| clips to items and back, sections | `host/engine/src/launcher/clip_conversion.cpp`, `scene_section_commands.cpp`, `scene_capture_command.cpp` |
+| contexts, and what a note sounds as | `host/engine/model/src/follow.cpp`, `host/engine/src/launcher/clip_context.cpp` |
+| clips compiled into a channel, their phase, switching in a block | `host/engine/src/launcher/clip_player*.cpp`, `clip_launch.h`, `host/engine/src/playback/plan_clips.h` |
+| where a launch switches | `host/engine/src/launcher/launch_place.cpp` |
+| the slots both threads share, verdicts, taking back | `host/engine/src/launcher/launch_queue.cpp` |
+| the main thread's side: queueing, placing again, the log | `host/engine/src/launcher/launch_control.cpp`, `launch_log.cpp` |
+| capturing a performance, keeping it, laying it out | `host/engine/src/launcher/launch_capture.cpp`, `host/engine/src/app/launch_captures.cpp`, `host/engine/src/launcher/launch_commit.cpp` |
+| following in a plan | `host/engine/src/launcher/clip_follow.cpp`, `follow_tables.cpp` |
 
 ## Scenes and clips
 
@@ -194,7 +194,7 @@ two executors would go on from different states and the log would name launches 
 The conditions that should never happen, or that lose information, are counted in `LaunchFaults` and
 `LaunchControl::placedLater`. Each one marks a running capture as not certain.
 
-`host/engine/tests/test_launch_unheard.cpp`, `test_launch_unheard_rate.cpp` and `test_launch_sequence*.cpp`
+`host/engine/tests/launcher/test_launch_unheard.cpp`, `test_launch_unheard_rate.cpp` and `test_launch_sequence*.cpp`
 hold both executors against each other and against the offline replay over seeded sequences of launches,
 seeks, pauses and edits.
 
@@ -296,7 +296,7 @@ A clip laid without following warns when its key or chords differ from the song'
 - An edit to keys or chords compiles only when something in the plan follows.
 
 Everything after the plan (renders, freeze, racks, MIDI sends) gets the sounding pitches and knows nothing
-about following. `host/engine/tests/test_clip_player_follow.cpp` holds items, clips and `take.bake` to the
+about following. `host/engine/tests/launcher/test_clip_player_follow.cpp` holds items, clips and `take.bake` to the
 same notes.
 
 ## Capturing a performance
@@ -348,5 +348,5 @@ crossfades. These are the exceptions:
   there read past the end.
 - A MIDI note already sounding when the capture began is struck again at its start.
 
-`host/engine/tests/test_clip_launcher.cpp` covers the layout, `test_clip_player_rate_commit.cpp` and
+`host/engine/tests/launcher/test_clip_launcher.cpp` covers the layout, `test_clip_player_rate_commit.cpp` and
 `test_clip_player_rate_fades.cpp` the equality with what was played.

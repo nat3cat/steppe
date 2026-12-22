@@ -10,7 +10,7 @@
 // These live in supple::dsp::kernel, not supple::dsp: the standalone plug-in
 // framework (plugins/template/framework) defines inline supple::dsp::sinc,
 // besselI0, kaiser and hermite with other bodies, and both can be linked into
-// one binary (host/engine/tests/test_dsp_link.cpp). Same-signature names in
+// one binary (host/engine/tests/playback/test_dsp_link.cpp). Same-signature names in
 // one namespace would break the one-definition rule.
 #pragma once
 

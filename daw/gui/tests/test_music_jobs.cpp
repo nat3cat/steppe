@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "../app/music_jobs.h"
+#include "../app/music/music_jobs.h"
 
 // The music editor's job runner without a window, an engine or a registry:
 // a bare job manager stands in for the bus.

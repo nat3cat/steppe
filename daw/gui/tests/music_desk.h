@@ -6,7 +6,7 @@
 #include <supple/model/session.h>
 #include <memory>
 #include <utility>
-#include "music_draft.h"
+#include "music/music_draft.h"
 
 namespace supple::gui::test {
 using model::Id;

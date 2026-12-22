@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "shell/file_actions.h"
+
+#include <utility>
+
+#include "shell/question.h"
+#include "shell/safe_load.h"
+#include "supple/base/paths.h"
+#include "supple/gui/process.h"
+#include "supple/json/get.h"
+#include "supple/model/active_take.h"
+#include "supple/views/item_gestures.h"
+#include "supple/views/object_name.h"
+
+namespace supple::gui {
+namespace {
+
+using Request = NativeDialogs::Request;
+
+const NativeDialogs::Filter kProjects{"Projects", "json"};
+const NativeDialogs::Filter kInstruments{"Instruments", "instrument"};
+const NativeDialogs::Filter kMidiFiles{"MIDI files", "mid;midi"};
+
+}  // namespace
+
+std::filesystem::path projectFolderPath(std::filesystem::path chosen,
+                                        const std::filesystem::path& current) {
+    namespace fs = std::filesystem;
+    // Only .json counts: "My song v1.2" has a dot, not an extension.
+    if (!supple::paths::extensionIs(chosen, ".json")) chosen += ".json";
+    const fs::path stem = chosen.stem();
+    fs::path base = chosen.parent_path();
+    if (base.filename() == stem) return chosen;  // already the project's own folder
+    // From inside the current project's folder, a new name goes beside it.
+    std::error_code ec;
+    if (!current.empty() && fs::equivalent(base, current.parent_path(), ec))
+        base = base.parent_path();
+    return base / stem / chosen.filename();
+}
+
+std::string warningLines(const json::Value& result) {
+    std::string text;
+    for (const json::Value& warning : json::items(result, "warnings"))
+        if (const std::string line = json::text(warning, "message"); !line.empty())
+            text += "\n" + line;
+    return text;
+}
+
+FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dialogs,
+                         NativeDialogs::Post post)
+    : unsaved(actions.commands()),
+      recovery(root, actions.commands(), *this),
+      templates(root, actions, *this),
+      root_(root),
+      actions_(actions),
+      commands_(actions.commands()),
+      app_(actions.app()),
+      selection_(actions.selection()),
+      dialogs_(dialogs),
+      post_(std::move(post)) {
+    actions_.addUi("ui.file.new", "File: new project", [this] {
+        confirmDiscard("Start a new project?", [this] {
+            if (commands_.run("project.new", json::Value::object(), "New project")) replaced(true);
+        });
+    });
+    actions_.addUi("ui.file.open", "File: open project…", [this] {
+        confirmDiscard("Open another project?",
+                       [this] { chooseProject([this](const auto& path) { openPath(path); }); });
+    });
+    actions_.addUi("ui.file.recover", "File: recover unsaved work…", [this] { recovery.open(); });
+    actions_.addUi("ui.file.save", "File: save", [this] { saveProject(false); });
+    actions_.addUi("ui.file.save_as", "File: save as…",
+                   [this] { chooseProjectFile([this](const auto& path) { saveAs(path); }); });
+    // Main's undo and redo steps kept in the file too (ADR-0076).
+    actions_.addUi("ui.file.save_history", "File: save with undo history",
+                   [this] { saveProject(true); });
+    actions_.addUi("ui.file.import", "File: import…", [this] {
+        ask({Request::Kind::OpenSeveral,
+             {{"Audio and MIDI", "wav;flac;mp3;mid;midi"}, {"Audio", "wav;flac;mp3"}, kMidiFiles}},
+            [this](const auto& paths) { (void)import(paths); });
+    });
+}
+
+void FileActions::registerQuit(std::function<void()> quit, bool prompt) {
+    actions_.addUi("ui.quit", "File: quit", [this, quit = std::move(quit), prompt] {
+        // A popup only holds interactive quits that may need a discard decision.
+        if (!prompt || unsaved.idle() || !root_.popupOpen()) confirmDiscard("Quit?", quit, prompt);
+    });
+}
+
+// --- the system's dialogs
+
+void FileActions::ask(Request request, std::function<void(NativeDialogs::Paths)> done) {
+    dialogs_.show(std::move(request),
+                  [this, asked = unsaved.state(), done = std::move(done)](auto paths) {
+                      if (unsaved.sameProject(asked)) done(std::move(paths));
+                  });
+}
+
+void FileActions::chooseProject(std::function<void(const std::filesystem::path&)> done) {
+    ask({Request::Kind::Open, {kProjects}, dialogStart()},
+        [this, asked = unsaved.state(), done = std::move(done)](const auto& paths) {
+            const std::filesystem::path path = paths.front();
+            if (!unsaved.changedSince(asked)) return done(path);
+            confirmDiscard("Open another project?", [this, asked, done, path] {
+                if (unsaved.sameProject(asked)) done(path);
+            });
+        });
+}
+
+std::filesystem::path FileActions::dialogStart() const {
+    if (!app_.projectPath().empty()) return app_.projectPath();
+    const std::filesystem::path home = mediaHome();
+    if (home.empty()) return {};
+    std::error_code ec;
+    std::filesystem::create_directories(home, ec);  // a dialog cannot start in a missing folder
+    return home;
+}
+
+void FileActions::chooseProjectFile(std::function<void(const std::filesystem::path&)> save) {
+    ask({Request::Kind::Save, {kProjects}, dialogStart()},
+        [save = std::move(save)](const auto& paths) { save(paths.front()); });
+}
+
+void FileActions::chooseFolder(const std::filesystem::path& start,
+                               std::function<void(std::filesystem::path)> done) {
+    ask({Request::Kind::Folder, {}, start},
+        [done = std::move(done)](const auto& paths) { done(paths.front()); });
+}
+
+void FileActions::chooseImage(const std::filesystem::path& start,
+                              std::function<void(std::filesystem::path)> done) {
+    ask({Request::Kind::Open, {{"Images", "png;jpg;jpeg"}}, start},
+        [done = std::move(done)](const auto& paths) { done(paths.front()); });
+}
+
+void FileActions::chooseInstrument(std::string suggested, std::function<void(std::string)> done) {
+    if (suggested.empty())
+        return ask({Request::Kind::Open, {kInstruments}},
+                   [done = std::move(done)](const auto& paths) { done(paths.front().string()); });
+    const std::string name = paths::portableName(suggested);
+    const auto folder = mediaHome();
+    auto candidate = folder / (name + ".instrument");
+    std::error_code ec;
+    for (int n = 2; !folder.empty() && n <= 1000 && std::filesystem::exists(candidate, ec); ++n)
+        candidate = folder / (name + " " + std::to_string(n) + ".instrument");
+    ask({Request::Kind::Save, {kInstruments}, candidate},
+        [done = std::move(done)](const auto& paths) {
+            auto path = paths.front();
+            if (!supple::paths::extensionIs(path, ".instrument")) path += ".instrument";
+            done(path.string());
+        });
+}
+
+void FileActions::exportItem(model::Id item) {
+    const model::Session& s = app_.head();
+    const model::Item* it = s.items.find(item);
+    const model::Take* take = model::activeTake(s, it);
+    if (!take || !take->source)
+        return commands_.notices().error("Export: the item has no material");
+    const bool midi = take->source->kind == model::Kind::Midi;
+    // The file is named as the item is referred to (views::objectName).
+    const std::string name =
+        paths::portableName(take->name.empty() ? views::objectName(s, item) : take->name);
+    const auto folder = app_.projectPath().empty() ? mediaHome() : app_.projectDir();
+    std::error_code ec;
+    if (!folder.empty()) std::filesystem::create_directories(folder, ec);
+    ask({Request::Kind::Save,
+         {midi ? kMidiFiles : NativeDialogs::Filter{"WAV audio", "wav"}},
+         folder / (name + (midi ? ".mid" : ".wav"))},
+        [this, item](const auto& paths) {
+            auto args =
+                json::Value::object({{"item", item.str()}, {"path", paths.front().string()}});
+            const auto r = commands_.run("item.export", std::move(args), "Export");
+            if (!r) return;
+            const std::filesystem::path written = r->find("path")->asString();
+            commands_.notices().say("Exported " + written.filename().string());
+        });
+}
+
+// --- saving
+
+bool FileActions::save(json::Value args) {
+    const auto saved = commands_.run("project.save", std::move(args), "Save");
+    if (!saved) return false;
+    unsaved.markSaved();
+    showSaveWarnings("Save", *saved);
+    return true;
+}
+
+void FileActions::saveProject(bool history) {
+    if (app_.projectPath().empty())
+        return chooseProjectFile([this, history](const auto& path) { saveAs(path, history); });
+    auto args = json::Value::object();
+    if (history) args["history"] = true;
+    (void)save(std::move(args));
+}
+
+void FileActions::saveAs(const std::filesystem::path& path, bool history) {
+    const std::filesystem::path p = projectFolderPath(path, app_.projectPath());
+    std::error_code ec;
+    if (std::filesystem::exists(p, ec) && p != app_.projectPath()) {
+        commands_.notices().error("Save as: " + p.string() +
+                                  " already exists. Choose another name.");
+        return;
+    }
+    auto args = json::Value::object({{"path", p.string()}});
+    if (history) args["history"] = true;
+    (void)save(std::move(args));
+}
+
+void FileActions::showSaveWarnings(const std::string& what, const json::Value& result) {
+    // A plug-in whose state could not be read: saved, but with its old state.
+    // Said in a popup: a project that reopens without it is otherwise a surprise.
+    std::string text = warningLines(result);
+    if (text.empty()) return;
+    text.erase(0, 1);
+    commands_.notices().error(what + ": " + text);
+    openMessage(root_, "file.warning", ui::Icon::Warning,
+                "Saved, but a plug-in's state could not be read", text);
+}
+
+// --- opening
+
+void FileActions::openPath(const std::filesystem::path& path) {
+    checkPlugins("Open another project?", json::Value::object({{"path", path.string()}}),
+                 [this, path](const json::Value& found) {
+                     auto args = json::Value::object({{"path", path.string()}});
+                     // The bytes the check read are the bytes opened.
+                     if (const std::string hash = json::text(found, "hash"); !hash.empty())
+                         args["expect_hash"] = hash;
+                     const auto opened = commands_.run("project.open", std::move(args), "Open");
+                     if (!opened) return false;
+                     replaced(true);
+                     // A crash left work beside it: offered, never loaded (ADR-0078).
+                     if (json::flag(*opened, "autosave_available") ||
+                         json::integer(*opened, "recoverable") > 0)
+                         recovery.open();
+                     return true;
+                 });
+}
+
+void FileActions::showOpenFailed(const std::filesystem::path& path, const Error& error) {
+    openMessage(root_, "file.openfailed", ui::Icon::Warning, "The project could not be opened",
+                path.string() + "\n" + error.message + "\nA new project is open instead.");
+}
+
+void FileActions::replaced(bool saved) {
+    selection_.follow(app_.projectGeneration());
+    if (saved) unsaved.markSaved();
+    recovery.withdraw();
+}
+
+Status FileActions::import(const std::vector<std::filesystem::path>& files) {
+    // One file: onto the selected track (or a new one) at the playhead. Several:
+    // a new track each, all at the playhead — one undo step.
+    const actions::Context ctx = actions_.context();
+    const Status imported = commands_.tryTransact("Import", [&]() -> Status {
+        for (std::size_t i = 0; i < files.size(); ++i) {
+            std::string track;
+            if (files.size() == 1 && !selection_.tracks().empty()) {
+                track = selection_.tracks().front().str();
+            } else {
+                auto add = json::Value::object({{"name", files[i].stem().string()}});
+                auto t = commands_.tryRun("track.add", std::move(add));
+                if (!t) return std::move(t).error();
+                track = (*t)["track"].asString();
+            }
+            auto item = json::Value::object({{"track", track}, {"position", ctx.playheadBeats}});
+            item[views::importArg(files[i])] = files[i].string();
+            SUPPLE_TRY(commands_.tryRun("item.add", std::move(item)));
+        }
+        return {};
+    });
+    if (!imported) commands_.notices().error(imported.error(), "Import");
+    return imported;
+}
+
+// --- the questions before a project is replaced
+
+void FileActions::checkPlugins(const std::string& what, json::Value args,
+                               std::function<bool(const json::Value&)> then) {
+    if (!safeLoad_ || args.asObject().empty()) {
+        (void)then(json::Value::object());
+        return;
+    }
+    // The question stays open as long as the person leaves it. When the
+    // project has more to lose by then, the discard question is asked again
+    // instead of loading. The load that did not happen sets back the overrides
+    // its answers made (SafeLoad::finish's undo, once this returns false), so
+    // that question comes on a later pass, never from inside the answer: a
+    // load run now would see the plug-in still overridden, ask nothing, open,
+    // and then have its choice reverted under it. A "normally" answer has
+    // settled the plug-in's reports already, so only the others are asked
+    // again.
+    safeLoad_->check(args, [this, what, args, asked = unsaved.state(),
+                            then = std::move(then)](const json::Value& found) {
+        if (!unsaved.sameProject(asked)) return false;
+        if (!unsaved.changedSince(asked)) return then(found);
+        post_([this, what, args, asked, then] {
+            if (!unsaved.sameProject(asked)) return;
+            confirmDiscard(what, [this, what, args, then] { checkPlugins(what, args, then); });
+        });
+        return false;
+    });
+}
+
+void FileActions::confirmDiscard(const std::string& what, std::function<void()> then, bool prompt) {
+    // Whether anything would be lost is known once these are over.
+    if (!unsaved.finish()) return;
+    if (!prompt || unsaved.idle()) return then();
+    showDiscard(what, std::move(then));
+}
+
+bool FileActions::confirmed(const DiscardRequest& request) {
+    // A stale request must not even stop recording in the replacement project.
+    if (!unsaved.sameProject(request.state)) return false;
+    const bool recording = app_.engine() && app_.engine()->recording();
+    if (!unsaved.finish()) return false;
+    if (!recording && !unsaved.changedSince(request.state)) return true;
+    // The old decision did not cover these takes/edits. Ask even if an
+    // intervening save made this revision clean, or capture was empty.
+    showDiscard(request.what, request.then);
+    return false;
+}
+
+void FileActions::saveThen(const std::shared_ptr<DiscardRequest>& request) {
+    if (!confirmed(*request)) return;
+    if (!app_.projectPath().empty()) {
+        if (save() && confirmed(*request)) request->then();
+        return;
+    }
+    // Save as first; continue after the dialog answers.
+    chooseProjectFile([this, request](const auto& path) {
+        if (!confirmed(*request)) return;
+        saveAs(path);
+        if (!unsaved.dirty() && confirmed(*request)) request->then();
+    });
+}
+
+void FileActions::showDiscard(const std::string& what, std::function<void()> then) {
+    const auto request =
+        std::make_shared<DiscardRequest>(DiscardRequest{what, std::move(then), unsaved.state()});
+    const bool dirty = unsaved.dirty();
+    const std::string& draft = request->state.draft;
+    using Answer = Question::Answer;
+    std::vector<Answer> answers;
+    if (dirty)
+        answers.push_back({.id = "file.confirm.save",
+                           .label = draft.empty() ? "Save" : "Save project",
+                           .run = [this, request] { saveThen(request); },
+                           .kind = Answer::Kind::Primary});
+    // With nothing to save, the question is only whether to go on and lose
+    // it: asked with the action's own verb ("Quit", "Open", "Start",
+    // "Recover"), Cancel focused.
+    answers.push_back({.id = "file.confirm.discard",
+                       .label = dirty ? "Don't save" : what.substr(0, what.find_first_of(" ?")),
+                       .run =
+                           [this, request] {
+                               if (confirmed(*request)) request->then();
+                           },
+                       .kind = Answer::Kind::Destructive});
+    answers.push_back({.id = "file.confirm.cancel",
+                       .label = "Cancel",
+                       .run = [this, request] { (void)unsaved.sameProject(request->state); },
+                       .focused = !dirty});
+    openQuestion(root_, {.id = "file.confirm",
+                         .icon = ui::Icon::Warning,
+                         .title = what,
+                         .text = unsaved.describe(request->state),
+                         .answers = std::move(answers)});
+}
+
+}  // namespace supple::gui

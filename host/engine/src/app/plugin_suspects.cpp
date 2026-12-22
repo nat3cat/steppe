@@ -5,9 +5,9 @@
 #include <cstdio>
 #include <map>
 #include <optional>
+#include "app/suspects.h"
 #include "supple/diagnostics/reports.h"
 #include "supple/host/bridge.h"
-#include "suspects.h"
 
 namespace supple::engine {
 

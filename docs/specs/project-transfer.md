@@ -14,10 +14,10 @@ to run at any time. Generated instruments alone travel with
 [`music.collect` and `music.bring`](music-code.md#taking-a-project-to-another-studio),
 which `project.collect` runs as its first part.
 
-Code: `host/engine/src/project_collect.cpp` and
-`host/engine/src/media_collect_commands.cpp`. Tests:
-`host/engine/tests/test_project_collect.cpp` and
-`host/engine/tests/test_project_media_collect.cpp`.
+Code: `host/engine/src/project/project_collect.cpp` and
+`host/engine/src/project/media_collect_commands.cpp`. Tests:
+`host/engine/tests/project/test_project_collect.cpp` and
+`host/engine/tests/project/test_project_media_collect.cpp`.
 
 ## Check, then approve
 

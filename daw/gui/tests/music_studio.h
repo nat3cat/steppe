@@ -23,9 +23,9 @@
 
 #include "gui_fixture.h"
 #include "image_checks.h"
-#include "midi_editor.h"
-#include "music_editor.h"
-#include "music_inside.h"
+#include "midi/midi_editor.h"
+#include "music/music_editor.h"
+#include "music/music_inside.h"
 #include "product_fixture.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/list.h"

@@ -43,7 +43,7 @@ double oldSpectrumBlackman(std::size_t i, std::size_t n) {
     const double c = std::cos(2 * std::numbers::pi * i / (n - 1));
     return .34 - .5 * c + .16 * c * c;
 }
-// Former inline window of the engine's tape table (host/engine/src/playrate_dsp.cpp).
+// Former inline window of the engine's tape table (host/engine/src/playrate/playrate_dsp.cpp).
 double oldTapeWindow(double x, int kTaps) {
     return .42 + .5 * std::cos(2 * std::numbers::pi * x / kTaps) +
            .08 * std::cos(4 * std::numbers::pi * x / kTaps);

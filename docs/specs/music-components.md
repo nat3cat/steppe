@@ -59,7 +59,7 @@ line and column in the score.
 4. A field below 1e-30 becomes 0.
 
 `Component::step` interprets this offline and `writeBody` prints it for the player: the same operations, in the same
-order, with constants in place. `host/engine/tests/test_music_component.cpp` compares whole voices, to 1e-4 away from
+order, with constants in place. `host/engine/tests/music/test_music_component.cpp` compares whole voices, to 1e-4 away from
 the ends of a note. The ends differ by one frame of the fade in `oneshot`; that belongs to the voice, and the test pins
 it.
 

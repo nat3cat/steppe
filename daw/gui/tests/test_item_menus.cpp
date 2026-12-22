@@ -9,7 +9,7 @@
 #include <map>
 #include <mutex>
 
-#include "audio_edit.h"
+#include "arrange/audio_edit.h"
 #include "generated_media.h"
 #include "gestures_fixture.h"
 #include "gui_fixture.h"

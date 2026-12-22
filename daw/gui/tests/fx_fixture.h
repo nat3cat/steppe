@@ -9,15 +9,15 @@
 #include <cstdlib>
 #include <filesystem>
 
-#include "app_actions.h"
-#include "fx_window.h"
-#include "generate.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
-#include "mod_source.h"
-#include "plugin_browser.h"
+#include "plugins/fx_window.h"
+#include "plugins/plugin_browser.h"
 #include "product_fixture.h"
-#include "render_dialog.h"
+#include "rack/mod_source.h"
+#include "render/render_dialog.h"
+#include "shell/app_actions.h"
+#include "shell/generate.h"
 #include "supple/engine/app.h"
 #include "supple/host/instance.h"
 #include "supple/ui/popup.h"

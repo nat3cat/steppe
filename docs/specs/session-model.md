@@ -12,7 +12,7 @@ hold, versions with undo and branches, and the project file. Why it works this w
 | what must hold | `host/engine/model/src/session_check.cpp`, `numeric.cpp` |
 | versions, undo, branches, merging, the history budget | `host/engine/model/src/versions*.cpp` |
 | the file: writing, reading, migrating, repairing | `host/engine/model/src/project_json.cpp`, `project_file.cpp`, `migration.cpp`, `project_repair.cpp` |
-| transactions of commands | `host/engine/src/app/edit_history.cpp`, `host/engine/src/command_validation.cpp` |
+| transactions of commands | `host/engine/src/app/edit_history.cpp`, `host/engine/src/commands/command_validation.cpp` |
 | the open project's file, autosaves, unsaved projects, recovery | `host/engine/src/app/project_file.cpp`, `autosaves.cpp`, `scratch_session.cpp`, `left_sessions.cpp`, `autosave_recovery.cpp` |
 
 This page does not list fields or commands. The schemas describe the first and
@@ -173,7 +173,7 @@ be the next piece, it refuses instead of guessing.
   seams are alike (`uniform`).
 
 A crossfade of an item placed in beats is stored in seconds. After a change of tempo the two no longer fit, until
-`take.comp` runs again. `host/engine/tests/test_take_comp.cpp` holds all of this.
+`take.comp` runs again. `host/engine/tests/recording/test_take_comp.cpp` holds all of this.
 
 ## Routes
 
@@ -448,5 +448,5 @@ Recovering one takes its newest autosave that can be read, puts recordings back 
 - **Only ordinary files inside the folder are opened**, with links followed to where they end. A path that leads out,
   a pipe or a device is refused and left alone. Someone else may have made the folder.
 
-Proven by `host/engine/tests/test_autosave.cpp`, `test_first_save.cpp`, `test_recovery.cpp` and
+Proven by `host/engine/tests/project/test_autosave.cpp`, `test_first_save.cpp`, `test_recovery.cpp` and
 `test_scratch_session.cpp`.

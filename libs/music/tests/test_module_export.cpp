@@ -3,7 +3,7 @@
 // module(name, component, ports) in music code and the rack module source
 // written from it (docs/specs/music-components.md#exported-modules). That the source
 // compiles and plays as a rack module is tested in the engine
-// (host/engine/tests/test_music_module.cpp).
+// (host/engine/tests/music/test_music_module.cpp).
 #include <supple/music/music.h>
 #include <supple/music/rack_module.h>
 

@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "rack/rack_compile.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <set>
+
+#include "commands/param_ref.h"
+#include "midi/track_midi.h"
+#include "playback/plan_compile.h"
+#include "rack/rack_pool.h"
+#include "rack/rack_process.h"
+#include "supple/engine/instance_pool.h"
+#include "supple/engine/racks.h"
+
+namespace supple::engine::detail {
+
+namespace sd = script::detail;
+
+namespace {
+
+class RackCompiler {
+  public:
+    RackCompiler(Plan& plan, Node& node, const Session& session, Id rack, InstancePool& plugins)
+        : p_(plan), n_(node), s_(session), plugins_(plugins) {
+        r_->rack = rack;
+        r_->origin = time::samplesAt(p_.startSeconds, p_.rate);
+        r_->clock.rack = r_.get();  // its plan is set per block: plans move after compile
+    }
+
+    Status compile() {
+        for (const auto& e : s_.modules)
+            if (e.value->rack == r_->rack) addModule(e.id, *e.value);
+        for (const auto& e : s_.cables) addCable(e.id, *e.value);
+        for (const auto& e : s_.envelopes) addEnvelope(e.id, *e.value);
+        std::string error;
+        r_->schedule = rack::Schedule::build(std::move(patch_), &error);
+        if (!r_->schedule)
+            return Error("rack.compile", r_->rack.str() + ": " + error, "/racks/" + r_->rack.str(),
+                         "remove the cable or module the message names");
+        n_.rackOuts.assign(r_->outs.size(), {});
+        n_.rackIns.assign(r_->ins.size(), {});
+        n_.rack = std::move(r_);
+        return {};
+    }
+
+  private:
+    void warn(Id id, const std::string& text) { p_.warnings.push_back(id.str() + ": " + text); }
+    rack::Patch::Module& at(int module) { return patch_.modules[static_cast<std::size_t>(module)]; }
+
+    void addModule(Id id, const model::RackModule& m);
+    void bindNotes(Id id, const model::RackModule& m, rack::host::Notes& notes,
+                   const RackPool::NotesInput& input);
+    void bindPlugin(const model::RackModule& m, PluginModule& module, int index);
+    void addCable(Id id, const model::Cable& c);
+    void addPluginCable(Id id, const model::Cable& c, int from);
+    std::optional<int> outputOf(Id cable, const model::Cable& c, int from);
+    const json::Value* semanticSchema(host::Instance& plugin);
+    void addEnvelope(Id id, const model::Envelope& env);
+
+    Plan& p_;
+    Node& n_;
+    const Session& s_;
+    InstancePool& plugins_;
+    std::shared_ptr<RackNode> r_ = std::make_shared<RackNode>();
+    rack::Patch patch_;
+    std::map<Id, int> modules_;  // each module's index in the patch
+    struct Owner {
+        std::size_t binding = 0;
+        int module = 0;  // in the patch
+    };
+    std::map<Id, Owner> pluginOfFx_;                                 // a plug-in's module
+    std::map<host::Instance*, std::optional<json::Value>> schemas_;  // asked once a compile
+};
+
+// What a Notes module hears of a device: its own, and its source track's while
+// that monitors. A change reaches the instance as a generation in its feed: the
+// audio thread then ends the device's notes, never the timeline's, without the
+// main thread touching executor state.
+RackPool::NotesInput notesInput(const Session& s, const model::RackModule& m) {
+    RackPool::NotesInput input;
+    const auto* home = s.racks.find(m.rack);
+    input.source =
+        m.sourceOff ? model::kMaster : m.source.value_or(home ? home->track : model::kMaster);
+    input.device = m.device;
+    const auto* track = s.tracks.find(input.source);
+    if (!track || !track->record.armed || track->record.monitor == model::Monitor::Off)
+        return input;
+    if (const auto* route = model::midiInputRoute(s, input.source)) {
+        input.monitoring = true;
+        input.tapeAuto = track->record.monitor == model::Monitor::Auto;
+        input.sourceDevice = route->from.midiDevice;
+        input.fromChannel = route->midi ? route->midi->fromChannel : 0;
+        input.toChannel = route->midi ? route->midi->toChannel : 0;
+    }
+    return input;
+}
+
+// Deterministic per module and project (rack.md#running).
+int moduleSeed(const Session& s, Id module) {
+    const std::uint64_t mix =
+        (s.project->seed ^ (std::uint64_t{module.n} << 20)) * 0x9E3779B97F4A7C15ULL;
+    return static_cast<int>((mix >> 33) & 0x7fffffff);
+}
+
+void RackCompiler::addModule(Id id, const model::RackModule& m) {
+    rack::Instance::Setup setup;
+    setup.sampleRate = p_.rate;
+    setup.seed = moduleSeed(s_, id);
+    std::optional<RackPool::NotesInput> input;
+    if (m.type == model::kNotesModule) input = notesInput(s_, m);
+    rack::Instance* in = plugins_.racks().get(id, m, setup, input);
+    if (!in) warn(id, "module type " + m.type + " is not installed; it is silent");
+    const int index = static_cast<int>(patch_.modules.size());
+    modules_[id] = index;
+    patch_.modules.push_back({id.n, in, m.bypass, {}});
+    r_->modules.push_back(id);
+    if (!in) return;
+    r_->instances.push_back(in);
+    p_.modules.push_back(in);
+    if (auto* out = dynamic_cast<rack::host::Out*>(in->host())) {
+        r_->outs.push_back(out);
+        r_->outIds.push_back(id);
+    } else if (auto* inMod = dynamic_cast<rack::host::In*>(in->host())) {
+        r_->ins.push_back(inMod);
+        r_->inIds.push_back(id);
+    } else if (auto* notes = dynamic_cast<rack::host::Notes*>(in->host())) {
+        bindNotes(id, m, *notes, *input);
+    } else if (auto* modOut = dynamic_cast<rack::host::ModOut*>(in->host())) {
+        r_->modOuts.push_back(modOut);
+        r_->modOutIds.push_back(id);
+    } else if (auto* notesOut = dynamic_cast<rack::host::NotesOut*>(in->host())) {
+        NotesOutBinding output;
+        output.module = notesOut;
+        output.id = id;
+        output.events.resize(static_cast<std::size_t>(rack::kChannels) * (p_.block + 1));
+        r_->notesOut.push_back(std::move(output));
+    } else if (auto* plugin = dynamic_cast<PluginModule*>(in->host())) {
+        bindPlugin(m, *plugin, index);
+    }
+}
+
+void RackCompiler::bindNotes(Id id, const model::RackModule& m, rack::host::Notes& notes,
+                             const RackPool::NotesInput& input) {
+    NotesFeed feed;
+    feed.notes = &notes;
+    feed.id = id;
+    if (!m.sourceOff) feed.source = input.source;
+    feed.liveGeneration = plugins_.racks().liveGeneration(id);
+    feed.device = m.device;
+    if (input.monitoring) {
+        feed.sourceDevice = input.sourceDevice;
+        feed.fromChannel = input.fromChannel;
+        feed.toChannel = input.toChannel;
+        feed.sourceAuto = input.tapeAuto;
+    }
+    r_->notes.push_back(std::move(feed));
+}
+
+// A plugin module's plug-in: a stage of the rack node, from the instance pool.
+void RackCompiler::bindPlugin(const model::RackModule& m, PluginModule& module, int index) {
+    PluginBinding binding;
+    binding.module = &module;
+    if (const model::FxInstance* fx = m.fx ? s_.fx.find(*m.fx) : nullptr) {
+        Stage st;
+        st.fx = *m.fx;
+        st.bypass = fx->bypass || fx->offline;
+        st.wet = fx->wet / 100.0;
+        st.autoBypassOnSilence = fx->autoBypassOnSilence;
+        st.ownNoteIds = true;  // the module numbers its notes
+        st.os = fx->oversampling == 2 || fx->oversampling == 4 || fx->oversampling == 8
+                    ? fx->oversampling
+                    : 1;
+        if (!fx->offline) {
+            if (auto instance = plugins_.get(*m.fx, *fx, s_))
+                st.instance = *instance;
+            else
+                p_.warnings.push_back(m.fx->str() + " (" + fx->plugin.id +
+                                      "): " + instance.error().message + "; it is silent");
+        }
+        binding.stage = static_cast<int>(n_.rackStages.size());
+        n_.rackStages.push_back(std::move(st));
+        pluginOfFx_[*m.fx] = {r_->plugins.size(), index};
+    }
+    r_->plugins.push_back(std::move(binding));
+}
+
+// The output a cable leaves; warns when its module has none of that name.
+std::optional<int> RackCompiler::outputOf(Id cable, const model::Cable& c, int from) {
+    const rack::ModuleType& type = at(from).instance->type();
+    const int output = type.output(c.from.key);
+    if (output >= 0) return output;
+    warn(cable, c.from.str() + " is not an output of " + type.id() + "; the cable is ignored");
+    return std::nullopt;
+}
+
+void RackCompiler::addCable(Id id, const model::Cable& c) {
+    const auto from = modules_.find(c.from.object);
+    if (from == modules_.end()) return;      // another rack's
+    if (!at(from->second).instance) return;  // a missing type: its cables carry nothing
+    if (c.to.object.kind != Kind::Module) return addPluginCable(id, c, from->second);
+    const auto to = modules_.find(c.to.object);
+    if (to == modules_.end() || !at(to->second).instance) return;
+    const auto output = outputOf(id, c, from->second);
+    if (!output) return;
+    const rack::ModuleType& type = at(to->second).instance->type();
+    rack::Patch::Cable cable;
+    cable.from = from->second;
+    cable.output = *output;
+    cable.to = to->second;
+    if (const int input = type.input(c.to.key); input >= 0) {
+        cable.index = input;
+    } else if (const int param = type.param(c.to.key); param >= 0) {
+        const sd::ParamModel& pm = type.params()[static_cast<std::size_t>(param)];
+        if (pm.kind == sd::ParamModel::Kind::Toggle || pm.output)
+            return warn(id, c.to.str() + " is a switch or a meter, which cables do not move");
+        cable.param = true;
+        cable.index = param;
+        cable.amount = c.amount.value_or(1.0);
+    } else {
+        return warn(id, c.to.str() + " is not an input or a knob of " + type.id() +
+                            "; the cable is ignored");
+    }
+    patch_.cables.push_back(cable);
+}
+
+const json::Value* RackCompiler::semanticSchema(host::Instance& plugin) {
+    const auto [at, added] = schemas_.try_emplace(&plugin);
+    if (added && plugin.info().semantic)
+        if (auto got = plugin.semanticSchema()) at->second = std::move(*got);
+    return at->second ? &*at->second : nullptr;
+}
+
+// Into a parameter of a plugin module's plug-in: one of its modulation slots.
+void RackCompiler::addPluginCable(Id id, const model::Cable& c, int from) {
+    const auto owner = pluginOfFx_.find(c.to.object);
+    if (owner == pluginOfFx_.end()) return;
+    PluginBinding& b = r_->plugins[owner->second.binding];
+    host::Instance* plugin = n_.rackStages[static_cast<std::size_t>(b.stage)].instance;
+    if (!plugin) return;  // it did not load: silent
+    const auto output = outputOf(id, c, from);
+    if (!output) return;
+    const bool vst3 = plugin->info().format == "vst3";
+    const auto target = resolvePluginMod(plugin->params(), semanticSchema(*plugin), c.to.key, vst3,
+                                         false, Ambiguity::First, plugin->info().name);
+    if (!target)
+        return warn(id, c.to.str() + ": " + target.error().message + "; the cable is not heard");
+    if (b.modCount >= kPluginMods)
+        return warn(id, c.to.object.str() + " takes at most " + std::to_string(kPluginMods) +
+                            " cables into its parameters; the cable is not heard");
+    const int slot = b.modCount++;
+    const auto& params = plugin->params();
+    const bool perNote =
+        !vst3 && std::any_of(params.begin(), params.end(), [&](const host::ParamInfo& info) {
+            return info.id == target->param &&
+                   (info.flags & CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID) != 0;
+        });
+    b.mods[static_cast<std::size_t>(slot)] = {slot, target->param, target->scale, perNote};
+    rack::Patch::Cable cable;
+    cable.from = from;
+    cable.output = *output;
+    cable.to = owner->second.module;
+    cable.param = true;
+    cable.index = slot;
+    cable.amount = c.amount.value_or(0.5);
+    patch_.cables.push_back(cable);
+}
+
+// A module knob's envelope (rack.md#in-the-mixer), positioned in prepareRack.
+void RackCompiler::addEnvelope(Id id, const model::Envelope& env) {
+    const auto module = modules_.find(env.target.object);
+    if (module == modules_.end() || !env.active) return;
+    rack::Patch::Module& pm = at(module->second);
+    if (!pm.instance) return;
+    const int param = pm.instance->type().param(env.target.param);
+    if (param < 0)
+        return warn(id, env.target.object.str() + " has no knob " + env.target.param +
+                            "; its automation is not heard");
+    const auto points = model::effectivePoints(s_, id);
+    if (points.empty()) return;
+    auto curve = std::make_unique<RackCurve>();
+    curve->rack = r_.get();
+    for (const model::EnvPoint& pt : points) {
+        const double sec =
+            env.timebase == model::Timebase::Time ? pt.pos : s_.timeMap->secondsAt(pt.pos);
+        curve->curve.points.push_back(
+            {time::samplesAt(sec, p_.rate) - r_->origin, pt.value, pt.shape, pt.tension});
+    }
+    pm.automation.emplace_back(param, curve.get());
+    r_->curves.push_back(std::move(curve));
+}
+
+}  // namespace
+
+Status compileRack(Plan& p, Node& n, const Session& s, Id rack, InstancePool& plugins) {
+    return RackCompiler(p, n, s, rack, plugins).compile();
+}
+
+namespace {
+
+// Room for every grid block's notes and parameter events of a plugin module.
+// Past what is counted here, voices' values wait for the next grid point.
+std::size_t moduleEventRoom(const Stage& stage) {
+    constexpr std::size_t channels = rack::kChannels, mods = kPluginMods;
+    std::size_t need = 4 * channels * rack::kGrid + 1 + 2 * mods;
+    // Per voice (music-racks.md#play-a-voice-note-by-note): every voice's tuning, pressure and
+    // amounts at a grid point and again at as many note-ons, and the room
+    // PluginModule::sendVoice keeps for notes.
+    need += 2 * channels * (2 + mods) + 2 * channels + 1;
+    for (const ParamLane& lane : stage.lanes)
+        need += rack::kGrid / kAutomationStep + 2 + lane.curve.points.size();
+    return need;
+}
+
+// A Notes module plays its source track's MIDI, as that track's instrument
+// would hear it, and room is kept for all of a block's.
+void prepareFeed(const Plan& p, const Node& n, NotesFeed& feed, const Session& s) {
+    if (feed.source) feed.events = compileTrackEvents(s, *feed.source, p.startSeconds, p.rate);
+    for (auto& ev : feed.events) ev.sample += n.timelineShift;
+    const auto block = static_cast<std::int64_t>(p.block);
+    // The playrate path (rackTimelineEvents): up to four blocks' events and a
+    // release per held note, as a track's stream.
+    const std::size_t voices = timelineVoiceBound(feed.events);
+    const std::size_t rateWindow =
+        p.rateEnabled ? mostEventsWithin(feed.events, 4 * block) + voices + 1 : 0;
+    feed.midiStage.blockEvents.reserve(rateWindow);
+    feed.midiStage.voices.reserve(voices);
+    feed.midiStage.pendingVoices.reserve(voices);
+    feed.block.reserve(std::max(mostEventsWithin(feed.events, block), rateWindow) +
+                       (feed.device || feed.sourceDevice ? kMaxMidiInputEvents : 0) + 1);
+}
+
+}  // namespace
+
+void prepareRack(Plan& p, Node& n, const Session& s) {
+    RackNode& r = *n.rack;
+    // Plugin modules' stages: their input is the rack's, and their automation
+    // lines up with it.
+    for (Stage& st : n.rackStages) {
+        st.inputLatency = n.timelineShift;
+        for (ParamLane& lane : st.lanes) lane.curve.shift(n.timelineShift);
+        st.blockEvents.reserve(moduleEventRoom(st));
+    }
+    for (PluginBinding& b : r.plugins) b.io.init(p.block);
+    // The Mod Out inputs a modulation route reads (ADR-0096).
+    r.modValues.assign(r.modOuts.size() * rack::host::kModOutInputs, {});
+    r.modHeld.assign(r.modValues.size(), 0.0);
+    for (const ModEdge& me : p.modEdges)
+        if (p.nodes[me.from].rack.get() == &r && me.modOut >= 0)
+            r.modValues[static_cast<std::size_t>(me.modOut * rack::host::kModOutInputs + me.input)]
+                .assign(p.block, 0.0);
+    for (Stereo& out : n.rackOuts) out.init(p.block);
+    for (Stereo& in : n.rackIns) in.init(p.block);
+    r.live = n.live;
+    for (NotesFeed& feed : r.notes) {
+        prepareFeed(p, n, feed, s);
+        compileFeedClips(p, feed, s);  // its source track's launches (ADR-0097)
+        if (feed.follows && !n.launchUndos) n.launchUndos = std::make_unique<LaunchUndos>();
+    }
+    for (auto& curve : r.curves) curve->curve.cursor = 0;
+}
+
+}  // namespace supple::engine::detail

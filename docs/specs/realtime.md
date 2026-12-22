@@ -10,21 +10,21 @@ callback adds to the mix. Why it works this way is in [ADR-0012](../decisions/00
 
 | Part | Where |
 | --- | --- |
-| the engine: its state by owner, start and stop, load, transport | `host/engine/src/engine_impl.h`, `realtime_start.cpp`, `realtime_load.cpp`, `realtime_transport.cpp` |
-| the device's cycle | `host/engine/src/realtime_callback.cpp` |
-| the renderer's loop | `host/engine/src/realtime_renderer.cpp` |
-| adopting a plan, leaving an epoch, starting and stopping | `host/engine/src/realtime_adoption.cpp` |
-| names for executors and their sets | `host/engine/src/executors.h` |
-| the two pools of helpers | `host/engine/src/workers.cpp`, `live_workers.cpp` |
-| cuts, metronome, auditions, meters | `host/engine/src/device_smoothing.h`, `metronome.cpp`, `audition_output.cpp`, `meters.cpp` |
-| process-wide controls: memory lock, idle latency, huge pages | `host/engine/src/runtime_protection.cpp` |
+| the engine: its state by owner, start and stop, load, transport | `host/engine/src/playback/engine_impl.h`, `host/engine/src/realtime/realtime_start.cpp`, `realtime_load.cpp`, `realtime_transport.cpp` |
+| the device's cycle | `host/engine/src/realtime/realtime_callback.cpp` |
+| the renderer's loop | `host/engine/src/realtime/realtime_renderer.cpp` |
+| adopting a plan, leaving an epoch, starting and stopping | `host/engine/src/realtime/realtime_adoption.cpp` |
+| names for executors and their sets | `host/engine/src/playback/executors.h` |
+| the two pools of helpers | `host/engine/src/playback/workers.cpp`, `host/engine/src/realtime/live_workers.cpp` |
+| cuts, metronome, auditions, meters | `host/engine/src/realtime/device_smoothing.h`, `host/engine/src/playback/metronome.cpp`, `host/engine/src/devices/audition_output.cpp`, `host/engine/src/playback/meters.cpp` |
+| process-wide controls: memory lock, idle latency, huge pages | `host/engine/src/app/runtime_protection.cpp` |
 
 ## The promise
 
 **The device hears what an offline render of the same plan gives, bit for bit**, whatever the block size, the
 number of threads, the executor, and whether a plug-in runs in a bridge. It holds from a play start, a seek or
 a loop change until something enters that a render doesn't have: live input, a missed deadline, an edit, or a
-plug-in whose output depends on its block size. `host/engine/tests/test_realtime_mix.cpp` proves it, and
+plug-in whose output depends on its block size. `host/engine/tests/realtime/test_realtime_mix.cpp` proves it, and
 `engine-plan-soak.tests` goes on proving it while seeded edits run.
 
 **The audio path never waits and never touches what it doesn't own.** Its entry points are `SUPPLE_RT` and the

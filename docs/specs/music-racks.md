@@ -38,8 +38,8 @@ module is one undo step while the installed script stays.
 ## Play a voice note by note
 
 A Plugin module turns each gate channel into a note. Its switch `per_voice` (off unless chosen) decides who hears
-the other cables. `PluginModule` in `host/engine/src/plugin_module.cpp` implements it with CLAP note ids, note
-expressions and per-note modulation; `host/engine/tests/test_rack_voices.cpp` proves it.
+the other cables. `PluginModule` in `host/engine/src/rack/plugin_module.cpp` implements it with CLAP note ids, note
+expressions and per-note modulation; `host/engine/tests/rack/test_rack_voices.cpp` proves it.
 
 | Cable | off | on |
 |---|---|---|

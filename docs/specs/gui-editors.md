@@ -1,8 +1,8 @@
 # Editors: effects, MIDI, music code, racks
 
 What the FX window, the MIDI editor, the music code editor and the rack window
-promise, and what keeps them right. Their code is in `daw/gui/app/`: `fx_*`,
-`midi_*`, `music_*` and `rack_*`. What a musician does with them is in the manual
+promise, and what keeps them right. Their code is in `daw/gui/app/`: `plugins/`,
+`midi/`, `music/` and `rack/`. What a musician does with them is in the manual
 ([plug-ins](../guides/manual.md#plug-ins),
 [MIDI](../guides/manual.md#midi-editor), [music code](../guides/manual.md#music-code),
 [racks](../guides/manual.md#racks)). Dragging, edge scroll, selection and what the
@@ -17,7 +17,7 @@ wheel does are as in the [arrange view](gui-arrange.md#gestures).
   and versions are the same numbers.
 - **It acts on what it showed.** An edit that was prepared on one version and is sent
   on another is refused or checked again, never applied to something else.
-- **Commands go through `UiCommands`** (`daw/gui/app/ui_commands.h`), so a refusal
+- **Commands go through `UiCommands`** (`daw/gui/app/shell/ui_commands.h`), so a refusal
   has the interface's words and the log has the code. A window with a status line of
   its own gives its `UiCommands` its own `Notices`.
 - **A job can finish after its window is closed.** Its answer goes to whatever asked
@@ -186,7 +186,7 @@ note's own track, and change nothing in the project.
 track, a rack or a file. What a musician can do in it is in the
 [manual](../guides/manual.md#music-code).
 
-**One draft, outside the widgets.** `music_draft::Draft` (`daw/gui/app/music_draft.h`)
+**One draft, outside the widgets.** `music_draft::Draft` (`daw/gui/app/music/music_draft.h`)
 holds the text, its material and destination, its undo history and what counts as
 unsaved. It knows neither widgets nor the engine, and outlives the window.
 
@@ -203,7 +203,7 @@ unsaved. It knows neither widgets nor the engine, and outlives the window.
 - A draft that moves to another project or branch loses references that could mean
   something else there.
 
-**Jobs are apart from what they carry.** `MusicJobs` (`daw/gui/app/music_jobs.h`)
+**Jobs are apart from what they carry.** `MusicJobs` (`daw/gui/app/music/music_jobs.h`)
 stamps each request with the draft's revision. An answer applies only to the
 revision it was asked for. Measurements have a slot of their own, so inspecting a
 note never takes the audio device from a preview.
@@ -241,7 +241,7 @@ one undo step.
   that is not a plain decimal is left alone.
 
 **The list pages.** Scores (one control across a song, or scores to update from what they
-read) and Project instruments share `MusicSheet` (`daw/gui/app/music_sheet.h`): rows to
+read) and Project instruments share `MusicSheet` (`daw/gui/app/music/music_sheet.h`): rows to
 tick, one check of exactly the ticked rows, one write.
 
 - A selection is never split. A row that fails says why and keeps the write disabled. A

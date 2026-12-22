@@ -14,12 +14,14 @@
 #include <vector>
 
 #include "app_rig.h"
-#include "appearance.h"
-#include "floating_panel.h"
-#include "history_panel.h"
 #include "image_checks.h"
-#include "mixer.h"
-#include "screensets.h"
+#include "mixer/mixer.h"
+#include "panels/floating_panel.h"
+#include "panels/history_panel.h"
+#include "settings/appearance.h"
+#include "shell/screensets.h"
+#include "shell/ui_persistence.h"
+#include "shell/workspace.h"
 #include "supple/base/environment.h"
 #include "supple/base/files.h"
 #include "supple/gui/process.h"
@@ -28,8 +30,6 @@
 #include "supple/ui/root.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
-#include "ui_persistence.h"
-#include "workspace.h"
 
 using namespace supple;
 using gui::test::App;

@@ -7,12 +7,12 @@
 
 #include <filesystem>
 
-#include "audio_edit.h"
-#include "edit_runner.h"
-#include "generate.h"
+#include "arrange/audio_edit.h"
 #include "generated_media.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
+#include "shell/edit_runner.h"
+#include "shell/generate.h"
 #include "supple/engine/app.h"
 #include "supple/gui/window.h"
 #include "supple/model/active_take.h"

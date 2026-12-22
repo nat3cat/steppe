@@ -5,8 +5,8 @@
 #include <fstream>
 #include <map>
 #include <optional>
-#include "chrome.h"
-#include "help_support.h"
+#include "help/help_support.h"
+#include "shell/chrome.h"
 #include "supple/product.h"
 #include "test_support.h"
 

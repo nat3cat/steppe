@@ -8,7 +8,7 @@
 #include <tuple>
 #include <utility>
 #include "app/recording_check.h"
-#include "music_midi.h"
+#include "music/music_midi.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/model/active_take.h"
 #include "supple/model/comp.h"

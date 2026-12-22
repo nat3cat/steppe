@@ -149,7 +149,7 @@ frame is a short step. Trims, fades and point drags do not leave their row.
   the menus move tracks into and out of busses, carrying nested tracks once, and
   refuse the whole move when the main output would duplicate an existing send.
 - A right-click on a control opens its parameter menu
-  (`daw/gui/app/param_menu.h`), the same in the panel and the mixer: MIDI learn,
+  (`daw/gui/app/plugins/param_menu.h`), the same in the panel and the mixer: MIDI learn,
   Modulate, its lane, its reset. The rest of the strip has the track menu.
 - Every bar of a split pan sets its own field and records its own envelope. Pan
   modes and laws are copied to a selection as they are; positions move by the same
@@ -353,7 +353,7 @@ empties it.
 
 ### Capture
 
-`CaptureControl` (`daw/gui/app/launch_capture.h`) drives `launch.capture` and
+`CaptureControl` (`daw/gui/app/arrange/launch_capture.h`) drives `launch.capture` and
 `launch.commit` as recording is driven: armed while lit, committed when the
 transport stops, one undo step. The engine keeps the performance; the pane asks it
 and holds no copy.

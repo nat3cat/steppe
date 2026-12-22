@@ -12,7 +12,7 @@
 #include <string>
 #include <system_error>
 
-#include "generate.h"
+#include "shell/generate.h"
 
 namespace supple::gui::test {
 

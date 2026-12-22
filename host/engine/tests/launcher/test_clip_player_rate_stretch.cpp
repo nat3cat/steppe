@@ -1,0 +1,515 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Launched audio under a pitch-keeping master playrate: the stretch
+// converter's warm-up before a switch, cold starts, the readers' carry and
+// placement around a warm-up (a capture over them:
+// test_launch_capture_stretch.cpp). Its own ctest entry, split from
+// test_clip_player_rate.cpp, which ran past 600 s under ThreadSanitizer with
+// them; the presses during a warm-up are in
+// test_clip_player_rate_presses.cpp.
+#include <supple/test/result.h>
+#include "engine_test_access.h"
+#include "launcher/clip_player_support.h"
+#include "playback/plan_compile.h"
+#include "playback/plan_process.h"
+#include "playrate/rate_sources.h"
+
+using namespace supple;
+using namespace supple::engine;
+using namespace clip_player_test;
+
+TEST_CASE("launched audio under a pitch-keeping playrate plays as the offline replay" *
+          doctest::description("rt")) {
+    // twoTracks' scene on bar 2 (tr_2's audio clip cl_2), then tr_1 back to
+    // the arrangement and tr_2 switched to another audio clip (cl_3) on bar
+    // 3, and tr_2 stopped on bar 4, under a pitch-keeping 0.75 and envelope.
+    // Each launched clip's stretch converter warms up from the quantum its
+    // switch falls in, the same live and offline, so live is the replay bit
+    // for bit; and it is not the tape reading. Under 0.75 block 128 in the
+    // callback and 512 anticipative, the envelope at 128 anticipative (each
+    // executor at each with SUPPLE_TESTS_FULL=1).
+    for (const bool envelope : {false, true}) {
+        Project p;
+        twoTracks(p);
+        auto args = j(R"({"track": "tr_2", "scene": "sc_2"})");
+        args["audio_file"] = p.ramp("other.wav", 96000).string();
+        p.runArgs("clip.add", args);  // cl_3
+        p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+        if (envelope)
+            p.run("env.add", R"({"track": "tr_0", "param": "playrate", "points": [)"
+                             R"({"beat": 0, "value": 1}, {"beat": 8, "value": 0.6}]})");
+        const model::Session s = p.app->head();
+        const std::int64_t frames = 420000 + 16384;
+        Replays replays;
+        for (const std::uint32_t block : {128u, 512u})
+            for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+                if (envelope && block != 128) continue;
+                if (!fullSet() && options.anticipative != (envelope || block == 512)) continue;
+                INFO("envelope " << envelope << ", block " << block << ", anticipative "
+                                 << options.anticipative);
+                LaunchRequest stop = backTo("tr_2");
+                stop.action = LaunchLogEntry::Action::Stop;
+                const std::vector<Step> steps{
+                    {20, {request("tr_1", "cl_1"), request("tr_2", "cl_2")}},
+                    {(128000 + 4000) / block, {backTo("tr_1"), request("tr_2", "cl_3")}},
+                    {(256000 + 4000) / block, {stop}}};
+                const Live live = playLive(s, p.app->projectDir(), options, block, frames, steps);
+                REQUIRE(live.log.size() == 5);
+                CHECK(live.log[1].anchorSample == 96000);
+                CHECK(live.log[3].anchorSample == 192000);
+                CHECK(live.log[4].anchorSample == 288000);
+                liveIsReplay(s, p.app->projectDir(), live, 9.0, 420000, replays);
+            }
+        // Not the tape reading of the same log.
+        if (!envelope) {
+            InstancePool pool = makePool();
+            OfflineSettings settings;
+            settings.endSeconds = 9.0;
+            settings.projectDir = p.app->projectDir();
+            settings.launches = replays.rendered.front().first;
+            auto kept = requireValue(renderOffline(s, pool, settings));
+            p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
+            auto tape = requireValue(renderOffline(p.app->head(), pool, settings));
+            double differ = 0;
+            for (std::size_t k = 130000; k < 250000; ++k)
+                differ = std::max(differ, std::fabs(double(kept.audio.channels[0][k]) -
+                                                    double(tape.audio.channels[0][k])));
+            CHECK(differ > 1e-3);
+        }
+    }
+}
+
+TEST_CASE(
+    "a launched audio clip's converter warms up a prime per 64 frames, and cold gives the same" *
+    doctest::description("rt")) {
+    // From launchWarm before the switch the next launch's stretch converter
+    // (reader 2) seeks and primes no more than once per 64 frames played, at
+    // any block size (32 here), is ready by the switch, and comes in on
+    // reader 0 with its history. A launch it was not warmed for starts cold
+    // from the switch's quantum, all at once, and plays the same bit for bit;
+    // also where a loop wrap falls between that quantum's start and the
+    // switch, each taking the switch frame's loop cycle: the song loops
+    // 96000..120010, at 0.75 wrapping at device frame 160014, and reaches an
+    // anchor at 96005 at 160020, both in the quantum from 160000; read in the
+    // cycle before, the five frames before the anchor would sound. Unlooped
+    // at block 128 and looped at 32 (both blocks each way with
+    // SUPPLE_TESTS_FULL=1).
+    Project p;
+    twoTracks(p);
+    p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+    const model::Session s = p.app->head();
+    // `lose`: the node frame where reader 0 loses its converter (as a plan
+    // that did not carry it), restarting cold.
+    const auto play = [&](std::uint32_t block, bool warm, bool looped,
+                          std::int64_t lose = INT64_MAX) {
+        InstancePool pool = makePool();
+        MediaCache media;
+        auto plan = detail::compile(s, pool, 0, block).value();
+        plan.media = &media;
+        plan.projectDir = p.app->projectDir();
+        REQUIRE(detail::prepare(plan, s));
+        const LoopRange loop{96000, 120010, looped};
+        REQUIRE(detail::prepareRateSources(plan, 0, 0.0, &loop));  // as the engine does
+        REQUIRE(detail::primeRateSources(plan, 0));
+        REQUIRE(plan.rateStretch);
+        for (auto* instance : plan.instances) REQUIRE(instance->startProcessing());
+        auto& node = *std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                                   [](const auto& n) { return n.id == id("tr_2"); });
+        REQUIRE(node.timelineShift == 0);  // (tr_2's latent gain shifts tr_1)
+        REQUIRE(node.launchReaders[2].state);
+        const int lookahead = node.launchReaders[2].state->stretch->lookahead();
+        CHECK(plan.rateHorizon == node.launchWarm + lookahead);
+        const auto quanta = static_cast<std::uint32_t>((lookahead + 63) / 64);
+        CHECK(node.launchWarm == (quanta + 1) * 64);  // the lookahead's quanta and one to spare
+        detail::LaunchAction a;
+        a.kind = detail::LaunchState::Kind::Clip;
+        a.player = detail::playerOf(node, id("cl_2"));
+        REQUIRE(a.player >= 0);
+        a.anchorSample = looped ? 96005 : 96000;  // bar 2, heard at 128000 at 0.75
+        a.anchorBeat = 4;
+        const std::int64_t at = looped ? 160020 : 128000;
+        if (looped) CHECK(detail::quantumAt(plan, at) == 160000);
+        const std::int64_t warmAt = at - node.launchWarm;
+        const std::int64_t end = at + 8192;
+        const auto& master = plan.nodes[plan.mainMaster].post;
+        std::vector<float> out;
+        std::uint32_t primes = 0;
+        const detail::RateClipState* warmed = nullptr;
+        for (std::int64_t pos = 0; pos < end;) {
+            if (warm && pos == warmAt) {
+                CHECK(node.launchReaders[2].startQuantum == INT64_MIN);  // nothing before
+                detail::prewarm(node, a, at);
+            }
+            if (pos == at) {
+                if (warm) {
+                    const detail::PlayerReader& r = node.launchReaders[2];
+                    REQUIRE(r.state->primed);  // ready by the switch
+                    CHECK(r.primes == quanta);
+                    CHECK(r.startQuantum == detail::quantumAt(plan, at));
+                    warmed = r.state.get();
+                }
+                detail::applyLaunch(node, a);
+                if (warm) CHECK(node.launchReaders[0].state.get() == warmed);  // with its history
+            }
+            if (pos == lose) node.launchReaders[0].player = nullptr;
+            std::int64_t next = std::min<std::int64_t>(pos + block, end);
+            for (const std::int64_t stop : {warmAt, at, lose})
+                if (pos < stop && stop < next) next = stop;
+            auto n = static_cast<std::uint32_t>(next - pos);
+            n = detail::rateUntil(plan, pos, n, loop, NodeClass::All);  // no block crosses the wrap
+            REQUIRE(detail::processBlock(plan, pos, n, true, &loop));
+            out.insert(out.end(), master.l.begin(), master.l.begin() + n);
+            pos += n;
+            if (warm && pos > warmAt && pos <= at) {
+                const detail::PlayerReader& r = node.launchReaders[2];
+                CHECK(r.primes <= std::uint32_t(pos - warmAt) / 64);  // a prime per 64 frames
+                primes = r.primes;
+            }
+        }
+        if (warm && lose == INT64_MAX) {
+            CHECK(primes == quanta);
+            CHECK(node.launchReaders[0].state.get() == warmed);
+        }
+        for (auto* instance : plan.instances) instance->stopProcessing();
+        return out;
+    };
+    // The catch-up below plays against the unlooped warm run at block 128.
+    std::vector<float> reference;
+    for (const bool looped : {false, true})
+        for (const std::uint32_t block : {32u, 128u}) {
+            if (!fullSet() && looped != (block == 32)) continue;
+            INFO("looped " << looped << ", block " << block);
+            const std::vector<float> warm = play(block, true, looped);
+            const std::vector<float> cold = play(block, false, looped);
+            REQUIRE(warm.size() == cold.size());
+            double worst = 0;
+            for (std::size_t k = 0; k < warm.size(); ++k)
+                worst = std::max(worst, std::fabs(double(warm[k]) - double(cold[k])));
+            CHECK(worst == 0.0);
+            if (!looped && block == 128) reference = warm;
+        }
+    // The catch-up: a converter lost 10 quanta after the switch restarts
+    // from the switch's quantum and runs the quanta since at once, so it
+    // plays on bit for bit; lost 40 quanta after (past the 32 caught up),
+    // it starts at its own quantum, and differs from there.
+    REQUIRE_FALSE(reference.empty());
+    const auto differs = [&](const std::vector<float>& v) {
+        REQUIRE(v.size() == reference.size());
+        double worst = 0;
+        for (std::size_t k = 0; k < v.size(); ++k)
+            worst = std::max(worst, std::fabs(double(v[k]) - double(reference[k])));
+        return worst;
+    };
+    CHECK(differs(play(128, true, false, 128000 + 10 * 64)) == 0.0);
+    CHECK(differs(play(128, true, false, 128000 + 40 * 64)) > 0.0);
+}
+
+TEST_CASE("a rate change during a launch's warm-up" * doctest::description("rt")) {
+    // A rate change made inside cl_2's warm-up (0.75 to 0.8, the pitch kept)
+    // reaches the executors only after the switch (the edit applies about 200
+    // ms ahead): the launch switches at its acknowledged frame and plays
+    // cl_2, not tr_2's items (tr_1 muted: the clip's ramp stays under 0.05
+    // there, the items' is about 0.09). A rate change that does arrive before
+    // a launch's switch, with and without a seek, is the case "a launch not
+    // yet begun when the rate changes"; a plan swap there, the carry-over
+    // case below.
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+        INFO("anticipative " << options.anticipative);
+        Project p;
+        twoTracks(p);
+        p.run("track.set", R"({"track": "tr_1", "mute": true})");
+        p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+        AppLive live(p, options, 128, 48000 * 6 + 16384);
+        REQUIRE(p.app->transport().play());
+        live.until(20 * 128);
+        p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2: running frame 128000
+        live.until(128000 - 1500);                    // inside its warm-up (from 124544)
+        p.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": true})");
+        live.until(250000);
+        const std::vector<LaunchLogEntry> log = p.app->engine()->launchLog();
+        REQUIRE(log.size() == 1);
+        CHECK(log[0].anchorSample == 96000);
+        const std::int64_t switched = log[0].runningFrame;
+        CHECK(switched == 128000);
+        ChangeRun run;
+        run.heard = live.stop();
+        run.latency = live.latency;
+        CHECK(loudest(run, switched + 2000, switched + 40000) > 0.01);  // it plays
+        CHECK(loudest(run, switched + 2000, switched + 40000) < 0.05);  // cl_2's ramp
+    }
+}
+
+TEST_CASE("under a pitch-keeping rate only an audio clip's launch waits for a warm-up" *
+          doctest::description("rt")) {
+    // On tr_2, which holds an audio clip, a MIDI clip and a stop launched
+    // unquantized land where they would on the tape path; an audio clip lands
+    // launchWarm (3456 frames at 48 kHz) later.
+    Project p;
+    twoTracks(p);
+    p.run("scene.add", "{}");  // sc_2
+    const std::string midi = p.run("clip.add", R"({"track": "tr_2", "scene": "sc_2", )"
+                                               R"("notation": "voice v; 1: C4:w"})")["clip"]
+                                 .asString();
+    p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
+    const model::Session tape = p.app->head();
+    p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+    const model::Session kept = p.app->head();
+    const auto placed = [&](const model::Session& s, const LaunchRequest& r) {
+        InstancePool pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+        Engine engine(pool, media, kInCallback);
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        REQUIRE(engine.load(s, p.app->projectDir()));
+        engine.play();
+        backend.run(20);
+        engine.service();
+        auto at = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::None));
+        engine.stop();
+        return at.stream;
+    };
+    LaunchRequest stop = backTo("tr_2");
+    stop.action = LaunchLogEntry::Action::Stop;
+    LaunchRequest notes = request("tr_2", "cl_2");
+    notes.clip = id(midi.c_str());
+    CHECK(placed(kept, notes) == placed(tape, notes));
+    CHECK(placed(kept, stop) == placed(tape, stop));
+    CHECK(placed(kept, backTo("tr_2")) == placed(tape, backTo("tr_2")));
+    CHECK(placed(kept, request("tr_2", "cl_2")) ==
+          placed(tape, request("tr_2", "cl_2")) + kLaunchWarm);
+}
+
+TEST_CASE("a launched audio clip's converter carries over plan swaps under a pitch-keeping rate" *
+          doctest::description("rt")) {
+    // Plan swaps that leave the rate alone (a track added), one made inside
+    // cl_2's warm-up (from 124544), which hands reader 2 over mid-warm-up,
+    // and one while it plays, which hands the launched clip's stretch
+    // converter to the new plan with its history: what plays is still the
+    // replay bit for bit; restarted cold it would differ from the swap on.
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+        INFO("anticipative " << options.anticipative);
+        Project p;
+        twoTracks(p);
+        p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+        AppLive live(p, options, 128, 48000 * 7 + 16384);
+        REQUIRE(p.app->transport().play());
+        live.until(20 * 128);
+        p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2: running frame 128000
+        live.until(128000 - 1500);                    // inside its warm-up
+        p.run("track.add", R"({"name": "Empty"})");   // a new plan, the same rate
+        live.until(128000 + 24000);
+        p.run("track.add", R"({"name": "Empty 2"})");  // and another while it plays
+        live.until(300000);
+        const std::vector<LaunchLogEntry> log = p.app->engine()->launchLog();
+        REQUIRE(log.size() == 1);
+        CHECK(log[0].anchorSample == 96000);
+        CHECK(log[0].runningFrame == 128000);
+        const std::vector<float> heard = live.stop();
+        const std::vector<float> offline = replay(p, 7.0, log, 128);
+        const auto [worst, first] = compare(heard, live.latency, offline, 0, 290000);
+        CHECK(worst == 0.0);
+        CHECK(first == -1);
+    }
+}
+
+namespace {
+// What played from a seek to `seek` seconds (cl_2 launched on the next bar,
+// 200000 frames run) against the offline replay of `log` from the seek's
+// position, bit for bit; without the launch it is not the same, from the
+// switch on.
+void playsAsReplayFrom(Project& p, double seek, const ChangeRun& run,
+                       const std::vector<LaunchLogEntry>& log) {
+    InstancePool pool = makePool();
+    OfflineSettings settings;
+    settings.startSeconds = seek;
+    settings.endSeconds = seek + 200000 * 0.75 / 48000;
+    settings.blockSize = 128;
+    settings.projectDir = p.app->projectDir();
+    const auto render = [&](std::vector<LaunchLogEntry> launches) {
+        settings.launches = std::move(launches);
+        auto r = requireValue(renderOffline(p.app->head(), pool, settings));
+        REQUIRE(r.audio.channels[0].size() >= 180000);
+        return r.audio.channels[0];
+    };
+    const auto [worst, first] = compare(run.heard, run.latency, render(log), 0, 180000);
+    INFO("worst " << worst << " first at " << first);
+    CHECK(worst == 0.0);
+    CHECK(first == -1);
+    const auto [apart, from] = compare(run.heard, run.latency, render({}), 0, 180000);
+    CHECK(apart > 1e-3);
+    CHECK(from >= 60000);  // the same until the switch
+}
+}  // namespace
+
+TEST_CASE("after a seek a launched clip's converter still warms up ahead of its switch" *
+          doctest::description("rt")) {
+    // A launch's warm-up runs at its switch's frame on the trajectory, a
+    // device frame; the slot's target is a stream frame, which a seek moves
+    // away from the device's by the seek's target (the plan's rateOrigin).
+    // Taken as a device frame, the warm-up would prime for frames 144000
+    // early here, and the switch start cold, its 45 primes in the callback
+    // holding it (90 in all). After the seek, live is the offline replay of
+    // the log from the seek's position (the capture holds the eight cycles
+    // run stopped before play).
+    for (const double seek : {0.0, 3.0})
+        for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+            INFO("sought to " << seek << " s, anticipative " << options.anticipative);
+            Project p;
+            twoTracks(p);
+            p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+            AppLive live(p, options, 128, 48000 * 8);
+            if (seek > 0) {
+                auto a = j("{}");
+                a["seconds"] = seek;
+                p.runArgs("transport.seek", a);
+                live.until(8 * 128);
+            }
+            REQUIRE(p.app->transport().play());
+            live.until(40 * 128);
+            p.run("launch.clip", R"({"clip": "cl_2"})");  // the next bar
+            // Each window begins where the last ended: the renderer primes on
+            // its own thread, and a prime between one window's end and a
+            // fresh start went uncounted (44 under load).
+            std::uint64_t most = 0, total = 0;
+            std::uint64_t counted = detail::stretchPrimes();
+            for (std::int64_t c = 41; c <= 200000 / 128; ++c) {
+                live.until(c * 128);
+                const std::uint64_t now = detail::stretchPrimes();
+                const std::uint64_t d = now - counted;
+                counted = now;
+                total += d;
+                most = std::max(most, d);
+            }
+            const auto log = p.app->engine()->launchLog();
+            REQUIRE(log.size() == 1);
+            CHECK(log[0].runningFrame == (seek > 0 ? 64000 : 128000));
+            CHECK(p.app->engine()->processErrors() == 0);
+            INFO("most primes in one callback " << most << ", " << total << " in all");
+            CHECK(total == kStretchPrimes);  // one warm-up, no cold start
+            // The renderer runs ahead in longer slices; the callback primes
+            // once per 64 frames played.
+            if (!options.anticipative) CHECK(most <= 2);
+            ChangeRun run;
+            run.heard = live.stop();
+            run.latency = live.latency + (seek > 0 ? 8 * 128 : 0);  // the cycles before play
+            CHECK(loudest(run, log[0].runningFrame + 3000, log[0].runningFrame + 30000) > 0.01);
+            if (seek > 0) playsAsReplayFrom(p, seek, run, log);
+        }
+}
+
+TEST_CASE("a plan that moves a track's shift during its launch's warm-up keeps the warm-up" *
+          doctest::description("rt")) {
+    // tr_3 holds only an audio clip (no items, so a change of its shift needs
+    // no fresh converter history), shifted by tr_2's latent gain; a gain of
+    // the same latency added to tr_3 inside cl_3's warm-up takes its shift to
+    // 0. The warm-up's switch is the bare stream target: kept with the shift
+    // at the warm-up's start, the new plan would read it that shift early and
+    // prime all at once.
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+        INFO("anticipative " << options.anticipative);
+        Project p;
+        twoTracks(p);
+        p.run("track.add", R"({"name": "Clips"})");  // tr_3
+        auto args = j(R"({"track": "tr_3", "scene": "sc_1"})");
+        args["audio_file"] = p.ramp("clip3.wav", 48000).string();
+        p.runArgs("clip.add", args);  // cl_3
+        p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+        AppLive live(p, options, 128, 48000 * 6);
+        REQUIRE(p.app->transport().play());
+        live.until(20 * 128);
+        p.run("launch.clip", R"({"clip": "cl_3"})");  // bar 2: running frame 128000
+        // The swap reaches the executors about this long after the edit, so
+        // inside the warm-up (from 124544).
+        const std::int64_t lag = options.anticipative ? 9793 : 9601;
+        // All of them from the launch on (the renderer also primes while the
+        // edits run), and the most in one callback.
+        const std::uint64_t start = detail::stretchPrimes();
+        std::uint64_t most = live.mostPrimesUntil(128000 - lag - 1500);
+        const auto shiftOf = [&] {
+            const detail::Plan& plan = EngineTestAccess::latestPlan(*p.app->engine());
+            return std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                                [](const auto& n) { return n.id == id("tr_3"); })
+                ->timelineShift;
+        };
+        const std::int64_t before = shiftOf();
+        p.run("fx.add", R"({"track": "tr_3", "plugin": "com.suppleaudio.test.gain"})");
+        p.run("fx.patch.merge", R"({"fx": "fx_3", "patch": {"params": {"latency": "short"}}})");
+        // The swap moves the shift and is handed over inside the warm-up,
+        // else the case says nothing.
+        const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).handAt;
+        INFO("tr_3's shift " << before << " then " << shiftOf() << ", handed over at " << handAt);
+        CHECK(before > 0);
+        CHECK(shiftOf() == 0);
+        CHECK(handAt > 128000 - kLaunchWarm);
+        CHECK(handAt < 128000);
+        most = std::max(most, live.mostPrimesUntil(200000));
+        const std::uint64_t total = detail::stretchPrimes() - start;
+        const auto log = p.app->engine()->launchLog();
+        REQUIRE(log.size() == 1);
+        CHECK(log[0].runningFrame == 128000);
+        CHECK(p.app->engine()->processErrors() == 0);
+        INFO("most primes in one callback " << most << ", " << total << " in all");
+        CHECK(total == kStretchPrimes);  // one warm-up, not started again
+        if (!options.anticipative) CHECK(most <= 2);
+        ChangeRun heard;
+        heard.heard = live.stop();
+        heard.latency = live.latency;
+        CHECK(loudest(heard, 131000, 160000) > 0.01);  // cl_3 plays
+    }
+}
+
+TEST_CASE("a shift that moves between a launch's warm-up and its switch marks the capture" *
+          doctest::description("rt")) {
+    // As the warm-up test above: tr_3's cl_3 launched on bar 2 under a
+    // pitch-keeping playrate, its warm-up (the early half) from 124544, and
+    // a latent gain added to tr_3 inside it takes tr_3's shift to 0, so the
+    // switch's key differs from the early half's. Whether the switch was
+    // heard is then not judged exactly: a capture running across is not as
+    // heard (launch_unsettled). The control adds a gain without latency (the
+    // shift stays): not marked. Both executors; the control anticipative
+    // alone (both with SUPPLE_TESTS_FULL=1).
+    for (const EngineOptions& options : {kInCallback, kAnticipative})
+        for (const bool moved : {true, false}) {
+            if (!fullSet() && !moved && !options.anticipative) continue;
+            INFO("anticipative " << options.anticipative << ", shift moved " << moved);
+            Project p;
+            twoTracks(p);
+            p.run("track.add", R"({"name": "Clips"})");  // tr_3
+            auto args = j(R"({"track": "tr_3", "scene": "sc_1"})");
+            args["audio_file"] = p.ramp("clip3.wav", 48000).string();
+            p.runArgs("clip.add", args);  // cl_3
+            p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+            AppLive live(p, options, 128, 48000 * 6);
+            REQUIRE(p.app->transport().play());
+            live.until(20 * 128);
+            REQUIRE(p.app->engine()->captureLaunches(true));
+            p.run("launch.clip", R"({"clip": "cl_3"})");  // bar 2: running frame 128000
+            const std::int64_t lag = options.anticipative ? 9793 : 9601;
+            live.until((128000 - lag - 1500) / 128 * 128);
+            const auto shiftOf = [&] {
+                const detail::Plan& plan = EngineTestAccess::latestPlan(*p.app->engine());
+                return std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                                    [](const auto& n) { return n.id == id("tr_3"); })
+                    ->timelineShift;
+            };
+            const std::int64_t before = shiftOf();
+            p.run("fx.add", R"({"track": "tr_3", "plugin": "com.suppleaudio.test.gain"})");
+            if (moved)
+                p.run("fx.patch.merge",
+                      R"({"fx": "fx_3", "patch": {"params": {"latency": "short"}}})");
+            const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).handAt;
+            INFO("tr_3's shift " << before << " then " << shiftOf() << ", handed over at "
+                                 << handAt);
+            CHECK(before > 0);
+            CHECK((shiftOf() == 0) == moved);
+            CHECK(handAt > 128000 - kLaunchWarm);
+            CHECK(handAt < 128000);
+            live.until(140000 / 128 * 128);
+            const auto capture = p.app->engine()->launchCapture();
+            REQUIRE(capture);
+            const auto log = p.app->engine()->launchLog();
+            REQUIRE(log.size() == 1);
+            CHECK(capture->facts.launchUnsettled == moved);
+            (void)live.stop();
+        }
+}

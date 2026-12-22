@@ -23,7 +23,7 @@ HEADERS = re.compile(
     r'#\s*include\s*[<"]('
     r"unistd\.h|poll\.h|sched\.h|pthread\.h|dlfcn\.h|signal\.h|spawn\.h|"
     r"sys/(mman|resource|prctl|socket|wait|time|uio|un|select|ioctl)\.h|"
-    r"supple/engine/jack\.h|fake_jack\.h"
+    r"supple/engine/jack\.h|devices/fake_jack\.h"
     r')[>"]'
 )
 # Calls with no MSVC counterpart under these names (supple::test::processId
@@ -79,7 +79,7 @@ def main() -> int:
     engine = pathlib.Path(sys.argv[1])
     sources = portable_sources(engine)
     headers = sorted(
-        p for p in (engine / "tests").glob("*.h") if p.name not in {"fake_jack.h"}
+        p for p in (engine / "tests").rglob("*.h") if p.name not in {"fake_jack.h"}
     )
     found = [line for path in sources + headers for line in problems(path)]
     for line in found:

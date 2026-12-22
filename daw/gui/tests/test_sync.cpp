@@ -11,7 +11,7 @@
 #include <memory>
 #include <string>
 
-#include "app_actions.h"
+#include "shell/app_actions.h"
 #include "supple/engine/app.h"
 #include "supple/gui/window.h"
 #include "supple/json/parse.h"
@@ -21,9 +21,9 @@
 #include "supple/ui/text_field.h"
 #include "supple/ui/theme.h"
 #include "supple/ui/widgets.h"
-#include "sync_dialog.h"
-#include "timecode_dialog.h"
-#include "transport_bar.h"
+#include "transport/sync_dialog.h"
+#include "transport/timecode_dialog.h"
+#include "transport/transport_bar.h"
 
 using namespace supple;
 

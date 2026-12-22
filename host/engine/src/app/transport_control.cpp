@@ -4,7 +4,7 @@
 #include <cmath>
 #include <utility>
 #include "app/record_targets.h"
-#include "recording_files.h"
+#include "recording/recording_files.h"
 #include "supple/model/numeric.h"
 
 namespace supple::engine {

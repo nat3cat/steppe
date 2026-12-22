@@ -16,7 +16,7 @@
 #include <mutex>
 #include <thread>
 
-#include "plugin_windows.h"
+#include "plugins/plugin_windows.h"
 #include "supple/base/environment.h"
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"

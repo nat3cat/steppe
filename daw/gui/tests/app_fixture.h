@@ -13,9 +13,9 @@
 
 #include <doctest/doctest.h>
 
-#include "application.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
+#include "shell/application.h"
 #include "supple/actions/actions.h"
 #include "supple/json/parse.h"
 

@@ -15,8 +15,8 @@
 #include <map>
 #include <thread>
 
-#include "clip_context_edit.h"
-#include "midi_editor.h"
+#include "arrange/clip_context_edit.h"
+#include "midi/midi_editor.h"
 #include "supple/audio/audio_file.h"
 #include "supple/json/write.h"
 #include "supple/params/params.h"

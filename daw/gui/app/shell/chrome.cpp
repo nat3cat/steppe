@@ -1,0 +1,636 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "shell/chrome.h"
+#include <supple/base/paths.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <set>
+#include <utility>
+
+#include "supple/ui/popup.h"
+#include "supple/ui/widgets.h"
+
+namespace supple::gui {
+namespace {
+
+constexpr std::string_view kSchema = "supple.menus/1.0";
+
+// A flat menu-bar title: opens its menu on press.
+class MenuTitle : public ui::Node {
+  public:
+    MenuTitle(std::string title, std::function<void(const ui::Rect&)> open)
+        : Node("menu." + title, ui::Role::Menu), title_(std::move(title)), open_(std::move(open)) {
+        interactive = true;
+        layout.width = ui::SizeRule::content();
+    }
+    ui::Size measure(const ui::Canvas& c, ui::Size) override {
+        return {c.textWidth(title_, ui::Font::Ui, c.theme().type("small")) + 17, 28};
+    }
+    void paint(ui::Canvas& c) override {
+        const ui::Theme& t = c.theme();
+        if (hovered()) c.fillRound(bounds(), t.radius("s"), t.color("hover"));
+        c.text(bounds(), title_, ui::Font::Ui, t.type("small"), t.color("ink"),
+               ui::kCenter | ui::kMiddle);
+    }
+    bool onPointer(const ui::PointerEvent& e) override {
+        if (e.type == ui::PointerEvent::Type::Down && e.button == 1) {
+            open_(bounds());
+            return true;
+        }
+        return e.type == ui::PointerEvent::Type::Up;
+    }
+    std::string valueText() const override { return title_; }
+    ui::MenuItem overflowItem(const ui::Rect& anchor) const {
+        ui::MenuItem item{title_, "", [open = open_, anchor] { open(anchor); }};
+        item.icon = ui::Icon::Next;
+        return item;
+    }
+
+  private:
+    std::string title_;
+    std::function<void(const ui::Rect&)> open_;
+};
+
+// A toolbar button that also answers a right-click (move, remove).
+class ToolButton : public ui::Button {
+  public:
+    ToolButton(std::string id, std::string text, std::function<void()> run,
+               std::function<void(const ui::Rect&)> context)
+        : Button(std::move(id), std::move(text), std::move(run)), context_(std::move(context)) {}
+    bool onPointer(const ui::PointerEvent& e) override {
+        if (e.button == 3 && context_) {
+            if (e.type == ui::PointerEvent::Type::Down) context_(bounds());
+            return true;
+        }
+        return Button::onPointer(e);
+    }
+
+  private:
+    std::function<void(const ui::Rect&)> context_;
+};
+
+class SidebarButton : public ui::Button {
+  public:
+    SidebarButton(std::string id, std::function<void()> run, std::function<bool()> open)
+        : Button(std::move(id), "Sidebar", std::move(run)), open_(std::move(open)) {}
+    void paint(ui::Canvas& c) override {
+        ui::drawTab(c, bounds(), ui::Icon::Sidebar, {}, open_ && open_(), pressed() || hovered(),
+                    focused());
+    }
+
+  private:
+    std::function<bool()> open_;
+};
+
+class AudioReadout : public ui::Label {
+  public:
+    AudioReadout(std::string id, AppActions& actions, bool warning)
+        : Label(std::move(id), "", warning ? ui::Font::UiBold : ui::Font::Ui, "small",
+                warning ? "meter-hot" : "ink-quiet"),
+          actions_(actions),
+          warning_(warning) {
+        interactive = actions.registry().find("ui.audio.device") != nullptr;
+        if (interactive) hint = {{}, "ui.audio.device"};
+        layout.padding.left = 24;
+        layout.padding.right = 5;
+    }
+    void paint(ui::Canvas& c) override {
+        const auto& t = c.theme();
+        const auto b = bounds();
+        if (hovered()) c.fillRound(b, t.radius("s"), t.color("hover"));
+        ui::drawIcon(c, warning_ ? ui::Icon::Warning : ui::Icon::Audio, {b.x + 4, b.y, 16, b.h},
+                     t.color(warning_ ? "meter-hot" : "meter"), 16);
+        Label::paint(c);
+    }
+    bool onPointer(const ui::PointerEvent& e) override {
+        if (e.button != 1) return false;
+        if (e.type == ui::PointerEvent::Type::Down) actions_.invoke("ui.audio.device");
+        return true;
+    }
+
+  private:
+    AppActions& actions_;
+    bool warning_;
+};
+
+// The thin upright rule between the menus and the toolbar.
+class ToolbarRule : public ui::Node {
+  public:
+    using Node::Node;
+    void paint(ui::Canvas& c) override {
+        const ui::Rect r = bounds();
+        c.fillRect({r.x + (r.w - 1) / 2, r.y, 1, r.h}, c.theme().color("rule"));
+    }
+};
+
+class ChromeBar : public ui::Node {
+  public:
+    using Node::Node;
+
+    void arrange(const ui::Canvas& c, const ui::Rect& b) override {
+        setBounds(b);
+        const auto centre = b.y + std::min(b.h, 40.f) / 2;
+        auto place = [&](ui::Node* n, float x, float w, float h = 28) {
+            if (!n) return;
+            n->visible = w > 0;
+            n->arrange(c, n->visible ? ui::Rect{x, centre - h / 2, w, h} : ui::Rect{});
+        };
+        auto width = [&](ui::Node* n) { return n ? std::ceil(n->measure(c, {b.w, b.h}).w) : 0.f; };
+        // Warnings and the sidebar control have reserved space. The device
+        // format gives way to the warning on very small windows.
+        float right = b.right() - 8;
+        if (auto* side = find("chrome.sidebar")) {
+            right -= 32;
+            place(side, right, 32);
+            right -= 12;
+        }
+        auto* warning = dynamic_cast<ui::Label*>(find("chrome.engine.problems"));
+        auto* audio = dynamic_cast<ui::Label*>(find("chrome.engine"));
+        const float warningWidth = warning && !warning->text().empty()
+                                       ? std::min(width(warning), std::max(0.f, b.w * 0.42f))
+                                       : 0.f;
+        const float deviceWidth =
+            audio && !audio->text().empty() && right - b.x > warningWidth + width(audio) + 295
+                ? width(audio)
+                : 0.f;
+        right -= deviceWidth;
+        place(audio, right, deviceWidth);
+        const float gap = deviceWidth && warningWidth ? 8.f : 0.f;
+        right -= gap;
+        place(find("chrome.engine.gap"), right, gap);
+        right -= warningWidth;
+        place(warning, right, warningWidth);
+        right -= 6;
+
+        float x = b.x + 8;
+        auto* more = find("chrome.more");
+        float required = 0;
+        for (const auto& n : children()) {
+            if (auto* tool = dynamic_cast<ToolButton*>(n.get())) {
+                tool->iconOnly =
+                    tool->icon != ui::Icon::None && (tool->id() != "tool.ui.actions" || b.w < 975);
+            } else if (n->id() == "chrome.gap") {
+                required += 17;
+                continue;
+            } else if (!dynamic_cast<MenuTitle*>(n.get()))
+                continue;
+            required += width(n.get()) + 1;
+        }
+        const bool overflow = required > right - x;
+        bool hidden = false;
+        for (const auto& n : children()) {
+            const bool rule = n->id() == "chrome.gap";
+            if (!rule && !dynamic_cast<MenuTitle*>(n.get()) && !dynamic_cast<ToolButton*>(n.get()))
+                continue;
+            const float w = rule ? 16 : width(n.get());
+            hidden = hidden || x + w > right - (overflow ? 33 : 0);
+            place(n.get(), x, hidden ? 0 : w, rule ? 18 : 28);
+            if (!hidden) x += w + 1;
+        }
+        place(more, x, hidden ? 32 : 0);
+    }
+
+    void showOverflow(ui::Root& owner) {
+        const auto anchor = find("chrome.more")->bounds();
+        std::vector<ui::MenuItem> entries;
+        bool inTools = false;
+        for (const auto& n : children()) {
+            if (n->visible) continue;
+            if (auto* title = dynamic_cast<MenuTitle*>(n.get()))
+                entries.push_back(title->overflowItem(anchor));
+            if (auto* tool = dynamic_cast<ToolButton*>(n.get())) {
+                if (!inTools && !entries.empty()) entries.push_back(ui::MenuItem::divider());
+                inTools = true;
+                entries.push_back({.label = tool->valueText(),
+                                   .run = tool->onClick,
+                                   .enabled = tool->enabled,
+                                   .icon = tool->icon});
+            }
+        }
+        owner.openMenu("chrome.more.items", std::move(entries), anchor);
+    }
+
+    void paint(ui::Canvas& c) override {
+        const auto b = bounds();
+        c.fillRect(b, c.theme().color("chrome"));
+        c.fillRect({b.x, b.bottom() - 1, b.w, 1}, c.theme().color("rule"));
+    }
+};
+
+std::string shortName(const actions::Action& a) {
+    const auto colon = a.name.find(": ");
+    std::string s = colon == std::string::npos ? a.name : a.name.substr(colon + 2);
+    if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
+}
+
+}  // namespace
+
+ChromeLayout ChromeLayout::defaults() {
+    ChromeLayout l;
+    l.menus = {
+        {"File",
+         {"ui.file.new", "ui.file.open", "ui.file.recover", "ui.file.save", "ui.file.save_as",
+          "ui.file.save_history", "ui.music.instruments", "ui.music.open_instrument", "-",
+          "ui.file.template.load", "ui.file.template.save", "-", "ui.file.import", "-",
+          "ui.render.mix", "ui.render", "-", "ui.quit"}},
+        {"Edit",
+         {"history.undo", "history.redo", "-", "ui.actions", "ui.mouse", "-", "ui.preferences",
+          "ui.audio.device"}},
+        {"View",
+         {"ui.actions", "ui.mixer", "ui.routing", "ui.rack", "ui.music.scores", "ui.inspector",
+          "ui.browser", "ui.history", "ui.sidebar", "-", "ui.view.chords", "ui.clips", "-",
+          "ui.theme", "-", "ui.screenset.save", "ui.screenset.load", "ui.screenset.delete"}},
+        // Adding strips and templates only: a track's own edits are in its
+        // right-click menu (track_menu.cpp), and no entry is in both.
+        {"Track",
+         {"track.add:channel", "track.add:buss", "track.add:master", "ui.track.template.load", "-",
+          "ui.track.template.save"}},
+        // Its entries come from setMenuSource (ItemGestures::itemBarMenu);
+        // ids added here follow them.
+        {"Item", {}},
+        {"Transport",
+         {"transport.toggle", "transport.record", "transport.loop.toggle", "-",
+          "transport.seek:start", "transport.seek:end", "-", "ui.sync.settings"}},
+        {"Project",
+         {"project.timebase:beats", "project.timebase:time", "project.timebase:beats_position", "-",
+          "project.pan_law:0", "project.pan_law:-2.5", "project.pan_law:-3", "project.pan_law:-4.5",
+          "project.pan_law:-6", "project.pan_law.boost", "-", "ui.project.timecode"}},
+        {"Help",
+         {"ui.help.crash_reports", "ui.help.skill", "ui.help.skill_link", "ui.help.mcp",
+          "ui.help.agent"}},
+    };
+    // Transport actions live in the transport bar's own row; adding a track
+    // and the mixer, racks, chord row and clip launcher toggles in the track
+    // panel's header: none is duplicated here.
+    l.toolbar = {"history.undo", "history.redo", "ui.actions"};
+    for (const Menu& m : l.menus)
+        for (const std::string& id : m.items)
+            if (id != "-") l.known.insert(id);
+    l.known.insert(l.toolbar.begin(), l.toolbar.end());
+    return l;
+}
+
+std::set<std::string, std::less<>> ChromeLayout::defaultIds() { return defaults().known; }
+
+namespace {
+
+// Defaults that came after layouts began saving what they knew: a file
+// without "known" is taken to know every default but these. ui.rack came
+// into View and the toolbar together; the toolbar no longer has it, so such
+// a file gains it in View only.
+const std::set<std::string, std::less<>>& addedSinceKnown() {
+    static const std::set<std::string, std::less<>> ids = {"ui.rack",
+                                                           "ui.theme",
+                                                           "ui.music.scores",
+                                                           "ui.music.instruments",
+                                                           "ui.music.open_instrument",
+                                                           "project.pan_law:0",
+                                                           "project.pan_law:-2.5",
+                                                           "project.pan_law:-3",
+                                                           "project.pan_law:-4.5",
+                                                           "project.pan_law:-6",
+                                                           "project.pan_law.boost",
+                                                           "ui.project.timecode",
+                                                           "ui.sync.settings"};
+    return ids;
+}
+
+// `id` into `items` where the defaults have it: after the nearest default
+// before it that the list holds, else first.
+void placeLikeDefault(std::vector<std::string>& items, const std::vector<std::string>& defaults,
+                      const std::string& id) {
+    if (std::find(items.begin(), items.end(), id) != items.end()) return;
+    const auto at = std::find(defaults.begin(), defaults.end(), id);
+    for (auto before = at; before != defaults.begin();) {
+        --before;
+        if (*before == "-") continue;
+        if (auto found = std::find(items.begin(), items.end(), *before); found != items.end()) {
+            items.insert(found + 1, id);
+            return;
+        }
+    }
+    items.insert(items.begin(), id);
+}
+
+}  // namespace
+
+std::filesystem::path ChromeLayout::defaultFile(std::string_view slug) {
+    if (const auto root = paths::config(); !root.empty()) return root / slug / "menus.json";
+    return {};
+}
+
+namespace {
+
+// Commands an older file names under ids since replaced.
+void renameCommands(std::vector<std::string>& ids) {
+    bool seen = false;
+    for (std::string& id : ids)
+        if (id == "ui.theme.palette" || id == "ui.theme.accent" || id == "ui.theme.mode")
+            id = "ui.theme";
+    std::erase_if(
+        ids, [&](const std::string& id) { return id == "ui.theme" && std::exchange(seen, true); });
+}
+
+// Defaults added since the file was saved take their default places.
+void addNewDefaults(ChromeLayout& l, const std::set<std::string, std::less<>>& known) {
+    const ChromeLayout fresh = ChromeLayout::defaults();
+    for (const std::string& id : fresh.known) {
+        if (known.contains(id)) continue;
+        for (const auto& d : fresh.menus)
+            if (std::find(d.items.begin(), d.items.end(), id) != d.items.end())
+                for (auto& m : l.menus)
+                    if (m.title == d.title) placeLikeDefault(m.items, d.items, id);
+        if (std::find(fresh.toolbar.begin(), fresh.toolbar.end(), id) != fresh.toolbar.end())
+            placeLikeDefault(l.toolbar, fresh.toolbar, id);
+    }
+    // A file from before the Help menu; one the user edited stays as it is.
+    if (std::none_of(l.menus.begin(), l.menus.end(),
+                     [](const auto& m) { return m.title == "Help"; }))
+        l.menus.push_back(fresh.menus.back());
+}
+
+// The Item menu's entries are built when it opens, and a track's own edits are
+// in its right-click menu: an older file's ids would repeat them.
+void dropBuiltEntries(ChromeLayout& l) {
+    static const std::set<std::string, std::less<>> builtIn = {
+        "ui.midi.new",         "ui.item.cut",          "ui.item.copy",         "ui.item.paste",
+        "ui.item.duplicate",   "ui.item.merge",        "ui.item.consolidate",  "ui.item.heal",
+        "item.split:playhead", "ui.item.split-zero",   "item.remove:selected", "edit.delete",
+        "ui.item.export",      "ui.item.mix-to-track", "ui.midi.edit",         "ui.midi.toggle"};
+    static const std::set<std::string, std::less<>> trackEdits = {
+        "ui.track.color", "ui.track.channels", "ui.fx.add", "track.duplicate:selected",
+        "track.remove:selected"};
+    for (auto& m : l.menus) {
+        if (m.title != "Item" && m.title != "Track") continue;
+        const auto& dropped = m.title == "Item" ? builtIn : trackEdits;
+        std::vector<std::string> kept;
+        for (std::string& id : m.items)
+            if (!dropped.contains(id) && !(id == "-" && (kept.empty() || kept.back() == "-")))
+                kept.push_back(std::move(id));
+        if (!kept.empty() && kept.back() == "-") kept.pop_back();
+        m.items = std::move(kept);
+    }
+}
+
+// A saved toolbar that is an earlier default moves to the current one; any
+// other is the user's own.
+void renewToolbar(ChromeLayout& l) {
+    static const std::vector<std::vector<std::string>> earlier = {
+        {"history.undo", "history.redo", "track.add:channel", "ui.rack", "ui.actions"},
+        {"history.undo", "history.redo", "track.add:channel", "ui.actions"}};
+    if (std::find(earlier.begin(), earlier.end(), l.toolbar) != earlier.end())
+        l.toolbar = ChromeLayout::defaults().toolbar;
+}
+
+void readLayout(const json::Value& doc, ChromeLayout& l, std::vector<Error>& problems) {
+    auto ids = [&](const json::Value& v, const std::string& at) {
+        std::vector<std::string> out;
+        if (!v.isArray()) {
+            problems.push_back(Error("menus.list", "expected an array of action ids", at));
+            return out;
+        }
+        for (std::size_t i = 0; i < v.asArray().size(); ++i) {
+            if (v.asArray()[i].isString())
+                out.push_back(v.asArray()[i].asString());
+            else
+                problems.push_back(
+                    Error("menus.item", "expected an action id", at + "/" + std::to_string(i)));
+        }
+        return out;
+    };
+    const json::Value* menus = doc.find("menus");
+    if (menus && !menus->isArray()) {
+        problems.push_back(Error("menus.list", "menus must be an array", "/menus"));
+    } else if (menus) {
+        l.menus.clear();
+        for (std::size_t i = 0; i < menus->asArray().size(); ++i) {
+            const json::Value& m = menus->asArray()[i];
+            const std::string at = "/menus/" + std::to_string(i);
+            const json::Value* title = m.isObject() ? m.find("title") : nullptr;
+            const json::Value* items = m.isObject() ? m.find("items") : nullptr;
+            if (title && title->isString() && items)
+                l.menus.push_back({title->asString(), ids(*items, at + "/items")});
+            else
+                problems.push_back(Error("menus.menu", "a menu is {title, items}", at));
+        }
+    }
+    const json::Value* toolbar = doc.find("toolbar");
+    if (toolbar && !toolbar->isArray())
+        problems.push_back(Error("menus.list", "expected an array of action ids", "/toolbar"));
+    else if (toolbar)
+        l.toolbar = ids(*toolbar, "/toolbar");
+
+    std::set<std::string, std::less<>> known;
+    if (const json::Value* k = doc.find("known"); k && k->isArray()) {
+        for (const json::Value& id : k->asArray())
+            if (id.isString()) known.insert(id.asString());
+    } else {
+        known = ChromeLayout::defaultIds();
+        for (const auto& id : addedSinceKnown()) known.erase(id);
+    }
+    for (auto& m : l.menus) renameCommands(m.items);
+    renameCommands(l.toolbar);
+    addNewDefaults(l, known);
+    dropBuiltEntries(l);
+    renewToolbar(l);
+    l.known.merge(known);
+}
+
+}  // namespace
+
+json::Loaded<ChromeLayout> ChromeLayout::load(const std::filesystem::path& file) {
+    return json::loadConfig(file, kSchema, defaults(), readLayout);
+}
+
+json::Value ChromeLayout::toJson() const {
+    auto doc = json::Value::object({{"schema", std::string(kSchema)}});
+    auto strings = [](const auto& ids) {
+        json::Value list = json::Value::array();
+        for (const std::string& id : ids) list.push_back(id);
+        return list;
+    };
+    json::Value menuList = json::Value::array();
+    for (const Menu& m : menus)
+        menuList.push_back(json::Value::object({{"title", m.title}, {"items", strings(m.items)}}));
+    doc["menus"] = std::move(menuList);
+    doc["toolbar"] = strings(toolbar);
+    auto all = known;
+    all.merge(defaultIds());
+    doc["known"] = strings(all);
+    return doc;
+}
+
+Status ChromeLayout::save(const std::filesystem::path& file) const {
+    return json::saveConfig(file, toJson());
+}
+
+Chrome::Chrome(ui::Root& root, AppActions& actions, ChromeLayout layout, std::filesystem::path file)
+    : root_(root), actions_(actions), layout_(std::move(layout)), file_(std::move(file)) {}
+
+std::unique_ptr<ui::Node> Chrome::build() {
+    auto bar = std::make_unique<ChromeBar>("chrome");
+    bar->layout.height = ui::SizeRule::fixed(40);
+    bar->clipsChildren = true;
+    bar_ = bar.get();
+    fill();
+    return bar;
+}
+
+void Chrome::openMenu(const ChromeLayout::Menu& menu, const ui::Rect& anchor) {
+    const ui::MenuItem rule = ui::MenuItem::divider();
+    std::vector<ui::MenuItem> entries;
+    if (const auto source = sources_.find(menu.title); source != sources_.end())
+        entries = source->second();
+    if (!entries.empty() && !menu.items.empty() && menu.items.front() != "-")
+        entries.push_back(rule);
+    for (const std::string& id : menu.items) {
+        const actions::Action* a = id == "-" ? nullptr : actions_.registry().find(id);
+        if (id == "-") entries.push_back(rule);
+        if (!a) continue;  // unknown ids in a user file are skipped
+        ui::MenuItem entry{shortName(*a) + (a->prompts.empty() ? "" : "…"), actions_.keysFor(id),
+                           [this, id] { actions_.invoke(id); }};
+        entry.icon = ui::actionIcon(id);
+        if (a->enabled) entry.enabled = a->enabled(actions_.context());
+        if (a->checked) entry.checked = a->checked(actions_.context());
+        entries.push_back(std::move(entry));
+    }
+    root_.openMenu("menu." + menu.title + ".items", std::move(entries), anchor);
+}
+
+void Chrome::fill() {
+    if (!bar_) return;
+    ui::Node& bar = *bar_;
+    bar.clear();
+    for (const ChromeLayout::Menu& menu : layout_.menus)
+        bar.emplace<MenuTitle>(menu.title,
+                               [this, menu](const ui::Rect& anchor) { openMenu(menu, anchor); });
+    // A rule sets the toolbar off from the menus; its buttons are quiet at
+    // rest (§7), so the row reads as menus first, shortcuts second.
+    auto& gap = bar.emplace<ToolbarRule>("chrome.gap");
+    gap.layout.width = ui::SizeRule::fixed(17);
+    gap.layout.height = ui::SizeRule::fixed(16);
+    for (const std::string& id : layout_.toolbar) {
+        const actions::Action* a = actions_.registry().find(id);
+        if (!a) continue;
+        auto& b = bar.emplace<ToolButton>(
+            "tool." + id, shortName(*a), [this, id] { actions_.invoke(id); },
+            [this, id](const ui::Rect& r) { openToolMenu(id, r); });
+        b.icon = ui::actionIcon(id);
+        b.quiet = true;
+        b.hint = {{}, id};  // the status line says the action's whole name and its keys
+    }
+    auto& overflow = bar.emplace<ui::Button>(
+        "chrome.more", "More", [this] { static_cast<ChromeBar&>(*bar_).showOverflow(root_); });
+    overflow.symbol(ui::Icon::More).hint.name = "More menus and actions";
+    // The engine readout, right-aligned before the Sidebar button: warnings
+    // first, in the warning colour and only while there are any; then what
+    // the device runs at, quiet.
+    problemsLabel_ = &bar.emplace<AudioReadout>("chrome.engine.problems", actions_, true);
+    readoutGap_ = &bar.emplace<ui::Node>("chrome.engine.gap");
+    readoutGap_->layout.width = ui::SizeRule::fixed(8);
+    formatLabel_ = &bar.emplace<AudioReadout>("chrome.engine", actions_, false);
+    showReadout();
+    // The side panel's toggle, at the bar's far right whatever the toolbar holds.
+    if (actions_.registry().find("ui.sidebar")) {
+        auto& b = bar.emplace<SidebarButton>(
+            "chrome.sidebar", [this] { actions_.invoke("ui.sidebar"); },
+            [this] {
+                const actions::Action* a = actions_.registry().find("ui.sidebar");
+                return a && a->checked && a->checked(actions_.context());
+            });
+        b.hint = {{}, "ui.sidebar"};
+    }
+    bar.relayout();
+}
+
+void Chrome::setEngineReadout(std::string format, std::string problems) {
+    if (format == format_ && problems == problems_) return;
+    format_ = std::move(format);
+    problems_ = std::move(problems);
+    showReadout();
+}
+
+void Chrome::showReadout() {
+    if (!formatLabel_ || !problemsLabel_ || !readoutGap_) return;
+    problemsLabel_->setText(problems_);
+    formatLabel_->setText(format_);
+    const bool both = !problems_.empty() && !format_.empty();
+    if (readoutGap_->visible != both) {
+        readoutGap_->visible = both;
+        readoutGap_->relayout();
+    }
+}
+
+void Chrome::changed() {
+    fill();
+    if (auto saved = layout_.save(file_); !saved)
+        actions_.commands().notices().error(saved.error(), "The menus could not be saved");
+}
+
+bool Chrome::inToolbar(const std::string& id) const {
+    return std::find(layout_.toolbar.begin(), layout_.toolbar.end(), id) != layout_.toolbar.end();
+}
+
+bool Chrome::inMenu(const std::string& title, const std::string& id) const {
+    for (const ChromeLayout::Menu& m : layout_.menus)
+        if (m.title == title) return std::find(m.items.begin(), m.items.end(), id) != m.items.end();
+    return false;
+}
+
+void Chrome::toggleToolbar(const std::string& id) {
+    if (inToolbar(id))
+        std::erase(layout_.toolbar, id);
+    else
+        layout_.toolbar.push_back(id);
+    changed();
+}
+
+void Chrome::moveTool(const std::string& id, int delta) {
+    auto& t = layout_.toolbar;
+    const auto at = std::find(t.begin(), t.end(), id);
+    if (at == t.end()) return;
+    const auto from = static_cast<int>(at - t.begin());
+    const int to = std::clamp(from + delta, 0, static_cast<int>(t.size()) - 1);
+    if (to == from) return;
+    std::string moved = std::move(t[static_cast<std::size_t>(from)]);
+    t.erase(t.begin() + from);
+    t.insert(t.begin() + to, std::move(moved));
+    changed();
+}
+
+void Chrome::toggleMenu(const std::string& title, const std::string& id) {
+    for (ChromeLayout::Menu& m : layout_.menus) {
+        if (m.title != title) continue;
+        if (std::find(m.items.begin(), m.items.end(), id) != m.items.end())
+            std::erase(m.items, id);
+        else
+            m.items.push_back(id);
+        changed();
+        return;
+    }
+}
+
+void Chrome::setMenuSource(std::string title, MenuSource source) {
+    sources_[std::move(title)] = std::move(source);
+    fill();
+}
+
+void Chrome::reset() {
+    layout_ = ChromeLayout::defaults();
+    changed();
+}
+
+void Chrome::openToolMenu(const std::string& id, const ui::Rect& anchor) {
+    root_.openMenu("tool.menu",
+                   {{.label = "Move left", .run = [this, id] { moveTool(id, -1); }},
+                    {.label = "Move right", .run = [this, id] { moveTool(id, 1); }},
+                    {.label = "Remove from toolbar", .run = [this, id] { toggleToolbar(id); }},
+                    ui::MenuItem::divider(),
+                    {.label = "Reset menus and toolbar", .run = [this] { reset(); }}},
+                   {anchor.x, anchor.bottom(), 1, 1});
+}
+
+}  // namespace supple::gui

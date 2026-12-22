@@ -3,9 +3,9 @@
 #include "supple/engine/engine_host.h"
 #include <algorithm>
 #include <utility>
-#include "meters.h"
-#include "page_fault_watch.h"
-#include "runtime_protection.h"
+#include "app/page_fault_watch.h"
+#include "app/runtime_protection.h"
+#include "playback/meters.h"
 #include "supple/engine/dummy_backend.h"
 #include "supple/engine/jack.h"
 #include "supple/product.h"

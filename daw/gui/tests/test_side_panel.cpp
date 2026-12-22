@@ -21,12 +21,13 @@
 #include <utility>
 #include <vector>
 
-#include "app_actions.h"
-#include "chrome.h"
-#include "history_panel.h"
-#include "inspector.h"
-#include "shell.h"
-#include "side_panel.h"
+#include "arrange/typed_values.h"
+#include "panels/history_panel.h"
+#include "panels/inspector.h"
+#include "panels/side_panel.h"
+#include "shell/app_actions.h"
+#include "shell/chrome.h"
+#include "shell/shell.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
 #include "supple/gui/png.h"
@@ -46,7 +47,6 @@
 #include "supple/ui/widgets.h"
 #include "supple/views/comp_view.h"
 #include "supple/views/envelope_lane.h"
-#include "typed_values.h"
 
 using namespace supple;
 using gui::test::ids;

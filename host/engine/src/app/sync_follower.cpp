@@ -6,9 +6,9 @@
 #include <cmath>
 #include <iterator>
 #include <utility>
-#include "midi_clock_outputs.h"
 #include "supple/base/ascii.h"
 #include "supple/sync/chase.h"
+#include "sync/midi_clock_outputs.h"
 
 namespace supple::engine {
 namespace {

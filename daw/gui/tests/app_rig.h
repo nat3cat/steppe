@@ -12,16 +12,16 @@
 #include <string>
 #include <utility>
 
-#include "actions_list.h"
-#include "app_actions.h"
-#include "chrome.h"
 #include "gui_fixture.h"
-#include "help_support.h"
+#include "help/help_support.h"
 #include "image_checks.h"
-#include "meter_feed.h"
-#include "native_dialogs.h"
+#include "mixer/meter_feed.h"
+#include "panels/actions_list.h"
 #include "product_fixture.h"
-#include "shell.h"
+#include "shell/app_actions.h"
+#include "shell/chrome.h"
+#include "shell/native_dialogs.h"
+#include "shell/shell.h"
 #include "supple/actions/actions.h"
 #include "supple/engine/app.h"
 #include "supple/gui/process.h"

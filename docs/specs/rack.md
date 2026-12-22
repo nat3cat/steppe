@@ -11,11 +11,11 @@ window in [gui-editors](gui-editors.md#racks), and how to write a module in
 | objects, checks | `host/engine/model` (`Rack`, `RackModule`, `Cable`) |
 | module types, instances, the schedule | `modules/rack` (MIT) |
 | stock modules, factory patches | `modules/stock`, `modules/patches` (MIT) |
-| the rack in a plan | `host/engine/src/rack_compile.cpp`, `rack_process.cpp`, `rack_latency.cpp` |
-| instances from plan to plan | `host/engine/src/rack_pool.cpp` |
-| plug-ins as modules | `host/engine/src/plugin_module.cpp` |
-| commands, layout, presets | `host/engine/src/rack_*_commands.cpp`, `rack_layout.cpp`, `rack_preset*.cpp` |
-| listening to a rack | `host/engine/src/rack_probe.cpp`, `rack_capture.cpp` |
+| the rack in a plan | `host/engine/src/rack/rack_compile.cpp`, `rack_process.cpp`, `rack_latency.cpp` |
+| instances from plan to plan | `host/engine/src/rack/rack_pool.cpp` |
+| plug-ins as modules | `host/engine/src/rack/plugin_module.cpp` |
+| commands, layout, presets | `host/engine/src/rack/rack_*_commands.cpp`, `rack_layout.cpp`, `rack_preset*.cpp` |
+| listening to a rack | `host/engine/src/rack/rack_probe.cpp`, `rack_capture.cpp` |
 
 ## The promise
 
@@ -179,7 +179,7 @@ With `io: join`, the default, the preset's Outs and Ins become the rack's own, i
 at once.
 
 **Factory patches** are presets built into the program, made of stock modules only. A preset saved under the same name
-hides one, and deleting that brings it back. `host/engine/tests/test_rack_patches.cpp` plays each of them and
+hides one, and deleting that brings it back. `host/engine/tests/rack/test_rack_patches.cpp` plays each of them and
 checks that it sounds, stays 3 dB below full scale, and loads without warnings.
 
 ## Editing

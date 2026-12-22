@@ -9,7 +9,7 @@
 #include <set>
 #include <string>
 #include <vector>
-#include "session_lock.h"
+#include "app/session_lock.h"
 #include "supple/base/result.h"
 #include "supple/engine/app_env.h"
 #include "supple/schema/schema.h"

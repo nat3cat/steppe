@@ -7,7 +7,7 @@
 #include <thread>
 #include <utility>
 #include "app/autosaves.h"
-#include "media_files.h"
+#include "project/media_files.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 

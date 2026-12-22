@@ -16,7 +16,8 @@
 #include "generated_media.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
-#include "meter_feed.h"
+#include "mixer/meter_feed.h"
+#include "shell/ui_persistence.h"
 #include "supple/engine/app.h"
 #include "supple/model/session.h"
 #include "supple/ui/root.h"
@@ -27,7 +28,6 @@
 #include "supple/views/envelope_lane.h"
 #include "supple/views/launcher.h"
 #include "supple/views/mouse_map.h"
-#include "ui_persistence.h"
 #include "views_fixture.h"
 
 using namespace supple;

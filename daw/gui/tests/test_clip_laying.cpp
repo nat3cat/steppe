@@ -13,14 +13,14 @@
 #include <string_view>
 #include <vector>
 
-#include "app_actions.h"
-#include "audio_device.h"
-#include "clip_clipboard.h"
-#include "edit_runner.h"
+#include "arrange/clip_clipboard.h"
+#include "arrange/launch_capture.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
-#include "launch_capture.h"
 #include "launcher_fixture.h"
+#include "settings/audio_device.h"
+#include "shell/app_actions.h"
+#include "shell/edit_runner.h"
 #include "supple/audio/audio_file.h"
 #include "supple/gui/window.h"
 #include "supple/json/parse.h"

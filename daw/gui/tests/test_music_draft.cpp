@@ -5,7 +5,7 @@
 #include <memory>
 #include <string>
 
-#include "music_draft.h"
+#include "music/music_draft.h"
 
 using namespace supple;
 using namespace supple::gui::music_draft;

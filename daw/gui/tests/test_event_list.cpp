@@ -10,8 +10,8 @@
 #include <iterator>
 #include <set>
 
-#include "midi_editor.h"
-#include "midi_event_list.h"
+#include "midi/midi_editor.h"
+#include "midi/midi_event_list.h"
 
 using namespace supple;
 using Fixture = gui::test::MidiFixture;

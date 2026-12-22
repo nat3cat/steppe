@@ -20,7 +20,7 @@ the session, serves what plug-ins ask of the main thread and shows their editors
 
 - **Every change is a command**, the same one an agent or a script sends. There is
   no other way into the session, so what a test does through the app an agent can do
-  too. All windows send them through `UiCommands` (`daw/gui/app/ui_commands.h`). An
+  too. All windows send them through `UiCommands` (`daw/gui/app/shell/ui_commands.h`). An
   edit of several steps is one transaction, and the commands of one drag carry the
   same gesture, which makes them one undo step.
 - **Painting only reads.** A paint, and what it asks (whether an action is checked
@@ -32,14 +32,14 @@ the session, serves what plug-ins ask of the main thread and shows their editors
 - **Nothing here takes long.** Scans, renders, waveforms, analysis and scripts run
   on workers or as [jobs](command-bus.md#jobs), and their answers come back as
   events of the loop. A task over 2 ms is counted, and `--bench` reports it.
-- **`Application` makes everything and joins it** (`daw/gui/app/application.h`). A
+- **`Application` makes everything and joins it** (`daw/gui/app/shell/application.h`). A
   window is given what it shares with others (`UiCommands`, the selection, a
   settings store) and knows no other window. How one reaches another is written in
   `application.cpp` and nowhere else.
 
 ## The loop
 
-`FrameLoop` (`daw/gui/app/frame_loop.h`) makes one pass at a time:
+`FrameLoop` (`daw/gui/app/shell/frame_loop.h`) makes one pass at a time:
 
 1. Plug-in editors get their descriptors, posted work runs, the engine ticks, and
    what it published goes to the windows and to agents.
@@ -99,8 +99,8 @@ difference in the project.
 
 All but the first are in the user's configuration folder and hold for every project.
 
-**The project's interface file** (`daw/gui/app/ui_persistence.h`; its sections are
-registered in `daw/gui/app/application_state.cpp`):
+**The project's interface file** (`daw/gui/app/shell/ui_persistence.h`; its sections are
+registered in `daw/gui/app/shell/application_state.cpp`):
 
 - Input or a command arms one comparison about a second later, and more input does
   not put it off. A worker writes. Switching projects and leaving flush first, and a
@@ -206,7 +206,7 @@ literals of the interface.
 
 **The main window** has the menu row, the transport bar, the work area and the status
 line. The work area is the arrange view with the editor and the mixer docked below it,
-and the side panel at the right (`daw/gui/app/workspace.h`).
+and the side panel at the right (`daw/gui/app/shell/workspace.h`).
 
 - Docks share the height, and a shortage comes off both. When their smallest heights
   no longer fit, tabs switch between them, and when even one would leave the arrange
@@ -243,7 +243,7 @@ the main one, with a tree, focus and popups of their own.
   a gap of two seconds starts again. It fills the field and changes nothing until Set
   or Enter.
 - **The playrate knob** has 1.0 at the top in each of its ranges and is logarithmic on
-  both sides, out to the chosen range's ends (`daw/gui/app/playrate_range.h`). The
+  both sides, out to the chosen range's ends (`daw/gui/app/transport/playrate_range.h`). The
   MIDI action uses the same travel, with the middle of a controller exactly 1.0.
   Changing the range changes no rate: the knob stops at its end and the number stays
   true.
@@ -319,7 +319,7 @@ run from.
 - One learn dialog is open in the whole app, and nothing learned moves while it is.
 
 **Menus and toolbar** list actions, and are changed from the actions list or by a
-right-click on a button (`daw/gui/app/chrome.h`).
+right-click on a button (`daw/gui/app/shell/chrome.h`).
 
 - The file says which defaults it has seen. A default that is new since then appears
   in its place; one the user removed stays away.
@@ -365,7 +365,7 @@ builds a project over MCP and runs the app offscreen in a profile of its own.
 
 ## Starting, and the command line
 
-`daw/gui/app/options.cpp` has the options.
+`daw/gui/app/shell/options.cpp` has the options.
 
 - **An interactive run** has a window and no count of frames. Only it starts the saved
   audio device, asks about unsaved work, and opens dialogs unasked. An offscreen run

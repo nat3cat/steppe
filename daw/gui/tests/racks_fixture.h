@@ -11,14 +11,14 @@
 #include <functional>
 #include <mutex>
 
-#include "app_actions.h"
-#include "floating_panel.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
+#include "panels/floating_panel.h"
 #include "product_fixture.h"
-#include "rack_device.h"
-#include "rack_plugin_params.h"
-#include "rack_window.h"
+#include "rack/rack_device.h"
+#include "rack/rack_plugin_params.h"
+#include "rack/rack_window.h"
+#include "shell/app_actions.h"
 #include "supple/gui/window.h"
 #include "supple/script_compiler.h"
 #include "supple/script_program.h"
@@ -260,7 +260,7 @@ struct Patch {
     }
 };
 
-// A device the test plays (engine/tests/test_learn.cpp's rig): a manual
+// A device the test plays (engine/tests/midi/test_learn.cpp's rig): a manual
 // dummy backend with one MIDI input port, whose messages the test queues
 // for the next cycle.
 struct MidiDevice {

@@ -25,7 +25,7 @@ settings files are in [gui](gui.md).
 ## Leaving a project
 
 New, Open, a template, a recovery and Quit take the project away. `UnsavedWork`
-(`daw/gui/app/unsaved_work.h`) decides what would be lost and asks; `FileActions` does
+(`daw/gui/app/shell/unsaved_work.h`) decides what would be lost and asks; `FileActions` does
 the rest.
 
 1. **What is still being made is finished.** A recording stops through `transport.stop`,
@@ -77,7 +77,7 @@ the rest.
 ## Before a project loads
 
 A plug-in that a crash report points at is asked about before the app loads a project, a
-template, a session or an autosave that uses it (`daw/gui/app/safe_load.h`). What makes a
+template, a session or an autosave that uses it (`daw/gui/app/shell/safe_load.h`). What makes a
 suspect, and what the engine answers, is in [diagnostics](diagnostics.md#safe-loading);
 what the three choices do is in [session-plugins](session-plugins.md#loading-one-differently-for-this-run).
 
@@ -120,13 +120,13 @@ project named on the command line is opened before there is a window to ask in.
   summary are the only ways out of the folder.
 - Deleting takes a second click.
 
-The words are in `daw/gui/app/crash_report_text.cpp`, what the facts mean in
+The words are in `daw/gui/app/help/crash_report_text.cpp`, what the facts mean in
 [diagnostics](diagnostics.md#reports).
 
 ## Render dialog
 
 It is a form over `render.settings` and `render.dry-run`; what a render does is in
-[render](render.md). It edits a copy (`daw/gui/app/render_settings.h`).
+[render](render.md). It edits a copy (`daw/gui/app/render/render_settings.h`).
 
 - **The project changes only with Render or Add to queue**, by one "Render settings" step,
   and only when something is different. A dialog that was closed leaves nothing behind.
@@ -154,7 +154,7 @@ It is a form over `render.settings` and `render.dry-run`; what a render does is 
 ## Preferences
 
 `preferences.json` holds what is the user's and not a project's
-(`daw/gui/app/preferences.h`). `PreferencesStore::change` is the only way to change it: it
+(`daw/gui/app/settings/preferences.h`). `PreferencesStore::change` is the only way to change it: it
 checks, saves, and then tells the engine what is different. A value out of range changes
 nothing. A setting that the engine refuses is kept, and its row says why.
 
@@ -178,7 +178,7 @@ nothing. A setting that the engine refuses is kept, and its row says why.
 ## Audio device
 
 The choice is saved, then a running engine restarts with it, and so does one whose start
-failed. A stopped one stays stopped (`daw/gui/app/audio_device.h`).
+failed. A stopped one stays stopped (`daw/gui/app/settings/audio_device.h`).
 
 - **A device that is missing at the start is not forgotten.** The app starts on the
   defaults and says so, and the saved choice stays shown as not found. A restart keeps
@@ -191,7 +191,7 @@ failed. A stopped one stays stopped (`daw/gui/app/audio_device.h`).
   says so once a run.
 - **An error's words depend on its [code](devices.md#when-it-doesnt-start) and the audio
   system**
-  (`audioErrorWords` in `daw/gui/app/audio_words.h`): what happened, and what to do next
+  (`audioErrorWords` in `daw/gui/app/settings/audio_words.h`): what happened, and what to do next
   where that is not plain. Another audio system is suggested only when there is one with
   devices. ASIO reports an interface that is absent as a refused rate, so its words ask
   about the connection too. "each start error reads as the dialog says it, per audio
@@ -218,7 +218,7 @@ The app has no agent of its own. One connects through [MCP](command-bus.md#mcp) 
 the same commands, history and branches as the person at the window (ADR-0005).
 
 **Download skill** copies the skill to a folder, **Download skill link** links it so that
-it follows updates (`daw/gui/app/help_support.h`).
+it follows updates (`daw/gui/app/help/help_support.h`).
 
 - What is there already is replaced only after a click on Replace, and only when it is
   a skill. The new one is prepared beside it first, and the old one comes back if the

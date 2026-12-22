@@ -37,7 +37,7 @@ It follows the selection and the session, whoever changed them.
   all of them in one undo step, or to none if one refuses.
 - A locked item has every field disabled but Lock.
 - Positions are written as the ruler writes them, `bar.beat.thousandths`, counted in the
-  metre of that bar (`barsText` and `parseBars` in `daw/gui/app/typed_values.h`).
+  metre of that bar (`barsText` and `parseBars` in `daw/gui/app/arrange/typed_values.h`).
 
 **Items.**
 

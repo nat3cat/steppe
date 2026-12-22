@@ -11,8 +11,8 @@
 
 #include "fx_fixture.h"
 #include "generated_media.h"
-#include "learn_dialog.h"
-#include "plugin_scales.h"
+#include "plugins/learn_dialog.h"
+#include "plugins/plugin_scales.h"
 #include "supple/audio/audio_file.h"
 #include "supple/gui/png.h"
 #include "supple/json/write.h"

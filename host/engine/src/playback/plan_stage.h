@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// One plug-in or rack module in a chain, with everything it keeps between
+// blocks.
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "playback/plan_automation.h"
+#include "playback/plan_notes.h"
+#include "playback/plan_signal.h"
+#include "supple/dsp/oversampler.h"
+#include "supple/host/instance.h"
+
+namespace supple::engine::detail {
+
+struct Stage {
+    int rackMidiBase = -1;  // kRoutedNoteBase on a track's note target
+    // The MIDI bus (ADR-0068): a note-output stage's ordinal among them
+    // (-1: none), its first bus id, its held output notes, and whether it is
+    // on the bus this block (running, not bypassed: else the bus passes).
+    int busPart = -1;
+    bool busMerge = false, busLive = false;
+    bool midiOnly = false;  // no audio ports: it runs for its notes, audio passes
+    std::int32_t busBase = 0;
+    std::vector<BusVoice> busHeld;
+    // For each of its first 8 output ports, the channels (a bit each) its MIDI
+    // output has moved a controller, pitch bend or pressure on since it last
+    // reset them: what a block whose output is lost resets (ADR-0088).
+    std::array<std::uint16_t, 8> busControllers{};
+    host::Instance* instance = nullptr;  // null: placeholder (pass-through)
+    Id fx;
+    std::vector<ParamLane> lanes;
+    std::vector<std::uint32_t> laneModRoutes;  // Plan::modEdges indices, by lane
+    std::uint32_t laneSlot = 0;  // its first lane's MixSlots::lanes entry (forEachStage order)
+    // Modulation (ADR-0096): a slot per parameter any plan has modulated on
+    // this FX (InstancePool::modulatedParams), sorted by id, and each slot's
+    // routes (Plan::modEdges indices). `modEvents` are reserved per block.
+    // `modHeard` and `modEpoch`: the instance and its modulationEpoch() the
+    // memo was last checked against; a change marks it stale. `modRunStart`:
+    // a run starts at its next block (a restarting locate, a loop wrap, an
+    // offline render's first block: startModulationRun), which sends every
+    // slot at its first frame whatever the grid, so what follows a locate
+    // off the grid is the offline render's from there. A plan's adoption
+    // and a handoff do not set it, and the next block consumes it whether
+    // or not the stage's chain runs or sends.
+    std::vector<ModParam> mods;
+    std::vector<std::uint32_t> modRoutes;
+    std::size_t modEvents = 0;
+    const host::Instance* modHeard = nullptr;
+    std::uint32_t modEpoch = 0;
+    bool modRunStart = false;
+    bool bypass = false, instrument = false;
+    bool autoBypassOnSilence = false, sleeping = false, processed = false;
+    bool faultCleared = false, badInput = false;
+    std::int64_t inputLatency = 0;  // stage input's timeline shift, also corrects output events
+    bool rateLive = false;
+    double wet = 1.0;
+    // The wet level applied at the end of the last block (-1: none yet) and
+    // a ramp toward the target (0 when bypassed): a bypass or wet change
+    // crossfades over Plan::smoothFrames, the plugin running meanwhile.
+    float appliedWet = -1.0f, rampFromWet = 0.0f, rampToWet = 0.0f;
+    std::uint32_t wetRampLeft = 0;
+    bool preserveDryOnLocate = false;
+    std::int64_t latency = 0;
+    Delay dry;  // bypassed or partly-dry signal, delayed to match the stage
+    Stereo out;
+    // The key (ADR-0018): key edges sum here before the stage runs.
+    bool keyed = false;
+    std::uint32_t keyChannels = 0;  // the plug-in's (1: the key is mixed to mono)
+    Stereo key;
+    // Pins (ADR-0020): the track channels (0-based) the plug-in reads, writes
+    // (-1: none) and keys from. Pinned stages, and every stage of a strip with
+    // auxiliary channels, delay the channels they do not write by their
+    // latency (chanDelay, one per track channel).
+    int inPin[2] = {0, 1}, outPin[2] = {0, 1};
+    std::vector<int> keyPins;
+    bool pinned = false;
+    std::vector<MonoDelay> chanDelay;
+    Stereo pinBuf;
+    // Auxiliary outputs (ADR-0021): the track channel (0-based; -1: none)
+    // each of the plug-in's auxiliary output channels writes, as far as it
+    // has them; their buffers for one block and the pointers process() gets.
+    std::vector<int> auxOutPin;
+    std::vector<std::vector<float>> auxOut;
+    std::vector<float*> auxOutPtr;
+    bool auxWritten = false;  // the plug-in ran this block: its aux outputs are fresh
+    std::vector<host::Event> blockEvents;
+    std::vector<HeldVoice> voices, pendingVoices;          // bounded input preflight
+    std::vector<NoteSource> noteSources, noteSourceIndex;  // immutable compiled identities
+    NoteTurns turns;
+    std::vector<std::int32_t> sourceIds;  // parallel to this block's inputs
+    std::uint32_t nextNoteId = 0;
+    // A plugin module's stage: its module numbers its notes itself and
+    // addresses their expressions and per-note amounts by those ids
+    // (music-racks.md#play-a-voice-note-by-note), so they pass unchanged.
+    bool ownNoteIds = false;
+    std::size_t releases = 0;  // leading addressed releases already use running ids
+    std::uint64_t voiceDropped = 0;
+    // Modulation events that waited past their grid point for room: a full
+    // block, or a bridged block's cut (ADR-0096); the engine reports them.
+    std::uint64_t modDeferred = 0;
+    std::vector<host::OutputEvent> outStorage;
+    host::OutputEvents outEvents;
+    // Echoes: the blocks this stage's
+    // plug-in has processed, and the parameters whose own gesture it has
+    // open. Only lanes send it parameter values, and each lane notes its last
+    // sending block (ParamLane::sentBlock). Outside such a gesture, a value
+    // it reports for a parameter its lane sent this block or the one before
+    // is the host's value repeated, never its edit: it is dropped before the
+    // main thread (`dropEchoes`). Fixed sizes: nothing allocates on the audio
+    // path.
+    static constexpr std::size_t kOpenGestures = 16;
+    std::uint64_t blocks = 0;
+    std::array<std::uint32_t, kOpenGestures> openGesture{};
+    std::size_t openGestures = 0;
+    // PDC policy (fx.pdc): an ignored stage keeps its own dry delay but adds
+    // nothing to its chain's compensation.
+    bool pdcIgnore = false;
+    // Parallel groups (fx.parallel): a stage marked parallel runs beside the
+    // one before it on the same input; the branches' outputs, each delayed to
+    // the group's latency (align), are summed. `group` is the index of the
+    // group's first stage (-1: serial), whose groupIn/groupOut hold the block.
+    bool parallel = false;
+    int group = -1;
+    bool groupEnd = false;
+    std::int64_t before = 0;  // compensated latency of its chain ahead of its input
+    Delay align;
+    Stereo groupIn, groupOut;
+    // Oversampling (fx.oversampling): the plug-in runs at `os` times the plan
+    // rate behind half-band resamplers (L/R in and out, then key L/R up); its
+    // latency is padded at the high rate to a whole number of plan samples.
+    int os = 1;
+    std::vector<dsp::HalfbandOversampler> osFilters;
+    std::vector<float> osIn[2], osOut[2], osKey[2];
+    Delay osPad;
+};
+
+// The latency a stage adds to its chain's compensation.
+inline std::int64_t compLatency(const Stage& st) { return st.pdcIgnore ? 0 : st.latency; }
+
+}  // namespace supple::engine::detail

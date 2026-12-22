@@ -14,8 +14,9 @@
 #include <vector>
 
 #include "app_rig.h"
-#include "edit_runner.h"
-#include "param_menu.h"
+#include "plugins/param_menu.h"
+#include "shell/edit_runner.h"
+#include "shell/ui_persistence.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/json/parse.h"
@@ -25,9 +26,8 @@
 #include "supple/ui/root.h"
 #include "supple/ui/text_field.h"
 #include "supple/views/envelope_lane.h"
-#include "tap_tempo_button.h"
-#include "transport_bar.h"
-#include "ui_persistence.h"
+#include "transport/tap_tempo_button.h"
+#include "transport/transport_bar.h"
 
 using namespace supple;
 using gui::test::App;

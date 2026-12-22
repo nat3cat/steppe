@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "native_dialogs.h"
+#include "shell/native_dialogs.h"
 
 using namespace supple;
 

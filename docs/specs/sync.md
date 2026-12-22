@@ -7,9 +7,9 @@ sound (LTC). Why it works this way is in [ADR-0070](../decisions/0070-timecode-a
 | Part | Where |
 | --- | --- |
 | receivers, generators, the tracker | `libs/sync` |
-| their share of each device callback | `host/engine/src/sync_runtime.cpp` |
+| their share of each device callback | `host/engine/src/sync/sync_runtime.cpp` |
 | settings, and what the transport does about the master | `host/engine/src/app/sync_follower.cpp` |
-| what each MIDI output sends | `host/engine/src/midi_clock_outputs.cpp` |
+| what each MIDI output sends | `host/engine/src/sync/midi_clock_outputs.cpp` |
 | the chase in the plan | [playrate](playrate.md) |
 
 `libs/sync` belongs to the application alone: it links libltc, which is LGPL. No plug-in, module or MIT library may link

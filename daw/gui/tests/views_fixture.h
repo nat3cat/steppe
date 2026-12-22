@@ -16,11 +16,12 @@
 #include <thread>
 #include <vector>
 
-#include "../app/generate.h"
+#include "../app/shell/generate.h"
 #include "generated_media.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
-#include "meter_feed.h"
+#include "mixer/meter_feed.h"
+#include "shell/ui_persistence.h"
 #include "supple/engine/app.h"
 #include "supple/model/session.h"
 #include "supple/ui/root.h"
@@ -31,7 +32,6 @@
 #include "supple/views/launcher.h"
 #include "supple/views/mouse_map.h"
 #include "test_support.h"
-#include "ui_persistence.h"
 
 namespace supple::gui::test::arrangement {
 

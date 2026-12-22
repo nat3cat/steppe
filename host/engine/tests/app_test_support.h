@@ -13,7 +13,7 @@
 #include <string_view>
 
 #include "../../../tests/file_platform.h"
-#include "command_fixtures.h"
+#include "app/command_fixtures.h"
 #include "engine_fixture.h"
 
 namespace app_test {

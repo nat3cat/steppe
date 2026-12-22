@@ -6,7 +6,7 @@
 #include <cerrno>
 #include <condition_variable>
 #include <mutex>
-#include "service_watcher.h"
+#include "shell/service_watcher.h"
 using namespace supple;
 
 TEST_CASE("GUI watches native events once until readiness is consumed and rearmed") {

@@ -8,8 +8,8 @@
 #include <set>
 #include "app/autosaves.h"
 #include "app/recording_check.h"
-#include "media_files.h"
-#include "session_lock.h"
+#include "app/session_lock.h"
+#include "project/media_files.h"
 #include "supple/model/project_file.h"
 
 namespace supple::engine {

@@ -4,9 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
-#include "music_material.h"
-#include "param_ref.h"
-#include "plugin_inspect.h"
+#include "commands/param_ref.h"
+#include "music/music_material.h"
+#include "plugins/plugin_inspect.h"
 #include "supple/base/sha256.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/dsp/oversampler.h"

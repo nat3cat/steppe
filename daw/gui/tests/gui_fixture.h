@@ -89,14 +89,14 @@ struct OffscreenWindow {
 #include <map>
 #include <utility>
 #include <vector>
-#include "native_dialogs.h"
+#include "shell/native_dialogs.h"
+#include "shell/ui_commands.h"
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
 #include "supple/engine/dummy_backend.h"
 #include "supple/host/scan.h"
 #include "supple/json/parse.h"
 #include "supple/model/ids.h"
-#include "ui_commands.h"
 
 namespace supple::gui::test {
 

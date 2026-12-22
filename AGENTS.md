@@ -23,7 +23,7 @@ same change, and say so in your report.
    decision that allows it.
 3. **Determinism.** Offline renders repeat bit for bit, and real-time output is
    identical to them in every executor and through the bridge
-   (`host/engine/tests/test_realtime_mix.cpp`).
+   (`host/engine/tests/realtime/test_realtime_mix.cpp`).
 4. **Three platforms.** Every change must hold on Linux, macOS and Windows. Change
    the counterparts together (`_WIN32`, `__APPLE__`, `.mm`, per-platform files) and
    look for the same bug on the others. A local Linux run proves nothing about
@@ -40,7 +40,7 @@ same change, and say so in your report.
 
 ## How things are done here
 
-- **Commands** are defined once, in C++ (`host/engine/src/*commands.cpp`,
+- **Commands** are defined once, in C++ (`host/engine/src/*/*commands.cpp`,
   `host/sandbox/src/`): a summary of at most 80 characters, tested examples, errors
   with `code`, `message`, `path` and `hint`. Run `tools/gen/update-generated.sh`
   afterwards and commit `skill/generated/`; never edit it by hand.

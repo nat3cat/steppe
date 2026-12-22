@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "app_rig.h"
-#include "help_actions.h"
+#include "help/help_actions.h"
 #include "supple/base/files.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/root.h"

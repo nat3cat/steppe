@@ -9,11 +9,11 @@ leave through a port, are in [MIDI](midi.md); clock and timecode in [sync](sync.
 | Part | Where |
 | --- | --- |
 | the interface of a driver, and its MIDI | `host/engine/include/supple/engine/backend.h`, `backend_midi.h` |
-| JACK, PortAudio, the dummy | `host/engine/src/jack_backend.cpp`, `portaudio_backend.cpp`, `dummy_backend.cpp` |
-| CoreMIDI and WinMM | `host/engine/src/midi_mac.mm`, `midi_windows.cpp`, on the shared `midi_input.cpp`, `midi_output.cpp`, `midi_ump.cpp` |
+| JACK, PortAudio, the dummy | `host/engine/src/devices/jack_backend.cpp`, `portaudio_backend.cpp`, `dummy_backend.cpp` |
+| CoreMIDI and WinMM | `host/engine/src/midi/midi_mac.mm`, `midi_windows.cpp`, on the shared `midi_input.cpp`, `midi_output.cpp`, `midi_ump.cpp` |
 | starting, stopping, restarting | `host/engine/src/app/engine_host.cpp` |
-| each port's settings | `host/engine/src/midi_ports.cpp` |
-| learned controllers | `host/engine/src/app/midi_learn.cpp`; actions: `daw/gui/app/action_controls.cpp` |
+| each port's settings | `host/engine/src/midi/midi_ports.cpp` |
+| learned controllers | `host/engine/src/app/midi_learn.cpp`; actions: `daw/gui/app/settings/action_controls.cpp` |
 
 ## The promise
 
@@ -56,7 +56,7 @@ the project is open all the same, and a warning says why nothing plays.
 ### PortAudio
 
 Core Audio on macOS, WASAPI and ASIO on Windows. The wrapper also builds on Linux, against a fake driver, so its logic is
-tested there (`host/engine/tests/test_portaudio.cpp`); the library isn't.
+tested there (`host/engine/tests/devices/test_portaudio.cpp`); the library isn't.
 
 - **Devices are chosen by host API and name,** never by number, since numbers change. Two of the same name are refused.
 - **Rates:** Core Audio switches the device when a rate is asked for, and converts what it can't run. WASAPI's shared mode

@@ -5,7 +5,7 @@
 #include <fstream>
 #include <span>
 #include <utility>
-#include "recording_files.h"
+#include "recording/recording_files.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 

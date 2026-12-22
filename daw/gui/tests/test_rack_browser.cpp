@@ -9,16 +9,16 @@
 #include <deque>
 #include <set>
 
-#include "app_actions.h"
-#include "floating_panel.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
+#include "panels/floating_panel.h"
 #include "product_fixture.h"
-#include "rack_browser.h"
-#include "rack_device.h"
-#include "rack_plugin_params.h"
-#include "rack_window.h"
+#include "rack/rack_browser.h"
+#include "rack/rack_device.h"
+#include "rack/rack_plugin_params.h"
+#include "rack/rack_window.h"
 #include "racks_fixture.h"
+#include "shell/app_actions.h"
 #include "supple/gui/window.h"
 #include "supple/rack/stock.h"
 #include "supple/script_code.h"

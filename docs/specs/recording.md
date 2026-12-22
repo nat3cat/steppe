@@ -8,13 +8,13 @@ after a crash, and how the project keeps its audio files. Why it works this way 
 | Part | Where |
 | --- | --- |
 | what each armed track records, and under which name | `host/engine/src/app/record_targets.cpp` |
-| the rings and the writer thread | `host/engine/src/recorder.cpp` |
-| sidecars, journals, placing a MIDI take | `host/engine/src/recording_files.cpp` |
-| starting and stopping in the engine | `host/engine/src/realtime_recording.cpp` |
-| takes into items | `host/engine/src/app/take_placement.cpp`, `app_recording.cpp`, `record_commands.cpp` |
+| the rings and the writer thread | `host/engine/src/recording/recorder.cpp` |
+| sidecars, journals, placing a MIDI take | `host/engine/src/recording/recording_files.cpp` |
+| starting and stopping in the engine | `host/engine/src/recording/realtime_recording.cpp` |
+| takes into items | `host/engine/src/app/take_placement.cpp`, `app_recording.cpp`, `host/engine/src/recording/record_commands.cpp` |
 | hashes, once the takes are in | `host/engine/src/app/recording_hashes.cpp` |
 | recovery | `host/engine/src/app/recording_check.cpp`, `app_recovery.cpp` |
-| files that commands make, copies, hashes | `host/engine/src/new_media.cpp`, `media_files.cpp`, `media_import.cpp` |
+| files that commands make, copies, hashes | `host/engine/src/project/new_media.cpp`, `media_files.cpp`, `media_import.cpp` |
 | the WAV file that grows | `libs/audio-file/src/wav_stream.cpp` |
 
 ## The promise
@@ -45,7 +45,7 @@ distance between the two clocks (`outputShift`, `shift`), and all files of a rec
 first frames are dropped, or silence is put before it. A master being recorded doesn't play its own earlier items
 where it records: in the punch range, or anywhere with punch off (`setRecordingMasters`).
 
-`host/engine/tests/test_realtime_recording.cpp` proves that a rack's or a master's take equals its offline render.
+`host/engine/tests/recording/test_realtime_recording.cpp` proves that a rack's or a master's take equals its offline render.
 
 **Names.** `<Track>-<n>` in the media folder's `rec/`, with at most 100 bytes of the track's name. A name is taken
 when anything has it, a dangling link too, with any of the extensions below, and two names that differ only in case
@@ -136,7 +136,7 @@ takes are placed.
 A MIDI take is only in memory if its journal couldn't be created (`record.journal`). The writer tries again at the end.
 If that fails too and the track can't take the notes, they are lost, and the warning says that no file holds them.
 
-`host/engine/tests/test_take_stack.cpp` holds these cases.
+`host/engine/tests/recording/test_take_stack.cpp` holds these cases.
 
 ## Committing
 

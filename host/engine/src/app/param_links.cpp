@@ -7,8 +7,8 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include "midi_turns.h"
-#include "param_ref.h"
+#include "commands/param_ref.h"
+#include "midi/midi_turns.h"
 #include "supple/engine/fx_queries.h"
 #include "supple/engine/music.h"
 #include "supple/engine/plugin_library.h"

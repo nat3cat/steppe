@@ -6,7 +6,7 @@
 #include <optional>
 #include <set>
 #include <string>
-#include "recording_files.h"
+#include "recording/recording_files.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/engine/realtime.h"
 #include "supple/model/session.h"

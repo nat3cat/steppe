@@ -11,9 +11,9 @@
 #include <string>
 
 #include "app_rig.h"
-#include "crash_banner.h"
-#include "crash_report_text.h"
-#include "help_actions.h"
+#include "help/crash_banner.h"
+#include "help/crash_report_text.h"
+#include "help/help_actions.h"
 #include "supple/base/files.h"
 #include "supple/diagnostics/reports.h"
 #include "supple/gui/process.h"

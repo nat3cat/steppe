@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Ruler commands: markers, regions and time.convert.
+#include "commands/command_helpers.h"
+#include "supple/model/numeric.h"
+#include "supple/model/schemas.h"
+
+namespace supple::engine {
+
+namespace {
+
+struct RulerArgs {
+    std::optional<double> pos, start, end;
+    std::optional<std::string> name, color;
+    std::optional<bool> section;  // regions only
+};
+
+struct RulerSetArgs {
+    std::string id;
+    std::optional<double> pos, start, end;
+    std::optional<std::string> name, color;
+    std::optional<bool> section;  // regions only
+};
+
+struct RulerRef {
+    std::string id;
+};
+
+struct RulerEntry {
+    model::Timebase timebase = model::Timebase::Beats;
+    std::string id, name, color;
+    std::optional<double> pos, start, end;
+    std::optional<bool> section;  // regions only
+};
+
+struct RulerList {
+    std::vector<RulerEntry> entries;
+};
+
+struct TimeArgs {
+    std::optional<double> seconds, beat;
+    std::optional<std::int64_t> bar;
+};
+
+struct TimeResult {
+    double seconds = 0, beat = 0;
+    std::int64_t bar = 1, beatInBar = 1;
+    double fraction = 0;
+};
+
+template <class T, bool Region, bool WithId>
+schema::Schema<T> rulerArgsSchema(const char* name) {
+    auto b = schema::object<T>(name);
+    if constexpr (WithId)
+        b.field("id", &T::id, idArg(Region ? "rg" : "mk", Region ? "Region" : "Marker"));
+    if constexpr (Region) {
+        b.field("start", &T::start, schema::number().min(0));
+        b.field("end", &T::end, schema::number().min(0));
+    } else {
+        b.field("pos", &T::pos, schema::number().min(0));
+    }
+    b.field("name", &T::name);
+    b.field("color", &T::color);
+    if constexpr (Region)
+        b.field("section", &T::section,
+                schema::boolean().doc("Whether the region is a section of the song, which "
+                                      "context.at and session.describe report [true]"));
+    return b.build();
+}
+
+auto rulerListSchema(bool region) {
+    auto entry = schema::object<RulerEntry>("ruler_entry")
+                     .field("id", &RulerEntry::id)
+                     .field("timebase", &RulerEntry::timebase, model::timebaseSchema())
+                     .field("name", &RulerEntry::name)
+                     .field("color", &RulerEntry::color)
+                     .field("pos", &RulerEntry::pos)
+                     .field("start", &RulerEntry::start)
+                     .field("end", &RulerEntry::end)
+                     .field("section", &RulerEntry::section)
+                     .build();
+    return schema::object<RulerList>("ruler_list")
+        .field(region ? "regions" : "markers", &RulerList::entries, schema::arrayOf(entry))
+        .build();
+}
+
+Result<TimeResult> timeConvert(const TimeArgs& a, Context& ctx) {
+    if (a.seconds.has_value() + a.beat.has_value() + a.bar.has_value() != 1)
+        return Error("time.input", "give exactly one of seconds, beat, or bar", "",
+                     "remove the other time inputs");
+    const auto s = app(ctx).view();
+    const auto map = s.timeMap;
+    const double beat = beatsOf(s, a.beat, a.bar, a.seconds);
+    SUPPLE_TRY(model::checkedBeat(s, beat, a.seconds ? "/seconds" : a.bar ? "/bar" : "/beat"));
+    const auto bb = map->barBeat(beat);
+    return TimeResult{map->secondsAt(beat), beat, bb.bar, bb.beat, bb.fraction};
+}
+
+void addTimeConvert(cmd::Registry& registry) {
+    Command<TimeArgs, TimeResult> c("time.convert", Kind::Query);
+    c.summary = "Convert a seconds, beat, or bar position to all three time domains.";
+    c.tags = {"time"};
+    c.args = schema::object<TimeArgs>("time_convert_args")
+                 .field("seconds", &TimeArgs::seconds, schema::number().min(0))
+                 .field("beat", &TimeArgs::beat, schema::number().min(0))
+                 .field("bar", &TimeArgs::bar,
+                        schema::integer().range(1, std::numeric_limits<int>::max()))
+                 .build();
+    c.result = schema::object<TimeResult>("time_position")
+                   .field("seconds", &TimeResult::seconds)
+                   .field("beat", &TimeResult::beat)
+                   .field("bar", &TimeResult::bar)
+                   .field("beat_in_bar", &TimeResult::beatInBar)
+                   .field("fraction", &TimeResult::fraction)
+                   .build();
+    c.examples = {{"Bar two", j(R"({"bar":2})"),
+                   j(R"({"seconds":2,"beat":4,"bar":2,"beat_in_bar":1,"fraction":0})"), "empty"}};
+    c.run = timeConvert;
+    addChecked(registry, std::move(c));
+}
+
+// Markers and regions have the same commands.
+template <class Object>
+constexpr bool kRegion = std::is_same_v<Object, model::Region>;
+template <class Object>
+std::string rulerCommand(const char* verb) {
+    return std::string(kRegion<Object> ? "region" : "marker") + verb;
+}
+template <class Object>
+constexpr const char* kRulerId = kRegion<Object> ? "rg_1" : "mk_1";
+template <class Object>
+constexpr const char* kRulerFixture = kRegion<Object> ? "song_with_region" : "song_with_marker";
+
+template <class Object>
+void addRulerAdd(cmd::Registry& registry) {
+    Command<RulerArgs, IdResult> c(rulerCommand<Object>(".add"), Kind::Edit);
+    c.summary = kRegion<Object> ? "Add a named region in beats." : "Add a named marker in beats.";
+    c.tags = {"ruler"};
+    c.args = rulerArgsSchema<RulerArgs, kRegion<Object>, false>(
+        rulerCommand<Object>("_add_args").c_str());
+    c.result = idResultSchema();
+    c.examples = {{"Add",
+                   kRegion<Object> ? j(R"({"start":0,"end":4,"name":"Verse"})")
+                                   : j(R"({"pos":4,"name":"Verse"})"),
+                   j(std::string("{\"id\":\"") + kRulerId<Object> + "\"}"), "empty"}};
+    c.run = [](const RulerArgs& a, Context& ctx) -> Result<IdResult> {
+        Object o;
+        if constexpr (kRegion<Object>) {
+            if (!a.start || !a.end || *a.end <= *a.start)
+                return Error("region.range", "end must follow start", "/end",
+                             "give start and end in beats");
+            o.start = *a.start;
+            o.end = *a.end;
+            if (a.section) o.section = *a.section;
+        } else {
+            if (!a.pos)
+                return Error("marker.pos", "marker position is required", "/pos",
+                             "provide pos as a nonnegative position in beats");
+            o.pos = *a.pos;
+        }
+        if (a.name) o.name = *a.name;
+        if (a.color) o.color = *a.color;
+        return IdResult{app(ctx).txn().create(std::move(o)).str()};
+    };
+    addChecked(registry, std::move(c));
+}
+
+template <class Object>
+void addRulerSet(cmd::Registry& registry) {
+    Command<RulerSetArgs, Empty> c(rulerCommand<Object>(".set"), Kind::Edit);
+    c.summary = "Edit a ruler's position, name, or color.";
+    c.tags = {"ruler"};
+    c.args = rulerArgsSchema<RulerSetArgs, kRegion<Object>, true>(
+        rulerCommand<Object>("_set_args").c_str());
+    c.examples = {{"Rename",
+                   j(std::string("{\"id\":\"") + kRulerId<Object> + "\",\"name\":\"Bridge\"}"),
+                   j("{}"), kRulerFixture<Object>}};
+    c.run = [](const RulerSetArgs& a, Context& ctx) -> Result<Empty> {
+        const auto s = app(ctx).view();
+        auto id = existing<Object>(s, a.id, "/id");
+        if (!id) return std::move(id).error();
+        Object o = *model::Traits<Object>::map(s).find(*id);
+        if constexpr (kRegion<Object>) {
+            if (a.start) o.start = *a.start;
+            if (a.end) o.end = *a.end;
+            if (a.section) o.section = *a.section;
+            if (!(o.end > o.start))
+                return Error("region.range", "end must follow start", "/end",
+                             "set end later than start in beats");
+        } else {
+            if (a.pos) o.pos = *a.pos;
+        }
+        if (a.name) o.name = *a.name;
+        if (a.color) o.color = *a.color;
+        app(ctx).txn().put<Object>(*id, std::move(o));
+        return Empty{};
+    };
+    addChecked(registry, std::move(c));
+}
+
+template <class Object>
+void addRulerRemove(cmd::Registry& registry) {
+    Command<RulerRef, Empty> c(rulerCommand<Object>(".remove"), Kind::Edit);
+    c.summary = "Remove a ruler.";
+    c.tags = {"ruler"};
+    c.args = schema::object<RulerRef>("ruler_ref")
+                 .field("id", &RulerRef::id,
+                        idArg(kRegion<Object> ? "rg" : "mk", kRegion<Object> ? "Region" : "Marker"))
+                 .build();
+    c.examples = {{"Remove", j(std::string("{\"id\":\"") + kRulerId<Object> + "\"}"), j("{}"),
+                   kRulerFixture<Object>}};
+    c.run = [](const RulerRef& a, Context& ctx) -> Result<Empty> {
+        auto id = existing<Object>(app(ctx).view(), a.id, "/id");
+        if (!id) return std::move(id).error();
+        app(ctx).txn().remove<Object>(*id);
+        return Empty{};
+    };
+    addChecked(registry, std::move(c));
+}
+
+template <class Object>
+void addRulerList(cmd::Registry& registry) {
+    Command<cmd::NoArgs, RulerList> c(rulerCommand<Object>(".list"), Kind::Query);
+    c.summary = "List rulers in this project.";
+    c.tags = {"ruler"};
+    c.result = rulerListSchema(kRegion<Object>);
+    c.examples = {{"List empty", j("{}"),
+                   kRegion<Object> ? j(R"({"regions":[]})") : j(R"({"markers":[]})"), "empty"}};
+    c.run = [](const cmd::NoArgs&, Context& ctx) -> Result<RulerList> {
+        RulerList out;
+        const auto s = app(ctx).view();
+        for (const auto& e : model::Traits<Object>::map(s)) {
+            RulerEntry row;
+            row.timebase = e.value->timebase;
+            row.id = e.id.str();
+            row.name = e.value->name;
+            row.color = e.value->color;
+            if constexpr (kRegion<Object>) {
+                row.start = e.value->start;
+                row.end = e.value->end;
+                row.section = e.value->section;
+            } else {
+                row.pos = e.value->pos;
+            }
+            out.entries.push_back(std::move(row));
+        }
+        return out;
+    };
+    addChecked(registry, std::move(c));
+}
+
+template <class Object>
+void addRulerCommands(cmd::Registry& registry) {
+    addRulerAdd<Object>(registry);
+    addRulerSet<Object>(registry);
+    addRulerRemove<Object>(registry);
+    addRulerList<Object>(registry);
+}
+
+}  // namespace
+
+void registerRulerCommands(cmd::Registry& registry) {
+    addRulerCommands<model::Marker>(registry);
+    addRulerCommands<model::Region>(registry);
+    addTimeConvert(registry);
+}
+
+}  // namespace supple::engine

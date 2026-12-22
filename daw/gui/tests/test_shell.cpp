@@ -12,9 +12,9 @@
 #include <vector>
 
 #include "app_rig.h"
-#include "browser_drag.h"
-#include "mixer.h"
-#include "param_menu.h"
+#include "mixer/mixer.h"
+#include "panels/browser_drag.h"
+#include "plugins/param_menu.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
@@ -27,7 +27,7 @@
 #include "supple/ui/widgets.h"
 #include "supple/views/launcher.h"
 #include "supple/views/modulation_words.h"
-#include "tap_tempo_button.h"
+#include "transport/tap_tempo_button.h"
 
 using namespace supple;
 using gui::test::App;

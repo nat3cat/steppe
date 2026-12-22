@@ -14,10 +14,10 @@
 #include <supple/base/rt.h>
 #include <supple/engine/realtime.h>
 
-#include "engine_impl.h"
-#include "live_workers.h"
-#include "plan.h"
-#include "recorder.h"
+#include "playback/engine_impl.h"
+#include "playback/plan.h"
+#include "realtime/live_workers.h"
+#include "recording/recorder.h"
 
 namespace supple::engine {
 // A main-thread transport write stalled halfway (preempted after the odd

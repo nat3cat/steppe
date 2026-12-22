@@ -13,8 +13,9 @@
 #include <vector>
 
 #include "app_fixture.h"
-#include "edit_runner.h"
-#include "options.h"
+#include "shell/edit_runner.h"
+#include "shell/options.h"
+#include "shell/ui_persistence.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/json/parse.h"
@@ -23,8 +24,7 @@
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/shortcut.h"
 #include "supple/views/launcher.h"
-#include "transport_bar.h"
-#include "ui_persistence.h"
+#include "transport/transport_bar.h"
 
 using namespace supple;
 using gui::test::ids;

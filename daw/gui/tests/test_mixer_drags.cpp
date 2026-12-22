@@ -10,14 +10,14 @@
 #include <string>
 #include <vector>
 
-#include "app_actions.h"
+#include "arrange/selection_edit.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
-#include "meter_feed.h"
-#include "mixer.h"
+#include "mixer/meter_feed.h"
+#include "mixer/mixer.h"
 #include "mixer_fixture.h"
 #include "product_fixture.h"
-#include "selection_edit.h"
+#include "shell/app_actions.h"
 #include "supple/engine/app.h"
 #include "supple/gui/window.h"
 #include "supple/json/parse.h"
