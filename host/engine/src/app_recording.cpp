@@ -24,6 +24,7 @@
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
 #include "supple/model/numeric.h"
+#include "supple/model/take_copy.h"
 
 namespace supple::engine {
 
@@ -642,7 +643,7 @@ Result<bool> overdubMidi(model::EditTxn& t, const model::Session& s, const Recor
         const auto notCopied = settleCopiedRoutes(t, true);
         RecordedInfo info;
         info.warnings = recordingWarnings(r);
-        for (const RouteNotCopied& d : notCopied) {
+        for (const model::RouteNotCopied& d : notCopied) {
             if (!info.warnings) info.warnings.emplace();
             info.warnings->push_back({"modulation.not_copied", d.message,
                                       "/modulations/" + d.original.str(), "", r.track.str(), "",

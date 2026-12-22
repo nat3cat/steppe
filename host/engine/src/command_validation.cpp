@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 #include "command_validation.h"
 
+#include "supple/model/take_copy.h"
+
 #include <tuple>
 
 namespace supple::engine {
@@ -406,7 +408,7 @@ Status finishEdit(std::string_view name, bool edit, const model::Session& before
     // cut (copy, then remove) warns nothing for it.
     std::vector<model::Id> livesOn;
     if (app.inTransaction()) {
-        for (const RouteNotCopied& d : settleCopiedRoutes(app.txn(), false, &livesOn))
+        for (const model::RouteNotCopied& d : settleCopiedRoutes(app.txn(), false, &livesOn))
             ctx.warn("modulation.not_copied", d.message, "/modulations/" + d.original.str(),
                      std::string(model::reasonWord(d.reason)));
     }

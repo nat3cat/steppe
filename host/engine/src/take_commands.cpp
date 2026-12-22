@@ -32,6 +32,7 @@
 #include "supple/model/numeric.h"
 #include "supple/model/schemas.h"
 #include "supple/model/source_mapping.h"
+#include "supple/model/take_copy.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::engine {

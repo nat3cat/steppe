@@ -9,6 +9,7 @@
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/model/schemas.h"
+#include "supple/model/take_copy.h"
 
 #include <algorithm>
 #include <cmath>

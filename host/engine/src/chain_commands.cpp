@@ -23,6 +23,7 @@
 #include "supple/base/sha256.h"
 #include "supple/engine/app.h"
 #include "supple/model/schemas.h"
+#include "supple/model/take_copy.h"
 #include "supple/product.h"
 
 namespace supple::engine {

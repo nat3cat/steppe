@@ -19,6 +19,7 @@ supple_add_library(model
     src/schemas.cpp
     src/session.cpp
     src/strips.cpp
+    src/take_copy.cpp
     src/take_owner.cpp
     src/versions.cpp
   DEPS supple::core-base supple::core-json supple::core-schema supple::midi supple::harmony supple::timeline supple::sync)

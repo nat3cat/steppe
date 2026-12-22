@@ -16,6 +16,7 @@
 
 #include <supple/base/files.h>
 #include <supple/model/schemas.h>
+#include "supple/model/take_copy.h"
 
 #include "app_rig.h"
 #include "command_validation.h"

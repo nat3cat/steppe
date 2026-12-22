@@ -22,6 +22,7 @@
 #include "supple/model/launcher.h"
 #include "supple/model/numeric.h"
 #include "supple/model/schemas.h"
+#include "supple/model/take_copy.h"
 #include "supple/time/timeline.h"
 
 namespace supple::engine {

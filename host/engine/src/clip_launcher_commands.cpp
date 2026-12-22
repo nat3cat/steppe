@@ -16,6 +16,7 @@
 #include "supple/model/numeric.h"
 #include "supple/model/schemas.h"
 #include "supple/model/take_owner.h"
+#include "supple/model/take_copy.h"
 
 namespace supple::engine {
 

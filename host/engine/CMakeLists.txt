@@ -8,7 +8,6 @@ supple_add_library(engine
     src/app.cpp
     src/app_automation.cpp
     src/app_autosave.cpp
-    src/app_copy.cpp
     src/app_engine.cpp
     src/app_fixtures.cpp
     src/app_library.cpp

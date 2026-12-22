@@ -6,6 +6,7 @@
 #include "clip_launcher.h"
 #include "command_helpers.h"
 #include "supple/model/schemas.h"
+#include "supple/model/take_copy.h"
 #include "supple/time/timeline.h"
 
 namespace supple::engine {
