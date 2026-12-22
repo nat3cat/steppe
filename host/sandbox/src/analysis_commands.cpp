@@ -3,6 +3,7 @@
 // Sandbox analysis commands (sandbox.md §4): analyze, compare, masking,
 // profile.evaluate — over renders (rd_<n>) or audio files.
 #include "analysis_commands.h"
+#include "command_helpers.h"
 #include "optimize_loss.h"
 #include "source_ref.h"
 #include "supple/commands/analysis.h"
@@ -12,15 +13,7 @@
 
 namespace supple::sandbox {
 
-using cmd::Command;
-using cmd::Context;
-using cmd::Exposure;
-using cmd::Kind;
-
 namespace {
-
-json::Value obj(std::string_view text) { return json::parse(text).value(); }
-Session& S(Context& ctx) { return ctx.service<Session>(); }
 
 using analysis_commands::DetailArg;
 using analysis_commands::Loaded;

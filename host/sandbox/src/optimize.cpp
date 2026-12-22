@@ -4,6 +4,7 @@
 // of a semantic plugin instance with CMA-ES against a reference render and/or
 // an analysis profile. Runs as a job on a worker thread that owns a clone of
 // the instance; the best candidate's render joins the session afterwards.
+#include "command_helpers.h"
 #include "optimize_commands.h"
 #include "optimize_loss.h"
 #include "optimize_range.h"
@@ -24,15 +25,7 @@
 
 namespace supple::sandbox {
 
-using cmd::Command;
-using cmd::Context;
-using cmd::Exposure;
-using cmd::Kind;
-
 namespace {
-
-json::Value obj(std::string_view text) { return json::parse(text).value(); }
-Session& S(Context& ctx) { return ctx.service<Session>(); }
 
 constexpr int kMaxParams = 32;
 constexpr double kInf = std::numeric_limits<double>::infinity();

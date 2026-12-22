@@ -11,7 +11,17 @@ supple_add_library(sandbox
     src/analysis_commands.cpp
     src/commands.cpp
     src/optimize.cpp
+    src/param_commands.cpp
+    src/plugin_commands.cpp
+    src/preset_commands.cpp
+    src/render_commands.cpp
+    src/sandbox_host.cpp
     src/session.cpp
+    src/session_commands.cpp
+    src/session_params.cpp
+    src/session_presets.cpp
+    src/session_render.cpp
+    src/session_transactions.cpp
     src/workdir.cpp
   DEPS supple::sandbox-render supple::clap-host supple::audio-file supple::core-json supple::midi
        supple::notation supple::command-bus supple::lua-bus supple::semantic-params-abi
