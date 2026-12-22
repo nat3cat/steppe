@@ -1,461 +1,519 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Batch 1 acceptance: an agent uses the context track and modulation together.
+"""An agent makes a song over MCP, and what is checked is what is heard.
 
-A scripted MCP client drives the engine's stdio MCP server the way an agent does,
-with the dummy audio backend and offline renders only: tracks with stock
-instruments and effects, a drum part and a bass part in notation, a chord
-progression written as a lead sheet (read back, rewritten, undone and redone),
-scale-aware edits on the bass, then modulation (an LFO on an effect parameter, a
-follower ducking the bass from the drums, a random source on a send level, a
-macro), its refusals, and renders that show each modulation in the audio. The
-project is saved and reopened and renders bit-identically.
+A 20-bar lead sheet in A minor, C major, F# minor and A minor is written once. Twelve clips in
+three scenes say how they follow it. The scenes are launched on the dummy backend, captured and
+committed; then laid out as a song, modulated, changed, saved and reopened. The checks read notes
+as they sound, the bass's pitch and the keys' pitch classes in renders, levels, and whether two
+ways to the same music render the same samples. Each command's own rules are tested in
+host/engine/tests; this follows one path through all of them with the real plug-ins.
 
-Nothing here reads a wall clock: the renders are offline and the analysis numbers
-come from the render, so the same project gives the same numbers.
+Nothing is decided by a clock: the live part polls the transport, and a limit only ends a hang.
 
-  mcp_journey.py <engine> <plugin-dir> [--transcript FILE]
+  mcp_journey.py <engine> <stock plug-in folder> <test-fixtures.clap>
 """
-
-import argparse
+from array import array
 import hashlib
-import json
-import tempfile
+import math
 from pathlib import Path
+import re
+import sys
+import tempfile
+import time
 
-from mcp_arrangement import Client
+from mcp_stdio import session
 
-DRUMS = """notation 1
-meter 4/4
-voice drums ch 10 grid s
-1: kick  x...............
-1: hat   ..x...x...x...x.
-2-8 = 1
+STOCK = "com.suppleaudio."
+FIXTURE = STOCK + "test."
+HANG = 600.0  # seconds; below the test's own limit
+BEAT = 60.0 / 160  # seconds
+
+# Four bars each: Verse, Hook, Hook over other chords (Bb and Fm are borrowed), Bridge, and the
+# Verse over an E7 it was not written with.
+LEAD_SHEET = """1: key A minor {Am}:w
+2: {F}:w
+3: {G}:w
+4: {Am}:w
+5: key C major {C}:w
+6: {Am}:w
+7: {F}:w
+8: {G}:w
+9: {C}:w
+10: {Em}:w
+11: {Bb}:w
+12: {Fm}:h {G}:h
+13: key F# minor {F#m}:w
+14: {D}:w
+15: {A}:w
+16: {E}:w
+17: key A minor {Am}:w
+18: {F}:w
+19: {E7}:w
+20: {Am}:w
 """
+SONG = ("Verse", "Hook", "Hook", "Bridge", "Verse")
 
-BASS = """notation 1
-meter 4/4
-voice bass ch 1 vel 100
-1: C2:e E2:e G2:e B1:e C2:e D2:e F#2:e A1:e
-2: C2:q E2:q G2:q B1:q
-3: F2:q A2:q D2:q F2:q
-4: G2:q B2:q D3:q F3:q
-5-8 = 1-4
-"""
-
-KEYS = """notation 1
-meter 4/4
-voice keys ch 1 vel 80 octave 4
-1: {Cm7}:w
-2: {Cm7}:w
-3: {Fm7}:h {Dm7b5}:h
-4: {G7}:w
-5: {Ebmaj7}:w
-6: {Ebmaj7}:w
-7: {Ab}:h {G7}:h
-8: {Cm7}:w
-"""
-
-LEAD_SHEET = """1: key C minor {Cm7}:w
-2: {Cm7}:w
-3: {Fm7}:w
-4: {Fm7}:h {Bb7}:h
-5: {Ebmaj7}:w
-6: {Ebmaj7}:w
-7: {Ab}:h {G7}:h
-8: {Cm7}:w
-"""
-
-REWRITTEN_BARS = "3: {Fm7}:h {Dm7b5}:h\n4: {G7}:w\n"
-
-PLUGIN = "com.suppleaudio."
+NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+QUALITY = {"": (0, 4, 7), "m": (0, 3, 7), "7": (0, 4, 7, 10)}
 
 
-class Journey:
-    def __init__(self, client):
-        self.c = client
-
-    def exec(self, command, args=None, note=""):
-        return self.c.call("exec", {"command": command, "args": args or {}},
-                           note or command)
-
-    def refused(self, command, args, code, note=""):
-        """A call the engine must refuse with this code, a path and a usable hint."""
-        response = self.c.send("tools/call", {"name": "exec", "arguments": {
-            "command": command, "args": args}})["result"]
-        assert response.get("isError"), (command, args, response)
-        error = response["structuredContent"]
-        self.c.transcript.append((note or f"{command} refused", "exec",
-                                  {"command": command, "args": args}, error))
-        assert error["code"] == code, (command, error)
-        assert error["message"] and error["hint"], (command, error)
-        assert "path" in error, (command, error)
-        return error
-
-    def undo(self):
-        return self.exec("history.undo", {}, "Undo the last step.")
-
-    def redo(self):
-        return self.exec("history.redo", {}, "Redo it.")
-
-    def render(self, **extra):
-        args = {"start_beat": 0, "end_beat": 16, "analyze": "full"}
-        args.update(extra)
-        return self.exec("render.mix", args, "Render four bars and read the analysis.")
+def pitch_class(name):
+    return (NAMES.index(name[0]) + name.count("#") - name[1:].count("b")) % 12
 
 
-def momentary(result):
-    """Momentary loudness every 100 ms; the windows before there is sound are null."""
-    series = [v for v in result["analysis"]["loudness"]["momentary_lufs"] if v is not None]
-    return series
+def chord(symbol):
+    """The root's pitch class and all of the chord's."""
+    name, quality = re.fullmatch(r"([A-G][#b]?)(m|7|)", symbol).groups()
+    root = pitch_class(name)
+    return root, {(root + step) % 12 for step in QUALITY[quality]}
 
 
-def digest(result):
-    return hashlib.sha256(Path(result["path"]).read_bytes()).hexdigest()
+def chords(sheet):
+    """Beat -> chord symbol of a lead sheet in 4/4."""
+    found = {}
+    for line in sheet.splitlines():
+        beat = (int(line.split(":")[0]) - 1) * 4
+        for symbol, length in re.findall(r"\{([^}]*)\}:([wh])", line):
+            found[beat] = symbol
+            beat += 4 if length == "w" else 2
+    return found
 
 
-def build(j):
-    for name, kind in (("Drums", "channel"), ("Bass", "channel"), ("Keys", "channel"),
-                       ("Verb", "buss")):
-        j.exec("track.add", {"name": name, "type": kind}, f"Add the {name} track.")
-    for track, plugin in (("tr_1", "drumlin"), ("tr_2", "marram"), ("tr_3", "marram"),
-                          ("tr_3", "gain"), ("tr_4", "ghyll")):
-        j.exec("fx.add", {"track": track, "plugin": PLUGIN + plugin})
-    j.exec("item.add", {"track": "tr_1", "bar": 1, "notation": DRUMS}, "Drums, eight bars.")
-    j.exec("item.add", {"track": "tr_2", "bar": 1, "notation": BASS}, "A bass line.")
-    j.exec("item.add", {"track": "tr_3", "bar": 1, "notation": KEYS}, "Chords on the keys.")
-    j.exec("route.add", {"from": "tr_3", "to": "tr_4"}, "Send the keys to the reverb buss.")
-    described = j.exec("session.describe")["text"]
-    for name in ("Drums", "Bass", "Keys", "Verb"):
-        assert name in described, described
+# --- the parts --------------------------------------------------------------------------------
+
+def part(voice, bars):
+    lines = [f"{number}: {bar}" for number, bar in enumerate(bars, 1)]
+    return "\n".join(["notation 1", "meter 4/4", f"voice {voice}", *lines]) + "\n"
 
 
-def context(j):
-    written = j.exec("context.write", {"text": LEAD_SHEET}, "Eight bars of chords in C minor.")
-    assert (written["added"], written["removed"], written["unchanged"]) == (11, 0, 0), written
-    first = j.exec("context.get", {"from": 0, "to": 32}, "Read the lead sheet back.")
+def drums(kick, snare, hat):
+    return part("drums ch 10 grid s", [f"kick  {kick}\n1: snare {snare}\n1: hat   {hat}"]) + "2-4 = 1\n"
+
+
+def bass(*roots):
+    return part("bass ch 1 vel 100", [f"{r}:e {r}:e r:e {r}:e {r}:e r:e {r}:e {r}:e" for r in roots])
+
+
+def keys(*symbols):
+    return part("keys ch 1 vel 80 octave 4", ["{%s}:w" % symbol for symbol in symbols])
+
+
+VERSE_LEAD = part("lead ch 1 vel 90 octave 5",
+                  ["E5:q C5:q D5:q E5:q", "F5:q A5:q C6:q A5:q", "D5:q B4:q G4:q B4:q", "A4:h r:h"])
+HOOK_LEAD = part("lead ch 1 vel 90 octave 5",
+                 ["G5:q E5:q C5:q E5:q", "A5:q E5:q C5:q E5:q", "C6:q A5:q F5:q A5:q", "G5:h D5:h"])
+# Scene -> the bar it is written against, then a clip for each track and how it follows. The
+# Bridge's lead is the Verse's, in the wrong key on purpose and told to stay as it is.
+SCENES = {
+    "Verse": (1, {"Drums": (drums("x...x...x...x...", "....x.......x...", "x.x.x.x.x.x.x.x."), "none"),
+                  "Bass": (bass("A1", "F1", "G1", "A1"), "chords"),
+                  "Keys": (keys("Am", "F", "G", "Am"), "chords"),
+                  "Lead": (VERSE_LEAD, "key")}),
+    "Hook": (5, {"Drums": (drums("x..xx...x..xx...", "....x.......x..x", "xxxxxxxxxxxxxxxx"), "none"),
+                 "Bass": (bass("C2", "A1", "F1", "G1"), "chords"),
+                 "Keys": (keys("C", "Am", "F", "G"), "chords"),
+                 "Lead": (HOOK_LEAD, "key")}),
+    "Bridge": (13, {"Drums": (drums("x.......x.......", "........x.......", "..x...x...x...x."), "none"),
+                    "Bass": (bass("F#1", "D1", "A1", "E1"), "chords"),
+                    "Keys": (keys("F#m", "D", "A", "E"), "chords"),
+                    "Lead": (VERSE_LEAD, "none")}),
+}
+TRACKS = {  # track -> its plug-in, patch and level
+    "Drums": ("drumlin", {}, -8),
+    "Bass": ("marram", {"osc1.wave": "saw", "filter1.type": "ladder", "filter1.cutoff": "350 Hz",
+                        "amp.attack": "5 ms", "amp.release": "120 ms"}, -6),
+    "Keys": ("marram", {"osc1.wave": "saw", "filter1.type": "ladder", "filter1.cutoff": "900 Hz",
+                        "amp.attack": "20 ms", "amp.release": "300 ms"}, -11),
+    "Lead": ("marram", {"osc1.wave": "square", "filter1.type": "svf", "filter1.cutoff": "2.5 kHz",
+                        "amp.attack": "5 ms", "amp.release": "150 ms"}, -12),
+}
+
+
+# --- listening --------------------------------------------------------------------------------
+
+class Audio:
+    """A rendered 32-bit float WAV."""
+
+    def __init__(self, path):
+        data = Path(path).read_bytes()
+        assert data[:4] == b"RIFF" and data[8:16] == b"WAVEfmt " and data[20] == 3, "32-bit float"
+        self.channels, self.rate = data[22], int.from_bytes(data[24:28], "little")
+        start = data.index(b"data", 36) + 8
+        size = int.from_bytes(data[start - 4:start], "little")
+        self.values = array("f", data[start:start + size])
+        if sys.byteorder == "big":
+            self.values.byteswap()
+
+    def beats(self, start, end):
+        first, last = (round(beat * BEAT * self.rate) * self.channels for beat in (start, end))
+        assert first < last <= len(self.values), (start, end, len(self.values))
+        return self.values[first:last]
+
+    def level(self, start, end):
+        """dB."""
+        values = self.beats(start, end)
+        return 10 * math.log10(sum(v * v for v in values) / len(values) + 1e-18)
+
+    def pitch_classes(self, start, end):
+        """The three strongest, from a Goertzel filter on each semitone from A3 to B5."""
+        mono = self.beats(start, end)[::self.channels]
+        low = [sum(mono[i:i + 8]) for i in range(0, len(mono) - 7, 8)]
+        window = [v * math.sin(math.pi * i / len(low)) ** 2 for i, v in enumerate(low)]
+        energy = [0.0] * 12
+        for note in range(57, 84):
+            turn = 2 * math.cos(2 * math.pi * 440 * 2 ** ((note - 69) / 12) * 8 / self.rate)
+            a = b = 0.0
+            for value in window:
+                a, b = value + turn * a - b, a
+            energy[note % 12] += a * a + b * b - turn * a * b
+        return set(sorted(range(12), key=lambda p: -energy[p])[:3])
+
+
+def difference(a, b, spans):
+    """The largest difference between two renders inside spans of beats."""
+    return max(abs(x - y) for span in spans for x, y in zip(a.beats(*span), b.beats(*span)))
+
+
+class Song:
+    """The project under way: its connection and the ids the commands answered."""
+
+    def __init__(self, mcp):
+        self.mcp, self.do = mcp, mcp.exec
+        self.track, self.fx, self.scene, self.clip = {}, {}, {}, {}
+        self.chords = chords(LEAD_SHEET)
+
+    def described(self):
+        return self.do("session.describe")["text"]
+
+    def undo_to(self, text):
+        for _ in range(20):
+            if self.described() == text:
+                return
+            self.do("history.undo")
+        raise AssertionError("undo never reached the earlier session")
+
+    def mix(self, bars):
+        path = self.do("render.mix", {"start_beat": 0, "end_beat": 4 * bars})["path"]
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    def stems(self, end, *names):
+        files = self.do("render.stems", {"tracks": [self.track[n] for n in names], "start_beat": 0,
+                                         "end_beat": end, "bounds": "custom"})["files"]
+        assert len(files) == len(names), files
+        return {name: Audio(next(f["path"] for f in files if f["path"].endswith(f"-{name}.wav")))
+                for name in names}
+
+    def written(self, item):
+        return [(n["start"], n["pitch"]) for n in self.do("midi.notes", {"item": item})["notes"]]
+
+    def sounding(self, item, start):
+        """(beat of the song, pitch class) of an item that starts at beat `start`, as it plays."""
+        notes = self.do("midi.notes", {"item": item, "sounding": True})["notes"]
+        return [(start + n["start"], n["sounds"] % 12) for n in notes]
+
+    def held(self, beat):
+        return self.chords[max(b for b in self.chords if b <= beat)]
+
+    def check_notes(self, bass_item, keys_item, start):
+        """Four bars of bass on the roots and keys on the chords of the lead sheet."""
+        for beat, pitch in self.sounding(bass_item, start):
+            assert pitch == chord(self.held(beat))[0], ("bass", beat, NAMES[pitch], self.held(beat))
+        struck = {}
+        for beat, pitch in self.sounding(keys_item, start):
+            struck.setdefault(beat, set()).add(pitch)
+        assert len(struck) == 4, struck
+        for beat, pitches in struck.items():
+            tones = chord(self.held(beat))[1]
+            assert pitches <= tones and len(pitches) >= 3, ("keys", beat, pitches, self.held(beat))
+
+    def check_heard(self, bars):
+        """The same from the audio: the bass's pitch, and what the keys' stem holds."""
+        stem = self.stems(4 * max(bars), "Keys")["Keys"]
+        for bar in bars:
+            start = 4 * (bar - 1)
+            root, tones = chord(self.held(start))
+            end = min([b for b in self.chords if b > start] + [start + 4])
+            note = self.do("analyze.track", {"track": self.track["Bass"], "start_beat": start + 0.5,
+                                             "end_beat": end - 0.5})["harmonic"]["note"]
+            assert pitch_class(re.match("[A-G]#?", note)[0]) == root, (bar, note, self.held(start))
+            top = stem.pitch_classes(start + 0.4, end - 0.4)
+            assert top <= tones, (bar, sorted(NAMES[p] for p in top), self.held(start))
+
+
+# --- the steps --------------------------------------------------------------------------------
+
+def build(song):
+    steps = [{"command": "tempo.set", "args": {"points": [{"beat": 0, "bpm": 160}]}}]
+    for name, (plugin, params, volume) in TRACKS.items():
+        track = "${%s.track}" % name
+        steps += [{"command": "track.add", "args": {"name": name}, "as": name},
+                  {"command": "track.set", "args": {"track": track, "volume_db": volume}},
+                  {"command": "fx.add", "as": name + "_fx", "args": {
+                      "track": track, "plugin": STOCK + plugin, "patch": {"params": params}}}]
+    steps += [{"command": "track.add", "args": {"name": "Verb", "type": "buss"}, "as": "Verb"},
+              {"command": "fx.add", "args": {"track": "${Verb.track}", "plugin": STOCK + "ghyll"}},
+              {"command": "route.add", "args": {"from": "${Keys.track}", "to": "${Verb.track}"}},
+              # One gain whose parameters have names only, as most third-party plug-ins', and one
+              # with semantic keys.
+              {"command": "fx.add", "as": "plain", "args": {
+                  "track": "${Keys.track}", "plugin": FIXTURE + "raw-gain"}},
+              {"command": "fx.add", "as": "keyed", "args": {
+                  "track": "${Lead.track}", "plugin": FIXTURE + "gain"}}]
+    answers = song.do("batch", {"label": "Set up the band", "steps": steps})["results"]
+    made = {step.get("as"): answer for step, answer in zip(steps, answers)}
+    song.track = {name: made[name]["track"] for name in (*TRACKS, "Verb")}
+    song.fx = {name: made[name]["fx"] for name in ("plain", "keyed")}
+    assert (made["plain"]["semantic"], made["keyed"]["semantic"]) == (False, True), made
+    text = song.described()
+    assert all(name in text for name in song.track), text
+
+
+def write_harmony(song):
+    read = {"from": 0, "to": 80}
+    added = song.do("context.write", {"text": LEAD_SHEET})
+    assert (added["added"], added["removed"]) == (25, 0), added  # 21 chords, 4 keys
+    first = song.do("context.get", read)
     assert first["text"] == LEAD_SHEET, first["text"]
-    at = j.exec("context.at", {"bar": 3}, "What holds at bar 3?")
-    assert (at["key"]["tonic"], at["key"]["scale"], at["chord"]["symbol"]) == (
-        "C", "minor", "Fm7"), at
-
-    second = j.exec("context.write", {"text": REWRITTEN_BARS}, "Rewrite bars 3 and 4 only.")
-    assert (second["added"], second["replaced"], second["removed"], second["unchanged"]) == (
-        1, 1, 1, 1), second
-    changed = j.exec("context.get", {"from": 0, "to": 32}, "Read it again.")
-    assert "3: {Fm7}:h {Dm7b5}:h\n4: {G7}:w" in changed["text"], changed["text"]
-    # Bars 1-2 and 5-8 are untouched, with the ids they had.
-    assert [p["id"] for p in changed["points"] if p["bar"] in (1, 2, 5, 6, 7, 8)] == [
-        p["id"] for p in first["points"] if p["bar"] in (1, 2, 5, 6, 7, 8)]
-
-    j.undo()
-    assert j.exec("context.get", {"from": 0, "to": 32})["points"] == first["points"], \
-        "undo restores the first lead sheet exactly"
-    j.redo()
-    assert j.exec("context.get", {"from": 0, "to": 32})["points"] == changed["points"], \
-        "redo restores the rewrite exactly"
-    assert "C minor" in j.exec("session.describe")["text"]
-    return changed
+    at = song.do("context.at", {"at": 46})
+    assert (at["key"]["tonic"], at["key"]["scale"], at["chord"]["symbol"]) == ("C", "major", "G"), at
+    # Writing two bars again leaves the others alone, down to their ids.
+    song.do("context.write", {"text": "3: {Dm}:w\n4: {E7}:w\n"})
+    second = song.do("context.get", read)
+    assert "3: {Dm}:w\n4: {E7}:w\n5:" in second["text"], second["text"]
+    others = [[p["id"] for p in answer["points"] if p["bar"] not in (3, 4)] for answer in (first, second)]
+    assert others[0] == others[1], others
+    song.do("history.undo")
+    assert song.do("context.get", read)["points"] == first["points"], "undo restores the lead sheet"
 
 
-def spelling(j):
-    """Notes are spelled by the key and the chord at each note's start."""
-    j.exec("midi.write", {"item": "it_2", "notation": "voice bass; 1: F#2:q D#2:q A#1:q G#2:q"},
-           "Write sharps.")
-    flat = j.exec("midi.get", {"item": "it_2"}, "In C minor they read back as flats.")["text"]
-    assert "Gb2:q Eb2:q Bb1:q Ab2:q" in flat and "#" not in flat, flat
-    j.exec("key.set", {"at": 0, "tonic": "D", "scale": "major"}, "Change to D major.")
-    sharp = j.exec("midi.get", {"item": "it_2"}, "In D major, the same notes are sharps.")["text"]
-    # The key is D major, but the chord holding under the item is Cm: its third reads Eb, the
-    # flat seventh and flat sixth read Bb and Ab (ADR-0100), and F#, a note of D major, stays F#.
-    assert "1: F#2:q Eb2:q Bb1:q Ab2:q" in sharp, sharp
-    j.undo()  # the key
-    j.undo()  # the sharps: back to the bass line
-    assert "Gb2" in j.exec("midi.get", {"item": "it_2"})["text"]
+def write_scenes(song):
+    for name, (bar, clips) in SCENES.items():
+        song.scene[name] = song.do("scene.add", {"name": name})["id"]
+        for track, (notation, follow) in clips.items():
+            context = {"context_at": {"bar": bar}}
+            if (name, track) == ("Bridge", "Lead"):
+                context = {"context": "1: key A minor ~:w\n2: ~:w\n3: ~:w\n4: ~:w\n"}
+            made = song.do("clip.add", {"track": song.track[track], "scene": song.scene[name],
+                                        "notation": notation, "name": f"{name} {track}",
+                                        "follow": follow, **context})
+            assert made["length"] == 16.0, made
+            song.clip[name, track] = made["clip"]
+    verse = song.do("midi.get", {"item": song.clip["Verse", "Keys"]})
+    assert verse["context"]["text"] == "".join(LEAD_SHEET.splitlines(True)[:4]), verse
+    assert verse["follow"] == "chords" and "[A4 C5 E5]:w" in verse["text"], verse
 
 
-def scale_edits(j):
-    j.exec("midi.write", {"item": "it_2", "notation": BASS}, "The bass line again.")
-    original = j.exec("midi.get", {"item": "it_2"})["text"]
-    j.exec("midi.edit", {"item": "it_2", "ops": [{"op": "snap_to_scale", "mode": "nearest"}]},
-           "Snap the bass to C minor.")
-    snapped = j.exec("midi.get", {"item": "it_2"})["text"]
-    assert "1: C2:e Eb2:e G2:e Bb1:e C2:e D2:e F2:e Ab1:e" in snapped, snapped
-    j.undo()
-    j.exec("midi.edit", {"item": "it_2", "ops": [{"op": "fit_to_chord"}]},
-           "Fit every note to the chord at its beat.")
-    fitted = j.exec("midi.get", {"item": "it_2"})["text"]
-    # Bar 3 has Fm7 then Dm7b5; bar 4 is G7; bars 5-8 follow the chords of bars 5-8.
-    assert "3: F2:q Ab2:q D2:q F2:q" in fitted, fitted
-    assert "8: G2:q Bb2:q Eb3:q Eb3:q" in fitted, fitted
-    j.undo()
-    j.exec("midi.edit", {"item": "it_2", "ops": [
-        {"op": "transpose_degrees", "notes": [0, 1, 2], "degrees": 2}]},
-        "Move the first three notes up a third, by the key.")
-    third = j.exec("midi.get", {"item": "it_2"})["text"]
-    assert "1: Eb2:e G2:e Bb2:e B1:e" in third, third
-    j.undo()
-    assert j.exec("midi.get", {"item": "it_2"})["text"] == original, "undo restores the line"
-
-    # A looped item sounds the same notes over different chords: refused with a way out.
-    j.exec("item.set", {"item": "it_2", "loop": True, "length": 64}, "Loop the bass item.")
-    error = j.refused("midi.edit", {"item": "it_2", "ops": [{"op": "fit_to_chord"}]},
-                      "midi.context_varies", "A loop plays one note over two chords.")
-    assert "chord" in error["hint"], error
-    j.exec("midi.edit", {"item": "it_2", "ops": [{"op": "fit_to_chord", "chord": "Cm7"}]},
-           "Name the chord, and it goes through.")
-    j.undo()
-    j.undo()  # the loop
-    j.refused("midi.edit", {"item": "it_2", "ops": [{"op": "snap_to_scale", "key": "C nope"}]},
-              "scale.unknown", "A key it cannot read.")
+def modulate(song):
+    """An LFO, a macro and a follower; a target is found by name, id or key alike."""
+    plain, keyed = song.fx["plain"], song.fx["keyed"]
+    lfo = song.do("modulate", {"target": {"fx": plain, "param": "Gain"}, "source": "lfo", "depth": 0.5})
+    macro = song.do("modulate", {"target": {"fx": keyed, "param": "gain"}, "source": "macro", "depth": 0.5})
+    duck = song.do("modulate", {"target": {"track": song.track["Bass"], "param": "volume"}, "depth": -24,
+                                "source": "follower", "from": song.track["Drums"]})
+    for made, spelled in ((lfo, "0"), (lfo, "gain"), (macro, "0"), (macro, "Gain")):
+        fx = plain if made is lfo else keyed
+        again = song.do("modulate", {"target": {"fx": fx, "param": spelled}, "source": "lfo"})
+        assert again["param"] == made["param"], (made, again)
+        if made is lfo:  # two LFOs on one parameter: allowed, and the answer names the first
+            assert any(lfo["modulation"] in w["message"] for w in again["warnings"]), again
+        song.do("modulation.remove", {"modulation": again["modulation"]})
+    assert (lfo["param"], macro["param"]) == ("0", "gain"), "the id where there is no key"
+    for target, code in (({"fx": plain, "param": "1"}, "modulation.target"),  # stepped
+                         ({"fx": keyed, "param": "nope"}, "modulation.target"),
+                         ({"track": song.track["Bass"], "param": "mute"}, "modulation.target")):
+        song.mcp.refused("modulate", {"target": target, "source": "lfo"}, code)
+    song.mcp.refused("modulate", {"target": {"track": song.track["Bass"], "param": "volume"},
+                                  "source": "follower", "from": song.track["Bass"]}, "modulation.cycle")
+    song.do("module.set", {"module": lfo["module"],
+                           "params": {"sync": True, "division": "d1_1", "shape": "sine"}})
+    song.do("module.set", {"module": macro["module"], "params": {macro["knob"]: "60 %"}})
+    song.do("module.set", {"module": duck["module"], "params": {"gain": 24}})
+    routes = song.do("modulation.list")["modulations"]
+    assert [r["modulation"] for r in routes] == [m["modulation"] for m in (lfo, macro, duck)], routes
+    assert all(r["fed_by"] and not r.get("inert") for r in routes), routes
+    return [r["modulation"] for r in routes]
 
 
-def modulate(j):
-    lfo = j.exec("modulate", {"target": {"fx": "fx_4", "param": "gain"}, "source": "lfo",
-                              "depth": 0.25}, "An LFO on the Gain plug-in's gain.")
-    duck = j.exec("modulate", {"target": {"track": "tr_2", "param": "volume"},
-                               "source": "follower", "from": "tr_1", "depth": -24},
-                  "Duck the bass from the drums.")
-    # An acoustic kit plays well under full scale, and its hi-hat sounds between
-    # the kicks: turned up and slower to rise, the follower answers the kicks.
-    j.exec("module.set", {"module": duck["module"],
-                          "params": {"gain": 24, "attack": 50, "release": 80}},
-           "Turn the follower up, and let the short hi-hat strokes pass under it.")
-    rand = j.exec("modulate", {"target": {"route": "sd_1", "param": "volume"},
-                               "source": "random", "depth": -12},
-                  "A random source on the keys' send to the reverb.")
-    macro = j.exec("modulate", {"target": {"fx": "fx_4", "param": "gain"},
-                                "source": "macro", "depth": 0.1}, "A macro on the same gain.")
-    listed = j.exec("modulation.list")["modulations"]
-    assert [m["modulation"] for m in listed] == [lfo["modulation"], duck["modulation"],
-                                                 rand["modulation"], macro["modulation"]]
-    assert [m["depth"] for m in listed] == [0.25, -24.0, -12.0, 0.1], listed
-
-    # What feeds a route, and a route whose Mod Out input nothing feeds is inert.
-    assert listed[0]["fed_by"][0]["type"].endswith("lfo"), listed[0]
-    unfed = j.exec("modulation.add", {"source": {"module": duck["mod_out"], "input": "in_9"},
-                                      "target": {"fx": "fx_4", "param": "gain"}, "depth": 0.1},
-                   "A route from an input nothing is cabled into.")
-    row = next(m for m in j.exec("modulation.list")["modulations"]
-               if m["modulation"] == unfed["modulation"])
-    assert row["fed_by"] == [] and row["inert"] == "source", row
-    j.exec("modulation.remove", {"modulation": unfed["modulation"]}, "Take it out again.")
-
-    # Drumlin's kick tune is not modulatable, but it is automatable and
-    # continuous: a route reaches it through its envelope (ADR-0096 M4), which
-    # modulate adds first, in the same undo step.
-    tune = j.exec("modulate", {"target": {"fx": "fx_1", "param": "kick_tune"},
-                               "source": "lfo"}, "Drumlin's kick tune, through its envelope.")
-    row = next(m for m in j.exec("modulation.list")["modulations"]
-               if m["modulation"] == tune["modulation"])
-    assert "inert" not in row, row
-    envelopes = j.exec("env.list")["envelopes"]
-    assert any(e["target"] == "fx_1" and e["param"] == "kick_tune" and e["active"]
-               for e in envelopes), envelopes
-    j.undo()
-    assert tune["modulation"] not in [m["modulation"]
-                                      for m in j.exec("modulation.list")["modulations"]]
-
-    # Refusals, each with a code, a path and a hint.
-    error = j.refused("modulate", {"target": {"fx": "fx_1", "param": "kick_pitch"},
-                                   "source": "lfo"}, "modulation.target",
-                      "A name Drumlin does not have: its hint says what an envelope reaches, "
-                      "counted, not named.")
-    # The next step without a wall of names: Drumlin has 61 parameters, and
-    # the hint names the one that is modulatable by itself.
-    assert "envelope" in error["hint"] and "fx.describe" in error["hint"], error
-    assert "kick_tune" not in error["hint"] and len(error["hint"]) < 260, error
-    error = j.refused("modulate", {"target": {"fx": "fx_4", "param": "nope"}, "source": "lfo"},
-                      "modulation.target", "A name Gain does not have: its hint lists "
-                      "what it takes.")
-    assert "gain" in error["hint"], error
-    j.refused("modulate", {"target": {"track": "tr_2", "param": "mute"}, "source": "lfo"},
-              "modulation.target", "A switch cannot be modulated.")
-    j.refused("modulate", {"target": {"track": "tr_2", "param": "volume"}, "source": "lfo",
-                           "depth": 100}, "modulation.depth", "A depth out of range.")
-    j.refused("modulate", {"target": {"track": "tr_2", "param": "volume"},
-                           "source": "follower", "from": "tr_2"},
-              "modulation.cycle", "A real cycle: the bass following itself.")
-    j.refused("modulate", {"target": {"fx": "fx_4", "param": "gain"}, "source": "follower"},
-              "command.invalid_args", "A follower without a track to follow.")
-    return lfo, duck, rand, macro
+def poll(what, condition):
+    end = time.monotonic() + HANG
+    while not condition():
+        assert time.monotonic() < end, f"never saw: {what}"
+        time.sleep(0.02)
 
 
-def edit_routes(j, macro):
-    """Change a depth, disable a route, remove one."""
-    j.exec("modulation.set", {"modulation": macro, "depth": 0.2},
-           "Change a depth.")
-    j.exec("modulation.set", {"modulation": macro, "enabled": False},
-           "Disable one.")
-    states = {m["modulation"]: m for m in j.exec("modulation.list")["modulations"]}
-    assert states[macro]["depth"] == 0.2
-    assert states[macro]["enabled"] is False
-    j.exec("modulation.remove", {"modulation": macro}, "Remove it.")
-    assert macro not in [
-        m["modulation"] for m in j.exec("modulation.list")["modulations"]]
+def launch(song, name):
+    """A launch is refused while the transport is still moving, and says to try again."""
+    answers = []
+
+    def launched():
+        result = song.mcp.tool("exec", {"command": "launch.scene", "args": {"scene": song.scene[name]}},
+                               refused=None)
+        answers.append(result["structuredContent"])
+        assert not result.get("isError") or answers[-1]["code"] == "launch.later", answers[-1]
+        return not result.get("isError")
+
+    poll(f"{name} is launched", launched)
+    return answers[-1]["beat"]
 
 
-def only(j, active, every):
-    """Enable exactly the routes in `active` among `every`."""
-    for route in every:
-        j.exec("modulation.set", {"modulation": route, "enabled": route in active})
+def states(song):
+    return [row["plays"] for row in song.do("launch.state")["tracks"]]
 
 
-def swing(series):
-    return max(series) - min(series)
+def beat(song):
+    return song.do("transport.get")["beat"]
 
 
-def crossings(series):
-    mean = sum(series) / len(series)
-    signs = [v > mean for v in series]
-    return sum(1 for a, b in zip(signs, signs[1:]) if a != b)
+def play_live(song):
+    """Under a master playrate a launch still lands on a bar line."""
+    song.do("engine.start", {"backend": "dummy"})
+    song.do("transport.playrate.set", {"rate": 1.25})
+    song.do("transport.play")
+    poll("the transport runs", lambda: beat(song) > 0.5)
+    at = launch(song, "Verse")
+    assert at > 0 and at % 4 == 0, at
+    poll("the Verse plays", lambda: states(song) == ["clip"] * 4)
+    song.do("launch.stop")
+    poll("the clips stop", lambda: states(song) == ["stopped"] * 4)
+    song.do("transport.playrate.set", {"rate": 1.0})
+    poll("the rate returns to 1", lambda: abs(
+        song.do("transport.playrate.get")["effective_rate"] - 1) < 1e-4)
+    song.do("launch.arrangement")
+    poll("the arrangement again", lambda: states(song) == ["arrangement"] * 4)
+    song.do("transport.stop")
 
 
-def measure(j, lfo_made, duck_made, rand_made, macro_made):
-    lfo, duck, rand, macro = (m["modulation"] for m in (lfo_made, duck_made, rand_made, macro_made))
-    every = [lfo, duck, rand, macro]
-    # The follower hears the drums before their fader, so they can be pulled out of the mix.
-    j.exec("route.set", {"route": duck_made["send"], "tap": "pre_fader"}, "The follower hears the drums "
-           "before the fader.")
-    j.exec("track.set", {"track": "tr_1", "volume_db": -80}, "Take the drums out of the mix.")
+def perform(song):
+    """Three scenes launched, captured and committed. How late each launch lands depends on the
+    machine, so every expectation comes from the beats in the answers."""
+    before = song.described()
+    song.do("launch.capture", {"on": True})
+    beats = []
+    for name in SCENES:
+        beats.append(launch(song, name))
+        poll(f"a bar of {name}", lambda: beat(song) >= beats[-1] + 4.5)
+    end = song.do("launch.capture", {"on": False})["to"]
+    assert beats[0] == 0 and beats == sorted(set(beats)) and all(b % 4 == 0 for b in beats), beats
+    # A renderer starved on a busy machine leaves a gap in what was heard, and the capture says so.
+    plan = song.do("render.dry-run", {"performance": "captured"})
+    assert plan["as_heard"] or plan["not_heard_because"] == ["dropout"], plan
+    song.do("launch.arrangement")
+    poll("the arrangement again", lambda: states(song) == ["arrangement"] * 4)
+    song.do("transport.stop")
 
-    # The LFO: only the keys play; 0.5 Hz, so two cycles in four seconds.
-    j.exec("track.set", {"track": "tr_2", "mute": True})
-    j.exec("module.set", {"module": lfo_made["module"], "params": {"rate": 0.5, "shape": "sine"}},
-           "Slow the LFO to 0.5 Hz.")
-    only(j, [], every)
-    flat = j.render()
-    only(j, [lfo], every)
-    waved = j.render()
-    # The level difference with and without the LFO swings by its depth, four times in the
-    # eight seconds (0.5 Hz).
-    wave = [a - b for a, b in zip(momentary(waved), momentary(flat))]
-    assert swing(wave) > 8.0, wave
-    assert 6 <= crossings(wave) <= 10, ("four LFO cycles in eight seconds", wave)
-
-    # Random steps on the send level: the reverb's share moves from step to step.
-    only(j, [rand], every)
-    stepped = j.render()
-    steps = [a - b for a, b in zip(momentary(stepped), momentary(flat))]
-    assert max(abs(v) for v in steps) > 0.5, steps
-    # The macro is a knob at 0 until moved; at 100 % it adds its depth of the gain's range.
-    j.exec("module.set", {"module": macro_made["module"], "params": {"macro_1": 100}},
-           "Turn the macro all the way up.")
-    only(j, [macro], every)
-    raised = j.render()
-    lift = [a - b for a, b in zip(momentary(raised), momentary(flat))]
-    assert all(5.0 < v < 8.0 for v in lift), lift  # 0.1 of a 64 dB range
-
-    # The follower: only the bass plays, ducked by the hidden drums at each kick.
-    j.exec("track.set", {"track": "tr_2", "mute": False})
-    j.exec("track.set", {"track": "tr_3", "mute": True})
-    only(j, [], every)
-    steady = j.render()
-    only(j, [duck], every)
-    ducked = j.render()
-    dip = [a - b for a, b in zip(momentary(steady), momentary(ducked))]
-    # The level falls on each kick (one a bar, four in the eight seconds) and comes back.
-    assert max(dip) > 2.5 and min(dip) < 0.5, dip
-    assert dip_count(dip) == 4, dip
-    j.exec("track.set", {"track": "tr_3", "mute": False})
-    return flat, waved
+    committed = song.do("launch.commit")
+    assert [(s["scene"], s["start"]) for s in committed["sections"]] == [
+        (song.scene[name], start) for name, start in zip(SCENES, beats)], committed
+    assert len(committed["items"]) == 12 and committed["to"] == end, committed
+    after = song.described()
+    last = beats[2] + 4
+    played = song.stems(last, *TRACKS)
+    song.do("history.undo")
+    assert song.described() == before, "one undo step"
+    song.do("history.redo")
+    assert song.described() == after
+    song.do("history.undo")
+    # The same scenes laid out for as many bars are the same samples, away from the short fades
+    # at each launch.
+    bars = [int(b - a) // 4 for a, b in zip(beats, beats[1:])] + [1]
+    song.do("arrangement.build", {"sequence": [{"scene": song.scene[name], "bars": count}
+                                               for name, count in zip(SCENES, bars)]})
+    laid = song.stems(last, *TRACKS)
+    spans = [(a + 0.1, b - 0.1) for a, b in zip(beats, beats[1:] + [last])]
+    for name in TRACKS:
+        worst = difference(played[name], laid[name], spans)
+        assert worst < 1e-6, (name, worst)
+    song.undo_to(before)
 
 
-def stem_series(j, name):
-    """The momentary loudness of one track's stem, from a stems render of the first 16 beats."""
-    files = j.exec("render.stems", {"start_beat": 0, "end_beat": 16},
-                   "Render the stems.")["files"]
-    stem = next(f for f in files if f["path"].endswith(f"-{name}.wav"))
-    report = j.exec("analyze.render", {"render": stem["render"], "detail": "full"},
-                    f"Read the {name} stem's loudness over time.")
-    return [v for v in report["loudness"]["momentary_lufs"] if v is not None]
+def arrange(song):
+    """The song from its scenes: every part is in the harmony under it, by notes and by ear."""
+    built = song.do("arrangement.build", {"sequence": [{"scene": song.scene[name], "bars": 4}
+                                                       for name in SONG]})
+    track = {id: name for name, id in song.track.items()}
+    sections = [{track[row["track"]]: row for row in segment["items"]} for segment in built["segments"]]
+    warned = [(w["code"], w["path"]) for w in built["warnings"]]
+    assert warned == [("context.mismatch", "/sequence/3/scene")], "only the lead in the wrong key"
+    assert "A minor" in built["warnings"][0]["message"] and "F# minor" in built["warnings"][0]["message"]
+    for index, items in enumerate(sections):
+        song.check_notes(items["Bass"]["item"], items["Keys"]["item"], 16 * index)
+        assert items["Drums"]["followed"] == {"mode": "none"}, items["Drums"]
+    song.check_heard(range(1, 21))
+    return built, sections
 
 
-def stems(j, lfo, duck, rand):
-    """A stem or a track analysis keeps what modulates the track (with the drums back in the mix)."""
-    every = [lfo, duck, rand]
-    j.exec("track.set", {"track": "tr_1", "volume_db": 0}, "Put the drums back in the mix.")
-    only(j, [lfo, duck, rand], every)
-    tap = j.exec("analyze.track", {"track": "tr_3", "start_beat": 0, "end_beat": 8},
-                 "Analyze the modulated Keys track.")
-    assert tap["loudness"]["integrated_lufs"] is not None, tap
-
-    # The Bass stem, ducked by the audible drums: it falls at each of the four kicks.
-    only(j, [], every)
-    steady = stem_series(j, "Bass")
-    only(j, [duck], every)
-    ducked = stem_series(j, "Bass")
-    dip = [a - b for a, b in zip(steady, ducked)]
-    assert dip_count(dip) == 4 and max(dip) > 2.5, dip
-
-    # The Keys stem carries the LFO on the effect: its level swings as the LFO does.
-    only(j, [], every)
-    flat = stem_series(j, "Keys")
-    only(j, [lfo], every)
-    waved = stem_series(j, "Keys")
-    wave = [a - b for a, b in zip(waved, flat)]
-    assert swing(wave) > 8.0 and 6 <= crossings(wave) <= 10, wave
+def check_modulation(song, routes):
+    on = song.stems(16, "Bass", "Keys", "Lead")
+    for route in routes:
+        song.do("modulation.set", {"modulation": route, "enabled": False})
+    off = song.stems(16, "Bass", "Keys", "Lead")
+    for route in routes:
+        song.do("modulation.set", {"modulation": route, "enabled": True})
+    for bar in range(4):  # the LFO is at its bottom on each bar line, and at its top halfway
+        swing = [s["Keys"].level(4 * bar + 2, 4 * bar + 3) - s["Keys"].level(4 * bar, 4 * bar + 1)
+                 for s in (on, off)]
+        assert swing[0] > 10 and abs(swing[1]) < 2, (bar, swing)
+    assert on["Lead"].level(0, 15) > off["Lead"].level(0, 15) + 2, "the macro opens the lead"
+    assert on["Bass"].level(0, 16) < off["Bass"].level(0, 16) - 2, "the drums push the bass down"
 
 
-def dip_count(dip):
-    """How many separate falls of at least 2.5 LU a difference series holds."""
-    padded = [0.0] + dip + [0.0]
-    return sum(1 for i in range(1, len(padded) - 1)
-               if padded[i] > 2.5 and padded[i - 1] <= padded[i] > padded[i + 1])
+def change_a_chord(song, section):
+    """An item that follows plays a new chord at once; its notes stay as written."""
+    bass_item, keys_item = section["Bass"]["item"], section["Keys"]["item"]
+    before = song.written(bass_item)
+    song.do("context.write", {"text": "18: {Bb}:w\n"})
+    kept = dict(song.chords)
+    song.chords[68] = "Bb"
+    assert song.written(bass_item) == before
+    song.check_notes(bass_item, keys_item, 64)
+    song.check_heard((17, 18, 19))
+    song.do("history.undo")
+    song.chords = kept
+
+
+def back_to_a_scene(song, built):
+    """A section becomes a scene again, and lies elsewhere in the harmony there."""
+    captured = song.do("scene.capture", {"region": built["segments"][2]["region"], "name": "Again"})
+    for row in captured["clips"]:
+        assert song.written(row["clip"]) == song.written(row["source_item"]), row
+    laid = song.do("scene.insert", {"scene": captured["scene"], "bar": 21, "bars": 4})
+    items = {row["track"]: row for row in laid["items"]}
+    song.check_notes(items[song.track["Bass"]]["item"], items[song.track["Keys"]]["item"], 80)
+    # What does not fit is refused, and says where and what next.
+    error = song.mcp.refused("scene.insert", {"scene": captured["scene"], "bar": 3, "bars": 2},
+                             "scene.insert.occupied")
+    assert error["path"] == "/args/bar" and "it_" in error["message"], error
+    error = song.mcp.refused("item.set", {"item": captured["clips"][0]["clip"], "position": 4}, "item.kind")
+    assert "clip.set" in error["hint"], error
+
+
+def save_and_reopen(song):
+    text, sound = song.described(), song.mix(8)
+    assert song.mix(8) == sound, "a render repeats"
+    song.do("project.save", {"path": "song.json"})
+    song.do("project.open", {"path": "song.json"})
+    assert song.described() == text and song.mix(8) == sound, "a reopened project is the same"
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("engine")
-    parser.add_argument("plugins")
-    parser.add_argument("--transcript", type=Path)
-    args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="supple-journey-") as workdir:
-        client = Client([args.engine, "--mcp", "--workdir", workdir,
-                         "--plugin-path", args.plugins])
-        try:
-            client.send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                       "clientInfo": {"name": "journey", "version": "1"}})
-            client.send("notifications/initialized", notify=True)
-            j = Journey(client)
-            build(j)
-            context(j)
-            spelling(j)
-            scale_edits(j)
-            lfo, duck, rand, macro = modulate(j)
-            measure(j, lfo, duck, rand, macro)
-            edit_routes(j, macro["modulation"])
-            lfo, duck, rand = (m["modulation"] for m in (lfo, duck, rand))
-            stems(j, lfo, duck, rand)
-
-            # Everything on, then twice the same, then saved and reopened.
-            only(j, [lfo, duck, rand], [lfo, duck, rand])
-            first = j.render()
-            second = j.render()
-            assert digest(first) == digest(second), "the same project renders the same"
-            before = (j.exec("context.get", {"from": 0, "to": 32})["points"],
-                      j.exec("modulation.list")["modulations"])
-            j.exec("project.save", {"path": "journey.json"}, "Save.")
-            j.exec("project.open", {"path": "journey.json"}, "Reopen.")
-            after = (j.exec("context.get", {"from": 0, "to": 32})["points"],
-                     j.exec("modulation.list")["modulations"])
-            assert before == after, "chords, key and routes survive the round trip"
-            reopened = j.render()
-            assert digest(first) == digest(reopened), "a reopened project renders identically"
-            client.close()
-        finally:
-            if client.process.poll() is None:
-                client.process.kill()
-                client.process.wait(timeout=5)
-        if args.transcript:
-            lines = ["# The context track and modulation, together", ""]
-            for note, tool, arguments, structured in client.transcript:
-                text = json.dumps(structured, indent=2).replace(workdir, "<workdir>")
-                lines += [f"## {tool}", "", note, "", "```json", json.dumps(arguments, indent=2),
-                          "```", "", "```json", text, "```", ""]
-            args.transcript.parent.mkdir(parents=True, exist_ok=True)
-            args.transcript.write_text("\n".join(lines), encoding="utf-8")
-    print("MCP journey: context, scale edits, modulation, renders, save and reopen")
+    engine, plugins, fixtures = sys.argv[1:]
+    with tempfile.TemporaryDirectory(prefix="supple-journey-") as workdir, \
+            session([engine, "--mcp", "--workdir", workdir, "--plugin-path", plugins,
+                     "--plugin-path", fixtures], "journey", timeout=HANG) as mcp:
+        song = Song(mcp)
+        build(song)
+        write_harmony(song)
+        write_scenes(song)
+        routes = modulate(song)
+        play_live(song)
+        perform(song)
+        built, sections = arrange(song)
+        check_modulation(song, routes)
+        change_a_chord(song, sections[4])
+        back_to_a_scene(song, built)
+        save_and_reopen(song)
+    print("MCP journey: harmony, scenes, modulation, a performance and a song, as heard")
 
 
 if __name__ == "__main__":

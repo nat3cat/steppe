@@ -738,12 +738,9 @@ for the conservative contract oracle and replay output.
 base64 round trip, MIME types, block order, `exec`, the command allowlist,
 refused descriptors and the size cap (`test_mcp_audio.cpp`).
 
-A scripted MCP client (C++ test or Python tooling in `tests/integration/`)
-runs initialize → tools/list → a sequence of calls against the sandbox, and
-checks results; its transcript (requests/responses, pretty-printed) is
-committed as `docs/demos/mcp-synth-session.md` and drift-tested on Linux
-(`mcp.demo`). Native runs retain every structured-result assertion and record
-an informational Linux-reference diff; DSP values are deterministic per platform.
+The scripts in `tests/integration/` drive the real programs over MCP: `mcp_server.py` (any server's
+basics), `mcp_proxy.py`, `mcp_sound_design.py` (the sandbox, directly and through the proxy) and
+`mcp_journey.py` (a whole song in the DAW). `mcp_stdio.py` is their client.
 
 ## 5. Runtime boundaries, scripting and scheduling
 

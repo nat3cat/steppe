@@ -97,13 +97,8 @@ if(SUPPLE_BUILD_TESTS)
   endif()
   add_test(NAME docs-check.tests
            COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/docs-check)
-  set(tools gui)
-  if(SUPPLE_PLATFORM_LINUX)
-    list(APPEND tools reaper-check)  # a Linux-only tool (process groups, shebang fakes)
+  if(SUPPLE_PLATFORM_LINUX)  # it uses process groups and shebang fakes
+    add_test(NAME tools.reaper-check.tests
+             COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/reaper-check)
   endif()
-  foreach(tool IN LISTS tools)
-    add_test(NAME tools.${tool}.tests
-             COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/${tool}
-                     -p "test_*.py")
-  endforeach()
 endif()

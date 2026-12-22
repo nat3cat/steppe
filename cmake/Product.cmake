@@ -3,8 +3,8 @@
 # The single place the product's name, identity and version are defined.
 # Renaming the product or bumping PRODUCT_VERSION = editing this file (plus
 # the repository directory for a rename), then running
-# tools/gen/update-generated.sh (which rebuilds and updates skill/generated/,
-# libs/command-bus/tests/golden/ and docs/demos/mcp-synth-session.md).
+# tools/gen/update-generated.sh (which rebuilds and updates skill/generated/
+# and libs/command-bus/tests/golden/).
 # Code gets these values from the generated header <supple/product.h>
 # (supple::product::kName, kSlug, kVendor, kVendorId, kVersion).
 set(PRODUCT_NAME "Steppe")               # display name

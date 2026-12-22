@@ -4,7 +4,6 @@
 GUI serves the command bus from its UI thread, so strips an agent adds through
 the MCP proxy are in the session the window shows. The GUI runs offscreen and
 writes its final frame as a PNG on exit."""
-import json
 import os
 import struct
 import subprocess
@@ -13,7 +12,7 @@ import tempfile
 import zlib
 from pathlib import Path
 
-from mcp_stdio import Connection, spawn, wait_for_socket
+from mcp_stdio import session, wait_for_socket
 from processes import stop
 
 
@@ -108,28 +107,18 @@ def main():
             [gui_binary, "--offscreen", "--socket", str(socket), "--workdir", temporary,
              "--snapshot", snapshot, "--audio", "dummy"],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        proxy = None
         try:
             wait_for_socket(gui, socket, 400, "the GUI")
-            proxy = spawn([proxy_binary, "--socket", str(socket)])
-            mcp = Connection(proxy, 30)
-            mcp.initialize("gui-agent-test", version=None, capabilities=False,
-                           initialized=False)
-            names = {tool["name"] for tool in mcp.request("tools/list", {})["result"]["tools"]}
-            assert "track_add" in names, sorted(names)[:20]
-            for kind, name in [("buss", "Drums"), ("channel", "Kick")]:
-                mcp.tool("track_add", {"type": kind, "name": name})
-            described = mcp.tool("session_describe", {})
-            text = json.dumps(described)
-            assert "Drums" in text and "Kick" in text, text[:400]
-            # Check that the agent can persist the project in its private workdir.
-            mcp.tool("project_save", {"path": str(Path(temporary) / "song.json")})
-            mcp.close()
+            with session([proxy_binary, "--socket", str(socket)], "gui-agent-test", timeout=30) as mcp:
+                for kind, name in [("buss", "Drums"), ("channel", "Kick")]:
+                    mcp.call("track_add", {"type": kind, "name": name})
+                text = mcp.call("session_describe")["text"]
+                assert "Drums" in text and "Kick" in text, text[:400]
+                # Check that the agent can persist the project in its private workdir.
+                mcp.call("project_save", {"path": str(Path(temporary) / "song.json")})
             close_gui(gui)
             assert gui.wait(timeout=20) == 0, gui.stderr.read().decode()
         finally:
-            # Reap both children on every path, including native close failures.
-            stop(proxy, timeout=5, graceful=False)
             code = stop(gui, timeout=20)
         assert code == 0, f"GUI exited {code}: {gui.stderr.read().decode()}"
     width, height, raw = png_size_and_pixels(snapshot)

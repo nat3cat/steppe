@@ -726,17 +726,13 @@ Tests take the smallest instrument that proves their point:
 - the script player's test instruments (Pluck) and the example scripts
   (`plugins/suite/examples`) for DSP scripts;
 - the stock synth, Marram (`build/<preset>/plugins/clap/Marram.clap`), where a
-  real synth is needed: the MCP demo and the optimizer tests.
+  real synth is needed: the sound-design and optimizer tests.
 
 ## 7. Acceptance
 
-A scripted end-to-end test drives the sandbox over MCP stdio: list plugins
-→ load the stock synth → describe → set params with unit strings → merge a
-patch → render a notation phrase with summary analysis → change the patch →
-render again → compare → optimize. Its transcript is committed as
-`docs/demos/mcp-synth-session.md` (the `mcp.demo` test). A second test runs the same flow with an
-invalid patch and an invalid notation string and asserts the errors carry
-paths, locations and hints.
+`sandbox.mcp-sound-design` (`tests/integration/mcp_sound_design.py`) drives the sandbox over MCP, directly
+and through the proxy: load the stock synth, describe it, set and merge patches, render a notation
+phrase, measure, compare and optimize.
 
 The slow `plugin.export.source` test (`plugins/suite/tests/source_export.py`)
 runs on Linux, macOS and Windows for all thirteen scripts (the twelve in
@@ -1159,9 +1155,3 @@ phase and recomputes taps whenever floating-point division produces a different
 phase value. Non-integral rates, rates outside `8000..768000` Hz, short outputs
 with `frames <= period`, and phase tables above 4 MiB fall back to
 `dsp::resample`.
-
-The real-synth MCP demo runs its raw structured-result assertions through stdio
-and proxy on native systems. Its exact numeric documentation transcript remains
-a Linux drift check: DSP is deterministic per platform, not bit-identical
-between platforms (ADR-0034). Portable mode retains an informational Linux
-reference diff in the CTest log for review.

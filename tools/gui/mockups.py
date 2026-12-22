@@ -27,10 +27,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
-from mcp_arrangement import BASS, LEAD, PAD  # noqa: E402
-from pipe_ready import wait_pipe  # noqa: E402
+from mcp_stdio import session  # noqa: E402
 
 SYNTH = "com.suppleaudio.marram"
+BASS = {"schema": "supple.marram-patch/1.0", "name": "Round bass",
+        "params": {"voice.mode": "mono", "voice.glide": "30 ms",
+                   "osc2.type": "sub", "osc2.wave": "sine", "osc2.level": "-6 dB",
+                   "filter1.cutoff": "400 Hz", "filter1.resonance": "20 %",
+                   "amp.attack": "3 ms", "amp.sustain": "90 %", "amp.release": "80 ms"}}
+PAD = {"schema": "supple.marram-patch/1.0", "name": "Warm pad",
+       "params": {"voice.unison": 3, "voice.unison_detune": "10 ct",
+                  "filter1.type": "svf", "filter1.cutoff": "1.5 kHz",
+                  "amp.attack": "300 ms", "amp.sustain": "80 %", "amp.release": "600 ms"}}
+LEAD = {"schema": "supple.marram-patch/1.0", "name": "Bright lead",
+        "params": {"osc1.wave": "square", "filter1.type": "svf", "filter1.cutoff": "3 kHz",
+                   "amp.attack": "5 ms", "amp.sustain": "70 %", "amp.release": "150 ms"}}
 ARP = {"schema": "supple.marram-patch/1.0", "name": "Glass arp",
        "params": {"osc1.wave": "triangle", "filter1.type": "svf", "filter1.cutoff": "2.4 kHz",
                   "amp.attack": "2 ms", "amp.sustain": "20 %", "amp.release": "120 ms"}}
@@ -69,54 +80,6 @@ VIEWS = {
 def slug():
     text = (ROOT / "cmake/Product.cmake").read_text()
     return re.search(r'set\(PRODUCT_SLUG\s+"([a-z0-9-]+)"\)', text)[1]
-
-
-class Mcp:
-    def __init__(self, argv):
-        self.process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, bufsize=0)
-        self.pending = bytearray()
-        self.next_id = 1
-
-    def send(self, method, params=None, notify=False):
-        message = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            message["params"] = params
-        if not notify:
-            message["id"] = self.next_id
-            self.next_id += 1
-        os.write(self.process.stdin.fileno(),
-                 (json.dumps(message, separators=(",", ":")) + "\n").encode())
-        if notify:
-            return None
-        while b"\n" not in self.pending:
-            if not wait_pipe(self.process.stdout, 300):
-                raise RuntimeError("MCP server timed out")
-            chunk = os.read(self.process.stdout.fileno(), 1 << 16)
-            if not chunk:
-                raise RuntimeError(self.process.stderr.read().decode(errors="replace"))
-            self.pending.extend(chunk)
-        end = self.pending.index(b"\n")
-        frame = json.loads(bytes(self.pending[:end]))
-        del self.pending[: end + 1]
-        return frame
-
-    def call(self, tool, arguments):
-        result = self.send("tools/call", {"name": tool, "arguments": arguments})["result"]
-        if result.get("isError"):
-            raise RuntimeError(f"{tool}: {json.dumps(result)[:2000]}")
-        return result["structuredContent"]
-
-    def close(self):
-        try:
-            self.process.stdin.close()
-            self.process.wait(timeout=30)
-        finally:
-            if self.process.poll() is None:
-                self.process.kill()
-                self.process.wait(timeout=5)
-            self.process.stdout.close()
-            self.process.stderr.close()
 
 
 def step(command, args, key=None):
@@ -179,11 +142,8 @@ end"""
 
 
 def build_session(engine, plugin_dir, workdir, instruments):
-    mcp = Mcp([str(engine), "--mcp", "--workdir", str(workdir), "--plugin-path", str(plugin_dir)])
-    try:
-        mcp.send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                "clientInfo": {"name": "mockups", "version": "1"}})
-        mcp.send("notifications/initialized", notify=True)
+    with session([engine, "--mcp", "--workdir", workdir, "--plugin-path", plugin_dir], "mockups",
+                 timeout=300) as mcp:
         mcp.call("tempo_set", {"points": [{"beat": 0, "bpm": 92}, {"beat": 48, "bpm": 92, "ramp": True},
                                           {"beat": 64, "bpm": 100}]})
         steps = []
@@ -274,8 +234,6 @@ def build_session(engine, plugin_dir, workdir, instruments):
                 step("rack.add", {"name": "Poly synth"}, "synth"),
                 step("rack.preset.load", {"rack": "${synth.rack}", "name": "Ink Wash"})]})
             mcp.call("project_save", {"path": "Instruments.json"})
-    finally:
-        mcp.close()
     return {"bass-item": ids["bass_item_1"]["item"], "lead-item": ids["lead_item_9"]["item"],
             "voice-item": ids.get("voice-item", ""), "bass-track": ids["bass"]["track"]}
 

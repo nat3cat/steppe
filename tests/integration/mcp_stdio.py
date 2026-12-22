@@ -1,15 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Synchronous JSON-RPC over the MCP integration server's standard streams."""
+"""The MCP client of the tests, the demos and the tools: JSON-RPC over a server's
+standard streams.
+
+    with session([engine, "--mcp", "--workdir", folder], "my-test") as mcp:
+        track = mcp.exec("track.add", {"name": "Bass"})["track"]
+"""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from pipe_ready import wait_pipe
+from processes import stop
 
 PROTOCOL = "2025-06-18"
 MAX_FRAME = 16 * 1024 * 1024  # rpc::kMaxMessageBytes, without the newline
@@ -44,15 +51,30 @@ def mirrored(result: Message) -> Message:
     return structured
 
 
-class Connection:
-    """NDJSON JSON-RPC over `process`'s pipes. With `log`, every message sent and every
-    response is appended as ("request" | "response", message)."""
+@contextmanager
+def session(argv: list[str], client: str, *, timeout: float = 120,
+            env: dict[str, str] | None = None) -> Iterator[Connection]:
+    """A server or proxy started with `argv` and greeted as `client`. It must end cleanly
+    with the block, and is ended when the block fails."""
+    process = spawn(argv, env=env)
+    try:
+        mcp = Connection(process, timeout)
+        mcp.initialize(client)
+        yield mcp
+        mcp.close(timeout)
+    finally:
+        stop(process, timeout=5, graceful=False)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            stream.close()
 
-    def __init__(self, process: subprocess.Popen, timeout: float, *,
-                 log: list[tuple[str, Message]] | None = None) -> None:
+
+class Connection:
+    """NDJSON JSON-RPC over `process`'s pipes. `timeout` is how long the server may be
+    silent, in seconds: it ends a hang, and must be longer than the slowest render."""
+
+    def __init__(self, process: subprocess.Popen, timeout: float) -> None:
         self.process = process
         self.timeout = timeout
-        self.log = log
         self.pending = bytearray()
         self.next_id = 1
 
@@ -60,22 +82,19 @@ class Connection:
         return self.process.stderr.read().decode(errors="replace")
 
     def write(self, message: Message) -> None:
-        if self.log is not None:
-            self.log.append(("request", message))
         data = memoryview((json.dumps(message, separators=(",", ":")) + "\n").encode())
         while data:
             sent = os.write(self.process.stdin.fileno(), data)
             assert sent, "MCP stdin closed during a request"
             data = data[sent:]
 
-    def receive(self, method: str, timeout: float | None = None) -> Message:
-        limit = self.timeout if timeout is None else timeout
+    def receive(self, method: str) -> Message:
         end = self.pending.find(b"\n")
         while end < 0:
             scanned = len(self.pending)
             assert scanned <= MAX_FRAME, f"MCP frame over {MAX_FRAME} bytes on {method}"
-            if not wait_pipe(self.process.stdout, limit):
-                raise AssertionError(f"MCP server silent for {limit:g} s on {method}")
+            if not wait_pipe(self.process.stdout, self.timeout):
+                raise AssertionError(f"MCP server silent for {self.timeout:g} s on {method}")
             chunk = os.read(self.process.stdout.fileno(), 1 << 16)
             if not chunk:
                 raise AssertionError(f"MCP server closed stdout on {method} (exit "
@@ -89,8 +108,7 @@ class Connection:
         assert isinstance(message, dict) and message.get("jsonrpc") == "2.0", frame[:400]
         return message
 
-    def request(self, method: str, params: Message | None = None,
-                timeout: float | None = None) -> Message:
+    def request(self, method: str, params: Message | None = None) -> Message:
         """Sends one request and returns its whole response, which must succeed."""
         identifier = self.next_id
         self.next_id += 1
@@ -98,11 +116,9 @@ class Connection:
         if params is not None:
             message["params"] = params
         self.write(message)
-        response = self.receive(method, timeout)
+        response = self.receive(method)
         assert response.get("id") == identifier, (method, response)
         assert "error" not in response and "result" in response, (method, response)
-        if self.log is not None:
-            self.log.append(("response", response))
         return response
 
     def notify(self, method: str, params: Message | None = None) -> None:
@@ -111,30 +127,35 @@ class Connection:
             message["params"] = params
         self.write(message)
 
-    def initialize(self, client: str, *, version: str | None = "1.0",
-                   capabilities: bool = True, initialized: bool = True) -> Message:
-        """The handshake. The proxy journeys send the minimal form (no client
-        capabilities or version, no notifications/initialized)."""
-        params: Message = {"protocolVersion": PROTOCOL}
-        if capabilities:
-            params["capabilities"] = {}
-        params["clientInfo"] = {"name": client}
-        if version is not None:
-            params["clientInfo"]["version"] = version
-        result = self.request("initialize", params)["result"]
+    def initialize(self, client: str) -> Message:
+        result = self.request("initialize", {
+            "protocolVersion": PROTOCOL, "capabilities": {},
+            "clientInfo": {"name": client, "version": "1.0"}})["result"]
         assert result["protocolVersion"] == PROTOCOL, result
         assert "tools" in result["capabilities"], result
-        if initialized:
-            self.notify("notifications/initialized")
+        self.notify("notifications/initialized")
         return result
 
-    def tool(self, name: str, arguments: Message, *, refused: bool = False,
-             timeout: float | None = None) -> Message:
-        """One tools/call result; it must be a tool error exactly when `refused`."""
-        result = self.request("tools/call", {"name": name, "arguments": arguments},
-                              timeout)["result"]
-        assert bool(result.get("isError")) == refused, (name, result)
+    def tool(self, name: str, arguments: Message, *, refused: bool | None = False) -> Message:
+        """One tools/call result; it must be a tool error exactly when `refused` (None: either)."""
+        result = self.request("tools/call", {"name": name, "arguments": arguments})["result"]
+        assert refused is None or bool(result.get("isError")) == refused, (name, result)
         return result
+
+    def call(self, name: str, arguments: Message | None = None) -> Message:
+        """The structured answer of one tool, which must succeed."""
+        return mirrored(self.tool(name, arguments or {}))
+
+    def exec(self, command: str, args: Message | None = None) -> Message:
+        """The answer of one command, which must succeed."""
+        return self.call("exec", {"command": command, "args": args or {}})
+
+    def refused(self, command: str, args: Message, code: str) -> Message:
+        """The error of a command that must be refused with `code`: it says where and what next."""
+        error = self.tool("exec", {"command": command, "args": args}, refused=True)["structuredContent"]
+        assert error["code"] == code, (command, error)
+        assert error["message"] and error["hint"] and "path" in error, (command, error)
+        return error
 
     def close(self, timeout: float = 10) -> None:
         """End of input: the server must exit 0 having written nothing unasked."""

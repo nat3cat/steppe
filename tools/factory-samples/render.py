@@ -24,59 +24,12 @@ sequences and not written.
 import argparse, array, filecmp, json, math, os, re, shutil, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "tests/integration"))
+from mcp_stdio import session  # noqa: E402
+
 with open(os.path.join(ROOT, "cmake/Product.cmake"), encoding="utf-8") as product:
     PRODUCT_SLUG = re.search(r'set\(PRODUCT_SLUG\s+"([a-z0-9-]+)"\)', product.read())[1]
 EXE = ".exe" if os.name == "nt" else ""
-
-
-class Mcp:
-    def __init__(self, cmd, env):
-        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
-        self.id = 0
-        try:
-            self.call_rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                          "clientInfo": {"name": "factory-samples", "version": "1"}})
-            self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        except BaseException:
-            self.close()
-            raise
-
-    def send(self, msg):
-        self.p.stdin.write(json.dumps(msg) + "\n")
-        self.p.stdin.flush()
-
-    def call_rpc(self, method, params):
-        self.id += 1
-        self.send({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params})
-        while True:
-            line = self.p.stdout.readline()
-            if not line:
-                raise RuntimeError("the sandbox stopped")
-            reply = json.loads(line)
-            if reply.get("id") == self.id:
-                if "error" in reply:
-                    raise RuntimeError(json.dumps(reply["error"]))
-                return reply["result"]
-
-    def tool(self, name, args):
-        r = self.call_rpc("tools/call", {"name": name, "arguments": args})
-        if r.get("isError"):
-            raise RuntimeError(r["content"][0]["text"])
-        return r.get("structuredContent", {})
-
-    def close(self):
-        try:
-            try:
-                self.p.stdin.close()
-            except BrokenPipeError:
-                pass
-            try:
-                self.p.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                self.p.kill()
-                self.p.wait()
-        finally:
-            self.p.stdout.close()
 
 
 def read_wav(path):
@@ -151,9 +104,9 @@ def finish(sound, channels, rate):
 
 
 def render_note(mcp, instance, sound, rate):
-    mcp.tool("patch_set", {"instance": instance, "patch": sound["patch"]})
+    mcp.call("patch_set", {"instance": instance, "patch": sound["patch"]})
     text = "notation 1\ntempo %g\n%s" % (sound.get("tempo", 60), sound["notation"])
-    r = mcp.tool("render", {"notation": text, "tail_s": sound.get("tail_s", 1.0), "name": sound["name"]})
+    r = mcp.call("render", {"notation": text, "tail_s": sound.get("tail_s", 1.0), "name": sound["name"]})
     channels, got = read_wav(r["path"])
     if got != rate:
         raise RuntimeError("%s rendered at %d Hz, not %d" % (sound["name"], got, rate))
@@ -199,11 +152,11 @@ def main():
     env = dict(os.environ, HOME=home, USERPROFILE=home, APPDATA=os.path.join(home, "config"),
                LOCALAPPDATA=os.path.join(home, "local"), XDG_DATA_HOME=os.path.join(home, "data"))
     # A private home: nothing of the user's settings or presets reaches the renders.
-    mcp = Mcp([a.sandbox, "--mcp", "--workdir", os.path.join(work, "sandbox"), "--plugin-path", a.plugin], env)
+    server = [a.sandbox, "--mcp", "--workdir", os.path.join(work, "sandbox"), "--plugin-path", a.plugin]
     written, made = [], {}
-    try:
-        mcp.tool("session_set", {"sample_rate": rate})
-        instance = mcp.tool("plugin_load", {"plugin": a.plugin})["instance"]
+    with session(server, "factory-samples", env=env) as mcp:
+        mcp.call("session_set", {"sample_rate": rate})
+        instance = mcp.call("plugin_load", {"plugin": a.plugin})["instance"]
         for sound in book["sounds"]:
             raw = sequence(sound, made, rate) if "hits" in sound else render_note(mcp, instance, sound, rate)
             made[sound["name"]] = finish(sound, raw, rate)
@@ -216,8 +169,6 @@ def main():
             written.append(sound["name"] + ".flac")
             print("%-12s %6.2f s  %3d KB" % (sound["name"], len(made[sound["name"]][0]) / rate,
                                              os.path.getsize(flac) // 1024))
-    finally:
-        mcp.close()
     differ = [n for n in written if a.check and not (os.path.exists(os.path.join(folder, n)) and
                                                     filecmp.cmp(os.path.join(out, n), os.path.join(folder, n), False))]
     shutil.rmtree(work, ignore_errors=True)

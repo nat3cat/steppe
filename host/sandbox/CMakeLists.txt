@@ -72,27 +72,17 @@ if(SUPPLE_BUILD_TESTS)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dsp_discovery.py
             $<TARGET_FILE:${PRODUCT_SLUG}-sandbox>)
   add_test(NAME sandbox.mcp-stdio
-    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_client.py
-            $<TARGET_FILE:${PRODUCT_SLUG}-sandbox> session_get)
-  add_test(NAME sandbox.mcp-script
-    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_script.py
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_server.py
             $<TARGET_FILE:${PRODUCT_SLUG}-sandbox> sandbox)
   add_test(NAME sandbox.mcp-proxy
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_proxy.py
             $<TARGET_FILE:${PRODUCT_SLUG}-sandbox> $<TARGET_FILE:${PRODUCT_SLUG}-mcp>
             ${CMAKE_BINARY_DIR}/plugins/clap/Marram.clap)
-  # Keep the Linux documentation golden; native DSP numbers may differ.
-  # Both deployments still run every structured-result assertion.
   if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
-    set(_mcp_demo_args)
-    if(NOT SUPPLE_PLATFORM_LINUX)
-      list(APPEND _mcp_demo_args --portable)
-    endif()
-    add_test(NAME mcp.demo
-      COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_demo.py
+    add_test(NAME sandbox.mcp-sound-design
+      COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_sound_design.py
               $<TARGET_FILE:${PRODUCT_SLUG}-sandbox> $<TARGET_FILE:${PRODUCT_SLUG}-mcp>
-              ${CMAKE_BINARY_DIR}/plugins/clap/Marram.clap
-              ${PROJECT_SOURCE_DIR}/docs/demos/mcp-synth-session.md ${_mcp_demo_args})
-    set_tests_properties(mcp.demo PROPERTIES LABELS "sandbox;slow")
+              ${CMAKE_BINARY_DIR}/plugins/clap/Marram.clap)
+    set_tests_properties(sandbox.mcp-sound-design PROPERTIES LABELS "sandbox;slow")
   endif()
 endif()
