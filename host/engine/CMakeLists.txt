@@ -97,8 +97,10 @@ supple_add_library(engine
     src/module_library.cpp
     src/module_params.cpp
     src/module_reference.cpp
+    src/music_args.cpp
     src/music_automation.cpp
     src/music_commands.cpp
+    src/music_describe.cpp
     src/music_examples.cpp
     src/music_input.cpp
     src/music_installed.cpp
@@ -141,6 +143,7 @@ supple_add_library(engine
     src/prepared_sources.cpp
     src/preset_store.cpp
     src/preview_file.cpp
+    src/project_collect.cpp
     src/project_commands.cpp
     src/project_template_commands.cpp
     src/rack_clip_commands.cpp

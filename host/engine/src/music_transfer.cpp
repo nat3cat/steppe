@@ -4,12 +4,12 @@
 // A studio handoff transfers the installed definitions, never settings
 // baked into new defaults. Only an explicit request reads the documents.
 // Project open, history and branch replay know nothing about installation.
+#include "music_transfer.h"
 #include "file_platform.h"
 #include "media_files.h"
 #include "module_library.h"
 #include "music_hash.h"
 #include "music_material.h"
-#include "music_publish.h"
 
 #include <supple/base/files.h>
 #include <supple/base/sha256.h>
@@ -22,12 +22,11 @@
 #include <set>
 
 namespace supple::engine::music_code {
+using namespace transfer;
 namespace {
 using json::Value;
-using Cancel = std::function<bool()>;
 constexpr std::size_t kGroupBytes = 256u << 20;
 constexpr std::size_t kGroupLimit = 128;
-enum class Direction { Collect, Bring };
 
 Error transferError(std::string message, std::string hint, std::string path = "/instruments") {
     return Error("music.transfer", std::move(message), std::move(path), std::move(hint));
@@ -37,16 +36,14 @@ Error stale() {
     return Error("music.stale", "the instruments or their files changed", "/expect_hash",
                  "check the project instruments again before continuing");
 }
-Error conflict(const fs::path& file) {
+}  // namespace
+
+Error transfer::conflict(const fs::path& file) {
     return transferError("a different file already exists at " + file.string(),
                          "keep the other file somewhere safe and check again");
 }
 
-struct Options {
-    bool dry = true, job = false, recordings = false;
-    std::optional<std::string> expected;
-    std::optional<std::vector<std::string>> only;
-};
+namespace {
 
 auto transferSchema(Direction direction) {
     const bool collect = direction == Direction::Collect;
@@ -86,26 +83,6 @@ std::string digestOf(std::string_view location) {
     if (hex.find_first_not_of("0123456789abcdef") != hex.npos) return {};
     return std::string(hex);
 }
-struct Use {
-    std::string branch;
-    Id id;
-    std::string path;
-    bool operator==(const Use&) const = default;
-};
-struct Group {
-    std::string plugin, name, script, sample;
-    std::vector<Use> uses;
-    bool unsupported = false, disabled = false;
-    bool operator==(const Group&) const = default;
-};
-struct Snapshot {
-    fs::path project, folder, library;
-    std::uint64_t generation;
-    std::string branch;
-    std::map<std::string, Group> groups;
-    bool operator==(const Snapshot&) const = default;
-};
-
 Result<Snapshot> snapshot(EngineApp& host, Direction direction) {
     if (host.projectPath().empty())
         return transferError("the song has no project file yet",
@@ -143,53 +120,9 @@ Result<Snapshot> snapshot(EngineApp& host, Direction direction) {
     return result;
 }
 
-using Files = std::map<fs::path, std::string>;
-struct Row {
-    Files files;
-    Value info;
-    std::optional<Error> error;
-    std::optional<Export> file;
-    std::optional<Live> install;
-};
-// project.collect (docs/specs/project-collect.md): what the song needs beyond
-// its generated instruments, read from the branch heads on the main thread.
-struct ProjectPart {
-    model::VersionStore::Heads heads;
-    std::shared_ptr<const rack::Catalog> catalog;
-    fs::path root, modules, scriptsFrom, scriptsTo, media;
-    std::map<std::string, std::set<std::string>> moduleTypes;  // type id: branches
-    struct MediaUse {
-        std::string path;
-        std::set<std::string> hashes, branches;
-    };
-    std::map<std::pair<fs::path, std::string>, MediaUse> mediaUses;
-    std::vector<EngineApp::ProjectPlugin> plugins;
-    bool catalogueEmpty = false;
-    // Filled by the check and guarded on publication.
-    Files files;  // every file the plan relied on: identity, or "" when absent
-    std::vector<std::string> moduleWrites;         // types saveProjectModules should write
-    std::map<fs::path, std::string> scriptWrites;  // new script copies
-    dsp_commands::ScriptLibrary scripts{};
-    std::optional<Error> blocked;
-    Value instruments;  // music.collect's own report, for its own guard
-};
+}  // namespace
 
-struct Transfer {
-    Direction direction;
-    Options options;
-    Snapshot song;
-    std::map<std::string, Row> rows;
-    dsp_commands::ScriptLibrary library{};
-    Value report = Value::object();
-    std::size_t preparedBytes = 0;
-    std::size_t create = 0, newRecordings = 0, existing = 0;
-    double newSeconds = 0;
-    bool unsaved = false, catalogueEmpty = false;
-    Value otherPlugins = Value::array(), missingPlugins = Value::array();
-    std::shared_ptr<ProjectPart> project = nullptr;
-};
-
-Result<Transfer> plan(EngineApp& host, Direction direction, const Options& options) {
+Result<Transfer> transfer::plan(EngineApp& host, Direction direction, const Options& options) {
     if (host.history().replaying())
         return transferError("cannot transfer instruments during replay",
                              "finish the merge and check the project instruments");
@@ -232,7 +165,8 @@ Result<Transfer> plan(EngineApp& host, Direction direction, const Options& optio
 
 // Reject links at the directory and leaf, including dangling links. A
 // project can name its own media folder, so bound it before any file I/O.
-Status checkInside(const fs::path& root, const fs::path& folder, const std::string& what) {
+Status transfer::checkInside(const fs::path& root, const fs::path& folder,
+                             const std::string& what) {
     auto rel = folder.lexically_relative(root);
     auto unsafe = [&] {
         return transferError("the " + what + " folder is outside the project or has a link",
@@ -252,16 +186,22 @@ Status checkInside(const fs::path& root, const fs::path& folder, const std::stri
     if (!detail::resolvedInside(root, folder)) return unsafe();
     return {};
 }
+
+namespace {
 Status checkFolders(const Snapshot& song) {
     return checkInside(song.project.parent_path(), song.folder, "instrument");
 }
-Result<bool> present(const fs::path& file) {
+}  // namespace
+
+Result<bool> transfer::present(const fs::path& file) {
     std::error_code ec;
     const auto status = fs::symlink_status(file, ec);
     if (status.type() == fs::file_type::not_found) return false;
     if (ec || !fs::is_regular_file(status)) return conflict(file);
     return true;
 }
+
+namespace {
 Status sameFile(const fs::path& path, std::size_t size, const std::string& hash) {
     std::error_code ec;
     if (fs::file_size(path, ec) != size || ec) return conflict(path);
@@ -470,10 +410,9 @@ Value otherFiles(const Transfer& work, bool instruments, const Cancel& cancel = 
     return ec ? Value{} : Value(count);
 }
 
-Status inspectProject(Transfer& work, const Cancel& cancel);
+}  // namespace
 
-Status inspect(Transfer& work, const Cancel& cancel = {},
-               const std::function<void(double, const std::string&)>& progress = {}) {
+Status transfer::inspect(Transfer& work, const Cancel& cancel, const Progress& progress) {
     SUPPLE_TRY(checkFolders(work.song));
     auto& out = work.report;
     const bool collecting = work.direction == Direction::Collect;
@@ -572,9 +511,10 @@ Status inspect(Transfer& work, const Cancel& cancel = {},
     out["other_plugins"] = work.otherPlugins;
     out["catalogue_empty"] = work.catalogueEmpty;
     out["missing_plugins"] = work.missingPlugins;
-    if (work.project) return inspectProject(work, cancel);
     return {};
 }
+
+namespace {
 
 // Compatibility with the old edit. New installations never change a project.
 // No plug-in lookup, installation or file access is necessary on replay.
@@ -665,7 +605,9 @@ Status install(EngineApp& host, Transfer& work) {
     return {};
 }
 
-Result<Value> publishTransfer(EngineApp& host, Transfer& work) {
+}  // namespace
+
+Result<Value> transfer::publishTransfer(EngineApp& host, Transfer& work) {
     if (work.options.dry) return work.report;
     if (work.report["plan_hash"] != *work.options.expected) return stale();
     for (const auto& [key, row] : work.rows)
@@ -704,410 +646,14 @@ Result<Value> publishTransfer(EngineApp& host, Transfer& work) {
     return work.report;
 }
 
-// --- project.collect --------------------------------------------------------------------------
-// One guarded plan for everything a song needs elsewhere: the generated
-// instruments (exactly music.collect), the user's rack module sources (as
-// project.save copies them), DSP script sources, media and other plug-ins.
-// Anything that cannot travel in the folder is listed, never left out.
-
-Error projectError(std::string message, std::string hint, std::string path) {
-    return Error("project.collect", std::move(message), std::move(path), std::move(hint));
-}
-Error projectStale() {
-    return Error("project.stale", "the project or its files changed since the check",
-                 "/expect_hash", "check the project again before collecting");
-}
-
-// The identity of an ordinary file, "" when nothing is there. A link, a
-// folder or an unreadable entry is a conflict: the plan never relies on one.
-Result<std::string> stamp(const fs::path& file) {
-    auto exists = present(file);
-    if (!exists) return exists.error();
-    if (!*exists) return std::string{};
-    auto id = detail::files::identity(file, true);
-    if (!id) return conflict(file);
-    return std::move(*id);
-}
-
-std::shared_ptr<ProjectPart> projectPart(EngineApp& host, const Snapshot& song) {
-    auto part = std::make_shared<ProjectPart>();
-    part->heads = host.versions().heads();
-    part->catalog = host.modules();
-    part->root = song.project.parent_path();
-    part->modules = part->root / "modules";
-    part->scriptsFrom = host.scriptDir();
-    part->media = host.mediaDir();
-    part->scriptsTo = part->media / "scripts";
-    for (const auto& name : host.versions().branches()) {
-        const auto head = host.versions().head(name);
-        if (!head) continue;
-        for (const auto& row : head->modules) part->moduleTypes[row.value->type].insert(name);
-        for (const auto& row : head->media) {
-            const auto& source = *row.value;
-            const fs::path named = source.path;
-            const auto file =
-                (named.is_absolute() ? named : part->media / named).lexically_normal();
-            auto& use = part->mediaUses[{file, source.path}];
-            use.path = source.path;
-            if (!source.hash.empty()) use.hashes.insert(source.hash);
-            use.branches.insert(name);
-        }
-    }
-    auto plugins = host.currentPlugins();
-    part->plugins = std::move(plugins.plugins);
-    part->catalogueEmpty = plugins.catalogueEmpty;
-    return part;
-}
-
-Value names(const std::set<std::string>& values) {
-    Value out = Value::array();
-    for (const auto& value : values) out.push_back(value);
-    return out;
-}
-Value names(const std::vector<std::string>& values) {
-    return names(std::set<std::string>(values.begin(), values.end()));
-}
-Value errorJson(const Error& e) {
-    return Value::object(
-        {{"code", e.code}, {"message", e.message}, {"path", e.path}, {"hint", e.hint}});
-}
-
-Status inspectProject(Transfer& work, const Cancel& cancel) {
-    auto& part = *work.project;
-    const auto cancelled = [] {
-        return Error("job.cancelled", "project collection cancelled", {}, "check again");
-    };
-    // music.collect's own reply stays whole for its own guard on publication.
-    part.instruments = work.report;
-    Value instruments = work.report;
-    for (const auto* key : {"other_plugins", "catalogue_empty", "missing_plugins", "unsaved"})
-        instruments.asObject().erase(key);
-    bool ready = instruments["ready"] == true;
-    Value unresolved = Value::array();
-    auto unresolve = [&](const std::string& kind, const std::string& key, const std::string& status,
-                         const std::string& hint) {
-        unresolved.push_back(
-            Value::object({{"kind", kind}, {"key", key}, {"status", status}, {"hint", hint}}));
-    };
-    for (const auto& [key, row] : work.rows)
-        if (row.error)
-            unresolve("instrument", key, "blocked",
-                      "check music.bring for a collected copy or restore the original voice");
-    auto block = [&](Value& row, Error e, std::string path) {
-        e.path = std::move(path);
-        if (e.hint.empty()) e.hint = "check the project again";
-        row["status"] = "blocked";
-        row["error"] = errorJson(e);
-        if (const auto* type = row.find("type"))
-            unresolve("module", type->asString(), "blocked", e.hint);
-        else
-            unresolve("script", row["plugin"].asString(), "blocked", e.hint);
-        if (!part.blocked) part.blocked = std::move(e);
-        ready = false;
-    };
-
-    // Rack modules: the user's sources, as project.save copies them.
-    Value modules = Value::array();
-    std::map<std::string, std::string> claimed;  // folder name: type id
-    std::size_t moduleCopies = 0;
-    for (const auto& [id, branches] : part.moduleTypes) {
-        if (cancel && cancel()) return cancelled();
-        const auto at = "/modules/rows/" + std::to_string(modules.asArray().size());
-        Value row = Value::object({{"type", id}, {"branches", names(branches)}});
-        auto check = [&]() -> Status {
-            const auto* entry = part.catalog ? part.catalog->find(id) : nullptr;
-            if (!entry) {
-                row["status"] = "missing";
-                unresolve("module", id, "missing",
-                          "install this module in the module library, or open the project "
-                          "where its copy is kept");
-                return {};
-            }
-            const auto& type = *entry->type;
-            row["origin"] = std::string(rack::originName(type.origin()));
-            if (type.origin() != rack::Origin::Library && type.origin() != rack::Origin::Project) {
-                row["status"] = "builtin";
-                return {};
-            }
-            const auto name = detail::moduleName(type);
-            if (name.empty() || type.source().empty())
-                return projectError("the module " + id + " has no source to copy",
-                                    "write it into the module library again", {});
-            row["name"] = name;
-            row["source_hash"] = sha256Text(type.source());
-            SUPPLE_TRY(checkInside(part.root, part.modules, "module"));
-            auto folder = detail::availableModuleName(part.modules, name, id);
-            if (!folder) return folder.error();
-            SUPPLE_TRY(checkInside(part.root, part.modules / *folder, "module"));
-            if (auto [it, fresh] = claimed.emplace(*folder, id); !fresh && it->second != id)
-                return projectError("two modules would share the folder name " + *folder,
-                                    "fork one of them under another name with module.fork", {});
-            const auto file = detail::modulePath(part.modules, *folder);
-            row["file"] = file.string();
-            auto identity = stamp(file);
-            if (!identity) return identity.error();
-            part.files[file] = *identity;
-            if (identity->empty()) {
-                row["status"] = "collect";
-            } else if (auto old = readTextFile(file, detail::kMaxModuleBytes);
-                       old && *old == type.source()) {
-                row["status"] = "collected";
-                return {};
-            } else {
-                // The same module, changed in the library since the copy was
-                // made: project.save replaces it too. Name what it replaces.
-                row["status"] = "update";
-                row["replaces"] = old ? Value(sha256Text(*old)) : Value();
-            }
-            part.moduleWrites.push_back(id);
-            ++moduleCopies;
-            return {};
-        };
-        if (auto checked = check(); !checked) block(row, checked.error(), at);
-        modules.push_back(std::move(row));
-    }
-
-    // DSP scripts the song plays, and every other plug-in it names.
-    auto library = dsp_commands::inspectLibrary(part.scriptsFrom, cancel);
-    if (!library) return library.error();
-    part.scripts = std::move(*library);
-    Value scripts = Value::array(), plugins = Value::array();
-    for (const auto& p : part.plugins) {
-        if (cancel && cancel()) return cancelled();
-        if (isMusicInstrument({p.format, p.id, p.name, p.vendor, p.version}))
-            continue;  // an instrument row above
-        Value row = Value::object({{"plugin", p.id},
-                                   {"format", p.format},
-                                   {"name", p.name},
-                                   {"branches", names(p.branches)},
-                                   {"disabled", p.mode == LoadMode::Disable}});
-        if (!p.vendor.empty()) row["vendor"] = p.vendor;
-        if (!p.version.empty()) row["version"] = p.version;
-        auto owners = part.scripts.owners.equal_range(p.id);
-        if (p.format != "clap") owners.first = owners.second;
-        const auto first = owners.first, last = owners.second;
-        if (first != last) {
-            const auto at = "/scripts/rows/" + std::to_string(scripts.asArray().size());
-            auto check = [&]() -> Status {
-                if (std::next(first) != last)
-                    return projectError("more than one DSP script has the id " + p.id,
-                                        "give each script its own id", {});
-                const auto& script = first->second;
-                const auto from = part.scriptsFrom / script / (script + ".cpp");
-                const auto to = part.scriptsTo / script / (script + ".cpp");
-                row["script"] = script;
-                row["file"] = to.string();
-                auto source = readTextFile(from, std::size_t(1) << 20);
-                if (!source)
-                    return projectError("cannot read the DSP script " + from.string(),
-                                        "check the script library", {});
-                row["source_hash"] = sha256Text(*source);
-                auto origin = stamp(from);
-                if (!origin) return origin.error();
-                part.files[from] = *origin;
-                SUPPLE_TRY(checkInside(part.root, to.parent_path(), "script"));
-                auto identity = stamp(to);
-                if (!identity) return identity.error();
-                part.files[to] = *identity;
-                if (identity->empty()) {
-                    row["status"] = "collect";
-                    part.scriptWrites[to] = std::move(*source);
-                    return {};
-                }
-                auto copy = readTextFile(to, std::size_t(1) << 20);
-                if (!copy || *copy != *source) return conflict(to);
-                row["status"] = "collected";
-                return {};
-            };
-            if (auto checked = check(); !checked) block(row, checked.error(), at);
-            scripts.push_back(std::move(row));
-            continue;
-        }
-        std::string status = "external";
-        if (p.stock)
-            status = "stock";
-        else if (part.catalogueEmpty)
-            status = "unchecked";
-        else if (!p.resolved)
-            status = "missing";
-        row["status"] = status;
-        if (status == "external")
-            unresolve("plugin", p.id, status, "install " + p.name + " in the other studio too");
-        else if (status == "missing")
-            unresolve("plugin", p.id, status,
-                      "this studio does not list it either: install it or replace it");
-        else if (status == "unchecked")
-            unresolve("plugin", p.id, status, "scan plug-ins, then check again");
-        plugins.push_back(std::move(row));
-    }
-
-    // Media the heads name. Only an ordinary file inside the project folder,
-    // with the bytes the project recorded, travels with it.
-    Value media = Value::array();
-    for (const auto& [key, use] : part.mediaUses) {
-        const auto& file = key.first;
-        if (cancel && cancel()) return cancelled();
-        Value row = Value::object(
-            {{"path", use.path}, {"file", file.string()}, {"branches", names(use.branches)}});
-        if (use.hashes.size() == 1) row["hash"] = *use.hashes.begin();
-        std::error_code ec;
-        const auto status = fs::symlink_status(file, ec);
-        std::string state = "present";
-        if (status.type() == fs::file_type::not_found)
-            state = "missing";
-        else if (ec || !fs::is_regular_file(status))
-            state = "not_file";
-        else if (fs::path(use.path).is_absolute() || !detail::resolvedInside(part.root, file))
-            state = "external";
-        else if (auto identity = detail::files::identity(file, true); !identity)
-            state = "unreadable";
-        else {
-            part.files[file] = *identity;
-            for (const auto& expected : use.hashes) {
-                auto actual = sha256File(file, cancel);
-                if (!actual) {
-                    if (cancel && cancel()) return cancelled();
-                    state = "unreadable";
-                    break;
-                }
-                if (*actual != expected) {
-                    state = "changed";
-                    break;
-                }
-            }
-        }
-        row["status"] = state;
-        if (state == "missing")
-            unresolve("media", use.path, state, "find the file and import it again");
-        else if (state == "external")
-            unresolve("media", use.path, state,
-                      "collect it on the branches that name it with project.media.collect, "
-                      "or import it again");
-        else if (state == "changed")
-            unresolve("media", use.path, state,
-                      "the file no longer has the recorded bytes: restore or import it again");
-        else if (state != "present")
-            unresolve("media", use.path, state, "replace it with an ordinary audio file");
-        media.push_back(std::move(row));
-    }
-
-    if (const auto* limit = instruments.find("limit"))
-        unresolve("instruments", {}, "limit", limit->asString());
-    auto report = Value::object(
-        {{"operation", "project.collect"},
-         {"scope", "branch_heads"},
-         {"branch", work.song.branch},
-         {"project", work.song.project.string()},
-         {"instruments", std::move(instruments)},
-         {"modules", Value::object({{"folder", part.modules.string()}, {"rows", modules}})},
-         {"scripts", Value::object({{"folder", part.scriptsTo.string()}, {"rows", scripts}})},
-         {"media", Value::object({{"folder", part.media.string()}, {"rows", media}})},
-         {"ready", ready},
-         {"create",
-          Value::object({{"instruments", static_cast<std::int64_t>(work.create)},
-                         {"modules", static_cast<std::int64_t>(moduleCopies)},
-                         {"scripts", static_cast<std::int64_t>(part.scriptWrites.size())}})}});
-    Value guard = Value::array();
-    for (const auto& [branch, version] : part.heads.heads)
-        guard.push_back(branch + "@" + std::to_string(version));
-    for (const auto& [file, identity] : part.files) {
-        guard.push_back(file.string());
-        guard.push_back(identity);
-    }
-    report["plan_hash"] = sha256Text(json::writeCanonical(guard) + json::writeCanonical(report));
-    // Neither saving nor installing a plug-in changes what this would write.
-    const bool unsaved = work.unsaved;
-    if (unsaved) unresolve("project", {}, "unsaved", "save the project before sending its folder");
-    report["plugins"] = std::move(plugins);
-    report["catalogue_empty"] = part.catalogueEmpty;
-    report["unsaved"] = unsaved;
-    report["portable"] = ready && unresolved.asArray().empty();
-    report["unresolved"] = std::move(unresolved);
-    work.report = std::move(report);
-    return {};
-}
-
-Status writeScript(const ProjectPart& part, const fs::path& to, const std::string& text) {
-    std::error_code ec;
-    fs::create_directories(to.parent_path(), ec);
-    if (ec)
-        return projectError("cannot create " + to.parent_path().string(),
-                            "check project folder permissions", "/scripts");
-    SUPPLE_TRY(checkInside(part.root, to.parent_path(), "script"));
-    const auto* bytes = reinterpret_cast<const std::uint8_t*>(text.data());
-    if (auto written = writeFileNew(to, std::span(bytes, text.size())); !written) {
-        if (written.error().code == "file.exists") return conflict(to);
-        return written.error();
-    }
-    return {};
-}
-
-Result<Value> publishProject(EngineApp& host, Transfer& work) {
-    auto& part = *work.project;
-    if (work.options.dry) return work.report;
-    if (work.report["plan_hash"] != *work.options.expected) return projectStale();
-    for (const auto& [key, row] : work.rows)
-        if (row.error) return *row.error;
-    if (part.blocked) return *part.blocked;
-    if (work.report["ready"] != true)
-        return projectError("the project has too many new instruments to collect at once",
-                            "collect them in parts with music.collect and only, then check again",
-                            "/instruments");
-    if (work.newRecordings && !work.options.recordings)
-        return projectError("the project includes entire recordings",
-                            "confirm the durations and set include_recordings=true to share them",
-                            "/include_recordings");
-    // Nothing is written unless every file the plan relied on is as it was.
-    if (host.history().replaying() || host.versions().heads() != part.heads ||
-        host.modules() != part.catalog || !part.scripts.current(part.scriptsFrom))
-        return projectStale();
-    for (const auto& [file, identity] : part.files) {
-        auto now = stamp(file);
-        if (!now || *now != identity) return projectStale();
-    }
-    if (!part.moduleWrites.empty()) SUPPLE_TRY(checkInside(part.root, part.modules, "module"));
-    for (const auto& [to, text] : part.scriptWrites)
-        SUPPLE_TRY(checkInside(part.root, to.parent_path(), "script"));
-
-    Value report = std::move(work.report);
-    work.report = part.instruments;
-    work.options.expected = part.instruments["plan_hash"].asString();
-    auto instruments = publishTransfer(host, work);
-    work.report = std::move(report);
-    if (!instruments) {
-        if (instruments.error().code == "music.stale") return projectStale();
-        return instruments.error();
-    }
-    for (const auto& [to, text] : part.scriptWrites) SUPPLE_TRY(writeScript(part, to, text));
-    if (!part.moduleWrites.empty()) {
-        std::error_code ec;
-        fs::create_directories(part.modules, ec);
-        if (ec)
-            return projectError("cannot create " + part.modules.string(),
-                                "check project folder permissions", "/modules");
-        SUPPLE_TRY(checkInside(part.root, part.modules, "module"));
-        SUPPLE_TRY(detail::saveProjectModules(*part.catalog, part.moduleWrites, part.modules));
-    }
-    work.report["written"] =
-        Value::object({{"instruments", (*instruments)["written"]},
-                       {"modules", static_cast<std::int64_t>(part.moduleWrites.size())},
-                       {"scripts", static_cast<std::int64_t>(part.scriptWrites.size())}});
-    work.report["version"] = host.head().version;
-    return work.report;
-}
-
-Result<Value> publish(EngineApp& host, Transfer& work) {
-    return work.project ? publishProject(host, work) : publishTransfer(host, work);
-}
-
-Result<Value> run(Transfer&& planned, Context& context) {
+Result<Value> transfer::run(Transfer&& planned, Context& context, Steps steps) {
     auto& host = app(context);
     auto& bus = context.service<cmd::Dispatcher>();
     const auto options = planned.options;
     auto work = std::optional<Transfer>(std::move(planned));
     if (!options.job) {
-        SUPPLE_TRY(inspect(*work));
-        return publish(host, *work);
+        SUPPLE_TRY(steps.check(*work, {}, {}));
+        return steps.publish(host, *work);
     }
     auto& jobs = context.service<cmd::JobManager>();
     const auto origin = context.origin();
@@ -1115,12 +661,13 @@ Result<Value> run(Transfer&& planned, Context& context) {
                                     ? cmd::JobManager::Retention::Transient
                                     : cmd::JobManager::Retention::Public);
     auto flag = jobs.cancellationFlag(id);
-    host.startJob([&host, &bus, &jobs, id, flag, work = std::move(*work)](StopToken stop) mutable {
+    host.startJob([&host, &bus, &jobs, id, flag, work = std::move(*work),
+                   steps = std::move(steps)](StopToken stop) mutable {
         auto cancelled = [&] { return flag->load() || stop.stop_requested(); };
         auto progress = [&](double part, const std::string& message) {
             (void)jobs.progress(id, part, message);
         };
-        auto checked = inspect(work, cancelled, progress);
+        auto checked = steps.check(work, cancelled, progress);
         if (cancelled()) return;
         if (!checked) {
             (void)jobs.fail(id, checked.error());
@@ -1130,12 +677,11 @@ Result<Value> run(Transfer&& planned, Context& context) {
             (void)jobs.complete(id, work.report);
             return;
         }
-        progress(.95, work.project                           ? "Collecting the project"
-                      : work.direction == Direction::Collect ? "Collecting instruments"
-                                                             : "Installing instruments");
+        progress(.95, steps.publishing);
         bus.post(
             "music.transfer.complete",
-            [&host, &jobs, id, work = std::move(work)]() mutable -> Status {
+            [&host, &jobs, id, work = std::move(work),
+             publish = std::move(steps.publish)]() mutable -> Status {
                 if (jobs.cancelled(id)) return {};
                 auto result = publish(host, work);
                 if (!result) return jobs.fail(id, result.error());
@@ -1146,44 +692,17 @@ Result<Value> run(Transfer&& planned, Context& context) {
     return Value::object({{"job", id}});
 }
 
-Result<Value> transfer(const Options& options, Direction direction, Context& context) {
+namespace {
+
+Result<Value> start(const Options& options, Direction direction, Context& context) {
     auto work = plan(app(context), direction, options);
     if (!work) return work.error();
-    return run(std::move(*work), context);
+    return run(
+        std::move(*work), context,
+        {inspect, publishTransfer,
+         direction == Direction::Collect ? "Collecting instruments" : "Installing instruments"});
 }
 
-Result<Value> collectProject(const Options& options, Context& context) {
-    auto& host = app(context);
-    if (!options.dry && !options.expected)
-        return projectError("check the project before collecting", "pass plan_hash as expect_hash",
-                            "/expect_hash");
-    auto work = plan(host, Direction::Collect, options);
-    if (!work) {
-        auto e = work.error();
-        if (e.code == "music.transfer") e.code = "project.collect";
-        return e;
-    }
-    work->project = projectPart(host, work->song);
-    return run(std::move(*work), context);
-}
-
-auto projectSchema() {
-    auto b = schema::object<Options>("project_collect");
-    b.field("dry_run", &Options::dry,
-            schema::boolean().doc("Check without writing. Set false with expect_hash to collect "
-                                  "exactly the approved plan."))
-        .defaultValue(true);
-    b.field("expect_hash", &Options::expected,
-            hashArg("The plan_hash from a successful check of this project."));
-    b.field("include_recordings", &Options::recordings,
-            schema::boolean().doc(
-                "Permit copying complete bound recordings into new instrument files."))
-        .defaultValue(false);
-    b.field("job", &Options::job,
-            schema::boolean().doc("Run file, voice and media checks in a cancellable job."))
-        .defaultValue(false);
-    return b.build();
-}
 }  // namespace
 
 void registerTransfer(cmd::Registry& registry) {
@@ -1208,22 +727,7 @@ void registerTransfer(cmd::Registry& registry) {
         c.examples = {{collect ? "Check what the project would share"
                                : "Check the song before installing any instruments",
                        Value::object(), Value("<any>"), "saved"}};
-        c.run = [direction](const Options& o, Context& ctx) { return transfer(o, direction, ctx); };
-        registry.add(std::move(c));
-    }
-    {
-        Command<Options, Value> c("project.collect", Kind::Action);
-        c.summary = "Check and gather what the project needs to open in another studio.";
-        c.description =
-            "Check every branch head: generated instruments, rack module sources, DSP scripts, "
-            "media and other plug-ins. Inspect ready, portable and unresolved. With "
-            "dry_run=false and expect_hash from plan_hash, write only the listed copies into the "
-            "project folder. Set include_recordings=true for new instrument recordings.";
-        c.args = projectSchema();
-        c.tags = {"project", "music"};
-        c.examples = {{"Check what the project needs in another studio", Value::object(),
-                       Value("<any>"), "saved"}};
-        c.run = [](const Options& o, Context& ctx) { return collectProject(o, ctx); };
+        c.run = [direction](const Options& o, Context& ctx) { return start(o, direction, ctx); };
         registry.add(std::move(c));
     }
     Command<Link, Value> command("music.bring.commit", Kind::Edit, cmd::Exposure::Internal);
