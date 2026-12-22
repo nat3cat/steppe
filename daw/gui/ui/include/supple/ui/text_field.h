@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Single-line text editing: caret and selection on UTF-8 boundaries, word
-// motion, clipboard, IME composition shown inline, horizontal scrolling.
+// motion, its own undo, clipboard, IME composition shown inline, horizontal
+// scrolling.
 #pragma once
 
 #include <functional>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "supple/ui/node.h"
+#include "supple/ui/text_history.h"
 
 namespace supple::ui {
 
@@ -35,7 +37,8 @@ class TextField : public Node {
         placeholder_ = std::move(placeholder);
         invalidate();
     }
-    void setText(std::string text);  // does not call onChange
+    // Does not call onChange. A different text restarts the undo.
+    void setText(std::string text);
     void selectAll();
     std::pair<std::size_t, std::size_t> selection() const {
         return {std::min(anchor_, caret_), std::max(anchor_, caret_)};
@@ -54,8 +57,9 @@ class TextField : public Node {
     std::string valueText() const override { return text_; }
 
   private:
-    void insert(std::string_view s);
-    void erase(std::size_t from, std::size_t to);
+    void replace(std::size_t from, std::size_t to, std::string_view with, bool typing);
+    void erase(std::size_t from, std::size_t to, bool typing);
+    void undo(bool redo);
     void moveTo(std::size_t pos, bool extend);
     std::size_t hit(float x) const;
     static std::string dots(const std::string& s);
@@ -66,6 +70,7 @@ class TextField : public Node {
     std::size_t caret_ = 0, anchor_ = 0;  // byte offsets on UTF-8 boundaries
     float scroll_ = 0;                    // design units scrolled left
     bool dragging_ = false;
+    TextHistory history_;
     std::vector<std::pair<std::size_t, float>> carets_;  // from the last paint
 };
 

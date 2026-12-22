@@ -6,45 +6,13 @@
 #include <SDL3/SDL_keycode.h>
 
 #include <algorithm>
-#include <cctype>
 
 #include "supple/ui/root.h"
+#include "text_units.h"
 
 namespace supple::ui {
+using namespace text_units;
 namespace {
-
-bool continuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
-
-std::size_t nextBoundary(const std::string& s, std::size_t i) {
-    if (i >= s.size()) return s.size();
-    ++i;
-    while (i < s.size() && continuation(s[i])) ++i;
-    return i;
-}
-
-std::size_t prevBoundary(const std::string& s, std::size_t i) {
-    if (i == 0) return 0;
-    --i;
-    while (i > 0 && continuation(s[i])) --i;
-    return i;
-}
-
-bool wordChar(char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' ||
-           (static_cast<unsigned char>(c) & 0x80);
-}
-
-std::size_t nextWord(const std::string& s, std::size_t i) {
-    while (i < s.size() && !wordChar(s[i])) i = nextBoundary(s, i);
-    while (i < s.size() && wordChar(s[i])) i = nextBoundary(s, i);
-    return i;
-}
-
-std::size_t prevWord(const std::string& s, std::size_t i) {
-    while (i > 0 && !wordChar(s[prevBoundary(s, i)])) i = prevBoundary(s, i);
-    while (i > 0 && wordChar(s[prevBoundary(s, i)])) i = prevBoundary(s, i);
-    return i;
-}
 
 constexpr float kPad = 8.0f, kSearch = 21;
 
@@ -61,6 +29,7 @@ TextField::TextField(std::string id, std::string text, std::string placeholder)
 }
 
 void TextField::setText(std::string text) {
+    if (text != text_) history_.clear();
     text_ = std::move(text);
     caret_ = anchor_ = text_.size();
     composing_.clear();
@@ -70,6 +39,7 @@ void TextField::setText(std::string text) {
 void TextField::selectAll() {
     anchor_ = 0;
     caret_ = text_.size();
+    history_.endStep();
     invalidate();
 }
 
@@ -179,23 +149,31 @@ void TextField::changed() {
     }
 }
 
-void TextField::insert(std::string_view s) {
-    const auto [s0, s1] = selection();
-    text_.replace(s0, s1 - s0, s);
-    caret_ = anchor_ = s0 + s.size();
+void TextField::replace(std::size_t from, std::size_t to, std::string_view with, bool typing) {
+    if (!history_.joins(typing)) history_.begin(typing, {{text_, caret_, anchor_}});
+    text_.replace(from, to - from, with);
+    caret_ = anchor_ = from + with.size();
     changed();
 }
 
-void TextField::erase(std::size_t from, std::size_t to) {
-    if (to <= from) return;
-    text_.erase(from, to - from);
-    caret_ = anchor_ = from;
+void TextField::erase(std::size_t from, std::size_t to, bool typing) {
+    if (to > from) replace(from, to, {}, typing);
+}
+
+void TextField::undo(bool redo) {
+    TextHistory::State now{text_, caret_, anchor_};
+    auto to = redo ? history_.redo(std::move(now)) : history_.undo(std::move(now));
+    if (!to) return;
+    text_ = std::move(to->text);
+    caret_ = to->caret;
+    anchor_ = to->anchor;
     changed();
 }
 
 void TextField::moveTo(std::size_t pos, bool extend) {
     caret_ = std::min(pos, text_.size());
     if (!extend) anchor_ = caret_;
+    history_.endStep();
     invalidate();
 }
 
@@ -246,15 +224,15 @@ bool TextField::onKey(const KeyEvent& e) {
             return true;
         case SDLK_BACKSPACE:
             if (s1 > s0)
-                erase(s0, s1);
+                erase(s0, s1, false);
             else
-                erase(word ? prevWord(text_, caret_) : prevBoundary(text_, caret_), caret_);
+                erase(word ? prevWord(text_, caret_) : prevBoundary(text_, caret_), caret_, true);
             return true;
         case SDLK_DELETE:
             if (s1 > s0)
-                erase(s0, s1);
+                erase(s0, s1, false);
             else
-                erase(caret_, word ? nextWord(text_, caret_) : nextBoundary(text_, caret_));
+                erase(caret_, word ? nextWord(text_, caret_) : nextBoundary(text_, caret_), true);
             return true;
         case SDLK_RETURN:
         case SDLK_KP_ENTER:
@@ -284,7 +262,7 @@ bool TextField::onKey(const KeyEvent& e) {
             case SDLK_X:
                 if (r && s1 > s0 && !secret) {
                     r->setClipboard(text_.substr(s0, s1 - s0));
-                    erase(s0, s1);
+                    erase(s0, s1, false);
                 }
                 return true;
             case SDLK_V:
@@ -292,8 +270,16 @@ bool TextField::onKey(const KeyEvent& e) {
                     std::string paste = r->clipboard();
                     std::replace(paste.begin(), paste.end(), '\n', ' ');  // single line
                     std::erase(paste, '\r');
-                    if (!paste.empty()) insert(paste);
+                    if (!paste.empty()) replace(s0, s1, paste, false);
                 }
+                return true;
+            // The field's own, also with nothing left to undo: the project's
+            // undo must not run behind a text being typed.
+            case SDLK_Z:
+                undo(shift);
+                return true;
+            case SDLK_Y:
+                undo(true);
                 return true;
             default:
                 break;
@@ -305,7 +291,8 @@ bool TextField::onKey(const KeyEvent& e) {
 
 bool TextField::onText(std::string_view text) {
     composing_.clear();
-    insert(text);
+    const auto [s0, s1] = selection();
+    replace(s0, s1, text, true);
     return true;
 }
 
@@ -320,6 +307,7 @@ void TextField::onFocus(bool focused) {
     if (!focused) {
         composing_.clear();
         dragging_ = false;
+        history_.endStep();
     }
     invalidate();
     if (!focused)

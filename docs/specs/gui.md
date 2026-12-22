@@ -237,7 +237,9 @@ only what the DAW needs, designed for virtualized, data-heavy views.
   field). Key releases reach the focused node and its parents
   (`Node::onKeyUp`), for keys held as a gesture's modifier (Space-drag
   pans the rack window); key presses say whether they repeat. Text input through SDL3 text-input events (IME composition shown
-  inline). Replacing multiline editor text preserves the caret's line and
+  inline). Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y in a text field or editor undo and
+  redo its own text (typing without a pause is one step), never the project.
+  Replacing multiline editor text preserves the caret's line and
   code-point column (clamped to the new text); diagnostic columns remain byte
   offsets. The multiline editor's line-number gutter can be left out
   (`TextArea::lineNumbers`) where it holds prose (a track's notes, §4.14). Hiding a dock or panel releases focus and pointer capture within

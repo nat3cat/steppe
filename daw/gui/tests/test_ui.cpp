@@ -762,6 +762,46 @@ TEST_CASE("a text field edits by UTF-8 character and word, with selection and cl
     CHECK(field.text() == "hello hello 日本");
 }
 
+TEST_CASE("a text field undoes its own edits and keeps the key from the project's undo") {
+    REQUIRE_GL();
+    Root root(*fixture().window, fixture().fonts, Theme::dark());
+    auto content = std::make_unique<Node>("root");
+    content->layout.dir = Layout::Dir::Column;
+    auto& field = content->emplace<TextField>("field", "Bass");
+    std::vector<std::string> changes;
+    field.onChange = [&](const std::string& s) { changes.push_back(s); };
+    int unhandled = 0;
+    root.onUnhandledKey = [&](const KeyEvent&) {
+        ++unhandled;
+        return true;
+    };
+    root.setContent(std::move(content));
+    root.frame(false);
+    CHECK(root.click("field"));
+    root.key(SDLK_END);
+    root.text(" DI");
+    root.key(SDLK_HOME, kShift);  // the selection ends the step
+    root.text("Kick");
+    CHECK(field.text() == "Kick");
+    changes.clear();
+    root.key(SDLK_Z, kCtrl);
+    CHECK(field.text() == "Bass DI");
+    CHECK(field.selection() == std::pair<std::size_t, std::size_t>{0, 7});  // as it was replaced
+    root.key(SDLK_Z, kCtrl);
+    CHECK(field.text() == "Bass");
+    root.key(SDLK_Z, kCtrl);  // nothing left: the key is still the field's
+    CHECK(field.text() == "Bass");
+    root.key(SDLK_Z, kCtrl | kShift);
+    root.key(SDLK_Y, kCtrl);
+    CHECK(field.text() == "Kick");
+    CHECK(changes == std::vector<std::string>{"Bass DI", "Bass", "Bass DI", "Kick"});
+    CHECK(unhandled == 0);
+    // A text its owner sets is not an edit to go back from.
+    field.setText("Snare");
+    root.key(SDLK_Z, kCtrl);
+    CHECK(field.text() == "Snare");
+}
+
 TEST_CASE("a list row dragged past the slop reports its drag; a click does not") {
     REQUIRE_GL();
     Root root(*fixture().window, fixture().fonts, Theme::dark());

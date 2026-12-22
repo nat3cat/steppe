@@ -6,7 +6,6 @@
 // a tinted line, the token underlined). No wrapping: long lines scroll.
 #pragma once
 
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -17,6 +16,7 @@
 #include <vector>
 
 #include "supple/ui/node.h"
+#include "supple/ui/text_history.h"
 
 namespace supple::ui {
 
@@ -136,16 +136,10 @@ class TextArea : public Node {
     float scrollX_ = 0, scrollY_ = 0;
     float charW_ = 7.2f, lineH_ = 18.0f, fontSize_ = 12.0f;
     bool dragging_ = false;
-    struct State {
-        std::string text;
-        std::size_t caret, anchor;
-    };
-    std::vector<State> undo_, redo_;
-    std::chrono::steady_clock::time_point lastTyping_{};
-    bool typingBurst_ = false;
+    TextHistory history_;
     struct Adjusting {
         Adjustment token;  // `end` follows the replacement on show
-        State before;
+        TextHistory::State before;
         float pressX, x;  // of the press and of the replacement on show
     };
     std::optional<Adjusting> adjust_;

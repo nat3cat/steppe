@@ -6,52 +6,17 @@
 #include <supple/lua/source.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <string_view>
 
 #include "supple/ui/root.h"
+#include "text_units.h"
 
 namespace supple::ui {
+using namespace text_units;
 namespace {
 
-bool continuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
-
-std::size_t nextBoundary(const std::string& s, std::size_t i) {
-    if (i >= s.size()) return s.size();
-    ++i;
-    while (i < s.size() && continuation(s[i])) ++i;
-    return i;
-}
-
-std::size_t prevBoundary(const std::string& s, std::size_t i) {
-    if (i == 0) return 0;
-    --i;
-    while (i > 0 && continuation(s[i])) --i;
-    return i;
-}
-
-bool wordChar(char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '#' ||
-           (static_cast<unsigned char>(c) & 0x80);
-}
-
-std::size_t nextWord(const std::string& s, std::size_t i) {
-    while (i < s.size() && !wordChar(s[i]) && s[i] != '\n') i = nextBoundary(s, i);
-    if (i < s.size() && s[i] == '\n') return i + 1;
-    while (i < s.size() && wordChar(s[i])) i = nextBoundary(s, i);
-    return i;
-}
-
-std::size_t prevWord(const std::string& s, std::size_t i) {
-    if (i > 0 && s[i - 1] == '\n') return i - 1;
-    while (i > 0 && !wordChar(s[prevBoundary(s, i)]) && s[i - 1] != '\n') i = prevBoundary(s, i);
-    while (i > 0 && wordChar(s[prevBoundary(s, i)])) i = prevBoundary(s, i);
-    return i;
-}
-
 constexpr float kPad = 6.0f;
-constexpr auto kBurst = std::chrono::milliseconds(1000);
 
 bool luaKeyword(std::string_view word) {
     static constexpr std::string_view kWords[] = {
@@ -165,9 +130,7 @@ void TextArea::setText(std::string text) {
     composing_.clear();
     reindex();
     caret_ = anchor_ = byteAt(line, column);
-    undo_.clear();
-    redo_.clear();
-    typingBurst_ = false;
+    history_.clear();
     invalidate();
 }
 
@@ -434,7 +397,7 @@ bool TextArea::beginAdjust(const PointerEvent& e) {
     anchor_ = adjust_->token.begin;
     caret_ = adjust_->token.end;
     dragging_ = false;
-    typingBurst_ = false;
+    history_.endStep();
     wantColumn_ = -1;
     invalidate();
     return true;
@@ -481,40 +444,29 @@ void TextArea::endAdjust(bool commit) {
 }
 
 bool TextArea::snapshot(bool typing) {
-    const auto now = std::chrono::steady_clock::now();
-    // Consecutive typing within a second is one undo step.
-    if (typing && typingBurst_ && now - lastTyping_ < kBurst) {
-        lastTyping_ = now;
-        return true;
-    }
+    if (history_.joins(typing)) return true;
+    std::optional<TextHistory::State> before;
     if (auto callback = onUndoPoint) {
         const std::weak_ptr<char> alive = life_;
-        const auto before = text_;
+        const auto text = text_;
         callback();
-        if (alive.expired() || text_ != before || readOnly) return false;
+        if (alive.expired() || text_ != text || readOnly) return false;
     } else {
-        undo_.push_back({text_, caret_, anchor_});
-        if (undo_.size() > 200) undo_.erase(undo_.begin());
+        before = {text_, caret_, anchor_};
     }
-    redo_.clear();
-    typingBurst_ = typing;
-    lastTyping_ = now;
+    history_.begin(typing, std::move(before));
     return true;
 }
 
 void TextArea::undo(bool redo) {
     if (readOnly) return;
-    auto& from = redo ? redo_ : undo_;
-    auto& to = redo ? undo_ : redo_;
-    if (from.empty()) return;
-    to.push_back({text_, caret_, anchor_});
-    State s = std::move(from.back());
-    from.pop_back();
-    text_ = std::move(s.text);
+    TextHistory::State now{text_, caret_, anchor_};
+    auto to = redo ? history_.redo(std::move(now)) : history_.undo(std::move(now));
+    if (!to) return;
+    text_ = std::move(to->text);
     reindex();
-    caret_ = std::min(s.caret, text_.size());
-    anchor_ = std::min(s.anchor, text_.size());
-    typingBurst_ = false;
+    caret_ = to->caret;
+    anchor_ = to->anchor;
     ensureCaretVisible();
     invalidate();
     if (auto callback = onChange) {
@@ -542,7 +494,7 @@ void TextArea::moveTo(std::size_t pos, bool extend, bool keepColumn) {
     caret_ = std::min(pos, text_.size());
     if (!extend) anchor_ = caret_;
     if (!keepColumn) wantColumn_ = -1;
-    typingBurst_ = false;
+    history_.endStep();
     ensureCaretVisible();
     invalidate();
 }
@@ -731,6 +683,7 @@ bool TextArea::onKey(const KeyEvent& e) {
             case SDLK_A:
                 anchor_ = 0;
                 caret_ = text_.size();
+                history_.endStep();
                 invalidate();
                 return true;
             case SDLK_C:
@@ -783,7 +736,7 @@ void TextArea::onFocus(bool focused) {
         endAdjust(false);
         composing_.clear();
         dragging_ = false;
-        typingBurst_ = false;
+        history_.endStep();
     }
     invalidate();
     if (auto callback = onFocusChange) callback(focused);
