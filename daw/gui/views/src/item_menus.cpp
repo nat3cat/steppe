@@ -18,7 +18,7 @@ ItemGestures::MenuPlace ItemGestures::placeAt(ui::Point at) const {
     MenuPlace place;
     place.at = at;
     // Paste lands where the menu was opened: that beat (on the grid), that channel.
-    if (const auto row = rowAt(at.y);
+    if (const auto row = view_.rowAt(at.y);
         row && holdsItem(view_.session(), view_.trackLayout().rows()[*row], nullptr))
         place.track = view_.trackLayout().rows()[*row].track;
     place.beat = std::max(0.0, snap(beatAtX(at.x), false));

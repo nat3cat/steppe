@@ -230,17 +230,9 @@ double ItemGestures::snap(double beat, bool free) const {
     return std::round(beat / g) * g;
 }
 
-std::optional<std::size_t> ItemGestures::rowAt(float y) const {
-    for (std::size_t r = 0; r < view_.trackLayout().rowCount(); ++r) {
-        const ui::Rect rr = view_.rowRect(r);
-        if (y >= rr.y && y < rr.bottom()) return r;
-    }
-    return std::nullopt;
-}
-
 std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {
     if (!view_.lanesRect().contains(p)) return std::nullopt;
-    const auto row = rowAt(p.y);
+    const auto row = view_.rowAt(p.y);
     if (!row || view_.trackLayout().rows()[*row].lane())
         return std::nullopt;  // a lane has no items
     const model::Session& s = view_.session();
@@ -323,7 +315,7 @@ ui::Cursor ItemGestures::cursorAt(ui::Point p) const {
     if (tool_) return tool_->cursor();
     // At rest only the places whose press is not a plain move or selection
     // say so: an item's body keeps the arrow.
-    if (const auto lane = rowAt(p.y); lane && view_.trackLayout().rows()[*lane].lane()) {
+    if (const auto lane = view_.rowAt(p.y); lane && view_.trackLayout().rows()[*lane].lane()) {
         const auto& env = view_.trackLayout().rows()[*lane].env;
         const auto ai = env ? autoItemAt(*env, p) : std::nullopt;
         return ai && ai->zone == AutoZone::Length ? ui::Cursor::ResizeHorizontal
@@ -369,7 +361,7 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
 }
 
 DragPtr ItemGestures::press(const ui::PointerEvent& e) {
-    const auto row = rowAt(e.pos.y);
+    const auto row = view_.rowAt(e.pos.y);
     const TrackRow* at = row ? &view_.trackLayout().rows()[*row] : nullptr;
     if (at && at->lane()) return pressLane(e, *at);
     const auto h = hit(e.pos);

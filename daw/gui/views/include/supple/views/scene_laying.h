@@ -23,6 +23,9 @@ struct SceneLaying {
     bool operator==(const SceneLaying&) const = default;
 };
 
+// The beat a clip laid from beat `start` ends at: a MIDI clip's length is in
+// beats, an audio clip's in seconds.
+double laidEnd(const model::Session& session, const model::Clip& clip, double start);
 // The whole bars a scene laid on the timeline from `bar` (1-based) lasts:
 // its longest clip's length rounded up to whole bars there, at least one
 // (scene.insert's bars).

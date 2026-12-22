@@ -86,7 +86,7 @@ std::string objectName(const model::Session& s, model::Id id) {
         case model::Kind::Scene: {
             const model::Scene* sc = s.scenes.find(id);
             if (sc && !sc->name.empty()) return sc->name;
-            const std::vector<model::Id> order = launcherColumns(s).scenes;
+            const std::vector<model::Id> order = scenesInOrder(s);
             const auto at = std::find(order.begin(), order.end(), id);
             return at == order.end() ? std::string("a removed scene")
                                      : "Scene " + std::to_string(at - order.begin() + 1);
@@ -309,6 +309,11 @@ Error objectNames(const model::Session& s, Error error) {
     error.hint = objectNames(s, error.hint);
     for (Error& detail : error.details) detail = objectNames(s, std::move(detail));
     return error;
+}
+
+std::optional<model::Id> idIn(const json::Value& object, std::string_view key) {
+    const json::Value* id = object.find(key);
+    return id && id->isString() ? model::Id::parse(id->asString()) : std::nullopt;
 }
 
 }  // namespace supple::views

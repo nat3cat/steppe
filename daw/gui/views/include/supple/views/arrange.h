@@ -206,6 +206,12 @@ class ArrangeView : public ui::Node {
     void setLauncherWidth(float width, bool full = false);  // 0: fit the columns
     // The scene columns scrolled left under the Arr column.
     float launcherScroll() const { return launcherScroll_; }
+    // The clips by cell and the scenes in column order, of the session shown.
+    const LauncherGrid& launcherGrid() const { return launcherGrid_; }
+    // The scene columns as they lie in the pane or its header cell.
+    LauncherColumns launcherColumns(const ui::Rect& in) const {
+        return {launcherGrid_.scenes().size(), in.x, in.w, launcherScroll_};
+    }
     void setLauncherCallbacks(LauncherCallbacks callbacks) {
         launcherCallbacks_ = std::move(callbacks);
     }
@@ -236,6 +242,9 @@ class ArrangeView : public ui::Node {
     // adds), or one empty cell (a click beside its square) where a clip can
     // be made or pasted. A click on the lanes clears it.
     const std::vector<model::Id>& selectedClips() const { return selectedClips_; }
+    bool clipSelected(model::Id clip) const {
+        return std::ranges::find(selectedClips_, clip) != selectedClips_.end();
+    }
     void selectClips(std::vector<model::Id> clips);
     struct Cell {
         model::Id track, scene;
@@ -267,6 +276,8 @@ class ArrangeView : public ui::Node {
     // (the alignment guarantee of §4.3).
     ui::Rect rowRect(std::size_t row) const;
     ui::Rect tcpRowRect(std::size_t row) const;
+    // The row a height over the lanes falls in.
+    std::optional<std::size_t> rowAt(float y) const;
     float rowHeight() const { return layout_.globalHeight(); }
     const RulerStats& rulerStats() const;
 
@@ -334,6 +345,7 @@ class ArrangeView : public ui::Node {
     float launcherWidth_ = 0;    // 0: fit the columns
     bool launcherFull_ = false;
     float launcherScroll_ = 0;
+    LauncherGrid launcherGrid_;
     LauncherCallbacks launcherCallbacks_;
     LaunchViews launchViews_;
     LaunchRefusals launchRefusals_;

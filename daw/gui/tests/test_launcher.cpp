@@ -70,7 +70,7 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::vector<json::Value> sent;  // each command's arguments, as sent
     std::vector<Error> errors;
     std::vector<std::string> notices;  // the status line's notes (onNotice)
-    std::vector<model::Id> opened, selected, takeFx;
+    std::vector<model::Id> opened, selected, removed, takeFx;
     gui::RefusalWatch refusals;  // as the shell keeps them, each pass
 
     LauncherFixture() {
@@ -97,7 +97,7 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
              [this](const Error& error) { errors.push_back(error); },
              [this](model::Id clip) { opened.push_back(clip); },
              [this](const std::vector<model::Id>& clips) { selected = clips; },
-             {},
+             [this](const std::vector<model::Id>& clips) { removed = clips; },
              {},
              [this](model::Id take) { takeFx.push_back(take); },
              [this](const std::string& notice) { notices.push_back(notice); }});
@@ -354,13 +354,13 @@ TEST_CASE("launcher: playing, held and queued cells, the Arr dots, a playing sce
     CHECK(f.view->trackLayout().heldTracks == std::set<model::Id>{drums, bass});
     // Verse plays when every one of its clips does.
     const model::Id verse = *model::Id::parse("sc_2");
-    CHECK_FALSE(views::scenePlaying(f.app->head(), state, verse));
+    CHECK_FALSE(views::LauncherGrid(f.app->head()).scenePlaying(state, verse));
     state[drums] = {views::LaunchView::Plays::Clip, kitB, 0.0, views::LaunchView::Queued::None,
                     std::nullopt};
     state[bass].plays = views::LaunchView::Plays::Clip;
     f.view->setLaunchState(state);
     f.sync();
-    CHECK(views::scenePlaying(f.app->head(), state, verse));
+    CHECK(views::LauncherGrid(f.app->head()).scenePlaying(state, verse));
     f.snapshot("launcher-playing.png");
     f.view->setLaunchState({});
     f.sync();
@@ -451,8 +451,8 @@ TEST_CASE("launcher: a double-click opens a clip, or makes a one-bar MIDI clip a
     CHECK(f.opened == std::vector<model::Id>{*model::Id::parse("cl_1")});
     const ui::Rect cell = pane.cellRect(keys, 2);
     f.click({cell.x + 8, cell.bottom() - 8}, 0, 2);
-    const auto made =
-        views::clipIn(f.app->head(), *model::Id::parse("tr_3"), *model::Id::parse("sc_3"));
+    const auto made = views::LauncherGrid(f.app->head())
+                          .clip(*model::Id::parse("tr_3"), *model::Id::parse("sc_3"));
     REQUIRE(made);
     const model::Clip* clip = f.app->head().clips.find(*made);
     CHECK(clip->kind == model::ClipKind::Midi);
@@ -484,8 +484,8 @@ TEST_CASE("launcher: a clip drags to an empty cell (Ctrl copies); an occupied on
     f.drag(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 1))),
            {empty.x + 8, empty.bottom() - 8}, ui::kCtrl);
     CHECK(f.ran == std::vector<std::string>{"clip.duplicate"});
-    const auto copy =
-        views::clipIn(f.app->head(), *model::Id::parse("tr_1"), *model::Id::parse("sc_3"));
+    const auto copy = views::LauncherGrid(f.app->head())
+                          .clip(*model::Id::parse("tr_1"), *model::Id::parse("sc_3"));
     REQUIRE(copy);
     CHECK(f.view->selectedClips() == std::vector<model::Id>{*copy});
     CHECK(f.app->head().clips.find(*model::Id::parse("cl_2")));  // the original stays
@@ -563,7 +563,7 @@ TEST_CASE("launcher: the header's buttons, scene ▶, rename, move, + and the sc
     // A drag moves the column: Intro to the end.
     const ui::Rect intro = header.sceneRect(0);
     f.drag({intro.x + 40, intro.y + 8}, {header.sceneRect(2).x + 40, intro.y + 8});
-    CHECK(views::launcherColumns(f.app->head()).scenes.back() == model::Id::parse("sc_1"));
+    CHECK(views::scenesInOrder(f.app->head()).back() == model::Id::parse("sc_1"));
     // + adds a scene at the end.
     f.click(centre(header.addRect()));
     CHECK(f.app->head().scenes.size() == 4);
@@ -590,22 +590,28 @@ TEST_CASE("launcher: the header's buttons, scene ▶, rename, move, + and the sc
                                            "Lay on timeline at playhead", "Take FX…", "Delete"});
     const auto once = ui::menuItems(*menu)[4].run;
     const auto takeFx = ui::menuItems(*menu)[9].run;
+    const auto remove = ui::menuItems(*menu)[10].run;
     f.root->closePopups();
     // Take FX… hands the app the clip's active take (it opens that chain).
     takeFx();
     {
-        const auto fill = views::clipIn(f.app->head(), *model::Id::parse("tr_1"),
-                                        views::launcherColumns(f.app->head()).scenes[2]);
+        const auto fill =
+            views::LauncherGrid(f.app->head())
+                .clip(*model::Id::parse("tr_1"), views::scenesInOrder(f.app->head())[2]);
         REQUIRE(fill);
         REQUIRE(f.takeFx.size() == 1);
         CHECK(f.takeFx.front() == f.app->head().clips.find(*fill)->activeTake);
     }
     once();
     f.sync();
-    const auto clip = views::clipIn(f.app->head(), *model::Id::parse("tr_1"),
-                                    views::launcherColumns(f.app->head()).scenes[2]);
+    const auto clip = views::LauncherGrid(f.app->head())
+                          .clip(*model::Id::parse("tr_1"), views::scenesInOrder(f.app->head())[2]);
     REQUIRE(clip);
     CHECK(f.app->head().clips.find(*clip)->mode == model::ClipMode::Once);
+    // Delete hands the app the selected clips, which the right-click selected.
+    remove();
+    CHECK(f.removed == std::vector<model::Id>{*clip});
+    CHECK(f.view->selectedClips().empty());
     f.exec("engine.stop", "{}");
     CHECK(f.errors.empty());
 }
@@ -714,7 +720,7 @@ TEST_CASE(
     f.sync();
     CHECK(pane.stats.dropShown == 0);
     CHECK(f.ran == std::vector<std::string>{"clip.add"});
-    const auto made = views::clipIn(f.app->head(), keysTrack, *model::Id::parse("sc_1"));
+    const auto made = views::LauncherGrid(f.app->head()).clip(keysTrack, *model::Id::parse("sc_1"));
     REQUIRE(made);
     CHECK(f.view->selectedClips() == std::vector<model::Id>{*made});
     CHECK(f.app->head().items.size() == items);  // the item stays where it was
@@ -772,8 +778,8 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
     CHECK(dragInto(bass, rowOf(bass), 2, true) == 2);
     CHECK(f.errors.empty());
     CHECK(f.ran == std::vector<std::string>{"clip.add", "clip.add"});
-    const auto onBassClip = views::clipIn(f.app->head(), bass, chorus);
-    const auto onKeysClip = views::clipIn(f.app->head(), keys, chorus);
+    const auto onBassClip = views::LauncherGrid(f.app->head()).clip(bass, chorus);
+    const auto onKeysClip = views::LauncherGrid(f.app->head()).clip(keys, chorus);
     REQUIRE(onBassClip);
     REQUIRE(onKeysClip);
     CHECK(f.app->head().clips.size() == clips + 2);
@@ -798,7 +804,7 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
     CHECK(tried() == triedBefore + 1);  // the first refused: rolled back
     CHECK(f.errors[0].code == "clip.occupied");
     CHECK(f.errors[0].message == "Root is already in Bass's Verse");  // names, not ids
-    CHECK_FALSE(views::clipIn(f.app->head(), keys, verse));
+    CHECK_FALSE(views::LauncherGrid(f.app->head()).clip(keys, verse));
     CHECK(f.app->head().clips.size() == clips);
     // A track that holds no clips: the Keys' item lands on Verb (a buss), and
     // clip.add refuses it, so nothing is made.
@@ -806,7 +812,7 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
     CHECK(dragInto(bass, rowOf(keys), 2, false) == 2);
     REQUIRE(f.errors.size() == 1);
     CHECK(f.errors[0].code != "gui.launcher.drop");
-    CHECK_FALSE(views::clipIn(f.app->head(), keys, chorus));
+    CHECK_FALSE(views::LauncherGrid(f.app->head()).clip(keys, chorus));
     CHECK(f.app->head().clips.size() == clips);
     // Off the rows: the Keys' item pressed, Bass's one row up from the Drums
     // row is above the first track. Refused before anything is sent.
@@ -859,7 +865,7 @@ TEST_CASE("launcher: items on one track dropped into cells take the scenes after
     views::LauncherPane& pane = f.view->launcherPane();
     auto beatX = [&](double beat) { return f.view->xAt(f.app->head().timeMap->secondsAt(beat)); };
     auto lengthIn = [&](model::Id track, model::Id scene) {
-        const auto clip = views::clipIn(f.app->head(), track, scene);
+        const auto clip = views::LauncherGrid(f.app->head()).clip(track, scene);
         return clip ? f.app->head().clips.find(*clip)->length : -1.0;
     };
     std::size_t hidden = 0;  // the last drop's cells out of view, while held
@@ -932,7 +938,7 @@ TEST_CASE("launcher: items on one track dropped into cells take the scenes after
     REQUIRE(f.errors.size() == 1);
     CHECK(f.errors[0].code == "clip.occupied");
     CHECK(f.errors[0].message.find("Root") != std::string::npos);
-    CHECK_FALSE(views::clipIn(f.app->head(), bass, intro));  // rolled back
+    CHECK_FALSE(views::LauncherGrid(f.app->head()).clip(bass, intro));  // rolled back
     // A pane two scenes wide: of Keys's three, Chorus's cell is out of view,
     // said as "+1" at the pane's edge while held; the drop still makes all
     // three, and the pane does not scroll.
@@ -1006,7 +1012,8 @@ TEST_CASE("launcher: an item on a hidden track refuses a drop of the selection i
     CHECK(f.errors[0].code == "gui.launcher.drop");
     CHECK(f.errors[0].message.find("is on a hidden track") != std::string::npos);
     CHECK(f.ran.empty());
-    CHECK_FALSE(views::clipIn(f.app->head(), *model::Id::parse("tr_2"), *model::Id::parse("sc_3")));
+    CHECK_FALSE(views::LauncherGrid(f.app->head())
+                    .clip(*model::Id::parse("tr_2"), *model::Id::parse("sc_3")));
 }
 
 TEST_CASE("launcher: Stop all, Arrangement and Capture share one row; narrow, they are glyphs") {
@@ -2778,7 +2785,7 @@ TEST_CASE("launcher: a scene dragged onto the timeline lies there; its menu inse
     CHECK(s->regions.begin()->value->start == doctest::Approx(8));
     CHECK(s->regions.begin()->value->end == doctest::Approx(16));
     CHECK(s->items.size() == 3);
-    CHECK(views::launcherColumns(*s).scenes[1] == model::Id::parse("sc_2"));  // not moved
+    CHECK(views::scenesInOrder(*s)[1] == model::Id::parse("sc_2"));  // not moved
     CHECK(views::barAfterArrangement(*s) == 5);
     // Again on the same bars: refused, and the reason reaches onError.
     f.drag(from, to);
@@ -3107,8 +3114,10 @@ TEST_CASE("launcher: copied clips paste from the selected cell, in their layout,
     REQUIRE(made.size() == 2);
     s = &f.app->head();
     CHECK(s->version == before + 1);
-    const auto kit = views::clipIn(*s, *model::Id::parse("tr_1"), *model::Id::parse("sc_3"));
-    const auto root = views::clipIn(*s, *model::Id::parse("tr_2"), *model::Id::parse("sc_3"));
+    const auto kit =
+        views::LauncherGrid(*s).clip(*model::Id::parse("tr_1"), *model::Id::parse("sc_3"));
+    const auto root =
+        views::LauncherGrid(*s).clip(*model::Id::parse("tr_2"), *model::Id::parse("sc_3"));
     REQUIRE(kit);
     REQUIRE(root);
     CHECK(*kit == made[0]);
@@ -3137,9 +3146,13 @@ TEST_CASE("launcher: a cut pasted over its own cells moves front first") {
     CHECK(texts(moved) == std::vector<std::string>{"cl_1", "cl_3"});  // the clipboard's order
     const model::Session& s = f.app->head();
     CHECK(s.version == before + 1);
-    CHECK(views::clipIn(s, *model::Id::parse("tr_2"), *model::Id::parse("sc_2"))->str() == "cl_1");
-    CHECK(views::clipIn(s, *model::Id::parse("tr_3"), *model::Id::parse("sc_3"))->str() == "cl_3");
-    CHECK_FALSE(views::clipIn(s, *model::Id::parse("tr_1"), *model::Id::parse("sc_1")));
+    CHECK(
+        views::LauncherGrid(s).clip(*model::Id::parse("tr_2"), *model::Id::parse("sc_2"))->str() ==
+        "cl_1");
+    CHECK(
+        views::LauncherGrid(s).clip(*model::Id::parse("tr_3"), *model::Id::parse("sc_3"))->str() ==
+        "cl_3");
+    CHECK_FALSE(views::LauncherGrid(s).clip(*model::Id::parse("tr_1"), *model::Id::parse("sc_1")));
 }
 
 TEST_CASE("launcher: the clip clipboard holds only for the project it was filled in") {

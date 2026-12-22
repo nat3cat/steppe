@@ -163,13 +163,15 @@ void ArrangeView::show(const model::Session& session, const std::vector<model::C
     }
     generation_ = generation;
     contentEnd_.reset();
+    if (!before.scenes.sameStorage(session.scenes) || !before.clips.sameStorage(session.clips))
+        launcherGrid_ = LauncherGrid(session);
     const bool rebuilt = layout_.show(session, generation);
     syncChordRow();
     syncLauncher();
     if (!landing_.empty()) {
         std::vector<model::Id> made;
         for (const Cell& cell : landing_)
-            if (const auto clip = clipIn(session, cell.track, cell.scene)) made.push_back(*clip);
+            if (const auto clip = launcherGrid_.clip(cell.track, cell.scene)) made.push_back(*clip);
         landing_.clear();
         if (!made.empty()) selectClips(std::move(made));
     }
@@ -540,6 +542,11 @@ void ArrangeView::syncChordRow() {
 }
 ui::Rect ArrangeView::rowRect(std::size_t row) const {
     return lanes_ ? lanes_->rowRect(row) : ui::Rect{};
+}
+std::optional<std::size_t> ArrangeView::rowAt(float y) const {
+    for (std::size_t row = 0; row < layout_.rowCount(); ++row)
+        if (const ui::Rect r = rowRect(row); y >= r.y && y < r.bottom()) return row;
+    return std::nullopt;
 }
 
 ui::Rect ArrangeView::tcpRowRect(std::size_t row) const {

@@ -40,7 +40,7 @@ Result<std::vector<model::Id>> pasteClips(UiCommands& commands, const std::vecto
     const model::Session s = commands.app().head();
     if (clips.empty())
         return Error("clip.paste", "no clips are copied", "", "select clips and copy them first");
-    const std::vector<model::Id> scenes = views::launcherColumns(s).scenes;
+    const std::vector<model::Id> scenes = views::scenesInOrder(s);
     auto indexIn = [](const std::vector<model::Id>& list,
                       model::Id id) -> std::optional<std::size_t> {
         const auto it = std::find(list.begin(), list.end(), id);

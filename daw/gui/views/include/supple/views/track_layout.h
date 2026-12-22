@@ -138,6 +138,7 @@ class TrackLayout {
     void clearTakesExpanded();
     float heightOf(std::size_t row) const { return rowHeights_[row]; }
     float yOf(std::size_t row) const { return yOffsets_[row]; }  // content space
+    std::optional<std::size_t> rowAt(float y) const;               // content space
     float contentHeight() const { return contentHeight_; }
     // A plugin parameter envelope's scale (the app reads fx.describe); empty
     // or nullopt: plugin lanes are not shown.

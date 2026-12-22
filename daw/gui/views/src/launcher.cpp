@@ -21,28 +21,54 @@
 
 namespace supple::views {
 
+std::vector<model::Id> scenesInOrder(const model::Session& session) {
+    std::vector<std::pair<int, model::Id>> order;
+    for (const auto& e : session.scenes) order.emplace_back(e.value->order, e.id);
+    std::sort(order.begin(), order.end());
+    std::vector<model::Id> out;
+    for (const auto& [o, id] : order) out.push_back(id);
+    return out;
+}
+
+LauncherGrid::LauncherGrid(const model::Session& session) : scenes_(scenesInOrder(session)) {
+    for (const auto& e : session.clips) clips_[e.value->track][e.value->scene] = e.id;
+}
+
+std::optional<std::size_t> LauncherGrid::columnOf(model::Id scene) const {
+    const auto at = std::find(scenes_.begin(), scenes_.end(), scene);
+    if (at == scenes_.end()) return std::nullopt;
+    return static_cast<std::size_t>(at - scenes_.begin());
+}
+
+std::optional<model::Id> LauncherGrid::clip(model::Id track, model::Id scene) const {
+    const auto row = clips_.find(track);
+    if (row == clips_.end()) return std::nullopt;
+    const auto cell = row->second.find(scene);
+    if (cell == row->second.end()) return std::nullopt;
+    return cell->second;
+}
+
+bool LauncherGrid::scenePlaying(const LaunchViews& views, model::Id scene) const {
+    bool any = false;
+    for (const auto& [track, cells] : clips_) {
+        const auto cell = cells.find(scene);
+        if (cell == cells.end()) continue;
+        const auto it = views.find(track);
+        if (it == views.end() || it->second.plays != LaunchView::Plays::Clip ||
+            it->second.clip != cell->second)
+            return false;
+        any = true;
+    }
+    return any;
+}
+
 std::optional<std::size_t> LauncherColumns::columnAt(float px) const {
     if (px < x || px >= scenesRight()) return std::nullopt;
     const float offset = px - x + scroll;
     if (offset < 0) return std::nullopt;
     const auto column = static_cast<std::size_t>(offset / kColumn);
-    if (column >= scenes.size()) return std::nullopt;
+    if (column >= count) return std::nullopt;
     return column;
-}
-
-LauncherColumns launcherColumns(const model::Session& session) {
-    LauncherColumns out;
-    std::vector<std::pair<int, model::Id>> order;
-    for (const auto& e : session.scenes) order.emplace_back(e.value->order, e.id);
-    std::sort(order.begin(), order.end());
-    for (const auto& [o, id] : order) out.scenes.push_back(id);
-    return out;
-}
-
-std::optional<model::Id> clipIn(const model::Session& session, model::Id track, model::Id scene) {
-    for (const auto& e : session.clips)
-        if (e.value->track == track && e.value->scene == scene) return e.id;
-    return std::nullopt;
 }
 
 ui::Color clipColor(const ui::Theme& theme, const model::Session& session,
@@ -53,8 +79,6 @@ ui::Color clipColor(const ui::Theme& theme, const model::Session& session,
     return theme.color("channel");
 }
 
-// A solid backing holds the playing symbol apart from the arbitrary
-// colour behind it. A queued launch has a dashed edge instead.
 void drawPlay(ui::Canvas& c, const ui::Rect& box, ui::Color color) {
     ui::drawIcon(c, ui::Icon::Play, box, color, 13);
 }
@@ -67,7 +91,6 @@ void drawPlaying(ui::Canvas& c, const ui::Rect& box) {
     drawPlay(c, box, on);
 }
 
-// A dashed outline (a queued launch): dashes of 4 with gaps of 3.
 void strokeDashed(ui::Canvas& c, const ui::Rect& r, ui::Color color) {
     auto run = [&](ui::Point a, ui::Point b) {
         const float len = std::hypot(b.x - a.x, b.y - a.y);
@@ -83,25 +106,19 @@ void strokeDashed(ui::Canvas& c, const ui::Rect& r, ui::Color color) {
     run({r.x, r.bottom()}, {r.x, r.y});
 }
 
-bool hasClips(const model::Session& session, model::Id track) {
-    for (const auto& e : session.clips)
-        if (e.value->track == track) return true;
-    return false;
+namespace {
+
+// A cell's face: the cell less the gaps between it and its neighbours.
+ui::Rect faceOf(const ui::Rect& cell) {
+    return {cell.x + 2, cell.y + 2, cell.w - 4, cell.h - 5};
 }
 
-// Whether every clip of a scene plays now (its header is outlined).
-bool scenePlaying(const model::Session& session, const LaunchViews& views, model::Id scene) {
-    bool any = false;
-    for (const auto& e : session.clips) {
-        if (e.value->scene != scene) continue;
-        const auto it = views.find(e.value->track);
-        if (it == views.end() || it->second.plays != LaunchView::Plays::Clip ||
-            it->second.clip != e.id)
-            return false;
-        any = true;
-    }
-    return any;
+// A row with cells: clips are on channels only.
+bool isChannel(const TrackRow& row) {
+    return !row.lane() && row.type == model::StripType::Channel;
 }
+
+}  // namespace
 
 LauncherPane::LauncherPane(ArrangeView& view, peaks::PeakService& peaks, Resolve resolve)
     : Node("launcher"), view_(view), peaks_(peaks), resolve_(std::move(resolve)) {
@@ -117,17 +134,16 @@ float LauncherPane::keyStrip(const ui::Rect& body, const std::string& keyMark) {
 }
 
 ui::Rect LauncherPane::bodyRect(const ui::Rect& cell) {
-    const ui::Rect inner{cell.x + 2, cell.y + 2, cell.w - 4, cell.h - 5};
+    const ui::Rect inner = faceOf(cell);
     const float bar = std::min(Lanes::kNameBar, inner.h);
     return {inner.x + 1, inner.y + bar + 1, inner.w - 2, std::max(0.0f, inner.h - bar - 2)};
 }
 
-LauncherColumns LauncherPane::columns() const {
-    LauncherColumns cols = launcherColumns(view_.session());
-    cols.x = bounds().x;
-    cols.w = bounds().w;
-    cols.scroll = view_.launcherScroll();
-    return cols;
+LauncherColumns LauncherPane::columns() const { return view_.launcherColumns(bounds()); }
+
+const LaunchView* LauncherPane::playsOn(model::Id track) const {
+    const auto it = view_.launchState().find(track);
+    return it == view_.launchState().end() ? nullptr : &it->second;
 }
 
 ui::Rect LauncherPane::cellRect(std::size_t row, std::size_t column) const {
@@ -150,31 +166,26 @@ LauncherPane::Hit LauncherPane::hitAt(ui::Point p) const {
     Hit hit;
     if (!bounds().contains(p)) return hit;
     const TrackLayout& tracks = view_.trackLayout();
+    const auto at = tracks.rowAt(p.y - bounds().y + view_.viewport().scrollY);
+    if (!at || !isChannel(tracks.rows()[*at])) return hit;
+    hit.row = *at;
+    hit.track = tracks.rows()[*at].track;
     const LauncherColumns cols = columns();
-    for (std::size_t i = 0; i < tracks.rowCount(); ++i) {
-        const ui::Rect r = arrRect(i);
-        if (p.y < r.y || p.y >= r.bottom()) continue;
-        const TrackRow& row = tracks.rows()[i];
-        if (row.lane() || row.type != model::StripType::Channel) return hit;
-        hit.row = i;
-        hit.track = row.track;
-        if (p.x >= cols.arrX()) {
-            hit.kind = Hit::Kind::Arr;
-            return hit;
-        }
-        const auto col = cols.columnAt(p.x);
-        if (!col) return hit;
-        hit.scene = cols.scenes[*col];
-        hit.clip = clipIn(view_.session(), row.track, *hit.scene);
-        const ui::Rect cell = cellRect(i, *col);
-        if (hit.clip)
-            hit.kind = playZone(cell).contains(p) ? Hit::Kind::Play : Hit::Kind::Body;
-        else
-            hit.kind = stopZone(cell).contains(p) && hasClips(view_.session(), row.track)
-                           ? Hit::Kind::Stop
-                           : Hit::Kind::Cell;
+    if (p.x >= cols.arrX()) {
+        hit.kind = Hit::Kind::Arr;
         return hit;
     }
+    const auto col = cols.columnAt(p.x);
+    if (!col) return hit;
+    const LauncherGrid& grid = view_.launcherGrid();
+    hit.scene = grid.scenes()[*col];
+    hit.clip = grid.clip(hit.track, *hit.scene);
+    const ui::Rect cell = cellRect(*at, *col);
+    if (hit.clip)
+        hit.kind = playZone(cell).contains(p) ? Hit::Kind::Play : Hit::Kind::Body;
+    else
+        hit.kind = grid.hasClips(hit.track) && stopZone(cell).contains(p) ? Hit::Kind::Stop
+                                                                         : Hit::Kind::Cell;
     return hit;
 }
 
@@ -189,23 +200,14 @@ void LauncherPane::showDrop(std::optional<ui::Point> at, std::vector<DropCell> c
 
 std::optional<ItemGestures::ClipGhost> LauncherPane::timelineGhost(model::Id clip, ui::Point p,
                                                                    bool free) const {
-    const model::Session& s = view_.session();
-    const model::Clip* c = s.clips.find(clip);
+    const model::Clip* c = view_.session().clips.find(clip);
     if (!c || !view_.lanesRect().contains(p)) return std::nullopt;
     const TrackLayout& tracks = view_.trackLayout();
-    for (std::size_t i = 0; i < tracks.rowCount(); ++i) {
-        const ui::Rect r = view_.rowRect(i);
-        if (p.y < r.y || p.y >= r.bottom()) continue;
-        const TrackRow& row = tracks.rows()[i];
-        if (row.lane() || row.type != model::StripType::Channel) return std::nullopt;
-        const double start = view_.gestures().snappedBeatAt(p.x, free);
-        // A MIDI clip's length is in beats, an audio clip's in seconds.
-        const double end = c->kind == model::ClipKind::Midi
-                               ? start + c->length
-                               : s.timeMap->beatAt(s.timeMap->secondsAt(start) + c->length);
-        return ItemGestures::ClipGhost{row.track, start, end};
-    }
-    return std::nullopt;
+    const auto at = view_.rowAt(p.y);
+    if (!at || !isChannel(tracks.rows()[*at])) return std::nullopt;
+    const double start = view_.gestures().snappedBeatAt(p.x, free);
+    return ItemGestures::ClipGhost{tracks.rows()[*at].track, start,
+                                   laidEnd(view_.session(), *c, start)};
 }
 
 bool LauncherPane::dropAllowed(const Hit& over) const {
@@ -219,242 +221,243 @@ ui::Rect LauncherPane::arrRect(std::size_t row) const {
             LauncherColumns::kArr, tracks.heightOf(row)};
 }
 
+template <typename Draw>
+void LauncherPane::eachChannelRow(float top, float bottom, Draw draw) const {
+    const TrackLayout& tracks = view_.trackLayout();
+    for (std::size_t i = 0; i < tracks.rowCount(); ++i) {
+        const ui::Rect r = arrRect(i);
+        if (r.bottom() <= top) continue;
+        if (r.y >= bottom) break;
+        if (isChannel(tracks.rows()[i])) draw(i, tracks.rows()[i].track);
+    }
+}
+
 void LauncherPane::paint(ui::Canvas& c) {
     stats = {};
     const ui::Theme& t = c.theme();
     theme_ = &t;
     const ui::Rect b = bounds();
-    const model::Session& s = view_.session();
     const TrackLayout& tracks = view_.trackLayout();
+    const LauncherGrid& grid = view_.launcherGrid();
     const LauncherColumns cols = columns();
     c.fillRect(b, t.color("ground"));
     c.fillRect({cols.arrX(), b.y, LauncherColumns::kArr, b.h}, t.color("chrome"));
-    const float radius = t.radius("s");
-    const float caption = t.type("caption");
-    // A clip a press would be refused for now (ArrangeView::launchRefusals,
-    // the engine's own answer) draws as a muted one does, and a click's
-    // refusal says why in the status line.
-    stats.refused = 0;
-    const auto& refusedClips = view_.launchRefusals().clips;
     c.save();
     c.clip(b);
     for (std::size_t i = 0; i < tracks.rowCount(); ++i) {
-        const TrackRow& row = tracks.rows()[i];
         const ui::Rect r = arrRect(i);
-        if (r.bottom() <= b.y) continue;
-        if (r.y >= b.bottom()) break;
-        c.fillRect({b.x, r.bottom() - 1, b.w, 1}, t.color("rule"));
-        // Only a channel's own row has cells (clips are on channels only).
-        if (row.lane() || row.type != model::StripType::Channel) continue;
-        const bool rowHasClips = hasClips(s, row.track);
+        if (r.bottom() > b.y && r.y < b.bottom())
+            c.fillRect({b.x, r.bottom() - 1, b.w, 1}, t.color("rule"));
+    }
+    eachChannelRow(b.y, b.bottom(), [&](std::size_t row, model::Id track) {
+        const ui::Rect r = arrRect(row);
         c.save();
         c.clip({b.x, r.y, cols.scenesRight() - b.x, r.h});
-        for (std::size_t col = 0; col < cols.scenes.size(); ++col) {
-            const ui::Rect cell = cellRect(i, col);
+        for (std::size_t col = 0; col < cols.count; ++col) {
+            const ui::Rect cell = cellRect(row, col);
             if (cell.right() <= b.x || cell.x >= cols.scenesRight()) continue;
             ++stats.cells;
-            const ui::Rect inner{cell.x + 2, cell.y + 2, cell.w - 4, cell.h - 5};
-            const auto id = clipIn(s, row.track, cols.scenes[col]);
-            const model::Clip* clip = id ? s.clips.find(*id) : nullptr;
-            if (!clip) {
-                // The stop zone: a small square in quiet ink, nothing else, on
-                // a track with clips (one without always follows the
-                // arrangement, so there is nothing to stop).
-                ++stats.empty;
-                c.fillRound(inner, radius, t.color("lane"));
-                c.strokeRound(inner, radius, t.color("rule").withAlpha(0.7f));
-                const auto& sel = view_.selectedCell();
-                if (sel && sel->track == row.track && sel->scene == cols.scenes[col]) {
-                    c.strokeRound(inner, radius, t.color("focus"), 2);
-                    ++stats.selected;
-                }
-                if (rowHasClips) {
-                    const float k = 7;
-                    c.fillRect({cell.x + (cell.w - k) / 2, cell.y + (cell.h - k) / 2, k, k},
-                               t.color("ink-quiet").withAlpha(0.6f));
-                    ++stats.squares;
-                }
-                continue;
-            }
-            ++stats.clips;
-            const auto state = view_.launchState().find(row.track);
-            const LaunchView* lv = state != view_.launchState().end() ? &state->second : nullptr;
-            const bool playing = lv && lv->plays == LaunchView::Plays::Clip && lv->clip == id;
-            const bool held = lv && lv->plays == LaunchView::Plays::Held && lv->clip == id;
-            const bool queued =
-                lv && lv->queued == LaunchView::Queued::Clip && lv->queuedClip == id;
-            const ui::Color color = clipColor(t, s, *clip);
-            const bool refused = refusedClips.contains(*id);
-            stats.refused += refused;
-            if (refused) stats.refusedClips.push_back(*id);
-            const float dim = clip->mute || refused ? 0.45f : 1.0f;
-            const auto style = ui::clipStyle(t, color, clip->mute || refused);
-            c.fillRound(inner, radius, style.face);
-            const float bar = std::min(Lanes::kNameBar, inner.h);
-            const ui::Rect name{inner.x, inner.y, inner.w, bar};
-            c.save();
-            c.clip(name);
-            c.fillRound(inner, radius, style.title);
-            c.restore();
-            c.strokeRound(inner, radius, style.rim);
-            if (playing)
-                drawPlaying(c, {name.x + 1, name.y, 14, name.h});
+            const auto id = grid.clip(track, grid.scenes()[col]);
+            if (const model::Clip* clip = id ? view_.session().clips.find(*id) : nullptr)
+                paintClip(c, cell, *id, *clip);
             else
-                drawPlay(c, {name.x + 1, name.y, 14, name.h}, style.label.withAlpha(dim));
-            // The clip's own key in a strip at the foot of the body, under the
-            // preview (keyStrip), right-aligned, kFollowMark before it when it follows.
-            const std::string keyMark = clipKeyMark(*clip);
-            const ui::Rect body = bodyRect(cell);
-            const float strip = keyStrip(body, keyMark);
-            if (strip > 0)
-                c.text({body.x + 2, body.bottom() - strip, body.w - 4, strip}, keyMark,
-                       ui::Font::Ui, caption,
-                       style.content.withAlpha(
-                           dim * (clip->follow != model::ClipFollow::None ? 1.f : 0.8f)),
-                       ui::kRight | ui::kMiddle);
-            stats.keys.push_back(strip > 0 ? keyMark : std::string());
-            // An unnamed clip draws no name: its row and column say its
-            // track and scene (refusals still call it objectName's words).
-            const std::string fit =
-                c.elide(clip->name, ui::Font::UiBold, caption, std::max(0.0f, name.w - 18));
-            if (!fit.empty())
-                c.text({name.x + 15, name.y, name.w - 16, name.h}, fit, ui::Font::UiBold, caption,
-                       style.label.withAlpha(dim), ui::kLeft | ui::kMiddle);
-            stats.names.push_back(fit);
-            // What plays: the outline (and a progress line while it plays) in
-            // `playing`; a queued launch dashed until its boundary.
-            if (playing || held) {
-                c.strokeRound(inner, radius, t.color("playing"), 2);
-                ++(playing ? stats.playing : stats.held);
-            }
-            if (playing && lv->position && clip->length > 0) {
-                const double f = std::clamp(*lv->position / clip->length, 0.0, 1.0);
-                c.fillRect({inner.x + 1, inner.bottom() - 4, inner.w - 2, 3},
-                           t.on(t.color("playing")));
-                c.fillRect(
-                    {inner.x + 1, inner.bottom() - 4, static_cast<float>(f) * (inner.w - 2), 3},
-                    t.color("playing"));
-            }
-            if (queued) {
-                strokeDashed(c, inner.inset(-1), t.color("playing"));
-                ++stats.queued;
-            }
-            const auto& picked = view_.selectedClips();
-            if (std::find(picked.begin(), picked.end(), *id) != picked.end()) {
-                c.strokeRound(inner.inset(-1), radius, t.color("focus"), 2);
-                if (inner.w > 8 && inner.h > 8)
-                    c.strokeRound(inner.inset(1), radius, t.color("ground"), 1);
-                ++stats.selected;
-            }
+                paintEmpty(c, cell, track, grid.scenes()[col]);
         }
         c.restore();
-        // The Arr dot: lit while the track follows the arrangement.
-        const auto state = view_.launchState().find(row.track);
-        const bool follows = state == view_.launchState().end() ||
-                             state->second.plays == LaunchView::Plays::Arrangement;
-        const ui::Point dot{r.x + r.w / 2, r.y + r.h / 2};
-        if (follows) {
-            c.fillCircle(dot, 7, t.color("playing").withAlpha(0.15f));
-            c.fillCircle(dot, 3.5f, t.color("playing"));
-            ++stats.arrLit;
-        } else {
-            c.strokeCircle(dot, 3.5f, t.color("ink-faint"));
-        }
-    }
-    // A clip in hand, or an item from the lanes: where it would land, or
-    // that the cell refuses it.
-    std::optional<Hit> over;
-    if (drag_ && drag_->moving && drag_->over.scene) over = drag_->over;
-    if (dropAt_) over = hitAt(*dropAt_);
-    if (over && over->scene) {
-        const auto col = std::find(cols.scenes.begin(), cols.scenes.end(), *over->scene);
-        if (col != cols.scenes.end() && dropAt_) {
-            // Items: each one's cell, outlined as it would take its clip (an
-            // empty cell on a channel; the centre's stop square of an empty
-            // cell counts as empty). One past the rows or the scenes, or on a
-            // lane, refuses the drop, and the cell under the pointer says so.
-            const auto column = static_cast<std::ptrdiff_t>(col - cols.scenes.begin());
-            // The scene columns in view: a cell wholly outside them is out of
-            // view, counted for the "+N" at the edge it lies beyond.
-            const ui::Rect shown{b.x, b.y, cols.scenesRight() - b.x, b.h};
-            std::size_t right = 0, left = 0, below = 0, above = 0;
-            c.save();
-            c.clip(shown);
-            bool allIn = !dropRefused_;
-            bool pointerTakes = !clipIn(s, tracks.rows()[over->row].track, *over->scene) &&
-                                tracks.rows()[over->row].type == model::StripType::Channel &&
-                                !tracks.rows()[over->row].lane();
-            for (const DropCell& at : dropCells_) {
-                const std::ptrdiff_t row = static_cast<std::ptrdiff_t>(over->row) + at.row;
-                const std::ptrdiff_t scene = column + at.scene;
-                if (row < 0 || static_cast<std::size_t>(row) >= tracks.rowCount() ||
-                    tracks.rows()[static_cast<std::size_t>(row)].lane() ||
-                    static_cast<std::size_t>(scene) >= cols.scenes.size()) {
-                    allIn = false;
-                    continue;
-                }
-                const TrackRow& target = tracks.rows()[static_cast<std::size_t>(row)];
-                const model::Id sceneId = cols.scenes[static_cast<std::size_t>(scene)];
-                const bool takes =
-                    target.type == model::StripType::Channel && !clipIn(s, target.track, sceneId);
-                if (at.row == 0 && at.scene == 0) {
-                    pointerTakes = takes;  // drawn last, with the drop's verdict
-                    continue;
-                }
-                const ui::Rect cell =
-                    cellRect(static_cast<std::size_t>(row), static_cast<std::size_t>(scene));
-                if (cell.intersect(shown).empty()) {
-                    right += cell.x >= shown.right();
-                    left += cell.right() <= shown.x;
-                    below += cell.x < shown.right() && cell.right() > shown.x &&
-                             cell.y >= shown.bottom();
-                    above += cell.x < shown.right() && cell.right() > shown.x &&
-                             cell.bottom() <= shown.y;
-                    ++stats.dropHidden;
-                }
-                c.strokeRect(cell.inset(2), takes ? t.color("focus") : t.color("meter-clip"), 1.5f);
-                ++stats.dropShown;
-            }
-            stats.dropTakes = allIn && pointerTakes;
-            const ui::Rect under = cellRect(over->row, static_cast<std::size_t>(column));
-            c.strokeRect(under.inset(2), stats.dropTakes ? t.color("focus") : t.color("meter-clip"),
-                         1.5f);
-            ++stats.dropShown;
-            // The cells out of view, as "+N" at the edge most of them lie
-            // beyond: on the pointer's row at the right or left, in its
-            // column at the bottom or top. The pane does not scroll.
-            if (stats.dropHidden > 0) {
-                const std::string more = "+" + std::to_string(stats.dropHidden);
-                const float w = 26, h = 16;
-                const float midY =
-                    std::clamp(under.y + under.h / 2, shown.y + h / 2, shown.bottom() - h / 2);
-                const float midX =
-                    std::clamp(under.x + under.w / 2, shown.x + w / 2, shown.right() - w / 2);
-                const std::size_t most = std::max({right, left, below, above});
-                const ui::Rect tag =
-                    most == right   ? ui::Rect{shown.right() - w - 2, midY - h / 2, w, h}
-                    : most == left  ? ui::Rect{shown.x + 2, midY - h / 2, w, h}
-                    : most == below ? ui::Rect{midX - w / 2, shown.bottom() - h - 2, w, h}
-                                    : ui::Rect{midX - w / 2, shown.y + 2, w, h};
-                c.fillRect(tag, t.color("panel"));
-                c.strokeRect(tag, t.color("focus"), 1.0f);
-                c.text(tag, more, ui::Font::UiBold, t.type("caption"), t.color("focus"),
-                       ui::kCenter | ui::kMiddle);
-            }
-            c.restore();
-        } else if (col != cols.scenes.end()) {
-            // A clip in hand: the cell under it takes it or refuses it.
-            const auto column = static_cast<std::size_t>(col - cols.scenes.begin());
-            stats.dropTakes = dropAllowed(*over);
-            c.strokeRect(cellRect(over->row, column).inset(2),
-                         stats.dropTakes ? t.color("focus") : t.color("meter-clip"), 1.5f);
-            ++stats.dropShown;
-        }
-    }
+        paintArr(c, r, track);
+    });
+    paintDrop(c);
     // The Arr column's rule, and the pane's edge against the lanes.
     c.fillRect({cols.arrX(), b.y, 1, b.h}, t.color("rule"));
     c.fillRect({b.right() - 1, b.y, 1, b.h}, t.color("rule"));
     c.restore();
+}
+
+void LauncherPane::paintEmpty(ui::Canvas& c, const ui::Rect& cell, model::Id track,
+                              model::Id scene) {
+    const ui::Theme& t = c.theme();
+    const ui::Rect face = faceOf(cell);
+    const float radius = t.radius("s");
+    ++stats.empty;
+    c.fillRound(face, radius, t.color("lane"));
+    c.strokeRound(face, radius, t.color("rule").withAlpha(0.7f));
+    if (view_.selectedCell() == ArrangeView::Cell{track, scene}) {
+        c.strokeRound(face, radius, t.color("focus"), 2);
+        ++stats.selected;
+    }
+    // The stop square. A track without clips always follows the arrangement,
+    // so there is nothing to stop.
+    if (!view_.launcherGrid().hasClips(track)) return;
+    const float k = 7;
+    c.fillRect({cell.x + (cell.w - k) / 2, cell.y + (cell.h - k) / 2, k, k},
+               t.color("ink-quiet").withAlpha(0.6f));
+    ++stats.squares;
+}
+
+void LauncherPane::paintClip(ui::Canvas& c, const ui::Rect& cell, model::Id id,
+                             const model::Clip& clip) {
+    const ui::Theme& t = c.theme();
+    const ui::Rect face = faceOf(cell);
+    const float radius = t.radius("s"), caption = t.type("caption");
+    ++stats.clips;
+    const LaunchView* plays = playsOn(clip.track);
+    const bool playing = plays && plays->plays == LaunchView::Plays::Clip && plays->clip == id;
+    const bool held = plays && plays->plays == LaunchView::Plays::Held && plays->clip == id;
+    // A clip a press would be refused for draws as a muted one does; the
+    // refusal of a click says why.
+    const bool refused = view_.launchRefusals().clips.contains(id);
+    if (refused) {
+        ++stats.refused;
+        stats.refusedClips.push_back(id);
+    }
+    const float dim = clip.mute || refused ? 0.45f : 1.0f;
+    const auto style = ui::clipStyle(t, clipColor(t, view_.session(), clip), clip.mute || refused);
+    c.fillRound(face, radius, style.face);
+    const ui::Rect name{face.x, face.y, face.w, std::min(Lanes::kNameBar, face.h)};
+    c.save();
+    c.clip(name);
+    c.fillRound(face, radius, style.title);
+    c.restore();
+    c.strokeRound(face, radius, style.rim);
+    const ui::Rect symbol{name.x + 1, name.y, 14, name.h};
+    if (playing)
+        drawPlaying(c, symbol);
+    else
+        drawPlay(c, symbol, style.label.withAlpha(dim));
+    const std::string keyMark = clipKeyMark(clip);
+    const ui::Rect body = bodyRect(cell);
+    const float strip = keyStrip(body, keyMark);
+    if (strip > 0)
+        c.text(
+            {body.x + 2, body.bottom() - strip, body.w - 4, strip}, keyMark, ui::Font::Ui, caption,
+            style.content.withAlpha(dim * (clip.follow != model::ClipFollow::None ? 1.f : 0.8f)),
+            ui::kRight | ui::kMiddle);
+    stats.keys.push_back(strip > 0 ? keyMark : std::string());
+    // An unnamed clip draws no name: its row and column say its track and
+    // scene (a refusal calls it by objectName's words).
+    const std::string fit =
+        c.elide(clip.name, ui::Font::UiBold, caption, std::max(0.0f, name.w - 18));
+    if (!fit.empty())
+        c.text({name.x + 15, name.y, name.w - 16, name.h}, fit, ui::Font::UiBold, caption,
+               style.label.withAlpha(dim), ui::kLeft | ui::kMiddle);
+    stats.names.push_back(fit);
+    if (playing || held) {
+        c.strokeRound(face, radius, t.color("playing"), 2);
+        ++(playing ? stats.playing : stats.held);
+    }
+    if (playing && plays->position && clip.length > 0) {
+        const double done = std::clamp(*plays->position / clip.length, 0.0, 1.0);
+        const ui::Rect line{face.x + 1, face.bottom() - 4, face.w - 2, 3};
+        c.fillRect(line, t.on(t.color("playing")));
+        c.fillRect({line.x, line.y, static_cast<float>(done) * line.w, line.h}, t.color("playing"));
+    }
+    if (plays && plays->queued == LaunchView::Queued::Clip && plays->queuedClip == id) {
+        strokeDashed(c, face.inset(-1), t.color("playing"));
+        ++stats.queued;
+    }
+    if (view_.clipSelected(id)) {
+        c.strokeRound(face.inset(-1), radius, t.color("focus"), 2);
+        if (face.w > 8 && face.h > 8) c.strokeRound(face.inset(1), radius, t.color("ground"), 1);
+        ++stats.selected;
+    }
+}
+
+void LauncherPane::paintArr(ui::Canvas& c, const ui::Rect& r, model::Id track) {
+    const ui::Theme& t = c.theme();
+    const LaunchView* plays = playsOn(track);
+    const ui::Point dot{r.x + r.w / 2, r.y + r.h / 2};
+    if (plays && plays->plays != LaunchView::Plays::Arrangement) {
+        c.strokeCircle(dot, 3.5f, t.color("ink-faint"));
+        return;
+    }
+    c.fillCircle(dot, 7, t.color("playing").withAlpha(0.15f));
+    c.fillCircle(dot, 3.5f, t.color("playing"));
+    ++stats.arrLit;
+}
+
+void LauncherPane::paintDrop(ui::Canvas& c) {
+    if (dropAt_) {
+        if (const Hit over = hitAt(*dropAt_); over.scene) paintItemsDrop(c, over);
+        return;
+    }
+    if (!drag_ || !drag_->moving || !drag_->over.scene) return;
+    const auto column = view_.launcherGrid().columnOf(*drag_->over.scene);
+    if (!column) return;
+    stats.dropTakes = dropAllowed(drag_->over);
+    c.strokeRect(cellRect(drag_->over.row, *column).inset(2),
+                 c.theme().color(stats.dropTakes ? "focus" : "meter-clip"), 1.5f);
+    ++stats.dropShown;
+}
+
+// Items from the lanes: each one's cell, outlined as it would take its clip.
+// One past the rows or the scenes, or on a lane, refuses the whole drop, and
+// the cell under the pointer says so.
+void LauncherPane::paintItemsDrop(ui::Canvas& c, const Hit& over) {
+    const ui::Theme& t = c.theme();
+    const TrackLayout& tracks = view_.trackLayout();
+    const LauncherGrid& grid = view_.launcherGrid();
+    const auto column = grid.columnOf(*over.scene);
+    if (!column) return;
+    const ui::Color takesIt = t.color("focus"), refusesIt = t.color("meter-clip");
+    const ui::Rect b = bounds();
+    const ui::Rect shown{b.x, b.y, columns().scenesRight() - b.x, b.h};
+    const auto rows = static_cast<std::ptrdiff_t>(tracks.rowCount());
+    const auto scenes = static_cast<std::ptrdiff_t>(grid.scenes().size());
+    Hidden hidden;
+    c.save();
+    c.clip(shown);
+    bool taken = !dropRefused_ && !over.clip;
+    for (const DropCell& at : dropCells_) {
+        const std::ptrdiff_t row = static_cast<std::ptrdiff_t>(over.row) + at.row;
+        const std::ptrdiff_t scene = static_cast<std::ptrdiff_t>(*column) + at.scene;
+        if (row < 0 || row >= rows || tracks.rows()[static_cast<std::size_t>(row)].lane() ||
+            scene < 0 || scene >= scenes) {
+            taken = false;
+            continue;
+        }
+        if (at.row == 0 && at.scene == 0) continue;  // drawn last, with the drop's verdict
+        const TrackRow& target = tracks.rows()[static_cast<std::size_t>(row)];
+        const bool takes =
+            isChannel(target) &&
+            !grid.clip(target.track, grid.scenes()[static_cast<std::size_t>(scene)]);
+        const ui::Rect cell =
+            cellRect(static_cast<std::size_t>(row), static_cast<std::size_t>(scene));
+        if (cell.intersect(shown).empty()) {
+            const bool beside = cell.x >= shown.right() || cell.right() <= shown.x;
+            hidden.right += cell.x >= shown.right();
+            hidden.left += cell.right() <= shown.x;
+            hidden.below += !beside && cell.y >= shown.bottom();
+            hidden.above += !beside && cell.bottom() <= shown.y;
+            ++stats.dropHidden;
+        }
+        c.strokeRect(cell.inset(2), takes ? takesIt : refusesIt, 1.5f);
+        ++stats.dropShown;
+    }
+    stats.dropTakes = taken;
+    const ui::Rect under = cellRect(over.row, *column);
+    c.strokeRect(under.inset(2), taken ? takesIt : refusesIt, 1.5f);
+    ++stats.dropShown;
+    if (stats.dropHidden > 0) paintHidden(c, hidden, shown, under);
+    c.restore();
+}
+
+// On the pointer's row at the right or left, in its column at the bottom or
+// top: the pane does not scroll under a drag.
+void LauncherPane::paintHidden(ui::Canvas& c, const Hidden& hidden, const ui::Rect& shown,
+                               const ui::Rect& under) const {
+    const ui::Theme& t = c.theme();
+    const float w = 26, h = 16;
+    const float midY = std::clamp(under.y + under.h / 2, shown.y + h / 2, shown.bottom() - h / 2);
+    const float midX = std::clamp(under.x + under.w / 2, shown.x + w / 2, shown.right() - w / 2);
+    const std::size_t most = std::max({hidden.right, hidden.left, hidden.below, hidden.above});
+    const ui::Rect tag = most == hidden.right   ? ui::Rect{shown.right() - w - 2, midY - h / 2, w, h}
+                         : most == hidden.left  ? ui::Rect{shown.x + 2, midY - h / 2, w, h}
+                         : most == hidden.below ? ui::Rect{midX - w / 2, shown.bottom() - h - 2, w, h}
+                                                : ui::Rect{midX - w / 2, shown.y + 2, w, h};
+    c.fillRect(tag, t.color("panel"));
+    c.strokeRect(tag, t.color("focus"), 1.0f);
+    c.text(tag, "+" + std::to_string(stats.dropHidden), ui::Font::UiBold, t.type("caption"),
+           t.color("focus"), ui::kCenter | ui::kMiddle);
 }
 
 // An audio clip's own fades over its body, as an item's are drawn (gui.md
@@ -501,209 +504,196 @@ void LauncherPane::paintGl(const ui::GlFrame& frame) {
         notes_.emplace(std::move(*n));
         strips_.emplace(std::move(*s));
     }
-    const ui::Theme& t = *theme_;
-    const model::Session& s = view_.session();
-    const TrackLayout& tracks = view_.trackLayout();
+    const LauncherGrid& grid = view_.launcherGrid();
     const LauncherColumns cols = columns();
     const ui::Rect clip = frame.clip.intersect(bounds());
     stats.notes = stats.columns = stats.pending = stats.fades = 0;
-    const std::uint32_t shade = ui::packRgba(t.color("ground").withAlpha(0.5f));  // as the lanes'
-    for (std::size_t i = 0; i < tracks.rowCount(); ++i) {
-        const TrackRow& row = tracks.rows()[i];
-        const ui::Rect rr = arrRect(i);
-        if (rr.bottom() <= clip.y) continue;
-        if (rr.y >= clip.bottom()) break;
-        if (row.lane() || row.type != model::StripType::Channel) continue;
-        for (std::size_t col = 0; col < cols.scenes.size(); ++col) {
-            ui::Rect body = bodyRect(cellRect(i, col));
-            const auto id = clipIn(s, row.track, cols.scenes[col]);
-            const model::Clip* c = id ? s.clips.find(*id) : nullptr;
-            if (!c || c->length <= 0 || !c->activeTake) continue;
-            body.h -= keyStrip(body, clipKeyMark(*c));  // the key's strip, under the preview
-            // Cut at the Arr column; a cell scrolled out of view is skipped.
-            body.w = std::min(body.right(), cols.scenesRight()) - body.x;
-            if (body.w <= 2 || body.h < 4 || body.right() <= bounds().x) continue;
-            const model::Take* take = s.takes.find(*c->activeTake);
-            if (!take || !take->source) continue;
-            const auto style = ui::clipStyle(t, clipColor(t, s, *c),
-                                             c->mute || view_.launchRefusals().clips.contains(*id));
-            const auto ink = ui::packRgba(style.content);
-            const ui::Rect full = bodyRect(cellRect(i, col));  // the period's span
-            if (const model::MidiSource* src = s.midi.find(*take->source)) {
-                MidiWindow window;
-                window.xAt = [&](double beat) {
-                    return full.x + static_cast<float>(beat / c->length) * full.w;
-                };
-                window.length = c->length;
-                window.from = 0;
-                window.to = c->length;
-                window.end = body.right();
-                window.loop = c->loop.on;
-                stats.notes += drawMidiBody(*notes_, body, *take, *src, window, ink, 0);
-            } else if (const model::MediaSource* m = s.media.find(*take->source)) {
-                if (auto pyramid = peaks_.get(m->hash, resolve_(*m))) {
-                    const AudioWindow window{[&](float x) {
-                                                 return static_cast<double>((x - full.x) / full.w) *
-                                                        c->length;
-                                             },
-                                             static_cast<double>(full.w) / c->length, c->loop.on};
-                    stats.columns += drawAudioBody(
-                        *strips_, frame, body, *pyramid, *take, window,
-                        static_cast<float>(std::pow(10.0, (c->gainDb + take->gainDb) / 20.0)), ink);
-                } else {
-                    ++stats.pending;  // the worker's delivery repaints
-                }
-                stats.fades += drawClipFades(body, full, *c, ink, shade);
-            }
-        }
-    }
+    eachChannelRow(clip.y, clip.bottom(), [&](std::size_t row, model::Id track) {
+        for (std::size_t col = 0; col < cols.count; ++col)
+            if (const auto id = grid.clip(track, grid.scenes()[col]))
+                if (const model::Clip* held = view_.session().clips.find(*id))
+                    paintBody(frame, cellRect(row, col), *id, *held, cols.scenesRight());
+    });
     strips_->flush(frame);
     notes_->flush(frame);
 }
 
+void LauncherPane::paintBody(const ui::GlFrame& frame, const ui::Rect& cell, model::Id id,
+                             const model::Clip& clip, float right) {
+    const model::Session& s = view_.session();
+    const model::Take* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
+    if (clip.length <= 0 || !take || !take->source) return;
+    const ui::Rect full = bodyRect(cell);  // the period's span
+    ui::Rect body = full;
+    body.h -= keyStrip(full, clipKeyMark(clip));
+    body.w = std::min(full.right(), right) - full.x;
+    if (body.w <= 2 || body.h < 4 || body.right() <= bounds().x) return;
+    const ui::Theme& t = *theme_;
+    const auto style = ui::clipStyle(t, clipColor(t, s, clip),
+                                     clip.mute || view_.launchRefusals().clips.contains(id));
+    const auto ink = ui::packRgba(style.content);
+    if (const model::MidiSource* src = s.midi.find(*take->source)) {
+        MidiWindow window;
+        window.xAt = [&](double beat) {
+            return full.x + static_cast<float>(beat / clip.length) * full.w;
+        };
+        window.length = clip.length;
+        window.from = 0;
+        window.to = clip.length;
+        window.end = body.right();
+        window.loop = clip.loop.on;
+        stats.notes += drawMidiBody(*notes_, body, *take, *src, window, ink, 0);
+        return;
+    }
+    const model::MediaSource* media = s.media.find(*take->source);
+    if (!media) return;
+    if (auto pyramid = peaks_.get(media->hash, resolve_(*media))) {
+        const AudioWindow window{
+            [&](float x) { return static_cast<double>((x - full.x) / full.w) * clip.length; },
+            static_cast<double>(full.w) / clip.length, clip.loop.on};
+        stats.columns += drawAudioBody(
+            *strips_, frame, body, *pyramid, *take, window,
+            static_cast<float>(std::pow(10.0, (clip.gainDb + take->gainDb) / 20.0)), ink);
+    } else {
+        ++stats.pending;  // the worker's delivery repaints
+    }
+    const std::uint32_t shade = ui::packRgba(t.color("ground").withAlpha(0.5f));  // as the lanes'
+    stats.fades += drawClipFades(body, full, clip, ink, shade);
+}
+
 bool LauncherPane::onPointer(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
-    if (e.type == T::Wheel) return false;  // the view scrolls the rows
-    if (e.type == T::Cancel) {
-        resizing_ = false;
-        if (drag_) view_.gestures().showClipGhost(std::nullopt);
-        drag_.reset();
-        invalidate();
-        return true;
+    switch (e.type) {
+        case T::Wheel:
+            return false;  // the view scrolls the rows
+        case T::Cancel:
+            resizing_ = false;
+            if (drag_) view_.gestures().showClipGhost(std::nullopt);
+            drag_.reset();
+            invalidate();
+            return true;
+        case T::Down:
+            if (!resizing_ && !drag_) press(e);
+            return true;
+        case T::Move:
+            if (resizing_) view_.dragLauncherWidth(pressWidth_ + e.pos.x - pressX_);
+            if (drag_) dragTo(e);
+            return resizing_ || drag_;
+        case T::Up:
+            if ((resizing_ || drag_) && root()) root()->capture(nullptr);
+            resizing_ = false;
+            if (drag_) drop(e);
+            return true;  // the lanes' gestures never start here
+        default:
+            return resizing_ || drag_;
     }
-    if (e.type == T::Down && e.button == 1 && e.pos.x >= bounds().right() - kEdge) {
+}
+
+void LauncherPane::press(const ui::PointerEvent& e) {
+    if (e.button == 1 && e.pos.x >= bounds().right() - kEdge) {
         resizing_ = true;
         pressX_ = e.pos.x;
         pressWidth_ = bounds().w;
         if (root()) root()->capture(this);
-        return true;
+        return;
     }
-    if (resizing_) {
-        if (e.type == T::Move) view_.dragLauncherWidth(pressWidth_ + e.pos.x - pressX_);
-        if (e.type == T::Up) {
-            resizing_ = false;
-            if (root()) root()->capture(nullptr);
-        }
-        return true;
-    }
-    if (drag_) {
-        if (e.type == T::Move) {
-            if (!drag_->moving &&
-                std::hypot(e.pos.x - drag_->press.x, e.pos.y - drag_->press.y) > 4)
-                drag_->moving = true;
-            if (drag_->moving) {
-                drag_->over = hitAt(e.pos);
-                view_.gestures().showClipGhost(
-                    timelineGhost(drag_->clip, e.pos, (e.mods & ui::kShift) != 0));
-                invalidate();
-            }
-            return true;
-        }
-        if (e.type == T::Up) {
-            const Drag d = *drag_;
-            drag_.reset();
-            if (root()) root()->capture(nullptr);
-            view_.gestures().showClipGhost(std::nullopt);
-            invalidate();
-            if (!d.moving) return true;
-            // Onto the timeline: a copy of the clip's takes as an item there
-            // (item.add {clip}), snapped as an item drag (Shift: free).
-            if (const auto ghost = timelineGhost(d.clip, e.pos, (e.mods & ui::kShift) != 0)) {
-                auto args = json::Value::object({{"track", ghost->track.str()},
-                                                 {"clip", d.clip.str()},
-                                                 {"position", ghost->start}});
-                (void)view_.runLauncher("item.add", std::move(args));
-                return true;
-            }
-            const Hit over = hitAt(e.pos);
-            if (!dropAllowed(over)) return true;  // an occupied cell refuses it
-            auto args = json::Value::object({{"clip", d.clip.str()},
-                                             {"track", over.track.str()},
-                                             {"scene", over.scene->str()}});
-            const bool copy = (e.mods & ui::kCtrl) != 0;
-            if (auto r = view_.runLauncher(copy ? "clip.duplicate" : "clip.move", std::move(args));
-                r && copy)
-                if (const json::Value* made = r->find("id"); made && made->isString())
-                    if (auto id = model::Id::parse(made->asString())) view_.selectClips({*id});
-            return true;
-        }
-        return true;
-    }
-    if (e.type != T::Down) return e.type == T::Up;  // the lanes' gestures never start here
     const Hit hit = hitAt(e.pos);
-    if (e.button == 3) {
-        if (hit.clip) {
-            const auto& sel = view_.selectedClips();
-            if (std::find(sel.begin(), sel.end(), *hit.clip) == sel.end())
-                view_.selectClips({*hit.clip});
-            openClipMenu(*hit.clip, e.pos);
-        }
-        return true;
+    if (e.button == 3 && hit.clip) {
+        if (!view_.clipSelected(*hit.clip)) view_.selectClips({*hit.clip});
+        openClipMenu(*hit.clip, e.pos);
     }
-    if (e.button != 1) return true;
-    json::Value args = json::Value::object();
+    if (e.button != 1) return;
     switch (hit.kind) {
-        case Hit::Kind::Play:  // launch it; the selection stays
-            args["clip"] = hit.clip->str();
-            (void)view_.runLauncher("launch.clip", std::move(args));
+        case Hit::Kind::Play:  // the selection stays
+            (void)view_.runLauncher("launch.clip",
+                                    json::Value::object({{"clip", hit.clip->str()}}));
             break;
         case Hit::Kind::Body:
-            if (e.clicks >= 2) {
-                view_.selectClips({*hit.clip});
-                if (view_.launcherCallbacks().open) view_.launcherCallbacks().open(*hit.clip);
-                break;
-            }
-            if (e.mods & ui::kCtrl) {  // Ctrl adds (or takes back) one
-                std::vector<model::Id> sel = view_.selectedClips();
-                const auto it = std::find(sel.begin(), sel.end(), *hit.clip);
-                if (it != sel.end())
-                    sel.erase(it);
-                else
-                    sel.push_back(*hit.clip);
-                view_.selectClips(std::move(sel));
-            } else {
-                const auto& sel = view_.selectedClips();
-                if (std::find(sel.begin(), sel.end(), *hit.clip) == sel.end())
-                    view_.selectClips({*hit.clip});
-            }
-            drag_ = Drag{*hit.clip, e.pos, false, hit};
-            if (root()) root()->capture(this);
+            pressClip(e, hit);
             break;
-        case Hit::Kind::Stop:  // stop the track; nothing else changes
-            args["track"] = hit.track.str();
-            (void)view_.runLauncher("launch.stop", std::move(args));
+        case Hit::Kind::Stop:
+            (void)view_.runLauncher("launch.stop",
+                                    json::Value::object({{"track", hit.track.str()}}));
             break;
         case Hit::Kind::Cell:
-            if (e.clicks >= 2) {
-                // An empty one-bar MIDI clip, opened: one undo step.
-                args["track"] = hit.track.str();
-                args["scene"] = hit.scene->str();
-                args["notation"] = "voice midi; 1: r:*";
-                if (auto r = view_.runLauncher("clip.add", std::move(args))) {
-                    const json::Value* made = r->find("clip");
-                    if (auto id = made && made->isString() ? model::Id::parse(made->asString())
-                                                           : std::nullopt) {
-                        view_.selectClips({*id});
-                        if (view_.launcherCallbacks().open) view_.launcherCallbacks().open(*id);
-                    }
-                }
-                break;
-            }
-            view_.selectCell(ArrangeView::Cell{hit.track, *hit.scene});
+            if (e.clicks >= 2)
+                addClip(hit);
+            else
+                view_.selectCell(ArrangeView::Cell{hit.track, *hit.scene});
             break;
-        case Hit::Kind::Arr: {  // back to the arrangement, when it is not
-            const auto it = view_.launchState().find(hit.track);
-            if (it != view_.launchState().end() &&
-                it->second.plays != LaunchView::Plays::Arrangement) {
-                args["track"] = hit.track.str();
-                (void)view_.runLauncher("launch.arrangement", std::move(args));
-            }
+        case Hit::Kind::Arr:
+            if (const LaunchView* plays = playsOn(hit.track);
+                plays && plays->plays != LaunchView::Plays::Arrangement)
+                (void)view_.runLauncher("launch.arrangement",
+                                        json::Value::object({{"track", hit.track.str()}}));
             break;
-        }
         case Hit::Kind::None:
             break;
     }
-    return true;
+}
+
+void LauncherPane::pressClip(const ui::PointerEvent& e, const Hit& hit) {
+    const model::Id clip = *hit.clip;
+    if (e.clicks >= 2) {
+        view_.selectClips({clip});
+        if (view_.launcherCallbacks().open) view_.launcherCallbacks().open(clip);
+        return;
+    }
+    if (e.mods & ui::kCtrl) {  // adds the clip, or takes it back
+        std::vector<model::Id> selected = view_.selectedClips();
+        if (std::erase(selected, clip) == 0) selected.push_back(clip);
+        view_.selectClips(std::move(selected));
+    } else if (!view_.clipSelected(clip)) {
+        view_.selectClips({clip});
+    }
+    drag_ = Drag{clip, e.pos, false, hit};
+    if (root()) root()->capture(this);
+}
+
+// An empty one-bar MIDI clip, opened: one undo step.
+void LauncherPane::addClip(const Hit& hit) {
+    const auto made =
+        view_.runLauncher("clip.add", json::Value::object({{"track", hit.track.str()},
+                                                           {"scene", hit.scene->str()},
+                                                           {"notation", "voice midi; 1: r:*"}}));
+    const auto id = made ? idIn(*made, "clip") : std::nullopt;
+    if (!id) return;
+    view_.selectClips({*id});
+    if (view_.launcherCallbacks().open) view_.launcherCallbacks().open(*id);
+}
+
+void LauncherPane::dragTo(const ui::PointerEvent& e) {
+    if (std::hypot(e.pos.x - drag_->press.x, e.pos.y - drag_->press.y) > kDragStart)
+        drag_->moving = true;
+    if (!drag_->moving) return;
+    drag_->over = hitAt(e.pos);
+    view_.gestures().showClipGhost(timelineGhost(drag_->clip, e.pos, (e.mods & ui::kShift) != 0));
+    invalidate();
+}
+
+void LauncherPane::drop(const ui::PointerEvent& e) {
+    const Drag held = *drag_;
+    drag_.reset();
+    view_.gestures().showClipGhost(std::nullopt);
+    invalidate();
+    if (!held.moving) return;
+    // Onto the timeline: a copy of the clip's takes as an item, snapped as an
+    // item's drag is (Shift: free).
+    if (const auto ghost = timelineGhost(held.clip, e.pos, (e.mods & ui::kShift) != 0)) {
+        (void)view_.runLauncher("item.add",
+                                json::Value::object({{"track", ghost->track.str()},
+                                                     {"clip", held.clip.str()},
+                                                     {"position", ghost->start}}));
+        return;
+    }
+    const Hit over = hitAt(e.pos);
+    if (!dropAllowed(over)) return;
+    const bool copy = (e.mods & ui::kCtrl) != 0;
+    const auto done = view_.runLauncher(copy ? "clip.duplicate" : "clip.move",
+                                        json::Value::object({{"clip", held.clip.str()},
+                                                             {"track", over.track.str()},
+                                                             {"scene", over.scene->str()}}));
+    if (const auto id = done && copy ? idIn(*done, "id") : std::nullopt) view_.selectClips({*id});
 }
 
 ui::Cursor LauncherPane::cursorAt(ui::Point p) const {

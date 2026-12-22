@@ -53,4 +53,7 @@ std::string objectNames(const model::Session& session, std::string_view text);
 // The message, the hint and each listed error so; the code and path are kept.
 Error objectNames(const model::Session& session, Error error);
 
+// The id an object (a command's answer, a saved layout) holds under `key`.
+std::optional<model::Id> idIn(const json::Value& object, std::string_view key);
+
 }  // namespace supple::views

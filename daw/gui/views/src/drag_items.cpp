@@ -219,7 +219,7 @@ class MoveItems : public ItemTool {
             beats_ = std::max(beats_, -startBeat(s, *it));
         // Rows: every item must land where it can be.
         const int rows =
-            static_cast<int>(g_.rowAt(e.pos.y).value_or(row_)) - static_cast<int>(row_);
+            static_cast<int>(view().rowAt(e.pos.y).value_or(row_)) - static_cast<int>(row_);
         const bool fits = std::ranges::all_of(
             items, [&](const Held& h) { return trackFor(*h.item, rows).has_value(); });
         rows_ = fits ? rows : 0;
@@ -324,11 +324,10 @@ class MoveItems : public ItemTool {
         };
         if (drop.entries.size() <= 1 || !g_.run) {
             if (auto r = view().runLauncher("clip.add", clipFrom(over.track, *over.scene, id_)))
-                if (const json::Value* made = r->find("clip"); made && made->isString())
-                    if (auto id = model::Id::parse(made->asString())) view().selectClips({*id});
+                if (const auto id = idIn(*r, "clip")) view().selectClips({*id});
             return;
         }
-        const std::vector<model::Id> scenes = view().launcherPane().columns().scenes;
+        const std::vector<model::Id> scenes = view().launcherGrid().scenes();
         const auto column = std::ranges::find(scenes, *over.scene) - scenes.begin();
         const auto count = static_cast<std::ptrdiff_t>(scenes.size());
         const auto rows = static_cast<std::ptrdiff_t>(layout.rowCount());
@@ -626,7 +625,7 @@ class TakeOut : public ItemTool {
         const double from = startBeat(s, *it);
         beats_ = std::max(snap(from + travel(e)), 0.0) - from;
         const TrackLayout& layout = view().trackLayout();
-        const auto row = layout.indexOf(it->track), target = g_.rowAt(e.pos.y);
+        const auto row = layout.indexOf(it->track), target = view().rowAt(e.pos.y);
         if (row && target && holdsItem(s, layout.rows()[*target], it))
             rows_ = static_cast<int>(*target) - static_cast<int>(*row);
     }
@@ -644,10 +643,7 @@ class TakeOut : public ItemTool {
                   {{"take", it->takes[take_].str()},
                    {"track", layout.rows()[static_cast<std::size_t>(target)].track.str()},
                    {"position", startBeat(session(), *it) + beats_}})}});
-        const json::Value* made = r ? r->find("item") : nullptr;
-        if (const auto id =
-                made && made->isString() ? model::Id::parse(made->asString()) : std::nullopt)
-            g_.select({*id});
+        if (const auto id = r ? idIn(*r, "item") : std::nullopt) g_.select({*id});
     }
     void click(const ui::PointerEvent&) override {}
 

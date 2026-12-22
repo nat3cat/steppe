@@ -51,7 +51,7 @@ void ArrangeView::syncLauncher() {
     if (!launcherPane_) return;
     const bool shown = launcherShown();
     const bool full = shown && launcherFull_;
-    LauncherColumns cols = launcherColumns(session());
+    const LauncherColumns cols = launcherColumns({});
     const float fit = std::max(LauncherColumns::kMinWidth, cols.contentWidth());
     const float width = launcherWidth_ > 0 ? launcherWidth_ : fit;
     const ui::SizeRule rule = full ? ui::SizeRule::fraction() : ui::SizeRule::fixed(width);

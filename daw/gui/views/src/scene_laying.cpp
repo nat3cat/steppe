@@ -23,22 +23,19 @@ int barAfterArrangement(const model::Session& s) {
     return barAtOrAfter(*s.timeMap, end);
 }
 
+double laidEnd(const model::Session& s, const model::Clip& clip, double start) {
+    return clip.kind == model::ClipKind::Midi
+               ? start + clip.length
+               : s.timeMap->beatAt(s.timeMap->secondsAt(start) + clip.length);
+}
+
 std::int64_t sceneBars(const model::Session& s, model::Id scene, int bar) {
-    constexpr std::int64_t kMost = 100000;  // scene.insert's bars
-    const time::TimeMap& map = *s.timeMap;
-    const double start = map.beatOfBar(bar);
+    constexpr int kMost = 100000;  // scene.insert's bars
+    const double start = s.timeMap->beatOfBar(bar);
     double end = start;
-    for (const auto& e : s.clips) {
-        const model::Clip& clip = *e.value;
-        if (clip.scene != scene) continue;
-        // A MIDI clip's length is in beats, an audio clip's in seconds.
-        end = std::max(end, clip.kind == model::ClipKind::Midi
-                                ? start + clip.length
-                                : map.beatAt(map.secondsAt(start) + clip.length));
-    }
-    std::int64_t bars = 1;
-    while (bars < kMost && map.beatOfBar(bar + static_cast<int>(bars)) < end - 1e-9) ++bars;
-    return bars;
+    for (const auto& e : s.clips)
+        if (e.value->scene == scene) end = std::max(end, laidEnd(s, *e.value, start));
+    return std::clamp(barAtOrAfter(*s.timeMap, end) - bar, 1, kMost);
 }
 
 }  // namespace supple::views

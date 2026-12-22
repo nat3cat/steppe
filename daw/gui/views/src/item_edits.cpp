@@ -29,8 +29,7 @@ Result<model::Id> ItemGestures::newMidiItem(model::Id track, double fromBeat,
     args["name"] = "MIDI";
     auto r = run("New MIDI item", {{"item.add", std::move(args)}});
     if (!r) return std::move(r).error();
-    const json::Value* item = r->find("item");
-    const auto id = item && item->isString() ? model::Id::parse(item->asString()) : std::nullopt;
+    const auto id = idIn(*r, "item");
     if (!id) return Error("gui.new_midi", "item.add returned no item");
     selection_ = {*id};
     changed();
@@ -432,7 +431,7 @@ Status ItemGestures::drop(const std::vector<std::filesystem::path>& files, ui::P
     const model::Session& s = view_.session();
     const double position =
         view_.lanesRect().contains(at) ? std::max(0.0, snap(beatAtX(at.x), false)) : 0.0;
-    const auto row = rowAt(at.y);
+    const auto row = view_.rowAt(at.y);
     std::vector<EditStep> steps;
     for (std::size_t i = 0; i < files.size(); ++i) {
         std::string track;

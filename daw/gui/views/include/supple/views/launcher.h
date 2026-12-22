@@ -74,8 +74,7 @@ struct LauncherCallbacks {
     // The selected clips changed, or a cell was selected (selectedCell set
     // then): the app's selection and Delete follow.
     std::function<void(const std::vector<model::Id>& clips)> onSelection;
-    // Removes clips in one undo step (the menu's Delete); unset: one
-    // clip.remove each.
+    // Removes clips in one undo step (the menu's Delete).
     std::function<void(const std::vector<model::Id>& clips)> remove;
     // The header's Capture toggle pressed: arm (true) or end and commit
     // (false) the capture of launches (launch.capture, launch.commit).
@@ -87,16 +86,38 @@ struct LauncherCallbacks {
     std::function<void(const std::string&)> onNotice;
 };
 
+// The scenes, in column order.
+std::vector<model::Id> scenesInOrder(const model::Session& session);
+
+// Which clip is in each cell. A paint asks this of every cell in view, so it
+// is worked out once for a session (ArrangeView::launcherGrid).
+class LauncherGrid {
+  public:
+    LauncherGrid() = default;
+    explicit LauncherGrid(const model::Session& session);
+    const std::vector<model::Id>& scenes() const { return scenes_; }  // in column order
+    std::optional<std::size_t> columnOf(model::Id scene) const;
+    std::optional<model::Id> clip(model::Id track, model::Id scene) const;
+    // Whether a track has any clip (an empty cell's stop square shows only then).
+    bool hasClips(model::Id track) const { return clips_.contains(track); }
+    // Whether every clip of a scene plays now (its header is outlined).
+    bool scenePlaying(const LaunchViews& views, model::Id scene) const;
+
+  private:
+    std::vector<model::Id> scenes_;
+    std::map<model::Id, std::map<model::Id, model::Id>> clips_;  // by track, then scene
+};
+
 // The pane's geometry, shared by its body and its header cell: one column
-// per scene in `order`, then the Arr column, which stays at the pane's right
-// edge while the scene columns scroll under it.
+// per scene, then the Arr column, which stays at the pane's right edge while
+// the scene columns scroll under it.
 struct LauncherColumns {
     static constexpr float kColumn = 82;  // a scene's column
     static constexpr float kArr = 28;     // the Arr column, and the header's + cell
     static constexpr float kMinWidth = 2 * kColumn + kArr;
-    std::vector<model::Id> scenes;  // in order
-    float x = 0, w = 0;             // the pane's
-    float scroll = 0;               // the scene columns scrolled left
+    std::size_t count = 0;  // the scenes
+    float x = 0, w = 0;     // the pane's
+    float scroll = 0;       // the scene columns scrolled left
     // The x of a scene column's left edge, and the column under an x.
     float columnX(std::size_t column) const {
         return x + static_cast<float>(column) * kColumn - scroll;
@@ -106,18 +127,8 @@ struct LauncherColumns {
     // The right edge the scene columns are drawn up to (the Arr column's left).
     float scenesRight() const { return arrX(); }
     // Width that shows every column, the + cell and the Arr column.
-    float contentWidth() const { return static_cast<float>(scenes.size()) * kColumn + 2 * kArr; }
+    float contentWidth() const { return static_cast<float>(count) * kColumn + 2 * kArr; }
 };
-LauncherColumns launcherColumns(const model::Session& session);
-
-// Whether every clip of a scene plays now (its header is outlined).
-bool scenePlaying(const model::Session& session, const LaunchViews& views, model::Id scene);
-
-// Whether a track has any clip (an empty cell's stop square shows only then).
-bool hasClips(const model::Session& session, model::Id track);
-
-// The clip in a channel's cell of a scene.
-std::optional<model::Id> clipIn(const model::Session& session, model::Id track, model::Id scene);
 
 // A clip's colour: its own when the theme knows it, else its track's, else the
 // channel colour.
@@ -141,12 +152,12 @@ class LauncherPane : public ui::Node {
     // square, as a press finds them.
     static ui::Rect playZone(const ui::Rect& cell);
     static ui::Rect stopZone(const ui::Rect& cell);
-    // A clip's content area: its cell under the name bar.
     // The strip at the foot of a clip's body that holds its key mark
     // (clipKeyMark), under the preview: its height, 0 for no mark or a body
     // too low for one.
     static constexpr float kKeyStrip = 12;
     static float keyStrip(const ui::Rect& body, const std::string& keyMark);
+    // A clip's content area: its cell under the name bar.
     static ui::Rect bodyRect(const ui::Rect& cell);
     // The lowest body (above its key strip) that shows an audio clip's fades.
     static constexpr float kFadeRoom = 8;
@@ -174,7 +185,6 @@ class LauncherPane : public ui::Node {
     void showDrop(std::optional<ui::Point> at, std::vector<DropCell> cells = {},
                   bool refused = false);
     ui::Rect arrRect(std::size_t row) const;
-    LauncherColumns columns() const;
     // What the last paint drew (tests).
     struct Stats {
         std::size_t cells = 0, clips = 0, empty = 0;
@@ -190,9 +200,37 @@ class LauncherPane : public ui::Node {
     } stats;
 
   private:
+    LauncherColumns columns() const;
+    // Calls draw(row's index, its track) for each channel's own row between `top`
+    // and `bottom`: clips are on channels only.
+    template <typename Draw>
+    void eachChannelRow(float top, float bottom, Draw draw) const;
+    void paintEmpty(ui::Canvas& c, const ui::Rect& cell, model::Id track, model::Id scene);
+    void paintClip(ui::Canvas& c, const ui::Rect& cell, model::Id id, const model::Clip& clip);
+    void paintArr(ui::Canvas& c, const ui::Rect& rect, model::Id track);
+    // Where what is in hand would land, or that the cell refuses it.
+    void paintDrop(ui::Canvas& c);
+    void paintItemsDrop(ui::Canvas& c, const Hit& over);
+    // A drop's cells out of view, as "+N" at the edge most of them lie beyond.
+    struct Hidden {
+        std::size_t right = 0, left = 0, below = 0, above = 0;
+    };
+    void paintHidden(ui::Canvas& c, const Hidden& hidden, const ui::Rect& shown,
+                     const ui::Rect& under) const;
+    // A clip's notes or waveform and fades, up to `right`.
+    void paintBody(const ui::GlFrame& frame, const ui::Rect& cell, model::Id id,
+                   const model::Clip& clip, float right);
     // An audio clip's fades over its body, one pass across `full`; the fades drawn.
     std::size_t drawClipFades(const ui::Rect& body, const ui::Rect& full, const model::Clip& clip,
                               std::uint32_t rgba, std::uint32_t shade);
+    // What the track plays; null while the engine has not said.
+    const LaunchView* playsOn(model::Id track) const;
+
+    void press(const ui::PointerEvent& e);
+    void pressClip(const ui::PointerEvent& e, const Hit& hit);
+    void addClip(const Hit& hit);
+    void dragTo(const ui::PointerEvent& e);
+    void drop(const ui::PointerEvent& e);
     ArrangeView& view_;
     peaks::PeakService& peaks_;
     Resolve resolve_;
@@ -220,6 +258,8 @@ class LauncherPane : public ui::Node {
                                                          bool free) const;
     void openClipMenu(model::Id clip, ui::Point at);
     void renameClip(model::Id clip, ui::Point at);
+    void setClip(model::Id clip, const char* field, json::Value value);
+    void duplicateClip(model::Id clip);
 };
 
 // The pane's cell in the arrange header row: stop and arrangement for every
@@ -230,14 +270,12 @@ class LauncherHeader : public ui::Node {
     void paint(ui::Canvas& canvas) override;
     bool onPointer(const ui::PointerEvent& e) override;
     void onHover(bool hovered) override;
-    // The two buttons, and the scene headers' row (window coordinates).
+    // The buttons, and the scene headers' row (window coordinates).
     ui::Rect stopRect() const;
     ui::Rect arrangementRect() const;
     ui::Rect scenesRow() const;
-    ui::Rect addRect() const;  // the + cell after the last scene
-    // The Capture toggle, after Arrangement: lit while armed
-    // (ArrangeView::captureArmed).
-    ui::Rect captureRect() const;
+    ui::Rect captureRect() const;  // the Capture toggle, lit while armed
+    ui::Rect addRect() const;      // the + cell after the last scene
     // Stop all, Arrangement and Capture sit in one row. Where their words
     // don't fit (a pane one or two scenes wide), all three are glyph cells
     // (kGlyphCell wide) whose names are their hints, so none overlaps at
@@ -267,26 +305,21 @@ class LauncherHeader : public ui::Node {
     // The scene column under x in the headers' row, and its ▶.
     std::optional<std::size_t> sceneAt(ui::Point p) const;
     ui::Rect sceneRect(std::size_t column) const;
-    // A scene laid on the timeline (scene.insert) from `bar`, for its
-    // longest clip's whole bars, as the view's SceneLaying says; a refusal
-    // goes to onError.
-    bool insertScene(model::Id scene, int bar);
-    // Scenes laid out one after the other from `bar` (arrangement.build),
-    // each for its bars, as the view's SceneLaying says; a refusal goes to
-    // onError and is returned.
-    Result<json::Value> layOut(const std::vector<std::pair<model::Id, std::int64_t>>& sequence,
-                               int bar);
-    // The scene menu's Lay out scenes…: the scenes in pane order, each with
-    // a check and its bars (its longest clip's whole bars), a start bar (the
-    // first whole bar after the arrangement) and the laying's two checks.
-    // Lay out runs layOut; a refusal shows in the dialog, which stays open.
-    void openLayOut();
 
   private:
     void openSceneMenu(model::Id scene, ui::Point at);
+    void renameScene(model::Id scene, ui::Point at);
+    // A scene laid on the timeline from `bar`; a refusal goes to onError.
+    void insertScene(model::Id scene, int bar);
+    LauncherColumns columns() const;
+    void paintButtons(ui::Canvas& c);
+    void paintScenes(ui::Canvas& c);
+    void press(const ui::PointerEvent& e);
+    void pressCell(Cell cell);
+    void dragTo(const ui::PointerEvent& e);
+    void drop(const ui::PointerEvent& e);
     // The bar a scene dragged onto the lanes lands on: the bar under `p`.
     std::optional<int> dropBar(ui::Point p) const;
-    void renameScene(model::Id scene, ui::Point at);
     ArrangeView& view_;
     // A scene header held by the pointer: dragged sideways it moves its column.
     struct Drag {

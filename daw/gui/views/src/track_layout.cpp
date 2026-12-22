@@ -407,6 +407,12 @@ bool TrackLayout::placeRows() {
     return changed;
 }
 
+std::optional<std::size_t> TrackLayout::rowAt(float y) const {
+    if (y < 0 || y >= contentHeight_) return std::nullopt;
+    const auto next = std::upper_bound(yOffsets_.begin(), yOffsets_.end(), y);
+    return static_cast<std::size_t>(next - yOffsets_.begin()) - 1;
+}
+
 std::size_t countTracks(const model::Session& session) {
     std::size_t n = 0;
     for (const auto& e : session.tracks) n += e.value->type != model::StripType::Master;

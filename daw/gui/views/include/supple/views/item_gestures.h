@@ -272,7 +272,6 @@ class ItemGestures {
     // A visible take envelope of the item's active take at `p` (on a point or
     // near its line), if any: a press there edits the envelope, not the item.
     std::optional<model::Id> takeEnvelopeAt(model::Id item, ui::Point p) const;
-    std::optional<std::size_t> rowAt(float y) const;
     // The automation item of envelope `env` under `p`, the part pressed (its
     // points, its header band or its right edge) and the beat its loop pass
     // there starts at.
