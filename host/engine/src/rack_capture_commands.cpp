@@ -322,79 +322,77 @@ Error broken(Error err) {
     return err;
 }
 
-}  // namespace
+void addNotesCommit(cmd::Registry& registry) {
+    Command<CaptureCommitArgs, Value> commit("rack.capture.commit", Kind::Edit,
+                                             cmd::Exposure::Internal);
+    commit.summary = "Attach a rack capture's rendered MIDI notes.";
+    commit.args = captureCommitSchema();
+    commit.run = [](const CaptureCommitArgs& a, Context& ctx) -> Result<Value> {
+        auto& e = ctx.service<EngineApp>();
+        const auto s = e.view();
+        const auto* track = s.tracks.find(a.track);
+        if (!track || track->type != model::StripType::Channel)
+            return Error("rack.capture_stale", "capture destination is unavailable", "/track",
+                         "submit rack.capture again onto an existing channel");
+        SUPPLE_TRY(model::checkedBeat(s, a.at + a.beats, "/at"));
+        model::EditTxn& t = e.txn();
+        model::MidiSource src = a.source;
+        src.musicBase.reset();  // a rack capture has no music recipe
+        const Id mi = t.create(std::move(src));
+        model::Item item;
+        item.track = a.track;
+        model::placeItem(s, item, a.at, a.beats);
+        auto out = attach(t, a, mi, std::move(item));
+        out["length"] = a.beats;
+        out["notes"] = static_cast<std::int64_t>(a.source.sequence.notes.size());
+        out["voices"] = a.voices;
+        if (a.link) out["linked"] = true;
+        addWarnings(out, a.warnings);
+        return out;
+    };
+    addChecked(registry, std::move(commit));
+}
 
-// rack.capture (music-racks.md#capture): a rack's notes, printed as a MIDI item.
-void registerRackCapture(cmd::Registry& registry) {
-    {
-        Command<CaptureCommitArgs, Value> commit("rack.capture.commit", Kind::Edit,
-                                                 cmd::Exposure::Internal);
-        commit.summary = "Attach a rack capture's rendered MIDI notes.";
-        commit.args = captureCommitSchema();
-        commit.run = [](const CaptureCommitArgs& a, Context& ctx) -> Result<Value> {
-            auto& e = ctx.service<EngineApp>();
-            const auto s = e.view();
-            const auto* track = s.tracks.find(a.track);
-            if (!track || track->type != model::StripType::Channel)
-                return Error("rack.capture_stale", "capture destination is unavailable", "/track",
-                             "submit rack.capture again onto an existing channel");
-            SUPPLE_TRY(model::checkedBeat(s, a.at + a.beats, "/at"));
-            model::EditTxn& t = e.txn();
-            model::MidiSource src = a.source;
-            src.musicBase.reset();  // a rack capture has no music recipe
-            const Id mi = t.create(std::move(src));
-            model::Item item;
-            item.track = a.track;
-            model::placeItem(s, item, a.at, a.beats);
-            auto out = attach(t, a, mi, std::move(item));
-            out["length"] = a.beats;
-            out["notes"] = static_cast<std::int64_t>(a.source.sequence.notes.size());
-            out["voices"] = a.voices;
-            if (a.link) out["linked"] = true;
-            addWarnings(out, a.warnings);
-            return out;
-        };
-        addChecked(registry, std::move(commit));
-    }
-    {
-        Command<SignalCommitArgs, Value> commit("rack.capture.signal.commit", Kind::Edit,
-                                                cmd::Exposure::Internal);
-        commit.summary = "Attach a rack capture's rendered port samples as an audio item.";
-        commit.args = signalCommitSchema();
-        commit.run = [](const SignalCommitArgs& a, Context& ctx) -> Result<Value> {
-            auto& e = ctx.service<EngineApp>();
-            const auto s = e.view();
-            const auto* track = s.tracks.find(a.track);
-            if (!track)
-                return Error("rack.capture_stale", "capture destination is unavailable", "/track",
-                             "submit rack.capture again onto an existing track");
-            SUPPLE_TRY(checkItemTrack(s, a.track, {}, "/track"));
-            SUPPLE_TRY(checkSamples(e, s, a.media));
-            const double rate = s.project->sampleRate;
-            const double placed =
-                static_cast<double>(time::samplesAt(s.timeMap->secondsAt(a.at), rate));
-            const double first = placed / rate;
-            const double last = (placed + static_cast<double>(a.media.frames)) / rate;
-            SUPPLE_TRY(model::checkedBeat(s, s.timeMap->beatAt(last), "/at"));
-            model::EditTxn& t = e.txn();
-            const Id src = t.create(a.media);
-            model::Item item;
-            item.track = a.track;
-            model::placeItemSeconds(s, item, first, last);
-            auto out = attach(t, a, src, std::move(item));
-            out["length"] = s.timeMap->beatAt(last) - a.at;
-            out["signal"] = a.signal;
-            out["frames"] = a.media.frames;
-            out["sample_rate"] = rate;
-            out["channels"] = static_cast<std::int64_t>(1);
-            out["peak"] = a.peak;
-            if (a.link) out["linked"] = true;
-            addWarnings(out, a.warnings);
-            return out;
-        };
-        addChecked(registry, std::move(commit));
-    }
+void addSignalCommit(cmd::Registry& registry) {
+    Command<SignalCommitArgs, Value> commit("rack.capture.signal.commit", Kind::Edit,
+                                            cmd::Exposure::Internal);
+    commit.summary = "Attach a rack capture's rendered port samples as an audio item.";
+    commit.args = signalCommitSchema();
+    commit.run = [](const SignalCommitArgs& a, Context& ctx) -> Result<Value> {
+        auto& e = ctx.service<EngineApp>();
+        const auto s = e.view();
+        const auto* track = s.tracks.find(a.track);
+        if (!track)
+            return Error("rack.capture_stale", "capture destination is unavailable", "/track",
+                         "submit rack.capture again onto an existing track");
+        SUPPLE_TRY(checkItemTrack(s, a.track, {}, "/track"));
+        SUPPLE_TRY(checkSamples(e, s, a.media));
+        const double rate = s.project->sampleRate;
+        const double placed =
+            static_cast<double>(time::samplesAt(s.timeMap->secondsAt(a.at), rate));
+        const double first = placed / rate;
+        const double last = (placed + static_cast<double>(a.media.frames)) / rate;
+        SUPPLE_TRY(model::checkedBeat(s, s.timeMap->beatAt(last), "/at"));
+        model::EditTxn& t = e.txn();
+        const Id src = t.create(a.media);
+        model::Item item;
+        item.track = a.track;
+        model::placeItemSeconds(s, item, first, last);
+        auto out = attach(t, a, src, std::move(item));
+        out["length"] = s.timeMap->beatAt(last) - a.at;
+        out["signal"] = a.signal;
+        out["frames"] = a.media.frames;
+        out["sample_rate"] = rate;
+        out["channels"] = static_cast<std::int64_t>(1);
+        out["peak"] = a.peak;
+        if (a.link) out["linked"] = true;
+        addWarnings(out, a.warnings);
+        return out;
+    };
+    addChecked(registry, std::move(commit));
+}
 
+void addCapture(cmd::Registry& registry) {
     Command<CaptureArgs, Value> c("rack.capture", Kind::Action);
     c.summary = "Record a rack's notes as a MIDI item, or a port's samples as an audio item.";
     c.description =
@@ -563,252 +561,266 @@ void registerRackCapture(cmd::Registry& registry) {
     addChecked(registry, std::move(c));
 }
 
+void addLinks(cmd::Registry& registry) {
+    Command<LinksArgs, Value> c("rack.capture.links", Kind::Query);
+    c.summary = "List takes linked to a rack capture: stale, edited or current.";
+    c.description =
+        "Lists the takes rack.capture {link:true} wrote that still keep the link, in "
+        "arrangement order, then clip takes. status: current; stale when the rack (modules, "
+        "plug-ins, cables), their automation, the timing map or master playrate, or what the "
+        "rack hears in the window (its Notes tracks' items and routes into it) changed since "
+        "the capture (changed names which); edited when the notes (kind midi) or the "
+        "samples (kind audio, a port capture) are not the ones it wrote; missing when the "
+        "rack or a port is gone. consumers lists what plays or reads the take: scores whose "
+        "part or input came from its item (with their status), Notes modules playing its "
+        "track, and routes carrying it into a rack. Nothing renders. state_hash guards "
+        "rack.capture.refresh.";
+    c.tags = {"rack", "modular", "midi", "audio"};
+    c.args = schema::object<LinksArgs>("rack_capture_links_args")
+                 .field("rack", &LinksArgs::rack,
+                        schema::string()
+                            .pattern("^rk_[0-9]+$", "Rack id")
+                            .doc("Only the takes linked to this rack (gone or not)."))
+                 .field("track", &LinksArgs::track,
+                        schema::string()
+                            .pattern("^tr_[0-9]+$", "Track id")
+                            .doc("Only items on this track."))
+                 .build();
+    c.examples = {{"List the takes a rack's captures wrote", j(R"({"rack": "rk_1"})"),
+                   j(R"({"links": [{"take": "tk_1", "item": "it_1", "track": "tr_1",
+                   "position": 8.0, "active": true, "name": "<any>", "rack": "rk_1",
+                   "kind": "midi", "ports": {"pitch": "mo_2.pitch", "gate": "mo_2.gate"},
+                   "from_beat": 0.0, "beats": 2.0, "notes": "voice v; 1: C4:q E4:q r:h",
+                   "status": "current", "stale": false, "edited": false, "changed": [],
+                   "state_hash": "<any>", "consumers": [{"via": "notes", "rack": "rk_1",
+                   "module": "mo_2"}]}]})"),
+                   "song_with_rack_link"}};
+    c.run = [](const LinksArgs& a, Context& ctx) -> Result<Value> {
+        EngineApp& e = ctx.service<EngineApp>();
+        const auto s = e.view();
+        const model::TakeOwners owners(s);
+        music_code::PartHashes parts;
+        std::vector<std::tuple<int, double, Id>> order;
+        for (const auto& entry : s.takes) {
+            const auto& link = entry.value->rackCapture;
+            if (!link || (a.rack && link->rack.str() != *a.rack)) continue;
+            const auto owner = owners.of(entry.id);
+            const model::Item* item =
+                owner && owner->kind == model::Kind::Item ? s.items.find(*owner) : nullptr;
+            if (a.track && (!item || item->track.str() != *a.track)) continue;
+            order.emplace_back(item ? 0 : 1, item ? model::itemSpan(s, *item).startBeat : 0,
+                               entry.id);
+        }
+        std::sort(order.begin(), order.end());
+        auto out = Value::object({{"links", Value::array()}});
+        for (const auto& [kind, position, take] : order)
+            out["links"].push_back(
+                rack_capture::describe(s, rack_capture::read(e, s, owners, take), parts));
+        return out;
+    };
+    registry.add(std::move(c));
+}
+
+void addRefreshCommit(cmd::Registry& registry) {
+    Command<RefreshCommit, Value> commit("rack.capture.refresh.commit", Kind::Edit,
+                                         cmd::Exposure::Internal);
+    commit.summary = "Replace a linked take's notes or samples with a refresh's render.";
+    commit.args = refreshCommitSchema();
+    commit.run = [](const RefreshCommit& a, Context& ctx) -> Result<Value> {
+        auto& e = ctx.service<EngineApp>();
+        const auto s = e.view();
+        const model::Take* take = s.takes.find(a.take);
+        if (!take || !take->rackCapture) return linkStale();
+        auto r = refreshable(e, s, a.take, a.discarded);
+        if (!r) return r.error();
+        // A branch replay restores the recorded output. Its ids may have been
+        // remapped, so the original render-time state hash cannot match.
+        if (!e.history().replaying() && r->stateHash != a.expect) return linkStale();
+        const bool audio = a.link.kind == "audio";
+        if (audio != (r->link->kind == "audio") || audio != a.media.has_value() ||
+            audio == a.source.has_value() || a.link.kind != r->link->kind)
+            return linkStale();
+        // The file must be the one the refresh wrote (redo and branch replay read it).
+        if (audio) SUPPLE_TRY(checkSamples(e, s, *a.media));
+        model::EditTxn& t = e.txn();
+        const std::optional<Id> old = take->source;
+        Id fresh;
+        if (audio) {
+            fresh = t.create(*a.media);
+        } else {
+            model::MidiSource notes = *a.source;
+            notes.pooled = false;
+            notes.musicBase.reset();
+            fresh = t.create(std::move(notes));
+        }
+        t.modify<model::Take>(a.take, [&](model::Take& tk) {
+            tk.source = fresh;
+            tk.rackCapture = a.link;
+        });
+        // Notes it replaced go when nothing else plays them; undo brings them back. A media
+        // source it replaced stays in the pool and its file on disk, as an item's removal
+        // leaves them, so undo and other readers of that file keep it.
+        bool shared = false;
+        for (const auto& entry : s.takes)
+            shared |= entry.id != a.take && entry.value->source == old;
+        if (old && !shared && s.midi.contains(*old)) t.remove<model::MidiSource>(*old);
+        auto out = Value::object({{"take", a.take.str()}, {"source", fresh.str()}});
+        if (audio) {
+            out["frames"] = a.media->frames;
+            out["sample_rate"] = a.media->sampleRate;
+            if (a.signal) out["signal"] = *a.signal;
+            out["peak"] = a.peak;
+        } else {
+            out["notes"] = static_cast<std::int64_t>(a.source->sequence.notes.size());
+            out["voices"] = a.voices;
+        }
+        if (r->item) out["item"] = r->item->str();
+        if (a.discarded) out["discarded_edits"] = true;
+        if (r->sibling) addWarnings(out, {kSiblingWarning});
+        addWarnings(out, a.warnings);
+        return out;
+    };
+    addChecked(registry, std::move(commit));
+}
+
+void addRefresh(cmd::Registry& registry) {
+    Command<RefreshArgs, Value> c("rack.capture.refresh", Kind::Action);
+    c.summary = "Render a linked rack capture again into the same take.";
+    c.description =
+        "Renders the take's rack capture again with the arguments it was captured with (the "
+        "item's active take, or take) and replaces its notes (midi) or its samples (audio: a "
+        "new WAV in the media folder, the old file kept for undo) in one undo step; the item "
+        "keeps its place and length, and the take keeps its link, now current. Refused with "
+        "rack.capture_edited when the take's notes or samples were changed since "
+        "(discard_edits:true replaces them; rack.capture.detach keeps them), "
+        "rack.capture_broken when the rack or a port "
+        "is gone, and rack.capture_stale when expect_hash (a state_hash from "
+        "rack.capture.links) no longer matches or the state changes before an async render "
+        "completes. The take's own item never plays into the render. Nothing refreshes by "
+        "itself. async:true returns {job}, as rack.capture does; a synchronous refresh joins "
+        "a batch or script, and its file is removed if that rolls back.";
+    c.tags = {"rack", "modular", "midi", "audio"};
+    c.args =
+        schema::object<RefreshArgs>("rack_capture_refresh_args")
+            .field("item", &RefreshArgs::item,
+                   schema::string()
+                       .pattern("^it_[0-9]+$", "Item id")
+                       .doc("The item whose active take is linked."))
+            .field("take", &RefreshArgs::take,
+                   schema::string().pattern("^tk_[0-9]+$", "Take id").doc("The linked take."))
+            .field("discard_edits", &RefreshArgs::discardEdits,
+                   schema::boolean().doc("Replace notes or samples changed since the capture."))
+            .defaultValue(false)
+            .field("expect_hash", &RefreshArgs::expectHash,
+                   music_code::hashArg("A state_hash from rack.capture.links."))
+            .field("async", &RefreshArgs::async)
+            .defaultValue(false)
+            .build();
+    c.errors = {{"rack.capture_missing", "the take has no rack capture link",
+                 "rack.capture.links lists them"},
+                {"rack.capture_edited", "the notes or samples changed since the capture",
+                 "rack.capture.detach keeps them; discard_edits:true replaces them"},
+                {"rack.capture_broken", "the rack or a port of the link is gone",
+                 "rack.capture.detach keeps the notes"},
+                {"rack.capture_unsupported", "a capture kind this build cannot render",
+                 "rack.capture.detach"},
+                {"media.write", "an audio refresh's file could not be written",
+                 "make the project's media folder writable"},
+                {"rack.capture_stale", "the link's state changed", "read the links again"}};
+    c.examples = {{"Render a linked capture again",
+                   j(R"({"item": "it_1", "discard_edits": false})"), Value("<any>"),
+                   "song_with_rack_link"}};
+    c.run = [](const RefreshArgs& a, Context& ctx) -> Result<Value> {
+        EngineApp& e = ctx.service<EngineApp>();
+        SUPPLE_TRY(checkAsync(e, a.async, "rack.capture.refresh"));
+        const model::Session s = e.view();
+        auto take = linkedTake(s, a);
+        if (!take) return take.error();
+        auto reading = refreshable(e, s, *take, a.discardEdits);
+        if (!reading) return reading.error();
+        if (a.expectHash && *a.expectHash != reading->stateHash) return linkStale();
+        const model::RackCapture& what = *reading->link;
+        OfflineSettings settings;
+        auto render = rack_capture::prepare(e, s, what, reading->item, a.async, settings);
+        if (!render) return broken(std::move(render).error());
+        Adoption adoption;
+        adoption.label = "rack.capture.refresh";
+        adoption.stale = linkStale();
+        adoption.changed = [] { return false; };  // the commit compares the state hash
+        adoption.commit = [modules = settings.modules, s, what, take = *take, item = reading->item,
+                           expect = reading->stateHash, edited = reading->edited](
+                              rack_capture::Rendered& written,
+                              const model::MediaSource* media) -> cmd::Invocation {
+            RefreshCommit args;
+            args.take = take;
+            args.link = rack_capture::linked(
+                *modules, s, what, media ? media->hash : music_code::midiHash(written.sequence),
+                item);
+            if (media) {
+                args.media = *media;
+                args.signal = written.signal;
+                args.peak = written.peak;
+            } else {
+                args.source.emplace().sequence = std::move(written.sequence);
+                args.voices = written.voices;
+            }
+            args.expect = expect;
+            args.discarded = edited;
+            args.warnings = std::move(written.warnings);
+            return {"rack.capture.refresh.commit", refreshCommitSchema().encode(args), {}};
+        };
+        return finish(ctx, a.async, std::move(settings), std::move(*render), std::move(adoption));
+    };
+    addChecked(registry, std::move(c));
+}
+
+void addDetach(cmd::Registry& registry) {
+    Command<TakeRef, Value> c("rack.capture.detach", Kind::Edit);
+    c.summary = "Keep a linked take as it is and drop its rack capture link.";
+    c.description =
+        "Drops the rack capture link of the item's active take (or take): its notes or "
+        "samples stay as they are, the take no longer reads stale or edited, and refresh no "
+        "longer applies. "
+        "One undo step.";
+    c.tags = {"rack", "modular", "midi", "audio"};
+    c.args = schema::object<TakeRef>("rack_capture_detach_args")
+                 .field("item", &TakeRef::item,
+                        schema::string()
+                            .pattern("^it_[0-9]+$", "Item id")
+                            .doc("The item whose active take is linked."))
+                 .field("take", &TakeRef::take,
+                        schema::string().pattern("^tk_[0-9]+$", "Take id").doc("The linked take."))
+                 .build();
+    c.errors = {{"rack.capture_missing", "the take has no rack capture link",
+                 "rack.capture.links lists them"}};
+    c.examples = {{"Keep the notes, forget the rack", j(R"({"item": "it_1"})"), Value("<any>"),
+                   "song_with_rack_link"}};
+    c.run = [](const TakeRef& a, Context& ctx) -> Result<Value> {
+        EngineApp& e = ctx.service<EngineApp>();
+        const auto s = e.view();
+        auto take = linkedTake(s, a);
+        if (!take) return take.error();
+        SUPPLE_TRY(checkUnlockedTake(s, *take, "/take"));
+        e.txn().modify<model::Take>(*take, [](model::Take& t) { t.rackCapture.reset(); });
+        return Value::object({{"take", take->str()}});
+    };
+    addChecked(registry, std::move(c));
+}
+
+}  // namespace
+
+// rack.capture (music-racks.md#capture): what a rack plays, as an item of notes or of sound.
+void registerRackCapture(cmd::Registry& registry) {
+    addNotesCommit(registry);
+    addSignalCommit(registry);
+    addCapture(registry);
+}
+
 void registerRackLinks(cmd::Registry& registry) {
-    {
-        Command<LinksArgs, Value> c("rack.capture.links", Kind::Query);
-        c.summary = "List takes linked to a rack capture: stale, edited or current.";
-        c.description =
-            "Lists the takes rack.capture {link:true} wrote that still keep the link, in "
-            "arrangement order, then clip takes. status: current; stale when the rack (modules, "
-            "plug-ins, cables), their automation, the timing map or master playrate, or what the "
-            "rack hears in the window (its Notes tracks' items and routes into it) changed since "
-            "the capture (changed names which); edited when the notes (kind midi) or the "
-            "samples (kind audio, a port capture) are not the ones it wrote; missing when the "
-            "rack or a port is gone. consumers lists what plays or reads the take: scores whose "
-            "part or input came from its item (with their status), Notes modules playing its "
-            "track, and routes carrying it into a rack. Nothing renders. state_hash guards "
-            "rack.capture.refresh.";
-        c.tags = {"rack", "modular", "midi", "audio"};
-        c.args = schema::object<LinksArgs>("rack_capture_links_args")
-                     .field("rack", &LinksArgs::rack,
-                            schema::string()
-                                .pattern("^rk_[0-9]+$", "Rack id")
-                                .doc("Only the takes linked to this rack (gone or not)."))
-                     .field("track", &LinksArgs::track,
-                            schema::string()
-                                .pattern("^tr_[0-9]+$", "Track id")
-                                .doc("Only items on this track."))
-                     .build();
-        c.examples = {{"List the takes a rack's captures wrote", j(R"({"rack": "rk_1"})"),
-                       j(R"({"links": [{"take": "tk_1", "item": "it_1", "track": "tr_1",
-                       "position": 8.0, "active": true, "name": "<any>", "rack": "rk_1",
-                       "kind": "midi", "ports": {"pitch": "mo_2.pitch", "gate": "mo_2.gate"},
-                       "from_beat": 0.0, "beats": 2.0, "notes": "voice v; 1: C4:q E4:q r:h",
-                       "status": "current", "stale": false, "edited": false, "changed": [],
-                       "state_hash": "<any>", "consumers": [{"via": "notes", "rack": "rk_1",
-                       "module": "mo_2"}]}]})"),
-                       "song_with_rack_link"}};
-        c.run = [](const LinksArgs& a, Context& ctx) -> Result<Value> {
-            EngineApp& e = ctx.service<EngineApp>();
-            const auto s = e.view();
-            const model::TakeOwners owners(s);
-            music_code::PartHashes parts;
-            std::vector<std::tuple<int, double, Id>> order;
-            for (const auto& entry : s.takes) {
-                const auto& link = entry.value->rackCapture;
-                if (!link || (a.rack && link->rack.str() != *a.rack)) continue;
-                const auto owner = owners.of(entry.id);
-                const model::Item* item =
-                    owner && owner->kind == model::Kind::Item ? s.items.find(*owner) : nullptr;
-                if (a.track && (!item || item->track.str() != *a.track)) continue;
-                order.emplace_back(item ? 0 : 1, item ? model::itemSpan(s, *item).startBeat : 0,
-                                   entry.id);
-            }
-            std::sort(order.begin(), order.end());
-            auto out = Value::object({{"links", Value::array()}});
-            for (const auto& [kind, position, take] : order)
-                out["links"].push_back(
-                    rack_capture::describe(s, rack_capture::read(e, s, owners, take), parts));
-            return out;
-        };
-        registry.add(std::move(c));
-    }
-    {
-        Command<RefreshCommit, Value> commit("rack.capture.refresh.commit", Kind::Edit,
-                                             cmd::Exposure::Internal);
-        commit.summary = "Replace a linked take's notes or samples with a refresh's render.";
-        commit.args = refreshCommitSchema();
-        commit.run = [](const RefreshCommit& a, Context& ctx) -> Result<Value> {
-            auto& e = ctx.service<EngineApp>();
-            const auto s = e.view();
-            const model::Take* take = s.takes.find(a.take);
-            if (!take || !take->rackCapture) return linkStale();
-            auto r = refreshable(e, s, a.take, a.discarded);
-            if (!r) return r.error();
-            // A branch replay restores the recorded output. Its ids may have been
-            // remapped, so the original render-time state hash cannot match.
-            if (!e.history().replaying() && r->stateHash != a.expect) return linkStale();
-            const bool audio = a.link.kind == "audio";
-            if (audio != (r->link->kind == "audio") || audio != a.media.has_value() ||
-                audio == a.source.has_value() || a.link.kind != r->link->kind)
-                return linkStale();
-            // The file must be the one the refresh wrote (redo and branch replay read it).
-            if (audio) SUPPLE_TRY(checkSamples(e, s, *a.media));
-            model::EditTxn& t = e.txn();
-            const std::optional<Id> old = take->source;
-            Id fresh;
-            if (audio) {
-                fresh = t.create(*a.media);
-            } else {
-                model::MidiSource notes = *a.source;
-                notes.pooled = false;
-                notes.musicBase.reset();
-                fresh = t.create(std::move(notes));
-            }
-            t.modify<model::Take>(a.take, [&](model::Take& tk) {
-                tk.source = fresh;
-                tk.rackCapture = a.link;
-            });
-            // Notes it replaced go when nothing else plays them; undo brings them back. A media
-            // source it replaced stays in the pool and its file on disk, as an item's removal
-            // leaves them, so undo and other readers of that file keep it.
-            bool shared = false;
-            for (const auto& entry : s.takes)
-                shared |= entry.id != a.take && entry.value->source == old;
-            if (old && !shared && s.midi.contains(*old)) t.remove<model::MidiSource>(*old);
-            auto out = Value::object({{"take", a.take.str()}, {"source", fresh.str()}});
-            if (audio) {
-                out["frames"] = a.media->frames;
-                out["sample_rate"] = a.media->sampleRate;
-                if (a.signal) out["signal"] = *a.signal;
-                out["peak"] = a.peak;
-            } else {
-                out["notes"] = static_cast<std::int64_t>(a.source->sequence.notes.size());
-                out["voices"] = a.voices;
-            }
-            if (r->item) out["item"] = r->item->str();
-            if (a.discarded) out["discarded_edits"] = true;
-            if (r->sibling) addWarnings(out, {kSiblingWarning});
-            addWarnings(out, a.warnings);
-            return out;
-        };
-        addChecked(registry, std::move(commit));
-    }
-    {
-        Command<RefreshArgs, Value> c("rack.capture.refresh", Kind::Action);
-        c.summary = "Render a linked rack capture again into the same take.";
-        c.description =
-            "Renders the take's rack capture again with the arguments it was captured with (the "
-            "item's active take, or take) and replaces its notes (midi) or its samples (audio: a "
-            "new WAV in the media folder, the old file kept for undo) in one undo step; the item "
-            "keeps its place and length, and the take keeps its link, now current. Refused with "
-            "rack.capture_edited when the take's notes or samples were changed since "
-            "(discard_edits:true replaces them; rack.capture.detach keeps them), "
-            "rack.capture_broken when the rack or a port "
-            "is gone, and rack.capture_stale when expect_hash (a state_hash from "
-            "rack.capture.links) no longer matches or the state changes before an async render "
-            "completes. The take's own item never plays into the render. Nothing refreshes by "
-            "itself. async:true returns {job}, as rack.capture does; a synchronous refresh joins "
-            "a batch or script, and its file is removed if that rolls back.";
-        c.tags = {"rack", "modular", "midi", "audio"};
-        c.args =
-            schema::object<RefreshArgs>("rack_capture_refresh_args")
-                .field("item", &RefreshArgs::item,
-                       schema::string()
-                           .pattern("^it_[0-9]+$", "Item id")
-                           .doc("The item whose active take is linked."))
-                .field("take", &RefreshArgs::take,
-                       schema::string().pattern("^tk_[0-9]+$", "Take id").doc("The linked take."))
-                .field("discard_edits", &RefreshArgs::discardEdits,
-                       schema::boolean().doc("Replace notes or samples changed since the capture."))
-                .defaultValue(false)
-                .field("expect_hash", &RefreshArgs::expectHash,
-                       music_code::hashArg("A state_hash from rack.capture.links."))
-                .field("async", &RefreshArgs::async)
-                .defaultValue(false)
-                .build();
-        c.errors = {{"rack.capture_missing", "the take has no rack capture link",
-                     "rack.capture.links lists them"},
-                    {"rack.capture_edited", "the notes or samples changed since the capture",
-                     "rack.capture.detach keeps them; discard_edits:true replaces them"},
-                    {"rack.capture_broken", "the rack or a port of the link is gone",
-                     "rack.capture.detach keeps the notes"},
-                    {"rack.capture_unsupported", "a capture kind this build cannot render",
-                     "rack.capture.detach"},
-                    {"media.write", "an audio refresh's file could not be written",
-                     "make the project's media folder writable"},
-                    {"rack.capture_stale", "the link's state changed", "read the links again"}};
-        c.examples = {{"Render a linked capture again",
-                       j(R"({"item": "it_1", "discard_edits": false})"), Value("<any>"),
-                       "song_with_rack_link"}};
-        c.run = [](const RefreshArgs& a, Context& ctx) -> Result<Value> {
-            EngineApp& e = ctx.service<EngineApp>();
-            SUPPLE_TRY(checkAsync(e, a.async, "rack.capture.refresh"));
-            const model::Session s = e.view();
-            auto take = linkedTake(s, a);
-            if (!take) return take.error();
-            auto reading = refreshable(e, s, *take, a.discardEdits);
-            if (!reading) return reading.error();
-            if (a.expectHash && *a.expectHash != reading->stateHash) return linkStale();
-            const model::RackCapture& what = *reading->link;
-            OfflineSettings settings;
-            auto render = rack_capture::prepare(e, s, what, reading->item, a.async, settings);
-            if (!render) return broken(std::move(render).error());
-            Adoption adoption;
-            adoption.label = "rack.capture.refresh";
-            adoption.stale = linkStale();
-            adoption.changed = [] { return false; };  // the commit compares the state hash
-            adoption.commit = [modules = settings.modules, s, what, take = *take,
-                               item = reading->item, expect = reading->stateHash,
-                               edited = reading->edited](
-                                  rack_capture::Rendered& written,
-                                  const model::MediaSource* media) -> cmd::Invocation {
-                RefreshCommit args;
-                args.take = take;
-                args.link = rack_capture::linked(
-                    *modules, s, what, media ? media->hash : music_code::midiHash(written.sequence),
-                    item);
-                if (media) {
-                    args.media = *media;
-                    args.signal = written.signal;
-                    args.peak = written.peak;
-                } else {
-                    args.source.emplace().sequence = std::move(written.sequence);
-                    args.voices = written.voices;
-                }
-                args.expect = expect;
-                args.discarded = edited;
-                args.warnings = std::move(written.warnings);
-                return {"rack.capture.refresh.commit", refreshCommitSchema().encode(args), {}};
-            };
-            return finish(ctx, a.async, std::move(settings), std::move(*render),
-                          std::move(adoption));
-        };
-        addChecked(registry, std::move(c));
-    }
-    {
-        Command<TakeRef, Value> c("rack.capture.detach", Kind::Edit);
-        c.summary = "Keep a linked take as it is and drop its rack capture link.";
-        c.description =
-            "Drops the rack capture link of the item's active take (or take): its notes or "
-            "samples stay as they are, the take no longer reads stale or edited, and refresh no "
-            "longer applies. "
-            "One undo step.";
-        c.tags = {"rack", "modular", "midi", "audio"};
-        c.args =
-            schema::object<TakeRef>("rack_capture_detach_args")
-                .field("item", &TakeRef::item,
-                       schema::string()
-                           .pattern("^it_[0-9]+$", "Item id")
-                           .doc("The item whose active take is linked."))
-                .field("take", &TakeRef::take,
-                       schema::string().pattern("^tk_[0-9]+$", "Take id").doc("The linked take."))
-                .build();
-        c.errors = {{"rack.capture_missing", "the take has no rack capture link",
-                     "rack.capture.links lists them"}};
-        c.examples = {{"Keep the notes, forget the rack", j(R"({"item": "it_1"})"), Value("<any>"),
-                       "song_with_rack_link"}};
-        c.run = [](const TakeRef& a, Context& ctx) -> Result<Value> {
-            EngineApp& e = ctx.service<EngineApp>();
-            const auto s = e.view();
-            auto take = linkedTake(s, a);
-            if (!take) return take.error();
-            SUPPLE_TRY(checkUnlockedTake(s, *take, "/take"));
-            e.txn().modify<model::Take>(*take, [](model::Take& t) { t.rackCapture.reset(); });
-            return Value::object({{"take", take->str()}});
-        };
-        addChecked(registry, std::move(c));
-    }
+    addLinks(registry);
+    addRefreshCommit(registry);
+    addRefresh(registry);
+    addDetach(registry);
 }
 
 }  // namespace supple::engine
