@@ -26,6 +26,7 @@
 #else
 #include <signal.h>
 #include <sys/mman.h>
+#include <time.h>
 #if defined(__linux__)
 #include <sys/syscall.h>
 #endif
@@ -52,19 +53,41 @@
 namespace supple::diagnostics {
 namespace {
 using namespace detail;
-static_assert(std::atomic<unsigned>::is_always_lock_free);
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 Native endpoint;
 Packet initial;
-std::atomic<unsigned> claimed{0};
+// The thread whose failure is reported, its id plus one (0: none yet), and whether the
+// supervisor has read what it needs from this process.
+std::atomic<std::uint64_t> claimant{0};
+std::atomic<bool> handedOff{false};
 [[maybe_unused]] std::terminate_handler priorTerminate = nullptr;
 std::atomic<bool> active{false};
 // Set once the worker's main thread has put the terminate hook in and kept what it replaced:
 // threads registered after that get the hook too (Windows keeps it per thread).
 [[maybe_unused]] std::atomic<bool> terminateHooked{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
-// One terminal producer wins. No pointer/model lookup, TLS, allocation or
-// formatting. Raw PC/frame/SP and the thread id stay solely in the private native channel.
-void handoff(Packet packet) noexcept {
+// The first thread to fail is the one reported. Another that fails meanwhile waits here:
+// ending the process under the supervisor would cut the first one's report short. It waits
+// no longer than the handoff can take, and a failure inside the first one's own handler
+// does not wait for itself. Async-signal-safe.
+[[maybe_unused]] bool claim() noexcept {
+    const std::uint64_t self = diagctx::currentThreadId() + 1;
+    std::uint64_t owner = 0;
+    if (claimant.compare_exchange_strong(owner, self, std::memory_order_acq_rel)) return true;
+    for (int ms = 0; owner != self && ms < 3000 && !handedOff.load(std::memory_order_acquire);
+         ++ms) {
+#if defined(_WIN32)
+        Sleep(1);
+#else
+        const timespec millisecond{0, 1'000'000};
+        (void)::nanosleep(&millisecond, nullptr);
+#endif
+    }
+    return false;
+}
+// No pointer/model lookup, TLS, allocation or formatting. Raw PC/frame/SP and the thread
+// id stay solely in the private native channel.
+void send(Packet packet) noexcept {
     packet.kind = Message::Terminal;
     // No inventory event goes out from here on: on macOS the channel carries the capsule
     // right after this packet, and another thread's packet inside it would corrupt it. The
@@ -88,6 +111,10 @@ void handoff(Packet packet) noexcept {
 #else
     detail::awaitAcknowledgement(endpoint);
 #endif
+}
+[[maybe_unused]] void handoff(const Packet& packet) noexcept {
+    send(packet);
+    handedOff.store(true, std::memory_order_release);
 }
 // The calling thread's id, for the private channel only. Async-signal-safe.
 [[maybe_unused]] std::uint64_t currentThread() noexcept {
@@ -124,7 +151,7 @@ constexpr DWORD kCppExceptionCode = 0xE06D7363;
         early = priorFilter(exception);
         chainedAlready = true;
     }
-    if (claimed.exchange(1, std::memory_order_relaxed)) return EXCEPTION_CONTINUE_SEARCH;
+    if (!claim()) return EXCEPTION_CONTINUE_SEARCH;
     Packet packet = initial;
     packet.cause = 2;
     packet.tid = currentThread();
@@ -154,7 +181,7 @@ constexpr DWORD kCppExceptionCode = 0xE06D7363;
     return chained == EXCEPTION_CONTINUE_EXECUTION ? EXCEPTION_CONTINUE_SEARCH : chained;
 }
 [[maybe_unused]] void abortSignal(int signal) {
-    if (!claimed.exchange(1, std::memory_order_relaxed)) {
+    if (claim()) {
         Packet packet = initial;
         packet.cause = 4;
         packet.code = static_cast<unsigned>(signal);
@@ -177,7 +204,7 @@ constexpr DWORD kCppExceptionCode = 0xE06D7363;
     ::_exit(128 + signal);  // only if the native fatal re-raise could not complete
 }
 [[maybe_unused]] void fatalSignal(int signal, siginfo_t*, void* context) {
-    if (claimed.exchange(1, std::memory_order_relaxed)) reraise(signal);
+    if (!claim()) reraise(signal);
     Packet packet = initial;
     packet.cause = 1;
     packet.code = static_cast<unsigned>(signal);
@@ -211,7 +238,7 @@ constexpr DWORD kCppExceptionCode = 0xE06D7363;
 }
 #endif
 [[maybe_unused, noreturn]] void terminate() noexcept {
-    if (claimed.exchange(1, std::memory_order_relaxed)) std::abort();
+    if (!claim()) std::abort();
     Packet packet = initial;
     packet.cause = 3;
     packet.code = 0;  // The previous handler chooses the actual exit path/status.
@@ -279,7 +306,7 @@ bool installTerminal(Native native, const Packet& boot) {
         struct sigaction prior{}, action{};
         if (::sigaction(signal, nullptr, &prior) != 0 || prior.sa_handler != SIG_DFL) continue;
         action.sa_sigaction = fatalSignal;
-        action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
+        action.sa_flags = SA_SIGINFO | SA_ONSTACK;
         (void)sigemptyset(&action.sa_mask);
         installed |= ::sigaction(signal, &action, nullptr) == 0;
     }
@@ -292,7 +319,7 @@ bool installTerminal(Native native, const Packet& boot) {
     return installed;
 #endif
 }
-bool terminalBegun() noexcept { return claimed.load(std::memory_order_relaxed) != 0; }
+bool terminalBegun() noexcept { return claimant.load(std::memory_order_relaxed) != 0; }
 #if defined(_WIN32)
 bool lastChanceFilterInstalled() {
     const auto current = SetUnhandledExceptionFilter(nullptr);
