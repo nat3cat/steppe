@@ -6,7 +6,7 @@ callback adds to the mix. Why it works this way is in [ADR-0012](../decisions/00
 [ADR-0107](../decisions/0107-executors.md) (executors) and
 [ADR-0162](../decisions/0162-engine-behind-its-header.md) (how the engine is divided). The plan itself is in
 [the engine spec](engine.md). The process's threads as a whole are in
-[ARCHITECTURE.md](../../ARCHITECTURE.md#3-threads-and-real-time-safety).
+[ARCHITECTURE.md](../../ARCHITECTURE.md#threads).
 
 | Part | Where |
 | --- | --- |
