@@ -7194,84 +7194,47 @@ play(v,0,"C4",1))";
     CHECK(f.code().text() == source);
 }
 
-// A score past the interactive Lua budget (music-profile-editor.md): about
-// eight million instructions, well within Background's 200 million.
-const std::string kLargeScore =
-    "local x = 0\nfor i = 1, 4000000 do x = x + i end\nplay(sine(pitch), 0, 'C4', .5)";
-constexpr const char* kBackground = "Limits: Background (more code and render work)";
-constexpr const char* kInteractive = "Limits: Interactive (the usual limits)";
-
-TEST_CASE("music editor: a larger score is checked, written and reopened under its own limits") {
+TEST_CASE("music editor: a score too large for a direct call is checked, heard and written") {
     Studio f;
     if (!f.music) return;
     f.create();
     f.click("music.mix");
-    f.frame();
-    REQUIRE(dynamic_cast<ui::Toggle&>(f.node("music.mix")).on());
-    f.type(kLargeScore);
+    // About eight million Lua instructions.
+    f.type("local x = 0\nfor i = 1, 4000000 do x = x + i end\nplay(sine(pitch), 0, 'C4', .5)");
     f.settle();
     INFO(f.diagnostic("music.status"));
-    // Interactive limits refuse it and point at the choice.
-    CHECK(f.text("music.status").find("Larger limits are in Draft…") != std::string::npos);
-    const auto version = f.app->head().version;
-    f.click("music.draft");
-    f.choose(kBackground);
-    // Choosing limits changes nothing in the song, and says what it pauses.
-    CHECK(f.app->head().version == version);
-    CHECK(f.text("music.status").find("In mix is paused") != std::string::npos);
-    f.settle();
-    CHECK(f.text("music.status").find("Background limits write this score") != std::string::npos);
-    CHECK(f.text("music.place").find("Background limits") != std::string::npos);
-    CHECK(f.text("music.cost").find("of Background budget") != std::string::npos);
-    CHECK_FALSE(dynamic_cast<ui::Toggle&>(f.node("music.mix")).on());
-    CHECK_FALSE(f.node("music.mix").enabled);
+    CHECK(f.text("music.summary").starts_with("Audio"));
+    CHECK(f.text("music.cost").find("of render budget") != std::string::npos);
+    CHECK(f.node("music.mix").enabled);
     f.click("music.write");
     f.settle();
     REQUIRE(f.app->head().items.size() == 1);
-    auto first = f.item();
-    CHECK(first["recipe"]["profile"] == "background");
-
-    // Reopening the take keeps its limits for checks, previews and writes.
     REQUIRE(f.music->open("it_1"));
     f.settle();
-    CHECK(f.text("music.place").find("Background limits") != std::string::npos);
-    CHECK(f.text("music.status").find("Background limits write this score") != std::string::npos);
+    auto first = f.item();
     f.click("music.write");
     f.settle();
-    auto second = f.item();
-    CHECK(second["take"] != first["take"]);
-    CHECK(second["recipe"]["profile"] == "background");
-
-    // Going back to interactive limits is an explicit choice, and the
-    // engine's refusal leaves the take as it was.
-    f.click("music.draft");
-    f.choose(kInteractive);
-    CHECK(f.text("music.place").find("Interactive limits (saved Background)") != std::string::npos);
-    CHECK(f.text("music.status").find("the active take keeps Background") != std::string::npos);
-    CHECK(f.node("music.mix").enabled);
-    CHECK(dynamic_cast<ui::Toggle&>(f.node("music.mix")).on());
-    f.settle();
-    f.click("music.write");
-    f.settle();
-    CHECK(f.item()["take"] == second["take"]);
-    CHECK(f.item()["recipe"]["profile"] == "background");
+    CHECK(f.item()["take"] != first["take"]);
 }
 
-TEST_CASE("music editor: a new score offers three limits and starts interactive") {
+TEST_CASE("music editor: the cost menu shares a score's cost among its voices") {
     Studio f;
     if (!f.music) return;
     f.create();
-    f.click("music.draft");
+    f.type(
+        "play(sine(pitch), 0, 'C4', 1)\n"
+        "play(sine(pitch) + sine(pitch * 2) * decay(.2), 1, 'C4', 1)");
+    f.settle();
+    CHECK(f.text("music.cost") == "Under 1% of render budget");
+    f.click("music.cost");
     f.frame();
-    int limits = 0;
-    for (const auto& entry : ui::menuItems(f.node("music.menu")))
-        if (entry.label.starts_with("Limits: ")) {
-            ++limits;
-            CHECK(entry.checked == (entry.label == kInteractive));
-        }
-    CHECK(limits == 3);
-    f.r().closePopup();
-    f.frame();
-    // An interactive score sends no profile, so its status says nothing new.
-    CHECK(f.text("music.place").find("limits") == std::string::npos);
+    double sum = 0;
+    const auto rows = ui::menuItems(f.node("music.menu"));
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].label.find("Line 2") != std::string::npos);  // the most expensive first
+    for (const auto& row : rows) {
+        REQUIRE(row.shortcut.ends_with("%"));
+        sum += std::stod(row.shortcut.substr(row.shortcut.rfind(' ') + 1));
+    }
+    CHECK(sum == doctest::Approx(100).epsilon(.01));
 }

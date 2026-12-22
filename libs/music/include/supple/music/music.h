@@ -26,9 +26,8 @@ inline constexpr std::string_view kLanguage = "lua/1";
 inline constexpr std::size_t kSourceBytes = 65536;
 // Frames of input audio, which a sampled instrument keeps as its material.
 inline constexpr std::int64_t kMaterialFrames = 12000000;
-// The longest Interactive item, and in every profile the longest single
-// rendered note or buffer.render. Only the Extended profile below lengthens
-// the item; input material (kMaterialFrames) never changes.
+// The longest single rendered note or buffer.render, and the longest item a
+// command renders without a job.
 inline constexpr std::int64_t kMaxFrames = 12000000;
 
 inline constexpr std::size_t kPartLimit = 4096;  // notes and controls, separately
@@ -39,61 +38,40 @@ inline constexpr std::size_t kCurveLimit = 1024;
 inline constexpr std::size_t kBufferBytes = 128 * 1024 * 1024;
 inline constexpr std::uint64_t kBufferWork = 600000000;
 inline constexpr std::size_t kBufferPlays = 64;
-// Lua score evaluation: VM instructions and heap bytes.
-inline constexpr std::uint64_t kInstructionLimit = 2000000;
-inline constexpr std::size_t kHeapBytes = 8 * 1024 * 1024;
 
-// Execution profiles (docs/specs/music-code.md, "Execution profiles").
-// Interactive is the default and the only profile for drawings, stage edits,
-// traces, instruments and live voices. Background and Extended are opt-in for
-// a cancellable background music.check, music.preview or music.write: they
-// change whether a score is accepted, never the samples of one that is. A take
-// records its profile and regenerates under it (ADR-0154).
-enum class Profile { Interactive, Background, Extended };
+inline constexpr std::size_t kMiB = std::size_t{1} << 20;
 
+// What evaluating and rendering one score may use. A command that answers at
+// once has the call budget, a cancellable background job (Context::job) the
+// job budget. A budget decides only whether a score is accepted, never how it
+// sounds.
 struct Budget {
     std::uint64_t instructions;  // Lua VM instructions while the score runs
     std::size_t heapBytes;       // Lua heap
     std::uint64_t renderWork;    // node samples over all events
     std::uint64_t bufferWork;    // buffer work units
     std::size_t bufferBytes;     // live buffer memory, and one operation's scratch
-    double seconds;              // longest item in seconds, 0 for no time cap
-    std::int64_t frames;         // longest item in frames, at any rate
-    // A whole-score render's output, separate send bus and parallel note
-    // scratch together, and the share of the parallel scratch within it. Zero
-    // leaves both unchecked as they always were for Interactive.
-    std::size_t renderBytes, scratchBytes;
-    // Bytes reserved from the process-wide pool (kProfilePoolBytes) while
-    // the score is evaluated. Zero for Interactive.
-    std::size_t compileBytes() const { return renderBytes ? heapBytes + bufferBytes : 0; }
-    // The longest item at `sampleRate`: the time cap, then the frame cap.
+    std::int64_t frames;         // longest item at any rate
+    // The longest item at `sampleRate`: kMaxFrames or, where `frames` allows
+    // more, kJobSeconds.
     std::int64_t maxFrames(double sampleRate) const;
 };
 
-inline constexpr std::size_t kMiB = std::size_t{1} << 20;
-inline constexpr Budget kInteractiveBudget{
-    kInstructionLimit, kHeapBytes, kWorkLimit, kBufferWork, kBufferBytes, 0, kMaxFrames, 0, 0};
-// About 100x the Lua, 20x the render work and 4x the buffer memory. One
-// core renders roughly 0.5 G node samples a second, and the parallel renderer
-// spreads a whole-score render over up to eight helpers.
-inline constexpr Budget kBackgroundBudget{200000000,   256 * kMiB,  16000000000,
-                                          12000000000, 512 * kMiB,  0,
-                                          kMaxFrames,  1280 * kMiB, 256 * kMiB};
-// Background, with the item measured in time: 300 seconds at up to 192 kHz
-// (57,600,000 frames), and 4x the render work. At higher rates the frame cap
-// binds first. Output, sends and scratch stay within 1.25 GiB.
-inline constexpr double kExtendedSeconds = 300;
-inline constexpr Budget kExtendedBudget{200000000,   256 * kMiB,  64000000000,
-                                        12000000000, 512 * kMiB,  kExtendedSeconds,
-                                        57600000,    1280 * kMiB, 256 * kMiB};
-// Memory that every Background and Extended evaluation and render in the
-// process reserves from together: a request that does not fit fails with
-// music.busy instead of waiting, and Interactive work never reserves.
-inline constexpr std::size_t kProfilePoolBytes = 2560 * kMiB;
+inline constexpr Budget kCallBudget{2000000,     8 * kMiB,     kWorkLimit,
+                                    kBufferWork, kBufferBytes, kMaxFrames};
+// One core renders roughly 0.5 G node samples a second, and a whole score is
+// spread over up to eight helpers. The frames are 300 seconds at 192 kHz.
+inline constexpr double kJobSeconds = 300;
+inline constexpr Budget kJobBudget{200000000,   256 * kMiB, 64000000000,
+                                   12000000000, 512 * kMiB, 57600000};
+constexpr const Budget& budgetFor(bool job) { return job ? kJobBudget : kCallBudget; }
+// The output, send bus, echo and note scratch of one whole-score render.
+inline constexpr std::size_t kRenderBytes = 1280 * kMiB;
+// Memory shared by every job in the process. A job reserves from it only
+// what it needs beyond the call budget, and fails with music.busy instead of
+// waiting. Everything within the call budget stays outside it.
+inline constexpr std::size_t kJobPoolBytes = 2560 * kMiB;
 
-const Budget& budgetFor(Profile profile);
-std::string_view profileName(Profile profile);
-std::optional<Profile> profileNamed(std::string_view name);
 struct Automation {
     double minimum, maximum;
     std::string unit;                    // the lane's physical unit
@@ -156,8 +134,8 @@ struct Context {
     const midi::Sequence* part = nullptr;
     // For a dry audition only. The program cannot observe this substitution.
     std::optional<WordTrial> tryWord = {};
-    // The limits this evaluation and the Program's whole-score render use.
-    Profile profile = Profile::Interactive;
+    // A background job: the job budget instead of the call budget.
+    bool job = false;
 };
 
 struct Control {
@@ -284,6 +262,9 @@ struct Score {
     double master = 1;
     std::optional<int> hitCount;
     std::optional<WordEdit> wordEdit;
+    // Accepted only by the job budget: its evaluation or, for audio, its
+    // render goes past the call budget.
+    bool needsJob = false;
     json::Value report = json::Value::object();  // inert snapshots from report()
 };
 
@@ -310,10 +291,10 @@ class Reservation;
 }  // namespace detail
 class Program;
 
-// Bytes of kProfilePoolBytes that stay reserved after the call that took
-// them returns, so the audio a write publishes counts against the pool until
-// the take is handed off. Copies share one hold, which returns to the pool
-// with the last of them. Empty for Interactive work, which never reserves.
+// Bytes of kJobPoolBytes that stay reserved after the call that took them
+// returns, so the audio a write publishes counts against the pool until the
+// take is handed off. Copies share one hold, which returns to the pool with
+// the last of them. Empty for a render within the call budget.
 class PoolHold {
   public:
     PoolHold() = default;
@@ -356,7 +337,7 @@ class Program {
     friend Result<audio::AudioData> render(const Program&, const std::function<bool()>&,
                                            std::size_t, PoolHold&);
     friend std::size_t renderMemory(const Program&);
-    friend Profile profileOf(const Program&);
+    friend std::optional<Error> renderRefusal(const Program&, bool);
 };
 
 Result<Program> compile(std::string_view source, const Context& context,
@@ -385,18 +366,18 @@ Result<audio::AudioData> renderEvent(const Program& program, std::size_t index,
 // fixed reference timbre makes it possible to audition without a plug-in.
 Result<audio::AudioData> render(const Program& program,
                                 const std::function<bool()>& cancelled = {});
-// render() for audio that outlives the call, as a write publishes it. Under a
-// profile that reserves render memory it reserves the larger of
-// renderMemory(program) and `keepBytes` in one share and hands it to `hold`
-// instead of returning it, so the output and what the caller makes of it
-// stay charged without being counted twice. Interactive and a failed render
-// leave `hold` empty.
+// render() for audio that outlives the call, as a write publishes it. Past
+// the call budget it reserves the larger of renderMemory(program) and
+// `keepBytes` in one share and hands it to `hold` instead of returning it, so
+// the output and what the caller makes of it stay charged without being
+// counted twice. A smaller or a failed render leaves `hold` empty.
 Result<audio::AudioData> render(const Program& program, const std::function<bool()>& cancelled,
                                 std::size_t keepBytes, PoolHold& hold);
 // The most memory render() holds at once: stereo output, a separate stereo
 // send bus when the score has one, and the parallel note scratch it may use.
 std::size_t renderMemory(const Program& program);
-// The profile the program was compiled under, which its render() keeps.
-Profile profileOf(const Program& program);
+// Why render() refuses the program within the job budget or the call budget:
+// its length, its work, its memory, or nothing to play.
+std::optional<Error> renderRefusal(const Program& program, bool job);
 
 }  // namespace supple::music

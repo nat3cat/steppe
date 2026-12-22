@@ -134,10 +134,8 @@ WASAPI/ASIO/WinMM, Win32).
   with `harmonics` on any key. The portable voice keeps the weights.
   Read each harmonic in `music.trace` and try new levels on the whole
   note. A checked patch can change several written weights together.
-  A `music.check`, `music.preview` or `music.write` job can choose the `background` or
-  `extended` profile for larger Lua, render and buffer budgets and, with
-  `extended`, items of up to 300 s at up to 192 kHz. Revisions keep the saved
-  profile (ADR-0154). Whole-score renders add notes in parallel in
+  A job has larger Lua, render and buffer budgets than a direct call and
+  renders items of up to 300 s at up to 192 kHz. Whole-score renders add notes in parallel in
   score order, bit for bit the single-thread result.
   [Numerical buffers](skill/guides/music-buffers.md) let scores build
   waveforms, edit spectra, convolve and resample recordings. Capture a

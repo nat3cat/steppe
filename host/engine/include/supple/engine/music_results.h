@@ -211,15 +211,8 @@ struct Check : Summary {
     std::optional<std::map<std::string, std::vector<int>>> instrumentKeys;
     std::int64_t nodeSamples = 0, renderBudget = 0;
     bool renderable = false;
-    // A background or extended check only: its profile, and when renderable
-    // is false, the error an interactive write would return.
-    std::optional<std::string> profile;
-    std::optional<Blocked> refusal;
-    // With profile: whether a write job under that profile renders the score
-    // (ADR-0154), that profile's render work limit and, when it does not, why.
-    std::optional<bool> profileRenderable;
-    std::optional<std::int64_t> profileRenderBudget;
-    std::optional<Blocked> profileRefusal;
+    std::optional<Blocked> refusal;  // when renderable is false: the error a job returns
+    bool needsJob = false;           // past the budget of a call without job
     std::vector<VoiceCost> voiceCosts;
 };
 

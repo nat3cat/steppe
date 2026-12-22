@@ -67,6 +67,7 @@ Result<audio::AudioData> mixPreview(const Request& work, const music::Program& p
                                     json::Value& report, const std::function<bool()>& cancelled) {
     const auto& mix = *work.mix;
     model::EditTxn preview(work.snapshot, work.snapshot.version);
+    music::PoolHold hold;  // outlives the samples in the cache
     MediaCache cache;
     std::optional<Id> supplied;
     if (work.lane) {
@@ -76,6 +77,7 @@ Result<audio::AudioData> mixPreview(const Request& work, const music::Program& p
     } else {
         auto performance = stageTake(work, program, cancelled);
         if (!performance) return performance.error();
+        hold = performance->hold;
         auto& edit = performance->edit;
         if (work.newTrack) {
             // The same root channel as track.add with only a name. No

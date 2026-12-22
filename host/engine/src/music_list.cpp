@@ -30,8 +30,6 @@ void summary(Value& row, const model::MusicRecipe& recipe) {
     if (const auto end = functionsEnd(source))
         row["functions_hash"] = sha256Text(source.substr(0, end));
     row["seed"] = recipe.seed;
-    // Only a larger profile, which a later write of the score keeps (ADR-0154).
-    if (recipe.profile != "interactive") row["profile"] = recipe.profile;
     row["controls"] = Value::object();
     row["adjusted"] = Value::array();
     for (const auto& c : recipe.controls) {

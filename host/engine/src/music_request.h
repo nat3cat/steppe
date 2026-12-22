@@ -44,18 +44,13 @@ struct TrackArgs {
     std::optional<std::string> track;
     bool newTrack = false;
 };
-// music.check, music.preview and music.write (ADR-0154). Absent is
-// interactive, except that a write to an item keeps its take's saved profile.
-struct ProfileArgs {
-    std::optional<music::Profile> profile;
-};
 struct StrikeArgs {
     std::optional<int> event, key;
     std::optional<std::string> instrument, word;
     std::optional<double> velocity, pressure, hold;
 };
 
-struct CheckArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, LaneArgs, ProfileArgs {
+struct CheckArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, LaneArgs {
     static constexpr auto kOperation = Operation::Check;
     bool includeSource = false, outline = false;
     std::optional<double> at;
@@ -66,21 +61,14 @@ struct TraceArgs : CodeArgs, VoiceArgs, ItemArgs, StrikeArgs {
     double seconds = 0, windowSeconds = 0;
     bool detail = false, connections = false;
 };
-struct PreviewArgs : CodeArgs,
-                     VoiceArgs,
-                     MidiArgs,
-                     ItemArgs,
-                     LaneArgs,
-                     TrackArgs,
-                     StrikeArgs,
-                     ProfileArgs {
+struct PreviewArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, LaneArgs, TrackArgs, StrikeArgs {
     static constexpr auto kOperation = Operation::Preview;
     bool mix = false, preview = true, loop = false, play = false;
     std::optional<std::string> tap, without;
     std::optional<StageSwap> swap;
     std::optional<bool> includeAudio;
 };
-struct WriteArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, TrackArgs, ProfileArgs {
+struct WriteArgs : CodeArgs, VoiceArgs, MidiArgs, ItemArgs, TrackArgs {
     static constexpr auto kOperation = Operation::Write;
     std::optional<std::string> name;
     // A rack's Notes module (mo_N), or a rack (rk_N) with one Notes module,
@@ -174,15 +162,7 @@ struct ScoreSpec {
     std::optional<std::map<std::string, double>> controls;
     bool recall = false;
     bool play = false;  // music.preview on the running device
-    bool job = false;   // a background job, which a larger profile needs
-    // Background or Extended only for a job: a check, a dry preview or an
-    // audio or MIDI write (ADR-0154). It changes which scores are accepted,
-    // never their sound. A write records it in the recipe. `profileGiven` is
-    // whether the caller named one; otherwise a write or revision of an item
-    // keeps the saved profile (Request::profile has the one that applies).
-    // Drawings, traces and instruments keep Interactive.
-    music::Profile profile = music::Profile::Interactive;
-    bool profileGiven = false;
+    bool job = false;   // a background job, with the job budget (music::Budget)
 
     bool drawing() const {
         return std::holds_alternative<LaneTarget>(destination) ||
@@ -213,13 +193,9 @@ Result<Id> musicItem(const model::Session& s, const std::string& text);
 // Resolve on the model thread. Compilation, including loading a recording
 // and reading a performance, uses only this immutable view.
 Result<Request> request(EngineApp& host, const ScoreSpec& spec, Operation op);
-// With a larger profile and `refusal`, the accepted score is evaluated
-// again under Interactive, and `refusal` gets the error a write's limits
-// give it, if any. Otherwise `refusal` is left as it was.
 Result<music::Program> compileScore(Request& work, const ScoreSpec& spec, Operation op,
                                     const std::function<bool()>& cancelled,
-                                    music::StageEdit* stageEdit = nullptr,
-                                    std::optional<Error>* refusal = nullptr);
+                                    music::StageEdit* stageEdit = nullptr);
 json::Value droppedControls(const Request& work, const music::Score& score);
 void registerRevise(cmd::Registry& registry, const std::shared_ptr<InputCache>& inputs);
 }  // namespace supple::engine::music_code

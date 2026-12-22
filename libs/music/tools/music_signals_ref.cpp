@@ -339,7 +339,8 @@ int main() {
               << names(offline) << " cannot run in a playable instrument.\n\n"
               << "| Resource | Limit |\n|---|---|\n"
               << "| Work per playable instrument | " << kLiveNodeLimit << " nodes per frame |\n"
-              << "| Signal work per render | " << grouped(kWorkLimit) << " node-samples |\n"
+              << "| Signal work per render | " << grouped(kCallBudget.renderWork)
+              << " node-samples, " << grouped(kJobBudget.renderWork) << " in a job |\n"
               << "| Harmonic weights | 1 to " << Harmonics::kMax
               << " numbers, or as many sine and cosine pairs |\n"
               << "| Components per program | " << kMaxComponents << " |\n"

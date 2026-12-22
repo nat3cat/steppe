@@ -107,8 +107,8 @@ While a rack is chosen:
   rack, on <channel>` or `…, on a new track routed to it`, from the
   module's current settings.
 - The write button reads **Write notes** and sends the draft's usual
-  `music.write` arguments (`MusicEditor::arguments`, keeping profile,
-  name, position and length) with `rack` in place of `track` or
+  `music.write` arguments (`MusicEditor::arguments`, keeping name,
+  position and length) with `rack` in place of `track` or
   `new_track`. The status line says *Writing notes for the rack…*.
 - **In mix** previews on the module's channel (`track`), so the rack is
   heard. With no channel, or for **on a new track**, it sends

@@ -91,14 +91,12 @@ struct BufferData {
         return rate == other.rate && complex == other.complex && values == other.values;
     }
 };
-// Background and Extended: moves each played buffer's bytes from the
-// evaluation's reservation into a share owned with the buffer itself, so the
-// bytes stay in the shared pool while any copy of Plan::buffers (another
-// Plan, a key or event plan) can still read them, and return when the last
-// one goes. Bytes the evaluation no longer covers are taken from the pool;
-// music.busy if they do not fit. Interactive (no reservation) holds nothing.
-Status holdPlayedBuffers(std::vector<std::shared_ptr<const BufferData>>& buffers,
-                         Reservation& evaluation);
+// Moves each played buffer's bytes from the evaluation's share, if it took
+// one, into a share owned with the buffer itself: the bytes stay reserved
+// while any copy of Plan::buffers (another Plan, a key or event plan) can
+// still read them, and return when the last one goes.
+void holdPlayedBuffers(std::vector<std::shared_ptr<const BufferData>>& buffers,
+                       Reservation& evaluation);
 // Every native buffer in this process, for leak checks in tests.
 std::int64_t liveBufferBytes();
 
@@ -171,10 +169,12 @@ struct Plan {
     std::uint32_t seed = 0;
     double echoTime = 0, echoFeedback = 0, echoWet = 0;
     double roomTime = 0, roomWet = 0;
-    // From Context::profile. Decides the whole-score render's limits only;
-    // it never changes a rendered sample.
-    Profile profile = Profile::Interactive;
+    bool job = false;  // from Context::job: the budget of render()
 };
+
+// The most memory one whole-score render holds, and why it is refused.
+std::size_t renderMemory(const Plan& plan);
+std::optional<Error> renderRefusal(const Plan& plan, bool job);
 
 // The delay stages of a voice (delay_pool.h): every delay lane of every
 // component node, in node order and, within a node, in the component's lane

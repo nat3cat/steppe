@@ -609,7 +609,7 @@ namespace {
 constexpr const char* kRenderExample =
     "use buffer.render(signal, seconds [, {key='A4', velocity=1, pressure=0, offset=0, "
     "gate=seconds}])";
-constexpr std::int64_t kRenderFrames = kMaxFrames;  // in every profile
+constexpr std::int64_t kRenderFrames = kMaxFrames;
 
 // The voice reachable from `root`, without leaving it in the plan: a
 // capture is data, and the score keeps the voices its events play.
@@ -721,7 +721,7 @@ Result<audio::AudioData> renderEvent(const Program& program, size_t index,
                      "choose an event from music.check with outline true");
     const auto& event = p.score.events[index];
     const auto frames = event.end - event.start;
-    // One note keeps the Interactive limits in every profile.
+    // One note has the same limits in a job.
     if (frames < 1 || frames > kMaxFrames ||
         static_cast<std::uint64_t>(frames) * p.voices[p.eventVoice[index]].work > kWorkLimit)
         return Error("music.limit", "event too long for a preview", "/event", "use a shorter note");
@@ -741,9 +741,9 @@ constexpr std::uint64_t kParallelWork = 24000000;  // about 40 ms on one core
 constexpr std::uint64_t kWorkPerHelper = 12000000;
 constexpr unsigned kMaxHelpers = 8;
 // Rendered notes waiting for their turn may use this much memory, or as much
-// as the output itself if that is larger, up to the profile's scratchBytes
-// when it sets one. A longer note forces direct rendering into the output.
-constexpr std::size_t kScratchFloor = std::size_t{64} << 20;
+// as the output itself if that is larger, up to the ceiling. A longer note
+// forces direct rendering into the output.
+constexpr std::size_t kScratchFloor = 64 * kMiB, kScratchCeiling = 256 * kMiB;
 // The calling thread polls cancellation at least this often while adding a
 // long note, and every kCancelPoll while it waits for the next one.
 constexpr std::size_t kMixChunk = std::size_t{1} << 16;
@@ -754,9 +754,7 @@ std::size_t outputBytes(const Plan& p) {
     return static_cast<std::size_t>(p.score.frames) * 2 * sizeof(float) * (sends ? 2 : 1);
 }
 std::size_t scratchBudget(const Plan& p) {
-    const auto cap = budgetFor(p.profile).scratchBytes;
-    const auto wanted = std::max(kScratchFloor, outputBytes(p));
-    return cap ? std::min(wanted, cap) : wanted;
+    return std::clamp(outputBytes(p), kScratchFloor, kScratchCeiling);
 }
 // Helpers across every concurrent render in the process, so that several
 // background jobs never take more than the machine offers.
@@ -955,8 +953,7 @@ detail::ParallelRenderTest::ParallelRenderTest(unsigned count, std::uint64_t thr
 }
 detail::ParallelRenderTest::~ParallelRenderTest() { parallelTest = nullptr; }
 
-std::size_t renderMemory(const Program& program) {
-    const auto& p = *program.plan_;
+std::size_t detail::renderMemory(const Plan& p) {
     std::size_t echo = 0;
     if (p.echoWet)
         echo = std::min(static_cast<std::size_t>(std::round(p.score.sampleRate * p.echoTime)),
@@ -978,7 +975,56 @@ std::size_t renderMemory(const Program& program) {
            delays * (parallel ? kMaxHelpers + 1 : 1);
 }
 
-Profile profileOf(const Program& program) { return program.plan_->profile; }
+std::size_t renderMemory(const Program& program) { return detail::renderMemory(*program.plan_); }
+
+std::optional<Error> detail::renderRefusal(const Plan& p, bool job) {
+    const auto& score = p.score;
+    const auto& budget = budgetFor(job);
+    // A call can be repeated as a job, if that would do.
+    const auto refuse = [&](const char* code, std::string message, const char* path,
+                            std::string hint) {
+        if (!job && !renderRefusal(p, true)) hint = "set job to true, or " + hint;
+        return Error(code, std::move(message), path, std::move(hint));
+    };
+    const auto frames = budget.maxFrames(score.sampleRate);
+    if (score.frames < 1 || score.frames > frames)
+        return refuse("music.length",
+                      "a performance needs 1.." + std::to_string(frames) + " audio frames",
+                      "/length",
+                      score.midi ? "write the MIDI take, or shorten the item to preview its sound"
+                                 : "split long performances into shorter items");
+    if (score.work > budget.renderWork) {
+        auto message = "score needs " + std::to_string(score.work) + " node samples (limit " +
+                       std::to_string(budget.renderWork) + ")";
+        std::optional<SourceLoc> at;
+        if (!score.costs.empty()) {
+            const auto& first = score.costs.front();
+            message += ". " +
+                       (first.instrument.empty() ? "voice at line " + std::to_string(first.line)
+                                                 : first.instrument) +
+                       " uses " + std::to_string(first.samples);
+            at = SourceLoc{first.line, 1};
+        }
+        auto error = refuse("music.limit", std::move(message), "/source",
+                            "compare voice_costs from music.check, then shorten notes, releases or "
+                            "oneshot lengths, or simplify the busiest voices");
+        error.loc = at;
+        return error;
+    }
+    if (const auto memory = renderMemory(p); memory > kRenderBytes)
+        return refuse(
+            "music.limit",
+            "the render needs " + mebibytes(memory) + " (limit " + mebibytes(kRenderBytes) + ")",
+            "/length", "shorten the item or lower the project sample rate");
+    if (score.events.empty() && !score.midi)
+        return refuse("music.empty", "the score schedules no events", "/source",
+                      "call play(signal,0,'C4',1), emit(signal,0,1) or note(0,'C4',1)");
+    return std::nullopt;
+}
+
+std::optional<Error> renderRefusal(const Program& program, bool job) {
+    return detail::renderRefusal(*program.plan_, job);
+}
 
 Result<audio::AudioData> render(const Program& program, const std::function<bool()>& cancelled) {
     PoolHold returned;
@@ -992,25 +1038,14 @@ Result<audio::AudioData> render(const Program& program, const std::function<bool
     if (!p.score.curve.empty())
         return Error("music.output", "an automation curve has no sound by itself", "/env",
                      "listen to the lane on its track");
-    const auto& limits = budgetFor(p.profile);
-    if (p.score.frames < 1 || p.score.frames > limits.maxFrames(p.score.sampleRate) ||
-        p.score.work > limits.renderWork)
-        return Error("music.limit", "the preview exceeds the audio render budget", "/length",
-                     "audition a shorter passage or write the full MIDI take without a preview");
-    // Background and Extended bound the render's memory and hold it in the
-    // shared pool until the output is returned, or with `hold` until the
-    // caller lets it go. Interactive is unchanged.
+    if (auto refused = detail::renderRefusal(p, p.job)) return std::move(*refused);
+    // Past the call budget, hold the render's memory in the jobs' pool until
+    // the output is returned, or with `hold` until the caller lets it go.
     std::optional<detail::Reservation> reserved;
-    if (limits.renderBytes) {
-        const auto memory = renderMemory(program);
-        if (memory > limits.renderBytes)
-            return Error("music.limit",
-                         "the render needs " + detail::mebibytes(memory) + " (limit " +
-                             detail::mebibytes(limits.renderBytes) + " in the " +
-                             std::string(profileName(p.profile)) + " profile)",
-                         "/length", "shorten the item or lower the project sample rate");
+    if (detail::renderRefusal(p, false)) {
         // What the caller keeps afterwards shares the render's bytes, so a
         // score the pool can render alone can also be published alone.
+        const auto memory = detail::renderMemory(p);
         auto taken = detail::Reservation::take(
             std::max(memory, keepBytes),
             keepBytes > memory ? "rendering and publishing this score" : "rendering this score");

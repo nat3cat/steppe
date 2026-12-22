@@ -7,8 +7,7 @@
 #include <map>
 #include <set>
 
-// 2.28 adds an optional recipe profile. Absent is interactive, as every
-// earlier recipe was written.
+// 2.28 added a recipe profile, which is now ignored.
 // 2.29 adds an optional rack capture link to a take (ADR-0156). Nothing to migrate.
 // 2.27 adds an optional input origin. Never infer it from a matching file.
 // 2.26 is additive. An old MIDI row already represents a plain note.

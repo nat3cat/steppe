@@ -159,9 +159,8 @@ in a `DelayNote` per player: `sum(ceil(maxSeconds * rate) + 1)` doubles
 (at most about 8 s × rate, 24.6 MB at 384 kHz, 49 MB at 768 kHz). A
 whole-score render counts the largest voice's note memory once per player
 (the calling thread and up to 8 helpers when it may render in parallel)
-in `renderMemory()`, so the Background and Extended profiles refuse a
-render that would not fit their memory limit (`music.limit`) instead of
-assuming delay memory is small. `buffer.render` and processors over
+in `renderMemory()`, so a render that would not fit the memory limit is
+refused (`music.limit`) instead of assuming delay memory is small. `buffer.render` and processors over
 buffers charge their note's lanes against the buffer memory limit
 (`music.limit` when they do not fit).
 

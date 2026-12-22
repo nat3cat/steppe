@@ -2,7 +2,7 @@
 
 [Execution and timing](music-code.md) · [Signal ports](../generated/music-signals.md) ·
 [Scheduling](#scheduling-and-effects) · [Pitch and time](#pitch-harmony-time-and-randomness) ·
-[Lua subset](#lua-functions) · [Execution profiles](#execution-profiles) ·
+[Lua subset](#lua-functions) · [Jobs](#jobs) ·
 [Limits](#limits) · [Common mistakes](#common-mistakes)
 
 ## Built-in values and controls
@@ -116,28 +116,21 @@ end
 emit(hit, 3 + math.random(0, 1) / 2, .25)
 ```
 
-## Execution profiles
+## Jobs
 
-The [limits below](#limits) apply to the interactive profile.
-With `job:true`, `music.check`, dry `music.preview` and `music.write`
-also support `background` (100× the Lua instructions, 20× the render work,
-512 MiB of buffers) and `extended` (up to 300 s through 192 kHz).
-These profiles exclude lanes and mix previews. `job.wait` follows a job.
-`music.busy` indicates contention with other large jobs.
-
-`profile_renderable` and `profile_refusal` refer to the selected profile.
-`renderable` and `refusal` refer to interactive limits. A written take keeps
-its profile for rewrites with `job:true` and for `music.revise`. Checks and
-previews require an explicit profile. Rewriting with `profile:"interactive"`
-restores the interactive limits.
+Pass `job:true` for long or heavy scores. A job has larger [limits](#limits)
+and renders items of up to 300 seconds. Follow it with `job.wait`.
+`music.check` reports `needs_job` when a write must be a job. `renderable` and
+`refusal` say whether and why even a job can't render the score. `music.busy`
+means other large jobs hold the memory. Retry when they finish.
 
 ## Limits
 
 | Resource | Limit |
 |---|---|
 | Source text | 1 to 65,536 UTF-8 bytes without NUL |
-| Lua memory | 8 MiB total including Lua overhead, 4096 bytes of content per string |
-| Lua VM instructions | 2,000,000 |
+| Lua memory | 8 MiB total including Lua overhead, 256 MiB in a job, 4096 bytes of content per string |
+| Lua VM instructions | 2,000,000, or 200,000,000 in a job |
 | Tables read by music functions | 4,194,304 slots scanned in total. Rebuild large emptied tables before reusing them, since they keep their old storage. |
 | Signal nodes created | 32,768 |
 | Nodes per voice | 1,024 |
@@ -150,12 +143,12 @@ restores the interactive limits.
 | MIDI part | Up to 4,096 notes and 4,096 controller events, counting repeats. Read at most 65,536 entries in 256 calls. |
 | Notation | 256 calls sharing 16,384 parsed notes and a work limit on bar expansion. Schedule up to 65,536 list entries including skipped voices and up to 256 empty lists. |
 | Events per item | 16,384 |
-| Item length | `(0, 4096]` beats. Rendering audio or auditioning MIDI also requires `1..12,000,000` frames |
+| Item length | `(0, 4096]` beats. Rendering audio or auditioning MIDI also requires `1..12,000,000` frames, or up to 300 s in a job |
 | Sample rate | `8,000..384,000` Hz |
-| Interactive render work | 800,000,000 node-samples |
+| Render work | 800,000,000 node-samples, or 64,000,000,000 in a job |
 | Nodes in a playable voice | 192 |
 | Voice sample magnitude | Finite and `<= 1e6` before gain and pan |
-| Buffers | 128 MiB live, 600 million work units, 64 played buffers. See [music-buffers.md](music-buffers.md#limits) |
+| Buffers | 128 MiB live and 600 million work units, or 512 MiB and 12 billion in a job. 64 played buffers. See [music-buffers.md](music-buffers.md#limits) |
 | Playable instruments, rendering work, harmonic weights and components | See [signal limits](../generated/music-signals.md#limits) |
 
 ## Common mistakes

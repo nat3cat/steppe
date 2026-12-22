@@ -13,7 +13,6 @@ namespace supple::model::detail {
 
 inline constexpr std::size_t kMaxMusicSource = 65536;  // bytes
 inline constexpr std::size_t kMaxMusicLanguage = 64;   // bytes
-inline constexpr std::size_t kMaxMusicProfile = 32;    // bytes
 inline constexpr std::size_t kMaxMusicControls = 64;
 inline constexpr std::size_t kMaxMusicTempoPoints = 4096;
 inline constexpr std::size_t kMaxMusicControlName = 64;  // bytes

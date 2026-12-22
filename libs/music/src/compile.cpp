@@ -30,7 +30,8 @@ Error compileCancelled() {
 void stopScore(lua_State* L, bool cancelled, int level) {
     auto& b = builder(L);
     b.errorCode = cancelled ? "job.cancelled" : "music.limit";
-    b.errorHint = cancelled ? "retry when ready" : "reduce the loop bounds or event count";
+    b.errorHint =
+        cancelled ? "retry when ready" : b.budgetHint("reduce the loop bounds or event count");
     luaL_where(L, level);
     lua_pushstring(L,
                    cancelled ? "music compilation cancelled" : "score instruction limit reached");
@@ -232,9 +233,11 @@ int pushOperation(lua_State* L, Node n) {
 
 namespace {
 constexpr int kHookStep = 1000;
+// Lua answers a null result with a full collection and one retry, then
+// raises LUA_ERRMEM.
 void* allocate(void* data, void* ptr, size_t old, size_t size) {
-    auto& used = static_cast<Builder*>(data)->memory;
-    const auto heap = static_cast<Builder*>(data)->budget.heapBytes;
+    auto& b = *static_cast<Builder*>(data);
+    auto& used = b.memory;
     const auto remaining = ptr ? used - old : used;
     if (!size) {
         std::free(ptr);
@@ -247,10 +250,19 @@ void* allocate(void* data, void* ptr, size_t old, size_t size) {
     // tag. The cap is the payload limit plus Lua's own exact header.
     static const std::size_t kStringBlock = luaStringAllocation(kLuaStringBytes);
     if (!ptr && old == LUA_TSTRING && size > kStringBlock) {
-        static_cast<Builder*>(data)->stringLimit = true;
+        b.stringLimit = true;
         return nullptr;
     }
-    if (size > heap - remaining) return nullptr;
+    if (size > b.budget.heapBytes - remaining) return nullptr;
+    if (remaining + size > b.heapAllowance) {
+        auto share = Reservation::take(b.budget.heapBytes, "this score's Lua memory");
+        if (!share) {
+            b.heapRefusal = std::move(share).error();
+            return nullptr;
+        }
+        b.heapShare = std::move(*share);
+        b.heapAllowance = b.budget.heapBytes;
+    }
     void* result = std::realloc(ptr, size);
     if (result) used = remaining + size;
     return result;
@@ -480,11 +492,12 @@ Error diagnostic(lua_State* L, const Builder& b, int status) {
     if (status == LUA_ERRMEM && b.stringLimit)
         return Error("music.memory", "a Lua string would exceed 4096 bytes", "/source",
                      "split long phrases by section and keep each string at most 4096 bytes");
+    if (status == LUA_ERRMEM && b.heapRefusal) return *b.heapRefusal;
     if (status == LUA_ERRMEM)
         return Error(
             "music.memory",
             "music code exceeded its " + mebibytes(b.budget.heapBytes) + " Lua memory budget",
-            "/source", "reuse expressions and keep large buffers out of the score");
+            "/source", b.budgetHint("reuse expressions and keep large buffers out of the score"));
     std::string message = "music program raised an error";
     if (lua_type(L, -1) == LUA_TSTRING) {
         size_t size = 0;
@@ -550,13 +563,6 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
             return Error("music.context", "invalid automation lane", "/env",
                          "choose a continuous lane with a known range and a base curve");
     }
-    // Background and Extended hold their Lua heap and buffer memory from the
-    // shared pool for the whole evaluation, then keep only the played
-    // buffers' bytes for as long as the plan can play them. Interactive
-    // takes nothing.
-    const auto& limits = budgetFor(c.profile);
-    auto reserved = Reservation::take(limits.compileBytes(), "evaluating this score");
-    if (!reserved) return std::move(reserved).error();
     Builder b(c, source, cancelled);
     auto& score = b.plan.score;
     score.sampleRate = c.sampleRate;
@@ -612,16 +618,6 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
                          "use a score control and add instruments or effects on the track");
         SUPPLE_TRY(finishMidi(b));
         SUPPLE_TRY(resolveLanes(b));
-    } else if (const auto most = limits.maxFrames(c.sampleRate);
-               !score.events.empty() && (score.frames < 1 || score.frames > most)) {
-        auto message = "a performance needs 1.." + std::to_string(most) + " audio frames";
-        if (limits.seconds > 0)
-            message += " (" + std::to_string(static_cast<int>(limits.seconds)) +
-                       " s at most in the " + std::string(profileName(c.profile)) + " profile)";
-        return Error("music.length", std::move(message), "/length",
-                     c.profile == Profile::Background
-                         ? "split long performances into shorter items, or use profile extended"
-                         : "split long performances into shorter items");
     }
     if (c.tryWord) {
         if (c.tryWord->suggestEdit) proposeWordEdit(b, *c.tryWord);
@@ -646,25 +642,18 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
     }
     std::stable_sort(score.costs.begin(), score.costs.end(),
                      [](const auto& a, const auto& other) { return a.samples > other.samples; });
-    if (!score.midi && !c.inspectOnly && score.work > limits.renderWork) {
-        const auto& first = score.costs.front();
-        const auto who = first.instrument.empty() ? "voice at line " + std::to_string(first.line)
-                                                  : first.instrument;
-        return Error("music.limit",
-                     "score needs " + std::to_string(score.work) + " node samples (limit " +
-                         std::to_string(limits.renderWork) + "). " + who + " uses " +
-                         std::to_string(first.samples),
-                     "/source",
-                     "compare voices with music.check, then shorten notes, releases or oneshot "
-                     "lengths, "
-                     "or simplify the busiest voices")
-            .withLoc({first.line, 1});
+    score.needsJob = b.instructions >= kCallBudget.instructions ||
+                     b.bufferWork > kCallBudget.bufferWork || b.heapShare.bytes() ||
+                     b.bufferShare.bytes();
+    if (!score.midi && !score.events.empty()) {
+        if (!c.inspectOnly)
+            if (auto refused = renderRefusal(b.plan, c.job)) return std::move(*refused);
+        if (renderRefusal(b.plan, false) && !renderRefusal(b.plan, true)) score.needsJob = true;
     }
     b.plan.wiring = std::make_shared<const Wiring>(Wiring{std::move(b.nodes), sha256Hex(source)});
-    // Played buffers outlive the evaluation: their bytes move into shares
-    // owned with the buffers, and the rest of the reservation returns once
-    // the Lua state has closed.
-    SUPPLE_TRY(holdPlayedBuffers(b.plan.buffers, *reserved));
+    // Played buffers outlive the evaluation. The rest of its share returns
+    // once the Lua state has closed.
+    holdPlayedBuffers(b.plan.buffers, b.bufferShare);
     return std::move(b.plan);
 }
 

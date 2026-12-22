@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The process-wide memory pool shared by Background and Extended work.
+// The process-wide memory pool shared by music jobs.
 #pragma once
 #include <supple/base/result.h>
 #include <supple/music/music.h>
@@ -8,9 +8,8 @@
 
 namespace supple::music::detail {
 
-// A share of kProfilePoolBytes, held for one evaluation or one render and
-// returned when destroyed. Taking zero bytes always succeeds and holds
-// nothing, so Interactive work never touches the pool.
+// A share of kJobPoolBytes, held for one evaluation or one render and
+// returned when destroyed. An empty one holds nothing.
 class Reservation {
   public:
     Reservation() = default;
@@ -36,8 +35,7 @@ class Reservation {
 // Bytes currently held across the process, for tests.
 std::size_t reservedBytes();
 
-// "1280 MiB", "600 million units": the wording limit errors use, so the
-// Interactive messages read exactly as before.
+// "1280 MiB", "600 million" for limit errors.
 std::string mebibytes(std::size_t bytes);
 std::string millions(std::uint64_t units);
 

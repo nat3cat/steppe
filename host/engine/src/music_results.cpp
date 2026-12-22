@@ -361,17 +361,11 @@ Schema<Check> buildCheck() {
           schema::mapOf(schema::detail::fieldSchema<std::vector<int>>()),
           "Playable keys of sparse by_key voices.");
     add(b, "node_samples", &Check::nodeSamples, "Work of this score.");
-    add(b, "render_budget", &Check::renderBudget, "Work allowed for a render.");
-    add(b, "renderable", &Check::renderable, "Fits the interactive limits for audio rendering.");
-    add(b, "profile", &Check::profile, "A background or extended check's profile.");
+    add(b, "render_budget", &Check::renderBudget, "Work a job may render.");
+    add(b, "renderable", &Check::renderable, "Whether a job can render the score.");
     maybe(b, "refusal", &Check::refusal, blockedSchema(),
-          "With profile, why an interactive write refuses an unrenderable score.");
-    add(b, "profile_renderable", &Check::profileRenderable,
-        "With profile, whether a write job under that profile renders the score.");
-    add(b, "profile_render_budget", &Check::profileRenderBudget,
-        "With profile, the work that profile allows a render.");
-    maybe(b, "profile_refusal", &Check::profileRefusal, blockedSchema(),
-          "With profile, why a write under it refuses an unrenderable score.");
+          "When not renderable, the error a write or preview returns.");
+    add(b, "needs_job", &Check::needsJob, "Whether a write needs job:true.");
     auto cost = schema::object<VoiceCost>("music_voice_cost");
     add(cost, "instrument", &VoiceCost::instrument, "Voice.");
     add(cost, "line", &VoiceCost::line, "Source line.");

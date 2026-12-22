@@ -172,7 +172,7 @@ current state.
 | [0151](0151-prepared-fft-for-scripts.md) | Give DSP scripts a prepared Fourier transform with its own work storage | Accepted |
 | [0152](0152-music-components.md) | Write a small processor once and use it in music code | Accepted |
 | [0153](0153-music-voice-fingerprint.md) | Name a music voice apart from the script that plays it | Accepted |
-| [0154](0154-music-profile-writes.md) | Preserve the execution profile of an editable music take | Accepted |
+| [0154](0154-music-profile-writes.md) | Preserve the execution profile of an editable music take | Superseded |
 | [0155](0155-scratch-buffer-reset.md) | Let generated delay memory skip the reset clear | Accepted |
 | [0156](0156-linked-rack-captures.md) | Keep a rack capture linked to its rack, refreshed only on request | Accepted |
 | [0157](0157-creative-mcp-discovery.md) | Make creative tools discoverable in Core | Accepted |

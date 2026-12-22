@@ -145,15 +145,15 @@ created a buffer or charged buffer work, and leave it out otherwise:
 | Field | Meaning |
 | --- | --- |
 | `created` | buffers produced, including garbage |
-| `work`, `work_limit` | charged units and the selected profile’s work limit |
-| `memory_limit` | live buffer bytes allowed by the selected profile |
+| `work`, `work_limit` | charged units and the work limit of a job |
+| `memory_limit` | live buffer bytes a job may hold |
 | `play_limit` | `kBufferPlays` |
 | `played` | one `{line, frames, sample_rate, seconds, peak, rms}` per played buffer, in order of first `play` |
 | `offline_only` | `true` when anything is played: those voices render offline only |
 | `live` | present with `offline_only`: a one-line reminder that `music.instrument` refuses only the playing voices |
 
 Every number is finite (a non-finite statistic would be `null`), and the
-object repeats exactly for the same profile, source, seed and input.
+object repeats exactly for the same source, seed and input.
 `BufferStats::peakBytes` and `collections` follow Lua's collector, whose
 timing can vary with its per-state string hash seed, so commands do not
 report them.
@@ -187,25 +187,18 @@ Per compilation, checked **before** each operation allocates or computes:
 The Lua budgets (8 MiB heap, 2 million instructions) still apply to the
 script around the buffers.
 
-These are the Interactive figures. The Background and Extended
-[execution profiles](music-code.md#execution-profiles) raise live memory to
-512 MiB and work to 12 billion units (the messages name the profile's
-figures); the per-buffer sizes and `buffer.render`'s 12,000,000 frames stay
-the same.
+A job has [larger budgets](music-code.md#call-and-job-budgets): 512 MiB live
+and 12 billion units. The per-buffer sizes and `buffer.render`'s 12,000,000
+frames stay the same.
 
-In those profiles evaluation holds its Lua heap plus live buffer limit from
-the process-wide pool (`kProfilePoolBytes`), and played buffers keep their
-bytes there after it. When compilation succeeds, the bytes of each distinct
-played buffer move out of the evaluation's share into a share owned together
-with that buffer; the move does not touch the pool, so those bytes are never
-free in between and never counted twice. The rest of the evaluation's share
-returns once the Lua state closes, unplayed garbage included. A buffer's share
-returns when the last holder of it goes: the program, every copy of its plan
-and the one-note plans of `renderEvent` and `renderKey`. A failed or cancelled
-compilation keeps nothing. A render's own estimate leaves played buffers
-out, so they are not counted twice while it runs. Admission is unchanged: an
-evaluation reserves its fixed share up front and fails at once with
-`music.busy` when it does not fit. Interactive never touches the pool.
+A job whose live buffers pass 128 MiB reserves its 512 MiB from the jobs'
+memory pool. When compilation succeeds, the bytes of each distinct played
+buffer move into a share owned together with that buffer; the move does not
+touch the pool, so those bytes are never free in between and never counted
+twice. The rest returns once the Lua state closes. A buffer's share returns
+when the last holder of it goes: the program, every copy of its plan and the
+one-note plans of `renderEvent` and `renderKey`. A failed or cancelled
+compilation keeps nothing.
 
 ## Errors
 

@@ -402,11 +402,6 @@ struct MusicRecipe {
     std::vector<TempoPointObj> tempo;
     std::optional<MusicInput> input;
     std::optional<MusicPart> part = std::nullopt;
-    // The execution profile whose limits accepted the score (schema 2.28,
-    // ADR-0154): "interactive", "background" or "extended". A name this build
-    // does not know is kept, and the take still plays; only regenerating it
-    // needs the profile.
-    std::string profile = "interactive";
     bool operator==(const MusicRecipe&) const = default;
 };
 

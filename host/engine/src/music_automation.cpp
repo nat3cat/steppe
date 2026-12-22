@@ -182,8 +182,7 @@ Result<Value> attachCurve(const CurveCommit& edit, Context& ctx) {
         ai.music->length != ai.sourceLength || ai.sourceLength != ai.length || !ai.loop ||
         ai.pool || ai.baseline != 0 || ai.amplitude != 1 || ai.name.size() > 256 ||
         ai.points.empty() || ai.points.size() > music::kCurveLimit || !ai.music->tempo.empty() ||
-        ai.music->origin != 0 || ai.music->outputHash != hash(ai) ||
-        ai.music->profile != "interactive")  // a drawing is always interactive (ADR-0154)
+        ai.music->origin != 0 || ai.music->outputHash != hash(ai))
         return invalid();
     SUPPLE_TRY(model::checkedBeat(s, ai.position, "/position"));
     SUPPLE_TRY(model::checkedBeat(s, ai.position + ai.length, "/length"));

@@ -8,6 +8,7 @@
 #include <initializer_list>
 #include <map>
 #include <optional>
+#include "budget.h"
 #include "plan.h"
 
 #include <lauxlib.h>
@@ -19,7 +20,13 @@ inline constexpr const char* kSignal = "music.signal";
 
 struct Builder {
     const Context& context;
-    const Budget& budget;  // budgetFor(context.profile)
+    const Budget& budget;
+    // What the Lua heap and live buffers may take now. In a job each starts
+    // at the call budget; the first use past it reserves the job budget's
+    // whole share (heapShare, bufferShare) from the pool.
+    std::size_t heapAllowance = kCallBudget.heapBytes, bufferAllowance = kCallBudget.bufferBytes;
+    Reservation heapShare, bufferShare;
+    std::optional<Error> heapRefusal;  // why heapShare could not be taken
     std::string_view source;
     std::vector<std::size_t> lineStarts{0};
     struct Attack {
@@ -112,7 +119,7 @@ struct Builder {
     } options;
     bool printReport = false;  // report "print" was created by print()
     Builder(const Context& c, std::string_view text, const std::function<bool()>& stop)
-        : context(c), budget(budgetFor(c.profile)), source(text), random(c.seed), cancelled(stop) {
+        : context(c), budget(budgetFor(c.job)), source(text), random(c.seed), cancelled(stop) {
         for (std::size_t i = 0; i < text.size(); ++i) {
             const auto ch = text[i];
             if (ch != '\n' && ch != '\r') continue;
@@ -124,7 +131,11 @@ struct Builder {
         phraseBudget.cancelled = stop;
         plan.seed = c.seed;
         plan.input = c.input;
-        plan.profile = c.profile;
+        plan.job = c.job;
+    }
+    // The hint of a budget error: a call can be repeated as a job.
+    std::string budgetHint(std::string hint) const {
+        return context.job ? hint : "set job to true for larger limits, or " + hint;
     }
 
     double seconds(double beat) const {

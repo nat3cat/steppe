@@ -36,34 +36,21 @@ namespace {
 // Owns a played buffer and its pool share. Members are destroyed in reverse
 // order, so the values are freed before the bytes return to the pool.
 struct Held {
-    Reservation share, extra;
+    Reservation share;
     std::shared_ptr<const BufferData> data;
 };
 }  // namespace
 
-Status holdPlayedBuffers(std::vector<std::shared_ptr<const BufferData>>& buffers,
-                         Reservation& evaluation) {
-    if (!evaluation.bytes()) return {};
-    // Take every shortfall before changing anything, so a refusal leaves the
-    // plan as it was. admitBuffer keeps live bytes, and so the played ones,
-    // within the evaluation's share; the shortfall is a guard.
-    std::size_t total = 0;
-    for (const auto& d : buffers) total += d->bytes;
-    Reservation extra;
-    if (total > evaluation.bytes()) {
-        auto taken = Reservation::take(total - evaluation.bytes(), "keeping played buffers");
-        if (!taken) return std::move(taken).error();
-        extra = std::move(*taken);
-    }
+void holdPlayedBuffers(std::vector<std::shared_ptr<const BufferData>>& buffers,
+                       Reservation& evaluation) {
+    if (!evaluation.bytes()) return;
+    // admitBuffer keeps every live byte, and so the played ones, within it.
     for (auto& d : buffers) {
         auto held = std::make_shared<Held>();
         held->share = evaluation.split(d->bytes);
-        if (held->share.bytes() < d->bytes)
-            held->extra = extra.split(d->bytes - held->share.bytes());
         held->data = std::move(d);
         d = std::shared_ptr<const BufferData>(held, held->data.get());
     }
-    return {};
 }
 
 BufferData::BufferData(std::size_t count, double sampleRate, bool isComplex,
@@ -201,28 +188,39 @@ void admitBuffer(lua_State* L, double work, double bytes) {
     auto& b = builder(L);
     if (b.cancelled && b.cancelled()) bufferCancelled(L);
     work += 16;
-    // The profile's limits. Each buffer keeps the Interactive size (kMaxValues).
+    // One buffer never holds more than kMaxValues, whatever the budget.
+    const auto refuse = [&](const std::string& message, const char* hint) {
+        bufferError(L, "music.limit", message, b.budgetHint(hint).c_str());
+    };
     const auto limit = b.budget.bufferWork;
     const auto memory = b.budget.bufferBytes;
     if (!(work <= static_cast<double>(limit - b.bufferWork)))
-        bufferError(L, "music.limit", "buffer work limit reached (" + millions(limit) + " units)",
-                    "use shorter buffers, fewer FFT frames or a smaller convolution. Place many "
-                    "sounds in one long buffer with buffer.mix(length, {{b, at}, ...}), not with "
-                    "pad and +");
+        refuse("buffer work limit reached (" + millions(limit) + " units)",
+               "use shorter buffers, fewer FFT frames or a smaller convolution. Place many "
+               "sounds in one long buffer with buffer.mix(length, {{b, at}, ...}), not with "
+               "pad and +");
     b.bufferWork += static_cast<std::uint64_t>(work);
     if (!(bytes <= static_cast<double>(memory)))
-        bufferError(L, "music.limit", "a buffer operation needs more than " + mebibytes(memory),
-                    "slice the input or process it in shorter sections");
-    const auto& ledger = *b.bufferLedger;
-    if (static_cast<double>(ledger.live) + bytes > static_cast<double>(memory)) {
+        refuse("a buffer operation needs more than " + mebibytes(memory),
+               "slice the input or process it in shorter sections");
+    const auto over = [&](std::size_t most) {
+        return static_cast<double>(b.bufferLedger->live) + bytes > static_cast<double>(most);
+    };
+    if (over(b.bufferAllowance)) {
         // Lua sees only a small handle. Collect unreachable buffers once
         // before refusing, so a loop that drops its old values keeps going.
         lua_gc(L, LUA_GCCOLLECT);
         ++b.bufferCollections;
     }
-    if (static_cast<double>(ledger.live) + bytes > static_cast<double>(memory))
-        bufferError(L, "music.limit", "buffers alive at once would exceed " + mebibytes(memory),
-                    "drop references to buffers you no longer need, or slice long recordings");
+    if (over(memory))
+        refuse("buffers alive at once would exceed " + mebibytes(memory),
+               "drop references to buffers you no longer need, or slice long recordings");
+    if (over(b.bufferAllowance)) {
+        auto share = Reservation::take(memory, "this score's buffers");
+        if (!share) fail(L, std::move(share).error());
+        b.bufferShare = std::move(*share);
+        b.bufferAllowance = memory;
+    }
 }
 
 std::shared_ptr<BufferData> newBuffer(lua_State* L, std::size_t count, double rate, bool complex) {

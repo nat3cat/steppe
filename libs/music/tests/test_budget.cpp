@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Execution profiles: Interactive keeps the original limits; Background and
-// Extended accept more, and never change the samples of what they accept.
+// The budgets of a direct call and of a background job, and the memory pool
+// jobs share. A budget accepts or refuses a score; it never changes a sample.
 #include <supple/music/music.h>
 
 #include <doctest/doctest.h>
@@ -22,135 +22,109 @@ namespace {
 struct Rig {
     time::TimeMap tempo;  // 120 BPM: one beat is half a second
     music::Context context{tempo, {}, 48000, 0, 4, 1, {}};
-    Result<music::Program> compile(std::string_view source, music::Profile profile) {
+    Result<music::Program> call(std::string_view source) { return compile(source, false); }
+    Result<music::Program> job(std::string_view source) { return compile(source, true); }
+
+  private:
+    Result<music::Program> compile(std::string_view source, bool job) {
         auto c = context;
-        c.profile = profile;
+        c.job = job;
         return music::compile(source, c);
     }
 };
 
 constexpr auto kNote = "play(sine(pitch)*decay(.2),0,'A4',1)\n";
+constexpr double kLongBeats = 520;  // 260 s: past the 12,000,000 frames of a call at 48 kHz
 
-TEST_CASE("music profiles: interactive keeps every original limit and is the default") {
-    const auto& b = music::budgetFor(music::Profile::Interactive);
-    CHECK(b.instructions == 2000000);
-    CHECK(b.heapBytes == 8u * 1024 * 1024);
-    CHECK(b.renderWork == music::kWorkLimit);
-    CHECK(b.renderWork == 800000000);
-    CHECK(b.bufferWork == music::kBufferWork);
-    CHECK(b.bufferBytes == music::kBufferBytes);
-    CHECK(b.renderBytes == 0);
-    CHECK(b.scratchBytes == 0);
-    CHECK(b.compileBytes() == 0);
+TEST_CASE("music budget: a job allows more of everything, and items up to 300 seconds") {
+    const auto& call = music::kCallBudget;
+    const auto& job = music::kJobBudget;
+    CHECK(job.instructions > call.instructions);
+    CHECK(job.heapBytes > call.heapBytes);
+    CHECK(job.renderWork > call.renderWork);
+    CHECK(job.bufferWork > call.bufferWork);
+    CHECK(job.bufferBytes > call.bufferBytes);
     for (const double rate : {8000., 48000., 192000., 384000.})
-        CHECK(b.maxFrames(rate) == 12000000);
-    time::TimeMap tempo;
-    const music::Context c{tempo, {}, 48000, 0, 4, 1, {}};
-    CHECK(c.profile == music::Profile::Interactive);
-    for (const auto p :
-         {music::Profile::Interactive, music::Profile::Background, music::Profile::Extended})
-        CHECK(music::profileNamed(music::profileName(p)) == p);
-    CHECK_FALSE(music::profileNamed("fast"));
-}
-
-TEST_CASE("music profiles: extended measures the item in time and bounds its memory") {
-    const auto& x = music::kExtendedBudget;
-    CHECK(x.maxFrames(48000) == 14400000);   // 300 s
-    CHECK(x.maxFrames(44100) == 13230000);   // 300 s
-    CHECK(x.maxFrames(192000) == 57600000);  // 300 s
-    CHECK(x.maxFrames(384000) == 57600000);  // 150 s: the frame cap binds
-    CHECK(x.maxFrames(192000) >= 250 * 192000);
-    CHECK(music::kBackgroundBudget.maxFrames(192000) == music::kMaxFrames);
-    // The worst whole-score render stays inside the cap: stereo output and a
-    // stereo send bus as floats, the longest echo ring at 384 kHz and the
-    // bounded parallel scratch.
-    const auto output = static_cast<std::size_t>(x.frames) * 2 * sizeof(float) * 2;
+        CHECK(call.maxFrames(rate) == 12000000);
+    CHECK(job.maxFrames(8000) == 12000000);  // never less than a call
+    CHECK(job.maxFrames(44100) == 13230000);
+    CHECK(job.maxFrames(48000) == 14400000);
+    CHECK(job.maxFrames(192000) == 57600000);
+    CHECK(job.maxFrames(384000) == 57600000);  // 150 s: the frame cap binds
+    // The longest render stays inside its cap: output and send bus as
+    // floats, the longest echo at 384 kHz and the note scratch.
+    const auto output = static_cast<std::size_t>(job.frames) * 2 * sizeof(float) * 2;
     const auto echo = std::size_t{8} * 384000 * sizeof(std::array<double, 2>);
-    CHECK(output + echo + x.scratchBytes <= x.renderBytes);
-    CHECK(x.compileBytes() <= music::kProfilePoolBytes);
-    CHECK(x.renderBytes <= music::kProfilePoolBytes);
-    // Larger profiles only ever raise a limit.
-    for (const auto* b : {&music::kBackgroundBudget, &music::kExtendedBudget}) {
-        const auto& i = music::kInteractiveBudget;
-        CHECK(b->instructions > i.instructions);
-        CHECK(b->heapBytes > i.heapBytes);
-        CHECK(b->renderWork > i.renderWork);
-        CHECK(b->bufferWork > i.bufferWork);
-        CHECK(b->bufferBytes > i.bufferBytes);
-        CHECK(b->maxFrames(48000) >= i.maxFrames(48000));
-    }
+    CHECK(output + echo + 256 * music::kMiB <= music::kRenderBytes);
+    CHECK(music::kRenderBytes <= music::kJobPoolBytes);
+    CHECK(job.heapBytes + job.bufferBytes <= music::kJobPoolBytes);
 }
 
-TEST_CASE("music profiles: background allows more Lua instructions, heap and buffer memory") {
+TEST_CASE("music budget: a call names the job it needs for more Lua, memory or buffers") {
     Rig r;
-    using P = music::Profile;
+    const auto needsJob = [&](const std::string& start, const char* code, const char* says) {
+        CAPTURE(says);
+        const auto refused = requireError(r.call(start + kNote));
+        CHECK(refused.code == code);
+        CHECK(refused.message.find(says) != std::string::npos);
+        CHECK(refused.hint.starts_with("set job to true"));
+        const auto accepted = requireValue(r.job(start + kNote));
+        CHECK(accepted.score().events.size() == 1);
+        CHECK(accepted.score().needsJob);
+        CHECK(music::detail::reservedBytes() == 0);
+    };
     // About three million instructions.
-    const std::string loop = std::string("local x=0 for i=1,1000000 do x=x+i end\n") + kNote;
-    const auto stopped = requireError(r.compile(loop, P::Interactive));
-    CHECK(stopped.code == "music.limit");
-    CHECK(stopped.message.find("instruction limit") != std::string::npos);
-    CHECK(requireValue(r.compile(loop, P::Background)).score().events.size() == 1);
-
+    needsJob("local x=0 for i=1,1000000 do x=x+i end\n", "music.limit", "instruction limit");
     // About 20 MiB of Lua tables in well under two million instructions.
-    const std::string tables =
-        std::string(
-            "local t={} for i=1,40000 do t[i]={1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,"
-            "16,17,18,19,20,21,22,23,24,25,26,27,28,29,30} end\n") +
-        kNote;
-    const auto full = requireError(r.compile(tables, P::Interactive));
-    CHECK(full.code == "music.memory");
-    CHECK(full.message == "music code exceeded its 8 MiB Lua memory budget");
-    CHECK(requireValue(r.compile(tables, P::Background)).score().events.size() == 1);
-
+    needsJob(
+        "local t={} for i=1,40000 do t[i]={1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,"
+        "16,17,18,19,20,21,22,23,24,25,26,27,28,29,30} end\n",
+        "music.memory", "music code exceeded its 8 MiB Lua memory budget");
     // Two live buffers of 80 MB each.
-    const std::string buffers =
-        std::string("local a=buffer.zeros(10000000) local b=buffer.zeros(10000000)\n") + kNote;
-    const auto many = requireError(r.compile(buffers, P::Interactive));
-    CHECK(many.code == "music.limit");
-    CHECK(many.message.find("128 MiB") != std::string::npos);
-    const auto kept = requireValue(r.compile(buffers, P::Background));
-    CHECK(kept.score().bufferStats.peakBytes > music::kBufferBytes);
-    CHECK(music::detail::reservedBytes() == 0);
+    needsJob("local a=buffer.zeros(10000000) local b=buffer.zeros(10000000)\n", "music.limit",
+             "128 MiB");
+    needsJob("local a=buffer.ones(9000000) for i=1,80 do a:sum() end\n", "music.limit",
+             "buffer work limit");
+    CHECK_FALSE(requireValue(r.job(kNote)).score().needsJob);
 }
 
-TEST_CASE("music profiles: extended renders 250 s at 192 kHz and beyond 12000000 frames") {
+TEST_CASE("music budget: only a job renders an item past 12000000 frames") {
     Rig r;
-    using P = music::Profile;
     r.context.length = 500;  // 250 s
     r.context.sampleRate = 192000;
-    const auto longer = requireError(r.compile(kNote, P::Interactive));
+    const auto longer = requireError(r.call(kNote));
     CHECK(longer.code == "music.length");
     CHECK(longer.message == "a performance needs 1..12000000 audio frames");
-    CHECK(longer.hint == "split long performances into shorter items");
-    const auto background = requireError(r.compile(kNote, P::Background));
-    CHECK(background.code == "music.length");
-    CHECK(background.hint.find("profile extended") != std::string::npos);
-    const auto big = requireValue(r.compile(kNote, P::Extended));
+    CHECK(longer.hint == "set job to true, or split long performances into shorter items");
+    const auto big = requireValue(r.job(kNote));
     CHECK(big.score().frames == 48000000);
-    CHECK(music::profileOf(big) == P::Extended);
-    CHECK(music::renderMemory(big) <= music::kExtendedBudget.renderBytes);
+    CHECK(big.score().needsJob);
+    CHECK(music::renderMemory(big) <= music::kRenderBytes);
     // One 250-second note needs more than 256 MiB in a worker. Fall back
     // to the serial renderer and reserve only the output itself.
-    const auto sustained = requireValue(
-        r.compile("play(sine(pitch),0,60,500)\nplay(sine(pitch),0,64,1)", P::Extended));
+    const auto sustained =
+        requireValue(r.job("play(sine(pitch),0,60,500)\nplay(sine(pitch),0,64,1)"));
     CHECK(music::renderMemory(sustained) == 48000000u * 2 * sizeof(float));
     r.context.length = 602;  // 301 s
-    const auto over = requireError(r.compile(kNote, P::Extended));
+    const auto over = requireError(r.job(kNote));
     CHECK(over.code == "music.length");
-    CHECK(over.message.find("300 s") != std::string::npos);
+    CHECK(over.message.find("57600000") != std::string::npos);
+    CHECK(over.hint == "split long performances into shorter items");
+    // A check describes a score nothing can render.
+    r.context.inspectOnly = true;
+    const auto inspected = requireValue(r.call(kNote));
+    CHECK_FALSE(inspected.score().needsJob);
+    CHECK(music::renderRefusal(inspected, true)->message == over.message);
+    r.context.inspectOnly = false;
 
-    // Render past the Interactive frame cap at 48 kHz (260 s). The note
-    // sounds exactly as it does in a short Interactive item.
+    // The note sounds exactly as it does in a short item.
     r.context.sampleRate = 48000;
-    r.context.length = 520;
-    const auto program = requireValue(r.compile(kNote, P::Extended));
-    REQUIRE(program.score().frames == 12480000);
-    const auto audio = requireValue(music::render(program));
+    r.context.length = kLongBeats;
+    const auto audio = requireValue(music::render(requireValue(r.job(kNote))));
     CHECK(audio.frames() == 12480000);
     CHECK(music::detail::reservedBytes() == 0);
     r.context.length = 4;
-    const auto shortAudio =
-        requireValue(music::render(requireValue(r.compile(kNote, P::Interactive))));
+    const auto shortAudio = requireValue(music::render(requireValue(r.call(kNote))));
     for (std::size_t c = 0; c < 2; ++c) {
         CHECK(std::equal(shortAudio.channels[c].begin(), shortAudio.channels[c].end(),
                          audio.channels[c].begin()));
@@ -171,71 +145,64 @@ end
 echo(seconds(.3),.4,.3) room(1.5,.25)
 )";
 
-TEST_CASE("music profiles: every profile renders the same samples") {
+TEST_CASE("music budget: a job renders the same samples as a call, outside the pool") {
     Rig r;
     r.context.length = 36;
-    using P = music::Profile;
-    const auto interactive = requireValue(r.compile(kHeavy, P::Interactive));
-    REQUIRE(interactive.score().work > 100000000);
-    const auto reference = requireValue(music::render(interactive));
-    for (const auto p : {P::Background, P::Extended}) {
-        const auto program = requireValue(r.compile(kHeavy, p));
-        CHECK(program.score().work == interactive.score().work);
-        CHECK(music::renderMemory(program) <= music::renderMemory(interactive));
-        for (int repeat = 0; repeat < 2; ++repeat)
-            CHECK(requireValue(music::render(program)).channels == reference.channels);
-    }
-    CHECK(music::detail::reservedBytes() == 0);
+    const auto direct = requireValue(r.call(kHeavy));
+    REQUIRE(direct.score().work > 100000000);
+    const auto reference = requireValue(music::render(direct));
+    auto held =
+        requireValue(music::detail::Reservation::take(music::kJobPoolBytes - 1024, "another job"));
+    const auto program = requireValue(r.job(kHeavy));
+    CHECK_FALSE(program.score().needsJob);
+    CHECK(program.score().work == direct.score().work);
+    for (int repeat = 0; repeat < 2; ++repeat)
+        CHECK(requireValue(music::render(program)).channels == reference.channels);
+    CHECK(music::detail::reservedBytes() == music::kJobPoolBytes - 1024);
 }
 
-TEST_CASE("music profiles: background work shares one memory pool and reports music.busy") {
+TEST_CASE("music budget: jobs past the call budget share one memory pool and report music.busy") {
     Rig r;
-    using P = music::Profile;
+    using music::detail::Reservation;
+    r.context.length = kLongBeats;
+    const auto program = requireValue(r.job(kNote));
+    CHECK(music::detail::reservedBytes() == 0);  // evaluated within the call budget
     {
         // Another job holds all but a little of the pool.
-        auto held = requireValue(
-            music::detail::Reservation::take(music::kProfilePoolBytes - 1024, "another job"));
-        CHECK(music::detail::reservedBytes() == music::kProfilePoolBytes - 1024);
-        const auto busy = requireError(r.compile(kNote, P::Background));
+        auto held = requireValue(Reservation::take(music::kJobPoolBytes - 1024, "another job"));
+        const auto busy = requireError(music::render(program));
         CHECK(busy.code == "music.busy");
-        CHECK(busy.path == "/profile");
-        // Interactive work never waits on the pool.
-        CHECK(requireValue(r.compile(kNote, P::Interactive)).score().events.size() == 1);
+        CHECK(busy.hint.find("cancel one") != std::string::npos);
+        for (const char* start :
+             {"local t={} for i=1,40000 do t[i]={1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,"
+              "16,17,18,19,20,21,22,23,24,25,26,27,28,29,30} end\n",
+              "local a=buffer.zeros(10000000) local b=buffer.zeros(10000000)\n"})
+            CHECK(requireError(r.job(std::string(start) + kNote)).code == "music.busy");
+        CHECK(music::detail::reservedBytes() == music::kJobPoolBytes - 1024);
     }
-    CHECK(music::detail::reservedBytes() == 0);
-    const auto program = requireValue(r.compile(kNote, P::Background));
-    {
-        auto held = requireValue(
-            music::detail::Reservation::take(music::kProfilePoolBytes - 1024, "another job"));
-        CHECK(requireError(music::render(program)).code == "music.busy");
-    }
-    CHECK(requireValue(music::render(program)).frames() == 96000);
-    CHECK(requireError(music::detail::Reservation::take(music::kProfilePoolBytes + 1, "it")).code ==
-          "music.limit");
+    CHECK(requireValue(music::render(program)).frames() == 12480000);
+    CHECK(requireError(Reservation::take(music::kJobPoolBytes + 1, "it")).code == "music.limit");
     CHECK(music::detail::reservedBytes() == 0);
 }
 
-TEST_CASE("music profiles: a render can keep its share for publication, counted once") {
+TEST_CASE("music budget: a render can keep its share for publication, counted once") {
     Rig r;
-    using P = music::Profile;
     using music::detail::reservedBytes;
     REQUIRE(reservedBytes() == 0);
-    const auto program = requireValue(r.compile(kNote, P::Background));
+    r.context.length = kLongBeats;
+    const auto program = requireValue(r.job(kNote));
     const auto memory = music::renderMemory(program);
-    constexpr std::size_t kOutput = 96000 * 2 * sizeof(float);
+    constexpr std::size_t kOutput = 12480000 * 2 * sizeof(float);
     REQUIRE(memory >= kOutput);
-    const auto reference = requireValue(music::render(program));
-    CHECK(reservedBytes() == 0);
 
     music::PoolHold hold;
     // Keeping less than the render needs keeps the render's own share.
-    CHECK(requireValue(music::render(program, {}, 0, hold)).channels == reference.channels);
+    CHECK(music::render(program, {}, 0, hold));
     CHECK(hold.bytes() == memory);
     CHECK(reservedBytes() == memory);
     // Keeping more takes one share of the larger size, never both, and a
     // second render into the hold first returns the old share.
-    CHECK(requireValue(music::render(program, {}, 4 * memory, hold)).channels ==
-          reference.channels);
+    CHECK(music::render(program, {}, 4 * memory, hold));
     CHECK(hold.bytes() == 4 * memory);
     CHECK(reservedBytes() == 4 * memory);
     // Copies, as a posted job result makes, share the hold.
@@ -248,8 +215,8 @@ TEST_CASE("music profiles: a render can keep its share for publication, counted 
     copy.keep(2 * kOutput);
     CHECK(hold.bytes() == kOutput);
     // The kept bytes count against other work until the last copy goes.
-    CHECK(requireError(music::detail::Reservation::take(music::kProfilePoolBytes - kOutput + 1,
-                                                        "another job"))
+    CHECK(requireError(
+              music::detail::Reservation::take(music::kJobPoolBytes - kOutput + 1, "another job"))
               .code == "music.busy");
     hold = {};
     CHECK(reservedBytes() == kOutput);
@@ -259,58 +226,53 @@ TEST_CASE("music profiles: a render can keep its share for publication, counted 
     // A refused render leaves the hold empty and the pool as it was.
     {
         auto other = requireValue(
-            music::detail::Reservation::take(music::kProfilePoolBytes - 1024, "another job"));
+            music::detail::Reservation::take(music::kJobPoolBytes - 1024, "another job"));
         const auto busy = requireError(music::render(program, {}, 4 * memory, hold));
         CHECK(busy.code == "music.busy");
         CHECK(busy.message.find("rendering and publishing") != std::string::npos);
         CHECK(hold.bytes() == 0);
     }
-    CHECK(requireError(music::render(program, {}, music::kProfilePoolBytes + 1, hold)).code ==
+    CHECK(requireError(music::render(program, {}, music::kJobPoolBytes + 1, hold)).code ==
           "music.limit");
     CHECK(hold.bytes() == 0);
-    CHECK(reservedBytes() == 0);
 
-    // Interactive never reserves, whatever the caller would keep.
-    const auto interactive = requireValue(r.compile(kNote, P::Interactive));
-    CHECK(requireValue(music::render(interactive, {}, 4 * memory, hold)).channels ==
-          reference.channels);
+    // Within the call budget nothing is reserved, whatever the caller would keep.
+    r.context.length = 4;
+    CHECK(music::render(requireValue(r.job(kNote)), {}, 4 * memory, hold));
     CHECK(hold.bytes() == 0);
     CHECK(reservedBytes() == 0);
 }
 
-// A 1,000,000-value buffer played by the note, and a 2,000,000-value one
-// that is garbage by the end of the score.
+// A 1,000,000-value buffer played by the note. The two others, past the call
+// budget together, are garbage by the end of the score.
 constexpr auto kPlayed = R"(
 local ir = buffer.zeros(1000000)
-local scrap = buffer.ones(2000000):sum()
+do local a, b = buffer.zeros(9000000), buffer.zeros(9000000) end
 play(ir:play(t) + sine(pitch)*decay(.2), 0, 'A4', 1)
 play(ir:play(t*.5), 1, 'A4', 1)
 )";
 constexpr std::size_t kPlayedBytes = 1000000 * sizeof(double);
 
-TEST_CASE("music profiles: played buffers stay reserved for as long as a plan can play them") {
+TEST_CASE("music budget: played buffers stay reserved for as long as a plan can play them") {
     Rig r;
-    using P = music::Profile;
     using music::detail::reservedBytes;
     REQUIRE(reservedBytes() == 0);
-    std::optional<music::Program> program = requireValue(r.compile(kPlayed, P::Background));
+    std::optional<music::Program> program = requireValue(r.job(kPlayed));
     // The evaluation's share shrinks to exactly the one played buffer: the
-    // garbage and the Lua heap are returned, and a buffer played by two
-    // notes counts once.
+    // garbage is returned, and a buffer played by two notes counts once.
     CHECK(program->score().buffers.size() == 1);
     CHECK(reservedBytes() == kPlayedBytes);
     CHECK(music::detail::liveBufferBytes() == static_cast<std::int64_t>(kPlayedBytes));
-    // Rendering reserves its own memory beside the buffer and returns it.
     CHECK(requireValue(music::render(*program)).frames() == 96000);
     CHECK(reservedBytes() == kPlayedBytes);
     // The held bytes count against other work in the pool.
     {
         const auto busy = requireError(music::detail::Reservation::take(
-            music::kProfilePoolBytes - kPlayedBytes + 1, "another job"));
+            music::kJobPoolBytes - kPlayedBytes + 1, "another job"));
         CHECK(busy.code == "music.busy");
-        auto fits = requireValue(music::detail::Reservation::take(
-            music::kProfilePoolBytes - kPlayedBytes, "another job"));
-        CHECK(reservedBytes() == music::kProfilePoolBytes);
+        auto fits = requireValue(
+            music::detail::Reservation::take(music::kJobPoolBytes - kPlayedBytes, "another job"));
+        CHECK(reservedBytes() == music::kJobPoolBytes);
     }
     CHECK(reservedBytes() == kPlayedBytes);
 
@@ -335,28 +297,27 @@ TEST_CASE("music profiles: played buffers stay reserved for as long as a plan ca
 
     // A plan made for one note, as renderEvent and renderKey make, holds it
     // too while it renders.
-    program = requireValue(r.compile(kPlayed, P::Extended));
+    program = requireValue(r.job(kPlayed));
     CHECK(reservedBytes() == kPlayedBytes);
     CHECK(requireValue(music::renderEvent(*program, 1)).frames() > 0);
     CHECK(reservedBytes() == kPlayedBytes);
     program.reset();
     CHECK(reservedBytes() == 0);
 
-    // Interactive never touches the pool, played buffers included.
-    program = requireValue(r.compile(kPlayed, P::Interactive));
+    // Within the call budget played buffers stay outside the pool.
+    program = requireValue(r.job("play(buffer.zeros(1000000):play(t),0,'A4',1)"));
     CHECK(program->score().buffers.size() == 1);
     CHECK(reservedBytes() == 0);
     program.reset();
     CHECK(music::detail::liveBufferBytes() == 0);
 }
 
-TEST_CASE("music profiles: an evaluation that fails or is cancelled keeps no buffer bytes") {
+TEST_CASE("music budget: an evaluation that fails or is cancelled keeps no buffer bytes") {
     Rig r;
-    using P = music::Profile;
     using music::detail::reservedBytes;
     // Refused after the buffer was played.
     r.context.length = 1000;  // 500 s
-    const auto longer = requireError(r.compile(kPlayed, P::Background));
+    const auto longer = requireError(r.job(kPlayed));
     CHECK(longer.code == "music.length");
     CHECK(reservedBytes() == 0);
     CHECK(music::detail::liveBufferBytes() == 0);
@@ -372,7 +333,7 @@ TEST_CASE("music profiles: an evaluation that fails or is cancelled keeps no buf
     };
     {
         auto c = r.context;
-        c.profile = P::Background;
+        c.job = true;
         const auto finished = requireValue(music::compile(later, c, count));
         CHECK(reservedBytes() == kPlayedBytes);
     }
@@ -382,23 +343,23 @@ TEST_CASE("music profiles: an evaluation that fails or is cancelled keeps no buf
         calls = 0;
         const std::function<bool()> stop = [&] { return ++calls > at; };
         auto c = r.context;
-        c.profile = P::Background;
+        c.job = true;
         const auto e = requireError(music::compile(later, c, stop));
         CHECK(e.code == "job.cancelled");
         CHECK(reservedBytes() == 0);
         CHECK(music::detail::liveBufferBytes() == 0);
     }
 
-    // The pool's fail-fast refusal is unchanged with buffers in the score.
+    // Refused by a full pool.
     {
         auto held = requireValue(
-            music::detail::Reservation::take(music::kProfilePoolBytes - 1024, "another job"));
-        CHECK(requireError(r.compile(kPlayed, P::Background)).code == "music.busy");
+            music::detail::Reservation::take(music::kJobPoolBytes - 1024, "another job"));
+        CHECK(requireError(r.job(kPlayed)).code == "music.busy");
     }
     CHECK(reservedBytes() == 0);
 }
 
-TEST_CASE("music profiles: a reservation splits without touching the pool") {
+TEST_CASE("music budget: a reservation splits without touching the pool") {
     using music::detail::Reservation;
     using music::detail::reservedBytes;
     auto whole = requireValue(Reservation::take(1000, "it"));

@@ -1078,11 +1078,7 @@ const Schema<MusicRecipe>& schemaOf<MusicRecipe>() {
         part.field("ignored_turns", &MusicPart::ignoredTurns, intS().min(0));
         dflt(part, 0);
         b.field("part", &MusicRecipe::part, part.build());
-        // 2.28 (ADR-0154). Omitted when interactive, so older recipes and their hashes
-        // stay byte for byte the same.
-        b.field("profile", &MusicRecipe::profile,
-                str().minLength(1).maxLength(detail::kMaxMusicProfile));
-        dflt(b, d.profile);
+        b.retired("profile");  // 2.28: the limits that accepted the score
         b.field("output_hash", &MusicRecipe::outputHash,
                 str().pattern("^sha256:[0-9a-f]{64}$", "sha256:<64 lower-case hex digits>"));
         // The rest: lengths in bytes, NUL, unique names, each control's range and a part's
@@ -2054,7 +2050,7 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
                                                  // music recipes, MIDI music_base
                                                  // 2.26: optional MIDI knob turns
                                                  // 2.27: origin of a recorded input
-                                                 // 2.28: a music recipe's profile
+                                                 // 2.28: a music recipe's profile, now ignored
                                                  // 2.29: a take's rack capture link
         warnings->push_back(
             {"project.newer_minor", "loading a newer project minor version", "/schema"});

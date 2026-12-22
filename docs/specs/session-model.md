@@ -1081,9 +1081,8 @@ when omitted from a captured part, and remembers a control adjustment
 when a new default equals the player's setting. Schema 2.27 remembers
 which audio item supplied a score's recording (ADR-0138). Older
 recordings keep their original ranges without a source hint.
-Schema 2.28 stores a non-interactive music recipe's `profile` (ADR-0154).
-An absent profile means interactive. Unknown names survive a save. Their
-audio still plays, and regeneration needs a supported profile.
+Schema 2.28 added a music recipe's `profile`. It is read, ignored and not
+written again.
 Schema 2.29 adds
 a take's `rack_capture` link (ADR-0156, §1.5); nothing older holds one, so
 nothing migrates.

@@ -82,10 +82,9 @@ without editing the project. Its `mix` option includes project routing.
 `music.automate` writes a lane. `music.instrument` converts a compatible named
 voice to a playable instrument for a track or rack.
 
-Large writes can run as jobs with a background or extended profile.
-`profile_renderable` and `profile_refusal` apply to the selected profile.
-`renderable` and `refusal` describe the interactive profile. A written take
-remembers its profile. Checks and previews need the profile explicitly.
+Pass `job:true` for a long or heavy score. Jobs have larger
+[limits](music-code-reference.md#jobs), and `music.check` reports `needs_job`
+when a write must be one.
 
 ## References
 

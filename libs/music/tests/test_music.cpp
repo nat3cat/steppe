@@ -262,7 +262,7 @@ TEST_CASE("music: MIDI length is independent of the audio preview and effects ar
     r.context.length = 4096;
     auto midi = r.program("for p=48,78 do note(0,p,4096) end");
     CHECK(midi.score().midi->notes.size() == 31);
-    CHECK(requireError(music::render(midi)).code == "music.limit");
+    CHECK(requireError(music::render(midi)).code == "music.length");
     for (auto s : {"echo(.25,.5,.3)", "room(1,.3)", "knob('x',.1,0,1)"})
         CHECK(requireError(music::compile(std::string("note(0,60,1) ") + s, r.context)).code ==
               "music.output");

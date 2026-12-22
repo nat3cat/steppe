@@ -1,8 +1,13 @@
 # ADR-0154. Write a music take under a larger profile and keep that profile
 
-**Status** Accepted for development on 2026-12-17 (phase 1). Contract:
-[music-profiles](../specs/music-profiles.md), building on the execution
-profiles in [music-code](../specs/music-code.md#execution-profiles).
+**Status** Accepted for development on 2026-12-17 (phase 1). Built on the execution
+profiles in [music-code](../specs/music-code.md#call-and-job-budgets).
+
+**Superseded, 2026-12-22.** Every job has one large budget and reserves shared
+memory only when it needs more than a direct call. There is nothing left to
+choose or save, so the `profile` argument, the saved recipe member and the
+editor's Limits menu are gone. Saved profiles load and are ignored. See
+[call and job budgets](../specs/music-code.md#call-and-job-budgets).
 
 ## The problem
 

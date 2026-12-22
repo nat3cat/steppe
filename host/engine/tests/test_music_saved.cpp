@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 // saved_music/ is a collected project written by an earlier build (schema
 // 2.29, commit 66ec7c8ba): takes and a drawing with their programs, four
-// installed voices and a rack voice, one take saved under an execution
-// profile, a custom module, a library program and mix.flac, how it sounded.
-// Never save it again with a newer build: it stands for the songs people have.
+// installed voices and a rack voice, one take saved with the
+// limits it needed (recipe.profile), a custom module, a library program and mix.flac, how it
+// sounded. Never save it again with a newer build: it stands for the songs people have.
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>
 #include <supple/base/files.h>
@@ -108,7 +108,7 @@ TEST_CASE("saved music: a collected song installs its voices and sounds as it di
 TEST_CASE("saved music: takes and drawings regenerate from their programs") {
     if (!hasPlayer()) return;
     Song k;
-    // An interactive take, one of a larger profile and one that reads both.
+    // it_2 needs the job budget; it_4 reads both others.
     for (const char* item : {"it_1", "it_2", "it_4"}) {
         CAPTURE(item);
         const auto before = k.recording(item);

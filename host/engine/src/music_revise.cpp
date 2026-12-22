@@ -106,12 +106,7 @@ struct Revision {
     std::vector<Entry> entries;
     std::int64_t frames = 0;
     std::int64_t work = 0;
-    // Raised to the longest take a score's profile allows, so one Extended
-    // score of the maximum length can be revised (ADR-0154). Each larger-
-    // profile row keeps its WAV in the shared pool until commit
-    // (Performance::hold). Rows render one at a time, so the files held
-    // before a row and that row's encoding peak stay within the peak of one
-    // take of frameCap frames, which publicationMemory() shows fits the pool.
+    // A job allows at least one take of the longest length it can render.
     std::int64_t frameCap = kGroupFrames;
 };
 
@@ -125,9 +120,7 @@ Status resolve(EngineApp& host, const Change& change, const std::shared_ptr<Inpu
     options.expectHash = ref.hash;
     options.patch = change.patch;
     options.controls = change.controls;
-    // Each score keeps the profile its take was written under, which needs a job
-    // when it is larger than interactive (ADR-0154).
-    options.job = change.job;
+    options.job = e.args.job = change.job;
     if (change.refreshInput != ref.input.has_value())
         return Error("music.input", "refresh_input and expect_input_hash go together",
                      "/expect_input_hash",
@@ -149,8 +142,6 @@ Status resolve(EngineApp& host, const Change& change, const std::shared_ptr<Inpu
         selected.previous ? selected.snapshot.takes.find(*selected.previous) : nullptr;
     const bool midi = take && selected.snapshot.midi.find(*take->source);
     e.row["kind"] = selected.lane ? "automation" : midi ? "midi" : "audio";
-    if (selected.profile != music::Profile::Interactive)
-        e.row["profile"] = std::string(music::profileName(selected.profile));
     e.row["before"] = Value::object();
     for (const auto& c : saved.controls) e.row["before"][c.name] = c.value;
     if (midi != ref.midi.has_value())
@@ -222,6 +213,7 @@ Result<Revision> plan(EngineApp& host, const Change& change,
     }
     Revision result;
     result.dry = change.dry;
+    if (change.job) result.frameCap = std::max(kGroupFrames, music::kJobBudget.frames);
     result.entries.reserve(change.scores.size());
     for (std::size_t i = 0; i < change.scores.size(); ++i) {
         const auto& ref = change.scores[i];
@@ -236,8 +228,6 @@ Result<Revision> plan(EngineApp& host, const Change& change,
             e.row["automation_item"] = *ref.automation;
         auto resolved = resolve(host, change, inputs, ids, e);
         if (!resolved) e.error = e.locate(resolved.error());
-        if (e.work)
-            result.frameCap = std::max(result.frameCap, music::budgetFor(e.work->profile).frames);
     }
     // A saved part stays frozen even when the same operation revises
     // its source. The check must describe its status after that change.
@@ -498,8 +488,8 @@ void registerRevise(cmd::Registry& registry, const std::shared_ptr<InputCache>& 
         "With dry_run=false render and attach every take and drawing together. A stale score, "
         "change of output kind, lost adjusted control or MIDI conflict stops the whole edit. "
         "MIDI always keeps the player's edits. Earlier takes remain available. For large edits "
-        "use job=true. Each score keeps the profile its take was written under. A background "
-        "or extended score needs job=true. A write counts scores still reading an earlier version "
+        "or a score whose music.check says needs_job use job=true. "
+        "A write counts scores still reading an earlier version "
         "of a revised item "
         "in pending_answers. No automatic updates or links are created.";
     command.args = changeSchema();

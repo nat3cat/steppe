@@ -192,7 +192,7 @@ Result<StageTrial> changeStage(std::string_view source, const Context& context,
         }
         const auto& b = *trial;
         if (!exact(a, b, *id, op, shape ? &*shape : nullptr, changes)) continue;
-        if (a.score.work <= kWorkLimit && b.score.work > kWorkLimit)
+        if (!renderRefusal(a, context.job) && renderRefusal(b, context.job))
             return refuse("the new sound would put the score over the render limit");
         StageEdit edit{first.loc, std::string(before), std::move(after), 0, {}};
         countUses(a, *id, edit);

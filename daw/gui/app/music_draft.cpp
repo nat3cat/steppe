@@ -22,37 +22,6 @@ const model::MusicRecipe* recipe(const model::Session& s, Id id) {
     return drawing && drawing->music ? &*drawing->music : nullptr;
 }
 
-bool knownProfile(std::string_view name) {
-    for (const auto& p : kProfiles)
-        if (p.name == name) return true;
-    return false;
-}
-
-std::string profileLabel(std::string_view name) {
-    for (const auto& p : kProfiles)
-        if (p.name == name) return std::string(p.label);
-    return std::string(name);
-}
-
-std::optional<std::string> profileArgument(const Draft& d, ProfileUse use) {
-    if (d.env || d.instrument || use == ProfileUse::MixPreview) return {};
-    if (use == ProfileUse::Write) {
-        if (d.item && d.profile == d.savedProfile) return {};
-        if (!d.item && d.profile == kInteractive) return {};
-        return d.profile;
-    }
-    // An unknown saved profile cannot be named; profileRefusal stops its write.
-    if (d.profile == kInteractive || !knownProfile(d.profile)) return {};
-    return d.profile;
-}
-
-std::optional<std::string> profileRefusal(const Draft& d) {
-    if (d.env || d.instrument || knownProfile(d.profile)) return {};
-    return "This take was written under the " + d.profile +
-           " profile, which this build cannot run. It still plays. Choose limits in Draft… to "
-           "write a new take.";
-}
-
 bool valid(const Draft& d, const Song& song, const InstrumentCheck& matches) {
     if (!song.holds(d)) return false;
     const auto& s = song.session;
@@ -89,8 +58,6 @@ void moveToProject(Draft& d, std::uint64_t project, std::string_view branch) {
     d.codeLanes.clear();
     d.canKeep = d.keepEdits = false;
     d.modified = false;
-    d.savedProfile.clear();
-    if (!knownProfile(d.profile)) d.profile = std::string(kInteractive);
 }
 
 void keepSources(const Draft& from, Draft& next, const model::Session& s) {
@@ -130,8 +97,6 @@ void keepNewer(const Draft& from, Draft& next) {
     static_cast<Sources&>(next) = from;
     next.values = from.values;
     next.seed = from.seed;
-    // The musician chose these limits after the write began.
-    next.profile = from.profile;
     next.dirty = true;
 }
 

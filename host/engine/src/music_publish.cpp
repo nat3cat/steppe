@@ -84,18 +84,11 @@ std::string filename(const model::MusicRecipe& recipe) {
     return "music-" + recipe.outputHash.substr(7) + ".wav";
 }
 
-// The longest generated take a recipe's profile allows, at any rate. A
-// profile this build does not know gets the interactive cap (ADR-0154).
-std::int64_t maxTakeFrames(const model::MusicRecipe& recipe) {
-    const auto profile = music::profileNamed(recipe.profile);
-    return music::budgetFor(profile.value_or(music::Profile::Interactive)).frames;
-}
-
 // Content-addressed names make regeneration idempotent. No publication may
 // replace a file, including one still used by a branch or an undo step.
-// Recordings keep the 12,000,000-frame cap; a generated take may have more.
+// A generated take may be longer than a recording.
 Status checkAudio(EngineApp& host, const model::MediaSource& media, const std::string& hash,
-                  std::int64_t maxFrames = music::kMaxFrames) {
+                  std::int64_t maxFrames = music::kMaterialFrames) {
     if (!hash.starts_with("sha256:") || hash.size() != 71) return invalid();
     const std::string name = "music-" + hash.substr(7) + ".wav";
     // A headless session without scratch storage records an absolute media
@@ -130,8 +123,8 @@ Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
     if (result.audio) {
         if (result.audio->channels != 2 || result.audio->sampleRate != s.project->sampleRate)
             return invalid();
-        SUPPLE_TRY(checkAudio(host, *result.audio, result.recipe.outputHash,
-                              maxTakeFrames(result.recipe)));
+        SUPPLE_TRY(
+            checkAudio(host, *result.audio, result.recipe.outputHash, music::kJobBudget.frames));
     }
     auto& txn = host.txn();
     if (result.material) {
@@ -165,11 +158,11 @@ std::size_t publicationMemory(std::int64_t frames) {
     const auto file = static_cast<std::size_t>(std::max<std::int64_t>(frames, 0)) * 8 + 4096;
     return 4 * file;
 }
-// The longest Extended take, published alone after its evaluation's whole
-// share, fits the pool, so music.busy is the only pool refusal of a write.
-static_assert(4 * (static_cast<std::size_t>(music::kExtendedBudget.frames) * 8 + 4096) +
-                  music::kExtendedBudget.heapBytes + music::kExtendedBudget.bufferBytes <=
-              music::kProfilePoolBytes);
+// The longest take, published alone after its evaluation's whole share, fits
+// the pool, so music.busy is the only pool refusal of a write.
+static_assert(4 * (static_cast<std::size_t>(music::kJobBudget.frames) * 8 + 4096) +
+                  music::kJobBudget.heapBytes + music::kJobBudget.bufferBytes <=
+              music::kJobPoolBytes);
 
 void Request::rememberControls(model::MusicRecipe& result, const music::Score& score) const {
     for (const auto& ctl : score.controls) {
@@ -224,8 +217,8 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
             for (const auto& m : work.playback->stretchMarkers) anchors.push_back(m.sourcePos);
         }
     }
-    // A larger profile keeps the render's pool share through encoding and
-    // publication, sized for the encoding peak (music-profiles.md).
+    // A long render keeps its pool share through encoding and publication,
+    // sized for the encoding peak.
     auto sound = music::render(program, cancelled, publicationMemory(score.frames), output.hold);
     if (!sound) return sound.error();
     const auto stop = [&]() -> Status {

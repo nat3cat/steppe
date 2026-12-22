@@ -377,11 +377,7 @@ std::string describeSession(const model::Session& s) {
                     }
                 }
                 if (take) {
-                    if (take->music) {
-                        il += " · Music Code " + it.activeTake->str();
-                        if (take->music->profile != "interactive")
-                            il += " (" + take->music->profile + ")";
-                    }
+                    if (take->music) il += " · Music Code " + it.activeTake->str();
                     if (take->rackCapture)
                         il += " · linked capture " + take->rackCapture->rack.str();
                     if (!take->chain.empty()) il += " · take fx:";

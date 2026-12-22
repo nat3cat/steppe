@@ -601,82 +601,55 @@ expressions. Count each `formant` as 16, `harmonics` with `n` entries as
 over-budget score. An isolated event must fit on its own. MIDI generation
 does not depend on the cost of rendering the reference sound.
 
-The table gives the Interactive profile. The next section lists the others.
+The table gives the call budget. A job has a larger one.
 
-### Execution profiles
+### Call and job budgets
 
-`music::Context::profile` picks one row of limits (`music::budgetFor`,
-constants in `<supple/music/music.h>`). A profile decides only whether a
-score is accepted. It never changes a sample: the same source, context and
-seed render bit for bit the same audio under every profile that accepts it.
+A command that answers at once evaluates and renders a score within the call
+budget. With `job: true` it has the job budget (`music::Context::job`,
+constants in `<supple/music/music.h>`). A budget decides only whether a score
+is accepted. The same source, context and seed render bit for bit the same
+audio under both.
 
-| Limit | Interactive (default) | Background | Extended |
-| --- | --- | --- | --- |
-| Lua instructions | 2 million | 200 million | 200 million |
-| Lua heap | 8 MiB | 256 MiB | 256 MiB |
-| Render work (node samples) | 800 million | 16 billion | 64 billion |
-| Buffer work units | 600 million | 12 billion | 12 billion |
-| Live buffer memory | 128 MiB | 512 MiB | 512 MiB |
-| Item length | 12,000,000 frames | 12,000,000 frames | 300 s, at most 57,600,000 frames |
-| Whole-score render memory | not checked | 1280 MiB | 1280 MiB |
-| Parallel note scratch | output size, at least 64 MiB | that, at most 256 MiB | that, at most 256 MiB |
+| Limit | Call | Job |
+| --- | --- | --- |
+| Lua instructions | 2 million | 200 million |
+| Lua heap | 8 MiB | 256 MiB |
+| Render work (node samples) | 800 million | 64 billion |
+| Buffer work units | 600 million | 12 billion |
+| Live buffer memory | 128 MiB | 512 MiB |
+| Item length | 12,000,000 frames | 300 s, at least 12,000,000 and at most 57,600,000 frames |
 
-Interactive is every limit as it was before profiles existed. It is the only
-profile for synchronous calls, stage and word edits, `music.trace`,
-`music.instrument`, `music.automate`, voice files, installed instruments and
-live voices. A check's `renderable` and `render_budget` keep describing what
-an interactive write can render.
+A refusal by the call budget that a job would accept says so in its hint.
+`music.check` describes what a job can render: `render_budget`, `renderable`
+and, when that is false, `refusal` (`code`, `message`, `hint`, and `line` when
+known), the error a write or preview returns. `needs_job` is true when a write
+of the score needs `job: true`. A check without a job reports long and heavy
+scores this way too; it fails only when the Lua or buffer work itself is past
+the call budget. Recipes saved with a `profile` (schema 2.28) load without it.
 
-A `music.write` job can also take `profile`. The take records it, and a later
-write or `music.revise` of that take regenerates under it. A larger-profile
-check reports `profile_renderable` for such a write. See
-[music-profiles](music-profiles.md) (ADR-0154).
-
-Background and Extended apply only to a `music.check`, `music.preview` or
-`music.write` that sets `job: true` and `profile`, or to a write or revision of
-a take saved under one. Without `job` the call fails with
-`music.profile`, as do lane checks, lane previews and `mix` previews. A larger-profile
-check also evaluates the score within Interactive limits to report
-`renderable` accurately for an audio write. Its result echoes `profile`
-(`background` or `extended`), and when `renderable` is false it adds
-`refusal` (`code`, `message`, `hint`, and `line` when known): the error an
-interactive write would return. That is the Interactive evaluation's own
-error (`music.limit` for Lua, heap or buffer limits, `music.length` past
-12,000,000 frames), or, for a score Interactive evaluates but cannot render,
-`music.length` for its frames, `music.limit` naming the busiest voice and its
-line for render work over 800 million node samples, or `music.empty` for a
-score with no notes. An interactive check's reply has neither field; its own
-errors and `node_samples` say why. Extended gives 300 s at 48 kHz (14,400,000 frames)
-and at 192 kHz (57,600,000 frames); above 192 kHz the frame cap binds first,
-150 s at 384 kHz. Its time cap is checked against the project rate when the
-score is compiled (`music.length`, naming the 300 s cap).
-
-These stay the same in every profile: input recordings and installed or
-bundled samples (1 to 12,000,000 frames, `kMaxFrames`), a single buffer
-(16,777,216 values), `buffer.render` (12,000,000 frames), a single-event
-preview or key strike (`event`, `key`, `tap`, `without`: 12,000,000 frames and
-800 million node samples), the live voice limits, the 4096-beat length, the
-source size and the counts in the table above.
+These are the same in a job: input recordings and installed or bundled
+samples (1 to 12,000,000 frames), a single buffer (16,777,216 values),
+`buffer.render` (12,000,000 frames), a single-event preview or key strike
+(`event`, `key`, `tap`, `without`: 12,000,000 frames and 800 million node
+samples), the live voice limits, the 4096-beat length, the source size and the
+counts in the table above.
 
 Whole-score render memory is the stereo float output, a separate stereo send
 bus when echo or room reads one, the echo ring and, when the parallel renderer
-may run, its note scratch. `music::renderMemory` returns this estimate; the
-worst Extended score (57,600,000 frames with sends, an 8 s echo at 384 kHz and
-full scratch) fits the 1280 MiB cap. Played buffers kept by the program are
-counted against live buffer memory during evaluation, not again here.
+may run, its note scratch (the output's size, from 64 to 256 MiB).
+`music::renderMemory` returns this estimate, which may reach 1280 MiB
+(`kRenderBytes`).
 
-Background and Extended work shares one process-wide pool of 2560 MiB
-(`kProfilePoolBytes`). Each evaluation reserves 768 MiB for the Lua heap and
-live buffers. When compilation finishes, the pool releases all but the bytes
-of buffers retained for playback. Each such buffer holds its share until the
-last copy drops it. A whole-score render also reserves its estimate until it
-returns the audio. An audio write under these profiles keeps that share,
-sized for the WAV encoding, until the take is published or the revision
-commits ([music-profiles](music-profiles.md#publication-memory)). A request
-that does not fit fails immediately with
-`music.busy` (path `/profile`). Up to three evaluations can run concurrently
-when nothing else holds a reservation. Interactive work never touches this
-pool. The pool tracks reservations, independent of free system memory.
+Jobs share one process-wide pool of 2560 MiB (`kJobPoolBytes`). Work within
+the call budget never touches it. A job reserves 256 MiB when its Lua heap
+passes the call's 8 MiB, 512 MiB when its live buffers pass 128 MiB, and its
+render memory when the render is past the call budget. After evaluation only
+the bytes of played buffers stay reserved, until the last copy of each goes. A
+write keeps the render's share, sized for encoding the WAV, until the take is
+published or the revision commits. A reservation that does not fit fails
+immediately with `music.busy`. The pool counts reservations, not free system
+memory.
 
 ### Rendering threads
 
@@ -693,8 +666,8 @@ waiting.
 Helpers are one per 12 million node samples of work, at most 8, at most the
 number of events, and limited process-wide to the available cores minus two
 across every concurrent render. With fewer than two free the render runs on one
-thread. Rendered notes waiting for their turn hold at most the scratch bound
-from the profile table. If one note exceeds it, the score renders serially.
+thread. Rendered notes waiting for their turn hold at most the note scratch
+above. If one note exceeds it, the score renders serially.
 
 Callers may pass a cancellation predicate. The VM hook checks it every
 thousand instructions. Rendering checks it between blocks, and a long

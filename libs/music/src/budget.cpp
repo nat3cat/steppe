@@ -10,40 +10,9 @@
 namespace supple::music {
 
 std::int64_t Budget::maxFrames(double sampleRate) const {
-    if (!(seconds > 0)) return frames;
     // A whole number of frames inside the time cap.
-    const double timed = std::floor(seconds * sampleRate);
-    return timed < static_cast<double>(frames) ? static_cast<std::int64_t>(timed) : frames;
-}
-
-const Budget& budgetFor(Profile profile) {
-    switch (profile) {
-        case Profile::Background:
-            return kBackgroundBudget;
-        case Profile::Extended:
-            return kExtendedBudget;
-        case Profile::Interactive:
-            break;
-    }
-    return kInteractiveBudget;
-}
-
-std::string_view profileName(Profile profile) {
-    switch (profile) {
-        case Profile::Background:
-            return "background";
-        case Profile::Extended:
-            return "extended";
-        case Profile::Interactive:
-            break;
-    }
-    return "interactive";
-}
-
-std::optional<Profile> profileNamed(std::string_view name) {
-    for (const auto p : {Profile::Interactive, Profile::Background, Profile::Extended})
-        if (profileName(p) == name) return p;
-    return std::nullopt;
+    const auto timed = static_cast<std::int64_t>(std::floor(kJobSeconds * sampleRate));
+    return std::max(kMaxFrames, std::min(timed, frames));
 }
 
 std::size_t PoolHold::bytes() const { return share_ ? share_->bytes() : 0; }
@@ -61,19 +30,18 @@ std::atomic<std::size_t> pool{0};
 
 Result<Reservation> Reservation::take(std::size_t bytes, std::string_view what) {
     if (!bytes) return Reservation();
-    if (bytes > kProfilePoolBytes)
+    if (bytes > kJobPoolBytes)
         return Error("music.limit",
                      std::string(what) + " needs " + mebibytes(bytes) + ", more than the " +
-                         mebibytes(kProfilePoolBytes) + " shared by background music jobs",
-                     "/profile", "shorten the item or lower the project sample rate");
+                         mebibytes(kJobPoolBytes) + " shared by music jobs",
+                     "/source", "shorten the item or lower the project sample rate");
     auto used = pool.load(std::memory_order_relaxed);
     do {
-        if (used > kProfilePoolBytes - bytes)
+        if (used > kJobPoolBytes - bytes)
             return Error("music.busy",
                          std::string(what) + " needs " + mebibytes(bytes) +
-                             " that other background music jobs are using",
-                         "/profile",
-                         "retry when they finish, cancel one, or use the interactive profile");
+                             " that other music jobs are using",
+                         "/source", "retry when they finish, or cancel one");
     } while (!pool.compare_exchange_weak(used, used + bytes, std::memory_order_relaxed));
     return Reservation(bytes);
 }

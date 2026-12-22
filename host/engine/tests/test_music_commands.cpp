@@ -229,258 +229,118 @@ TEST_CASE("music: a failed check job keeps the editor's source location") {
     CHECK(status["error"]["line"].asInt() == 3);
 }
 
-TEST_CASE("music: a check or preview job can opt into a larger profile, writes cannot") {
+// 260 s at the default 120 BPM and 48 kHz: past the 12,000,000 frames of a direct call.
+constexpr auto kLong = R"json({"source":"play(sine(pitch)*decay(.2),0,'A4',1)","length":520)json";
+// About six million Lua instructions, three times a direct call's.
+constexpr auto kBusy =
+    R"json({"source":"local n=0 for i=1,3000000 do n=n+i end play(sine(pitch)*decay(.2),0,'A4',1)")json";
+// 1.2 G node samples; a direct call renders 0.8 G.
+constexpr auto kHeavy =
+    R"json({"source":"for i=0,63 do\nplay(sine(pitch)*sine(3)*decay(9),0,'A4',200)\nend","length":200)json";
+
+Value finished(Rig& r, const std::string& command, const std::string& args) {
+    auto done = r.run("job.wait", json::writeCompact(r.run(command, args + R"(,"job":true})")));
+    REQUIRE_MESSAGE(done["status"] == "done", json::writeCompact(done));
+    return done["result"];
+}
+
+TEST_CASE("music: a check says what a job renders and whether a direct call can") {
     Rig r;
-    // 260 s at the default 120 BPM and 48 kHz: past the 12000000-frame item.
-    constexpr auto kLong = R"json({"source":"play(sine(pitch)*decay(.2),0,'A4',1)",)json"
-                           R"json("length":520,"preview":false,"job":true)json";
-    const auto args = [&](std::string_view extra) {
-        return std::string(kLong) + std::string(extra) + "}";
-    };
-    const auto wait = [&](const Value& job) { return r.run("job.wait", json::writeCompact(job)); };
-    // The default is unchanged, and naming it needs no job.
-    auto plain = wait(r.run("music.preview", args("")));
-    CHECK(plain["status"] == "failed");
-    CHECK(plain["error"]["code"] == "music.length");
-    auto named = wait(r.run("music.preview", args(R"(,"profile":"interactive")")));
-    CHECK(named["error"]["code"] == "music.length");
-    CHECK(
-        r.call("music.check", R"json({"source":"emit(sine(220),0,1)","profile":"interactive"})json")
-            .ok());
-    auto background = wait(r.run("music.preview", args(R"(,"profile":"background")")));
-    CHECK(background["status"] == "failed");
-    CHECK(background["error"]["code"] == "music.length");
-    auto extended = wait(r.run("music.preview", args(R"(,"profile":"extended")")));
-    REQUIRE(extended["status"] == "done");
-    CHECK(extended["result"]["frames"].asInt() == 12480000);
-    CHECK(extended["result"]["seconds"].asDouble() == 260);
-    auto checked = wait(
-        r.run("music.check",
-              R"json({"source":"play(sine(pitch)*decay(.2),0,'A4',1)","length":520,"job":true,)json"
-              R"json("profile":"extended"})json"));
-    REQUIRE(checked["status"] == "done");
-    // The check still reports what an interactive write could render.
-    CHECK(checked["result"]["renderable"] == false);
-    // ...and that a write job under its profile renders it (ADR-0154).
-    CHECK(checked["result"]["profile_renderable"] == true);
-    CHECK(checked["result"]["profile_render_budget"].asInt() == 64000000000LL);
-    CHECK_FALSE(checked["result"].find("profile_refusal"));
-    // ...and why, under the profile it echoes.
-    CHECK(checked["result"]["profile"] == "extended");
-    CHECK(checked["result"]["refusal"]["code"] == "music.length");
-    CHECK(checked["result"]["refusal"]["message"].asString().find("12000000") != std::string::npos);
-    CHECK_FALSE(checked["result"]["refusal"]["hint"].asString().empty());
+    auto easy = r.run("music.check", R"json({"source":"emit(sine(220),0,1)"})json");
+    CHECK(easy["renderable"] == true);
+    CHECK(easy["needs_job"] == false);
+    CHECK_FALSE(easy.find("refusal"));
+    CHECK(easy["render_budget"].asInt() == 64000000000LL);
+    // Too long or too much sound for a direct call, which can still check it.
+    for (const auto* score : {kLong, kHeavy}) {
+        CAPTURE(score);
+        auto checked = r.run("music.check", score + std::string("}"));
+        CHECK(checked["renderable"] == true);
+        CHECK(checked["needs_job"] == true);
+        const auto refused =
+            requireError(r.call("music.write", score + std::string(R"(,"track":"tr_1"})")));
+        CHECK(refused.code == (score == kLong ? "music.length" : "music.limit"));
+        CHECK(refused.hint.starts_with("set job to true"));
+    }
+    // Too much Lua for a direct call to evaluate at all.
+    CHECK(requireError(r.call("music.check", kBusy + std::string("}")))
+              .hint.starts_with("set job to true"));
+    auto busy = finished(r, "music.check", kBusy);
+    CHECK(busy["renderable"] == true);
+    CHECK(busy["needs_job"] == true);
+    auto buffers = finished(r, "music.check",
+                            R"json({"source":"local x=buffer.ones(2) emit(sine(220),0,1)")json");
+    CHECK(buffers["needs_job"] == false);
+    CHECK(buffers["buffers"]["work_limit"].asInt() == 12000000000LL);
+    CHECK(buffers["buffers"]["memory_limit"].asInt() == 512 * 1024 * 1024);
 
-    // More Lua than Interactive allows: a background check accepts the score
-    // but does not call it renderable, and a write still refuses it.
-    constexpr auto kBusy =
-        R"json("source":"local n=0 for i=1,3000000 do n=n+i end emit(sine(220),0,1)")json";
-    const auto busy = [&](std::string_view extra) {
-        return "{" + std::string(kBusy) + std::string(extra) + "}";
-    };
-    CHECK(requireError(r.call("music.check", busy(""))).code == "music.limit");
-    auto heavy = wait(r.run("music.check", busy(R"(,"job":true,"profile":"background")")));
-    REQUIRE(heavy["status"] == "done");
-    CHECK(heavy["result"]["renderable"] == false);
-    CHECK(heavy["result"]["profile"] == "background");
-    CHECK(heavy["result"]["profile_renderable"] == true);
-    CHECK(heavy["result"]["profile_render_budget"].asInt() == 16000000000LL);
-    auto& lua = heavy["result"]["refusal"];
-    CHECK(lua["code"] == "music.limit");
-    CHECK_FALSE(lua["message"].asString().empty());
-    CHECK_FALSE(lua["hint"].asString().empty());
-    auto light = wait(r.run(
-        "music.check",
-        R"json({"source":"local x=buffer.ones(2) emit(sine(220),0,1)","job":true,"profile":"background"})json"));
-    REQUIRE(light["status"] == "done");
-    CHECK(light["result"]["renderable"] == true);
-    CHECK(light["result"]["profile"] == "background");
-    CHECK_FALSE(light["result"].find("refusal"));
-    CHECK(light["result"]["buffers"]["work_limit"].asInt() == 12000000000LL);
-    CHECK(light["result"]["buffers"]["memory_limit"].asInt() == 512 * 1024 * 1024);
-    CHECK(requireError(r.call("music.write", busy(R"(,"track":"tr_1")"))).code == "music.limit");
-
-    // Over the interactive render work, which a check evaluates anyway: the
-    // refusal names the write's error and the busiest voice's line.
-    constexpr auto kWork =
-        R"json("source":"for i=0,63 do\nplay(sine(pitch)*sine(3)*decay(9),0,'A4',200)\nend","length":200)json";
-    const auto work = [&](std::string_view extra) {
-        return "{" + std::string(kWork) + std::string(extra) + "}";
-    };
-    auto quick = requireValue(r.call("music.check", work("")));
-    CHECK(quick["renderable"] == false);
-    // An interactive check's reply is unchanged: no profile and no refusal.
-    CHECK_FALSE(quick.find("profile"));
-    CHECK_FALSE(quick.find("refusal"));
-    REQUIRE(quick["node_samples"].asInt() > quick["render_budget"].asInt());
-    auto costly = wait(r.run("music.check", work(R"(,"job":true,"profile":"background")")));
-    REQUIRE(costly["status"] == "done");
-    CHECK(costly["result"]["renderable"] == false);
-    CHECK(costly["result"]["node_samples"] == quick["node_samples"]);
-    auto& budget = costly["result"]["refusal"];
-    CHECK(budget["code"] == "music.limit");
-    CHECK(budget["message"].asString().find("800000000") != std::string::npos);
-    CHECK(budget["line"].asInt() == 2);
-    CHECK_FALSE(budget["hint"].asString().empty());
-    CHECK(requireError(r.call("music.write", work(R"(,"track":"tr_1")"))).code == "music.limit");
-
+    // Longer than a job can render.
+    auto over = r.run("music.check",
+                      R"json({"source":"play(sine(pitch)*decay(.2),0,'A4',1)","length":602})json");
+    CHECK(over["renderable"] == false);
+    CHECK(over["needs_job"] == false);
+    CHECK(over["refusal"]["code"] == "music.length");
+    CHECK(over["refusal"]["message"].asString().find("14400000") != std::string::npos);
     // A report with no notes is checked but has nothing to render.
-    auto analysis = wait(r.run(
-        "music.check", R"json({"source":"report('x',1)","job":true,"profile":"extended"})json"));
-    REQUIRE(analysis["status"] == "done");
-    CHECK(analysis["result"]["renderable"] == false);
-    CHECK(analysis["result"]["refusal"]["code"] == "music.empty");
-    CHECK(analysis["result"]["profile_renderable"] == false);
-    CHECK(analysis["result"]["profile_refusal"]["code"] == "music.empty");
-    CHECK_FALSE(quick.find("profile_renderable"));
-
-    // A larger profile needs a job, and does not apply to a mix preview or a
-    // lane (always mixed, and written by music.automate under Interactive).
-    CHECK(requireError(r.call("music.preview",
-                              R"json({"source":"emit(sine(220),0,1)","profile":"extended"})json"))
-              .code == "music.profile");
-    CHECK(
-        requireError(r.call("music.preview",
-                            R"json({"track":"tr_1","source":"emit(sine(220),0,1)","mix":true,)json"
-                            R"json("profile":"background","job":true})json"))
-            .code == "music.profile");
-    for (const auto* command : {"music.preview", "music.check"})
-        CHECK(requireError(r.call(command,
-                                  R"json({"env":"en_1","source":"curve(0,0)","length":4,)json"
-                                  R"json("profile":"background","job":true})json"))
-                  .code == "music.profile");
-    CHECK(requireError(r.call("music.write",
-                              R"json({"track":"tr_1","source":"emit(sine(220),0,1)",)json"
-                              R"json("profile":"extended"})json"))
-              .code == "music.profile");
-    CHECK(requireError(r.call("music.automate",
-                              R"json({"env":"en_1","source":"curve(0,0)","length":4,)json"
-                              R"json("profile":"background","job":true})json"))
-              .code == "command.invalid_args");
-    const auto invalid = requireError(
-        r.call("music.check", R"json({"source":"emit(sine(220),0,1)","profile":"fast"})json"));
-    CHECK(invalid.code == "command.invalid_args");
-    REQUIRE_FALSE(invalid.details.empty());
-    CHECK(invalid.details.front().code == "schema.enum");
+    auto analysis = r.run("music.check", R"json({"source":"report('x',1)"})json");
+    CHECK(analysis["renderable"] == false);
+    CHECK(analysis["refusal"]["code"] == "music.empty");
 }
 
-TEST_CASE("music: a write job records a larger profile, and the item regenerates under it") {
+TEST_CASE("music: a job previews and writes past a direct call's limits") {
     Rig r;
-    const auto wait = [&](const Value& job) {
-        auto done = r.run("job.wait", json::writeCompact(job));
-        REQUIRE_MESSAGE(done["status"] == "done", json::writeCompact(done));
-        return done["result"];
-    };
-    // More Lua than Interactive allows.
-    constexpr auto kBusy =
-        R"json("source":"local n=0 for i=1,3000000 do n=n+i end play(sine(pitch)*decay(.2),0,'A4',1)")json";
-    const auto busy = [&](std::string_view extra) {
-        return "{" + std::string(kBusy) + std::string(extra) + "}";
-    };
-    // An interactive write is unchanged: it refuses the score, and records no profile.
-    CHECK(requireError(r.call("music.write", busy(R"(,"track":"tr_1")"))).code == "music.limit");
-    auto plain = r.run("music.write",
-                       R"json({"track":"tr_1","position":8,"source":"emit(sine(220),0,1)"})json");
-    auto plainGot = r.run("music.get", R"json({"item":")json" + plain["item"].asString() + "\"}");
-    CHECK_FALSE(plainGot["recipe"].find("profile"));
+    auto preview = finished(r, "music.preview", kLong + std::string(R"(,"preview":false)"));
+    CHECK(preview["frames"].asInt() == 12480000);
+    CHECK(preview["seconds"].asDouble() == 260);
+    // In the mix too.
+    CHECK(finished(r, "music.preview",
+                   kBusy + std::string(R"(,"track":"tr_1","mix":true)"))["mix"] == true);
 
-    auto first =
-        wait(r.run("music.write", busy(R"(,"track":"tr_1","job":true,"profile":"background")")));
-    const auto item = first["item"].asString();
-    const auto ref = R"json({"item":")json" + item + "\"";
-    auto got = r.run("music.get", ref + "}");
-    CHECK(got["recipe"]["profile"] == "background");
-    const auto hash = got["recipe_hash"].asString();
-    auto listed = r.run("music.list");
-    bool found = false;
-    for (auto& row : listed["scores"].asArray())
-        if (row["item"] == item) {
-            found = true;
-            CHECK(row["profile"] == "background");
-        } else
-            CHECK_FALSE(row.find("profile"));
-    CHECK(found);
-
-    // A check of the item without a profile stays interactive; with one it describes a write job.
-    CHECK(requireError(r.call("music.check", ref + "}")).code == "music.limit");
-    auto checked = wait(r.run("music.check", ref + R"(,"job":true,"profile":"background"})"));
-    CHECK(checked["renderable"] == false);
-    CHECK(checked["profile_renderable"] == true);
-
-    // Regenerating keeps the saved profile, which needs a job.
-    auto sync = requireError(r.call("music.write", ref + R"(,"seed":3})"));
-    CHECK(sync.code == "music.profile");
-    CHECK(sync.path == "/args/item");
-    CHECK(sync.message.find("background") != std::string::npos);
-    CHECK_FALSE(sync.hint.empty());
-    auto second = wait(r.run("music.write", ref + R"(,"seed":3,"job":true})"));
-    CHECK(second["item"] == item);
+    auto first = finished(r, "music.write", kBusy + std::string(R"(,"track":"tr_1")"));
+    const auto ref = R"json({"item":")json" + first["item"].asString() + "\"";
+    // Another take of the item needs a job as well.
+    const auto direct = requireError(r.call("music.write", ref + R"(,"seed":3})"));
+    CHECK(direct.code == "music.limit");
+    CHECK(direct.hint.starts_with("set job to true"));
+    auto second = finished(r, "music.write", ref + R"(,"seed":3)");
+    CHECK(second["item"] == first["item"]);
     CHECK(second["take"] != first["take"]);
-    got = r.run("music.get", ref + "}");
-    CHECK(got["recipe"]["profile"] == "background");
-    CHECK(got["recipe"]["seed"] == 3);
-    // Naming interactive writes under its limits instead, which refuse this score.
-    CHECK(requireError(r.call("music.write", ref + R"(,"profile":"interactive"})")).code ==
-          "music.limit");
-    // An extended write of the item records the new profile.
-    wait(r.run("music.write", ref + R"(,"job":true,"profile":"extended"})"));
-    CHECK(r.run("music.get", ref + "}")["recipe"]["profile"] == "extended");
 
-    // A stale guard covers the profile too: the hash read before has changed.
-    CHECK(
-        requireError(r.call("music.write", ref + R"(,"job":true,"expect_hash":")" + hash + R"("})"))
-            .code == "music.stale");
-
-    // music.revise keeps each score's profile and needs a job for a larger one.
-    got = r.run("music.get", ref + "}");
-    const auto revise = [&](std::string_view extra) {
-        return R"json({"scores":[{"item":")json" + item + R"json(","expect_hash":")json" +
-               got["recipe_hash"].asString() +
-               R"json("}],"patch":[{"old":"decay(.2)","new":"decay(.3)"}])json" +
-               std::string(extra) + "}";
-    };
-    auto refused = r.run("music.revise", revise(""));
+    // And so does a revision.
+    auto got = r.run("music.get", ref + "}");
+    const auto revise = R"json({"scores":[{"item":")json" + first["item"].asString() +
+                        R"json(","expect_hash":")json" + got["recipe_hash"].asString() +
+                        R"json("}],"patch":[{"old":"decay(.2)","new":"decay(.3)"}])json";
+    auto refused = r.run("music.revise", revise + "}");
     CHECK(refused["ready"] == false);
-    Value row = refused["scores"].at(0);
-    CHECK(row["error"]["code"] == "music.profile");
-    CHECK(row["error"]["path"] == "/scores/0/item");
-    auto dry = wait(r.run("music.revise", revise(R"(,"job":true)")));
-    CHECK(dry["ready"] == true);
-    row = dry["scores"].at(0);
-    CHECK(row["profile"] == "extended");
-    auto revised = wait(r.run("music.revise", revise(R"(,"job":true,"dry_run":false)")));
-    CHECK(revised["written"] == 1);
-    got = r.run("music.get", ref + "}");
-    CHECK(got["recipe"]["profile"] == "extended");
-    CHECK(got["recipe"]["source"].asString().find("decay(.3)") != std::string::npos);
-    row = revised["scores"].at(0);
-    CHECK(got["recipe_hash"] == row["recipe_hash"]);
+    CHECK(*refused["scores"].at(0).find("error")->find("code") == "music.limit");
+    CHECK(finished(r, "music.revise", revise)["ready"] == true);
+    CHECK(finished(r, "music.revise", revise + R"(,"dry_run":false)")["written"] == 1);
+    CHECK(r.run("music.get", ref + "}")["recipe"]["source"].asString().find("decay(.3)") !=
+          std::string::npos);
 }
 
-TEST_CASE("music: a staged take keeps a larger profile's pool share narrowed to its WAV") {
+TEST_CASE("music: a take past the call budget holds pool memory for its WAV until published") {
     Rig r;
     engine::music_code::Request work;
     work.snapshot = r.app->view();
     time::TimeMap tempo;
-    for (const auto profile :
-         {music::Profile::Interactive, music::Profile::Background, music::Profile::Extended}) {
-        CAPTURE(music::profileName(profile));
-        music::Context context{tempo, {}, 48000, 0, 4, 1, {}};
-        context.profile = profile;
+    for (const double beats : {4., 520.}) {
+        CAPTURE(beats);
+        music::Context context{tempo, {}, 48000, 0, beats, 1, {}};
+        context.job = true;
         std::optional<music::Program> program =
             requireValue(music::compile("play(sine(pitch)*decay(.2),0,'A4',1)\n", context));
+        const auto frames = program->score().frames;
         auto staged = requireValue(engine::music_code::stageTake(work, *program, {}));
         REQUIRE(staged.edit.audio);
-        REQUIRE(staged.bytes().size() > 96000 * 8);
-        CHECK(staged.bytes().size() < engine::music_code::publicationMemory(96000));
+        REQUIRE(staged.bytes().size() > static_cast<std::size_t>(frames) * 8);
+        CHECK(staged.bytes().size() < engine::music_code::publicationMemory(frames));
         CHECK_FALSE(staged.samples);
         // The program's evaluation is gone; the WAV stays charged until the
         // take is published, and a copy shares the one hold.
         program.reset();
-        if (profile == music::Profile::Interactive)
-            CHECK(staged.hold.bytes() == 0);
-        else
-            CHECK(staged.hold.bytes() == staged.bytes().size());
+        CHECK(staged.hold.bytes() == (beats == 4 ? 0 : staged.bytes().size()));
         const auto copy = staged;
         CHECK(copy.bytes().data() == staged.bytes().data());
         CHECK(copy.hold.bytes() == staged.hold.bytes());
@@ -488,26 +348,6 @@ TEST_CASE("music: a staged take keeps a larger profile's pool share narrowed to 
     // Float output, interleaved payload, writer buffer and returned file.
     CHECK(engine::music_code::publicationMemory(57600000) ==
           4 * (std::size_t{57600000} * 8 + 4096));
-}
-
-TEST_CASE("music: a take saved under a profile this build does not know still plays") {
-    Rig r;
-    auto written = r.run("music.write", kBell);
-    const auto item = written["item"].asString(), take = written["take"].asString();
-    // As a later build might write it.
-    auto open = requireValue(r.app->beginTransaction(origin, "Later build"));
-    r.app->txn().modify<model::Take>(*model::Id::parse(take),
-                                     [](model::Take& t) { t.music->profile = "overnight"; });
-    REQUIRE(r.app->commitTransaction(open));
-    const auto ref = R"json({"item":")json" + item + "\"";
-    CHECK(r.run("music.get", ref + "}")["recipe"]["profile"] == "overnight");
-    auto refused = requireError(r.call("music.write", ref + R"(,"job":true})"));
-    CHECK(refused.code == "music.profile");
-    CHECK(refused.path == "/args/item");
-    // Naming a profile this build knows regenerates it.
-    auto again = r.run("music.write", ref + R"(,"profile":"interactive"})");
-    CHECK(r.run("music.get", ref + "}")["recipe"].find("profile") == nullptr);
-    CHECK(again["take"] != take);
 }
 
 TEST_CASE("music: jobs on different tracks survive a fader move and one another") {
@@ -1756,8 +1596,8 @@ Value withSource(const std::string& source, bool preview = false) {
 }
 // The limits of docs/specs/music-buffers.md.
 void checkBufferLimits(Value buffers) {
-    CHECK(buffers["work_limit"].asInt() == 600000000);
-    CHECK(buffers["memory_limit"].asInt() == 128 * 1024 * 1024);
+    CHECK(buffers["work_limit"].asInt() == 12000000000LL);
+    CHECK(buffers["memory_limit"].asInt() == 512 * 1024 * 1024);
     CHECK(buffers["play_limit"].asInt() == 64);
     CHECK(buffers["work"].asInt() > 0);
     CHECK(buffers["work"].asInt() <= buffers["work_limit"].asInt());
