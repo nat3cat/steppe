@@ -5,7 +5,9 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <string_view>
+#include <utility>
 
 #include "plan.h"
 #include "supple/rack/host_modules.h"
@@ -48,6 +50,63 @@ struct PluginBinding {
     int modCount = 0;
 };
 
+// The modulation of a plug-in's parameters, for the whole plug-in or for one
+// of its voices: what its cables ask for, or what was last sent.
+class ModAmounts {
+  public:
+    // Moves `param` by a further `amount`: several cables may move one.
+    void add(std::uint32_t param, double amount) SUPPLE_RT {
+        if (Amount* a = find(param))
+            a->amount += amount;
+        else if (count_ < kPluginMods)
+            amounts_[static_cast<std::size_t>(count_++)] = {param, amount};
+    }
+    // Brings what was sent to `wanted`: 0, once, to a parameter no cable
+    // moves any more, then every amount that changed. A parameter not sent
+    // yet stands at `unmoved`. `send(param, amount)` is false when there was
+    // no room; that amount is tried again at the next update.
+    template <class Send>
+    void update(const ModAmounts& wanted, double unmoved, Send&& send) SUPPLE_RT {
+        for (int k = 0; k < count_;) {
+            Amount& sent = amounts_[static_cast<std::size_t>(k)];
+            if (wanted.find(sent.param) || !send(sent.param, 0.0))
+                ++k;
+            else
+                sent = amounts_[static_cast<std::size_t>(--count_)];
+        }
+        for (int k = 0; k < wanted.count_; ++k) {
+            const Amount& want = wanted.amounts_[static_cast<std::size_t>(k)];
+            Amount* sent = find(want.param);
+            if ((sent ? sent->amount : unmoved) == want.amount) continue;
+            if ((!sent && count_ == kPluginMods) || !send(want.param, want.amount)) continue;
+            if (!sent) sent = &amounts_[static_cast<std::size_t>(count_++)];
+            *sent = want;
+        }
+    }
+    // The plug-in did not get what was sent last: all of it is sent again.
+    void resend() SUPPLE_RT {
+        for (Amount& a : amounts_) a.amount = kUnsent;
+    }
+    static constexpr double kUnsent = std::numeric_limits<double>::quiet_NaN();
+
+  private:
+    struct Amount {
+        std::uint32_t param = 0;
+        double amount = 0;
+    };
+    const Amount* find(std::uint32_t param) const SUPPLE_RT {
+        for (int k = 0; k < count_; ++k)
+            if (amounts_[static_cast<std::size_t>(k)].param == param)
+                return &amounts_[static_cast<std::size_t>(k)];
+        return nullptr;
+    }
+    Amount* find(std::uint32_t param) SUPPLE_RT {
+        return const_cast<Amount*>(std::as_const(*this).find(param));
+    }
+    std::array<Amount, kPluginMods> amounts_{};
+    int count_ = 0;
+};
+
 class PluginModule final : public rack::HostModule {
   public:
     void process(const rack::HostContext& ctx) SUPPLE_RT override;
@@ -67,42 +126,48 @@ class PluginModule final : public rack::HostModule {
         int key = -1;
         // Per voice (music-racks.md#play-a-voice-note-by-note): the note id of the sounding
         // note (-1: none, or a legacy keyed note), and what it was last sent:
-        // its tuning, its pressure and each slot's amount (NaN: unsent).
+        // its tuning, its pressure and its amounts.
         std::int32_t noteId = -1;
         double tuning = 0, pressure = 0;
         // This note was sent a pressure (so a skipped block resends it, and
         // its cable going sends 0).
         bool pressed = false;
-        struct Amount {
-            std::uint32_t param = 0;
-            double amount = 0;
-        };
-        std::array<Amount, kPluginMods> amounts{};
-        int amountCount = 0;
+        ModAmounts amounts{};
     };
+    // The module's jacks and its plug-in's stage, for one call.
+    struct Block {
+        const rack::HostContext& ctx;
+        Stage& stage;
+        const script::Input &left, &right, &pitch, &gate, &velocity, &pressure;
+        // A call starts on a point of the rack's grid at the same frames
+        // whatever the host's block size: where modulation is read.
+        bool onGrid;
+    };
+
+    void readAudio(const Block& b) SUPPLE_RT;
+    void writeAudio(const rack::HostContext& ctx) SUPPLE_RT;
+    static void writeSilence(const rack::HostContext& ctx) SUPPLE_RT;
+    bool available(const Stage& stage) const SUPPLE_RT;
+    void watchGates(const Block& b) SUPPLE_RT;
+    void startOver(const Block& b) SUPPLE_RT;
+    void adoptAddressing(const Block& b) SUPPLE_RT;
+    void playGates(const Block& b) SUPPLE_RT;
+    void strike(Voice& v, int c, int frame, const Block& b) SUPPLE_RT;
+    void release(Voice& v, int frame, Stage& stage) SUPPLE_RT;
+    void sendVoice(Voice& v, int c, int frame, const Block& b) SUPPLE_RT;
+    ModAmounts wanted(const Block& b, bool perNote, int frame, int c) const SUPPLE_RT;
+    void sendModulation(const Block& b) SUPPLE_RT;
+    bool run(const Block& b) SUPPLE_RT;
+    void settle(const Stage& stage) SUPPLE_RT;
+    void forget() SUPPLE_RT;
+
     std::array<Voice, rack::kChannels> voices_{};
     std::int32_t nextNoteId_ = 0;  // wraps below kPluginNoteIds
     // The addressing in force (music-racks.md#play-a-voice-note-by-note, "Switching while notes
-    // sound"): the per_voice knob is adopted at a grid point while no voice
-    // holds a key, or when the plug-in starts over, so a held note never
-    // changes how its pressure and modulation reach it.
+    // sound"): each voice's modulation, tuning and pressure by note id, or
+    // by key and for the plug-in as a whole.
     bool perVoice_ = false;
-    // Voice c's pressure (by key when not per voice; 0 once its cable goes)
-    // and, per voice, its tuning and per-note amounts, each sent at `time`
-    // when it changed from what the voice last heard; values read at
-    // `frame`. A full block keeps what it could not send for the next grid
-    // point.
-    void sendVoice(Voice& v, int c, std::uint32_t time, int frame, bool perVoice,
-                   const rack::Instance& in, const script::Input& pitch,
-                   const script::Input& pressure, Stage& st) SUPPLE_RT;
-    // The modulation last sent to the plug-in, by parameter: a parameter whose
-    // cables go is set back to 0 once.
-    struct Sent {
-        std::uint32_t param = 0;
-        double amount = 0;
-    };
-    std::array<Sent, kPluginMods> sent_{};
-    int sentCount_ = 0;
+    ModAmounts sent_;  // to the plug-in as a whole
     // The plug-in that heard the notes and modulation above, and its reset()
     // count: a replaced or reset plug-in has forgotten them.
     const host::Instance* heard_ = nullptr;
