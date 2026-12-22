@@ -24,7 +24,6 @@
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
 #include "supple/views/envelope_lane.h"
-#include "supple/views/modulation_words.h"
 #include "supple/views/object_name.h"
 #include "supple/views/track_layout.h"
 
@@ -33,8 +32,6 @@ namespace supple::gui {
 using namespace fx_detail;
 
 namespace {
-
-const cmd::Origin kUiOrigin{cmd::Origin::Type::Ui, "gui", {}};
 
 bool draggingSlider(const ui::Node& node) {
     if (const auto* slider = dynamic_cast<const ui::Slider*>(&node);
@@ -47,18 +44,26 @@ bool draggingSlider(const ui::Node& node) {
 
 }  // namespace
 
-FxWindow::FxWindow(engine::EngineApp& app, cmd::Dispatcher& dispatcher, ui::Root& mainRoot,
-                   FloatingPanel& panel, Hooks hooks, std::filesystem::path favouritesFile)
-    : app_(app),
-      dispatcher_(dispatcher),
+FxWindow::FxWindow(UiCommands& commands, ui::Root& mainRoot, FloatingPanel& panel, Hooks hooks,
+                   std::filesystem::path favouritesFile)
+    : main_(commands),
+      app_(commands.app()),
+      commands_(app_, commands.dispatcher(), notices_),
       panel_(panel),
       favouritesFile_(std::move(favouritesFile)),
       hooks_(std::move(hooks)),
-      mainBrowser_(std::make_unique<PluginBrowser>(app, dispatcher, mainRoot, favouritesFile_)),
-      sideBrowser_(std::make_unique<PluginBrowser>(app, dispatcher, mainRoot, favouritesFile_)),
-      watchers_(app),
-      pluginParams_(app),
-      followed_(app.head().fx) {}
+      mainBrowser_(
+          std::make_unique<PluginBrowser>(app_, commands.dispatcher(), mainRoot, favouritesFile_)),
+      sideBrowser_(
+          std::make_unique<PluginBrowser>(app_, commands.dispatcher(), mainRoot, favouritesFile_)),
+      watchers_(app_),
+      pluginParams_(app_),
+      followed_(app_.head().fx) {
+    notices_.onSay = notices_.onError = [this](const std::string& text) { setStatus(text); };
+    notices_.onLog = [this](const std::string& text) {
+        if (main_.notices().onLog) main_.notices().onLog(text);
+    };
+}
 
 bool FxWindow::shows(model::Id fx) const {
     const auto rows = rowOrder();
@@ -151,9 +156,9 @@ Status FxWindow::open(model::Id track) {
         return Error("track.unknown", "no track " + track.str(), "/track", "use track.list");
     SUPPLE_TRY(panel_.ensure());
     if (!browser_) {
-        browser_ = std::make_unique<PluginBrowser>(app_, dispatcher_, root(), favouritesFile_);
-        params_ = std::make_unique<ParamPanel>(app_, dispatcher_, root());
-        params_->onError = [this](const std::string& message) { setStatus(message); };
+        browser_ =
+            std::make_unique<PluginBrowser>(app_, commands_.dispatcher(), root(), favouritesFile_);
+        params_ = std::make_unique<ParamPanel>(commands_, root());
         params_->openLearn = hooks_.openLearn;
         params_->sourceItems = hooks_.sourceItems;
     }
@@ -276,21 +281,20 @@ Result<std::vector<model::Id>> FxWindow::addToSelection(const views::Selection& 
 // One undo step however many tracks it goes on.
 Status FxWindow::addFxTo(const std::vector<model::Id>& tracks, const std::string& pluginId) {
     std::optional<model::Id> shown;  // the new instance on the track the window shows
-    auto add = [&]() -> Result<json::Value> {
+    const auto add = [&]() -> Status {
         for (const model::Id& track : tracks) {
-            auto args = json::Value::object({{"track", track.str()}, {"plugin", pluginId}});
-            auto made = dispatcher_.execute({"fx.add", std::move(args), kUiOrigin});
-            if (!made) return made;
+            auto made = main_.tryRun(
+                "fx.add", json::Value::object({{"track", track.str()}, {"plugin", pluginId}}));
+            if (!made) return made.error();
             if (track == track_) shown = model::Id::parse(json::text(*made, "fx"));
         }
-        return json::Value::object();
+        return {};
     };
-    auto result = tracks.size() == 1 ? add() : dispatcher_.transact("Add FX", kUiOrigin, add);
-    if (!result) {
-        const std::string message = "fx.add: " + result.error().message;
-        if (page_) setStatus(message);
-        if (hooks_.onError) hooks_.onError(message);
-        return result.error();
+    const Status added = tracks.size() == 1 ? add() : main_.tryTransact("Add FX", add);
+    if (!added) {
+        if (page_) setStatus(added.error().message);
+        main_.notices().error(added.error(), "Add FX");
+        return added;
     }
     if (!page_ || take_ || std::ranges::find(tracks, track_) == tracks.end()) return {};
     if (shown) {
@@ -600,18 +604,10 @@ void FxWindow::stepEffect(int delta) {
 
 // --- edits ---------------------------------------------------------------------------
 
-void FxWindow::fail(const char* command, const Error& e) {
-    // A refusal changes nothing, so the head is the session it ran on; one
-    // that would loop a modulation is in the GUI's words (gui.md §2).
-    setStatus(views::modulationRefusalWords(app_.head(), command, e)
-                  .value_or(std::string(command) + ": " + e.message));
-}
-
 bool FxWindow::run(const char* command, json::Value args) {
     // The wet drag's edits share one undo step; gesture_ is empty between drags.
-    auto done =
-        dispatcher_.execute({command, std::move(args), {kUiOrigin.type, "gui", {}, gesture_}});
-    if (!done) fail(command, done.error());
+    auto done = commands_.tryRun(command, std::move(args), cmd::Origin::gui("gui", gesture_));
+    if (!done) notices_.error(done.error());
     return static_cast<bool>(done);
 }
 
@@ -620,38 +616,24 @@ void FxWindow::change(const char* command, json::Value args) {
 }
 
 void FxWindow::setEach(model::Id fx, const char* field, bool value) {
-    auto set = dispatcher_.transact(
-        std::string_view(field) == "bypass" ? "Bypass effects" : "Offline effects", kUiOrigin,
-        [&]() -> Result<json::Value> {
+    const char* label = std::string_view(field) == "bypass" ? "Bypass effects" : "Offline effects";
+    if (commands_.transact(label, [&]() -> Status {
             for (const model::Id& each : targets(fx))
-                SUPPLE_TRY(dispatcher_.execute(
-                    {"fx.set", json::Value::object({{"fx", each.str()}, {field, value}}),
-                     kUiOrigin}));
-            return json::Value::object();
-        });
-    if (!set) return fail("fx.set", set.error());
-    refresh();
+                SUPPLE_TRY(commands_.tryRun(
+                    "fx.set", json::Value::object({{"fx", each.str()}, {field, value}})));
+            return {};
+        }))
+        refresh();
 }
 
 void FxWindow::remove(model::Id fx) {
     const std::vector<model::Id> each = targets(fx);
-    const model::Session before = app_.head();  // names a route that goes with it
-    json::Value warnings = json::Value::object();
-    auto removed = dispatcher_.transact(
-        each.size() > 1 ? "Remove effects" : "Remove effect", kUiOrigin,
-        [&]() -> Result<json::Value> {
-            for (const model::Id& one : each) {
-                auto r = dispatcher_.execute(
-                    {"fx.remove", json::Value::object({{"fx", one.str()}}), kUiOrigin});
-                if (!r) return r;
-                views::collectWarnings(warnings, *r);
-            }
-            return json::Value::object();
-        });
-    if (!removed) return fail("fx.remove", removed.error());
-    refresh();
-    if (const auto note = views::modulationNote(before, "fx.remove", warnings); !note.empty())
-        setStatus(note);
+    if (commands_.transact(each.size() > 1 ? "Remove effects" : "Remove effect", [&]() -> Status {
+            for (const model::Id& one : each)
+                SUPPLE_TRY(commands_.tryRun("fx.remove", json::Value::object({{"fx", one.str()}})));
+            return {};
+        }))
+        refresh();
 }
 
 void FxWindow::restart(model::Id fx) {
@@ -702,8 +684,8 @@ void FxWindow::addFx(const std::string& pluginId, bool input) {
     else
         args["track"] = track_.str();
     if (input && !take_) args["chain"] = "input";
-    auto result = dispatcher_.execute({"fx.add", std::move(args), kUiOrigin});
-    if (!result) return fail("fx.add", result.error());
+    const auto result = commands_.run("fx.add", std::move(args));
+    if (!result) return;
     if (const auto added = model::Id::parse(json::text(*result, "fx"))) {
         selected_ = *added;
         picked_.clear();
@@ -746,12 +728,12 @@ void FxWindow::toggleSaveChain() {
 }
 
 bool FxWindow::saveChain(const std::string& name) {
-    auto saved = dispatcher_.execute(
-        {"fx.chain.save",
-         json::Value::object({{"track", track_.str()}, {"name", name}, {"chain", presetChain()}}),
-         kUiOrigin});
-    setStatus(saved ? "Saved " + name : saved.error().message);
-    return static_cast<bool>(saved);
+    if (!run("fx.chain.save",
+             json::Value::object(
+                 {{"track", track_.str()}, {"name", name}, {"chain", presetChain()}})))
+        return false;
+    setStatus("Saved " + name);
+    return true;
 }
 
 void FxWindow::promptSavePreset(model::Id fx) {
@@ -765,14 +747,14 @@ void FxWindow::promptSavePreset(model::Id fx) {
 bool FxWindow::savePreset(const std::string& name) {
     auto args = json::Value::object({{"fx", presetFx_.str()}, {"name", name}});
     if (!presetReplace_.empty() && presetReplace_ == name) args["replace"] = true;
-    auto saved = dispatcher_.execute({"fx.preset.save", std::move(args), kUiOrigin});
+    auto saved = commands_.tryRun("fx.preset.save", std::move(args));
     if (saved) {
         setStatus("Saved " + name);
     } else if (saved.error().code == "fx.preset_exists") {
         presetReplace_ = name;
         setStatus("“" + name + "” exists: Save again to replace it");
     } else {
-        setStatus(saved.error().message);
+        notices_.error(saved.error());
     }
     return static_cast<bool>(saved);
 }

@@ -27,8 +27,6 @@
 namespace supple::gui {
 namespace {
 
-const cmd::Origin kUiOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 // A parameter's row: a right-click anywhere on it (its controls pass
 // right-clicks on) opens the parameter menu.
 class ParamRow : public ui::Node {
@@ -88,16 +86,16 @@ struct ParamPanel::Travel {
     bool enabled = true, modulatable = false;
 };
 
-ParamPanel::ParamPanel(engine::EngineApp& app, cmd::Dispatcher& dispatcher, ui::Root& root)
-    : app_(app), dispatcher_(dispatcher), root_(root) {}
+ParamPanel::ParamPanel(UiCommands& commands, ui::Root& root)
+    : app_(commands.app()), commands_(commands), root_(root) {}
 
 Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
     fx_ = fx;
     gesture_.clear();
     modulatable_.clear();
-    live_ = liveModulation_.read(dispatcher_, app_);
-    auto described = dispatcher_.execute(
-        {"fx.describe", json::Value::object({{"fx", fx.str()}, {"full", true}}), kUiOrigin});
+    live_ = liveModulation_.read(commands_.dispatcher(), app_);
+    auto described =
+        commands_.tryRun("fx.describe", json::Value::object({{"fx", fx.str()}, {"full", true}}));
     if (!described) return std::move(described).error();
     readLearned();
     if (const json::Value* params = described->find("params"); params && params->isObject())
@@ -164,8 +162,7 @@ std::size_t ParamPanel::plainRows(ui::Node& parent, const json::Array& params) {
 std::size_t ParamPanel::semanticRows(ui::Node& parent, const json::Value& params) {
     // Current values: the effective patch's flat "params" member.
     json::Value values = json::Value::object();
-    if (auto got = dispatcher_.execute(
-            {"fx.patch.get", json::Value::object({{"fx", fx_.str()}}), kUiOrigin}))
+    if (auto got = commands_.tryRun("fx.patch.get", json::Value::object({{"fx", fx_.str()}})))
         if (const json::Value* patch = got->find("patch"))
             if (const json::Value* now = patch->find("params"); now && now->isObject())
                 values = *now;
@@ -307,7 +304,7 @@ std::optional<ui::ModulationView> ParamPanel::modulationView(const std::string& 
 
 void ParamPanel::tickLive() {
     if (modulatable_.empty()) return;
-    auto live = liveModulation_.read(dispatcher_, app_);
+    auto live = liveModulation_.read(commands_.dispatcher(), app_);
     if (live == live_) return;
     live_ = std::move(live);
     for (const std::string& key : modulatable_)
@@ -335,9 +332,8 @@ bool ParamPanel::edits(ui::Gesture g, const std::string& control) {
 }
 
 void ParamPanel::run(const char* command, json::Value args) {
-    auto done =
-        dispatcher_.execute({command, std::move(args), {kUiOrigin.type, "gui", {}, gesture_}});
-    if (!done && onError) onError(done.error().message);
+    auto done = commands_.tryRun(command, std::move(args), cmd::Origin::gui("gui", gesture_));
+    if (!done) commands_.notices().error(done.error());
 }
 
 void ParamPanel::setValue(const std::string& key, json::Value value) {
@@ -347,9 +343,9 @@ void ParamPanel::setValue(const std::string& key, json::Value value) {
 }
 
 void ParamPanel::showLane(const std::string& key, bool shown, double value) {
-    const auto set = setLaneShown(dispatcher_, app_.head(), {fx_, key}, shown,
+    const auto set = setLaneShown(commands_.dispatcher(), app_.head(), {fx_, key}, shown,
                                   json::Value::object({{"fx", fx_.str()}}), value);
-    if (!set && onError) onError(set.error().message);
+    if (!set) commands_.notices().error(set.error());
 }
 
 void ParamPanel::openMenu(const Param& param, ui::Point at) {
@@ -367,13 +363,11 @@ void ParamPanel::openMenu(const Param& param, ui::Point at) {
     std::optional<model::Id> owner = model::trackOfChainFx(s, fx_);
     if (!owner) owner = model::trackOfTakeFx(s, fx_);
     items.push_back(modulateItem(
-        root_, dispatcher_, [this] { return app_.head(); }, name,
+        root_, commands_.dispatcher(), [this] { return app_.head(); }, name,
         json::Value::object({{"fx", fx_.str()}, {"param", key}}), owner,
         param.writable && param.modulatable && !(owner && s.tracks.find(*owner)->freeze), anchor,
-        [this](const std::string& message) {
-            if (onError) onError(message);
-        }));
-    if (auto idle = inertItem(dispatcher_, s, target)) items.push_back(std::move(*idle));
+        [this](const std::string& message) { commands_.notices().error(message); }));
+    if (auto idle = inertItem(commands_.dispatcher(), s, target)) items.push_back(std::move(*idle));
     if (sourceItems)
         for (auto& item : sourceItems(target)) items.push_back(std::move(item));
     if (param.hasLane) {
@@ -389,8 +383,7 @@ void ParamPanel::openMenu(const Param& param, ui::Point at) {
 
 void ParamPanel::readLearned() {
     learned_.clear();
-    auto listed =
-        dispatcher_.execute({"fx.learn.list", json::Value::object({{"fx", fx_.str()}}), kUiOrigin});
+    auto listed = commands_.tryRun("fx.learn.list", json::Value::object({{"fx", fx_.str()}}));
     if (!listed) return;
     schema::DecodeOptions options;  // the list adds fx and control
     options.unknownMembers = schema::UnknownMembers::Ignore;

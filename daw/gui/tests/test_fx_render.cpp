@@ -117,7 +117,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         hooks.sourceItems = [this](const model::EnvTarget& target) {
             return gui::modRouteItems(*actions, app->head(), nullptr, target);
         };
-        fx = std::make_unique<gui::FxWindow>(*app, *dispatcher, *root, *panel, std::move(hooks),
+        fx = std::make_unique<gui::FxWindow>(*commands, *root, *panel, std::move(hooks),
                                              gui::Favourites::defaultFile(gui::test::slug()));
         preferences = std::make_unique<gui::PreferencesStore>(*app);
         render = std::make_unique<gui::RenderDialog>(*root, *commands, dialogs, *preferences);
@@ -1922,9 +1922,8 @@ TEST_CASE("replacing an FX plug-in closes its learn dialog, presets and unsent t
     hooks.openLearn = [&](gui::LearnRequest request) {
         gui::openLearnDialog(f.panel->root(), *f.actions, *f.app, std::move(request));
     };
-    f.fx =
-        std::make_unique<gui::FxWindow>(*f.app, *f.dispatcher, *f.root, *f.panel, std::move(hooks),
-                                        gui::Favourites::defaultFile(gui::test::slug()));
+    f.fx = std::make_unique<gui::FxWindow>(*f.commands, *f.root, *f.panel, std::move(hooks),
+                                           gui::Favourites::defaultFile(gui::test::slug()));
     const auto track = f.addTrack("Popups");
     const auto effect = f.addFx(track, "Sundew"), other = f.addFx(track, "Hickory");
     REQUIRE(f.fx->open(track));
@@ -2310,7 +2309,7 @@ TEST_CASE(
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     std::vector<model::Id> opened;
-    f.fx = std::make_unique<gui::FxWindow>(*f.app, *f.dispatcher, *f.root, *f.panel,
+    f.fx = std::make_unique<gui::FxWindow>(*f.commands, *f.root, *f.panel,
                                            gui::FxWindow::Hooks{[&](model::Id id) -> Status {
                                                opened.push_back(id);
                                                return {};
@@ -2422,15 +2421,14 @@ TEST_CASE("FX selection drops toggled and moved effects") {
 TEST_CASE("the FX window's MIDI button learns a controller for a parameter (fx.learn.set)") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
-    f.fx = std::make_unique<gui::FxWindow>(*f.app, *f.dispatcher, *f.root, *f.panel,
-                                           gui::FxWindow::Hooks{{},
-                                                                {},
-                                                                [&](gui::LearnRequest request) {
-                                                                    gui::openLearnDialog(
-                                                                        f.panel->root(), *f.actions,
-                                                                        *f.app, std::move(request));
-                                                                }},
-                                           gui::Favourites::defaultFile(gui::test::slug()));
+    f.fx = std::make_unique<gui::FxWindow>(
+        *f.commands, *f.root, *f.panel,
+        gui::FxWindow::Hooks{.openLearn =
+                                 [&](gui::LearnRequest request) {
+                                     gui::openLearnDialog(f.panel->root(), *f.actions, *f.app,
+                                                          std::move(request));
+                                 }},
+        gui::Favourites::defaultFile(gui::test::slug()));
     const model::Id track = f.addTrack("Keys");
     auto made = requireValue(
         f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
@@ -4418,9 +4416,8 @@ TEST_CASE("a disabled plug-in is marked in the FX chain, with Enable on its row"
     std::vector<model::Id> enabled;
     gui::FxWindow::Hooks hooks;
     hooks.enableFx = [&](model::Id fx) { enabled.push_back(fx); };
-    f.fx =
-        std::make_unique<gui::FxWindow>(*f.app, *f.dispatcher, *f.root, *f.panel, std::move(hooks),
-                                        gui::Favourites::defaultFile(gui::test::slug()));
+    f.fx = std::make_unique<gui::FxWindow>(*f.commands, *f.root, *f.panel, std::move(hooks),
+                                           gui::Favourites::defaultFile(gui::test::slug()));
     const model::Id track = f.addTrack("Guitar");
     REQUIRE(f.fx->open(track));
     f.click("fx.add");
@@ -4481,9 +4478,8 @@ TEST_CASE("a failed effect links to the report its bridge's death left") {
         FAIL_CHECK("cannot open a failed plug-in");
         return {};
     };
-    f.fx =
-        std::make_unique<gui::FxWindow>(*f.app, *f.dispatcher, *f.root, *f.panel, std::move(hooks),
-                                        gui::Favourites::defaultFile(gui::test::slug()));
+    f.fx = std::make_unique<gui::FxWindow>(*f.commands, *f.root, *f.panel, std::move(hooks),
+                                           gui::Favourites::defaultFile(gui::test::slug()));
     const model::Id track = f.addTrack("Guitar");
     REQUIRE(f.fx->open(track));
     f.click("fx.add");
@@ -5674,7 +5670,7 @@ TEST_CASE(
     if (!f.ok) return;
     std::vector<model::Id> opened;
     f.fx = std::make_unique<gui::FxWindow>(
-        *f.app, *f.dispatcher, *f.root, *f.panel,
+        *f.commands, *f.root, *f.panel,
         gui::FxWindow::Hooks{.openRack = [&](model::Id rack) { opened.push_back(rack); }},
         gui::Favourites::defaultFile(gui::test::slug()));
     json::Value made = f.exec("rack.add", R"({"name":"Lead"})");
@@ -5772,8 +5768,7 @@ TEST_CASE(
 TEST_CASE("a Rack device's refusals are in the GUI's words, never the engine's") {
     Fixture f;
     if (!f.ok) return;
-    f.fx = std::make_unique<gui::FxWindow>(*f.app, *f.dispatcher, *f.root, *f.panel,
-                                           gui::FxWindow::Hooks{},
+    f.fx = std::make_unique<gui::FxWindow>(*f.commands, *f.root, *f.panel, gui::FxWindow::Hooks{},
                                            gui::Favourites::defaultFile(gui::test::slug()));
     json::Value made = f.exec("rack.add", R"({"name":"Lead"})");
     const std::string rack = made["rack"].asString(), track = made["track"].asString();

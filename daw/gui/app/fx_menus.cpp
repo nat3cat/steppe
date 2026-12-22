@@ -16,8 +16,6 @@ using namespace fx_detail;
 
 namespace {
 
-const cmd::Origin kUiOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 // Channels are paired from 1: 1/2, 3/4 …
 using Pair = std::vector<int>;
 
@@ -174,8 +172,8 @@ void FxWindow::trackMenu() {
 
 void FxWindow::loadChainMenu(bool replace) {
     if (closed(chainMenuOpen_)) return;
-    auto listed = dispatcher_.execute({"fx.chain.list", json::Value::object(), kUiOrigin});
-    if (!listed) return setStatus(listed.error().message);
+    auto listed = commands_.run("fx.chain.list");
+    if (!listed) return;
     if ((*listed)["chains"].asArray().empty()) return setStatus("No saved chains yet");
     const std::string chain = presetChain();
     setStatus("Load into " + chain + " (Shift = replace)");
@@ -204,9 +202,8 @@ void FxWindow::loadChainMenu(bool replace) {
 
 void FxWindow::presetMenu(model::Id fx) {
     if (closed(presetMenuOpen_)) return;
-    auto listed =
-        dispatcher_.execute({"fx.preset.list", json::Value::object({{"fx", fx.str()}}), kUiOrigin});
-    if (!listed) return setStatus(listed.error().message);
+    auto listed = commands_.run("fx.preset.list", json::Value::object({{"fx", fx.str()}}));
+    if (!listed) return;
     PresetMenu::Hooks hooks;
     hooks.load = [this, fx](const std::string& name, const std::string& source) {
         if (!run("fx.preset.load",

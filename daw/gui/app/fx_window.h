@@ -29,6 +29,7 @@
 #include "supple/ui/list.h"
 #include "supple/ui/node.h"
 #include "supple/views/selection.h"
+#include "ui_commands.h"
 
 namespace supple::ui {
 class Root;
@@ -48,8 +49,6 @@ class FxWindow {
         // Open (or close, when open) a plugin's own editor (PluginWindows in the app);
         // errors are shown.
         std::function<Status(model::Id)> openEditor;
-        // A failure with no window open to show it (the browser's add).
-        std::function<void(const std::string&)> onError = {};
         // The MIDI learn dialog, for the parameter panel's "MIDI" buttons.
         std::function<void(LearnRequest)> openLearn = {};
         // The rack window on a rack (a channel's Rack device's Open).
@@ -66,8 +65,10 @@ class FxWindow {
         std::function<Status(model::Id)> editVoice = {};
     };
 
-    FxWindow(engine::EngineApp& app, cmd::Dispatcher& dispatcher, ui::Root& mainRoot,
-             FloatingPanel& panel, Hooks hooks, std::filesystem::path favouritesFile);
+    // `commands` is the app's: the main window's browsers add effects through
+    // it, and what they are refused shows in the main window's status line.
+    FxWindow(UiCommands& commands, ui::Root& mainRoot, FloatingPanel& panel, Hooks hooks,
+             std::filesystem::path favouritesFile);
     ~FxWindow();
 
     Status open(model::Id track);
@@ -202,7 +203,6 @@ class FxWindow {
     const Notes& notesOf(model::Id fx);
     bool disabledFx(model::Id fx) const;  // its plug-in is one this run has disabled
     // --- edits; a refusal goes to the status line
-    void fail(const char* command, const Error& e);
     bool run(const char* command, json::Value args);
     void change(const char* command, json::Value args);  // and shows it
     void setEach(model::Id fx, const char* field, bool value);
@@ -232,8 +232,10 @@ class FxWindow {
     // A menu its button toggles: true, and closed, when it was open.
     bool closed(bool& isOpen);
 
+    UiCommands& main_;
     engine::EngineApp& app_;
-    cmd::Dispatcher& dispatcher_;
+    Notices notices_;  // this window's own status line
+    UiCommands commands_;
     ui::Root& root() const { return panel_.root(); }
     FloatingPanel& panel_;
     std::filesystem::path favouritesFile_;

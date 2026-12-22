@@ -23,6 +23,7 @@
 #include "supple/engine/app.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/node.h"
+#include "ui_commands.h"
 
 namespace supple::ui {
 class Root;
@@ -32,7 +33,7 @@ namespace supple::gui {
 
 class ParamPanel {
   public:
-    ParamPanel(engine::EngineApp& app, cmd::Dispatcher& dispatcher, ui::Root& root);
+    ParamPanel(UiCommands& commands, ui::Root& root);
 
     // Builds the rows for `fx` under `parent` (a column). Returns how many
     // parameters are shown; an error is returned to display in the panel.
@@ -40,8 +41,6 @@ class ParamPanel {
     // The modulatable sliders' live values (telemetry, ADR-0096): call
     // each pass; redraws only when they move.
     void tickLive();
-    // Errors from edits (shown by the window).
-    std::function<void(const std::string&)> onError;
     // Opens the MIDI learn dialog (each row's "MIDI" button; unset: no button).
     std::function<void(LearnRequest)> openLearn;
     // "Show modulation source" and "Remove modulation" rows for a
@@ -73,7 +72,7 @@ class ParamPanel {
     void readLearned();
 
     engine::EngineApp& app_;
-    cmd::Dispatcher& dispatcher_;
+    UiCommands& commands_;
     ui::Root& root_;
     model::Id fx_;
     std::map<std::string, LearnChoice> learned_;  // by parameter, for the shown effect

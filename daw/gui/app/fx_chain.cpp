@@ -10,18 +10,13 @@
 #include "fx_chain_rows.h"
 #include "fx_window.h"
 #include "supple/views/envelope_lane.h"
-#include "supple/views/modulation_words.h"
 #include "supple/views/object_name.h"
 
 namespace supple::gui {
 
 using namespace fx_detail;
 
-namespace {
-
-const cmd::Origin kUiOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
-}  // namespace
+namespace {}  // namespace
 
 void FxWindow::buildChain(ui::Node& body) {
     if (take_) {  // a take has one chain, and no input chain
@@ -48,8 +43,8 @@ void FxWindow::buildRacks(ui::Node& body) {
         };
         hooks.exec = [this](const std::string& command, json::Value args,
                             const std::string& gesture) {
-            auto done = dispatcher_.execute(
-                {command, std::move(args), {kUiOrigin.type, "gui", {}, gesture}});
+            auto done =
+                commands_.tryRun(command, std::move(args), cmd::Origin::gui("gui", gesture));
             // In the GUI's words, never the engine's (a refusal changes
             // nothing, so the head is the session it ran on).
             if (!done) setStatus(racks::knobRefusalWords(app_.head(), command, done.error()));

@@ -211,10 +211,9 @@ Application::Application(Options given, MainWindow window,
       editors(*mainWindow.platform, *app, [this] { mainWindow.platform->wake(); }),
       help(root, actions, dialogs, later, help::ownExecutable(), app->diagnosticsDir()),
       favouritesFile(Favourites::defaultFile(product::kSlug)),
-      fx(*app, dispatcher, root, fxPanel,
+      fx(commands, root, fxPanel,
          FxWindow::Hooks{
              [this](model::Id id) { return editors.toggle(id); },
-             [this](const std::string& message) { notices.error(message); },
              [this](LearnRequest request) {
                  openLearnDialog(fxPanel.root(), actions, *app, std::move(request));
              },
