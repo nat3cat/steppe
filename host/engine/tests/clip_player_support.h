@@ -34,6 +34,8 @@ std::uint32_t launchesQueuedForTests(const Engine& e);
 // The next `attempts` prepareRatePlan attempts count as late; see
 // EngineTestAccess::lateAttempts.
 void lateAttemptsForTests(Engine& e, int attempts);
+// EngineTestAccess::planQueueFull.
+void planQueueFullForTests(Engine& e, bool full);
 // The newest prepared trajectory change's switch S, a stream frame
 // (INT64_MIN: none, or a seek).
 std::int64_t preparedSwitchForTests(const Engine& e);

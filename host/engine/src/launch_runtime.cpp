@@ -1748,7 +1748,7 @@ void Engine::markNoFrame() {
 }
 
 void Engine::placeForRelocation(std::uint64_t epoch, std::int64_t pos) {
-    // Stopped: the play start places them (seekToPlayStart).
+    // Stopped: the play start places them (preparePlay).
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     // A playrate plan: from the plan the seek prepared (placeRateLaunch).
     if (!shared_.xport.wantPlaying_.load(std::memory_order_acquire) || !plan) return;

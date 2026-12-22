@@ -108,3 +108,27 @@ TEST_CASE("late preparation attempts move a change's switch later; three end in 
         CHECK(firstDifference(sought, queuedRun(options, c.d, 3)) == -1);
     }
 }
+
+TEST_CASE("a play the engine cannot prepare fails, and so does the launch that asked for it") {
+    Project p;
+    twoTracks(p);
+    p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
+    AppLive live(p, kInCallback, 128, 48000);
+    live.backend.run(4);
+    planQueueFullForTests(*p.app->engine(), true);
+    const auto played = p.app->transport("play");
+    REQUIRE_FALSE(played);
+    CHECK(played.error().code == "playrate.busy");
+    const auto launched = p.bus->execute({"launch.clip", j(R"({"clip": "cl_2"})"), kOrigin});
+    REQUIRE_FALSE(launched);
+    CHECK(launched.error().code == "playrate.busy");
+    CHECK_FALSE(p.app->engine()->transport().playing);
+    // Once the queue has room, play works, and the clip launched while stopped
+    // starts there.
+    planQueueFullForTests(*p.app->engine(), false);
+    REQUIRE(p.app->transport("play"));
+    live.backend.run(8);
+    p.app->tick();
+    REQUIRE(p.app->engine()->launchLog().size() == 1);
+    CHECK(p.app->engine()->launchLog()[0].clip == id("cl_2"));
+}

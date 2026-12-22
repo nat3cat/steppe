@@ -49,6 +49,19 @@ struct EngineTestAccess {
     static unsigned liveDemand(const Engine& e) {
         return e.start_.liveWorkers_ ? e.start_.liveWorkers_->demand().level() : 0;
     }
+    // The queue of prepared playrate plans full, as when the device has stopped
+    // taking them (an in-callback engine between cycles; none may run until
+    // it is emptied again). Every load, locate and play is refused meanwhile.
+    static void planQueueFull(Engine& e, bool full) {
+        auto& queue = e.shared_.handoff.planHandoffs_;
+        detail::Plan* p = nullptr;
+        if (full)
+            while (queue.push(nullptr)) {
+            }
+        else
+            while (queue.pop(p)) {
+            }
+    }
     static std::size_t plans(const Engine& e) { return e.control_.plans_.size(); }
     static void secondCompile(Engine& e, void (*change)(detail::Plan&)) {
         e.control_.secondCompileForTests_ = change;

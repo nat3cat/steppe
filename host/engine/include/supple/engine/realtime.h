@@ -828,6 +828,10 @@ class Engine {
     // Patch-only FX edits load() applied to the instances without compiling
     // (ADR-0092).
     std::uint64_t patchEdits() const { return control().patchEdits_; }  // main thread
+    // Main thread: makes ready what play() needs. Under a playrate that is a
+    // plan prepared at the play position, which can fail; otherwise nothing.
+    // play() prepares by itself what was not, but can only warn of a failure.
+    Status preparePlay();
     void play();
     void pause();  // stops the transport; plugin state is reset (no hanging notes)
     void seek(double seconds);
@@ -1768,11 +1772,6 @@ class Engine {
     enum { kLaterGivenUp, kLaterPassed, kLaterNoFrame };
     static constexpr int kAgainFrame = 0, kAgainNoFrame = 1;
     void markNoFrame();
-    // Main thread, from play() and playCountIn(): under rate scheduling,
-    // the seek to the play position, unless transport.stop prepared it and
-    // it is not stale, then the stopped launches placed again (D1). False:
-    // the seek failed (a warning says why).
-    bool seekToPlayStart();
     struct LaunchClock;
     bool launchClock(LaunchClock& out) const;
     // Main thread: the capture (captureLaunches). `pending`: its start is

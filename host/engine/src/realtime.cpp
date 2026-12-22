@@ -893,6 +893,36 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
     if (plan->hardwareLead) start_.hardwareMidi_->ensureHistory();
     plan->rateBackendLatency += plan->hardwareLead;
     plan->rateDeviceMargin += plan->hardwareLead;
+    std::optional<double> recoverySeek;
+    plan->processErrors = &shared_.counters.processErrors_;
+    plan->rateEpochSeekSequence = shared_.xport.seekSeq_.load(std::memory_order_relaxed) +
+                                  (control().rateSeekTarget_ ? 1 : 0);
+    if (plan->rateEnabled) {
+        if ((start_.options_.anticipative ? shared_.handoff.ratePlanRequests_.free()
+                                          : shared_.handoff.planHandoffs_.free()) == 0)
+            return Error("playrate.busy", "too many changes are waiting for the audio device", {},
+                         "let playback catch up and try again; if the device has stopped, "
+                         "restart the engine");
+        auto prepared = prepareRatePlan(*plan);
+        if (!prepared && !control().rateSeekTarget_ &&
+            (prepared.error().code == "playrate.history" ||
+             prepared.error().code == "playrate.prepare_late")) {
+            // The model edit is valid. Reuse locate's off-callback priming
+            // and publish its epoch only once the new source state is ready.
+            recoverySeek = transport().seconds;
+            control().rateSeekTarget_ =
+                double(time::samplesAt(std::max(0., *recoverySeek), start_.config_.sampleRate));
+            plan->rateEpochSeekSequence =
+                shared_.xport.seekSeq_.load(std::memory_order_relaxed) + 1;
+            prepared = prepareRatePlan(*plan);
+            control().rateSeekTarget_.reset();
+        }
+        SUPPLE_TRY(prepared);
+    }
+
+    // Nothing below fails: from here the plan is the engine's newest, and what
+    // the engine says of itself (generation, latencies, warnings) is the plan's.
+    plan->generation = ++control().publishedGen_;
     control().midiSettingsDirty_ = false;
     control().outputLatency_ = static_cast<std::uint32_t>(plan->outputLatency);
     // Audio is heard after the plan's latency and the hardware MIDI lead,
@@ -934,33 +964,7 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
         for (std::size_t i : p.liveNodes)
             if (p.nodes[i].meterSlot != MeterBank::kNoSlot) p.liveMeterNodes.push_back(i);
     }
-    std::optional<double> recoverySeek;
-    plan->generation = ++control().publishedGen_;
-    plan->processErrors = &shared_.counters.processErrors_;
-    plan->rateEpochSeekSequence = shared_.xport.seekSeq_.load(std::memory_order_relaxed) +
-                                  (control().rateSeekTarget_ ? 1 : 0);
     if (plan->rateEnabled) {
-        {
-            if ((start_.options_.anticipative ? shared_.handoff.ratePlanRequests_.free()
-                                              : shared_.handoff.planHandoffs_.free()) == 0)
-                return Error("playrate.busy", "the prepared-plan queue is full", {},
-                             "let audio consume pending edits before retrying");
-            auto prepared = prepareRatePlan(*plan);
-            if (!prepared && !control().rateSeekTarget_ &&
-                (prepared.error().code == "playrate.history" ||
-                 prepared.error().code == "playrate.prepare_late")) {
-                // The model edit is valid. Reuse locate's off-callback priming
-                // and publish its epoch only once the new source state is ready.
-                recoverySeek = transport().seconds;
-                control().rateSeekTarget_ =
-                    double(time::samplesAt(std::max(0., *recoverySeek), start_.config_.sampleRate));
-                plan->rateEpochSeekSequence =
-                    shared_.xport.seekSeq_.load(std::memory_order_relaxed) + 1;
-                prepared = prepareRatePlan(*plan);
-                control().rateSeekTarget_.reset();
-            }
-            SUPPLE_TRY(prepared);
-        }
         if (plan->rateSafeDevice != INT64_MIN) {
             shared_.rate.rateSafeStream_.store(
                 plan->handAt + plan->rateSafeDevice - plan->rateHandDevice,
@@ -1052,7 +1056,7 @@ void Engine::writeTransport(F&& change) {
     });
 }
 
-bool Engine::seekToPlayStart() {
+Status Engine::preparePlay() {
     const auto* prepared = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     const bool preparedSeek =
         !control().preparedSeekStale_ && prepared && prepared->rateSeekSequence != 0 &&
@@ -1061,13 +1065,8 @@ bool Engine::seekToPlayStart() {
         prepared->rateSeekSequence == shared_.xport.seekSeq_.load(std::memory_order_acquire);
     if (shared_.xport.wantPlaying_.load(std::memory_order_acquire) ||
         !shared_.rate.rateScheduling_.load(std::memory_order_acquire) || preparedSeek)
-        return true;
-    auto ready = prepareSeek(transport().seconds);
-    if (!ready) {
-        control().warnings_.push_back(ready.error().toString());
-        notifyMain();
-        return false;
-    }
+        return {};
+    SUPPLE_TRY(prepareSeek(transport().seconds));
     // The seek begins a new epoch at the play position: the launches placed
     // while stopped, for the play start, are placed there again before the
     // transport runs (else service would place them once it runs, on the
@@ -1077,13 +1076,17 @@ bool Engine::seekToPlayStart() {
     takeBackUnheard();  // what the stop left unheard is placed there too
     placeLaunchesAgain();
     control().playStart_.reset();
-    return true;
+    return {};
 }
 
 void Engine::play() { startPlay(nullptr); }
 
 void Engine::startPlay(const CountRequest* count) {
-    if (!seekToPlayStart()) return;
+    if (const auto ready = preparePlay(); !ready) {
+        control().warnings_.push_back(ready.error().toString());
+        notifyMain();
+        return;
+    }
     placeCapture();  // a capture armed while stopped begins at the play position
     // The play request, with its count, as one transport write in the epoch
     // it plays: the executors take neither without the other.

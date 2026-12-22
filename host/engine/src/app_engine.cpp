@@ -1038,6 +1038,7 @@ Result<TransportInfo> EngineApp::transport(std::string_view action, std::optiona
     } else if (action == "play") {
         // Already playing: the write pass and the point stop returns to stay.
         if (!engine_->playRequested()) {
+            SUPPLE_TRY(engine_->preparePlay());
             playStart_ = engine_->transport().seconds;
             beginAutomationPass(playStart_);
             startPlaying(metronome_.countInPlayback ? metronome_.countInBars : 0);
@@ -1046,7 +1047,9 @@ Result<TransportInfo> EngineApp::transport(std::string_view action, std::optiona
         const double stopSeconds = engine_->transport().seconds;
         const bool wasPlaying = engine_->transport().playing;
         engine_->pause();
-        if (action == "stop") SUPPLE_TRY(engine_->prepareSeek(playStart_));
+        // A position that cannot be restored is reported once the take and the
+        // automation pass are safe.
+        const Status moved = action == "stop" ? engine_->prepareSeek(playStart_) : okStatus();
         if (engine_->recording()) {
             auto takes = engine_->stopRecording();
             if (!takes) return std::move(takes).error();  // record.busy: still recording
@@ -1065,6 +1068,7 @@ Result<TransportInfo> EngineApp::transport(std::string_view action, std::optiona
         }
         if (wasPlaying) SUPPLE_TRY(finishAutomationPass(stopSeconds));
         updateWriteHolds();  // the pass is over: its curves play again
+        if (!moved) return moved.error();
     } else if (action == "seek") {
         SUPPLE_TRY(engine_->prepareSeek(seconds.value_or(0.0)));
         if (!engine_->transport().playing) playStart_ = seconds.value_or(0.0);

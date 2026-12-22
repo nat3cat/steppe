@@ -48,6 +48,7 @@
 #include "bridge_patience.h"
 #include "command_validation.h"
 #include "engine_fixture.h"
+#include "engine_test_access.h"
 #include "history_sequence.h"
 #include "recording.h"
 #include "render_commands.h"
@@ -1588,6 +1589,26 @@ TEST_CASE_FIXTURE(AppRig, "two armed tracks with one name record to two files (r
         CHECK(audio.channels[0][500] == value);  // each file holds its own input
         CHECK(fs::exists(fs::path(file).replace_extension(".rec.json")));
     }
+}
+
+TEST_CASE_FIXTURE(AppRig, "a stop that cannot move the position back still keeps the take") {
+    run("track.add", R"({"name": "Vocal"})");
+    run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+    run("transport.playrate.set", R"({"rate": 2})");
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 1},
+                             {.anticipative = false}));
+    run("transport.playrate.set", R"({"rate": 1})");  // recording needs it; plans stay prepared
+    backend.run(4);
+    run("transport.record");
+    backend.run(40);
+    EngineTestAccess::planQueueFull(*app->engine(), true);
+    const auto stopped = d.execute({"transport.stop", j("{}"), kTest});
+    REQUIRE_FALSE(stopped);
+    CHECK(stopped.error().code == "playrate.busy");
+    CHECK_FALSE(app->engine()->recording());
+    CHECK(app->head().items.size() == 1);
+    app->stopEngine();
 }
 
 TEST_CASE_FIXTURE(AppRig, "recovery touches only files in rec/, once each (review round 8)") {

@@ -3,6 +3,7 @@
 // Real time equals offline when arming under a master playrate.
 #include <doctest/doctest.h>
 
+#include "engine_test_access.h"
 #include "realtime_support.h"
 
 // With another track already armed the live region exists, so a strip armed
@@ -209,4 +210,42 @@ TEST_CASE("arming while the playrate changes: exact" * doctest::description("rt"
                     during = std::max(during, std::fabs(double(armed[i])));
                 CHECK(during > 0.05);
             }
+}
+
+TEST_CASE("a playrate plan the engine refuses leaves what it says of the playing plan" *
+          doctest::description("rt")) {
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 256});
+    const auto session =
+        heldNoteSession(false, model::Monitor::Off, "com.suppleaudio.test.sine", 1.25);
+    REQUIRE(engine.load(session));
+    backend.run(4);
+    EngineTestAccess::planQueueFull(engine, true);
+
+    // The refused edit adds a latent plug-in and an output the device lacks.
+    model::EditTxn t(session, session.version + 1);
+    model::FxInstance delay;
+    delay.plugin.id = "com.suppleaudio.test.gain";
+    delay.patch = json::parse(R"({"schema":"supple.test-gain-patch/1.0",
+                                  "params":{"latency":"short"}})")
+                      .value();
+    const Id fx = t.create(delay);
+    for (const auto& e : session.tracks)
+        if (e.value->name == "Keys")
+            t.modify<model::Track>(e.id, [&](model::Track& x) { x.chain.push_back(fx); });
+    t.modify<model::Track>(kMaster, [&](model::Track& m) { m.hwOutput = std::vector{8}; });
+    const auto generation = engine.planGeneration();
+    const auto latency = engine.outputLatency();
+    const auto warnings = engine.warnings();
+    const auto refused = engine.load(t.commit().value());
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().code == "playrate.busy");
+    CHECK(engine.planGeneration() == generation);
+    CHECK(engine.outputLatency() == latency);
+    CHECK(engine.warnings() == warnings);
+
+    // The engine names the plan that plays, so what only older plans used can go.
+    CHECK(EngineTestAccess::exec(engine, Executor::Callback).plan_->generation ==
+          engine.planGeneration());
+    EngineTestAccess::planQueueFull(engine, false);
 }
