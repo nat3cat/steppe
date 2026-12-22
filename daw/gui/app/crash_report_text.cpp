@@ -338,40 +338,16 @@ ReportPage describeReport(const json::Value& report, const std::string& saved) {
             const std::string origin = str(p, "origin");
             if (!origin.empty() && origin != "foreign") line += " · " + origin;
             const std::string mode = str(p, "mode");
-            if (mode == "bridged") line += " · in a separate process";
+            if (mode == "bridged") {
+                // Its number tells which plug-ins shared one.
+                const auto process = num(p, "bridge");
+                line += process > 0 ? " · in separate process " + std::to_string(process)
+                                    : std::string(" · in a separate process");
+            }
             if (!str(p, "state").empty()) line += " · " + str(p, "state");
             if (const auto* b = get(p, "build"))
                 if (!str(*b, "id").empty()) line += " · build " + shortId(str(*b, "id"));
             if (named == &p) line += " · named by the report";
-            s.lines.push_back(std::move(line));
-        }
-        page.sections.push_back(std::move(s));
-    }
-
-    if (const auto* bridges = list(report, "bridges"); bridges && !bridges->empty()) {
-        ReportSection s;
-        s.id = "bridges";
-        s.title = "Separate processes";
-        s.count = bridges->size();
-        s.note = "Processes that ran plug-ins away from the program.";
-        for (const auto& b : *bridges) {
-            std::string line = "Process " + std::to_string(num(b, "id"));
-            if (const auto* ended = get(b, "ended")) {
-                const std::string how = str(*ended, "how");
-                line += " · ended" + (how.empty() ? std::string() : " by a " + how) + " (status " +
-                        std::to_string(num(*ended, "code")) + ")";
-            } else {
-                line += " · still running";
-            }
-            if (const auto* instances = list(b, "instances"); instances && !instances->empty()) {
-                std::string names;
-                for (const auto& i : *instances) {
-                    const auto* p = i.isInt() ? pluginById(report, i.asInt()) : nullptr;
-                    names += (names.empty() ? "" : ", ") +
-                             (p && !str(*p, "name").empty() ? str(*p, "name") : "(unnamed)");
-                }
-                line += " · " + names;
-            }
             s.lines.push_back(std::move(line));
         }
         page.sections.push_back(std::move(s));
@@ -458,8 +434,6 @@ ReportPage describeReport(const json::Value& report, const std::string& saved) {
                 {"cells", "plug-in activity that could not be tied to a thread"},
                 {"messages", "messages from the program that were lost"},
                 {"untracked", "plug-in instances that were never tracked"},
-                {"bridges", "separate processes left out beyond the last 256"},
-                {"bridge_reports", "separate-process stops without a report of their own"},
             };
             for (const auto& [key, value] : dropped->asObject()) {
                 if (!value.isInt() || value.asInt() == 0) continue;

@@ -204,15 +204,15 @@ TEST_CASE("crash report text: causes in words, and a report read as far as it ca
     CHECK(page.plugin.empty());
     CHECK(page.text().find("Nothing is noted as missing.") != std::string::npos);
     // A bridge's death says the app kept running, and names the plug-in that was in it.
-    const auto bridge = requireValue(json::parse(
-        R"({"kind":"bridge_exit","platform":"linux","role":"gui","code":11,"cause":0,)"
-        R"("bridge":1,"plugins":[{"id":0,"name":"Canary Verb","vendor":"Acme","bridge":1}],)"
-        R"("bridges":[{"id":1,"state":"ended","ended":{"how":"signal","code":11},"instances":[0]}],)"
-        R"("attribution":{"confidence":"bridge_exit","plugin":0}})"));
+    const auto bridge = requireValue(
+        json::parse(R"({"kind":"bridge_exit","platform":"linux","role":"gui","code":11,"cause":0,)"
+                    R"("plugins":[{"id":0,"kind":"clap","name":"Canary Verb","vendor":"Acme",)"
+                    R"("mode":"bridged","bridge":2}],)"
+                    R"("attribution":{"confidence":"bridge_exit","plugin":0}})"));
     const auto died = gui::describeReport(bridge, "1 Jan 2030, 09:00");
     CHECK(died.headline.find("Canary Verb by Acme was running in a separate process") == 0);
     CHECK(died.text().find("kept running") != std::string::npos);
-    CHECK(died.text().find("Process 1 · ended by a signal (status 11) · Canary Verb") !=
+    CHECK(died.text().find("Canary Verb by Acme · CLAP · in separate process 2") !=
           std::string::npos);
     // A bridge that wrote its own account says so, and does not claim more than that.
     const auto own = [](const char* level, const char* plugin) {
@@ -226,8 +226,7 @@ TEST_CASE("crash report text: causes in words, and a report read as far as it ca
                         R"("reason":"not_collected","frames":[]}],)"
                         R"("plugins":[{"id":0,"name":"Canary Verb","vendor":"Acme","bridge":1,)"
                         R"("build":{"format":"elf","id":"aabb"}}],)"
-                        R"("bridges":[{"id":1,"state":"ended","ended":{"how":"signal","code":11},)"
-                        R"("instances":[0]}],"attribution":{"confidence":")") +
+                        R"("attribution":{"confidence":")") +
             level + R"(","plugin":)" + plugin + "}}");
     };
     const auto image = requireValue(own("fault_in_image", "0"));

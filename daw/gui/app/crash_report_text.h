@@ -14,7 +14,7 @@
 namespace supple::gui {
 
 struct ReportSection {
-    std::string id;         // "plugins", "bridges", "threads", "commands", "limits"
+    std::string id;         // "plugins", "threads", "commands", "limits"
     std::string title;      // "Plug-ins"
     std::size_t count = 0;  // shown after the title: "Plug-ins (3)"
     std::string note;       // one plain sentence of what the lines are; may be empty

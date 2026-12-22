@@ -1975,8 +1975,8 @@ named, "It names no plug-in"), and the threads' note adds that the process wrote
 that stopped; the headline names the plug-in as for any report of that kind. The technical detail is below, every
 section folded: a heading with the title in bold over a `rule`, its count quiet after it and Show or Hide at
 the right (the whole row takes the click), and a body that starts at the heading's left edge, with the data (plug-ins,
-frames, commands) in the mono face and full `ink` on an inset in the `well` colour, and the explanations as `caption` lines: the plug-ins the program had loaded (by their own names;
-a frame in a plug-in's file is named by the plug-in), the separate processes (`bridges`), the
+frames, commands) in the mono face and full `ink` on an inset in the `well` colour, and the explanations as `caption` lines: the plug-ins the program had loaded (by their own names, one
+in a separate process with that process's number; a frame in a plug-in's file is named by the plug-in), the
 threads by role with module-relative frames (no function names), the recent commands (names and
 origin only, "running" for one that had not finished) and what is missing: every line of the
 report's `unavailable` and every `dropped` counter that is not zero. A report that lacks a section
