@@ -418,6 +418,18 @@ void AudioDeviceDialog::build() {
     refresh();
 }
 
+bool AudioDeviceDialog::midiDevicesChanged() const {
+    return app_.backend() && app_.backend()->status().midiDevicesChanged;
+}
+
+void AudioDeviceDialog::tick() {
+    const bool said = std::exchange(saidMidiChanged_, midiDevicesChanged());
+    if (saidMidiChanged_ && !said)
+        commands_.notices().say(
+            "MIDI devices changed. Restart audio to use them (Edit > Audio device…).");
+    refresh();
+}
+
 std::string AudioDeviceDialog::statusText() const {
     std::string text;
     if (app_.backend()) {
@@ -434,7 +446,10 @@ std::string AudioDeviceDialog::statusText() const {
             status.sampleRate > 0 ? 1000.0 * double(status.deviceLatency) / status.sampleRate : 0.0,
             kNoBreak);
         text = line;
-        if (status.restartNeeded) text += " The device changed or went away. Restart audio.";
+        if (status.restartNeeded)
+            text += " The device changed or went away. Restart audio.";
+        else if (midiDevicesChanged())
+            text += " MIDI devices changed. Restart audio to use them.";
         if (!lastError_.empty()) text += " " + lastError_;
         if (!status.restartNeeded && lastError_.empty()) {
             const auto& d = status.deadline;

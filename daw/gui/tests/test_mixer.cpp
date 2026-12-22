@@ -3053,7 +3053,7 @@ TEST_CASE("audio device: Refresh stops the engine, lists the devices again and s
     REQUIRE(f.dispatcher->execute({"transport.play", json::Value::object(), test}));
     REQUIRE(f.app->launchCapturing());
     CHECK_FALSE(audio.recording());
-    audio.refresh();
+    audio.tick();
     CHECK_FALSE(f.node("audio.refresh")->enabled);
     CHECK(f.node("audio.refresh")->hint.name.find("launcher captures") != std::string::npos);
     calls.clear();
@@ -3070,16 +3070,61 @@ TEST_CASE("audio device: Refresh stops the engine, lists the devices again and s
     REQUIRE_FALSE(f.app->launchCapturing());
     bool kept = true;  // as the app's hook says while the toggle is armed
     audio.captureHeld = [&] { return kept; };
-    audio.refresh();
+    audio.tick();
     CHECK_FALSE(f.node("audio.refresh")->enabled);
     CHECK(audio.rescan().error().code == "audio.capture");
     kept = false;
-    audio.refresh();
+    audio.tick();
     CHECK(f.node("audio.refresh")->enabled);
     calls.clear();
     REQUIRE(audio.rescan());
     CHECK(calls.front() == "stop");
     CHECK(calls.back() == "start");
+}
+
+TEST_CASE("audio device: MIDI devices that changed are said once, with what to do") {
+    struct Backend : engine::DummyBackend {
+        using DummyBackend::DummyBackend;
+        bool changed = false;
+        engine::BackendStatus status() const override {
+            engine::BackendStatus out = DummyBackend::status();
+            out.midiDevicesChanged = changed;
+            return out;
+        }
+    };
+    Fixture f;
+    if (!f.ok) return;
+    std::vector<std::string> said;
+    f.notices.onSay = [&](const std::string& text) { said.push_back(text); };
+    gui::AudioDeviceSettings settings;
+    settings.backend = "dummy";
+    gui::AudioDeviceDialog audio(*f.root, *f.commands, settings, {});
+    audio.tick();
+    CHECK(said.empty());  // stopped
+    Backend backend({.mode = engine::DummyBackend::Mode::Manual});
+    const engine::BackendConfig config{.sampleRate = 48000, .blockSize = 256};
+    gui::test::EngineStop stop{*f.app};
+    REQUIRE(f.app->startEngine(backend, config, {.anticipative = false}));
+    audio.tick();
+    CHECK(said.empty());
+    backend.changed = true;
+    audio.tick();
+    audio.tick();
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].find("Restart audio to use them") != std::string::npos);
+    audio.open();
+    f.root->frame(false);
+    std::string status;
+    for (int i = 0; i < 3; ++i)
+        status += f.node("audio.status." + std::to_string(i))->valueText() + " ";
+    CHECK(status.find("MIDI devices changed.") != std::string::npos);
+    f.root->closePopups();
+    // A run that started with them says nothing; the next change is said.
+    backend.changed = false;
+    audio.tick();
+    backend.changed = true;
+    audio.tick();
+    CHECK(said.size() == 2);
 }
 
 TEST_CASE("audio device: the dialog saves each choice and restarts the engine with it") {

@@ -637,7 +637,7 @@ void Application::joinLoop() {
     loop.add({[this](const Pass&) { audioEdit.poll(); }});
     loop.add({[this](const Pass&) {  // the dialogs that show the engine or the session
         if (preferencesDialog.isOpen()) preferencesDialog.refresh();
-        if (audioDevice.isOpen()) audioDevice.refresh();
+        audioDevice.tick();
         if (timecode.isOpen()) timecode.refresh();
         sync.refresh();
     }});

@@ -5238,7 +5238,10 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   explains what the choices mean on that system. Status lines read
   `EngineApp::deviceReadout()` to show the running backend, rate, block, device
   period and output latency, a needed restart ("The device changed or went away.
-  Restart audio."), or why audio is stopped. While running cleanly, the status
+  Restart audio."), or why audio is stopped. MIDI devices plugged in or taken out
+  while audio runs are used from its next start (`midi_devices_changed`): the
+  status line says so once a run ("MIDI devices changed. Restart audio to use
+  them (Edit > Audio device…)."), and the dialog's status as long as it holds. While running cleanly, the status
   appends `Callback load (99th percentile)` since engine start, either
   "pending." before any quantum runs or the rounded percentage of buffer time
   (saturating at "200% or more") and the count of callbacks over budget. Both

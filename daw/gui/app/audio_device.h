@@ -61,7 +61,10 @@ class AudioDeviceDialog {
     // Why Refresh is off now ("" when it is not): recording or a capture.
     std::string refreshBlocked() const;
     bool isOpen() const;
-    void refresh();  // open dialog only; also called by the GUI tick
+    // The app's frame pass: an open dialog follows the engine. MIDI devices
+    // plugged in or taken out while audio runs are not used until it starts
+    // again: said once in the status line, and by the dialog.
+    void tick();
     const AudioDeviceSettings& settings() const { return settings_; }
     // One line for Preferences: the backend and device, rate and buffer.
     std::string summary() const;
@@ -93,6 +96,8 @@ class AudioDeviceDialog {
     void addRow(ui::Node& form, const std::string& id, const std::string& label,
                 const std::string& shown, std::function<Choices()> choices);
     void build();
+    void refresh();  // an open dialog's live parts
+    bool midiDevicesChanged() const;
     std::string statusText() const;
     void listDevices();
     std::string host() const;
@@ -109,6 +114,7 @@ class AudioDeviceDialog {
     std::string enumerateError_, lastError_;
     bool wanted_ = false;               // a start was asked for: changes restart the engine
     bool startedWithFallback_ = false;  // the last start(): Refresh starts the same way
+    bool saidMidiChanged_ = false;      // on this run of the engine
     // The output and input rows' suffixes after a failed start ("(not
     // found)", "(no inputs)"), from the error's code and path.
     std::pair<std::string, std::string> marks_;
