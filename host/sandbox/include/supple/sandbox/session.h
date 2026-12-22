@@ -116,7 +116,8 @@ class Session {
     // The scanned catalogue (scanned on first use).
     Result<std::span<const host::PluginInfo>> plugins(host::Rescan rescan = host::Rescan::No);
     const host::ScanReport& pluginScanReport() const { return scanReport_; }
-    // Resolves a plugin id (exact, then case-insensitive) or a .clap path.
+    // Resolves a plugin id (exact, then case-insensitive) or the path of a CLAP
+    // or VST3.
     // Error "sandbox.unknown_plugin" with the closest ids in the hint.
     Result<host::PluginInfo> findPlugin(std::string_view idOrPath);
 
@@ -236,6 +237,8 @@ class Session {
     explicit Session(SessionOptions options);
     Result<Loaded*> loaded(std::string_view id);
     const Loaded* findLoaded(std::string_view id) const;
+    // A new instance under `id`, with what the session keeps beside it.
+    Result<std::unique_ptr<Loaded>> makeLoaded(std::string id, const host::PluginInfo& info) const;
     Result<Loaded*> semantic(std::string_view id);
     std::string candidates() const;
 

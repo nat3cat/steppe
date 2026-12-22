@@ -440,7 +440,9 @@ Audio source references are render IDs only when they are `rd_` followed by
 one or more decimal digits. Other strings name audio files, including names
 such as `rd_reference.wav`.
 
-Work dir: `$XDG_CACHE_HOME/<slug>/sandbox/<session-id>/` (or `--workdir`).
+Work dir: `$XDG_CACHE_HOME/<slug>/sandbox/<session-id>/` (or `--workdir`). Starting
+without `--workdir` removes the default folders nothing was written in for 30 days,
+except those holding saved presets.
 The command log is `commands.ndjson` in it.
 
 ## 3. Rendering

@@ -43,7 +43,6 @@ class SandboxHost : public cmd::Host {
     // exists, then script.run works and scripts receive bus events.
     void attachCommands(cmd::Dispatcher& dispatcher);
     lua::Runtime* scripting() { return scripts_.get(); }
-    const std::vector<cmd::LogRecord>& records() const { return records_; }
     std::vector<std::pair<std::string, json::Value>> takeEvents();
     // The servers' periodic service (every 100 ms on the model thread).
     void tick() { session_->tick(); }
@@ -67,7 +66,6 @@ class SandboxHost : public cmd::Host {
     std::unique_ptr<Session> session_;
     std::filesystem::path commandLog_;
     ExamplePlugins examples_;
-    std::vector<cmd::LogRecord> records_;
     std::vector<std::pair<std::string, json::Value>> events_;
     std::unique_ptr<lua::Runtime> scripts_;
     std::uint64_t nextTxn_ = 1, openTxn_ = 0;

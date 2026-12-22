@@ -15,6 +15,7 @@
 #include <supple/base/files.h>
 #include <supple/base/paths.h>
 #include <supple/sandbox/session.h>
+#include <supple/sandbox/workdir.h>
 
 using namespace supple;
 using namespace supple::sandbox;
@@ -136,6 +137,13 @@ TEST_CASE("plugins: catalogue, lookup by id, case-insensitive id and path") {
     auto byPath = s->findPlugin(kFixture.string());
     REQUIRE(!byPath);  // the fixture binary holds multiple plugins
     CHECK(byPath.error().code == "sandbox.ambiguous_plugin");
+    for (const char* path : {"missing.clap", "missing.vst3", "plugins/missing"}) {
+        CAPTURE(path);
+        CHECK(requireError(s->findPlugin(path)).message.starts_with("no such file: "));
+    }
+#if defined(_WIN32)
+    CHECK(requireError(s->findPlugin("plugins\\missing")).message.starts_with("no such file: "));
+#endif
 }
 
 TEST_CASE("chain: instruments first, effects after, errors name the fix") {
@@ -587,6 +595,35 @@ TEST_CASE("invocation savepoints restore changes without closing the enclosing t
     REQUIRE((checkpoint)());
     CHECK(session->inTransaction());
     CHECK(session->chain() == std::vector<std::string>{original, added});
+    for (const auto& id : {original, added}) {  // parameters readable, made again or not
+        CAPTURE(id);
+        CHECK(requireValue(session->paramGet(id, {})).size() > 0);
+    }
     REQUIRE(session->rollback());
     CHECK(session->chain() == std::vector<std::string>{original});
+}
+
+TEST_CASE("default work folders unused for a month are removed, and nothing else") {
+    TempDir dir("old-workdirs");
+    const auto old = fs::file_time_type::clock::now() - std::chrono::hours(24 * 40);
+    const auto make = [&](const char* name) {
+        const auto folder = dir.path / name;
+        fs::create_directories(folder / "renders");
+        REQUIRE(writeFileAtomic(folder / "commands.ndjson", "{}\n"));
+        for (const auto& path : {folder / "commands.ndjson", folder / "renders", folder})
+            fs::last_write_time(path, old);
+        return folder;
+    };
+    const auto unused = make("1700000000-41"), used = make("1700000000-42"),
+               presets = make("1700000000-43"), named = make("my-session"),
+               other = make("1700000000");
+    REQUIRE(fs::create_directories(presets / "presets"));
+    REQUIRE(writeFileAtomic(presets / "presets" / "warm.json", "{}"));
+    fs::last_write_time(presets, old);
+    fs::last_write_time(used / "commands.ndjson", fs::file_time_type::clock::now());
+    removeOldWorkdirs(dir.path, std::chrono::hours(24 * 30));
+    CHECK_FALSE(fs::exists(unused));
+    for (const auto& kept : {used, presets, named, other})
+        CHECK(fs::exists(kept / "commands.ndjson"));
+    removeOldWorkdirs(dir.path / "missing", std::chrono::hours(1));
 }

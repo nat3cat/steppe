@@ -14,13 +14,6 @@
 //       Serve MCP over stdio against a live in-process sandbox session.
 //   <slug>-sandbox serve [--workdir DIR] [--plugin-path P]... [--instance NAME] [--socket PATH]
 //       Serve the command bus on a Unix socket from the model thread.
-#if defined(_WIN32)
-#include <process.h>
-#define getpid _getpid
-#else
-#include <unistd.h>
-#endif
-
 #include <supple/base/paths.h>
 #include <supple/cmd/cli.h>
 #include <supple/mcp/server.h>
@@ -35,6 +28,7 @@
 #include <supple/product.h>
 
 #include "supple/sandbox/commands.h"
+#include "supple/sandbox/workdir.h"
 
 using namespace supple;
 namespace fs = std::filesystem;
@@ -57,15 +51,6 @@ int usage() {
         static_cast<int>(product::kSlug.size()), product::kSlug.data(),
         static_cast<int>(product::kSlug.size()), product::kSlug.data());
     return 2;
-}
-
-fs::path defaultWorkdir() {
-    const fs::path base = paths::cache(true);
-    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
-                         std::chrono::system_clock::now().time_since_epoch())
-                         .count();
-    return base / std::string(product::kSlug) / "sandbox" /
-           (std::to_string(now) + "-" + std::to_string(::getpid()));
 }
 
 // The user's DSP script library, the one the app uses:
@@ -106,7 +91,7 @@ int main(int argc, char** argv) {
                 return usage();
         }
         if (options.workdir.empty()) {
-            options.workdir = defaultWorkdir();
+            options.workdir = sandbox::defaultWorkdir();
             options.scriptDir = userScriptDir();  // the app's; under --workdir, <workdir>/scripts
         }
         host::appendAppPluginPaths(options.pluginPath);
@@ -179,7 +164,7 @@ int main(int argc, char** argv) {
                 return usage();
         }
         if (options.workdir.empty()) {
-            options.workdir = defaultWorkdir();
+            options.workdir = sandbox::defaultWorkdir();
             options.scriptDir = userScriptDir();  // the app's; under --workdir, <workdir>/scripts
         }
         host::appendAppPluginPaths(options.pluginPath);

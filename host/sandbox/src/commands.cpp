@@ -1106,10 +1106,9 @@ json::Value toJson(const cmd::LogRecord& r) {
 }
 
 void SandboxHost::log(cmd::LogRecord record) {
-    records_.push_back(std::move(record));
     if (commandLog_.empty()) return;
     std::ofstream out(commandLog_, std::ios::app);
-    out << json::writeCompact(toJson(records_.back())) << '\n';
+    out << json::writeCompact(toJson(record)) << '\n';
 }
 
 void SandboxHost::emit(std::string_view topic, json::Value payload) {

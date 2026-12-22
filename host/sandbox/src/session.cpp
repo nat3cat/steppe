@@ -262,22 +262,22 @@ Result<std::span<const host::PluginInfo>> Session::plugins(host::Rescan rescan) 
 }
 
 Result<host::PluginInfo> Session::findPlugin(std::string_view idOrPath) {
-    const bool isPath = idOrPath.find('/') != std::string_view::npos ||
-                        (idOrPath.size() > 5 && idOrPath.substr(idOrPath.size() - 5) == ".clap");
+    const fs::path file = pathFromUtf8(idOrPath);
+    const bool isPath =
+        file.has_parent_path() || file.extension() == ".clap" || file.extension() == ".vst3";
     if (isPath) {
-        const fs::path p(idOrPath);
-        if (!fs::exists(p))
-            return Error("sandbox.unknown_plugin", "no such file: " + p.string(), {},
-                         "pass a plugin id from plugin.list or an existing .clap path");
-        auto list = host::scan(std::span<const fs::path>(&p, 1));
+        if (!fs::exists(file))
+            return Error("sandbox.unknown_plugin", "no such file: " + pathToUtf8(file), {},
+                         "pass a plugin id from plugin.list or an existing .clap or .vst3 path");
+        auto list = host::scan(std::span<const fs::path>(&file, 1));
         if (!list) return std::move(list).error();
         if (list->empty())
-            return Error("sandbox.unknown_plugin", p.string() + " contains no CLAP plugins");
+            return Error("sandbox.unknown_plugin", pathToUtf8(file) + " contains no plugins");
         if (list->size() > 1) {
             std::string ids;
             for (const auto& i : *list) ids += (ids.empty() ? "" : ", ") + i.id;
-            return Error("sandbox.ambiguous_plugin", p.string() + " contains several plugins", {},
-                         "load one by id (add its directory to the plugin path): " + ids);
+            return Error("sandbox.ambiguous_plugin", pathToUtf8(file) + " contains several plugins",
+                         {}, "load one by id (add its directory to the plugin path): " + ids);
         }
         return list->front();
     }
@@ -357,6 +357,22 @@ const json::Value& Session::schema(std::string_view id) {
     return l.schema;
 }
 
+Result<std::unique_ptr<Session::Loaded>> Session::makeLoaded(std::string id,
+                                                             const host::PluginInfo& info) const {
+    auto made = host::Instance::create(info, options_.identity);
+    if (!made) return std::move(made).error();
+    auto l = std::make_unique<Loaded>();
+    l->id = std::move(id);
+    l->instance = std::move(*made);
+    l->info = l->instance->info();
+    if (l->info.semantic) {
+        auto schema = l->instance->semanticSchema();
+        if (!schema) return std::move(schema).error();
+        l->schema = std::move(*schema);
+    }
+    return l;
+}
+
 Result<std::string> Session::load(std::string_view pluginIdOrPath,
                                   std::optional<std::size_t> position) {
     auto info = findPlugin(pluginIdOrPath);
@@ -388,19 +404,11 @@ Result<std::string> Session::load(std::string_view pluginIdOrPath,
         }
         at = *position;
     }
-    auto made = host::Instance::create(*info, options_.identity);
+    const std::string id = "in_" + std::to_string(nextInstance_);
+    auto made = makeLoaded(id, *info);
     if (!made) return std::move(made).error();
-    auto l = std::make_unique<Loaded>();
-    l->id = "in_" + std::to_string(nextInstance_++);
-    l->instance = std::move(*made);
-    l->info = l->instance->info();
-    if (l->info.semantic) {
-        auto s = l->instance->semanticSchema();
-        if (!s) return std::move(s).error();
-        l->schema = std::move(*s);
-    }
-    const std::string id = l->id;
-    instances_.emplace(id, std::move(l));
+    ++nextInstance_;
+    instances_.emplace(id, std::move(*made));
     chain_.insert(chain_.begin() + static_cast<std::ptrdiff_t>(at), id);
     return id;
 }
@@ -1142,7 +1150,7 @@ Status Session::restore(Txn& snapshotState) {
                 continue;
             }
         }
-        auto created = host::Instance::create(info, options_.identity);
+        auto created = makeLoaded(id, info);
         if (!created) {
             Error detail("sandbox.restore_failed", "cannot recreate instance " + id,
                          "/instances/" + id);
@@ -1150,11 +1158,7 @@ Status Session::restore(Txn& snapshotState) {
             error.details.push_back(std::move(detail));
             continue;
         }
-        auto loadedInstance = std::make_unique<Loaded>();
-        loadedInstance->id = id;
-        loadedInstance->info = (*created)->info();
-        loadedInstance->instance = std::move(*created);
-        instances_.emplace(id, std::move(loadedInstance));
+        instances_.emplace(id, std::move(*created));
     }
     for (auto& [id, bytes] : t->states)
         if (auto it = instances_.find(id); it != instances_.end())

@@ -299,13 +299,16 @@ TEST_CASE("an LLM-style session: load, program, render, batch with references") 
 
     // The command log has one NDJSON line per record, batch steps included.
     auto text = requireValue(readTextFile(root.path / "commands.ndjson"));
-    std::size_t lines = 0;
-    for (char ch : text) lines += ch == '\n';
-    CHECK(lines == host->records().size());
-    CHECK(lines >= 10);
-    auto first = requireValue(json::parse(text.substr(0, text.find('\n'))));
-    CHECK(first["command"].asString() == "plugin.load");
-    CHECK(first["time_ms"].asInt() == 1000);
+    std::istringstream lines(text);
+    std::vector<std::string> commands;
+    for (std::string line; std::getline(lines, line);) {
+        const auto record = requireValue(json::parse(line));
+        commands.push_back(record.find("command")->asString());
+        CHECK(record.find("time_ms")->asInt() == 1000);
+    }
+    CHECK(commands == std::vector<std::string>{"plugin.load", "plugin.load", "param.set", "render",
+                                               "batch", "render", "param.set", "batch",
+                                               "session.get", "render", "param.get", "render"});
 }
 
 TEST_CASE("session.set validates, render uses notation tempo and bars") {
