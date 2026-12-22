@@ -249,7 +249,7 @@ class HitQuantizer {
 
 void registerAudioQuantizeCommand(cmd::Registry& registry) {
     Command<QuantizeArgs, json::Value> c("audio.quantize", Kind::Edit);
-    c.summary = "QuantizeArgs detected audio hits together using stretch markers or slices.";
+    c.summary = "Quantize detected audio hits together using stretch markers or slices.";
     c.description =
         "Consumes stored source hits. Detect absent/stale hits with take.hits.detect. Aligned "
         "items share one timing map; warp mode jointly processes their channels. Slice mode "

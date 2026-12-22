@@ -48,9 +48,7 @@ void addPlayrateGet(cmd::Registry& registry) {
         "effective_rate follows consumed output, including compensated source transitions "
         "and graph/backend output latency; it is 1.0 without a running engine. While the "
         "transport is stopped, a steady rate reads as the rate playing starts at (an "
-        "envelope or a sync chase reads as last heard). GUI clients "
-        "can use EngineApp::transport().playrate() without executing/logging a query each "
-        "sync.";
+        "envelope or a sync chase reads as last heard).";
     c.tags = {"transport", "automation"};
     c.result = playrateSchema();
     c.examples = {{"Factory settings", j("{}"),
