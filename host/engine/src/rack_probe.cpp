@@ -12,7 +12,8 @@
 
 #include "command_helpers.h"
 #include "rack_capture.h"
-#include "rack_runtime.h"
+#include "rack_listeners.h"
+#include "rack_pool.h"
 #include "song_clock.h"
 #include "supple/engine/app.h"
 #include "supple/engine/offline.h"

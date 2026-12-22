@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "module_catalog.h"
-#include "rack_runtime.h"
+#include "rack_modules.h"
 #include "supple/engine/racks.h"
 #include "supple/json/write.h"
 

@@ -3,7 +3,7 @@
 #include "modulation_target.h"
 
 #include "command_helpers.h"
-#include "rack_runtime.h"
+#include "param_ref.h"
 
 namespace supple::engine {
 schema::Schema<SourceArg> sourceSchema() {

@@ -12,7 +12,8 @@
 #include "plan.h"
 #include "plan_carry.h"
 #include "plan_compile.h"
-#include "rack_runtime.h"
+#include "rack_latency.h"
+#include "rack_node.h"
 #include "realtime_internal.h"
 #include "recorder.h"
 

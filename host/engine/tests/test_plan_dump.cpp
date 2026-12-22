@@ -21,7 +21,7 @@
 #include "plan.h"
 #include "plan_dump.h"
 #include "plan_verifier.h"
-#include "rack_runtime.h"
+#include "rack_node.h"
 #include "supple/model/schemas.h"
 
 using namespace supple;

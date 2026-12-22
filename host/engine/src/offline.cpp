@@ -5,7 +5,8 @@
 #include "clip_launch.h"
 #include "plan_compile.h"
 #include "plan_process.h"
-#include "rack_runtime.h"
+#include "rack_pool.h"
+#include "rack_process.h"
 #include "rate_sources.h"
 
 #include "plan.h"

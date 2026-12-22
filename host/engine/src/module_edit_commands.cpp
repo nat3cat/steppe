@@ -14,7 +14,6 @@
 #include "module_catalog.h"
 #include "module_params.h"
 #include "rack_commands.h"
-#include "rack_runtime.h"
 #include "supple/base/ascii.h"
 #include "supple/engine/app.h"
 #include "supple/engine/racks.h"
@@ -546,7 +545,7 @@ void addModuleRandomize(cmd::Registry& registry) {
         json::Value given = json::Value::object();
         for (const auto& p : type->params()) {
             if (p.output || p.hidden || p.kind == sd::ParamModel::Kind::Toggle) continue;
-            const double now = detail::moduleParamValue(p, m.params.find(p.key));
+            const double now = moduleParamValue(p, m.params.find(p.key));
             if (p.kind == sd::ParamModel::Kind::Choice) {
                 if (unit() < amount && p.choices.size() > 1) {
                     const auto k = static_cast<std::size_t>(unit() * double(p.choices.size()));

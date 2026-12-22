@@ -15,7 +15,7 @@
 #include <tuple>
 
 #include "hardware_midi.h"
-#include "rack_runtime.h"
+#include "rack_compile.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
 

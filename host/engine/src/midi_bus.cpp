@@ -19,7 +19,7 @@
 #include <limits>
 #include <utility>
 
-#include "rack_runtime.h"
+#include "track_midi.h"
 
 namespace supple::engine::detail {
 namespace {

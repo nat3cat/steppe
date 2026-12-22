@@ -8,7 +8,7 @@
 #include "engine_fixture.h"
 #include "hardware_midi.h"
 #include "playback_fixture.h"
-#include "rack_runtime.h"
+#include "rack_node.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/engine/media_cache.h"

@@ -5,7 +5,7 @@
 #include <algorithm>
 
 #include "music_material.h"
-#include "rack_runtime.h"
+#include "rack_pool.h"
 #include "supple/base/sha256.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/engine/music.h"

@@ -9,7 +9,7 @@
 #include "module_catalog.h"
 #include "rack_commands.h"
 #include "rack_graph.h"
-#include "rack_runtime.h"
+#include "rack_latency.h"
 #include "supple/engine/app.h"
 #include "supple/engine/racks.h"
 #include "supple/model/session_edits.h"

@@ -12,8 +12,10 @@
 #include <map>
 
 #include "media_files.h"
-#include "rack_runtime.h"
+#include "param_ref.h"
+#include "rack_latency.h"
 #include "supple/clap/semantic_params.h"
+#include "track_midi.h"
 
 namespace supple::engine::detail {
 

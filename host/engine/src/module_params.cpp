@@ -8,8 +8,9 @@
 #include <vector>
 
 #include "module_catalog.h"
-#include "rack_runtime.h"
+#include "plugin_module.h"
 #include "supple/base/units.h"
+#include "supple/engine/racks.h"
 #include "supple/json/pointer.h"
 
 namespace supple::engine {
@@ -69,7 +70,7 @@ Result<json::Value> mergeParams(const rack::ModuleType& t, const json::Value& ba
     std::vector<double> values;
     values.reserve(params.size());
     for (const auto& p : params)
-        values.push_back(detail::moduleParamValue(p, base.isObject() ? base.find(p.key) : nullptr));
+        values.push_back(moduleParamValue(p, base.isObject() ? base.find(p.key) : nullptr));
     for (const auto& m : given.asObject()) {
         const auto index = static_cast<std::size_t>(t.param(m.key));
         const std::string at = json::pointerJoin(path, m.key);
@@ -95,7 +96,7 @@ Result<json::Value> mergeParams(const rack::ModuleType& t, const json::Value& ba
         if (p.kind == K::Toggle) {
             if (!m.value.isBool() && !m.value.isNumber())
                 return Error("rack.param", m.key + " is a switch", at, "give true or false");
-            values[index] = detail::moduleParamValue(p, &m.value);
+            values[index] = moduleParamValue(p, &m.value);
             continue;
         }
         const auto number = readKnobNumber(p, m.value);
@@ -120,12 +121,12 @@ Result<json::Value> mergeParams(const rack::ModuleType& t, const json::Value& ba
                     formatKnobNumber(p.max) + u);
         }
         const json::Value physical(*number);
-        values[index] = detail::moduleParamValue(p, &physical);
+        values[index] = moduleParamValue(p, &physical);
     }
     json::Value out = json::Value::object();
     for (std::size_t i = 0; i < params.size(); ++i) {
         const auto& p = params[i];
-        if (!p.output && values[i] != p.def) out[p.key] = detail::moduleParamJson(p, values[i]);
+        if (!p.output && values[i] != p.def) out[p.key] = moduleParamJson(p, values[i]);
     }
     return out;
 }
@@ -140,7 +141,7 @@ Result<json::Value> presetParams(const rack::ModuleType& t, const std::string& n
                 for (const auto& [id, value] : patch.values)
                     for (const auto& p : t.params())
                         if (p.id == id && !p.output && value != p.def)
-                            out[p.key] = detail::moduleParamJson(p, value);
+                            out[p.key] = moduleParamJson(p, value);
                 return out;
             }
             names += (names.empty() ? "" : ", ") + patch.name;

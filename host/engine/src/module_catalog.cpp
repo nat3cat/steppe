@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-#include "rack_runtime.h"
+#include "rack_pool.h"
 #include "supple/base/ascii.h"
 #include "supple/engine/app.h"
 #include "supple/engine/racks.h"
@@ -141,7 +141,7 @@ json::Value describeModuleType(const rack::ModuleType& t) {
             k["min"] = p.min;
             k["max"] = p.max;
         }
-        k["default"] = detail::moduleParamJson(p, p.def);
+        k["default"] = moduleParamJson(p, p.def);
         if (p.kind == sd::ParamModel::Kind::Choice) {
             json::Value choices = json::Value::array();
             for (std::size_t i = 0; i < p.choices.size(); ++i)

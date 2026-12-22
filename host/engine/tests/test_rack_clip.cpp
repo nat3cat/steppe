@@ -6,9 +6,9 @@
 
 #include "../../../tests/file_platform.h"
 #include "engine_fixture.h"
-#include "rack_runtime.h"
 #include "supple/engine/app.h"
 #include "supple/model/schemas.h"
+#include "supple/rack/module_type.h"
 
 using namespace supple;
 using namespace supple::engine;

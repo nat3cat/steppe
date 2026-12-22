@@ -15,8 +15,9 @@
 #include "pan.h"
 #include "plan.h"
 #include "plan_takes.h"
-#include "rack_runtime.h"
+#include "rack_process.h"
 #include "supple/model/source_mapping.h"
+#include "track_midi.h"
 
 namespace supple::engine::detail {
 
@@ -303,7 +304,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
         }
 }
 
-// --- A rack's Notes feed (rack_runtime.h): its source track's launches ----------
+// --- A rack's Notes feed (rack_node.h): its source track's launches ----------
 
 void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
     feed.players.clear();

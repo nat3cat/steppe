@@ -16,9 +16,10 @@
 #include "plan_mix.h"
 #include "plan_stage_run.h"
 #include "plan_takes.h"
-#include "rack_runtime.h"
+#include "rack_process.h"
 #include "rate_sources.h"
 #include "supple/dsp/dsp.h"
+#include "track_midi.h"
 
 namespace supple::engine::detail {
 

@@ -45,7 +45,7 @@ using model::Id;
 using model::Kind;
 using model::Session;
 
-struct RackNode;  // rack_runtime.h (ADR-0062)
+struct RackNode;  // rack_node.h (ADR-0062)
 
 struct Edge {
     std::size_t from = 0;     // node index

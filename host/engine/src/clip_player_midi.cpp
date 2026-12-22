@@ -9,7 +9,7 @@
 #include "clip_player.h"
 #include "plan.h"
 #include "plan_events.h"
-#include "rack_runtime.h"
+#include "rack_process.h"
 #include "rate_sources.h"
 
 namespace supple::engine::detail {

@@ -11,9 +11,9 @@
 #include "clip_launch.h"
 #include "plan_internal.h"
 #include "plan_process.h"
-#include "rack_runtime.h"
 #include "rate_sources.h"
 #include "sample_safety.h"
+#include "track_midi.h"
 
 namespace supple::engine::detail {
 

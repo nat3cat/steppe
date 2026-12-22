@@ -5,7 +5,6 @@
 #include "app/plan_media.h"
 #include "app_internal.h"
 #include "launch_commit.h"
-#include "rack_runtime.h"
 #include "supple/engine/app.h"
 #include "supple/engine/dummy_backend.h"
 #include "supple/model/numeric.h"

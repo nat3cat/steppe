@@ -6,7 +6,7 @@
 #include <cmath>
 #include "midi_message.h"
 #include "midi_output.h"
-#include "rack_runtime.h"
+#include "rack_node.h"
 #include "supple/base/ascii.h"
 namespace supple::engine::detail {
 namespace {

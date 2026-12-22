@@ -13,8 +13,9 @@
 #include <set>
 
 #include "hardware_midi.h"
-#include "rack_runtime.h"
+#include "rack_process.h"
 #include "supple/model/groups.h"
+#include "track_midi.h"
 
 namespace supple::engine::detail {
 

@@ -8,8 +8,9 @@
 #include <map>
 #include <memory>
 
+#include "param_ref.h"
 #include "plan_internal.h"
-#include "rack_runtime.h"
+#include "rack_node.h"
 #include "supple/engine/music.h"
 
 namespace supple::engine::detail {

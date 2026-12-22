@@ -13,7 +13,8 @@
 
 #include "command_helpers.h"
 #include "rack_links.h"
-#include "rack_runtime.h"
+#include "rack_listeners.h"
+#include "rack_pool.h"
 #include "song_clock.h"
 #include "supple/music/music.h"
 #include "supple/time/timeline.h"

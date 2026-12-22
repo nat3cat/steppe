@@ -10,7 +10,7 @@
 #include <tuple>
 
 #include "command_helpers.h"
-#include "rack_runtime.h"
+#include "rack_pool.h"
 #include "render_host.h"
 #include "render_names.h"
 #include "supple/base/files.h"

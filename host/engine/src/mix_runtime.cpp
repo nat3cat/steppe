@@ -10,7 +10,7 @@
 #include "plan.h"
 #include "plan_compile.h"
 #include "plan_mix.h"
-#include "rack_runtime.h"
+#include "rack_pool.h"
 #include "supple/model/freeze.h"
 
 namespace supple::engine {

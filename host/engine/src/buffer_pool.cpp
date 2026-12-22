@@ -6,7 +6,7 @@
 #include <utility>
 
 #include "plan.h"
-#include "rack_runtime.h"
+#include "rack_node.h"
 
 namespace supple::engine::detail {
 namespace {

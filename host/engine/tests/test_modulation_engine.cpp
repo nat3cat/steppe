@@ -22,7 +22,7 @@
 #include "plan_compile.h"
 #include "plan_dump.h"
 #include "plan_process.h"
-#include "rack_runtime.h"
+#include "rack_process.h"
 #include "realtime_common.h"
 #include "supple/audio/audio_file.h"
 #include "supple/console/console9.h"

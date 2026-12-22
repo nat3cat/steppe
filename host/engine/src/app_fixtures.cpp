@@ -8,7 +8,6 @@
 #include <string_view>
 #include "app/scratch_session.h"
 #include "module_library.h"
-#include "rack_runtime.h"
 #include "recording_files.h"
 #include "session_lock.h"
 #include "supple/audio/audio_file.h"

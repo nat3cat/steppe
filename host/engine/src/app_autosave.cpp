@@ -6,7 +6,6 @@
 #include "app/autosaves.h"
 #include "app/scratch_session.h"
 #include "app_internal.h"
-#include "rack_runtime.h"
 #include "recording_files.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/base/files.h"

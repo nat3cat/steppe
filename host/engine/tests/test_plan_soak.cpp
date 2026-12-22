@@ -16,7 +16,7 @@
 #include "carry_matches.h"
 #include "plan_compile.h"
 #include "plan_verifier.h"
-#include "rack_runtime.h"
+#include "rack_pool.h"
 #include "realtime_common.h"
 
 // The engine waits for a device to act on a transport request (1 s, then

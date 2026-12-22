@@ -20,7 +20,6 @@
 #include "plan.h"
 #include "plan_internal.h"
 #include "playback_fixture.h"
-#include "rack_runtime.h"
 
 using namespace supple;
 using namespace supple::engine;

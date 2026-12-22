@@ -13,7 +13,7 @@
 
 namespace supple::engine::detail {
 
-// A plugin module's stage (rack_runtime.cpp): its automation for `n` frames
+// A plugin module's stage (plugin_module.cpp): its automation for `n` frames
 // at `pos`, then the plug-in in place on `io`.
 bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t n,
                     const host::Transport& transport, std::int64_t pos, const void* self,

@@ -117,4 +117,121 @@ Error recodeParamError(Error e, std::string code) {
     return e;
 }
 
+// The CLAP parameter a cable into the plug-in's `key` moves: a semantic key
+// (by `schema`, its semantic description), a parameter's id or its name. It
+// must be modulatable; a VST3 plug-in takes no modulation.
+Result<PluginModTarget> resolvePluginMod(std::span<const host::ParamInfo> list,
+                                         const json::Value* schema, const std::string& key,
+                                         bool vst3, bool allowEnvelope, Ambiguity ambiguity,
+                                         std::string_view plugin) {
+    if (vst3 && !allowEnvelope)
+        return Error("rack.modulation", "VST3 plug-ins take no modulation", "",
+                     "use a CLAP plug-in, or automate the parameter (env.add {fx})");
+    // One resolver for every reference (session-model "Plug-in parameter
+    // references"): a semantic key, a canonical decimal id, or a name.
+    auto ref = resolveParam(list, schema, key, plugin, ambiguity);
+    if (!ref && ref.error().code != "param.unknown")
+        return recodeParamError(std::move(ref).error(), "rack.port");
+    const host::ParamInfo* found = ref ? ref->info : nullptr;
+    // What a route takes, as fx.describe marks it: directly (PARAM_MOD), or
+    // through an active envelope when `allowEnvelope` (ADR-0096 step M4):
+    // automatable and continuous; a VST3's never directly.
+    const auto writable = [](const host::ParamInfo& info) {
+        return (info.flags & (CLAP_PARAM_IS_READONLY | CLAP_PARAM_IS_BYPASS)) == 0;
+    };
+    const auto stepped = [](const host::ParamInfo& info) {
+        return (info.flags & (CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM)) != 0;
+    };
+    const auto direct = [&](const host::ParamInfo& info) {
+        return !vst3 && (info.flags & CLAP_PARAM_IS_MODULATABLE) != 0 && writable(info);
+    };
+    const auto byEnvelope = [&](const host::ParamInfo& info) {
+        return allowEnvelope && !direct(info) && writable(info) &&
+               (info.flags & CLAP_PARAM_IS_AUTOMATABLE) != 0 && !stepped(info);
+    };
+    if (!found) {
+        // Only the parameters a route can take: naming another would lead to
+        // the next refusal. Those an envelope reaches are named as such.
+        std::string routed, enveloped;
+        std::size_t routedCount = 0, envelopedCount = 0;
+        const auto add = [](std::string& to, const std::string& text) {
+            to += (to.empty() ? "" : ", ") + text;
+        };
+        const auto sort = [&](std::uint32_t param, const std::string& text) {
+            for (const host::ParamInfo& info : list)
+                if (info.id == param) {
+                    if (direct(info)) add(routed, text);
+                    if (byEnvelope(info)) add(enveloped, text);
+                }
+        };
+        if (schema && schema->isObject())
+            if (const auto* ps = schema->find("params"); ps && ps->isObject())
+                for (const auto& entry : ps->asObject())
+                    if (entry.value.isObject())
+                        if (const auto* v = entry.value.find("id"); v && v->isNumber())
+                            sort(static_cast<std::uint32_t>(v->asInt()), entry.key);
+        for (const auto& info : list) {
+            sort(info.id, std::to_string(info.id));
+            routedCount += direct(info) ? 1 : 0;
+            envelopedCount += byEnvelope(info) ? 1 : 0;
+        }
+        const std::string message =
+            (plugin.empty() ? std::string("the plug-in") : std::string(plugin)) +
+            " has no parameter \"" + key + "\"";
+        if (routedCount == 0 && envelopedCount == 0)
+            return Error("rack.port", message, "",
+                         allowEnvelope
+                             ? "no parameter of this plug-in can take a route; automate it with "
+                               "envelope points instead (env.add {fx, param, points})"
+                             : "no parameter of this plug-in is modulatable; automate it instead "
+                               "(env.add {fx})");
+        // Past a few parameters a list is a wall an agent reads past (a drum
+        // machine has a hundred): count them, and leave the names to
+        // fx.describe, which marks each.
+        constexpr std::size_t kNamed = 8;
+        std::string hint;
+        if (routedCount > kNamed)
+            hint = std::to_string(routedCount) + " parameters are modulatable; ";
+        else if (routedCount > 0)
+            hint = "modulatable parameter keys and numeric ids: " + routed + "; ";
+        if (envelopedCount > kNamed)
+            hint += std::to_string(envelopedCount) +
+                    " parameters take a route through an active envelope (modulate adds one); ";
+        else if (envelopedCount > 0)
+            hint += "through an active envelope (modulate adds one): " + enveloped + "; ";
+        hint += "fx.describe marks them (" +
+                std::string(routedCount == 0      ? "modulatable_by_envelope"
+                            : envelopedCount == 0 ? "modulatable"
+                                                  : "modulatable, modulatable_by_envelope") +
+                ") and lists their ranges";
+        return Error("rack.port", message, "", hint);
+    }
+    if (vst3 || !(found->flags & CLAP_PARAM_IS_MODULATABLE)) {
+        // Read-only and bypass parameters are the caller's to refuse.
+        if (allowEnvelope && (found->flags & CLAP_PARAM_IS_AUTOMATABLE) && !stepped(*found))
+            return PluginModTarget{found->id, vst3 ? 1.0 : found->max - found->min, true,
+                                   ref->canonical};
+        // A stepped or choice parameter is left out: a sum would move it
+        // between steps at every grid point (a latency choice restarts).
+        if (allowEnvelope && (found->flags & CLAP_PARAM_IS_AUTOMATABLE) && stepped(*found))
+            return Error("rack.modulation",
+                         found->name + " is stepped (or a list), so a route cannot move it", "",
+                         "automate it with envelope points instead (env.add {fx, param, "
+                         "points}); routes take continuous parameters, which fx.describe marks "
+                         "modulatable or modulatable_by_envelope");
+        // Not automatable: no envelope reaches it either (review round 72 D4).
+        if (allowEnvelope)
+            return Error("rack.modulation",
+                         found->name +
+                             " is not automatable, so neither a route nor an envelope "
+                             "can move it",
+                         "", "set its value with fx.param.set {fx, values}");
+        return Error("rack.modulation", found->name + " is not modulatable", "",
+                     (found->flags & CLAP_PARAM_IS_AUTOMATABLE)
+                         ? "automate it instead (env.add {fx, param, points})"
+                         : "set its value with fx.param.set {fx, values}");
+    }
+    return PluginModTarget{found->id, found->max - found->min, false, ref->canonical};
+}
+
 }  // namespace supple::engine::detail

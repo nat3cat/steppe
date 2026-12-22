@@ -8,8 +8,9 @@
 #include <limits>
 
 #include "plan_internal.h"
-#include "rack_runtime.h"
+#include "rack_process.h"
 #include "rate_sources.h"
+#include "track_midi.h"
 
 namespace supple::engine::detail {
 

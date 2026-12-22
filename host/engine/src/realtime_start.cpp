@@ -17,7 +17,7 @@
 #include "meters.h"
 #include "midi_output.h"
 #include "plan.h"
-#include "rack_runtime.h"
+#include "rack_node.h"
 #include "recorder.h"
 #include "supple/base/sleep.h"
 #include "supple/base/thread.h"

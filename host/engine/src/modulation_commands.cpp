@@ -9,7 +9,7 @@
 
 #include "command_helpers.h"
 #include "modulation_target.h"
-#include "rack_runtime.h"
+#include "rack_pool.h"
 #include "supple/model/freeze.h"
 
 namespace supple::engine {

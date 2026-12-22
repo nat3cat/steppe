@@ -6,15 +6,6 @@ supple_add_library(engine
   SOURCES
     src/analysis_commands.cpp
     src/app.cpp
-    src/audition_output.cpp
-    src/metronome.cpp
-    src/plugin_output_queue.cpp
-    src/realtime_adoption.cpp
-    src/realtime_callback.cpp
-    src/realtime_load.cpp
-    src/realtime_start.cpp
-    src/realtime_sync.cpp
-    src/realtime_transport.cpp
     src/app/audition_player.cpp
     src/app/automation_writer.cpp
     src/app/autosaves.cpp
@@ -47,6 +38,7 @@ supple_add_library(engine
     src/audio_lead.cpp
     src/audio_quantize_command.cpp
     src/audition_commands.cpp
+    src/audition_output.cpp
     src/automation_item_commands.cpp
     src/automation_points.cpp
     src/backend_midi.cpp
@@ -114,6 +106,7 @@ supple_add_library(engine
     src/media_files.cpp
     src/media_import.cpp
     src/meters.cpp
+    src/metronome.cpp
     src/midi_bus.cpp
     src/midi_clock_outputs.cpp
     src/midi_commands.cpp
@@ -128,8 +121,8 @@ supple_add_library(engine
     src/midi_preview.cpp
     src/midi_target.cpp
     src/midi_text_commands.cpp
-    src/midi_ump.cpp
     src/midi_turns.cpp
+    src/midi_ump.cpp
     src/midi_words.cpp
     src/mix_commands.cpp
     src/mix_runtime.cpp
@@ -190,6 +183,8 @@ supple_add_library(engine
     src/playrate_timeline.cpp
     src/plugin_commands.cpp
     src/plugin_inspect.cpp
+    src/plugin_module.cpp
+    src/plugin_output_queue.cpp
     src/plugin_outputs.cpp
     src/portaudio_backend.cpp
     src/portaudio_native.cpp
@@ -205,22 +200,33 @@ supple_add_library(engine
     src/rack_capture_commands.cpp
     src/rack_clip_commands.cpp
     src/rack_commands.cpp
+    src/rack_compile.cpp
     src/rack_graph.cpp
+    src/rack_latency.cpp
     src/rack_layout.cpp
     src/rack_level_commands.cpp
     src/rack_links.cpp
+    src/rack_listeners.cpp
     src/rack_midi.cpp
+    src/rack_modules.cpp
     src/rack_patch_commands.cpp
+    src/rack_pool.cpp
     src/rack_preset.cpp
     src/rack_preset_commands.cpp
     src/rack_preset_load.cpp
     src/rack_probe.cpp
-    src/rack_runtime.cpp
+    src/rack_process.cpp
     src/rate_runtime.cpp
     src/rate_sources.cpp
     src/realtime.cpp
+    src/realtime_adoption.cpp
+    src/realtime_callback.cpp
+    src/realtime_load.cpp
     src/realtime_recording.cpp
     src/realtime_renderer.cpp
+    src/realtime_start.cpp
+    src/realtime_sync.cpp
+    src/realtime_transport.cpp
     src/record_commands.cpp
     src/recorder.cpp
     src/recording_files.cpp

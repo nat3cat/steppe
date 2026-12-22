@@ -25,12 +25,14 @@
 #include "../../clap-host/tests/gain_control.h"
 #include "bridge_patience.h"
 #include "carry_matches.h"
+#include "param_ref.h"
 #include "plan.h"
-#include "rack_runtime.h"
+#include "rack_latency.h"
 #include "supple/model/groups.h"
 #include "supple/model/schemas.h"
 #include "supple/params/params.h"
 #include "test_sets.h"
+#include "track_midi.h"
 
 using namespace supple;
 using namespace supple::engine;

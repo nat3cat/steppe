@@ -13,7 +13,7 @@
 #include "midi_turns.h"
 #include "plan_compile.h"
 #include "plan_internal.h"
-#include "rack_runtime.h"
+#include "rack_compile.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/engine/music.h"
 #include "supple/model/follow.h"
