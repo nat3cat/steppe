@@ -542,29 +542,26 @@ void TransportBar::openRateMenu() {
     action("Increase by ten cents (~0.6%)", "transport.playrate.ten-cents-up");
     action("Decrease by ten cents (~0.6%)", "transport.playrate.ten-cents-down");
     action("Apply playrate to current BPM", "transport.playrate.apply-to-tempo");
-    items.push_back({"", "", {}, true, true});
+    items.push_back(ui::MenuItem::divider());
     action("Preserve pitch in audio items when changing master playrate",
            "transport.playrate.preserve-pitch");
     items.back().checked = app_.head().project->playrate.preservePitch;
-    items.push_back({"", "", {}, true, true});
+    items.push_back(ui::MenuItem::divider());
     for (std::size_t i = 0; i < kRateRanges.size(); ++i) {
-        ui::MenuItem item;
-        item.label = std::string("Playrate range: ") + kRateRanges[i].name;
-        if (i == 0) item.label += " (default)";
-        item.checked = i == actions_.controls().playrateRange;
-        item.run = [this, i] {
-            actions_.controls().playrateRange = i;
-            sync();
-        };
-        items.push_back(std::move(item));
+        items.push_back({.label = std::string("Playrate range: ") + kRateRanges[i].name +
+                                  (i == 0 ? " (default)" : ""),
+                         .run =
+                             [this, i] {
+                                 actions_.controls().playrateRange = i;
+                                 sync();
+                             },
+                         .checked = i == actions_.controls().playrateRange});
     }
     if (actions_.registry().find("ui.master.envelopes")) {
-        items.push_back({"", "", {}, true, true});
+        items.push_back(ui::MenuItem::divider());
         action("Master envelopes...", "ui.master.envelopes");
     }
-    root_.openPopup(
-        ui::makeMenu("transport.rate.menu", std::move(items), [this] { root_.closePopup(); }),
-        rateAnchor(), ui::Placement::Below);
+    root_.openMenu("transport.rate.menu", std::move(items), rateAnchor());
 }
 
 ui::Rect TransportBar::rateAnchor() const {
@@ -579,24 +576,21 @@ void TransportBar::openSyncMenu() {
              {"midi_clock", "External sync: MIDI clock"},
              {"mtc", "External sync: MTC"},
              {"ltc", "External sync: LTC"}}) {
-        ui::MenuItem item;
-        item.label = label;
-        item.shortcut = actions_.keysFor("sync.source:" + value);
-        item.checked = source == value;
-        item.run = [this, value] {
-            actions_.invoke("sync.source:" + value);  // sync.set {source}
-            sync();
-        };
-        items.push_back(std::move(item));
+        items.push_back({.label = label,
+                         .shortcut = actions_.keysFor("sync.source:" + value),
+                         .run =
+                             [this, value] {
+                                 actions_.invoke("sync.source:" + value);  // sync.set {source}
+                                 sync();
+                             },
+                         .checked = source == value});
     }
     if (actions_.registry().find("ui.sync.settings")) {
-        items.push_back({"", "", {}, true, true});
+        items.push_back(ui::MenuItem::divider());
         items.push_back({"Sync settings...", actions_.keysFor("ui.sync.settings"),
                          [this] { actions_.invoke("ui.sync.settings"); }});
     }
-    root_.openPopup(
-        ui::makeMenu("transport.sync.menu", std::move(items), [this] { root_.closePopup(); }),
-        tempo_ ? tempo_->bounds() : ui::Rect{}, ui::Placement::Below);
+    root_.openMenu("transport.sync.menu", std::move(items), tempo_ ? tempo_->bounds() : ui::Rect{});
 }
 
 void TransportBar::openTempoForm() {

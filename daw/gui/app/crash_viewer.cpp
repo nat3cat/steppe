@@ -238,15 +238,6 @@ class VerticalRule : public ui::Node {
     }
 };
 
-ui::Node& row(ui::Node& parent, const std::string& id, float height = 28) {
-    auto& r = parent.emplace<ui::Node>(id);
-    r.layout.dir = ui::Layout::Dir::Row;
-    r.layout.height = ui::SizeRule::fixed(height);
-    r.layout.gap = 8;
-    r.layout.align = ui::Layout::Align::Center;
-    return r;
-}
-
 std::string kindLabel(const diagnostics::ReportSummary& r) {
     std::string label;
     switch (r.kind) {
@@ -370,7 +361,7 @@ void CrashViewer::rebuild() {
     header.emplace<ui::Button>("crash.viewer.close", "Close", [this] { root_.closePopup(); })
         .symbol(ui::Icon::Close);
     // The line that says where reports stay is also where a message about an action shows.
-    auto& line = row(*popup_, "crash.viewer.line");
+    auto& line = ui::addRow(*popup_, "crash.viewer.line", 28);
     line.layout.padding = ui::Insets::xy(16, 0);
     auto& message =
         line.emplace<ui::Label>("crash.viewer.status", kIntro, ui::Font::Ui, "small", "ink-quiet");

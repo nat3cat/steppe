@@ -77,13 +77,13 @@ std::vector<model::Id> TrackMenu::chosen(model::Id track) const {
     return selection.hasTrack(track) ? selection.tracks() : std::vector{track};
 }
 
-void TrackMenu::moveTracks(std::vector<model::Id> tracks, model::Id target,
+bool TrackMenu::moveTracks(std::vector<model::Id> tracks, model::Id target,
                            std::optional<std::string> newName,
                            std::optional<model::Id> after) const {
     // A copy: the commands below replace the head, and the places are the ones before them.
     const auto s = head();
     const auto* dest = s.tracks.find(target);
-    if (!dest || tracks.empty()) return;
+    if (!dest || tracks.empty()) return false;
     const char* label = newName ? "Group into new buss"
                         : after ? "Move out of buss"
                                 : "Move to buss";
@@ -143,6 +143,25 @@ void TrackMenu::moveTracks(std::vector<model::Id> tracks, model::Id target,
         return {};
     });
     if (moved) selection.selectTracks(newName ? std::vector{target} : std::move(tracks));
+    return moved;
+}
+
+void TrackMenu::show(std::string id, std::vector<ui::MenuItem> items,
+                     const ui::Rect& anchor) const {
+    root.openMenu(std::move(id), std::move(items), anchor,
+                  anchor.w > 0 ? ui::Placement::Below : ui::Placement::Center);
+}
+
+bool TrackMenu::set(model::Id track, const char* key, json::Value value) const {
+    auto args = json::Value::object({{"track", track.str()}});
+    args[key] = std::move(value);
+    return commands.run("track.set", std::move(args)).has_value();
+}
+
+bool TrackMenu::setGroup(model::Id group, const char* key, json::Value value) const {
+    auto args = json::Value::object({{"group", group.str()}});
+    args[key] = std::move(value);
+    return commands.run("group.set", std::move(args)).has_value();
 }
 
 void TrackMenu::bussItems(std::vector<ui::MenuItem>& items, model::Id track,
@@ -155,29 +174,20 @@ void TrackMenu::bussItems(std::vector<ui::MenuItem>& items, model::Id track,
     const auto parent = *s.tracks.find(tracks.front())->parent;
     const bool siblings = std::all_of(tracks.begin(), tracks.end(),
                                       [&](auto id) { return s.tracks.find(id)->parent == parent; });
-    items.push_back({"Group into new buss…",
-                     "",
-                     [this, tracks, parent, anchor] {
-                         auto field = std::make_unique<ui::TextField>(
-                             "track.buss.name",
-                             model::nextTrackName(head(), model::StripType::Buss));
-                         auto* input = field.get();
-                         input->layout.width = ui::SizeRule::fixed(240);
-                         input->layout.height = ui::SizeRule::fixed(28);
-                         input->onSubmit = [this, tracks, parent](const std::string& name) {
-                             moveTracks(tracks, parent, name, {});
-                             root.closePopup();
-                         };
-                         input->onCancel = [this] { root.closePopup(); };
-                         root.openPopup(std::move(field), anchor);
-                         input->selectAll();
-                         root.focus(input);
-                     },
-                     siblings,
-                     false,
-                     false,
-                     {},
-                     ui::Icon::Folder});
+    auto group = [this, tracks, parent, anchor] {
+        ui::openTextPrompt(root, {.id = "track.buss.name",
+                                  .text = model::nextTrackName(head(), model::StripType::Buss),
+                                  .anchor = anchor,
+                                  .width = 240,
+                                  .height = 28,
+                                  .submit = [this, tracks, parent](const std::string& name) {
+                                      return moveTracks(tracks, parent, name, {});
+                                  }});
+    };
+    items.push_back({.label = "Group into new buss…",
+                     .run = group,
+                     .enabled = siblings,
+                     .icon = ui::Icon::Folder});
     std::vector<ui::MenuItem> destinations;
     for (auto id : views::stripOrder(s)) {
         const auto* b = s.tracks.find(id);
@@ -188,307 +198,217 @@ void TrackMenu::bussItems(std::vector<ui::MenuItem>& items, model::Id track,
             p = s.tracks.find(*p)->parent;
             if (p && *p != model::kMaster) path = model::trackLabel(s, *p) + " / " + path;
         }
-        if (p) continue;
-        destinations.push_back({path, "", [this, tracks, id] { moveTracks(tracks, id, {}, {}); }});
+        if (p) continue;  // inside what would move
+        destinations.push_back(
+            {.label = path, .run = [this, tracks, id] { moveTracks(tracks, id, {}, {}); }});
     }
     if (!destinations.empty())
-        items.push_back({"Move to buss…",
-                         "",
-                         [this, anchor, choices = std::move(destinations)]() mutable {
-                             root.openPopup(ui::makeMenu("track.buss.targets", std::move(choices),
-                                                         [this] { root.closePopup(); }),
-                                            anchor);
-                         },
-                         true,
-                         false,
-                         false,
-                         {},
-                         ui::Icon::Routing});
+        items.push_back({.label = "Move to buss…",
+                         .run =
+                             [this, anchor, choices = std::move(destinations)] {
+                                 show("track.buss.targets", choices, anchor);
+                             },
+                         .icon = ui::Icon::Routing});
     if (auto outer = s.tracks.find(parent)->parent; siblings && outer)
-        items.push_back({"Move out of buss",
-                         "",
-                         [this, tracks, parent, outer] { moveTracks(tracks, *outer, {}, parent); },
-                         true,
-                         false,
-                         false,
-                         {},
-                         ui::Icon::Previous});
-    if (!t->children.empty()) {
-        const bool folded = t->folderCompact == 2;
-        items.push_back({folded ? "Expand buss" : "Collapse buss",
-                         "",
-                         [this, track, folded] {
-                             commands.run("track.set",
-                                          json::Value::object(
-                                              {{"track", track.str()}, {"collapsed", !folded}}));
-                         },
-                         true,
-                         false,
-                         false,
-                         {},
-                         folded ? ui::Icon::Next : ui::Icon::Down});
-        items.push_back({"Ungroup tracks",
-                         "",
+        items.push_back(
+            {.label = "Move out of buss",
+             .run = [this, tracks, parent, outer] { moveTracks(tracks, *outer, {}, parent); },
+             .icon = ui::Icon::Previous});
+    if (t->children.empty()) return;
+    const bool folded = t->folderCompact == 2;
+    items.push_back({.label = folded ? "Expand buss" : "Collapse buss",
+                     .run = [this, track, folded] { set(track, "collapsed", !folded); },
+                     .icon = folded ? ui::Icon::Next : ui::Icon::Down});
+    items.push_back({.label = "Ungroup tracks",
+                     .run =
                          [this, track] {
                              const auto* buss = head().tracks.find(track);
                              if (buss && buss->parent)
                                  moveTracks(buss->children, *buss->parent, {}, track);
                          },
-                         true,
-                         false,
-                         false,
-                         {},
-                         ui::Icon::Split});
-    }
+                     .icon = ui::Icon::Split});
 }
 
 void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
                      std::function<void()> rename) const {
-    if (!head().tracks.find(track)) return;
+    const model::Track* t = head().tracks.find(track);
+    if (!t) return;
+    const bool channel = t->type == model::StripType::Channel;
     std::vector<ui::MenuItem> items;
-    ui::MenuItem m;
-    m.icon = ui::Icon::Edit;
-    m.label = "Rename";
-    m.run = [this, track, anchor, rename] {
-        if (rename)
-            rename();
-        else
-            openRename(track, anchor);
+    auto add = [&](std::string label, ui::Icon icon, std::function<void()> run,
+                   bool enabled = true) {
+        items.push_back(
+            {.label = std::move(label), .run = std::move(run), .enabled = enabled, .icon = icon});
     };
-    items.push_back(std::move(m));
-    m = {};
-    m.icon = ui::Icon::Theme;
-    m.label = "Color…";
-    m.run = [this, track, anchor] { (void)openColors(track, anchor); };
-    items.push_back(std::move(m));
-    if (head().tracks.find(track)->type == model::StripType::Channel) {
-        m = {};
-        m.icon = ui::Icon::Clock;
-        m.label = "Timebase…";
-        m.run = [this, track, anchor] { openTimebase(track, anchor); };
-        items.push_back(std::move(m));
-    }
-    if (const auto* t = head().tracks.find(track); t->type == model::StripType::Channel) {
-        m = {};
+    if (!rename) rename = [this, track, anchor] { openRename(track, anchor); };
+    add("Rename", ui::Icon::Edit, std::move(rename));
+    add("Color…", ui::Icon::Theme, [this, track, anchor] { (void)openColors(track, anchor); });
+    if (channel) {
+        add("Timebase…", ui::Icon::Clock, [this, track, anchor] { openTimebase(track, anchor); });
         const bool frozen = t->freeze.has_value();
-        m.icon = ui::Icon::Freeze;
-        m.label = frozen ? "Unfreeze" : "Freeze";
-        m.run = [this, track, frozen] {
+        add(frozen ? "Unfreeze" : "Freeze", ui::Icon::Freeze, [this, track, frozen] {
             auto args = json::Value::object({{"track", track.str()}});
             if (!frozen) args["job"] = true;
             commands.run(frozen ? "track.unfreeze" : "track.freeze", std::move(args));
-        };
-        items.push_back(std::move(m));
+        });
     }
-    m = {};
-    m.icon = ui::Icon::Routing;
-    m.label = "Channels…";
-    m.run = [this, track, anchor] { openChannels(track, anchor); };
-    items.push_back(std::move(m));
-    m = {};
-    m.icon = ui::Icon::Group;
-    m.label = "Groups…";
-    m.run = [this, track, anchor] { openGroups(chosen(track), anchor); };
-    items.push_back(std::move(m));
+    add("Channels…", ui::Icon::Routing, [this, track, anchor] { openChannels(track, anchor); });
+    add("Groups…", ui::Icon::Group, [this, track, anchor] { openGroups(chosen(track), anchor); });
     bussItems(items, track, anchor);
     // A channel's racks (ADR-0062): the window on its first, or a new one.
-    if (action && head().tracks.find(track)->type == model::StripType::Channel) {
+    if (action && channel) {
         bool hasRack = false;
         for (const auto& e : head().racks) hasRack = hasRack || e.value->track == track;
-        items.push_back({"", "", {}, true, true});
-        if (hasRack) {
-            items.push_back({"Show rack", "", [this, track] { action("ui.rack.show", track); }});
-            items.back().icon = ui::Icon::Rack;
-        }
-        items.push_back({hasRack ? "Add another rack" : "Add rack", "",
-                         [this, track] { action("ui.rack.add", track); }});
-        items.back().icon = ui::Icon::Plus;
+        items.push_back(ui::MenuItem::divider());
+        if (hasRack)
+            add("Show rack", ui::Icon::Rack, [this, track] { action("ui.rack.show", track); });
+        add(hasRack ? "Add another rack" : "Add rack", ui::Icon::Plus,
+            [this, track] { action("ui.rack.add", track); });
     }
-    items.push_back({"", "", {}, true, true});  // separator
+    items.push_back(ui::MenuItem::divider());
     std::vector<model::Id> doomed = chosen(track), copied = doomed;
     std::erase_if(copied, [&](model::Id id) {
-        const model::Track* t = head().tracks.find(id);
-        return !t || t->type == model::StripType::Master;
+        const model::Track* c = head().tracks.find(id);
+        return !c || c->type == model::StripType::Master;  // masters are not duplicated
     });
-    m = {};
-    m.label =
-        copied.size() > 1 ? "Duplicate " + std::to_string(copied.size()) + " tracks" : "Duplicate";
-    m.icon = ui::Icon::Copy;
-    m.enabled = !copied.empty();  // masters are not duplicated
-    m.run = [this, copied] {
-        auto r = duplicateTracks(commands, copied);
-        if (!r) return commands.notices().error(r.error());
-        if (!r->empty()) selection.selectTracks(std::move(*r));
+    std::erase(doomed, model::kMaster);  // the main master stays
+    auto counted = [](const char* verb, std::size_t n) {
+        return n > 1 ? verb + (" " + std::to_string(n) + " tracks") : std::string(verb);
     };
-    items.push_back(std::move(m));
-    std::erase(doomed, model::kMaster);
-    m = {};
-    m.label = doomed.size() > 1 ? "Delete " + std::to_string(doomed.size()) + " tracks" : "Delete";
-    m.icon = ui::Icon::Trash;
-    m.enabled = !doomed.empty();  // the main master stays
-    m.run = [this, doomed] {
-        if (auto r = removeTracks(commands, doomed); !r) commands.notices().error(r.error());
-    };
-    items.push_back(std::move(m));
-    root.openPopup(
-        ui::makeMenu("track.menu." + track.str(), std::move(items), [this] { root.closePopup(); }),
-        anchor);
+    add(
+        counted("Duplicate", copied.size()), ui::Icon::Copy,
+        [this, copied] {
+            auto r = duplicateTracks(commands, copied);
+            if (!r) return commands.notices().error(r.error());
+            if (!r->empty()) selection.selectTracks(std::move(*r));
+        },
+        !copied.empty());
+    add(
+        counted("Delete", doomed.size()), ui::Icon::Trash,
+        [this, doomed] {
+            if (auto r = removeTracks(commands, doomed); !r) commands.notices().error(r.error());
+        },
+        !doomed.empty());
+    show("track.menu." + track.str(), std::move(items), anchor);
 }
 
 void TrackMenu::openGroups(std::vector<model::Id> tracks, const ui::Rect& anchor) const {
     std::vector<ui::MenuItem> items;
-    items.push_back({"Create group from selected tracks…", "", [this, tracks, anchor] {
-                         auto field = std::make_unique<ui::TextField>("group.name", "Group");
-                         auto* input = field.get();
-                         input->layout.width = ui::SizeRule::fixed(240);
-                         input->onSubmit = [this, tracks](const std::string& name) {
-                             json::Value args = json::Value::object(),
-                                         members = json::Value::array();
-                             for (model::Id id : tracks) members.push_back(id.str());
-                             args["name"] = name;
-                             args["color"] = "teal";
-                             args["members"] = std::move(members);
-                             commands.run("group.add", std::move(args));
-                             root.closePopup();
-                         };
-                         input->onCancel = [this] { root.closePopup(); };
-                         root.openPopup(std::move(field), anchor);
-                         input->selectAll();
-                         root.focus(input);
+    auto create = [this, tracks](const std::string& name) {
+        auto members = json::Value::array();
+        for (model::Id id : tracks) members.push_back(id.str());
+        auto args = json::Value::object({{"name", name}, {"color", "teal"}});
+        args["members"] = std::move(members);
+        return commands.run("group.add", std::move(args)).has_value();
+    };
+    items.push_back({.label = "Create group from selected tracks…", .run = [this, create, anchor] {
+                         ui::openTextPrompt(root, {.id = "group.name",
+                                                   .text = "Group",
+                                                   .anchor = anchor,
+                                                   .width = 240,
+                                                   .submit = create});
                      }});
-    for (const auto& entry : head().groups) {
-        ui::MenuItem item;
-        item.label = views::objectName(head(), entry.id);
-        item.run = [this, id = entry.id, tracks, anchor] { openGroup(id, tracks, anchor); };
-        items.push_back(std::move(item));
-    }
-    root.openPopup(ui::makeMenu("track.groups", std::move(items), [this] { root.closePopup(); }),
-                   anchor);
+    for (const auto& entry : head().groups)
+        items.push_back(
+            {.label = views::objectName(head(), entry.id),
+             .run = [this, id = entry.id, tracks, anchor] { openGroup(id, tracks, anchor); }});
+    show("track.groups", std::move(items), anchor);
 }
+
 void TrackMenu::openGroup(model::Id id, std::vector<model::Id> tracks,
                           const ui::Rect& anchor) const {
     const auto* group = head().groups.find(id);
     if (!group) return;
     const auto value = *group;
     std::vector<ui::MenuItem> items;
-    auto ref = [id] { return json::Value::object({{"group", id.str()}}); };
-    items.push_back(
-        {value.active ? "Suspend links" : "Resume links", "", [this, ref, active = value.active] {
-             auto args = ref();
-             args["active"] = !active;
-             commands.run("group.set", std::move(args));
-         }});
-    for (bool add : {true, false})
-        items.push_back({add ? "Assign selected tracks" : "Remove selected tracks", "",
-                         [this, ref, tracks, add, value] {
-                             auto members = value.members;
-                             for (model::Id track : tracks)
-                                 if (add)
-                                     members.push_back(track);
-                                 else
-                                     std::erase(members, track);
-                             auto args = ref();
-                             auto list = json::Value::array();
-                             for (auto track : members) list.push_back(track.str());
-                             args["members"] = std::move(list);
-                             commands.run("group.members.set", std::move(args));
-                         }});
-    items.push_back({value.vca ? "Remove VCA fader" : "Add VCA fader", "",
-                     [this, ref, present = value.vca.has_value()] {
-                         commands.run(present ? "vca.remove" : "vca.add", ref());
-                     }});
-    items.push_back({"Rename…", "", [this, ref, value, anchor] {
-                         auto field = std::make_unique<ui::TextField>("group.rename", value.name);
-                         auto* input = field.get();
-                         input->layout.width = ui::SizeRule::fixed(240);
-                         input->onSubmit = [this, ref](const std::string& name) {
-                             auto args = ref();
-                             args["name"] = name;
-                             commands.run("group.set", std::move(args));
-                             root.closePopup();
-                         };
-                         input->onCancel = [this] { root.closePopup(); };
-                         root.openPopup(std::move(field), anchor);
-                         input->selectAll();
-                         root.focus(input);
-                     }});
-    items.push_back({"Color…", "", [this, ref, anchor] {
-                         std::vector<ui::MenuItem> colors;
-                         for (auto color : model::kTrackColors)
-                             colors.push_back({std::string(color), "", [this, ref, color] {
-                                                   auto args = ref();
-                                                   args["color"] = std::string(color);
-                                                   commands.run("group.set", std::move(args));
-                                               }});
-                         root.openPopup(ui::makeMenu("group.colors", std::move(colors),
-                                                     [this] { root.closePopup(); }),
-                                        anchor);
-                     }});
-    items.push_back({"Linked attributes…", "", [this, ref, value, anchor] {
-                         std::vector<ui::MenuItem> links;
-                         for (const char* name : {"volume", "pan", "mute", "solo", "armed",
-                                                  "monitor", "selection", "edit"}) {
-                             const bool on = std::find(value.links.begin(), value.links.end(),
-                                                       name) != value.links.end();
-                             ui::MenuItem item;
-                             item.label = name;
-                             item.checked = on;
-                             item.run = [this, ref, value, on, name = std::string(name)] {
-                                 auto list = value.links;
-                                 if (on)
-                                     std::erase(list, name);
-                                 else
-                                     list.push_back(name);
-                                 auto args = ref();
-                                 auto array = json::Value::array();
-                                 for (const auto& link : list) array.push_back(link);
-                                 args["links"] = std::move(array);
-                                 commands.run("group.set", std::move(args));
-                             };
-                             links.push_back(std::move(item));
-                         }
-                         root.openPopup(ui::makeMenu("group.links", std::move(links),
-                                                     [this] { root.closePopup(); }),
-                                        anchor);
-                     }});
-    items.push_back({"Delete group", "", [this, ref] { commands.run("group.remove", ref()); }});
-    root.openPopup(
-        ui::makeMenu("group.menu." + id.str(), std::move(items), [this] { root.closePopup(); }),
-        anchor);
+    auto add = [&](std::string label, std::function<void()> run) {
+        items.push_back({.label = std::move(label), .run = std::move(run)});
+    };
+    add(value.active ? "Suspend links" : "Resume links",
+        [this, id, active = value.active] { setGroup(id, "active", !active); });
+    auto setMembers = [this, id](const std::vector<model::Id>& members) {
+        auto list = json::Value::array();
+        for (auto track : members) list.push_back(track.str());
+        auto args = json::Value::object({{"group", id.str()}});
+        args["members"] = std::move(list);
+        commands.run("group.members.set", std::move(args));
+    };
+    auto without = value.members;
+    std::erase_if(without, [&](model::Id m) { return std::ranges::count(tracks, m) > 0; });
+    auto with = without;
+    with.insert(with.end(), tracks.begin(), tracks.end());
+    add("Assign selected tracks", [setMembers, with] { setMembers(with); });
+    add("Remove selected tracks", [setMembers, without] { setMembers(without); });
+    add(value.vca ? "Remove VCA fader" : "Add VCA fader",
+        [this, id, present = value.vca.has_value()] {
+            commands.run(present ? "vca.remove" : "vca.add",
+                         json::Value::object({{"group", id.str()}}));
+        });
+    add("Rename…", [this, id, name = value.name, anchor] {
+        ui::openTextPrompt(root, {.id = "group.rename",
+                                  .text = name,
+                                  .anchor = anchor,
+                                  .width = 240,
+                                  .submit = [this, id](const std::string& text) {
+                                      return setGroup(id, "name", text);
+                                  }});
+    });
+    add("Color…", [this, id, anchor] {
+        std::vector<ui::MenuItem> colors;
+        for (auto color : model::kTrackColors)
+            colors.push_back({.label = std::string(color), .run = [this, id, color] {
+                                  setGroup(id, "color", std::string(color));
+                              }});
+        show("group.colors", std::move(colors), anchor);
+    });
+    add("Linked attributes…", [this, id, value, anchor] {
+        std::vector<ui::MenuItem> links;
+        for (const char* name :
+             {"volume", "pan", "mute", "solo", "armed", "monitor", "selection", "edit"}) {
+            const bool on = std::ranges::find(value.links, name) != value.links.end();
+            auto next = value.links;
+            if (std::erase(next, name) == 0) next.emplace_back(name);
+            links.push_back({.label = name,
+                             .run =
+                                 [this, id, next] {
+                                     auto list = json::Value::array();
+                                     for (const auto& link : next) list.push_back(link);
+                                     setGroup(id, "links", std::move(list));
+                                 },
+                             .checked = on});
+        }
+        show("group.links", std::move(links), anchor);
+    });
+    add("Delete group",
+        [this, id] { commands.run("group.remove", json::Value::object({{"group", id.str()}})); });
+    show("group.menu." + id.str(), std::move(items), anchor);
 }
 
 Status TrackMenu::openColors(const model::Id& track, const ui::Rect& anchor) const {
     const model::Track* tr = head().tracks.find(track);
     if (!tr) return Error("track.unknown", "no track " + track.str(), "/track", "use track.list");
     std::vector<ui::MenuItem> items;
-    auto pick = [this, tracks = chosen(track)](std::string colour) {
+    auto pick = [this, tracks = chosen(track)](const std::string& color) {
         commands.transact("Track color", [&]() -> Status {  // one undo step
             for (model::Id id : tracks) {
                 if (!head().tracks.find(id)) continue;  // gone meanwhile
-                auto args = json::Value::object({{"track", id.str()}, {"color", colour}});
+                auto args = json::Value::object({{"track", id.str()}, {"color", color}});
                 SUPPLE_TRY(commands.tryRun("track.set", std::move(args)));
             }
             return {};
         });
     };
     for (std::string_view name : model::kTrackColors) {
-        ui::MenuItem m;
-        m.label = std::string(name);
-        m.label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(m.label[0])));
-        m.checked = tr->color == name;
-        m.swatch = root.theme().trackColor(name);
-        m.run = [pick, colour = std::string(name)] { pick(colour); };
-        items.push_back(std::move(m));
+        std::string label(name);
+        label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+        items.push_back({.label = std::move(label),
+                         .run = [pick, color = std::string(name)] { pick(color); },
+                         .checked = tr->color == name,
+                         .swatch = root.theme().trackColor(name)});
     }
-    items.push_back({"", "", {}, true, true});  // separator
-    ui::MenuItem none;
-    none.label = "None";
-    none.checked = tr->color.empty();
-    none.run = [pick] { pick(""); };
-    items.push_back(std::move(none));
-    root.openPopup(
-        ui::makeMenu("track.color." + track.str(), std::move(items), [this] { root.closePopup(); }),
-        anchor, anchor.w > 0 ? ui::Placement::Below : ui::Placement::Center);
+    items.push_back(ui::MenuItem::divider());
+    items.push_back({.label = "None", .run = [pick] { pick(""); }, .checked = tr->color.empty()});
+    show("track.color." + track.str(), std::move(items), anchor);
     return {};
 }
 
@@ -508,21 +428,14 @@ void TrackMenu::openChannels(const model::Id& track, const ui::Rect& anchor) con
         std::sort(counts.begin(), counts.end(),
                   [](const auto& x, const auto& y) { return x.second < y.second; });
     }
-    for (const auto& [label, count] : counts) {
-        ui::MenuItem m;
-        m.label = label;
-        m.checked = tr->channels == count;
-        m.enabled = count >= 2 || tr->type == model::StripType::Channel;
-        m.run = [this, track, count] {
-            auto args = json::Value::object(
-                {{"track", track.str()}, {"channels", static_cast<std::int64_t>(count)}});
-            commands.run("track.set", std::move(args));
-        };
-        items.push_back(std::move(m));
-    }
-    root.openPopup(ui::makeMenu("track.channels." + track.str(), std::move(items),
-                                [this] { root.closePopup(); }),
-                   anchor, anchor.w > 0 ? ui::Placement::Below : ui::Placement::Center);
+    for (const auto& [label, count] : counts)
+        items.push_back(
+            {.label = label,
+             .run = [this, track,
+                     n = static_cast<std::int64_t>(count)] { set(track, "channels", n); },
+             .enabled = count >= 2 || tr->type == model::StripType::Channel,
+             .checked = tr->channels == count});
+    show("track.channels." + track.str(), std::move(items), anchor);
 }
 
 void TrackMenu::openTimebase(const model::Id& track, const ui::Rect& anchor) const {
@@ -533,41 +446,25 @@ void TrackMenu::openTimebase(const model::Id& track, const ui::Rect& anchor) con
          {std::tuple{"Follow the project", model::TrackTimebase::Project, "project"},
           {"Follow the beat", model::TrackTimebase::Beats, "beats"},
           {"Follow time", model::TrackTimebase::Time, "time"},
-          {"Follow the beat (start only)", model::TrackTimebase::BeatsPosition,
-           "beats_position"}}) {
-        ui::MenuItem m;
-        m.label = label;
-        m.checked = tr->timebase == value;
-        m.run = [this, track, timebase = std::string(name)] {
-            auto args = json::Value::object({{"track", track.str()}, {"timebase", timebase}});
-            commands.run("track.set", std::move(args));
-        };
-        items.push_back(std::move(m));
-    }
-    root.openPopup(ui::makeMenu("track.timebase." + track.str(), std::move(items),
-                                [this] { root.closePopup(); }),
-                   anchor, anchor.w > 0 ? ui::Placement::Below : ui::Placement::Center);
+          {"Follow the beat (start only)", model::TrackTimebase::BeatsPosition, "beats_position"}})
+        items.push_back(
+            {.label = label,
+             .run = [this, track, name = std::string(name)] { set(track, "timebase", name); },
+             .checked = tr->timebase == value});
+    show("track.timebase." + track.str(), std::move(items), anchor);
 }
 
 void TrackMenu::openRename(const model::Id& track, const ui::Rect& anchor) const {
     const model::Track* tr = head().tracks.find(track);
     if (!tr) return;
-    auto field = std::make_unique<ui::TextField>("track.rename." + track.str(), tr->name);
-    ui::TextField* f = field.get();
-    f->layout.width = ui::SizeRule::fixed(180);
-    f->layout.height = ui::SizeRule::fixed(24);
-    f->onSubmit = [this, track](const std::string& text) {
-        json::Value args = json::Value::object();
-        args["track"] = track.str();
-        args["name"] = text;  // a copy: closing destroys the field and its text
-        ui::Root& r = root;
-        commands.run("track.set", std::move(args));
-        r.closePopup();  // last: it destroys this lambda's field
-    };
-    f->onCancel = [this] { root.closePopup(); };
-    root.openPopup(std::move(field), anchor);
-    f->selectAll();
-    root.focus(f);
+    ui::openTextPrompt(root, {.id = "track.rename." + track.str(),
+                              .text = tr->name,
+                              .anchor = anchor,
+                              .width = 180,
+                              .height = 24,
+                              .submit = [this, track](const std::string& text) {
+                                  return set(track, "name", text);
+                              }});
 }
 
 }  // namespace supple::gui

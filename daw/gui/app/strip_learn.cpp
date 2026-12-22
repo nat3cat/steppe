@@ -150,15 +150,10 @@ std::string stripLearnLabel(const model::Session& s, const StripControl& control
 void openStripLearnMenu(ui::Root& root, AppActions& actions, StripControl control,
                         const ui::Rect& anchor) {
     if (control.objects.empty()) return;
-    std::vector<ui::MenuItem> items;
-    ui::MenuItem learn;
-    learn.label = stripLearnLabel(actions.app().head(), control);
-    ui::Root* r = &root;
-    AppActions* a = &actions;
-    learn.run = [r, a, control] { openStripLearn(*r, *a, control); };
-    items.push_back(std::move(learn));
-    root.openPopup(ui::makeMenu("strip.learn.menu", std::move(items), [r] { r->closePopup(); }),
-                   anchor, ui::Placement::Below);
+    root.openMenu("strip.learn.menu",
+                  {{.label = stripLearnLabel(actions.app().head(), control),
+                    .run = [&root, &actions, control] { openStripLearn(root, actions, control); }}},
+                  anchor);
 }
 
 }  // namespace supple::gui

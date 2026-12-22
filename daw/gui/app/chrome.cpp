@@ -201,15 +201,15 @@ class ChromeBar : public ui::Node {
             if (auto* title = dynamic_cast<MenuTitle*>(n.get()))
                 entries.push_back(title->overflowItem(anchor));
             if (auto* tool = dynamic_cast<ToolButton*>(n.get())) {
-                if (!inTools && !entries.empty()) entries.push_back({"", "", {}, true, true});
+                if (!inTools && !entries.empty()) entries.push_back(ui::MenuItem::divider());
                 inTools = true;
-                entries.push_back({tool->valueText(), "", tool->onClick, tool->enabled});
-                entries.back().icon = tool->icon;
+                entries.push_back({.label = tool->valueText(),
+                                   .run = tool->onClick,
+                                   .enabled = tool->enabled,
+                                   .icon = tool->icon});
             }
         }
-        auto menu =
-            ui::makeMenu("chrome.more.items", std::move(entries), [&owner] { owner.closePopup(); });
-        owner.openPopup(std::move(menu), anchor);
+        owner.openMenu("chrome.more.items", std::move(entries), anchor);
     }
 
     void paint(ui::Canvas& c) override {
@@ -480,7 +480,7 @@ std::unique_ptr<ui::Node> Chrome::build() {
 }
 
 void Chrome::openMenu(const ChromeLayout::Menu& menu, const ui::Rect& anchor) {
-    const ui::MenuItem rule{"", "", {}, true, true};
+    const ui::MenuItem rule = ui::MenuItem::divider();
     std::vector<ui::MenuItem> entries;
     if (const auto source = sources_.find(menu.title); source != sources_.end())
         entries = source->second();
@@ -497,9 +497,7 @@ void Chrome::openMenu(const ChromeLayout::Menu& menu, const ui::Rect& anchor) {
         if (a->checked) entry.checked = a->checked(actions_.context());
         entries.push_back(std::move(entry));
     }
-    root_.openPopup(ui::makeMenu("menu." + menu.title + ".items", std::move(entries),
-                                 [this] { root_.closePopup(); }),
-                    anchor);
+    root_.openMenu("menu." + menu.title + ".items", std::move(entries), anchor);
 }
 
 void Chrome::fill() {
@@ -626,20 +624,13 @@ void Chrome::reset() {
 }
 
 void Chrome::openToolMenu(const std::string& id, const ui::Rect& anchor) {
-    std::vector<ui::MenuItem> items;
-    ui::MenuItem left, right, remove, rule, reset;
-    left.label = "Move left";
-    left.run = [this, id] { moveTool(id, -1); };
-    right.label = "Move right";
-    right.run = [this, id] { moveTool(id, 1); };
-    remove.label = "Remove from toolbar";
-    remove.run = [this, id] { toggleToolbar(id); };
-    rule.separator = true;
-    reset.label = "Reset menus and toolbar";
-    reset.run = [this] { this->reset(); };
-    items = {left, right, remove, rule, reset};
-    root_.openPopup(ui::makeMenu("tool.menu", std::move(items), [this] { root_.closePopup(); }),
-                    {anchor.x, anchor.bottom(), 1, 1});
+    root_.openMenu("tool.menu",
+                   {{.label = "Move left", .run = [this, id] { moveTool(id, -1); }},
+                    {.label = "Move right", .run = [this, id] { moveTool(id, 1); }},
+                    {.label = "Remove from toolbar", .run = [this, id] { toggleToolbar(id); }},
+                    ui::MenuItem::divider(),
+                    {.label = "Reset menus and toolbar", .run = [this] { reset(); }}},
+                   {anchor.x, anchor.bottom(), 1, 1});
 }
 
 }  // namespace supple::gui

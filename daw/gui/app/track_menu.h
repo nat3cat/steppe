@@ -57,8 +57,14 @@ struct TrackMenu {
     // else the track alone.
     std::vector<model::Id> chosen(model::Id track) const;
     void bussItems(std::vector<ui::MenuItem>& items, model::Id track, ui::Rect anchor) const;
-    void moveTracks(std::vector<model::Id> tracks, model::Id target,
+    // One undo step; false when refused, which the status line then says.
+    bool moveTracks(std::vector<model::Id> tracks, model::Id target,
                     std::optional<std::string> newName, std::optional<model::Id> after) const;
+    // track.set and group.set of one member; false when refused, as above.
+    bool set(model::Id track, const char* key, json::Value value) const;
+    bool setGroup(model::Id group, const char* key, json::Value value) const;
+    // Under the anchor, or centred without one.
+    void show(std::string id, std::vector<ui::MenuItem> items, const ui::Rect& anchor) const;
     const model::Session& head() const { return commands.app().head(); }
 };
 

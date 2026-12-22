@@ -268,22 +268,16 @@ class ActionsPanel : public ui::Node {
         const std::string id = a->id;
         std::vector<ui::MenuItem> items;
         for (const ChromeLayout::Menu& m : chrome_->layout().menus) {
-            ui::MenuItem item;
-            item.label = m.title;
-            item.checked = chrome_->inMenu(m.title, id);
-            item.run = [this, title = m.title, id] {
+            auto toggle = [this, title = m.title, id] {
                 chrome_->toggleMenu(title, id);
                 hint_->setText((chrome_->inMenu(title, id) ? "In " : "Out of ") + title + ": " +
                                id);
+                root_.focus(search_);
             };
-            items.push_back(std::move(item));
+            items.push_back(
+                {.label = m.title, .run = toggle, .checked = chrome_->inMenu(m.title, id)});
         }
-        root_.openPopup(ui::makeMenu("actions.menus", std::move(items),
-                                     [this] {
-                                         root_.closePopup();
-                                         root_.focus(search_);
-                                     }),
-                        {}, ui::Placement::Center);
+        ui::openMenu(*this, "actions.menus", std::move(items), {}, ui::Placement::Center);
     }
 
     void filter(const std::string& q) {

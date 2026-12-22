@@ -19,21 +19,6 @@
 namespace supple::gui {
 namespace {
 
-std::string message(const Error& e) {
-    return e.hint.empty() ? e.message : e.message + "; " + e.hint;
-}
-
-ui::Node& row(ui::Node& form, const std::string& id, const std::string& label) {
-    auto& r = form.emplace<ui::Node>(id);
-    r.layout.dir = ui::Layout::Dir::Row;
-    r.layout.height = ui::SizeRule::fixed(26);
-    r.layout.gap = 8;
-    r.layout.align = ui::Layout::Align::Center;
-    r.emplace<ui::Label>(id + ".label", label, ui::Font::Ui, "small", "ink-quiet").layout.width =
-        ui::SizeRule::fixed(150);
-    return r;
-}
-
 ui::Label& line(ui::Node& form, const std::string& id) {
     auto& label = form.emplace<ui::Label>(id, "", ui::Font::Ui, "small", "ink-quiet");
     label.layout.width = ui::SizeRule::fraction();
@@ -75,7 +60,7 @@ Status SyncDialog::set(const json::Value& members) {
     if (!r) {
         commands_.notices().error(r.error(), "Sync");
         if (auto* status = dynamic_cast<ui::Label*>(root_.find("sync.status.0")))
-            status->setText(message(r.error()));
+            status->setText(r.error().message);
         return std::move(r).error();
     }
     watch();
@@ -103,8 +88,8 @@ void SyncDialog::build() {
     auto dropdown = [&](const std::string& id, const std::string& label,
                         std::vector<ui::Choice> choices, const std::string& value,
                         std::function<void(const std::string&)> change) {
-        auto& d =
-            row(body, id, label).emplace<ui::Dropdown>(id + ".set", std::move(choices), value);
+        auto& d = ui::formRow(body, id, label)
+                      .emplace<ui::Dropdown>(id + ".set", std::move(choices), value);
         d.layout.width = ui::SizeRule::fraction();
         d.onChange = std::move(change);
     };
@@ -138,14 +123,14 @@ void SyncDialog::build() {
                  std::to_string(s.ltcInput),
                  [member](const std::string& v) { member("ltc_input", std::atoi(v.c_str())); });
     if (s.source == "midi_clock") {
-        auto& box = row(body, "sync.follow", "Tempo")
+        auto& box = ui::formRow(body, "sync.follow", "Tempo")
                         .emplace<ui::Checkbox>("sync.follow.set",
                                                "Follow the master's tempo (pitch preserved)",
                                                s.followTempo);
         box.onToggle = [member](bool on) { member("follow_tempo", on); };
     }
     if (s.source != "off") {
-        auto& field = row(body, "sync.offset", "Offset (ms)")
+        auto& field = ui::formRow(body, "sync.offset", "Offset (ms)")
                           .emplace<ui::TextField>("sync.offset.set", numberText(s.offsetMs), "0");
         field.layout.width = ui::SizeRule::fraction();
         auto commit = [this, member](const std::string& text) {
@@ -170,7 +155,7 @@ void SyncDialog::build() {
                  });
     }
     body.emplace<ui::Section>("sync.out", "Timecode", ui::Icon::Clock);
-    auto& ltc = row(body, "sync.ltc_out", "LTC output");
+    auto& ltc = ui::formRow(body, "sync.ltc_out", "LTC output");
     auto& on = ltc.emplace<ui::Checkbox>("sync.ltc_out.set", "Send LTC", s.ltcOutput);
     on.onToggle = [member](bool v) { member("ltc_output", v); };
     // A channel the device lacks: LTC goes to its last output meanwhile.
@@ -195,7 +180,7 @@ void SyncDialog::build() {
         member("ltc_level_db", std::atof(v.c_str()));
     };
 
-    auto& tc = row(body, "sync.timecode", "Project timecode");
+    auto& tc = ui::formRow(body, "sync.timecode", "Project timecode");
     tc.emplace<ui::Label>("sync.timecode.value", "", ui::Font::Mono, "small").layout.width =
         ui::SizeRule::fraction();
     tc.emplace<ui::Button>("sync.timecode.edit", "Change…", [this] {

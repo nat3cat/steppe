@@ -6,6 +6,7 @@
 #include <ctime>
 
 #include "supple/json/write.h"
+#include "supple/ui/forms.h"
 #include "supple/ui/list.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/text_field.h"
@@ -38,16 +39,9 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
     panel->layout.padding = ui::Insets::all(12);
     panel->layout.gap = 6;
     panel->visible = false;
-    auto row = [](ui::Node& parent, const std::string& id) -> ui::Node& {
-        auto& r = parent.emplace<ui::Node>(id);
-        r.layout.dir = ui::Layout::Dir::Row;
-        r.layout.height = ui::SizeRule::fixed(30);
-        r.layout.gap = 6;
-        r.layout.align = ui::Layout::Align::Center;
-        return r;
-    };
+    auto row = [&](const std::string& id) -> ui::Node& { return ui::addRow(*panel, id, 30, 6); };
     // Branches.
-    auto& branchRow = row(*panel, "history.branchrow");
+    auto& branchRow = row("history.branchrow");
     branchLabel_ = &branchRow.emplace<ui::Heading>("history.branch", ui::Icon::Branch, "main");
     branchLabel_->layout.width = ui::SizeRule::fraction();
     auto& merge = branchRow.emplace<ui::Button>("history.merge", "Merge into main", [this] {
@@ -79,7 +73,7 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
                t.color(branches_[i].rfind("agent/", 0) == 0 ? "agent" : "ink"));
     };
     branchList_->onActivate = [this](std::size_t i) { switchBranch(branches_[i]); };
-    auto& newRow = row(*panel, "history.newrow");
+    auto& newRow = row("history.newrow");
     newBranch_ = &newRow.emplace<ui::TextField>("history.newname", "", "New branch name");
     newBranch_->layout.width = ui::SizeRule::fraction();
     newBranch_->onSubmit = [this](const std::string& name) { createBranch(name); };
@@ -88,7 +82,7 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
     create.icon = ui::Icon::Plus;
 
     // Versions.
-    auto& undoRow = row(*panel, "history.undorow");
+    auto& undoRow = row("history.undorow");
     auto& vtitle =
         undoRow.emplace<ui::Heading>("history.versions.title", ui::Icon::History, "Versions");
     vtitle.layout.width = ui::SizeRule::fraction();

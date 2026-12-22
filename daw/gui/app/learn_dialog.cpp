@@ -9,6 +9,7 @@
 #include "supple/engine/midi_control.h"
 #include "supple/model/schemas.h"
 #include "supple/ui/dialog.h"
+#include "supple/ui/forms.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/widgets.h"
@@ -100,21 +101,10 @@ class LearnPanel : public ui::Dialog {
 
   private:
     ui::Node& row(const std::string& id, const std::string& label) {
-        auto& r = body().emplace<ui::Node>(id);
-        r.layout.dir = ui::Layout::Dir::Row;
-        r.layout.height = ui::SizeRule::fixed(26);
-        r.layout.gap = 8;
-        r.layout.align = ui::Layout::Align::Center;
-        r.emplace<ui::Label>(id + ".label", label, ui::Font::Ui, "small", "ink-quiet")
-            .layout.width = ui::SizeRule::fixed(110);
-        return r;
+        return ui::formRow(body(), id, label, {.labelWidth = 110});
     }
     void option(const std::string& id, const std::string& label, bool LearnChoice::* field) {
-        auto& r = body().emplace<ui::Node>(id);
-        r.layout.dir = ui::Layout::Dir::Row;
-        r.layout.height = ui::SizeRule::fixed(24);
-        r.layout.gap = 8;
-        r.layout.align = ui::Layout::Align::Center;
+        auto& r = ui::addRow(body(), id, 24);
         auto* button = &r.emplace<ui::SwitchButton>(id + ".set", "");
         button->layout.width = ui::SizeRule::fixed(78);
         r.emplace<ui::Label>(id + ".label", label, ui::Font::Ui, "small").layout.width =
@@ -146,18 +136,15 @@ class LearnPanel : public ui::Dialog {
     void openModes() {
         std::vector<ui::MenuItem> items;
         for (model::ControlMode m : kModes) {
-            ui::MenuItem item;
-            item.label = std::string(engine::modeLabel(m));
-            item.checked = choice_.mode == m;
-            item.run = [this, m] {
+            auto choose = [this, m] {
                 choice_.mode = m;
                 refresh();
             };
-            items.push_back(std::move(item));
+            items.push_back({.label = std::string(engine::modeLabel(m)),
+                             .run = choose,
+                             .checked = choice_.mode == m});
         }
-        root_.openPopup(
-            ui::makeMenu("learn.mode.menu", std::move(items), [this] { root_.closePopup(); }),
-            mode_->bounds());
+        ui::openMenu(*this, "learn.mode.menu", std::move(items), mode_->bounds());
     }
 
     void refresh() {

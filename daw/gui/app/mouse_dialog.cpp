@@ -57,10 +57,7 @@ void MouseDialog::open(std::string context) {
     pick.onChange = [this](const std::string& id) { open(std::string(id)); };
     body.emplace<ui::Section>("mouse.mapping", "Assignments", ui::Icon::Track);
     for (unsigned combo : combos) {
-        auto& row = body.emplace<ui::Node>("mouse.row." + views::MouseMap::comboName(combo));
-        row.layout.dir = ui::Layout::Dir::Row;
-        row.layout.height = ui::SizeRule::fixed(26);
-        row.layout.gap = 8;
+        auto& row = ui::addRow(body, "mouse.row." + views::MouseMap::comboName(combo));
         auto& label = row.emplace<ui::Label>("mouse.combo", comboLabel(combo), ui::Font::Mono,
                                              "caption", "ink-quiet");
         label.layout.width = ui::SizeRule::fixed(120);
@@ -68,29 +65,24 @@ void MouseDialog::open(std::string context) {
             row.emplace<ui::ChoiceButton>("mouse.set." + views::MouseMap::comboName(combo), "");
         buttons_.emplace_back(combo, &b);
         b.layout.width = ui::SizeRule::fraction();
+        b.layout.height = ui::SizeRule::fixed(26);
         b.onClick = [this, combo, at = &b] {
             std::vector<ui::MenuItem> items;
             const views::MouseMap::Context& c = *views::MouseMap::context(context_);
             for (std::string_view behaviour : c.behaviours) {
-                ui::MenuItem m;
-                m.label = behaviourLabel(behaviour);
-                m.checked =
+                const bool chosen =
                     map_.bound(context_, combo) && map_.behaviour(context_, combo) == behaviour;
-                m.run = [this, combo, value = std::string(behaviour)] {
-                    set(context_, combo, value);
-                };
-                items.push_back(std::move(m));
+                items.push_back(
+                    {.label = behaviourLabel(behaviour),
+                     .run = [this, combo,
+                             value = std::string(behaviour)] { set(context_, combo, value); },
+                     .checked = chosen});
             }
-            if (combo != 0) {
-                ui::MenuItem plain;
-                plain.label = "Same as the plain press";
-                plain.checked = !map_.bound(context_, combo);
-                plain.run = [this, combo] { set(context_, combo, ""); };
-                items.push_back(std::move(plain));
-            }
-            root_.openPopup(
-                ui::makeMenu("mouse.behaviours", std::move(items), [this] { root_.closePopup(); }),
-                at->bounds());
+            if (combo != 0)
+                items.push_back({.label = "Same as the plain press",
+                                 .run = [this, combo] { set(context_, combo, ""); },
+                                 .checked = !map_.bound(context_, combo)});
+            root_.openMenu("mouse.behaviours", std::move(items), at->bounds());
         };
     }
     auto& actions = form->actions();

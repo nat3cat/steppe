@@ -7,6 +7,7 @@
 
 #include "mouse_dialog.h"
 #include "supple/ui/dialog.h"
+#include "supple/ui/forms.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
 #include "ui_commands.h"
@@ -71,14 +72,7 @@ std::string monitorLabel(model::Monitor m) {
 
 // A row of the form: its name, and room for the control at the right.
 ui::Node& row(ui::Node& form, const std::string& id, const std::string& label) {
-    auto& r = form.emplace<ui::Node>(id);
-    r.layout.dir = ui::Layout::Dir::Row;
-    r.layout.height = ui::SizeRule::fixed(29);
-    r.layout.gap = 8;
-    r.layout.align = ui::Layout::Align::Center;
-    r.emplace<ui::Label>(id + ".label", label, ui::Font::Ui, "small", "ink").layout.width =
-        ui::SizeRule::fixed(220);
-    return r;
+    return ui::formRow(form, id, label, {.labelWidth = 220, .height = 29, .labelInk = "ink"});
 }
 
 // A sentence in quiet ink under a row.
@@ -114,11 +108,7 @@ class RememberedScroll : public ui::ScrollView {
 // Full-width section headings leave room for a trailing command.
 ui::Node& section(ui::Node& form, const std::string& id, const std::string& title,
                   ui::Icon icon = ui::Icon::None) {
-    auto& r = form.emplace<ui::Node>(id);
-    r.layout.dir = ui::Layout::Dir::Row;
-    r.layout.height = ui::SizeRule::fixed(27);
-    r.layout.gap = 6;
-    r.layout.align = ui::Layout::Align::Center;
+    auto& r = ui::addRow(form, id, 27, 6);
     r.emplace<ui::Section>(id + ".title", title, icon);
     return r;
 }
@@ -190,16 +180,11 @@ ui::Button& PreferencesDialog::choiceRow(ui::Node& form, const std::string& id,
     auto& button = fill(row(form, id, label).emplace<ui::ChoiceButton>(id + ".set", ""));
     button.onClick = [this, id, values, name, current, set, &button] {
         std::vector<ui::MenuItem> items;
-        for (const auto& value : values) {
-            ui::MenuItem item;
-            item.label = name(value);
-            item.checked = current() == value;
-            item.run = [set, value] { set(value); };
-            items.push_back(std::move(item));
-        }
-        root_.openPopup(
-            ui::makeMenu(id + ".menu", std::move(items), [this] { root_.closePopup(); }),
-            button.bounds());
+        for (const auto& value : values)
+            items.push_back({.label = name(value),
+                             .run = [set, value] { set(value); },
+                             .checked = current() == value});
+        root_.openMenu(id + ".menu", std::move(items), button.bounds());
     };
     return button;
 }
