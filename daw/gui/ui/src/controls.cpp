@@ -312,8 +312,8 @@ bool Fader::onPointer(const PointerEvent& e) {
         case T::Wheel: {
             if (!wheel) return false;  // the wheel scrolls what holds it
             const double step = (e.mods & kShift) ? 0.1 : 0.5;
-            const double base = db_ <= kFloorDb ? kFloorDb : db_;
-            change(base + static_cast<double>(e.wheelY) * step, Gesture::Set);
+            const double next = std::max(db_, kFloorDb) + static_cast<double>(e.wheelY) * step;
+            change(next <= kFloorDb && e.wheelY < 0 ? kFaderSilenceDb : next, Gesture::Set);
             return true;
         }
         default:
@@ -366,7 +366,7 @@ void PanControl::setSecond(double value) {
 void PanControl::setSplit(Split split) {
     if (split == split_) return;
     split_ = split;
-    dragging_ = false;
+    dragging_ = depthDrag_ = false;
     part_ = 0;
     invalidate();
 }

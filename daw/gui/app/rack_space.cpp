@@ -1625,7 +1625,7 @@ bool RackSpace::onPointer(const ui::PointerEvent& e) {
     if (e.type == T::Down) {
         if (root()) root()->focus(this);
         pointer_ = e.pos;
-        // Another button during a drag: what was in hand goes back.
+        // One whose release was lost: what was in hand goes back.
         if (drag_.kind != Drag::Kind::None) endDrag(false);
         drag_ = {};
         drag_.start = drag_.last = e.pos;

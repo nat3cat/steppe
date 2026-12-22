@@ -187,6 +187,9 @@ class Root {
     Node* hovered_ = nullptr;
     std::optional<Point> lastPointer_;
     Node* captured_ = nullptr;
+    void cancelCapture();
+    int pressButton_ = 0;   // the button of the press in hand
+    int cancelButton_ = 0;  // the button that cancelled one, until it is let go
     Cursor cursor_ = Cursor::Arrow;
     std::optional<Cursor> dragCursor_;
     void updateCursor(Point at);

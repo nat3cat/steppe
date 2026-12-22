@@ -462,7 +462,7 @@ TEST_CASE("rack window: the wheel under a drag leaves what is in hand under the 
         e.pos = at;
         e.wheelY = y;
         e.mods = mods;
-        f.root->pointer(e);
+        f.r().pointer(e);
     };
     const ui::Point a = *space.bodyAt(vca), to{a.x + 12, a.y + 8};
     const ui::Point origin = shown(), pressed = space.toSpace(a);
@@ -484,16 +484,16 @@ TEST_CASE("rack window: the wheel under a drag leaves what is in hand under the 
         f.pointer(T::Up, to);
         CHECK(f.app->head().modules.find(vca)->y == doctest::Approx(static_cast<double>(lands.y)));
     }
-    SUBCASE("a right-click gives the drag up and the module goes back") {
-        const auto steps = f.steps();
+    SUBCASE("a right-click meanwhile puts the module back, and opens no menu") {
         f.pointer(T::Down, to, 3);
-        CHECK(shown().x == origin.x);
+        f.pointer(T::Up, to, 3);
+        CHECK_FALSE(f.r().find("rack.module.menu"));
         CHECK(shown().y == origin.y);
-        CHECK(f.steps() == steps);
+        f.pointer(T::Up, to);
+        CHECK(f.app->head().modules.find(vca)->y ==
+              doctest::Approx(static_cast<double>(origin.y)));
     }
     // A pan holds the place it took, through a zoom too.
-    f.root->closePopups();
-    f.pointer(T::Up, to);
     const ui::Rect b = space.bounds();
     const ui::Point corner{b.right() - 30, b.bottom() - 30}, on{corner.x - 50, corner.y - 20};
     const ui::Point held = space.toSpace(corner);

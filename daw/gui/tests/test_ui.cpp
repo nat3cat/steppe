@@ -352,6 +352,19 @@ TEST_CASE("damage repaints only what changed") {
     CHECK(pixelDistance(partial, root.readBack()) == 0);
 }
 
+TEST_CASE("damage that joins two regions repaints them once") {
+    REQUIRE_GL();
+    Root root(*fixture().window, fixture().fonts, Theme::dark());
+    root.setContent(std::make_unique<Node>("root"));
+    root.frame(false);
+    const double before = root.stats().repaintedArea;
+    root.damage({0, 0, 20, 20});
+    root.damage({40, 0, 20, 20});
+    root.damage({10, 0, 40, 20});  // over both
+    root.frame(false);
+    CHECK(root.stats().repaintedArea - before == doctest::Approx(60.0 * 20.0));
+}
+
 TEST_CASE("presented frames are at least the minimum frame interval apart") {
     using std::chrono::microseconds;
     auto us = [](float hz) {
@@ -1804,6 +1817,25 @@ TEST_CASE("a text area reveals a caret requested before its first layout") {
     }
 }
 
+TEST_CASE("the wheel scrolls a text area sideways no further than its longest line") {
+    REQUIRE_GL();
+    const Theme dark = Theme::dark();
+    using Setup = std::function<void(Root&, TextArea&)>;
+    const auto across = [](float notches) -> Setup {
+        return [notches](Root& root, TextArea&) {
+            PointerEvent e{PointerEvent::Type::Wheel, {100, 100}};
+            e.wheelX = -notches;
+            root.pointer(e);
+        };
+    };
+    const gui::Image still = paintArea(dark, "one line\n", false, across(0));
+    CHECK(pixelDistance(still, paintArea(dark, "one line\n", false, across(20))) == 0);
+    const std::string wide = std::string(300, 'x') + "end\n";
+    const gui::Image end = paintArea(dark, wide, false, across(200));
+    CHECK(pixelDistance(end, paintArea(dark, wide, false, across(400))) == 0);
+    CHECK(pixelDistance(end, paintArea(dark, wide, false, across(0))) > 0);
+}
+
 TEST_CASE("a read-only text area paints as an editor does, scrolls, and shows no composition") {
     REQUIRE_GL();
     const Theme dark = Theme::dark();
@@ -2425,6 +2457,78 @@ TEST_CASE("the normalized slider: relative drags, a default, keys") {
     CHECK(slider.value() == doctest::Approx(0.99));
     CHECK(calls.back().second == Gesture::Set);
     CHECK_FALSE(slider.valueText().empty());
+}
+
+TEST_CASE("the wheel takes a fader down to silence and back") {
+    REQUIRE_GL();
+    Root root(*fixture().window, fixture().fonts, Theme::dark());
+    auto content = std::make_unique<Node>("root");
+    content->layout.dir = Layout::Dir::Column;
+    auto& fader = content->emplace<Fader>("fader");
+    root.setContent(std::move(content));
+    root.frame(false);
+    PointerEvent wheel{PointerEvent::Type::Wheel, {fader.bounds().x + 5, fader.bounds().y + 5}};
+    const auto turn = [&](float y) {
+        wheel.wheelY = y;
+        root.pointer(wheel);
+        return fader.value();
+    };
+    fader.setValue(-59.8);
+    CHECK(turn(-1) == kFaderSilenceDb);
+    CHECK(fader.valueText() == "-inf dB");
+    CHECK(turn(-1) == kFaderSilenceDb);
+    CHECK(turn(1) > kFaderSilenceDb);
+}
+
+TEST_CASE("another button cancels the press in hand, and does nothing else") {
+    REQUIRE_GL();
+    Root root(*fixture().window, fixture().fonts, Theme::dark());
+    auto content = std::make_unique<Node>("root");
+    content->layout.dir = Layout::Dir::Row;
+    struct Probe : Button {
+        using Button::Button;
+        using Button::pressed;
+    };
+    struct Log : Node {
+        using Node::Node;
+        bool onPointer(const PointerEvent& e) override {
+            events.push_back({e.type, e.button});
+            return true;
+        }
+        std::vector<std::pair<PointerEvent::Type, int>> events;
+    };
+    int clicks = 0;
+    auto& button = content->emplace<Probe>("button", "Go", [&] { ++clicks; });
+    auto& log = content->emplace<Log>("log");
+    log.interactive = true;
+    log.layout.width = log.layout.height = SizeRule::fixed(40);
+    root.setContent(std::move(content));
+    root.frame(false);
+    using T = PointerEvent::Type;
+    const auto centre = [](const Node& n) {
+        return Point{n.bounds().x + n.bounds().w / 2, n.bounds().y + n.bounds().h / 2};
+    };
+    const Point at = centre(button), in = centre(log);
+    root.pointer({T::Down, at, 1});
+    REQUIRE(button.pressed());
+    root.pointer({T::Down, at, 3});
+    CHECK_FALSE(button.pressed());
+    root.pointer({T::Up, at, 3});
+    root.pointer({T::Up, at, 1});
+    CHECK(clicks == 0);
+    root.click("button");
+    CHECK(clicks == 1);
+    root.pointer({T::Down, in, 1});
+    root.capture(&log);
+    root.pointer({T::Down, in, 3});
+    root.pointer({T::Up, in, 3});
+    CHECK(log.events == std::vector<std::pair<T, int>>{{T::Down, 1}, {T::Cancel, 1}});
+    log.events.clear();
+    // The same button again: its release was lost, and this is a new press.
+    root.pointer({T::Down, in, 1});
+    root.capture(&log);
+    root.pointer({T::Down, in, 1});
+    CHECK(log.events == std::vector<std::pair<T, int>>{{T::Down, 1}, {T::Cancel, 1}, {T::Down, 1}});
 }
 
 TEST_CASE("the round knob: vertical relative drag, fine adjustment, readback and reset") {

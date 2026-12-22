@@ -553,10 +553,6 @@ void TextArea::moveTo(std::size_t pos, bool extend, bool keepColumn) {
 bool TextArea::onPointer(const PointerEvent& e) {
     switch (e.type) {
         case PointerEvent::Type::Down: {
-            if (adjust_) {  // another button, or a release that never came
-                endAdjust(false);
-                if (e.button != 1) return true;
-            }
             if (e.button != 1) return false;
             if (beginAdjust(e)) return true;
             const std::size_t at = hit(e.pos);
@@ -600,12 +596,16 @@ bool TextArea::onPointer(const PointerEvent& e) {
             }
             return true;
         case PointerEvent::Type::Wheel: {
-            if (e.mods & kShift)
-                scrollX_ = std::max(0.0f, scrollX_ - (e.wheelY + e.wheelX) * charW_ * 4);
-            else {
-                scrollY_ = std::max(0.0f, scrollY_ - e.wheelY * lineH_ * 3);
-                scrollX_ = std::max(0.0f, scrollX_ - e.wheelX * charW_ * 4);
+            const float across = e.wheelX + (e.mods & kShift ? e.wheelY : 0.0f);
+            if (across != 0) {
+                int longest = 0;
+                for (int line = 0; line < lineCount(); ++line)
+                    longest = std::max(longest, columnOf(lineEnd(line)));
+                // A column past the longest line, for the caret after it.
+                const float room = static_cast<float>(longest + 1) * charW_ - textBox().w;
+                scrollX_ = std::clamp(scrollX_ - across * charW_ * 4, 0.0f, std::max(0.0f, room));
             }
+            if (!(e.mods & kShift)) scrollY_ = std::max(0.0f, scrollY_ - e.wheelY * lineH_ * 3);
             invalidate();
             return true;
         }

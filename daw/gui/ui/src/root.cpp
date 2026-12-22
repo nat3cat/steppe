@@ -98,6 +98,16 @@ bool Root::attached(const Node* node) const { return node && node->root() == thi
 
 void Root::capture(Node* node) { captured_ = attached(node) ? node : nullptr; }
 
+void Root::cancelCapture() {
+    pendingMotion_.reset();
+    Node* target = std::exchange(captured_, nullptr);
+    // Cancel reaches disabled controls too: their gesture still needs ending.
+    for (Node* n = target; n && attached(n);) {
+        if (n->onPointer({PointerEvent::Type::Cancel, {}, 1})) break;
+        n = attached(n) ? n->parent() : nullptr;
+    }
+}
+
 void Root::releaseWithin(const Node* subtree) {
     Dispatch dispatch(*this);
     if (!subtree) return;
@@ -106,15 +116,7 @@ void Root::releaseWithin(const Node* subtree) {
             if (node == subtree) return true;
         return false;
     };
-    if (within(captured_)) {
-        pendingMotion_.reset();  // a hidden control takes no more of its drag
-        Node* target = std::exchange(captured_, nullptr);
-        // Cancel reaches disabled controls too: their gesture still needs ending.
-        for (Node* n = target; n && attached(n);) {
-            if (n->onPointer({PointerEvent::Type::Cancel, {}, 1})) break;
-            n = attached(n) ? n->parent() : nullptr;
-        }
-    }
+    if (within(captured_)) cancelCapture();  // a hidden control takes no more of its drag
     if (within(hovered_)) {
         auto* previous = std::exchange(hovered_, nullptr);
         previous->invalidate();
@@ -195,14 +197,20 @@ std::optional<std::chrono::steady_clock::time_point> Root::frameDeadline() const
 }
 
 void Root::damage(const Rect& area) {
-    const Rect r = area.intersect({0, 0, window_.width(), window_.height()});
+    Rect r = area.intersect({0, 0, window_.width(), window_.height()});
     if (r.empty()) return;
-    // Merge overlapping regions; past a handful, one bounding region is cheaper.
-    for (Rect& d : damage_)
-        if (!d.intersect(r).empty()) {
-            d = d.unite(r);
-            return;
+    // The regions stay apart, so nothing is painted twice in a frame: one that
+    // grows over others takes them in. Past a handful, one bounding region is
+    // cheaper.
+    for (auto it = damage_.begin(); it != damage_.end();) {
+        if (it->intersect(r).empty()) {
+            ++it;
+            continue;
         }
+        r = r.unite(*it);
+        damage_.erase(it);
+        it = damage_.begin();
+    }
     damage_.push_back(r);
     if (damage_.size() > 8) {
         Rect all;
@@ -423,6 +431,19 @@ void Root::flushMotion() {
 void Root::pointer(PointerEvent e) {
     Dispatch dispatch(*this);
     closeOrphanedPopups();
+    // One press at a time: another button cancels the gesture in hand, and
+    // that is all its press does. A press of the same button follows a release
+    // that never came.
+    if (e.type == PointerEvent::Type::Down) {
+        const bool held = attached(captured_);
+        if (held) cancelCapture();
+        if (held && e.button != pressButton_) {
+            cancelButton_ = e.button;
+            return;
+        }
+        pressButton_ = e.button;
+    }
+    if (e.type == PointerEvent::Type::Up && e.button == std::exchange(cancelButton_, 0)) return;
     if (e.type != PointerEvent::Type::Cancel) lastPointer_ = e.pos;
     // A new press begins a new gesture: a drag cursor whose owner went away
     // without ending its drag does not outlive it.

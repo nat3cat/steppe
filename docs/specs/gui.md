@@ -174,6 +174,7 @@ only what the DAW needs, designed for virtualized, data-heavy views.
   factor.
 - **Input.** Hit testing front-to-back, pointer capture during drags,
   hover, wheel with precision (trackpad deltas), modifiers, double-click.
+  A press of another button cancels the drag in hand and does nothing else.
   **Cursors**: the pointer's shape says what a press would do, or what the
   drag in hand is doing. After every pointer event the root asks the node
   the events go to (the one under the pointer, or the one holding a drag),
