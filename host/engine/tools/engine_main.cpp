@@ -39,6 +39,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <supple/product.h>
@@ -184,9 +185,23 @@ int play(const cmd::Registry& registry, const std::vector<std::string>& args) {
     std::fprintf(stderr, "playing %s for %.1f s (Ctrl-C stops)\n",
                  project.filename().string().c_str(), length);
     const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(length);
+    bool resume = false;  // a restarted engine waits at the position it had
     while (!g_interrupted && std::chrono::steady_clock::now() < end) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        (*app)->engine()->service();
+        (*app)->tick();  // restarts the engine when its device changed or went away
+        for (const auto& [topic, event] : (*app)->takeEvents())
+            if (topic == "engine.restarting") resume = true;
+        if ((*app)->engine()) {
+            if (!std::exchange(resume, false)) continue;
+            if (auto r = run("transport.play", json::Value::object()); !r) {
+                print(r.error());
+                return 1;
+            }
+        } else if (!(*app)->engineHost().nextRetry()) {
+            print(Error("engine.stopped", "the audio device went away", {},
+                        "reconnect it, or choose another with --backend, and play again"));
+            return 1;
+        }
     }
     auto status = run("engine.status", json::Value::object());
     (void)run("engine.stop", json::Value::object());
