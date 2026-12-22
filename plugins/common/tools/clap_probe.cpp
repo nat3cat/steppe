@@ -33,13 +33,13 @@
 // portable spelling. dlopen is POSIX; MSVC ships no <dlfcn.h> at all, so the
 // three calls below are the whole of the difference.
 #if defined(_WIN32)
-#  ifndef WIN32_LEAN_AND_MEAN
-#    define WIN32_LEAN_AND_MEAN
-#  endif
-#  ifndef NOMINMAX
-#    define NOMINMAX
-#  endif
-#  include <windows.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 namespace {
 using LibHandle = HMODULE;
 LibHandle libOpen(const char* p) { return LoadLibraryA(p); }
@@ -47,12 +47,15 @@ void* libSym(LibHandle h, const char* n) { return (void*)GetProcAddress(h, n); }
 std::string libError() { return "error " + std::to_string((unsigned long)GetLastError()); }
 }  // namespace
 #else
-#  include <dlfcn.h>
+#include <dlfcn.h>
 namespace {
 using LibHandle = void*;
 LibHandle libOpen(const char* p) { return dlopen(p, RTLD_LOCAL | RTLD_NOW); }
 void* libSym(LibHandle h, const char* n) { return dlsym(h, n); }
-std::string libError() { const char* e = dlerror(); return e ? e : "unknown error"; }
+std::string libError() {
+    const char* e = dlerror();
+    return e ? e : "unknown error";
+}
 }  // namespace
 #endif
 
@@ -65,9 +68,9 @@ std::string libError() { const char* e = dlerror(); return e ? e : "unknown erro
 // test than the real thing: anything the plugin leaves autoreleased survives
 // here and dies there. Editor setup below is wrapped accordingly.
 #if defined(__APPLE__)
-#  define PROBE_POOL @autoreleasepool
+#define PROBE_POOL @autoreleasepool
 #else
-#  define PROBE_POOL
+#define PROBE_POOL
 #endif
 
 namespace {
@@ -143,8 +146,18 @@ void CLAP_ABI hostRequestCallback(const clap_host_t*) {
 // C2 and middle C, held from the first block, when the plugin takes notes:
 // a drum sampler's first pad sits on C2 (the GM kick), a melodic one on C4.
 clap_event_note_t gNoteOn[2]{
-    {{sizeof(clap_event_note_t), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0}, -1, 0, 0, 36, 0.8},
-    {{sizeof(clap_event_note_t), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0}, -1, 0, 0, 60, 0.8}};
+    {{sizeof(clap_event_note_t), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0},
+     -1,
+     0,
+     0,
+     36,
+     0.8},
+    {{sizeof(clap_event_note_t), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0},
+     -1,
+     0,
+     0,
+     60,
+     0.8}};
 bool gSendNote = false;
 
 uint32_t CLAP_ABI inSize(const clap_input_events_t*) { return gSendNote ? 2 : 0; }
@@ -154,15 +167,16 @@ const clap_event_header_t* CLAP_ABI inGet(const clap_input_events_t*, uint32_t i
 
 bool CLAP_ABI outPush(const clap_output_events_t*, const clap_event_header_t* event) {
     ++g.outEventsSeen;
-    if (event->space_id == CLAP_CORE_EVENT_SPACE_ID && event->type == CLAP_EVENT_NOTE_ON) ++g.notesSeen;
+    if (event->space_id == CLAP_CORE_EVENT_SPACE_ID && event->type == CLAP_EVENT_NOTE_ON)
+        ++g.notesSeen;
     return true;
 }
 
 #if defined(__APPLE__)
 // Query after parenting and pumping the host loop. A cached pre-parent size
 // cannot prove what Pugl realized; the native child must agree in points too.
-bool checkEditorSize(const clap_plugin_gui_t* gui, NSWindow* win,
-                     uint32_t expectedW, uint32_t expectedH, const char* label) {
+bool checkEditorSize(const clap_plugin_gui_t* gui, NSWindow* win, uint32_t expectedW,
+                     uint32_t expectedH, const char* label) {
     uint32_t w = 0, h = 0;
     const bool reported = gui->get_size(g.plugin, &w, &h);
     NSArray<NSView*>* children = [[win contentView] subviews];
@@ -170,9 +184,9 @@ bool checkEditorSize(const clap_plugin_gui_t* gui, NSWindow* win,
     const bool matches = reported && w == expectedW && h == expectedH && [children count] == 1 &&
                          std::fabs(frame.size.width - expectedW) < 0.5 &&
                          std::fabs(frame.size.height - expectedH) < 0.5;
-    std::printf("%s: get_size=%d size=%ux%u native=%.1fx%.1f expected=%ux%u matches=%d\n",
-                label, (int)reported, w, h, (double)frame.size.width, (double)frame.size.height,
-                expectedW, expectedH, (int)matches);
+    std::printf("%s: get_size=%d size=%ux%u native=%.1fx%.1f expected=%ux%u matches=%d\n", label,
+                (int)reported, w, h, (double)frame.size.width, (double)frame.size.height, expectedW,
+                expectedH, (int)matches);
     return matches;
 }
 #endif
@@ -198,14 +212,22 @@ int main(int argc, char** argv) {
     // Sizes the editor between create() and set_parent(), as hosts may.
     bool presize = false;
     for (int i = 2; i < argc; ++i) {
-        if (!std::strcmp(argv[i], "--no-host-timer")) gRefuseTimers = true;
-        else if (!std::strcmp(argv[i], "--mono")) mono = true;
-        else if (!std::strcmp(argv[i], "--reopen")) reopen = true;
-        else if (!std::strcmp(argv[i], "--drop-parent")) dropParent = true;
-        else if (!std::strcmp(argv[i], "--destroy-hot")) destroyHot = true;
-        else if (!std::strcmp(argv[i], "--resize")) resize = true;
-        else if (!std::strcmp(argv[i], "--presize")) presize = true;
-        else blocks = std::atoi(argv[i]);
+        if (!std::strcmp(argv[i], "--no-host-timer"))
+            gRefuseTimers = true;
+        else if (!std::strcmp(argv[i], "--mono"))
+            mono = true;
+        else if (!std::strcmp(argv[i], "--reopen"))
+            reopen = true;
+        else if (!std::strcmp(argv[i], "--drop-parent"))
+            dropParent = true;
+        else if (!std::strcmp(argv[i], "--destroy-hot"))
+            destroyHot = true;
+        else if (!std::strcmp(argv[i], "--resize"))
+            resize = true;
+        else if (!std::strcmp(argv[i], "--presize"))
+            presize = true;
+        else
+            blocks = std::atoi(argv[i]);
     }
 #if !defined(__APPLE__)
     (void)reopen, (void)dropParent, (void)destroyHot, (void)resize;  // window tests are Cocoa-only
@@ -253,23 +275,23 @@ int main(int argc, char** argv) {
     if (mono) {
         const bool selected = portConfigs && portConfigs->select(g.plugin, 1);
         std::printf("%s\n", selected ? "(mono configuration selected)"
-                                      : "(no mono configuration: the default layout stays)");
+                                     : "(no mono configuration: the default layout stays)");
     }
     supple::probe::Audio audio;
     if (!audio.configure(g.plugin, kBlock)) {
         std::fprintf(stderr, "cannot query the plugin's audio ports\n");
         return 1;
     }
-    auto* notePorts = (const clap_plugin_note_ports_t*)g.plugin->get_extension(g.plugin, CLAP_EXT_NOTE_PORTS);
+    auto* notePorts =
+        (const clap_plugin_note_ports_t*)g.plugin->get_extension(g.plugin, CLAP_EXT_NOTE_PORTS);
     const bool takesNotes = notePorts && notePorts->count(g.plugin, true) > 0;
     g.plugin->activate(g.plugin, 48000.0, kBlock, kBlock);
     g.plugin->start_processing(g.plugin);
 
     auto* params = (const clap_plugin_params_t*)g.plugin->get_extension(g.plugin, CLAP_EXT_PARAMS);
     auto* gui = (const clap_plugin_gui_t*)g.plugin->get_extension(g.plugin, CLAP_EXT_GUI);
-    auto* timer =
-        (const clap_plugin_timer_support_t*)g.plugin->get_extension(g.plugin,
-                                                                    CLAP_EXT_TIMER_SUPPORT);
+    auto* timer = (const clap_plugin_timer_support_t*)g.plugin->get_extension(
+        g.plugin, CLAP_EXT_TIMER_SUPPORT);
     std::printf("extensions: params=%s gui=%s timer=%s\n", params ? "yes" : "NO",
                 gui ? "yes" : "NO", timer ? "yes" : "NO");
 
@@ -283,10 +305,11 @@ int main(int argc, char** argv) {
     NSWindow* win = nil;
     NSView* parent = nil;
     auto openWindow = [&](uint32_t cw, uint32_t ch) {
-        win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, (CGFloat)cw, (CGFloat)ch)
-                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
-                                            backing:NSBackingStoreBuffered
-                                              defer:NO];
+        win = [[NSWindow alloc]
+            initWithContentRect:NSMakeRect(0, 0, (CGFloat)cw, (CGFloat)ch)
+                      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
         [win setTitle:@"clap-probe"];
         parent = [win contentView];
     };
@@ -298,41 +321,41 @@ int main(int argc, char** argv) {
 #endif
 
     if (gui) PROBE_POOL {
-        const char* api = nullptr;
-        bool floating = false;
-        gui->get_preferred_api(g.plugin, &api, &floating);
-        std::printf("gui preferred api: %s floating=%d supported=%d\n", api ? api : "(null)",
-                    (int)floating, (int)gui->is_api_supported(g.plugin, api, false));
+            const char* api = nullptr;
+            bool floating = false;
+            gui->get_preferred_api(g.plugin, &api, &floating);
+            std::printf("gui preferred api: %s floating=%d supported=%d\n", api ? api : "(null)",
+                        (int)floating, (int)gui->is_api_supported(g.plugin, api, false));
 
-        g.guiCreated = gui->create(g.plugin, api, false);
-        if (presize) {
-            uint32_t pw = 1125, ph = 700;
-            gui->adjust_size(g.plugin, &pw, &ph);
-            const bool ok = gui->set_size(g.plugin, pw, ph);
-            std::printf("presize: adjust->%ux%u set_size=%d\n", pw, ph, (int)ok);
+            g.guiCreated = gui->create(g.plugin, api, false);
+            if (presize) {
+                uint32_t pw = 1125, ph = 700;
+                gui->adjust_size(g.plugin, &pw, &ph);
+                const bool ok = gui->set_size(g.plugin, pw, ph);
+                std::printf("presize: adjust->%ux%u set_size=%d\n", pw, ph, (int)ok);
 #if defined(__APPLE__)
-            editorW = pw;
-            editorH = ph;
+                editorW = pw;
+                editorH = ph;
 #endif
-        }
-        uint32_t gw = 0, gh = 0;
-        gui->get_size(g.plugin, &gw, &gh);
+            }
+            uint32_t gw = 0, gh = 0;
+            gui->get_size(g.plugin, &gw, &gh);
 #if defined(__APPLE__)
-        if (!presize && gw > 0 && gh > 0) {
-            editorW = gw;
-            editorH = gh;
-        }
-        openWindow(editorW, editorH);
+            if (!presize && gw > 0 && gh > 0) {
+                editorW = gw;
+                editorH = gh;
+            }
+            openWindow(editorW, editorH);
 #endif
 
-        clap_window_t w{};
-        w.api = api;
-        w.ptr = (void*)parent;
-        g.guiParented = gui->set_parent(g.plugin, &w);
-        g.guiShown = gui->show(g.plugin);
-        std::printf("gui: create=%d parent=%d show=%d size=%ux%u\n", (int)g.guiCreated,
-                    (int)g.guiParented, (int)g.guiShown, gw, gh);
-    }
+            clap_window_t w{};
+            w.api = api;
+            w.ptr = (void*)parent;
+            g.guiParented = gui->set_parent(g.plugin, &w);
+            g.guiShown = gui->show(g.plugin);
+            std::printf("gui: create=%d parent=%d show=%d size=%ux%u\n", (int)g.guiCreated,
+                        (int)g.guiParented, (int)g.guiShown, gw, gh);
+        }
 #if defined(__APPLE__)
     if (!win) openWindow(editorW, editorH);
     [win makeKeyAndOrderFront:nil];
@@ -341,11 +364,10 @@ int main(int argc, char** argv) {
     // Pump once so the editor is fully realized and has drawn before any of
     // the teardown games below.
     @autoreleasepool {
-        for (NSEvent* e = nil;
-             (e = [NSApp nextEventMatchingMask:NSEventMaskAny
-                                     untilDate:[NSDate distantPast]
-                                        inMode:NSDefaultRunLoopMode
-                                       dequeue:YES]);)
+        for (NSEvent* e = nil; (e = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                                       untilDate:[NSDate distantPast]
+                                                          inMode:NSDefaultRunLoopMode
+                                                         dequeue:YES]);)
             [NSApp sendEvent:e];
     }
 
@@ -360,7 +382,8 @@ int main(int argc, char** argv) {
         std::printf("reopening the editor...\n");
         gui->destroy(g.plugin);
 
-        NSView* fresh = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, (CGFloat)editorW, (CGFloat)editorH)];
+        NSView* fresh =
+            [[NSView alloc] initWithFrame:NSMakeRect(0, 0, (CGFloat)editorW, (CGFloat)editorH)];
         [win setContentView:fresh];
 
         const char* api2 = nullptr;
@@ -424,8 +447,8 @@ int main(int argc, char** argv) {
         // Swap the parent view out without telling the plugin. The editor's
         // views go with it; the plugin still holds its GUI.
         std::printf("dropping the parent view out from under the editor...\n");
-        [win setContentView:[[NSView alloc]
-                                initWithFrame:NSMakeRect(0, 0, (CGFloat)editorW, (CGFloat)editorH)]];
+        [win setContentView:[[NSView alloc] initWithFrame:NSMakeRect(0, 0, (CGFloat)editorW,
+                                                                     (CGFloat)editorH)]];
     }
 #endif
 
@@ -461,14 +484,12 @@ int main(int argc, char** argv) {
 #if defined(__APPLE__)
         // A host pumps its own run loop; the plugin's PUGL_MODULE world does not.
         @autoreleasepool {
-            NSDate* deadline = gRefuseTimers
-                                   ? [NSDate dateWithTimeIntervalSinceNow:0.002]
-                                   : [NSDate distantPast];
-            for (NSEvent* e = nil;
-                 (e = [NSApp nextEventMatchingMask:NSEventMaskAny
-                                         untilDate:deadline
-                                            inMode:NSDefaultRunLoopMode
-                                           dequeue:YES]);)
+            NSDate* deadline =
+                gRefuseTimers ? [NSDate dateWithTimeIntervalSinceNow:0.002] : [NSDate distantPast];
+            for (NSEvent* e = nil; (e = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                                           untilDate:deadline
+                                                              inMode:NSDefaultRunLoopMode
+                                                             dequeue:YES]);)
                 [NSApp sendEvent:e];
         }
 #endif
