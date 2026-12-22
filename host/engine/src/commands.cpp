@@ -62,6 +62,7 @@ void registerFxCommands(cmd::Registry& registry);
 void registerFxValueCommands(cmd::Registry& registry);
 void registerFxDescribeCommand(cmd::Registry& registry);
 void registerHistoryCommands(cmd::Registry& registry);
+void registerBranchCommands(cmd::Registry& registry);
 void registerEnvelopeCommands(cmd::Registry& registry);
 void registerAutomationItemCommands(cmd::Registry& registry);
 void registerDeviceCommands(cmd::Registry& registry);
@@ -210,6 +211,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerRenderCommands(registry);
     registerEngineAnalysisCommands(registry);
     registerHistoryCommands(registry);
+    registerBranchCommands(registry);
     registerEnvelopeCommands(registry);
     registerAutomationItemCommands(registry);
     registerDeviceCommands(registry);
