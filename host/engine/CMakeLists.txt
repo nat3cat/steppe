@@ -72,6 +72,7 @@ supple_add_library(engine
     src/describe_session.cpp
     src/device_commands.cpp
     src/engine.cpp
+    src/engine_status_command.cpp
     src/envelope_capture.cpp
     src/envelope_commands.cpp
     src/export_commands.cpp
