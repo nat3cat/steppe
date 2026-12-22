@@ -4,6 +4,7 @@
 // launch.scene, launch.stop, launch.arrangement and launch.state. What a
 // track plays is transport state, not an edit: these are actions and a
 // query, outside history.
+#include "clip_follow.h"
 #include "command_helpers.h"
 #include "launch_commit.h"
 #include "scene_launch.h"
@@ -597,31 +598,17 @@ void addLaunchCommit(cmd::Registry& registry) {
                        .field("start", &CommittedSection::start)
                        .field("end", &CommittedSection::end)
                        .build();
-    auto mismatch =
-        schema::object<CommittedMismatch>("committed_mismatch")
-            .field("clip", &CommittedMismatch::clip)
-            .field("kind", &CommittedMismatch::kind,
-                   schema::enumeration<std::string>({{"key", "key"}, {"chord", "chord"}})
-                       .doc("What differs: the key, or (in the same key) the chord."))
-            .field("clip_key", &CommittedMismatch::clipKey,
-                   schema::string().doc("kind key: the clip's key."))
-            .field("key", &CommittedMismatch::key,
-                   schema::string().doc("kind key: the project's key there, which differs."))
-            .field("clip_chord", &CommittedMismatch::clipChord,
-                   schema::string().doc("kind chord: the chord the clip was written over."))
-            .field("chord", &CommittedMismatch::chord,
-                   schema::string().doc("kind chord: the project's chord there, which differs."))
-            .field("bar", &CommittedMismatch::bar,
-                   schema::integer().doc("The first project bar where they differ."))
-            .build();
+    auto mismatch = schema::object<CommittedMismatch>("committed_mismatch")
+                        .field("clip", &CommittedMismatch::clip);
+    detail::contextMismatchFields(mismatch);
     c.result = schema::object<CommitDone>("launch_commit")
                    .field("tracks", &CommitDone::tracks)
                    .field("items", &CommitDone::items)
                    .field("sections", &CommitDone::sections, schema::arrayOf(section))
                    .field("mismatches", &CommitDone::mismatches,
-                          schema::arrayOf(mismatch).doc(
-                              "Each launched stretch of a MIDI clip copied under a key that "
-                              "is not the clip's, as its context.mismatch warning says it."))
+                          schema::arrayOf(mismatch.build())
+                              .doc("Each launched stretch of a MIDI clip copied under a key that "
+                                   "is not the clip's, as its context.mismatch warning says it."))
                    .field("stretched", &CommitDone::stretched,
                           schema::arrayOf(schema::string())
                               .doc("The tracks where it laid launched audio or cut "

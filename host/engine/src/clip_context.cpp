@@ -23,29 +23,33 @@ void sortPoints(std::vector<model::ContextPoint>& points) {
                      });
 }
 
-}  // namespace
-
-std::string clipContextText(const model::Session& s, const model::Clip& clip) {
-    if (clip.context.empty()) return {};
-    int last = 1;
-    if (clip.kind == model::ClipKind::Midi)
-        last = s.timeMap->barBeat(std::max(0.0, clip.length - 1.0 / 960.0)).bar;
-    for (const model::ContextPoint& p : clip.context)
-        last = std::max(last, s.timeMap->barBeat(p.beat).bar);
-    return printLeadSheetPoints(clip.context, *s.timeMap, 1, last);
+// `points` as a lead sheet in `map`'s bars, to the bar the context ends in at
+// `endBeat` or its last point's, whichever is later; "" for none.
+std::string pointsText(const std::vector<model::ContextPoint>& points, const time::TimeMap& map,
+                       std::optional<double> endBeat) {
+    if (points.empty()) return {};
+    int last = endBeat ? map.barBeat(std::max(0.0, *endBeat - 1.0 / 960.0)).bar : 1;
+    for (const model::ContextPoint& p : points) last = std::max(last, map.barBeat(p.beat).bar);
+    return printLeadSheetPoints(points, map, 1, last);
 }
 
-Result<std::vector<model::ContextPoint>> clipContextFromText(const model::Session& s,
-                                                             const std::string& text,
-                                                             model::ClipKind kind, double length,
-                                                             const std::string& path) {
+// The points a lead sheet states, for a clip or a take (`owner`): "" is none.
+// Its errors are at `path`, a syntax error `<owner>.context_syntax`; of a
+// take every way the lead sheet can be wrong is that one error, and the
+// message says which. `check` refuses a point the owner cannot hold.
+template <typename Check>
+Result<std::vector<model::ContextPoint>> pointsFromText(const time::TimeMap& map,
+                                                        const std::string& text,
+                                                        const std::string& owner,
+                                                        const std::string& path, Check check) {
     if (text.find_first_not_of(" \t\r\n") == std::string::npos)
         return std::vector<model::ContextPoint>{};
-    auto sheet = parseLeadSheet(s, text);
+    auto sheet = parseLeadSheet(map, text);
     if (!sheet) {
         Error e = std::move(sheet).error();
+        const std::string own = owner == "take" ? "context." : "context.syntax";
         const auto fix = [&](Error& x) {
-            if (x.code == "context.syntax") x.code = "clip.context_syntax";
+            if (x.code.rfind(own, 0) == 0) x.code = owner + ".context_syntax";
             x.path = path;
         };
         fix(e);
@@ -55,21 +59,8 @@ Result<std::vector<model::ContextPoint>> clipContextFromText(const model::Sessio
     std::vector<model::ContextPoint> points;
     std::size_t keys = 0, chords = 0;
     for (const LeadPoint& p : sheet->points) {
-        const bool key = p.type == model::ContextType::Key;
-        const std::string where = barWords(s, p.beat);
-        if (kind == model::ClipKind::Audio && (!key || p.beat != 0))
-            return Error("clip.context_audio",
-                         where + ": an audio clip's context is a key at the start of bar 1", path,
-                         "write key TONIC SCALE at the start of bar 1 and hold with ~:w; "
-                         "chords and later keys are for MIDI clips");
-        if (kind == model::ClipKind::Midi && p.beat >= length - 1e-9)
-            return Error("clip.context_range",
-                         where + ": the " + (key ? "key" : "chord") + " lies at or past the " +
-                             "clip's end (" + json::formatDouble(length) + " beats)",
-                         path,
-                         "move it earlier, or lengthen the clip first (clip.set length); bars may "
-                         "run past the clip's end, points may not");
-        (key ? keys : chords)++;
+        SUPPLE_TRY(check(p));
+        (p.type == model::ContextType::Key ? keys : chords)++;
         model::ContextPoint q;
         q.beat = p.beat;
         q.type = p.type;
@@ -80,11 +71,45 @@ Result<std::vector<model::ContextPoint>> clipContextFromText(const model::Sessio
     }
     if (keys > model::kMaxContextPoints || chords > model::kMaxContextPoints)
         return Error("context.limit",
-                     "a clip holds at most " + std::to_string(model::kMaxContextPoints) +
+                     "a " + owner + " holds at most " + std::to_string(model::kMaxContextPoints) +
                          " key points and as many chord points",
                      path, "write fewer changes");
     sortPoints(points);
     return points;
+}
+
+const char* pointWord(const LeadPoint& p) {
+    return p.type == model::ContextType::Key ? "key" : "chord";
+}
+
+}  // namespace
+
+std::string clipContextText(const model::Session& s, const model::Clip& clip) {
+    return pointsText(
+        clip.context, *s.timeMap,
+        clip.kind == model::ClipKind::Midi ? std::optional(clip.length) : std::nullopt);
+}
+
+Result<std::vector<model::ContextPoint>> clipContextFromText(const model::Session& s,
+                                                             const std::string& text,
+                                                             model::ClipKind kind, double length,
+                                                             const std::string& path) {
+    return pointsFromText(*s.timeMap, text, "clip", path, [&](const LeadPoint& p) -> Status {
+        const std::string where = barWords(s, p.beat);
+        if (kind == model::ClipKind::Audio && (p.type != model::ContextType::Key || p.beat != 0))
+            return Error("clip.context_audio",
+                         where + ": an audio clip's context is a key at the start of bar 1", path,
+                         "write key TONIC SCALE at the start of bar 1 and hold with ~:w; "
+                         "chords and later keys are for MIDI clips");
+        if (kind == model::ClipKind::Midi && p.beat >= length - 1e-9)
+            return Error("clip.context_range",
+                         where + ": the " + pointWord(p) + " lies at or past the clip's end (" +
+                             json::formatDouble(length) + " beats)",
+                         path,
+                         "move it earlier, or lengthen the clip first (clip.set length); bars may "
+                         "run past the clip's end, points may not");
+        return {};
+    });
 }
 
 time::TimeMap takeBarMap(const model::Session& s, std::optional<double> itemStartBeat) {
@@ -94,62 +119,23 @@ time::TimeMap takeBarMap(const model::Session& s, std::optional<double> itemStar
 }
 
 std::string takeContextText(const time::TimeMap& map, const model::Take& take) {
-    if (take.context.empty()) return {};
-    int last = 1;
-    if (take.contextPeriod)
-        last = map.barBeat(std::max(0.0, *take.contextPeriod - 1.0 / 960.0)).bar;
-    for (const model::ContextPoint& p : take.context)
-        last = std::max(last, map.barBeat(p.beat).bar);
-    return printLeadSheetPoints(take.context, map, 1, last);
+    return pointsText(take.context, map, take.contextPeriod);
 }
 
 Result<std::vector<model::ContextPoint>> takeContextFromText(const time::TimeMap& map,
                                                              const std::string& text,
                                                              std::optional<double> period,
                                                              const std::string& path) {
-    if (text.find_first_not_of(" \t\r\n") == std::string::npos)
-        return std::vector<model::ContextPoint>{};
-    auto sheet = parseLeadSheet(map, text);
-    if (!sheet) {
-        Error e = std::move(sheet).error();
-        const auto fix = [&](Error& x) {
-            // Every way the lead sheet can be wrong (syntax, bar order, bar length, too long) is
-            // the one take error; the message says which.
-            if (x.code.rfind("context.", 0) == 0) x.code = "take.context_syntax";
-            x.path = path;
-        };
-        fix(e);
-        for (auto& d : e.details) fix(d);
-        return e;
-    }
-    std::vector<model::ContextPoint> points;
-    std::size_t keys = 0, chords = 0;
-    for (const LeadPoint& p : sheet->points) {
-        const bool key = p.type == model::ContextType::Key;
-        if (period && p.beat >= *period - 1e-9)
-            return Error("take.context_range",
-                         "bar " + std::to_string(map.barBeat(p.beat).bar) + ": the " +
-                             (key ? "key" : "chord") + " lies at or past the context's period (" +
-                             json::formatDouble(*period) + " beats)",
-                         path,
-                         "move it earlier: the context repeats every " +
-                             json::formatDouble(*period) + " beats, so points belong before that");
-        (key ? keys : chords)++;
-        model::ContextPoint q;
-        q.beat = p.beat;
-        q.type = p.type;
-        q.tonic = p.tonic;
-        q.scale = p.scale;
-        q.symbol = p.symbol;
-        points.push_back(std::move(q));
-    }
-    if (keys > model::kMaxContextPoints || chords > model::kMaxContextPoints)
-        return Error("context.limit",
-                     "a take holds at most " + std::to_string(model::kMaxContextPoints) +
-                         " key points and as many chord points",
-                     path, "write fewer changes");
-    sortPoints(points);
-    return points;
+    return pointsFromText(map, text, "take", path, [&](const LeadPoint& p) -> Status {
+        if (!period || p.beat < *period - 1e-9) return {};
+        const std::string beats = json::formatDouble(*period) + " beats";
+        return Error("take.context_range",
+                     "bar " + std::to_string(map.barBeat(p.beat).bar) + ": the " + pointWord(p) +
+                         " lies at or past the context's period (" + beats + ")",
+                     path,
+                     "move it earlier: the context repeats every " + beats +
+                         ", so points belong before that");
+    });
 }
 
 ContextTaken contextUnder(const model::Session& s, double fromBeat, double lengthBeats,

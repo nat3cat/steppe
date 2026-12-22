@@ -467,9 +467,7 @@ class ClipLayer {
         ctx_.warn(note->code, note->message, note->path);
         if (what.kind.empty()) return;
         if (!done_.mismatches) done_.mismatches.emplace();
-        done_.mismatches->push_back({clipId_.str(), std::move(what.kind), std::move(what.clipKey),
-                                     std::move(what.key), std::move(what.clipChord),
-                                     std::move(what.chord), what.bar});
+        done_.mismatches->push_back({std::move(what), clipId_.str()});
     }
 
     Context& ctx_;

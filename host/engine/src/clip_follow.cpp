@@ -15,24 +15,6 @@
 
 namespace supple::engine::detail {
 
-schema::Schema<ContextMismatch> contextMismatchSchema() {
-    return schema::object<ContextMismatch>("followed_mismatch")
-        .field("kind", &ContextMismatch::kind,
-               schema::enumeration<std::string>({{"key", "key"}, {"chord", "chord"}})
-                   .doc("What differs: the key, or (in the same key) the chord."))
-        .field("clip_key", &ContextMismatch::clipKey,
-               schema::string().doc("kind key: the clip's key."))
-        .field("key", &ContextMismatch::key,
-               schema::string().doc("kind key: the project's key there, which differs."))
-        .field("clip_chord", &ContextMismatch::clipChord,
-               schema::string().doc("kind chord: the chord the clip was written over."))
-        .field("chord", &ContextMismatch::chord,
-               schema::string().doc("kind chord: the project's chord there, which differs."))
-        .field("bar", &ContextMismatch::bar,
-               schema::integer().doc("The first project bar where they differ."))
-        .build();
-}
-
 schema::Schema<FollowedInfo> followedSchema() {
     auto region = schema::object<FollowRegion>("followed_region")
                       .field("from_bar", &FollowRegion::fromBar,
@@ -49,6 +31,8 @@ schema::Schema<FollowedInfo> followedSchema() {
                       .field("interval", &FollowRegion::interval,
                              schema::integer().doc("Semitones, for transpose."))
                       .build();
+    auto mismatch = schema::object<ContextMismatch>("followed_mismatch");
+    contextMismatchFields(mismatch);
     return schema::object<FollowedInfo>("followed")
         .field("mode", &FollowedInfo::mode,
                schema::enumeration<std::string>(
@@ -61,7 +45,7 @@ schema::Schema<FollowedInfo> followedSchema() {
                                                  {"no_key", "no_key"},
                                                  {"no_notes", "no_notes"}}))
         .field("mismatch", &FollowedInfo::mismatch,
-               contextMismatchSchema().doc(
+               mismatch.build().doc(
                    "Set with the context.mismatch warning: the notes play as written "
                    "under a key, or in the same key over a chord, that is not the clip's."))
         .build();

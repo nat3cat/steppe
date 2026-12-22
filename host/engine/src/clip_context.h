@@ -15,7 +15,6 @@
 
 namespace supple::engine::detail {
 
-// A warning a command gives: its code, message and path.
 // What a `context.mismatch` note says, for the answer's `followed.mismatch`: what differs, a key
 // (`clip_key`, `key`) or, in the same key, a chord (`clip_chord`, `chord`), and the first project
 // bar where it does.
@@ -25,6 +24,7 @@ struct ContextMismatch {
     std::int64_t bar = 0;
 };
 
+// A warning a command gives.
 struct ClipNote {
     std::string code, message, path;
 };

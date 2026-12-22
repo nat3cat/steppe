@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "clip_context.h"
 #include "supple/cmd/bus.h"
 #include "supple/engine/realtime.h"
 
@@ -60,11 +61,8 @@ struct CommittedSection {
 };
 // A launched stretch of a MIDI clip copied under a key that is not the
 // clip's: what its context.mismatch warning says, for a caller to word.
-struct CommittedMismatch {
+struct CommittedMismatch : detail::ContextMismatch {
     std::string clip;
-    std::string kind;  // "key" | "chord", as followed.mismatch
-    std::optional<std::string> clipKey, key, clipChord, chord;
-    std::int64_t bar = 0;  // the first project bar where they differ
 };
 struct CommitDone {
     std::vector<std::string> tracks, items;

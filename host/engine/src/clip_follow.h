@@ -36,8 +36,21 @@ struct FollowedInfo {
 
 schema::Schema<FollowedInfo> followedSchema();
 
-// The `mismatch` object: kind key (clip_key, key) or chord (clip_chord, chord), and bar.
-schema::Schema<ContextMismatch> contextMismatchSchema();
+// A ContextMismatch's fields, for an answer that is one or holds one as its base.
+template <typename T>
+void contextMismatchFields(schema::ObjectBuilder<T>& object) {
+    const auto text = [](const char* doc) { return schema::optional(schema::string().doc(doc)); };
+    object
+        .field("kind", &T::kind,
+               schema::enumeration<std::string>({{"key", "key"}, {"chord", "chord"}})
+                   .doc("What differs: the key, or (in the same key) the chord."))
+        .field("clip_key", &T::clipKey, text("kind key: the clip's key."))
+        .field("key", &T::key, text("kind key: the project's key there, which differs."))
+        .field("clip_chord", &T::clipChord,
+               text("kind chord: the chord the clip was written over."))
+        .field("chord", &T::chord, text("kind chord: the project's chord there, which differs."))
+        .field("bar", &T::bar, schema::integer().doc("The first project bar where they differ."));
+}
 
 // The `follow` argument as the commands take it.
 schema::Schema<model::ClipFollow> followArgSchema();
