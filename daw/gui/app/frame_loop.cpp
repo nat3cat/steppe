@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <span>
+#include <string_view>
 #include <utility>
 
 #include "floating_panel.h"
@@ -14,6 +15,13 @@
 #include "ui_persistence.h"
 
 namespace supple::gui {
+namespace {
+
+// The commands that put another project in this one's place.
+constexpr std::string_view kReplaceProject[] = {"project.new", "project.open", "project.recover",
+                                                "project.template.load"};
+
+}  // namespace
 
 FrameLoop::FrameLoop(const Platform& platform, const Window& window, ui::Root& root,
                      rpc::ModelLoop& model, engine::EngineApp& app, cmd::Dispatcher& dispatcher,
@@ -44,7 +52,7 @@ void FrameLoop::guarded(const std::function<void()>& work) {
             state_.arm();
             input_ = true;
             const auto name = invocation.command.substr(0, invocation.command.find('@'));
-            if (name == "project.new" || name == "project.open") state_.prepareProjectSwitch();
+            if (std::ranges::count(kReplaceProject, name) > 0) state_.prepareProjectSwitch();
             return {};
         },
         [&]() -> Result<json::Value> {

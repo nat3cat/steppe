@@ -162,8 +162,10 @@ actions::Context AppActions::context(std::vector<std::string> sections) const {
     if (const engine::Engine* engine = app_.engine()) {
         const engine::TransportState t = engine->transport();
         c.playheadSeconds = t.seconds;
-        c.playheadBeats = app_.view().timeMap->beatAt(t.seconds);
+    } else if (stoppedPlayhead) {
+        c.playheadSeconds = stoppedPlayhead();
     }
+    c.playheadBeats = app_.view().timeMap->beatAt(c.playheadSeconds);
     return c;
 }
 

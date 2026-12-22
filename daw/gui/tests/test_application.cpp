@@ -14,10 +14,14 @@
 #include "app_fixture.h"
 #include "edit_runner.h"
 #include "options.h"
+#include "supple/audio/audio_file.h"
+#include "supple/base/files.h"
+#include "supple/json/parse.h"
 #include "supple/json/write.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/shortcut.h"
 #include "transport_bar.h"
+#include "ui_persistence.h"
 
 using namespace supple;
 using gui::test::ids;
@@ -124,6 +128,46 @@ TEST_CASE("a project's UI file brings back its selection, panels and screensets"
     REQUIRE(a->actions.tryRun("ui.screenset.load", json::Value::object({{"name", "Mix"}})));
     CHECK(a->mixer.visible());
     CHECK(a->screensets.names() == std::vector<std::string>{"Mix"});
+}
+
+TEST_CASE("a template or a recovery leaves the UI file of the project it replaces as it was") {
+    WholeApp a;
+    if (!a) return;
+    addItem(a);
+    const auto project = a.scratch.path / "song" / "song.json";
+    a.exec("project.save", json::writeCompact(json::Value::object({{"path", project.string()}})));
+    a.exec("project.template.save", R"({"name":"Band"})");
+    a->selection.selectItems(ids({"it_1"}));
+    REQUIRE(a->state.flush(project));
+    // As a menu does it: from input, so the loop sees which command runs.
+    a->loop.input([&] {
+        REQUIRE(
+            a->dispatcher.execute({"project.template.load", json::Value::object({{"name", "Band"}}),
+                                   cmd::Origin::gui()}));
+    });
+    a.frame();
+    CHECK(a->app->projectPath() != project);
+    const auto kept =
+        requireValue(json::parse(requireValue(readTextFile(gui::UiPersistence::fileFor(project)))));
+    REQUIRE(kept.find("selection")->find("items")->asArray().size() == 1);
+    CHECK(kept.find("selection")->find("items")->asArray()[0].asString() == "it_1");
+}
+
+TEST_CASE("with audio stopped, an import lands at the playhead that shows, as a paste does") {
+    WholeApp a;
+    if (!a) return;
+    REQUIRE_FALSE(a->app->engine());
+    audio::AudioData tone;
+    tone.sampleRate = 48000;
+    tone.channels.assign(1, std::vector<float>(4800, 0.25f));
+    const auto file = a.scratch.path / "tone.wav";
+    REQUIRE(audio::writeWav(file, tone));
+    a->arrange().setPlayhead(2);  // beat 4 at 120 BPM
+    REQUIRE(a->files.import({file}));
+    a.frame();
+    const auto items = itemIds(a);
+    REQUIRE(items.size() == 1);
+    CHECK(a->app->head().items.find(*model::Id::parse(items[0]))->position == doctest::Approx(4));
 }
 
 TEST_CASE("settings changed in the app are there the next time it starts") {

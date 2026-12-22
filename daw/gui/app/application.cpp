@@ -350,6 +350,7 @@ void Application::joinWindows() {
     actions.onPrompt = [this](const actions::Action& action) {
         openActionPrompt(root, actions, action);
     };
+    actions.stoppedPlayhead = [this] { return arrange().playhead(); };
     // The transport bar reads the engine readout; the top bar shows it.
     shell.onEngineReadout = [this](const EngineReadout& readout) {
         chrome.setEngineReadout(readout.format, readout.problems);

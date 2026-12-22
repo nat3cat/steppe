@@ -65,6 +65,9 @@ class AppActions {
     void invoke(const actions::Action& action);
     void invoke(std::string_view id);
     std::function<void(const actions::Action&)> onPrompt;
+    // Where the arrange view shows the playhead, in seconds: the playhead of
+    // context() while no engine runs.
+    std::function<double()> stoppedPlayhead;
     // A key the focused widget did not use: true when it ran (or started) a
     // binding. `typing` (a text field has focus) lets only modified chords
     // through; `sections` are the keymap's, innermost first.

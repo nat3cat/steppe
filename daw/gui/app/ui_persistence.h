@@ -46,7 +46,7 @@ class UiPersistence {
     // input keeps the earliest deadline, so a drag cannot postpone writes forever.
     void arm(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     std::optional<std::chrono::steady_clock::time_point> nextDeadline() const { return nextCheck_; }
-    // Before project.new/open, while callbacks still describe the old project.
+    // Before another project replaces this one, while the callbacks still describe it.
     void prepareProjectSwitch();
     // Writes now if the state differs (exit, explicit save).
     Status flush(const std::filesystem::path& project);
