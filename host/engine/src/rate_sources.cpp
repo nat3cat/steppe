@@ -464,30 +464,10 @@ void playRateClip(Plan& p, Clip& clip, Stereo& into, std::int64_t pos, std::uint
             right = old.output[channels > 1 ? 1 : 0][index] +
                     mix * (right - old.output[channels > 1 ? 1 : 0][index]);
         }
-        switch (clip.mode) {
-            case model::ChannelMode::Normal:
-                break;
-            case model::ChannelMode::ReverseStereo:
-                std::swap(left, right);
-                break;
-            case model::ChannelMode::MonoMix:
-                left = right = .5f * (left + right);
-                break;
-            case model::ChannelMode::Left:
-                right = left;
-                break;
-            case model::ChannelMode::Right:
-                left = right;
-                break;
-        }
-        double fade = 1.;
-        if (clip.fadeIn > 0 && k < double(clip.fadeIn))
-            fade *= model::fadeGain(clip.fadeInShape, clip.fadeInCurve, k / double(clip.fadeIn));
-        if (clip.fadeOut > 0 && k >= double(clip.length - clip.fadeOut))
-            fade *= model::fadeGain(clip.fadeOutShape, clip.fadeOutCurve,
-                                    (double(clip.length) - k) / double(clip.fadeOut));
-        into.l[i] += static_cast<float>(double(left) * clip.gainL * fade);
-        into.r[i] += static_cast<float>(double(right) * clip.gainR * fade);
+        applyChannelMode(clip.mode, left, right);
+        const double fade = clip.level.fadeAt(k, double(clip.length));
+        into.l[i] += static_cast<float>(double(left) * clip.level.gainL * fade);
+        into.r[i] += static_cast<float>(double(right) * clip.level.gainR * fade);
     }
 }
 

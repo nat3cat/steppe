@@ -22,6 +22,41 @@
 
 namespace supple::engine::detail {
 
+host::Event controlEvent(const midi::Control& c) {
+    host::Event ev;
+    ev.kind = host::Event::Kind::Midi;
+    const auto ch = static_cast<std::uint8_t>(c.channel & 0x0f);
+    const auto b7 = [](std::int32_t v) { return static_cast<std::uint8_t>(std::clamp(v, 0, 127)); };
+    switch (c.kind) {
+        case midi::ControlKind::CC:
+            ev.midi[0] = static_cast<std::uint8_t>(0xb0 | ch);
+            ev.midi[1] = b7(c.number);
+            ev.midi[2] = b7(c.value);
+            break;
+        case midi::ControlKind::ProgramChange:
+            ev.midi[0] = static_cast<std::uint8_t>(0xc0 | ch);
+            ev.midi[1] = b7(c.value);
+            break;
+        case midi::ControlKind::ChannelPressure:
+            ev.midi[0] = static_cast<std::uint8_t>(0xd0 | ch);
+            ev.midi[1] = b7(c.value);
+            break;
+        case midi::ControlKind::PolyPressure:
+            ev.midi[0] = static_cast<std::uint8_t>(0xa0 | ch);
+            ev.midi[1] = b7(c.number);
+            ev.midi[2] = b7(c.value);
+            break;
+        case midi::ControlKind::PitchBend: {
+            const std::int32_t v = std::clamp(c.value, -8192, 8191) + 8192;
+            ev.midi[0] = static_cast<std::uint8_t>(0xe0 | ch);
+            ev.midi[1] = static_cast<std::uint8_t>(v & 0x7f);
+            ev.midi[2] = static_cast<std::uint8_t>((v >> 7) & 0x7f);
+            break;
+        }
+    }
+    return ev;
+}
+
 namespace {
 // A strip's pan controls (ADR-0066); a master's pan is a balance.
 PanSettings stripPan(const model::Project& project, const model::Track& t) {
@@ -128,38 +163,7 @@ std::vector<TimedEvent> trackEvents(const Session& s, Id track, double startSeco
                 if (!at || *at >= endSample) continue;
                 TimedEvent ev;
                 ev.sample = *at;
-                ev.event.kind = host::Event::Kind::Midi;
-                const auto ch = static_cast<std::uint8_t>(c.channel & 0x0f);
-                auto b7 = [](std::int32_t v) {
-                    return static_cast<std::uint8_t>(std::clamp(v, 0, 127));
-                };
-                switch (c.kind) {
-                    case midi::ControlKind::CC:
-                        ev.event.midi[0] = static_cast<std::uint8_t>(0xb0 | ch);
-                        ev.event.midi[1] = b7(c.number);
-                        ev.event.midi[2] = b7(c.value);
-                        break;
-                    case midi::ControlKind::ProgramChange:
-                        ev.event.midi[0] = static_cast<std::uint8_t>(0xc0 | ch);
-                        ev.event.midi[1] = b7(c.value);
-                        break;
-                    case midi::ControlKind::ChannelPressure:
-                        ev.event.midi[0] = static_cast<std::uint8_t>(0xd0 | ch);
-                        ev.event.midi[1] = b7(c.value);
-                        break;
-                    case midi::ControlKind::PolyPressure:
-                        ev.event.midi[0] = static_cast<std::uint8_t>(0xa0 | ch);
-                        ev.event.midi[1] = b7(c.number);
-                        ev.event.midi[2] = b7(c.value);
-                        break;
-                    case midi::ControlKind::PitchBend: {
-                        const std::int32_t v = std::clamp(c.value, -8192, 8191) + 8192;
-                        ev.event.midi[0] = static_cast<std::uint8_t>(0xe0 | ch);
-                        ev.event.midi[1] = static_cast<std::uint8_t>(v & 0x7f);
-                        ev.event.midi[2] = static_cast<std::uint8_t>((v >> 7) & 0x7f);
-                        break;
-                    }
-                }
+                ev.event = controlEvent(c);
                 items.push_back({1, ev});
             }
         }

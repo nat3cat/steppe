@@ -974,9 +974,9 @@ TEST_CASE("edges sum through their delay; static key sends match per-frame contr
             b.clear(8);
             c.clear(8);
             for (std::size_t i = 0; i < 8; ++i) a.l[i] = a.r[i] = 1;
-            addEdgeInto(p, plain, a, block * 8, 8);
-            addEdgeInto(p, fixed, b, block * 8, 8);
-            addEdgeInto(p, curved, c, block * 8, 8);
+            addEdge(p, plain, a, block * 8, 8);
+            addEdge(p, fixed, b, block * 8, 8);
+            addEdge(p, curved, c, block * 8, 8);
             for (std::size_t i = 0; i < 8; ++i) {
                 const std::size_t at = static_cast<std::size_t>(block) * 8 + i;
                 CHECK(a.l[i] == (at < 5 ? 1.0f : 1.0f + fed[at - 5]));

@@ -11,6 +11,10 @@
 
 namespace supple::engine::detail {
 
+// The level of `take` in an item or clip of `gainDb` with those fades.
+ItemLevel levelOf(double gainDb, const model::Take& take, const model::Fade& fadeIn,
+                  const model::Fade& fadeOut, double rate);
+
 void playClip(Plan& p, Clip& c, Stereo& into, std::int64_t pos, std::uint32_t n, std::int64_t shift,
               bool live, std::int64_t wrapAt = std::numeric_limits<std::int64_t>::max(),
               std::int64_t wrapBy = 0) SUPPLE_RT;

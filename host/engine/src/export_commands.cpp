@@ -98,7 +98,7 @@ Result<ExportResult> exportAudio(const EngineApp& app, const model::Session& s,
         from = model::audioSourceAt(take, 0);
         to = model::audioSourceAt(take, length);
     } else {
-        const MediaVariant variant{take.playrate, take.pitch, take.preservePitch, take.pitchMode};
+        const MediaVariant variant = variantOf(take);
         to = from + length * variant.speed();
     }
     const double rate = data->sampleRate;

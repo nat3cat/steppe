@@ -8,6 +8,7 @@
 #include "clip_launch.h"
 #include "clip_player.h"
 #include "plan.h"
+#include "plan_events.h"
 #include "rack_runtime.h"
 #include "rate_sources.h"
 
@@ -78,30 +79,7 @@ void rateClipMidi(const Plan& p, const PlayrateTimeline& tl, const ClipPlayer* p
                   const LaunchState& L, std::int64_t dev0, std::uint32_t frames, std::int64_t pass,
                   ClipWindow from, Stage& stage) SUPPLE_RT {
     if (frames == 0) return;
-    auto& out = stage.blockEvents;
-    auto& held = stage.pendingVoices;  // scratch (prepareNoteIds refills it)
-    held.clear();
-    for (const HeldVoice& v : stage.voices)
-        if (!v.live && v.sourceId >= 0 && held.size() < held.capacity()) held.push_back(v);
-    const auto emit = [&](const host::Event& e) SUPPLE_RT {
-        if (out.size() == out.capacity()) {
-            ++stage.voiceDropped;
-            return;
-        }
-        out.push_back(e);
-        if (e.kind == host::Event::Kind::NoteOn) {
-            if (held.size() < held.capacity()) {
-                HeldVoice v;
-                v.sourceId = e.noteId;
-                v.port = e.port;
-                v.channel = e.channel;
-                v.key = e.key;
-                held.push_back(v);
-            }
-        } else if (e.kind == host::Event::Kind::NoteOff || e.kind == host::Event::Kind::NoteChoke) {
-            std::erase_if(held, [&](const HeldVoice& v) { return v.sourceId == e.noteId; });
-        }
-    };
+    InputNotes held(stage);
     const double here = tl.phase(dev0);
     double before = tl.phase(dev0 - 1);
     if (from == ClipWindow::Here) {
@@ -131,21 +109,7 @@ void rateClipMidi(const Plan& p, const PlayrateTimeline& tl, const ClipPlayer* p
                     hi = mid;
             }
             start = lo;
-            while (!held.empty()) {
-                const HeldVoice v = held.back();
-                held.pop_back();
-                host::Event off;
-                off.kind = host::Event::Kind::NoteOff;
-                off.time = start;
-                off.noteId = v.sourceId;
-                off.port = v.port;
-                off.channel = v.channel;
-                off.key = v.key;
-                if (out.size() < out.capacity())
-                    out.push_back(off);
-                else
-                    ++stage.voiceDropped;
-            }
+            held.endAll(start);
         }
         if (!notes) continue;
         const double offset = double(c) * length;
@@ -186,7 +150,7 @@ void rateClipMidi(const Plan& p, const PlayrateTimeline& tl, const ClipPlayer* p
                 host::Event e = it->event;
                 followEvent(p, *pl, *it, base, e);
                 e.time = lo;
-                emit(e);
+                held.add(e);
             }
         }
     }
@@ -458,36 +422,9 @@ void clipChainMidi(const Plan& p, const Node& n, int player, const ClipChainInpu
     // The fold: what the input holds ends there (its compiled ids, resolved
     // by prepareNoteIds against what this block started), as a chain running
     // ahead ends it at its early wrap (unityTakeEvents).
-    auto& held = target.pendingVoices;  // scratch (prepareNoteIds refills it)
-    held.clear();
-    for (const HeldVoice& v : target.voices)
-        if (!v.live && v.sourceId >= 0 && held.size() < held.capacity()) held.push_back(v);
-    for (const host::Event& e : events) {
-        if (e.kind == host::Event::Kind::NoteOn && held.size() < held.capacity()) {
-            HeldVoice v;
-            v.sourceId = e.noteId;
-            v.port = e.port;
-            v.channel = e.channel;
-            v.key = e.key;
-            held.push_back(v);
-        } else if (e.kind == host::Event::Kind::NoteOff || e.kind == host::Event::Kind::NoteChoke) {
-            std::erase_if(held, [&](const HeldVoice& v) { return v.sourceId == e.noteId; });
-        }
-    }
-    for (const HeldVoice& v : held) {
-        if (events.size() == events.capacity()) {
-            ++target.voiceDropped;
-            continue;
-        }
-        host::Event off;
-        off.kind = host::Event::Kind::NoteOff;
-        off.time = fold;
-        off.noteId = v.sourceId;
-        off.port = v.port;
-        off.channel = v.channel;
-        off.key = v.key;
-        events.push_back(off);
-    }
+    InputNotes held(target);
+    for (const host::Event& e : events) held.follow(e);
+    held.endAll(fold);
     window(fold, frames, true);
 }
 

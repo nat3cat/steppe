@@ -46,6 +46,8 @@ struct MediaVariant {
     // Source seconds played per timeline second.
     double speed() const { return playrate * (preservePitch ? 1.0 : std::pow(2.0, pitch / 12.0)); }
 };
+// The variant a take plays.
+MediaVariant variantOf(const model::Take& take);
 
 // Immutable decoded audio and playback variants (model/decode thread only).
 // Sources with a known hash share their content; otherwise every get checks

@@ -69,8 +69,6 @@ const Stereo& edgeSignal(const Plan& p, const Edge& e) SUPPLE_RT {
                                            : src.post;
 }
 
-namespace {
-
 // Audio edges carry only the encoded signal and PDC; key controls are conventional.
 void addEdge(Plan& p, Edge& e, Stereo& into, std::int64_t pos, std::uint32_t n) SUPPLE_RT {
     if (e.midi) return;
@@ -117,12 +115,6 @@ void addEdge(Plan& p, Edge& e, Stereo& into, std::int64_t pos, std::uint32_t n) 
                                                               : e.pan;
         send(i, l, r, sign * g, e.panCache.at(e.panSettings(pan, at)));
     });
-}
-
-}  // namespace
-
-void addEdgeInto(Plan& p, Edge& e, Stereo& into, std::int64_t pos, std::uint32_t n) SUPPLE_RT {
-    addEdge(p, e, into, pos, n);
 }
 
 namespace {

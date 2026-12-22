@@ -14,6 +14,7 @@
 #include "clip_player.h"
 #include "pan.h"
 #include "plan.h"
+#include "plan_takes.h"
 #include "rack_runtime.h"
 #include "supple/model/source_mapping.h"
 
@@ -23,41 +24,6 @@ namespace {
 
 int rank(const host::Event& e) {
     return e.kind == host::Event::Kind::NoteOff ? 0 : e.kind == host::Event::Kind::NoteOn ? 2 : 1;
-}
-
-host::Event control(const midi::Control& c) {
-    host::Event ev;
-    ev.kind = host::Event::Kind::Midi;
-    const auto ch = static_cast<std::uint8_t>(c.channel & 0x0f);
-    const auto b7 = [](std::int32_t v) { return static_cast<std::uint8_t>(std::clamp(v, 0, 127)); };
-    switch (c.kind) {
-        case midi::ControlKind::CC:
-            ev.midi[0] = static_cast<std::uint8_t>(0xb0 | ch);
-            ev.midi[1] = b7(c.number);
-            ev.midi[2] = b7(c.value);
-            break;
-        case midi::ControlKind::ProgramChange:
-            ev.midi[0] = static_cast<std::uint8_t>(0xc0 | ch);
-            ev.midi[1] = b7(c.value);
-            break;
-        case midi::ControlKind::ChannelPressure:
-            ev.midi[0] = static_cast<std::uint8_t>(0xd0 | ch);
-            ev.midi[1] = b7(c.value);
-            break;
-        case midi::ControlKind::PolyPressure:
-            ev.midi[0] = static_cast<std::uint8_t>(0xa0 | ch);
-            ev.midi[1] = b7(c.number);
-            ev.midi[2] = b7(c.value);
-            break;
-        case midi::ControlKind::PitchBend: {
-            const std::int32_t v = std::clamp(c.value, -8192, 8191) + 8192;
-            ev.midi[0] = static_cast<std::uint8_t>(0xe0 | ch);
-            ev.midi[1] = static_cast<std::uint8_t>(v & 0x7f);
-            ev.midi[2] = static_cast<std::uint8_t>((v >> 7) & 0x7f);
-            break;
-        }
-    }
-    return ev;
 }
 
 // A MIDI clip's events over its period: each pass of the loop window (or the
@@ -117,7 +83,7 @@ void midiEvents(ClipPlayer& pl, const model::Clip& clip, Id clipId, const model:
             if (at >= period) continue;
             ClipEvent ev;
             ev.beat = ev.start = at;
-            ev.event = control(c);
+            ev.event = controlEvent(c);
             pl.events.push_back(ev);
         }
     }
@@ -274,29 +240,14 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s) {
                              ? found->second.error->message
                              : "source audio is not prepared"));
                 } else {
-                    MediaVariant variant;
-                    variant.playrate = take->playrate > 0.0 ? take->playrate : 1.0;
-                    variant.pitch = take->pitch;
-                    variant.preservePitch = take->preservePitch;
-                    variant.pitchMode = take->pitchMode;
+                    const MediaVariant variant = variantOf(*take);
                     Clip& c = pl.audio;
                     c.item = id;
                     c.take = *clip.activeTake;
                     c.data = found->second.data;
                     c.offset = time::samplesAt(take->startOffset, p.rate / variant.speed());
                     c.mode = take->channelMode;
-                    const double g = dbToGain(clip.gainDb) * dbToGain(take->gainDb) *
-                                     (take->phaseInvert ? -1.0 : 1.0);
-                    const auto [pl_, pr] = balanceSides(take->pan / 100.0);
-                    c.gainL = g * pl_;
-                    c.gainR = g * pr;
-                    // Its own fades, shaping each pass (S3 step C).
-                    c.fadeIn = time::samplesAt(clip.fadeIn.length, p.rate);
-                    c.fadeOut = time::samplesAt(clip.fadeOut.length, p.rate);
-                    c.fadeInShape = clip.fadeIn.shape;
-                    c.fadeOutShape = clip.fadeOut.shape;
-                    c.fadeInCurve = clip.fadeIn.curve;
-                    c.fadeOutCurve = clip.fadeOut.curve;
+                    c.level = levelOf(clip.gainDb, *take, clip.fadeIn, clip.fadeOut, p.rate);
                 }
             }
             // A period that is not whole beats drifts from the bar grid.
@@ -320,11 +271,10 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s) {
         n.players[static_cast<std::size_t>(tc.player)].chain = static_cast<int>(k);
         const model::Clip& clip = *s.clips.find(tc.item);
         const model::Take& take = *s.takes.find(tc.take);
-        const double g =
-            dbToGain(clip.gainDb) * dbToGain(take.gainDb) * (take.phaseInvert ? -1.0 : 1.0);
-        const auto [l, r] = balanceSides(take.pan / 100.0);
-        tc.gainL = g * l;
-        tc.gainR = g * r;
+        // Its fades are the player's (clipChainFade).
+        const ItemLevel level = levelOf(clip.gainDb, take, {}, {}, p.rate);
+        tc.level.gainL = level.gainL;
+        tc.level.gainR = level.gainR;
     }
     n.launchFadeFrames = std::max<std::int64_t>(1, time::samplesAt(kLaunchFadeSeconds, p.rate));
     n.arrangementGains.assign(p.block, 1.0f);
@@ -436,14 +386,7 @@ void addRetiring(Plan& to, const Plan& from) {
             r.audio.data = pl.audio.data;
             r.audio.offset = pl.audio.offset;
             r.audio.mode = pl.audio.mode;
-            r.audio.gainL = pl.audio.gainL;
-            r.audio.gainR = pl.audio.gainR;
-            r.audio.fadeIn = pl.audio.fadeIn;  // its own fades (S3 step C)
-            r.audio.fadeOut = pl.audio.fadeOut;
-            r.audio.fadeInShape = pl.audio.fadeInShape;
-            r.audio.fadeOutShape = pl.audio.fadeOutShape;
-            r.audio.fadeInCurve = pl.audio.fadeInCurve;
-            r.audio.fadeOutCurve = pl.audio.fadeOutCurve;
+            r.audio.level = pl.audio.level;
             r.periodFrames = pl.periodFrames;
             r.loopStartFrames = pl.loopStartFrames;
             r.loopFrames = pl.loopFrames;

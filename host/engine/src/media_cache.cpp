@@ -31,6 +31,11 @@ Result<std::string> mediaIdentity(const std::filesystem::path& path, std::string
 }
 }  // namespace
 
+MediaVariant variantOf(const model::Take& take) {
+    return {take.playrate > 0.0 ? take.playrate : 1.0, take.pitch, take.preservePitch,
+            take.pitchMode};
+}
+
 Status MediaCache::supply(std::string hash, std::shared_ptr<const audio::AudioData> data) {
     const auto refuse = [](std::string message, std::string hint) {
         return Error("engine.media_supply", std::move(message), {}, std::move(hint));
@@ -263,7 +268,7 @@ ResidentSamples residentSamples(const model::Session& s, const std::filesystem::
     auto add = [&](const model::Take& take, const model::MediaSource& md, const model::Item* item,
                    double& total, bool commit = true) {
         double share = 0;
-        const MediaVariant variant{take.playrate, take.pitch, take.preservePitch, take.pitchMode};
+        const MediaVariant variant = variantOf(take);
         const auto identity =
             md.hash.empty() ? detail::mediaFile(s, md, dir).generic_string() : md.hash;
         const bool newSource = !decoded.contains(identity);
@@ -348,7 +353,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
         if (!t || !md || !it) continue;
         if (!model::activeWarp(*t) || it->loop) {
-            MediaVariant variant{t->playrate, t->pitch, t->preservePitch, t->pitchMode};
+            const MediaVariant variant = variantOf(*t);
             auto data = get(detail::mediaFile(s, *md, dir), rate, variant, md->hash);
             if (data)
                 out->takes[id].data = *data;
@@ -428,7 +433,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         const auto* t = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
         if (!md || out->takes.contains(*clip.activeTake)) continue;
-        MediaVariant variant{t->playrate, t->pitch, t->preservePitch, t->pitchMode};
+        const MediaVariant variant = variantOf(*t);
         auto data = get(detail::mediaFile(s, *md, dir), rate, variant, md->hash);
         if (data)
             out->takes[*clip.activeTake].data = *data;

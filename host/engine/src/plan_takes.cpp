@@ -17,6 +17,22 @@
 
 namespace supple::engine::detail {
 
+ItemLevel levelOf(double gainDb, const model::Take& take, const model::Fade& fadeIn,
+                  const model::Fade& fadeOut, double rate) {
+    ItemLevel level;
+    const double g = dbToGain(gainDb) * dbToGain(take.gainDb) * (take.phaseInvert ? -1.0 : 1.0);
+    const auto [l, r] = balanceSides(take.pan / 100.0);  // ADR-0066 §4
+    level.gainL = g * l;
+    level.gainR = g * r;
+    level.fadeIn = time::samplesAt(fadeIn.length, rate);
+    level.fadeOut = time::samplesAt(fadeOut.length, rate);
+    level.fadeInShape = fadeIn.shape;
+    level.fadeOutShape = fadeOut.shape;
+    level.fadeInCurve = fadeIn.curve;
+    level.fadeOutCurve = fadeOut.curve;
+    return level;
+}
+
 namespace {
 
 // playClip's frames [from, to) of the block at `pos`, the clip at t + shift.
@@ -33,33 +49,11 @@ void playSpan(Clip& c, Stereo& into, std::int64_t pos, std::int64_t from, std::i
         if (f < 0 || f >= frames) continue;
         const auto fi = static_cast<std::size_t>(f);
         float l = ch[0][fi], r = ch[right][fi];
-        switch (c.mode) {
-            case model::ChannelMode::Normal:
-                break;
-            case model::ChannelMode::ReverseStereo:
-                std::swap(l, r);
-                break;
-            case model::ChannelMode::MonoMix:
-                l = r = 0.5f * (l + r);
-                break;
-            case model::ChannelMode::Left:
-                r = l;
-                break;
-            case model::ChannelMode::Right:
-                l = r;
-                break;
-        }
-        double fade = 1.0;
-        if (c.fadeIn > 0 && k < c.fadeIn)
-            fade *= model::fadeGain(c.fadeInShape, c.fadeInCurve,
-                                    static_cast<double>(k) / static_cast<double>(c.fadeIn));
-        if (c.fadeOut > 0 && k >= c.length - c.fadeOut)
-            fade *=
-                model::fadeGain(c.fadeOutShape, c.fadeOutCurve,
-                                static_cast<double>(c.length - k) / static_cast<double>(c.fadeOut));
+        applyChannelMode(c.mode, l, r);
+        const double fade = c.level.fadeAt(double(k), double(c.length));
         const auto i = static_cast<std::size_t>(t - pos);
-        into.l[i] += static_cast<float>(static_cast<double>(l) * c.gainL * fade);
-        into.r[i] += static_cast<float>(static_cast<double>(r) * c.gainR * fade);
+        into.l[i] += static_cast<float>(static_cast<double>(l) * c.level.gainL * fade);
+        into.r[i] += static_cast<float>(static_cast<double>(r) * c.level.gainR * fade);
     }
 }
 
@@ -207,8 +201,8 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
         const double song = launchClock(p, node, pos + i);
         double g = launchWeight(node, tc.player, song);
         if (g == 0.0) continue;
-        g *= clipChainFade(node, tc.player, song);  // its own fades, after the chain (S3 C)
-        double gl = tc.gainL, gr = tc.gainR;
+        g *= clipChainFade(node, tc.player, song);  // its own fades, after the chain
+        double gl = tc.level.gainL, gr = tc.level.gainR;
         std::int64_t ticks = 0;
         if (enveloped && clipChainTicks(p, node, tc.player, song, ticks)) {
             if (tc.volume.active()) g *= dbToGain(tc.volume.at(ticks));
@@ -332,17 +326,11 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         const double start = double(tc.start) + origin, end = double(tc.end) + origin;
         if (mapped < start || mapped >= end) continue;
         const double k = mapped - start;
-        double g = 1.0;
-        if (tc.fadeIn > 0 && k < tc.fadeIn)
-            g *= model::fadeGain(tc.fadeInShape, tc.fadeInCurve,
-                                 static_cast<double>(k) / static_cast<double>(tc.fadeIn));
-        if (tc.fadeOut > 0 && k >= length - tc.fadeOut)
-            g *= model::fadeGain(tc.fadeOutShape, tc.fadeOutCurve,
-                                 static_cast<double>(length - k) / static_cast<double>(tc.fadeOut));
+        double g = tc.level.fadeAt(k, double(length));
         if (tc.volume.active()) g *= dbToGain(tc.volume.at(t));
         if (tc.mute.active() && tc.mute.at(t) >= .5) g = 0.0;
         if (node.arrangementGain) g *= double(node.arrangementGain[i]);  // the clip launcher's
-        double l = tc.gainL * g, r = tc.gainR * g;
+        double l = tc.level.gainL * g, r = tc.level.gainR * g;
         if (tc.pan.active()) {
             const auto [pl, pr] = balanceSides(tc.pan.at(t) / 100.0);
             l *= pl;

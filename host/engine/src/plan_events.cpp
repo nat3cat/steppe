@@ -13,6 +13,55 @@
 
 namespace supple::engine::detail {
 
+InputNotes::InputNotes(Stage& stage) SUPPLE_RT : stage_(stage) {
+    auto& held = stage.pendingVoices;
+    held.clear();
+    for (const HeldVoice& v : stage.voices)
+        if (!v.live && v.sourceId >= 0 && held.size() < held.capacity()) held.push_back(v);
+}
+
+bool InputNotes::push(const host::Event& e) SUPPLE_RT {
+    if (stage_.blockEvents.size() == stage_.blockEvents.capacity()) {
+        ++stage_.voiceDropped;
+        return false;
+    }
+    stage_.blockEvents.push_back(e);
+    return true;
+}
+
+void InputNotes::add(const host::Event& e) SUPPLE_RT {
+    if (push(e)) follow(e);
+}
+
+void InputNotes::follow(const host::Event& e) SUPPLE_RT {
+    auto& held = stage_.pendingVoices;
+    if (e.kind == host::Event::Kind::NoteOn) {
+        if (held.size() == held.capacity()) return;
+        HeldVoice v;
+        v.sourceId = e.noteId;
+        v.port = e.port;
+        v.channel = e.channel;
+        v.key = e.key;
+        held.push_back(v);
+    } else if (e.kind == host::Event::Kind::NoteOff || e.kind == host::Event::Kind::NoteChoke) {
+        std::erase_if(held, [&](const HeldVoice& v) { return v.sourceId == e.noteId; });
+    }
+}
+
+void InputNotes::endAll(std::uint32_t at) SUPPLE_RT {
+    for (const HeldVoice& v : stage_.pendingVoices) {
+        host::Event off;
+        off.kind = host::Event::Kind::NoteOff;
+        off.time = at;
+        off.noteId = v.sourceId;
+        off.port = v.port;
+        off.channel = v.channel;
+        off.key = v.key;
+        push(off);
+    }
+    stage_.pendingVoices.clear();
+}
+
 // Note ids must not be reused at a loop wrap until the old voice has ended.
 // Assign running ids and resolve compiled note-offs against held voices or
 // earlier note-ons in this block. Live MIDI retains its -1 tuple addressing.
@@ -267,32 +316,7 @@ std::uint32_t eventOffset(const Plan& p, bool live, std::int64_t pos, std::uint3
 void rateEvents(Plan& p, bool live, std::span<const TimedEvent> events, Stage& stage,
                 std::int64_t pos, std::uint32_t frames, std::int64_t shift, bool& fresh) SUPPLE_RT {
     auto& clock = *p.timelines[live ? 1 : 0];
-    auto& held = stage.pendingVoices;
-    held.clear();
-    for (const auto& voice : stage.voices)
-        if (!voice.live && voice.sourceId >= 0 && held.size() < held.capacity())
-            held.push_back(voice);
-    auto emit = [&](host::Event event) {
-        if (stage.blockEvents.size() == stage.blockEvents.capacity()) {
-            ++stage.voiceDropped;
-            return;
-        }
-        stage.blockEvents.push_back(event);
-        if (event.kind == host::Event::Kind::NoteOn) {
-            if (held.size() < held.capacity()) {
-                HeldVoice voice;
-                voice.sourceId = event.noteId;
-                voice.port = event.port;
-                voice.channel = event.channel;
-                voice.key = event.key;
-                held.push_back(voice);
-            }
-        } else if (event.kind == host::Event::Kind::NoteOff ||
-                   event.kind == host::Event::Kind::NoteChoke) {
-            std::erase_if(held,
-                          [&](const HeldVoice& voice) { return voice.sourceId == event.noteId; });
-        }
-    };
+    InputNotes held(stage);
     for (std::uint32_t i = 0; i < frames; ++i) {
         const double here = clock.phase(pos + i - shift);
         double before = clock.phase(pos + i - 1 - shift);
@@ -309,24 +333,7 @@ void rateEvents(Plan& p, bool live, std::span<const TimedEvent> events, Stage& s
         }
         const auto firstCycle = clock.cycle(before), lastCycle = clock.cycle(here);
         for (auto cycle = firstCycle; cycle <= lastCycle; ++cycle) {
-            if (cycle != firstCycle) {
-                // Compiled source ids are resolved to running ids by prepareNoteIds.
-                while (!held.empty()) {
-                    const auto voice = held.back();
-                    held.pop_back();
-                    host::Event off;
-                    off.kind = host::Event::Kind::NoteOff;
-                    off.time = i;
-                    off.noteId = voice.sourceId;
-                    off.port = voice.port;
-                    off.channel = voice.channel;
-                    off.key = voice.key;
-                    if (stage.blockEvents.size() < stage.blockEvents.capacity())
-                        stage.blockEvents.push_back(off);
-                    else
-                        ++stage.voiceDropped;
-                }
-            }
+            if (cycle != firstCycle) held.endAll(i);
             const double offset = double(cycle) * (clock.looping() ? clock.cycleLength() : 0.);
             const double lower = before + double(shift) - offset;
             const double upper = here + double(shift) - offset;
@@ -346,7 +353,7 @@ void rateEvents(Plan& p, bool live, std::span<const TimedEvent> events, Stage& s
                     continue;
                 auto e = event->event;
                 e.time = i;
-                emit(e);
+                held.add(e);
             }
         }
     }
@@ -360,62 +367,22 @@ void rateEvents(Plan& p, bool live, std::span<const TimedEvent> events, Stage& s
 // output's wrap then leaves them playing (locateTakes).
 void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std::int64_t shift,
                      std::int64_t pos, std::uint32_t n, const LoopRange* loop) SUPPLE_RT {
-    auto& target = stage.blockEvents;
     const std::int64_t length = loop ? loop->end - loop->start : 0;
     const bool looping = loop && loop->active() && shift < 0 && -shift < length && pos < loop->end;
     const std::int64_t wrap =
         looping ? loop->end + shift : std::numeric_limits<std::int64_t>::max();
-    auto& held = stage.pendingVoices;  // scratch (prepareNoteIds refills it)
-    held.clear();
-    if (looping)
-        for (const auto& voice : stage.voices)
-            if (!voice.live && voice.sourceId >= 0 && held.size() < held.capacity())
-                held.push_back(voice);
-    const auto deliver = [&](host::Event e) {
-        if (target.size() == target.capacity()) {  // never allocate here
-            ++stage.voiceDropped;
-            return;
-        }
-        target.push_back(e);
-        if (!looping) return;
-        if (e.kind == host::Event::Kind::NoteOn) {
-            if (held.size() < held.capacity()) {
-                HeldVoice voice;
-                voice.sourceId = e.noteId;
-                voice.port = e.port;
-                voice.channel = e.channel;
-                voice.key = e.key;
-                held.push_back(voice);
-            }
-        } else if (e.kind == host::Event::Kind::NoteOff || e.kind == host::Event::Kind::NoteChoke) {
-            std::erase_if(held, [&](const HeldVoice& v) { return v.sourceId == e.noteId; });
-        }
-    };
+    InputNotes held(stage);
     const std::int64_t stop = std::min<std::int64_t>(pos + n, wrap);
     while (tc.nextEvent < tc.events.size() && tc.events[tc.nextEvent].sample < stop) {
         const TimedEvent& te = tc.events[tc.nextEvent++];
         host::Event e = te.event;
         e.time = eventOffset(p, live, pos, n, shift, te.sample);
-        deliver(e);
+        held.add(e);
     }
     if (!looping || pos + n <= wrap) return;
     const auto at = static_cast<std::uint32_t>(std::max<std::int64_t>(0, wrap - pos));
     if (tc.aheadFrom == std::numeric_limits<std::int64_t>::min()) {
-        // The look-ahead wraps: what it holds ends there.
-        for (const auto& voice : held) {
-            if (target.size() == target.capacity()) {
-                ++stage.voiceDropped;
-                continue;
-            }
-            host::Event off;
-            off.kind = host::Event::Kind::NoteOff;
-            off.time = at;
-            off.noteId = voice.sourceId;
-            off.port = voice.port;
-            off.channel = voice.channel;
-            off.key = voice.key;
-            target.push_back(off);
-        }
+        held.endAll(at);  // the look-ahead wraps
         tc.aheadFrom = loop->start + shift;
         tc.aheadLoop = {loop->start, loop->end};
     }
@@ -426,11 +393,7 @@ void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std:
     for (; it != tc.events.end() && it->sample < upto; ++it) {
         host::Event e = it->event;
         e.time = static_cast<std::uint32_t>(std::max<std::int64_t>(at, it->sample + length - pos));
-        if (target.size() == target.capacity()) {
-            ++stage.voiceDropped;
-            continue;
-        }
-        target.push_back(e);
+        held.add(e);
     }
     tc.aheadFrom = std::max(tc.aheadFrom, upto);
 }

@@ -19,6 +19,9 @@
 
 namespace supple::engine::detail {
 
+// A clip's or item's controller, pressure, program or bend as a MIDI event.
+host::Event controlEvent(const midi::Control& c);
+
 // Held input notes (not release tails). Preserve the full CLAP address: a
 // NoteEnd with id -1 uses the tuple, and each -1 field is a wildcard.
 // NoteOrigin::item's mark for a launched clip's note (its clip's id beside it).

@@ -345,13 +345,21 @@ void dumpStages(Dump& d, std::string_view a, std::string_view name,
     for (std::size_t i = 0; i < stages.size(); ++i) dumpStage(d, at(a, name, i), stages[i]);
 }
 
+void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
+    const auto& [gainL, gainR, fadeIn, fadeOut, fadeInShape, fadeOutShape, fadeInCurve,
+                 fadeOutCurve] = level;
+    d.put(a, "gain", std::array{gainL, gainR});
+    d.put(a, "fades", std::array{fadeIn, fadeOut});
+    d.put(a, "fadeShapes", std::array{fadeInShape, fadeOutShape});
+    d.put(a, "fadeCurves", std::array{fadeInCurve, fadeOutCurve});
+}
+
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
-    [[maybe_unused]] const auto& [item, take, start, end, latency, clip, events, nextEvent,
+    [[maybe_unused]] const auto& [item, take, level, start, end, latency, clip, events, nextEvent,
                                   aheadFrom, aheadLoop, rateEventFresh, noteTarget, held,
-                                  releaseHeld, chain, gainL, gainR, fadeIn, fadeOut, fadeInShape,
-                                  fadeOutShape, fadeInCurve, fadeOutCurve, volume, pan, mute, buf,
-                                  active, clipChain, player, delay, delayAt, inputPlayer,
-                                  inputAnchor, clipReader, clipWarm] = tc;
+                                  releaseHeld, chain, volume, pan, mute, buf, active, clipChain,
+                                  player, delay, delayAt, inputPlayer, inputAnchor, clipReader,
+                                  clipWarm] = tc;
     d.put(a, "item", tc.item);
     d.put(a, "take", tc.take);
     d.put(a, "span", std::array{tc.start, tc.end});
@@ -362,10 +370,7 @@ void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
     d.put(a, "clipReader", tc.clipReader.state != nullptr);
     d.put(a, "clipWarm", tc.clipWarm.state != nullptr);
     dumpStages(d, a, "chain", tc.chain);
-    d.put(a, "gain", std::array{tc.gainL, tc.gainR});
-    d.put(a, "fades", std::array{tc.fadeIn, tc.fadeOut});
-    d.put(a, "fadeShapes", std::array{tc.fadeInShape, tc.fadeOutShape});
-    d.put(a, "fadeCurves", std::array{tc.fadeInCurve, tc.fadeOutCurve});
+    dumpLevel(d, a, tc.level);
     dumpAutomation(d, at(a, "volume"), tc.volume);
     dumpAutomation(d, at(a, "pan"), tc.pan);
     dumpAutomation(d, at(a, "mute"), tc.mute);
@@ -378,10 +383,8 @@ void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
 
 void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     // The launcher's gates are block state (launchAudio sets them), not the plan's.
-    [[maybe_unused]] const auto& [item, take, rateState, data, start, length, deviceShift, offset,
-                                  loop, gateFrom, gateUntil, mode, gainL, gainR, fadeIn, fadeOut,
-                                  fadeInShape, fadeOutShape, fadeInCurve, fadeOutCurve, takeChain] =
-        c;
+    [[maybe_unused]] const auto& [item, take, level, rateState, data, start, length, deviceShift,
+                                  offset, loop, gateFrom, gateUntil, mode, takeChain] = c;
     d.put(a, "item", c.item);
     d.put(a, "take", c.take);
     d.put(a, "rateState", c.rateState != nullptr);
@@ -394,10 +397,7 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     d.put(a, "offset", c.offset);
     d.put(a, "loop", c.loop);
     d.put(a, "mode", c.mode);
-    d.put(a, "gain", std::array{c.gainL, c.gainR});
-    d.put(a, "fades", std::array{c.fadeIn, c.fadeOut});
-    d.put(a, "fadeShapes", std::array{c.fadeInShape, c.fadeOutShape});
-    d.put(a, "fadeCurves", std::array{c.fadeInCurve, c.fadeOutCurve});
+    dumpLevel(d, a, c.level);
     d.put(a, "takeChain", c.takeChain);
 }
 

@@ -41,7 +41,7 @@ bool incomingStandsIn(const Node& n) SUPPLE_RT {
     const LaunchState& L = n.launch.now;
     if (L.kind != LaunchState::Kind::Clip || L.player < 0) return false;
     const ClipPlayer& pl = n.players[static_cast<std::size_t>(L.player)];
-    return !pl.midi && pl.audio.fadeIn > 0;
+    return !pl.midi && pl.audio.level.fadeIn > 0;
 }
 
 // Q4 rule 4: the song sample where `player`, anchored at `anchor`, going out
@@ -58,11 +58,11 @@ std::int64_t outgoingEnd(const Node& n, int player, std::int64_t anchor,
     const std::int64_t crossfade = start + n.launchFadeFrames;
     if (player < 0 || start == kFadeAtNext) return crossfade;
     const ClipPlayer& pl = n.players[static_cast<std::size_t>(player)];
-    if (pl.midi || pl.audio.fadeOut <= 0 || pl.periodFrames <= 0) return crossfade;
+    if (pl.midi || pl.audio.level.fadeOut <= 0 || pl.periodFrames <= 0) return crossfade;
     const std::int64_t q = start - anchor;
     if (q <= 0) return crossfade;
     const std::int64_t phase = q - passOf(pl, q) * pl.periodFrames;
-    if (phase == 0 || phase + n.launchFadeFrames <= pl.periodFrames - pl.audio.fadeOut)
+    if (phase == 0 || phase + n.launchFadeFrames <= pl.periodFrames - pl.audio.level.fadeOut)
         return crossfade;
     return start + (pl.periodFrames - phase);
 }
@@ -95,24 +95,9 @@ void playerFrame(const ClipPlayer& pl, std::int64_t anchor, bool unanchored, std
     float l = ch[0][fi], r = ch[right][fi];
     // Its own fades by the phase (S3 step C); a clip chain's apply after it.
     if (!raw && clipFades(pl)) weight *= clipFade(pl, double(phase));
-    switch (c.mode) {
-        case model::ChannelMode::Normal:
-            break;
-        case model::ChannelMode::ReverseStereo:
-            std::swap(l, r);
-            break;
-        case model::ChannelMode::MonoMix:
-            l = r = 0.5f * (l + r);
-            break;
-        case model::ChannelMode::Left:
-            r = l;
-            break;
-        case model::ChannelMode::Right:
-            l = r;
-            break;
-    }
-    into.l[i] += static_cast<float>(static_cast<double>(l) * (raw ? 1.0 : c.gainL) * weight);
-    into.r[i] += static_cast<float>(static_cast<double>(r) * (raw ? 1.0 : c.gainR) * weight);
+    applyChannelMode(c.mode, l, r);
+    into.l[i] += static_cast<float>(static_cast<double>(l) * (raw ? 1.0 : c.level.gainL) * weight);
+    into.r[i] += static_cast<float>(static_cast<double>(r) * (raw ? 1.0 : c.level.gainR) * weight);
 }
 
 // --- The playrate path (S3) ---
@@ -494,24 +479,9 @@ void playerRate(const Plan& p, const Node& n, PlayerReader& reader, const ClipPl
             l = st.output[0][k] + mix * (l - st.output[0][k]);
             r = st.output[1][k] + mix * (r - st.output[1][k]);
         }
-        switch (c.mode) {
-            case model::ChannelMode::Normal:
-                break;
-            case model::ChannelMode::ReverseStereo:
-                std::swap(l, r);
-                break;
-            case model::ChannelMode::MonoMix:
-                l = r = 0.5f * (l + r);
-                break;
-            case model::ChannelMode::Left:
-                r = l;
-                break;
-            case model::ChannelMode::Right:
-                l = r;
-                break;
-        }
-        into.l[i] += static_cast<float>(static_cast<double>(l) * (raw ? 1.0 : c.gainL) * w);
-        into.r[i] += static_cast<float>(static_cast<double>(r) * (raw ? 1.0 : c.gainR) * w);
+        applyChannelMode(c.mode, l, r);
+        into.l[i] += static_cast<float>(static_cast<double>(l) * (raw ? 1.0 : c.level.gainL) * w);
+        into.r[i] += static_cast<float>(static_cast<double>(r) * (raw ? 1.0 : c.level.gainR) * w);
     }
 }
 

@@ -137,7 +137,7 @@ Result<double> priorZeroCrossing(EngineApp& app, const model::Session& s, const 
     if (source.data->channels.empty() || source.data->frames() == 0) return cursor;
 
     const double rate = prepared->sampleRate;
-    const MediaVariant variant{take->playrate, take->pitch, take->preservePitch, take->pitchMode};
+    const MediaVariant variant = variantOf(*take);
     const auto start = time::samplesAt(span.startSec, rate);
     const auto end = time::samplesAt(span.endSec, rate);
     const auto offset =

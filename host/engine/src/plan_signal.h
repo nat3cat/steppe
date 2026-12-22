@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "buffer_pool.h"
@@ -17,6 +18,26 @@ namespace supple::engine::detail {
 
 inline double dbToGain(double db) {
     return db <= model::kSilenceDb ? 0.0 : std::pow(10.0, db / 20.0);
+}
+
+// A take's channel mode on one frame of its source.
+inline void applyChannelMode(model::ChannelMode mode, float& l, float& r) SUPPLE_RT {
+    switch (mode) {
+        case model::ChannelMode::Normal:
+            break;
+        case model::ChannelMode::ReverseStereo:
+            std::swap(l, r);
+            break;
+        case model::ChannelMode::MonoMix:
+            l = r = 0.5f * (l + r);
+            break;
+        case model::ChannelMode::Left:
+            r = l;
+            break;
+        case model::ChannelMode::Right:
+            l = r;
+            break;
+    }
 }
 
 // A fixed-length delay for one stereo signal (allocated at compile time).

@@ -4,6 +4,7 @@
 // bound, latencies solved and compensated, buffers, events and clips sized.
 #include "clip_launch.h"
 #include "plan_internal.h"
+#include "plan_takes.h"
 
 #include <algorithm>
 #include <atomic>
@@ -839,17 +840,7 @@ void prepareTakeSpans(Plan& p, const Session& s) {
             const std::int64_t origin = time::samplesAt(p.startSeconds, p.rate);
             tc.start = time::samplesAt(span.startSec, p.rate) - origin + n.itemShift;
             tc.end = time::samplesAt(span.endSec, p.rate) - origin + n.itemShift;
-            const double g =
-                dbToGain(it.gainDb) * dbToGain(take.gainDb) * (take.phaseInvert ? -1.0 : 1.0);
-            const auto [pl, pr] = balanceSides(take.pan / 100.0);  // ADR-0066 §4
-            tc.gainL = g * pl;
-            tc.gainR = g * pr;
-            tc.fadeIn = time::samplesAt(it.fadeIn.length, p.rate);
-            tc.fadeOut = time::samplesAt(it.fadeOut.length, p.rate);
-            tc.fadeInShape = it.fadeIn.shape;
-            tc.fadeOutShape = it.fadeOut.shape;
-            tc.fadeInCurve = it.fadeIn.curve;
-            tc.fadeOutCurve = it.fadeOut.curve;
+            tc.level = levelOf(it.gainDb, take, it.fadeIn, it.fadeOut, p.rate);
         }
 }
 
@@ -882,11 +873,7 @@ Status prepareItemAudio(Plan& p, const Session& s) {
             // The take's playback variant (session-model §1.5): resample
             // (varispeed, the pitch follows the rate) or a pitch-preserving
             // stretch. Built and kept once per combination (engine.md §4).
-            MediaVariant variant;
-            variant.playrate = take->playrate > 0.0 ? take->playrate : 1.0;
-            variant.pitch = take->pitch;
-            variant.preservePitch = take->preservePitch;
-            variant.pitchMode = take->pitchMode;
+            const MediaVariant variant = variantOf(*take);
             const auto& prepared = p.preparedSources;
             const auto found = prepared ? prepared->takes.find(*it.activeTake)
                                         : std::map<Id, PreparedSource>::const_iterator{};
@@ -925,23 +912,12 @@ Status prepareItemAudio(Plan& p, const Session& s) {
                 data.itemLocal ? 0 : time::samplesAt(take->startOffset, p.rate / variant.speed());
             c.loop = it.loop;
             c.mode = take->channelMode;
-            const double g =
-                dbToGain(it.gainDb) * dbToGain(take->gainDb) * (take->phaseInvert ? -1.0 : 1.0);
-            const auto [pl, pr] = balanceSides(take->pan / 100.0);  // ADR-0066 §4
-            c.gainL = g * pl;
-            c.gainR = g * pr;
-            c.fadeIn = time::samplesAt(it.fadeIn.length, p.rate);
-            c.fadeOut = time::samplesAt(it.fadeOut.length, p.rate);
-            c.fadeInShape = it.fadeIn.shape;
-            c.fadeOutShape = it.fadeOut.shape;
-            c.fadeInCurve = it.fadeIn.curve;
-            c.fadeOutCurve = it.fadeOut.curve;
+            c.level = levelOf(it.gainDb, *take, it.fadeIn, it.fadeOut, p.rate);
             for (std::size_t k = 0; k < n.takeChains.size(); ++k) {
                 if (n.takeChains[k].item != e.id) continue;
                 // Through its take chain: the raw source; gain, pan and fades after it.
                 c.takeChain = static_cast<int>(k);
-                c.gainL = c.gainR = 1.0;
-                c.fadeIn = c.fadeOut = 0;
+                c.level = {};
                 n.takeChains[k].clip = static_cast<int>(n.clips.size());
             }
             n.clips.push_back(std::move(c));

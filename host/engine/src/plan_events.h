@@ -12,6 +12,25 @@
 
 namespace supple::engine::detail {
 
+// The timeline notes a stage's input holds as its block is put together, by
+// their compiled ids: those from before the block, then the block's. A wrap
+// ends them. Kept in the stage's pendingVoices, which prepareNoteIds refills.
+class InputNotes {
+  public:
+    explicit InputNotes(Stage& stage) SUPPLE_RT;
+    // `e` into the block; past its room it is dropped and counted.
+    void add(const host::Event& e) SUPPLE_RT;
+    // `e`, which is in the block already.
+    void follow(const host::Event& e) SUPPLE_RT;
+    // Ends every held note at frame `at`.
+    void endAll(std::uint32_t at) SUPPLE_RT;
+
+  private:
+    bool push(const host::Event& e) SUPPLE_RT;
+
+    Stage& stage_;
+};
+
 // Updates what `st` holds from the block it processed; `held` and `liveHeld`
 // (the device's) are counted by channel and key.
 void trackVoices(Stage& st, std::array<std::uint8_t, 16 * 128>* held,

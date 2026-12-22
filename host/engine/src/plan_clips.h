@@ -46,6 +46,26 @@ struct RateClipState {
     }
 };
 
+// How a take of an item or a clip is heard: the item's (or clip's) gain, the
+// take's gain, polarity and pan, and its fades.
+struct ItemLevel {
+    double gainL = 1.0, gainR = 1.0;
+    std::int64_t fadeIn = 0, fadeOut = 0;  // samples
+    model::FadeShape fadeInShape = model::FadeShape::Linear,
+                     fadeOutShape = model::FadeShape::Linear;
+    double fadeInCurve = 0, fadeOutCurve = 0;
+
+    // The fades' gain `k` samples into a span of `length`.
+    double fadeAt(double k, double length) const SUPPLE_RT {
+        double fade = 1.0;
+        if (fadeIn > 0 && k < double(fadeIn))
+            fade *= model::fadeGain(fadeInShape, fadeInCurve, k / double(fadeIn));
+        if (fadeOut > 0 && k >= length - double(fadeOut))
+            fade *= model::fadeGain(fadeOutShape, fadeOutCurve, (length - k) / double(fadeOut));
+        return fade;
+    }
+};
+
 struct ClipPlayer;
 // A launched audio clip read on the playrate path (ADR-0097, S3): a tape
 // converter fed the player's source positions, one per frame from the song
@@ -100,6 +120,7 @@ struct LaunchSpare {
 // An audio item ready to play: which source frames land on which samples.
 struct Clip {
     Id item, take;
+    ItemLevel level;
     std::unique_ptr<RateClipState> rateState;
     std::shared_ptr<const audio::AudioData> data;
     std::int64_t start = 0, length = 0;  // samples on the track's timeline (PDC-shifted)
@@ -112,11 +133,6 @@ struct Clip {
     // before which it reads nothing, as the commit's split items (S3 B).
     std::int64_t gateFrom = INT64_MIN, gateUntil = INT64_MAX;
     model::ChannelMode mode = model::ChannelMode::Normal;
-    double gainL = 1.0, gainR = 1.0;
-    std::int64_t fadeIn = 0, fadeOut = 0;
-    model::FadeShape fadeInShape = model::FadeShape::Linear,
-                     fadeOutShape = model::FadeShape::Linear;
-    double fadeInCurve = 0, fadeOutCurve = 0;
     int takeChain = -1;  // >= 0: it plays into that take chain, not the track's sum
 };
 
@@ -159,23 +175,14 @@ struct ClipPlayer {
     // track (ADR-0097, amended 2026-11-20).
     int chain = -1;
 };
-// An audio clip's own fades (`audio.fadeIn`/`fadeOut`, S3 step C, Q4 rule
-// 1) at `phase` song samples into a pass of its period: an item's fades at
-// k = phase on an item one period long, so a pass's committed item fades
-// alike. 0 past the period's end where it has a fade-out (a pass held on
-// past it reads nothing heard).
+// An audio clip's own fades at `phase` song samples into a pass of its
+// period, as an item one period long fades. 0 past the period's end where it
+// has a fade-out: a pass held on past it is heard no more.
 inline double clipFade(const ClipPlayer& pl, double phase) SUPPLE_RT {
-    const Clip& c = pl.audio;
-    double fade = 1.0;
-    if (c.fadeIn > 0 && phase < double(c.fadeIn))
-        fade *= model::fadeGain(c.fadeInShape, c.fadeInCurve, phase / double(c.fadeIn));
-    if (c.fadeOut > 0 && phase >= double(pl.periodFrames - c.fadeOut))
-        fade *= model::fadeGain(c.fadeOutShape, c.fadeOutCurve,
-                                (double(pl.periodFrames) - phase) / double(c.fadeOut));
-    return fade;
+    return pl.audio.level.fadeAt(phase, double(pl.periodFrames));
 }
 inline bool clipFades(const ClipPlayer& pl) SUPPLE_RT {
-    return !pl.midi && (pl.audio.fadeIn > 0 || pl.audio.fadeOut > 0);
+    return !pl.midi && (pl.audio.level.fadeIn > 0 || pl.audio.level.fadeOut > 0);
 }
 // What a channel plays (engine.md §1.4.2): transport state, carried across
 // plan swaps by node and clip id, never in the model.
@@ -297,12 +304,13 @@ struct LaunchUndos {
     }
 };
 
-// A take with its own FX chain or envelopes (gap log #22): the item plays
-// through it before it reaches the track's input. Its input runs `latency`
-// samples ahead (the chain's PDC), its output is cut to the item's span and
-// gets the item and take gain, pan, fades and the take's envelopes there.
+// A take with its own FX chain or envelopes: the item plays through it before
+// it reaches the track's input. Its input runs `latency` samples ahead (the
+// chain's PDC), its output is cut to the item's span and gets the item and
+// take gain, pan, fades and the take's envelopes there.
 struct TakeChain {
     Id item, take;
+    ItemLevel level;
     std::int64_t start = 0, end = 0;  // the item's span, track timeline (PDC-shifted)
     std::int64_t latency = 0;         // the chain's
     int clip = -1;                    // its audio (an index into Node::clips), or -1
@@ -319,11 +327,6 @@ struct TakeChain {
     std::array<std::uint8_t, 16 * 128> held{};
     bool releaseHeld = false;
     std::vector<Stage> chain;
-    double gainL = 1.0, gainR = 1.0;  // item gain x take gain, take pan
-    std::int64_t fadeIn = 0, fadeOut = 0;
-    model::FadeShape fadeInShape = model::FadeShape::Linear,
-                     fadeOutShape = model::FadeShape::Linear;
-    double fadeInCurve = 0, fadeOutCurve = 0;
     Automation volume, pan, mute;  // the take's envelopes (dB, %, 0/1), output side
     Stereo buf;
     bool active = false;  // processed in the last block: the chain is fresh at each entry

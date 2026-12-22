@@ -1040,7 +1040,7 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
     for (std::size_t ei : n.in) {
         Edge& e = p.edges[ei];
         if (e.rackIn >= 0 && static_cast<std::size_t>(e.rackIn) < n.rackIns.size())
-            addEdgeInto(p, e, n.rackIns[static_cast<std::size_t>(e.rackIn)], pos, frames);
+            addEdge(p, e, n.rackIns[static_cast<std::size_t>(e.rackIn)], pos, frames);
     }
     // MIDI for the Notes modules: the timeline's while playing, a device's always.
     const bool playing = transport.playing;
