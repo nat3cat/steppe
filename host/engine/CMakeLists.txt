@@ -192,6 +192,7 @@ supple_add_library(engine
     src/render_settings.cpp
     src/render_settings_commands.cpp
     src/route_commands.cpp
+    src/route_matrix_command.cpp
     src/ruler_commands.cpp
     src/runtime_protection.cpp
     src/scene_commands.cpp

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Routing commands: route.add, route.set, route.remove, route.list and route.matrix.
+// route.*: sends between tracks, racks, plug-in keys and MIDI ports.
+#include <algorithm>
+
 #include "command_helpers.h"
 #include "supple/model/schemas.h"
 #include "supple/model/signal_paths.h"
 
 namespace supple::engine {
-
 namespace {
 
-struct RouteArgs {
-    std::string from;
+// What route.add and route.set share.
+struct RouteFields {
     std::optional<std::string> to, fx;
     std::optional<model::Tap> tap;
     std::optional<double> volumeDb;
@@ -21,16 +22,13 @@ struct RouteArgs {
     std::optional<std::string> toMidi;
 };
 
-struct RouteSetArgs {
+struct RouteAddArgs : RouteFields {
+    std::string from;
+};
+
+struct RouteSetArgs : RouteFields {
     std::string route;
-    std::optional<std::string> from, to, fx;
-    std::optional<model::Tap> tap;
-    std::optional<double> volumeDb;
-    std::optional<model::RoutePan> pan;
-    std::optional<bool> mute, mono, phaseInvert;
-    std::optional<model::ChannelMap> channels;
-    std::optional<model::MidiRouting> midi;
-    std::optional<std::string> toMidi;
+    std::optional<std::string> from;
 };
 
 struct RouteRef {
@@ -45,24 +43,6 @@ struct RouteEntry {
     model::ChannelMap channels;
     std::optional<model::MidiRouting> midi;
     std::optional<std::string> fromMidi, toMidi;
-};
-
-std::string midiModuleLabel(const model::Session& session, Id id) {
-    const auto* module = session.modules.find(id);
-    if (!module) return id.str();
-    if (!module->label.empty()) return module->label;
-    const std::string name = module->type == model::kNotesOutModule ? "Note Out" : "Notes";
-    std::size_t count = 0, ordinal = 0;
-    for (const auto& entry : session.modules)
-        if (entry.value->rack == module->rack && entry.value->type == module->type) {
-            ++count;
-            if (entry.id == id) ordinal = count;
-        }
-    return count > 1 ? name + " " + std::to_string(ordinal) : name;
-}
-
-struct RouteMatrixArgs {
-    std::string mode = "audio";
 };
 
 struct RouteList {
@@ -122,701 +102,487 @@ auto midiRouteArgs() {
 
 template <class T>
 schema::Schema<T> routeArgsSchema(const char* name) {
+    // The shared fields are RouteFields' members, whose optional-ness field() cannot deduce.
+    const auto maybe = [](auto schema) { return schema::optional(std::move(schema)); };
     auto b = schema::object<T>(name);
     if constexpr (std::is_same_v<T, RouteSetArgs>)
-        b.field("route", &T::route, idArg("sd", "Route"));
-    b.field("from", &T::from, routeEndArg());
-    b.field("to", &T::to, routeEndArg());
-    b.field("to_midi", &T::toMidi,
-            schema::string().minLength(1).doc(
-                "Exact hardware MIDI output name; requires midi: {} and replaces to/fx."));
-    b.field("midi", &T::midi,
-            midiRouteArgs().doc("MIDI send routing; {} means every channel unchanged. Channel "
-                                "values 0..16: from 0 = all, to 0 = original."));
-    b.field("fx", &T::fx,
-            idArg("fx", "Plugin instance")
-                .doc("Feed this plug-in's sidechain (key) input instead of a track's "
-                     "input; `to` may be left out"));
-    b.field("tap", &T::tap, model::schemaOf<model::Tap>());
-    b.field("volume_db", &T::volumeDb,
-            schema::number().range(model::kSilenceDb, 12).unit(units::Unit::dB));
-    b.field("pan", &T::pan, model::routePanSchema());
-    b.field("mute", &T::mute);
-    b.field("mono", &T::mono, schema::boolean().doc("Sum the source to mono before the pan"));
-    b.field("phase_invert", &T::phaseInvert);
-    b.field("channels", &T::channels,
-            channelMapSchema().doc(
-                "Which source channel feeds which destination channel, pair by pair: "
-                "{from: [1, 2], to: [2, 1]} swaps, {from: [1, 1], to: [1, 2]} sends the left "
-                "channel to both, {from: [], to: []} restores the identity"));
-    return b.build();
+        b.field("route", &RouteSetArgs::route, idArg("sd", "Route"));
+    return b.field("from", &T::from, routeEndArg())
+        .field("to", &RouteFields::to, maybe(routeEndArg()))
+        .field("to_midi", &RouteFields::toMidi,
+               maybe(schema::string().minLength(1).doc(
+                   "Exact hardware MIDI output name; requires midi: {} and replaces to/fx.")))
+        .field("midi", &RouteFields::midi,
+               maybe(midiRouteArgs().doc(
+                   "MIDI send routing; {} means every channel unchanged. Channel "
+                   "values 0..16: from 0 = all, to 0 = original.")))
+        .field("fx", &RouteFields::fx,
+               maybe(idArg("fx", "Plugin instance")
+                         .doc("Feed this plug-in's sidechain (key) input instead of a track's "
+                              "input; `to` may be left out")))
+        .field("tap", &RouteFields::tap, maybe(model::schemaOf<model::Tap>()))
+        .field("volume_db", &RouteFields::volumeDb,
+               maybe(schema::number().range(model::kSilenceDb, 12).unit(units::Unit::dB)))
+        .field("pan", &RouteFields::pan, maybe(model::routePanSchema()))
+        .field("mute", &RouteFields::mute)
+        .field("mono", &RouteFields::mono,
+               maybe(schema::boolean().doc("Sum the source to mono before the pan")))
+        .field("phase_invert", &RouteFields::phaseInvert)
+        .field("channels", &RouteFields::channels,
+               maybe(channelMapSchema().doc(
+                   "Which source channel feeds which destination channel, pair by pair: "
+                   "{from: [1, 2], to: [2, 1]} swaps, {from: [1, 1], to: [1, 2]} sends the left "
+                   "channel to both, {from: [], to: []} restores the identity")))
+        .build();
 }
 
-Result<model::Route> buildRoute(const RouteArgs& a, const model::Session& s, EngineApp& app,
-                                const model::Route* old = nullptr, std::optional<Id> ignored = {}) {
-    model::Route r = old ? *old : model::Route{};
-    if (a.midi) r.midi = *a.midi;
-    if (!a.from.empty()) {
-        r.from = model::RouteEnd{};
-        if (a.from.starts_with("mo_")) {
-            auto from = existing<model::RackModule>(s, a.from, "/from");
-            if (!from) return std::move(from).error();
-            r.from.module = *from;
-        } else {
-            auto from = existing<model::Track>(s, a.from, "/from");
-            if (!from) return std::move(from).error();
-            r.from.track = *from;
-        }
+// Makes a route from route.add's or route.set's fields. Its ends say what kind it is:
+// a hardware MIDI input, a rack's Out into a buss (a rack send), MIDI, or audio between
+// tracks, into a rack or into a plug-in's key.
+class RouteBuilder {
+  public:
+    RouteBuilder(EngineApp& app, const model::Session& s, const RouteFields& fields)
+        : app_(app), s_(s), fields_(fields) {}
+
+    Result<model::Route> add(const std::string& from) { return build(from, std::nullopt); }
+    Result<model::Route> change(Id route, const std::optional<std::string>& from) {
+        route_ = *s_.routes.find(route);
+        return build(from, route);
     }
-    if (a.toMidi) {
-        if (a.to || a.fx)
-            return Error("route.endpoint", "choose one MIDI output or track/module/key destination",
-                         "/to_midi", "omit to and fx when using to_midi");
-        r.to = {};
-        r.to.midiDevice = *a.toMidi;
-    } else if (a.fx) {  // a key route (ADR-0018)
-        if (r.midi)
+
+  private:
+    Result<model::Route> build(const std::optional<std::string>& from, std::optional<Id> self) {
+        if (fields_.midi) route_.midi = *fields_.midi;
+        if (from) SUPPLE_TRY(setSource(*from));
+        SUPPLE_TRY(setDestination());
+        newEnds_ = from || fields_.to || fields_.fx;
+        if (route_.from.midiDevice) {
+            SUPPLE_TRY(deviceInput());
+            return std::move(route_);
+        }
+        model::SignalPaths paths(s_, model::SignalPaths::Scope::Routing, self);
+        if (!route_.midi && route_.from.module && !route_.to.midiDevice)
+            SUPPLE_TRY(rackSend(paths, self));
+        else if (route_.midi || route_.from.module || route_.to.midiDevice)
+            SUPPLE_TRY(midiSend(paths));
+        else
+            SUPPLE_TRY(audioSend(paths));
+        return std::move(route_);
+    }
+
+    // --- the ends ---
+
+    Status setSource(const std::string& from) {
+        route_.from = model::RouteEnd{};
+        if (from.starts_with("mo_")) {
+            auto id = existing<model::RackModule>(s_, from, "/from");
+            if (!id) return std::move(id).error();
+            route_.from.module = *id;
+        } else {
+            auto id = existing<model::Track>(s_, from, "/from");
+            if (!id) return std::move(id).error();
+            route_.from.track = *id;
+        }
+        return {};
+    }
+
+    Status setDestination() {
+        if (fields_.toMidi) {
+            if (fields_.to || fields_.fx)
+                return Error("route.endpoint",
+                             "choose one MIDI output or track/module/key destination", "/to_midi",
+                             "omit to and fx when using to_midi");
+            route_.to = {};
+            route_.to.midiDevice = *fields_.toMidi;
+        } else if (fields_.fx) {
+            return setKey(*fields_.fx);
+        } else if (fields_.to && fields_.to->starts_with("mo_")) {
+            auto to = existing<model::RackModule>(s_, *fields_.to, "/to");
+            if (!to) return std::move(to).error();
+            if (s_.modules.find(*to)->type !=
+                (route_.midi ? model::kNotesModule : model::kInModule))
+                return Error("route.endpoint", *fields_.to + " is not a compatible module", "/to",
+                             "audio sends reach In modules; MIDI sends reach Notes modules "
+                             "(rack.get)");
+            route_.to = {};
+            route_.to.module = *to;
+        } else if (fields_.to) {
+            auto to = existing<model::Track>(s_, *fields_.to, "/to");
+            if (!to) return std::move(to).error();
+            route_.to = {};
+            route_.to.track = *to;
+        }
+        return {};
+    }
+
+    // A plug-in's sidechain input (ADR-0018).
+    Status setKey(const std::string& text) {
+        if (route_.midi)
             return Error("route.endpoint", "a plug-in key is an audio-only destination", "/fx",
                          "send MIDI to a channel or a Notes module with to");
-        auto fx = existing<model::FxInstance>(s, *a.fx, "/fx");
+        auto fx = existing<model::FxInstance>(s_, text, "/fx");
         if (!fx) return std::move(fx).error();
-        const auto owner = model::trackOfFx(s, *fx);
+        const auto owner = model::trackOfFx(s_, *fx);
         if (!owner)
-            return Error("route.fx", *a.fx + " is not in a track's FX chain", "/fx",
+            return Error("route.fx", text + " is not in a track's FX chain", "/fx",
                          "key routes feed plug-ins in track chains (not take or input FX)");
-        if (a.to && *a.to != owner->str())
-            return Error("route.endpoint", *a.fx + " is on " + owner->str() + ", not " + *a.to,
+        if (fields_.to && *fields_.to != owner->str())
+            return Error("route.endpoint", text + " is on " + owner->str() + ", not " + *fields_.to,
                          "/to", "leave out `to` or give " + owner->str());
-        auto channels = app.fxSidechainChannels(*s.fx.find(*fx));
+        auto channels = app_.fxSidechainChannels(*s_.fx.find(*fx));
         if (!channels) return std::move(channels).error().at("/fx");
         if (*channels == 0)
-            return Error("route.no_sidechain", *a.fx + " has no sidechain input", "/fx",
+            return Error("route.no_sidechain", text + " has no sidechain input", "/fx",
                          "choose a plug-in with a key input (fx.describe shows `sidechain`)");
-        r.to = model::RouteEnd{};
-        r.to.fx = *fx;
-    } else if (a.to && a.to->starts_with("mo_")) {  // a rack's In module (ADR-0062)
-        auto to = existing<model::RackModule>(s, *a.to, "/to");
-        if (!to) return std::move(to).error();
-        if (s.modules.find(*to)->type != (r.midi ? model::kNotesModule : model::kInModule))
-            return Error("route.endpoint", *a.to + " is not a compatible module", "/to",
-                         "audio sends reach In modules; MIDI sends reach Notes modules (rack.get)");
-        r.to = model::RouteEnd{};
-        r.to.module = *to;
-    } else if (a.to) {
-        auto to = existing<model::Track>(s, *a.to, "/to");
-        if (!to) return std::move(to).error();
-        r.to = model::RouteEnd{};
-        r.to.track = *to;
+        route_.to = {};
+        route_.to.fx = *fx;
+        return {};
     }
-    if (r.from.midiDevice) {
-        if (!r.to.track || r.to.midiDevice || r.to.fx || r.to.module)
+
+    // --- what each kind can carry ---
+
+    bool audioControls() const {
+        return fields_.volumeDb || fields_.pan || fields_.mono || fields_.phaseInvert ||
+               fields_.channels || fields_.fx;
+    }
+    // A route that had them, of another kind, keeps none.
+    void dropAudioControls() {
+        route_.volumeDb = 0;
+        route_.pan = {};
+        route_.mono = route_.phaseInvert = false;
+        route_.channels = {};
+    }
+    bool learnsOther(std::initializer_list<std::string_view> allowed) const {
+        return std::any_of(route_.learn.begin(), route_.learn.end(), [&](const auto& l) {
+            return std::find(allowed.begin(), allowed.end(), l.param) == allowed.end();
+        });
+    }
+    Status refuseCycle(model::SignalPaths& paths, Id from, Id to, const char* hint) const {
+        if (const auto cycle = paths.cycle(from, to))
+            return Error("route.cycle", "route creates a cycle: " + cycleText(s_, *cycle, true),
+                         "/to", hint);
+        return {};
+    }
+
+    Status deviceInput() {
+        if (!route_.to.track || route_.to.midiDevice || route_.to.fx || route_.to.module)
             return Error("route.endpoint", "MIDI device inputs feed channels", "/to",
                          "use track.set record_midi to choose the channel's input");
-        if (a.volumeDb || a.pan || a.mono || a.phaseInvert || a.channels || a.fx)
+        if (audioControls())
             return Error("route.midi", "audio controls do not apply to a MIDI input", "/midi",
                          "use mute and MIDI channel routing");
-        if (a.mute) r.mute = *a.mute;
-        return r;
+        if (fields_.mute) route_.mute = *fields_.mute;
+        return {};
     }
-    model::SignalPaths paths(s, model::SignalPaths::Scope::Routing, ignored);
-    if (!r.midi && r.from.module && !r.to.midiDevice) {
-        // A rack send (ADR-0075): a rack's Out into a buss or master, after
-        // its decode, at the route's level and mute. A channel's input route
-        // stays its input: route.set does not turn it into a send.
-        if (ignored)
-            for (const auto& t : s.tracks)
-                if (t.value->record.input == *ignored)
+
+    // A rack's Out into a buss or master, after its decode, at the route's level and
+    // mute (ADR-0075).
+    Status rackSend(model::SignalPaths& paths, std::optional<Id> self) {
+        const Id source = *route_.from.module;
+        if (self)
+            for (const auto& t : s_.tracks)
+                if (t.value->record.input == *self)
                     return Error("route.in_use",
-                                 ignored->str() + " is " + t.id.str() + "'s input, not a send",
-                                 a.to ? "/to" : "/route",
-                                 "keep " + ignored->str() + " as " + t.id.str() +
+                                 self->str() + " is " + t.id.str() + "'s input, not a send",
+                                 fields_.to ? "/to" : "/route",
+                                 "keep " + self->str() + " as " + t.id.str() +
                                      "'s input; add a rack send with route.add {from: {module: \"" +
-                                     r.from.module->str() + "\"}, to}");
-        const auto* module = s.modules.find(*r.from.module);
+                                     source.str() + "\"}, to}");
+        const auto* module = s_.modules.find(source);
         if (module->type != model::kOutModule)
-            return Error("route.endpoint", r.from.module->str() + " is not an Out module", "/from",
+            return Error("route.endpoint", source.str() + " is not an Out module", "/from",
                          "audio leaves a rack from an Out module; Note Out sends MIDI (midi: {})");
-        const auto* target = r.to.track ? s.tracks.find(*r.to.track) : nullptr;
+        const auto* target = route_.to.track ? s_.tracks.find(*route_.to.track) : nullptr;
         if (!target)
             return Error("route.endpoint", "a rack's Out sends to a buss or master", "/to",
                          "give to: a buss or master (track.list)");
         if (target->type == model::StripType::Channel)
             return Error("route.strip_type", "a rack's Out feeds a channel as its input", "/to",
-                         "use track.set {track, record_rack: \"" + r.from.module->str() +
+                         "use track.set {track, record_rack: \"" + source.str() +
                              "\"}, or send to a buss or master");
-        if (a.tap || a.pan || a.mono || a.phaseInvert || a.channels)
-            return Error("route.rack_send", "a rack send has level and mute only",
-                         a.tap    ? "/tap"
-                         : a.pan  ? "/pan"
-                         : a.mono ? "/mono"
-                                  : (a.phaseInvert ? "/phase_invert" : "/channels"),
-                         "pan, polarity and channel routing belong in the rack or on the buss");
-        if (std::any_of(r.learn.begin(), r.learn.end(),
-                        [](const auto& l) { return l.param != "volume" && l.param != "mute"; }))
+        for (const auto& [given, path] :
+             {std::pair{fields_.tap.has_value(), "/tap"},
+              std::pair{fields_.pan.has_value(), "/pan"},
+              std::pair{fields_.mono.has_value(), "/mono"},
+              std::pair{fields_.phaseInvert.has_value(), "/phase_invert"},
+              std::pair{fields_.channels.has_value(), "/channels"}})
+            if (given)
+                return Error("route.rack_send", "a rack send has level and mute only", path,
+                             "pan, polarity and channel routing belong in the rack or on the buss");
+        if (learnsOther({"volume", "mute"}))
             return Error("route.rack_send", "a rack send can learn level and mute only", "/from",
                          "remove the route's other route.learn bindings first");
-        if (auto cycle = paths.cycle(module->rack, *r.to.track))
-            return Error("route.cycle", "route creates a cycle: " + cycleText(s, *cycle, true),
-                         "/to", "choose a destination that does not feed the rack");
-        // A route converted from a strip send keeps no strip controls.
-        r.tap = model::Tap::PostFader;
-        r.pan = {};
-        r.mono = r.phaseInvert = false;
-        r.channels = {};
-        if (a.volumeDb) r.volumeDb = *a.volumeDb;
-        if (a.mute) r.mute = *a.mute;
-        return r;
+        SUPPLE_TRY(refuseCycle(paths, module->rack, *route_.to.track,
+                               "choose a destination that does not feed the rack"));
+        const double level = route_.volumeDb;
+        dropAudioControls();
+        route_.tap = model::Tap::PostFader;
+        route_.volumeDb = fields_.volumeDb.value_or(level);
+        if (fields_.mute) route_.mute = *fields_.mute;
+        return {};
     }
-    if (r.midi || r.from.module || r.to.midiDevice) {
-        const auto* module = r.from.module ? s.modules.find(*r.from.module) : nullptr;
-        const auto* source = r.from.track ? s.tracks.find(*r.from.track) : nullptr;
-        const auto* targetTrack = r.to.track ? s.tracks.find(*r.to.track) : nullptr;
-        const auto* targetModule = r.to.module ? s.modules.find(*r.to.module) : nullptr;
-        if (!r.midi ||
-            !(module ? module->type == model::kNotesOutModule
-                     : source && source->type == model::StripType::Channel) ||
-            !(r.to.midiDevice ||
-              (targetModule ? targetModule->type == model::kNotesModule
-                            : targetTrack && targetTrack->type == model::StripType::Channel)))
+
+    Status midiSend(model::SignalPaths& paths) {
+        const model::RouteEnd &from = route_.from, &to = route_.to;
+        const auto* module = from.module ? s_.modules.find(*from.module) : nullptr;
+        const auto* source = from.track ? s_.tracks.find(*from.track) : nullptr;
+        const auto* targetTrack = to.track ? s_.tracks.find(*to.track) : nullptr;
+        const auto* targetModule = to.module ? s_.modules.find(*to.module) : nullptr;
+        const auto channel = [](const model::Track* t) {
+            return t && t->type == model::StripType::Channel;
+        };
+        if (!route_.midi || !(module ? module->type == model::kNotesOutModule : channel(source)) ||
+            !(to.midiDevice ||
+              (targetModule ? targetModule->type == model::kNotesModule : channel(targetTrack))))
             return Error("route.endpoint", "MIDI sends connect channels, Note Out and Notes", "/to",
                          "send from a channel or Note Out to a channel or Notes; set midi: {}");
-        if (a.volumeDb || a.pan || a.mono || a.phaseInvert || a.channels || a.fx)
+        if (audioControls())
             return Error("route.midi", "audio controls do not apply to a MIDI send", "/midi",
                          "use tap, mute and MIDI channel routing");
-        const Id from = module ? module->rack : *r.from.track;
-        const Id to = targetModule ? targetModule->rack : r.to.track.value_or(from);
-        if (!r.to.midiDevice)
-            if (auto cycle = paths.cycle(from, to))
-                return Error("route.cycle", "route creates a cycle: " + cycleText(s, *cycle, true),
-                             "/to", "choose a destination that does not feed the source");
-        if (r.to.track)
-            for (Id follower : model::midiFollowers(s, *r.to.track, from))
-                if (auto cycle = paths.cycle(from, s.modules.find(follower)->rack))
-                    return Error("route.cycle",
-                                 "route creates a cycle: " + cycleText(s, *cycle, true), "/to",
-                                 "choose a channel whose Notes readers do not feed the source");
-        if (a.tap) r.tap = *a.tap;
-        if (a.mute) r.mute = *a.mute;
-        // Converting an audio route clears controls that have no MIDI meaning.
-        r.volumeDb = 0;
-        r.pan = {};
-        r.mono = r.phaseInvert = false;
-        r.channels = {};
-        if (std::any_of(r.learn.begin(), r.learn.end(),
-                        [](const auto& l) { return l.param != "mute"; }))
+        const Id start = module ? module->rack : *from.track;
+        if (!to.midiDevice)
+            SUPPLE_TRY(refuseCycle(paths, start, targetModule ? targetModule->rack : *to.track,
+                                   "choose a destination that does not feed the source"));
+        if (to.track)
+            for (Id follower : model::midiFollowers(s_, *to.track, start))
+                SUPPLE_TRY(refuseCycle(paths, start, s_.modules.find(follower)->rack,
+                                       "choose a channel whose Notes readers do not feed the "
+                                       "source"));
+        if (learnsOther({"mute"}))
             return Error("route.midi", "MIDI sends can learn mute only", "/midi",
                          "remove other route.learn bindings before converting the send");
-        return r;
+        dropAudioControls();
+        if (fields_.tap) route_.tap = *fields_.tap;
+        if (fields_.mute) route_.mute = *fields_.mute;
+        return {};
     }
-    const std::optional<Id> target = r.to.module
-                                         ? std::optional<Id>(s.modules.find(*r.to.module)->rack)
-                                     : r.to.fx ? model::trackOfFx(s, *r.to.fx)
-                                               : r.to.track;
-    if (!r.from.track || !target)
-        return Error("route.endpoint", "a source track and a destination are required", "",
-                     "give from and to (a track) or fx (a plug-in's key)");
-    if (!r.to.fx && !r.midi && s.tracks.find(*r.from.track)->type == model::StripType::Master)
-        return Error("route.strip_type", "masters are terminal", "/from",
-                     "masters feed hardware outputs and renders; use a buss to group");
-    if (auto cycle = paths.cycle(*r.from.track, *target)) {
-        return Error("route.cycle", "route creates a cycle: " + cycleText(s, *cycle, true), "/to",
-                     "choose a destination that does not feed the source");
-    }
-    if (!r.to.fx && !r.midi && !r.to.module) {
-        if (s.tracks.find(*target)->type == model::StripType::Channel)
+
+    Status audioSend(model::SignalPaths& paths) {
+        const model::RouteEnd& to = route_.to;
+        const std::optional<Id> target = to.module ? s_.modules.find(*to.module)->rack
+                                         : to.fx   ? model::trackOfFx(s_, *to.fx)
+                                                   : to.track;
+        if (!route_.from.track || !target)
+            return Error("route.endpoint", "a source track and a destination are required", "",
+                         "give from and to (a track) or fx (a plug-in's key)");
+        const model::Track& source = *s_.tracks.find(*route_.from.track);
+        if (!to.fx && source.type == model::StripType::Master)
+            return Error("route.strip_type", "masters are terminal", "/from",
+                         "masters feed hardware outputs and renders; use a buss to group");
+        SUPPLE_TRY(refuseCycle(paths, *route_.from.track, *target,
+                               "choose a destination that does not feed the source"));
+        if (to.track && s_.tracks.find(*target)->type == model::StripType::Channel)
             return Error("route.strip_type", "a channel accepts only hardware audio", "/to",
                          "add a buss and route the channels into it; use fx for a key");
+        if (fields_.tap) route_.tap = *fields_.tap;
+        if (fields_.volumeDb) route_.volumeDb = *fields_.volumeDb;
+        if (fields_.pan) route_.pan = *fields_.pan;
+        if (fields_.mute) route_.mute = *fields_.mute;
+        if (fields_.mono) route_.mono = *fields_.mono;
+        if (fields_.phaseInvert) route_.phaseInvert = *fields_.phaseInvert;
+        if (fields_.channels) route_.channels = *fields_.channels;
+        // The main pair, plus a strip's auxiliary channels (ADR-0020).
+        if (fields_.channels || newEnds_)
+            return checkChannels(std::max(2, source.channels),
+                                 to.track ? std::max(2, s_.tracks.find(*to.track)->channels) : 2);
+        return {};
     }
-    if (a.tap) r.tap = *a.tap;
-    if (a.volumeDb) r.volumeDb = *a.volumeDb;
-    if (a.pan) r.pan = *a.pan;
-    if (a.mute) r.mute = *a.mute;
-    if (a.mono) r.mono = *a.mono;
-    if (a.phaseInvert) r.phaseInvert = *a.phaseInvert;
-    if (a.channels) r.channels = *a.channels;
-    if (a.channels || !a.from.empty() || a.to || a.fx) {  // a kept map has to fit the new ends
-        const model::ChannelMap& m = r.channels;
-        if (m.from.size() != m.to.size())
+
+    // The map against what its ends have; 1 to 1 and 2 to 2 is no map.
+    Status checkChannels(int sourceChannels, int targetChannels) {
+        const model::ChannelMap& map = route_.channels;
+        if (map.from.size() != map.to.size())
             return Error("route.channels", "channels.from and channels.to differ in length",
                          "/channels", "pair them: {from: [1, 2], to: [2, 1]}");
-        // The main pair, plus a strip's auxiliary channels (ADR-0020).
-        const int sourceChannels = std::max(2, s.tracks.find(*r.from.track)->channels);
-        const int targetChannels =
-            r.to.fx || r.to.module ? 2 : std::max(2, s.tracks.find(*target)->channels);
-        const std::string more = a.channels ? "track.set channels adds channels 3-128"
-                                            : "give channels for the route's new ends";
-        for (std::size_t k = 0; k < m.from.size(); ++k) {
-            if (m.from[k] > sourceChannels)
+        const std::string more = fields_.channels ? "track.set channels adds channels 3-128"
+                                                  : "give channels for the route's new ends";
+        for (std::size_t k = 0; k < map.from.size(); ++k) {
+            if (map.from[k] > sourceChannels)
                 return Error("route.channels",
                              "the source has " + std::to_string(sourceChannels) + " channels",
                              "/channels/from/" + std::to_string(k), more);
-            if (m.to[k] > targetChannels)
-                return Error("route.channels",
-                             "the destination has " + std::to_string(targetChannels) + " channels",
-                             "/channels/to/" + std::to_string(k),
-                             r.to.fx ? "a key takes 1 and 2; pins choose the plug-in's" : more);
+            if (map.to[k] > targetChannels)
+                return Error(
+                    "route.channels",
+                    "the destination has " + std::to_string(targetChannels) + " channels",
+                    "/channels/to/" + std::to_string(k),
+                    route_.to.fx ? "a key takes 1 and 2; pins choose the plug-in's" : more);
         }
-        const bool identity =
-            m.from.empty() || (m.from == std::vector<int>{1, 2} && m.to == std::vector<int>{1, 2});
-        if (identity) r.channels = {};
+        if (map.from == std::vector<int>{1, 2} && map.to == std::vector<int>{1, 2})
+            route_.channels = {};
+        return {};
     }
-    return r;
+
+    EngineApp& app_;
+    const model::Session& s_;
+    const RouteFields& fields_;
+    model::Route route_;
+    bool newEnds_ = false;
+};
+
+void addRouteAdd(cmd::Registry& registry) {
+    Command<RouteAddArgs, IdResult> c("route.add", Kind::Edit, cmd::Exposure::McpTool);
+    c.summary = "Send audio between tracks, or MIDI between channels and rack modules.";
+    c.mcpHint =
+        "The destination must not feed the source. Use fx instead of to for sidechain audio.";
+    c.description =
+        "The destination must not feed the source. Master accepts routes. With fx instead of "
+        "to, the send feeds that plug-in's sidechain (key) input — e.g. a kick keying a "
+        "compressor on the bass; it is delay-compensated, and soloing the keyed track does not "
+        "stop the key. MIDI sends use channel or Note Out sources and channel or Notes "
+        "destinations, midi: {} "
+        "(all channels unchanged); from_channel filters and to_channel remaps, 0..16 "
+        "with 0 meaning all/original. to_midi selects a hardware MIDI output by exact name "
+        "instead of to. Missing outputs warn while audio keeps playing. A rack's Out module "
+        "(from: mo_N) sends audio to a buss or master: a rack send, added after the "
+        "destination's console decode, never encoded, with level and mute only; it "
+        "follows the mute and solo of the rack's home channel (ADR-0075).";
+    c.tags = {"route", "mix"};
+    c.args = routeArgsSchema<RouteAddArgs>("route_add_args");
+    c.result = idResultSchema();
+    c.errors = {{"route.cycle", "the send would feed back", "choose another destination"},
+                {"route.no_sidechain", "the plug-in has no key input", "pick another plug-in"},
+                {"route.endpoint", "MIDI sends need channel or note-module endpoints",
+                 "use from: {module: mo_N}, to: {track: tr_N}, midi: {}"},
+                {"route.midi", "MIDI routing or audio controls do not apply to these endpoints",
+                 "use channel/Note Out to channel/Notes for MIDI; omit audio controls"},
+                {"route.rack_send", "a rack send has level and mute only",
+                 "pan, polarity and channel routing belong in the rack or on the buss"}};
+    c.examples = {
+        {"Send a track to the master", j(R"({"from":"tr_1","to":"tr_0","volume_db":"-6 dB"})"),
+         j(R"({"id":"sd_1"})"), "song"},
+        {"Key a plug-in from a track, before its fader",
+         j(R"({"from":"tr_1","fx":"fx_1","tap":"pre_fader"})"), j(R"({"id":"sd_1"})"),
+         "song_with_keymix"},
+        {"Play a channel's instrument from Note Out",
+         j(R"({"from":{"module":"mo_4"},"to":{"track":"tr_2"},"midi":{}})"), j(R"({"id":"sd_2"})"),
+         "song_with_note_out"},
+        {"Send a rack's Out to a buss",
+         j(R"({"from":{"module":"mo_1"},"to":"tr_2","volume_db":"-6 dB"})"), j(R"({"id":"sd_2"})"),
+         "song_with_rack_buss"}};
+    c.run = [](const RouteAddArgs& a, Context& ctx) -> Result<IdResult> {
+        const model::Session s = app(ctx).view();
+        auto route = RouteBuilder(app(ctx), s, a).add(a.from);
+        if (!route) return std::move(route).error();
+        return IdResult{app(ctx).txn().create(std::move(*route)).str()};
+    };
+    addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
+}
+
+Result<Empty> routeSet(const RouteSetArgs& a, Context& ctx) {
+    const auto s = app(ctx).view();
+    auto id = existing<model::Route>(s, a.route, "/route");
+    if (!id) return std::move(id).error();
+    auto route = RouteBuilder(app(ctx), s, a).change(*id, a.from);
+    if (!route) return std::move(route).error();
+    app(ctx).txn().put<model::Route>(*id, std::move(*route));
+    // Touch/latch/write envelopes record the change while playing.
+    if (a.volumeDb) app(ctx).automation().record(*id, "volume", *a.volumeDb);
+    if (a.pan && a.pan->percent) app(ctx).automation().record(*id, "pan", *a.pan->percent);
+    if (a.mute) app(ctx).automation().record(*id, "mute", *a.mute ? 1.0 : 0.0);
+    return Empty{};
+}
+
+void addRouteSet(cmd::Registry& registry) {
+    Command<RouteSetArgs, Empty> c("route.set", Kind::Edit);
+    c.summary = "Change a route's endpoints, tap, level, pan, mute, or channel map.";
+    c.tags = {"route", "mix"};
+    c.args = routeArgsSchema<RouteSetArgs>("route_set_args");
+    c.examples = {
+        {"Mute a route", j(R"({"route":"sd_1","mute":true})"), j("{}"), "song_with_route"},
+        {"Swap left and right", j(R"({"route":"sd_1","channels":{"from":[1,2],"to":[2,1]}})"),
+         j("{}"), "song_with_route"}};
+    c.errors = {{"route.channels", "the map pairs channels the tracks do not have",
+                 "pair 1 and 2: {from: [1, 2], to: [2, 1]}"},
+                {"route.endpoint", "MIDI sends need channel or note-module endpoints",
+                 "send channel/Note Out MIDI to a channel or Notes module"},
+                {"route.midi", "audio controls do not apply to MIDI routes",
+                 "use mute and MIDI channel routing"},
+                {"route.rack_send", "a rack send has level and mute only",
+                 "pan, polarity and channel routing belong in the rack or on the buss"},
+                {"route.in_use", "sd_1 is tr_1's input, not a send",
+                 "keep sd_1 as tr_1's input; add a rack send with route.add"}};
+    c.run = routeSet;
+    addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
+}
+
+void addRouteRemove(cmd::Registry& registry) {
+    Command<RouteRef, Empty> c("route.remove", Kind::Edit);
+    c.summary = "Remove a send.";
+    c.tags = {"route"};
+    c.args = schema::object<RouteRef>("route_ref")
+                 .field("route", &RouteRef::route, idArg("sd", "Route"))
+                 .build();
+    c.examples = {{"Remove", j(R"({"route":"sd_1"})"), j("{}"), "song_with_route"}};
+    c.run = [](const RouteRef& a, Context& ctx) -> Result<Empty> {
+        const auto s = app(ctx).view();
+        auto id = existing<model::Route>(s, a.route, "/route");
+        if (!id) return std::move(id).error();
+        for (const auto& e : s.tracks)
+            if (e.value->record.input == *id || e.value->record.midiInput == *id)
+                return Error("route.in_use", a.route + " is a record input on " + e.id.str(),
+                             "/route", "change that track's record input first");
+        app(ctx).txn().remove<model::Route>(*id);
+        return Empty{};
+    };
+    addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
+}
+
+Result<RouteList> routeList(const cmd::NoArgs&, Context& ctx) {
+    RouteList out;
+    const auto view = app(ctx).view();
+    for (const auto& e : view.routes) {
+        const auto& r = *e.value;
+        const auto target = r.to.module ? r.to.module
+                            : r.to.fx   ? model::trackOfFx(view, *r.to.fx)
+                                        : r.to.track;
+        const auto source = r.from.module ? r.from.module : r.from.track;
+        out.routes.push_back({e.id.str(), source ? source->str() : "", target ? target->str() : "",
+                              r.to.fx ? r.to.fx->str() : "",
+                              r.tap == model::Tap::PostFader  ? "post_fader"
+                              : r.tap == model::Tap::PreFader ? "pre_fader"
+                                                              : "pre_fx",
+                              r.volumeDb, r.pan, r.mute, r.mono, r.phaseInvert, r.channels, r.midi,
+                              r.from.midiDevice, r.to.midiDevice});
+    }
+    return out;
+}
+
+void addRouteList(cmd::Registry& registry) {
+    Command<cmd::NoArgs, RouteList> c("route.list", Kind::Query);
+    c.summary = "List sends with endpoints and mixer settings.";
+    c.tags = {"route"};
+    auto entry = schema::object<RouteEntry>("route_entry")
+                     .field("id", &RouteEntry::id)
+                     .field("from", &RouteEntry::from)
+                     .field("to", &RouteEntry::to)
+                     .field("fx", &RouteEntry::fx)
+                     .field("tap", &RouteEntry::tap)
+                     .field("volume_db", &RouteEntry::volumeDb)
+                     .field("pan", &RouteEntry::pan, model::routePanSchema())
+                     .field("mute", &RouteEntry::mute)
+                     .field("mono", &RouteEntry::mono)
+                     .field("phase_invert", &RouteEntry::phaseInvert)
+                     .field("channels", &RouteEntry::channels, channelMapSchema())
+                     .field("midi", &RouteEntry::midi, midiRouteArgs())
+                     .field("from_midi", &RouteEntry::fromMidi)
+                     .field("to_midi", &RouteEntry::toMidi)
+                     .build();
+    c.result = schema::object<RouteList>("route_list")
+                   .field("routes", &RouteList::routes, schema::arrayOf(entry))
+                   .build();
+    c.examples = {{"No sends yet", j("{}"), j(R"({"routes":[]})"), "empty"}};
+    c.run = routeList;
+    addChecked(registry, std::move(c));
 }
 
 }  // namespace
 
 void registerRouteCommands(cmd::Registry& registry) {
-    [&] {
-        Command<RouteArgs, IdResult> c("route.add", Kind::Edit, cmd::Exposure::McpTool);
-        c.summary = "Send audio between tracks, or MIDI between channels and rack modules.";
-        c.mcpHint =
-            "The destination must not feed the source. Use fx instead of to for sidechain audio.";
-        c.description =
-            "The destination must not feed the source. Master accepts routes. With fx instead of "
-            "to, the send feeds that plug-in's sidechain (key) input — e.g. a kick keying a "
-            "compressor on the bass; it is delay-compensated, and soloing the keyed track does not "
-            "stop the key. MIDI sends use channel or Note Out sources and channel or Notes "
-            "destinations, midi: {} "
-            "(all channels unchanged); from_channel filters and to_channel remaps, 0..16 "
-            "with 0 meaning all/original. to_midi selects a hardware MIDI output by exact name "
-            "instead of to. Missing outputs warn while audio keeps playing. A rack's Out module "
-            "(from: mo_N) sends audio to a buss or master: a rack send, added after the "
-            "destination's console decode, never encoded, with level and mute only; it "
-            "follows the mute and solo of the rack's home channel (ADR-0075).";
-        c.tags = {"route", "mix"};
-        c.args = routeArgsSchema<RouteArgs>("route_add_args");
-        c.result = idResultSchema();
-        c.errors = {{"route.cycle", "the send would feed back", "choose another destination"},
-                    {"route.no_sidechain", "the plug-in has no key input", "pick another plug-in"},
-                    {"route.endpoint", "MIDI sends need channel or note-module endpoints",
-                     "use from: {module: mo_N}, to: {track: tr_N}, midi: {}"},
-                    {"route.midi", "MIDI routing or audio controls do not apply to these endpoints",
-                     "use channel/Note Out to channel/Notes for MIDI; omit audio controls"},
-                    {"route.rack_send", "a rack send has level and mute only",
-                     "pan, polarity and channel routing belong in the rack or on the buss"}};
-        c.examples = {
-            {"Send a track to the master", j(R"({"from":"tr_1","to":"tr_0","volume_db":"-6 dB"})"),
-             j(R"({"id":"sd_1"})"), "song"},
-            {"Key a plug-in from a track, before its fader",
-             j(R"({"from":"tr_1","fx":"fx_1","tap":"pre_fader"})"), j(R"({"id":"sd_1"})"),
-             "song_with_keymix"},
-            {"Play a channel's instrument from Note Out",
-             j(R"({"from":{"module":"mo_4"},"to":{"track":"tr_2"},"midi":{}})"),
-             j(R"({"id":"sd_2"})"), "song_with_note_out"},
-            {"Send a rack's Out to a buss",
-             j(R"({"from":{"module":"mo_1"},"to":"tr_2","volume_db":"-6 dB"})"),
-             j(R"({"id":"sd_2"})"), "song_with_rack_buss"}};
-        c.run = [](const RouteArgs& a, Context& ctx) -> Result<IdResult> {
-            auto r = buildRoute(a, app(ctx).view(), app(ctx));
-            if (!r) return std::move(r).error();
-            return IdResult{app(ctx).txn().create(std::move(*r)).str()};
-        };
-        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
-    }();
-    [&] {
-        Command<RouteSetArgs, Empty> c("route.set", Kind::Edit);
-        c.summary = "Change a route's endpoints, tap, level, pan, mute, or channel map.";
-        c.tags = {"route", "mix"};
-        c.args = routeArgsSchema<RouteSetArgs>("route_set_args");
-        c.examples = {
-            {"Mute a route", j(R"({"route":"sd_1","mute":true})"), j("{}"), "song_with_route"},
-            {"Swap left and right", j(R"({"route":"sd_1","channels":{"from":[1,2],"to":[2,1]}})"),
-             j("{}"), "song_with_route"}};
-        c.errors = {{"route.channels", "the map pairs channels the tracks do not have",
-                     "pair 1 and 2: {from: [1, 2], to: [2, 1]}"},
-                    {"route.endpoint", "MIDI sends need channel or note-module endpoints",
-                     "send channel/Note Out MIDI to a channel or Notes module"},
-                    {"route.midi", "audio controls do not apply to MIDI routes",
-                     "use mute and MIDI channel routing"},
-                    {"route.rack_send", "a rack send has level and mute only",
-                     "pan, polarity and channel routing belong in the rack or on the buss"},
-                    {"route.in_use", "sd_1 is tr_1's input, not a send",
-                     "keep sd_1 as tr_1's input; add a rack send with route.add"}};
-        c.run = [](const RouteSetArgs& a, Context& ctx) -> Result<Empty> {
-            const auto s = app(ctx).view();
-            auto id = existing<model::Route>(s, a.route, "/route");
-            if (!id) return std::move(id).error();
-            RouteArgs edits{a.from.value_or(""), a.to,       a.fx,   a.tap,
-                            a.volumeDb,          a.pan,      a.mute, a.mono,
-                            a.phaseInvert,       a.channels, a.midi, a.toMidi};
-            auto r = buildRoute(edits, s, app(ctx), s.routes.find(*id), *id);
-            if (!r) return std::move(r).error();
-            app(ctx).txn().put<model::Route>(*id, std::move(*r));
-            // Touch/latch/write envelopes record the change while playing.
-            if (a.volumeDb) app(ctx).automation().record(*id, "volume", *a.volumeDb);
-            if (a.pan && a.pan->percent) app(ctx).automation().record(*id, "pan", *a.pan->percent);
-            if (a.mute) app(ctx).automation().record(*id, "mute", *a.mute ? 1.0 : 0.0);
-            return Empty{};
-        };
-        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
-    }();
-    [&] {
-        Command<RouteRef, Empty> c("route.remove", Kind::Edit);
-        c.summary = "Remove a send.";
-        c.tags = {"route"};
-        c.args = schema::object<RouteRef>("route_ref")
-                     .field("route", &RouteRef::route, idArg("sd", "Route"))
-                     .build();
-        c.examples = {{"Remove", j(R"({"route":"sd_1"})"), j("{}"), "song_with_route"}};
-        c.run = [](const RouteRef& a, Context& ctx) -> Result<Empty> {
-            const auto s = app(ctx).view();
-            auto id = existing<model::Route>(s, a.route, "/route");
-            if (!id) return std::move(id).error();
-            for (const auto& e : s.tracks)
-                if (e.value->record.input == *id || e.value->record.midiInput == *id)
-                    return Error("route.in_use", a.route + " is a record input on " + e.id.str(),
-                                 "/route", "change that track's record input first");
-            app(ctx).txn().remove<model::Route>(*id);
-            return Empty{};
-        };
-        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
-    }();
-    [&] {
-        Command<cmd::NoArgs, RouteList> c("route.list", Kind::Query);
-        c.summary = "List sends with endpoints and mixer settings.";
-        c.tags = {"route"};
-        auto entry = schema::object<RouteEntry>("route_entry")
-                         .field("id", &RouteEntry::id)
-                         .field("from", &RouteEntry::from)
-                         .field("to", &RouteEntry::to)
-                         .field("fx", &RouteEntry::fx)
-                         .field("tap", &RouteEntry::tap)
-                         .field("volume_db", &RouteEntry::volumeDb)
-                         .field("pan", &RouteEntry::pan, model::routePanSchema())
-                         .field("mute", &RouteEntry::mute)
-                         .field("mono", &RouteEntry::mono)
-                         .field("phase_invert", &RouteEntry::phaseInvert)
-                         .field("channels", &RouteEntry::channels, channelMapSchema())
-                         .field("midi", &RouteEntry::midi, midiRouteArgs())
-                         .field("from_midi", &RouteEntry::fromMidi)
-                         .field("to_midi", &RouteEntry::toMidi)
-                         .build();
-        c.result = schema::object<RouteList>("route_list")
-                       .field("routes", &RouteList::routes, schema::arrayOf(entry))
-                       .build();
-        c.examples = {{"No sends yet", j("{}"), j(R"({"routes":[]})"), "empty"}};
-        c.run = [](const cmd::NoArgs&, Context& ctx) -> Result<RouteList> {
-            RouteList out;
-            const auto view = app(ctx).view();
-            for (const auto& e : view.routes) {
-                const auto& r = *e.value;
-                const auto target = r.to.module ? r.to.module
-                                    : r.to.fx   ? model::trackOfFx(view, *r.to.fx)
-                                                : r.to.track;
-                const auto source = r.from.module ? r.from.module : r.from.track;
-                out.routes.push_back({e.id.str(), source ? source->str() : "",
-                                      target ? target->str() : "", r.to.fx ? r.to.fx->str() : "",
-                                      r.tap == model::Tap::PostFader  ? "post_fader"
-                                      : r.tap == model::Tap::PreFader ? "pre_fader"
-                                                                      : "pre_fx",
-                                      r.volumeDb, r.pan, r.mute, r.mono, r.phaseInvert, r.channels,
-                                      r.midi, r.from.midiDevice, r.to.midiDevice});
-            }
-            return out;
-        };
-        addChecked(registry, std::move(c));
-    }();
-    [&] {
-        Command<RouteMatrixArgs, json::Value> c("route.matrix", Kind::Query);
-        c.summary = "Read audio or MIDI endpoints, existing sends and blocked pairs.";
-        c.description =
-            "mode: audio (default), midi or hardware_midi (channels/Note Out and hardware inputs "
-            "to channels/hardware outputs). MIDI sources are channels and Note Out; destinations "
-            "are "
-            "channels and Notes, with no audio controls. Audio sources: tracks in tree order "
-            "(depth, parent, parent_send). destinations: tracks "
-            "(kind track), plug-in keys (kind key: fx with a sidechain input) and racks' In "
-            "modules (kind module: mo_N, named \"<rack> \u00bb <In>\", with rack and home "
-            "track), each track's keys and In modules after it. Each channel's rack Out "
-            "modules follow it among sources (type rack_out, named \"<rack> \u00bb <Out>\", "
-            "with rack and home track): they send only to busses and masters (their rule), "
-            "added after the decode, never encoded (ADR-0075). A pair is blocked when the "
-            "source's rule applies (masters feed only keys), the destination's rule applies "
-            "(channels take only hardware audio), it is the same track, or it is listed in "
-            "cycles (the destination already feeds the source; for an In module, its rack's Outs "
-            "reach the source; path names its ids, names the same by name). sends: existing routes "
-            "per pair (to: a track, an fx or an In "
-            "module). Otherwise route.add accepts the pair (an In module: route.add {from, to: "
-            "mo_N}). A source's channels past 2 are auxiliary (ADR-0020); "
-            "channel_names names those a multi-out plug-in writes ({\"3\": \"Kick\"}), and "
-            "route.add {channels: {from: [3, 4], to: [1, 2]}} sends that pair.";
-        c.tags = {"route"};
-        auto matrixArgs = schema::object<RouteMatrixArgs>("route_matrix_args");
-        matrixArgs.field("mode", &RouteMatrixArgs::mode,
-                         schema::string().pattern("^(audio|midi|hardware_midi)$",
-                                                  "audio, midi or hardware_midi"));
-        matrixArgs.defaultValue(std::string("audio"));
-        c.args = matrixArgs.build();
-        c.examples = {
-            {"A song's routing", j("{}"),
-             j(R"({"sources":"<any>","destinations":"<any>","sends":"<any>","cycles":"<any>"})"),
-             "song"}};
-        c.run = [](const RouteMatrixArgs& args, Context& ctx) -> Result<json::Value> {
-            const bool hardwareMode = args.mode == "hardware_midi";
-            const bool midiMode = hardwareMode || args.mode == "midi";
-            EngineApp& a = app(ctx);
-            const model::Session s = a.view();
-            auto rule = [](const char* code, const char* message, const char* hint) {
-                return json::Value::object({{"code", code}, {"message", message}, {"hint", hint}});
-            };
-            // Tracks in the order the views show them: each master's tree
-            // (under a parent, its channels before its busses), then the
-            // masters themselves.
-            std::vector<std::pair<Id, int>> order;
-            std::function<void(Id, int)> walk = [&](Id id, int depth) {
-                const model::Track* t = s.tracks.find(id);
-                if (!t) return;
-                if (t->type != model::StripType::Master) order.emplace_back(id, depth);
-                const int below = t->type == model::StripType::Master ? depth : depth + 1;
-                for (model::StripType type : {model::StripType::Channel, model::StripType::Buss})
-                    for (Id child : t->children)
-                        if (const model::Track* kid = s.tracks.find(child);
-                            kid && kid->type == type)
-                            walk(child, below);
-            };
-            for (Id m : s.project->masters) walk(m, 0);
-            for (Id m : s.project->masters) order.emplace_back(m, 0);
-            // The displayed id can be a module or plug-in, but reachability
-            // is always between its owning rack or track and another node.
-            struct Endpoint {
-                Id id, node;
-            };
-            std::vector<Endpoint> sourceNodes, columns;
-            json::Value sources = json::Value::array(), destinations = json::Value::array();
-            for (const auto& [id, depth] : order) {
-                const model::Track& t = *s.tracks.find(id);
-                if (midiMode && t.type != model::StripType::Channel) continue;
-                auto src = json::Value::object({{"id", id.str()},
-                                                {"name", model::trackLabel(s, id)},
-                                                {"type", std::string(model::stripTypeName(t.type))},
-                                                {"depth", depth}});
-                if (t.parent && !midiMode) {
-                    src["parent"] = t.parent->str();
-                    src["parent_send"] = t.parentSend.enabled;
-                }
-                src["channels"] = midiMode ? 2 : t.channels;
-                // The auxiliary channels a multi-out plug-in writes, by its
-                // ports' names (ADR-0021); the first plug-in to name one wins.
-                json::Value names = json::Value::object();
-                for (Id fx : t.chain) {
-                    const model::FxInstance* inst = s.fx.find(fx);
-                    if (!inst || inst->pins.out.size() <= 2) continue;
-                    auto ports = a.fxAuxOutputs(*inst);
-                    if (!ports) continue;
-                    std::size_t k = 2;
-                    for (const host::AudioPortInfo& port : *ports)
-                        for (std::uint32_t ch = 0; ch < port.channels; ++ch, ++k) {
-                            if (k >= inst->pins.out.size()) break;
-                            const int channel = inst->pins.out[k];
-                            if (channel < 3 || channel > t.channels) continue;
-                            const std::string key = std::to_string(channel);
-                            if (!names.find(key) && !port.name.empty()) names[key] = port.name;
-                        }
-                }
-                if (!names.asObject().empty()) src["channel_names"] = std::move(names);
-                if (t.type == model::StripType::Master)
-                    src["rule"] = rule(
-                        "route.strip_type", "masters are terminal (they may feed plug-in keys)",
-                        "masters feed hardware outputs and renders; use a buss to group");
-                sourceNodes.push_back({id, id});
-                sources.push_back(std::move(src));
-                // Out and Note Out modules appear below their home channel.
-                for (const auto& module : s.modules) {
-                    if (module.value->type !=
-                        (midiMode ? model::kNotesOutModule : model::kOutModule))
-                        continue;
-                    const auto* rack = s.racks.find(module.value->rack);
-                    if (!rack || rack->track != id) continue;
-                    const Id rid = module.value->rack;
-                    auto row = json::Value::object();
-                    row["id"] = module.id.str();
-                    row["name"] = model::rackLabel(s, rid) + " » " +
-                                  (midiMode ? midiModuleLabel(s, module.id)
-                                            : model::moduleLabel(s, module.id));
-                    row["type"] = midiMode ? "note_out" : "rack_out";
-                    if (!midiMode) {
-                        row["rack"] = rid.str();
-                        row["track"] = id.str();
-                        row["rule"] =
-                            rule("route.strip_type", "a rack's Out sends to busses and masters",
-                                 "a channel takes it as its input (track.set record_rack)");
-                    }
-                    row["depth"] = depth + 1;
-                    row["channels"] = 2;
-                    sourceNodes.push_back({module.id, rid});
-                    sources.push_back(std::move(row));
-                }
-                auto dst =
-                    json::Value::object({{"id", id.str()},
-                                         {"name", model::trackLabel(s, id)},
-                                         {"kind", "track"},
-                                         {"type", std::string(model::stripTypeName(t.type))}});
-                if (!midiMode && t.type == model::StripType::Channel)
-                    dst["rule"] =
-                        rule("route.strip_type", "a channel accepts only hardware audio",
-                             "add a buss and route the channels into it; use fx for a key");
-                else
-                    columns.push_back({id, id});
-                destinations.push_back(std::move(dst));
-                for (Id fx : t.chain) {
-                    if (midiMode) break;
-                    const model::FxInstance* inst = s.fx.find(fx);
-                    if (!inst) continue;
-                    auto key = a.fxSidechainChannels(*inst);
-                    if (!key || *key == 0) continue;
-                    auto k = json::Value::object(
-                        {{"id", fx.str()},
-                         {"name",
-                          (inst->label.empty() ? inst->plugin.name : inst->label) + " (key)"},
-                         {"kind", "key"},
-                         {"track", id.str()}});
-                    columns.push_back({fx, id});
-                    destinations.push_back(std::move(k));
-                }
-                // The In modules of the racks homed here, in id order: a send
-                // reaches a rack through them (rack.md 2.4).
-                for (const auto& rack : s.racks) {
-                    if (rack.value->track != id || hardwareMode) continue;
-                    for (const auto& m : s.modules) {
-                        if (m.value->rack != rack.id ||
-                            m.value->type != (midiMode ? model::kNotesModule : model::kInModule))
-                            continue;
-                        json::Value in = json::Value::object();
-                        in["id"] = m.id.str();
-                        in["name"] =
-                            model::rackLabel(s, rack.id) + " \u00bb " +
-                            (midiMode ? midiModuleLabel(s, m.id) : model::moduleLabel(s, m.id));
-                        in["kind"] = "module";
-                        in["rack"] = rack.id.str();
-                        in["track"] = id.str();
-                        columns.push_back({m.id, rack.id});
-                        destinations.push_back(std::move(in));
-                    }
-                }
-            }
-            json::Value sends = json::Value::array();
-            for (const auto& e : s.routes) {
-                const model::Route& r = *e.value;
-                const bool rackSend = !midiMode && model::rackSendHome(s, r).has_value();
-                if (bool(r.midi) != midiMode ||
-                    (!r.from.track && !(midiMode && r.from.module) && !rackSend &&
-                     !(hardwareMode && r.from.midiDevice)) ||
-                    (!hardwareMode && r.to.midiDevice))
-                    continue;
-                json::Value v = json::Value::object();
-                v["id"] = e.id.str();
-                v["from"] = r.from.track    ? r.from.track->str()
-                            : r.from.module ? r.from.module->str()
-                                            : "midi_in:" + *r.from.midiDevice;
-                v["to"] = r.to.fx           ? r.to.fx->str()
-                          : r.to.module     ? r.to.module->str()
-                          : r.to.track      ? r.to.track->str()
-                          : r.to.midiDevice ? "midi_out:" + *r.to.midiDevice
-                                            : "";
-                sends.push_back(std::move(v));
-            }
-            // A route from -> d feeds back when d (the key's track, the In
-            // module's rack) already reaches from: listed per pair, with the
-            // path, as route.add finds it.
-            model::SignalPaths paths(s);
-            json::Value cycles = json::Value::array();
-            for (const auto& [dest, target] : columns) {
-                // Search once per destination. Direct paths win, then the
-                // first matching Notes follower. Emit in displayed row order.
-                std::vector<std::optional<std::vector<Id>>> blocked(sourceNodes.size());
-                auto visit = [&](Id to, bool follower) {
-                    for (std::size_t i = 0; i < sourceNodes.size(); ++i) {
-                        const Id from = sourceNodes[i].node;
-                        if (blocked[i] || (from == to && (!midiMode || follower))) continue;
-                        if (dest.kind != model::Kind::Fx && from.kind == model::Kind::Track &&
-                            s.tracks.find(from)->type == model::StripType::Master)
-                            continue;
-                        blocked[i] = paths.cycle(from, to);
-                    }
-                };
-                visit(target, false);
-                if (midiMode && dest.kind == model::Kind::Track)
-                    for (Id follower : model::midiFollowers(s, target))
-                        visit(s.modules.find(follower)->rack, true);
-                for (std::size_t i = 0; i < sourceNodes.size(); ++i) {
-                    if (!blocked[i]) continue;
-                    auto v = json::Value::object(
-                        {{"from", sourceNodes[i].id.str()}, {"to", dest.str()}});
-                    std::string ids;
-                    for (Id id : *blocked[i]) ids += (ids.empty() ? "" : " -> ") + id.str();
-                    v["path"] = std::move(ids);
-                    v["names"] = cycleText(s, *blocked[i], false);
-                    cycles.push_back(std::move(v));
-                }
-            }
-            json::Value out = json::Value::object();
-            if (hardwareMode) {
-                auto rows = json::Value::array();
-                const auto inputs = a.midiPortsState(false), outputs = a.midiPortsState(true);
-                for (const auto& port : inputs.asArray()) {
-                    rows.push_back(
-                        json::Value::object({{"id", "midi_in:" + port.find("name")->asString()},
-                                             {"name", port.find("name")->asString()},
-                                             {"type", "midi_input"},
-                                             {"depth", 0},
-                                             {"channels", 2}}));
-                }
-                for (const auto& row : sources.asArray()) rows.push_back(row);
-                sources = std::move(rows);
-                for (const auto& port : outputs.asArray()) {
-                    auto col =
-                        json::Value::object({{"id", "midi_out:" + port.find("name")->asString()},
-                                             {"name", port.find("name")->asString()},
-                                             {"kind", "midi_output"}});
-                    // Sends clock now (ADR-0073): set, enabled, connected and not
-                    // the sync master's own device.
-                    bool clock = false;
-                    if (const auto* kinds = port.find("sends"))
-                        for (const auto& kind : kinds->asArray())
-                            clock = clock || kind.asString() == "clock";
-                    col["clock"] = clock;
-                    destinations.push_back(std::move(col));
-                }
-            }
-            if (hardwareMode) {
-                auto resolved = json::Value::array();
-                for (auto send : sends.asArray()) {
-                    const auto* route = s.routes.find(*Id::parse(send.find("id")->asString()));
-                    if (route->from.midiDevice) {
-                        for (const auto& source : sources.asArray())
-                            if (source.find("type")->asString() == "midi_input" &&
-                                midiPortMask({source.find("name")->asString()},
-                                             *route->from.midiDevice)) {
-                                auto input = send;
-                                input["from"] = *source.find("id");
-                                resolved.push_back(std::move(input));
-                            }
-                        continue;
-                    }
-                    if (route->to.midiDevice)
-                        for (const auto& dest : destinations.asArray())
-                            if (dest.find("kind")->asString() == "midi_output") {
-                                const auto& name = dest.find("name")->asString();
-                                const auto& wanted = *route->to.midiDevice;
-                                if (name.size() == wanted.size() &&
-                                    std::equal(name.begin(), name.end(), wanted.begin(),
-                                               [](unsigned char x, unsigned char y) {
-                                                   return std::tolower(x) == std::tolower(y);
-                                               }))
-                                    send["to"] = *dest.find("id");
-                            }
-                    resolved.push_back(std::move(send));
-                }
-                sends = std::move(resolved);
-            }
-            out["sources"] = std::move(sources);
-            out["destinations"] = std::move(destinations);
-            out["sends"] = std::move(sends);
-            out["cycles"] = std::move(cycles);
-            return out;
-        };
-        addChecked(registry, std::move(c));
-    }();
+    addRouteAdd(registry);
+    addRouteSet(registry);
+    addRouteRemove(registry);
+    addRouteList(registry);
 }
 
 }  // namespace supple::engine

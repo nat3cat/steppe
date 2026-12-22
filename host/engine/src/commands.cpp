@@ -12,6 +12,7 @@
 namespace supple::engine {
 
 void registerRouteCommands(cmd::Registry& registry);
+void registerRouteMatrixCommand(cmd::Registry& registry);
 void registerLogCommands(cmd::Registry& registry);
 void registerCrashReportCommands(cmd::Registry& registry);
 void registerRulerCommands(cmd::Registry& registry);
@@ -143,6 +144,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     // locals (Windows' 1 MB main stack overflowed).
     registerFreezeCommands(registry);
     registerRouteCommands(registry);
+    registerRouteMatrixCommand(registry);
     registerLogCommands(registry);
     registerCrashReportCommands(registry);
     registerRulerCommands(registry);
