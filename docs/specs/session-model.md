@@ -411,8 +411,10 @@ Sending a project to someone else is in [project transfer](project-transfer.md).
 
 ## Presets and templates
 
-Presets of an FX, a chain, a rack or a render, and templates of a track or a project, are files in the user's
-configuration folder, not in the project. Loading one is an edit; saving or deleting one is not, and changes no project.
+Presets of an FX, a chain, a rack or a render, and templates of a track or a project, are files in the user's library,
+not in the project: in the configuration folder, those of racks and renders in the data folder. A program started with
+`--workdir` keeps all of them there instead, and never reads the user's. Loading one is an edit; saving or deleting one
+is not, and changes no project.
 An FX's presets are in a folder named after the plug-in's id, made safe and followed by a hash, so that two ids never
 share one.
 A project template holds copies of its audio, and a project made from it copies them again, so neither depends on the
