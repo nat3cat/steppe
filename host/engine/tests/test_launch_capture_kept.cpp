@@ -188,7 +188,7 @@ TEST_CASE("a newer capture replaces an uncommitted one only once it begins, and 
 TEST_CASE("a recovery seek ends a running capture, which stays committable") {
     // A preparation late three times (the test hook, no clock) is recovered
     // by a prepared locate at the consumed position, which like any seek
-    // ends a running capture (STATUS). The capture is kept: its launches
+    // ends a running capture. The capture is kept: its launches
     // are all there, launch.commit writes them, and a stop names nothing
     // after that.
     Project p;

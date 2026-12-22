@@ -1,0 +1,88 @@
+# Documentation
+
+| I want to know | read |
+|---|---|
+| what Steppe can do and how to use it | [guides/manual.md](guides/manual.md) |
+| how to install it | [guides/installing.md](guides/installing.md) |
+| what doesn't work yet | [known-limits.md](known-limits.md) |
+| how to build, test and package it | [guides/building.md](guides/building.md) |
+| which thread does what, and where the code is | [../ARCHITECTURE.md](../ARCHITECTURE.md) |
+| what a part promises, and must keep promising | a spec, below |
+| why something is the way it is | [decisions/](decisions/README.md) |
+| the arguments, results and errors of a command | [../skill/generated/](../skill/generated/engine/index.md), made from the code |
+| how to write music code, DSP scripts, modules or patches | [../skill/guides/](../skill/SKILL.md) |
+| how fast it is | [benchmarks.md](benchmarks.md) |
+| how a piece in the README was made | [demos/](demos/) |
+
+## Specs
+
+One file per part. The last column is the length to aim for, in lines.
+
+| spec | what it covers | code | lines |
+|---|---|---|---:|
+| [engine](specs/engine.md) | session to plan, buffers, latency compensation, editing a running plan, determinism | `host/engine` | 300 |
+| `realtime` | threads and executors, transport, monitoring, CPU and scheduling | `host/engine` | 350 |
+| `automation` | envelopes, writing with a hand on the fader, modulation | `host/engine` | 250 |
+| `launcher` | clips, scenes, follow, capture and commit | `host/engine` | 300 |
+| `playrate` | master playrate, stretch, warp | `host/engine` | 200 |
+| `recording` | takes, media files, journals, crash recovery of audio and MIDI | `host/engine` | 250 |
+| `render` | offline render, settings, stems, freeze | `host/engine` | 200 |
+| `devices` | audio and MIDI devices, MIDI learn, [clock and timecode](specs/sync.md) | `host/engine`, `libs/sync` | 350 |
+| [rack](specs/rack.md) | module graph, cables, joining a channel, the stock library | `modules`, `host/engine` | 600 |
+| [session-model](specs/session-model.md) | objects, ids, invariants, versions and branches, the project file | `host/engine/model` | 800 |
+| `project-transfer` | [collecting](specs/project-collect.md) a project and its [media](specs/project-media-collect.md) | `host/engine` | 200 |
+| `plugin-hosting` | CLAP and VST3, scanning, editors, the bridge process | `host/clap-host` | 350 |
+| [diagnostics](specs/diagnostics.md) | crash reports, the supervisor, safe loading | `host/diagnostics`, `libs/diagnostics-*` | 400 |
+| [sandbox](specs/sandbox.md) | the standalone plug-in sandbox | `host/sandbox` | 250 |
+| [optimizer](specs/optimizer.md) | tuning parameters towards a sound | `libs/optimize`, `host/sandbox` | 100 |
+| [command-bus](specs/command-bus.md) | commands, transactions, jobs, control socket, MCP | `libs/command-bus`, `mcp` | 350 |
+| [gui](specs/gui.md) | toolkit, app, threads, saved interface state | `daw/gui` | 500 |
+| `gui-arrange` | arrange view, launcher, mixer | `daw/gui` | 550 |
+| `gui-editors` | MIDI, music code, racks, FX windows | `daw/gui` | 550 |
+| [music-code](specs/music-code.md) | scores, voices, budgets, parallel rendering | `libs/music`, `host/engine` | 700 |
+| [music-buffers](specs/music-buffers.md) | arrays, recordings, grains | `libs/music` | 350 |
+| [music-components](specs/music-components.md) | components, delays, export to modules, shared numerics | `libs/music`, `modules` | 450 |
+| `music-racks` | scores that play racks, rack voices, linked captures | `libs/music`, `host/engine` | 350 |
+| [notation](specs/notation.md) | the text format for MIDI | `libs/notation` | 350 |
+| [harmony](specs/harmony.md) | keys, scales, chords, spelling, the lead sheet | `libs/harmony` | 250 |
+| `dsp-scripts` | the C++ subset, compiler, runtime, Script Player, export | `plugins/suite` | 350 |
+| `stock-plugins` | [design of the effects](specs/effects.md) and what their [DSP](specs/stock-effects.md) promises | `plugins` | 550 |
+| [marram](specs/marram.md), [coppice](specs/coppice.md), [pollard](specs/pollard.md), [drumlin](specs/drumlin.md), [alder](specs/alder.md), [rowan](specs/rowan.md), [larch](specs/larch.md), [spruce](specs/spruce.md) | one instrument each: what is modelled and why | `plugins` | 150 each |
+| [fitting](specs/fitting.md) | fitting an instrument to recordings | `plugins` | 200 |
+| [core-base](specs/core-base.md), [core-json](specs/core-json.md), [core-params](specs/core-params.md), [core-patch](specs/core-patch.md), [core-analysis](specs/core-analysis.md) | the MIT libraries | `libs` | 120 to 250 |
+| [semantic-params](specs/semantic-params-extension.md), [plugin-status](specs/plugin-status-extension.md), [editor-picture](specs/editor-picture-extension.md), [trace](specs/trace-extension.md) | our CLAP extensions, for other hosts and plug-ins | `plugins/suite/semantic` | as they are |
+| [distribution](specs/distribution.md) | what the packages contain and promise | `tools/package`, `cmake` | 80 |
+
+A name without a link is a file still to be split out of
+[engine](specs/engine.md), [gui](specs/gui.md), the `music-*` files or
+[effects](specs/effects.md); until then the old file holds it.
+
+## How we write docs
+
+**Each fact has one home.** A command's arguments belong to its description in
+the code, behaviour a musician sees to the manual, a reason to a decision, an
+invariant to a spec. Link to the home; don't retell it.
+
+**Write what is true now, in the present tense.** No dates, versions of the
+text, review rounds, step names or "previously". Git has the history. When
+something changes, edit the sentence that became wrong, and never add a
+correction below it. Delete what no longer helps.
+
+**A spec holds what the code cannot say by itself:** the promises other parts
+rely on, the invariants, the order things must happen in, and the traps. Leave
+out what a reader sees faster in the code: member lists, widget sizes, call
+sequences. Leave out lists of commands and of tests, but name the test that
+proves a promise.
+
+**A decision** says what was chosen, what the alternative was and why it lost.
+Decisions are edited when they change, and removed when they no longer matter
+([how](decisions/README.md)).
+
+**Link so that it can be checked.** Point at headings, `playrate.md#stretch`, not
+section numbers; name files by their full path from the repository root; write
+commands and paths in backticks. In code, cite a document once, where it is
+implemented. `tools/docs-check/check.py`, a CTest, fails on dead links, headings,
+paths, decisions and commands.
+
+Short sentences, plain words, active voice. A table for things with the same
+shape, a list for steps, prose for reasoning.

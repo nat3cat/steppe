@@ -422,11 +422,11 @@ ASan with UBSan, and TSan presets; golden renders with tolerance-aware null test
 opt-in fuzz targets for JSON, notation, command-bus inputs, projects and history;
 plugin validators;
 benchmarks tracked in `docs/benchmarks.md`; the license gate on every build.
-Definition of done: code, tests, docs, `STATUS.md`, no license issues, and
-review by someone other than the author. Nothing is "done" that was not run.
+Definition of done: code, tests and docs, no license issues, and review by
+someone other than the author. Nothing is "done" that was not run.
 
-`STATUS.md` lists what works today, the known limits and what is planned.
+`docs/known-limits.md` lists what does not work yet.
 
 Local crash diagnostics follow ADR-0083 and `docs/specs/diagnostics.md`: an external
 supervisor precedes frontend startup, terminal work is bounded and separate from
-recovery. Delivery is staged; STATUS states the implemented boundary.
+recovery.

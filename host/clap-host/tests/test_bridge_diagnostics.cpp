@@ -494,8 +494,7 @@ TEST_CASE("a bridge killed by the host while it died of its own fault is still i
 // with TerminateProcess(OpenProcess(pid), 0xC0000005); it is not written because nothing here can
 // compile or run it, and an untried Windows branch has already broken this build once. Windows is
 // covered by the classification case above (exception and exit statuses) and by the host-kill and
-// orderly-shutdown cases; a bridge ended by an exception is proven there by native CI only, and
-// STATUS.md says so.
+// orderly-shutdown cases; a bridge ended by an exception is proven there by native CI only.
 #if !defined(_WIN32)
 TEST_CASE("a bridge that dies of a signal is announced as that signal, with its instances") {
     setBridgeExecutable(BRIDGE_PATH);

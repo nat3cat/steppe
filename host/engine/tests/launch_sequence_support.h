@@ -688,7 +688,7 @@ inline std::vector<float> replay(const model::Session& s, const fs::path& dir,
 // and the replay, starting inside the note, never starts. One inside a held
 // note is marked began_in_note (judge checks it, tr3Held); what is left
 // here is a note's release tail just after its note-off, which only
-// pre-roll would replay (STATUS). Gone with capture-start-state: what each track played where a
+// pre-roll would replay. Gone with capture-start-state: what each track played where a
 // replay starts was listed as a launch at frame 0, so the replay could not
 // hold (A) a loop clip a seek back carried before its anchor, which live
 // plays by its phase, or (B) a crossfade running where playing begins

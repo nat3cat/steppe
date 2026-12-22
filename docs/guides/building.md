@@ -18,8 +18,7 @@ the app, plugins and agents is covered in the [manual](manual.md).
 You need:
 
 - CMake 3.25 or newer, Ninja, Python 3 and Git;
-- Clang with C++20 support (CI uses Clang 22; GCC also builds, through the
-  `gcc` preset);
+- Clang with C++20 support (CI uses Clang 22);
 - the development packages for SDL3 (3.2 or newer), OpenGL/EGL, zlib and X11.
 
 On Arch Linux:
@@ -88,9 +87,6 @@ hosted runners. Pass `-j` to use more cores. The app bundle is
 `build/macos/daw/gui/steppe.app`; `build/macos/daw/gui/steppe` is a symlink to
 the executable inside it. Only arm64 is supported.
 
-If `build/macos` was configured with an older Homebrew LLVM toolchain,
-reconfigure with `cmake --fresh --preset macos`.
-
 ## Windows (x64, Windows 10 1903+)
 
 You need:
@@ -114,106 +110,126 @@ build\windows\daw\gui\steppe.exe
 ```
 
 Like `macos`, the `windows` preset builds Debug unless you pass a build type.
-If you configure with `CMAKE_CXX_COMPILER_LAUNCHER=ccache`, `supple_precompile`
-(`cmake/Defaults.cmake`) clears the launcher on heavy PCH targets so private
-precompiled headers are used where `ccache` rejects `clang-cl` `/clang:` flags.
 Audio uses WASAPI by default, with ASIO available in **Edit > Audio device…**.
+
+## What you get
+
+| path | |
+| --- | --- |
+| `build/<preset>/daw/gui/steppe` | the app |
+| `build/<preset>/host/engine/steppe-engine` | the engine without a window: renders, scripts, an MCP server |
+| `build/<preset>/mcp/steppe-mcp` | connects an agent to the running app |
+| `build/<preset>/plugins/clap/` | the stock plug-ins and Script Player |
+
+On Windows the programs end in `.exe`. [The manual](manual.md#agents-mcp) explains
+how to connect an agent to this copy.
 
 ## Presets
 
-| Preset | Platform | Purpose |
-| --- | --- | --- |
-| `dev` | Linux | Clang Debug, the everyday development build |
-| `release` | Linux | Clang Release, warnings as errors |
-| `linux-package` | Linux | Release distribution targets with isolated static C++ runtimes; tests off |
-| `gcc` | Linux | GCC Debug, for GCC-only warnings |
-| `asan` | Linux | AddressSanitizer with UndefinedBehaviorSanitizer and leak checks, at `-O1` with assertions |
-| `tsan` | Linux | ThreadSanitizer, at `-O1` with assertions |
-| `rtsan` | Linux | RealtimeSanitizer over the audio-path tests |
-| `macos` | macOS | Apple Clang, arm64, Debug by default |
-| `windows` | Windows | clang-cl with vcpkg, Debug by default |
-
-`cmake --workflow --preset <name>` configures, builds and tests in one step
-for every preset above except `linux-package`, which has no test or workflow
-preset. `tools/ci/run-all.sh` runs the license check, the format check and the
-six Linux test presets (`dev`, `release`, `gcc`, `asan`, `tsan`, `rtsan`), about
-half an hour in all. Pass `-DSUPPLE_BUILD_TESTS=OFF` at configure time to omit
-tests; the app, helpers and stock plugins still build. `rtsan` disables the
-GUI (`asan` and `tsan` build and test it); `asan` excludes the nested
-source-export test, `gcc`/`tsan`/`rtsan` exclude slow tests (`tsan` also
-excludes `tsan-skip`), while `plugin.framework.dsp` and
-`plugin.framework.probe_audio` run directly across presets including
-sanitizers; `gcc` also skips the heavy engine entries (the
-seeded launch sequences, the clip playrate entries with a 1200 s timeout,
-`test_realtime_playrate`, `test_module_library` and `engine-plan-soak.tests`),
-which `dev`, `release` and the sanitizers run. `run-all.sh` sets
-`SUPPLE_TESTS_FULL=1` in `release` only, which runs the full test sets: every
-standalone project build in `plugin.export.source` (all example scripts plus
-`library-tilt`, instead of the four default interfaces), the extended clip
-playrate variant/block/executor combinations, and the full seeded engine sets
-(launch sequences and modulation sweeps; `SUPPLE_TESTS_FULL=sanitizer` overrides
-the reduced set under `asan`/`tsan`). The GUI's tests, and under `tsan` every test,
-draw with Mesa's software renderer, so they do not depend on the machine's
-GPU driver.
-`asan` also runs LeakSanitizer: a test fails when a process it starts exits
-with memory nothing points to any more.
-
-In non-sanitized Debug builds (`dev`, `gcc`, `macos`, `windows`),
-`cmake/Defaults.cmake` (`supple_hot_sources` and `_supple_kernel_flags`)
-compiles measured hot sources and native script targets at `-O2`. On Windows,
-`clang-cl` also needs an explicit frontend inlining flag for these files
-because CMake's Debug `/Ob0` otherwise keeps inlining off even at `/clang:-O2`.
-The optimized sources include `core-base` `sha256.cpp`, `core-dsp`, `core-analysis`,
-`console9`, `everyconsole`, `modules/rack` (`instance.cpp`, `schedule.cpp`),
-`rack-stock`, engine `playrate_dsp.cpp`/`stretch.cpp`/`plan_process.cpp`,
-`plugins/suite/runtime/src/runtime.cpp`, stock `product-core`
-(`Definition.cpp`, `script_files.cpp`, `runtime.cpp`), and the native
-`stock-<name>` DSP scripts. Debug symbols, assertions, strict floating point
-(`-ffp-contract=off`) and frame pointers stay enabled; sanitizer presets keep
-their own flags untouched.
-
-The `engine-plan-soak.tests` target provides a short seeded playback plan-swap
-test in every preset, labelled `rt`. `SUPPLE_SOAK_SECONDS` extends it for stress
-runs; `SUPPLE_SOAK_SEED` and a flushed JSONL journal reproduce its edits.
-[The fuzzing guide](../../tests/fuzz/README.md#plan-swap-soak) describes
-the invariants, long sanitizer runs and replay controls.
-
-`cmake --build --preset dev -j3 --target gui-app.tests` also stages the
-stock plugins its cases use (when plugins are enabled), the MCP helper and the
-agent skill tree. Similarly, building `engine.tests`, `sandbox.tests`,
-`sandbox-optimize.tests` or `clap-host.tests` pulls in the stock/player plugin
-targets (`plugin-player`, `plugin-marram`, `plugin-drumlin`,
-`script-export-kit`) those suites require.
-For offscreen golden comparisons, run `build/dev/daw/gui/gui-app.tests` directly
-to use the same graphics driver as the snapshots.
-
-In a Debug build (`dev`), setting `SUPPLE_SCRIPT_INTERPRET` makes the Script
-Player run scripts in MIR's interpreter rather than as machine code, to compare
-the two. The interpreter allocates on the audio thread, so use it only for that;
-release builds ignore the variable.
-
-Tests that open real hardware are skipped unless you opt in:
-`SUPPLE_AUDIO_DEVICE_TEST=1` (the audio device), `SUPPLE_MIDI_DEVICE_TEST=1`
-(native MIDI inputs on macOS and Windows), `SUPPLE_GUI_DISPLAY_TEST=1`
-(plugin editor windows on the desktop) and `SUPPLE_EDITOR_PROBE_TEST=1` (the
-Linux X11 and Windows Win32 on-screen editor probes via
-`plugins/editor_probes.py`; they skip with exit code 77 without it, so set it
-only on a machine or Xvfb you are not using — macOS probes run without
-it, and `SUPPLE_TESTS_FULL=1` enables the full platform probe matrix on every
-built plugin; see [plugins/README.md](../../plugins/README.md#editor-probes)).
-
-## What the build produces
-
-| Path under `build/<preset>/` | What it is |
+| preset | |
 | --- | --- |
-| `daw/gui/steppe` | The app |
-| `host/engine/steppe-engine` | The headless engine: renders, scripts, a headless MCP server |
-| `mcp/steppe-mcp` | The MCP adapter that agents connect to the running app through |
-| `plugins/clap/` | The stock plugins and `Script Player`, which the app loads from here in a build tree |
+| `dev` | Clang, Debug. The everyday build |
+| `release` | Clang, optimised |
+| `gcc` | GCC, Debug, for the warnings only GCC gives |
+| `asan` | address and undefined-behaviour sanitizers, with leak checks |
+| `tsan` | thread sanitizer |
+| `rtsan` | real-time sanitizer over the audio path, without the GUI |
+| `fuzz` | libFuzzer targets and their seeds ([guide](../../tests/fuzz/README.md)) |
+| `macos`, `windows` | Debug; pass `-DCMAKE_BUILD_TYPE=Release` for speed |
+| `linux-package` | what the Linux package ships; no tests |
 
-On Windows each executable has the `.exe` suffix. [The manual](manual.md#agents-mcp)
-explains how to connect an agent to a build-tree copy.
+`cmake --workflow --preset <name>` configures, builds and tests.
+`tools/ci/run-all.sh` checks licences and format, then does that for every Linux
+preset but the last, in roughly half an hour. `tools/ci/clean-clone.sh` builds a
+fresh clone of HEAD offline; run it after adding files or dependencies.
 
-Distribution packages (the Linux tarball, the macOS dmg and the Windows
-installer) are built with the scripts in `tools/package/`; see
-[CONTRIBUTING.md](../../CONTRIBUTING.md#building-distribution-packages).
+Debug builds compile the hottest DSP files with `-O2` (`supple_hot_sources` in
+`cmake/Defaults.cmake`), so that the tests finish; assertions and strict floating
+point stay on. With ccache, add `-DSUPPLE_CCACHE_PCH=ON` to combine it with
+precompiled headers.
+
+## Tests
+
+`ctest --preset <name>` runs everything the preset covers. Labels: `slow` is left
+out of `gcc`, `tsan` and `rtsan`; `gcc-skip`, `tsan-skip` and `asan-skip` name
+theirs. To run one file of the engine's tests:
+
+```sh
+ctest --preset dev -R '^engine\.tests\.test_realtime$'
+build/dev/host/engine/engine.tests '-tc=*punch*'
+```
+
+Building a test target also builds the plug-ins and helpers it needs. Run the
+GUI's picture tests (`gui-ui.tests`, `gui-views.tests`, `gui-app.tests`) directly
+from `build/dev/daw/gui/`: under `ctest` they draw in software and the
+pictures differ slightly.
+
+Ordinary tests open no device and no window. These variables, set to `1`, change
+that or the amount of work:
+
+| variable | |
+| --- | --- |
+| `SUPPLE_AUDIO_DEVICE_TEST`, `SUPPLE_MIDI_DEVICE_TEST` | use the real audio device; real MIDI inputs on macOS and Windows |
+| `SUPPLE_GUI_DISPLAY_TEST` | open plug-in editor windows on your desktop |
+| `SUPPLE_EDITOR_PROBE_TEST` | embed every stock editor on screen (Linux, Windows) |
+| `SUPPLE_TESTS_FULL` | the long versions of the seeded tests and all source exports; `run-all.sh` sets it for `release` |
+| `SUPPLE_UPDATE_GOLDEN` | rewrite the reference pictures, in a run without a filter |
+| `SUPPLE_REQUIRE_OFFSCREEN` | fail instead of skipping when offscreen drawing is missing |
+| `SUPPLE_SCRIPT_INTERPRET` | run DSP scripts in the interpreter, to compare with compiled code; it allocates on the audio thread, so Debug only |
+
+`engine.tests` is one list of files on every platform. A case that needs Linux is
+fenced in the file, and `engine.portable-sources` finds the ones that forgot.
+JACK, `/proc`, memory locking and CPU affinity are the usual reasons.
+
+## Native CI
+
+`.github/workflows/build.yml` builds and tests on GitHub's runners. It never starts
+by itself:
+
+```sh
+gh workflow run build.yml --ref <branch> -f platforms=all   # or linux, macos, windows
+gh run watch <run-id> --exit-status
+gh run view <run-id> --log-failed
+```
+
+A run before merging uses nothing else. While chasing a failure, narrow it with
+`-f targets='engine.tests'` and `-f tests='^engine\.tests\.test_app$'`, repeat with
+`-f repeat=20`, fill the heap with junk with `-f scribble=true`, or print passing
+tests with `-f verbose=true`. Such a run is titled an iteration. Pushing an
+annotated tag `ci/<branch>-<n>` whose message is `platforms=macos` starts one too;
+delete the tag afterwards.
+
+GitHub keeps 10 GB of caches, and a branch reads only its own and `main`'s. Runs on
+`main` save their compiler cache; a branch saves with `-f save_caches=true`. After a
+merge, seed `main` with a full build and drop the branch's caches:
+
+```sh
+gh workflow run build.yml --ref main -f platforms=all -f tests='^core-json'
+gh cache delete --all --ref refs/heads/<branch> --succeed-on-no-caches
+```
+
+## Packages
+
+What they contain and promise is in the [packages spec](../specs/distribution.md).
+Build one on its own platform; it lands in `dist/`.
+
+```sh
+# Linux. Release builds use the Ubuntu 22.04 container of package.yml, for its old glibc.
+cmake --preset linux-package
+cmake --build --preset linux-package --target package-runtime
+python3 tools/package/linux.py --build-dir build/linux-package
+
+# macOS
+cmake --preset macos -DCMAKE_BUILD_TYPE=Release -DSUPPLE_BUILD_TESTS=OFF -DSUPPLE_PACKAGE_ONLY=ON
+cmake --build --preset macos --target package-runtime
+python3 tools/package/macos.py --build-dir build/macos
+
+# Windows, with NSIS installed
+cmake --preset windows -DCMAKE_BUILD_TYPE=Release -DSUPPLE_BUILD_TESTS=OFF -DSUPPLE_PACKAGE_ONLY=ON
+cmake --build --preset windows --target package-runtime
+python tools/package/windows.py --build-dir build/windows
+```
+
+`gh workflow run package.yml --ref <branch> -f platforms=all` builds all three and
+tries the installers. With `-f draft_release=true` it attaches them to a draft
+release for the version in `cmake/Product.cmake`. It never publishes.

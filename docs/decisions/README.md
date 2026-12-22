@@ -14,8 +14,7 @@ The earlier records refer to the phases of the original build plan and to
 its requirements document (the "build prompt"): Phase 0 foundations, 1 core
 libraries, 2 plugin sandbox and MCP, 3 stock plugins, 4 headless engine,
 5 GUI, 6 skill and evaluation, 7 scripting ergonomics and a DSP language,
-8 hardening and ports. Phases 0 to 5 are complete; `STATUS.md` has the
-current state.
+8 hardening and ports. Phases 0 to 5 are complete.
 
 | # | Title | Status |
 |---|---|---|
