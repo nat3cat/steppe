@@ -2142,9 +2142,9 @@ std::vector<std::uint32_t> servicedAfterAck(const std::vector<std::uint32_t>& ac
 }  // namespace
 
 TEST_CASE("an ACK's named instances are pulled once each, in order, and a long list pulls all") {
-    // Review round 26: the pulls were sorted by address, so their order
-    // changed from run to run, and a count was bounded only by the message
-    // size, costing count x members comparisons on main.
+    // In the ACK's order, not that of addresses, which changes from run to run. And a list is
+    // bounded by the bridge's members, not by the message's size, since each name costs a
+    // comparison with every member on the main thread.
     bool failed = false;
     CHECK(servicedAfterAck({3, 2, 3, 2}, failed) == std::vector<std::uint32_t>{3, 2});
     CHECK_FALSE(failed);
@@ -2222,8 +2222,8 @@ TEST_CASE("remote initial snapshots retain idle outputs and state before subscri
 }
 
 TEST_CASE("opening instances on a shared bridge costs requests linear in their number") {
-    // Item D (review round 25): each new or subscribing instance made the next
-    // pass pull every instance, so opening N cost about N^2 requests.
+    // A new or subscribing instance is pulled alone: if each made the next pass pull every
+    // instance, opening N would cost about N^2 requests.
     setBridgeExecutable(BRIDGE_PATH);
     auto requestsFor = [](int n) {
         MainThreadWake wake;
@@ -2248,9 +2248,8 @@ TEST_CASE("opening instances on a shared bridge costs requests linear in their n
 }
 
 TEST_CASE("a bridge-side publication pulls the instance that published, not its whole bridge") {
-    // Item D: the bridge announced new captures without naming an instance,
-    // so each announcement pulled every instance sharing the bridge. The ACK
-    // now names them. Counted, not timed.
+    // The ACK names the instances with new captures, so an announcement does not pull every
+    // instance sharing the bridge. Counted, not timed.
     //
     // A publication's own pull is the one pass that takes its notification, so
     // the count is that pass's requests, not the requests of however many
@@ -2428,7 +2427,7 @@ TEST_CASE("bridged calls report where their time went") {
     CHECK(t.live.calls == 1);
     CHECK(t.live.late == 1);
     // Counted past its deadline only if the call was posted at or after `due`
-    // (bridge_client.cpp, post()). The one live wait runs from the post to
+    // (remote_audio.cpp, post()). The one live wait runs from the post to
     // the return, so the post was at or before after - waitMaxNs: a call
     // counted past while that bound is before `due` is a fault whatever the
     // test thread was doing, and a stall of the thread before the post (more
@@ -2558,8 +2557,8 @@ Event param(std::uint32_t id, double value, std::uint32_t time = 0) {
 }  // namespace
 
 TEST_CASE("a late bridged request stays outstanding when its number wraps through zero") {
-    // Round 16: request 0 could not be told from none outstanding, so the
-    // next call wrote the arena the bridge still owned.
+    // Request 0 is told from none outstanding: else the next call would write the arena the
+    // bridge still owns.
     GatedPeer peer(1, std::numeric_limits<std::uint32_t>::max());
     Buffers buf(64);
     std::fill(buf.l.begin(), buf.l.end(), 1.0f);
@@ -2590,8 +2589,8 @@ TEST_CASE("a late bridged request stays outstanding when its number wraps throug
 }
 
 TEST_CASE("what skipped blocks tell a late bridged plug-in reaches it with the next block") {
-    // Round 16: a block skipped while a late one was outstanding lost its
-    // events, a note off among them, and the note sounded on (ADR-0081 §4).
+    // A block skipped while a late one is outstanding keeps its events for the next: with a note
+    // off among them, the note would sound on (ADR-0081 §4).
     GatedPeer peer;
     Buffers buf(64);
     const Event on = note(Event::Kind::NoteOn, 60, 3);
@@ -2628,8 +2627,8 @@ TEST_CASE("what skipped blocks tell a late bridged plug-in reaches it with the n
 }
 
 TEST_CASE("lifecycle commands a late bridge cannot take yet are sent before its next block") {
-    // Round 16: reset, stop and flush issued while a late request was
-    // outstanding were dropped, so a seek left the plug-in's voices playing.
+    // Reset, stop and flush issued while a late request is outstanding are kept: dropped, a seek
+    // would leave the plug-in's voices playing.
     Buffers buf(64);
     const Event on = note(Event::Kind::NoteOn, 60);
     using bridge::Cmd;
@@ -2759,9 +2758,9 @@ TEST_CASE("more than a late bridge can carry resets it and keeps each parameter'
 }
 
 TEST_CASE("a full block after a late bridge loses none of its events to the carry") {
-    // Round 19: one carried parameter crowded a 2048-event block's last
-    // event, its NoteOff, out, and the reset kept for the overflow came
-    // before the block's NoteOn, so the note hung.
+    // One carried parameter and a block of 2048 events do not fit one call. If the carry crowded
+    // out the block's last event, its NoteOff, and the reset kept for the overflow came before
+    // its NoteOn, the note would hang.
     GatedPeer peer;
     Buffers buf(64);
     {
@@ -2810,8 +2809,8 @@ TEST_CASE("a full block after a late bridge loses none of its events to the carr
 }
 
 TEST_CASE("a late bridge's carry full of parameters still takes a later value of one") {
-    // Round 19: once 512 distinct parameters filled it, the carry stopped
-    // looking, and a later value of one of them was lost.
+    // 512 distinct parameters fill the carry; a later value of one of them still replaces the
+    // earlier one.
     GatedPeer peer;
     Buffers buf(64);
     {
@@ -3197,8 +3196,8 @@ TEST_CASE("a late bridge's carry full of voice values gives way to a note end, n
 }
 
 TEST_CASE("a start posted under a live deadline is waited for off the callback for what is left") {
-    // Review round 126 B1: a pending start reached by a call off the callback
-    // waits only the rest of its lifecycle deadline, counted from its post.
+    // A pending start reached by a call off the callback waits only the rest of its lifecycle
+    // deadline, counted from its post.
     CHECK(lifecycleLeftMs(7000, 0) == 7000);
     CHECK(lifecycleLeftMs(7000, 6'000'000'000) == 1000);
     CHECK(lifecycleLeftMs(7000, 6'999'000'001) == 1);  // rounded up
@@ -3207,7 +3206,7 @@ TEST_CASE("a start posted under a live deadline is waited for off the callback f
 }
 
 TEST_CASE("a bridged start that misses its live deadline is unanswered, not refused") {
-    // Round 16: the engine took it for a refusal and never asked again.
+    // The engine never asks a plug-in again that refused, and asks one again that did not answer.
     {
         GatedPeer peer;
         {
@@ -3247,9 +3246,8 @@ TEST_CASE("a bridged start that misses its live deadline is unanswered, not refu
 }
 
 TEST_CASE("bridged calls carry the device period for the live class") {
-    // Round 16: macOS sized the live time constraint by the activation's
-    // capacity (the 1024-frame render block on a 128-frame device) and never
-    // corrected it. The engine's device period now goes with every command.
+    // The engine's device period goes with every command: macOS sizes the live time constraint by
+    // it, not by the activation's capacity (a 1024-frame render block on a 128-frame device).
     struct Restore {
         ~Restore() { setLiveBridgeAudioPolicy({ThreadPolicy::Kind::Normal, 0}); }
     } restore;
@@ -3267,14 +3265,13 @@ TEST_CASE("bridged calls carry the device period for the live class") {
         CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Ok);
     }
     CHECK(liveBridgePeriodNs() == 5333333);
-    // A duration (round 19): the device's frames at the device's rate.
+    // A duration: the device's frames at the device's rate.
     CHECK(peer.periods == std::vector<std::uint32_t>{2666667, 2666667, 5333333});
 }
 
 TEST_CASE("the live class's period is the device's whatever rate a plug-in runs at") {
-    // Round 19: the bridge divided the device's period in frames by the
-    // plug-in's activation rate, so a 2x or 4x oversampled effect on a
-    // 48 kHz, 128-frame device asked for a half or a quarter of 2.667 ms.
+    // The device's period in frames divided by the plug-in's activation rate would have a 2x or
+    // 4x oversampled effect on a 48 kHz, 128-frame device ask for a half or a quarter of 2.667 ms.
     const std::uint32_t device = 2666667;  // 128 frames at 48 kHz
     for (const double rate : {48000.0, 96000.0, 192000.0}) {
         CAPTURE(rate);
@@ -3286,7 +3283,6 @@ TEST_CASE("the live class's period is the device's whatever rate a plug-in runs 
     CHECK(bridge::liveClassPeriodNs(0, 256, 0) == 0.0);
 }
 
-// Round 25 (review-builds/round25/probe_nowake.patch).
 // A shared bridge with two unsubscribed members (no wake: offline-render pools and
 // tests). Member B's state changed in the bridge after its initial snapshot. Member A
 // then makes a state-changing request. B's own service() must still pull B on demand.

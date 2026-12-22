@@ -360,8 +360,8 @@ TEST_CASE("native bridge crashes isolate shared members and preserve a dedicated
 }
 TEST_CASE("native bridge deadlines kill a hung audio worker and return silence") {
     setBridgeExecutable(BRIDGE_PATH);
-    // The deadline is process-wide (review round 26: tests that compare
-    // bridged renders raise it); a hang fails at whatever it is set to.
+    // The deadline is process-wide, and tests that compare bridged renders raise it: a hang fails
+    // at whatever it is set to.
     const RestoreDeadline restore;
     CHECK(restore.ms >= 1);
     setBridgeDeadlineMs(0);
@@ -370,9 +370,8 @@ TEST_CASE("native bridge deadlines kill a hung audio worker and return silence")
     auto remote = bridged("com.suppleaudio.test.crash");
     activateAndStart(*remote);
     REQUIRE(remote->setParam(1, 2));
-    // Only the call that hangs meets the short deadline: the lifecycle
-    // commands before it keep theirs, so a stall cannot fail them (review
-    // round 30).
+    // Only the call that hangs meets the short deadline: the lifecycle commands before it keep
+    // theirs, so that a stall cannot fail them.
     setBridgeDeadlineMs(100);
     Audio audio;
     REQUIRE(remote->process(audio.block()));
@@ -559,9 +558,9 @@ TEST_CASE("native bridge notifications ACK and rearm without periodic parent pol
 }
 
 TEST_CASE("removing one plug-in from a stalled shared bridge leaves the others alive") {
-    // Review round 30 (F3): Destroy waited 2 s for its reply, then killed the
-    // bridge and every plug-in in it. The bridge stops for 3 s while one of
-    // its two instances is destroyed; the other must still play.
+    // Destroy waits for a stalled bridge to go on, since killing it would take every plug-in in it
+    // along. The bridge stops for 3 s while one of its two instances is destroyed; the other must
+    // still play.
     setBridgeExecutable(BRIDGE_PATH);
     auto process = requireValue(createBridgeProcess());
     auto x = bridged("com.suppleaudio.test.crash", process);
@@ -584,13 +583,11 @@ TEST_CASE("removing one plug-in from a stalled shared bridge leaves the others a
     stopAndDeactivate(kept);
 }
 TEST_CASE("a publication from a bridged audio thread reaches its instance through the named ACK") {
-    // Review round 26 (F1): every other test that sees a bridge-side
-    // publication also holds a pull of the same instance's own, which carries
-    // the data. Here X publishes from its audio thread (edge mode 44: process
-    // -> request_callback -> on_main_thread marks the state dirty) after its
-    // own pulls are consumed, so only an ACK that names X brings the change.
-    // Passes by completing; with an ACK that names nobody no further wake
-    // comes and awaitWake fails at its lost-event guard.
+    // Every other test that sees a bridge-side publication also holds a pull of the same
+    // instance's own, which carries the data. Here X publishes from its audio thread (edge mode
+    // 44: process -> request_callback -> on_main_thread marks the state dirty) after its own pulls
+    // are consumed, so only an ACK that names X brings the change. Passes by completing; with an
+    // ACK that names nobody no further wake comes and awaitWake fails at its lost-event guard.
     setBridgeExecutable(BRIDGE_PATH);
     MainThreadWake wake;
     auto process = requireValue(createBridgeProcess());
@@ -653,7 +650,7 @@ TEST_CASE("a bridge takes its run file once, and every damaged request is refuse
     // A refusal that leaks what it was sent leaks it once per request, so each request is repeated
     // and the bridge's open-resource count may not grow with the repeats. It is not compared with
     // a count taken before the first request: a bridge's count moves by a few for reasons of its
-    // own (a Windows CI run read 103 at start and 104 to 106 while it sat idle), and a count read
+    // own (on Windows 103 at start and 104 to 106 while it sat idle), and a count read
     // at one moment says nothing about a leak. The first request is the warm-up (it may start
     // things the bridge keeps); a leak adds one per repeat after it. POSIX counts are exact and
     // must not move at all; Windows's may drift by a few (+3 was the most seen), so it is allowed
@@ -864,8 +861,8 @@ TEST_CASE("native missing bridge executable preserves the structured host error"
 }
 
 TEST_CASE("abandoning a bridge returns a call waiting on it from another thread") {
-    // ADR-0090 (review round 34): a stopped offline render kills its own
-    // bridges from a watch thread. The gain holds the call at a gate; the
+    // A stopped offline render kills its own bridges from a watch thread
+    // (ADR-0090). The gain holds the call at a gate; the
     // instance's deadline is 60 s, so only the abandonment can end the wait
     // within the test, and the failure says which did.
     setBridgeExecutable(BRIDGE_PATH);
@@ -1085,7 +1082,7 @@ TEST_CASE("process fault quarantine is sticky, wakes main, stops cleanly and spa
 TEST_CASE("a Windows bridge wait ends at its timeout or its wake, with or without the timer") {
     // ADR-0102. Outcomes only: a wait nothing wakes times out, a woken one
     // returns before its long timeout. How late a timed wait ends is
-    // measured on native CI (the hung-bridge case prints it), not asserted.
+    // measured (the hung-bridge case prints it), not asserted.
     struct Restore {
         ~Restore() { bridge::SharedSignals::withoutHighResolutionTimer = false; }
     } restore;

@@ -191,10 +191,9 @@ TEST_CASE("the agent skill and the interface fonts ship beside the binary") {
 }
 
 TEST_CASE("the stock folder's modules are scanned afresh, never from the cache") {
-    // The script player lists the scripts in its library: its file does not
-    // change when they do.
-    // Skipped only without stock plugins; a stock folder without the player
-    // is a build that left it out (review round 33).
+    // The script player lists the scripts in its library: its file does not change when they do.
+    // Skipped only without stock plug-ins: a stock folder without the player is a build that left
+    // it out.
     const auto stock = stockPluginDir();
     if (!stock) {
         MESSAGE("skipped: no stock plugin folder");

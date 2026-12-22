@@ -160,9 +160,8 @@ const clap_plugin_descriptor_t* fixedGainDescriptor() {
     return &descriptor;
 }
 
-// Review round 72 D3, D4: the raw gain with both its parameters named
-// "Gain" (twin-gain: a name that matches two), and with its gain neither
-// modulatable nor automatable (manual-gain).
+// The raw gain with both its parameters named "Gain" (twin-gain: a name that matches two), and
+// with its gain neither modulatable nor automatable (manual-gain).
 const clap_plugin_descriptor_t* namingGainDescriptor(bool twin) {
     static const auto descriptors = [] {
         std::array<clap_plugin_descriptor_t, 2> value{*gainDescriptor(), *gainDescriptor()};
@@ -988,10 +987,9 @@ void edgeHostInput(const clap_plugin_t* pl, const clap_input_events_t* in) {
         }
     }
 }
-// Mode 36: each parameter value the host sends comes straight back as the
-// plug-in's output, as some plug-ins echo them (the gui-lead's second walk,
-// defect 1): the host must not take it for the plug-in's own edit. Mode 37
-// sends them back one call later (review round 81 E1: an echo a block late).
+// Mode 36: each parameter value the host sends comes straight back as the plug-in's output, as
+// some plug-ins echo them: the host must not take it for the plug-in's own edit. Mode 37 sends
+// them back one call later (an echo a block late).
 void edgeEcho(const clap_plugin_t* pl, const clap_input_events_t* in,
               const clap_output_events_t* out) {
     if (!edgeEchoes(pl) || !out) return;
@@ -2126,7 +2124,7 @@ clap_process_status CLAP_ABI noteGenProcess(const clap_plugin_t* p, const clap_p
 // the frames it has processed since activation or reset: the input times
 // 0.75 + 0.25 sin(2 pi frames / 9600). Unlike a memoryless gain or a
 // filter, it shows whether a chain was reset at a relocation even while its
-// input was silent (review round 208).
+// input was silent.
 const clap_plugin_descriptor_t* tremoloDescriptor() {
     static const char* features[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
     static const clap_plugin_descriptor_t d = {

@@ -169,11 +169,10 @@ TEST_CASE("VST3 fixture scans, processes, and restores state") {
 TEST_CASE_FIXTURE(
     SteppedEcho,
     "a VST3 editor's gesture goes out with its block, and a barrier ends one left open") {
-    // Review round 81, E2, and 81b: the editor's beginEdit/performEdit/
-    // endEdit come out after what the processor reports, which leaves out
-    // its report of the parameter the editor moved (E5). A state load drops
-    // queued edits (a barrier): the next block ends the gesture whose
-    // endEdit can no longer arrive, so none stays open.
+    // The editor's beginEdit/performEdit/endEdit come out after what the processor reports, which
+    // leaves out its report of the parameter the editor moved. A state load drops queued edits (a
+    // barrier): the next block ends the gesture whose endEdit can no longer arrive, so none stays
+    // open.
     REQUIRE(instance.setParam(2, 0.5));  // a move alone is a gesture of its own
     // Processing, its state is not flagged apart: the gesture's commit holds it.
     CHECK_FALSE(instance.takeNotifications().stateDirty);
@@ -208,10 +207,10 @@ TEST_CASE_FIXTURE(
 
 TEST_CASE_FIXTURE(SteppedEcho,
                   "a VST3 editor closed mid-drag ends the drag after the moves it made") {
-    // Round 92b: the close ended the grab before the queue, so a move made
-    // just before it came out after the end, a gestureless edit (a second
-    // undo step and point), and a grab made while not processing was begun
-    // when processing resumed and never ended. The ends now queue behind.
+    // The close's end queues behind the moves. Ending the grab before the queue would let a move
+    // made just before the close come out after the end, as a gestureless edit (a second undo step
+    // and point), and a grab made while not processing would begin when processing resumed and
+    // never end.
     openEditor();
     REQUIRE(instance.setParam(2, 0.05));  // grab
     auto events = block();
@@ -242,11 +241,10 @@ TEST_CASE_FIXTURE(SteppedEcho,
 TEST_CASE_FIXTURE(
     SteppedEcho,
     "a VST3 editor closed mid-drag with its queue full ends the drag after its moves") {
-    // Review round 97, T1: an end the full queue refuses asks for every open
-    // gesture's end. Handled before the queue, a move still queued came out
-    // after it (a second step), and a Begin still queued (a drag while not
-    // processing) was never ended. It now goes out where the end would have
-    // been queued: after the moves, before anything queued later.
+    // An end the full queue refuses asks for every open gesture's end, which goes out where the
+    // end would have been queued: after the moves, before anything queued later. Before the
+    // queue, a move still queued would come out after it (a second step), and a Begin still
+    // queued (a drag while not processing) would never be ended.
     // Edit at 0 (the editor does nothing, the processor reports nothing)
     // fills the queue until it refuses a change.
     const auto fill = [&] {
@@ -301,10 +299,8 @@ TEST_CASE_FIXTURE(
 
 TEST_CASE_FIXTURE(SteppedEcho,
                   "a VST3 editor drag queued while not processing comes out whole, its end last") {
-    // Review round 98, U1: a block holds 64 editor events. Drained whole, a
-    // drag made while not processing lost its moves past that and its end,
-    // and the stage forgot the gesture. The block now takes what it can hold
-    // and asks for the next, which takes the rest.
+    // A block holds 64 editor events. It takes what it can hold and asks for the next, which
+    // takes the rest: a drag made while not processing keeps its moves past 64 and its end.
     instance.stopProcessing();
     openEditor();
     REQUIRE(instance.setParam(2, 0.05));  // grab
@@ -348,11 +344,9 @@ TEST_CASE_FIXTURE(SteppedEcho,
 
 TEST_CASE_FIXTURE(SteppedEcho,
                   "two end requests with edits between them each end the gestures before them") {
-    // Review round 98, U2: one request slot kept only the later of two
-    // requests made before a block, so a gesture begun before the first
-    // ended at the second, after the edits between them. Here a state load
-    // on an active instance that is not processing, a new grab, then a
-    // deactivation: the old grab ends before the new one begins.
+    // Each of two requests made before one block keeps its place: a state load on an active
+    // instance that is not processing, a new grab, then a deactivation. The old grab ends before
+    // the new one begins, not at the later request, after the edits between them.
     openEditor();
     REQUIRE(instance.setParam(2, 0.05));  // grab
     REQUIRE(block().size() == 1);

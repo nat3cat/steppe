@@ -17,9 +17,8 @@ static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 
 class PendingEdits {
   public:
-    // `kind`: a value (Value), or, from a VST3 editor (round 81 E2), a value
-    // it performed (Edited) or the begin or end of its gesture, which carry no
-    // value for the processor.
+    // `kind`: a value (Value), or, from a VST3 editor, a value it performed (Edited) or the begin
+    // or end of its gesture, which carry no value for the processor.
     enum Kind : std::uint8_t { Value, Edited, Begin, End };
     static constexpr std::size_t kCapacity = 1024;
     struct Change {

@@ -570,11 +570,10 @@ Result<Instance::EditorSize> Vst3Backend::setEditorScale(double scale, double fr
 
 std::optional<EditorFrame> Vst3Backend::closeEditor() {
     auto& s = *state_;
-    // An editor closed mid-drag sends no endEdit (review round 81c E6): its
-    // grabs end here, so the drag is recorded now, not when something else
-    // ends it. Each grab's end is queued behind the editor's moves (round
-    // 92b); one the full queue refuses asks for the ends in queue order
-    // instead (edit(), endGestures()).
+    // An editor closed mid-drag sends no endEdit: its grabs end here, so that the drag is
+    // recorded now, not when something else ends it. Each grab's end is queued behind the
+    // editor's moves; one the full queue refuses asks for the ends in queue order instead
+    // (edit(), endGestures()).
     if (!s.handler->open.empty()) {
         for (const auto id : s.handler->open) (void)s.handler->edit(id, 0, PendingEdits::End);
         s.handler->open.clear();

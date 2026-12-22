@@ -117,9 +117,9 @@ class BridgeProcess {
     void notifySubscribers();
     void subscribe(RemoteInstance& instance, MainThreadWake& wake);
     void unsubscribe(RemoteInstance& instance);
-    // Main only: ACK, then snapshot the members that need it (every member for
-    // a pending whole-bridge refresh or an unnamed delivery). True when `self`
-    // was among them, so its consumer need not pull it again (round 25).
+    // Main only: ACK, then snapshot the members that need it (every member for a pending
+    // whole-bridge refresh or an unnamed delivery). True when `self` was among them, so that its
+    // consumer need not pull it again.
     bool refresh(const RemoteInstance* self);
     MainThreadWake watcherWake_;
     WakeEvent notification_;
@@ -129,16 +129,16 @@ class BridgeProcess {
     std::atomic<std::uint64_t> delivery_{0};
     std::uint64_t servedDelivery_ = 0;
     bool refreshNeeded_ = true;  // every member: a delivery names none
-    // Members whose own request changed them: only these are pulled (item D:
-    // pulling every member made one FX's edit cost the bridge's size).
+    // Members whose own request changed them: only these are pulled, so that one FX's edit does
+    // not cost the bridge's size.
     std::vector<RemoteInstance*> refreshOnly_;
     void queueRefresh(RemoteInstance* member) {
         if (std::find(refreshOnly_.begin(), refreshOnly_.end(), member) == refreshOnly_.end())
             refreshOnly_.push_back(member);
     }
     std::vector<RemoteInstance*> members_;  // main only, includes retired instances
-    // Ids an ACK may name beyond members_: destroys in flight. Longer lists
-    // are unreadable (review round 26: they cost O(count x members) on main).
+    // Ids an ACK may name beyond members_: destroys in flight. A longer list breaks the protocol:
+    // it would cost count x members comparisons on the main thread.
     static constexpr std::size_t kAckSlack = 16;
     std::mutex subscribersMutex_;
     std::map<MainThreadWake*, std::size_t> subscribers_;

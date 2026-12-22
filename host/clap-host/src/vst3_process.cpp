@@ -159,10 +159,9 @@ Instance::ProcessResult Vst3Backend::process(const ProcessBlock& block,
     // paramsNormalized()). No edit-controller call happens on this thread: the
     // controller is not the processor, is not real-time safe, and the host
     // calls it from the main thread only.
-    // The editor's gestures and values (review round 81 E2) go out after what
-    // the processor reports in this block: its report of the lanes' values
-    // stays outside them (an echo, dropped), and a gesture's last value is
-    // the hand's.
+    // The editor's gestures and values go out after what the processor reports in this block: its
+    // report of the lanes' values stays outside them (an echo, dropped), and a gesture's last
+    // value is the hand's.
     s.editorOutputs = 0;
     const auto endBegun = [&] {
         for (std::size_t k = 0; k < s.begunCount; ++k)
@@ -219,7 +218,7 @@ Instance::ProcessResult Vst3Backend::process(const ProcessBlock& block,
                 }
     }
     // What the processor reports for a parameter the editor moved in this
-    // block is that edit repeated (review round 81b E5): with no lane
+    // block is that edit repeated: with no lane
     // sending, it would be a second, gestureless edit, and inside a drag a
     // second point for each move.
     const auto editorMoved = [&](vst::ParamID id) {

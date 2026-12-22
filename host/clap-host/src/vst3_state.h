@@ -123,27 +123,24 @@ class Handler : public Steinberg::U::Implements<
     }
     std::atomic<Steinberg::int32> restart{0};
     std::atomic<bool> edited{false};
-    // An edit from the plug-in's editor (main thread): forwarded to the
-    // processor, which reports it with its gesture (review round 81 E2): the
-    // editor's own move, recorded and holding a writing lane as a CLAP
-    // plug-in's gesture does, never taken for an echo of the host. A
-    // performEdit outside beginEdit/endEdit is a gesture of its own.
+    // An edit from the plug-in's editor (main thread): forwarded to the processor, whose block
+    // reports it with its gesture, so that it is recorded and holds a writing lane as a CLAP
+    // plug-in's gesture does and is never taken for an echo of the host. A performEdit outside
+    // beginEdit/endEdit is a gesture of its own.
     std::function<bool(vst::ParamID, vst::ParamValue, PendingEdits::Kind)> edit;
     std::vector<vst::ParamID> open;  // main thread: parameters inside beginEdit
     // The instance's processing flag and its process request (State's).
     const std::atomic<bool>* processing = nullptr;
     std::atomic<bool>* request = nullptr;
-    // An editor edit's state (review round 81b and the batch 3 follow-up): a
-    // processing instance reports the edit as its gesture, and that commit
-    // carries the state, so it asks to process (a bypassed stage then runs)
-    // and nothing captures the state apart, which in the anticipative
-    // executor raced the rendered gesture and dropped it. An instance that is
-    // not processing reports nothing: its state is captured (`edited`).
+    // Who commits the state an editor edit made. A processing instance reports the edit as its
+    // gesture, and that commit carries the state: it asks to process (so that a bypassed stage
+    // runs), and nothing captures the state apart, because in the anticipative executor a
+    // capture would overtake the rendered gesture and drop it. An instance that is not
+    // processing reports nothing: its state is captured (`edited`).
     void editorEdit() {
-        // The edit was pushed (edit()); stopProcessing stores the flag, then
-        // reads the queue. A seq_cst fence on each side, between its store
-        // and its load, lets at least one see the other's store: acquire and
-        // release alone allow both to miss (review round 86 H6).
+        // The edit was pushed (edit()); stopProcessing stores the flag, then reads the queue. A
+        // seq_cst fence on each side, between its store and its load, lets at least one see the
+        // other's store: acquire and release alone allow both to miss.
         std::atomic_thread_fence(std::memory_order_seq_cst);
         if (processing && processing->load(std::memory_order_acquire))
             request->store(true, std::memory_order_release);
@@ -346,28 +343,22 @@ struct Vst3Backend::State {
     vst::EventList inputEvents{static_cast<Steinberg::int32>(kMaxEvents)};
     OutputEventList outputEvents{static_cast<Steinberg::int32>(kMaxEvents)};
     PendingEdits changes;
-    // This block's editor gestures and values (audio thread; review round 81 E2).
-    // The editor's events in a block. A block takes from the queue only
-    // while they can hold the next change's event and the ends that may
-    // follow; the rest waits for the next block, which it asks for (review
-    // round 98, U1: a drag queued while not processing, drained whole, lost
-    // its moves past this and its end, and the stage forgot the gesture).
+    // This block's editor gestures and values (audio thread). A block takes from the queue only
+    // while they can hold the next change's event and the ends that may follow; the rest waits
+    // for the next block, which it asks for. A drag queued while not processing may be longer
+    // than one block holds, and neither its moves nor its end may be lost.
     std::array<OutputEvent, 64> editorOutput{};
     std::size_t editorOutputs = 0;
-    // The editor gestures begun and not yet ended (audio thread), and the
-    // requests to end them all (main thread: a barrier dropped queued edits,
-    // the plug-in was deactivated, or an editor edit found the queue full),
-    // so an end that never comes leaves no gesture open (review round 81b).
-    // A request is the queue's next sequence when it was made: the ends go
-    // out after every change queued before it and before any queued after,
-    // as a queued end would (review round 97, T1; handled before the queue,
-    // a move still queued came out after its gesture's end, and a Begin
-    // still queued was never ended). Each request keeps its own place
-    // (round 98, U2: one slot made two requests with edits between them end
-    // the earlier gestures at the later). One with nothing queued since the
-    // last ends at the same place and is not repeated, so every pending
-    // request but the last has a queued change after it: at most the
-    // queue's capacity plus one are pending, and the ring cannot fill.
+    // The editor gestures begun and not yet ended (audio thread), and the requests to end them
+    // all (main thread: a barrier dropped queued edits, the plug-in was deactivated, or an editor
+    // edit found the queue full), so that an end that never comes leaves no gesture open.
+    // A request is the queue's next sequence when it was made: the ends go out after every change
+    // queued before it and before any queued after, as a queued end would. Handled before the
+    // queue, a move still queued would come out after its gesture's end, and a Begin still queued
+    // would never be ended. Each request keeps its own place, since edits may lie between two.
+    // One with nothing queued since the last ends at the same place and is not repeated, so every
+    // pending request but the last has a queued change after it: at most the queue's capacity
+    // plus one are pending, and the ring cannot fill.
     std::array<vst::ParamID, 16> begun{};
     std::size_t begunCount = 0;
     SpscRing<std::uint64_t, 2048> endRequests;

@@ -98,10 +98,9 @@ TEST_CASE("Windows child job terminates descendants retaining stdout") {
 
 #if !defined(_WIN32)
 TEST_CASE("a stopped child is alive; only an exit or a killing signal ends it") {
-    // Native CI on macOS (review round 34): waitid(WEXITED | WNOHANG |
-    // WNOWAIT) there also returns the record of a stopped child, and the
-    // host took a stopped bridge for one that died of SIGSTOP. Linux returns
-    // that record only when asked (WSTOPPED), so ask, and judge it.
+    // On macOS waitid(WEXITED | WNOHANG | WNOWAIT) also returns the record of a stopped child,
+    // which must not read as one that died of SIGSTOP. Linux returns that record only when asked
+    // (WSTOPPED), so ask, and judge it.
     const std::array<std::string, 1> args{"hang"};
     auto child = requireValue(ChildProcess::spawn(CHILD_FIXTURE_PATH, args));
     const int pid = child->pid();
