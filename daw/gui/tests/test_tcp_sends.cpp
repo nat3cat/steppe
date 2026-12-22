@@ -659,7 +659,7 @@ TEST_CASE("TCP sends: output click opens the existing routing matrix action") {
     SendsFixture f;
     gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 860,
                              560, 800, 360);
-    gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
+    gui::RoutingMatrix matrix(panel, *f.actions);
     f.shell->onRouting = {};
     const auto before = f.history();
     REQUIRE(f.root->click(f.out(f.a).id()));

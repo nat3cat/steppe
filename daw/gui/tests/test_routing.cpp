@@ -33,7 +33,7 @@ struct Routing : gui::test::UiDriver {
     explicit Routing(Fixture& f, int width = 860)
         : panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", width, 560, 800,
                 360),
-          matrix(panel, *f.actions, *f.dispatcher, *f.app) {}
+          matrix(panel, *f.actions) {}
     ui::Root& root() { return panel.root(); }
     void open() {
         matrix.open();

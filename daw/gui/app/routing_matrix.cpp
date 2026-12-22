@@ -11,12 +11,9 @@
 #include "strip_learn.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/widgets.h"
-#include "supple/views/modulation_words.h"
 
 namespace supple::gui {
 namespace {
-
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
 
 // The send controls' row: a right-click there is the row's (`onContext`
 // says whether it used it); the controls take only the left button.
@@ -69,9 +66,21 @@ json::Value channelMap(const std::vector<int>& from, const std::vector<int>& to)
 
 // --- the window ----------------------------------------------------------------------
 
-RoutingMatrix::RoutingMatrix(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& dispatcher,
-                             engine::EngineApp& app)
-    : panel_(panel), actions_(actions), dispatcher_(dispatcher), app_(app) {
+RoutingMatrix::RoutingMatrix(FloatingPanel& panel, AppActions& actions)
+    : panel_(panel),
+      actions_(actions),
+      app_(actions.app()),
+      commands_(app_, actions.dispatcher(), notices_) {
+    notices_.onError = [this](const std::string& text) { say(text); };
+    // What an edit did besides, such as a modulation route it removed: here
+    // and in the main window.
+    notices_.onSay = [this](const std::string& text) {
+        say(text);
+        actions_.commands().notices().say(text);
+    };
+    notices_.onLog = [this](const std::string& text) {
+        if (const auto& log = actions_.commands().notices().onLog) log(text);
+    };
     actions_.addUi("ui.routing", "View: routing matrix", [this] { open(); });
     const std::tuple<const char*, const char*, RoutingMode> views[] = {
         {"ui.routing.hardware", "View: hardware MIDI routing matrix", RoutingMode::HardwareMidi},
@@ -99,7 +108,7 @@ void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
         return;
     }
     if (auto ready = panel_.ensure(); !ready) {
-        if (actions_.onError) actions_.onError(ready.error().message);
+        actions_.commands().notices().error(ready.error());
         return;
     }
     auto panel = std::make_unique<ui::Node>("routing");
@@ -282,11 +291,10 @@ Status RoutingMatrix::reload() {
     // The hardware audio view is of tracks: route.matrix gives it their order.
     const char* view =
         routingModeName(mode_ == RoutingMode::HardwareAudio ? RoutingMode::Audio : mode_);
-    auto matrix =
-        dispatcher_.execute({"route.matrix", json::Value::object({{"mode", view}}), kOrigin});
+    auto matrix = commands_.tryRun("route.matrix", json::Value::object({{"mode", view}}));
     if (!matrix) return std::move(matrix).error();
     const char* other = mode_ == RoutingMode::HardwareAudio ? "engine.inputs" : "route.list";
-    auto rest = dispatcher_.execute({other, json::Value::object(), kOrigin});
+    auto rest = commands_.tryRun(other);
     if (!rest) return std::move(rest).error();
     audioDevice_ = audioDevice();
     model_ = mode_ == RoutingMode::HardwareAudio
@@ -607,14 +615,16 @@ void RoutingMatrix::selectAll() {
 
 Result<json::Value> RoutingMatrix::exec(const std::string& command, json::Value args,
                                         const std::string& step) {
-    cmd::Origin origin = kOrigin;
-    origin.gesture = step;
-    auto r = dispatcher_.execute({command, std::move(args), origin});
-    // A send that would loop a modulation, in the GUI's words (gui.md §2).
-    if (!r)
-        say(views::modulationRefusalWords(app_.head(), command, r.error())
-                .value_or(command + ": " + r.error().message));
+    auto r = commands_.tryRun(command, std::move(args), cmd::Origin::gui("gui", step));
+    if (!r) notices_.error(r.error());
     return r;
+}
+
+Status RoutingMatrix::runAll(std::string_view label, const std::vector<Edit>& edits) {
+    return commands_.tryTransact(label, [&]() -> Status {
+        for (const auto& [command, args] : edits) SUPPLE_TRY(exec(command, args));
+        return {};
+    });
 }
 
 std::string RoutingMatrix::inputReplacement(const MatrixModel::Source& source,
@@ -709,13 +719,7 @@ Status RoutingMatrix::addSelected() {
         }
     }
     if (edits.empty()) return {};
-    auto r = dispatcher_.transact(edits.size() == 1 ? "Add send" : "Add sends", kOrigin,
-                                  [&]() -> Result<json::Value> {
-                                      for (auto& [command, args] : edits)
-                                          SUPPLE_TRY(exec(command, args));
-                                      return json::Value::object();
-                                  });
-    if (!r) return std::move(r).error();
+    SUPPLE_TRY(runAll(edits.size() == 1 ? "Add send" : "Add sends", edits));
     SUPPLE_TRY(reload());
     say(replaced);
     return {};
@@ -746,24 +750,9 @@ Status RoutingMatrix::removeSelected() {
             if (const auto& s = model_.sources[at->row]; s.parentSend)
                 edits.push_back(parentSend(s, false));
     if (edits.empty()) return {};
-    const model::Session before = app_.head();  // names a route that goes with them
-    json::Value warnings = json::Value::object();
-    auto r = dispatcher_.transact(edits.size() == 1 ? "Remove send" : "Remove sends", kOrigin,
-                                  [&]() -> Result<json::Value> {
-                                      for (auto& [command, args] : edits) {
-                                          auto e = exec(command, args);
-                                          if (!e) return e;
-                                          views::collectWarnings(warnings, *e);
-                                      }
-                                      return json::Value::object();
-                                  });
-    if (!r) return std::move(r).error();
-    SUPPLE_TRY(reload());
-    // The modulation routes into a removed send's level (ADR-0096).
-    const std::string note = views::modulationNote(before, "route.remove", warnings);
-    say(note);
-    if (!note.empty() && actions_.onNotice) actions_.onNotice(note);
-    return {};
+    message_.clear();
+    SUPPLE_TRY(runAll(edits.size() == 1 ? "Remove send" : "Remove sends", edits));
+    return reload();
 }
 
 Status RoutingMatrix::editSends(const std::string& label, const SendEdit& each,
@@ -775,14 +764,13 @@ Status RoutingMatrix::editSends(const std::string& label, const SendEdit& each,
             edits.push_back(std::move(*args));
         }
     if (edits.empty()) return {};
-    auto apply = [&]() -> Result<json::Value> {
+    const auto apply = [&]() -> Status {
         for (auto& args : edits) SUPPLE_TRY(exec("route.set", args, step));
-        return json::Value::object();
+        return {};
     };
-    cmd::Origin origin = kOrigin;
-    origin.gesture = step;
-    auto r = edits.size() == 1 ? apply() : dispatcher_.transact(label, origin, apply);
-    if (!r) return std::move(r).error();
+    SUPPLE_TRY(edits.size() == 1
+                   ? apply()
+                   : commands_.tryTransact(label, apply, cmd::Origin::gui("gui", step)));
     message_.clear();
     return {};
 }

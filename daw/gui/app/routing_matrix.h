@@ -16,6 +16,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "app_actions.h"
@@ -24,6 +25,7 @@
 #include "supple/ui/controls.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
+#include "ui_commands.h"
 
 namespace supple::ui {
 class Label;
@@ -36,8 +38,7 @@ class RoutingGrid;
 
 class RoutingMatrix {
   public:
-    RoutingMatrix(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& dispatcher,
-                  engine::EngineApp& app);
+    RoutingMatrix(FloatingPanel& panel, AppActions& actions);
     ~RoutingMatrix();
     void close() { panel_.close(); }
     void open(std::optional<ui::Rect> anchor = std::nullopt);
@@ -121,6 +122,7 @@ class RoutingMatrix {
     std::string inputReplacement(const MatrixModel::Source& source,
                                  const MatrixModel::Destination& dest) const;
     using Edit = std::pair<std::string, json::Value>;  // a command and its arguments
+    Status runAll(std::string_view label, const std::vector<Edit>& edits);  // one undo step
     Edit connection(const MatrixModel::Source& s, const MatrixModel::Destination& d) const;
     Edit parentSend(const MatrixModel::Source& s, bool on) const;
     // A device's channels to the selected cells, or away from them; `replace`:
@@ -146,8 +148,9 @@ class RoutingMatrix {
     ui::Root& root() const { return panel_.root(); }
     FloatingPanel& panel_;
     AppActions& actions_;
-    cmd::Dispatcher& dispatcher_;
     engine::EngineApp& app_;
+    Notices notices_;  // this window's own status line
+    UiCommands commands_;
     RoutingMode mode_ = RoutingMode::Audio;
     MatrixModel model_;
     std::set<std::string> audioSplits_;  // the signals shown as an L and an R

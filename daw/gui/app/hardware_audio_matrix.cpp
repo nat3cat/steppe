@@ -15,7 +15,6 @@
 
 namespace supple::gui {
 namespace {
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
 
 json::Value channelsJson(const std::vector<int>& channels) {
     auto value = json::Value::array();
@@ -416,18 +415,15 @@ Status RoutingMatrix::editHardwareAudio(bool remove, bool replace) {
             return refuse("a stereo master needs two different hardware outputs",
                           "choose a different output for L and R");
     if (edits.empty()) return {};
-    auto result = dispatcher_.transact(
-        remove ? "Remove hardware audio assignments" : "Assign hardware audio", kOrigin,
-        [&]() -> Result<json::Value> {
-            for (const auto& [signal, edit] : edits) {
-                auto args = json::Value::object({{"track", signal}});
-                args[edit.input ? "record_input" : "hw_output"] =
-                    remove && edit.input ? json::Value() : channelsJson(edit.channels);
-                SUPPLE_TRY(exec("track.set", std::move(args)));
-            }
-            return json::Value::object();
-        });
-    if (!result) return std::move(result).error();
+    std::vector<Edit> assignments;
+    for (const auto& [signal, edit] : edits) {
+        auto args = json::Value::object({{"track", signal}});
+        args[edit.input ? "record_input" : "hw_output"] =
+            remove && edit.input ? json::Value() : channelsJson(edit.channels);
+        assignments.emplace_back("track.set", std::move(args));
+    }
+    SUPPLE_TRY(runAll(remove ? "Remove hardware audio assignments" : "Assign hardware audio",
+                      assignments));
     SUPPLE_TRY(reload());
     say(std::move(replacements));
     return {};
