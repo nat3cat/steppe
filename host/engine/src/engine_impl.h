@@ -363,6 +363,24 @@ struct Engine::Impl {
     // generation an executor may use, as read for that decision.
     std::uint64_t collectPlans();
     Status loadNow(const model::Session& session, const std::filesystem::path& projectDir);
+    // loadNow()'s steps: a plan compiled and prepared off the audio path...
+    std::vector<model::Id> stripsKeptLive() const;
+    bool keepsStretch() const;
+    Result<std::unique_ptr<detail::Plan>> buildPlan(const model::Session& session,
+                                                    const std::filesystem::path& projectDir,
+                                                    const std::vector<model::Id>& keepLive,
+                                                    bool keepStretch);
+    // True when an instance was replaced: the plan is to be built again.
+    bool restartChangedKeys(const detail::Plan& plan);
+    void connectMidiPorts(detail::Plan& plan);
+    void giveRings(detail::Plan& plan);  // and what the recorder takes from it
+    // A value: its rate sources could only be prepared for a seek there, which
+    // is to follow the plan.
+    Result<std::optional<double>> prepareRate(detail::Plan& plan);
+    // ...then the engine's newest, which the executors take.
+    void publishPlan(std::unique_ptr<detail::Plan> plan, const model::Session& session,
+                     std::optional<double> recoverySeek);
+    void giveMeterSlots(detail::Plan& plan);
     // The oldest plan generation an executor may still be using.
     std::uint64_t oldestInUse() const;
     // Route E stage 1: the rings of plans older than `oldest` (one reading

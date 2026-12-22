@@ -70,7 +70,6 @@ Status Engine::Impl::loadNow(const model::Session& session,
         applyPendingHolds();
         return {};
     }
-    const auto controlEpoch = shared_.xport.epoch_.load(std::memory_order_acquire);
     if (!control().rateSeekTarget_ && rateBusy()) {
         if (!control().rateDeferredFrom_) {
             control().rateDeferredFrom_ = control().latest_;  // what keeps playing meanwhile
@@ -96,6 +95,36 @@ Status Engine::Impl::loadNow(const model::Session& session,
     takeDevice(control().backend_->status());
     // Instances the compile replaces may still play in plans up to this one.
     plugins_.setGeneration(control().publishedGen_ + 1);
+    const auto build = [&, keepLive = stripsKeptLive(), keepStretch = keepsStretch()] {
+        return buildPlan(session, projectDir, keepLive, keepStretch);
+    };
+    auto built = build();
+    if (built && restartChangedKeys(**built)) built = build();
+    if (!built) return std::move(built).error();
+    std::unique_ptr<detail::Plan> plan = std::move(*built);
+    if (detail::planCheckForTests) SUPPLE_TRY(detail::planCheckForTests(plan, build, plugins_));
+    if (plan->instances.size() > kMaxInstances)
+        return Error(
+            "engine.too_many_plugins",
+            "more than " + std::to_string(kMaxInstances) + " plugin instances", {},
+            "remove unused FX or render tracks and remove their FX to reduce the number of "
+            "live plugin instances");
+    connectMidiPorts(*plan);
+    giveRings(*plan);
+    SUPPLE_TRY(detail::prepareHardwareMidi(*plan, *control().backend_,
+                                           control().midiInputsPreferences_,
+                                           control().midiOutputsPreferences_));
+    if (plan->hardwareLead) start_.hardwareMidi_->ensureHistory();
+    plan->rateBackendLatency += plan->hardwareLead;
+    plan->rateDeviceMargin += plan->hardwareLead;
+    plan->processErrors = &shared_.counters.processErrors_;
+    auto recovery = prepareRate(*plan);
+    if (!recovery) return std::move(recovery).error();
+    publishPlan(std::move(plan), session, *recovery);
+    return okStatus();
+}
+
+std::vector<model::Id> Engine::Impl::stripsKeptLive() const {
     // ADR-0014: a strip that leaves the live region (monitoring off, or auto
     // and disarmed) while the transport plays stays live until it stops. The
     // renderer could take its instance only at the render horizon, while the
@@ -103,13 +132,17 @@ Status Engine::Impl::loadNow(const model::Session& session,
     // the render-ahead time, or need a fresh instance without the plugin's
     // state and editor. The callback keeps it, unmonitored, and service()
     // reloads once the transport stands still.
-    std::vector<model::Id> keepLive;
+    std::vector<model::Id> out;
     if (start_.options_.anticipative && !control().plans_.empty() &&
         (shared_.xport.wantPlaying_.load(std::memory_order_acquire) ||
          shared_.played.reportedPlaying_.load(std::memory_order_acquire)))
         for (const detail::Node& n : control().plans_.back()->nodes)
-            if (n.live) keepLive.push_back(n.id);
-    std::sort(keepLive.begin(), keepLive.end());
+            if (n.live) out.push_back(n.id);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+bool Engine::Impl::keepsStretch() const {
     // A preserve-pitch plan compiled at exactly 1.0 reads tape (exact at
     // unity: plan_compile.cpp), right only where the rate rests at 1.0.
     // Playing on from a plan reading by stretch with 1.0 asked of it (a
@@ -118,87 +151,80 @@ Status Engine::Impl::loadNow(const model::Session& session,
     // hand on, none of its scalar edits still ahead, and no ramp, hold or
     // glide under way. The converters then carry on (configureRateTransition)
     // and the glide, its launches and later knob moves play on them; a
-    // compile at rest switches to tape. Decided once for every build below.
-    const bool keepStretch = [&] {
-        const detail::Plan* last =
-            control().plans_.empty() ? nullptr : control().plans_.back().get();
-        if (!last || !last->rateEnabled || !last->rateStretch || last->requestedScalar != 1 ||
-            !last->timelines[0]->points().empty() || control().rateSeekTarget_ ||
-            !shared_.xport.wantPlaying_.load(std::memory_order_acquire))
-            return false;
-        const auto published = readRateClock();
-        const auto& clock = published.clock;
-        const auto consumed = published.device;
-        const bool rests = published.generation == last->generation &&
-                           published.epoch == controlEpoch && consumed >= last->rateHandDevice &&
-                           clock.scalar == 1 && clock.target == 1 &&
-                           clock.rampAt >= clock.rampFrames && clock.waitFrames == 0 &&
-                           std::none_of(last->scalarHistory.begin(), last->scalarHistory.end(),
-                                        [&](const auto& edit) { return edit.device >= consumed; });
-        return !rests;
-    }();
-    auto build = [&]() -> Result<std::unique_ptr<detail::Plan>> {
-        // External sync input compiles the sync plan; anticipative engines
-        // run it all live (a callback-only engine already does), and the rate
-        // path is on when a chase can change the rate.
-        const detail::SyncOverrides overrides{control().syncScale_, start_.options_.anticipative,
-                                              control().syncConfig_.chases()};
-        auto compiled =
-            detail::compile(session, plugins_, 0.0,
-                            start_.options_.anticipative
-                                ? std::max(start_.options_.renderBlock, start_.config_.blockSize)
-                                : start_.config_.blockSize,
-                            start_.config_.sampleRate,  // the device's rate, whatever the project's
-                            &keepLive, control().recordingMasters_,
-                            control().syncConfig_.listens() ? &overrides : nullptr);
-        if (!compiled) return std::move(compiled).error();
-        auto built = std::make_unique<detail::Plan>(std::move(*compiled));
-        built->projectDir = projectDir;
-        built->media = &media_;
-        built->rateBackendLatency = control().device_.outputLatency;
-        built->rateEnabled |= shared_.rate.rateScheduling_.load(std::memory_order_acquire);
-        if (keepStretch && built->rateEnabled && built->masterPlayrate.preservePitch &&
-            built->masterPlayrate.rate == 1 && built->rateEnvelope.points.empty())
-            built->rateStretch = true;  // a glide's converters (keepStretch)
-        built->buffers = control().bufferPool_.get();
-        built->gestureHolds = true;  // ADR-0061, amended: the hand holds its lanes
-        auto sources = media_.prepareSources(session, projectDir, start_.config_.sampleRate);
-        if (!sources) return sources.error();
-        built->preparedSources = *sources;
-        SUPPLE_TRY(detail::prepare(*built, session));
-        return built;
-    };
-    auto first = build();
-    if (!first) return std::move(first).error();
-    std::unique_ptr<detail::Plan> plan = std::move(*first);
-    {
-        // A key connected or disconnected is part of a VST3's activation (its
-        // auxiliary bus) and of a CLAP plug-in's with port activation, which a
-        // processing instance cannot change: it gets a fresh one (ADR-0018).
-        // Other CLAP plug-ins hear the key or silence as is.
-        bool keyChanged = false;
-        for (const detail::Node& n : plan->nodes)
-            detail::forEachStage(n, [&](const detail::Stage& st) {
-                if (st.instance && st.instance->processing() && st.instance->sidechainChannels() &&
-                    st.instance->followsKeyActivation() &&
-                    st.instance->sidechainActive() != st.keyed) {
-                    plugins_.restart(st.fx);
-                    keyChanged = true;
-                }
-            });
-        if (keyChanged) {
-            auto again = build();
-            if (!again) return std::move(again).error();
-            plan = std::move(*again);
-        }
-    }
-    if (detail::planCheckForTests) SUPPLE_TRY(detail::planCheckForTests(plan, build, plugins_));
-    // Bridged FX on live nodes run in the callback under its bridge deadline
-    // (ADR-0081): no stage is passed through for being isolated.
-    if (std::any_of(plan->nodes.begin(), plan->nodes.end(),
+    // compile at rest switches to tape.
+    const detail::Plan* last = control().plans_.empty() ? nullptr : control().plans_.back().get();
+    if (!last || !last->rateEnabled || !last->rateStretch || last->requestedScalar != 1 ||
+        !last->timelines[0]->points().empty() || control().rateSeekTarget_ ||
+        !shared_.xport.wantPlaying_.load(std::memory_order_acquire))
+        return false;
+    const auto published = readRateClock();
+    const auto& clock = published.clock;
+    const auto consumed = published.device;
+    const bool rests = published.generation == last->generation &&
+                       published.epoch == shared_.xport.epoch_.load(std::memory_order_acquire) &&
+                       consumed >= last->rateHandDevice && clock.scalar == 1 && clock.target == 1 &&
+                       clock.rampAt >= clock.rampFrames && clock.waitFrames == 0 &&
+                       std::none_of(last->scalarHistory.begin(), last->scalarHistory.end(),
+                                    [&](const auto& edit) { return edit.device >= consumed; });
+    return !rests;
+}
+
+Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
+    const model::Session& session, const std::filesystem::path& projectDir,
+    const std::vector<model::Id>& keepLive, bool keepStretch) {
+    // External sync input compiles the sync plan; anticipative engines
+    // run it all live (a callback-only engine already does), and the rate
+    // path is on when a chase can change the rate.
+    const detail::SyncOverrides overrides{control().syncScale_, start_.options_.anticipative,
+                                          control().syncConfig_.chases()};
+    auto compiled =
+        detail::compile(session, plugins_, 0.0,
+                        start_.options_.anticipative
+                            ? std::max(start_.options_.renderBlock, start_.config_.blockSize)
+                            : start_.config_.blockSize,
+                        start_.config_.sampleRate,  // the device's rate, whatever the project's
+                        &keepLive, control().recordingMasters_,
+                        control().syncConfig_.listens() ? &overrides : nullptr);
+    if (!compiled) return std::move(compiled).error();
+    auto built = std::make_unique<detail::Plan>(std::move(*compiled));
+    built->projectDir = projectDir;
+    built->media = &media_;
+    built->rateBackendLatency = control().device_.outputLatency;
+    built->rateEnabled |= shared_.rate.rateScheduling_.load(std::memory_order_acquire);
+    if (keepStretch && built->rateEnabled && built->masterPlayrate.preservePitch &&
+        built->masterPlayrate.rate == 1 && built->rateEnvelope.points.empty())
+        built->rateStretch = true;  // a glide's converters (keepStretch)
+    built->buffers = control().bufferPool_.get();
+    built->gestureHolds = true;  // ADR-0061, amended: the hand holds its lanes
+    auto sources = media_.prepareSources(session, projectDir, start_.config_.sampleRate);
+    if (!sources) return sources.error();
+    built->preparedSources = *sources;
+    SUPPLE_TRY(detail::prepare(*built, session));
+    return built;
+}
+
+bool Engine::Impl::restartChangedKeys(const detail::Plan& plan) {
+    // A key connected or disconnected is part of a VST3's activation (its
+    // auxiliary bus) and of a CLAP plug-in's with port activation, which a
+    // processing instance cannot change: it gets a fresh one (ADR-0018).
+    // Other CLAP plug-ins hear the key or silence as is.
+    bool changed = false;
+    for (const detail::Node& n : plan.nodes)
+        detail::forEachStage(n, [&](const detail::Stage& st) {
+            if (st.instance && st.instance->processing() && st.instance->sidechainChannels() &&
+                st.instance->followsKeyActivation() && st.instance->sidechainActive() != st.keyed) {
+                plugins_.restart(st.fx);
+                changed = true;
+            }
+        });
+    return changed;
+}
+
+void Engine::Impl::connectMidiPorts(detail::Plan& plan) {
+    if (std::any_of(plan.nodes.begin(), plan.nodes.end(),
                     [](const detail::Node& n) { return n.midiIn.has_value() || n.rack; })) {
         const std::vector<std::string> ports = control().backend_->midiPorts();  // ADR-0016
-        for (detail::Node& n : plan->nodes) {
+        for (detail::Node& n : plan.nodes) {
             if (n.midiIn) n.midiIn->ports = midiPortMask(ports, n.midiIn->device);
             if (n.rack)  // Notes modules playing a device (ADR-0062)
                 for (detail::NotesFeed& feed : n.rack->notes) {
@@ -208,83 +234,77 @@ Status Engine::Impl::loadNow(const model::Session& session,
                 }
         }
     }
-    if (plan->instances.size() > kMaxInstances)
-        return Error(
-            "engine.too_many_plugins",
-            "more than " + std::to_string(kMaxInstances) + " plugin instances", {},
-            "remove unused FX or render tracks and remove their FX to reduce the number of "
-            "live plugin instances");
+}
+
+void Engine::Impl::giveRings(detail::Plan& plan) {
     if (start_.options_.anticipative) {
-        const auto quantum = plan->rateEnabled ? 64u : start_.options_.renderBlock;
+        const auto quantum = plan.rateEnabled ? 64u : start_.options_.renderBlock;
         // Every ring keeps the room start() fixed (roomFrames_) in whole
         // chunks: the render-ahead time at up to 192 kHz, the slack for short
         // chunks at lower rates (no chunk crosses a loop wrap, so a loop
         // shorter than a chunk fills a ring with chunks that short, and a
-        // ring sized to the lead at the device's rate would fill first: round
-        // 36 F1), and the horizon of a large device period. Frontier and
-        // record rings come from retired plans when their shape fits (route
-        // E stage 1), so their size costs only when one is first built.
+        // ring sized to the lead at the device's rate would fill first), and
+        // the horizon of a large device period. Frontier and record rings come
+        // from retired plans when their shape fits, so their size costs only
+        // when one is first built.
         const auto chunks = ringChunks(quantum);
         recycleRings(oldestInUse());
-        if (plan->anyLive) {
-            plan->split = true;
-            for (std::size_t i = 0; i < plan->frontier.size(); ++i)
-                plan->frontierRings.push_back(takeRing(chunks, quantum));
-        } else if (plan->rateEnabled) {
-            plan->rateOutput =
+        if (plan.anyLive) {
+            plan.split = true;
+            for (std::size_t i = 0; i < plan.frontier.size(); ++i)
+                plan.frontierRings.push_back(takeRing(chunks, quantum));
+        } else if (plan.rateEnabled) {
+            plan.rateOutput =
                 std::make_unique<detail::ChunkRing>(chunks, quantum, true, start_.deviceOutputs_);
         }
         // A recorded master the renderer runs reaches the callback through a
         // record ring (ADR-0057).
-        for (detail::RecordTap& tap : plan->recordTaps)
-            if (!plan->split || !plan->nodes[tap.node].live) {
-                tap.ring = static_cast<int>(plan->recordRings.size());
-                plan->recordRings.push_back(takeRing(chunks, quantum));
+        for (detail::RecordTap& tap : plan.recordTaps)
+            if (!plan.split || !plan.nodes[tap.node].live) {
+                tap.ring = static_cast<int>(plan.recordRings.size());
+                plan.recordRings.push_back(takeRing(chunks, quantum));
             }
     }
     // What the recorder takes for each recorded master: the node the callback
     // runs, or what it pulled from the master's record ring.
-    for (detail::RecordTap& tap : plan->recordTaps) {
+    for (detail::RecordTap& tap : plan.recordTaps) {
         const detail::Stereo& from =
-            tap.ring >= 0 ? tap.pulled : detail::recordSignal(plan->nodes[tap.node]);
-        plan->processedInputs.push_back(
-            {plan->nodes[tap.node].id, {from.l.data(), from.r.data()}, 0});
+            tap.ring >= 0 ? tap.pulled : detail::recordSignal(plan.nodes[tap.node]);
+        plan.processedInputs.push_back(
+            {plan.nodes[tap.node].id, {from.l.data(), from.r.data()}, 0});
     }
-    SUPPLE_TRY(detail::prepareHardwareMidi(*plan, *control().backend_,
-                                           control().midiInputsPreferences_,
-                                           control().midiOutputsPreferences_));
-    if (plan->hardwareLead) start_.hardwareMidi_->ensureHistory();
-    plan->rateBackendLatency += plan->hardwareLead;
-    plan->rateDeviceMargin += plan->hardwareLead;
-    std::optional<double> recoverySeek;
-    plan->processErrors = &shared_.counters.processErrors_;
-    plan->rateEpochSeekSequence = shared_.xport.seekSeq_.load(std::memory_order_relaxed) +
-                                  (control().rateSeekTarget_ ? 1 : 0);
-    if (plan->rateEnabled) {
-        if ((start_.options_.anticipative ? shared_.handoff.ratePlanRequests_.free()
-                                          : shared_.handoff.planHandoffs_.free()) == 0)
-            return Error("playrate.busy", "too many changes are waiting for the audio device", {},
-                         "let playback catch up and try again; if the device has stopped, "
-                         "restart the engine");
-        auto prepared = prepareRatePlan(*plan);
-        if (!prepared && !control().rateSeekTarget_ &&
-            (prepared.error().code == "playrate.history" ||
-             prepared.error().code == "playrate.prepare_late")) {
-            // The model edit is valid. Reuse locate's off-callback priming
-            // and publish its epoch only once the new source state is ready.
-            recoverySeek = transport().seconds;
-            control().rateSeekTarget_ =
-                double(time::samplesAt(std::max(0., *recoverySeek), start_.config_.sampleRate));
-            plan->rateEpochSeekSequence =
-                shared_.xport.seekSeq_.load(std::memory_order_relaxed) + 1;
-            prepared = prepareRatePlan(*plan);
-            control().rateSeekTarget_.reset();
-        }
-        SUPPLE_TRY(prepared);
-    }
+}
 
-    // Nothing below fails: from here the plan is the engine's newest, and what
-    // the engine says of itself (generation, latencies, warnings) is the plan's.
+Result<std::optional<double>> Engine::Impl::prepareRate(detail::Plan& plan) {
+    const auto seeks = shared_.xport.seekSeq_.load(std::memory_order_relaxed);
+    plan.rateEpochSeekSequence = seeks + (control().rateSeekTarget_ ? 1 : 0);
+    if (!plan.rateEnabled) return std::optional<double>{};
+    if ((start_.options_.anticipative ? shared_.handoff.ratePlanRequests_.free()
+                                      : shared_.handoff.planHandoffs_.free()) == 0)
+        return Error("playrate.busy", "too many changes are waiting for the audio device", {},
+                     "let playback catch up and try again; if the device has stopped, "
+                     "restart the engine");
+    auto prepared = prepareRatePlan(plan);
+    if (prepared) return std::optional<double>{};
+    if (control().rateSeekTarget_ || (prepared.error().code != "playrate.history" &&
+                                      prepared.error().code != "playrate.prepare_late"))
+        return std::move(prepared).error();
+    // The model edit is valid. Reuse locate's off-callback priming and publish
+    // its epoch only once the new source state is ready.
+    const double seconds = transport().seconds;
+    control().rateSeekTarget_ =
+        double(time::samplesAt(std::max(0., seconds), start_.config_.sampleRate));
+    plan.rateEpochSeekSequence = seeks + 1;
+    prepared = prepareRatePlan(plan);
+    control().rateSeekTarget_.reset();
+    if (!prepared) return std::move(prepared).error();
+    return std::optional<double>{seconds};
+}
+
+void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::Session& session,
+                               std::optional<double> recoverySeek) {
+    // Nothing here fails: the plan is the engine's newest, and what the engine
+    // says of itself (generation, latencies, warnings) is the plan's.
     plan->generation = ++control().publishedGen_;
     control().midiSettingsDirty_ = false;
     control().outputLatency_ = static_cast<std::uint32_t>(plan->outputLatency);
@@ -306,27 +326,7 @@ Status Engine::Impl::loadNow(const model::Session& session,
                 " outputs: set its hw_output, or start the engine with more outputs");
     control().warnings_.insert(control().warnings_.end(), control().startWarnings_.begin(),
                                control().startWarnings_.end());
-    // Metering (P5.3c): every strip of this plan gets its bank slot here, on
-    // the main thread — never while an audio side reads it — and the lists the
-    // executors iterate are built from the slots.
-    if (shared_.outputs.meters_) {
-        shared_.outputs.meters_->beginPlan();
-        for (detail::Node& node : plan->nodes) {
-            node.meterSlot = shared_.outputs.meters_->slotFor(node.id);
-            node.meterGeneration = shared_.outputs.meters_->generationFor(node.meterSlot);
-        }
-        shared_.outputs.meters_->endPlan();
-        detail::Plan& p = *plan;
-        p.meterNodes.clear();
-        p.rendererMeterNodes.clear();
-        p.liveMeterNodes.clear();
-        for (std::size_t i = 0; i < p.nodes.size(); ++i)
-            if (p.nodes[i].meterSlot != MeterBank::kNoSlot) p.meterNodes.push_back(i);
-        for (std::size_t i : p.rendererNodes)
-            if (p.nodes[i].meterSlot != MeterBank::kNoSlot) p.rendererMeterNodes.push_back(i);
-        for (std::size_t i : p.liveNodes)
-            if (p.nodes[i].meterSlot != MeterBank::kNoSlot) p.liveMeterNodes.push_back(i);
-    }
+    giveMeterSlots(*plan);
     if (plan->rateEnabled) {
         if (plan->rateSafeDevice != INT64_MIN) {
             shared_.rate.rateSafeStream_.store(
@@ -383,7 +383,27 @@ Status Engine::Impl::loadNow(const model::Session& session,
     control().plans_.push_back(std::move(plan));
     collectPlans();
     plugins_.setGeneration(control().publishedGen_ + 1);  // later replacements: after this plan
-    return okStatus();
+}
+
+void Engine::Impl::giveMeterSlots(detail::Plan& p) {
+    // Every strip gets its bank slot here, on the main thread, never while an
+    // audio side reads it; the lists the executors iterate are built from them.
+    if (!shared_.outputs.meters_) return;
+    shared_.outputs.meters_->beginPlan();
+    for (detail::Node& node : p.nodes) {
+        node.meterSlot = shared_.outputs.meters_->slotFor(node.id);
+        node.meterGeneration = shared_.outputs.meters_->generationFor(node.meterSlot);
+    }
+    shared_.outputs.meters_->endPlan();
+    p.meterNodes.clear();
+    p.rendererMeterNodes.clear();
+    p.liveMeterNodes.clear();
+    for (std::size_t i = 0; i < p.nodes.size(); ++i)
+        if (p.nodes[i].meterSlot != MeterBank::kNoSlot) p.meterNodes.push_back(i);
+    for (std::size_t i : p.rendererNodes)
+        if (p.nodes[i].meterSlot != MeterBank::kNoSlot) p.rendererMeterNodes.push_back(i);
+    for (std::size_t i : p.liveNodes)
+        if (p.nodes[i].meterSlot != MeterBank::kNoSlot) p.liveMeterNodes.push_back(i);
 }
 
 std::uint64_t Engine::Impl::oldestInUse() const {
