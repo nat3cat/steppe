@@ -4,12 +4,15 @@
 // 2026-11-20), offline and live in both executors. Split from
 // test_clip_player.cpp so each runs as its own ctest entry.
 #include <supple/test/result.h>
+#include "clip_launch.h"
 #include "clip_player_support.h"
 #include "plan_compile.h"
+#include "rack_runtime.h"
 
 using namespace supple;
 using namespace supple::engine;
 using namespace clip_player_test;
+namespace d = supple::engine::detail;
 
 TEST_CASE("a rack's Notes module follows its source track's launches, offline") {
     Project p;
@@ -45,8 +48,8 @@ TEST_CASE(
             // With the device the rack is live and tr_1 is not: in the
             // anticipative engine their launches switch on two executors.
             InstancePool pool = makePool();
-            auto plan = requireValue(detail::compile(s, pool, 0, 128));
-            for (const detail::Node& n : plan.nodes) {
+            auto plan = requireValue(d::compile(s, pool, 0, 128));
+            for (const d::Node& n : plan.nodes) {
                 if (n.rack) CHECK(n.live == device);
                 if (n.id == id("tr_1")) CHECK_FALSE(n.live);
             }
@@ -225,4 +228,44 @@ TEST_CASE(
         following.run("clip.set", R"({"clip": "cl_1", "follow": "none"})");
         CHECK(gates(following, seconds, log) != pitch);
     }
+}
+
+TEST_CASE(
+    "a launch taken back after a plan swap leaves a rack silent under its track's audio clip") {
+    // The rack's feed has players for its track's MIDI clips alone: under an
+    // audio clip it plays nothing. A MIDI clip is then launched, the plan
+    // swapped, and the launch taken back before it was heard.
+    Project p;
+    rackFollows(p, false);
+    const model::Session s = p.app->head();
+    InstancePool pool = makePool();
+    const auto made = [&] {
+        auto plan = requireValue(d::compile(s, pool, 0, 128));
+        REQUIRE(d::prepare(plan, s));
+        return plan;
+    };
+    const auto rackOf = [](d::Plan& plan) -> d::Node& {
+        return *std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                             [](const d::Node& n) { return n.rack != nullptr; });
+    };
+    d::Plan before = made(), after = made();
+    d::Node& old = rackOf(before);
+    d::NotesFeed& feed = old.rack->notes.at(0);
+    using Kind = d::LaunchState::Kind;
+    d::applyFeedLaunch(feed, Kind::Clip, id("cl_9"), 0, 0);  // an audio clip
+    REQUIRE(feed.launch.kind == Kind::Clip);
+    REQUIRE(feed.launch.player == -1);
+    d::LaunchUndo* undo = d::noteLaunchUndo(old, 0, 96000, 1);
+    REQUIRE(undo);
+    undo->undo = true;
+    d::applyFeedLaunch(feed, Kind::Clip, id("cl_1"), 96000, 4);
+    REQUIRE(feed.launch.player == 0);
+
+    d::Node& now = rackOf(after);
+    d::carryLaunch(old, now);
+    const d::LaunchState& carried = now.rack->notes.at(0).launch;
+    CHECK(carried.player == 0);
+    REQUIRE(d::takeBackLaunches(now, 1, 48000));
+    CHECK(carried.kind == Kind::Clip);  // not the arrangement, whose notes would sound
+    CHECK(carried.player == -1);
 }
