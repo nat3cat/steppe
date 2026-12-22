@@ -368,30 +368,30 @@ std::vector<double> songPhase(const std::string& body, int block, bool feedback,
 }  // namespace
 
 TEST_CASE("module source reading transport() plays as it did however host blocks split the grid") {
-    // Round 19: transport() had become the grid interval's start, so source
-    // written as the guide used to say, beats + i * perFrame, was off by up
-    // to 31 frames' worth whenever a call started off the grid.
-    const std::string old =
+    // Source written against the call's own start, beats + i * perFrame: were
+    // transport() the grid interval's start, it would be up to 31 frames off
+    // whenever a call started off the grid.
+    const std::string source =
         "        const Transport t = transport();\n"
         "        for (int i = 0; i < frames; ++i)\n"
         "            phase[0][i] = t.beats + i * t.tempo / 60.0 / sampleRate();\n";
     for (const bool interpret : {false, true}) {
         CAPTURE(interpret);
-        const auto whole = songPhase(old, 32, false, interpret);
-        const auto split = songPhase(old, 17, false, interpret);
+        const auto whole = songPhase(source, 32, false, interpret);
+        const auto split = songPhase(source, 17, false, interpret);
         REQUIRE(whole.size() == split.size());
         double worst = 0;
         for (std::size_t i = 0; i < whole.size(); ++i)
             worst = std::max(worst, std::abs(whole[i] - split[i]));
         CAPTURE(worst);
-        CHECK(worst < 1e-7);  // the last bits, as before d82c9569
+        CHECK(worst < 1e-7);  // the last bits
         CHECK(whole.front() == doctest::Approx(0.25));
     }
 }
 
 TEST_CASE("transport() reads the clock's call transport, gridTransport() its exact one") {
-    // Review round 20: the host computes transport() as it always did, which
-    // can round apart from the exact grid arithmetic in the last bit.
+    // The host computes transport() for the call, which can round apart from
+    // the exact grid arithmetic in the last bit.
     const std::string call =
         "        for (int i = 0; i < frames; ++i) phase[0][i] = transport().beats;\n";
     const std::string grid =

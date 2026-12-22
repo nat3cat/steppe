@@ -945,8 +945,7 @@ for 16 beats with notes and a −6 dB saw sent to any In. The full set runs
 self-playing patches for 352 beats, enough for a complete 80-bar score
 and eight bars beyond. Loads must have no warnings, the track must sound
 and both its sample and reconstructed peaks must leave at least 3 dB of
-headroom under these inputs. See the
-[measurements](../research/factory-rack-levels.md).
+headroom under these inputs.
 
 ### 7.2 Patch layout and labels
 
@@ -1187,9 +1186,9 @@ selected channel, or a new one).
 Each type is one MIT script in `modules/stock/<name>.cpp`, with ID
 `com.suppleaudio.rack.<name>`. Each knob and port has help. The first tag
 chooses a family in the browser. The remaining tags are searchable across
-families. [The catalogue](../../modules/README.md) links the 153 scripts,
-and the [generated reference](../../skill/generated/rack-modules.md)
-lists ports, controls and factory settings. All stock scripts must run
+families. [The catalogue](../../modules/README.md) introduces the 15
+families, and the [generated reference](../../skill/generated/rack-modules.md)
+lists every module's ports, controls and factory settings. All stock scripts must run
 both compiled into the app and from source as an editable copy. Tests
 compare the DSP, panel layout, drawing and pointer behavior.
 

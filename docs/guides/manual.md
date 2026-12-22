@@ -2261,7 +2261,7 @@ name, so a big patch stays readable. Each rack remembers where you left it.
 The browser on the left (the **Browser** button shows or hides it) has
 two views. In **Modules**, pick a family such as **Clocks & rhythm** or
 **Circuit parts**. Click a tag to narrow it down. Type a few words in any
-order, or the short key from the [module index](../../modules/README.md).
+order, or the short key from the [module reference](../../skill/generated/rack-modules.md).
 For example, `tube` brings up Triode and `saw sync` finds the VCO by
 its jacks. Double-click a module or drag it into the space. **Plugin…**
 puts any CLAP or VST3 plugin in the rack as a module. Click it to open its
