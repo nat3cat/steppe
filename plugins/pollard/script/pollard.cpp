@@ -61,6 +61,96 @@ struct Pad {
     int output = 0;  // 0 main, 1 .. 8
 };
 
+// The editor's codes: a pad's fields 0-16 (in the order Pad declares
+// them), for the selected pad; every pad's 100-102.
+constexpr int cLevel = 0;
+constexpr int cPan = 1;
+constexpr int cTune = 2;
+constexpr int cStart = 3;
+constexpr int cEnd = 4;
+constexpr int cReverse = 5;
+constexpr int cPlay = 6;
+constexpr int cAttack = 7;
+constexpr int cDecay = 8;
+constexpr int cRelease = 9;
+constexpr int cFilter = 10;
+constexpr int cCutoff = 11;
+constexpr int cResonance = 12;
+constexpr int cVelocity = 13;
+constexpr int cVary = 14;
+constexpr int cChoke = 15;
+constexpr int cOutput = 16;
+constexpr int cFirstKey = 100;
+constexpr int cOversampling = 101;
+constexpr int cOut = 102;
+
+// One pad's parameters.
+struct PadParams {
+    Param level = decibels("Level", -60, 12, 0)
+                      .defaults({0, -6, -2, -3, -4, -3, -6, -3, -8, -3, -6, -3, -3, -8, -3, -9})
+                      .help("The pad's level.");
+    Param pan = percent("Pan", 0, -100, 100).help("Where it sits, left to right.");
+    Param tune =
+        semitones("Tune", -24, 24, 0)
+            .defaults({0, 0, 0, 0, 3, -5, 0, -3, -2, -1, 0, 1, 3, 0, 5, 0})
+            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
+    Param start =
+        percent("Start", 0).help("Where in the file it starts; played backwards, where it ends.");
+    Param end =
+        percent("End", 100).help("Where it ends: the region between the two is what plays.");
+    Param reverse =
+        toggle("Reverse", false).help("Play the region backwards, from its end to its start.");
+    Param play = choice("Play", {"One-Shot", "Gated"}, 0)
+                     .keys({"one_shot", "gated"})
+                     .help(
+                         "One-Shot plays the region whatever the key does; Gated fades it "
+                         "through Release once the key is up.");
+    Param attack =
+        milliseconds("Attack", 0, 500, 0).help("How long it takes to rise at the start.");
+    Param decay = milliseconds("Decay", 5, kFull, kFull)
+                      .defaults({kFull, kFull, kFull, kFull, kFull, kFull, kFull, kFull, 40, kFull,
+                                 kFull, kFull, kFull, kFull, kFull, kFull})
+                      .help(
+                          "How long it takes to fade to silence; at its top, Full, it does not "
+                          "fade and the region plays to its end.");
+    Param release = milliseconds("Release", 1, 5000, 100)
+                        .activeWhen(play, {"gated"})
+                        .help("How long a gated pad fades once its key is up.");
+    Param filter = choice("Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
+                       .keys({"off", "lowpass", "bandpass", "highpass"})
+                       .help("A state-variable filter on the pad: low, band or high pass.");
+    Param cutoff = frequency("Cutoff", 20, 20000, 20000)
+                       .activeUnless(filter, {"off"})
+                       .help(
+                           "The filter's frequency; 20 kHz by default, which leaves a low pass "
+                           "open, so set it with a band or high pass (choosing one in the editor "
+                           "moves an unmoved cutoff to 1 kHz or 20 Hz).");
+    Param resonance = percent("Resonance", 0)
+                          .activeUnless(filter, {"off"})
+                          .help("The filter's peak at its cutoff.");
+    Param velocity = percent("Velocity", 70)
+                         .help(
+                             "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
+                             "across the range.");
+    Param vary = percent("Vary", 0).help(
+        "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 dB "
+        "of level and 1 ms further into the sound.");
+    Param choke = choice("Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
+                      .defaults({0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0})
+                      .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
+                             "group7", "group8"})
+                      .help(
+                          "Pads in a group cut each other off, and themselves: the closed hat "
+                          "stops the open one.");
+    Param output =
+        choice("Output",
+               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
+            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
+            .help(
+                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
+                "out of the main mix.");
+};
+
 struct Pollard : Instrument {
     static constexpr Info info = {
         .name = "Pollard",
@@ -76,508 +166,97 @@ struct Pollard : Instrument {
 
     // --- The pads ---------------------------------------------------------------------------
     //
-    // Pad N's file is the member padN, its parameters pN...: parameters
-    // cannot sit in an array, so each pad has its own, read into pad[] by
-    // readPads(), and the editor selects them with padParam().
+    // Pad N's file is the member padN: a group holds only parameters.
 
-    // Pad 1 sets the shared ranges, choices and help. Each repeat declares its
-    // own automation key, activity conditions and any different default.
     // Pad 1: GM's kick (key 36 from C2).
     AudioFile pad1 = audioFile("Pad 1")
                          .withKey("pad1")
                          .withDefault("factory:analog-kick.flac")
                          .help("Pad 1's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p1Level = decibels("Pad 1 Level", -60, 12, 0)
-                        .withKey("pad1.level")
-                        .in("Pad 1")
-                        .help("The pad's level.");
-    Param p1Pan = percent("Pad 1 Pan", 0, -100, 100)
-                      .withKey("pad1.pan")
-                      .in("Pad 1")
-                      .help("Where it sits, left to right.");
-    Param p1Tune =
-        semitones("Pad 1 Tune", -24, 24, 0)
-            .withKey("pad1.tune")
-            .in("Pad 1")
-            .help("Its pitch in semitones (and hundredths): the sample played faster or slower.");
-    Param p1Start = percent("Pad 1 Start", 0)
-                        .withKey("pad1.start")
-                        .in("Pad 1")
-                        .help("Where in the file it starts; played backwards, where it ends.");
-    Param p1End = percent("Pad 1 End", 100)
-                      .withKey("pad1.end")
-                      .in("Pad 1")
-                      .help("Where it ends: the region between the two is what plays.");
-    Param p1Reverse = toggle("Pad 1 Reverse", false)
-                          .withKey("pad1.reverse")
-                          .in("Pad 1")
-                          .help("Play the region backwards, from its end to its start.");
-    Param p1Play = choice("Pad 1 Play", {"One-Shot", "Gated"}, 0)
-                       .keys({"one_shot", "gated"})
-                       .withKey("pad1.play")
-                       .in("Pad 1")
-                       .help(
-                           "One-Shot plays the region whatever the key does; Gated fades it "
-                           "through Release once the key is up.");
-    Param p1Attack = milliseconds("Pad 1 Attack", 0, 500, 0)
-                         .withKey("pad1.attack")
-                         .in("Pad 1")
-                         .help("How long it takes to rise at the start.");
-    Param p1Decay = milliseconds("Pad 1 Decay", 5, kFull, kFull)
-                        .withKey("pad1.decay")
-                        .in("Pad 1")
-                        .help(
-                            "How long it takes to fade to silence; at its top, Full, it does not "
-                            "fade and the region plays to its end.");
-    Param p1Release = milliseconds("Pad 1 Release", 1, 5000, 100)
-                          .withKey("pad1.release")
-                          .in("Pad 1")
-                          .activeWhen(p1Play, {"gated"})
-                          .help("How long a gated pad fades once its key is up.");
-    Param p1Filter = choice("Pad 1 Filter", {"Off", "Low Pass", "Band Pass", "High Pass"}, 0)
-                         .keys({"off", "lowpass", "bandpass", "highpass"})
-                         .withKey("pad1.filter")
-                         .in("Pad 1")
-                         .help("A state-variable filter on the pad: low, band or high pass.");
-    Param p1Cutoff = frequency("Pad 1 Cutoff", 20, 20000, 20000)
-                         .withKey("pad1.cutoff")
-                         .in("Pad 1")
-                         .activeUnless(p1Filter, {"off"})
-                         .help(
-                             "The filter's frequency; 20 kHz by default, which leaves a low pass "
-                             "open, so set it with a band or high pass (choosing one in the editor "
-                             "moves an unmoved cutoff to 1 kHz or 20 Hz).");
-    Param p1Resonance = percent("Pad 1 Resonance", 0)
-                            .withKey("pad1.resonance")
-                            .in("Pad 1")
-                            .activeUnless(p1Filter, {"off"})
-                            .help("The filter's peak at its cutoff.");
-    Param p1Velocity = percent("Pad 1 Velocity", 70)
-                           .withKey("pad1.velocity")
-                           .in("Pad 1")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p1Vary = percent("Pad 1 Vary", 0)
-                       .withKey("pad1.vary")
-                       .in("Pad 1")
-                       .help(
-                           "Each hit a little different: at 100 %, up to 25 cents of pitch, 2.5 dB "
-                           "of level and 1 ms further into the sound.");
-    Param p1Choke = choice("Pad 1 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad1.choke")
-                        .in("Pad 1")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p1Output =
-        choice("Pad 1 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad1.output")
-            .in("Pad 1")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
-
     // Pad 2: GM's side stick (key 37 from C2).
     AudioFile pad2 = audioFile("Pad 2")
                          .withKey("pad2")
                          .withDefault("factory:analog-rim.flac")
                          .help("Pad 2's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p2Level = p1Level.repeat("Pad 2 Level", "pad2.level", "Pad 2", -6);
-    Param p2Pan = p1Pan.repeat("Pad 2 Pan", "pad2.pan", "Pad 2");
-    Param p2Tune = p1Tune.repeat("Pad 2 Tune", "pad2.tune", "Pad 2");
-    Param p2Start = p1Start.repeat("Pad 2 Start", "pad2.start", "Pad 2");
-    Param p2End = p1End.repeat("Pad 2 End", "pad2.end", "Pad 2");
-    Param p2Reverse = p1Reverse.repeat("Pad 2 Reverse", "pad2.reverse", "Pad 2");
-    Param p2Play = p1Play.repeat("Pad 2 Play", "pad2.play", "Pad 2");
-    Param p2Attack = p1Attack.repeat("Pad 2 Attack", "pad2.attack", "Pad 2");
-    Param p2Decay = p1Decay.repeat("Pad 2 Decay", "pad2.decay", "Pad 2");
-    Param p2Release =
-        p1Release.repeat("Pad 2 Release", "pad2.release", "Pad 2").activeWhen(p2Play, {"gated"});
-    Param p2Filter = p1Filter.repeat("Pad 2 Filter", "pad2.filter", "Pad 2");
-    Param p2Cutoff =
-        p1Cutoff.repeat("Pad 2 Cutoff", "pad2.cutoff", "Pad 2").activeUnless(p2Filter, {"off"});
-    Param p2Resonance = p1Resonance.repeat("Pad 2 Resonance", "pad2.resonance", "Pad 2")
-                            .activeUnless(p2Filter, {"off"});
-    Param p2Velocity = p1Velocity.repeat("Pad 2 Velocity", "pad2.velocity", "Pad 2");
-    Param p2Vary = p1Vary.repeat("Pad 2 Vary", "pad2.vary", "Pad 2");
-    Param p2Choke = p1Choke.repeat("Pad 2 Choke", "pad2.choke", "Pad 2");
-    Param p2Output = p1Output.repeat("Pad 2 Output", "pad2.output", "Pad 2");
-
     // Pad 3: GM's snare (key 38 from C2).
     AudioFile pad3 = audioFile("Pad 3")
                          .withKey("pad3")
                          .withDefault("factory:analog-snare.flac")
                          .help("Pad 3's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p3Level = p1Level.repeat("Pad 3 Level", "pad3.level", "Pad 3", -2);
-    Param p3Pan = p1Pan.repeat("Pad 3 Pan", "pad3.pan", "Pad 3");
-    Param p3Tune = p1Tune.repeat("Pad 3 Tune", "pad3.tune", "Pad 3");
-    Param p3Start = p1Start.repeat("Pad 3 Start", "pad3.start", "Pad 3");
-    Param p3End = p1End.repeat("Pad 3 End", "pad3.end", "Pad 3");
-    Param p3Reverse = p1Reverse.repeat("Pad 3 Reverse", "pad3.reverse", "Pad 3");
-    Param p3Play = p1Play.repeat("Pad 3 Play", "pad3.play", "Pad 3");
-    Param p3Attack = p1Attack.repeat("Pad 3 Attack", "pad3.attack", "Pad 3");
-    Param p3Decay = p1Decay.repeat("Pad 3 Decay", "pad3.decay", "Pad 3");
-    Param p3Release =
-        p1Release.repeat("Pad 3 Release", "pad3.release", "Pad 3").activeWhen(p3Play, {"gated"});
-    Param p3Filter = p1Filter.repeat("Pad 3 Filter", "pad3.filter", "Pad 3");
-    Param p3Cutoff =
-        p1Cutoff.repeat("Pad 3 Cutoff", "pad3.cutoff", "Pad 3").activeUnless(p3Filter, {"off"});
-    Param p3Resonance = p1Resonance.repeat("Pad 3 Resonance", "pad3.resonance", "Pad 3")
-                            .activeUnless(p3Filter, {"off"});
-    Param p3Velocity = p1Velocity.repeat("Pad 3 Velocity", "pad3.velocity", "Pad 3");
-    Param p3Vary = p1Vary.repeat("Pad 3 Vary", "pad3.vary", "Pad 3");
-    Param p3Choke = p1Choke.repeat("Pad 3 Choke", "pad3.choke", "Pad 3");
-    Param p3Output = p1Output.repeat("Pad 3 Output", "pad3.output", "Pad 3");
-
     // Pad 4: GM's clap (key 39 from C2).
     AudioFile pad4 = audioFile("Pad 4")
                          .withKey("pad4")
                          .withDefault("factory:analog-clap.flac")
                          .help("Pad 4's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p4Level = p1Level.repeat("Pad 4 Level", "pad4.level", "Pad 4", -3);
-    Param p4Pan = p1Pan.repeat("Pad 4 Pan", "pad4.pan", "Pad 4");
-    Param p4Tune = p1Tune.repeat("Pad 4 Tune", "pad4.tune", "Pad 4");
-    Param p4Start = p1Start.repeat("Pad 4 Start", "pad4.start", "Pad 4");
-    Param p4End = p1End.repeat("Pad 4 End", "pad4.end", "Pad 4");
-    Param p4Reverse = p1Reverse.repeat("Pad 4 Reverse", "pad4.reverse", "Pad 4");
-    Param p4Play = p1Play.repeat("Pad 4 Play", "pad4.play", "Pad 4");
-    Param p4Attack = p1Attack.repeat("Pad 4 Attack", "pad4.attack", "Pad 4");
-    Param p4Decay = p1Decay.repeat("Pad 4 Decay", "pad4.decay", "Pad 4");
-    Param p4Release =
-        p1Release.repeat("Pad 4 Release", "pad4.release", "Pad 4").activeWhen(p4Play, {"gated"});
-    Param p4Filter = p1Filter.repeat("Pad 4 Filter", "pad4.filter", "Pad 4");
-    Param p4Cutoff =
-        p1Cutoff.repeat("Pad 4 Cutoff", "pad4.cutoff", "Pad 4").activeUnless(p4Filter, {"off"});
-    Param p4Resonance = p1Resonance.repeat("Pad 4 Resonance", "pad4.resonance", "Pad 4")
-                            .activeUnless(p4Filter, {"off"});
-    Param p4Velocity = p1Velocity.repeat("Pad 4 Velocity", "pad4.velocity", "Pad 4");
-    Param p4Vary = p1Vary.repeat("Pad 4 Vary", "pad4.vary", "Pad 4");
-    Param p4Choke = p1Choke.repeat("Pad 4 Choke", "pad4.choke", "Pad 4");
-    Param p4Output = p1Output.repeat("Pad 4 Output", "pad4.output", "Pad 4");
-
     // Pad 5: GM's snare 2 (key 40 from C2).
     AudioFile pad5 = audioFile("Pad 5")
                          .withKey("pad5")
                          .withDefault("factory:analog-snare.flac")
                          .help("Pad 5's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p5Level = p1Level.repeat("Pad 5 Level", "pad5.level", "Pad 5", -4);
-    Param p5Pan = p1Pan.repeat("Pad 5 Pan", "pad5.pan", "Pad 5");
-    Param p5Tune = p1Tune.repeat("Pad 5 Tune", "pad5.tune", "Pad 5", 3);
-    Param p5Start = p1Start.repeat("Pad 5 Start", "pad5.start", "Pad 5");
-    Param p5End = p1End.repeat("Pad 5 End", "pad5.end", "Pad 5");
-    Param p5Reverse = p1Reverse.repeat("Pad 5 Reverse", "pad5.reverse", "Pad 5");
-    Param p5Play = p1Play.repeat("Pad 5 Play", "pad5.play", "Pad 5");
-    Param p5Attack = p1Attack.repeat("Pad 5 Attack", "pad5.attack", "Pad 5");
-    Param p5Decay = p1Decay.repeat("Pad 5 Decay", "pad5.decay", "Pad 5");
-    Param p5Release =
-        p1Release.repeat("Pad 5 Release", "pad5.release", "Pad 5").activeWhen(p5Play, {"gated"});
-    Param p5Filter = p1Filter.repeat("Pad 5 Filter", "pad5.filter", "Pad 5");
-    Param p5Cutoff =
-        p1Cutoff.repeat("Pad 5 Cutoff", "pad5.cutoff", "Pad 5").activeUnless(p5Filter, {"off"});
-    Param p5Resonance = p1Resonance.repeat("Pad 5 Resonance", "pad5.resonance", "Pad 5")
-                            .activeUnless(p5Filter, {"off"});
-    Param p5Velocity = p1Velocity.repeat("Pad 5 Velocity", "pad5.velocity", "Pad 5");
-    Param p5Vary = p1Vary.repeat("Pad 5 Vary", "pad5.vary", "Pad 5");
-    Param p5Choke = p1Choke.repeat("Pad 5 Choke", "pad5.choke", "Pad 5");
-    Param p5Output = p1Output.repeat("Pad 5 Output", "pad5.output", "Pad 5");
-
     // Pad 6: GM's low floor tom (key 41 from C2).
     AudioFile pad6 = audioFile("Pad 6")
                          .withKey("pad6")
                          .withDefault("factory:analog-tom.flac")
                          .help("Pad 6's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p6Level = p1Level.repeat("Pad 6 Level", "pad6.level", "Pad 6", -3);
-    Param p6Pan = p1Pan.repeat("Pad 6 Pan", "pad6.pan", "Pad 6");
-    Param p6Tune = p1Tune.repeat("Pad 6 Tune", "pad6.tune", "Pad 6", -5);
-    Param p6Start = p1Start.repeat("Pad 6 Start", "pad6.start", "Pad 6");
-    Param p6End = p1End.repeat("Pad 6 End", "pad6.end", "Pad 6");
-    Param p6Reverse = p1Reverse.repeat("Pad 6 Reverse", "pad6.reverse", "Pad 6");
-    Param p6Play = p1Play.repeat("Pad 6 Play", "pad6.play", "Pad 6");
-    Param p6Attack = p1Attack.repeat("Pad 6 Attack", "pad6.attack", "Pad 6");
-    Param p6Decay = p1Decay.repeat("Pad 6 Decay", "pad6.decay", "Pad 6");
-    Param p6Release =
-        p1Release.repeat("Pad 6 Release", "pad6.release", "Pad 6").activeWhen(p6Play, {"gated"});
-    Param p6Filter = p1Filter.repeat("Pad 6 Filter", "pad6.filter", "Pad 6");
-    Param p6Cutoff =
-        p1Cutoff.repeat("Pad 6 Cutoff", "pad6.cutoff", "Pad 6").activeUnless(p6Filter, {"off"});
-    Param p6Resonance = p1Resonance.repeat("Pad 6 Resonance", "pad6.resonance", "Pad 6")
-                            .activeUnless(p6Filter, {"off"});
-    Param p6Velocity = p1Velocity.repeat("Pad 6 Velocity", "pad6.velocity", "Pad 6");
-    Param p6Vary = p1Vary.repeat("Pad 6 Vary", "pad6.vary", "Pad 6");
-    Param p6Choke = p1Choke.repeat("Pad 6 Choke", "pad6.choke", "Pad 6");
-    Param p6Output = p1Output.repeat("Pad 6 Output", "pad6.output", "Pad 6");
-
     // Pad 7: GM's closed hat (key 42 from C2).
     AudioFile pad7 = audioFile("Pad 7")
                          .withKey("pad7")
                          .withDefault("factory:analog-hat.flac")
                          .help("Pad 7's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p7Level = p1Level.repeat("Pad 7 Level", "pad7.level", "Pad 7", -6);
-    Param p7Pan = p1Pan.repeat("Pad 7 Pan", "pad7.pan", "Pad 7");
-    Param p7Tune = p1Tune.repeat("Pad 7 Tune", "pad7.tune", "Pad 7");
-    Param p7Start = p1Start.repeat("Pad 7 Start", "pad7.start", "Pad 7");
-    Param p7End = p1End.repeat("Pad 7 End", "pad7.end", "Pad 7");
-    Param p7Reverse = p1Reverse.repeat("Pad 7 Reverse", "pad7.reverse", "Pad 7");
-    Param p7Play = p1Play.repeat("Pad 7 Play", "pad7.play", "Pad 7");
-    Param p7Attack = p1Attack.repeat("Pad 7 Attack", "pad7.attack", "Pad 7");
-    Param p7Decay = p1Decay.repeat("Pad 7 Decay", "pad7.decay", "Pad 7");
-    Param p7Release =
-        p1Release.repeat("Pad 7 Release", "pad7.release", "Pad 7").activeWhen(p7Play, {"gated"});
-    Param p7Filter = p1Filter.repeat("Pad 7 Filter", "pad7.filter", "Pad 7");
-    Param p7Cutoff =
-        p1Cutoff.repeat("Pad 7 Cutoff", "pad7.cutoff", "Pad 7").activeUnless(p7Filter, {"off"});
-    Param p7Resonance = p1Resonance.repeat("Pad 7 Resonance", "pad7.resonance", "Pad 7")
-                            .activeUnless(p7Filter, {"off"});
-    Param p7Velocity = p1Velocity.repeat("Pad 7 Velocity", "pad7.velocity", "Pad 7");
-    Param p7Vary = p1Vary.repeat("Pad 7 Vary", "pad7.vary", "Pad 7");
-    Param p7Choke = p1Choke.repeat("Pad 7 Choke", "pad7.choke", "Pad 7", 1);
-    Param p7Output = p1Output.repeat("Pad 7 Output", "pad7.output", "Pad 7");
-
     // Pad 8: GM's high floor tom (key 43 from C2).
     AudioFile pad8 = audioFile("Pad 8")
                          .withKey("pad8")
                          .withDefault("factory:analog-tom.flac")
                          .help("Pad 8's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p8Level = p1Level.repeat("Pad 8 Level", "pad8.level", "Pad 8", -3);
-    Param p8Pan = p1Pan.repeat("Pad 8 Pan", "pad8.pan", "Pad 8");
-    Param p8Tune = p1Tune.repeat("Pad 8 Tune", "pad8.tune", "Pad 8", -3);
-    Param p8Start = p1Start.repeat("Pad 8 Start", "pad8.start", "Pad 8");
-    Param p8End = p1End.repeat("Pad 8 End", "pad8.end", "Pad 8");
-    Param p8Reverse = p1Reverse.repeat("Pad 8 Reverse", "pad8.reverse", "Pad 8");
-    Param p8Play = p1Play.repeat("Pad 8 Play", "pad8.play", "Pad 8");
-    Param p8Attack = p1Attack.repeat("Pad 8 Attack", "pad8.attack", "Pad 8");
-    Param p8Decay = p1Decay.repeat("Pad 8 Decay", "pad8.decay", "Pad 8");
-    Param p8Release =
-        p1Release.repeat("Pad 8 Release", "pad8.release", "Pad 8").activeWhen(p8Play, {"gated"});
-    Param p8Filter = p1Filter.repeat("Pad 8 Filter", "pad8.filter", "Pad 8");
-    Param p8Cutoff =
-        p1Cutoff.repeat("Pad 8 Cutoff", "pad8.cutoff", "Pad 8").activeUnless(p8Filter, {"off"});
-    Param p8Resonance = p1Resonance.repeat("Pad 8 Resonance", "pad8.resonance", "Pad 8")
-                            .activeUnless(p8Filter, {"off"});
-    Param p8Velocity = p1Velocity.repeat("Pad 8 Velocity", "pad8.velocity", "Pad 8");
-    Param p8Vary = p1Vary.repeat("Pad 8 Vary", "pad8.vary", "Pad 8");
-    Param p8Choke = p1Choke.repeat("Pad 8 Choke", "pad8.choke", "Pad 8");
-    Param p8Output = p1Output.repeat("Pad 8 Output", "pad8.output", "Pad 8");
-
     // Pad 9: GM's pedal hat (key 44 from C2).
     AudioFile pad9 = audioFile("Pad 9")
                          .withKey("pad9")
                          .withDefault("factory:analog-hat.flac")
                          .help("Pad 9's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p9Level = p1Level.repeat("Pad 9 Level", "pad9.level", "Pad 9", -8);
-    Param p9Pan = p1Pan.repeat("Pad 9 Pan", "pad9.pan", "Pad 9");
-    Param p9Tune = p1Tune.repeat("Pad 9 Tune", "pad9.tune", "Pad 9", -2);
-    Param p9Start = p1Start.repeat("Pad 9 Start", "pad9.start", "Pad 9");
-    Param p9End = p1End.repeat("Pad 9 End", "pad9.end", "Pad 9");
-    Param p9Reverse = p1Reverse.repeat("Pad 9 Reverse", "pad9.reverse", "Pad 9");
-    Param p9Play = p1Play.repeat("Pad 9 Play", "pad9.play", "Pad 9");
-    Param p9Attack = p1Attack.repeat("Pad 9 Attack", "pad9.attack", "Pad 9");
-    Param p9Decay = p1Decay.repeat("Pad 9 Decay", "pad9.decay", "Pad 9", 40);
-    Param p9Release =
-        p1Release.repeat("Pad 9 Release", "pad9.release", "Pad 9").activeWhen(p9Play, {"gated"});
-    Param p9Filter = p1Filter.repeat("Pad 9 Filter", "pad9.filter", "Pad 9");
-    Param p9Cutoff =
-        p1Cutoff.repeat("Pad 9 Cutoff", "pad9.cutoff", "Pad 9").activeUnless(p9Filter, {"off"});
-    Param p9Resonance = p1Resonance.repeat("Pad 9 Resonance", "pad9.resonance", "Pad 9")
-                            .activeUnless(p9Filter, {"off"});
-    Param p9Velocity = p1Velocity.repeat("Pad 9 Velocity", "pad9.velocity", "Pad 9");
-    Param p9Vary = p1Vary.repeat("Pad 9 Vary", "pad9.vary", "Pad 9");
-    Param p9Choke = p1Choke.repeat("Pad 9 Choke", "pad9.choke", "Pad 9", 1);
-    Param p9Output = p1Output.repeat("Pad 9 Output", "pad9.output", "Pad 9");
-
     // Pad 10: GM's low tom (key 45 from C2).
     AudioFile pad10 =
         audioFile("Pad 10")
             .withKey("pad10")
             .withDefault("factory:analog-tom.flac")
             .help("Pad 10's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p10Level = p1Level.repeat("Pad 10 Level", "pad10.level", "Pad 10", -3);
-    Param p10Pan = p1Pan.repeat("Pad 10 Pan", "pad10.pan", "Pad 10");
-    Param p10Tune = p1Tune.repeat("Pad 10 Tune", "pad10.tune", "Pad 10", -1);
-    Param p10Start = p1Start.repeat("Pad 10 Start", "pad10.start", "Pad 10");
-    Param p10End = p1End.repeat("Pad 10 End", "pad10.end", "Pad 10");
-    Param p10Reverse = p1Reverse.repeat("Pad 10 Reverse", "pad10.reverse", "Pad 10");
-    Param p10Play = p1Play.repeat("Pad 10 Play", "pad10.play", "Pad 10");
-    Param p10Attack = p1Attack.repeat("Pad 10 Attack", "pad10.attack", "Pad 10");
-    Param p10Decay = p1Decay.repeat("Pad 10 Decay", "pad10.decay", "Pad 10");
-    Param p10Release = p1Release.repeat("Pad 10 Release", "pad10.release", "Pad 10")
-                           .activeWhen(p10Play, {"gated"});
-    Param p10Filter = p1Filter.repeat("Pad 10 Filter", "pad10.filter", "Pad 10");
-    Param p10Cutoff =
-        p1Cutoff.repeat("Pad 10 Cutoff", "pad10.cutoff", "Pad 10").activeUnless(p10Filter, {"off"});
-    Param p10Resonance = p1Resonance.repeat("Pad 10 Resonance", "pad10.resonance", "Pad 10")
-                             .activeUnless(p10Filter, {"off"});
-    Param p10Velocity = p1Velocity.repeat("Pad 10 Velocity", "pad10.velocity", "Pad 10");
-    Param p10Vary = p1Vary.repeat("Pad 10 Vary", "pad10.vary", "Pad 10");
-    Param p10Choke = p1Choke.repeat("Pad 10 Choke", "pad10.choke", "Pad 10");
-    Param p10Output = p1Output.repeat("Pad 10 Output", "pad10.output", "Pad 10");
-
     // Pad 11: GM's open hat (key 46 from C2).
     AudioFile pad11 =
         audioFile("Pad 11")
             .withKey("pad11")
             .withDefault("factory:analog-open-hat.flac")
             .help("Pad 11's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p11Level = p1Level.repeat("Pad 11 Level", "pad11.level", "Pad 11", -6);
-    Param p11Pan = p1Pan.repeat("Pad 11 Pan", "pad11.pan", "Pad 11");
-    Param p11Tune = p1Tune.repeat("Pad 11 Tune", "pad11.tune", "Pad 11");
-    Param p11Start = p1Start.repeat("Pad 11 Start", "pad11.start", "Pad 11");
-    Param p11End = p1End.repeat("Pad 11 End", "pad11.end", "Pad 11");
-    Param p11Reverse = p1Reverse.repeat("Pad 11 Reverse", "pad11.reverse", "Pad 11");
-    Param p11Play = p1Play.repeat("Pad 11 Play", "pad11.play", "Pad 11");
-    Param p11Attack = p1Attack.repeat("Pad 11 Attack", "pad11.attack", "Pad 11");
-    Param p11Decay = p1Decay.repeat("Pad 11 Decay", "pad11.decay", "Pad 11");
-    Param p11Release = p1Release.repeat("Pad 11 Release", "pad11.release", "Pad 11")
-                           .activeWhen(p11Play, {"gated"});
-    Param p11Filter = p1Filter.repeat("Pad 11 Filter", "pad11.filter", "Pad 11");
-    Param p11Cutoff =
-        p1Cutoff.repeat("Pad 11 Cutoff", "pad11.cutoff", "Pad 11").activeUnless(p11Filter, {"off"});
-    Param p11Resonance = p1Resonance.repeat("Pad 11 Resonance", "pad11.resonance", "Pad 11")
-                             .activeUnless(p11Filter, {"off"});
-    Param p11Velocity = p1Velocity.repeat("Pad 11 Velocity", "pad11.velocity", "Pad 11");
-    Param p11Vary = p1Vary.repeat("Pad 11 Vary", "pad11.vary", "Pad 11");
-    Param p11Choke = p1Choke.repeat("Pad 11 Choke", "pad11.choke", "Pad 11", 1);
-    Param p11Output = p1Output.repeat("Pad 11 Output", "pad11.output", "Pad 11");
-
     // Pad 12: GM's low-mid tom (key 47 from C2).
     AudioFile pad12 =
         audioFile("Pad 12")
             .withKey("pad12")
             .withDefault("factory:analog-tom.flac")
             .help("Pad 12's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p12Level = p1Level.repeat("Pad 12 Level", "pad12.level", "Pad 12", -3);
-    Param p12Pan = p1Pan.repeat("Pad 12 Pan", "pad12.pan", "Pad 12");
-    Param p12Tune = p1Tune.repeat("Pad 12 Tune", "pad12.tune", "Pad 12", 1);
-    Param p12Start = p1Start.repeat("Pad 12 Start", "pad12.start", "Pad 12");
-    Param p12End = p1End.repeat("Pad 12 End", "pad12.end", "Pad 12");
-    Param p12Reverse = p1Reverse.repeat("Pad 12 Reverse", "pad12.reverse", "Pad 12");
-    Param p12Play = p1Play.repeat("Pad 12 Play", "pad12.play", "Pad 12");
-    Param p12Attack = p1Attack.repeat("Pad 12 Attack", "pad12.attack", "Pad 12");
-    Param p12Decay = p1Decay.repeat("Pad 12 Decay", "pad12.decay", "Pad 12");
-    Param p12Release = p1Release.repeat("Pad 12 Release", "pad12.release", "Pad 12")
-                           .activeWhen(p12Play, {"gated"});
-    Param p12Filter = p1Filter.repeat("Pad 12 Filter", "pad12.filter", "Pad 12");
-    Param p12Cutoff =
-        p1Cutoff.repeat("Pad 12 Cutoff", "pad12.cutoff", "Pad 12").activeUnless(p12Filter, {"off"});
-    Param p12Resonance = p1Resonance.repeat("Pad 12 Resonance", "pad12.resonance", "Pad 12")
-                             .activeUnless(p12Filter, {"off"});
-    Param p12Velocity = p1Velocity.repeat("Pad 12 Velocity", "pad12.velocity", "Pad 12");
-    Param p12Vary = p1Vary.repeat("Pad 12 Vary", "pad12.vary", "Pad 12");
-    Param p12Choke = p1Choke.repeat("Pad 12 Choke", "pad12.choke", "Pad 12");
-    Param p12Output = p1Output.repeat("Pad 12 Output", "pad12.output", "Pad 12");
-
     // Pad 13: GM's high-mid tom (key 48 from C2).
     AudioFile pad13 =
         audioFile("Pad 13")
             .withKey("pad13")
             .withDefault("factory:analog-tom.flac")
             .help("Pad 13's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p13Level = p1Level.repeat("Pad 13 Level", "pad13.level", "Pad 13", -3);
-    Param p13Pan = p1Pan.repeat("Pad 13 Pan", "pad13.pan", "Pad 13");
-    Param p13Tune = p1Tune.repeat("Pad 13 Tune", "pad13.tune", "Pad 13", 3);
-    Param p13Start = p1Start.repeat("Pad 13 Start", "pad13.start", "Pad 13");
-    Param p13End = p1End.repeat("Pad 13 End", "pad13.end", "Pad 13");
-    Param p13Reverse = p1Reverse.repeat("Pad 13 Reverse", "pad13.reverse", "Pad 13");
-    Param p13Play = p1Play.repeat("Pad 13 Play", "pad13.play", "Pad 13");
-    Param p13Attack = p1Attack.repeat("Pad 13 Attack", "pad13.attack", "Pad 13");
-    Param p13Decay = p1Decay.repeat("Pad 13 Decay", "pad13.decay", "Pad 13");
-    Param p13Release = p1Release.repeat("Pad 13 Release", "pad13.release", "Pad 13")
-                           .activeWhen(p13Play, {"gated"});
-    Param p13Filter = p1Filter.repeat("Pad 13 Filter", "pad13.filter", "Pad 13");
-    Param p13Cutoff =
-        p1Cutoff.repeat("Pad 13 Cutoff", "pad13.cutoff", "Pad 13").activeUnless(p13Filter, {"off"});
-    Param p13Resonance = p1Resonance.repeat("Pad 13 Resonance", "pad13.resonance", "Pad 13")
-                             .activeUnless(p13Filter, {"off"});
-    Param p13Velocity = p1Velocity.repeat("Pad 13 Velocity", "pad13.velocity", "Pad 13");
-    Param p13Vary = p1Vary.repeat("Pad 13 Vary", "pad13.vary", "Pad 13");
-    Param p13Choke = p1Choke.repeat("Pad 13 Choke", "pad13.choke", "Pad 13");
-    Param p13Output = p1Output.repeat("Pad 13 Output", "pad13.output", "Pad 13");
-
     // Pad 14: GM's crash (key 49 from C2).
     AudioFile pad14 =
         audioFile("Pad 14")
             .withKey("pad14")
             .withDefault("factory:analog-cymbal.flac")
             .help("Pad 14's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p14Level = p1Level.repeat("Pad 14 Level", "pad14.level", "Pad 14", -8);
-    Param p14Pan = p1Pan.repeat("Pad 14 Pan", "pad14.pan", "Pad 14");
-    Param p14Tune = p1Tune.repeat("Pad 14 Tune", "pad14.tune", "Pad 14");
-    Param p14Start = p1Start.repeat("Pad 14 Start", "pad14.start", "Pad 14");
-    Param p14End = p1End.repeat("Pad 14 End", "pad14.end", "Pad 14");
-    Param p14Reverse = p1Reverse.repeat("Pad 14 Reverse", "pad14.reverse", "Pad 14");
-    Param p14Play = p1Play.repeat("Pad 14 Play", "pad14.play", "Pad 14");
-    Param p14Attack = p1Attack.repeat("Pad 14 Attack", "pad14.attack", "Pad 14");
-    Param p14Decay = p1Decay.repeat("Pad 14 Decay", "pad14.decay", "Pad 14");
-    Param p14Release = p1Release.repeat("Pad 14 Release", "pad14.release", "Pad 14")
-                           .activeWhen(p14Play, {"gated"});
-    Param p14Filter = p1Filter.repeat("Pad 14 Filter", "pad14.filter", "Pad 14");
-    Param p14Cutoff =
-        p1Cutoff.repeat("Pad 14 Cutoff", "pad14.cutoff", "Pad 14").activeUnless(p14Filter, {"off"});
-    Param p14Resonance = p1Resonance.repeat("Pad 14 Resonance", "pad14.resonance", "Pad 14")
-                             .activeUnless(p14Filter, {"off"});
-    Param p14Velocity = p1Velocity.repeat("Pad 14 Velocity", "pad14.velocity", "Pad 14");
-    Param p14Vary = p1Vary.repeat("Pad 14 Vary", "pad14.vary", "Pad 14");
-    Param p14Choke = p1Choke.repeat("Pad 14 Choke", "pad14.choke", "Pad 14");
-    Param p14Output = p1Output.repeat("Pad 14 Output", "pad14.output", "Pad 14");
-
     // Pad 15: GM's high tom (key 50 from C2).
     AudioFile pad15 =
         audioFile("Pad 15")
             .withKey("pad15")
             .withDefault("factory:analog-tom.flac")
             .help("Pad 15's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p15Level = p1Level.repeat("Pad 15 Level", "pad15.level", "Pad 15", -3);
-    Param p15Pan = p1Pan.repeat("Pad 15 Pan", "pad15.pan", "Pad 15");
-    Param p15Tune = p1Tune.repeat("Pad 15 Tune", "pad15.tune", "Pad 15", 5);
-    Param p15Start = p1Start.repeat("Pad 15 Start", "pad15.start", "Pad 15");
-    Param p15End = p1End.repeat("Pad 15 End", "pad15.end", "Pad 15");
-    Param p15Reverse = p1Reverse.repeat("Pad 15 Reverse", "pad15.reverse", "Pad 15");
-    Param p15Play = p1Play.repeat("Pad 15 Play", "pad15.play", "Pad 15");
-    Param p15Attack = p1Attack.repeat("Pad 15 Attack", "pad15.attack", "Pad 15");
-    Param p15Decay = p1Decay.repeat("Pad 15 Decay", "pad15.decay", "Pad 15");
-    Param p15Release = p1Release.repeat("Pad 15 Release", "pad15.release", "Pad 15")
-                           .activeWhen(p15Play, {"gated"});
-    Param p15Filter = p1Filter.repeat("Pad 15 Filter", "pad15.filter", "Pad 15");
-    Param p15Cutoff =
-        p1Cutoff.repeat("Pad 15 Cutoff", "pad15.cutoff", "Pad 15").activeUnless(p15Filter, {"off"});
-    Param p15Resonance = p1Resonance.repeat("Pad 15 Resonance", "pad15.resonance", "Pad 15")
-                             .activeUnless(p15Filter, {"off"});
-    Param p15Velocity = p1Velocity.repeat("Pad 15 Velocity", "pad15.velocity", "Pad 15");
-    Param p15Vary = p1Vary.repeat("Pad 15 Vary", "pad15.vary", "Pad 15");
-    Param p15Choke = p1Choke.repeat("Pad 15 Choke", "pad15.choke", "Pad 15");
-    Param p15Output = p1Output.repeat("Pad 15 Output", "pad15.output", "Pad 15");
-
     // Pad 16: GM's ride (key 51 from C2).
     AudioFile pad16 =
         audioFile("Pad 16")
             .withKey("pad16")
             .withDefault("factory:fm-ride.flac")
             .help("Pad 16's sound: a WAV, AIFF or FLAC of your own, or a factory hit.");
-    Param p16Level = p1Level.repeat("Pad 16 Level", "pad16.level", "Pad 16", -9);
-    Param p16Pan = p1Pan.repeat("Pad 16 Pan", "pad16.pan", "Pad 16");
-    Param p16Tune = p1Tune.repeat("Pad 16 Tune", "pad16.tune", "Pad 16");
-    Param p16Start = p1Start.repeat("Pad 16 Start", "pad16.start", "Pad 16");
-    Param p16End = p1End.repeat("Pad 16 End", "pad16.end", "Pad 16");
-    Param p16Reverse = p1Reverse.repeat("Pad 16 Reverse", "pad16.reverse", "Pad 16");
-    Param p16Play = p1Play.repeat("Pad 16 Play", "pad16.play", "Pad 16");
-    Param p16Attack = p1Attack.repeat("Pad 16 Attack", "pad16.attack", "Pad 16");
-    Param p16Decay = p1Decay.repeat("Pad 16 Decay", "pad16.decay", "Pad 16");
-    Param p16Release = p1Release.repeat("Pad 16 Release", "pad16.release", "Pad 16")
-                           .activeWhen(p16Play, {"gated"});
-    Param p16Filter = p1Filter.repeat("Pad 16 Filter", "pad16.filter", "Pad 16");
-    Param p16Cutoff =
-        p1Cutoff.repeat("Pad 16 Cutoff", "pad16.cutoff", "Pad 16").activeUnless(p16Filter, {"off"});
-    Param p16Resonance = p1Resonance.repeat("Pad 16 Resonance", "pad16.resonance", "Pad 16")
-                             .activeUnless(p16Filter, {"off"});
-    Param p16Velocity = p1Velocity.repeat("Pad 16 Velocity", "pad16.velocity", "Pad 16");
-    Param p16Vary = p1Vary.repeat("Pad 16 Vary", "pad16.vary", "Pad 16");
-    Param p16Choke = p1Choke.repeat("Pad 16 Choke", "pad16.choke", "Pad 16");
-    Param p16Output = p1Output.repeat("Pad 16 Output", "pad16.output", "Pad 16");
+
+    Group<PadParams, kPads> pads = group("Pad");
 
     // --- Every pad's ------------------------------------------------------------------------
 
@@ -677,70 +356,27 @@ struct Pollard : Instrument {
 
     // Every pad's settings into pad[].
     void readPads() {
-        readPad(0, p1Level, p1Pan, p1Tune, p1Start, p1End, p1Reverse, p1Play, p1Attack, p1Decay,
-                p1Release, p1Filter, p1Cutoff, p1Resonance, p1Velocity, p1Vary, p1Choke, p1Output);
-        readPad(1, p2Level, p2Pan, p2Tune, p2Start, p2End, p2Reverse, p2Play, p2Attack, p2Decay,
-                p2Release, p2Filter, p2Cutoff, p2Resonance, p2Velocity, p2Vary, p2Choke, p2Output);
-        readPad(2, p3Level, p3Pan, p3Tune, p3Start, p3End, p3Reverse, p3Play, p3Attack, p3Decay,
-                p3Release, p3Filter, p3Cutoff, p3Resonance, p3Velocity, p3Vary, p3Choke, p3Output);
-        readPad(3, p4Level, p4Pan, p4Tune, p4Start, p4End, p4Reverse, p4Play, p4Attack, p4Decay,
-                p4Release, p4Filter, p4Cutoff, p4Resonance, p4Velocity, p4Vary, p4Choke, p4Output);
-        readPad(4, p5Level, p5Pan, p5Tune, p5Start, p5End, p5Reverse, p5Play, p5Attack, p5Decay,
-                p5Release, p5Filter, p5Cutoff, p5Resonance, p5Velocity, p5Vary, p5Choke, p5Output);
-        readPad(5, p6Level, p6Pan, p6Tune, p6Start, p6End, p6Reverse, p6Play, p6Attack, p6Decay,
-                p6Release, p6Filter, p6Cutoff, p6Resonance, p6Velocity, p6Vary, p6Choke, p6Output);
-        readPad(6, p7Level, p7Pan, p7Tune, p7Start, p7End, p7Reverse, p7Play, p7Attack, p7Decay,
-                p7Release, p7Filter, p7Cutoff, p7Resonance, p7Velocity, p7Vary, p7Choke, p7Output);
-        readPad(7, p8Level, p8Pan, p8Tune, p8Start, p8End, p8Reverse, p8Play, p8Attack, p8Decay,
-                p8Release, p8Filter, p8Cutoff, p8Resonance, p8Velocity, p8Vary, p8Choke, p8Output);
-        readPad(8, p9Level, p9Pan, p9Tune, p9Start, p9End, p9Reverse, p9Play, p9Attack, p9Decay,
-                p9Release, p9Filter, p9Cutoff, p9Resonance, p9Velocity, p9Vary, p9Choke, p9Output);
-        readPad(9, p10Level, p10Pan, p10Tune, p10Start, p10End, p10Reverse, p10Play, p10Attack,
-                p10Decay, p10Release, p10Filter, p10Cutoff, p10Resonance, p10Velocity, p10Vary,
-                p10Choke, p10Output);
-        readPad(10, p11Level, p11Pan, p11Tune, p11Start, p11End, p11Reverse, p11Play, p11Attack,
-                p11Decay, p11Release, p11Filter, p11Cutoff, p11Resonance, p11Velocity, p11Vary,
-                p11Choke, p11Output);
-        readPad(11, p12Level, p12Pan, p12Tune, p12Start, p12End, p12Reverse, p12Play, p12Attack,
-                p12Decay, p12Release, p12Filter, p12Cutoff, p12Resonance, p12Velocity, p12Vary,
-                p12Choke, p12Output);
-        readPad(12, p13Level, p13Pan, p13Tune, p13Start, p13End, p13Reverse, p13Play, p13Attack,
-                p13Decay, p13Release, p13Filter, p13Cutoff, p13Resonance, p13Velocity, p13Vary,
-                p13Choke, p13Output);
-        readPad(13, p14Level, p14Pan, p14Tune, p14Start, p14End, p14Reverse, p14Play, p14Attack,
-                p14Decay, p14Release, p14Filter, p14Cutoff, p14Resonance, p14Velocity, p14Vary,
-                p14Choke, p14Output);
-        readPad(14, p15Level, p15Pan, p15Tune, p15Start, p15End, p15Reverse, p15Play, p15Attack,
-                p15Decay, p15Release, p15Filter, p15Cutoff, p15Resonance, p15Velocity, p15Vary,
-                p15Choke, p15Output);
-        readPad(15, p16Level, p16Pan, p16Tune, p16Start, p16End, p16Reverse, p16Play, p16Attack,
-                p16Decay, p16Release, p16Filter, p16Cutoff, p16Resonance, p16Velocity, p16Vary,
-                p16Choke, p16Output);
-    }
-
-    void readPad(int p, const Param& level, const Param& pan, const Param& tune, const Param& start,
-                 const Param& end, const Param& reverse, const Param& play, const Param& attack,
-                 const Param& decay, const Param& release, const Param& filter, const Param& cutoff,
-                 const Param& resonance, const Param& velocity, const Param& vary,
-                 const Param& choke, const Param& out) {
-        Pad& d = pad[p];
-        d.level = level.value();
-        d.pan = pan.value();
-        d.tune = tune.value();
-        d.start = start.value();
-        d.end = end.value();
-        d.reverse = reverse.on();
-        d.play = play.index();
-        d.attack = attack.value();
-        d.decay = decay.value();
-        d.release = release.value();
-        d.filter = filter.index();
-        d.cutoff = cutoff.value();
-        d.resonance = resonance.value();
-        d.velocity = velocity.value();
-        d.vary = vary.value();
-        d.choke = choke.index();
-        d.output = out.index();
+        for (int p = 0; p < kPads; ++p) {
+            const PadParams& from = pads[p];
+            Pad& d = pad[p];
+            d.level = from.level.value();
+            d.pan = from.pan.value();
+            d.tune = from.tune.value();
+            d.start = from.start.value();
+            d.end = from.end.value();
+            d.reverse = from.reverse.on();
+            d.play = from.play.index();
+            d.attack = from.attack.value();
+            d.decay = from.decay.value();
+            d.release = from.release.value();
+            d.filter = from.filter.index();
+            d.cutoff = from.cutoff.value();
+            d.resonance = from.resonance.value();
+            d.velocity = from.velocity.value();
+            d.vary = from.vary.value();
+            d.choke = from.choke.index();
+            d.output = from.output.index();
+        }
     }
 
     // --- The files --------------------------------------------------------------------------
@@ -1241,29 +877,6 @@ struct Pollard : Instrument {
     static constexpr int kSand = 0xDDBA80;      // the filter
     static constexpr int kSeaGlass = 0x8FB3AC;  // choke and outputs
 
-    // The editor's codes: a pad's fields 0-16 (in the order Pad declares
-    // them), for the selected pad; every pad's 100-102.
-    static constexpr int cLevel = 0;
-    static constexpr int cPan = 1;
-    static constexpr int cTune = 2;
-    static constexpr int cStart = 3;
-    static constexpr int cEnd = 4;
-    static constexpr int cReverse = 5;
-    static constexpr int cPlay = 6;
-    static constexpr int cAttack = 7;
-    static constexpr int cDecay = 8;
-    static constexpr int cRelease = 9;
-    static constexpr int cFilter = 10;
-    static constexpr int cCutoff = 11;
-    static constexpr int cResonance = 12;
-    static constexpr int cVelocity = 13;
-    static constexpr int cVary = 14;
-    static constexpr int cChoke = 15;
-    static constexpr int cOutput = 16;
-    static constexpr int cFirstKey = 100;
-    static constexpr int cOversampling = 101;
-    static constexpr int cOut = 102;
-
     int selected = 0;
     double hoverX = -1.0, hoverY = -1.0;
     int dragging = 0;  // 1 a dial, 2 a flag, 3 a pad played
@@ -1300,95 +913,24 @@ struct Pollard : Instrument {
 
     // --- parameters by code -------------------------------------------------------------------
 
-    const Param& padField(int what, const Param& level, const Param& pan, const Param& tune,
-                          const Param& start, const Param& end, const Param& reverse,
-                          const Param& play, const Param& attack, const Param& decay,
-                          const Param& release, const Param& filter, const Param& cutoff,
-                          const Param& resonance, const Param& velocity, const Param& vary,
-                          const Param& choke, const Param& out) const {
-        if (what == cLevel) return level;
-        if (what == cPan) return pan;
-        if (what == cTune) return tune;
-        if (what == cStart) return start;
-        if (what == cEnd) return end;
-        if (what == cReverse) return reverse;
-        if (what == cPlay) return play;
-        if (what == cAttack) return attack;
-        if (what == cDecay) return decay;
-        if (what == cRelease) return release;
-        if (what == cFilter) return filter;
-        if (what == cCutoff) return cutoff;
-        if (what == cResonance) return resonance;
-        if (what == cVelocity) return velocity;
-        if (what == cVary) return vary;
-        if (what == cChoke) return choke;
-        return out;
-    }
-
     const Param& padParam(int p, int what) const {
-        if (p == 0)
-            return padField(what, p1Level, p1Pan, p1Tune, p1Start, p1End, p1Reverse, p1Play,
-                            p1Attack, p1Decay, p1Release, p1Filter, p1Cutoff, p1Resonance,
-                            p1Velocity, p1Vary, p1Choke, p1Output);
-        if (p == 1)
-            return padField(what, p2Level, p2Pan, p2Tune, p2Start, p2End, p2Reverse, p2Play,
-                            p2Attack, p2Decay, p2Release, p2Filter, p2Cutoff, p2Resonance,
-                            p2Velocity, p2Vary, p2Choke, p2Output);
-        if (p == 2)
-            return padField(what, p3Level, p3Pan, p3Tune, p3Start, p3End, p3Reverse, p3Play,
-                            p3Attack, p3Decay, p3Release, p3Filter, p3Cutoff, p3Resonance,
-                            p3Velocity, p3Vary, p3Choke, p3Output);
-        if (p == 3)
-            return padField(what, p4Level, p4Pan, p4Tune, p4Start, p4End, p4Reverse, p4Play,
-                            p4Attack, p4Decay, p4Release, p4Filter, p4Cutoff, p4Resonance,
-                            p4Velocity, p4Vary, p4Choke, p4Output);
-        if (p == 4)
-            return padField(what, p5Level, p5Pan, p5Tune, p5Start, p5End, p5Reverse, p5Play,
-                            p5Attack, p5Decay, p5Release, p5Filter, p5Cutoff, p5Resonance,
-                            p5Velocity, p5Vary, p5Choke, p5Output);
-        if (p == 5)
-            return padField(what, p6Level, p6Pan, p6Tune, p6Start, p6End, p6Reverse, p6Play,
-                            p6Attack, p6Decay, p6Release, p6Filter, p6Cutoff, p6Resonance,
-                            p6Velocity, p6Vary, p6Choke, p6Output);
-        if (p == 6)
-            return padField(what, p7Level, p7Pan, p7Tune, p7Start, p7End, p7Reverse, p7Play,
-                            p7Attack, p7Decay, p7Release, p7Filter, p7Cutoff, p7Resonance,
-                            p7Velocity, p7Vary, p7Choke, p7Output);
-        if (p == 7)
-            return padField(what, p8Level, p8Pan, p8Tune, p8Start, p8End, p8Reverse, p8Play,
-                            p8Attack, p8Decay, p8Release, p8Filter, p8Cutoff, p8Resonance,
-                            p8Velocity, p8Vary, p8Choke, p8Output);
-        if (p == 8)
-            return padField(what, p9Level, p9Pan, p9Tune, p9Start, p9End, p9Reverse, p9Play,
-                            p9Attack, p9Decay, p9Release, p9Filter, p9Cutoff, p9Resonance,
-                            p9Velocity, p9Vary, p9Choke, p9Output);
-        if (p == 9)
-            return padField(what, p10Level, p10Pan, p10Tune, p10Start, p10End, p10Reverse, p10Play,
-                            p10Attack, p10Decay, p10Release, p10Filter, p10Cutoff, p10Resonance,
-                            p10Velocity, p10Vary, p10Choke, p10Output);
-        if (p == 10)
-            return padField(what, p11Level, p11Pan, p11Tune, p11Start, p11End, p11Reverse, p11Play,
-                            p11Attack, p11Decay, p11Release, p11Filter, p11Cutoff, p11Resonance,
-                            p11Velocity, p11Vary, p11Choke, p11Output);
-        if (p == 11)
-            return padField(what, p12Level, p12Pan, p12Tune, p12Start, p12End, p12Reverse, p12Play,
-                            p12Attack, p12Decay, p12Release, p12Filter, p12Cutoff, p12Resonance,
-                            p12Velocity, p12Vary, p12Choke, p12Output);
-        if (p == 12)
-            return padField(what, p13Level, p13Pan, p13Tune, p13Start, p13End, p13Reverse, p13Play,
-                            p13Attack, p13Decay, p13Release, p13Filter, p13Cutoff, p13Resonance,
-                            p13Velocity, p13Vary, p13Choke, p13Output);
-        if (p == 13)
-            return padField(what, p14Level, p14Pan, p14Tune, p14Start, p14End, p14Reverse, p14Play,
-                            p14Attack, p14Decay, p14Release, p14Filter, p14Cutoff, p14Resonance,
-                            p14Velocity, p14Vary, p14Choke, p14Output);
-        if (p == 14)
-            return padField(what, p15Level, p15Pan, p15Tune, p15Start, p15End, p15Reverse, p15Play,
-                            p15Attack, p15Decay, p15Release, p15Filter, p15Cutoff, p15Resonance,
-                            p15Velocity, p15Vary, p15Choke, p15Output);
-        return padField(what, p16Level, p16Pan, p16Tune, p16Start, p16End, p16Reverse, p16Play,
-                        p16Attack, p16Decay, p16Release, p16Filter, p16Cutoff, p16Resonance,
-                        p16Velocity, p16Vary, p16Choke, p16Output);
+        if (what == cLevel) return pads[p].level;
+        if (what == cPan) return pads[p].pan;
+        if (what == cTune) return pads[p].tune;
+        if (what == cStart) return pads[p].start;
+        if (what == cEnd) return pads[p].end;
+        if (what == cReverse) return pads[p].reverse;
+        if (what == cPlay) return pads[p].play;
+        if (what == cAttack) return pads[p].attack;
+        if (what == cDecay) return pads[p].decay;
+        if (what == cRelease) return pads[p].release;
+        if (what == cFilter) return pads[p].filter;
+        if (what == cCutoff) return pads[p].cutoff;
+        if (what == cResonance) return pads[p].resonance;
+        if (what == cVelocity) return pads[p].velocity;
+        if (what == cVary) return pads[p].vary;
+        if (what == cChoke) return pads[p].choke;
+        return pads[p].output;
     }
 
     const Param& editorParam(int code) const {
@@ -1958,88 +1500,88 @@ struct Pollard : Instrument {
         p.add("Analog Kit");
         p.add("Boom Kit")
             .file(pad1, "factory:analog-boom.flac")
-            .set(p3Tune, -2)
-            .set(p4Level, -2)
-            .set(p7Decay, 35)
-            .set(p6Tune, -9)
-            .set(p8Tune, -7)
-            .set(p10Tune, -5)
-            .set(p12Tune, -3)
-            .set(p13Tune, -1)
-            .set(p15Tune, 1)
-            .set(p6Decay, 300)
-            .set(p8Decay, 300)
-            .set(p10Decay, 300)
-            .set(p12Decay, 300)
-            .set(p13Decay, 300)
-            .set(p15Decay, 300);
+            .set(pads[2].tune, -2)
+            .set(pads[3].level, -2)
+            .set(pads[6].decay, 35)
+            .set(pads[5].tune, -9)
+            .set(pads[7].tune, -7)
+            .set(pads[9].tune, -5)
+            .set(pads[11].tune, -3)
+            .set(pads[12].tune, -1)
+            .set(pads[14].tune, 1)
+            .set(pads[5].decay, 300)
+            .set(pads[7].decay, 300)
+            .set(pads[9].decay, 300)
+            .set(pads[11].decay, 300)
+            .set(pads[12].decay, 300)
+            .set(pads[14].decay, 300);
         p.add("Dusty Kit")
-            .set(p1Filter, "lowpass")
-            .set(p2Filter, "lowpass")
-            .set(p3Filter, "lowpass")
-            .set(p4Filter, "lowpass")
-            .set(p5Filter, "lowpass")
-            .set(p6Filter, "lowpass")
-            .set(p7Filter, "lowpass")
-            .set(p8Filter, "lowpass")
-            .set(p9Filter, "lowpass")
-            .set(p10Filter, "lowpass")
-            .set(p11Filter, "lowpass")
-            .set(p12Filter, "lowpass")
-            .set(p13Filter, "lowpass")
-            .set(p14Filter, "lowpass")
-            .set(p15Filter, "lowpass")
-            .set(p16Filter, "lowpass")
-            .set(p1Cutoff, 4500)
-            .set(p2Cutoff, 4500)
-            .set(p3Cutoff, 4500)
-            .set(p4Cutoff, 4500)
-            .set(p5Cutoff, 4500)
-            .set(p6Cutoff, 4500)
-            .set(p7Cutoff, 7000)
-            .set(p8Cutoff, 4500)
-            .set(p9Cutoff, 7000)
-            .set(p10Cutoff, 4500)
-            .set(p11Cutoff, 7000)
-            .set(p12Cutoff, 4500)
-            .set(p13Cutoff, 4500)
-            .set(p14Cutoff, 7000)
-            .set(p15Cutoff, 4500)
-            .set(p16Cutoff, 7000)
-            .set(p1Resonance, 15)
-            .set(p2Resonance, 15)
-            .set(p3Resonance, 15)
-            .set(p4Resonance, 15)
-            .set(p5Resonance, 15)
-            .set(p6Resonance, 15)
-            .set(p7Resonance, 15)
-            .set(p8Resonance, 15)
-            .set(p9Resonance, 15)
-            .set(p10Resonance, 15)
-            .set(p11Resonance, 15)
-            .set(p12Resonance, 15)
-            .set(p13Resonance, 15)
-            .set(p14Resonance, 15)
-            .set(p15Resonance, 15)
-            .set(p16Resonance, 15)
-            .set(p1Vary, 35)
-            .set(p2Vary, 35)
-            .set(p3Vary, 35)
-            .set(p4Vary, 35)
-            .set(p5Vary, 35)
-            .set(p6Vary, 35)
-            .set(p7Vary, 35)
-            .set(p8Vary, 35)
-            .set(p9Vary, 35)
-            .set(p10Vary, 35)
-            .set(p11Vary, 35)
-            .set(p12Vary, 35)
-            .set(p13Vary, 35)
-            .set(p14Vary, 35)
-            .set(p15Vary, 35)
-            .set(p16Vary, 35)
-            .set(p1Tune, -2)
-            .set(p3Tune, -1);
+            .set(pads[0].filter, "lowpass")
+            .set(pads[1].filter, "lowpass")
+            .set(pads[2].filter, "lowpass")
+            .set(pads[3].filter, "lowpass")
+            .set(pads[4].filter, "lowpass")
+            .set(pads[5].filter, "lowpass")
+            .set(pads[6].filter, "lowpass")
+            .set(pads[7].filter, "lowpass")
+            .set(pads[8].filter, "lowpass")
+            .set(pads[9].filter, "lowpass")
+            .set(pads[10].filter, "lowpass")
+            .set(pads[11].filter, "lowpass")
+            .set(pads[12].filter, "lowpass")
+            .set(pads[13].filter, "lowpass")
+            .set(pads[14].filter, "lowpass")
+            .set(pads[15].filter, "lowpass")
+            .set(pads[0].cutoff, 4500)
+            .set(pads[1].cutoff, 4500)
+            .set(pads[2].cutoff, 4500)
+            .set(pads[3].cutoff, 4500)
+            .set(pads[4].cutoff, 4500)
+            .set(pads[5].cutoff, 4500)
+            .set(pads[6].cutoff, 7000)
+            .set(pads[7].cutoff, 4500)
+            .set(pads[8].cutoff, 7000)
+            .set(pads[9].cutoff, 4500)
+            .set(pads[10].cutoff, 7000)
+            .set(pads[11].cutoff, 4500)
+            .set(pads[12].cutoff, 4500)
+            .set(pads[13].cutoff, 7000)
+            .set(pads[14].cutoff, 4500)
+            .set(pads[15].cutoff, 7000)
+            .set(pads[0].resonance, 15)
+            .set(pads[1].resonance, 15)
+            .set(pads[2].resonance, 15)
+            .set(pads[3].resonance, 15)
+            .set(pads[4].resonance, 15)
+            .set(pads[5].resonance, 15)
+            .set(pads[6].resonance, 15)
+            .set(pads[7].resonance, 15)
+            .set(pads[8].resonance, 15)
+            .set(pads[9].resonance, 15)
+            .set(pads[10].resonance, 15)
+            .set(pads[11].resonance, 15)
+            .set(pads[12].resonance, 15)
+            .set(pads[13].resonance, 15)
+            .set(pads[14].resonance, 15)
+            .set(pads[15].resonance, 15)
+            .set(pads[0].vary, 35)
+            .set(pads[1].vary, 35)
+            .set(pads[2].vary, 35)
+            .set(pads[3].vary, 35)
+            .set(pads[4].vary, 35)
+            .set(pads[5].vary, 35)
+            .set(pads[6].vary, 35)
+            .set(pads[7].vary, 35)
+            .set(pads[8].vary, 35)
+            .set(pads[9].vary, 35)
+            .set(pads[10].vary, 35)
+            .set(pads[11].vary, 35)
+            .set(pads[12].vary, 35)
+            .set(pads[13].vary, 35)
+            .set(pads[14].vary, 35)
+            .set(pads[15].vary, 35)
+            .set(pads[0].tune, -2)
+            .set(pads[2].tune, -1);
         p.add("FM Kit")
             .file(pad1, "factory:fm-kick.flac")
             .file(pad2, "factory:fm-zap.flac")
@@ -2054,7 +1596,7 @@ struct Pollard : Instrument {
             .file(pad12, "factory:fm-tom.flac")
             .file(pad13, "factory:fm-tom.flac")
             .file(pad15, "factory:fm-tom.flac")
-            .set(p2Level, -6);
+            .set(pads[1].level, -6);
         p.add("Hand Percussion")
             .file(pad1, "factory:hand-conga.flac")
             .file(pad2, "factory:hand-conga.flac")
@@ -2072,68 +1614,68 @@ struct Pollard : Instrument {
             .file(pad14, "factory:hand-bongo.flac")
             .file(pad15, "factory:hand-clave.flac")
             .file(pad16, "factory:analog-cowbell.flac")
-            .set(p1Tune, -5)
-            .set(p2Tune, 0)
-            .set(p3Tune, 4)
-            .set(p4Tune, -3)
-            .set(p5Tune, 2)
-            .set(p6Tune, 0)
-            .set(p8Tune, -5)
-            .set(p10Tune, 2)
-            .set(p12Tune, 0)
-            .set(p13Tune, 7)
-            .set(p14Tune, 7)
-            .set(p15Tune, -5)
-            .set(p16Tune, -5)
-            .set(p1Level, -2)
-            .set(p2Level, -2)
-            .set(p3Level, -2)
-            .set(p5Level, -1)
-            .set(p6Level, -4)
-            .set(p7Level, -6)
-            .set(p9Level, -6)
-            .set(p11Level, -6)
-            .set(p12Level, -6)
-            .set(p16Level, -8)
-            .set(p13Decay, 120)
-            .set(p9Decay, kFull)
-            .set(p7Choke, "off")
-            .set(p9Choke, "off")
-            .set(p11Choke, "off")
-            .set(p7Vary, 40)
-            .set(p9Vary, 40)
-            .set(p11Vary, 30)
-            .set(p1Pan, -20)
-            .set(p2Pan, -10)
-            .set(p3Pan, 0)
-            .set(p4Pan, 20)
-            .set(p5Pan, 30)
-            .set(p6Pan, -30)
-            .set(p8Pan, 25)
-            .set(p10Pan, -25)
-            .set(p12Pan, 15);
+            .set(pads[0].tune, -5)
+            .set(pads[1].tune, 0)
+            .set(pads[2].tune, 4)
+            .set(pads[3].tune, -3)
+            .set(pads[4].tune, 2)
+            .set(pads[5].tune, 0)
+            .set(pads[7].tune, -5)
+            .set(pads[9].tune, 2)
+            .set(pads[11].tune, 0)
+            .set(pads[12].tune, 7)
+            .set(pads[13].tune, 7)
+            .set(pads[14].tune, -5)
+            .set(pads[15].tune, -5)
+            .set(pads[0].level, -2)
+            .set(pads[1].level, -2)
+            .set(pads[2].level, -2)
+            .set(pads[4].level, -1)
+            .set(pads[5].level, -4)
+            .set(pads[6].level, -6)
+            .set(pads[8].level, -6)
+            .set(pads[10].level, -6)
+            .set(pads[11].level, -6)
+            .set(pads[15].level, -8)
+            .set(pads[12].decay, 120)
+            .set(pads[8].decay, kFull)
+            .set(pads[6].choke, "off")
+            .set(pads[8].choke, "off")
+            .set(pads[10].choke, "off")
+            .set(pads[6].vary, 40)
+            .set(pads[8].vary, 40)
+            .set(pads[10].vary, 30)
+            .set(pads[0].pan, -20)
+            .set(pads[1].pan, -10)
+            .set(pads[2].pan, 0)
+            .set(pads[3].pan, 20)
+            .set(pads[4].pan, 30)
+            .set(pads[5].pan, -30)
+            .set(pads[7].pan, 25)
+            .set(pads[9].pan, -25)
+            .set(pads[11].pan, 15);
         p.add("Reverse Kit")
-            .set(p5Reverse, true)
-            .set(p11Reverse, true)
-            .set(p14Reverse, true)
-            .set(p14Play, "gated")
-            .set(p14Release, 200);
+            .set(pads[4].reverse, true)
+            .set(pads[10].reverse, true)
+            .set(pads[13].reverse, true)
+            .set(pads[13].play, "gated")
+            .set(pads[13].release, 200);
         p.add("Multi-Out Kit")
-            .set(p1Output, "out1")
-            .set(p3Output, "out2")
-            .set(p5Output, "out2")
-            .set(p7Output, "out3")
-            .set(p9Output, "out3")
-            .set(p11Output, "out3")
-            .set(p6Output, "out4")
-            .set(p8Output, "out4")
-            .set(p10Output, "out4")
-            .set(p12Output, "out4")
-            .set(p13Output, "out4")
-            .set(p15Output, "out4")
-            .set(p14Output, "out5")
-            .set(p16Output, "out5")
-            .set(p2Output, "out6")
-            .set(p4Output, "out6");
+            .set(pads[0].output, "out1")
+            .set(pads[2].output, "out2")
+            .set(pads[4].output, "out2")
+            .set(pads[6].output, "out3")
+            .set(pads[8].output, "out3")
+            .set(pads[10].output, "out3")
+            .set(pads[5].output, "out4")
+            .set(pads[7].output, "out4")
+            .set(pads[9].output, "out4")
+            .set(pads[11].output, "out4")
+            .set(pads[12].output, "out4")
+            .set(pads[14].output, "out4")
+            .set(pads[13].output, "out5")
+            .set(pads[15].output, "out5")
+            .set(pads[1].output, "out6")
+            .set(pads[3].output, "out6");
     }
 };
