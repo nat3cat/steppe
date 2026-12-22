@@ -880,7 +880,7 @@ struct Bracken : Effect {
         hitHold = roundToInt(0.12 * rate);
         trailLength = max(1, roundToInt(4.0 * rate / kTrail));
         // A restart prepares an instance that has played: start it afresh.
-        routeNow = routing.index();
+        routeNow = wantedRoute();
         routeGain = 1.0;
         frozenW = 0.0;
         backW = 0.0;
@@ -921,6 +921,9 @@ struct Bracken : Effect {
         retune(lowCut.value(), highCut.value(), age.value());
     }
 
+    // A mono instance has only the mono route.
+    int wantedRoute() const { return channels() < 2 ? 2 : routing.index(); }
+
     void snapWeights() {
         const int m = medium.index();
         cleanW = m == 0 ? 1.0 : 0.0;
@@ -930,7 +933,7 @@ struct Bracken : Effect {
         highW = highCut < 19500.0 ? 1.0 : 0.0;
         frozenW = freeze.on() ? 1.0 : 0.0;
         backW = reverse.on() ? 1.0 : 0.0;
-        routeNow = routing.index();
+        routeNow = wantedRoute();
         routeGain = 1.0;
     }
 
@@ -1034,7 +1037,7 @@ struct Bracken : Effect {
     // few frequencies, the last slice reversed, and the diffusers' ring.
     void reportTail() {
         tailAt = baseSeconds;
-        const int route = channels() < 2 ? 2 : routing.index();
+        const int route = wantedRoute();
         const int loops = route == 0 ? 2 : 1;
         decaySeconds = 0.0;
         double longest = 0.0;
@@ -1107,7 +1110,7 @@ struct Bracken : Effect {
         if (baseSeconds != tailAt) reportTail();
         const bool bend = timeChanges.index() == 0;
         const bool frozenNow = freeze.on();
-        const int routeWant = chans < 2 ? 2 : routing.index();
+        const int routeWant = wantedRoute();
         const int m = medium.index();
         for (int i = 0; i < io.frames; ++i) {
             // The times each half is heading for.
