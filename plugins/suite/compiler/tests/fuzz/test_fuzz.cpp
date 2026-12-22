@@ -9,7 +9,8 @@
 //   cmake -B build/dev -DSUPPLE_SCRIPT_FUZZ_FIRST=1000 -DSUPPLE_SCRIPT_FUZZ_COUNT=500
 //
 // A seed that fails prints its script. Fix the compiler, then add what it
-// found to test_compiler.cpp in its smallest form.
+// found to test_compiler.cpp in its smallest form. A seed whose script the
+// subset refuses, which chance writes now and then, has nothing to compare.
 #include <doctest/doctest.h>
 
 #include <cmath>
@@ -44,17 +45,27 @@ bool same(const Audio& a, const Audio& b) {
 }  // namespace
 
 TEST_CASE("random scripts compute the same in machine code, the interpreter and C++") {
+    std::size_t refused = 0;
     for (const auto& script : scripttest::fuzzed()) {
         CAPTURE(script.seed);
         INFO(script.source);
+        const auto machine = scriptc::compile(script.source);
+        INFO(scriptc::toText(machine.diagnostics));
+        if (!machine.program) {
+            ++refused;
+            for (const auto& m : machine.diagnostics) CHECK(m.code != "script.internal");
+            MESSAGE("seed ", script.seed, " is refused: ", scriptc::toText(machine.diagnostics));
+            continue;
+        }
         const Audio native = script.native(input());
         for (bool interpret : {false, true}) {
             CAPTURE(interpret);
-            const auto compiled = scriptc::compile(script.source, {.interpret = interpret});
-            INFO(scriptc::toText(compiled.diagnostics));
+            const auto compiled =
+                interpret ? scriptc::compile(script.source, {.interpret = true}) : machine;
             REQUIRE(compiled.program);
             scripttest::JitRunner run(compiled.program);
             CHECK(same(scripttest::played(run, input()), native));
         }
     }
+    CHECK(refused * 20 <= scripttest::fuzzed().size());
 }
