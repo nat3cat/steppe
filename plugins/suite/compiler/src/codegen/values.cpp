@@ -185,6 +185,10 @@ MIR_op_t Codegen::value(Expr* e) {
                 place(done);
                 return reg(r);
             }
+            if (op == Op::Comma) {
+                discard(bin->left);
+                return settled(bin->right);
+            }
             // Sema has refused operands whose effects could interfere, so
             // evaluating left then right is what any C++ order would give.
             MIR_op_t a = value(bin->left);
@@ -250,6 +254,16 @@ void Codegen::discard(Expr* e) {
             place(otherwise);
             discard(c->otherwise);
             place(done);
+            return;
+        }
+        case ExprKind::Binary: {
+            auto* bin = static_cast<BinaryExpr*>(e);
+            if (bin->op != Op::Comma) {
+                value(e);
+                return;
+            }
+            discard(bin->left);
+            discard(bin->right);
             return;
         }
         case ExprKind::Cast: {

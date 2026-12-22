@@ -279,8 +279,8 @@ void Sema::sequencingIn(Expr* e) {
             auto* b = static_cast<BinaryExpr*>(e);
             sequencingIn(b->left);
             sequencingIn(b->right);
-            // &&, || and the shifts are sequenced left to right.
-            if (b->op == Op::And || b->op == Op::Or || isShift(b->op)) return;
+            // &&, ||, the comma and the shifts are sequenced left to right.
+            if (b->op == Op::And || b->op == Op::Or || b->op == Op::Comma || isShift(b->op)) return;
             if (conflict(effectsOf(b->left), effectsOf(b->right))) report(b->loc);
             return;
         }

@@ -98,7 +98,7 @@ void Codegen::statement(Stmt* s) {
             if (f->cond) emit(MIR_BF, label(done), value(f->cond));
             loopBody(f->body, done, next);
             place(next);
-            for (Expr* step : f->steps) discard(step);
+            if (f->step) discard(f->step);
             budgetCheck(f->loc.line);
             emit(MIR_JMP, label(top));
             place(done);

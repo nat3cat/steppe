@@ -753,8 +753,9 @@ std::optional<Constant> Sema::evaluate(Expr* e) {
     }
     if (e->kind == ExprKind::Name) {
         auto* n = static_cast<NameExpr*>(e);
-        if (const auto* names = n->path.size() == 2 ? builtinEnum(n->path[0]) : nullptr) {
-            const std::string& type = n->path[0];
+        const std::string& type = n->path[0];
+        const bool own = findStruct(type) || findEnum(type);
+        if (const auto* names = n->path.size() == 2 && !own ? builtinEnum(type) : nullptr) {
             const auto at = std::find(names->begin(), names->end(), n->path[1]);
             if (at == names->end()) {
                 std::string all;

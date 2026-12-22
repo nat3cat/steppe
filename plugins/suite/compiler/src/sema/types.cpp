@@ -94,10 +94,29 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
     std::vector<std::string> path = spec->path;
     while (path.size() > 1 && (path[0] == "supple" || path[0] == "script"))
         path.erase(path.begin());
-    const std::string& first = path.empty() ? std::string() : path[0];
+    const std::string first = path.empty() ? std::string() : path[0];
     if (spec->unsupported) return nullptr;
+    // A name the script declares is the script's, whatever the runtime calls
+    // by it; supple::script:: in front asks for the runtime's.
+    const bool runtimes = path.size() != spec->path.size();
+    StructDecl* ownStruct = runtimes ? nullptr : findStruct(first);
+    EnumDecl* ownEnum = runtimes || ownStruct ? nullptr : findEnum(first);
+    if ((ownStruct || ownEnum) && !(spec->typeArgs.empty() && spec->valueArgs.empty())) {
+        error(spec->loc, "script.unsupported.template",
+              "'" + first + "' is this script's own type here, not the runtime's template",
+              "give your " + std::string(ownStruct ? "struct" : "enum") +
+                  " another name to use the runtime's " + first);
+        return nullptr;
+    }
     if (path.size() == 1) {
-        if (first == "const char*")
+        if (ownStruct) {
+            declaredBefore(ownStruct, spec->loc);
+            layout(ownStruct);
+            t = ownStruct->type;
+        } else if (ownEnum) {
+            declaredBefore(ownEnum, spec->loc);
+            t = ownEnum->type;
+        } else if (first == "const char*")
             t = b_.stringType();
         else if (first == "Params" || first == "Inputs" || first == "Outputs") {
             if (!spec->typeArgs.empty() || spec->valueArgs.size() != 1) {
@@ -120,7 +139,7 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
                                                              : "Output")
                                       ->type;
             t = arrayType(element, static_cast<int>(n), first);
-        } else if (first == "Group" && !findStruct(first)) {
+        } else if (first == "Group") {
             t = groupType(spec);
             if (!t) return nullptr;
         } else if (first == "Shared") {
@@ -250,13 +269,6 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
                 t = first == "ScratchBuffer" ? b_.cls("ScratchBuffer<double>")->type
                                              : bufferType(element);
             }
-        } else if (StructDecl* s = findStruct(first)) {
-            declaredBefore(s, spec->loc);
-            layout(s);
-            t = s->type;
-        } else if (EnumDecl* e = findEnum(first)) {
-            declaredBefore(e, spec->loc);
-            t = e->type;
         } else if (const BuiltinClass* c = b_.cls(first)) {
             t = c->type;
         } else if (const Type* named = b_.enumNamed(first)) {
@@ -264,12 +276,9 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
         }
     } else if (path.size() >= 2) {
         // Outer::Inner, Oscillator::Shape.
-        if (const BuiltinClass* c = b_.cls(first); c && path.size() == 2) {
-            auto it = c->nestedTypes.find(path[1]);
-            if (it != c->nestedTypes.end()) t = it->second;
-        } else if (StructDecl* s = findStruct(first)) {
-            declaredBefore(s, spec->loc);
-            StructDecl* cur = s;
+        if (ownStruct) {
+            declaredBefore(ownStruct, spec->loc);
+            StructDecl* cur = ownStruct;
             for (size_t i = 1; i < path.size() && cur; ++i) {
                 StructDecl* inner = nullptr;
                 for (StructDecl* n : cur->nested)
@@ -286,6 +295,10 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
                     if (e->name == path[i] && i + 1 == path.size()) t = e->type;
                 break;
             }
+        } else if (const BuiltinClass* c = ownEnum ? nullptr : b_.cls(first);
+                   c && path.size() == 2) {
+            auto it = c->nestedTypes.find(path[1]);
+            if (it != c->nestedTypes.end()) t = it->second;
         }
     }
     if (!t) {

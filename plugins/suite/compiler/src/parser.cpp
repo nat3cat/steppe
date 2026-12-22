@@ -22,16 +22,6 @@ namespace supple::scriptc {
 
 namespace {
 
-// The runtime's types, as a script names them: its classes and top-level
-// enums (from the registry), and the names it gives no class of its own.
-bool isRuntimeType(const std::string& name) {
-    static const std::set<std::string> others = {
-        "Array",  "Buffer",     "Shared",     "SharedArray", "ScratchBuffer",
-        "Effect", "Instrument", "NoteEffect", "Unit",        "Curve"};
-    const Builtins& b = Builtins::get();
-    return others.count(name) || name == "Params" || name == "Group" || name == "Inputs" ||
-           name == "Outputs" || b.cls(name) || b.enumNamed(name);
-}
 const std::set<std::string>& runtimeTemplates() {
     static const std::set<std::string> names = {"Array",         "Buffer",  "Shared",
                                                 "SharedArray",   "Params",  "Inputs",
@@ -276,6 +266,7 @@ class Parser {
                 Parser sampler(tokens, unit_, diags_);
                 sampler.run();
                 types_.merge(sampler.types_);
+                values_.merge(sampler.values_);
                 return nullptr;
             }
             return d;
@@ -324,7 +315,7 @@ class Parser {
         if (t.kind == Tok::Ident) {
             // std::array, std::vector and friends: a type, refused later.
             if (t.text == "std" && peek(at + 1).punct("::")) return isStdType(peek(at + 2).text);
-            if (types_.count(t.text) || isRuntimeType(t.text)) {
+            if (namesType(t.text)) {
                 // A qualified name that ends in a value is an expression:
                 // Oscillator::Shape::Saw.
                 size_t k = at;
@@ -338,8 +329,14 @@ class Parser {
         }
         return false;
     }
+    // The script's own types, and the runtime's where no function or constant
+    // of the script has taken the name.
+    bool namesType(const std::string& name) const {
+        return types_.count(name) ||
+               (Builtins::get().typeNames().count(name) && !values_.count(name));
+    }
     bool isTypeLike(const std::string& name) const {
-        return types_.count(name) || isRuntimeType(name) || runtimeNestedTypes().count(name);
+        return namesType(name) || runtimeNestedTypes().count(name);
     }
     // A template argument that is a type: a type keyword or a type's name.
     bool startsTypeArgument() const {
@@ -706,6 +703,7 @@ class Parser {
             return nullptr;
         }
         const Token& nameTok = advance();
+        if (!owner) values_.insert(nameTok.text);
         if (atPunct("::")) {
             error(nameTok.loc, "script.unsupported.out_of_line",
                   "member functions are defined inside their struct",
@@ -747,6 +745,7 @@ class Parser {
                 break;
             }
             const Token& next = advance();
+            if (!owner) values_.insert(next.text);
             name = next.text;
             nameLoc = next.loc;
         }
@@ -1095,27 +1094,10 @@ class Parser {
         }
         if (!atPunct(";")) f->cond = expression();
         expect(";");
-        if (!atPunct(")")) splitCommas(expression(), f->steps);
+        if (!atPunct(")")) f->step = expression();
         expect(")");
         f->body = statement();
         return f;
-    }
-
-    // The operands of i++, j-- in order. Only a for's step may use the comma
-    // operator, so Sema refuses each one that is left in the tree.
-    static void splitCommas(Expr* e, std::vector<Expr*>& out) {
-        std::vector<Expr*> rest{e};
-        while (!rest.empty()) {
-            Expr* next = rest.back();
-            rest.pop_back();
-            auto* b = next->kind == ExprKind::Binary ? static_cast<BinaryExpr*>(next) : nullptr;
-            if (b && b->op == Op::Comma) {
-                rest.push_back(b->right);
-                rest.push_back(b->left);
-            } else {
-                out.push_back(next);
-            }
-        }
     }
 
     // --- expressions -----------------------------------------------------------------
@@ -1280,8 +1262,7 @@ class Parser {
         size_t k = 1;
         const Token& first = peek(k);
         if (!(isTypeKeyword(first) || first.keyword("const") ||
-              (first.kind == Tok::Ident &&
-               (types_.count(first.text) || isRuntimeType(first.text)))))
+              (first.kind == Tok::Ident && namesType(first.text))))
             return false;
         if (first.text == "auto") return false;
         // Walk the type: names, ::, template args, const, &, *.
@@ -1476,7 +1457,7 @@ class Parser {
             if (atPunct("<")) skipTemplateArgs();
             return n;
         }
-        if (atPunct("<") && runtimeTemplates().count(n->path[0])) {
+        if (atPunct("<") && runtimeTemplates().count(n->path[0]) && namesType(n->path[0])) {
             // Array<float, 4>(...) as a value.
             auto* tn = unit_.expr<TypeNameExpr>(n->loc);
             tn->spec = unit_.spec();
@@ -1589,6 +1570,7 @@ class Parser {
     bool abandoned_ = false;
     bool samplerIncluded_ = false;
     std::set<std::string> types_;
+    std::set<std::string> values_;  // its functions and constants so far, at the top level
 };
 
 }  // namespace

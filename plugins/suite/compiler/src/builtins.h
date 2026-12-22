@@ -11,6 +11,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -141,8 +142,12 @@ class Builtins {
     // A runtime enum declared at the top level (VoiceMode), or null.
     const Type* enumNamed(const std::string& name) const;
     std::vector<const BuiltinFunction*> functions(const std::string& name) const;
-    // Every name the runtime declares, which a script may not declare again.
+    // The runtime's functions and constants, which a script may not declare
+    // again. Its types' names are free: a script's own name hides the type, as
+    // in C++, so a type the runtime gains takes no name from a saved script.
     bool reserved(const std::string& name) const;
+    // Every type a script can name, its templates and constant groups too.
+    const std::set<std::string>& typeNames() const { return typeNames_; }
 
     const BuiltinClass* param() const { return param_; }
     const BuiltinClass* block() const { return block_; }
@@ -195,6 +200,7 @@ class Builtins {
     std::vector<std::unique_ptr<BuiltinEnum>> enums_;
     std::map<std::string, std::vector<const BuiltinFunction*>> byName_;
     std::map<std::string, const BuiltinClass*> classByName_;
+    std::set<std::string> typeNames_;
     std::map<std::string, const Type*> enumByName_;
     std::map<std::string, std::map<std::string, int>> constants_;
     std::map<const Type*, const BuiltinClass*> sharedByValue_;

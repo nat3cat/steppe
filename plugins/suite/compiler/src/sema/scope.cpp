@@ -250,7 +250,6 @@ struct Sema::Qualifier {
 // The outermost part.
 bool Sema::enter(Qualifier& q, NameExpr* n) {
     const std::string& part = n->path[0];
-    if (n->path.size() == 2 && (q.constants = b_.constants(part))) return true;
     if ((q.structure = findStruct(part))) {
         declaredBefore(q.structure, n->loc);
         return true;
@@ -259,6 +258,7 @@ bool Sema::enter(Qualifier& q, NameExpr* n) {
         declaredBefore(q.enumeration, n->loc);
         return true;
     }
+    if (n->path.size() == 2 && (q.constants = b_.constants(part))) return true;
     return (q.cls = b_.cls(part)) || (q.builtinEnum = b_.enumNamed(part)) || part == "supple" ||
            part == "script";
 }

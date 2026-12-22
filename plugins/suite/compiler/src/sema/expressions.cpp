@@ -285,8 +285,18 @@ T computed(Op op, T a, T b) {
 Expr* Sema::checkBinary(BinaryExpr* bin) {
     const Op op = bin->op;
     if (op == Op::Comma) {
-        error(bin->loc, "script.unsupported.comma",
-              "the comma operator is only allowed in a for's step", "write two statements");
+        // A value even where C++ has a reference: nothing here resolves a
+        // comma to storage, so (a, b) = 1 is refused and a struct is dropped.
+        bin->left = check(bin->left);
+        bin->right = check(bin->right);
+        const Type* t = bin->right->type();
+        if (!t) return bin;
+        if (t->kind == TypeKind::Object && t->builtin == b_.param()) {
+            t = b_.doubleType();
+            bin->right = convert(bin->right, QualType{t, false, false}, bin->loc, "the value");
+        }
+        const bool simple = t->isScalar() || t->kind == TypeKind::String;
+        bin->qt = QualType{simple ? t : b_.voidType(), false, false};
         return bin;
     }
     if (op == Op::And || op == Op::Or) {

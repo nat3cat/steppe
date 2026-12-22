@@ -320,6 +320,15 @@ Builtins::Builtins() {
     addClasses();
     addEditor();
     addFunctions();
+    // The names without a class of their own: the bases, the templates and the
+    // enums only declarations use.
+    typeNames_ = {"Array",         "Buffer",     "Curve",       "Effect",  "Group",
+                  "Inputs",        "Instrument", "NoteEffect",  "Outputs", "Params",
+                  "ScratchBuffer", "Shared",     "SharedArray", "Unit"};
+    for (const auto& [name, c] : classByName_)
+        if (name.find('<') == std::string::npos) typeNames_.insert(name);
+    for (const auto& [name, type] : enumByName_) typeNames_.insert(name);
+    for (const auto& [name, values] : constants_) typeNames_.insert(name);
 }
 
 const Builtins& Builtins::get() {
@@ -356,11 +365,7 @@ bool Builtins::reserved(const std::string& name) const {
         "toggle",     "audioFile", "impulseResponse", "source",       "voiceSource", "portSpec",
         "audioIn",    "audioOut",  "pitchIn",         "pitchOut",     "gateIn",      "gateOut",
         "cvIn",       "cvOut",     "unipolarIn",      "unipolarOut",  "phaseIn",     "phaseOut"};
-    return byName_.count(name) || classByName_.count(name) || enumByName_.count(name) ||
-           constants_.count(name) || factories.count(name) || name == "pi" || name == "twoPi" ||
-           name == "Array" || name == "Buffer" || name == "ScratchBuffer" || name == "Unit" ||
-           name == "Curve" || name == "Shared" || name == "SharedArray" || name == "Params" ||
-           name == "Inputs" || name == "Outputs";
+    return byName_.count(name) || factories.count(name) || name == "pi" || name == "twoPi";
 }
 
 const BuiltinClass* Builtins::shared(const Type* value) const {

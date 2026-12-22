@@ -92,6 +92,10 @@ table cannot disagree with the header. The few that are expanded in place, such 
 An error has a code (`script.<part>.<what>`), a place, a sentence and a hint with
 the accepted way to write it.
 
+A script's own name wins over a type of the runtime's, as in C++, so a type the
+runtime gains takes no name from a saved script. Its functions' and constants' names
+are taken.
+
 A script is at most 4 MiB, and nests to a fixed depth, so no text can exhaust the
 compiler's own stack. Compiling is safe on any thread, several at a time.
 

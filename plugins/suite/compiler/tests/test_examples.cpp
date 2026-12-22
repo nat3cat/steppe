@@ -813,13 +813,14 @@ TEST_CASE("lvalues preserve C++ sequencing and reference storage") {
     }
 }
 
-TEST_CASE("constants, endless loops and references into a resized Buffer mean what C++ says") {
+TEST_CASE("constants, loops, commas, own names and resized Buffers mean what C++ says") {
     std::ifstream in(std::filesystem::path(__FILE__).parent_path() / "language_rules.h");
     REQUIRE(in.good());
     std::stringstream source;
     source << in.rdbuf();
     const double tenth = 0.1f;
-    const std::vector<double> want{3, 48000, tenth, tenth, 3, 5, 1, 3, 5, 4, 4, 2, 1};
+    const std::vector<double> want{3, 48000, tenth, tenth, 3,    5, 1, 3,    5,
+                                   4, 4,     2.5,   1,     1.25, 6, 3, 118.5};
     Audio expected(1, static_cast<int>(want.size()));
     NativeRunner<script::ex_language_rules::LanguageRules> native;
     native.prepare();

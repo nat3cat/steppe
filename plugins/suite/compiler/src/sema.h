@@ -111,7 +111,7 @@ class Sema {
     const Builtins& b_;
 
     // Declarations.
-    std::map<std::string, StructDecl*> structs_;  // top-level and nested, by simple name
+    std::map<std::string, StructDecl*> structs_;  // at the top level
     std::map<std::string, EnumDecl*> enums_;
     std::map<std::string, FunctionDecl*> functions_;
     std::map<std::string, VarDecl*> globals_;

@@ -72,7 +72,8 @@ void Sema::collect() {
         if (b_.reserved(d->name)) {
             error(d->loc, "script.name.builtin",
                   "'" + d->name + "' is the runtime's; name your " + what + " differently",
-                  "choose another name: the runtime's names (the dsp-language guide) are taken");
+                  "choose another name: the runtime's functions and constants (the dsp-language "
+                  "guide) are taken");
             return false;
         }
         if (reservedIdentifier(d->name)) {
@@ -92,7 +93,8 @@ void Sema::collect() {
     };
     std::function<void(StructDecl*)> addStruct = [&](StructDecl* s) {
         allStructs_.push_back(s);
-        if (s->base == PluginKind::None)
+        const InStruct scope(*this, s, false);
+        if (s->base == PluginKind::None && !findStruct("Param") && !findEnum("Param"))
             for (const FieldDecl* f : s->fields)
                 s->holdsParams |=
                     f->spec && !f->spec->path.empty() && f->spec->path.back() == "Param";
@@ -101,7 +103,8 @@ void Sema::collect() {
                 error(
                     n->loc, "script.name.builtin",
                     "'" + n->name + "' is the runtime's; name your struct differently",
-                    "choose another name: the runtime's names (the dsp-language guide) are taken");
+                    "choose another name: the runtime's functions and constants (the dsp-language "
+                    "guide) are taken");
             addStruct(n);
         }
         for (EnumDecl* e : s->enums) allEnums_.push_back(e);

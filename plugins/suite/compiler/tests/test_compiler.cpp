@@ -32,6 +32,7 @@
 #include <thread>
 #include <vector>
 
+#include "../src/builtins.h"
 #include "compile_checks.h"
 #include "dsp/Math.h"
 #include "runner.h"
@@ -237,7 +238,7 @@ TEST_CASE("a ScratchBuffer copies as a Buffer except from a prepared image") {
     CHECK(sized[4] == 0);
 }
 
-TEST_CASE("ScratchBuffer holds double, and its name is the runtime's") {
+TEST_CASE("ScratchBuffer holds double") {
     CHECK(firstError(R"cpp(#include <supple/script.h>
                            struct S : Effect {
                                static constexpr Info info = {.name = "S", .id = "com.example.s"};
@@ -245,15 +246,73 @@ TEST_CASE("ScratchBuffer holds double, and its name is the runtime's") {
                                void process(Block& io) { io[0][0] = 0; }
                            };
           )cpp") == "script.type.buffer");
+}
+
+// Saved scripts keep compiling when the runtime gains a type: whatever a
+// script declares by a type's name is the script's, in every way it can
+// declare one.
+TEST_CASE("a script's own name wins over every type of the runtime's") {
+    const auto& names = scriptc::Builtins::get().typeNames();
+    REQUIRE(names.size() > 50);
+    for (const char* name : {"StepClock", "Group", "Array", "Param", "Info", "Theme", "VoiceMode"})
+        REQUIRE_MESSAGE(names.count(name) == 1, name);
+    struct Kind {
+        const char* what;
+        bool inside;                // declared in the plugin's struct
+        const char *declare, *use;  // with every type's name for each N
+        double each;
+    };
+    const Kind kinds[] = {
+        {"struct", false, "struct N { double v = 2.0; };\n",
+         "N xN; N yN{.v = 1.0}; sum += xN.v + yN.v;\n", 3.0},
+        {"enum", false, "enum class N { A = 3, B };\n",
+         "N xN = N::B; if (xN == N::B) sum += static_cast<int>(N::A);\n", 3.0},
+        {"function", false, "double N(double x) { return x + 1.0; }\n", "sum += N(1.0);\n", 2.0},
+        {"constant", false, "constexpr double N = 0.5;\n",
+         "if (N < 1.0) sum += N;\ndouble xN = 1.0; if (xN > N) sum += (N) + 1.0;\n", 2.0},
+        {"nested struct", true, "struct N { double v = 2.0; };\nN mN;\n", "sum += mN.v;\n", 2.0},
+        {"nested enum", true, "enum class N { A = 3, B };\nN mN = N::A;\n",
+         "sum += static_cast<int>(mN);\n", 3.0},
+    };
+    for (const Kind& kind : kinds) {
+        INFO(kind.what);
+        std::string declared, used;
+        for (const std::string& name : names) {
+            for (const auto& [from, to] : {std::pair{kind.declare, &declared}, {kind.use, &used}})
+                for (const char* c = from; *c; ++c)
+                    if (*c == 'N')
+                        *to += name;
+                    else
+                        *to += *c;
+        }
+        const std::string source =
+            "#include <supple/script.h>\n" + (kind.inside ? "" : declared) +
+            "struct Mine : supple::script::Effect {\n"
+            "static constexpr supple::script::Info info = {.name = \"M\", .id = "
+            "\"com.example.m\"};\n" +
+            (kind.inside ? declared : "") +
+            "void process(supple::script::Block& io) {\ndouble sum = 0.0;\n" + used +
+            "io[0][0] = sum;\n}\n};\n";
+        const auto compiled = scriptc::compile(source);
+        INFO(scriptc::toText(compiled.diagnostics));
+        CHECK(compiled.program);
+        if (!compiled.program) continue;
+        JitRunner run(compiled.program);
+        Audio audio(1, 1);
+        run.process(audio);
+        CHECK(audio.data[0][0] == kind.each * static_cast<double>(names.size()));
+    }
+    // What the runtime's name means is then out of reach without a prefix.
     CHECK(firstError(R"cpp(#include <supple/script.h>
-                           struct ScratchBuffer {
-                               int x = 0;
+                           struct Array {
+                               double x = 0;
                            };
                            struct S : Effect {
                                static constexpr Info info = {.name = "S", .id = "com.example.s"};
+                               Array<double, 4> b;
                                void process(Block& io) { io[0][0] = 0; }
                            };
-          )cpp") == "script.name.builtin");
+          )cpp") == "script.unsupported.template");
 }
 
 TEST_CASE("compiled buffers release their allocations and copies own independent storage") {
@@ -768,18 +827,54 @@ TEST_CASE("deep nesting is refused before the compiler's walks could exhaust its
           "script.nesting");
 }
 
-TEST_CASE("only a for's step may use the comma operator") {
+// Scripts compile in the host's process, so what the comma cannot be is
+// refused before code generation meets it.
+TEST_CASE("the comma operator gives its right operand's value, never its variable") {
     auto plugin = [](const std::string& body) {
-        return "#include <supple/script.h>\nstruct T : Effect {\n"
+        return "#include <supple/script.h>\nstruct Two { double l = 1, r = 2; };\n"
+               "struct T : Effect {\n"
                "static constexpr Info info = {.name = \"T\", .id = \"com.example.t\"};\n"
+               "Param gain = percent(\"Gain\", 50);\n"
+               "int calls = 0;\n"
+               "void call() { ++calls; }\n"
+               "double half(const double& x) { return x * 0.5; }\n"
                "void process(Block& io) { double a = 1, b = 2; " +
-               body + " io[0][0] = a + b; }\n};\n";
+               body + " io[0][0] = a + 10 * b + 100 * calls; }\n};\n";
     };
-    CHECK(firstError(plugin("for (int i = 0; i < 2; ++i, a += b, b = i) {}")) == "");
+    struct Case {
+        const char* body;
+        double result;
+    };
+    for (const Case& c :
+         std::initializer_list<Case>{{"for (int i = 0; i < 2; ++i, a += b, b = i) {}", 24},
+                                     {"a = 3, b = 4;", 43},
+                                     {"a = 5, b = (a, a + 1);", 65},
+                                     {"a = (b = 7, b);", 77},
+                                     {"b = (a += 1, a, b);", 22},
+                                     {"for (a = 0, b = 1; a < 3; ++a) {}", 13},
+                                     {"while (++a, a < 3) {}", 23},
+                                     {"a = (b, gain);", 20.5},
+                                     {"a = half((b, 3.0));", 21.5},
+                                     {"a = 4, call();", 124},
+                                     {"call(), a = 4;", 124},
+                                     {"a = (a > 0 ? (b = 1, 8.0) : 9.0);", 18},
+                                     {"b, a;", 21}}) {
+        INFO(c.body);
+        for (bool interpret : {false, true}) {
+            const auto r = compileOk(plugin(c.body), {.interpret = interpret});
+            JitRunner run(r.program);
+            Audio audio(1, 1);
+            run.process(audio);
+            CHECK(audio.data[0][0] == c.result);
+        }
+    }
+    CHECK(firstError(plugin("(a, b) = 7.0;")) == "script.type.not_assignable");
+    CHECK(firstError(plugin("(a, b) += 7.0;")) == "script.type.not_assignable");
     for (const char* refused :
-         {"a = 3, b = 4;", "(a, b) = 7.0;", "auto& r = (a, b); r = 5;", "double c = (a, b);",
-          "for (a = 0, b = 1; a < 3; ++a) {}", "while (++a, a < 3) {}"})
-        CHECK_MESSAGE(firstError(plugin(refused)) == "script.unsupported.comma", refused);
+         {"++(a, b);", "auto& r = (a, b); r = 5;", "double& r = (a, b); r = 5;",
+          "Two t; a = (b, t).l;", "Two t; auto& r = (a, t); r.l = 1;", "Two t, u; u = (b, t);",
+          "a = (b, call());", "double c = (++a, b) + a;"})
+        CHECK_MESSAGE(firstError(plugin(refused)) != "", refused);
 }
 
 TEST_CASE("the first scripts' mistakes are refused with a hint") {
@@ -1601,16 +1696,18 @@ TEST_CASE("constants are settled once, in the scope they are written in") {
                             "Array<double, S::kB> a;")) == "");
 }
 
-TEST_CASE("wide strings and hooks called by hand are refused by name") {
+TEST_CASE("wide strings and a prepare() or process() called by hand are refused by name") {
     auto plugin = [](const std::string& name, const std::string& members) {
         return "#include <supple/script.h>\nstruct T : Effect {\n"
                "static constexpr Info info = {.name = " +
                name + ", .id = \"com.example.t\"};\n" + members +
-               "\nvoid update() {}\nvoid process(Block& io) {}\n};\n";
+               "\nvoid prepare() {}\nvoid update() {}\nvoid process(Block& io) {}\n};\n";
     };
     for (const char* name : {"L\"T\"", "u\"T\"", "U\"T\"", "u8\"T\""})
         CHECK_MESSAGE(firstError(plugin(name, "")) == "script.lex.wide_string", name);
-    CHECK(firstError(plugin("\"T\"", "void f() { update(); }")) == "script.call.hook");
+    CHECK(firstError(plugin("\"T\"", "void f() { prepare(); }")) == "script.call.hook");
+    CHECK(firstError(plugin("\"T\"", "void f(Block& io) { process(io); }")) == "script.call.hook");
+    CHECK(firstError(plugin("\"T\"", "void f() { update(); }")) == "");
 }
 
 TEST_CASE("the frames along a chain of calls are limited together") {

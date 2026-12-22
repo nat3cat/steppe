@@ -56,10 +56,14 @@ inheritance
 other than the plugin's, constructors and destructors, `class` (write
 `struct`), operator overloading, exceptions, `goto`, recursion, static locals,
 unions, `typedef`/`using`, macros and the preprocessor, `sizeof`, namespaces,
-`if` with an initializer, `if constexpr`, the comma operator (except in a
-`for`'s step), character literals, `constexpr` functions, `noexcept` with a
-condition (plain `noexcept` is fine), and declaring a function apart from
-its definition.
+`if` with an initializer, `if constexpr`, character literals, `constexpr`
+functions, `noexcept` with a condition (plain `noexcept` is fine), and
+declaring a function apart from its definition. A comma expression is its
+right operand's value, never the variable: `(a, b) = 1` is refused.
+
+A struct, enum, function or constant of the script's own may have the name of
+one of the runtime's types (`Trigger`, `Group`), which it then hides; only
+the runtime's functions' and constants' names are taken.
 
 ## Defined behaviour
 

@@ -98,7 +98,7 @@ void forEachRoot(Stmt* s, const Root& root, const Bind& bind = {}) {
         case StmtKind::For:
             stmt(static_cast<ForStmt*>(s)->init);
             expr(static_cast<ForStmt*>(s)->cond);
-            for (Expr* step : static_cast<ForStmt*>(s)->steps) expr(step);
+            expr(static_cast<ForStmt*>(s)->step);
             stmt(static_cast<ForStmt*>(s)->body);
             return;
         case StmtKind::RangeFor: {

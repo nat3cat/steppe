@@ -327,7 +327,7 @@ void Sema::checkStmt(Stmt* s) {
             const Scope scope(*this);
             checkStmt(f->init);
             if (f->cond) f->cond = condition(f->cond);
-            for (Expr*& step : f->steps) step = check(step);
+            if (f->step) f->step = check(f->step);
             ++loopDepth_;
             checkBody(f->body);
             --loopDepth_;
