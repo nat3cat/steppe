@@ -711,7 +711,7 @@ void AppActions::addUi(std::string id, std::string name, std::string prompt,
     actions::Action a;
     a.id = std::move(id);
     a.name = std::move(name);
-    a.prompts = {prompt};
+    a.prompts = {{prompt}};
     a.builtin = [prompt, run = std::move(run)](const actions::Context& c) -> Result<json::Value> {
         const json::Value* v = c.prompted.find(prompt);
         auto r = run(v ? *v : json::Value());

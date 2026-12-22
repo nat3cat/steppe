@@ -70,7 +70,13 @@ TEST_CASE("every exposed command becomes an action; selection arguments bind, ot
     const Action* split = reg.find("item.split");
     REQUIRE(split);
     CHECK(split->args.find("item")->asString() == "$selection.item");
-    CHECK(split->prompts == std::vector<std::string>{"at"});
+    CHECK(split->prompts == std::vector<Prompt>{{"at", false}});
+    CHECK(split->prompts.front().value("4.5") == json::Value(4.5));
+    // A string argument takes what is typed as it is.
+    const Action* add = reg.find("branch.create");
+    REQUIRE(add);
+    CHECK(add->prompts == std::vector<Prompt>{{"name", true}});
+    CHECK(add->prompts.front().value("2") == json::Value("2"));
 }
 
 TEST_CASE("fuzzy search ranks word starts and runs first") {

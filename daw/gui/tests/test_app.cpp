@@ -3757,6 +3757,15 @@ TEST_CASE("toolbar, menu and key actions that need typed arguments ask for them"
     REQUIRE(field->onSubmit);
     field->onSubmit("Lead");
     CHECK(seen == "Lead");
+    // What is typed is the value: a name may be a number or a JSON word.
+    for (const char* name : {"808", "true", "null", "[1]"}) {
+        button->onClick();
+        field = dynamic_cast<ui::TextField*>(a.root->find("actions.prompt.name"));
+        REQUIRE(field);
+        field->setText(name);
+        field->onSubmit(name);
+        CHECK(seen == name);
+    }
 }
 
 TEST_CASE("a macro passes its typed arguments to the steps that ask for them") {
@@ -3770,7 +3779,7 @@ TEST_CASE("a macro passes its typed arguments to the steps that ask for them") {
     actions::Action macro;
     macro.id = "macro:typed";
     macro.name = "Typed macro";
-    macro.prompts = {"name"};
+    macro.prompts = {{"name"}};
     macro.steps = {"probe.typed"};
     REQUIRE(a.actions->run(macro, json::parse(R"({"name":"provided"})").value()));
     CHECK(seen == "provided");

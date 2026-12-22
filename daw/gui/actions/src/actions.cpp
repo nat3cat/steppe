@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cctype>
 
+#include "supple/json/parse.h"
+
 namespace supple::actions {
 namespace {
 
@@ -24,11 +26,25 @@ std::string titleOf(const std::string& command) {
     return rest.empty() ? group : group + ": " + rest;
 }
 
+// Whether a command takes `arg` as a string and nothing else.
+bool takesText(const json::Value& argsSchema, const std::string& arg) {
+    const json::Value* properties = argsSchema.find("properties");
+    const json::Value* property = properties ? properties->find(arg) : nullptr;
+    const json::Value* type = property ? property->find("type") : nullptr;
+    return type && type->isString() && type->asString() == "string";
+}
+
 bool isPlaceholder(const json::Value& v) {
     return v.isString() && !v.asString().empty() && v.asString()[0] == '$';
 }
 
 }  // namespace
+
+json::Value Prompt::value(const std::string& typed) const {
+    if (!text)
+        if (auto parsed = json::parse(typed)) return std::move(*parsed);
+    return typed;
+}
 
 // --- registry
 
@@ -54,7 +70,7 @@ void ActionRegistry::addCommands(const cmd::Registry& registry) {
                 else if (arg == "items")
                     a.args[arg] = "$selection.items";
                 else
-                    a.prompts.push_back(arg);
+                    a.prompts.push_back({arg, takesText(info->argsSchema, arg)});
             }
         add(std::move(a));
     }
@@ -166,9 +182,9 @@ Result<json::Value> Runner::resolve(const json::Value& args, const Context& c) {
 
 Result<json::Value> Runner::step(const Action& a, const Context& c, const json::Value& prompted) {
     if (a.builtin) {
-        for (const std::string& p : a.prompts)
-            if (!prompted.isObject() || !prompted.find(p))
-                return Error("action.prompt", a.name + " needs \"" + p + "\"", "/" + p);
+        for (const Prompt& p : a.prompts)
+            if (!prompted.isObject() || !prompted.find(p.name))
+                return Error("action.prompt", a.name + " needs \"" + p.name + "\"", "/" + p.name);
         Context withArgs = c;
         withArgs.prompted = prompted;
         return a.builtin(withArgs);
@@ -199,10 +215,10 @@ Result<json::Value> Runner::step(const Action& a, const Context& c, const json::
     }
     auto args = resolve(a.args, c);
     if (!args) return args;
-    for (const std::string& p : a.prompts) {
-        const json::Value* v = prompted.isObject() ? prompted.find(p) : nullptr;
-        if (!v) return Error("action.prompt", a.name + " needs \"" + p + "\"", "/" + p);
-        (*args)[p] = *v;
+    for (const Prompt& p : a.prompts) {
+        const json::Value* v = prompted.isObject() ? prompted.find(p.name) : nullptr;
+        if (!v) return Error("action.prompt", a.name + " needs \"" + p.name + "\"", "/" + p.name);
+        (*args)[p.name] = *v;
     }
     // "$each.*": once per selected id.
     for (const auto& m : args->asObject()) {

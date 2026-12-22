@@ -381,18 +381,15 @@ void openActionPrompt(ui::Root& root, AppActions& actions, const actions::Action
     auto form =
         std::make_unique<ui::Dialog>("actions.prompt", ui::Icon::Shortcuts, action.name, 480);
     auto fields = std::make_shared<std::vector<ui::TextField*>>();
-    for (const std::string& p : action.prompts) {
-        form->body().emplace<ui::Label>("actions.prompt.label." + p, p, ui::Font::Mono, "caption",
-                                        "ink-quiet");
-        fields->push_back(&form->body().emplace<ui::TextField>("actions.prompt." + p));
+    for (const actions::Prompt& p : action.prompts) {
+        form->body().emplace<ui::Label>("actions.prompt.label." + p.name, p.name, ui::Font::Mono,
+                                        "caption", "ink-quiet");
+        fields->push_back(&form->body().emplace<ui::TextField>("actions.prompt." + p.name));
     }
     auto submit = [rootp = &root, actionsp = &actions, action, fields](const std::string&) {
         json::Value values = json::Value::object();
-        for (std::size_t i = 0; i < fields->size(); ++i) {
-            const std::string& text = (*fields)[i]->text();
-            auto parsed = json::parse(text);  // numbers, booleans, arrays; else the text itself
-            values[action.prompts[i]] = parsed ? *parsed : json::Value(text);
-        }
+        for (std::size_t i = 0; i < fields->size(); ++i)
+            values[action.prompts[i].name] = action.prompts[i].value((*fields)[i]->text());
         // closePopup destroys this lambda (it lives in the form): copy first.
         ui::Root* owner = rootp;
         AppActions* runner = actionsp;

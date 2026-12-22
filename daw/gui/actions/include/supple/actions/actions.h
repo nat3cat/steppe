@@ -46,6 +46,16 @@ struct ControlValue {
 // encoder), when its binding asks (MIDI learn offers it), or always.
 enum class SoftTakeover : std::uint8_t { None, Offered, Always };
 
+// An argument asked for when an action runs.
+struct Prompt {
+    std::string name;
+    // What is typed is the value ("808" names a track). Otherwise it is read
+    // as JSON (a number, a list), and as text only when it is not JSON.
+    bool text = true;
+    json::Value value(const std::string& typed) const;
+    bool operator==(const Prompt&) const = default;
+};
+
 struct Action {
     std::string id;    // "history.undo", "track.add:buss", "macro:…", "ui.actions"
     std::string name;  // "Track: add buss"
@@ -55,8 +65,8 @@ struct Action {
     // "$playhead" (seconds), "$playhead.beats"; "$each.track" / "$each.item"
     // run the command once per selected id, all in one transaction.
     json::Value args = json::Value::object();
-    std::vector<std::string> prompts;  // arguments asked for when run
-    std::vector<std::string> steps;    // a macro's action ids
+    std::vector<Prompt> prompts;     // arguments asked for when run
+    std::vector<std::string> steps;  // a macro's action ids
     std::function<Result<json::Value>(const Context&)> builtin;
     // Set: the action follows a controller's value ("(MIDI CC)" actions:
     // a volume, a pan, a scroll) instead of running once per press.
