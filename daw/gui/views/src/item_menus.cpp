@@ -10,6 +10,7 @@
 #include "supple/model/follow.h"
 #include "supple/model/freeze.h"
 #include "supple/ui/root.h"
+#include "supple/views/active_take.h"
 #include "supple/views/object_name.h"
 
 namespace supple::views {
@@ -77,14 +78,14 @@ void ItemGestures::addEditItems(std::vector<ui::MenuItem>& items, const MenuPlac
     const auto& s = view_.session();
     const bool audio = std::any_of(selection_.begin(), selection_.end(), [&](auto id) {
         const auto* item = s.items.find(id);
-        const auto* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+        const auto* take = activeTake(s, item);
         return take && take->source && take->source->kind == model::Kind::Media;
     });
     add("Split item at prior zero crossing", "ui.item.split-zero", audio,
         [this] { return splitSelection(true); });
     const std::optional<model::Id> target = menuTarget(place);
     const model::Item* item = target ? itemOf(s, *target) : nullptr;
-    const model::Take* heard = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+    const model::Take* heard = activeTake(s, item);
     add("Mix to new track", "ui.item.mix-to-track", any && onMixToTrack, [this] {
         onMixToTrack(selection_);
         return Status{};
@@ -180,9 +181,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
         for (model::Id id : selection_) {
             const model::Item* it = itemOf(s, id);
             if (!it || it->locked) continue;
-            const model::Take* tk =
-                id == itemId ? s.takes.find(take)
-                             : (it->activeTake ? s.takes.find(*it->activeTake) : nullptr);
+            const model::Take* tk = id == itemId ? s.takes.find(take) : activeTake(s, it);
             if (tk && tk->source) render.push_back(id);
         }
         for (auto [label, mode, dropFx] :
@@ -235,7 +234,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
     if (onOpenMusic) {
         ui::MenuItem music;
         music.label = "Edit music code…";
-        const auto* active = item ? activeTake(s, *item) : nullptr;
+        const auto* active = activeTake(s, item);
         music.enabled = active && active->music;
         if (keysFor) music.shortcut = keysFor("ui.music.edit");
         music.run = [this, target] {
@@ -244,7 +243,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
         items.push_back(std::move(music));
     }
     // The clicked item's heard take, raw (item.export); greyed for an empty take.
-    const model::Take* heard = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+    const model::Take* heard = activeTake(s, item);
     addRecordingUpdate(items, target, heard);
     if (onAnswerMusic && isMidi(heard)) {
         ui::MenuItem music;
@@ -312,7 +311,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
         };
         menu.enabled = std::any_of(selection_.begin(), selection_.end(), [&](auto id) {
             const auto* it = s.items.find(id);
-            const auto* tk = it && it->activeTake ? s.takes.find(*it->activeTake) : nullptr;
+            const auto* tk = activeTake(s, it);
             if (!tk || !tk->source || !s.media.contains(*tk->source)) return false;
             if (std::string_view(op) != "marker") return true;
             const auto span = model::itemSpan(s, *it);
@@ -406,7 +405,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
             isSelected(itemId) ? selection_ : std::vector<model::Id>{itemId};
         std::erase_if(targets, [&](model::Id id) {
             const model::Item* it = itemOf(s, id);
-            const model::Take* tk = it && it->activeTake ? s.takes.find(*it->activeTake) : nullptr;
+            const model::Take* tk = activeTake(s, it);
             return !tk || tk->follow == model::ClipFollow::None;
         });
         ui::MenuItem bake;

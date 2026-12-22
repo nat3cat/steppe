@@ -11,6 +11,7 @@
 
 #include "supple/model/automation_item.h"
 #include "supple/ui/controls.h"
+#include "supple/views/active_take.h"
 #include "supple/views/object_name.h"
 
 namespace supple::views {
@@ -492,8 +493,7 @@ LaneTitle laneTitle(const model::Envelope& env, const model::Session& session,
         // takes share, as a copy's, adds its place).
         if (sibling && own) what = takeLabel(session, own->take);
         if (twin) {
-            const model::Take* tk =
-                item->activeTake ? session.takes.find(*item->activeTake) : nullptr;
+            const model::Take* tk = activeTake(session, item);
             const int bar =
                 session.timeMap->barBeat(std::max(0.0, model::itemSpan(session, *item).startBeat))
                     .bar;

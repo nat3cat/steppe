@@ -6,6 +6,7 @@
 
 #include <optional>
 
+#include "supple/views/active_take.h"
 #include "supple/views/arrange.h"
 #include "supple/views/item_gestures.h"
 
@@ -49,9 +50,6 @@ inline constexpr double kMinLength = 1.0 / 64;  // the shortest an item can be, 
 
 inline const model::Item* itemOf(const model::Session& s, model::Id id) { return s.items.find(id); }
 
-inline const model::Take* activeTake(const model::Session& s, const model::Item& it) {
-    return it.activeTake ? s.takes.find(*it.activeTake) : nullptr;
-}
 inline bool isMidi(const model::Take* t) {
     return t && t->source && t->source->kind == model::Kind::Midi;
 }

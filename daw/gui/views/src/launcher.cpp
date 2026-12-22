@@ -13,6 +13,7 @@
 #include "supple/ui/design.h"
 #include "supple/ui/root.h"
 #include "supple/ui/theme.h"
+#include "supple/views/active_take.h"
 #include "supple/views/arrange.h"
 #include "supple/views/envelope_lane.h"
 #include "supple/views/follow_words.h"
@@ -517,7 +518,7 @@ void LauncherPane::paintGl(const ui::GlFrame& frame) {
 void LauncherPane::paintBody(const ui::GlFrame& frame, const ui::Rect& cell, model::Id id,
                              const model::Clip& clip, float right) {
     const model::Session& s = view_.session();
-    const model::Take* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
+    const model::Take* take = activeTake(s, &clip);
     if (clip.length <= 0 || !take || !take->source) return;
     const ui::Rect full = bodyRect(cell);  // the period's span
     ui::Rect body = full;

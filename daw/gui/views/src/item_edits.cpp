@@ -199,7 +199,7 @@ Status ItemGestures::splitSelection(bool zeroCrossing) {
         if (!item) continue;
         const auto span = model::itemSpan(s, *item);
         if (!(seconds > span.startSec && seconds < span.endSec)) continue;
-        const auto* take = item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+        const auto* take = activeTake(s, item);
         if (zeroCrossing && (!take || !take->source || take->source->kind != model::Kind::Media))
             continue;
         for (auto peer : model::linkedItems(s, id)) visited.insert(peer);
@@ -221,7 +221,7 @@ Status ItemGestures::addStretchMarkerAtCursor() {
     std::vector<EditStep> steps;
     for (auto id : selection_) {
         const auto* item = s.items.find(id);
-        const auto* take = item && item->activeTake ? s.takes.find(*item->activeTake) : nullptr;
+        const auto* take = activeTake(s, item);
         if (!take || !take->source || take->source->kind != model::Kind::Media ||
             visited.contains(*item->activeTake))
             continue;
