@@ -367,6 +367,20 @@ TEST_CASE("profiles: targets, ranges, LTAS, unknown keys") {
     auto err = requireError(evaluate(r, *bad));
     CHECK(err.path == "/targets/spectral.centroid");
     CHECK(err.hint.find("spectral.centroid_hz") != std::string::npos);
+
+    // Noise has no fundamental: its target fails, and its value is null, not 0 Hz.
+    Rng rng(11);
+    Audio noise = make(1.0, [&](double, std::size_t) {
+        const double v = 0.3 * (2 * rng.uniform() - 1);
+        return std::pair{v, v};
+    });
+    const auto pitch = requireValue(json::parse(R"({"schema": "supple.analysis-profile/1.0",
+        "targets": {"harmonic.f0_hz": {"min": 0, "max": 100}}})"));
+    const auto unpitched = requireValue(evaluate(run(noise), pitch));
+    REQUIRE(unpitched.targets.size() == 1);
+    CHECK_FALSE(unpitched.targets[0].value);
+    CHECK_FALSE(unpitched.pass);
+    CHECK(toJson(unpitched).find("targets")->at(0).find("value")->isNull());
 }
 
 TEST_CASE("profiles reject invalid weights and bounds") {

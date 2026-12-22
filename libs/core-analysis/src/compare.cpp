@@ -274,17 +274,18 @@ Result<ProfileResult> evaluate(const Report& report, const json::Value& profile)
                 tr.pass = false;
                 tr.distance = 10.0;
             } else {
-                tr.value = it->second;
+                const double value = it->second;
+                tr.value = value;
                 if (target) {
-                    tr.distance = std::fabs(tr.value - target->asDouble()) / tol->asDouble();
+                    tr.distance = std::fabs(value - target->asDouble()) / tol->asDouble();
                     tr.pass = tr.distance <= 1.0;
                 } else if (minValue || maxValue) {
                     const double lo = minValue ? minValue->asDouble() : -1e300;
                     const double hi = maxValue ? maxValue->asDouble() : 1e300;
                     const double span = hi - lo < 1e299 && hi > lo ? hi - lo : 1.0;
-                    tr.distance = tr.value < lo   ? (lo - tr.value) / span
-                                  : tr.value > hi ? (tr.value - hi) / span
-                                                  : 0.0;
+                    tr.distance = value < lo   ? (lo - value) / span
+                                  : value > hi ? (value - hi) / span
+                                               : 0.0;
                     tr.pass = tr.distance == 0.0;
                 }
             }
@@ -309,7 +310,7 @@ Result<ProfileResult> evaluate(const Report& report, const json::Value& profile)
         TargetResult tr;
         tr.key = "ltas";
         tr.value = ltasRms(want, report.spectral->ltasDb, nullptr);
-        tr.distance = tr.value / 3.0;  // 3 dB RMS = one tolerance
+        tr.distance = *tr.value / 3.0;  // 3 dB RMS = one tolerance
         tr.pass = tr.distance <= 1.0;
         pass = pass && tr.pass;
         accumulate(tr.distance, 1.0);
@@ -324,10 +325,11 @@ json::Value toJson(const ProfileResult& r) {
     json::Value out = json::Value::object();
     json::Value targets = json::Value::array();
     for (const auto& t : r.targets) {
-        targets.push_back(json::Value::object({{"key", t.key},
-                                               {"value", round(t.value, 3)},
-                                               {"pass", t.pass},
-                                               {"distance", round(t.distance, 3)}}));
+        targets.push_back(
+            json::Value::object({{"key", t.key},
+                                 {"value", t.value ? round(*t.value, 3) : json::Value()},
+                                 {"pass", t.pass},
+                                 {"distance", round(t.distance, 3)}}));
     }
     out["targets"] = std::move(targets);
     out["loss"] = round(r.loss, 3);

@@ -145,7 +145,7 @@ std::string summarize(const Comparison& c);
 
 struct TargetResult {
     std::string key;
-    double value = 0.0;
+    std::optional<double> value;  // absent when the audio has none (the f0 of a drum loop)
     bool pass = false;
     double distance = 0.0;  // |x − target| / tolerance, or outside-range distance / range
     double weight = 1.0;    // validated profile weight, used by optimizer loss
