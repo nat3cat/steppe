@@ -5502,8 +5502,8 @@ downstream. `MidiOutputSender` tracks per-port drops (`portDrops_`, exposed via
 `Backend::midiOutAsyncDropped(port)`) alongside aggregate `dropped_` so both
 `midiOutDropped()` / `engine.status.midi_out_dropped` and per-port
 `midi.outputs.get` count validation/budget, queue and device-write rejection,
-non-finite or backwards per-port timestamps and non-closing queued events
-discarded at stop. Counters reset on start.
+non-finite timestamps and non-closing queued events discarded at stop. An event
+due before the last one on its port is sent with it. Counters reset on start.
 OS-accepted output cancelled at stop is not counted. DummyBackend can declare
 ports/latencies and captures bounded output with absolute frames since start.
 Read its capture only after manual run/stop, as for audio capture.

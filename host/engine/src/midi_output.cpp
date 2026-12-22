@@ -134,12 +134,13 @@ bool MidiOutputSender::push(const TimedMidiOutput& event) SUPPLE_RT {
         return false;
     }
     auto queued = event;
-    const bool release = closingMessage(event.event);
+    // Device clocks jitter, so an event can be due before its predecessor:
+    // it goes out with it, keeping the port's order.
     if (queued.closing)
         queued.seconds = sink_.timestamped() ? std::max(sink_.now(), lastDue_[port]) : sink_.now();
-    else if (release)
+    else
         queued.seconds = std::max(queued.seconds, lastDue_[port]);
-    if ((!queued.closing && queued.seconds < lastDue_[port]) || !queues_[port].push(queued)) {
+    if (!queues_[port].push(queued)) {
         drop(event.event.port);
         return false;
     }

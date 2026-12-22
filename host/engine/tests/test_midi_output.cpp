@@ -73,17 +73,21 @@ TEST_CASE("native output scheduler uses fake due times and preserves port order"
     REQUIRE(sink.sent.size() == 3);
     CHECK(sink.sent[1].event.bytes[0] == 0xfa);
     CHECK(sink.sent[2].event.bytes[0] == 0xfc);
-    CHECK_FALSE(sender->push({10, {0, 0, 1, {0xf8}}}));  // discontinuity
+    REQUIRE(sender->push({10, {0, 0, 3, {0x90, 60, 100}}}));  // behind its predecessor
+    sender->dispatch();
+    REQUIRE(sink.sent.size() == 4);
+    CHECK(sink.sent.back().seconds == 11);
+    CHECK(sender->dropped() == 0);
     sink.timestamps = true;
     REQUIRE(sender->push({12, {0, 0, 1, {0xf8}}}));
     sender->dispatch();
-    REQUIRE(sink.sent.size() == 4);
+    REQUIRE(sink.sent.size() == 5);
     CHECK(sink.sent.back().seconds == 12);  // OS schedules future time
     sink.fail = true;
     REQUIRE(sender->push({13, {0, 0, 1, {0xf8}}}));
     sender->dispatch();
-    CHECK(sender->dropped() == 2);
-    CHECK(sender->dropped(0) == 2);
+    CHECK(sender->dropped() == 1);
+    CHECK(sender->dropped(0) == 1);
     CHECK(sender->dropped(1) == 0);
 }
 TEST_CASE("native output queue overflow and shutdown discard pending output") {
