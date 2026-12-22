@@ -132,3 +132,20 @@ TEST_CASE("a play the engine cannot prepare fails, and so does the launch that a
     REQUIRE(p.app->engine()->launchLog().size() == 1);
     CHECK(p.app->engine()->launchLog()[0].clip == id("cl_2"));
 }
+
+TEST_CASE("a clip launched from stop as a rated project opens starts at the play start") {
+    // No service comes between the engine's first plan and the launch, as when
+    // one batch of commands starts the engine and launches.
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        INFO("anticipative " << options.anticipative);
+        Project p;
+        twoTracks(p);
+        p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
+        AppLive live(p, options, 128, 48000);
+        p.run("launch.clip", R"({"clip": "cl_2"})");
+        live.until(1024);
+        REQUIRE(p.app->engine()->launchLog().size() == 1);
+        CHECK(p.app->engine()->launchLog()[0].anchorSample == 0);
+        CHECK(p.app->engine()->launchLog()[0].runningFrame == 0);
+    }
+}

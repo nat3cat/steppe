@@ -1723,8 +1723,12 @@ class Engine {
     // Each track whose newest entry the latest plan cannot play any more
     // (its clip, or all its players, gone), in track order.
     std::vector<model::Id> tracksLosingLaunch(const detail::Plan* plan) const;
-    // The rate controls of the plan last checked (serviceLaunches): a
-    // change voids the launches placed on the old trajectory.
+    // Main thread, as `plan` is published: when its rate controls differ from
+    // the last plan's, the launches placed on the old trajectory that switch
+    // after its handover are voided, and service() places them again. Not
+    // later: a launch made since was placed on this plan's trajectory.
+    void voidOldTrajectory(const detail::Plan& plan);
+    // The rate controls of the newest plan.
     struct LaunchRateControls {
         bool enabled = false, sync = false;
         double scalar = 1;

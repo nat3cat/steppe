@@ -994,6 +994,7 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
         control().ratePreparedTail_ = plan.get();
     }
     shared_.handoff.latestPlan_.store(plan.get(), std::memory_order_release);
+    voidOldTrajectory(*plan);
     // The callback's instances: the live nodes', or all of them without the
     // renderer (ADR-0086).
     {

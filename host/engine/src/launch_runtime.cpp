@@ -1480,6 +1480,29 @@ void Engine::judgeAckDrops() {
         "launch log misses a launch that was heard, so no capture from now on is as heard");
 }
 
+void Engine::voidOldTrajectory(const detail::Plan& plan) {
+    LaunchRateControls controls;
+    controls.enabled = plan.rateEnabled;
+    if (plan.rateEnabled) {
+        controls.sync = plan.syncRate;
+        controls.scalar = plan.requestedScalar;
+        for (const auto& pt : plan.timelines[0]->points()) {
+            controls.points.push_back(pt.sample);
+            controls.points.push_back(pt.value);
+        }
+    }
+    if (controls == control().launchRateControls_) return;
+    control().launchRateControls_ = std::move(controls);
+    const std::uint64_t epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
+    for (LaunchSlot& s : *shared_.launch.launchSlots_) {
+        std::uint64_t st = s.state.load(std::memory_order_acquire);
+        if ((status(st) == LaunchSlot::kPending || status(st) == LaunchSlot::kCommitted) &&
+            s.epoch.load() == epoch && s.target.load() >= plan.handAt &&
+            s.state.compare_exchange_strong(st, with(st, LaunchSlot::kVoided)))
+            shared_.launch.launchesQueued_.fetch_sub(1);
+    }
+}
+
 void Engine::serviceLaunches() {
     readLaunchAcks();
     // What an ended epoch applied and its listener did not hear (ADR-0097,
@@ -1535,31 +1558,6 @@ void Engine::serviceLaunchesRest() {
     // Waiting for a track or clip the latest plan cannot play (frozen,
     // removed): dropped, with a warning.
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-    // A plan with other rate controls (S3): what was placed on the old
-    // trajectory and switches after its handover is placed again.
-    if (plan && control().publishedGen_ != control().launchCheckedGen_) {
-        LaunchRateControls controls;
-        controls.enabled = plan->rateEnabled;
-        if (plan->rateEnabled) {
-            controls.sync = plan->syncRate;
-            controls.scalar = plan->requestedScalar;
-            for (const auto& pt : plan->timelines[0]->points()) {
-                controls.points.push_back(pt.sample);
-                controls.points.push_back(pt.value);
-            }
-        }
-        if (controls != control().launchRateControls_) {
-            control().launchRateControls_ = std::move(controls);
-            const std::uint64_t epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
-            for (LaunchSlot& s : *shared_.launch.launchSlots_) {
-                std::uint64_t st = s.state.load(std::memory_order_acquire);
-                if ((status(st) == LaunchSlot::kPending || status(st) == LaunchSlot::kCommitted) &&
-                    s.epoch.load() == epoch && s.target.load() >= plan->handAt &&
-                    s.state.compare_exchange_strong(st, with(st, LaunchSlot::kVoided)))
-                    shared_.launch.launchesQueued_.fetch_sub(1);
-            }
-        }
-    }
     captureEnding();
     // A plan that keeps the pitch played while it ran: launch.commit warns
     // (revision 2026-11-29); the capture runs on, its render exact.
