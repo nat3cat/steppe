@@ -34,41 +34,41 @@ void panGains(double angle, double& left, double& right) SUPPLE_RT {
 }
 
 namespace detail {
-template <bool E, bool S>
-void Stage<E, S>::Ramp::set(double v, uint32_t samples) {
+template <bool E>
+void Stage<E>::Ramp::set(double v, uint32_t samples) {
     target = v;
     remaining = samples;
     if (!samples) value = v;
     step = samples ? (target - value) / samples : 0;
 }
-template <bool E, bool S>
-double Stage<E, S>::Ramp::next() {
+template <bool E>
+double Stage<E>::Ramp::next() {
     if (remaining) {
         value += step;
         if (!--remaining) value = target;
     }
     return value;
 }
-template <bool E, bool S>
-Stage<E, S>::Stage() SUPPLE_RT {
+template <bool E>
+Stage<E>::Stage() SUPPLE_RT {
     setNative(.5f, .5f);
 }
-template <bool E, bool S>
-void Stage<E, S>::reset(Seeds seeds) SUPPLE_RT {
+template <bool E>
+void Stage<E>::reset(Seeds seeds) SUPPLE_RT {
     seeds_ = console::clamped(seeds);
 }
-template <bool E, bool S>
-void Stage<E, S>::setLinear(bool linear) SUPPLE_RT {
+template <bool E>
+void Stage<E>::setLinear(bool linear) SUPPLE_RT {
     linear_ = linear;
     coefficients();
 }
-template <bool E, bool S>
-void Stage<E, S>::setStaging(Staging staging) SUPPLE_RT {
+template <bool E>
+void Stage<E>::setStaging(Staging staging) SUPPLE_RT {
     staging_ = staging;
     coefficients();
 }
-template <bool E, bool S>
-void Stage<E, S>::coefficients() {
+template <bool E>
+void Stage<E>::coefficients() {
     if (staging_ == Staging::Unity) {
         // Linear Unity Buss: the decode slope and ×φ cancel, so it is x · gain.
         trim_ = gain_.value * (E || linear_ ? 1.0 : 1.618033988749895);
@@ -76,23 +76,22 @@ void Stage<E, S>::coefficients() {
         return;
     }
     trim_ = gain_.value * (E ? 0.763932022500211 : 2.0);
-    if constexpr (S) panGains(angle_.value, left_, right_);
+    panGains(angle_.value, left_, right_);
 }
-template <bool E, bool S>
-void Stage<E, S>::set(double gain, double pan, uint32_t rampSamples) SUPPLE_RT {
+template <bool E>
+void Stage<E>::set(double gain, double pan, uint32_t rampSamples) SUPPLE_RT {
     gain_.set(clamp(gain, 0., 4.), rampSamples);
     angle_.set(panAngle(pan), rampSamples);
     coefficients();
 }
-template <bool E, bool S>
-void Stage<E, S>::setNative(float fader, float pan, uint32_t rampSamples) SUPPLE_RT {
+template <bool E>
+void Stage<E>::setNative(float fader, float pan, uint32_t rampSamples) SUPPLE_RT {
     // Promote B before multiplication, exactly as the original float parameter does.
     set(shape(double(std::clamp(fader, 0.f, 1.f)) * 2.0), double(pan), rampSamples);
 }
-template <bool E, bool S>
+template <bool E>
 template <class T, bool Linear>
-void Stage<E, S>::render(const T* left, const T* right, T* outLeft, T* outRight, uint32_t frames) {
-    constexpr uint32_t lanes = S ? 2 : 1;
+void Stage<E>::render(const T* left, const T* right, T* outLeft, T* outRight, uint32_t frames) {
     // Each lane runs the same steps as one channel; lanes share only the curve
     // call so the Unity polynomial can evaluate them together.
     const auto run = [&]<class DitherReal, bool Fast>() {
@@ -103,9 +102,8 @@ void Stage<E, S>::render(const T* left, const T* right, T* outLeft, T* outRight,
                 coefficients();
             }
             // Read both inputs before writing, including duplicated mono input in place.
-            double x[lanes]{double(left[i])};
-            if constexpr (S) x[1] = double(right[i]);
-            for (uint32_t c = 0; c < lanes; ++c) {
+            double x[]{double(left[i]), double(right[i])};
+            for (uint32_t c = 0; c < 2; ++c) {
                 if (!std::isfinite(x[c])) x[c] = 0;
                 if constexpr (Linear) {
                     if constexpr (!E)
@@ -116,15 +114,12 @@ void Stage<E, S>::render(const T* left, const T* right, T* outLeft, T* outRight,
                 }
             }
             if constexpr (!E && !Linear) curves<false, Fast>(x);
-            for (uint32_t c = 0; c < lanes; ++c) {
-                if constexpr (S)
-                    x[c] = x[c] * (c == 0 ? left_ : right_) * trim_;
-                else
-                    x[c] = x[c] * trim_;
+            for (uint32_t c = 0; c < 2; ++c) {
+                x[c] = x[c] * (c == 0 ? left_ : right_) * trim_;
                 if constexpr (E && !Linear) x[c] *= 0.618033988749895;
             }
             if constexpr (E && !Linear) curves<true, Fast>(x);
-            for (uint32_t c = 0; c < lanes; ++c) {
+            for (uint32_t c = 0; c < 2; ++c) {
                 if constexpr (!Linear)
                     x[c] =
                         console::dither<T, DitherReal>(x[c], c == 0 ? seeds_.left : seeds_.right);
@@ -141,42 +136,23 @@ void Stage<E, S>::render(const T* left, const T* right, T* outLeft, T* outRight,
         run.template operator()<long double, false>();
     }
 }
-template <bool E, bool S>
+template <bool E>
 template <class T>
-void Stage<E, S>::dispatch(const T* left, const T* right, T* outLeft, T* outRight,
-                           uint32_t frames) {
+void Stage<E>::dispatch(const T* left, const T* right, T* outLeft, T* outRight, uint32_t frames) {
     if (linear_)
         render<T, true>(left, right, outLeft, outRight, frames);
     else
         render<T, false>(left, right, outLeft, outRight, frames);
 }
-template <bool E, bool S>
-void Stage<E, S>::process(const float* const* in, float* const* out, uint32_t n) SUPPLE_RT
-    requires(S)
-{
+template <bool E>
+void Stage<E>::process(const float* const* in, float* const* out, uint32_t n) SUPPLE_RT {
     dispatch(in[0], in[1], out[0], out[1], n);
 }
-template <bool E, bool S>
-void Stage<E, S>::process(const double* const* in, double* const* out, uint32_t n) SUPPLE_RT
-    requires(S)
-{
+template <bool E>
+void Stage<E>::process(const double* const* in, double* const* out, uint32_t n) SUPPLE_RT {
     dispatch(in[0], in[1], out[0], out[1], n);
 }
-template <bool E, bool S>
-void Stage<E, S>::process(const float* in, float* out, uint32_t n) SUPPLE_RT
-    requires(!S)
-{
-    dispatch(in, static_cast<const float*>(nullptr), out, static_cast<float*>(nullptr), n);
-}
-template <bool E, bool S>
-void Stage<E, S>::process(const double* in, double* out, uint32_t n) SUPPLE_RT
-    requires(!S)
-{
-    dispatch(in, static_cast<const double*>(nullptr), out, static_cast<double*>(nullptr), n);
-}
-template class Stage<true, true>;
-template class Stage<false, true>;
-template class Stage<true, false>;
-template class Stage<false, false>;
+template class Stage<true>;
+template class Stage<false>;
 }  // namespace detail
 }  // namespace supple::console9

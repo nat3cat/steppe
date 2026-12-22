@@ -200,13 +200,9 @@ Audio<T> ramped(int block, bool linear = false) {
         for (size_t event : {997u, 1700u, 2180u, 3140u})
             if (event > off) next = std::min(next, event);
         const auto n = uint32_t(std::min(size_t(block), next - off));
-        if constexpr (std::is_same_v<Port, MonoChannel> || std::is_same_v<Port, MonoBuss>)
-            stage.process(input.l.data() + off, output.l.data() + off, n);
-        else {
-            const T* in[]{input.l.data() + off, input.r.data() + off};
-            T* out[]{output.l.data() + off, output.r.data() + off};
-            stage.process(in, out, n);
-        }
+        const T* in[]{input.l.data() + off, input.r.data() + off};
+        T* out[]{output.l.data() + off, output.r.data() + off};
+        stage.process(in, out, n);
         off += n;
     }
     return output;
@@ -319,10 +315,6 @@ TEST_CASE("Console9 ramps are bit exact across every partition and retarget") {
     splitTest<Channel, double>();
     splitTest<Buss, float>();
     splitTest<Buss, double>();
-    splitTest<MonoChannel, float>();
-    splitTest<MonoChannel, double>();
-    splitTest<MonoBuss, float>();
-    splitTest<MonoBuss, double>();
 }
 TEST_CASE("Console9 mappings and deterministic seed domain") {
     CHECK(faderGain(0) == 1);
@@ -398,39 +390,6 @@ TEST_CASE("Console9 neutral staging clip mono input reset and nonfinite policy")
     channel.process(in, encoded, 1);
     CHECK(std::isfinite(l));
 }
-TEST_CASE("Console9 mono kernels have no pan and match stereo at hard left") {
-    for (bool encode : {false, true}) {
-        auto input = signal<float>(48000);
-        Audio<float> stereo(input.l.size());
-        std::vector<float> mono(input.l.size());
-        const auto seeds = seedsFor(8, 9);
-        for (float b : {0.f, .05f, .5f, .75f, 1.f}) {
-            const float* in[]{input.l.data(), input.r.data()};
-            float* out[]{stereo.l.data(), stereo.r.data()};
-            if (encode) {
-                MonoChannel m;
-                Channel s;
-                m.setNative(b);
-                s.setNative(b, 0);
-                m.reset(seeds);
-                s.reset(seeds);
-                m.process(input.l.data(), mono.data(), uint32_t(mono.size()));
-                s.process(in, out, uint32_t(mono.size()));
-            } else {
-                MonoBuss m;
-                Buss s;
-                m.setNative(b);
-                s.setNative(b, 0);
-                m.reset(seeds);
-                s.reset(seeds);
-                m.process(input.l.data(), mono.data(), uint32_t(mono.size()));
-                s.process(in, out, uint32_t(mono.size()));
-            }
-            // sin(1.57079633) rounds to unity in double; left is exactly the fader-only path.
-            CHECK(mono == stereo.l);
-        }
-    }
-}
 TEST_CASE("console dither matches the reference at every float exponent") {
     const auto check = [](float x) {
         int e = 0;
@@ -445,16 +404,19 @@ TEST_CASE("console dither matches the reference at every float exponent") {
     }
 }
 TEST_CASE("Console9 caller-sized fader ramp is linear and zero-length processing is inert") {
-    MonoBuss stage, neutral;
+    Buss stage, neutral;
     stage.set(0);
     stage.set(1, .5, 4);
-    double x = .1, unity = 0;
-    neutral.process(&x, &unity, 1);
+    const double x = .1;
+    const double* both[]{&x, &x};
+    double unity[2]{}, y[2]{};
+    double *unityOut[]{&unity[0], &unity[1]}, *yOut[]{&y[0], &y[1]};
+    neutral.process(both, unityOut, 1);
     for (int i = 1; i <= 6; ++i) {
-        double y = 0;
-        stage.process(&x, &y, 0);
-        stage.process(&x, &y, 1);
-        CHECK(y == unity * std::min(1., double(i) / 4));
+        stage.process(both, yOut, 0);
+        stage.process(both, yOut, 1);
+        CHECK(y[0] == unity[0] * std::min(1., double(i) / 4));
+        CHECK(y[1] == unity[1] * std::min(1., double(i) / 4));
     }
     Channel channel, reference;
     channel.setNative(.7f, .2f);
@@ -476,13 +438,9 @@ namespace {
 template <class Port, class T>
 std::array<T, 2> tick(Port& stage, T x, T y) {
     std::array<T, 2> output{};
-    if constexpr (std::is_same_v<Port, MonoChannel> || std::is_same_v<Port, MonoBuss>)
-        stage.process(&x, &output[0], 1);
-    else {
-        const T* in[]{&x, &y};
-        T* out[]{&output[0], &output[1]};
-        stage.process(in, out, 1);
-    }
+    const T* in[]{&x, &y};
+    T* out[]{&output[0], &output[1]};
+    stage.process(in, out, 1);
     return output;
 }
 template <class Port, class T>
@@ -526,10 +484,7 @@ void smallSignal() {
             for (int i = 1; i <= 31; ++i) {
                 const T x = T(double(i) * (std::is_same_v<T, float> ? 1e-10 : 1e-18));
                 const auto on = tick(curves, x, T(-x)), off = tick(linear, x, T(-x));
-                for (size_t c = 0;
-                     c < (std::is_same_v<Port, MonoChannel> || std::is_same_v<Port, MonoBuss> ? 1u
-                                                                                              : 2u);
-                     ++c) {
+                for (size_t c = 0; c < 2; ++c) {
                     int exponent = 0;
                     std::frexp(std::abs(double(off[c])), &exponent);
                     const double ulp = std::ldexp(1., exponent - std::numeric_limits<T>::digits);
@@ -567,30 +522,18 @@ TEST_CASE("Console9 linear preserves small-signal gains within float dither and 
     smallSignal<Channel, double>();
     smallSignal<Buss, float>();
     smallSignal<Buss, double>();
-    smallSignal<MonoChannel, float>();
-    smallSignal<MonoChannel, double>();
-    smallSignal<MonoBuss, float>();
-    smallSignal<MonoBuss, double>();
 }
 TEST_CASE("Console9 linear makes no noise or RNG progress in every stage and precision") {
     linearState<Channel, float>();
     linearState<Channel, double>();
     linearState<Buss, float>();
     linearState<Buss, double>();
-    linearState<MonoChannel, float>();
-    linearState<MonoChannel, double>();
-    linearState<MonoBuss, float>();
-    linearState<MonoBuss, double>();
 }
 TEST_CASE("Console9 linear ramps are bit exact across partitions") {
     splitTest<Channel, float>(true);
     splitTest<Channel, double>(true);
     splitTest<Buss, float>(true);
     splitTest<Buss, double>(true);
-    splitTest<MonoChannel, float>(true);
-    splitTest<MonoChannel, double>(true);
-    splitTest<MonoBuss, float>(true);
-    splitTest<MonoBuss, double>(true);
 }
 
 TEST_CASE("the Channel pan law at centre is measured as sin(pi/4) per channel") {
@@ -810,8 +753,6 @@ TEST_CASE("Console9 Unity float stages run the polynomial curves per sample") {
     // Float Unity stages are curve, gain and double dither, sample by sample,
     // for lanes on either side of the edge (0.25 decode, 0.25/0.618 encode).
     const auto check = [&]<class Port, bool E>() {
-        constexpr bool stereo =
-            !std::is_same_v<Port, MonoChannel> && !std::is_same_v<Port, MonoBuss>;
         const auto seeds = seedsFor(5, 9);
         Port stage;
         stage.setStaging(Staging::Unity);
@@ -819,13 +760,9 @@ TEST_CASE("Console9 Unity float stages run the polynomial curves per sample") {
         stage.reset(seeds);
         std::array<float, 8> l{.1f, -.39f, .41f, -.7f, .25f, .26f, -1e-3f, 3.f}, r{}, ol{}, orr{};
         for (size_t i = 0; i < l.size(); ++i) r[i] = -l[(i + 3) % l.size()];
-        if constexpr (stereo) {
-            const float* in[]{l.data(), r.data()};
-            float* out[]{ol.data(), orr.data()};
-            stage.process(in, out, uint32_t(l.size()));
-        } else {
-            stage.process(l.data(), ol.data(), uint32_t(l.size()));
-        }
+        const float* in[]{l.data(), r.data()};
+        float* out[]{ol.data(), orr.data()};
+        stage.process(in, out, uint32_t(l.size()));
         auto expected = seeds;
         const auto model = [](float x, uint32_t& state) {
             const double y = E ? unityCurve<true>(double(x) * 0.618033988749895)
@@ -834,11 +771,9 @@ TEST_CASE("Console9 Unity float stages run the polynomial curves per sample") {
         };
         for (size_t i = 0; i < l.size(); ++i) {
             CHECK(identical(ol[i], model(l[i], expected.left)));
-            if (stereo) CHECK(identical(orr[i], model(r[i], expected.right)));
+            CHECK(identical(orr[i], model(r[i], expected.right)));
         }
     };
     check.template operator()<Channel, true>();
     check.template operator()<Buss, false>();
-    check.template operator()<MonoChannel, true>();
-    check.template operator()<MonoBuss, false>();
 }

@@ -28,7 +28,7 @@ void panGains(double angle, double& left, double& right) SUPPLE_RT;
 // Linear Unity stages are `x * gain` (the slope and x phi cancel).
 
 namespace detail {
-template <bool Encode, bool Stereo>
+template <bool Encode>
 class Stage {
   public:
     Stage() SUPPLE_RT;
@@ -46,15 +46,8 @@ class Stage {
     // Native float arithmetic for reference comparisons; ramps still interpolate linear gain.
     void setNative(float fader, float pan = .5f, uint32_t rampSamples = 0) SUPPLE_RT;
     // Mono source for stereo: pass the same input pointer twice. In-place supported.
-    void process(const float* const* in, float* const* out, uint32_t frames) SUPPLE_RT
-        requires(Stereo);
-    void process(const double* const* in, double* const* out, uint32_t frames) SUPPLE_RT
-        requires(Stereo);
-    // Fader-only kernels for independent channels of a future wider strip.
-    void process(const float* in, float* out, uint32_t frames) SUPPLE_RT
-        requires(!Stereo);
-    void process(const double* in, double* out, uint32_t frames) SUPPLE_RT
-        requires(!Stereo);
+    void process(const float* const* in, float* const* out, uint32_t frames) SUPPLE_RT;
+    void process(const double* const* in, double* const* out, uint32_t frames) SUPPLE_RT;
 
   private:
     // Test-only coefficient injection isolates upstream block-interpolation rounding.
@@ -78,8 +71,6 @@ class Stage {
 };
 }  // namespace detail
 
-using Channel = detail::Stage<true, true>;
-using Buss = detail::Stage<false, true>;
-using MonoChannel = detail::Stage<true, false>;
-using MonoBuss = detail::Stage<false, false>;
+using Channel = detail::Stage<true>;
+using Buss = detail::Stage<false>;
 }  // namespace supple::console9
