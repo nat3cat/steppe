@@ -275,8 +275,8 @@ void EngineApp::consumePluginOutputs() {
     bool overflow =
         outputOverflow_ || taken.dropped != outputDrops_ || taken.voiceDropped != voiceDrops_;
     // Voice tracking names no FX; the engine's table may have overflowed; a
-    // count whose FX is not named yet (round 23: the identity can trail the
-    // count) is recovered as all. A named FX recovers even when the count it
+    // count whose FX is not named yet (the identity can trail the count) is
+    // recovered as all. A named FX recovers even when the count it
     // belongs to was seen by an earlier drain.
     overflowAll_ = overflowAll_ || taken.droppedAll || taken.voiceDropped != voiceDrops_ ||
                    (taken.dropped != outputDrops_ && taken.droppedFx.empty());
@@ -323,8 +323,7 @@ void EngineApp::consumePluginOutputs() {
         outputOverflow_ = false;
         // Only the FX whose outputs were dropped, and only their writable
         // parameters: read-only outputs (meters) never enter the model. What
-        // the others sent in this drain stays pending and is consumed below
-        // (round 23: clearing every FX's lost their valid outputs).
+        // the others sent in this drain stays pending and is consumed below.
         const auto dropped = [&](model::Id id) {
             return overflowAll_ ||
                    std::find(overflowFx_.begin(), overflowFx_.end(), id) != overflowFx_.end();

@@ -401,7 +401,7 @@ struct Node {
     bool panCurve() const SUPPLE_RT { return autoPan.active() && !holdPan; }
     VcaControls vcas;
     std::vector<float> auxPostGain;  // source-owned main-to-aux post-fader gain
-    // Metering (engine.md §2.3, P5.3c): the bank slot this strip's post signal
+    // Metering (engine.md §2.3): the bank slot this strip's post signal
     // is measured into (0xFFFF: unmetered), and the last block's measurements,
     // written by processNode on whichever executor processed it.
     std::uint16_t meterSlot = 0xffff;
@@ -563,7 +563,7 @@ struct Plan {
     std::vector<host::Instance*> rendererInstances, liveInstances;
     // Pooled rack modules need the same exclusive executor handoff as FX.
     std::vector<rack::Instance*> modules, rendererModules, liveModules;
-    // Metering (P5.3c): the metered nodes each executor measures, filled with
+    // Metering: the metered nodes each executor measures, filled with
     // the slots by the engine's load() on the main thread, so an executor
     // iterates a list after a block instead of scanning every node.
     std::vector<std::size_t> rendererMeterNodes, liveMeterNodes, meterNodes;

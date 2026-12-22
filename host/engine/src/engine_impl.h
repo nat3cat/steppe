@@ -1038,12 +1038,9 @@ struct Engine::Impl {
     // one order. (a) The heard end of the epoch it leaves, the caller's: the
     // callback's own stream; the renderer's, after its bounded wait for the
     // callback (relocate(): no real-time function may wait), or not known
-    // yet. (b) The leave bookkeeping: the launch slots it leaves
-    // (leaveLaunchEpoch, with a verdict only on the callback, which also
-    // publishes the end, noteHeardEnd), its Side's launchLeft*, what it
-    // applied there unheard taken back (takeBackNodes, its NodeClass), the
-    // slots marked left (markLeft, its ExecutorMask); the renderer's waits
-    // for the callback's end when that is not known (settleLeave). (c)
+    // yet. (b) The launches it leaves (LaunchQueue::leave), judged only on the
+    // callback; the renderer's wait for the callback's end when that is not
+    // known (leavePending). (c)
     // Relocate: to the seek's sample, or the heard position, its nodes
     // located afresh (restartConsole) and what it owns reset (resetOwned);
     // the live region's waits for the renderer to place the epoch
@@ -1079,7 +1076,7 @@ struct Engine::Impl {
             return executor == Executor::Renderer ? Side::Renderer : Side::Callback;
         }
         // (b) It plays the frames, so it judges what was heard: the slots'
-        // verdicts and the published end (noteHeardEnd).
+        // verdicts and the published end.
         constexpr bool judges() const noexcept { return executor != Executor::Renderer; }
         // (c) The live region relocates once the renderer has placed the
         // epoch (liveRender), at the position it took there.

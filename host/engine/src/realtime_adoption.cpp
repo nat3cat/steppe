@@ -393,9 +393,9 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         x.loop_ = t.loop;
         shared_.rendered.epochDone_.store(t.epoch, std::memory_order_release);
     } else if (args.executor == Executor::Callback) {
-        // Its meter coordinates (P5.3c). With no anticipation it is both
-        // renderer and player, so what it processes is what is heard; the
-        // anticipative path keeps these in pullAhead/liveRender.
+        // Its meter coordinates. With no anticipation it is both renderer and
+        // player, so what it processes is what is heard; the anticipative path
+        // keeps these in pullAhead/liveRender.
         callback().rtEpoch_ = t.epoch;
         callback().rateEpochStart_ = double(x.pos_);
         shared_.played.rtStream_.store(0, std::memory_order_relaxed);

@@ -960,7 +960,7 @@ the same.*
   Carrying the clip across instead would have the renderer read a live
   node the callback is still running, so the clip's stop is a known
   limit.
-  A full ring drops a return ack and counts it (`returnAcksDropped_`).
+  A full ring drops a return ack and counts it (`LaunchFaults::returnsDropped`).
   When the count moves the main thread logs a return for each track whose
   newest launch the latest plan cannot play, where an immediate
   `launch.arrangement` would land, warns, and marks a running capture
@@ -973,14 +973,14 @@ the same.*
   tracks at once. Returns and launches share the two rings, so a burst
   of returns can fill one before a launch ack arrives (about 770 tracks
   returned in one adoption, fewer with launch acks waiting). A launch ack
-  that finds its ring full is dropped and counted (`launchAcksDropped_`,
+  that finds its ring full is dropped and counted (`acksDropped`,
   the executor's only extra work). The log then misses a launch
   that was heard, which no render can replay, and frame 0 of any later
   capture may depend on it: when the count moves the main thread warns,
   and a capture running then and every capture placed after it, for the
   engine's life, is not as heard (`launch_unlogged`, §3.1), including
-  one that closes before that service (`captureFacts` reads the count
-  too, round 178 F3); `launch.state` then reports `unlogged: true` for
+  one that closes before that service (`LaunchCapturer` reads the
+  count too); `launch.state` then reports `unlogged: true` for
   the engine's life, since its tracks' entries may be stale (round 178
   F4: which launch was lost cannot be told exactly, so none is
   restored). A new engine (Restart audio) starts clean.
@@ -1006,7 +1006,7 @@ the same.*
     for the callback to see the new epoch (a manual backend's callback runs
     only when told, so what it consumed is final there). If the wait times
     out, the renderer applies and takes back nothing until the verdicts are
-    in (`settleLeave`); what it renders meanwhile may still hold an unheard
+    in; what it renders meanwhile may still hold an unheard
     switch, so a capture in the epoch it went on in that began before it
     settled, over frames it rendered so, is not as heard
     (`launch_unsettled`, round 203 F2; marked as those frames are rendered,
@@ -1028,7 +1028,7 @@ the same.*
     heard (`dropout`); the launch still switches at its frame. A launch
     placed at a play start (`LaunchSlot::playStart`) is never missed and
     placed again a bar later; a path that misses one all the same counts
-    it (`launchPlayStartMissed_`, by path: publishing, an executor passing
+    it (`LaunchFaults::playStartMissed`, by path: publishing, an executor passing
     it undecided, or an executor passing it committed so that it is voided
     and placed again, the path the journey's launch took before the hold)
     and marks the capture. A
@@ -1050,7 +1050,7 @@ the same.*
     the renderer holds before a launch it has targets of, and the callback,
     playing only what was rendered, cannot switch it first; the renderer's
     pass for an all-live plan has no targets of its own. A path that passes
-    one all the same is counted (`launchPassedPending_`, by path: passed by
+    one all the same is counted (`LaunchFaults::passedPending`, by path: passed by
     the renderer, or switched late after the callback) and marks the
     capture (round 214). For the same reason `launch.state` lists no applied
     launch as queued while an executor has yet to switch it (round 207 did):
@@ -1112,7 +1112,7 @@ the same.*
     - The hold is bounded by the callback: once the callback has played
       all the renderer rendered (a main thread stalled past the hold), the
       renderer gives the hold up rather than drop out, counts it
-      (`launchAgainOutlasted_`) and marks a capture over it
+      (`LaunchFaults::againOutlasted`) and marks a capture over it
       (`launch_unsettled`); the launch is then placed by the usual rule,
       after the renderer's frontier. A frame inside the epoch's first
       rendered block is given up so at once (nothing is rendered there
@@ -1164,7 +1164,7 @@ the same.*
     leaving an epoch an executor undoes, newest first, the records whose
     key is at or past the heard end, so a node with several unheard
     switches goes back to its state at the heard frame. A full ring drops its oldest record
-    and is counted (`launchUndoLost_`, warned; never expected).
+    and is counted (`LaunchFaults::undoLost`, warned; never expected).
   - The main thread removes the unheard entries of an ended epoch from the
     log (a return so removed is logged again at the start of the epoch it
     goes on in), voids the unheard applied slots once both executors are
@@ -1920,7 +1920,7 @@ deactivates removed plugins only after acknowledgement. Nothing on the RT
 thread frees memory.
 
 **One adoption routine (ADR-0107).** Every executor (§2.5) adopts a plan
-through `Engine::adopt(ExecutorState&, Plan*, AdoptArgs)`, in one order:
+through `Engine::Impl::adopt(ExecutorState&, Plan*, AdoptArgs)`, in one order:
 (a) carry from the old plan for its `NodeClass`: live notes where it hears
 the device (`carryLiveNotes`), rate sources, the mix, and the renderer's
 continuable carry into the live share; (b) its rack modules, then its share
@@ -2398,7 +2398,7 @@ ceiling is clamped to `clamp(preferred_live_helpers, floor, cap)`, so the
 blocking bridged floor takes precedence. Explicit worker counts retain full
 capped concurrency on all platforms.
 
-On transport resets (`Engine::resetOwned`), when a callback executor (`Callback`
+On transport resets (`Engine::Impl::resetOwned`), when a callback executor (`Callback`
 or `Live`) owns 16 or more instances, its graph has `parallelism > 1` and the
 live pool has helpers, in-process `reset()` calls run across the callback and
 live helpers under the same graph and helper policy. Bridged resets stay
@@ -2538,16 +2538,16 @@ verify the fades, masks, re-priming and interim monitoring directly.
 **File audition** (ADR-0094). `Engine::audition(voice)` (main thread) plays
 an `AuditionVoice` (decoded audio at the device's rate; `right` empty: mono)
 from its first sample at the next cycle: the callback adds it to outputs 1/2
-in `Engine::cycle`, after `cycleTransport` and before LTC (`runSync`) and the
+in the engine's cycle (`AuditionPlayer`), after `cycleTransport` and before LTC (`runSync`) and the
 hardware MIDI lead's delay, in both executors, stopped, playing or counting
 in. It is outside the plan: no track, master, plug-in, Console 9 stage or
 meter sees it, renders never run the callback and recordings never contain
 it. A new voice or a stop (`audition(nullptr)`) fades what played over 5 ms
-(`kAuditionFadeSeconds`; a third request inside a fade cuts the older fade).
+(a third request inside a fade cuts the older fade).
 A stopping engine adds nothing and `Engine::stop` drops the voice. Each
 request is immutable with a serial, published through one atomic pointer;
-the callback stores the smallest serial it may still read (`auditionKeep_`:
-the request it took, the voice playing, the one fading) and `service()`
+the callback stores the smallest serial it may still read (`keep_`: the
+request it took, the voice playing, the one fading) and `service()`
 frees requests below it. `auditionState()` (any thread) gives the playing
 voice's serial (0: none), its frame and the serial last taken; the end of a
 voice notifies the main thread. `AuditionPlayer::play` reads the file's
@@ -2685,36 +2685,36 @@ first use, and no plug-in code runs early to warm it.
 
 ### 2.5 Executors, their state and lifecycle (ADR-0107)
 
-**Executors.** `Engine` (`realtime.h`) runs a plan through one of three
-executors, `enum class Executor`: `Callback` (anticipation off: every node,
+**Executors.** `Engine` (`realtime.h`) is one engine from `start()` to
+`stop()`; its state and threads are `Engine::Impl` (`engine_impl.h`). It runs
+a plan through one of three executors, `enum class Executor`: `Callback` (anticipation off: every node,
 on the device thread and its live helpers), `Renderer` (anticipative: the
 rendered nodes, on `audio-render` and the background pool) and `Live` (a
 split plan's live region, on the device thread). The mode is fixed at
 construction: an engine uses `Callback` alone, or `Renderer` and `Live`.
-The values that name an executor are typed, in `realtime.h` so that `Engine`
-and the plan code (`plan.h` includes it) share them:
+The values that name an executor are typed, in `executors.h`, which the
+engine, the launch queue and the plan code share:
 
 - `NodeClass` (`All = -1`, `Rendered = 0`, `Live = 1`; `nodeClass(Executor)`
   maps `Callback`, `Renderer`, `Live` to them in order): the nodes an
   executor runs, taken by the plan's carries, locates and rate windows
   (`carryMix`, `carryRateSources`, `syncMix`, `wrapTo`,
-  `prepareRateWindow`, …) and the launch bookkeeping (`ackReturns`,
-  `takeBackNodes`, `settleLeave`, `launchesAt`, `resetOwned`).
+  `prepareRateWindow`, …) and by `LaunchQueue` (`switchesAt`, `leave`,
+  `ackReturns`).
 - `ExecutorMask` (`kRendererBit` 1, `kLiveBit` 2, `kBothBits` 3, the
   in-callback executor): the executors a launch slot is done for, requires
   or has left (`LaunchSlot::{done, required, left}`, each an
   `AtomicExecutorMask`, one lock-free atomic byte), and the `mine` of
-  `leaveLaunchEpoch`, `markLeft` and `launchDone`.
+  `LaunchQueue::leave`.
 - `Side` (`Renderer = 0`, `Callback = 1`) and `PerSide<T>`: the two sides of
   the launch exchange, the renderer and the device callback (either of its
-  executors), indexing `launchLeftEpoch_`, `launchLeftEnd_`,
-  `launchHorizon_`, `launchLast*_` and the ack drop rings. The multi-path
-  counters are indexed by `PlayStartMiss` and `PassedPending`.
+  executors), indexing `LaunchQueue`'s horizons, last passes, ack rings and
+  ack drop rings.
 
 `static_assert`s pin the integers these held before the types, which the
 shared atomics keep.
 
-**State by owning thread.** Each `Engine` data member sits in the group of
+**State by owning thread.** Each `Engine::Impl` data member sits in the group of
 the thread that may touch it, or in `Shared` under the protocol by which two
 threads do:
 
@@ -2725,9 +2725,9 @@ threads do:
   options).
 - `ControlState` (`control_`): the main thread's (commands, `load()`,
   `service()`, `start()`, `stop()`): plans and pools, the latest session and
-  compile, warnings, write holds, rate preparation, the launch log and its
-  judges, audition and recording bookkeeping, sync runtimes, the `*Seen_`
-  values `service()` compares.
+  compile, warnings, write holds, rate preparation, the launcher
+  (`LaunchControl`, below), recording bookkeeping, sync runtimes, the
+  `*Seen_` values `service()` compares.
 - `ExecutorState` ×3 (`exec_`, by `Executor`) holds each executor's plan, the
   instances it processes (the list's address is its owner tag on instances and
   rack modules), position, stream, epoch start, seek sequence seen
@@ -2739,24 +2739,31 @@ threads do:
   including its retained `TransportSnapshot` (`xport_`), the epoch it plays
   (`rtEpoch_`) and its loop (`loopC_`) shared by its two executors,
   `rtOffset_`, `rtPrimed_`, `rtReprime_`, `smoother_`, `classBase_`, sync
-  runtime and device frame, audition playback, click and count-in progress,
-  `outputWakeSeen_` and `deviceMidi_`.
-- `RendererState` (`render_`): the renderer's beyond its executor:
-  `launchLeavePending_`, `launchLeaveUndos_`, `launchPassedEpoch_`.
+  runtime and device frame, count-in progress and `deviceMidi_`.
+- `RenderLoop` (`realtime_renderer.cpp`): the renderer thread's loop, on its
+  own stack; `run()` is one pass after another.
 - `Shared` (`shared_`): one struct per protocol, its writers and readers in
   its comment: `xport` (the transport seqlock covering epoch, seek, loop,
   `wantPlaying_` and `count`'s count-in fields), `handoff` (plan handoff and
   generations), `rendered` (renderer progress, wakes, live horizon and device
-  period), `played` (callback
-  progress and the reported position), `launch` (slots, ack and drop rings,
-  horizons), `outputs`, `counters`, `sync`, `audition`, `count`, `rate`,
+  period), `played` (callback progress and the reported position), `launch`
+  (`LaunchQueue`), `outputs`, `counters`, `sync`, `count`, `rate`,
   `recording`, `shutdown`, and the test hooks an executor reads.
+- `AuditionPlayer`, `Metronome` and `PluginOutputQueue` each hold both sides
+  of their own exchange between the main thread and the callback.
+
+**The launcher's classes.** `LaunchControl` (`launch_control.h`) is the main
+thread's part: it places a launch (`LaunchPlacer`), publishes it, logs what
+was applied (`LaunchLog`) and captures performances (`LaunchCapturer`).
+`LaunchQueue` (`launch_queue.h`) is what it shares with the executors: the
+slots, the acks, each epoch's heard end and `LaunchFaults`, the counts of what
+should not happen. `PlaybackView` is what these see of the engine: the plan
+and session in force, the transport and how far it was heard.
 
 In Debug builds without RealtimeSanitizer (`SUPPLE_ENGINE_OWNER_CHECKS`)
-engine code reaches `ControlState`, `CallbackState`, `RendererState` and
-the `ExecutorState`s through `control()`, `callback()`, `render()` and
-`exec()`, which abort, naming the group, when the calling thread does not
-own it: `ControlState` on an executor's thread (one inside `cycle()`, or the
+engine code reaches `ControlState`, `CallbackState` and the
+`ExecutorState`s through `control()`, `callback()` and `exec()`, which abort,
+naming the group, when the calling thread does not own it: `ControlState` on an executor's thread (one inside `cycle()`, or the
 renderer); the device thread's groups on another thread while a backend may
 call `cycle()`; the renderer's on another thread while the renderer runs. A
 test hook that acts as the main thread during a cycle runs with the cycle's
@@ -2780,18 +2787,19 @@ enter the requested epoch, the renderer keeps its previous play state.
 
 **One lifecycle.** The executors share three operations.
 
-- **Adopt** a plan through `Engine::adopt` (`adoptSwap`, `adoptSettle`), §1.6.
-- **Leave an epoch** through `Engine::leaveEpoch` on a seek, pause or loop
+- **Adopt** a plan through `Engine::Impl::adopt` (`adoptSwap`, `adoptSettle`), §1.6.
+- **Leave an epoch** through `Engine::Impl::leaveEpoch` on a seek, pause or loop
   change. (a) The caller supplies the heard end of the previous epoch, using
   the in-callback executor's own stream, the live region's `playedStream`, or
   the renderer's `relocate()`, whose bounded wait for the callback (§2.1,
   ADR-0028, unbounded under `EngineTestAccess`'s patient relocate so a missed
   wake hangs a threaded test instead of timing out) stays outside real-time
-  code and defers the leave until `settleLeave` on expiry. (b) Leave
-  bookkeeping runs `leaveLaunchEpoch` (with a verdict only on the device
-  thread, which also publishes the end via `noteHeardEnd`), updates its
-  `Side`'s `launchLeft*`, calls `takeBackNodes` for its `NodeClass`, and calls
-  `markLeft` with its `ExecutorMask`. (c) Relocation moves `Callback` and
+  code and leaves the launches pending on expiry
+  (`LaunchQueue::leavePending`). (b) The launches of the epoch are left
+  (`LaunchQueue::leave`): the device thread writes their verdicts and
+  publishes the end, and each executor takes back what it applied to its
+  `NodeClass` unheard and marks the slots with its `ExecutorMask`. (c)
+  Relocation moves `Callback` and
   `Renderer` to the seek sample or heard position with `locateOwn` (which runs
   `locateClass` with `restartConsole = true`) and `resetOwned`. The live region
   defers relocation and reset to `liveRender` once the renderer has placed the
@@ -2804,7 +2812,7 @@ enter the requested epoch, the renderer keeps its previous play state.
   in `epochDone_`/`epochStart_` (renderer), `rtEpoch_`/`rtPosEpoch_`
   (in-callback), or `rtEpoch_`/`rtEpochSeen_` (live). `LeaveArgs` names the
   per-executor flags (`mask`, `side`, `judges`, `defersRelocation`).
-- **Start or stop** through `Engine::transition` on the in-callback executor
+- **Start or stop** through `Engine::Impl::transition` on the in-callback executor
   and renderer. On pause, `leaveEpoch` resets the processors once. The stop
   transition only clears `playing_`, even if a pending rate plan delays that
   transition to a later pass. A count-in that interrupts playback within the
@@ -2814,8 +2822,7 @@ enter the requested epoch, the renderer keeps its previous play state.
   playback starts like an offline render. The live region keeps monitoring
   through a start and resets in `liveRender` when the pause epoch is placed.
 
-In every executor the leave's bookkeeping, `takeBackNodes` included,
-precedes the relocation, and the transition follows both. The threaded
+In every executor the leave's bookkeeping precedes the relocation, and the transition follows both. The threaded
 characterization tests (`test_realtime_threaded.cpp`: a threaded dummy
 device, every executor, no wall-clock verdicts) pin adoption, seeks, pauses
 and play starts, one reset per pause for every executor among them.
@@ -4277,16 +4284,20 @@ harness. See the tooling README for schemas, limits and invocation details.
 
 ## Implementation notes (2026-09-26)
 
-- **Code layout:** `host/engine/src/plan.h` is the shared compiled plan
-  (compile on the main thread in `plan_compile.cpp`, prepare =
-  activation/latency/buffers/events in `plan_prepare.cpp`, `processBlock` on
-  the audio thread in `plan_process.cpp`, and `locate`, carrying state into a
-  new plan and mix publication in `plan.cpp`; `plan_internal.h` declares what
-  they share); `offline.cpp` drives it
-  for `renderOffline`, `realtime.cpp` for the `Engine` (its dummy backend,
-  renderer thread, metronome and recording control in `realtime_dummy.cpp`,
-  `realtime_renderer.cpp`, `realtime_metronome.cpp` and
-  `realtime_recording.cpp`). Real-time output is
+- **Code layout:** `host/engine/src/plan.h` is the shared compiled plan; its
+  parts are in `plan_*.h` by subject. `plan_compile.cpp` compiles a session on
+  the main thread, `plan_prepare.cpp` activates it (latency, buffers, events)
+  and `plan_modulation.cpp` binds its modulation; `plan_process.cpp` runs a
+  block on the audio thread, with its stages in `plan_stage.cpp`, notes in
+  `plan_events.cpp`, takes in `plan_takes.cpp` and launched clips in
+  `clip_player*.cpp`; `plan.cpp` locates, carries state into a new plan and
+  publishes mixes. `offline.cpp` drives it for `renderOffline`, with sources
+  from the `MediaCache` (`media_cache.h`) and one track's session from
+  `render_view.h`. `Engine::Impl` (`engine_impl.h`) drives it for `Engine`:
+  `realtime_start.cpp`, `realtime_load.cpp`, `realtime_transport.cpp`,
+  `realtime_sync.cpp` and `realtime_recording.cpp` on the main thread,
+  `realtime_callback.cpp`, `realtime_renderer.cpp` and
+  `realtime_adoption.cpp` on the executors. Real-time output is
   bit-identical to the offline render for block-size-invariant plugins
   (tested at 128-frame device blocks against 512-frame offline blocks, with
   and without plugin latency).
@@ -5438,8 +5449,8 @@ backend's manual mode, in tests, which must not pass or fail by the wall
 clock.
 
 **The sync plan and the chase scale.** While `SyncConfig::listens()` (an
-input source) `load()` compiles with `SyncOverrides`: the plan is
-`syncPlan`, and on an anticipative engine every node is live. When
+input source) `load()` compiles with `SyncOverrides`: the plan
+follows it, and on an anticipative engine every node is live. When
 `SyncConfig::chases()` too (MTC, LTC, or MIDI clock with follow tempo) it
 is also `syncRate`: `rateEnabled`, `masterPlayrate.preservePitch`, clips'
 stretch converters even at 1.0, `masterPlayrate.rate` = saved × scale.

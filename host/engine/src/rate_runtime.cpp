@@ -179,11 +179,11 @@ bool Engine::Impl::applyScalarRate(detail::Plan& plan, double saved) {
         plan.requestedScalar = value;
         // Launches placed on the old trajectory past the edit move with it.
         launcher().scalarMoved(value, placed);
-        // Stopped (the transport asked to stop: review round 81 E4), nothing
-        // is heard, so there is nothing to glide from. A seek transport.stop
-        // prepared holds the old rate, and the glide queued on it would play
-        // out after the play start (the builder's song journey 2, D2): the
-        // play prepares its seek again, at the new rate. The plan stays.
+        // Stopped (the transport asked to stop), nothing is heard, so there is
+        // nothing to glide from. A seek transport.stop prepared holds the old
+        // rate, and the glide queued on it would play out after the play
+        // start: the play prepares its seek again, at the new rate. The plan
+        // stays.
         if (!shared_.xport.wantPlaying_.load(std::memory_order_acquire))
             control().preparedSeekStale_ = true;
     }
