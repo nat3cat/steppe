@@ -92,6 +92,8 @@ class Application {
     // Until the app quits or its counted frames are drawn: the exit status.
     int run();
 
+    void setDesign(ui::Design design);  // shown at once, and kept
+
     views::ArrangeView& arrange() { return *shell.arrange(); }
     views::ItemGestures& gestures() { return arrange().gestures(); }
     // A settings file to save to: none in a run that saves no settings.
@@ -196,7 +198,6 @@ class Application {
     void joinLearn();
     void joinLoop();
     bool windowEvent(const SDL_Event& event);
-    void setDesign(ui::Design design);
     void saveLook();
     void startAudio();
     bool runStartActions();

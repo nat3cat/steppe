@@ -15,6 +15,9 @@
 #include "edit_runner.h"
 #include "options.h"
 #include "supple/json/write.h"
+#include "supple/ui/scroll_view.h"
+#include "supple/ui/shortcut.h"
+#include "transport_bar.h"
 
 using namespace supple;
 using gui::test::ids;
@@ -93,7 +96,7 @@ TEST_CASE("the app opens every panel, follows the project, and closes with them 
     CHECK(a->root.find("actions"));
     CHECK(a->mixer.visible());
     a.exec("track.set", R"({"track":"tr_1","name":"Piano"})");
-    CHECK(a.node("mixer.nameedit.tr_1").valueText() == "Piano");
+    CHECK(a.node("mixer.name.tr_1").valueText() == "Piano");
     REQUIRE(a->midi.open("it_1"));
     a.frame();
     CHECK(a->root.find("midi.editor")->visibleInTree());
@@ -260,4 +263,411 @@ TEST_CASE("a counted run draws its frames, writes its picture and ends") {
     CHECK(std::filesystem::exists(a->options.snapshot));
     CHECK(counted.report(a->peaks, *a->mainWindow.window, -1).find("\"frames\": 2") !=
           std::string::npos);
+}
+
+TEST_CASE("audio device: the app's wiring says Refresh's refusals in the status line") {
+    WholeApp a;
+    if (!a) return;
+    gui::AudioDeviceDialog& audio = a->audioDevice;
+    gui::AudioDeviceSettings native;
+    native.backend = "portaudio";  // on every system
+    REQUIRE(audio.apply(native));
+    const cmd::Origin test{cmd::Origin::Type::Test, "t", {}};
+    bool refuse = false;
+    audio.enumerate = [] {
+        return Result<std::vector<engine::AudioDevice>>(std::vector<engine::AudioDevice>{});
+    };
+    audio.startEngine = [&](const json::Value& args) -> Result<json::Value> {
+        if (refuse)
+            return Error("backend.device.not_found", "device was not found", "/output_device",
+                         "choose an exact name from engine.devices");
+        json::Value dummy = json::Value::object();  // a device-free engine stands in
+        dummy["backend"] = "dummy";
+        dummy["block"] = args.find("block")->asInt();
+        return a->dispatcher.execute({"engine.start", dummy, test});
+    };
+    audio.stopEngine = [&] {
+        (void)a->dispatcher.execute({"engine.stop", json::Value::object(), test});
+    };
+    REQUIRE(audio.start());
+    auto status = [&] {
+        a.frame();
+        const ui::Node* line = a->root.find("status");
+        return line ? line->valueText() : std::string();
+    };
+    // The Capture toggle armed: Refresh is off, refused, and says why there.
+    REQUIRE(a->shell.capture().set(true));
+    CHECK_FALSE(audio.refreshBlocked().empty());
+    const Status held = audio.rescan();
+    REQUIRE_FALSE(held);
+    CHECK(held.error().code == "audio.capture");
+    CHECK(status().find("off while the launcher captures") != std::string::npos);
+    REQUIRE(a->app->backend() != nullptr);  // nothing was stopped
+    REQUIRE(a->shell.capture().set(false));
+    CHECK(audio.refreshBlocked().empty());
+    // A refused start: the command's message in the status line.
+    refuse = true;
+    CHECK_FALSE(audio.rescan());
+    // In the dialog's words with a next step; the command hint is not shown.
+    INFO(status());
+    CHECK(status().find("The default output device was not found. Choose another device") !=
+          std::string::npos);
+    CHECK(status().find("engine.devices") == std::string::npos);
+    CHECK(a->app->backend() == nullptr);
+    // The status line names ids at once, not from the next sync (round 165 N1).
+    a->shell.setStatus("no track tr_99");
+    CHECK(a->root.find("status")->valueText() == "no track a removed track");
+}
+
+// gui.md §2, Names: the status line says what the pointer rests on, and the
+// keys that do the same.
+TEST_CASE("the status line names the control under the pointer and its keys") {
+    WholeApp a;
+    if (!a) return;
+    a.key("Ctrl+T");  // a channel
+    const ui::Node* status = a->root.find("status");
+    REQUIRE(status);
+    const std::string plain = status->valueText();  // the counts alone
+    CHECK(plain.find("1 track") != std::string::npos);
+    std::optional<model::Id> track;
+    for (const auto& e : a->app->head().tracks)
+        if (e.value->type == model::StripType::Channel) track = e.id;
+    REQUIRE(track);
+    auto& tcp = a->shell.arrange()->tcpPanel();
+    // The pointer comes to rest on a node; what the line then says after the counts.
+    auto rest = [&](const ui::Node* n) {
+        REQUIRE(n);
+        const ui::Rect b = n->bounds();
+        a->root.pointer({ui::PointerEvent::Type::Move, {b.x + b.w / 2, b.y + b.h / 2}});
+        a.frame();
+        const std::string text = status->valueText();
+        REQUIRE(text.starts_with(plain));
+        return text.substr(plain.size());
+    };
+
+    // A row's buttons have names of their own.
+    CHECK(rest(tcp.controlNode(*track, "mute")) == " · Mute");
+    gui::test::snapshot(a->root, "status-names-1-mute.png");
+    CHECK(rest(tcp.controlNode(*track, "solo")) == " · Solo");
+    CHECK(rest(tcp.controlNode(*track, "polarity")) == " · Invert polarity");
+    CHECK(rest(tcp.controlNode(*track, "arm")) == " · Arm for recording");
+    CHECK(rest(tcp.controlNode(*track, "fader")) == " · Volume");
+    CHECK(rest(tcp.controlNode(*track, "env")) == " · Automation lanes");
+    // The monitor button says its mode, and the mode a click leaves it in.
+    const ui::Node* monitor = tcp.controlNode(*track, "monitor");
+    const std::string before = rest(monitor);
+    CHECK(before == " · Monitor the input: " + monitor->valueText());
+    const ui::Rect mb = monitor->bounds();
+    a->root.pointer({ui::PointerEvent::Type::Down, {mb.x + mb.w / 2, mb.y + mb.h / 2}, 1});
+    a->root.pointer({ui::PointerEvent::Type::Up, {mb.x + mb.w / 2, mb.y + mb.h / 2}, 1});
+    a.frame();
+    CHECK(status->valueText() == plain.substr(0, plain.find("version")) + "version " +
+                                     std::to_string(a->app->head().version) +
+                                     " · Monitor the input: " + monitor->valueText());
+    CHECK(status->valueText().substr(status->valueText().find(" · ")) != before);
+    const std::string counts = status->valueText().substr(0, status->valueText().find(" · "));
+    auto after = [&](const ui::Node* n) {
+        REQUIRE(n);
+        const ui::Rect b = n->bounds();
+        a->root.pointer({ui::PointerEvent::Type::Move, {b.x + b.w / 2, b.y + b.h / 2}});
+        a.frame();
+        const std::string text = status->valueText();
+        REQUIRE(text.starts_with(counts));
+        return text.substr(counts.size());
+    };
+
+    // A button that runs an action says the action's name and every key bound to it.
+    CHECK(after(a->root.find("transport.play")) == " · Transport: play/stop (Space)");
+    gui::test::snapshot(a->root, "status-names-2-play.png");
+    CHECK(after(a->root.find("transport.start")) == " · Transport: go to start (Home, W)");
+    // The primary modifier is said as the platform says it (Cmd on macOS).
+    CHECK(after(a->root.find("tool.history.undo")) ==
+          " · " + a->actions.registry().find("history.undo")->name +
+              ui::shortcutLabel(" (Ctrl+Z)"));
+    CHECK(after(a->root.find("tcp-header.mixer")) ==
+          ui::shortcutLabel(" · View: mixer (Ctrl+M, Alt+D)"));
+    CHECK(after(a->root.find("tcp-header.add")) == " · Add a track");
+    // A row's button that an action can also reach says the keys once they are bound.
+    CHECK(after(tcp.controlNode(*track, "fx")) == " · Plug-in chain");
+    CHECK(after(a->root.find("transport.metronome")) == " · Metronome");
+
+    // Off every named control the line is as it was: the counts, then the last note.
+    CHECK(after(a->root.find("transport.position")) == "");
+    a->shell.setStatus("Saved");
+    CHECK(after(a->root.find("transport.position")) == " · Saved");
+    // A name takes the note's place while the pointer rests on its control…
+    CHECK(after(tcp.controlNode(*track, "solo")) == " · Solo");
+    // …but a note that arrives while it rests there shows (a press's error is
+    // not hidden behind the button's name), until the pointer goes elsewhere.
+    a->shell.setStatus("Solo failed");
+    CHECK(after(tcp.controlNode(*track, "solo")) == " · Solo failed");
+    CHECK(after(tcp.controlNode(*track, "mute")) == " · Mute");
+    CHECK(after(a->root.find("transport.position")) == " · Solo failed");
+    // A carried thing (a drag with its own cursor) is not a pointer at rest.
+    CHECK(after(tcp.controlNode(*track, "mute")) == " · Mute");
+    a->root.setDragCursor(ui::Cursor::Move);
+    a->shell.sync();
+    CHECK(status->valueText() == counts + " · Solo failed");
+    a->root.setDragCursor(std::nullopt);
+    a->shell.sync();
+    CHECK(status->valueText() == counts + " · Mute");
+}
+
+TEST_CASE("preferences move the transport immediately and keep its position across designs") {
+    WholeApp a("whole-app", 880, 600);
+    if (!a) return;
+    auto* deck = a->root.find("transport");
+    REQUIRE(deck);
+    const float top = deck->bounds().y;  // under the menus
+    const auto file = a->appearanceFile;
+    a->setDesign(ui::Design::Linen);
+    a->actions.invoke("ui.preferences");
+    a.frame();
+    REQUIRE(a->root.click("prefs.transport.bottom"));
+    a.frame();
+    REQUIRE(a->root.find("prefs.transport.bottom"));  // still open
+    CHECK(deck->bounds().bottom() == a->root.find("status")->bounds().y);
+    CHECK(gui::Appearance::load(file)->transportAtBottom);
+    CHECK(gui::Appearance::load(file)->design == ui::Design::Linen);
+    a->root.closePopups();
+    a->setDesign(ui::Design::Ochre);
+    a->mainWindow.window->setSize(480, 400);
+    a.frame();
+    CHECK(deck == a->root.find("transport"));
+    CHECK(deck->bounds().bottom() == a->root.find("status")->bounds().y);
+    a->actions.invoke("ui.preferences");
+    a.frame();
+    REQUIRE(a->root.click("prefs.transport.top"));
+    a.frame();
+    CHECK_FALSE(gui::Appearance::load(file)->transportAtBottom);
+    CHECK(deck->bounds().y == top);
+    a->root.closePopups();
+}
+
+TEST_CASE("the top bar shows the engine readout left of the Sidebar button") {
+    WholeApp a("whole-app", 1200, 800);
+    if (!a) return;
+    gui::Chrome& chrome = a->chrome;
+    auto text = [&](const char* id) {
+        auto* label = dynamic_cast<ui::Label*>(a->root.find(id));
+        REQUIRE(label);
+        return label->text();
+    };
+    const gui::EngineReadout now = gui::engineReadout(a->app->engineStatus());
+    CHECK(text("chrome.engine") == now.format);
+    CHECK(text("chrome.engine.problems") == now.problems);
+    CHECK_FALSE(a->root.find("transport.engine"));
+
+    // Warnings, then the format, then the Sidebar button at the bar's end.
+    chrome.setEngineReadout("48 kHz \xc2\xb7 256 samples", "2 dropouts");
+    a->root.frame(false);  // drawn alone: a pass would set the engine's own again
+    CHECK(text("chrome.engine") == "48 kHz \xc2\xb7 256 samples");
+    CHECK(text("chrome.engine.problems") == "2 dropouts");
+    auto bounds = [&](const char* id) {
+        const ui::Node* n = a->root.find(id);
+        REQUIRE(n);
+        return n->bounds();
+    };
+    const ui::Rect bar = bounds("chrome"), problems = bounds("chrome.engine.problems"),
+                   format = bounds("chrome.engine"), sidebar = bounds("chrome.sidebar");
+    CHECK(problems.right() < format.x);
+    CHECK(format.x - problems.right() >= 8);
+    CHECK(format.right() < sidebar.x);
+    CHECK(sidebar.x - format.right() >= 10);
+    CHECK(sidebar.x - format.right() <= 16);  // beside it, not floating
+    CHECK(bar.right() - sidebar.right() <= 8.5f);
+    CHECK(problems.x > bounds("tool.ui.actions").right());
+    // One centre line with the bar's buttons.
+    auto middle = [](const ui::Rect& r) { return r.y + r.h / 2; };
+    CHECK(std::abs(middle(format) - middle(sidebar)) <= 1.0f);
+    CHECK(std::abs(middle(problems) - middle(sidebar)) <= 1.0f);
+    // The same text again changes nothing.
+    a->root.frame(false);
+    chrome.setEngineReadout("48 kHz \xc2\xb7 256 samples", "2 dropouts");
+    CHECK_FALSE(a->root.wantsFrame());
+    // An edit of the toolbar or a menu source rebuilds the bar: the readout stays.
+    chrome.toggleToolbar("track.add:buss");
+    a->root.frame(false);
+    CHECK(text("chrome.engine") == "48 kHz \xc2\xb7 256 samples");
+    CHECK(text("chrome.engine.problems") == "2 dropouts");
+    chrome.setMenuSource("Item", [] { return std::vector<ui::MenuItem>{}; });
+    a->root.frame(false);
+    CHECK(text("chrome.engine") == "48 kHz \xc2\xb7 256 samples");
+    CHECK(bounds("chrome.engine").right() < bounds("chrome.sidebar").x);
+    // All well: no warnings, and no gap kept for them.
+    chrome.setEngineReadout("48 kHz \xc2\xb7 256 samples", "");
+    a->root.frame(false);
+    CHECK(text("chrome.engine.problems").empty());
+    CHECK_FALSE(a->root.find("chrome.engine.gap")->visible);
+    // Stopped: the warning alone.
+    chrome.setEngineReadout("", "Audio stopped");
+    a->root.frame(false);
+    CHECK(text("chrome.engine.problems") == "Audio stopped");
+    CHECK(bounds("chrome.engine.problems").right() < bounds("chrome.sidebar").x);
+    CHECK_FALSE(a->root.find("chrome.engine.gap")->visible);
+}
+
+TEST_CASE("the track list's heading adds tracks and toggles the mixer, racks, chords and clips") {
+    WholeApp a("whole-app", 1200, 800);
+    if (!a) return;
+    views::ArrangeView& view = a->arrange();
+    ui::Node* header = a->root.find("tcp-header");
+    ui::Node* add = a->root.find("tcp-header.add");
+    ui::Node* mixer = a->root.find("tcp-header.mixer");
+    ui::Node* racks = a->root.find("tcp-header.racks");
+    ui::Node* chords = a->root.find("tcp-header.chords");
+    ui::Node* clips = a->root.find("tcp-header.clips");
+    for (ui::Node* n : {header, add, mixer, racks, chords, clips}) REQUIRE(n);
+    // The track menu sits above one row of workspace tabs.
+    const ui::Rect h = header->bounds();
+    for (ui::Node* n : {add, mixer, racks, chords, clips}) {
+        CHECK(h.contains({n->bounds().x, n->bounds().y}));
+        CHECK(n->bounds().right() <= h.right());
+        CHECK(n->bounds().bottom() <= h.bottom());
+    }
+    CHECK(add->bounds().bottom() <= mixer->bounds().y);
+    CHECK(mixer->bounds().right() <= racks->bounds().x);
+    CHECK(racks->bounds().right() <= chords->bounds().x);
+    CHECK(chords->bounds().right() <= clips->bounds().x);
+    CHECK(mixer->bounds().y == clips->bounds().y);
+    CHECK_FALSE(a->root.find("tcp.foot"));
+    // Add track opens the strip types below itself; Channel adds one.
+    const std::size_t tracks = a->app->head().tracks.size();
+    REQUIRE(a->root.click("tcp-header.add"));
+    a.frame();
+    ui::Node* menu = a->root.find("tcp.addmenu");
+    REQUIRE(menu);
+    CHECK(menu->bounds().y >= add->bounds().bottom() - 0.5f);
+    a.key("Down");
+    a.key("Return");
+    CHECK(a->app->head().tracks.size() == tracks + 1);
+    // Mixer and Racks: lit while their windows are open, by any route.
+    CHECK(mixer->valueText() == "off");
+    CHECK(racks->valueText() == "off");
+    REQUIRE(a->root.click("tcp-header.mixer"));
+    REQUIRE(a->root.click("tcp-header.racks"));
+    a.frame();
+    CHECK(a->mixer.visible());
+    CHECK(a->racks.isOpen());
+    CHECK(mixer->valueText() == "on");
+    CHECK(racks->valueText() == "on");
+    REQUIRE(a->actions.run("ui.mixer"));  // a key or a menu closes it
+    a.frame();
+    CHECK_FALSE(a->mixer.visible());
+    CHECK(mixer->valueText() == "off");
+    CHECK(racks->valueText() == "on");
+    // A new project has neither; each button shows the view's state.
+    CHECK_FALSE(view.chordRowShown());
+    CHECK_FALSE(view.launcherShown());
+    CHECK(chords->valueText() == "off");
+    CHECK(clips->valueText() == "off");
+    REQUIRE(a->root.click("tcp-header.chords"));
+    a.frame();
+    CHECK(view.chordRowShown());
+    CHECK(chords->valueText() == "on");
+    REQUIRE(a->root.click("tcp-header.clips"));
+    a.frame();
+    CHECK(view.launcherShown());
+    CHECK(clips->valueText() == "on");
+    // The View menu's entries are the same choice: the buttons follow them.
+    REQUIRE(a->actions.run("ui.view.chords"));
+    REQUIRE(a->actions.run("ui.clips"));
+    a.frame();
+    CHECK(chords->valueText() == "off");
+    CHECK(clips->valueText() == "off");
+    // A project with scenes shows the launcher by its own rule: so does Clips.
+    view.setLauncherShown(std::nullopt);
+    REQUIRE(a->dispatcher.execute(
+        {"scene.add", json::Value::object(), {cmd::Origin::Type::Test, "t", {}}}));
+    a.frame();
+    CHECK(view.launcherShown());
+    CHECK(clips->valueText() == "on");
+    // The pointer on one says its action's name in the status line.
+    ui::PointerEvent move;
+    move.type = ui::PointerEvent::Type::Move;
+    move.pos = {chords->bounds().x + chords->bounds().w / 2,
+                chords->bounds().y + chords->bounds().h / 2};
+    a->root.pointer(move);
+    a.frame();
+    CHECK(a->root.find("status")->valueText().find("View: chord row") != std::string::npos);
+}
+
+TEST_CASE("a hidden arrangement leaves no selection outline on the mixer after a resize") {
+    WholeApp a("whole-app", 1200, 900);
+    if (!a) return;
+    a.exec("track.add", R"({"name":"Keys"})");
+    a.exec("item.add", R"({"track":"tr_1","bar":1,"notation":"voice keys; 1: C4:w"})");
+    a->mixer.setVisible(true);
+    a.frame();
+    auto& view = a->arrange();
+    const auto id = *model::Id::parse("it_1");
+    auto selectionVisible = [&] {
+        a->selection.selectItems({id});
+        a.frame();
+        const auto selected = a->root.readBack();
+        a->selection.selectItems({});
+        a.frame();
+        return selected.rgba != a->root.readBack().rgba;
+    };
+    // The overlay is attached to the window, outside the pages it draws for.
+    REQUIRE(selectionVisible());
+    a->selection.selectItems({id});
+    a->mainWindow.window->setSize(780, 560);
+    a.frame();
+    REQUIRE_FALSE(view.visibleInTree());
+    CHECK(view.gestures().selection().size() == 1);
+    CHECK_FALSE(selectionVisible());
+    REQUIRE(a->root.click("workspace.show.tracks"));
+    a.frame();
+    REQUIRE(view.visibleInTree());
+    CHECK(selectionVisible());
+}
+
+TEST_CASE("a short mixer scrolls as a bank and only its visible tracks accept drops") {
+    WholeApp a("whole-app", 480, 400);
+    if (!a) return;
+    gui::Mixer& mixer = a->mixer;
+    for (int i = 0; i < 6; ++i) a.exec("track.add", R"({"name":"Bass"})");
+    mixer.setVisible(true);
+    a.frame();
+    auto* view = dynamic_cast<ui::ScrollView*>(a->root.find("mixer.viewport"));
+    REQUIRE(view);
+    REQUIRE(view->visibleInTree());
+    const auto b = view->bounds();
+    REQUIRE(view->contentHeight() > b.h);
+    for (float y : {view->contentHeight(), 24.f, 0.f}) {
+        view->scrollTo(y);
+        a.frame();
+        CHECK(a->root.find("mixer.color.tr_1")->bounds().y == b.y);
+        const auto name = a->root.find("mixer.namerow.tr_1")->bounds();
+        CHECK(name.y >= b.y);
+        CHECK(name.bottom() < b.bottom());
+        CHECK_FALSE(mixer.trackTargetAt({b.x + 20, b.y - 3}));
+        CHECK_FALSE(mixer.trackTargetAt({b.x + 20, b.bottom() + 3}));
+        auto target = mixer.trackTargetAt({b.x + 20, b.y + b.h / 2});
+        REQUIRE(target);
+        CHECK(target->track.str() == "tr_1");
+        CHECK(target->rect.y >= b.y);
+        CHECK(target->rect.bottom() <= b.bottom());
+    }
+    // Tabbing to an insert must reveal the whole strip to the left of
+    // the master and the focused button below the pinned track name.
+    view->scrollTo(view->contentHeight());
+    a.frame();
+    auto* strip = a->root.find("mixer.strip.tr_5");
+    auto* add = a->root.find("mixer.addfx.tr_5");
+    auto* pinned = a->root.find("mixer.pinned");
+    REQUIRE(strip->bounds().right() > pinned->bounds().x);
+    a->root.focus(a->root.find("mixer.fxadd.tr_5"));
+    a->root.key(SDLK_TAB, 0);
+    a.frame();
+    CHECK(a->root.focused() == add);
+    CHECK(strip->bounds().right() <= pinned->bounds().x);
+    CHECK(strip->bounds().x >= b.x);
+    CHECK(add->bounds().y >= a->root.find("mixer.namerow.tr_5")->bounds().bottom());
+    CHECK(add->bounds().bottom() <= b.bottom());
+    a->mainWindow.window->setSize(1200, 900);
+    a.frame();
+    CHECK(view->scroll() == 0);
+    CHECK_FALSE(a->root.find("mixer.viewport.scroll")->visibleInTree());
 }
