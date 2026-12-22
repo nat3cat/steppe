@@ -127,7 +127,7 @@ Amounts below `−119 dB` are treated as silent and stay fixed under `near`.
 
 ### Field names
 
-Matches `fieldOf()` in `fit.cpp`:
+Matches `fieldOf()` in `fields.h`:
 
 - **Piece (`m<o>`):** `modes`, `bands`, `hp`, `lidHz`, `lidMs`, `pan`,
   `offsetMs`, `offsetSpread`, `shimmer`, `shimmerHz`, `chokeMs`, `grab`,
