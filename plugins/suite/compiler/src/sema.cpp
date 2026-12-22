@@ -1436,59 +1436,83 @@ void Sema::checkStmt(Stmt* s) {
     }
 }
 
-// Whether every path through s ends in a return.
-bool Sema::returns(Stmt* s) const {
-    if (!s) return false;
+namespace {
+
+// How control can leave a statement, besides returning.
+struct Exits {
+    bool end = false;        // runs on to what follows it
+    bool breaks = false;     // a break for the loop or switch around it
+    bool continues = false;  // a continue for the loop around it
+};
+
+bool alwaysTrue(const Expr* cond) { return !cond || (cond->constant && cond->constInt); }
+
+// C++'s reachability without values: only a loop's constant condition counts.
+Exits exits(Stmt* s) {
+    if (!s) return {.end = true};
+    // Statements in order, from a point control reaches.
+    auto sequence = [](const std::vector<Stmt*>& body) {
+        Exits out{.end = true};
+        for (Stmt* x : body) {
+            // A case label is reached from the switch itself.
+            if (x->kind == StmtKind::Case) out.end = true;
+            if (!out.end) continue;
+            const Exits e = exits(x);
+            out.end = e.end;
+            out.breaks |= e.breaks;
+            out.continues |= e.continues;
+        }
+        return out;
+    };
     switch (s->kind) {
         case StmtKind::Return:
-            return true;
+            return {};
+        case StmtKind::Break:
+            return {.breaks = true};
+        case StmtKind::Continue:
+            return {.continues = true};
         case StmtKind::Compound:
-            for (Stmt* x : static_cast<CompoundStmt*>(s)->body)
-                if (returns(x)) return true;
-            return false;
+            return sequence(static_cast<CompoundStmt*>(s)->body);
         case StmtKind::If: {
             auto* i = static_cast<IfStmt*>(s);
-            return i->otherwise && returns(i->then) && returns(i->otherwise);
+            const Exits a = exits(i->then), b = exits(i->otherwise);
+            return {a.end || b.end, a.breaks || b.breaks, a.continues || b.continues};
+        }
+        case StmtKind::For: {
+            auto* f = static_cast<ForStmt*>(s);
+            return {.end = !alwaysTrue(f->cond) || exits(f->body).breaks};
         }
         case StmtKind::While: {
             auto* w = static_cast<WhileStmt*>(s);
-            // while (true) without a break never falls out.
-            if (!(w->cond && w->cond->constant && w->cond->constInt)) return false;
-            std::function<bool(Stmt*)> breaks = [&](Stmt* x) -> bool {
-                if (!x) return false;
-                if (x->kind == StmtKind::Break) return true;
-                if (x->kind == StmtKind::Compound) {
-                    for (Stmt* y : static_cast<CompoundStmt*>(x)->body)
-                        if (breaks(y)) return true;
-                }
-                if (x->kind == StmtKind::If)
-                    return breaks(static_cast<IfStmt*>(x)->then) ||
-                           breaks(static_cast<IfStmt*>(x)->otherwise);
-                return false;
-            };
-            return !breaks(w->body);
+            return {.end = !alwaysTrue(w->cond) || exits(w->body).breaks};
+        }
+        case StmtKind::DoWhile: {
+            auto* d = static_cast<DoWhileStmt*>(s);
+            const Exits body = exits(d->body);
+            const bool tested = body.end || body.continues;
+            return {.end = (tested && !alwaysTrue(d->cond)) || body.breaks};
         }
         case StmtKind::Switch: {
             auto* sw = static_cast<SwitchStmt*>(s);
-            if (!sw->body) return false;
-            bool hasDefault = false;
-            for (Stmt* x : sw->body->body)
-                if (x->kind == StmtKind::Case && !static_cast<CaseStmt*>(x)->value)
-                    hasDefault = true;
-            if (!hasDefault) return false;
-            // Every case's statements must end in a return before a break or the end.
-            bool sawReturn = false;
-            for (Stmt* x : sw->body->body) {
-                if (x->kind == StmtKind::Case) continue;
-                if (x->kind == StmtKind::Break) return false;
-                if (returns(x)) sawReturn = true;
-            }
-            return sawReturn && returns(sw->body->body.back());
+            if (!sw->body) return {.end = true};
+            const auto& body = sw->body->body;
+            const bool hasDefault = std::any_of(body.begin(), body.end(), [](Stmt* x) {
+                return x->kind == StmtKind::Case && !static_cast<CaseStmt*>(x)->value;
+            });
+            const Exits e = sequence(body);
+            return {.end = !hasDefault || e.end || e.breaks, .continues = e.continues};
         }
-        default:
-            return false;
+        case StmtKind::RangeFor:
+        case StmtKind::Expr:
+        case StmtKind::Decl:
+        case StmtKind::Empty:
+        case StmtKind::Case:
+            return {.end = true};
     }
+    return {.end = true};
 }
+
+}  // namespace
 
 void Sema::checkFunction(FunctionDecl* f) {
     fn_ = f;
@@ -1500,13 +1524,7 @@ void Sema::checkFunction(FunctionDecl* f) {
         declareLocal(p);
     }
     if (f->body) checkBlock(f->body, true);
-    // Reference results need a concrete fallback even when a switch breaks
-    // out of a nested condition. No normal path can return a null pointer.
-    if (f->resultType.isRef && f->body &&
-        (f->body->body.empty() || f->body->body.back()->kind != StmtKind::Return))
-        error(f->loc, "script.return.missing_path", f->name + "() needs a final parameter",
-              "end the selector with an unconditional return of a parameter");
-    else if (f->resultType.type && !f->resultType.type->isVoid() && !returns(f->body))
+    if (f->resultType.type && !f->resultType.type->isVoid() && exits(f->body).end)
         error(
             f->loc, "script.return.missing_path",
             f->name + "() can reach its end without returning a value (C++ leaves that undefined)",

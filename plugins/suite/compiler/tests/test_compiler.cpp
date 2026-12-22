@@ -1507,6 +1507,43 @@ TEST_CASE("what a C++ compiler would refuse is refused, so a source export build
               .empty());
 }
 
+TEST_CASE("a function returns on every path that can reach its end") {
+    auto check = [](const std::string& body) {
+        return firstError(
+            "#include <supple/script.h>\nstruct T : Effect {\n"
+            "static constexpr Info info = {.name = \"T\", .id = \"com.example.t\"};\n"
+            "double f(int k) const { double y = 3; " +
+            body + " }\nvoid process(Block& io) { io[0][0] = f(io.frames); }\n};\n");
+    };
+    for (const char* complete : {
+             "return y;",
+             "if (k) return 1; else return 2;",
+             "switch (k) { case 0: return 1; default: return y; }",
+             "switch (k) { case 0: y = 1; case 1: return y; break; default: return 2; }",
+             "switch (k) { case 0: { y = 1; break; } default: return y; } return 0;",
+             "switch (k) { case 0: while (k < 3) { ++y; break; } return y; default: return 1; }",
+             "for (;;) { if (k > 3) return y; y += k; }",
+             "while (true) { switch (k) { case 0: break; default: return y; } }",
+             "do { return y; } while (k > 0);",
+             "do { if (k) continue; return y; } while (true);",
+             "{ return y; } y = 2;",
+         })
+        CHECK_MESSAGE(check(complete) == "", complete);
+    for (const char* missing : {
+             "",
+             "if (k) return 1;",
+             "switch (k) { case 0: return 1; case 1: return 2; }",
+             "switch (k) { case 0: { y = 1; break; } default: return y; }",
+             "switch (k) { case 0: if (k) break; return 1; default: return y; }",
+             "switch (k) { default: return y; case 0: y = 1; }",
+             "for (;;) { if (k > 3) break; return y; }",
+             "for (int i = 0; i < k; ++i) return y;",
+             "while (k > 0) return y;",
+             "do { if (k) continue; return y; } while (k > 0);",
+         })
+        CHECK_MESSAGE(check(missing) == "script.return.missing_path", missing);
+}
+
 TEST_CASE("the frames along a chain of calls are limited together") {
     // Each function holds 60 KiB; a chain of n of them needs n times that.
     auto chain = [](int n) {

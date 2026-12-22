@@ -168,7 +168,6 @@ class Sema {
     void declareLocal(VarDecl* v);
     void checkLocal(VarDecl* v);
     void checkLocalDecl(VarDecl* v);
-    bool returns(Stmt* s) const;
     void checkFunction(FunctionDecl* f);
     void signature(FunctionDecl* f);
 

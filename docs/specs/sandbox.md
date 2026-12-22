@@ -1074,8 +1074,8 @@ references, and only `const Param&`. A selector returns the address of a
 parameter member, a `const Param&` argument or the result of another selector
 on the same instance. Other references, including local aliases, fail with
 `script.function.result_reference`. A parameter reference must bind to an
-existing parameter, so even `{}` fails with `script.type.reference`. The last
-statement must be an unconditional `return` (`script.return.missing_path`).
+existing parameter, so even `{}` fails with `script.type.reference`. As in any
+function with a result, every path must return (`script.return.missing_path`).
 Native C++, the JIT and the interpreter all preserve the parameter's identity.
 
 `Canvas` (`plugins/suite/runtime/include/supple/script.h`,

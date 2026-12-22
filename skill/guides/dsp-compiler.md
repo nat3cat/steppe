@@ -31,8 +31,10 @@
   `pick(i).edit(v)` in `pointer()`. A selector may return a parameter member
   by name, a `const Param&` argument, or another selector's result on the same
   instance. Local aliases and other reference results are rejected
-  (`script.function.result_reference`). End the body with an unconditional
-  `return` to cover every path (`script.return.missing_path`).
+  (`script.function.result_reference`).
+- A function with a result returns on every path that can reach its end
+  (`script.return.missing_path`). A `break` that leaves a `switch` is such a
+  path; a `for (;;)` or `while (true)` without a `break` is not.
 - Expressions, blocks and types nest at most a few hundred deep (a chain
   such as `a + b + c` counts a level per link).
 - `if`/`else`, `switch`, `for`, range-based `for`, `while`, `do`, `break`,
