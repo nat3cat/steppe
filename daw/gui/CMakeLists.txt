@@ -351,11 +351,12 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_app_help.cpp
     tests/test_application.cpp
     tests/test_audio_device.cpp
+    tests/test_browser.cpp
     tests/test_crash_viewer.cpp
     tests/test_docks.cpp
     tests/test_event_list.cpp
     tests/test_file_actions.cpp
-    tests/test_fx_render.cpp
+    tests/test_fx_window.cpp
     tests/test_gestures.cpp
     tests/test_help.cpp
     tests/test_launcher.cpp
@@ -365,11 +366,13 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_midi_learn.cpp
     tests/test_midi_play.cpp
     tests/test_mixer.cpp
+    tests/test_modulation_words.cpp
     tests/test_music_editor.cpp
     tests/test_native_dialogs.cpp
     tests/test_plugin_windows.cpp
     tests/test_preferences.cpp
     tests/test_racks.cpp
+    tests/test_render_dialog.cpp
     tests/test_render_settings.cpp
     tests/test_routing.cpp
     tests/test_ruler.cpp
@@ -406,7 +409,8 @@ if(SUPPLE_BUILD_TESTS)
   # Run the long offscreen cases early, while other CTest workers have work.
   set_tests_properties(gui-app.tests.test_gestures gui-app.tests.test_file_actions
                        gui-app.tests.test_safe_load gui-app.tests.test_shell
-                       gui-app.tests.test_fx_render gui-app.tests.test_midi_editor
+                       gui-app.tests.test_fx_window gui-app.tests.test_render_dialog
+                       gui-app.tests.test_browser gui-app.tests.test_midi_editor
                        gui-app.tests.test_launcher PROPERTIES TIMEOUT 1200 COST 55)
   set_tests_properties(gui-app.tests.test_gestures PROPERTIES COST 80)
   supple_add_tests(gui-ui SOURCES tests/test_ui.cpp DEPS SDL3::SDL3 LABELS gui)
