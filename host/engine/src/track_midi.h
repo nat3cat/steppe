@@ -19,6 +19,8 @@ namespace supple::engine::detail {
 Status prepareRackMidi(Plan& p);
 // The most item notes `events` hold at once, with a margin: voice storage.
 std::size_t timelineVoiceBound(const std::vector<TimedEvent>& events);
+// The most of `events`, which are sorted, within any `frames`.
+std::size_t mostEventsWithin(const std::vector<TimedEvent>& events, std::int64_t frames);
 void beginTrackMidi(Node& node, bool playing, bool hearDevice) SUPPLE_RT;
 void rackTimelineEvents(Plan& plan, Node& node, NotesFeed& feed, std::int64_t pos,
                         std::uint32_t frames) SUPPLE_RT;

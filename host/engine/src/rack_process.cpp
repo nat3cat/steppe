@@ -72,47 +72,31 @@ void locateRack(Node& n, std::int64_t pos, bool restart, bool restartModules) SU
 }
 
 namespace {
-// A host event as a MIDI short message at a frame.
-bool toMidi(const host::Event& e, std::uint32_t frame, rack::host::MidiEvent& out) SUPPLE_RT {
-    std::uint8_t bytes[3];
-    if (!shortMidiOf(e, bytes)) return false;
-    out.frame = frame;
-    out.noteId = e.noteId;
-    out.status = bytes[0];
-    out.data1 = bytes[1];
-    out.data2 = bytes[2];
-    return true;
-}
-}  // namespace
 
-bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
-                 const host::Transport& transport, const void* self) SUPPLE_RT {
+// Another executor still runs the rack's modules, whose DSP and port bindings
+// every plan shares: a new renderer plan can come before the callback adopts
+// it. Until it lets go of all of them, this plan touches only its own output:
+// silence, and Mod Outs that hold (ADR-0096, M-f).
+void processUnowned(Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
     RackNode& r = *n.rack;
-    // Plans have distinct schedules but share every module's mutable DSP and
-    // port bindings. A new renderer plan can precede the callback's adoption.
-    // Until the old executor releases all modules, touch only this plan's IO.
-    if (self && std::any_of(r.instances.begin(), r.instances.end(),
-                            [&](const auto* in) { return in->owner() != self; })) {
-        for (auto& out : n.rackOuts) out.clear(frames);
-        for (auto& output : r.notesOut) {
-            output.before = {};
-            output.count = 0;
-        }
-        for (auto ei : n.out)
-            if (p.edges[ei].rackSend) p.edges[ei].encoded.clear(frames);
-        // Mod Outs hold rather than fall silent (ADR-0096, M-f).
-        for (std::size_t i = 0; i < r.modValues.size(); ++i)
-            if (!r.modValues[i].empty()) std::fill_n(r.modValues[i].data(), frames, r.modHeld[i]);
-        r.modStale = true;
-        return true;
+    for (auto& out : n.rackOuts) out.clear(frames);
+    for (auto& output : r.notesOut) {
+        output.before = {};
+        output.count = 0;
     }
-    r.modStale = false;
+    for (auto ei : n.out)
+        if (p.edges[ei].rackSend) p.edges[ei].encoded.clear(frames);
+    for (std::size_t i = 0; i < r.modValues.size(); ++i)
+        if (!r.modValues[i].empty()) std::fill_n(r.modValues[i].data(), frames, r.modHeld[i]);
+}
+
+// What locateRack asked for, now that the modules are this executor's.
+void restartRack(RackNode& r) SUPPLE_RT {
     if (r.resetModules) {
-        // A locate's fresh start, as the plug-ins' reset (ADR-0062 §5): what
-        // follows is the offline render's, whatever the modules played.
+        // As the plug-ins' reset (ADR-0062 §5): what follows is the offline
+        // render's, whatever the modules played. The feedback cables' last
+        // samples are the schedule's, not a module's.
         for (rack::Instance* in : r.instances) in->restart();
-        // The feedback cables' last samples are the schedule's, not a
-        // module's: they start afresh with the modules.
         if (r.schedule) r.schedule->restart();
         r.resetModules = false;
     }
@@ -121,9 +105,14 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
         for (auto& output : r.notesOut) output.module->endAll();
         r.resetNotes = false;
     }
+}
+
+// The modules outlive this plan: what it gives them is attached here, on the
+// audio thread, every block (a previous plan may have run them).
+void attachModules(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
+                   const host::Transport& transport, const void* self) SUPPLE_RT {
+    RackNode& r = *n.rack;
     r.clock.plan = &p;
-    // The modules outlive this plan: what it gives them is attached here, on
-    // the audio thread, every block (a previous plan may have run them).
     for (PluginBinding& b : r.plugins) {
         PluginModule* plugin = b.module;
         plugin->plan = &p;
@@ -137,103 +126,6 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
     for (auto& output : r.notesOut) {
         output.before = output.module->held();
         output.module->bind(output.events, output.count);
-    }
-    // Sends into the In modules, each through its compensation delay.
-    for (std::size_t k = 0; k < n.rackIns.size(); ++k) n.rackIns[k].clear(frames);
-    for (std::size_t k = 0; k < r.ins.size() && k < n.rackIns.size(); ++k)
-        r.ins[k]->bind(n.rackIns[k].l.data(), n.rackIns[k].r.data());
-    for (std::size_t ei : n.in) {
-        Edge& e = p.edges[ei];
-        if (e.rackIn >= 0 && static_cast<std::size_t>(e.rackIn) < n.rackIns.size())
-            addEdge(p, e, n.rackIns[static_cast<std::size_t>(e.rackIn)], pos, frames);
-    }
-    // MIDI for the Notes modules: the timeline's while playing, a device's always.
-    const bool playing = transport.playing;
-    for (NotesFeed& feed : r.notes) {
-        feed.block.clear();
-        // On a playrate plan a launch's release comes first: the clip's notes
-        // at the switch follow it (S3), and the stage holds none of the old.
-        if (p.rateEnabled && feed.releaseHeld) {
-            feed.notes->endSource(0);
-            feed.midiStage.voices.clear();
-            feed.releaseHeld = false;
-        }
-        if (playing && p.rateEnabled) {
-            rackTimelineEvents(p, n, feed, pos, frames);
-            for (const auto& e : feed.midiStage.blockEvents) {
-                rack::host::MidiEvent event;
-                if (feed.block.size() < feed.block.capacity() && toMidi(e, e.time, event))
-                    feed.block.push_back(event);
-            }
-        }
-        // A launch on the source track (ADR-0097): what its notes held ends
-        // at the switch, the block's start; while a clip, a stop or a held
-        // clip holds the track, the timeline's events pass unplayed and the
-        // clip's play instead.
-        if (feed.releaseHeld) {
-            feed.notes->endSource(0);
-            feed.releaseHeld = false;
-        }
-        const bool arrangement = feed.launch.kind == LaunchState::Kind::Arrangement;
-        if (playing && !p.rateEnabled && !arrangement) {
-            feedClipMidi(p, n, feed, pos, frames);
-            for (const auto& e : feed.clipEvents) {
-                rack::host::MidiEvent event;
-                if (feed.block.size() < feed.block.capacity() && toMidi(e, e.time, event))
-                    feed.block.push_back(event);
-            }
-        }
-        while (playing && !p.rateEnabled && feed.next < feed.events.size() &&
-               feed.events[feed.next].sample < pos + static_cast<std::int64_t>(frames)) {
-            const TimedEvent& te = feed.events[feed.next++];
-            if (!arrangement) continue;
-            rack::host::MidiEvent m;
-            const auto frame = static_cast<std::uint32_t>(
-                std::clamp<std::int64_t>(te.sample - pos, 0, frames - 1));
-            if (feed.block.size() < feed.block.capacity() && toMidi(te.event, frame, m))
-                feed.block.push_back(m);
-        }
-        const bool hearSource =
-            feed.sourceDevice && (!feed.sourceAuto || !playing || p.deviceRecording);
-        if ((feed.device || hearSource) && !p.deviceMidi.empty()) {
-            const std::size_t before = feed.block.size();
-            for (const MidiInputEvent& ev : p.deviceMidi) {
-                if (ev.frame < p.deviceMidiOffset) continue;
-                if (ev.frame >= p.deviceMidiOffset + frames ||
-                    feed.block.size() >= feed.block.capacity())
-                    break;
-                std::uint8_t m[3];
-                const bool direct = feed.device && routeMidi(ev, feed.ports, 0, 0, m);
-                if (!direct && !(hearSource && routeMidi(ev, feed.sourcePorts, feed.fromChannel,
-                                                         feed.toChannel, m)))
-                    continue;
-                const std::uint8_t msgSize = channelMidiSize(m[0]);
-                if (msgSize == 0 || m[1] >= 0x80 || (msgSize > 2 && m[2] >= 0x80)) continue;
-                feed.block.push_back({ev.frame - p.deviceMidiOffset, m[0], m[1],
-                                      msgSize > 2 ? m[2] : std::uint8_t{0}, true, 1});
-            }
-            if (feed.block.size() > before)
-                stableTimeSortWithScratch(
-                    feed.block, &feed.sortScratch,
-                    [](const rack::host::MidiEvent& e) noexcept SUPPLE_RT { return e.frame; });
-        }
-        feed.notes->trackInput(feed.source ? feed.source->n : UINT64_MAX);
-        feed.notes->retainRoutes(feed.routes);
-        feed.notes->liveInput(feed.liveGeneration);
-    }
-    addRackMidi(p, n, pos, frames, playing);
-    for (NotesFeed& feed : r.notes) {
-        feed.order.sort(
-            feed.block, feed.sortScratch, [](const auto& e) { return e.frame; },
-            [](const auto& e) {
-                return std::tuple{e.source, e.noteId, int(e.status & 15), int(e.data1)};
-            },
-            [](const auto& e) {
-                return (e.status & 0xf0) == 0x80 || ((e.status & 0xf0) == 0x90 && !e.data2) ? 0
-                       : (e.status & 0xf0) == 0x90                                          ? 2
-                                                                                            : 1;
-            });
-        feed.notes->bind(feed.block);
     }
     for (std::size_t k = 0; k < r.outs.size(); ++k) {
         n.rackOuts[k].clear(frames);
@@ -250,9 +142,140 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
         }
         r.modOuts[k]->bind(buffers);
     }
-    // The rack's grid follows the timeline at its input while playing; while
-    // stopped it runs on from where it was, its clock and curves reading
-    // where the transport stands.
+}
+
+// Sends into the In modules, each through its compensation delay.
+void mixInputs(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT {
+    RackNode& r = *n.rack;
+    for (Stereo& in : n.rackIns) in.clear(frames);
+    for (std::size_t k = 0; k < r.ins.size() && k < n.rackIns.size(); ++k)
+        r.ins[k]->bind(n.rackIns[k].l.data(), n.rackIns[k].r.data());
+    for (std::size_t ei : n.in) {
+        Edge& e = p.edges[ei];
+        if (e.rackIn >= 0 && static_cast<std::size_t>(e.rackIn) < n.rackIns.size())
+            addEdge(p, e, n.rackIns[static_cast<std::size_t>(e.rackIn)], pos, frames);
+    }
+}
+
+// Appends a host event as a short message, where it is one and there is room.
+void append(NotesFeed& feed, const host::Event& e, std::uint32_t frame) SUPPLE_RT {
+    std::uint8_t bytes[3];
+    if (feed.block.size() == feed.block.capacity() || !shortMidiOf(e, bytes)) return;
+    rack::host::MidiEvent out;
+    out.frame = frame;
+    out.noteId = e.noteId;
+    out.status = bytes[0];
+    out.data1 = bytes[1];
+    out.data2 = bytes[2];
+    feed.block.push_back(out);
+}
+
+// What its source track held ends at the block's start, where a launch
+// switched it (ADR-0097).
+void releaseSource(NotesFeed& feed) SUPPLE_RT {
+    if (!feed.releaseHeld) return;
+    feed.notes->endSource(0);
+    feed.releaseHeld = false;
+}
+
+// The timeline's MIDI for a Notes module, while playing. While a clip, a stop
+// or a held clip holds the source track, the timeline's events pass unplayed
+// and the clip's play instead.
+void timelineMidi(Plan& p, Node& n, NotesFeed& feed, std::int64_t pos,
+                  std::uint32_t frames) SUPPLE_RT {
+    const bool arrangement = feed.launch.kind == LaunchState::Kind::Arrangement;
+    if (!arrangement) {
+        feedClipMidi(p, n, feed, pos, frames);
+        for (const auto& e : feed.clipEvents) append(feed, e, e.time);
+    }
+    const std::int64_t end = pos + static_cast<std::int64_t>(frames);
+    for (; feed.next < feed.events.size() && feed.events[feed.next].sample < end; ++feed.next) {
+        const TimedEvent& te = feed.events[feed.next];
+        if (arrangement)
+            append(feed, te.event,
+                   static_cast<std::uint32_t>(
+                       std::clamp<std::int64_t>(te.sample - pos, 0, frames - 1)));
+    }
+}
+
+// The same on a playrate plan. A launch's release comes first: the clip's
+// notes at the switch follow it, and the stage holds none of the old.
+void ratedTimelineMidi(Plan& p, Node& n, NotesFeed& feed, std::int64_t pos, std::uint32_t frames,
+                       bool playing) SUPPLE_RT {
+    if (feed.releaseHeld) feed.midiStage.voices.clear();
+    releaseSource(feed);
+    if (!playing) return;
+    rackTimelineEvents(p, n, feed, pos, frames);
+    for (const auto& e : feed.midiStage.blockEvents) append(feed, e, e.time);
+}
+
+// A device's MIDI: the feed's own, and its source track's while that monitors.
+void deviceMidi(const Plan& p, NotesFeed& feed, std::uint32_t frames, bool playing) SUPPLE_RT {
+    const bool hearSource =
+        feed.sourceDevice && (!feed.sourceAuto || !playing || p.deviceRecording);
+    if ((!feed.device && !hearSource) || p.deviceMidi.empty()) return;
+    const std::size_t before = feed.block.size();
+    for (const MidiInputEvent& ev : p.deviceMidi) {
+        if (ev.frame < p.deviceMidiOffset) continue;
+        if (ev.frame >= p.deviceMidiOffset + frames || feed.block.size() >= feed.block.capacity())
+            break;
+        std::uint8_t m[3];
+        const bool direct = feed.device && routeMidi(ev, feed.ports, 0, 0, m);
+        if (!direct &&
+            !(hearSource && routeMidi(ev, feed.sourcePorts, feed.fromChannel, feed.toChannel, m)))
+            continue;
+        const std::uint8_t size = channelMidiSize(m[0]);
+        if (size == 0 || m[1] >= 0x80 || (size > 2 && m[2] >= 0x80)) continue;
+        feed.block.push_back({ev.frame - p.deviceMidiOffset, m[0], m[1],
+                              size > 2 ? m[2] : std::uint8_t{0}, true, 1});
+    }
+    if (feed.block.size() > before)
+        stableTimeSortWithScratch(
+            feed.block, &feed.sortScratch,
+            [](const rack::host::MidiEvent& e) noexcept SUPPLE_RT { return e.frame; });
+}
+
+// By time, and at one frame a voice's release before its controllers and its
+// next note.
+void orderFeed(NotesFeed& feed) SUPPLE_RT {
+    feed.order.sort(
+        feed.block, feed.sortScratch, [](const auto& e) { return e.frame; },
+        [](const auto& e) {
+            return std::tuple{e.source, e.noteId, int(e.status & 15), int(e.data1)};
+        },
+        [](const auto& e) {
+            return (e.status & 0xf0) == 0x80 || ((e.status & 0xf0) == 0x90 && !e.data2) ? 0
+                   : (e.status & 0xf0) == 0x90                                          ? 2
+                                                                                        : 1;
+        });
+}
+
+// MIDI for the Notes modules: the timeline's while playing, a device's always,
+// and the sends into them.
+void feedNotes(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames, bool playing) SUPPLE_RT {
+    RackNode& r = *n.rack;
+    for (NotesFeed& feed : r.notes) {
+        feed.block.clear();
+        if (p.rateEnabled) ratedTimelineMidi(p, n, feed, pos, frames, playing);
+        releaseSource(feed);
+        if (playing && !p.rateEnabled) timelineMidi(p, n, feed, pos, frames);
+        deviceMidi(p, feed, frames, playing);
+        feed.notes->trackInput(feed.source ? feed.source->n : UINT64_MAX);
+        feed.notes->retainRoutes(feed.routes);
+        feed.notes->liveInput(feed.liveGeneration);
+    }
+    addRackMidi(p, n, pos, frames, playing);
+    for (NotesFeed& feed : r.notes) {
+        orderFeed(feed);
+        feed.notes->bind(feed.block);
+    }
+}
+
+// Runs the schedule. The rack's grid follows the timeline at its input while
+// playing; while stopped it runs on from where it was, its clock and curves
+// reading where the transport stands.
+void runSchedule(Node& n, std::int64_t pos, std::uint32_t frames, bool playing) SUPPLE_RT {
+    RackNode& r = *n.rack;
     if (playing || !r.started) r.own = r.origin + pos - n.timelineShift;
     if (!playing) r.stoppedAt = pos - n.timelineShift;
     r.started = true;
@@ -262,36 +285,59 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
     if (frames > 0)
         for (std::size_t i = 0; i < r.modValues.size(); ++i)
             if (!r.modValues[i].empty()) r.modHeld[i] = r.modValues[i][frames - 1];
+}
+
+// A rack send (ADR-0075): an Out's signal at its route's level and mute,
+// following its home channel's mute and solo, linear (never console encoded).
+// The destination adds it after its decode.
+void sendOut(const Plan& p, const Node& n, Edge& e, std::int64_t pos,
+             std::uint32_t frames) SUPPLE_RT {
+    const Stereo& out = n.rackOuts[static_cast<std::size_t>(e.rackOut)];
+    const bool volumeCurve = e.volumeCurve(), modulated = e.modVolume >= 0;
+    for (std::uint32_t i = 0; i < frames; ++i) {
+        const auto at = pos + i;
+        bool homeMute = e.stripMute.active() ? e.stripMute.at(at) >= .5 : e.homeMute;
+        double unused = 0;
+        e.vcas.evaluate(at, unused, homeMute);
+        const bool muted =
+            e.homeSilenced || homeMute || (e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted);
+        double g = e.staticGain;
+        if (volumeCurve || modulated) {
+            double db = volumeCurve ? e.autoVolume.at(at) : e.volumeDb;
+            // Modulation after automation, kept in range (ADR-0096, M-i).
+            if (modulated && db > model::kSilenceDb)
+                db = std::clamp(db + n.modOffset(e.modVolume, i), model::kSilenceDb, kMixMaxDb);
+            g = db <= model::kSilenceDb ? 0.0 : console9::faderGain(db);
+        }
+        e.fader.set(g, PanMatrix{}, muted, volumeCurve || modulated, p.smoothFrames);
+        const double level = e.fader.gain.next() * e.fader.gate.next();
+        e.encoded.l[i] = static_cast<float>(double(out.l[i]) * level);
+        e.encoded.r[i] = static_cast<float>(double(out.r[i]) * level);
+    }
+}
+
+}  // namespace
+
+bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
+                 const host::Transport& transport, const void* self) SUPPLE_RT {
+    RackNode& r = *n.rack;
+    r.modStale = self && std::any_of(r.instances.begin(), r.instances.end(),
+                                     [&](const auto* in) { return in->owner() != self; });
+    if (r.modStale) {
+        processUnowned(p, n, frames);
+        return true;
+    }
+    restartRack(r);
+    attachModules(p, n, pos, frames, transport, self);
+    mixInputs(p, n, pos, frames);
+    feedNotes(p, n, pos, frames, transport.playing);
+    runSchedule(n, pos, frames, transport.playing);
     for (const PluginBinding& b : r.plugins)
         if (b.module->failed) return false;
-    // Rack sends (ADR-0075): each Out's signal at its route's level and mute,
-    // following its home channel's mute and solo, linear (never console encoded).
-    // The destination adds it after its decode.
     for (std::size_t ei : n.out) {
         Edge& e = p.edges[ei];
-        if (!e.rackSend || static_cast<std::size_t>(e.rackOut) >= n.rackOuts.size()) continue;
-        const Stereo& out = n.rackOuts[static_cast<std::size_t>(e.rackOut)];
-        const bool volumeCurve = e.volumeCurve(), modulated = e.modVolume >= 0;
-        for (std::uint32_t i = 0; i < frames; ++i) {
-            const auto at = pos + i;
-            bool homeMute = e.stripMute.active() ? e.stripMute.at(at) >= .5 : e.homeMute;
-            double unused = 0;
-            e.vcas.evaluate(at, unused, homeMute);
-            const bool muted = e.homeSilenced || homeMute ||
-                               (e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted);
-            double g = e.staticGain;
-            if (volumeCurve || modulated) {
-                double db = volumeCurve ? e.autoVolume.at(at) : e.volumeDb;
-                // Modulation after automation, kept in range (ADR-0096, M-i).
-                if (modulated && db > model::kSilenceDb)
-                    db = std::clamp(db + n.modOffset(e.modVolume, i), model::kSilenceDb, kMixMaxDb);
-                g = db <= model::kSilenceDb ? 0.0 : console9::faderGain(db);
-            }
-            e.fader.set(g, PanMatrix{}, muted, volumeCurve || modulated, p.smoothFrames);
-            const double level = e.fader.gain.next() * e.fader.gate.next();
-            e.encoded.l[i] = static_cast<float>(double(out.l[i]) * level);
-            e.encoded.r[i] = static_cast<float>(double(out.r[i]) * level);
-        }
+        if (e.rackSend && static_cast<std::size_t>(e.rackOut) < n.rackOuts.size())
+            sendOut(p, n, e, pos, frames);
     }
     return true;
 }

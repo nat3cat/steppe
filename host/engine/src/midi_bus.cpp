@@ -180,63 +180,15 @@ void feedMidiBus(Node& node, Stage& st, std::size_t k) SUPPLE_RT {
     if (st.blockEvents.size() > before) sortEventsByTime(st.blockEvents, &node.midiSortScratch);
 }
 
-void stageMidiBus(Node& node, Stage& st) SUPPLE_RT {
-    if (st.busPart < 0 || !st.busLive) return;  // not on the bus: it passes
-    // Its output as bus events, in time order (the host sorts each block's).
-    auto emit = [&](const host::Event& e) {
-        if (node.midiBusGen.size() == node.midiBusGen.capacity()) {
-            ++st.voiceDropped;
-            return;
-        }
-        BusEvent b;
-        b.event = e;
-        b.part = static_cast<std::int16_t>(st.busPart);
-        node.midiBusGen.push_back(b);
-    };
-    node.midiBusGen.clear();
-    auto end = [&](std::size_t slot, host::Event::Kind kind, std::uint32_t time) {
-        auto& v = st.busHeld[slot];
-        emit(noteEvent(kind, time, v.port, v.channel, v.key,
-                       st.busBase + static_cast<std::int32_t>(slot), 0.0));
-        v.high = false;
-    };
-    auto endMatching = [&](host::Event::Kind kind, std::uint32_t time, std::int16_t port,
-                           std::int16_t channel, std::int16_t key, std::int32_t noteId) {
-        if (!validNoteEndAddress(port, channel, key, noteId)) return;
-        for (std::size_t s = 0; s < st.busHeld.size(); ++s) {
-            const auto& v = st.busHeld[s];
-            if (v.high && (port == -1 || v.port == port) &&
-                (channel == -1 || v.channel == channel) && (key == -1 || v.key == key) &&
-                (noteId == -1 || v.noteId == noteId))
-                end(s, kind, time);
-        }
-    };
-    auto start = [&](std::uint32_t time, std::int16_t port, std::int16_t channel, std::int16_t key,
-                     std::int32_t noteId, double velocity) {
-        if (!validNoteOnAddress(port, channel, key, noteId) || !std::isfinite(velocity)) return;
-        const double clampedVelocity = std::clamp(velocity, 0.0, 1.0);
-        // Safety net: the same note again ends the one held first.
-        for (std::size_t s = 0; s < st.busHeld.size(); ++s) {
-            const auto& v = st.busHeld[s];
-            if (v.high && v.port == port && v.channel == channel && v.key == key &&
-                v.noteId == noteId)
-                end(s, host::Event::Kind::NoteOff, time);
-        }
-        if (node.midiBusGen.size() == node.midiBusGen.capacity()) {
-            ++st.voiceDropped;
-            return;
-        }
-        const auto free = std::find_if(st.busHeld.begin(), st.busHeld.end(),
-                                       [](const BusVoice& v) { return !v.high; });
-        if (free == st.busHeld.end()) {
-            ++st.voiceDropped;
-            return;
-        }
-        *free = {true, port, channel, key, noteId};
-        emit(noteEvent(host::Event::Kind::NoteOn, time, port, channel, key,
-                       st.busBase + static_cast<std::int32_t>(free - st.busHeld.begin()),
-                       clampedVelocity));
-    };
+namespace {
+
+// A note-output plug-in's block of output as bus events, in midiBusGen.
+class StageOutput {
+  public:
+    StageOutput(Node& node, Stage& stage) SUPPLE_RT : node_(node), st_(stage) {
+        node_.midiBusGen.clear();
+    }
+
     // ADR-0088: a block whose output never arrived (a late or skipped bridged
     // block, or a failed bridge), or a plug-in that faulted or was reset
     // mid-block (runStage marks those lost too), lost whatever ends the
@@ -244,111 +196,170 @@ void stageMidiBus(Node& node, Stage& st) SUPPLE_RT {
     // each channel it moved a controller on is reset, so nothing downstream
     // stays held; the plug-in's own later ends of those notes match nothing
     // and pass no further.
-    if (st.outEvents.lost) {
-        for (std::size_t s = 0; s < st.busHeld.size(); ++s)
-            if (st.busHeld[s].high) end(s, host::Event::Kind::NoteOff, 0);
-        for (std::size_t port = 0; port < st.busControllers.size(); ++port)
-            for (auto mask = std::exchange(st.busControllers[port], std::uint16_t{0}); mask != 0;
+    void endLost() SUPPLE_RT {
+        for (std::size_t s = 0; s < st_.busHeld.size(); ++s)
+            if (st_.busHeld[s].high) end(s, host::Event::Kind::NoteOff, 0);
+        for (std::size_t port = 0; port < st_.busControllers.size(); ++port)
+            for (auto mask = std::exchange(st_.busControllers[port], std::uint16_t{0}); mask != 0;
                  mask = static_cast<std::uint16_t>(mask & (mask - 1))) {
-                const auto channel = static_cast<std::uint8_t>(std::countr_zero(mask));
-                host::Event e;
-                e.kind = host::Event::Kind::Midi;
-                e.time = 0;
-                e.port = static_cast<std::int16_t>(port);
-                e.channel = channel;
-                e.midi[0] = static_cast<std::uint8_t>(0xb0 | channel);
-                e.midi[1] = 121;  // reset all controllers
-                e.midi[2] = 0;
-                emit(e);
+                const int channel = std::countr_zero(mask);
+                constexpr std::uint8_t kResetAllControllers = 121;
+                emitMidi(0, static_cast<std::int16_t>(port), static_cast<std::int16_t>(channel),
+                         static_cast<std::uint8_t>(0xb0 | channel), kResetAllControllers, 0);
             }
     }
-    if (st.processed) {
-        const std::size_t outCount = std::min(st.outEvents.count, st.outEvents.storage.size());
-        for (std::size_t i = 0; i < outCount; ++i) {
-            const host::OutputEvent& o = st.outEvents.storage[i];
-            if (!o.midiOutput()) continue;
-            switch (o.kind) {
-                case host::OutputEvent::Kind::NoteOn:
-                    start(o.time, o.port, o.channel, o.key, o.noteId, o.value);
-                    break;
-                case host::OutputEvent::Kind::NoteOff:
-                    endMatching(host::Event::Kind::NoteOff, o.time, o.port, o.channel, o.key,
-                                o.noteId);
-                    break;
-                case host::OutputEvent::Kind::NoteChoke:
-                    endMatching(host::Event::Kind::NoteChoke, o.time, o.port, o.channel, o.key,
-                                o.noteId);
-                    break;
-                case host::OutputEvent::Kind::Midi: {
-                    // Checked before a note becomes a held bus voice, or a
-                    // controller's number an index.
-                    std::uint8_t midi[3];
-                    std::copy_n(o.midi, 3, midi);
-                    if (o.port < 0 || !cleanShortMidi(midi)) break;
-                    const std::uint8_t d1 = midi[1], d2 = midi[2];
-                    const int status = o.midi[0] & 0xf0;
-                    const auto channel = static_cast<std::int16_t>(o.midi[0] & 0x0f);
-                    const auto key = static_cast<std::int16_t>(d1);
-                    if (status == 0x90 && d2 > 0) {
-                        start(o.time, o.port, channel, key, -1, d2 / 127.0);
-                        break;
-                    }
-                    if (status == 0x80 || status == 0x90) {
-                        endMatching(host::Event::Kind::NoteOff, o.time, o.port, channel, key, -1);
-                        break;
-                    }
-                    if (status == 0xb0 && (d1 == 120 || d1 == 123))
-                        endMatching(host::Event::Kind::NoteOff, o.time, o.port, channel, -1, -1);
-                    // The controllers a lost block resets (ADR-0088): any
-                    // controller (bar the channel mode messages), pitch bend
-                    // and pressure set one; resetting them all clears it.
-                    if (o.midi[0] < 0xf0 &&
-                        static_cast<std::size_t>(o.port) < st.busControllers.size()) {
-                        auto& moved = st.busControllers[static_cast<std::size_t>(o.port)];
-                        const auto bit = static_cast<std::uint16_t>(1u << channel);
-                        if (status == 0xb0 && d1 == 121)
-                            moved = static_cast<std::uint16_t>(moved & ~bit);
-                        else if ((status == 0xb0 && d1 < 120) || status == 0xa0 || status == 0xd0 ||
-                                 status == 0xe0)
-                            moved = static_cast<std::uint16_t>(moved | bit);
-                    }
-                    host::Event e;
-                    e.kind = host::Event::Kind::Midi;
-                    e.time = o.time;
-                    e.port = o.port;
-                    e.channel = o.midi[0] < 0xf0 ? channel : static_cast<std::int16_t>(-1);
-                    e.midi[0] = o.midi[0];
-                    e.midi[1] = d1;
-                    e.midi[2] = d2;
-                    emit(e);
-                    break;
-                }
-                default:
-                    break;
-            }
+
+    void add(const host::OutputEvent& o) SUPPLE_RT {
+        using Kind = host::OutputEvent::Kind;
+        if (!o.midiOutput()) return;
+        if (o.kind == Kind::NoteOn)
+            start(o.time, o.port, o.channel, o.key, o.noteId, o.value);
+        else if (o.kind == Kind::NoteOff)
+            endMatching(host::Event::Kind::NoteOff, o.time, o.port, o.channel, o.key, o.noteId);
+        else if (o.kind == Kind::NoteChoke)
+            endMatching(host::Event::Kind::NoteChoke, o.time, o.port, o.channel, o.key, o.noteId);
+        else if (o.kind == Kind::Midi)
+            addMidi(o);
+    }
+
+    // The bus for the stages after this one. Replace: its output alone. Merge:
+    // both, by time, the bus first at a frame.
+    void send() SUPPLE_RT {
+        auto& out = node_.midiBusNext;
+        // Usually in order already. midiBusNext is free until it is filled below.
+        stableTimeSortWithScratch(node_.midiBusGen, &out, [](const BusEvent& b) noexcept SUPPLE_RT {
+            return b.event.time;
+        });
+        out.clear();
+        auto put = [&](const BusEvent& b) {
+            if (out.size() < out.capacity())
+                out.push_back(b);
+            else
+                ++node_.midiDropped;
+        };
+        const auto& in = node_.midiBus;
+        std::size_t next = st_.busMerge ? 0 : in.size();
+        for (const BusEvent& made : node_.midiBusGen) {
+            while (next < in.size() && in[next].event.time <= made.event.time) put(in[next++]);
+            put(made);
+        }
+        while (next < in.size()) put(in[next++]);
+        std::swap(node_.midiBus, node_.midiBusNext);
+    }
+
+  private:
+    void emit(const host::Event& e) SUPPLE_RT {
+        if (node_.midiBusGen.size() == node_.midiBusGen.capacity()) {
+            ++st_.voiceDropped;
+            return;
+        }
+        BusEvent b;
+        b.event = e;
+        b.part = static_cast<std::int16_t>(st_.busPart);
+        node_.midiBusGen.push_back(b);
+    }
+    void emitMidi(std::uint32_t time, std::int16_t port, std::int16_t channel, std::uint8_t status,
+                  std::uint8_t data1, std::uint8_t data2) SUPPLE_RT {
+        host::Event e;
+        e.kind = host::Event::Kind::Midi;
+        e.time = time;
+        e.port = port;
+        e.channel = channel;
+        e.midi[0] = status;
+        e.midi[1] = data1;
+        e.midi[2] = data2;
+        emit(e);
+    }
+
+    void end(std::size_t slot, host::Event::Kind kind, std::uint32_t time) SUPPLE_RT {
+        auto& v = st_.busHeld[slot];
+        emit(noteEvent(kind, time, v.port, v.channel, v.key,
+                       st_.busBase + static_cast<std::int32_t>(slot), 0.0));
+        v.high = false;
+    }
+    void endMatching(host::Event::Kind kind, std::uint32_t time, std::int16_t port,
+                     std::int16_t channel, std::int16_t key, std::int32_t noteId) SUPPLE_RT {
+        if (!validNoteEndAddress(port, channel, key, noteId)) return;
+        for (std::size_t s = 0; s < st_.busHeld.size(); ++s) {
+            const auto& v = st_.busHeld[s];
+            if (v.high && (port == -1 || v.port == port) &&
+                (channel == -1 || v.channel == channel) && (key == -1 || v.key == key) &&
+                (noteId == -1 || v.noteId == noteId))
+                end(s, kind, time);
         }
     }
-    // Keep generated events in time order before merging (O(n) no-op when already
-    // sorted; reuses midiBusNext before it is cleared below).
-    stableTimeSortWithScratch(node.midiBusGen, &node.midiBusNext,
-                              [](const BusEvent& b) noexcept SUPPLE_RT { return b.event.time; });
-    // Replace: its output alone. Merge: both, by time, the bus first at a frame.
-    auto& out = node.midiBusNext;
-    out.clear();
-    auto add = [&](const BusEvent& b) {
-        if (out.size() < out.capacity())
-            out.push_back(b);
-        else
-            ++node.midiDropped;
-    };
-    const auto& in = node.midiBus;
-    std::size_t a = 0;
-    for (const BusEvent& made : node.midiBusGen) {
-        while (st.busMerge && a < in.size() && in[a].event.time <= made.event.time) add(in[a++]);
-        add(made);
+    void start(std::uint32_t time, std::int16_t port, std::int16_t channel, std::int16_t key,
+               std::int32_t noteId, double velocity) SUPPLE_RT {
+        if (!validNoteOnAddress(port, channel, key, noteId) || !std::isfinite(velocity)) return;
+        // Safety net: the same note again ends the one held first.
+        for (std::size_t s = 0; s < st_.busHeld.size(); ++s) {
+            const auto& v = st_.busHeld[s];
+            if (v.high && v.port == port && v.channel == channel && v.key == key &&
+                v.noteId == noteId)
+                end(s, host::Event::Kind::NoteOff, time);
+        }
+        const auto free = std::find_if(st_.busHeld.begin(), st_.busHeld.end(),
+                                       [](const BusVoice& v) { return !v.high; });
+        if (node_.midiBusGen.size() == node_.midiBusGen.capacity() || free == st_.busHeld.end()) {
+            ++st_.voiceDropped;
+            return;
+        }
+        *free = {true, port, channel, key, noteId};
+        emit(noteEvent(host::Event::Kind::NoteOn, time, port, channel, key,
+                       st_.busBase + static_cast<std::int32_t>(free - st_.busHeld.begin()),
+                       std::clamp(velocity, 0.0, 1.0)));
     }
-    while (st.busMerge && a < in.size()) add(in[a++]);
-    std::swap(node.midiBus, node.midiBusNext);
+
+    // A MIDI message: a note becomes one of the bus's, the rest passes.
+    void addMidi(const host::OutputEvent& o) SUPPLE_RT {
+        // Checked before a note becomes a held bus voice, or a controller's
+        // number an index.
+        std::uint8_t midi[3];
+        std::copy_n(o.midi, 3, midi);
+        if (o.port < 0 || !cleanShortMidi(midi)) return;
+        const int status = midi[0] & 0xf0;
+        const auto channel = static_cast<std::int16_t>(midi[0] & 0x0f);
+        const auto key = static_cast<std::int16_t>(midi[1]);
+        if (status == 0x90 && midi[2] > 0)
+            return start(o.time, o.port, channel, key, -1, midi[2] / 127.0);
+        if (status == 0x80 || status == 0x90)
+            return endMatching(host::Event::Kind::NoteOff, o.time, o.port, channel, key, -1);
+        if (status == 0xb0 && (midi[1] == 120 || midi[1] == 123))  // all sound, all notes off
+            endMatching(host::Event::Kind::NoteOff, o.time, o.port, channel, -1, -1);
+        if (midi[0] < 0xf0) noteController(o.port, channel, status, midi[1]);
+        emitMidi(o.time, o.port, midi[0] < 0xf0 ? channel : std::int16_t{-1}, midi[0], midi[1],
+                 midi[2]);
+    }
+
+    // The channels endLost resets: any controller (bar the channel mode
+    // messages), pitch bend and pressure set one; resetting them all clears it.
+    void noteController(std::int16_t port, std::int16_t channel, int status,
+                        std::uint8_t number) SUPPLE_RT {
+        if (static_cast<std::size_t>(port) >= st_.busControllers.size()) return;
+        auto& moved = st_.busControllers[static_cast<std::size_t>(port)];
+        const auto bit = static_cast<std::uint16_t>(1u << channel);
+        if (status == 0xb0 && number == 121)
+            moved = static_cast<std::uint16_t>(moved & ~bit);
+        else if ((status == 0xb0 && number < 120) || status == 0xa0 || status == 0xd0 ||
+                 status == 0xe0)
+            moved = static_cast<std::uint16_t>(moved | bit);
+    }
+
+    Node& node_;
+    Stage& st_;
+};
+
+}  // namespace
+
+void stageMidiBus(Node& node, Stage& st) SUPPLE_RT {
+    if (st.busPart < 0 || !st.busLive) return;  // not on the bus: it passes
+    StageOutput output(node, st);
+    if (st.outEvents.lost) output.endLost();
+    if (st.processed) {
+        const std::size_t count = std::min(st.outEvents.count, st.outEvents.storage.size());
+        for (std::size_t i = 0; i < count; ++i) output.add(st.outEvents.storage[i]);
+    }
+    output.send();
 }
 
 void finishMidiBus(Node& node) SUPPLE_RT {
