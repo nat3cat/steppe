@@ -91,6 +91,7 @@ supple_add_library(engine
     src/learn.cpp
     src/live_workers.cpp
     src/log_commands.cpp
+    src/media_cache.cpp
     src/media_collect_commands.cpp
     src/media_files.cpp
     src/media_import.cpp
@@ -167,7 +168,6 @@ supple_add_library(engine
     src/plugin_outputs.cpp
     src/portaudio_backend.cpp
     src/portaudio_native.cpp
-    src/prepared_sources.cpp
     src/preset_store.cpp
     src/preview_file.cpp
     src/project_collect.cpp
@@ -207,6 +207,7 @@ supple_add_library(engine
     src/render_run.cpp
     src/render_settings.cpp
     src/render_settings_commands.cpp
+    src/render_view.cpp
     src/route_commands.cpp
     src/route_matrix_command.cpp
     src/ruler_commands.cpp

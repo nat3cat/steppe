@@ -1,17 +1,136 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include "supple/engine/media_cache.h"
+
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <set>
+#include "file_platform.h"
 #include "media_files.h"
 #include "stretch.h"
 #include "supple/dsp/dsp.h"
-#include "supple/engine/offline.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::engine {
+
+namespace {
+// One variant's samples can never be heard past the render limit, so refuse
+// to build (and keep) a variant larger than that.
+constexpr std::size_t kMaxVariantFrames = std::size_t{1} << 28;
+
+Result<std::string> mediaIdentity(const std::filesystem::path& path, std::string_view hash) {
+    if (!hash.empty()) return "hash:" + std::string(hash);
+    const auto identity = detail::files::identity(path);
+    if (!identity)
+        return Error("engine.media_missing", "cannot inspect media " + path.string(), {},
+                     "restore the source file or import an existing audio_file");
+    return *identity;
+}
+}  // namespace
+
+Status MediaCache::supply(std::string hash, std::shared_ptr<const audio::AudioData> data) {
+    const auto refuse = [](std::string message, std::string hint) {
+        return Error("engine.media_supply", std::move(message), {}, std::move(hint));
+    };
+    if (hash.empty())
+        return refuse("supplied audio needs a content hash", "give the hash its media source has");
+    if (!data || data->frames() == 0 || !std::isfinite(data->sampleRate) || data->sampleRate <= 0)
+        return refuse("supplied audio is empty or has no sample rate",
+                      "give decoded audio with at least one frame");
+    for (const auto& channel : data->channels) {
+        if (channel.size() != data->frames())
+            return refuse("supplied audio has channels of different lengths",
+                          "give every channel the same number of frames");
+        if (!std::all_of(channel.begin(), channel.end(), [](float v) { return std::isfinite(v); }))
+            return refuse("supplied audio has non-finite samples", "give finite samples only");
+    }
+    // Later, a variant or a prepared set could already hold other audio for it.
+    if (!entries_.empty() || !decoded_.empty() || prepared_)
+        return refuse("the media cache is already in use",
+                      "supply audio to a new private cache before anything reads from it");
+    if (!supplied_.try_emplace("hash:" + hash, std::move(data)).second)
+        return refuse("audio was already supplied for " + hash, "supply each hash once");
+    return okStatus();
+}
+
+Result<std::shared_ptr<const audio::AudioData>> MediaCache::get(const std::filesystem::path& path,
+                                                                double rate,
+                                                                const MediaVariant& variant,
+                                                                std::string_view contentHash) {
+    // Never called by either executor: un-hashed media is stat'ed at plan
+    // preparation, and immutable buffers are leased by each prepared plan.
+    auto identity = mediaIdentity(path, contentHash);
+    if (!identity) return identity.error();
+    const bool stretch = variant.stretch();
+    const bool pitched = stretch || !variant.preservePitch;
+    const std::string key = *identity + "@" + json::formatDouble(rate) + (stretch ? "|s" : "|r") +
+                            "|" + json::formatDouble(variant.playrate) + "|" +
+                            json::formatDouble(pitched ? variant.pitch : 0.0);
+    if (auto it = entries_.find(key); it != entries_.end()) return it->second;
+    // Reuse originals only while something actually leases them. Prune on
+    // variant misses so cache hits do not scan all live passthrough entries.
+    std::erase_if(decoded_, [](const auto& entry) { return entry.second.expired(); });
+    std::shared_ptr<const audio::AudioData> data;
+    if (auto supplied = supplied_.find(*identity); supplied != supplied_.end())
+        data = supplied->second;
+    else if (auto decoded = decoded_.find(*identity); decoded != decoded_.end())
+        data = decoded->second.lock();
+    if (!data) {
+        auto read = audio::readAudio(path);
+        if (!read) return std::move(read).error();
+        // An external replacement during decode must not label new samples
+        // with the old file identity. Leave cached/leased buffers untouched.
+        if (contentHash.empty()) {
+            auto after = mediaIdentity(path, {});
+            if (!after) return after.error();
+            if (*after != *identity)
+                return Error("engine.media_changed",
+                             "media changed while decoding " + path.string(), {},
+                             "finish editing the source file, then reload the project or reimport "
+                             "audio_file");
+        }
+        data = std::make_shared<const audio::AudioData>(std::move(*read));
+        decoded_.insert_or_assign(*identity, data);
+    }
+    const double planRate = rate > 0 ? rate : data->sampleRate;
+    const double targetRate = stretch ? planRate : planRate / variant.speed();
+    const double frames = static_cast<double>(data->frames()) * (targetRate / data->sampleRate) /
+                          (stretch ? variant.playrate : 1.0);
+    if (!(frames <= static_cast<double>(kMaxVariantFrames)))
+        return Error("engine.media_too_long",
+                     "playing this media this slowly would need an unreasonable amount of memory",
+                     {}, "use a playrate closer to 1");
+    if (targetRate > 0 && data->sampleRate != targetRate) {
+        auto resampled = audio::resample(*data, targetRate);
+        if (!resampled) return std::move(resampled).error();
+        data = std::make_shared<const audio::AudioData>(std::move(*resampled));
+    }
+    if (stretch) {
+        auto stretched = stretchAudio(*data, variant.playrate, variant.pitch);
+        if (!stretched) return std::move(stretched).error();
+        data = std::make_shared<const audio::AudioData>(std::move(*stretched));
+    }
+    entries_.emplace(key, data);
+    return data;
+}
+
+void MediaCache::trimVariants(std::size_t samples) {
+    std::size_t retained = 0;
+    for (auto entry = entries_.begin(); entry != entries_.end();) {
+        const auto count = entry->second->frames() * entry->second->channelCount();
+        if (count > samples - std::min(samples, retained))
+            entry = entries_.erase(entry);
+        else {
+            retained += count;
+            ++entry;
+        }
+    }
+    std::erase_if(decoded_, [](const auto& entry) { return entry.second.expired(); });
+}
+
 namespace {
 // The item holding a take, through each take's owner found once
 // (model::TakeOwners) rather than by a search per take.
@@ -321,4 +440,5 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     prepared_ = out;
     return prepared_;
 }
+
 }  // namespace supple::engine

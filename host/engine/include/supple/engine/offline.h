@@ -16,16 +16,13 @@
 #pragma once
 
 #include <atomic>
-#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 #include "supple/base/stop.h"
@@ -44,112 +41,7 @@ class Instance;  // a module's state
 
 namespace supple::engine {
 
-// How a take's audio is played back (session-model §1.5). `rate` is the rate
-// the clip reads the variant at, one frame per timeline sample:
-//  * varispeed — `pitch_mode: "resample"` or `preserve_pitch: false` — the
-//    source is resampled to `rate / speed()`, so reading it at `rate` plays
-//    it `speed()` times faster and the pitch follows the rate;
-//  * stretch — `preserve_pitch` with the `"signalsmith"` mode — the source is
-//    stretched (duration / playrate) and transposed by `pitch` semitones with
-//    the pitch preserved, deterministically.
-// An item with nothing to apply (playrate 1, no pitch) is the plain
-// resample, and a `pitch` offset that a resample cannot honour is ignored
-// (the compiler warns).
-struct MediaVariant {
-    double playrate = 1.0;      // 0.01 .. 100
-    double pitch = 0.0;         // semitones
-    bool preservePitch = true;  // ask for a stretch (needs a stretch mode)
-    std::string pitchMode = "signalsmith";
-
-    bool stretch() const {
-        return preservePitch && pitchMode == "signalsmith" && (playrate != 1.0 || pitch != 0.0);
-    }
-    // Source seconds played per timeline second.
-    double speed() const { return playrate * (preservePitch ? 1.0 : std::pow(2.0, pitch / 12.0)); }
-};
-
-// Immutable decoded audio and playback variants (model/decode thread only).
-// Sources with a known hash share their content; otherwise every get checks
-// dev/inode/size/nanosecond-mtime before using cached data. Decoded originals
-// are weakly indexed; only a plan or passthrough variant keeps them alive.
-struct PreparedSource {
-    std::shared_ptr<const audio::AudioData> data;
-    bool itemLocal = false;
-    std::optional<Error> error;
-};
-// Complete immutable source snapshot. Preparation never owns plug-in instances.
-struct PreparedSources {
-    std::string key;
-    double sampleRate = 0;
-    model::Session session;  // immutable provenance for source-dependent edits
-    std::map<model::Id, PreparedSource> takes;
-    // Clips whose audio did not fit beside the arrangement's in the budget
-    // (ADR-0097 "Memory"), in launch order: not prepared, not launchable.
-    std::vector<model::Id> clipsSkipped;
-};
-Result<std::string> sourcePreparationKey(const model::Session& session,
-                                         const std::filesystem::path& directory, double rate);
-// The in-memory budget for prepared source audio, in samples (all channels).
-inline constexpr double kPreparedSampleBudget = static_cast<double>(std::int64_t{1} << 28);
-// What preparation holds resident, in samples: each source decoded once and
-// each variant of it once. `arrangement` counts the items' active takes and
-// their warp peers; `clips` what the clips' active takes add after them
-// (ADR-0097 "Memory": the arrangement first, then the clips in launch
-// order). `clips` is what they would all add; `clipsSkipped` are those
-// that do not fit, in order, each skipped clip adding nothing (so a later,
-// smaller one may still fit). clip.memory refuses an edit that skips any.
-struct ResidentSamples {
-    double arrangement = 0, clips = 0;
-    std::vector<model::Id> clipsSkipped;
-};
-// The clips in launch order (ADR-0097 "Memory"): scene order, then the track
-// tree's display order (the masters, each followed depth-first by its
-// children), then id.
-std::vector<model::Id> clipsInLaunchOrder(const model::Session& session);
-ResidentSamples residentSamples(const model::Session& session,
-                                const std::filesystem::path& directory, double rate);
-class MediaCache {
-  public:
-    // Gives a private cache decoded audio that has no file yet (a take rendered
-    // for a preview): every get() whose contentHash is `hash` builds from `data`
-    // instead of reading its path, and the cache holds `data` until it is
-    // destroyed (trimVariants keeps it). Only before the cache is first used,
-    // and never on the app's live cache. The caller vouches that `data` is what
-    // decoding the content named by `hash` would give. Error, with the cache
-    // unchanged: "engine.media_supply" (an empty hash; audio that is missing,
-    // empty, uneven, non-finite or without a rate; a hash already supplied; a
-    // cache already in use).
-    Status supply(std::string hash, std::shared_ptr<const audio::AudioData> data);
-    // Decoded audio at `rate` (resampled once, then kept; 0: the file's own
-    // rate), with `variant` applied (a variant that asks for nothing is the
-    // plain resample). The resampler and the stretch are deterministic, so
-    // every cache gives the same samples (offline ≡ real time).
-    Result<std::shared_ptr<const audio::AudioData>> get(const std::filesystem::path& path,
-                                                        double rate = 0,
-                                                        const MediaVariant& variant = {},
-                                                        std::string_view contentHash = {});
-    std::size_t size() const { return entries_.size(); }
-    // Bound worker-owned reusable variants; outstanding plan leases and
-    // supplied audio remain valid.
-    void trimVariants(std::size_t samples = std::size_t{1} << 26);
-    // `cancelled` is asked around every source and within each warp, not within
-    // a decode, resample or stretch. Once it says so the result is
-    // "job.cancelled" and sources() is unchanged, never a partial set.
-    Result<std::shared_ptr<const PreparedSources>> prepareSources(
-        const model::Session& session, const std::filesystem::path& directory, double rate,
-        const std::function<bool()>& cancelled = {});
-    void adoptSources(std::shared_ptr<const PreparedSources> sources) {
-        prepared_ = std::move(sources);
-    }
-    const std::shared_ptr<const PreparedSources>& sources() const { return prepared_; }
-
-  private:
-    friend struct MediaCacheTestAccess;
-    std::map<std::string, std::shared_ptr<const audio::AudioData>> supplied_;  // by identity
-    std::map<std::string, std::weak_ptr<const audio::AudioData>> decoded_;
-    std::map<std::string, std::shared_ptr<const audio::AudioData>> entries_;
-    std::shared_ptr<const PreparedSources> prepared_;
-};
+class MediaCache;
 
 // The deadline of a bridged call in an offline render (ADR-0090): a minute,
 // thirty times the live path's 2 s, since an offline render loses only time
@@ -247,21 +139,6 @@ struct OfflineResult {
 // CLAP values. Main thread.
 Result<json::Value> instanceReadouts(host::Instance& in);
 
-// What a render of `track` (renderOffline with OfflineSettings::track)
-// reads from `session`, hashed: the closure the renderer keeps (the tracks
-// that feed it, the racks whose routes modulate any of them with their home
-// tracks, the tracks a kept rack's Notes modules play, and the routes among
-// them), with their chains, items, takes, sources, rack modules, cables and
-// modulation routes, the envelopes and automation items on any of those, the
-// groups of their tracks, the warp peers of its takes (their takes, items and
-// media), and the project, tempo, meters and harmonic context. IDs keep their
-// spelling, except those `session` has and `original` lacks (a private
-// view's own objects, numbered by counters that unrelated creations move),
-// which take a range no project reaches; a track outside the closure is not
-// read. A background bake compares it at its start and at its commit
-// (ADR-0096 M5, review rounds 192 F4 and 193 R1).
-std::string upstreamFingerprint(const model::Session& session, model::Id track,
-                                const model::Session* original = nullptr);
 Result<OfflineResult> renderOffline(const model::Session& session, InstancePool& pool,
                                     const OfflineSettings& settings);
 

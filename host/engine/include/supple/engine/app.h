@@ -42,6 +42,7 @@
 #include "supple/engine/engine_host.h"
 #include "supple/engine/known_hashes.h"
 #include "supple/engine/launch_captures.h"
+#include "supple/engine/media_cache.h"
 #include "supple/engine/midi_control.h"
 #include "supple/engine/midi_ports.h"
 #include "supple/engine/offline.h"

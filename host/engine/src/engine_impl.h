@@ -38,12 +38,16 @@
 #include "supple/engine/audition.h"
 #include "supple/engine/backend.h"
 #include "supple/engine/launch.h"
+#include "supple/engine/media_cache.h"
 #include "supple/engine/midi_ports.h"
-#include "supple/engine/offline.h"
 #include "supple/engine/realtime.h"
 #include "supple/engine/recording_types.h"
 #include "supple/engine/sync.h"
 #include "supple/engine/transport.h"
+
+namespace supple::rack {
+class Instance;
+}
 
 namespace supple::engine {
 

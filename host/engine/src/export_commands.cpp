@@ -16,7 +16,7 @@
 #include "supple/base/ascii.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
-#include "supple/engine/offline.h"
+#include "supple/engine/media_cache.h"
 #include "supple/midi/midi.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"

@@ -13,6 +13,7 @@
 
 #include "bridge_patience.h"
 #include "realtime_common.h"
+#include "supple/engine/media_cache.h"
 #include "supple/engine/offline.h"
 #include "supple/host/clap_host.h"
 #include "supple/model/session.h"

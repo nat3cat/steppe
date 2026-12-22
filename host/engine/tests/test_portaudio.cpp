@@ -16,6 +16,7 @@
 #include "playback_fixture.h"
 #include "portaudio_api.h"
 #include "supple/engine/app.h"
+#include "supple/engine/media_cache.h"
 #include "supple/engine/offline.h"
 #include "supple/engine/portaudio.h"
 #include "thread_startup.h"

@@ -7,6 +7,7 @@
 #include "heard_midi.h"
 #include "new_media.h"
 #include "owner_args.h"
+#include "render_view.h"
 #include "supple/model/item_edits.h"
 #include "supple/model/schemas.h"
 #include "supple/model/session_edits.h"

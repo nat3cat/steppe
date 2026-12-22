@@ -11,6 +11,7 @@
 #include "rack_runtime.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
+#include "supple/engine/media_cache.h"
 #include "supple/engine/offline.h"
 #include "supple/model/schemas.h"
 using namespace supple;
