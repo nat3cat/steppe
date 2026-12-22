@@ -384,102 +384,86 @@ void Notes::release(Voice& v) {
     v.held = false;
 }
 
-void Notes::on(int key, double velocity, int voices, int mode, bool live, std::uint64_t source,
-               int noteId) {
-    if (mode >= 3) {
-        for (int i = 0; i < stacked_; ++i) {
-            const auto& held = stack_[static_cast<std::size_t>(i)];
-            if (held.key == key && held.source == source && held.noteId == noteId) {
-                std::copy(stack_.begin() + i + 1, stack_.begin() + stacked_, stack_.begin() + i);
-                --stacked_;
-                break;
-            }
-        }
-        if (stacked_ == static_cast<int>(stack_.size())) return;
-        Voice held;
-        held.key = key;
-        held.velocity = velocity;
-        held.live = live;
-        held.source = source;
-        held.noteId = noteId;
-        stack_[static_cast<std::size_t>(stacked_++)] = held;
-        const auto& chosen = stack_[static_cast<std::size_t>(monoChoice(mode))];
-        Voice& v = voice_[0];
-        if (chosen.key != v.key || !(v.held || v.sustained)) {
-            const bool legato = v.held || v.sustained;
-            v.key = chosen.key;
-            v.velocity = chosen.velocity;
-            v.trigger = triggerFrames_;
-            if (!legato) v.pressure = 0;
-        }
-        v.live = chosen.live;
-        v.source = chosen.source;
-        v.noteId = chosen.noteId;
-        v.held = true;
-        v.sustained = false;
-        v.age = ++clock_;
-        return;
+// The mono modes keep every held key, and voice 0 plays one of them.
+void Notes::playStacked(int mode) {
+    const Voice& chosen = stack_[static_cast<std::size_t>(monoChoice(mode))];
+    Voice& v = voice_[0];
+    v.key = chosen.key;
+    v.live = chosen.live;
+    v.source = chosen.source;
+    v.noteId = chosen.noteId;
+}
+
+// Lets go of a held key; without a note id, of its first note.
+bool Notes::unstack(int key, std::uint64_t source, std::optional<int> noteId) {
+    const auto end = stack_.begin() + stacked_;
+    const auto at = std::find_if(stack_.begin(), end, [&](const Voice& v) {
+        return v.key == key && v.source == source && (!noteId || v.noteId == *noteId);
+    });
+    if (at == end) return false;
+    std::copy(at + 1, end, at);
+    --stacked_;
+    return true;
+}
+
+void Notes::onMono(const Voice& note, int mode) {
+    unstack(note.key, note.source, note.noteId);
+    if (stacked_ == static_cast<int>(stack_.size())) return;
+    stack_[static_cast<std::size_t>(stacked_++)] = note;
+    const Voice& chosen = stack_[static_cast<std::size_t>(monoChoice(mode))];
+    Voice& v = voice_[0];
+    const bool legato = v.held || v.sustained;
+    if (chosen.key != v.key || !legato) {
+        v.velocity = chosen.velocity;
+        v.trigger = triggerFrames_;
+        if (!legato) v.pressure = 0;
     }
-    int chosen = -1;
-    if (mode == 1)  // reuse: the voice that played this key
-        for (int c = 0; c < voices; ++c)
-            if (const auto& v = voice_[static_cast<std::size_t>(c)];
-                v.key == key && (!v.held || (v.source == source && v.noteId == noteId)))
-                chosen = c;
-    if (chosen < 0) {
-        const int start = mode == 0 ? rotate_ % voices : 0;
-        for (int k = 0; k < voices && chosen < 0; ++k) {
-            const int c = (start + k) % voices;
-            const Voice& v = voice_[static_cast<std::size_t>(c)];
-            if (!v.held && !v.sustained) chosen = c;
-        }
-    }
-    if (chosen < 0) {  // all busy: the oldest
-        std::uint64_t oldest = UINT64_MAX;
-        for (int c = 0; c < voices; ++c)
-            if (voice_[static_cast<std::size_t>(c)].age < oldest) {
-                oldest = voice_[static_cast<std::size_t>(c)].age;
-                chosen = c;
-            }
-    }
-    rotate_ = (chosen + 1) % voices;
-    Voice& v = voice_[static_cast<std::size_t>(chosen)];
-    if (v.held || v.sustained) v.gap = 1;  // retaken: the gate drops for a frame
-    v.key = key;
-    v.source = source;
-    v.noteId = noteId;
+    playStacked(mode);
     v.held = true;
     v.sustained = false;
-    v.live = live;
-    v.velocity = velocity;
-    v.pressure = 0;
+    v.age = ++clock_;
+}
+
+// The voice a note plays: with reuse (mode 1) the one that played its key,
+// else a free one, else the oldest.
+int Notes::voiceFor(const Voice& note, int voices, int mode) const {
+    const auto at = [&](int c) -> const Voice& { return voice_[static_cast<std::size_t>(c)]; };
+    if (mode == 1)
+        for (int c = voices - 1; c >= 0; --c)
+            if (at(c).key == note.key &&
+                (!at(c).held || (at(c).source == note.source && at(c).noteId == note.noteId)))
+                return c;
+    const int start = mode == 0 ? rotate_ % voices : 0;
+    for (int k = 0; k < voices; ++k) {
+        const int c = (start + k) % voices;
+        if (!at(c).held && !at(c).sustained) return c;
+    }
+    int oldest = 0;
+    for (int c = 1; c < voices; ++c)
+        if (at(c).age < at(oldest).age) oldest = c;
+    return oldest;
+}
+
+void Notes::on(const Voice& note, int voices, int mode) {
+    if (mode >= 3) return onMono(note, mode);
+    const int chosen = voiceFor(note, voices, mode);
+    rotate_ = (chosen + 1) % voices;
+    Voice& v = voice_[static_cast<std::size_t>(chosen)];
+    const int gap = v.held || v.sustained ? 1 : v.gap;  // retaken: the gate drops for a frame
+    v = note;
+    v.held = true;
+    v.gap = gap;
     v.age = ++clock_;
     v.trigger = triggerFrames_;
 }
 
 void Notes::off(int key, int mode, std::uint64_t source, int noteId) {
     if (mode >= 3) {
-        bool found = false;
-        for (int i = 0; i < stacked_; ++i) {
-            const auto& held = stack_[static_cast<std::size_t>(i)];
-            if (held.key == key && held.source == source && (noteId < 0 || held.noteId == noteId)) {
-                std::copy(stack_.begin() + i + 1, stack_.begin() + stacked_, stack_.begin() + i);
-                --stacked_;
-                found = true;
-                break;
-            }
-        }
-        if (!found) return;
-        Voice& v = voice_[0];
-        if (stacked_ == 0) {
-            release(v);
-            return;
-        }
-        const auto& chosen = stack_[static_cast<std::size_t>(monoChoice(mode))];
-        v.key = chosen.key;
-        v.live = chosen.live;
-        v.source = chosen.source;
-        v.noteId = chosen.noteId;
+        if (!unstack(key, source, noteId < 0 ? std::nullopt : std::optional(noteId))) return;
+        if (stacked_ == 0)
+            release(voice_[0]);
+        else
+            playStacked(mode);
         return;
     }
     for (Voice& v : voice_)
@@ -491,7 +475,13 @@ void Notes::handle(const MidiEvent& e, int voices, int mode) {
     const int type = e.status & 0xF0;
     const int key = e.data1 & 0x7F;
     if (type == 0x90 && e.data2 > 0) {
-        on(key, (e.data2 & 0x7F) / 127.0, voices, mode, e.live, e.source, e.noteId);
+        Voice note;
+        note.key = key;
+        note.velocity = (e.data2 & 0x7F) / 127.0;
+        note.live = e.live;
+        note.source = e.source;
+        note.noteId = e.noteId;
+        on(note, voices, mode);
     } else if (type == 0x80 || type == 0x90) {
         off(key, mode, e.source, e.noteId);
     } else if (type == 0xA0) {
@@ -544,11 +534,7 @@ void Notes::releaseLive(int mode) {
             v.held = v.sustained = v.live = false;
             return;
         }
-        const auto& chosen = stack_[static_cast<std::size_t>(monoChoice(mode))];
-        v.key = chosen.key;
-        v.live = chosen.live;
-        v.source = chosen.source;
-        v.noteId = chosen.noteId;
+        playStacked(mode);
         return;
     }
     for (Voice& v : voice_)
@@ -589,11 +575,7 @@ void Notes::prune(std::uint64_t source, std::span<const int> notes,
     for (auto& voice : voice_)
         if (!keep(voice)) voice.held = voice.sustained = false;
     if (lastMode_ >= 3 && stacked_ && replace) {
-        const auto& chosen = stack_[static_cast<std::size_t>(monoChoice(lastMode_))];
-        voice_[0].key = chosen.key;
-        voice_[0].source = chosen.source;
-        voice_[0].noteId = chosen.noteId;
-        voice_[0].live = chosen.live;
+        playStacked(lastMode_);
         voice_[0].held = true;
     }
 }

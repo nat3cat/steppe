@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -168,8 +169,11 @@ class Notes final : public HostModule {
         int trigger = 0;    // frames left of the retrigger output
         bool live = false;  // opened by a live event
     };
-    void on(int key, double velocity, int voices, int mode, bool live, std::uint64_t source,
-            int noteId);
+    void on(const Voice& note, int voices, int mode);
+    void onMono(const Voice& note, int mode);
+    int voiceFor(const Voice& note, int voices, int mode) const;
+    void playStacked(int mode);
+    bool unstack(int key, std::uint64_t source, std::optional<int> noteId);
     void off(int key, int mode, std::uint64_t source, int noteId);
     void endVoices();
     void release(Voice& v);
