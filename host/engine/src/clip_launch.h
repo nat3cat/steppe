@@ -7,15 +7,16 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <span>
 
 #include "plan.h"
 
 namespace supple::engine::detail {
 
 // --- The clip launcher (ADR-0097; clip_player.cpp) ---
-// A channel's clips as players, after its timeline events (whose ids its
+// A channel's `clips` as players, after its timeline events (whose ids its
 // clip notes continue from). Main thread, at compile.
-void compileClipPlayers(Plan& p, Node& n, const Session& s);
+void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> clips);
 // Applies a launch at the start of the block where the channel's song
 // position is `a.anchorSample`: notes sounding end there, audio crossfades
 // from that song sample (LaunchState::fadeStart, launchClock).

@@ -9,9 +9,10 @@
 
 #include <algorithm>
 #include <atomic>
-#include <functional>
 #include <map>
 #include <set>
+#include <span>
+#include <tuple>
 
 #include "hardware_midi.h"
 #include "rack_runtime.h"
@@ -65,16 +66,27 @@ PanSettings stripPan(const model::Project& project, const model::Track& t) {
 }
 }  // namespace
 
-std::vector<TimedEvent> trackEvents(const Session& s, Id track, double startSeconds, double rate,
-                                    const std::function<bool(Id item)>& include) {
+SessionIndex::SessionIndex(const Session& s) {
+    for (const auto& e : s.items) items_[e.value->track].push_back(e.id);
+    for (const auto& e : s.clips) clips_[e.value->track].push_back(e.id);
+    for (const auto& e : s.envelopes)
+        if (e.value->active && !e.value->points.empty()) enveloped_.insert(e.value->target.object);
+}
+
+std::span<const Id> SessionIndex::on(const std::map<Id, std::vector<Id>>& lists, Id track) {
+    const auto it = lists.find(track);
+    return it == lists.end() ? std::span<const Id>{} : it->second;
+}
+
+std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
+                                   double rate) {
     std::vector<std::pair<int, TimedEvent>> items;  // rank (0 off, 1 ctl, 2 on), event
     const time::TimeMap& tm = *s.timeMap;
     const std::int64_t origin = time::samplesAt(startSeconds, rate);
     std::int32_t noteId = 0;
-    for (const auto& e : s.items) {
-        const model::Item& it = *e.value;
-        if (it.track != track || it.mute || !it.activeTake) continue;
-        if (include && !include(e.id)) continue;
+    for (const Id id : from) {
+        const model::Item& it = *s.items.find(id);
+        if (it.mute || !it.activeTake) continue;
         const model::Take* take = s.takes.find(*it.activeTake);
         if (!take || !take->source || take->source->kind != Kind::Midi) continue;
         const model::MidiSource* src = s.midi.find(*take->source);
@@ -126,7 +138,7 @@ std::vector<TimedEvent> trackEvents(const Session& s, Id track, double startSeco
                 const std::int64_t offS = std::max(*on + 1, off ? *off : *on + 1);
                 TimedEvent a;
                 a.sample = *on;
-                a.origin = {e.id.n,
+                a.origin = {id.n,
                             it.activeTake->n,
                             take->source->n,
                             n.start,
@@ -233,15 +245,158 @@ Result<std::vector<Id>> topoOrder(const Session& s) {
 
 std::vector<TimedEvent> compileTrackEvents(const Session& s, Id track, double startSeconds,
                                            double rate) {
-    return trackEvents(s, track, startSeconds, rate);
+    return itemEvents(s, SessionIndex(s).items(track), startSeconds, rate);
 }
 
 namespace {
+// A stage for `fxId`, with its instance unless it is offline or missing.
+Stage makeStage(Plan& p, const Session& s, InstancePool& pool, Id fxId) {
+    const model::FxInstance& fx = *s.fx.find(fxId);
+    Stage st;
+    st.fx = fxId;
+    st.bypass = fx.bypass || fx.offline;
+    st.wet = fx.wet / 100.0;
+    st.autoBypassOnSilence = fx.autoBypassOnSilence;
+    st.pdcIgnore = fx.pdc == model::PdcMode::Ignore;
+    st.busMerge = fx.midiOutput == model::MidiOutputMode::Merge;
+    st.parallel = fx.parallel;
+    st.os =
+        fx.oversampling == 2 || fx.oversampling == 4 || fx.oversampling == 8 ? fx.oversampling : 1;
+    if (!fx.offline) {
+        auto inst = pool.get(fxId, fx, s);
+        if (!inst) {
+            p.warnings.push_back(fxId.str() + " (" + fx.plugin.id + "): " + inst.error().message +
+                                 "; passing audio through");
+        } else {
+            st.instance = *inst;
+        }
+    }
+    return st;
+}
+
+// Pins (ADR-0020): which track channels the plug-in reads, writes and keys
+// from, and what they leave out.
+void pinStage(Plan& p, const Node& n, const model::PinMap& pins, Stage& st) {
+    const std::string fx = st.fx.str();
+    const int channels = 2 + n.auxCount;
+    auto valid = [&](const std::vector<int>& list, const char* what) {
+        for (int c : list)
+            if (c < 1 || c > channels) {
+                p.warnings.push_back(fx + ": " + what + " pin " + std::to_string(c) +
+                                     " is beyond the track's " + std::to_string(channels) +
+                                     " channels; ignored");
+                return false;
+            }
+        return !list.empty();
+    };
+    if (valid(pins.in, "input")) {
+        st.inPin[0] = pins.in[0] - 1;
+        st.inPin[1] = pins.in[pins.in.size() > 1 ? 1 : 0] - 1;
+    }
+    // out: the main pair, then the auxiliary outputs' channels (ADR-0021).
+    const std::vector<int> mainOut(
+        pins.out.begin(),
+        pins.out.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(2, pins.out.size())));
+    if (valid(mainOut, "output")) {
+        st.outPin[0] = mainOut[0] - 1;
+        st.outPin[1] = mainOut.size() > 1 ? mainOut[1] - 1 : -1;
+    }
+    for (std::size_t k = 2; k < pins.out.size(); ++k) {
+        int c = pins.out[k];
+        if (c < 0 || c > channels) {
+            p.warnings.push_back(fx + ": output pin " + std::to_string(c) +
+                                 " is beyond the track's " + std::to_string(channels) +
+                                 " channels; ignored");
+            c = 0;
+        }
+        st.auxOutPin.push_back(c - 1);
+    }
+    st.pinned = st.inPin[0] != 0 || st.inPin[1] != 1 || st.outPin[0] != 0 || st.outPin[1] != 1;
+    if (valid(pins.key, "key")) {
+        if (!st.instance || st.instance->sidechainChannels() == 0) {
+            p.warnings.push_back(fx + " has no sidechain input; its key pins are ignored");
+        } else {
+            for (int c : pins.key) st.keyPins.push_back(c - 1);
+            st.keyed = true;
+        }
+    }
+    if (st.os > 1 && !st.auxOutPin.empty()) {
+        p.warnings.push_back(fx +
+                             ": oversampling is not available with auxiliary outputs; "
+                             "it runs at the project rate");
+        st.os = 1;
+    }
+    if (st.parallel && !n.chain.empty() && (st.pinned || n.auxCount > 0))
+        p.warnings.push_back(fx +
+                             ": parallel is not available with pins or auxiliary "
+                             "channels; it runs in series");
+}
+
+// A channel's strip as the model has it.
+void compileStrip(Plan& p, Node& n, std::size_t index, const model::Project& project,
+                  const model::Track& t, double startSeconds,
+                  std::span<const RecordingMaster> recording) {
+    n.volumeDb = t.volumeDb;
+    n.pan = t.pan;
+    n.panSettings = stripPan(project, t);
+    n.type = t.type;
+    n.master = t.type == model::StripType::Master;
+    n.decodeInput = t.type != model::StripType::Channel;
+    n.postItems = n.master;  // a master's items join after its plain stage (ADR-0057)
+    // A recorded master (armed, or still recording) and its items while it
+    // records: silent in the punch range, else everywhere (ADR-0057).
+    const auto recorded = std::find_if(recording.begin(), recording.end(),
+                                       [&](const RecordingMaster& r) { return r.master == n.id; });
+    if (n.master && (t.record.armed || recorded != recording.end()))
+        p.recordTaps.push_back({index, -1, {}});
+    n.dropItems = n.master && (t.laneMute || (recorded != recording.end() && recorded->everywhere));
+    if (n.master && recorded != recording.end() && !recorded->everywhere) {
+        const auto origin = time::samplesAt(startSeconds, p.rate);
+        n.silentFrom = time::samplesAt(recorded->startSeconds, p.rate) - origin;
+        n.silentTo = time::samplesAt(recorded->endSeconds, p.rate) - origin;
+    }
+    n.staticGain = stripGain(n.master, t.volumeDb);
+    n.encoder.init(console9::seedsFor(project.seed, (n.id.n << 3) | 1), p.consoleEncode);
+    n.keyEncoder.init(console9::seedsFor(project.seed, (n.id.n << 3) | 1), p.consoleEncode);
+    n.decoder.init(console9::seedsFor(project.seed, (n.id.n << 3) | 2), p.consoleDecode);
+    n.mute = t.mute;
+    n.phaseInvert = t.phaseInvert;
+    n.mono = t.mono;
+    n.auxCount = std::clamp(t.channels - 2, 0, model::kMaxTrackChannels - 2);
+    n.midiBusOn = t.chainMidi == model::ChainMidi::Bus;
+    n.freeze = t.freeze;
+}
+
+// Takes with FX or envelopes play through a chain of their own, for each take
+// the engine plays (model::takeFxPlays, which modulation.list's inert "take"
+// reads too), unless the node drops its items. So does a clip launcher
+// clip's (ADR-0097): prepare links it to its player (compileClipPlayers), and
+// a render without launches drops it (dropClipChains).
+void compileTakeChains(Plan& p, Node& n, const Session& s, const SessionIndex& index,
+                       InstancePool& pool) {
+    const auto add = [&](Id owner, const std::optional<Id>& takeId, bool clipChain) {
+        if (!takeId || !model::takeFxPlays(s, {*takeId, owner, n.id})) return;
+        const model::Take* take = s.takes.find(*takeId);
+        if (!take || (take->chain.empty() && !index.enveloped(*takeId))) return;
+        TakeChain tc;
+        tc.item = owner;
+        tc.take = *takeId;
+        tc.clipChain = clipChain;
+        for (Id fxId : take->chain) tc.chain.push_back(makeStage(p, s, pool, fxId));
+        n.takeChains.push_back(std::move(tc));
+    };
+    if (!n.dropItems)
+        for (Id id : index.items(n.id)) add(id, s.items.find(id)->activeTake, false);
+    if (n.type == model::StripType::Channel)
+        for (Id id : index.clips(n.id)) add(id, s.clips.find(id)->activeTake, true);
+}
+
 // The plan's nodes, in topological order: each track's strip and its stages
 // (its chain, input chain and take chains) or a rack (compileRack); then the
 // instances and modules the plan holds, sorted.
 Status compileNodes(Plan& p, const Session& s, InstancePool& pool, const std::vector<Id>& order,
                     double startSeconds, std::span<const RecordingMaster> recording) {
+    const SessionIndex index(s);
     p.nodes.resize(order.size());
     for (std::size_t i = 0; i < order.size(); ++i) {
         Node& n = p.nodes[i];
@@ -251,174 +406,17 @@ Status compileNodes(Plan& p, const Session& s, InstancePool& pool, const std::ve
             continue;
         }
         const model::Track& t = *s.tracks.find(n.id);
-        n.volumeDb = t.volumeDb;
-        n.pan = t.pan;
-        n.panSettings = stripPan(*s.project, t);
-        n.type = t.type;
-        n.master = t.type == model::StripType::Master;
-        n.decodeInput = t.type != model::StripType::Channel;
-        n.postItems = n.master;  // a master's items join after its plain stage (ADR-0057)
-        // A recorded master (armed, or still recording) and its items while it
-        // records: silent in the punch range, else everywhere (ADR-0057).
-        const auto recorded =
-            std::find_if(recording.begin(), recording.end(),
-                         [&](const RecordingMaster& r) { return r.master == n.id; });
-        if (n.master && (t.record.armed || recorded != recording.end()))
-            p.recordTaps.push_back({i, -1, {}});
-        n.dropItems =
-            n.master && (t.laneMute || (recorded != recording.end() && recorded->everywhere));
-        if (n.master && recorded != recording.end() && !recorded->everywhere) {
-            const auto origin = time::samplesAt(startSeconds, p.rate);
-            n.silentFrom = time::samplesAt(recorded->startSeconds, p.rate) - origin;
-            n.silentTo = time::samplesAt(recorded->endSeconds, p.rate) - origin;
-        }
-        n.staticGain = stripGain(n.master, t.volumeDb);
-        n.encoder.init(console9::seedsFor(s.project->seed, (n.id.n << 3) | 1), p.consoleEncode);
-        n.keyEncoder.init(console9::seedsFor(s.project->seed, (n.id.n << 3) | 1), p.consoleEncode);
-        n.decoder.init(console9::seedsFor(s.project->seed, (n.id.n << 3) | 2), p.consoleDecode);
-        n.mute = t.mute;
-        n.phaseInvert = t.phaseInvert;
-        n.mono = t.mono;
-        auto makeStage = [&](Id fxId) {
-            const model::FxInstance& fx = *s.fx.find(fxId);
-            Stage st;
-            st.fx = fxId;
-            st.bypass = fx.bypass || fx.offline;
-            st.wet = fx.wet / 100.0;
-            st.autoBypassOnSilence = fx.autoBypassOnSilence;
-            st.pdcIgnore = fx.pdc == model::PdcMode::Ignore;
-            st.busMerge = fx.midiOutput == model::MidiOutputMode::Merge;
-            st.parallel = fx.parallel;
-            st.os = fx.oversampling == 2 || fx.oversampling == 4 || fx.oversampling == 8
-                        ? fx.oversampling
-                        : 1;
-            if (!fx.offline) {
-                auto inst = pool.get(fxId, fx, s);
-                if (!inst) {
-                    p.warnings.push_back(fxId.str() + " (" + fx.plugin.id +
-                                         "): " + inst.error().message + "; passing audio through");
-                } else {
-                    st.instance = *inst;
-                }
-            }
-            return st;
-        };
-        n.auxCount = std::clamp(t.channels - 2, 0, model::kMaxTrackChannels - 2);
-        n.midiBusOn = t.chainMidi == model::ChainMidi::Bus;
-        n.freeze = t.freeze;
+        compileStrip(p, n, i, *s.project, t, startSeconds, recording);
         if (n.freeze) continue;  // Original objects remain in the model, not this plan.
-        const int channels = 2 + n.auxCount;
         for (Id fxId : t.chain) {
-            Stage st = makeStage(fxId);
-            // Pins (ADR-0020): which track channels the plug-in reads, writes
-            // and keys from.
-            const model::PinMap& pins = s.fx.find(fxId)->pins;
-            auto valid = [&](const std::vector<int>& list, const char* what) {
-                for (int c : list)
-                    if (c < 1 || c > channels) {
-                        p.warnings.push_back(fxId.str() + ": " + what + " pin " +
-                                             std::to_string(c) + " is beyond the track's " +
-                                             std::to_string(channels) + " channels; ignored");
-                        return false;
-                    }
-                return !list.empty();
-            };
-            if (valid(pins.in, "input")) {
-                st.inPin[0] = pins.in[0] - 1;
-                st.inPin[1] = pins.in[pins.in.size() > 1 ? 1 : 0] - 1;
-            }
-            // out: the main pair, then the auxiliary outputs' channels (ADR-0021).
-            const std::vector<int> mainOut(
-                pins.out.begin(),
-                pins.out.begin() +
-                    static_cast<std::ptrdiff_t>(std::min<std::size_t>(2, pins.out.size())));
-            if (valid(mainOut, "output")) {
-                st.outPin[0] = mainOut[0] - 1;
-                st.outPin[1] = mainOut.size() > 1 ? mainOut[1] - 1 : -1;
-            }
-            for (std::size_t k = 2; k < pins.out.size(); ++k) {
-                int c = pins.out[k];
-                if (c < 0 || c > channels) {
-                    p.warnings.push_back(fxId.str() + ": output pin " + std::to_string(c) +
-                                         " is beyond the track's " + std::to_string(channels) +
-                                         " channels; ignored");
-                    c = 0;
-                }
-                st.auxOutPin.push_back(c - 1);
-            }
-            st.pinned =
-                st.inPin[0] != 0 || st.inPin[1] != 1 || st.outPin[0] != 0 || st.outPin[1] != 1;
-            if (valid(pins.key, "key")) {
-                if (!st.instance || st.instance->sidechainChannels() == 0) {
-                    p.warnings.push_back(fxId.str() +
-                                         " has no sidechain input; its key pins are ignored");
-                } else {
-                    for (int c : pins.key) st.keyPins.push_back(c - 1);
-                    st.keyed = true;
-                }
-            }
-            if (st.os > 1 && !st.auxOutPin.empty()) {
-                p.warnings.push_back(fxId.str() +
-                                     ": oversampling is not available with auxiliary outputs; "
-                                     "it runs at the project rate");
-                st.os = 1;
-            }
-            if (st.parallel && !n.chain.empty() && (st.pinned || n.auxCount > 0))
-                p.warnings.push_back(fxId.str() +
-                                     ": parallel is not available with pins or auxiliary "
-                                     "channels; it runs in series");
+            Stage st = makeStage(p, s, pool, fxId);
+            pinStage(p, n, s.fx.find(fxId)->pins, st);
             n.chain.push_back(std::move(st));
         }
         // Input FX (channels only): run on the record input, see processNode.
         if (t.type == model::StripType::Channel)
-            for (Id fxId : t.inputChain) n.inputChain.push_back(makeStage(fxId));
-        // Takes with FX or envelopes play through a chain of their own, for
-        // each take the engine plays (model::takeFxPlays, which
-        // modulation.list's inert "take" reads too), unless the node drops
-        // its items.
-        for (const auto& e : s.items) {
-            const model::Item& it = *e.value;
-            if (it.track != n.id || !it.activeTake || n.dropItems ||
-                !model::takeFxPlays(s, {*it.activeTake, e.id, it.track}))
-                continue;
-            const model::Take* take = s.takes.find(*it.activeTake);
-            if (!take) continue;
-            const bool enveloped =
-                std::any_of(s.envelopes.begin(), s.envelopes.end(), [&](auto& en) {
-                    return en.value->target.object == *it.activeTake && en.value->active &&
-                           !en.value->points.empty();
-                });
-            if (take->chain.empty() && !enveloped) continue;
-            TakeChain tc;
-            tc.item = e.id;
-            tc.take = *it.activeTake;
-            for (Id fxId : take->chain) tc.chain.push_back(makeStage(fxId));
-            n.takeChains.push_back(std::move(tc));
-        }
-        // So does a clip launcher clip's (ADR-0097). prepare links it to its
-        // player (compileClipPlayers); a render without launches drops it
-        // (dropClipChains).
-        if (t.type == model::StripType::Channel)
-            for (const auto& e : s.clips) {
-                const model::Clip& clip = *e.value;
-                if (clip.track != n.id || !clip.activeTake ||
-                    !model::takeFxPlays(s, {*clip.activeTake, e.id, clip.track}))
-                    continue;
-                const model::Take* take = s.takes.find(*clip.activeTake);
-                if (!take) continue;
-                const bool enveloped =
-                    std::any_of(s.envelopes.begin(), s.envelopes.end(), [&](auto& en) {
-                        return en.value->target.object == *clip.activeTake && en.value->active &&
-                               !en.value->points.empty();
-                    });
-                if (take->chain.empty() && !enveloped) continue;
-                TakeChain tc;
-                tc.item = e.id;
-                tc.take = *clip.activeTake;
-                tc.clipChain = true;
-                for (Id fxId : take->chain) tc.chain.push_back(makeStage(fxId));
-                n.takeChains.push_back(std::move(tc));
-            }
+            for (Id fxId : t.inputChain) n.inputChain.push_back(makeStage(p, s, pool, fxId));
+        compileTakeChains(p, n, s, index, pool);
     }
     for (const Node& n : p.nodes)
         forEachStage(n, [&](const Stage& st) {
@@ -430,196 +428,235 @@ Status compileNodes(Plan& p, const Session& s, InstancePool& pool, const std::ve
     return okStatus();
 }
 
-// Edges: children's parent sends, then routes; each target sums its
-// inputs in (source order, edge id) order.
-void compileEdges(Plan& p, const Session& s, const std::map<Id, std::size_t>& index) {
+// The plan's edges: children's parent sends, then routes; each target sums
+// its inputs in (source order, edge id) order.
+class EdgeCompiler {
+  public:
+    EdgeCompiler(Plan& plan, const Session& session, const std::map<Id, std::size_t>& nodes)
+        : p(plan), s(session), index(nodes) {}
+    void run();
+
+  private:
     struct Pending {
-        std::size_t from, to;
+        std::size_t to;
         Edge e;
         std::uint64_t key;
     };
+    void add(Edge e, Id to, std::uint64_t key) {
+        pending.push_back({index.at(to), std::move(e), key});
+    }
+
+    void hardwareMidi(Id id, const model::Route& r);
+    void midi(Id id, const model::Route& r);
+    void rackOut(Id id, const model::Route& r);
+    void audio(Id id, const model::Route& r);
+    void mapChannels(Edge& ed, const model::Route& r, Id id, int fromChannels, int toChannels);
+
+    Plan& p;
+    const Session& s;
+    const std::map<Id, std::size_t>& index;
     std::vector<Pending> pending;
+};
+
+void EdgeCompiler::run() {
     for (const auto& e : s.tracks) {
         const model::Track& t = *e.value;
         if (!t.parent || !t.parentSend.enabled) continue;
         Edge ed;
         ed.from = index.at(e.id);
         ed.tap = model::Tap::PostFader;
-        pending.push_back({index.at(e.id), index.at(*t.parent), std::move(ed), 0});
+        add(std::move(ed), *t.parent, 0);
     }
     for (const auto& e : s.routes) {
         const model::Route& r = *e.value;
-        if (r.to.midiDevice && r.midi) {
-            auto route = std::make_shared<HardwareRoute>();
-            route->id = e.id;
-            route->device = *r.to.midiDevice;
-            route->tap = r.tap;
-            route->mute = r.mute;
-            route->fromChannel = r.midi->fromChannel;
-            route->toChannel = r.midi->toChannel;
-            const auto from = r.from.module ? s.modules.find(*r.from.module)->rack : *r.from.track;
-            route->source = index.at(from);
-            auto& source = p.nodes[route->source];
-            source.hardwareMidiSource = source.midiSends = true;
-            if (r.from.module) {
-                const auto& outs = source.rack->notesOut;
-                const auto found = std::find_if(outs.begin(), outs.end(), [&](const auto& output) {
-                    return output.id == *r.from.module;
-                });
-                if (found == outs.end()) continue;
-                route->rackNotes = static_cast<int>(found - outs.begin());
-            }
-            p.hardwareMidi.push_back(std::move(route));
-            continue;
-        }
-        if (r.midi && !r.from.midiDevice) {
-            std::vector<Id> destinations;
-            if (r.to.module) destinations.push_back(*r.to.module);
-            if (r.to.track) {
-                destinations.push_back(*r.to.track);
-                const auto* sourceModule = r.from.module ? s.modules.find(*r.from.module) : nullptr;
-                const auto followers = model::midiFollowers(
-                    s, *r.to.track,
-                    sourceModule ? std::optional<Id>(sourceModule->rack) : r.from.track);
-                destinations.insert(destinations.end(), followers.begin(), followers.end());
-            }
-            for (Id destination : destinations) {
-                std::optional<Id> from = r.from.track, to = destination;
-                if (r.from.module) from = s.modules.find(*r.from.module)->rack;
-                if (destination.kind == model::Kind::Module) to = s.modules.find(destination)->rack;
-                if (!from || !to || !index.count(*from) || !index.count(*to)) continue;
-                Edge ed;
-                ed.midi = true;
-                ed.from = index.at(*from);
-                ed.route = e.id;
-                ed.tap = r.tap;
-                ed.midiFrom = r.midi->fromChannel;
-                ed.midiTo = r.midi->toChannel;
-                ed.muted = r.mute;
-                if (r.from.module) {
-                    const auto& outs = p.nodes[ed.from].rack->notesOut;
-                    const auto at = std::find_if(outs.begin(), outs.end(), [&](const auto& x) {
-                        return x.id == *r.from.module;
-                    });
-                    if (at == outs.end()) continue;
-                    ed.rackNotes = static_cast<int>(at - outs.begin());
-                }
-                if (destination.kind == model::Kind::Module) {
-                    const auto& feeds = p.nodes[index.at(*to)].rack->notes;
-                    const auto at = std::find_if(feeds.begin(), feeds.end(), [&](const auto& x) {
-                        return x.id == destination;
-                    });
-                    if (at == feeds.end()) continue;
-                    ed.midiNotes = static_cast<int>(at - feeds.begin());
-                }
-                pending.push_back({ed.from, index.at(*to), std::move(ed), 1 + e.id.n});
-            }
-            continue;
-        }
-        // Racks (ADR-0062): an Out module into its channel, unity; a send
-        // into an In module, at the route's tap, level and pan. An Out into
-        // a buss or master is a rack send (ADR-0075), at its level and mute.
-        if (r.from.module && r.to.track) {
-            const model::RackModule* m = s.modules.find(*r.from.module);
-            if (!m || !index.count(m->rack) || !index.count(*r.to.track)) continue;
-            const Node& rack = p.nodes[index.at(m->rack)];
-            if (!rack.rack) continue;
-            const auto& outs = rack.rack->outIds;
-            const auto at = std::find(outs.begin(), outs.end(), *r.from.module);
-            if (at == outs.end()) continue;  // a missing Out (its type is not known)
-            Edge ed;
-            ed.from = index.at(m->rack);
-            ed.route = e.id;
-            ed.rackOut = static_cast<int>(at - outs.begin());
-            if (const auto home = model::rackSendHome(s, r)) {
-                ed.rackSend = true;
-                if (index.count(*home)) {
-                    ed.rackHome = static_cast<int>(index.at(*home));
-                    ed.homeMute = s.tracks.find(*home)->mute;
-                }
-                ed.volumeDb = r.volumeDb;
-                ed.muted = r.mute;
-            }
-            pending.push_back({ed.from, index.at(*r.to.track), std::move(ed), 1 + e.id.n});
-            continue;
-        }
-        int rackIn = -1;
-        std::optional<Id> toTrack = r.to.fx ? model::trackOfFx(s, *r.to.fx) : r.to.track;
-        if (r.to.module) {
-            const model::RackModule* m = s.modules.find(*r.to.module);
-            if (!m || !index.count(m->rack) || !p.nodes[index.at(m->rack)].rack) continue;
-            const auto& ins = p.nodes[index.at(m->rack)].rack->inIds;
-            const auto at = std::find(ins.begin(), ins.end(), *r.to.module);
-            if (at == ins.end()) continue;
-            rackIn = static_cast<int>(at - ins.begin());
-            toTrack = m->rack;
-        }
-        if (!r.from.track || !toTrack) continue;
-        Edge ed;
-        ed.rackIn = rackIn;
-        ed.from = index.at(*r.from.track);
-        ed.route = e.id;
-        if (r.to.fx) {  // a key route: into that stage's sidechain input (ADR-0018)
-            const model::Track& owner = *s.tracks.find(*toTrack);
-            ed.stage = static_cast<int>(
-                std::find(owner.chain.begin(), owner.chain.end(), *r.to.fx) - owner.chain.begin());
-            Stage& st = p.nodes[index.at(*toTrack)].chain[static_cast<std::size_t>(ed.stage)];
-            if (!st.instance || st.instance->sidechainChannels() == 0) {
-                p.warnings.push_back(e.id.str() + ": " + r.to.fx->str() +
-                                     " has no sidechain input; the key route is ignored");
-                continue;
-            }
-            st.keyed = true;
-        }
-        ed.tap = r.tap;
-        ed.volumeDb = r.volumeDb;
-        ed.followPan = !r.pan.percent;
-        ed.muted = r.mute;
-        const model::Track& sourceTrack = *s.tracks.find(*r.from.track);
-        ed.pan = r.pan.resolve(sourceTrack.pan);
-        ed.source = stripPan(*s.project, sourceTrack);
-        ed.mono = r.mono;
-        ed.invert = r.phaseInvert;
-        if (!r.channels.from.empty()) {
-            // Main pairs make the matrix; pairs that touch auxiliary channels
-            // become links (ADR-0020).
-            const int fromChannels = 2 + p.nodes[ed.from].auxCount;
-            const int toChannels =
-                r.to.fx || r.to.module ? 2 : 2 + p.nodes[index.at(*toTrack)].auxCount;
-            float m[2][2] = {{0.0f, 0.0f}, {0.0f, 0.0f}};
-            bool anyMain = false;
-            for (std::size_t k = 0; k < r.channels.from.size() && k < r.channels.to.size(); ++k) {
-                const int from = r.channels.from[k], to = r.channels.to[k];
-                if (from < 1 || from > fromChannels || to < 1 || to > toChannels) {
-                    p.warnings.push_back(e.id.str() + ": channel " +
-                                         std::to_string(std::max(from, to)) +
-                                         " is beyond its track's channels; that pair is ignored");
-                    continue;
-                }
-                if (from > 2 || to > 2) {
-                    Edge::AuxLink link;
-                    link.from = from - 1;
-                    link.to = to - 1;
-                    ed.auxLinks.push_back(std::move(link));
-                    continue;
-                }
-                m[to - 1][from - 1] += 1.0f;
-                anyMain = true;
-            }
-            ed.auxOnly = !anyMain && !ed.auxLinks.empty();
-            ed.mapped = !(m[0][0] == 1 && m[0][1] == 0 && m[1][0] == 0 && m[1][1] == 1);
-            std::copy(&m[0][0], &m[0][0] + 4, &ed.map[0][0]);
-        }
-        pending.push_back({ed.from, index.at(*toTrack), std::move(ed), 1 + e.id.n});
+        if (r.to.midiDevice && r.midi)
+            hardwareMidi(e.id, r);
+        else if (r.midi && !r.from.midiDevice)
+            midi(e.id, r);
+        else if (r.from.module && r.to.track)
+            rackOut(e.id, r);
+        else
+            audio(e.id, r);
     }
     std::sort(pending.begin(), pending.end(), [](const Pending& a, const Pending& b) {
-        return a.to != b.to ? a.to < b.to : a.from != b.from ? a.from < b.from : a.key < b.key;
+        return std::tuple(a.to, a.e.from, a.key) < std::tuple(b.to, b.e.from, b.key);
     });
-    for (auto& pe : pending) {
+    for (Pending& pe : pending) {
         p.nodes[pe.to].in.push_back(p.edges.size());
         pe.e.to = pe.to;
         p.edges.push_back(std::move(pe.e));
     }
+}
+
+// A track's or a rack Notes out's MIDI to a device.
+void EdgeCompiler::hardwareMidi(Id id, const model::Route& r) {
+    auto route = std::make_shared<HardwareRoute>();
+    route->id = id;
+    route->device = *r.to.midiDevice;
+    route->tap = r.tap;
+    route->mute = r.mute;
+    route->fromChannel = r.midi->fromChannel;
+    route->toChannel = r.midi->toChannel;
+    const auto from = r.from.module ? s.modules.find(*r.from.module)->rack : *r.from.track;
+    route->source = index.at(from);
+    auto& source = p.nodes[route->source];
+    source.hardwareMidiSource = source.midiSends = true;
+    if (r.from.module) {
+        const auto& outs = source.rack->notesOut;
+        const auto found = std::find_if(outs.begin(), outs.end(), [&](const auto& output) {
+            return output.id == *r.from.module;
+        });
+        if (found == outs.end()) return;
+        route->rackNotes = static_cast<int>(found - outs.begin());
+    }
+    p.hardwareMidi.push_back(std::move(route));
+}
+
+// MIDI to a track, a rack's Notes module, and every Notes module that follows
+// the track.
+void EdgeCompiler::midi(Id id, const model::Route& r) {
+    std::vector<Id> destinations;
+    if (r.to.module) destinations.push_back(*r.to.module);
+    if (r.to.track) {
+        destinations.push_back(*r.to.track);
+        const auto* sourceModule = r.from.module ? s.modules.find(*r.from.module) : nullptr;
+        const auto followers = model::midiFollowers(
+            s, *r.to.track, sourceModule ? std::optional<Id>(sourceModule->rack) : r.from.track);
+        destinations.insert(destinations.end(), followers.begin(), followers.end());
+    }
+    for (Id destination : destinations) {
+        std::optional<Id> from = r.from.track, to = destination;
+        if (r.from.module) from = s.modules.find(*r.from.module)->rack;
+        if (destination.kind == model::Kind::Module) to = s.modules.find(destination)->rack;
+        if (!from || !to || !index.count(*from) || !index.count(*to)) continue;
+        Edge ed;
+        ed.midi = true;
+        ed.from = index.at(*from);
+        ed.route = id;
+        ed.tap = r.tap;
+        ed.midiFrom = r.midi->fromChannel;
+        ed.midiTo = r.midi->toChannel;
+        ed.muted = r.mute;
+        if (r.from.module) {
+            const auto& outs = p.nodes[ed.from].rack->notesOut;
+            const auto at = std::find_if(outs.begin(), outs.end(),
+                                         [&](const auto& x) { return x.id == *r.from.module; });
+            if (at == outs.end()) continue;
+            ed.rackNotes = static_cast<int>(at - outs.begin());
+        }
+        if (destination.kind == model::Kind::Module) {
+            const auto& feeds = p.nodes[index.at(*to)].rack->notes;
+            const auto at = std::find_if(feeds.begin(), feeds.end(),
+                                         [&](const auto& x) { return x.id == destination; });
+            if (at == feeds.end()) continue;
+            ed.midiNotes = static_cast<int>(at - feeds.begin());
+        }
+        add(std::move(ed), *to, 1 + id.n);
+    }
+}
+
+// Racks (ADR-0062): an Out module into its channel, unity. An Out into a buss
+// or master is a rack send (ADR-0075), at its level and mute.
+void EdgeCompiler::rackOut(Id id, const model::Route& r) {
+    const model::RackModule* m = s.modules.find(*r.from.module);
+    if (!m || !index.count(m->rack) || !index.count(*r.to.track)) return;
+    const Node& rack = p.nodes[index.at(m->rack)];
+    if (!rack.rack) return;
+    const auto& outs = rack.rack->outIds;
+    const auto at = std::find(outs.begin(), outs.end(), *r.from.module);
+    if (at == outs.end()) return;  // a missing Out (its type is not known)
+    Edge ed;
+    ed.from = index.at(m->rack);
+    ed.route = id;
+    ed.rackOut = static_cast<int>(at - outs.begin());
+    if (const auto home = model::rackSendHome(s, r)) {
+        ed.rackSend = true;
+        if (index.count(*home)) {
+            ed.rackHome = static_cast<int>(index.at(*home));
+            ed.homeMute = s.tracks.find(*home)->mute;
+        }
+        ed.volumeDb = r.volumeDb;
+        ed.muted = r.mute;
+    }
+    add(std::move(ed), *r.to.track, 1 + id.n);
+}
+
+// A send into a strip, a stage's sidechain input or a rack's In module, at the
+// route's tap, level and pan.
+void EdgeCompiler::audio(Id id, const model::Route& r) {
+    int rackIn = -1;
+    std::optional<Id> toTrack = r.to.fx ? model::trackOfFx(s, *r.to.fx) : r.to.track;
+    if (r.to.module) {
+        const model::RackModule* m = s.modules.find(*r.to.module);
+        if (!m || !index.count(m->rack) || !p.nodes[index.at(m->rack)].rack) return;
+        const auto& ins = p.nodes[index.at(m->rack)].rack->inIds;
+        const auto at = std::find(ins.begin(), ins.end(), *r.to.module);
+        if (at == ins.end()) return;
+        rackIn = static_cast<int>(at - ins.begin());
+        toTrack = m->rack;
+    }
+    if (!r.from.track || !toTrack) return;
+    Edge ed;
+    ed.rackIn = rackIn;
+    ed.from = index.at(*r.from.track);
+    ed.route = id;
+    if (r.to.fx) {  // a key route: into that stage's sidechain input (ADR-0018)
+        const model::Track& owner = *s.tracks.find(*toTrack);
+        ed.stage = static_cast<int>(std::find(owner.chain.begin(), owner.chain.end(), *r.to.fx) -
+                                    owner.chain.begin());
+        Stage& st = p.nodes[index.at(*toTrack)].chain[static_cast<std::size_t>(ed.stage)];
+        if (!st.instance || st.instance->sidechainChannels() == 0) {
+            p.warnings.push_back(id.str() + ": " + r.to.fx->str() +
+                                 " has no sidechain input; the key route is ignored");
+            return;
+        }
+        st.keyed = true;
+    }
+    ed.tap = r.tap;
+    ed.volumeDb = r.volumeDb;
+    ed.followPan = !r.pan.percent;
+    ed.muted = r.mute;
+    const model::Track& sourceTrack = *s.tracks.find(*r.from.track);
+    ed.pan = r.pan.resolve(sourceTrack.pan);
+    ed.source = stripPan(*s.project, sourceTrack);
+    ed.mono = r.mono;
+    ed.invert = r.phaseInvert;
+    if (!r.channels.from.empty())
+        mapChannels(ed, r, id, 2 + p.nodes[ed.from].auxCount,
+                    r.to.fx || r.to.module ? 2 : 2 + p.nodes[index.at(*toTrack)].auxCount);
+    add(std::move(ed), *toTrack, 1 + id.n);
+}
+
+// Main pairs make the matrix; pairs that touch auxiliary channels become links
+// (ADR-0020).
+void EdgeCompiler::mapChannels(Edge& ed, const model::Route& r, Id id, int fromChannels,
+                               int toChannels) {
+    float m[2][2] = {{0.0f, 0.0f}, {0.0f, 0.0f}};
+    bool anyMain = false;
+    for (std::size_t k = 0; k < r.channels.from.size() && k < r.channels.to.size(); ++k) {
+        const int from = r.channels.from[k], to = r.channels.to[k];
+        if (from < 1 || from > fromChannels || to < 1 || to > toChannels) {
+            p.warnings.push_back(id.str() + ": channel " + std::to_string(std::max(from, to)) +
+                                 " is beyond its track's channels; that pair is ignored");
+            continue;
+        }
+        if (from > 2 || to > 2) {
+            Edge::AuxLink link;
+            link.from = from - 1;
+            link.to = to - 1;
+            ed.auxLinks.push_back(std::move(link));
+            continue;
+        }
+        m[to - 1][from - 1] += 1.0f;
+        anyMain = true;
+    }
+    ed.auxOnly = !anyMain && !ed.auxLinks.empty();
+    ed.mapped = !(m[0][0] == 1 && m[0][1] == 0 && m[1][0] == 0 && m[1][1] == 1);
+    std::copy(&m[0][0], &m[0][0] + 4, &ed.map[0][0]);
+}
+
+void compileEdges(Plan& p, const Session& s, const std::map<Id, std::size_t>& index) {
+    EdgeCompiler(p, s, index).run();
 }
 
 // Modulation routes (ADR-0096), in route id order. Every route is an

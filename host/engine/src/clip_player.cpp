@@ -168,14 +168,11 @@ bool clipPlaysPitched(const Session& s, Id clipId) {
     });
 }
 
-void compileClipPlayers(Plan& p, Node& n, const Session& s) {
+void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> clips) {
     n.players.clear();
     n.clipVoices = n.clipWindow = 0;
     const model::Track* track = s.tracks.find(n.id);
     if (n.rack || !track || track->type != model::StripType::Channel) return;
-    std::vector<Id> clips;
-    for (const auto& e : s.clips)
-        if (e.value->track == n.id) clips.push_back(e.id);
     if (clips.empty() || track->freeze) return;  // a frozen track plays its print
     std::int32_t nextId = 0;
     for (const TimedEvent& e : n.events) nextId = std::max(nextId, e.event.noteId + 1);

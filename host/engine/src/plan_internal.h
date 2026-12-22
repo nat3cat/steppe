@@ -4,8 +4,9 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <map>
+#include <set>
+#include <span>
 #include <vector>
 
 #include "plan.h"
@@ -13,11 +14,27 @@
 
 namespace supple::engine::detail {
 
-// Note and control events of the MIDI items on `track`, in samples from the
-// render start (before PDC shifting).
-// `include`: which of the track's items to take (empty: all).
-std::vector<TimedEvent> trackEvents(const Session& s, Id track, double startSeconds, double rate,
-                                    const std::function<bool(Id item)>& include = {});
+// A session's items, clips and enveloped objects by what they sit on: built
+// once for a pass over the plan's nodes.
+class SessionIndex {
+  public:
+    explicit SessionIndex(const Session& s);
+    // In id order.
+    std::span<const Id> items(Id track) const { return on(items_, track); }
+    std::span<const Id> clips(Id track) const { return on(clips_, track); }
+    // Whether an active envelope with points moves `object`.
+    bool enveloped(Id object) const { return enveloped_.contains(object); }
+
+  private:
+    static std::span<const Id> on(const std::map<Id, std::vector<Id>>& lists, Id track);
+    std::map<Id, std::vector<Id>> items_, clips_;
+    std::set<Id> enveloped_;
+};
+
+// Note and control events of the MIDI items `from`, one track's in id order,
+// in samples from the render start (before PDC shifting).
+std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
+                                   double rate);
 
 // Assign fresh ids, pair note-offs and deliver per-note changes to the
 // assigned voices. The source ids stay parallel to the expanded block.

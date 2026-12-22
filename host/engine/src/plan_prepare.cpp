@@ -611,7 +611,7 @@ void prepareTakeSpans(Plan& p, const Session& s) {
 
 // Frozen preparation is localized here so a prepared-source service can own it later.
 // Audio items and events share the track input's solved timeline shift.
-Status prepareItemAudio(Plan& p, const Session& s) {
+Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
     for (Node& n : p.nodes) {
         if (n.freeze) {
             const auto* source = s.media.find(n.freeze->source);
@@ -628,9 +628,10 @@ Status prepareItemAudio(Plan& p, const Session& s) {
             n.frozenAudio = *data;
             continue;
         }
-        for (const auto& e : s.items) {
-            const model::Item& it = *e.value;
-            if (it.track != n.id || it.mute || !it.activeTake || n.dropItems) continue;
+        if (n.dropItems) continue;
+        for (const Id id : index.items(n.id)) {
+            const model::Item& it = *s.items.find(id);
+            if (it.mute || !it.activeTake) continue;
             const model::Take* take = s.takes.find(*it.activeTake);
             if (!take || !take->source || take->source->kind != Kind::Media) continue;
             const model::MediaSource* src = s.media.find(*take->source);
@@ -644,7 +645,7 @@ Status prepareItemAudio(Plan& p, const Session& s) {
                                         : std::map<Id, PreparedSource>::const_iterator{};
             if (!prepared || found == prepared->takes.end() || !found->second.data) {
                 p.warnings.push_back(
-                    e.id.str() + ": " +
+                    id.str() + ": " +
                     (prepared && found != prepared->takes.end() && found->second.error
                          ? found->second.error->message
                          : "source audio is not prepared"));
@@ -654,16 +655,16 @@ Status prepareItemAudio(Plan& p, const Session& s) {
             // A resample cannot shift the pitch on its own; the stretch mode
             // can (the pitch follows the rate instead without one).
             if (!variant.stretch() && take->preservePitch && take->pitch != 0.0)
-                p.warnings.push_back(e.id.str() + ": pitch " + std::to_string(take->pitch) +
+                p.warnings.push_back(id.str() + ": pitch " + std::to_string(take->pitch) +
                                      " st needs pitch_mode \"signalsmith\"; it is ignored and "
                                      "the take is resampled");
             if (!take->stretchMarkers.empty() && !data.itemLocal)
-                p.warnings.push_back(e.id.str() +
+                p.warnings.push_back(id.str() +
                                      ": unsupported or invalid warp; scalar playback is active");
             const model::ItemSpan span = model::itemSpan(s, it);
             const std::int64_t origin = time::samplesAt(p.startSeconds, p.rate);
             Clip c;
-            c.item = e.id;
+            c.item = id;
             c.take = *it.activeTake;
             c.deviceShift = n.itemShift;
             c.data = data.data;
@@ -679,7 +680,7 @@ Status prepareItemAudio(Plan& p, const Session& s) {
             c.mode = take->channelMode;
             c.level = levelOf(it.gainDb, *take, it.fadeIn, it.fadeOut, p.rate);
             for (std::size_t k = 0; k < n.takeChains.size(); ++k) {
-                if (n.takeChains[k].item != e.id) continue;
+                if (n.takeChains[k].item != id) continue;
                 // Through its take chain: the raw source; gain, pan and fades after it.
                 c.takeChain = static_cast<int>(k);
                 c.level = {};
@@ -693,7 +694,7 @@ Status prepareItemAudio(Plan& p, const Session& s) {
 
 // Events, shifted by each track's solved timeline shift so its own notes stay
 // aligned with what arrives from upstream.
-void prepareEvents(Plan& p, const Session& s) {
+void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
     const std::size_t block = p.block;
     for (Node& n : p.nodes) {
         if (n.rack) {
@@ -705,8 +706,7 @@ void prepareEvents(Plan& p, const Session& s) {
         for (TakeChain& tc : n.takeChains) {
             if (tc.noteTarget >= 0) {
                 ownInstrument.push_back(tc.item);
-                tc.events = trackEvents(s, n.id, p.startSeconds, p.rate,
-                                        [&](Id item) { return item == tc.item; });
+                tc.events = itemEvents(s, {&tc.item, 1}, p.startSeconds, p.rate);
                 // Its input runs the chain's latency ahead. (Notes before the
                 // song's start are due at once at the first frame: the locate
                 // there takes them, locateTakes and rateEvents.)
@@ -726,7 +726,7 @@ void prepareEvents(Plan& p, const Session& s) {
                 st.blockEvents.reserve(need);
             }
         }
-        n.events = trackEvents(s, n.id, p.startSeconds, p.rate);
+        n.events = itemEvents(s, index.items(n.id), p.startSeconds, p.rate);
         // Sends hear every MIDI item, including takes with instruments. Those
         // takes still play only their own instruments on this strip.
         for (auto& timed : n.events) {
@@ -742,7 +742,8 @@ void prepareEvents(Plan& p, const Session& s) {
                 timed.event.noteId = -2;  // local take controller; sends still carry it
         }
         for (auto& ev : n.events) ev.sample += n.timelineShift;
-        if (p.clipPlayers) compileClipPlayers(p, n, s);  // the clip launcher (ADR-0097)
+        if (p.clipPlayers)
+            compileClipPlayers(p, n, s, index.clips(n.id));  // the clip launcher (ADR-0097)
         // A clip chain's instrument takes the clip's notes (clipChainMidi):
         // a block's window on each side of a loop fold, and what it held.
         for (TakeChain& tc : n.takeChains)
@@ -1242,8 +1243,9 @@ Status prepare(Plan& p, const Session& s) {
     solveLatencies(p);
     alignAutomation(p);
     prepareTakeSpans(p, s);
-    SUPPLE_TRY(prepareItemAudio(p, s));
-    prepareEvents(p, s);
+    const SessionIndex index(s);
+    SUPPLE_TRY(prepareItemAudio(p, s, index));
+    prepareEvents(p, s, index);
     warnSkippedClips(p);
     prepareNoteSources(p, s);
     SUPPLE_TRY(prepareRackMidi(p));
