@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The crash report viewer (gui.md, ADR-0083): Help > Crash reports… lists what earlier
-// runs left in the diagnostics folder and shows one in plain words, with the technical detail
-// folded away. It reads the folder with the diagnostics library's reader and never uploads a
-// thing: the actions are mark as seen, delete one or all, open the folder and copy a text
-// summary.
+// The crash report viewer (docs/specs/gui-dialogs.md#crash-reports, ADR-0083):
+// Help > Crash reports… lists what earlier runs left in the diagnostics folder
+// and shows one in plain words, with the technical detail folded away. It reads
+// the folder with the diagnostics library's reader and never uploads a thing:
+// the actions are mark as seen, delete one or all, open the folder and copy a
+// text summary.
 #pragma once
 #include <filesystem>
 #include <functional>

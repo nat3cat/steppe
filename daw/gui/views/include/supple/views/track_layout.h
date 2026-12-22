@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Row geometry shared by the arrange view's two columns (docs/specs/gui-arrange.md#one-row-model):
 // one ordered row list per session version, one height per row and the same vertical scroll in the
-// track control panel and the lanes. UI state per gui.md §1.2: the global row height and per-track
+// track control panel and the lanes. The global row height and per-track
 // overrides live here, never in the session.
 #pragma once
 
@@ -81,8 +81,8 @@ std::vector<model::Id> reorderGroup(const model::Session& session, model::Id tra
 // focuses the tracks; a release without a drag selects the track alone.
 inline constexpr unsigned kSelectKeep = 1u << 8;
 
-// The arrange view's horizontal viewport and vertical scroll (gui.md §1.2:
-// zoom and scroll are UI state).
+// The arrange view's horizontal viewport and vertical scroll ( zoom and scroll
+// are UI state).
 struct Viewport {
     double startSeconds = 0;      // time at the left edge of the lanes
     double pixelsPerSecond = 40;  // design units per second

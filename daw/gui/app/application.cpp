@@ -369,8 +369,8 @@ void Application::joinWindows() {
     racks.favouritesFile = favouritesFile;
 
     // A plug-in dragged out of the browser lands on the strip or the track row
-    // under the pointer (gui.md §4.14); a file lands as one dropped from
-    // outside the app does, and its Add is File > Import's own path.
+    // under the pointer; a file lands as one dropped from outside the app does,
+    // and its Add is File > Import's own path.
     browserDrag.addTracks([this](ui::Point p) { return mixer.trackTargetAt(p); });
     browserDrag.addTracks([this](ui::Point p) { return shell.trackTargetAt(p); });
     browser.files.add = [this](const fs::path& file) { return files.import({file}); };
@@ -417,7 +417,7 @@ void Application::joinArrange() {
     g.onOpenMidi = [this, refused](model::Id item) { refused(midi.open(item.str()), "MIDI"); };
     g.onToggleMidiEditor = [this] { actions.invoke("ui.midi.toggle"); };
     g.onTakeFx = [this, refused](model::Id take) { refused(fx.openTake(take), "Take FX"); };
-    // A MIDI take's Follow and Bake (gui.md §6), as the inspector sends them.
+    // A MIDI take's Follow and Bake, as the inspector sends them.
     g.followRefusal = [this](model::Id item) { return followRefusal(app->head(), item); };
     g.onFollow = [this](model::Id item, model::ClipFollow follow) {
         auto args = takeFollowArgs(app->head(), item, follow);

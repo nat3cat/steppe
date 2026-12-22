@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Widgets read named tokens (docs/specs/gui.md §2, §7). Unknown names fall
-// back to magenta so that a missing token stands out.
+// Widgets read named tokens (docs/specs/gui.md#designs-and-colour). Unknown
+// names fall back to magenta so that a missing token stands out.
 #pragma once
 
 #include <array>
@@ -35,7 +35,7 @@ float contrastRatio(Color a, Color b);
 // A literal colour requires exactly six hexadecimal digits after #.
 std::optional<Color> parseColor(std::string_view text);
 
-// A complete set of colours, construction and typography (gui.md §7).
+// A complete set of colours, construction and typography.
 enum class Design { Slate, Linen, Ion, Ochre };
 inline constexpr std::array kDesigns{Design::Slate, Design::Linen, Design::Ion, Design::Ochre};
 std::string_view designTitle(Design design);

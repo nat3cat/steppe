@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Timecode and sync in the GUI (gui.md §4.13): the project timecode dialog,
-// the tempo button's sync menu and state, and the sync settings dialog.
+// Timecode and sync in the GUI: the project timecode dialog, the tempo button's
+// sync menu and state, and the sync settings dialog.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include "dialog_fixture.h"

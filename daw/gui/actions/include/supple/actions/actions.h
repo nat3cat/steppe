@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Actions and keymaps (docs/specs/gui.md §6). An action is a command with
-// bound arguments (strings starting with "$" resolve from the context: the
-// selection, the playhead) or a built-in UI function. The command registry
-// generates the base set, so every command is searchable and bindable.
+// Actions and keymaps (docs/specs/gui.md#actions-and-keys). An action is a
+// command with bound arguments (strings starting with "$" resolve from the
+// context: the selection, the playhead) or a built-in UI function. The command
+// registry generates the base set, so every command is searchable and bindable.
 #pragma once
 
 #include <cstdint>

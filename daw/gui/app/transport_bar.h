@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The transport bar (gui.md §4.1): play/stop, record, loop, punch, metronome,
-// count-in and follow buttons drawn as symbols (the same actions the keymap
-// runs), the position in bars|beats and time, the session tempo and meter
-// (click to edit them). The engine's readout it reads is shown in the top bar
-// (Chrome::setEngineReadout, through onEngineReadout).
+// The transport bar (docs/specs/gui.md#transport-bar): play/stop, record, loop,
+// punch, metronome, count-in and follow buttons drawn as symbols (the same
+// actions the keymap runs), the position in bars|beats and time, the session
+// tempo and meter (click to edit them). The engine's readout it reads is shown
+// in the top bar (Chrome::setEngineReadout, through onEngineReadout).
 #pragma once
 
 #include <chrono>
@@ -35,11 +35,11 @@ std::string timeText(double seconds);
 
 class TransportButton;
 
-// The engine readout (gui.md §4.1), in words; the top bar shows it. `format` is what
-// the device runs at ("48 kHz · 256 samples"; empty while the engine is
-// stopped). `problems` is empty while all is well: otherwise "Audio stopped",
-// or what has gone wrong since the engine started ("3 dropouts · 1 plug-in
-// error"). A count of none is not shown.
+// The engine readout, in words; the top bar shows it. `format` is what the
+// device runs at ("48 kHz · 256 samples"; empty while the engine is stopped).
+// `problems` is empty while all is well: otherwise "Audio stopped", or what has
+// gone wrong since the engine started ("3 dropouts · 1 plug-in error"). A count
+// of none is not shown.
 struct EngineReadout {
     std::string format, problems;
 };
@@ -64,8 +64,8 @@ class TransportBar {
     // The arrange view's follow mode, which the follow button shows (it runs
     // ui.follow.cycle). Unset: there is no follow button.
     void setFollow(std::function<views::Follow()> follow) { follow_ = std::move(follow); }
-    // Where the engine readout goes (the top bar's; gui.md §4.1): called from
-    // sync when the readout is read again, which may be with the same text.
+    // Where the engine readout goes (the top bar's): called from sync when the
+    // readout is read again, which may be with the same text.
     std::function<void(const EngineReadout&)> onEngineReadout;
 
   private:

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Form controls for dialogs (gui.md §2, §4.8): rows, a dropdown, an editable
-// dropdown (a text field with suggestions), a checkbox, a foldable section
-// and a checklist. Values set by the owner (set…) never call back; user
-// edits do. Each exposes its value for tests (valueText).
+// Form controls for dialogs: rows, a dropdown, an editable dropdown (a text
+// field with suggestions), a checkbox, a foldable section and a checklist.
+// Values set by the owner (set…) never call back; user edits do. Each exposes
+// its value for tests (valueText).
 #pragma once
 
 #include <functional>

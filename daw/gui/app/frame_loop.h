@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The UI thread's loop (docs/specs/gui.md §2). It is the model thread too: a
-// pass pumps the command bus and the engine's service work, brings each part
-// of the window up to date, draws what changed, then sleeps until the next
+// The UI thread's loop (docs/specs/gui.md#the-loop). It is the model thread
+// too: a pass pumps the command bus and the engine's service work, brings each
+// part of the window up to date, draws what changed, then sleeps until the next
 // event or deadline.
 #pragma once
 

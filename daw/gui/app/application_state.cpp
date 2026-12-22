@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The sections of the project's UI file (gui.md §1.2, UiPersistence).
+// The sections of the project's UI file (UiPersistence).
 #include <string>
 #include <vector>
 

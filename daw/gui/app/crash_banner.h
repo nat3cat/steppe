@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The restart notice (gui.md, ADR-0083): a strip under the transport that says the last run ended
-// unexpectedly, until the user dismisses it. Not modal and never in the way of recovery, which is a
-// separate offer.
+// The restart notice (ADR-0083): a strip under the transport that says the last
+// run ended unexpectedly, until the user dismisses it. Not modal and never in
+// the way of recovery, which is a separate offer.
 #pragma once
 #include <filesystem>
 #include <functional>

@@ -56,9 +56,9 @@ class RenderSettings {
     const json::Value& output() const { return output(tab_); }
     void setOutput(const std::string& member, json::Value value);
 
-    // What typing `text` in a field does (docs/specs/gui.md §4.8 lists the
-    // ids); empty takes the setting back to its default. True when other
-    // controls appear or go with it. An unknown id does nothing.
+    // What typing `text` in a field does (its id, as "render.tail"); empty
+    // takes the setting back to its default. True when other controls appear or
+    // go with it. An unknown id does nothing.
     bool type(const std::string& id, const std::string& text, const model::Session& session);
     // The field's text: as typed, else `value`.
     std::string shown(const std::string& id, std::string value) const;

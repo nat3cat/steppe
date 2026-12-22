@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The side panel's Browser tab (docs/specs/gui.md §4.14): a row of kinds
-// over one page per kind. Plug-ins is the plugin browser built as a panel's
-// content; Chains lists the saved FX chain presets; Files lists a folder's
-// audio and MIDI files; Media lists the audio the project already holds.
-// What is chosen goes on the selected tracks, or where it is dragged,
-// through commands that exist (`fx.add`, `fx.chain.load`, `item.add`).
-// An audio file of the last two is heard first with Play (`audition.play`).
+// The side panel's Browser tab (docs/specs/gui-side-panel.md#browser): a row of
+// kinds over one page per kind. Plug-ins is the plugin browser built as a
+// panel's content; Chains lists the saved FX chain presets; Files lists a
+// folder's audio and MIDI files; Media lists the audio the project already
+// holds. What is chosen goes on the selected tracks, or where it is dragged,
+// through commands that exist (`fx.add`, `fx.chain.load`, `item.add`). An audio
+// file of the last two is heard first with Play (`audition.play`).
 #pragma once
 
 #include <cstdint>

@@ -132,7 +132,7 @@ frame is a short step. Trims, fades and point drags do not leave their row.
 - Which bars the ruler labels depends on the zoom and not on where the view
   starts, so labels do not change while scrolling.
 - What the wheel does over the panel, the lanes and the ruler, and what every
-  modifier does on a press, comes from the [mouse map](gui.md#6-actions-keys-toolbars-menus).
+  modifier does on a press, comes from the [mouse map](gui.md#actions-and-keys).
   Code asks it for a behaviour and never tests a modifier itself.
 
 ## Track panel

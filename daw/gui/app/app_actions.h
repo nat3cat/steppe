@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The app's actions: every command, the built-ins the default keymap names,
-// the user's keymap, and key routing (gui.md §6).
+// the user's keymap, and key routing.
 #pragma once
 
 #include <concepts>

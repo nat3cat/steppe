@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The side panel's History tab (docs/specs/gui.md §4.10): the current
-// branch's versions (undo, redo, jump to a version), the branches (switch,
-// create, merge into main, delete), and the command log — every command with
-// its origin, arguments and outcome, agent commands visibly attributed.
+// The side panel's History tab (docs/specs/gui-side-panel.md#history): the
+// current branch's versions (undo, redo, jump to a version), the branches
+// (switch, create, merge into main, delete), and the command log — every
+// command with its origin, arguments and outcome, agent commands visibly
+// attributed.
 #pragma once
 
 #include <memory>

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Per-project UI state (docs/specs/gui.md §1.2): zoom, scroll, selection,
-// panels and window size live in <project stem>.ui.json beside the project
-// (canonical JSON, never in the project or its diff). Views register a
-// section each; the file is read on project replacement and written
+// Per-project UI state (docs/specs/gui.md#what-is-saved-and-where): zoom,
+// scroll, selection, panels and window size live in <project stem>.ui.json
+// beside the project (canonical JSON, never in the project or its diff). Views
+// register a section each; the file is read on project replacement and written
 // (at most once a second) when the serialized state differs from the file.
-// Input/commands arm those writes on a writer thread, so a slow disk never stalls
-// the UI; flush() writes synchronously, after any pending write.
+// Input/commands arm those writes on a writer thread, so a slow disk never
+// stalls the UI; flush() writes synchronously, after any pending write.
 #pragma once
 
 #include <atomic>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The audio device dialog (gui.md §6): its words, what engine.start gets, and when the
+// The audio device dialog: its words, what engine.start gets, and when the
 // engine restarts.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
@@ -48,7 +48,7 @@ std::vector<engine::AudioDevice> fakeDevices() {
 }
 }  // namespace
 
-TEST_CASE("audio device: each start error reads as gui.md's table says, per audio system") {
+TEST_CASE("audio device: each start error reads as the dialog says it, per audio system") {
     Fixture f;
     if (!f.ok) return;
     const std::vector<engine::AudioDevice> mac{

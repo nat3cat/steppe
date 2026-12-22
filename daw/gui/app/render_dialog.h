@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The render dialog (docs/specs/gui.md §4.8, ADR-0055): a front end to the
-// project's render settings and render.mix/stems/regions/dry-run. It opens
-// on render.settings, edits a copy (RenderSettings), and writes it to the
-// project with one "Render settings" step only when Render or Add to queue
-// runs and something changed. The preview is a live dry run (coalesced per
-// frame); renders run as jobs that the dialog polls. File → Mix runs through
-// mixJob() and reports in the status bar.
+// The render dialog (docs/specs/gui-dialogs.md#render-dialog, ADR-0055): a
+// front end to the project's render settings and
+// render.mix/stems/regions/dry-run. It opens on render.settings, edits a copy
+// (RenderSettings), and writes it to the project with one "Render settings"
+// step only when Render or Add to queue runs and something changed. The preview
+// is a live dry run (coalesced per frame); renders run as jobs that the dialog
+// polls. File → Mix runs through mixJob() and reports in the status bar.
 #pragma once
 
 #include <algorithm>

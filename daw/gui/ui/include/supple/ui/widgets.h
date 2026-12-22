@@ -74,7 +74,7 @@ class Button : public Node {
     std::string valueText() const override { return text_; }
     // A quiet button has no box at rest: its text alone, in quiet ink; the
     // box appears under the pointer. For the secondary buttons that repeat
-    // on every track row and mixer strip (gui.md §7).
+    // on every track row and mixer strip.
     bool quiet = false;
     // Explicitly assigned by the owner. The text is retained as the control's
     // accessible name when the glyph is shown alone.

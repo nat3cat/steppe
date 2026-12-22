@@ -46,12 +46,12 @@ class PluginBrowser {
     void open(std::function<void(const std::string&)> onAdd, std::string title = {});
     void close();
     bool isOpen() const { return page_ != nullptr; }
-    // The browser as part of another panel (the side panel's Browser tab,
-    // gui.md §4.14): the same search, list, favourites and rescan, sized by
-    // its parent, with no title or Close, and node ids that begin with
-    // `prefix` so that a popup browser may be open beside it. `onAdd` runs
-    // with a plugin id on Enter or a double click, and the browser stays.
-    // Built once; reload() tells it when it comes into view.
+    // The browser as part of another panel (the side panel's Browser tab): the
+    // same search, list, favourites and rescan, sized by its parent, with no
+    // title or Close, and node ids that begin with `prefix` so that a popup
+    // browser may be open beside it. `onAdd` runs with a plugin id on Enter or
+    // a double click, and the browser stays. Built once; reload() tells it when
+    // it comes into view.
     std::unique_ptr<ui::Node> buildEmbedded(std::string prefix,
                                             std::function<void(const std::string&)> onAdd);
     void reload();       // re-reads the favourites file and the scan cache

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A page of the side panel's Browser (docs/specs/gui.md §4.14): a search over
-// a list, Add (with Play beside it where files can be heard), and a status
-// line. Its owner gives the items and what is done with one.
+// A page of the side panel's Browser: a search over a list, Add (with Play
+// beside it where files can be heard), and a status line. Its owner gives the
+// items and what is done with one.
 #pragma once
 
 #include <cstddef>

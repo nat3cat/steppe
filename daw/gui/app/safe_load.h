@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Safe-load (gui.md, ADR-0083): before the app loads a project, a recovery or a template,
-// it asks `project.plugins` which plug-ins the work names, and for each one a recent crash report
-// points at (and that still loads normally this run) it asks the person how to load it this time:
-// in a separate process, not at all, or normally. The engine never prompts; only the app's own
-// File > Open, recovery and template actions ask, and closing the question cancels the open.
+// Safe-load (docs/specs/gui-dialogs.md#before-a-project-loads, ADR-0083):
+// before the app loads a project, a recovery or a template, it asks
+// `project.plugins` which plug-ins the work names, and for each one a recent
+// crash report points at (and that still loads normally this run) it asks the
+// person how to load it this time: in a separate process, not at all, or
+// normally. The engine never prompts; only the app's own File > Open, recovery
+// and template actions ask, and closing the question cancels the open.
 #pragma once
 #include <cstdint>
 #include <filesystem>

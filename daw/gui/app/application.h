@@ -123,9 +123,8 @@ class Application {
         ~Alive() { flag->store(false); }
     } peaksAlive;
     MeterFeed meters;  // one for the track panel and the mixer
-    // What a window tells the person using it goes to the status line (gui.md
-    // §4.1); refusals to stderr as well, which nobody sees from Finder or a
-    // desktop entry.
+    // What a window tells the person using it goes to the status line; refusals
+    // to stderr as well, which nobody sees from Finder or a desktop entry.
     Notices notices = statusLineNotices();
     UiCommands commands{*app, dispatcher, notices};
 

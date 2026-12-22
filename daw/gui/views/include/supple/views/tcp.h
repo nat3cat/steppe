@@ -5,9 +5,9 @@
 // identity (name, type badge, parentage), its state (mute, solo, arm, monitor for channels) and its
 // controls (fader, pan, meter).
 //
-// Every change is a command through the injected `commit` callback (gui.md
-// §1); a drag passes one gesture string for the whole drag so the bus
-// coalesces it into one undo step.
+// Every change is a command through the injected `commit` callback; a drag
+// passes one gesture string for the whole drag so the bus coalesces it into one
+// undo step.
 #pragma once
 
 #include <functional>

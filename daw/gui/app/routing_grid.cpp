@@ -129,7 +129,7 @@ void RoutingGrid::paintColumns(ui::Canvas& c, const ui::Rect& cells) {
         if (x + cellSize_ < cells.x || x > cells.right()) continue;
         if (hovered_ && hovered_->col == col)
             c.fillRect({x, b.y, cellSize_, kHeaderH}, t.color("selection"));
-        // A master's mark is heavier (its spine, gui.md §7).
+        // A master's mark is heavier.
         const float mark = d.type == "master" ? 5.0f : 3.0f;
         // A key's mark is violet, a rack In module's teal: hues no strip
         // type uses.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Edge scroll (gui.md §2): what the views that scroll under a drag held at
-// their edge share, so that they all move at one speed and by one clock.
+// Edge scroll: what the views that scroll under a drag held at their edge
+// share, so that they all move at one speed and by one clock.
 #pragma once
 
 #include <algorithm>

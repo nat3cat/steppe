@@ -449,8 +449,8 @@ TEST_CASE("the scrollbars move the view") {
 }
 
 TEST_CASE("the arrange view's saved UI state round-trips") {
-    // What the per-project UI file stores (gui.md §1.2): the follow mode by
-    // name and the per-track height overrides.
+    // What the per-project UI file stores: the follow mode by name and the
+    // per-track height overrides.
     for (views::Follow mode :
          {views::Follow::Off, views::Follow::Page, views::Follow::Continuous}) {
         const auto name = std::string(views::followName(mode));

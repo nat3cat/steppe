@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The app's command line (docs/specs/gui.md §9).
+// The app's command line (docs/specs/gui.md#starting-and-the-command-line).
 #pragma once
 
 #include <filesystem>

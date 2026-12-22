@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Project > Timecode… (gui.md §4.8): the project's timecode frame rate and
-// start, the timecode at project time 0 (ADR-0071). Each change is one
-// project.set {timecode} edit, undoable like any project setting. MTC and
-// LTC sync and LTC output use it.
+// Project > Timecode… (docs/specs/gui-dialogs.md#timecode-and-sync): the
+// project's timecode frame rate and start, the timecode at project time 0
+// (ADR-0071). Each change is one project.set {timecode} edit, undoable like any
+// project setting. MTC and LTC sync and LTC output use it.
 #pragma once
 
 #include <string>

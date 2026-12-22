@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// File > Recover unsaved work… (gui.md §4.11, ADR-0078), also offered at start
-// and after a project opens when there is some: the open project's newer
-// autosave and leftover recordings, then unsaved projects earlier runs left
-// behind (project.recoverable), newest first, each with Recover and Delete.
-// Nothing loads until the user chooses.
+// File > Recover unsaved work… (docs/specs/gui-dialogs.md#files, ADR-0078),
+// also offered at start and after a project opens when there is some: the open
+// project's newer autosave and leftover recordings, then unsaved projects
+// earlier runs left behind (project.recoverable), newest first, each with
+// Recover and Delete. Nothing loads until the user chooses.
 #pragma once
 
 #include <cstdint>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // What the render dialog says for the engine's refusals and for a capture that
-// does not render as it was heard (docs/specs/gui.md §4.8, render.md).
+// does not render as it was heard.
 #pragma once
 
 #include <cstdint>

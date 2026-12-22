@@ -1,6 +1,6 @@
 # ADR-0158: Four complete designs, one layout to learn
 
-The contract is [GUI](../specs/gui.md).
+The contract is in [gui](../specs/gui.md#designs-and-colour).
 
 ## Decision
 

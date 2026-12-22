@@ -2,7 +2,8 @@
 
 What a program records about itself while it runs, what becomes of it when the program ends badly, and
 what a plug-in named in a report means for the next start. Why it works this way is in
-[ADR-0083](../decisions/0083-crash-reports.md); what the app shows is in [the GUI spec](gui.md).
+[ADR-0083](../decisions/0083-crash-reports.md); what the app shows is in
+[the dialogs' spec](gui-dialogs.md#crash-reports).
 
 | Part | Where |
 | --- | --- |
@@ -165,8 +166,9 @@ The engine answers, and never asks or changes how something loads by itself:
 - `plugin.override` chooses for this run: normally, in a bridge, or not at all
   ([load overrides](engine.md)).
 
-The app asks before it opens anything, and remembers a choice for that exact build in its preferences. A
-stock plug-in is our own fault: it is offered only to be left out.
+The app asks before it opens a project from its window, and remembers a choice for that exact build in its
+preferences ([how](gui-dialogs.md#before-a-project-loads)). A project named on its command line it opens
+without asking. A stock plug-in is our own fault: it can be left out or loaded, not moved to a bridge.
 
 ## Reading a report's stack
 

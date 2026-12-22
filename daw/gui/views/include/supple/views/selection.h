@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What is selected in the project (docs/specs/gui.md §1.2): tracks, items and
-// launcher clips, and which of them was selected last. All windows share one
-// Selection, on the GUI thread; the app saves it with the project's layout.
+// What is selected in the project: tracks, items and launcher clips, and which
+// of them was selected last. All windows share one Selection, on the GUI
+// thread; the app saves it with the project's layout.
 #pragma once
 
 #include <algorithm>

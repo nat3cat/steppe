@@ -837,8 +837,8 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
     CHECK(std::filesystem::is_directory(browser.folder(), ec));
 }
 
-// gui.md §4.14, Media: the audio the project already holds, put on a track
-// again without a second copy or a second source.
+// Media: the audio the project already holds, put on a track again without a
+// second copy or a second source.
 TEST_CASE("the side panel's browser lists the project's media; one is added or dragged") {
     Fixture f;
     if (!f.ok) return;

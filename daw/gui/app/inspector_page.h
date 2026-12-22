@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What the inspector's pages share (docs/specs/gui.md §4.14): rows of a
-// label and a control, each knowing what it sets on the things shown.
+// What the inspector's pages share: rows of a label and a control, each knowing
+// what it sets on the things shown.
 #pragma once
 
 #include <functional>

@@ -341,9 +341,9 @@ void ItemMenu::addTakeFx() {
     }
 }
 
-// How the heard MIDI take sounds against the song (ADR-0098, gui.md §6): as
-// written, or following its key or chords; Bake writes what it sounds as into
-// the notes. The bar's menu only, as the inspector's Follow row.
+// How the heard MIDI take sounds against the song (ADR-0098): as written, or
+// following its key or chords; Bake writes what it sounds as into the notes.
+// The bar's menu only, as the inspector's Follow row.
 void ItemMenu::addFollows() {
     if (!heard_ || !model::takeIsMidi(*heard_)) return;
     divide();

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The status line (gui.md §4.1): the project's counts, then a note: what an
-// edit did or why it was refused, the control under the pointer, or what the
-// audio is waiting for. With buttons for the side panels and the zoom.
+// The status line (docs/specs/gui.md#status-line): the project's counts, then a
+// note: what an edit did or why it was refused, the control under the pointer,
+// or what the audio is waiting for. With buttons for the side panels and the
+// zoom.
 #pragma once
 
 #include <chrono>

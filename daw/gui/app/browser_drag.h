@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What is dragged out of the side panel's browser (docs/specs/gui.md §4.14):
-// a chip with its name follows the pointer, the place it would land is
-// outlined, and the release there runs the caller's drop.
+// What is dragged out of the side panel's browser: a chip with its name follows
+// the pointer, the place it would land is outlined, and the release there runs
+// the caller's drop.
 #pragma once
 
 #include <functional>

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // What the Audio device dialog says of an engine error, in place of the
-// engine's message for command callers (gui.md's table).
+// engine's message for command callers
+// (docs/specs/gui-dialogs.md#audio-device).
 #pragma once
 
 #include <string>
@@ -34,10 +35,10 @@ struct AudioErrorPlace {
 
 // An error in the dialog's own words: what went wrong, and what to do next
 // where that alone gives no step. One row per cause (the engine's error
-// code: engine.md) and audio system, as gui.md's table; the path only says
-// which device. No message text is compared: an error with no row is its
-// message as a sentence, with no step. Never a command name or the engine's
-// hint, which is written for command callers.
+// code: engine.md) and audio system; the path only says which device. No
+// message text is compared: an error with no row is its message as a sentence,
+// with no step. Never a command name or the engine's hint, which is written for
+// command callers.
 struct AudioErrorWords {
     std::string cause, step;
     bool known = false;  // a row of the table

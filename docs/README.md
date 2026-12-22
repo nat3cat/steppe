@@ -39,7 +39,9 @@ One file per part. The last column is the length to aim for, in lines.
 | [sandbox](specs/sandbox.md) | the standalone plug-in sandbox | `host/sandbox` | 250 |
 | [optimizer](specs/optimizer.md) | tuning parameters towards a sound | `libs/optimize`, `host/sandbox` | 100 |
 | [command-bus](specs/command-bus.md) | commands, transactions, jobs, control socket, MCP, Lua scripts | `libs/command-bus`, `libs/control-protocol`, `libs/lua-bus`, `mcp` | 350 |
-| [gui](specs/gui.md) | toolkit, app, threads, saved interface state | `daw/gui` | 500 |
+| [gui](specs/gui.md) | the app: thread and loop, toolkit, windows, keys, saved interface state, designs | `daw/gui` | 450 |
+| [gui-dialogs](specs/gui-dialogs.md) | leaving and opening projects, rendering, preferences, audio device, crash reports, agents | `daw/gui` | 300 |
+| [gui-side-panel](specs/gui-side-panel.md) | Inspector, Browser, History | `daw/gui` | 120 |
 | [gui-arrange](specs/gui-arrange.md) | arrange view, launcher, mixer, routing | `daw/gui` | 550 |
 | [gui-editors](specs/gui-editors.md) | MIDI, music code, racks, FX windows | `daw/gui` | 550 |
 | [music-code](specs/music-code.md) | scores, budgets, takes, revising, tracing, instruments | `libs/music`, `host/engine` | 400 |

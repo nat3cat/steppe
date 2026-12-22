@@ -190,8 +190,8 @@ TEST_CASE("transport: the engine readout is in words and warns only of what happ
         CHECK(std::abs(middle(id) - line) <= 0.5f);
 }
 
-// gui.md §4.1, §6: the engine readout is in the top bar, right-aligned just
-// left of the Sidebar button, and outlives the bar's rebuilds.
+// The engine readout is in the top bar, right-aligned just left of the Sidebar
+// button, and outlives the bar's rebuilds.
 TEST_CASE("playrate transport: drag coalesces undo, readback and double-click reset") {
     RateApp a;
     CHECK(a.root->find("transport.meter")->bounds().x <

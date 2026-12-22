@@ -81,12 +81,11 @@ class FxWindow {
     // The plugin browser alone, adding to that track's chain, or with no
     // track given to every selected track's (ui.fx.add).
     Status openToAdd(const views::Selection& selection, const json::Value& prompt);
-    // The side panel's Browser tab (gui.md §4.14): the plugin browser as a
-    // panel's content, node ids under `side.browser`. What is chosen goes on
-    // every selected track (`selection` must outlive the window) as one
-    // undo step, the browser stays, and its status line says what happened.
-    // Built once.
-    // `drag`, when given, hears a row dragged out of its list.
+    // The side panel's Browser tab: the plugin browser as a panel's content,
+    // node ids under `side.browser`. What is chosen goes on every selected
+    // track (`selection` must outlive the window) as one undo step, the browser
+    // stays, and its status line says what happened. Built once. `drag`, when
+    // given, hears a row dragged out of its list.
     std::unique_ptr<ui::Node> buildSideBrowser(
         const views::Selection& selection,
         std::function<void(const std::string& plugin, const std::string& name, ui::DragPhase,

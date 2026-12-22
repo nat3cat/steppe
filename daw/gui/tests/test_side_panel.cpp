@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The side panel (gui.md §4.14): its tabs, its saved state, the history as a
-// tab and the inspector's account of the selection.
+// The side panel: its tabs, its saved state, the history as a tab and the
+// inspector's account of the selection.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include "gui_fixture.h"
@@ -407,7 +407,7 @@ TEST_CASE("inspector: it says what is selected, and follows the selection and th
 }
 
 TEST_CASE("inspector: a MIDI take's Follow and Bake") {
-    // gui.md §4.14 (ADR-0098): take.set {follow}, and take.bake.
+    // ADR-0098: take.set {follow}, and take.bake.
     Fixture f;
     if (!f.ok) return;
     const std::string keys = f.exec("track.add", R"({"name":"Keys"})")["track"].asString();
@@ -465,7 +465,7 @@ TEST_CASE("inspector: a MIDI take's Follow and Bake") {
 }
 
 TEST_CASE("inspector: one item's Timebase, and Written in while its take has a context") {
-    // gui.md §4.14 (ADR-0098): the take's own key, read-only.
+    // ADR-0098: the take's own key, read-only.
     Fixture f;
     if (!f.ok) return;
     const std::string keys = f.exec("track.add", R"({"name":"Keys"})")["track"].asString();
@@ -550,7 +550,7 @@ TEST_CASE("inspector: one item's Timebase, and Written in while its take has a c
 }
 
 TEST_CASE("inspector: a track's Modulation row leads to each source, 'N routes' past four") {
-    // gui.md §4.14: shown only while something of the track is modulated.
+    // Shown only while something of the track is modulated.
     Fixture f;
     if (!f.ok) return;
     const std::string bass = f.exec("track.add", R"({"name":"Bass"})")["track"].asString();
@@ -618,7 +618,7 @@ TEST_CASE("inspector: a track's Modulation row leads to each source, 'N routes' 
 }
 
 TEST_CASE("inspector: a track's Modulation row lists its input chain's routes") {
-    // gui.md §4.14: "its effects' parameters (chain and input chain)".
+    // Its effects' parameters, of the chain and the input chain.
     Fixture f;
     if (!f.ok) return;
     const std::string bass = f.exec("track.add", R"({"name":"Bass"})")["track"].asString();
@@ -1684,8 +1684,8 @@ TEST_CASE("inspector: a grouped comp piece that differs from its group names the
 }
 
 TEST_CASE("inspector: an item's and a clip's Modulation rows list their heard take's routes") {
-    // gui.md §4.14 (ADR-0096 M5): one item or clip shows the routes into its
-    // active take's FX, as a track's row does: a line per route to its source.
+    // ADR-0096: one item or clip shows the routes into its active take's FX, as
+    // a track's row does: a line per route to its source.
     Fixture f;
     if (!f.ok) return;
     const std::string bass = f.exec("track.add", R"({"name":"Bass"})")["track"].asString();

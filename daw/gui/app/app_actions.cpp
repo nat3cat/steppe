@@ -156,7 +156,7 @@ actions::Context AppActions::context(std::vector<std::string> sections) const {
     // The engine's published position, read without transport().state(): that
     // services the engine (plug-in timers, failures), and context() runs from
     // paint (a toolbar toggle's checked). A plug-in editor drawing there
-    // leaves another GL context current mid-frame (gui.md §1: the UI reads).
+    // leaves another GL context current mid-frame.
     if (const engine::Engine* engine = app_.engine()) {
         const engine::TransportState t = engine->transport();
         c.playheadSeconds = t.seconds;

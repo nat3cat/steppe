@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The inspector (docs/specs/gui.md §4.14): the side panel's tab that says
-// what is selected. It reads the selection and the session each pass and
-// executes nothing by itself.
+// The inspector (docs/specs/gui-side-panel.md#inspector): the side panel's tab
+// that says what is selected. It reads the selection and the session each pass
+// and executes nothing by itself.
 #pragma once
 
 #include <cstdint>

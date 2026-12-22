@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The app's actions, their list and their menus, driven by keys and clicks as a
-// person would, and what its strings and settings files hold (gui.md §10).
+// person would, and what its strings and settings files hold.
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
 #include <supple/test/result.h>

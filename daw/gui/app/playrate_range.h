@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The master playrate knob's travel (gui.md §4.1): log-scaled around 1.0 at
-// the middle, out to the chosen range's ends. The transport bar's knob and the
-// "Transport: playrate (MIDI CC)" action share it.
+// The master playrate knob's travel: log-scaled around 1.0 at the middle, out
+// to the chosen range's ends. The transport bar's knob and the "Transport:
+// playrate (MIDI CC)" action share it.
 #pragma once
 
 #include <algorithm>

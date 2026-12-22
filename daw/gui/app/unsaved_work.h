@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What the open project would lose if another took its place (gui.md §4.11):
-// changes since it was saved, a recording, the launcher's take and music code
-// not written as a take. FileActions asks about it before a project goes.
+// What the open project would lose if another took its place
+// (docs/specs/gui-dialogs.md#leaving-a-project): changes since it was saved, a
+// recording, the launcher's take and music code not written as a take.
+// FileActions asks about it before a project goes.
 #pragma once
 
 #include <cstdint>

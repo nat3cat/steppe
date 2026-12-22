@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What a track's controls are called (gui.md §2, "Names"): the status line
-// says the name of the one the pointer rests on. A row of the track panel
-// and a mixer strip carry the same controls, so the words are in one place.
+// What a track's controls are called: the status line says the name of the one
+// the pointer rests on. A row of the track panel and a mixer strip carry the
+// same controls, so the words are in one place.
 #pragma once
 
 #include "supple/ui/node.h"

@@ -52,7 +52,8 @@ launcher clip and on the timeline in an item.
   editor has the keyboard.
 - **A failed plug-in** says so in its row, with Restart and, when its process left
   a report, Show report. A disabled one is marked and has Enable. The mixer and the
-  rack window mark both the same way (`gui::FxAttention`).
+  rack window mark both the same way (`gui::FxAttention`). One that is both counts as
+  disabled, since its old failure is still reported.
 - A row says where its plug-in runs, also when the preference decided it (ADR-0081).
 - **Racks that feed a channel** come first in its chain as devices, with the Macro
   knobs that are cabled, named after what they drive. A Macro without a cable is left

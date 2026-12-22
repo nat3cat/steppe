@@ -352,8 +352,8 @@ void addNewDefaults(ChromeLayout& l, const std::set<std::string, std::less<>>& k
         l.menus.push_back(fresh.menus.back());
 }
 
-// The Item menu's entries are built when it opens (gui.md §6), and a track's
-// own edits are in its right-click menu: an older file's ids would repeat them.
+// The Item menu's entries are built when it opens, and a track's own edits are
+// in its right-click menu: an older file's ids would repeat them.
 void dropBuiltEntries(ChromeLayout& l) {
     static const std::set<std::string, std::less<>> builtIn = {
         "ui.midi.new",         "ui.item.cut",          "ui.item.copy",         "ui.item.paste",

@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 // The audio device (Edit > Audio device…, and a row of Preferences): the
 // backend, devices, sample rate and buffer size the engine starts with,
-// saved as "audio" in preferences.json (supple.preferences/1.5). A change
-// restarts a running engine at once. On Linux the rate and buffer are
-// requests to PipeWire through JACK, or forced on the graph while the engine
-// runs; on macOS and Windows they open the native device (ADR-0050).
+// saved as "audio" in preferences.json. A change restarts a running engine at
+// once. On Linux the rate and buffer are requests to PipeWire through JACK, or
+// forced on the graph while the engine runs; on macOS and Windows they open the
+// native device (ADR-0050).
 #pragma once
 
 #include <functional>

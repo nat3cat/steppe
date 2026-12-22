@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A crash report in the words the viewer shows and the copied summary holds (gui.md): what
-// happened first, in plain sentences, and the technical detail as sections. It reads the
-// report's JSON as a newer or older build may have written it: a key it does not know is
-// ignored, one it expected and cannot find reads as "not recorded", never as an error, and
-// nothing a report holds is left out of the summary.
+// A crash report in the words the viewer shows and the copied summary holds:
+// what happened first, in plain sentences, and the technical detail as
+// sections. It reads the report's JSON as a newer or older build may have
+// written it: a key it does not know is ignored, one it expected and cannot
+// find reads as "not recorded", never as an error, and nothing a report holds
+// is left out of the summary.
 #pragma once
 #include <cstddef>
 #include <string>

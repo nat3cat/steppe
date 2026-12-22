@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The preferences: their file, what the engine is told, and the dialog (gui.md §6).
+// The preferences: their file, what the engine is told, and the dialog.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 

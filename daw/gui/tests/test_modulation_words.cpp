@@ -517,9 +517,9 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
 }
 
 TEST_CASE("names: a copy of a named take reads apart from the original") {
-    // gui.md §4.1: take.add {from} keeps the take's name, so a name two takes
-    // of one item share adds each one's place, wherever a take is named: its
-    // plug-in's name, the take FX lane's note, the label.
+    // `take.add {from}` keeps the take's name, so a name two takes of one item
+    // share adds each one's place, wherever a take is named: its plug-in's
+    // name, the take FX lane's note, the label.
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");

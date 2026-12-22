@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // How the windows run commands and what they tell the person using them.
-// Every edit from the GUI goes through UiCommands (gui.md §1), and every
-// refusal ends in Notices: a sentence in the status line (gui.md §4.1), with
-// the code, path and hint in the log.
+// Every edit from the GUI goes through UiCommands
+// (docs/specs/gui.md#one-process-one-thread), and every refusal ends in
+// Notices: a sentence in the status line, with the code, path and hint in the
+// log.
 #pragma once
 
 #include <filesystem>

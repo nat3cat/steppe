@@ -21,9 +21,9 @@
 // A take the engine ended (an engine stop, Restart audio, a device restart;
 // the app keeps it, ADR-0097) is committed by the next pass as a stop's is,
 // and nothing arms by itself after it. What is uncommitted is the app's
-// answer (EngineApp::captureUncommitted, launchCapture), never this class's
-// copy; a take whose commit the user undid is declined: a click arms over it,
-// and it is kept (redo restores it) until the new capture hears a frame.
+// answer (EngineApp::captures()), never this class's copy; a take whose commit
+// the user undid is declined: a click arms over it, and it is kept (redo
+// restores it) until the new capture hears a frame.
 #pragma once
 
 #include <cstdint>

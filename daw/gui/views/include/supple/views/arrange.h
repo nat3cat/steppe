@@ -68,7 +68,7 @@ struct RulerCallbacks {
 // the playhead held in the middle; stopped, it pages).
 enum class Follow { Off, Page, Continuous };
 
-// The UI file stores the follow mode by name (gui.md §1.2).
+// The UI file stores the follow mode by name.
 std::string_view followName(Follow f);
 std::optional<Follow> followFrom(std::string_view name);
 

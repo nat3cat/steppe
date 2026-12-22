@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Templates (gui.md §4.11) of the project (File > Save template… / Load
-// template…) and of one strip (Track > …, the first selected track): a name
-// prompt, and a list where a click starts a new project from a template, or
-// adds a track template's strip and selects it, and a right click offers to
-// delete it.
+// Templates (docs/specs/gui-dialogs.md#files) of the project (File > Save
+// template… / Load template…) and of one strip (Track > …, the first selected
+// track): a name prompt, and a list where a click starts a new project from a
+// template, or adds a track template's strip and selects it, and a right click
+// offers to delete it.
 #pragma once
 
 #include <optional>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A question in a dialog of its own, or something to read: a title, a text
-// and the answers (gui.md §4.11). Each answer closes the dialog, then runs.
+// and the answers. Each answer closes the dialog, then runs.
 #pragma once
 
 #include <functional>

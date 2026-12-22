@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What a mix or stems render plays besides the arrangement (docs/specs/gui.md
-// §4.8, render.md): the launcher's last capture, on the version it played
-// on, or the launcher as it plays now, from Start to End. No widgets.
+// What a mix or stems render plays besides the arrangement
+// (docs/specs/render.md#a-performance): the launcher's last capture, on the
+// version it played on, or the launcher as it plays now, from Start to End. No
+// widgets.
 #pragma once
 
 #include <cstdint>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The FX window: chains, parameters, presets, rack devices and take FX, driven
-// by keys and clicks through the bus (gui.md §10).
+// by keys and clicks through the bus.
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What the GUI calls a model object where it refers to one (docs/specs/gui.md
-// §4.1, "Names, not ids"): window and inspector titles, lists, menus,
+// What the GUI calls a model object where it refers to one
+// (docs/specs/gui.md#names-not-ids): window and inspector titles, lists, menus,
 // messages and the status line. No id reaches the user; commands and what
 // agents see keep their ids.
 #pragma once
@@ -16,7 +16,7 @@
 namespace supple::views {
 
 // An object's name, else words that say where it is, never its id:
-// - a track: model::trackLabel ("Bass", else "Track 3", "Bus 2");
+// - a track: model::trackLabel ("Bass", else "ch_3", "buss_2");
 // - a scene: its name, else "Scene N" by its place in the launcher pane;
 // - a clip: its name, else "<track>'s clip in <scene>";
 // - an item: its label (Lanes::itemLabel), else "<track>'s item at bar N"

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The side panel (docs/specs/gui.md §4.14): a dock at the window's right edge
-// with one tab per tool (the inspector, the history). It is shown only when
-// asked, on the tab asked for; its left edge drags to set its width. Which
+// The side panel (docs/specs/gui-side-panel.md): a dock at the window's right
+// edge with one tab per tool (the inspector, the history). It is shown only
+// when asked, on the tab asked for; its left edge drags to set its width. Which
 // tab is in view, whether the panel is open and how wide it is are UI state.
 #pragma once
 

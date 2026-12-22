@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Supple Audio
-# Phase 5 GUI (docs/specs/gui.md, ADR-0005): SDL3 windows (X11 driver; the
+# The app and its GUI (docs/specs/gui.md, ADR-0005): SDL3 windows (X11 driver; the
 # offscreen driver for tests and benchmarks), OpenGL 3.3 core, NanoVG GL3.
 find_package(SDL3 REQUIRED CONFIG)
 # SDL explicitly marks its headers non-system; keep third-party implementation
@@ -70,14 +70,13 @@ supple_add_library(gui-ui
   PRIVATE_DEPS SDL3::SDL3 gui-nanovg supple::lua-source)
 target_include_directories(gui-ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui/include)
 
-# Actions, keymaps, macros (gui.md §6): no GL, testable without a window.
+# Actions and keymaps: no GL, testable without a window.
 supple_add_library(gui-actions SOURCES actions/src/actions.cpp actions/src/keymap.cpp
   DEPS supple::command-bus supple::core-json supple::core-base
   PRIVATE_DEPS SDL3::SDL3)
 target_include_directories(gui-actions PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/actions/include)
 
-# Views (gui.md §4): the arrange view (ruler, lanes, TCP column) now; mixer,
-# editors follow.
+# The arrange view: ruler, lanes, track panel and clip launcher.
 supple_add_library(gui-views SOURCES
   views/src/arrange.cpp
   views/src/arrange_launcher.cpp
@@ -362,7 +361,7 @@ if(SUPPLE_BUILD_TESTS)
   set_tests_properties(gui-views.tests PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
   # test_music_jobs: the music editor's job runner, without a window or engine.
   supple_add_tests(gui-actions SOURCES tests/test_actions.cpp tests/test_tap_tempo.cpp tests/test_music_jobs.cpp DEPS supple::engine SDL3::SDL3 LABELS gui)
-  # The app driven by keys and clicks, asserting on the session (gui.md §10).
+  # The app driven by keys and clicks, asserting on the session.
   # One CTest entry per file: the whole suite takes most of the timeout on
   # the slower CI runners.
   set(gui_app_sources

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The actions that need more than one part of the app (gui.md §6); a part
-// adds those that are its own.
+// The actions that need more than one part of the app; a part adds those that
+// are its own.
 #include <algorithm>
 #include <optional>
 #include <string>
@@ -48,7 +48,7 @@ void Application::addWindowActions() {
     actions.addUi("ui.sync.settings", "Transport: sync settings…", [this] { sync.open(); });
     actions.addUi("ui.render", "File: render…", [this] { render.open(); });
     // The project's render settings, as a job; its label names the file it
-    // will write (gui.md §4.8).
+    // will write.
     actions.addUi("ui.render.mix", "File: mix", [this] { render.mixJob(); });
 }
 
