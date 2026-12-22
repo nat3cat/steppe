@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "supple/model/schemas.h"
+
 namespace supple::views {
 namespace {
 
@@ -31,24 +33,6 @@ std::vector<bool> selectionMask(Points points, Points selected) {
         for (const auto& p : sorted ? atTime(points, s.pos) : points)
             if (samePoint(p, s)) mask[static_cast<std::size_t>(&p - points.data())] = true;
     return mask;
-}
-
-const char* shapeName(model::PointShape shape) {
-    switch (shape) {
-        case model::PointShape::Linear:
-            return "linear";
-        case model::PointShape::Square:
-            return "square";
-        case model::PointShape::Slow:
-            return "slow";
-        case model::PointShape::FastStart:
-            return "fast_start";
-        case model::PointShape::FastEnd:
-            return "fast_end";
-        case model::PointShape::Bezier:
-            return "bezier";
-    }
-    return "linear";
 }
 
 void sortByTime(std::vector<model::EnvPoint>& points) {
@@ -82,7 +66,7 @@ json::Value pointsJson(Points points, const char* unit) {
     json::Value out = json::Value::array();
     for (const model::EnvPoint& pt : points) {
         auto p = json::Value::object(
-            {{unit, pt.pos}, {"value", pt.value}, {"shape", shapeName(pt.shape)}});
+            {{unit, pt.pos}, {"value", pt.value}, {"shape", model::toJson(pt.shape)}});
         if (pt.tension != 0) p["tension"] = pt.tension;
         out.push_back(std::move(p));
     }
