@@ -314,7 +314,7 @@ TEST_CASE("audio device: the app's wiring says Refresh's refusals in the status 
           std::string::npos);
     CHECK(status().find("engine.devices") == std::string::npos);
     CHECK(a->app->backend() == nullptr);
-    // The status line names ids at once, not from the next sync (round 165 N1).
+    // The status line names ids at once, not from the next sync.
     a->shell.setStatus("no track tr_99");
     CHECK(a->root.find("status")->valueText() == "no track a removed track");
 }

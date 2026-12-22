@@ -2180,7 +2180,7 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     CHECK(f.node("prefs.advanced.toggle")->valueText() == "Show");
     CHECK_FALSE(f.node("prefs.threads.set")->visibleInTree());
     const float folded = f.node("prefs")->bounds().h;
-    // The everyday settings alone, the section of remembered plug-in choices (topic 7d) with its
+    // The everyday settings alone, the section of remembered plug-in choices with its
     // sentence among them.
     CHECK(folded < 540);
     REQUIRE(f.root->click("prefs.advanced.toggle"));

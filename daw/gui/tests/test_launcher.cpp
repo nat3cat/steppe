@@ -1150,12 +1150,12 @@ TEST_CASE("launcher: refusals name clips, tracks and scenes, never their ids") {
     // Only whole ids: part of a word, or a prefix with no number, stays.
     CHECK(views::objectNames(s, "disc_3, tr_2x, sc_ and (tr_1)") ==
           "disc_3, tr_2x, sc_ and (Drums)");
-    // A message that gives the name and the id says the name once (round
-    // 165 F4: freeze.cpp's "Bass (tr_2) is frozen"); another name stays.
+    // A message that gives the name and the id says the name once (freeze.cpp's
+    // "Bass (tr_2) is frozen"); another name stays.
     CHECK(views::objectNames(s, "Bass (tr_2) is frozen") == "Bass is frozen");
     CHECK(views::objectNames(s, "Old (tr_2) is frozen") == "Old (Bass) is frozen");
-    // Only a whole name collapses (round 165 re-check 4): a longer name that
-    // ends in the id's is another name, and keeps both.
+    // Only a whole name collapses: a longer name that ends in the id's is
+    // another name, and keeps both.
     CHECK(views::objectNames(s, "Sub Bass (tr_2) is frozen") == "Sub Bass (Bass) is frozen");
     CHECK(views::objectNames(s, "SubBass (tr_2)") == "SubBass (Bass)");
     // Joined by a hyphen, dot or slash: another, longer name (second re-check F3).
@@ -1207,7 +1207,7 @@ TEST_CASE("launcher: refusals name clips, tracks and scenes, never their ids") {
           "Keys's item at bar 5 is in the way");
     CHECK(views::objectNames(now, it->activeTake->str() + " is warped") ==
           "Keys's item at bar 5 is warped");
-    {  // Another unnamed item in bar 5: each says its beat (round 165 S1).
+    {  // Another unnamed item in bar 5: each says its beat.
         const json::Value other = f.exec(
             "item.add", R"({"track":"tr_3","position":18,"length":1,"notation":"1: E4:q r:*"})");
         const model::Session& two = f.app->head();
@@ -1249,7 +1249,7 @@ TEST_CASE("launcher: refusals name clips, tracks and scenes, never their ids") {
     CHECK(views::objectNames(more, "fx_99 and mo_99") == "a removed plug-in and a removed module");
     // Not an id: an unknown prefix, upper case, or no digits.
     CHECK(views::objectNames(more, "zz_3, TR_1 and tr_x") == "zz_3, TR_1 and tr_x");
-    {  // Unnamed groups by their place, as tracks (round 165 re-check 3).
+    {  // Unnamed groups by their place, as tracks.
         const std::string first = last(f.app->head().groups);
         f.exec("group.add", R"({"name":"Pads"})");
         const std::string second = last(f.app->head().groups);
@@ -1295,8 +1295,8 @@ TEST_CASE("launcher: refusals name clips, tracks and scenes, never their ids") {
         CHECK(f.errors[0].message.find(prefix) == std::string::npos);
 }
 
-// Round 165 F5: the lanes' drawn labels are this paint's, also when the GL
-// layers failed (paintGl, which resets the stats, then draws nothing).
+// The lanes' drawn labels are this paint's, also when the GL layers failed
+// (paintGl, which resets the stats, then draws nothing).
 TEST_CASE("lanes: the drawn labels are each paint's own when the GL layers failed") {
     LauncherFixture f;
     f.song();
@@ -1431,9 +1431,9 @@ TEST_CASE("launcher: Capture arms while lit; a stop commits the performance, one
 }
 
 TEST_CASE("launcher: a take kept across Restart audio is committed by the pane") {
-    // Review round 168 F1: a restart of the audio engine while Capture is
-    // lit keeps the take (EngineApp); the pane's next pass commits it, as a
-    // stop would have, though the new engine has no capture of its own.
+    // A restart of the audio engine while Capture is lit keeps the take
+    // (EngineApp); the pane's next pass commits it, as a stop would have,
+    // though the new engine has no capture of its own.
     LauncherFixture f;
     f.song();
     gui::CaptureControl capture(*f.app, *f.dispatcher);
@@ -1455,7 +1455,7 @@ TEST_CASE("launcher: a take kept across Restart audio is committed by the pane")
     capture.service();
     CHECK(refused.empty());
     CHECK(f.app->head().version == before + 1);  // the kept take, one undo step
-    // Nothing arms by itself after an engine stop (round 170 F3).
+    // Nothing arms by itself after an engine stop.
     CHECK_FALSE(capture.armed());
     CHECK_FALSE(f.app->launchCapturing());
     CHECK(f.laidOn("tr_1"));
@@ -1492,10 +1492,10 @@ void captureKitA(LauncherFixture& f, gui::CaptureControl& capture) {
 }  // namespace
 
 TEST_CASE("launcher: Stop audio, then Start: the pane commits the kept take and arms nothing") {
-    // Review round 168 F1: the engine stops while Capture is lit; the app
-    // keeps the take. The pane's next pass, with no engine, commits it (one
-    // undo step) and says so in its own words; after Start nothing is armed,
-    // so the next Play replaces nothing.
+    // The engine stops while Capture is lit; the app keeps the take. The pane's
+    // next pass, with no engine, commits it (one undo step) and says so in its
+    // own words; after Start nothing is armed, so the next Play replaces
+    // nothing.
     LauncherFixture f;
     f.song();
     gui::CaptureControl capture(*f.app, *f.dispatcher);
@@ -1532,8 +1532,8 @@ TEST_CASE("launcher: Stop audio, then Start: the pane commits the kept take and 
 
 TEST_CASE(
     "launcher: Restart audio in the audio dialog: the pane says what the stop kept, committed") {
-    // Round 168: the dialog's stop discards engine.stop's warning; the pane
-    // says it instead, in its own words, from the app's view of the take.
+    // The dialog's stop discards engine.stop's warning; the pane says it
+    // instead, in its own words, from the app's view of the take.
     LauncherFixture f;
     f.song();
     gui::CaptureControl capture(*f.app, *f.dispatcher);
@@ -1588,14 +1588,13 @@ TEST_CASE("launcher: a device restart while capturing commits the take; nothing 
 }
 
 namespace {
-// Round 221 F1: Kit A launched at bar 2 and Drums back to the arrangement at
-// bar 3, a capture switched on 128 frames after that switch, inside its
-// crossfade, by the pane or by an agent (launch.capture). The capture lists
-// what the crossfade fades from (Kit A) and the return, at its frame 0:
-// nothing to lay down. With `launched`, Kit A is launched again inside it
-// (bar 4): one launch to write. The manual backend plays frame by frame
-// (in-callback), so where it begins never depends on the machine's timing;
-// the engine then stops, ending it.
+// Kit A launched at bar 2 and Drums back to the arrangement at bar 3, a capture
+// switched on 128 frames after that switch, inside its crossfade, by the pane
+// or by an agent (launch.capture). The capture lists what the crossfade fades
+// from (Kit A) and the return, at its frame 0: nothing to lay down. With
+// `launched`, Kit A is launched again inside it (bar 4): one launch to write.
+// The manual backend plays frame by frame (in-callback), so where it begins
+// never depends on the machine's timing; the engine then stops, ending it.
 void captureFromCrossfade(LauncherFixture& f, gui::CaptureControl& capture, bool byPane,
                           bool launched) {
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
@@ -1641,7 +1640,7 @@ void captureFromCrossfade(LauncherFixture& f, gui::CaptureControl& capture, bool
 
 TEST_CASE(
     "launcher: a capture holding only a return's crossfade is no kept take and no commit, by "
-    "the pane or an agent (round 221 F1)") {
+    "the pane or an agent") {
     for (const bool byPane : {true, false}) {
         INFO((byPane ? "armed by the pane" : "an agent's launch.capture"));
         LauncherFixture f;
@@ -1672,9 +1671,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE(
-    "launcher: a capture with one launch beside a crossfade's entries says 1 launch (round 221 "
-    "F1)") {
+TEST_CASE("launcher: a capture with one launch beside a crossfade's entries says 1 launch") {
     for (const bool byPane : {true, false}) {
         INFO((byPane ? "armed by the pane" : "an agent's launch.capture"));
         LauncherFixture f;
@@ -1833,9 +1830,9 @@ TEST_CASE("launcher: a kept take's refusal is worded from its code and path") {
 }
 
 TEST_CASE("launcher: a refused take's words name the launch its refusal met") {
-    // Review round 173 F3: the refusal's /performance/launches/N names the
-    // launch's track (only its locked items count) and, for a clip's loop
-    // window, the launch's clip on its track.
+    // The refusal's /performance/launches/N names the launch's track (only its
+    // locked items count) and, for a clip's loop window, the launch's clip on
+    // its track.
     LauncherFixture f;
     f.song();
     gui::CaptureControl capture(*f.app, *f.dispatcher);
@@ -1997,10 +1994,10 @@ TEST_CASE("launcher: Capture turned off while playing ends on the next bar, then
 }
 
 TEST_CASE("launcher: the ending Capture cell is dashed; a second click ends it at once") {
-    // Review round 104 Y3 (gui.md §4.15): turned off while playing, the cell
-    // stays lit and is outlined dashed, as a queued cell, until the boundary
-    // is heard. A second click before then ends the capture at once and
-    // commits it, short of the boundary: an impatient click means stop.
+    // Turned off while playing, the cell stays lit and is outlined dashed, as a
+    // queued cell, until the boundary is heard. A second click before then ends
+    // the capture at once and commits it, short of the boundary: an impatient
+    // click means stop.
     LauncherFixture f;
     f.song();
     views::LauncherHeader& header = f.view->launcherHeader();
@@ -2055,11 +2052,10 @@ TEST_CASE("launcher: the ending Capture cell is dashed; a second click ends it a
 }
 
 TEST_CASE("launcher: an agent's quantized capture end dashes the cell; a click ends it at once") {
-    // Review round 107 X1 (gui.md §4.15): the cell shows the engine's
-    // pending end, not only the toggle's own. An agent ends its capture on
-    // the next beat while the project quantizes to the bar: the cell is
-    // dashed, and a click ends the capture at once and commits it, rather
-    // than moving the end to the project's bar.
+    // The cell shows the engine's pending end, not only the toggle's own. An
+    // agent ends its capture on the next beat while the project quantizes to
+    // the bar: the cell is dashed, and a click ends the capture at once and
+    // commits it, rather than moving the end to the project's bar.
     LauncherFixture f;
     f.song();
     views::LauncherHeader& header = f.view->launcherHeader();
@@ -2329,10 +2325,10 @@ std::string addAudioClip(LauncherFixture& f, const char* track, const char* scen
 }  // namespace
 
 TEST_CASE("launcher: a locked item under a fade-out's tail counts in a refused take's words") {
-    // Review round 173 F4: the commit clears under an audio clip's fade-out
-    // still sounding at the take's end, past endBeat. A locked item there is
-    // the one in the way; a locked item earlier on the track, where it still
-    // followed the arrangement, must not be named instead.
+    // The commit clears under an audio clip's fade-out still sounding at the
+    // take's end, past endBeat. A locked item there is the one in the way; a
+    // locked item earlier on the track, where it still followed the
+    // arrangement, must not be named instead.
     LauncherFixture f;
     f.song();
     REQUIRE(f.app->head().timeMap->secondsAt(4) == doctest::Approx(2));  // 120 bpm, 4/4
@@ -2357,8 +2353,8 @@ TEST_CASE("launcher: a locked item under a fade-out's tail counts in a refused t
     REQUIRE(f.runUntil([&] { return f.playingBeat() >= b0 + 1; }, b0, "Root heard", service));
     SUBCASE("the pad alone") {}
     SUBCASE("Kit A, then the pad: the run's last launch has the tail") {
-        // Review round 173 re-check H1: the refusal names Kit A, the run's
-        // first launch; the tail is the pad's.
+        // The refusal names Kit A, the run's first launch; the tail is the
+        // pad's.
         const double kit = f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble();
         REQUIRE(kit >= b0 + 4);
         REQUIRE(
@@ -2679,10 +2675,10 @@ TEST_CASE(
     CHECK(f.errors.empty());
 }
 
-// Round 136 M1: a fade longer than the period is accepted, and the cell shows
-// only the share a pass reaches, as the engine plays it: an 8 s linear fade-in
-// on a 2 s pass ends at gain 0.25, so at the pass's end the shade covers the
-// top three quarters of the body. Overlapping fades are each drawn on their own.
+// A fade longer than the period is accepted, and the cell shows only the share a
+// pass reaches, as the engine plays it: an 8 s linear fade-in on a 2 s pass ends
+// at gain 0.25, so at the pass's end the shade covers the top three quarters of
+// the body. Overlapping fades are each drawn on their own.
 TEST_CASE("launcher: a fade longer than its clip's period shows the share a pass reaches") {
     LauncherFixture f;
     f.song();
@@ -3260,8 +3256,8 @@ TEST_CASE("launcher: laying clips on the timeline says in the status line what t
 }
 
 TEST_CASE("launcher: a clip laid as written over another chord says the chords, not empty keys") {
-    // Review round 88 K3: followed.mismatch {kind: chord} (the same key, another chord) has no
-    // keys to name; the line names the chords, as the engine's answer gives them.
+    // followed.mismatch {kind: chord} (the same key, another chord) has no keys to name; the
+    // line names the chords, as the engine's answer gives them.
     LauncherFixture f;
     f.song();
     f.exec("key.set", R"({"at": 0, "tonic": "C", "scale": "major"})");
@@ -3355,12 +3351,11 @@ TEST_CASE("launcher: followNotice words key changes, chords, folding, and sums u
 }
 
 TEST_CASE("launcher: a fader drag asks for the refusals once a frame while shown, never hidden") {
-    // Round 147 F1: a fader drag sends a coalesced track.set every frame, a
-    // new head version each time, so the refusals' generation moves every
-    // frame. Shown, the pane asks once per frame that moved it, no more,
-    // and each ask is one EngineApp::launchRefusals call (every clip and
-    // scene in one pass); hidden, it asks nothing during the drag and once
-    // when shown again.
+    // A fader drag sends a coalesced track.set every frame, a new head version
+    // each time, so the refusals' generation moves every frame. Shown, the pane
+    // asks once per frame that moved it, no more, and each ask is one
+    // EngineApp::launchRefusals call (every clip and scene in one pass);
+    // hidden, it asks nothing during the drag and once when shown again.
     LauncherFixture f;
     f.song();
     std::size_t batches = 0;  // EngineApp::launchRefusals calls
@@ -3501,9 +3496,9 @@ TEST_CASE(
     CHECK(f.errors.back().hint.empty());
     CHECK(f.app->head().version == version);
     // Delete the clip's scene (the scene menu's Delete): the route goes with
-    // the clip, named from the session before the delete (round 196; the
-    // layout's session is the one before until the next frame, so this pins
-    // the naming, not which session runLauncher reads).
+    // the clip, named from the session before the delete (the layout's session
+    // is the one before until the next frame, so this pins the naming, not
+    // which session runLauncher reads).
     const model::Session prior = f.app->head();
     REQUIRE(prior.modulations.size() == 1);
     const std::string named = views::objectName(prior, prior.modulations.begin()->id);

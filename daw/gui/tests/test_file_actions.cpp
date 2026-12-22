@@ -450,10 +450,9 @@ TEST_CASE("file actions: a take whose commit was undone is not counted by Quit")
 }
 
 TEST_CASE("file dialogs: Open asks again for a capture begun or refused while the dialog is open") {
-    // Review round 170 F1: the question before the dialog finalized the
-    // capture; one that starts while the native dialog is open (an agent's)
-    // is finalized and asked about again before project.open, and a take
-    // refused meanwhile is named.
+    // The question before the dialog finalized the capture; one that starts
+    // while the native dialog is open (an agent's) is finalized and asked about
+    // again before project.open, and a take refused meanwhile is named.
     App a;
     REQUIRE(a.ok);
     std::vector<std::function<void()>> posted;
@@ -1044,7 +1043,7 @@ TEST_CASE("file actions: track templates save the selected track, add it back an
     CHECK_FALSE(a.root->popupOpen());
 }
 
-TEST_CASE("audit3: project replacement clears the item clipboard") {
+TEST_CASE("project replacement clears the item clipboard") {
     App a;
     REQUIRE(a.ok);
     auto run = [&](const char* command, json::Value args) {
@@ -1207,9 +1206,8 @@ TEST_CASE("file actions: opening a saved project offers its newer autosave, neve
 }
 
 TEST_CASE("file actions: saving first still opens the autosave that was offered") {
-    // Round-5 review, finding 4: Open autosave, then Save in the question,
-    // made the file newer than the offered autosave, which then could not be
-    // opened. The popup's autosave is opened by name.
+    // Save, in the question Open autosave asks, makes the file newer than the
+    // offered autosave: the popup's autosave is opened by name all the same.
     App a;
     REQUIRE(a.ok);
     const auto file = a.dir / "song" / "song.json";
@@ -1248,9 +1246,8 @@ TEST_CASE("file actions: saving first still opens the autosave that was offered"
 }
 
 TEST_CASE("file actions: an offered autosave is never applied to another project") {
-    // Round-6 review, finding 2: project A's popup offered autosave-1.json;
-    // after B was opened (here or by an agent), the old button opened B's
-    // older autosave-1.json.
+    // Project A's popup offers autosave-1.json. Once B is open (from here or by
+    // an agent), its button must not open B's own autosave-1.json.
     bool agent = false;
     SUBCASE("opened from the GUI") {}
     SUBCASE("opened by an agent") { agent = true; }
@@ -1300,8 +1297,8 @@ TEST_CASE("file actions: an offered autosave is never applied to another project
 }
 
 TEST_CASE("file actions: Save before Open autosave works after a first save") {
-    // Round-8 review, finding 1, through the GUI: a project first saved this
-    // run (no reopen), its newer autosave offered, then Open autosave > Save.
+    // A project first saved this run (no reopen), its newer autosave offered,
+    // then Open autosave > Save.
     App a;
     REQUIRE(a.ok);
     a.app->setFixedClock(1'000'000);

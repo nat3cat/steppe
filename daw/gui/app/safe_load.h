@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Safe-load (gui.md, ADR-0083 topic 7d): before the app loads a project, a recovery or a template,
+// Safe-load (gui.md, ADR-0083): before the app loads a project, a recovery or a template,
 // it asks `project.plugins` which plug-ins the work names, and for each one a recent crash report
 // points at (and that still loads normally this run) it asks the person how to load it this time:
 // in a separate process, not at all, or normally. The engine never prompts; only the app's own

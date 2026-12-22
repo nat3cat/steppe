@@ -382,7 +382,7 @@ TEST_CASE("appearance saves design and transport position; what it cannot use is
     std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("audit3: screenset import trims names and keeps the first collision") {
+TEST_CASE("screenset import trims names and keeps the first collision") {
     json::Value applied;
     gui::Screensets sets([] { return json::Value::object(); }, [&](const auto& v) { applied = v; });
     sets.fromJson(

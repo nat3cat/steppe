@@ -84,11 +84,10 @@ std::string CaptureControl::refusalWords(const Error& e) {
             for (const auto& l : v->capture.launches) tracks.insert(l.track);
         // The commit clears under an audio clip's fade-out still sounding at
         // the take's end, at most one period past it (launch_commit's
-        // playsOutTo): the window reaches that far, so an item locked there
-        // is counted (review round 173 F4). The refusal names the first
-        // launch of the run away from the arrangement; the tail is the last
-        // one's, the last launch on that track in the take (round 173
-        // re-check H1). A MIDI clip, a return or a stop ends at the take.
+        // playsOutTo): the window reaches that far, so an item locked there is
+        // counted. The refusal names the first launch of the run away from the
+        // arrangement; the tail is the last one's, the last launch on that
+        // track in the take. A MIDI clip, a return or a stop ends at the take.
         double last = v ? v->endBeat : 0;
         const engine::LaunchLogEntry* tail = nullptr;
         if (at && v)
@@ -158,9 +157,9 @@ std::string CaptureControl::refusalWords(const Error& e) {
 bool CaptureControl::kept() { return !keptLine().empty(); }
 
 std::string CaptureControl::keptLine() {
-    // Asked every frame (the header's cell); launchCapture() walks the
-    // history (review round 168 S1), so it is asked again only when what a
-    // kept take depends on can have changed.
+    // Asked every frame (the header's cell); launchCapture() walks the history,
+    // so it is asked again only when what a kept take depends on can have
+    // changed.
     const KeptKey key{app_.projectGeneration(),
                       app_.head().version,
                       app_.engine() != nullptr,
@@ -311,12 +310,12 @@ Status CaptureControl::commit() {
         auto r = run("launch.capture", std::move(args));
         if (!r) return std::move(r).error();
     }
-    // What launch.commit has not written: the take just ended, or one the
-    // app kept across an engine stop or a device restart (ADR-0097; review
-    // round 168 F1). A take already committed is skipped, so none is written
-    // twice, and so is one whose commit was undone: the user declined it.
-    // Nothing ran, or every track followed the arrangement throughout: there
-    // is nothing to write, and no empty undo step.
+    // What launch.commit has not written: the take just ended, or one the app
+    // kept across an engine stop or a device restart (ADR-0097). A take already
+    // committed is skipped, so none is written twice, and so is one whose
+    // commit was undone: the user declined it. Nothing ran, or every track
+    // followed the arrangement throughout: there is nothing to write, and no
+    // empty undo step.
     const auto view = app_.launchCapture();
     if (!pending(view)) return {};
     // A take the engine ended is said, once, as committed (the warnings of

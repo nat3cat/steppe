@@ -167,7 +167,7 @@ Keymap Keymap::defaults() {
     // The FX window's chain.
     add({"Alt+Up"}, "fx", "ui.fx.move_up");
     add({"Alt+Down"}, "fx", "ui.fx.move_down");
-    for (int n = 1; n <= 5; ++n) {  // screensets (gap log #38)
+    for (int n = 1; n <= 5; ++n) {  // screensets
         const std::string digit = std::to_string(n);
         const std::string saveKey = "Ctrl+Alt+" + digit, loadKey = "Alt+" + digit;
         const std::string save = "ui.screenset.save:" + digit, load = "ui.screenset.load:" + digit;

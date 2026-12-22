@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Named screensets (gap log #38): the window's layout — which panels show and
-// the arrange view's zoom, scroll, row heights (global and per track) and
-// follow mode — saved under a name and recalled in one step. They live in the
-// project's UI file (<stem>.ui.json, gui.md §1.2), never in the project.
-// Slots 1-5 are names too: Ctrl+Alt+N saves one, Alt+N recalls it.
+// Named screensets: the window's layout — which panels show and the arrange
+// view's zoom, scroll, row heights (global and per track) and follow mode —
+// saved under a name and recalled in one step. They live in the project's UI
+// file (<stem>.ui.json, gui.md §1.2), never in the project. Slots 1-5 are names
+// too: Ctrl+Alt+N saves one, Alt+N recalls it.
 #pragma once
 
 #include <functional>

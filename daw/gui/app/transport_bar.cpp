@@ -343,8 +343,8 @@ std::unique_ptr<ui::Node> TransportBar::build() {
     record_ = actionButton("transport.record", Symbol::Record, "rec", "transport.record");
     loop_ = actionButton("transport.loop", Symbol::Loop, "loop", "transport.loop.toggle");
     punch_ = symbolButton("transport.punch", Symbol::Punch, "punch", [this] {
-        // No action: the punch range is set elsewhere (P5.6); the button only
-        // toggles it.
+        // No action: the punch range is set elsewhere; the button only toggles
+        // it.
         commands_.run("transport.punch", json::Value::object({{"enabled", !app_.punch().enabled}}),
                       "Punch");
     });

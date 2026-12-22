@@ -854,9 +854,9 @@ TEST_CASE("edit.delete removes the launcher's selected clips in one undo step") 
 }
 
 TEST_CASE("the FX window's lane lookup finds an envelope added by the parameter's id") {
-    // Review round 75: on a semantic plug-in an envelope named by id is
-    // stored by its key, so the window's lookup by key finds it, and showing
-    // or hiding the lane edits it instead of adding another.
+    // On a semantic plug-in an envelope named by id is stored by its key, so
+    // the window's lookup by key finds it, and showing or hiding the lane edits
+    // it instead of adding another.
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-lane-test-" + std::to_string(testProcessId()));
     std::filesystem::remove_all(dir);

@@ -303,7 +303,7 @@ TEST_CASE("safe-load: a suspect plug-in is asked about before File > Open loads,
     }
 }
 
-TEST_CASE("safe-load: nothing reaches the engine until the open happens (round 6b F1, F2, F4)") {
+TEST_CASE("safe-load: nothing reaches the engine until the open happens") {
     SafeLoadRig r;
     r.second = true;
     const gui::RememberedLoad canary{"clap", "com.acme.canary", "0123abcd", "bridge", "Canary Verb",
@@ -463,7 +463,7 @@ TEST_CASE("safe-load: a refused second open leaves the override in the real engi
     CHECK(held().size() == 1);      // and the plug-in is still disabled
 }
 
-TEST_CASE("safe-load: an undo sets back only what this open changed (round 6c-a F1)") {
+TEST_CASE("safe-load: an undo sets back only what this open changed") {
     // A plug-in override holds until the app quits. An open whose answer
     // finds the plug-in already set that way (an agent's plugin.override
     // while the question was open) changes nothing, so a refusal of that
@@ -749,7 +749,7 @@ TEST_CASE(
         r.pick("safeload.disable");
         r.pump();
         // The edit made while the question was open asks the discard decision
-        // again (review round 171 F1), then the plug-in question again.
+        // again, then the plug-in question again.
         CHECK(r.a.app->head().project->name == "Even later");
         REQUIRE(r.a.root->find("file.confirm.discard"));
         REQUIRE(r.a.root->click("file.confirm.discard"));
@@ -770,11 +770,11 @@ TEST_CASE(
 }
 
 TEST_CASE("safe-load: an edit made while the question is open asks the discard decision again") {
-    // Review round 171 F1: the question can stay open; an agent's edit then
-    // is not opened over unasked. Round 173: the new decision is asked on a
-    // later pass, after the load that did not happen set its overrides back.
-    // A "separate process" or "not loaded" answer is then asked again; a
-    // "normally" answer has settled the reports and is not.
+    // The question can stay open; an agent's edit then is not opened over
+    // unasked. The new decision is asked on a later pass, after the load that
+    // did not happen set its overrides back. A "separate process" or "not
+    // loaded" answer is then asked again; a "normally" answer has settled the
+    // reports and is not.
     SafeLoadRig r;
     const bool normal = [&] {
         bool n = false;
@@ -812,11 +812,11 @@ TEST_CASE("safe-load: an edit made while the question is open asks the discard d
 
 TEST_CASE(
     "safe-load: a re-ask with nothing to save asks the plug-in again, never loads overridden") {
-    // Review round 173 F1: a clean project and no kept take (an agent's
-    // capture that launched nothing) while the question is open. The new
-    // decision needs no question, so the load starts again at once; it must
-    // see the plug-in back on its normal load and ask, not open with the
-    // first answer's override and then have it set back under the project.
+    // A clean project and no kept take (an agent's capture that launched
+    // nothing) while the question is open. The new decision needs no question,
+    // so the load starts again at once; it must see the plug-in back on its
+    // normal load and ask, not open with the first answer's override and then
+    // have it set back under the project.
     SafeLoadRig r;
     gui::CaptureControl capture(*r.a.app, *r.a.dispatcher);
     r.files->unsaved.setCapture(&capture);

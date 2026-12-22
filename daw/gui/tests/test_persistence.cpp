@@ -160,7 +160,7 @@ TEST_CASE("UI sidecar compares once after input and wakes main after writing") {
     std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("audit3: missing sidecar restores defaults") {
+TEST_CASE("missing sidecar restores defaults") {
     const Scratch scratch("missing");
     const auto& dir = scratch.dir;
     const auto first = dir / "first.json", second = dir / "second.json";
@@ -180,8 +180,7 @@ TEST_CASE("audit3: missing sidecar restores defaults") {
     CHECK(doc.find("value")->asInt() == 1);
 }
 
-TEST_CASE(
-    "audit3: sidecars flush before replacement, reset missing sections and preserve Save As") {
+TEST_CASE("sidecars flush before replacement, reset missing sections and preserve Save As") {
     const Scratch scratch("replace");
     const auto& dir = scratch.dir;
     const auto one = dir / "one.json", two = dir / "two.json", copy = dir / "copy.json";
@@ -230,7 +229,7 @@ TEST_CASE(
     CHECK(panel == 0);
 }
 
-TEST_CASE("audit3: unsupported sidecar major resets defaults and stays byte-identical") {
+TEST_CASE("unsupported sidecar major resets defaults and stays byte-identical") {
     const Scratch scratch("future");
     const auto& dir = scratch.dir;
     const auto project = dir / "future.json";

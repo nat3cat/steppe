@@ -507,7 +507,7 @@ TEST_CASE("the render dialog's Plays row: a performance renders its own range, o
     CHECK(f.render->renderArguments()["performance"]["start_beat"].asDouble() == 8);
     CHECK(f.render->renderArguments()["performance"]["end_beat"].asDouble() == 16);
     // Regions: the Plays toggles are off, and nothing is sent; Arrangement is
-    // what is lit (round 175 F5), Launcher again once Master mix is back.
+    // what is lit, Launcher again once Master mix is back.
     f.render->setSource(gui::RenderDialog::Source::Regions);
     f.frame();
     CHECK_FALSE(f.uiRoot().find("render.plays.launcher")->enabled);
@@ -522,8 +522,8 @@ TEST_CASE("the render dialog's Plays row: a performance renders its own range, o
 }
 
 TEST_CASE("the render dialog: a performance's file name follows Source until one is typed") {
-    // Round 175 F1: the name is the source's pattern plus " performance";
-    // stems need {track}, or every stem lands on one file (render.path).
+    // The name is the source's pattern plus " performance"; stems need {track},
+    // or every stem lands on one file (render.path).
     Fixture f;
     if (!f.ok) return;
     f.exec("track.add", R"({"name": "Bass"})");
@@ -568,8 +568,8 @@ TEST_CASE("the render dialog: a performance's file name follows Source until one
 }
 
 TEST_CASE("the render dialog: the launcher's Start and End are checked as one range") {
-    // Round 175 F2: no stale error blocks a range in order, and a pair out of
-    // order never reaches the engine after Plays switches away and back.
+    // No stale error blocks a range in order, and a pair out of order never
+    // reaches the engine after Plays switches away and back.
     Fixture f;
     if (!f.ok) return;
     f.exec("track.add", R"({"name": "Bass"})");
@@ -649,8 +649,8 @@ TEST_CASE("the render dialog: every not-as-heard reason has the dialog's words")
         CHECK_FALSE(words.empty());
         CHECK(words != asCode);
     }
-    // True for a capture kept across Restart audio too (round 179 F3): the
-    // restart is for a new capture.
+    // True for a capture kept across Restart audio too: the restart is for a
+    // new capture.
     CHECK(gui::notHeardWords("launch_unlogged", End::None) ==
           "a launch was lost from the log before or during it (a new capture after Restart audio "
           "in Edit > Audio device starts clean)");
@@ -663,12 +663,11 @@ TEST_CASE("the render dialog: every not-as-heard reason has the dialog's words")
 }
 
 TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
-    // Round 175 F3 (the audio device dialog's rule): from the code and the
-    // path only; never the message, the hint, a path or a command name. The
-    // codes are those every render.* command declares in the registry
-    // (engine.md §3); Add to the project, whose item.add is not a render's,
-    // keeps its own sentence (below). One the dialog does not know reads one
-    // plain sentence, and the full error goes to the log.
+    // From the code and the path only; never the message, the hint, a path or a
+    // command name. The codes are those every render.* command declares in the
+    // registry (engine.md §3); Add to the project, whose item.add is not a
+    // render's, keeps its own sentence (below). One the dialog does not know
+    // reads one plain sentence, and the full error goes to the log.
     Fixture f;
     if (!f.ok) return;
     const char* text = "engine text";
@@ -694,9 +693,9 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
         {"render.loop", {"/performance/loop"}},
     };
     using Action = gui::RenderAction;
-    // A sentence must be true for the action that was refused: the same
-    // reader or writer code names the renders folder for a render and your
-    // presets for a preset (round 181 F2/F3).
+    // A sentence must be true for the action that was refused: the same reader
+    // or writer code names the renders folder for a render and your presets for
+    // a preset.
     const auto check = [&](Action action, const std::string& code, const std::string& path) {
         INFO(code << " at " << path << " (action " << int(action) << ")");
         const std::string words = wordsFor(Error(code, text, "/args" + path, hint), action);
@@ -761,11 +760,10 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
                      at == paths.end() ? std::vector<std::string>{""} : at->second)
                     check(action, code, path);
             }
-    // The user's render default (ec8e9cb9): its file's own codes at
-    // /args/default and any code at /args/default/settings/… speak of the
-    // default as read, under every action, never a write or another folder
-    // (round 184 F2). Other codes answered at /default are not its read and
-    // keep their words (round 186 S1).
+    // The user's render default: its file's own codes at /args/default and any
+    // code at /args/default/settings/… speak of the default as read, under
+    // every action, never a write or another folder. Other codes answered at
+    // /default are not its read and keep their words.
     const std::string defaultRead =
         "Your saved render default cannot be read. Save your settings as the default again.";
     const auto readOfFile = [](const std::string& code) {
@@ -859,8 +857,8 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
     CHECK(wordsFor(Error("render.performance.clip_track", text, "/args/performance/launches/0/clip",
                          hint)) ==
           "A clip the launcher plays is not on its track in this version.");
-    // One code, several causes: the words go by code and path together
-    // (round 177 F3). "End is not after Start." only for the launcher's End.
+    // One code, several causes: the words go by code and path together. "End is
+    // not after Start." only for the launcher's End.
     const auto said = [&](const char* code, const char* path) {
         return wordsFor(Error(code, text, path, hint));
     };
@@ -887,9 +885,9 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
 }
 
 TEST_CASE("the render dialog: Render and the queue say a refusal in the dialog's words") {
-    // Round 175 F3: the Launcher on an earlier version where the clip it
-    // plays does not exist yet; the preview, Render and Add to queue say so
-    // without the command, the clip's id or the engine's text.
+    // The Launcher on an earlier version where the clip it plays does not exist
+    // yet; the preview, Render and Add to queue say so without the command, the
+    // clip's id or the engine's text.
     Fixture f;
     if (!f.ok) return;
     f.exec("track.add", R"({"name": "Bass"})");
@@ -920,8 +918,8 @@ TEST_CASE("the render dialog: Render and the queue say a refusal in the dialog's
         CHECK(s.find("cl_1") == std::string::npos);
         CHECK(s.find("queue:") == std::string::npos);
     };
-    // Once, on the red line (round 175 re-check): the preview area and the
-    // status line say nothing of it.
+    // Once, on the red line: the preview area and the status line say nothing
+    // of it.
     const std::string words = "A clip the launcher plays is not in this version.";
     CHECK(f.render->refusal() == words);
     CHECK(f.render->preview().empty());
@@ -1073,8 +1071,8 @@ TEST_CASE("the render dialog's Last capture: as heard, on the version it played 
     f.render->refreshPreview();
     f.frame();
     CHECK(f.render->asHeardText() == "As heard");
-    // An edit during a new take, made while the dialog stays open (round 175
-    // F4): the dialog follows the capture Render would play.
+    // An edit during a new take, made while the dialog stays open: the dialog
+    // follows the capture Render would play.
     take(true);
     f.render->followCapture();
     f.render->tick();  // as the app's loop: a preview only once the dialog is dirty
@@ -1104,11 +1102,10 @@ TEST_CASE("the render dialog's Last capture: as heard, on the version it played 
 
 TEST_CASE(
     "the render dialog: an action's refusal keeps the files; a failed job is on the red line") {
-    // Round 177 F1: only a refusal of the render the files describe clears
-    // them; an action's refusal (here a preset an agent deleted) leaves them,
-    // and a later success clears the red line. F2: a failed job says so on
-    // the red line, not the status line. F3: a renders folder that cannot
-    // be made is not told to add {track}.
+    // Only a refusal of the render the files describe clears them; an action's
+    // refusal (here a preset an agent deleted) leaves them, and a later success
+    // clears the red line. A failed job says so on the red line, not the status
+    // line. A renders folder that cannot be made is not told to add {track}.
     Fixture f;
     if (!f.ok) return;
     f.exec("track.add", R"({"name": "Bass"})");
@@ -1129,9 +1126,8 @@ TEST_CASE(
     CHECK(f.render->refusal() == "That preset is not found.");
     CHECK(f.render->preview() == files);
     CHECK(f.render->statusText().empty());
-    // An action that succeeds clears an action's refusal, with no tick and
-    // no refresh (round 179 probe A): Delete preset reports on the status
-    // line only.
+    // An action that succeeds clears an action's refusal, with no tick and no
+    // refresh: Delete preset reports on the status line only.
     REQUIRE(f.render->savePreset("r177"));
     preset->onChange("gone");
     REQUIRE(f.render->refusal() == "That preset is not found.");
@@ -1168,12 +1164,11 @@ TEST_CASE(
 }
 
 TEST_CASE("the render dialog: a refused preview outlives actions and their refusals") {
-    // Round 179 F1 (probe B): Save as default rebuilds nothing, so nothing
-    // asks the preview again; the refusal of the render the files describe
-    // stays on the red line, as Render is still refused. Round 181 F1 (probe
-    // E): the preview's refusal changes only when a preview answers. An
-    // action's refusal shows over it; the action's later success clears that
-    // and the preview's reason comes back.
+    // Save as default rebuilds nothing, so nothing asks the preview again; the
+    // refusal of the render the files describe stays on the red line, as Render
+    // is still refused. The preview's refusal changes only when a preview
+    // answers. An action's refusal shows over it; the action's later success
+    // clears that and the preview's reason comes back.
     Fixture f;
     if (!f.ok) return;
     f.exec("track.add", R"({"name": "Bass"})");
@@ -1215,9 +1210,9 @@ TEST_CASE("the render dialog: a refused preview outlives actions and their refus
 }
 
 TEST_CASE("the render dialog: a file's refusal names the action's file and folder") {
-    // Round 181 F2 (probe F): Add to the project of a rendered file that is
-    // gone is not "a file the render plays". F3 (probe G): a preset that
-    // cannot be written names the presets folder, not the renders folder.
+    // Add to the project of a rendered file that is gone is not "a file the
+    // render plays". A preset that cannot be written names the presets folder,
+    // not the renders folder.
     Fixture f;
     if (!f.ok) return;
     auto t = requireValue(f.dispatcher->execute(
@@ -1272,9 +1267,9 @@ TEST_CASE("the render dialog: a file's refusal names the action's file and folde
 }
 
 TEST_CASE("the render dialog: a refused preset choice leaves Delete on the preset in use") {
-    // Round 182 F1 (probe J): an agent deletes "other" while the dialog
-    // lists it; picking it is refused, the dropdown shows the preset in use
-    // again, and Delete preset deletes that one, named on the status line.
+    // An agent deletes "other" while the dialog lists it; picking it is
+    // refused, the dropdown shows the preset in use again, and Delete preset
+    // deletes that one, named on the status line.
     Fixture f;
     if (!f.ok) return;
     const auto listed = [&](const std::string& name) {
@@ -1304,9 +1299,9 @@ TEST_CASE("the render dialog: a refused preset choice leaves Delete on the prese
 }
 
 TEST_CASE("the render dialog: the Preset dropdown shows what Delete preset deletes") {
-    // Round 184 F1 (probes M, M2): the header is built once per open, so the
-    // dropdown is refreshed after a save, a load, a delete and a refusal;
-    // "—" means no preset in use, and Delete then deletes nothing.
+    // The header is built once per open, so the dropdown is refreshed after a
+    // save, a load, a delete and a refusal; "—" means no preset in use, and
+    // Delete then deletes nothing.
     Fixture f;
     if (!f.ok) return;
     const auto listed = [&](const std::string& name) {
@@ -1364,9 +1359,9 @@ TEST_CASE("the render dialog: the Preset dropdown shows what Delete preset delet
 }
 
 TEST_CASE("the render dialog: a render default that cannot be read says so, as a read") {
-    // Round 184 F2 (probe N): file.open is a reader's code too; reading the
-    // default answers it at /args/default (ec8e9cb9), which the dialog words
-    // as the default that cannot be read, under Preset and under Render.
+    // file.open is a reader's code too; reading the default answers it at
+    // /args/default, which the dialog words as the default that cannot be read,
+    // under Preset and under Render.
     Fixture f;
     if (!f.ok) return;
     f.render->open();
@@ -1405,13 +1400,12 @@ TEST_CASE("the render dialog: a render default that cannot be read says so, as a
 }
 
 TEST_CASE("the render dialog: Save as default lists the presets a broken default hid") {
-    // Round 186 F2 (probe G4): every render.* command but a save of given
-    // settings reads the default, so with one that cannot be read
-    // render.preset.list is refused: the dropdown offers "—" only and the
-    // red line says why. Save as default, what that sentence advises, lists
-    // the presets again. The file is damaged by its content, which every
-    // platform reads alike (round 190): not JSON, at /args/default, and a
-    // member that cannot be used, at /args/default/settings/….
+    // Every render.* command but a save of given settings reads the default, so
+    // with one that cannot be read render.preset.list is refused: the dropdown
+    // offers "—" only and the red line says why. Save as default, what that
+    // sentence advises, lists the presets again. The file is damaged by its
+    // content, which every platform reads alike: not JSON, at /args/default,
+    // and a member that cannot be used, at /args/default/settings/….
     Fixture f;
     if (!f.ok) return;
     f.exec("render.preset.save", R"({"name":"mine","settings":{"tail_s":1}})");
@@ -1484,11 +1478,10 @@ TEST_CASE("the render dialog: Save as default lists the presets a broken default
 }
 
 TEST_CASE("the render dialog: a damaged preset is offered as damaged, and can be deleted") {
-    // Round 186 F1 (probe G3): render.preset.list reports a user preset
-    // whose file cannot be read as damaged. The dropdown offers it so;
-    // choosing it says it cannot be read and leaves it chosen with the
-    // settings before it, so Delete preset removes it; Save preset under its
-    // name replaces it.
+    // render.preset.list reports a user preset whose file cannot be read as
+    // damaged. The dropdown offers it so; choosing it says it cannot be read
+    // and leaves it chosen with the settings before it, so Delete preset
+    // removes it; Save preset under its name replaces it.
     Fixture f;
     if (!f.ok) return;
     for (const char* save :
@@ -1614,8 +1607,8 @@ TEST_CASE("the render dialog: a preset that cannot be read says so, as a read") 
 }
 
 TEST_CASE("the render dialog: Add to the project of a damaged render reads as unreadable") {
-    // Round 182 F2 (probe K): a file that is not the WAV it names answers
-    // audio.format, which is the reader's case, not the render's outputs.
+    // A file that is not the WAV it names answers audio.format, which is the
+    // reader's case, not the render's outputs.
     Fixture f;
     if (!f.ok) return;
     auto t = requireValue(f.dispatcher->execute(
@@ -1636,9 +1629,9 @@ TEST_CASE("the render dialog: Add to the project of a damaged render reads as un
 }
 
 TEST_CASE("the render dialog: a looped capture's range ends at the loop's end") {
-    // engine.md §3.1 (round 174 F4): a capture that ran past the loop's end
-    // covers the song up to it, played as wraps; the range line says so
-    // before the dry run answers and after, and so does the queue's label.
+    // engine.md §3.1: a capture that ran past the loop's end covers the song up
+    // to it, played as wraps; the range line says so before the dry run answers
+    // and after, and so does the queue's label.
     Fixture f;
     if (!f.ok) return;
     f.exec("track.add", R"({"name": "Bass"})");
@@ -1695,7 +1688,7 @@ TEST_CASE("the render dialog: a looped capture's range ends at the loop's end") 
 }
 
 TEST_CASE("the render dialog: a capture begun past the loop's end is not clamped to it") {
-    // Round 177 F4, the engine's rule (render_performance.cpp): only a
+    // The engine's rule (render_performance.cpp): only a
     // capture begun before the loop's end wraps it. One begun past it covers
     // its own bars, before the dry run answers and after, and the queue's
     // label names them all, not only the first.
@@ -4999,7 +4992,7 @@ TEST_CASE("FX latency badge follows an effect edit and undo without reopening") 
     CHECK(text() == "0 spl");
 }
 
-TEST_CASE("audit3: a reopened render dialog shows the stored settings, not unsaved edits") {
+TEST_CASE("a reopened render dialog shows the stored settings, not unsaved edits") {
     Fixture f;
     REQUIRE(f.ok);
     f.render->open();
@@ -5294,7 +5287,7 @@ TEST_CASE("FX native title follows track switches, renames and take headers") {
                                                              {"notation", "1: C4:w"}})));
     const auto take = *model::Id::parse(item.find("take")->asString());
     REQUIRE(f.fx->openTake(take));
-    // An unnamed take is called by its item's words; no id (round 165 F2).
+    // An unnamed take is called by its item's words; no id.
     CHECK(title() == "Take FX: Renamed's item at bar 1");
     CHECK(title().find(take.str()) == std::string::npos);
     matchesHeader();
@@ -5302,7 +5295,7 @@ TEST_CASE("FX native title follows track switches, renames and take headers") {
     f.fx->tick();
     CHECK(title() == "Take FX: Take track's item at bar 1");
     matchesHeader();
-    // An unnamed take called by its file keeps the track (round 165 re-check 5).
+    // An unnamed take called by its file keeps the track.
     audio::AudioData tone;
     tone.sampleRate = 8000;
     tone.channels.assign(1, std::vector<float>(8000, 0.25f));
@@ -6101,11 +6094,10 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
     // gui.md §2, "Modulation words" (ADR-0096 M5): the registry gives each
     // command's declared codes; every one among modulation.limit,
     // modulation.cycle and item.heal_fx on a command the GUI runs has words
-    // keyed on the command and the code, with no engine message,
-    // hint, code, command name, path or id. A command that declares one and
-    // is in neither list fails here until it is placed in one. The cycle's
-    // words are walked by session-model's table of the edits that can close
-    // one, row by row (round 199).
+    // keyed on the command and the code, with no engine message, hint, code,
+    // command name, path or id. A command that declares one and is in neither
+    // list fails here until it is placed in one. The cycle's words are walked
+    // by session-model's table of the edits that can close one, row by row.
     Words f;
     // The commands the GUI runs that copy, move or join takes, each with the
     // argument a copy's limit refusal is at (session-model, "the argument
@@ -6149,8 +6141,8 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
     const char* text = "engine text tr_3 it_4";
     const char* hint = "a hint for command callers";
     const model::Session s = f.app->head();
-    // A command not known here keeps its caller's words for every M5 code
-    // (round 196 F1: a generic verb worded a send as a take's move).
+    // A command not known here keeps its caller's words for every M5 code (a
+    // generic verb worded a send as a take's move).
     for (const char* code : {"modulation.limit", "modulation.cycle", "item.heal_fx"})
         for (const char* other : {"track.add", "route.remove", "item.merge", "clip.remove"}) {
             INFO(other << " " << code);
@@ -6259,7 +6251,7 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
         CHECK(words->find(command) == std::string::npos);
         CHECK(words->find("tr_") == std::string::npos);
         CHECK(words->find("Remove modulation") != std::string::npos);
-        // A take is named only where a take moves (round 196 F1).
+        // A take is named only where a take moves.
         CHECK((takeMoves.contains(command) || words->find("take") == std::string::npos));
         argumentsOf[command].insert(at);
         wordsOf[command].insert(*words);
@@ -6271,13 +6263,12 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
         INFO(command);
         CHECK(wordsOf[command].size() == arguments.size());
     }
-    // The lists against the GUI's sources (round 194): a file that names a
-    // declaring command runs it through the words (UiCommands puts them in; a
-    // file that executes on a dispatcher itself includes modulation_words.h)
-    // or is listed here with the path it runs it by; a command listed as not
-    // run is named only where that holds. What this
-    // cannot see: a call through a variable command name, or a listed file
-    // whose words skip one of its call sites.
+    // The lists against the GUI's sources: a file that names a declaring
+    // command runs it through the words (UiCommands puts them in; a file that
+    // executes on a dispatcher itself includes modulation_words.h) or is listed
+    // here with the path it runs it by; a command listed as not run is named
+    // only where that holds. What this cannot see: a call through a variable
+    // command name, or a listed file whose words skip one of its call sites.
     const std::filesystem::path gui =
         std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR).parent_path().parent_path();
     const std::map<std::string, std::string> through{
@@ -6537,9 +6528,9 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
 }
 
 TEST_CASE("names: a copy of a named take reads apart from the original") {
-    // gui.md §4.1 (round 194 G1): take.add {from} keeps the take's name, so
-    // a name two takes of one item share adds each one's place, wherever a
-    // take is named: its plug-in's name, the take FX lane's note, the label.
+    // gui.md §4.1: take.add {from} keeps the take's name, so a name two takes
+    // of one item share adds each one's place, wherever a take is named: its
+    // plug-in's name, the take FX lane's note, the label.
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
@@ -6611,9 +6602,9 @@ TEST_CASE("modulation words: a built-in action's own words stand on the action p
 
 TEST_CASE(
     "modulation words: a plug-in moved where its rack hears it is refused in the GUI's words") {
-    // gui.md §2 (round 193 R2): fx.move of a modulated track plug-in onto a
-    // track its rack hears is refused (modulation.cycle); the GUI says it
-    // as a plug-in's move, not a take's.
+    // gui.md §2: fx.move of a modulated track plug-in onto a track its rack
+    // hears is refused (modulation.cycle); the GUI says it as a plug-in's move,
+    // not a take's.
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
@@ -6643,10 +6634,10 @@ TEST_CASE(
 }
 
 TEST_CASE("modulation words: a send or a track move that would loop says so as itself") {
-    // Round 196 F1: route.add and track.move answer modulation.cycle when the
-    // edit closes a loop; the GUI says it as a send's or a track's move,
-    // never a take's (the mixer, the routing matrix and the track panel run
-    // them). From the engine's real refusals.
+    // route.add and track.move answer modulation.cycle when the edit closes a
+    // loop; the GUI says it as a send's or a track's move, never a take's (the
+    // mixer, the routing matrix and the track panel run them). From the
+    // engine's real refusals.
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
@@ -6677,7 +6668,7 @@ TEST_CASE("modulation words: a send or a track move that would loop says so as i
         INFO(command);
         auto r = requireError(f.run(command.c_str(), edit.args));
         CHECK(r.code == "modulation.cycle");
-        CHECK(r.path.ends_with(edit.at));  // declared, at its argument (round 195 F2)
+        CHECK(r.path.ends_with(edit.at));  // declared, at its argument
         const Error said = views::modulationRefusal(f.app->head(), command, r);
         INFO(said.message);
         CHECK(said.message.starts_with(edit.says));
@@ -6733,11 +6724,10 @@ TEST_CASE("modulation words: a bound action's refusal is worded by its command")
 }
 
 TEST_CASE("modulation words: every route warning reason has its own words") {
-    // Round 196 F3, round 195 F4: a warning's reason has words of its own,
-    // never the plain fallback, for every reason the engine has
-    // (model::kRouteWarningReasons, the one list its emitters and the
-    // record.warning schema use), so a reason added there fails here until
-    // it is worded.
+    // A warning's reason has words of its own, never the plain fallback, for
+    // every reason the engine has (model::kRouteWarningReasons, the one list
+    // its emitters and the record.warning schema use), so a reason added there
+    // fails here until it is worded.
     Words f;
     const model::Session s = f.app->head();
     std::size_t checked = 0;
@@ -6768,10 +6758,10 @@ TEST_CASE("modulation words: every route warning reason has its own words") {
 }
 
 TEST_CASE("modulation words: deleting a track a Notes module plays, when that would loop") {
-    // Round 199 (the table's track.remove row): a Notes module that played
-    // the deleted track then plays its rack's channel; when a MIDI send from
-    // what the rack modulates reaches that channel, the delete is refused.
-    // Track: delete selected says so in the GUI's words.
+    // A Notes module that played the deleted track then plays its rack's
+    // channel; when a MIDI send from what the rack modulates reaches that
+    // channel, the delete is refused. Track: delete selected says so in the
+    // GUI's words.
     Fixture f;
     if (!f.ok) return;
     const model::Id alpha = f.addTrack("Alpha");

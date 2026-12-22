@@ -58,7 +58,7 @@ TEST_CASE("recording writer errors stay visible while healthy targets continue")
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
-// ADR-0103, round 134 G3/G4: a recording's commit warnings reach the status line from the
+// ADR-0103: a recording's commit warnings reach the status line from the
 // engine's record.warning events, whoever stopped it: here an agent's transport.stop, then the
 // engine halting with nobody's command to answer. Every record.warning shows, each message once.
 TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
@@ -176,7 +176,7 @@ TEST_CASE("the status line's note goes after a while and with its project") {
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
-TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)") {
+TEST_CASE("the TCP's input menu lists the device's ports and picks one") {
     App a;
     if (!a.ok) return;
     // What engine.inputs answers: three capture ports and two MIDI devices,
@@ -309,7 +309,7 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
 }
 
 // Diagnostic tests asserting the observed buggy behavior; not proposed regressions.
-TEST_CASE("audit3: same-version project replacement resnapshots the arrange") {
+TEST_CASE("same-version project replacement resnapshots the arrange") {
     App a;
     REQUIRE(a.ok);
     auto add = [&](const char* name) {
@@ -593,7 +593,7 @@ TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule"
     shell.sync();
     CHECK(colour(track).empty());
     // The rule is for both chains: a plug-in only in a track's input chain marks "fx" as well
-    // (round 6c-a E8: the input chain was left out of the rule and no test noticed).
+    // (the input chain was left out of the rule and no test noticed).
     const std::string voice =
         a.exec("track.add", R"({"name":"Voice"})", origin)["track"].asString();
     const std::string tap =
@@ -888,12 +888,11 @@ TEST_CASE("a scene inserted from the launcher says in the status line what its c
 }
 
 TEST_CASE("status: a recording's dropped modulation routes are said in the GUI's words") {
-    // gui.md §2, "Modulation words" (round 194 G2): a MIDI overdub's copy at
-    // record stop is never refused at the route limit; the routes it drops
-    // come as record.warning events, whose code, path
-    // and reason the status line words (views::modulationNote), never their
-    // text. Shaped as the engine sends it (app.cpp, settleCopiedRoutes with
-    // trimToLimit; the reason since 9047d42a).
+    // gui.md §2, "Modulation words": a MIDI overdub's copy at record stop is
+    // never refused at the route limit; the routes it drops come as
+    // record.warning events, whose code, path and reason the status line words
+    // (views::modulationNote), never their text. Shaped as the engine sends it
+    // (app.cpp, settleCopiedRoutes with trimToLimit).
     App a;
     REQUIRE(a.ok);
     AppShell rig(a);
@@ -934,11 +933,11 @@ TEST_CASE("status: a recording's dropped modulation routes are said in the GUI's
 }
 
 TEST_CASE("input menu: a rack's Out that would loop a modulation is refused in the GUI's words") {
-    // gui.md §2 (round 199 F2): track.set's record_rack, a rack's Out as the
-    // channel's input, can close a modulation cycle: Cee feeds a follower
-    // that modulates Tee, and Tee's MIDI send reaches Synth's Notes module,
-    // so Synth's Out as Cee's input loops. The input menu says it in the
-    // GUI's words, as the rack's Out and not the parent send, without ids.
+    // gui.md §2: track.set's record_rack, a rack's Out as the channel's input,
+    // can close a modulation cycle: Cee feeds a follower that modulates Tee,
+    // and Tee's MIDI send reaches Synth's Notes module, so Synth's Out as Cee's
+    // input loops. The input menu says it in the GUI's words, as the rack's Out
+    // and not the parent send, without ids.
     App a;
     if (!a.ok) return;
     const cmd::Origin origin{cmd::Origin::Type::Test, "inputs", {}};

@@ -355,7 +355,7 @@ TEST_CASE("playrate transport: all display ranges center unity and persist outsi
     CHECK(a.rate() == 4);
 }
 
-TEST_CASE("the transport bar drives the transport, the tempo and the meter (P5.5)") {
+TEST_CASE("the transport bar drives the transport, the tempo and the meter") {
     App a;
     if (!a.ok) return;
     const cmd::Origin ui{cmd::Origin::Type::Ui, "gui", {}};
@@ -414,7 +414,7 @@ TEST_CASE("the transport bar drives the transport, the tempo and the meter (P5.5
     a.root->click("transport.record");
     CHECK(get()["recording"].asBool());
     // Loop and punch need a range before they can be switched on (the bar only
-    // toggles them; the ruler drag that sets a range is P5.6).
+    // toggles them; a ruler drag sets a range).
     auto loopRange = json::Value::object({{"start_seconds", 0}, {"end_seconds", 4}});
     REQUIRE(a.dispatcher->execute({"transport.loop", std::move(loopRange), ui}));
     const bool loopBefore = get()["loop"]["enabled"].asBool();
