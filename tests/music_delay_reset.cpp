@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 //
-// The large live delay pool (libs/music/src/delay_pool.h) through Script
+// A voice's own delay buffer (libs/music/src/delay_pool_source.h) through Script
 // Player's compiler: its text compiles, and a host reset -- the prepared
 // image copied back, as suite::Generation::reset() does on the audio thread
 // -- leaves the pool's ScratchBuffer memory as it is yet plays exactly as a
@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "../libs/music/src/delay_pool.h"
+#include "../libs/music/src/delay_pool_source.h"
 #include "runner.h"
 
 namespace m = supple::music::detail;
@@ -58,17 +58,15 @@ Audio noise(int frames, std::uint32_t seed) {
 
 }  // namespace
 
-TEST_CASE("music delay reset: the large pool keeps memory through a reset and plays as new") {
-    const std::vector<double> layout{2.0, 2.0, 2.0, 2.0};  // 8 s: not classic
-    REQUIRE(m::checkDelayLayout(layout).ok());
-    REQUIRE(!m::delayLayoutClassic(layout));
+TEST_CASE("music delay reset: long delays keep their memory through a reset and play as new") {
+    const std::vector<double> layout{2.0, 2.0, 2.0, 2.0};
     const int slots = 3;
-    const auto pool = m::delayLargePoolSource(layout, slots);
+    const auto pool = m::delayPoolSource(layout, slots);
     REQUIRE(pool.ok());
-    CHECK(pool->find("Array<ScratchBuffer<double>, 3> memory;") != std::string::npos);
+    CHECK(pool->text.find("Array<ScratchBuffer<double>, 3> memory;") != std::string::npos);
     const double rate = 8000.0;  // 2 s rings of 16,001 samples: quick to fill
     const int ring = m::delayRing(2.0, rate);
-    const std::string source = probe(*pool, slots, static_cast<int>(layout.size()));
+    const std::string source = probe(pool->text, slots, static_cast<int>(layout.size()));
     for (bool interpret : {false, true}) {
         CAPTURE(interpret);
         auto compiled = supple::scriptc::compile(source, {.interpret = interpret});
@@ -101,19 +99,4 @@ TEST_CASE("music delay reset: the large pool keeps memory through a reset and pl
         fresh.process(expected, 257);
         CHECK(after == expected);
     }
-}
-
-TEST_CASE("music delay reset: a reset's writes are bounded by the lane table") {
-    // At most kDelayVoices * kDelayMaxStages lanes, whatever the rate.
-    const std::vector<double> big(64, 0.125);  // 8 s in 64 stages
-    REQUIRE(m::checkDelayLayout(big).ok());
-    CHECK(m::delayLargePoolResetBytes(big, 64) ==
-          std::int64_t{64} * 64 * static_cast<std::int64_t>(sizeof(m::DelayLane)));
-    CHECK(m::delayLargePoolResetBytes(big, 64) == std::int64_t{96} << 10);
-    CHECK(m::delayLargePoolBytes(big, 64, 48000.0) > std::int64_t{180} << 20);  // 187.5 MiB
-    // The classic pool's text is untouched: one Buffer, cleared on reset.
-    const auto classic = m::delayPoolSource({0.02, 0.15});
-    REQUIRE(classic.ok());
-    CHECK(classic->find("        Buffer<double> memory;\n") != std::string::npos);
-    CHECK(classic->find("Scratch") == std::string::npos);
 }

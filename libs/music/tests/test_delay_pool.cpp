@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The per-voice delay pool (src/delay_pool.h): the offline DelayNote against
-// an independent full-history model, and the layout cap. Parity of the
-// generated live text with DelayNote is checked through the engine.
+// The offline DelayNote against an independent full-history model, the
+// layout cap, and the text of the live pool. That the text plays what
+// DelayNote does is checked through the engine.
 #include <doctest/doctest.h>
 #include <supple/base/sha256.h>
 #include <supple/script_scalar.h>
@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-#include "../src/delay_pool.h"
+#include "../src/delay_pool_source.h"
 
 namespace m = supple::music::detail;
 
@@ -102,14 +102,19 @@ int compare(const std::vector<double>& seconds, double rate, int samples, double
     return mismatches;
 }
 
-// The largest single stage the classic (first-release) pool holds, found by
-// bisection.
-double largestStage() {
+bool shared(const std::vector<double>& seconds) {
+    const auto pool = m::delayPoolSource(seconds, 8);
+    REQUIRE(pool.ok());
+    CHECK(pool->voices == (pool->text.find("Scratch") == std::string::npos ? 64 : 8));
+    return pool->voices == 64;
+}
+
+// The longest single stage that still shares one buffer, by bisection.
+double largestShared() {
     double lo = 0, hi = 1;
     for (int i = 0; i < 200; ++i) {
         const double mid = (lo + hi) / 2;
-        (m::delayVoiceElements({mid}, m::kDelayCapRate) <= m::kDelayClassicElements ? lo : hi) =
-            mid;
+        (shared({mid}) ? lo : hi) = mid;
     }
     return lo;
 }
@@ -223,7 +228,6 @@ TEST_CASE("delay pool: ring sizes and bytes at every rate") {
         }
         CHECK(m::delayVoiceElements(seconds, rate) == span);
         CHECK(n.bytes() == m::delayScratchBytes(seconds, rate));
-        CHECK(m::delayPoolBytes(seconds, rate) == span * m::kDelayVoices * 8);
     }
     // a second prepare at another rate lays out again and starts every lane
     m::DelayNote n;
@@ -242,7 +246,7 @@ TEST_CASE("delay pool: layouts over the cap or malformed are refused") {
     CHECK(m::checkDelayLayout({0.01, -0.001}).error().code == "music.delay");
     CHECK(m::checkDelayLayout(std::vector<double>(64, 0.0)).ok());
     CHECK(m::checkDelayLayout(std::vector<double>(65, 0.0)).error().code == "music.limit");
-    CHECK(!m::delayPoolSource({}).ok());
+    CHECK(!m::delayPoolSource({}, 1).ok());
 
     // One line holds at most 2 s.
     CHECK(m::checkDelayLayout({2.0}).ok());
@@ -272,32 +276,21 @@ TEST_CASE("delay pool: layouts over the cap or malformed are refused") {
     CHECK(!m::checkDelayLayout({2.5}, m::DelayUse::Buffer).ok());
 }
 
-TEST_CASE("delay pool: the classic pool keeps the first release's layouts and bytes") {
-    // The first release admitted rings of at most 131072 doubles per voice at
-    // 384 kHz; those layouts still write the classic single-buffer pool.
-    const double lo = largestStage();
-    CHECK(m::delayVoiceElements({lo}, m::kDelayCapRate) == m::kDelayClassicElements);
-    CHECK(m::delayLayoutClassic({lo}));
-    CHECK(m::checkDelayLayout({lo}).ok());
-    CHECK(m::delayPoolSource({lo}).ok());
-    CHECK(m::delayPoolBytes({lo}, m::kDelayCapRate) == m::kDelayPoolCapBytes);
-    const double up = std::nextafter(lo, 1.0);
-    CHECK(!m::delayLayoutClassic({up}));
-    CHECK(m::checkDelayLayout({up}).ok());  // legal now, in the per-voice pool
-    CHECK(!m::delayPoolSource({up}).ok());
-    CHECK(m::delayLargePoolSource({up}, 8).ok());
-    CHECK(m::delayLayoutClassic({0.25, 0.09}));
-    CHECK(!m::delayLayoutClassic({0.2, 0.15}));
-    for (double rate : kRates)
-        if (rate <= m::kDelayCapRate) CHECK(m::delayPoolBytes({lo}, rate) <= m::kDelayPoolCapBytes);
+TEST_CASE("delay pool: short layouts share one buffer of at most 64 MiB for 64 voices") {
+    const double lo = largestShared();
+    CHECK(m::delayVoiceElements({lo}, m::kDelayCapRate) * m::kDelayVoices * 8 == std::int64_t{64}
+                                                                                     << 20);
+    CHECK_FALSE(shared({std::nextafter(lo, 1.0)}));
+    CHECK(shared({0.25, 0.09}));
+    CHECK_FALSE(shared({0.2, 0.15}));
 
-    // Byte for byte what the first release wrote, so installed IDs stay.
-    CHECK(supple::sha256Hex(*m::delayPoolSource({0.02, 0.02, 0.15})) ==
+    // Songs name instruments by a digest of this text.
+    CHECK(supple::sha256Hex(m::delayPoolSource({0.02, 0.02, 0.15}, 8)->text) ==
           "9bd535ba1e4ef0497f38fdc273a11955d0996d342130b974e59bbf310ac5883c");
-    CHECK(supple::sha256Hex(*m::delayPoolSource({0.25, 0.09})) ==
+    CHECK(supple::sha256Hex(m::delayPoolSource({0.25, 0.09}, 1)->text) ==
           "ab5cdc13a313ea7ba82652ec53cb5cf4870aa252bcdd5e96760bb0e190376027");
 
-    // the largest classic stage still reads its whole length at 768 kHz
+    // The longest shared stage still reads its whole length at 768 kHz.
     m::DelayNote n;
     n.prepare({lo}, 768000.0);
     const double longest = n.longest(0);
@@ -308,19 +301,18 @@ TEST_CASE("delay pool: the classic pool keeps the first release's layouts and by
     CHECK(n.read(0, 1) == longest);
 }
 
-TEST_CASE("delay pool: the per-voice pool's slots, memory and text") {
+TEST_CASE("delay pool: longer layouts take a buffer for each voice the instrument plays") {
     const std::vector<double> full{2.0, 2.0, 2.0, 2.0};
-    // Memory: slots times one voice's rings at the actual rate.
-    CHECK(m::delayLargePoolBytes(full, 8, 48000.0) == 8 * (4 * 96001) * 8);
     // 8 s of lines for the default 8 voices fit Script Player's 1 GiB at
     // every rate it runs at; 64 voices fit up to 192 kHz and are refused by
     // the runtime above it.
+    constexpr auto kLimit = std::int64_t{1} << 30;
     for (double rate : kRates) {
-        CHECK(m::delayLargePoolBytes(full, 8, rate) < m::kDelayLiveLimitBytes / 2);
-        CHECK((m::delayLargePoolBytes(full, 64, rate) < m::kDelayLiveLimitBytes) ==
-              (rate <= 192000.0));
+        const auto voice = m::delayVoiceElements(full, rate) * 8;
+        CHECK(8 * voice < kLimit / 2);
+        CHECK((64 * voice < kLimit) == (rate <= 192000.0));
     }
-    // One slot's buffer never reaches Script Player's 2^26-element Buffer
+    // One voice's buffer never reaches Script Player's 2^26-element Buffer
     // bound at the highest rate a host runs (768 kHz).
     CHECK(m::delayVoiceElements(full, 768000.0) < (std::int64_t{1} << 26));
     // Every stage at 2 s reads its whole length at 768 kHz.
@@ -330,36 +322,22 @@ TEST_CASE("delay pool: the per-voice pool's slots, memory and text") {
     for (int i = 0; i <= 1536000; ++i) n.push(0, i);
     CHECK(n.read(0, 1536000.0) == 1.0);
 
-    const auto text = m::delayLargePoolSource({0.5, 1.5}, 12);
-    REQUIRE(text.ok());
-    CHECK(text->find("Array<double, 2> seconds = {0.5, 1.5};") != std::string::npos);
-    CHECK(text->find("Array<ScratchBuffer<double>, 12> memory;") != std::string::npos);
-    CHECK(text->find("Array<DelayLane, 24> lanes;") != std::string::npos);
-    CHECK(text->find("for (int v = 0; v < 12; ++v) {") != std::string::npos);
-    CHECK(text->find("memory[v].resize(at);") != std::string::npos);
-    CHECK(text->find("memory[v][l.base + a]") != std::string::npos);
-    // The same lane arithmetic as the classic pool, line for line.
-    const auto classic = *m::delayPoolSource({0.05, 0.1});
+    const auto pool = m::delayPoolSource({0.5, 1.5}, 12);
+    REQUIRE(pool.ok());
+    CHECK(pool->voices == 12);
     for (const char* line :
-         {"l.length = ceilToInt(clamp(seconds[k] * rate, 1.0, 16777216.0)) + 1;",
-          "const double d = samples == samples ? clamp(samples, 1.0, l.longest) : 1.0;",
-          "l.write = l.write + 1 < l.length ? l.write + 1 : 0;",
-          "if (l.fresh < l.length) l.fresh += 1;", "return lerp(x0, x1, d - whole);"}) {
-        CHECK(classic.find(line) != std::string::npos);
-        CHECK(text->find(line) != std::string::npos);
-    }
-    CHECK(!m::delayLargePoolSource({0.5}, 0).ok());
-    CHECK(!m::delayLargePoolSource({0.5}, 65).ok());
-    CHECK(!m::delayLargePoolSource({2.0, 2.0, 2.0, 2.0, 0.1}, 8).ok());
-    CHECK(!m::delayLargePoolSource({}, 8).ok());
+         {"Array<double, 2> seconds = {0.5, 1.5};", "Array<ScratchBuffer<double>, 12> memory;",
+          "Array<DelayLane, 24> lanes;", "for (int v = 0; v < 12; ++v) {", "memory[v].resize(at);",
+          "memory[v][l.base + a]"})
+        CHECK(pool->text.find(line) != std::string::npos);
+    CHECK(pool->text.find('$') == std::string::npos);
+    CHECK(!m::delayPoolSource({0.5}, 0).ok());
+    CHECK(!m::delayPoolSource({0.5}, 65).ok());
+    CHECK(!m::delayPoolSource({2.0, 2.0, 2.0, 2.0, 0.1}, 8).ok());
+    CHECK(!m::delayPoolSource({}, 8).ok());
 }
 
-TEST_CASE("delay pool: generated text carries the exact layout") {
-    const auto text = m::delayPoolSource({0.02, 0.02, 0.15});
-    REQUIRE(text.ok());
-    CHECK(text->find("Array<double, 3> seconds = {0.02, 0.02, 0.15};") != std::string::npos);
-    CHECK(text->find("Array<DelayLane, 192> lanes;") != std::string::npos);
-    CHECK(*m::delayPoolSource({0.02, 0.02, 0.15}) == *text);
+TEST_CASE("delay pool: lengths are written so that they read back exactly") {
     CHECK(m::delayReal(1.0) == "1.0");
     CHECK(m::delayReal(1e-5) == "1e-05");
     CHECK(m::delayReal(0.1 + 0.2) == "0.30000000000000004");

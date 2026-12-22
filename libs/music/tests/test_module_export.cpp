@@ -175,7 +175,7 @@ TEST_CASE("a component with delays gets lanes per channel") {
     CHECK(contains(m.source, "struct DelayPool {"));
     CHECK(contains(m.source, "for (int v = 0; v < 16; ++v) {"));
     CHECK(contains(m.source, "Array<DelayLane, 16> lanes;"));
-    CHECK(contains(m.source, "Array<Buffer<double>, 16> memory;"));
+    CHECK(contains(m.source, "Array<ScratchBuffer<double>, 16> memory;"));
     CHECK(contains(m.source, "delays.prepare(sampleRate());"));
     CHECK(contains(m.source, "delays.read(c, 0, "));
     CHECK(contains(m.source, ".normal(0.05)"));

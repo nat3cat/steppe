@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "delay_pool.h"
+#include "delay_pool_source.h"
 #include "observer.h"
 
 namespace supple::music {
@@ -76,83 +76,6 @@ Result<const ExportRecord*> findExport(const detail::Plan& plan, std::string_vie
                  "/export", "it exports " + exportNames(all));
 }
 
-// The delay memory of an exported module: for each of its 16 channels one
-// buffer with one ring per delay call, sized at the actual rate in
-// prepare(). Lanes, rings, the tap convention and the read and push
-// arithmetic are delay_pool.h's (DelayNote), so a channel delays exactly as
-// a note of the component does offline. Written here rather than by
-// delay_pool.h so the module's layout is its own: memory is
-// 16 * delayVoiceElements(seconds, rate) doubles per placed module.
-Result<std::string> channelDelaySource(const std::vector<double>& seconds) {
-    if (auto ok = detail::checkDelayLayout(seconds); !ok) return Error(ok.error());
-    const std::string S = std::to_string(seconds.size());
-    const std::string V = std::to_string(kChannels);
-    const std::string L = std::to_string(kChannels * static_cast<int>(seconds.size()));
-    std::string table;
-    for (std::size_t k = 0; k < seconds.size(); ++k)
-        table += (k ? ", " : "") + detail::delayReal(seconds[k]);
-    return R"dsp(    // Delay memory: one buffer per channel, one ring per delay call in it,
-    // sized at the sample rate. A ring reads 0 past what was pushed into it.
-    struct DelayLane {
-        int base = 0;
-        int length = 2;
-        int write = 0;
-        int fresh = 0;
-        double longest = 1.0;
-    };
-    struct DelayPool {
-        Array<double, )dsp" +
-           S + "> seconds = {" + table + R"dsp(};
-        Array<Buffer<double>, )dsp" +
-           V + R"dsp(> memory;
-        Array<DelayLane, )dsp" +
-           L + R"dsp(> lanes;
-
-        void prepare(double rate) {
-            for (int v = 0; v < )dsp" +
-           V + R"dsp(; ++v) {
-                int at = 0;
-                for (int k = 0; k < )dsp" +
-           S + R"dsp(; ++k) {
-                    DelayLane& l = lanes[v * )dsp" +
-           S + R"dsp( + k];
-                    l.base = at;
-                    l.length = ceilToInt(clamp(seconds[k] * rate, 1.0, 16777216.0)) + 1;
-                    l.write = 0;
-                    l.fresh = 0;
-                    l.longest = l.length - 1;
-                    at += l.length;
-                }
-                memory[v].resize(at);
-            }
-        }
-        // Delay call k's signal `samples` ago on channel v: 1 is the sample
-        // pushed last.
-        double read(int v, int k, double samples) const {
-            const DelayLane& l = lanes[v * )dsp" +
-           S + R"dsp( + k];
-            const double d = samples == samples ? clamp(samples, 1.0, l.longest) : 1.0;
-            const double whole = floor(d);
-            const int w = toInt(whole);
-            int a = l.write - w;
-            if (a < 0) a += l.length;
-            const int b = a == 0 ? l.length - 1 : a - 1;
-            const double x0 = w <= l.fresh ? memory[v][l.base + a] : 0.0;
-            const double x1 = w < l.fresh ? memory[v][l.base + b] : 0.0;
-            return lerp(x0, x1, d - whole);
-        }
-        void push(int v, int k, double x) {
-            DelayLane& l = lanes[v * )dsp" +
-           S + R"dsp( + k];
-            memory[v][l.base + l.write] = isFinite(x) ? x : 0.0;
-            l.write = l.write + 1 < l.length ? l.write + 1 : 0;
-            if (l.fresh < l.length) l.fresh += 1;
-        }
-    };
-    DelayPool delays;
-)dsp";
-}
-
 Result<std::string> source(const detail::Plan& plan, const ExportRecord& record,
                            const std::string& id) {
     const ModuleExport& e = record.info;
@@ -210,9 +133,9 @@ Result<std::string> source(const detail::Plan& plan, const ExportRecord& record,
     names.output = "m_out";
     std::string pool;
     if (!c.delays.empty()) {
-        auto text = channelDelaySource(c.delays);
+        auto text = detail::delayVoicePoolSource(c.delays, kChannels);
         if (!text) return Error(text.error()).at("/export");
-        pool = std::move(*text);
+        pool = std::move(text->text);
         names.delays = "delays";
         names.voice = "c";
         names.delayBase = 0;

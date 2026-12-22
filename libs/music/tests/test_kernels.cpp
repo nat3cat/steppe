@@ -30,7 +30,7 @@ struct Rig {
 };
 }  // namespace
 
-TEST_CASE("music kernels: every generator 1 script keeps its exact bytes") {
+TEST_CASE("music kernels: a shared kernel writes the same script as when it was installed") {
     // Each voice reaches at least one shared kernel. The script name is a
     // digest of the whole generated script apart from its vendor ID, so any
     // change of spacing, naming or order in a kernel's text changes it.
@@ -59,7 +59,6 @@ TEST_CASE("music kernels: every generator 1 script keeps its exact bytes") {
         const auto program =
             r.program("local v=instrument('A'," + std::string(c.voice) + ")\nplay(v,0,57,1)");
         const auto made = requireValue(music::instrument(program, "A"));
-        CHECK(made.generator == 1);
         CHECK(made.script == c.script);
     }
 }

@@ -45,7 +45,7 @@ bool ordinary(const fs::path& file) {
 constexpr std::string_view kOrigin = "-- supple.music-voice/1.0 seed=";
 Result<VoiceFile> parseOrigin(std::string_view text) {
     if (!text.starts_with(kOrigin))
-        return unavailable("this instrument needs a different version of the music generator");
+        return unavailable("this instrument was saved by a different version");
     text.remove_prefix(kOrigin.size());
     const auto end = text.find('\n');
     if (end == text.npos || end > 10 || text.size() - end - 1 > music::kSourceBytes)
@@ -283,7 +283,7 @@ Result<std::string> prepareOrigin(const fs::path& library, const music::Instrume
     auto file = parseOrigin(text);
     if (!file) return file.error();
     file->sound = voice.material;
-    auto original = validateVoice(*file, cancelled, nullptr, nullptr, voice.source);
+    auto original = validateVoice(*file, cancelled);
     if (!original && original.error().code == "job.cancelled") return original.error();
     if (!original || original->source != voice.source)
         return unavailable("the saved voice does not recreate the generated script");
@@ -388,8 +388,7 @@ Result<music::Instrument> rebuild(Definition& definition, const Installed& insta
                      "choose a recording in the score and make the sampler playable again");
     // Rebuild the installed defaults first. Only the reachable, extracted
     // voice can reach the second compile with today's playing settings.
-    // Reproduce the installed script with the generator that wrote it.
-    auto voice = validateVoice(file, cancelled, nullptr, nullptr, definition.script);
+    auto voice = validateVoice(file, cancelled);
     if (!voice && voice.error().code == "job.cancelled") return voice.error();
     if (!voice || voice->id != installed.plugin || voice->source != definition.script)
         return unavailable("the instrument source and the installed script no longer agree");

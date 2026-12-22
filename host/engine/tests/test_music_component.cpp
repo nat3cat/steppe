@@ -962,8 +962,8 @@ std::string installedScript(Studio& k, std::string_view needle) {
 
 TEST_CASE("music component: long delay lines play live as in the score, from a per-voice pool") {
     if (!fs::exists(kPlayer)) return;
-    // 3.5 s of maxima: past the first release's pool, so the instrument gets
-    // one buffer per voice for its 8 voices. The echoes themselves are short
+    // 3.5 s of maxima: too long to share a buffer, so the instrument gets
+    // one for each of its 8 voices. The echoes themselves are short
     // enough to hear inside the one-shot.
     const std::string body = "delay(c, .05, .5, 2) + delay(c, .07, {max = 1.5})";
     const auto source = clicked("", body, {0, .5, 1, 1.5}, {45, 69, 57, 69});
@@ -1005,7 +1005,7 @@ TEST_CASE("music component: long delay lines play live as in the score, from a p
     }
 }
 
-TEST_CASE("music component: a voice within the first release's delay bound keeps its pool") {
+TEST_CASE("music component: short delays share one buffer for 64 voices") {
     if (!fs::exists(kPlayer)) return;
     Studio k;
     k.keys(clicked("", "delay(c, .1, 0, .25) + delay(c, .05, 0, .09)"));

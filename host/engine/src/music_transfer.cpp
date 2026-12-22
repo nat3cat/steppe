@@ -410,7 +410,7 @@ Status bring(Transfer& work, const Group& group, Row& row, const fs::path& file,
         if (voice->id != group.plugin || voice->script != group.script)
             return transferError(
                 "the file builds a different instrument",
-                "collect it again and check that both studios use the same music generator");
+                "collect it again and check that both studios run the same version");
         SUPPLE_TRY(dsp_commands::checkInstrument(voice->source, voice->id));
         SUPPLE_TRY(checkLibraryFolder(library, group.script));
         auto origin = prepareOrigin(library, *voice, isolated.source, cancel);

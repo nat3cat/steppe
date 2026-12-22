@@ -77,13 +77,11 @@ struct WordLookup {
     std::string_view script;
     PlayerWords& result;
 };
-// With `original` or `installed`, regenerate with the generator that wrote
-// that script, so an older supported generator still verifies (ADR-0153).
-// The caller compares the bytes; nothing in the installed text is trusted.
+// Rebuild a voice from its code. The caller compares the script with the
+// installed one; nothing in an installed text is trusted.
 Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<bool()>& cancelled,
                                         const music::Instrument* original = nullptr,
-                                        const WordLookup* lookup = nullptr,
-                                        std::string_view installed = {});
+                                        const WordLookup* lookup = nullptr);
 Status loadVoiceAudio(VoiceFile& file, std::vector<std::uint8_t> wav,
                       const model::MediaSource& media, const std::function<bool()>& cancelled);
 std::shared_ptr<VoiceCache> makeVoiceCache();

@@ -3,6 +3,10 @@
 **Status** Accepted for development on 2026-12-17. Contract:
 [music-code](../specs/music-code.md), `supple/music/music.h`.
 
+**Note, 2026-12-21.** The fingerprint and the generator version had no
+reader and are gone. A script is still trusted only when its voice writes it
+again byte for byte, and what a signal writes never changes; tests pin it.
+
 ## The problem
 
 A named music voice becomes a stand-alone DSP script. Its plug-in ID and

@@ -77,8 +77,7 @@ A number `seconds` must be finite, and must not exceed the maximum: above
 2 without `maxSeconds`, or above a given `maxSeconds`, is refused.
 
 The same 2 s bounds a `maxSeconds` literal in a declared component
-(`component [[...]]`). Maxima up to 0.25 s write the same component text
-as the first release did.
+(`component [[...]]`).
 
 ## Sound
 
@@ -171,13 +170,10 @@ buffers charge their note's lanes against the buffer memory limit
 A live instrument (`instrument()` → Script Player `MusicVoice`) prepares
 its pool at the actual sample rate. Two shapes exist:
 
-- **Classic** (`delayPoolSource`): a layout the first release admitted,
-  rings of at most 131,072 doubles per voice at 384 kHz (about 0.34 s in
-  all). One `Buffer` for 64 voice slots, `.voices = 64`, a voice-limit
-  knob of 1–64. Its text is byte for byte the first release's, so every
-  instrument installed before keeps its ID (pinned by hash in
-  `test_delay_pool.cpp`). At most 64 MiB at 384 kHz.
-- **Per voice** (`delayLargePoolSource`): any larger legal layout. One
+- **Shared**: rings of at most 131,072 doubles per voice at 384 kHz (about
+  0.34 s in all). One `Buffer` for 64 voice slots, `.voices = 64`, a
+  voice-limit knob of 1–64. At most 64 MiB at 384 kHz.
+- **Per voice**: any larger legal layout. One
   `ScratchBuffer<double>` per voice slot, as many slots as the instrument's `voices`
   (default 8, at most 64); the script declares `.voices` and a
   voice-limit knob maximum of that count, so it never starts a voice
@@ -209,9 +205,9 @@ both live shapes use the same tap convention, ring lengths and arithmetic
 as Script Player.
 
 A host reset restores every lane to its prepared state (age 0) on the
-audio thread. The classic pool's `Buffer` is also cleared then (its text
-is fixed): up to 64 MiB at 384 kHz. The per-voice pool keeps each slot in
+audio thread. A shared `Buffer` is also cleared then: up to 64 MiB at
+384 kHz. The per-voice pool keeps each slot in
 an internal `ScratchBuffer<double>`, which the reset leaves as it is, so a
-reset writes only the lane table, at most 96 KiB
-(`delayLargePoolResetBytes`), whatever the rate or memory
+reset writes only the lane table, at most 96 KiB, whatever the rate or
+memory
 ([ADR-0155](../decisions/0155-scratch-buffer-reset.md)).

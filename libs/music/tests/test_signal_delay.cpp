@@ -131,7 +131,6 @@ TEST_CASE("signal delay: the generated text is canonical and holds only the maxi
           "};\n");
     // A component that delays by the largest allowed span still fits a voice.
     CHECK(music::detail::checkDelayLayout(delayComponent(2.0).delays).ok());
-    // Texts the first release wrote (maxima up to 0.25) are unchanged.
     CHECK(signalDelayText(0.25).find("delay(signal, seconds, 0.25, feedback)") !=
           std::string::npos);
 }

@@ -86,8 +86,8 @@ Result<fs::path> filename(const std::string& path, bool writing) {
 // the performance, an analysis or the rest of the donor's program. The
 // sandbox and its normal work limits also apply to the initial read.
 Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<bool()>& cancelled,
-                                        const music::Instrument* original, const WordLookup* lookup,
-                                        std::string_view installed) {
+                                        const music::Instrument* original,
+                                        const WordLookup* lookup) {
     const time::TimeMap tempo;
     music::Context context{tempo, {}, 48000, 0, 4, file.seed, {}};
     context.allowInstrumentOnly = true;
@@ -107,13 +107,9 @@ Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<boo
     auto code = music::voiceSource(*program, file.instrument);
     if (!code || (original && *code != file.source))
         return damaged("cannot extract this instrument");
-    // Reproduce an existing script with its own generator. Only a new
-    // instrument uses the current one.
-    if (original) installed = original->source;
     const auto inspect = [&](const music::Program& p) {
-        if (lookup) return music::matchInstrument(p, file.instrument, lookup->script);
-        if (!installed.empty()) return music::regenerateInstrument(p, file.instrument, installed);
-        return music::instrument(p, file.instrument);
+        return lookup ? music::matchInstrument(p, file.instrument, lookup->script)
+                      : music::instrument(p, file.instrument);
     };
     auto voice = inspect(*program);
     if (!voice) return voice.error();
@@ -123,8 +119,8 @@ Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<boo
     }
     if (score.controls.size() != voice->parameters.size())
         return damaged("the file contains settings outside this instrument");
-    // The formatting of older extracts can differ. Only the reachable
-    // graph enters the receiving song, never the caller's unfiltered Lua.
+    // Only the reachable graph enters the receiving song, never the file's
+    // unfiltered Lua.
     if (*code != file.source) {
         auto normalized = music::compile(*code, context, cancelled);
         if (!normalized) return normalized.error();

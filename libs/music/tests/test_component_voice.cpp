@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../src/component.h"
+#include "../src/delay_pool_source.h"
 #include "../src/plan.h"
 
 using namespace supple;
@@ -288,23 +289,21 @@ TEST_CASE("music component: the live script holds only generated names and reset
 }
 
 TEST_CASE(
-    "music component delay: the live pool keeps classic voices and sizes long ones per voice") {
+    "music component delay: short live delays share a buffer and long ones have one per voice") {
     Rig rig;
     const auto live = [&](const std::string& body, const std::string& options = "") {
         return requireValue(music::instrument(
             rig.program("local v = instrument('Echo', (" + body + ") * .3" + options + ")\n")));
     };
-    // Within the first release's bound: one buffer for 64 voices, as before.
-    const auto classic = live("delay(saw(pitch), .1, .3, .25) + delay(saw(pitch), .05, 0, .09)");
-    CHECK(classic.source.find("        Buffer<double> memory;\n") != std::string::npos);
-    CHECK(classic.source.find("Array<ScratchBuffer<double>") == std::string::npos);
-    CHECK(classic.source.find(".voices = 64};") != std::string::npos);
-    CHECK(classic.source.find("\"Voices\", 1, 64, 8)") != std::string::npos);
-    CHECK(classic.source.find(*music::detail::delayPoolSource({0.25, 0.09})) != std::string::npos);
+    const auto small = live("delay(saw(pitch), .1, .3, .25) + delay(saw(pitch), .05, 0, .09)");
+    CHECK(small.source.find("        Buffer<double> memory;\n") != std::string::npos);
+    CHECK(small.source.find("Array<ScratchBuffer<double>") == std::string::npos);
+    CHECK(small.source.find(".voices = 64};") != std::string::npos);
+    CHECK(small.source.find("\"Voices\", 1, 64, 8)") != std::string::npos);
 
-    // Past it: one buffer per voice the instrument plays, and no more voices.
+    // Longer lines, and no more voices than the instrument plays.
     const auto large = live("delay(saw(pitch), .1, .3, 2) + delay(saw(pitch), .5, {max = 1.5})");
-    CHECK(large.source.find(*music::detail::delayLargePoolSource({2.0, 1.5}, 8)) !=
+    CHECK(large.source.find(music::detail::delayPoolSource({2.0, 1.5}, 8)->text) !=
           std::string::npos);
     CHECK(large.source.find(".voices = 8};") != std::string::npos);
     CHECK(large.source.find("\"Voices\", 1, 8, 8)") != std::string::npos);
@@ -725,7 +724,7 @@ TEST_CASE("music component delay: invalid layouts are refused before any memory"
     CHECK(pair.message.find("hold 16.0 s together") != std::string::npos);
     CHECK_FALSE(pair.hint.empty());
     CHECK(music::detail::liveBufferBytes() == 0);
-    // One use fits, and so does the first release's largest pair.
+    // One use fits, and so does a pair within 8 s.
     CHECK(data.program(four + "report('n', #buffer.render(four(saw(220)), 0.1))")
               .score()
               .events.empty());

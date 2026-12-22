@@ -63,8 +63,8 @@ band-limited edge of `saw` and `square`, the ADSR, the ringing mode of
 and `harmonics` are each written once, in `libs/music/src/*.inc`. The
 renderer compiles that text as C++. The generator embeds the same text,
 renaming the variables of the filter and drift statements for each node.
-Each kernel keeps the spacing that generator 1 has always written, so
-existing scripts and their IDs are unchanged, and a test pins them. Two
+Each kernel keeps its spacing, so installed scripts keep their IDs, and
+tests pin them. Two
 differences remain by design. The renderer knows the release frame and
 ramps the ADSR release in frames; the script ramps in seconds since the
 release. They agree to within rounding, and before the release both run
@@ -1380,8 +1380,7 @@ needed. The musician's knob keeps its name. Patch keys stay distinct.
 
 New track and library installations write the separate `voice.lua`
 beside the generated script, with exclusive creation. Its header is
-`-- supple.music-voice/1.0 seed=N` and one LF. The version identifies the
-DSP generator. The remaining Lua fits in 64 KiB. A shared definition
+`-- supple.music-voice/1.0 seed=N` and one LF. The remaining Lua fits in 64 KiB. A shared definition
 may differ in spelling if it reproduces the same script. Installation
 reports `editable` after the rebuild check. If the independent code
 exceeds the source limit or cannot be saved, retain a playable
@@ -1391,19 +1390,11 @@ can share it. The script and source must still agree when the voice is
 read. Rebuild the plug-in in isolation and require identical DSP and ID
 before applying the captured parameters by semantic key.
 
-The plug-in ID and script name are a digest of the exact generated script,
-and `Instrument::generator` names the DSP generator version that wrote it
-(ADR-0153). Generator 1 scripts have no version line; later versions put
-`// Music voice generator N` after the include. Every check of an existing
-script (rebuild, word lookup, an existing `voice.lua`, collection) uses
-`matchInstrument` or `regenerateInstrument`, which regenerate with the
-installed script's own version and still compare byte for byte. A version
-that is unknown, newer or retired fails with `music.generator`; the text
-is never trusted. New installations always use the current generator.
-`Instrument::fingerprint` (`music-voice-1:` and 64 hex digits) names the
-voice itself: its graph in evaluation order, knobs, keyboard, keys, words
-and any baked seed. It survives extraction and is independent of the
-generator, but never replaces the exact match.
+The plug-in ID and script name are a digest of the exact generated script.
+Every check of an existing script (rebuild, word lookup, an existing
+`voice.lua`, collection) writes it again from the voice and compares byte
+for byte; the installed text is never trusted. What each signal writes must
+therefore never change.
 
 For a sampler accept only the matching hash-named WAV in the local
 script's folder. Require ordinary files and verify the digest, float

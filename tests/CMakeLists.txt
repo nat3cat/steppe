@@ -25,10 +25,11 @@ if(SUPPLE_BUILD_TESTS AND SUPPLE_SANITIZE MATCHES "realtime")
   add_test(NAME rtsan-announce-check.cold COMMAND rtsan-announce-check cold)
 endif()
 
-# The large live delay pool's text through Script Player's compiler: a host
-# reset keeps its ScratchBuffer memory and plays as a fresh pool.
+# The text of a voice's own delay buffer through Script Player's compiler: a
+# host reset keeps its ScratchBuffer memory and plays as a fresh pool.
 if(SUPPLE_BUILD_TESTS)
-  add_executable(music-delay-reset.tests music_delay_reset.cpp)
+  add_executable(music-delay-reset.tests music_delay_reset.cpp
+    ${PROJECT_SOURCE_DIR}/libs/music/src/delay_pool_source.cpp)
   target_include_directories(music-delay-reset.tests PRIVATE
     "${PROJECT_SOURCE_DIR}/plugins/suite/compiler/tests"
     "$<TARGET_PROPERTY:music-code,INCLUDE_DIRECTORIES>")
