@@ -7,6 +7,7 @@ lists them; [effects](../docs/specs/effects.md) has their ids and the instrument
 | Folder | Holds |
 |---|---|
 | `plugins/<name>/script/` | the plug-in: DSP, parameters, factory patches, editor |
+| `plugins/common/script/` | parts several stock scripts share: palettes, editor widgets, small DSP |
 | `plugins/<name>/test/` or `tests/` | processor tests in C++, where it needs its own |
 | `plugins/<name>/samples/` | factory audio, embedded as `factory:<name>`, CC0 |
 | `plugins/<name>/Layer.cpp` | an extra CLAP extension, such as Drumlin's note names |
@@ -20,9 +21,10 @@ A build puts one `.clap` for each plug-in, with its licence and notices, in `bui
 
 ## Changing one
 
-1. Copy the script to a scratch folder and give it a temporary `Info.id`. Work on it with `dsp.write`,
-   `dsp.test` and `dsp.preview`, over MCP or with `steppe-sandbox exec '<json>' --workdir <scratch>`.
-2. Copy it back with its own id. Ids, parameter keys and factory sample names are permanent.
+1. Copy the whole script, `build/dev/plugins/stock/stock-<name>/<name>.cpp`, to a scratch folder and give it
+   a temporary `Info.id`. Work on it with `dsp.write`, `dsp.test` and `dsp.preview`, over MCP or with
+   `steppe-sandbox exec '<json>' --workdir <scratch>`.
+2. Carry the change back into `plugins/<name>/script/<name>.cpp`, which keeps its includes and its own id. Ids, parameter keys and factory sample names are permanent.
 3. Build and test it:
 
    ```sh
@@ -37,6 +39,13 @@ For a new one, also add a `stock_plugin(...)` line to `plugins/stock/CMakeLists.
 
 Coppice's and Pollard's samples are rendered from Marram: `tools/factory-samples/render.py`.
 Instruments fitted to recordings follow [fitting](../docs/specs/fitting.md).
+
+## Shared parts
+
+A stock script takes a part with `#include "../../common/script/knee.h"`, once: at the top with the others, or
+after the constants the part says it needs. A part includes nothing itself. C++ reads it as any include. The
+script compiler opens no files, so `stock-catalog` puts the parts in place first and leaves the whole script
+beside the plug-in's other generated files. Scripts outside `plugins/` cannot include them.
 
 ## Editor probes
 

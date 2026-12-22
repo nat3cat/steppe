@@ -7,7 +7,8 @@ stock plugins, DSP scripting suite and shared template).
 
 - `stock/` builds the stock scripts and Script Player together. Each
   `<name>/` contains `script/<name>.cpp` and can also have `test/` or `tests/`,
-  factory audio in `samples/`, or a custom `Layer.cpp`. See [the plugin guide](README.md)
+  factory audio in `samples/`, or a custom `Layer.cpp`. Scripts share code
+  through `common/script/*.h`. See [the plugin guide](README.md)
   for catalogs, shared libraries, processor tests and response measurements.
   Built CLAPs land in `build/<preset>/plugins/clap/`.
 - `template/` holds the standalone framework. `suite/` contains the compiler,

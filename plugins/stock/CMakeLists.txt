@@ -211,11 +211,13 @@ const char* const kVendor = "@PRODUCT_VENDOR@";
     set(folder "${CMAKE_CURRENT_SOURCE_DIR}/../${name}")
     set(notices "${CMAKE_CURRENT_BINARY_DIR}/NOTICES.txt")
     set(script "${folder}/script/${name}.cpp")
+    # Beside the catalog, the script whole: with the text of what it includes.
     set(catalog "${CMAKE_CURRENT_BINARY_DIR}/${target}/Catalog.cpp")
+    set(whole "${CMAKE_CURRENT_BINARY_DIR}/${target}/${name}.cpp")
     set(input "${product_files}/Catalog.cpp.in")
-    add_custom_command(OUTPUT "${catalog}"
+    add_custom_command(OUTPUT "${catalog}" "${whole}"
       COMMAND stock-catalog "${script}" "${input}" "${catalog}" "${artifact}" "${PRODUCT_ID}" "${version}"
-      DEPENDS stock-catalog "${input}" "${script}" VERBATIM)
+      DEPENDS stock-catalog "${input}" "${script}" DEPFILE "${catalog}.d" VERBATIM)
     add_library(${target} OBJECT "${catalog}")
     target_include_directories(${target} PRIVATE "${folder}")
     # Every consumer of the catalog needs its layer, including processor
