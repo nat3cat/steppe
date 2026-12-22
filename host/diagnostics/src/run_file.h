@@ -6,6 +6,7 @@
 // process has its file open: POSIX holds a lock with the descriptor, Windows refuses others
 // the right to delete the file. Both end with the process, however it ends.
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -16,6 +17,9 @@ namespace supple::diagnostics::detail {
 
 // A run's header, in the running build and on this platform.
 diagctx::RunHeader runHeader(const std::string& incident, diagctx::RunRole role);
+
+// The record in a run file's bytes, null when they do not begin with a header.
+std::unique_ptr<diagctx::RunRecord> recordIn(const std::string& bytes);
 
 // A run file this process keeps.
 class OpenRun {
@@ -33,6 +37,8 @@ class OpenRun {
     diagctx::RunFile file() const { return file_; }
     const std::string& incident() const { return incident_; }
     const std::filesystem::path& path() const { return path_; }
+    // What it holds by now, null when it cannot be read.
+    std::unique_ptr<diagctx::RunRecord> record() const;
     // The run ended well: the file goes, and at no moment is it there without a keeper.
     void remove();
 

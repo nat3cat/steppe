@@ -19,6 +19,10 @@ json::Value reportFrom(const diagctx::RunRecord& record);
 // left no crash and that the host did not see die of one was shut down, or went with its host.
 bool endedBadly(const diagctx::RunRecord& record);
 
+// Which death of a bridge this is: the same text for the same plug-ins ending the same way. Of a
+// record that could not be read (null), only the end counts.
+std::string deathKey(const diagctx::RunRecord* record, const diagctx::RunEnd& end);
+
 // The report of a run by a build before 0.8, which left a marker (`text`, JSON) and no record.
 // Null when it is not one.
 json::Value reportFromMarker(const std::string& text);

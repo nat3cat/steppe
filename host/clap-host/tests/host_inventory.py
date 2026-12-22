@@ -139,10 +139,11 @@ def shared():
 
 
 def repeated():
-    # A plug-in that dies again and again says the same each time: three reports are enough.
-    _, bridges, named = run("bridged", 4, 4, 4, 4, 4)
-    assert len(bridges) == 3 and named[:3] == [n for n in named if n != "none"], named
-    assert set(named[:3]) == set(bridges), (named, list(bridges))
+    # A plug-in that dies again and again says the same each time: one report is enough. It does
+    # not keep another death from having its own.
+    _, bridges, named = run("bridged", 4, 4, 4, 4, 6)
+    assert named[1:4] == ["none"] * 3 and set(named[::4]) == set(bridges), (named, list(bridges))
+    assert len(bridges) == 2, named
 
 
 with ThreadPoolExecutor(3) as pool:

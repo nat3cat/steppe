@@ -5,8 +5,10 @@
 // and, with the mode `read`, the reader a later start is: it lists the folder.
 #include <supple/cmd/bus.h>
 
+#include <algorithm>
 #include <atomic>
 #include <csignal>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -19,6 +21,7 @@
 
 #include "supple/base/rt.h"
 #include "supple/diagctx/inventory.h"
+#include "supple/diagctx/record.h"
 #include "supple/diagctx/scope.h"
 #include "supple/diagctx/table.h"
 #include "supple/diagnostics/frontend.h"
@@ -247,8 +250,33 @@ void runPlugins(const std::string& mode) {
     }
 }
 
+// Bridges that die, as their host tells it: of each status given in turn, with a plug-in named by
+// the text before it. Prints whether each leaves a report.
+void endBridges(int argc, char** argv) {
+    for (int i = 3; i + 1 < argc; i += 2) {
+        const auto run = supple::diagnostics::BridgeRun::start();
+        if (!run) std::_Exit(3);
+        dc::PluginRecord plugin{};
+        plugin.ordinal = 1;
+        plugin.kind = dc::InstanceKind::Clap;
+        plugin.origin = dc::InstanceOrigin::Foreign;
+        plugin.mode = dc::InstanceMode::InProcess;
+        plugin.state = dc::InstanceState::Active;
+        const std::string_view name = argv[i];
+        std::copy(name.begin(), name.end(), plugin.text[0]);
+        plugin.length[0] = static_cast<std::uint8_t>(name.size());
+        (void)dc::writeRun(run->file(), offsetof(dc::RunRecord, plugins), &plugin, sizeof(plugin));
+        const auto incident = run->ended(dc::BridgeHow::Signal, std::atoi(argv[i + 1]));
+        std::cout << (incident.empty() ? "none" : "report") << std::endl;
+    }
+}
+
 int body(int argc, char** argv) {
     const std::string mode = argv[2];
+    if (mode == "bridges") {
+        endBridges(argc, argv);
+        return 0;
+    }
     if (mode == "normal") return 7;
     if (mode == "negative-return") return -1;
     if (mode == "exit") std::exit(31);  // not the orderly end: main did not return

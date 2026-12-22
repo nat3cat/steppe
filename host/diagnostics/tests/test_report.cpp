@@ -237,6 +237,37 @@ TEST_CASE("a record of another build is read as far as its header") {
     CHECK_FALSE(other.find("native_fatal_status")->asBool());
 }
 
+TEST_CASE("the same plug-ins ending the same way are one death, and any other is another") {
+    const auto key = [](const diagctx::RunRecord* record, int status = 11,
+                        BridgeHow how = BridgeHow::Signal) {
+        diagctx::RunEnd end{};
+        end.how = how;
+        end.status = status;
+        return deathKey(record, end);
+    };
+    auto first = run(1, RunRole::Bridge), again = run(2, RunRole::Bridge);
+    addPlugin(*first, 1, "Reverb");
+    addPlugin(*first, 2, "Delay");
+    // In another order, with one of them twice, and one that had gone before.
+    addPlugin(*again, 3, "Delay");
+    addPlugin(*again, 5, "Reverb");
+    addPlugin(*again, 6, "Reverb").state = diagctx::InstanceState::Inactive;
+    addPlugin(*again, 7, "Gate").state = diagctx::InstanceState::Destroyed;
+    CHECK(key(first.get()) == key(again.get()));
+    CHECK(key(first.get()) != key(first.get(), 6));
+    CHECK(key(first.get()) != key(first.get(), 11, BridgeHow::Exception));
+    addPlugin(*again, 8, "Gate");
+    CHECK(key(first.get()) != key(again.get()));
+    // Another build of a plug-in is another plug-in.
+    const auto before = key(first.get());
+    first->plugins[1].build = build({0xaa});
+    CHECK(key(first.get()) != before);
+    // Without a record, the end alone.
+    CHECK(key(nullptr) == key(nullptr));
+    CHECK(key(nullptr) != key(nullptr, 6));
+    CHECK(key(nullptr) != before);
+}
+
 TEST_CASE("a crash that was not written whole is none") {
     auto record = run(1);
     auto& crash = crashed(*record);

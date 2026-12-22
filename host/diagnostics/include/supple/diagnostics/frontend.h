@@ -4,6 +4,7 @@
 // A program that leaves a record of itself (ADR-0083): run through runFrontend, it keeps one
 // private file while it lives, writes what it was doing there if it crashes, and removes the
 // file when it ends well. What a run leaves behind is read with reports.h.
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -36,8 +37,8 @@ class BridgeRun {
 
     diagctx::RunFile file() const noexcept;
     // The process is gone, and nobody asked it to. Returns the incident of the report that will
-    // be made of it, empty when it leaves none: its end was orderly, or this run has reported
-    // `kBridgeReportsPerRun` bridges already.
+    // be made of it, empty when it leaves none: its end was orderly, a bridge with the same
+    // plug-ins ended the same way in this run and has a report, or `kBridgeReportsPerRun` have.
     std::string ended(diagctx::BridgeHow how, int status) noexcept;
 
   private:
@@ -45,7 +46,6 @@ class BridgeRun {
     explicit BridgeRun(std::unique_ptr<Kept> kept) noexcept;
     std::unique_ptr<Kept> kept_;
 };
-// A plug-in that dies again and again says the same each time.
-inline constexpr int kBridgeReportsPerRun = 3;
+inline constexpr std::size_t kBridgeReportsPerRun = 3;
 
 }  // namespace supple::diagnostics

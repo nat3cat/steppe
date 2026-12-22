@@ -97,8 +97,8 @@ describes its plug-ins and its crash there. How the process ended is for the hos
 - A bridge that is shut down, or that the host kills because it hangs, leaves nothing. The host waits two
   seconds before it kills a bridge that missed its deadline, so one that is just describing a crash can
   finish.
-- After three reports in one run a bridge's death leaves no more: a plug-in that fails again and again says
-  the same each time.
+- A bridge that dies like an earlier one of the same run, with the same plug-ins and the same status, leaves
+  no report: it would say the same. A run leaves at most three reports of bridges.
 
 A bridge's report is never a restart notice, and never one of the reports that make a plug-in a suspect. Such
 a report is the plug-in process's own account, which the plug-in could have written to, so it is shown as a

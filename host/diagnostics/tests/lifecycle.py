@@ -171,6 +171,18 @@ if windows and not sanitized:
             report = report_of(mode)
             assert report["cause"] == 2 and report["terminal_context"], report
 
+with check("a run reports three deaths of bridges, and none twice"):
+    deaths = [("Verb", 11), ("Verb", 11), ("Verb", 11), ("Verb", 11),  # one that dies every time
+              ("Gate", 6), ("Verb", 6), ("Gate", 6),
+              ("Echo", 11)]  # past the limit
+    ended = run("bridges", *(str(word) for death in deaths for word in death))
+    assert ended.returncode == 0, ended
+    assert ended.stdout.split() == [b"report", b"none", b"none", b"none", b"report", b"report",
+                                    b"none", b"none"], ended.stdout
+    _, texts = read("bridges")
+    said = sorted((r["plugins"][0]["name"], r["code"]) for r in map(json.loads, texts))
+    assert said == [("Gate", 6), ("Verb", 6), ("Verb", 11)], said
+
 with check("a run that is alive is not reported, and one that is killed is"):
     alive = subprocess.Popen([binary, str(folder("alive")), "echo",
                               'argument with spaces " and slash\\'], stdin=subprocess.PIPE,

@@ -2,11 +2,13 @@
 // Copyright (c) 2026 Supple Audio
 #include "run_file.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 #include "diagnostics_build.h"
@@ -68,7 +70,40 @@ int descriptor(RunFile file) { return static_cast<int>(file); }
 void closeFile(RunFile file) { ::close(descriptor(file)); }
 #endif
 
+// The first `size` bytes, empty when they cannot be read.
+std::string readStart(RunFile file, std::uintmax_t size) {
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    std::size_t at = 0;
+    while (at < bytes.size()) {
+#if defined(_WIN32)
+        OVERLAPPED where{};
+        where.Offset = static_cast<DWORD>(at);
+        DWORD n = 0;
+        if (!ReadFile(handle(file), bytes.data() + at, static_cast<DWORD>(bytes.size() - at), &n,
+                      &where) ||
+            n == 0)
+            return {};
+#else
+        const auto n =
+            ::pread(descriptor(file), bytes.data() + at, bytes.size() - at, static_cast<off_t>(at));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return {};
+#endif
+        at += static_cast<std::size_t>(n);
+    }
+    return bytes;
+}
+
 }  // namespace
+
+std::unique_ptr<diagctx::RunRecord> recordIn(const std::string& bytes) {
+    auto record = std::make_unique<diagctx::RunRecord>();
+    if (bytes.size() < sizeof(record->header)) return nullptr;
+    std::memcpy(record.get(), bytes.data(), std::min(bytes.size(), sizeof(*record)));
+    if (std::memcmp(record->header.magic, diagctx::kRunMagic, sizeof(record->header.magic)) != 0)
+        return nullptr;
+    return record;
+}
 
 RunHeader runHeader(const std::string& incident, diagctx::RunRole role) {
     RunHeader header{};
@@ -143,6 +178,13 @@ OpenRun::~OpenRun() {
     if (file_ != kNoFile) closeFile(file_);
 }
 
+std::unique_ptr<diagctx::RunRecord> OpenRun::record() const {
+    std::error_code ec;
+    const auto size = fs::file_size(path_, ec);
+    if (ec) return nullptr;
+    return recordIn(readStart(file_, std::min<std::uintmax_t>(size, sizeof(diagctx::RunRecord))));
+}
+
 void OpenRun::remove() {
     if (file_ == kNoFile) return;
 #if defined(_WIN32)
@@ -200,27 +242,7 @@ std::string EndedRun::read() const {
     // ownedFile bounded its size, and nobody writes to it now.
     std::error_code ec;
     const auto size = fs::file_size(path_, ec);
-    if (ec) return {};
-    std::string bytes(static_cast<std::size_t>(size), '\0');
-    std::size_t at = 0;
-    while (at < bytes.size()) {
-#if defined(_WIN32)
-        OVERLAPPED where{};
-        where.Offset = static_cast<DWORD>(at);
-        DWORD n = 0;
-        if (!ReadFile(handle(file_), bytes.data() + at, static_cast<DWORD>(bytes.size() - at), &n,
-                      &where) ||
-            n == 0)
-            return {};
-#else
-        const auto n = ::pread(descriptor(file_), bytes.data() + at, bytes.size() - at,
-                               static_cast<off_t>(at));
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return {};
-#endif
-        at += static_cast<std::size_t>(n);
-    }
-    return bytes;
+    return ec ? std::string() : readStart(file_, size);
 }
 
 bool EndedRun::remove() {

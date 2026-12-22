@@ -340,6 +340,25 @@ bool endedBadly(const RunRecord& record) {
     return record.header.role != RunRole::Bridge || crashOf(record) || died(endOf(record));
 }
 
+std::string deathKey(const RunRecord* record, const RunEnd& end) {
+    std::vector<std::string> alive;
+    if (record)
+        for (const auto* plugin : pluginsOf(*record)) {
+            if (!isAlive(*plugin)) continue;
+            std::string text = hex(plugin->build);
+            for (std::size_t i = 0; i < kTextFields; ++i)
+                text += '\x1f' + std::string(plugin->text[i],
+                                             std::min<std::size_t>(plugin->length[i], kMaxText));
+            alive.push_back(std::move(text));
+        }
+    std::sort(alive.begin(), alive.end());
+    alive.erase(std::unique(alive.begin(), alive.end()), alive.end());
+    std::string key =
+        std::to_string(static_cast<unsigned>(end.how)) + ':' + std::to_string(end.status);
+    for (const auto& plugin : alive) key += '\x1e' + plugin;
+    return key;
+}
+
 json::Value reportFrom(const RunRecord& record) {
     const RunHeader& header = record.header;
     const std::string platform = fixedText(header.platform);

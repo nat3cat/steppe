@@ -41,16 +41,6 @@ std::string incidentOf(const fs::path& path) {
     return isIncident(text) ? text : std::string();
 }
 
-// The record in a run file's bytes, null when they do not begin with a header.
-std::unique_ptr<diagctx::RunRecord> recordIn(const std::string& bytes) {
-    auto record = std::make_unique<diagctx::RunRecord>();
-    if (bytes.size() < sizeof(record->header)) return nullptr;
-    std::memcpy(record.get(), bytes.data(), std::min(bytes.size(), sizeof(*record)));
-    if (std::memcmp(record->header.magic, diagctx::kRunMagic, sizeof(record->header.magic)) != 0)
-        return nullptr;
-    return record;
-}
-
 // Makes the report of an ended run and removes its file. False: none could be made, and the
 // file stays.
 bool finish(const fs::path& root, const std::string& incident, EndedRun& run) {

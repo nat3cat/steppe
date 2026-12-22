@@ -2,13 +2,16 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/diagnostics/frontend.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <optional>
 #include <utility>
+#include <vector>
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -23,6 +26,7 @@
 #endif
 
 #include "private_files.h"
+#include "report.h"
 #include "run_file.h"
 #include "storage.h"
 #include "supple/diagctx/crash.h"
@@ -39,7 +43,8 @@ struct OwnRun {
     std::filesystem::path directory;
     std::optional<OpenRun> run;
     std::atomic<bool> mainReturned{false};
-    std::atomic<int> bridgesReported{0};
+    std::mutex deathsMutex;
+    std::vector<std::string> deaths;  // the bridges' that left a report (deathKey)
 };
 // Never destroyed: the record is kept until the process is gone.
 OwnRun& ownRun() {
@@ -90,6 +95,17 @@ void endOwnRun() {
     if (!own.mainReturned.load(std::memory_order_acquire) || !own.run) return;
     diagctx::setRunFile(-1);
     own.run->remove();
+}
+
+// Whether a bridge's death leaves a report: not when one like it did, nor past the limit.
+bool firstDeath(std::string key) {
+    auto& own = ownRun();
+    const std::scoped_lock lock(own.deathsMutex);
+    if (own.deaths.size() >= kBridgeReportsPerRun ||
+        std::find(own.deaths.begin(), own.deaths.end(), key) != own.deaths.end())
+        return false;
+    own.deaths.push_back(std::move(key));
+    return true;
 }
 
 diagctx::RunRole runRole(Role role) {
@@ -152,13 +168,13 @@ std::string BridgeRun::ended(diagctx::BridgeHow how, int status) noexcept {
     try {
         const auto kept = std::move(kept_);
         const bool died = how == diagctx::BridgeHow::Signal || how == diagctx::BridgeHow::Exception;
-        if (!died || ownRun().bridgesReported.fetch_add(1) >= kBridgeReportsPerRun) {
-            kept->run.remove();
-            return {};
-        }
         diagctx::RunEnd end{};
         end.how = how;
         end.status = status;
+        if (!died || !firstDeath(deathKey(kept->run.record().get(), end))) {
+            kept->run.remove();
+            return {};
+        }
         (void)diagctx::writeRun(kept->run.file(), offsetof(diagctx::RunRecord, ended), &end,
                                 sizeof(end));
         return kept->run.incident();
