@@ -5,6 +5,8 @@
 
 #include <array>
 #include <barrier>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -70,8 +72,8 @@ TEST_CASE("a report is dated when its run last wrote, whenever it is made") {
     const auto written = fs::last_write_time(file(root, 1, ".run"));
     REQUIRE(opened(root).reports.size() == 1);
     // To the grain of the file system's clock.
-    CHECK(fs::last_write_time(file(root, 1)) - written < 1s);
-    CHECK(written - fs::last_write_time(file(root, 1)) < 1s);
+    const std::chrono::duration<double> apart = fs::last_write_time(file(root, 1)) - written;
+    CHECK(std::abs(apart.count()) < 1.0);
 }
 
 TEST_CASE("a bridge's run leaves a report only if the bridge died") {

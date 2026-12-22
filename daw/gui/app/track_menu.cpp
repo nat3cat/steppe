@@ -446,7 +446,7 @@ void TrackMenu::openTimebase(const model::Id& track, const ui::Rect& anchor) con
           {"Follow the beat (start only)", model::TrackTimebase::BeatsPosition, "beats_position"}})
         items.push_back(
             {.label = label,
-             .run = [this, track, name = std::string(name)] { set(track, "timebase", name); },
+             .run = [this, track, base = std::string(name)] { set(track, "timebase", base); },
              .checked = tr->timebase == value});
     show("track.timebase." + track.str(), std::move(items), anchor);
 }

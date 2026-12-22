@@ -763,8 +763,8 @@ void RenderDialog::buildProcessing(ui::Node& body) {
     for (const auto& [id, edge, label] : {std::tuple{"render.trim.start", "start", "Trim start"},
                                           std::tuple{"render.trim.end2", "end", "Trim end"}})
         row.emplace<ui::Checkbox>(id, label, json::flag(trim, edge)).onToggle =
-            [this, edge = std::string(edge)](bool v) {
-                settings_.set("trim", edge, v);
+            [this, side = std::string(edge)](bool v) {
+                settings_.set("trim", side, v);
                 edited(true);
             };
     renderCaption(row, "render.threshold.label", "below (dBFS)", 70);
@@ -841,8 +841,8 @@ void RenderDialog::buildMetadata(ui::Node& body) {
         flags
             .emplace<ui::Checkbox>("render.meta." + std::string(key), label,
                                    json::flag(metadata, key))
-            .onToggle = [this, key = std::string(key)](bool on) {
-            settings_.set("metadata", key, on ? json::Value(true) : json::Value());
+            .onToggle = [this, tag = std::string(key)](bool on) {
+            settings_.set("metadata", tag, on ? json::Value(true) : json::Value());
             edited();
         };
 }

@@ -203,7 +203,8 @@ std::size_t ParamPanel::semanticRows(ui::Node& parent, const json::Value& params
 }
 
 void ParamPanel::semanticRow(ui::Node& parent, const Param& param) {
-    const auto& [key, name] = std::tie(param.key, param.name);
+    const std::string& key = param.key;
+    const std::string& name = param.name;
     const params::ParamSpec& spec = param.described->spec;
     auto& row = parent.emplace<ParamRow>("fx.param.row." + key,
                                          [this, param](ui::Point at) { openMenu(param, at); });
@@ -219,7 +220,7 @@ void ParamPanel::semanticRow(ui::Node& parent, const Param& param) {
         const bool on = param.value >= 0.5;
         auto& button = control.emplace<ui::Button>(
             "fx.param." + key, on ? "on" : "off",
-            [this, key = key, on] { setValue(key, json::Value(on ? 0.0 : 1.0)); });
+            [this, key, on] { setValue(key, json::Value(on ? 0.0 : 1.0)); });
         button.enabled = param.writable;
         button.layout.width = ui::SizeRule::fixed(180);
     } else if (spec.type == params::Type::Enum) {
@@ -228,7 +229,7 @@ void ParamPanel::semanticRow(ui::Node& parent, const Param& param) {
             choices.push_back({std::to_string(choices.size()), std::string(c.label)});
         auto& list = control.emplace<ui::Dropdown>("fx.param." + key, std::move(choices),
                                                    std::to_string(std::lround(param.value)));
-        list.onChange = [this, key = key](const std::string& index) {
+        list.onChange = [this, key](const std::string& index) {
             setValue(key, json::Value(static_cast<double>(std::stoi(index))));
         };
         list.enabled = param.writable;
@@ -243,7 +244,7 @@ void ParamPanel::semanticRow(ui::Node& parent, const Param& param) {
                                                      params::fromNormalized(described->spec, at));
                     },
                 .show =
-                    [this, key = key, described = param.described](double value) {
+                    [this, key, described = param.described](double value) {
                         if (auto* text =
                                 dynamic_cast<ui::TextField*>(root_.find("fx.param.text." + key)))
                             text->setText(params::format(described->spec, value));
@@ -255,15 +256,13 @@ void ParamPanel::semanticRow(ui::Node& parent, const Param& param) {
         row.emplace<ui::TextField>("fx.param.text." + key, params::format(spec, param.value));
     field.layout.width = ui::SizeRule::fixed(120);
     field.enabled = param.writable;
-    field.onSubmit = [this, key = key](const std::string& text) {
-        setValue(key, json::Value(text));
-    };
+    field.onSubmit = [this, key](const std::string& text) { setValue(key, json::Value(text)); };
     if (!param.writable) return;
     learnButton(row, "fx.param.learn." + key, param);
     if (spec.type != params::Type::Enum) {
         auto& lane = row.emplace<ui::Button>(
             "fx.param.automate." + key, "env",
-            [this, key = key, value = param.value] { showLane(key, true, value); });
+            [this, key, value = param.value] { showLane(key, true, value); });
         lane.layout.width = ui::SizeRule::fixed(34);
         lane.symbol(ui::Icon::Automation);
         lane.hint.name = "Show automation lane";
@@ -350,13 +349,13 @@ void ParamPanel::showLane(const std::string& key, bool shown, double value) {
 
 void ParamPanel::openMenu(const Param& param, ui::Point at) {
     const model::Session s = app_.head();
-    const auto& [key, name] = std::tie(param.key, param.name);
+    const std::string& key = param.key;
+    const std::string& name = param.name;
     const model::EnvTarget target{fx_, key};
     const ui::Rect anchor{at.x, at.y, 1, 1};
     std::vector<ui::MenuItem> items;
     if (param.writable && openLearn)
-        items.push_back({"MIDI learn: " + name + "…", "",
-                         [this, key = key, name = name] { learn(key, name); }});
+        items.push_back({"MIDI learn: " + name + "…", "", [this, key, name] { learn(key, name); }});
     // The track that applies the effect: the one whose chain or input chain
     // holds it, or for a take's FX the track of the take's item or clip
     // (ADR-0096). A follower cannot hear it, and its freeze holds it.
@@ -372,7 +371,7 @@ void ParamPanel::openMenu(const Param& param, ui::Point at) {
         const bool shown = laneShown(s, target);
         items.push_back(
             {(shown ? "Hide lane: " : "Show lane: ") + name, "",
-             [this, key = key, shown, value = param.value] { showLane(key, !shown, value); }});
+             [this, key, shown, value = param.value] { showLane(key, !shown, value); }});
     }
     root_.openMenu("fx.param.menu", std::move(items), anchor);
 }

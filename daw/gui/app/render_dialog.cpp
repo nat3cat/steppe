@@ -507,11 +507,11 @@ void RenderDialog::openExisting(const std::vector<std::string>& existing) {
     for (const auto& [id, label, ifExists] :
          {std::tuple{"render.exists.skip", one ? "Skip file" : "Skip files", "skip"},
           std::tuple{"render.exists.overwrite", "Overwrite", "overwrite"}})
-        buttons.emplace<ui::Button>(id, label, [this, ifExists = std::string(ifExists)] {
+        buttons.emplace<ui::Button>(id, label, [this, choice = std::string(ifExists)] {
             root_.closePopup();
             if (!ready()) return;
             json::Value args = renderArguments();
-            args["if_exists"] = ifExists;
+            args["if_exists"] = choice;
             start(command(), std::move(args));
         });
     root_.openPopup(std::move(panel), {}, ui::Placement::Center);

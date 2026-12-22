@@ -258,8 +258,8 @@ void registerTransportCommands(cmd::Registry& registry) {
                          R"(, "seconds": "<any>", "beat": "<any>", "sample": "<any>",)"
                          R"( "loop": "<any>", "punch": "<any>", "counting_in": false})"),
                        rec ? "engine_armed" : "engine_running"}};
-        c.run = [perform = perform](const NoArgs&, Context& ctx) -> Result<TransportInfo> {
-            return (app(ctx).transport().*perform)();
+        c.run = [call = perform](const NoArgs&, Context& ctx) -> Result<TransportInfo> {
+            return (app(ctx).transport().*call)();
         };
         addChecked(registry, std::move(c));
     }
