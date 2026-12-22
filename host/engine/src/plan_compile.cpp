@@ -16,47 +16,10 @@
 
 #include "hardware_midi.h"
 #include "rack_runtime.h"
-#include "supple/model/follow.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
-#include "supple/model/source_mapping.h"
 
 namespace supple::engine::detail {
-
-host::Event controlEvent(const midi::Control& c) {
-    host::Event ev;
-    ev.kind = host::Event::Kind::Midi;
-    const auto ch = static_cast<std::uint8_t>(c.channel & 0x0f);
-    const auto b7 = [](std::int32_t v) { return static_cast<std::uint8_t>(std::clamp(v, 0, 127)); };
-    switch (c.kind) {
-        case midi::ControlKind::CC:
-            ev.midi[0] = static_cast<std::uint8_t>(0xb0 | ch);
-            ev.midi[1] = b7(c.number);
-            ev.midi[2] = b7(c.value);
-            break;
-        case midi::ControlKind::ProgramChange:
-            ev.midi[0] = static_cast<std::uint8_t>(0xc0 | ch);
-            ev.midi[1] = b7(c.value);
-            break;
-        case midi::ControlKind::ChannelPressure:
-            ev.midi[0] = static_cast<std::uint8_t>(0xd0 | ch);
-            ev.midi[1] = b7(c.value);
-            break;
-        case midi::ControlKind::PolyPressure:
-            ev.midi[0] = static_cast<std::uint8_t>(0xa0 | ch);
-            ev.midi[1] = b7(c.number);
-            ev.midi[2] = b7(c.value);
-            break;
-        case midi::ControlKind::PitchBend: {
-            const std::int32_t v = std::clamp(c.value, -8192, 8191) + 8192;
-            ev.midi[0] = static_cast<std::uint8_t>(0xe0 | ch);
-            ev.midi[1] = static_cast<std::uint8_t>(v & 0x7f);
-            ev.midi[2] = static_cast<std::uint8_t>((v >> 7) & 0x7f);
-            break;
-        }
-    }
-    return ev;
-}
 
 namespace {
 // A strip's pan controls (ADR-0066); a master's pan is a balance.
@@ -76,120 +39,6 @@ SessionIndex::SessionIndex(const Session& s) {
 std::span<const Id> SessionIndex::on(const std::map<Id, std::vector<Id>>& lists, Id track) {
     const auto it = lists.find(track);
     return it == lists.end() ? std::span<const Id>{} : it->second;
-}
-
-std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
-                                   double rate) {
-    std::vector<std::pair<int, TimedEvent>> items;  // rank (0 off, 1 ctl, 2 on), event
-    const time::TimeMap& tm = *s.timeMap;
-    const std::int64_t origin = time::samplesAt(startSeconds, rate);
-    std::int32_t noteId = 0;
-    for (const Id id : from) {
-        const model::Item& it = *s.items.find(id);
-        if (it.mute || !it.activeTake) continue;
-        const model::Take* take = s.takes.find(*it.activeTake);
-        if (!take || !take->source || take->source->kind != Kind::Midi) continue;
-        const model::MidiSource* src = s.midi.find(*take->source);
-        if (!src) continue;
-        const midi::Sequence& seq = src->sequence;
-        const model::ItemSpan span = model::itemSpan(s, it);
-        const double startBeat = span.startBeat, endSec = span.endSec;
-        const double rateScale = take->playrate > 0 ? take->playrate : 1.0;
-        const double loopBeats = seq.ppq > 0 ? static_cast<double>(seq.length) / seq.ppq : 0.0;
-        const bool looping = it.loop && loopBeats > 0;
-        const model::SourceBeatMapping mapping{take->startOffset, rateScale, loopBeats};
-        const double sourceOffset = mapping.sourceOffset(looping);
-        // A following take (ADR-0098): each note-on sounds as
-        // model::soundingKey says at the place of its start, which
-        // model::notePlace gives from its unwrapped source beat, as
-        // model::soundingNotes walks the same passes; its note-off ends that
-        // key.
-        const bool follows = take->follow != model::ClipFollow::None;
-        const double wholeCycles = take->startOffset - sourceOffset;
-        auto toSample = [&](double contentBeat, double pass) -> std::optional<std::int64_t> {
-            const double itemBeat = mapping.itemBeat(contentBeat, pass, looping);
-            if (itemBeat < 0) return std::nullopt;
-            const double sec = tm.secondsAt(startBeat + itemBeat);
-            return time::samplesAt(std::min(sec, endSec), rate) - origin;
-        };
-        const std::int64_t endSample = time::samplesAt(endSec, rate) - origin;
-        const int reps =
-            looping
-                ? 1 + static_cast<int>(std::floor(
-                          ((tm.beatAt(endSec) - startBeat) * rateScale + sourceOffset) / loopBeats))
-                : 1;
-        // Include the previous cycle so a note-off that spans the source
-        // boundary can end the voice retriggered at the item's start.
-        for (int k = looping ? -1 : 0; k < reps; ++k) {
-            const double offset = k * loopBeats;
-            for (const midi::Note& n : seq.notes) {
-                if (looping && n.start >= seq.length) continue;
-                const double b0 = static_cast<double>(n.start) / seq.ppq;
-                auto on = toSample(b0, k);
-                // A take can start in the middle of a note (for example after
-                // item.split). Retrigger the held note at the item's boundary.
-                if (!on) {
-                    if (static_cast<double>(n.start + n.length) / seq.ppq + offset <= sourceOffset)
-                        continue;
-                    on = time::samplesAt(tm.secondsAt(startBeat), rate) - origin;
-                }
-                if (*on >= endSample) continue;
-                auto off = toSample(static_cast<double>(n.start + n.length) / seq.ppq, k);
-                const std::int64_t offS = std::max(*on + 1, off ? *off : *on + 1);
-                TimedEvent a;
-                a.sample = *on;
-                a.origin = {id.n,
-                            it.activeTake->n,
-                            take->source->n,
-                            n.start,
-                            k,
-                            false,
-                            static_cast<std::int16_t>(n.pitch)};
-                a.turned = !n.turns.empty();
-                a.sourceRow = static_cast<std::uint32_t>(&n - seq.notes.data()) + 1;
-                a.event.kind = host::Event::Kind::NoteOn;
-                a.event.channel = n.channel;
-                a.event.key = n.pitch;
-                if (follows) {
-                    const model::NotePlace place = model::notePlace(
-                        *take, startBeat, b0 + static_cast<double>(k) * loopBeats + wholeCycles);
-                    a.event.key = static_cast<std::int16_t>(
-                        model::soundingKey(take->context, take->follow, *s.contextView,
-                                           place.contextBeat, place.songBeat, n.channel, n.pitch)
-                            .pitch);
-                    a.origin.followed = true;
-                }
-                a.event.noteId = noteId;
-                a.event.velocity = n.velocity / 127.0;
-                items.push_back({2, a});
-                TimedEvent b = a;
-                b.sourceRow = 0;
-                b.turned = false;
-                b.sample = offS;
-                b.event.kind = host::Event::Kind::NoteOff;
-                b.event.velocity = n.offVelocity / 127.0;
-                items.push_back({0, b});
-                ++noteId;
-            }
-            for (const midi::Control& c : seq.controls) {
-                auto at = toSample(static_cast<double>(c.tick) / seq.ppq, k);
-                if (!at || *at >= endSample) continue;
-                TimedEvent ev;
-                ev.sample = *at;
-                ev.event = controlEvent(c);
-                items.push_back({1, ev});
-            }
-        }
-    }
-    std::stable_sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
-        if (a.second.sample != b.second.sample) return a.second.sample < b.second.sample;
-        return a.first < b.first;
-    });
-    std::vector<TimedEvent> out;
-    out.reserve(items.size());
-    for (auto& [rank, ev] : items)
-        if (ev.sample >= 0) out.push_back(ev);  // no chasing of notes before the start (yet)
-    return out;
 }
 
 namespace {
@@ -242,11 +91,6 @@ Result<std::vector<Id>> topoOrder(const Session& s) {
 }
 
 }  // namespace
-
-std::vector<TimedEvent> compileTrackEvents(const Session& s, Id track, double startSeconds,
-                                           double rate) {
-    return itemEvents(s, SessionIndex(s).items(track), startSeconds, rate);
-}
 
 namespace {
 // A stage for `fxId`, with its instance unless it is offline or missing.

@@ -36,6 +36,10 @@ class SessionIndex {
 std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
                                    double rate);
 
+// The plan's events, and for each of them who plays it and where it comes from.
+void prepareEvents(Plan& p, const Session& s, const SessionIndex& index);
+void prepareNoteSources(Plan& p, const Session& s);
+
 // Assign fresh ids, pair note-offs and deliver per-note changes to the
 // assigned voices. The source ids stay parallel to the expanded block.
 void prepareNoteIds(Stage& st) SUPPLE_RT;

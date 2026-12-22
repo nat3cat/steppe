@@ -4286,8 +4286,9 @@ harness. See the tooling README for schemas, limits and invocation details.
 
 - **Code layout:** `host/engine/src/plan.h` is the shared compiled plan; its
   parts are in `plan_*.h` by subject. `plan_compile.cpp` compiles a session on
-  the main thread, `plan_prepare.cpp` activates it (latency, buffers, events)
-  and `plan_modulation.cpp` binds its modulation; `plan_process.cpp` runs a
+  the main thread, `plan_prepare.cpp` activates it (latency, buffers),
+  `plan_notes.cpp` compiles and binds its notes and `plan_modulation.cpp` its
+  modulation; `plan_process.cpp` runs a
   block on the audio thread, with its stages in `plan_stage.cpp`, notes in
   `plan_events.cpp`, takes in `plan_takes.cpp` and launched clips in
   `clip_player*.cpp`; `plan.cpp` locates, carries state into a new plan and

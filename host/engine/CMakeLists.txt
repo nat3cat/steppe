@@ -163,6 +163,7 @@ supple_add_library(engine
     src/plan_compile.cpp
     src/plan_events.cpp
     src/plan_modulation.cpp
+    src/plan_notes.cpp
     src/plan_prepare.cpp
     src/plan_process.cpp
     src/plan_stage.cpp
