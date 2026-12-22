@@ -23,14 +23,15 @@ class SelectionEdit {
     // A track.set from a strip ({track, field: value}); `gesture` names a drag
     // (empty: a single edit). A drag's level and pan are relative to where each
     // track was when it began; a single edit sets the same value everywhere.
+    // An input chosen for several tracks that took the place of rack Outs is
+    // said in the status line.
     Result<json::Value> set(json::Value args, const std::string& gesture);
-    // A successful multi-selection input choice that replaced rack Outs.
-    const std::string& inputReplacement() const { return inputReplacement_; }
+    // The same, with a refusal said there too.
+    void run(json::Value args, const std::string& gesture = {});
 
   private:
     UiCommands& commands_;
     const views::Selection& selection_;
-    std::string inputReplacement_;
     std::string gesture_;                        // the drag start_ belongs to
     std::map<std::string, model::Track> start_;  // controls at gesture start
 };

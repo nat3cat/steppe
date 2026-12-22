@@ -25,7 +25,6 @@ const model::Track* trackOf(const model::Session& s, const std::string& text) {
 }  // namespace
 
 Result<json::Value> SelectionEdit::set(json::Value args, const std::string& gesture) {
-    inputReplacement_.clear();
     const auto origin = cmd::Origin::gui("gui", gesture);
     if (const auto* bypass = args.find("bypass_groups"); bypass && bypass->asBool())
         return commands_.tryRun("track.set", std::move(args), origin);
@@ -141,8 +140,13 @@ Result<json::Value> SelectionEdit::set(json::Value args, const std::string& gest
     else
         SUPPLE_TRY(commands_.tryTransact("Edit " + std::to_string(edits.size()) + " tracks", apply,
                                          origin));
-    if (!replaced.empty()) inputReplacement_ = "Replaced rack inputs on " + replaced;
+    if (!replaced.empty()) commands_.notices().say("Replaced rack inputs on " + replaced);
     return last;
+}
+
+void SelectionEdit::run(json::Value args, const std::string& gesture) {
+    if (const auto done = set(std::move(args), gesture); !done)
+        commands_.notices().error(done.error());
 }
 
 }  // namespace supple::gui

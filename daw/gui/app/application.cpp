@@ -536,16 +536,16 @@ void Application::joinMixer() {
         const auto row = layout.indexOf(id);
         return row ? layout.rows()[*row].number : 0;
     };
-    mixer.inputText = [this](const model::Id& track) { return shell.inputLabel(track); };
-    mixer.outputText = [this](const model::Id& track) { return shell.outputLabel(track); };
+    mixer.inputText = [this](const model::Id& track) { return shell.menus().inputLabel(track); };
+    mixer.outputText = [this](const model::Id& track) { return shell.menus().outputLabel(track); };
     mixer.pickInput = [this](const model::Id& track, const ui::Rect& anchor) {
-        shell.openInputMenu(track, anchor);
+        shell.menus().openInputs(track, anchor);
     };
     mixer.pickOutput = [this](const model::Id& track, const ui::Rect& anchor) {
-        shell.openOutputMenu(track, anchor);
+        shell.menus().openOutputs(track, anchor);
     };
     mixer.envelopes = [this](const model::Id& id, const ui::Rect& anchor) {
-        shell.openEnvelopeMenu(id, anchor);
+        shell.menus().openEnvelopes(id, anchor);
     };
     mixer.openRack = [this](const model::Id& rack) { racks.open(rack); };
 }

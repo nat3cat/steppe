@@ -442,7 +442,7 @@ only what the DAW needs, designed for virtualized, data-heavy views.
   rack removals, each gesture noted once (`views::collectWarnings`); and the
   routes a recording's copy drops (an overdub at record stop is never
   refused at the limit: its `record.warning` events, worded from their
-  code, path and reason in `Shell::engineEvents`, once per batch, never their
+  code, path and reason in `gui::recordingNote`, once per batch, never their
   text). The
   route commands (`modulate`, `modulation.*`) keep their own words. A test walks the registry: every code among
   `modulation.limit`, `modulation.cycle` and `item.heal_fx` that a command
@@ -684,7 +684,7 @@ refused. Every command a window runs goes through `UiCommands`, which says a
 refusal once, named after what was asked for ("Tempo: …") and in the GUI's
 words, with its code, path and hint on stderr. A settings file that cannot be
 saved says so there too. The message stays until the next one, for at most 8
-seconds (`Shell::kNoteLife`), and goes at once when another project is opened
+seconds (`StatusNote::kLife`), and goes at once when another project is opened
 or made (a note said while it opens, such as a safe-load's, stays).
 While the pointer rests on a control that has a name (§2, Names), the name
 takes the note's place: "7 tracks  version 12 · Mute", and with the keys
@@ -5188,8 +5188,8 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   sends as a `record.warning` event, ADR-0103) goes on the status line,
   whatever ended the recording: a key or button, an agent, a MIDI controller
   or the engine halting. The app hands each batch of engine events to
-  `Shell::engineEvents`, which joins the messages of its `record.warning`
-  events, each once, by "; " (`Shell::statusNote`). A `record.error` in the
+  `gui::recordingNote`, which joins the messages of its `record.warning`
+  events, each once, by "; " (`StatusNote`). A `record.error` in the
   same batch comes first ("Recording failed: …"), and the warnings follow it
   after "; ": they never replace it. While audio is being prepared the line
   says so first, then the note.

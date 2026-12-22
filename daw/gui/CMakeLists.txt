@@ -152,6 +152,7 @@ add_library(gui-app STATIC
   app/history_panel.cpp
   app/inspector.cpp
   app/launch_capture.cpp
+  app/launch_views.cpp
   app/learn_dialog.cpp
   app/midi_editor.cpp
   app/midi_editor_bar_strip.cpp
@@ -226,7 +227,9 @@ add_library(gui-app STATIC
   app/shell.cpp
   app/side_browser.cpp
   app/side_panel.cpp
+  app/status_line.cpp
   app/strip_learn.cpp
+  app/strip_menus.cpp
   app/sync_dialog.cpp
   app/take_follow.cpp
   app/templates.cpp

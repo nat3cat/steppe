@@ -30,7 +30,7 @@
 #include "clip_clipboard.h"
 #include "edit_runner.h"
 #include "launch_capture.h"
-#include "shell.h"
+#include "launch_views.h"
 #include "supple/audio/audio_file.h"
 #include "supple/gui/png.h"
 #include "supple/gui/window.h"

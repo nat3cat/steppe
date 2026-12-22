@@ -45,7 +45,7 @@ TEST_CASE("recording writer errors stay visible while healthy targets continue")
     auto payload = json::Value::object({{"file", "media/rec/Vocal-1.wav"},
                                         {"error", "file.write: short write"},
                                         {"message", "short write"}});
-    shell.recordingError(payload);
+    shell.engineEvents({{"record.error", payload}});
     shell.sync();
     a.root->frame(false);
     const auto* status = a.root->find("status");
@@ -83,14 +83,14 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
                         {"record.warning", warning("record.take_beyond_item", "past the end")},
                         {"session.changed", json::Value::object()},
                         {"record.warning", warning("record.stack_skipped", "a new item")}});
-    CHECK(shell.statusNote() == "a new item; past the end");
+    CHECK(shell.note.text() == "a new item; past the end");
     CHECK(status().find(" · a new item; past the end") != std::string::npos);
     // A recording error in the same batch comes first; the warnings follow, never replace it.
     auto failure = json::Value::object({{"message", "short write"}, {"file", "rec/Vocal-1.wav"}});
     shell.engineEvents({{"record.warning", warning("record.stack_skipped", "a new item")},
                         {"record.error", failure}});
-    CHECK(shell.statusNote().rfind("Recording failed: short write", 0) == 0);
-    CHECK(shell.statusNote().find("; a new item") != std::string::npos);
+    CHECK(shell.note.text().rfind("Recording failed: short write", 0) == 0);
+    CHECK(shell.note.text().find("; a new item") != std::string::npos);
 
     REQUIRE(a.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
                                {.anticipative = false}));
@@ -112,14 +112,14 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
         a.exec("transport.record", "{}", agent);
         backend.run(8);
         shell.engineEvents(a.app->takeEvents());
-        CHECK(shell.statusNote().empty());  // nothing while it records
+        CHECK(shell.note.text().empty());  // nothing while it records
         if (halt)
             a.app->stopEngine();  // the engine's own stop: no command, no reply
         else
             a.exec("transport.stop", "{}", agent);  // an agent's: the GUI did not ask
         shell.engineEvents(a.app->takeEvents());    // what the app does each pass
         // The note, which the status line shows once the new item's audio is prepared.
-        const std::string text = shell.statusNote();
+        const std::string text = shell.note.text();
         // The item by name, never its id (views::objectNames).
         CHECK(text.find("not a take of held") != std::string::npos);
         CHECK(text.find(item) == std::string::npos);
@@ -129,7 +129,7 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
-// A note is transient: it goes after Shell::kNoteLife, and when another project opens (a
+// A note is transient: it goes after StatusNote::kLife, and when another project opens (a
 // launcher refusal once stayed on screen until the app was restarted).
 TEST_CASE("the status line's note goes after a while and with its project") {
     App a;
@@ -138,7 +138,7 @@ TEST_CASE("the status line's note goes after a while and with its project") {
     gui::Shell& shell = rig.shell;
     // The shell's own clock, stepped by hand (no real time decides this test).
     std::chrono::steady_clock::time_point now{std::chrono::hours(1)};
-    shell.clock = [&] { return now; };
+    shell.note.clock = [&] { return now; };
     a.root->setContent(shell.build(*a.root, *a.actions));
     auto status = [&] {
         shell.sync();
@@ -151,13 +151,13 @@ TEST_CASE("the status line's note goes after a while and with its project") {
     shell.setStatus(refusal);
     CHECK(status().find(refusal) != std::string::npos);
     REQUIRE(shell.nextDeadline());  // the app wakes to clear it
-    CHECK(*shell.nextDeadline() == now + gui::Shell::kNoteLife);
+    CHECK(*shell.nextDeadline() == now + gui::StatusNote::kLife);
     // Still there just before its life ends, gone at its end.
-    now += gui::Shell::kNoteLife - std::chrono::milliseconds(1);
+    now += gui::StatusNote::kLife - std::chrono::milliseconds(1);
     CHECK(status().find(refusal) != std::string::npos);
     now += std::chrono::milliseconds(1);
     CHECK(status().find(refusal) == std::string::npos);
-    CHECK(shell.statusNote().empty());
+    CHECK(shell.note.text().empty());
     CHECK_FALSE(shell.nextDeadline());
     // A newer note lives its own full life.
     shell.setStatus("first");
@@ -169,7 +169,7 @@ TEST_CASE("the status line's note goes after a while and with its project") {
     REQUIRE(a.dispatcher->execute(
         {"project.new", json::Value::object(), {cmd::Origin::Type::Ui, "gui", {}}}));
     CHECK(status().find("second") == std::string::npos);
-    CHECK(shell.statusNote().empty());
+    CHECK(shell.note.text().empty());
     // One said once the new project is open (a load's own note) stays.
     shell.setStatus("opened");
     CHECK(status().find("opened") != std::string::npos);
@@ -256,7 +256,7 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
     choose("M Series Pro:capture_AUX0 + M Series Pro:capture_AUX1");
     CHECK(inputButton()->valueText().rfind("AUX0", 0) == 0);
     choose("Keystation");
-    CHECK(shell.inputLabel(id) == "Keystation");
+    CHECK(shell.menus().inputLabel(id) == "Keystation");
     REQUIRE(model::midiInputRoute(a.app->head(), id));
     menu = openMenu();
     REQUIRE(menu);
@@ -267,7 +267,7 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
     REQUIRE(menu);
     CHECK_FALSE(ui::menuItems(*menu)[2].enabled);
     menu->onActivate(2);
-    CHECK(shell.inputLabel(id) == "Keystation");
+    CHECK(shell.menus().inputLabel(id) == "Keystation");
     a.root->closePopups();
     auto rack = json::Value::object({{"name", "Bells"}});
     auto made = requireValue(a.dispatcher->execute({"rack.add", std::move(rack), ui}));
@@ -277,7 +277,7 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
     const std::string outLabel = "Bells \u00bb " + model::moduleLabel(a.app->head(), out);
     choose(outLabel);
     CHECK_FALSE(model::midiInputRoute(a.app->head(), id));
-    CHECK(shell.inputLabel(id) == outLabel);
+    CHECK(shell.menus().inputLabel(id) == outLabel);
     REQUIRE(a.app->head().tracks.find(id)->record.input);
     CHECK(a.app->head().routes.find(*a.app->head().tracks.find(id)->record.input)->from.module ==
           out);
@@ -288,7 +288,7 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
     a.root->closePopups();
     running = true;
     choose("Launchpad");
-    CHECK(shell.inputLabel(id) == "Launchpad");
+    CHECK(shell.menus().inputLabel(id) == "Launchpad");
     CHECK(model::midiInputRoute(a.app->head(), id));
     choose("No input");
     CHECK_FALSE(a.app->head().tracks.find(id)->record.input);
@@ -354,7 +354,7 @@ TEST_CASE("input menu: No input clears channels in a mixed strip selection") {
     a.root->setContent(shell.build(*a.root, *a.actions));
     shell.sync();
     a.root->frame(false);
-    shell.openInputMenu(channelId, {100, 100, 20, 20});
+    shell.menus().openInputs(channelId, {100, 100, 20, 20});
     a.root->frame(false);
     auto* menu = a.root->find("tcp.input." + channel);
     REQUIRE(menu);
@@ -392,7 +392,7 @@ TEST_CASE("shell: a refused edit from the track panel or the timeline reaches th
     // The track panel's input menu, run after another project has opened:
     // the shell refuses the stale edit, and says so.
     const model::Id midiId = *model::Id::parse(midi);
-    shell.openInputMenu(midiId, {100, 100, 20, 20});
+    shell.menus().openInputs(midiId, {100, 100, 20, 20});
     a.root->frame(false);
     auto* menu = a.root->find("tcp.input." + midi);
     REQUIRE(menu);
@@ -400,7 +400,7 @@ TEST_CASE("shell: a refused edit from the track panel or the timeline reaches th
     a.root->closePopups();
     a.exec("project.new", "{}", origin);
     clear();
-    CHECK(status->text() == "The project changed: edit the control again");
+    CHECK(status->text() == "The project changed: open the menu again");
     // The timeline's gestures report there too.
     shell.sync();
     a.root->frame(false);
@@ -429,7 +429,7 @@ TEST_CASE("input menu: replacing selected rack Outs reports the affected channel
     for (const char* label : {"Keyboard", "Mic"}) {
         shell.sync();
         a.root->frame(false);
-        shell.openInputMenu(*model::Id::parse(channel), {100, 100, 20, 20});
+        shell.menus().openInputs(*model::Id::parse(channel), {100, 100, 20, 20});
         a.root->frame(false);
         auto* menu = a.root->find("tcp.input." + channel);
         REQUIRE(menu);
@@ -479,7 +479,7 @@ TEST_CASE("input menu: single-track changes preserve an earlier status note") {
         shell.sync();
         a.root->frame(false);
         shell.setStatus("Render completed");
-        shell.openInputMenu(id, {100, 100, 20, 20});
+        shell.menus().openInputs(id, {100, 100, 20, 20});
         a.root->frame(false);
         auto* menu = a.root->find("tcp.input." + channel);
         REQUIRE(menu);
@@ -493,7 +493,7 @@ TEST_CASE("input menu: single-track changes preserve an earlier status note") {
         shell.sync();
         a.root->frame(false);
         CHECK(a.root->find("status")->valueText().find("Render completed") != std::string::npos);
-        CHECK(shell.inputLabel(id) == (label == "No input" ? "in \u2014" : label));
+        CHECK(shell.menus().inputLabel(id) == (label == "No input" ? "in \u2014" : label));
     }
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
@@ -946,7 +946,7 @@ TEST_CASE("status: a recording's dropped modulation routes are said in the GUI's
         return w;
     };
     shell.engineEvents({{"record.warning", warning("mr_1")}});
-    const std::string one = shell.statusNote();
+    const std::string one = shell.note.text();
     INFO(one);
     CHECK(one.starts_with("A modulation was not copied: the project holds the most routes it can"));
     for (const char* engine : {"modulation.add", "mo_2", "mr_1", "fx_3", "4096 routes;"})
@@ -955,15 +955,15 @@ TEST_CASE("status: a recording's dropped modulation routes are said in the GUI's
     shell.engineEvents({{"record.warning", warning("mr_1")},
                         {"record.warning", warning("mr_2")},
                         {"record.warning", warning("mr_3")}});
-    INFO(shell.statusNote());
-    CHECK(shell.statusNote().starts_with("A modulation was not copied: "));
-    CHECK(shell.statusNote().find("And 2 more modulations were not copied.") != std::string::npos);
-    CHECK(shell.statusNote().find("modulation.add") == std::string::npos);
+    INFO(shell.note.text());
+    CHECK(shell.note.text().starts_with("A modulation was not copied: "));
+    CHECK(shell.note.text().find("And 2 more modulations were not copied.") != std::string::npos);
+    CHECK(shell.note.text().find("modulation.add") == std::string::npos);
     // Another warning keeps its words beside it.
     auto other = json::Value::object(
         {{"code", "record.overlap"}, {"message", "the take overlaps a locked item"}});
     shell.engineEvents({{"record.warning", other}, {"record.warning", warning("mr_1")}});
-    CHECK(shell.statusNote().starts_with("the take overlaps a locked item; A modulation"));
+    CHECK(shell.note.text().starts_with("the take overlaps a locked item; A modulation"));
 }
 
 TEST_CASE("input menu: a rack's Out that would loop a modulation is refused in the GUI's words") {
@@ -994,7 +994,7 @@ TEST_CASE("input menu: a rack's Out that would loop a modulation is refused in t
     a.root->setContent(shell.build(*a.root, *a.actions));
     shell.sync();
     a.root->frame(false);
-    shell.openInputMenu(ceeId, {100, 100, 20, 20});
+    shell.menus().openInputs(ceeId, {100, 100, 20, 20});
     a.root->frame(false);
     auto* menu = a.root->find("tcp.input." + cee);
     REQUIRE(menu);

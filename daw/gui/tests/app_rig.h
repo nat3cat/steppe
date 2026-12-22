@@ -122,7 +122,7 @@ struct AppShell {
     gui::MeterFeed meters;
     gui::Shell shell;
     App& app;
-    explicit AppShell(App& a, gui::Shell::InputsSource inputs = {}, bool runPeaks = true)
+    explicit AppShell(App& a, gui::StripMenus::InputsSource inputs = {}, bool runPeaks = true)
         : peaks(a.dir / "cache",
                 [runPeaks](std::function<void()> job) {
                     if (runPeaks) job();

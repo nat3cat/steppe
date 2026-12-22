@@ -65,7 +65,7 @@ struct WholeApp {
         REQUIRE_MESSAGE(gui->root.click(id), id);
         frame();
     }
-    const std::string& note() const { return gui->shell.statusNote(); }
+    const std::string& note() const { return gui->shell.note.text(); }
 
   private:
     void start(int width, int height, std::filesystem::path project) {

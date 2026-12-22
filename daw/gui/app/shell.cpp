@@ -1,245 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "shell.h"
-#include <supple/model/groups.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <tuple>
+#include <utility>
 
 #include "crash_banner.h"
 #include "empty_arrangement.h"
 #include "mod_source.h"
-#include "pan_menu.h"
 #include "param_menu.h"
 #include "plugin_scales.h"
 #include "rack_controls.h"
-#include "strip_learn.h"
-#include "track_menu.h"
-
-#include <algorithm>
-#include <cctype>
-#include <chrono>
-#include <cmath>
-#include <cstdio>
-#include <filesystem>
-#include <functional>
-#include <string>
-#include <string_view>
-#include <tuple>
-#include <utility>
-#include <vector>
-
 #include "supple/engine/realtime.h"
-#include "supple/model/objects.h"
-#include "supple/product.h"
-#include "supple/ui/popup.h"
 #include "supple/ui/root.h"
-#include "supple/ui/widgets.h"
-#include "supple/views/envelope_lane.h"
-#include "supple/views/modulation_words.h"
-#include "supple/views/object_name.h"
+#include "track_menu.h"
 #include "transport_bar.h"
 
 namespace supple::gui {
-// Hints and failures take priority over the project totals when space is short.
-// Keep the complete text available to the node inspector at every width.
-class Shell::StatusLine : public ui::Label {
-  public:
-    StatusLine(const std::string& initial, AppActions& actions, views::ArrangeView& arrange)
-        : Label("status", initial) {
-        layout.width = ui::SizeRule::fraction();
-        layout.height = ui::SizeRule::fixed(30);
-        clipsChildren = true;
-        auto addKey = [&](const char* id, const char* caption, ui::Icon symbol,
-                          std::function<void()> run) {
-            auto& key = emplace<ui::Button>(std::string("status.") + id, caption, std::move(run));
-            key.hint = {{}, id};
-            key.icon = symbol;
-            key.quiet = true;
-        };
-        for (const auto& [id, caption] :
-             {std::pair{"ui.inspector", "Inspector"}, std::pair{"ui.browser", "Browser"},
-              std::pair{"ui.history", "History"}}) {
-            if (actions.registry().find(id))
-                addKey(id, caption, ui::actionIcon(id), [&actions, id] { actions.invoke(id); });
-        }
-        addKey("ui.arrange.zoom_out", "Zoom out", ui::Icon::ZoomOut,
-               [&arrange] { arrange.zoomStep(false); });
-        addKey("ui.arrange.zoom_in", "Zoom in", ui::Icon::ZoomIn,
-               [&arrange] { arrange.zoomStep(true); });
-    }
-    void show(const std::string& summary, const std::string& note) {
-        if (message_ != note) {
-            message_ = note;
-            invalidate();
-        }
-        setText(summary + (note.empty() || summary.empty() ? "" : " · ") + note);
-        summarySize_ = summary.size();
-    }
-    void arrange(const ui::Canvas& c, const ui::Rect& b) override {
-        setBounds(b);
-        float right = b.right() - 8;
-        for (auto it = children().rbegin(); it != children().rend(); ++it) {
-            auto& key = static_cast<ui::Button&>(**it);
-            const bool zoom = key.icon == ui::Icon::ZoomIn || key.icon == ui::Icon::ZoomOut;
-            key.iconOnly = zoom || b.w < 925;
-            const float w = key.iconOnly ? 28 : std::ceil(key.measure(c, {b.w, b.h}).w);
-            key.visible = right - w > b.x + 170;
-            if (key.visible) {
-                right -= w;
-                key.arrange(c, {right, b.y + 3, w, b.h - 6});
-            } else
-                key.arrange(c, {});
-            if (key.icon == ui::Icon::ZoomOut) right -= 12;
-        }
-        content_ = {b.x + 12, b.y, std::max(0.f, right - b.x - 22), b.h};
-    }
-    void paint(ui::Canvas& c) override {
-        const auto& t = c.theme();
-        const auto b = bounds();
-        c.fillRect(b, t.color("chrome"));
-        c.fillRect({b.x, b.y, b.w, 1}, t.color("rule"));
-        auto area = content_;
-        auto take = [&](float w) {
-            const ui::Rect out{area.x, area.y, std::min(w, area.w), area.h};
-            area.x += out.w;
-            area.w -= out.w;
-            return out;
-        };
-        const auto size = t.type("small");
-        const auto font = t.design() == ui::Design::Ion ? ui::Font::Mono : ui::Font::Ui;
-        const auto summary = std::string_view(text()).substr(0, summarySize_);
-        const float sw = c.textWidth(summary, font, size);
-        if (!summary.empty() &&
-            (message_.empty() || area.w > sw + c.textWidth(message_, ui::Font::Ui, size) + 68)) {
-            ui::drawIcon(c, ui::Icon::Track, take(16), t.color("ink-faint"), 15);
-            take(6);
-            c.text(take(sw + 2), summary, font, size, t.color("ink-quiet"));
-            if (!message_.empty()) {
-                take(12);
-                c.fillRect({take(1).x, b.y + 8, 1, b.h - 16}, t.color("rule"));
-                take(12);
-            }
-        }
-        if (!message_.empty()) {
-            ui::drawIcon(c, ui::Icon::Next, take(14), t.color("accent"), 14);
-            take(4);
-            c.text(area, message_, ui::Font::Ui, size, t.color("ink"));
-        }
-        if (children().size() > 2 && children()[children().size() - 3]->visible) {
-            const auto left = children()[children().size() - 2]->bounds().x;
-            c.fillRect({left - 6, b.y + 8, 1, b.h - 16}, t.color("rule"));
-        }
-    }
-
-  private:
-    ui::Rect content_;
-    std::string message_;
-    std::size_t summarySize_ = std::string::npos;
-};
-
-void Shell::recordingError(const json::Value& payload) {
-    const auto* message = payload.find("message");
-    if (!message || !message->isString()) message = payload.find("error");
-    const auto* file = payload.find("file");
-    setStatus("Recording failed: " +
-              (message && message->isString() ? message->asString() : "storage error") +
-              "; written audio kept" +
-              (file && file->isString() ? " (" + file->asString() + ")" : ""));
-}
-
-void Shell::engineEvents(const std::vector<std::pair<std::string, json::Value>>& events) {
-    std::string warnings;
-    json::Value routes = json::Value::object();  // the modulation warnings, said once
-    bool failed = false;
-    for (const auto& [topic, payload] : events) {
-        if (topic == "record.error") {
-            recordingError(payload);
-            failed = true;
-        }
-        if (topic != "record.warning") continue;
-        // A recording's copy drops its routes past the limit rather than
-        // being refused (ADR-0096 M5): said in the GUI's words from the
-        // warning's code and path, never its text (views::modulationNote).
-        if (const json::Value* code = payload.isObject() ? payload.find("code") : nullptr;
-            code && code->isString() && code->asString().starts_with("modulation.")) {
-            json::Value one = json::Value::object();
-            one["warnings"] = json::Value::array();
-            one["warnings"].push_back(payload);
-            views::collectWarnings(routes, one);
-            continue;
-        }
-        const json::Value* message = payload.isObject() ? payload.find("message") : nullptr;
-        if (!message || !message->isString() || message->asString().empty()) continue;
-        if (warnings.find(message->asString()) != std::string::npos) continue;  // once each
-        if (!warnings.empty()) warnings += "; ";
-        warnings += message->asString();
-    }
-    if (const std::string said = views::modulationNote(app_.head(), "record", routes);
-        !said.empty())
-        warnings += (warnings.empty() ? "" : "; ") + said;
-    // An error in the same batch comes first: the warnings follow it, never replace it.
-    if (!warnings.empty()) setStatus(failed ? editStatus_ + "; " + warnings : warnings);
-}
-
-void Shell::setStatus(const std::string& text) {
-    // No id reaches the user: each is said by name (views::objectNames).
-    editStatus_ = views::objectNames(app_.head(), text);
-    noteAt_ = clock();
-    noteGeneration_ = app_.projectGeneration();
-    ++noteSerial_;
-    if (counts_) counts_->show({}, editStatus_);
-}
-namespace {
-
-double nowMs() {
-    using clock = std::chrono::steady_clock;
-    return std::chrono::duration<double, std::milli>(clock::now().time_since_epoch()).count();
-}
-
-// "M Series Pro:capture_AUX0" -> "AUX0": the strip's button is ~58 px wide, so
-// it shows the port's own name and the menu shows the full port.
-std::string shortPort(const std::string& port) {
-    const std::size_t colon = port.rfind(':');
-    std::string tail = colon == std::string::npos ? port : port.substr(colon + 1);
-    for (const std::string_view prefix : {"capture_", "playback_", "monitor_"})
-        if (tail.rfind(prefix, 0) == 0) tail.erase(0, prefix.size());
-    return tail.empty() ? port : tail;
-}
-
-// The view's channel string ("1", "1/2") back to numbers.
-std::vector<int> channelList(std::string_view text) {
-    std::vector<int> out;
-    for (std::size_t i = 0; i < text.size();) {
-        std::size_t j = text.find('/', i);
-        if (j == std::string_view::npos) j = text.size();
-        try {
-            out.push_back(std::stoi(std::string(text.substr(i, j - i))));
-        } catch (...) {
-            break;  // not a channel string: leave what we parsed
-        }
-        i = j + 1;
-    }
-    return out;
-}
-
-std::string portOf(const json::Value& inputs, int channel) {
-    const json::Value* audio = inputs.find("audio");
-    if (!audio || !audio->isArray()) return {};
-    for (std::size_t i = 0; i < audio->size(); ++i) {
-        const json::Value& e = audio->at(i);
-        const json::Value* c = e.find("channel");
-        const json::Value* p = e.find("port");
-        if (c && p && static_cast<int>(c->asInt()) == channel) return p->asString();
-    }
-    return {};
-}
-
-}  // namespace
 
 Shell::Shell(UiCommands& commands, views::Selection& selection, std::string status,
-             peaks::PeakService& peaks, MeterFeed& meters, InputsSource inputs)
-    : commands_(commands),
+             peaks::PeakService& peaks, MeterFeed& meters, StripMenus::InputsSource inputs)
+    : note(commands.app()),
+      commands_(commands),
       app_(commands.app()),
-      selectionEdit_(commands, selection),
       selection_(selection),
+      selectionEdit_(commands, selection),
       status_(std::move(status)),
       peaks_(peaks),
       meters_(meters),
@@ -247,6 +34,15 @@ Shell::Shell(UiCommands& commands, views::Selection& selection, std::string stat
 
 Shell::~Shell() {
     if (transport_ && transport_->masterMeter()) meters_.detach(transport_->masterMeter());
+}
+
+void Shell::setStatus(const std::string& text) {
+    note.set(text);
+    if (line_) line_->show({}, note.text());
+}
+
+void Shell::engineEvents(const std::vector<std::pair<std::string, json::Value>>& events) {
+    if (const std::string said = recordingNote(app_.head(), events); !said.empty()) setStatus(said);
 }
 
 std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, DockPanels panels) {
@@ -266,29 +62,39 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
     banner->setOnShowReport([this](const std::string& incident) {
         if (showCrashReport) showCrashReport(incident);
     });
-    // The playrate's menu leads here: open in its place.
-    actions.addUi("ui.master.envelopes", "Master: envelopes",
-                  [this] { openEnvelopeMenu(model::kMaster, transport_->rateAnchor()); });
-    auto arrangement = std::make_unique<ui::Node>("body");
-    auto& body = *arrangement;
-    body.layout.dir = ui::Layout::Dir::Row;
-    engine::EngineApp& app = app_;
-    peaks::PeakService& peaks = peaks_;
+    menus_ = std::make_unique<StripMenus>(root, actions, inputsSource_);
+    trackMenu_ = std::make_unique<TrackMenu>(
+        TrackMenu{root, commands_, selection_, [&actions](const char* id, const model::Id& track) {
+                      actions.run(id, json::Value::object({{"track", track.str()}}));
+                  }});
+    auto body = std::make_unique<ui::Node>("body");
+    body->layout.dir = ui::Layout::Dir::Row;
+    buildArrange(*body, actions);
+    joinTrackPanel(actions);
+    addViewActions(actions);
+    auto line = std::make_unique<StatusLine>(status_, actions, *arrange_);
+    line_ = line.get();
+    shownVersion_ = ~std::uint64_t{0};
+    return std::make_unique<Workspace>(std::move(deck), std::move(banner), std::move(body),
+                                       std::move(panels), std::move(line));
+}
+
+void Shell::buildArrange(ui::Node& body, AppActions& actions) {
     arrange_ = &body.emplace<views::ArrangeView>(
-        peaks,
-        [&app](const model::MediaSource& m) {
+        peaks_,
+        [this](const model::MediaSource& m) {
             const std::filesystem::path p(m.path);
-            return p.is_absolute() ? p : app.mediaDir() / p;
+            return p.is_absolute() ? p : app_.mediaDir() / p;
         },
-        [&app] {
+        [this] {
             views::Transport t;
-            t.loopEnabled = app.loop().enabled;
-            t.loopStart = app.loop().start;
-            t.loopEnd = app.loop().end;
-            t.punchEnabled = app.punch().enabled;
-            t.punchStart = app.punch().start;
-            t.punchEnd = app.punch().end;
-            if (engine::Engine* e = app.engine()) {
+            t.loopEnabled = app_.loop().enabled;
+            t.loopStart = app_.loop().start;
+            t.loopEnd = app_.loop().end;
+            t.punchEnabled = app_.punch().enabled;
+            t.punchStart = app_.punch().start;
+            t.punchEnd = app_.punch().end;
+            if (engine::Engine* e = app_.engine()) {
                 const engine::TransportState st = e->transport();
                 t.playing = st.playing;
                 t.seconds = st.seconds;
@@ -297,6 +103,35 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
         });
     arrange_->layout.width = ui::SizeRule::fraction();
     empty_ = &arrange_->lanes().add(emptyArrangement(actions, [this] { addStrip("channel"); }));
+    // The timeline's gestures (item drags, envelope points, the item and take
+    // menus): a refusal goes to the status line, as does a comp's warning.
+    views::ItemGestures& gestures = arrange_->gestures();
+    gestures.projectGeneration = [this] { return app_.projectGeneration(); };
+    gestures.onError = [this](const Error& e) { commands_.notices().error(e); };
+    gestures.onNotice = [this](const std::string& notice) { commands_.notices().say(notice); };
+    // Whether a comp on an edit-grouped track differs from its group, as the
+    // engine reads it back (the lanes break its seam lines).
+    arrange_->lanes().compQuery = [this](const json::Value& args) -> std::optional<json::Value> {
+        auto r = commands_.tryRun("take.comp.get", args);
+        if (!r) return std::nullopt;
+        return std::move(*r);
+    };
+    // Plugin parameter lanes take their scale from the effect's description.
+    arrange_->trackLayout().pluginScales =
+        [scales = std::make_shared<PluginScales>(commands_.dispatcher(), &app_)](
+            const model::Envelope& env) { return (*scales)(env); };
+    // A modulated lane's band spans 0..1 sources one way (ADR-0096).
+    arrange_->trackLayout().unipolarSource = [this](const model::Session& s,
+                                                    const model::ModSource& source) {
+        const auto catalog = racks::catalog(app_);
+        return catalog && racks::unipolarSource(s, *catalog, source);
+    };
+}
+
+void Shell::addViewActions(AppActions& actions) {
+    // The playrate's menu leads here: open in its place.
+    actions.addUi("ui.master.envelopes", "Master: envelopes",
+                  [this] { menus_->openEnvelopes(model::kMaster, transport_->rateAnchor()); });
     // How the view follows the playhead (gui.md §4.3); the transport bar's
     // follow button cycles the modes.
     using views::Follow;
@@ -311,67 +146,58 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
                             : f == Follow::Off ? Follow::Continuous
                                                : Follow::Page);
     });
-    // The chord row (gui.md §4.3): shown while the project has a chord; this
-    // chooses for the project (the UI file keeps the choice).
+    // The chord row (gui.md §4.3) and the clip launcher (§4.15) are shown
+    // while the project has a chord or scenes; these choose for the project
+    // (the UI file keeps the choice).
     actions.addUi("ui.view.chords", "View: chord row",
                   [this] { arrange_->setChordRow(!arrange_->chordRowShown()); });
     actions.setChecked("ui.view.chords",
                        [this](const actions::Context&) { return arrange_->chordRowShown(); });
-    // The clip launcher (gui.md §4.15): shown while the project has scenes;
-    // this chooses for the project (the UI file keeps the choice).
     actions.addUi("ui.clips", "View: clip launcher",
                   [this] { arrange_->setLauncherShown(!arrange_->launcherShown()); });
     actions.setChecked("ui.clips",
                        [this](const actions::Context&) { return arrange_->launcherShown(); });
-    arrange_->gestures().projectGeneration = [this] { return app_.projectGeneration(); };
-    // The timeline's gestures (item drags, envelope points, the item and take
-    // menus): a refusal goes to the status line too.
-    arrange_->gestures().onError = [this](const Error& e) { commands_.notices().error(e); };
-    // A comp's warnings: the status line's note, until the next one.
-    arrange_->gestures().onNotice = [this](const std::string& notice) {
-        commands_.notices().say(notice);
-    };
-    // Whether a comp on an edit-grouped track differs from its group, as the
-    // engine reads it back (the lanes break its seam lines).
-    arrange_->lanes().compQuery = [this](const json::Value& args) -> std::optional<json::Value> {
-        auto r = commands_.tryRun("take.comp.get", args);
-        if (!r) return std::nullopt;
-        return std::move(*r);
-    };
-    // The TCP talks to the app through these: selection state, commands (with
-    // a drag's gesture) and the meters it pools with its rows.
+}
+
+// The TCP talks to the app through these: selection state, commands (with a
+// drag's gesture), the strip's menus and the meters it pools with its rows.
+void Shell::joinTrackPanel(AppActions& actions) {
     views::TcpCallbacks tcp;
     tcp.selected = [this](const model::Id& track) { return selection_.hasTrack(track); };
     tcp.select = [this](const model::Id& track, unsigned mods) { selectTrack(track, mods); };
     tcp.commit = [this](std::string_view command, json::Value args, std::string gesture) {
         commit(command, std::move(args), std::move(gesture));
     };
+    tcp.onError = [this](const Error& error) { commands_.notices().error(error); };
     tcp.addStrip = [this](std::string_view type) { addStrip(type); };
     tcp.meterShown = [this](const std::string& track, ui::Meter* meter) {
         meters_.attach(track, meter);
     };
     tcp.meterHidden = [this](ui::Meter* meter) { meters_.detach(meter); };
-    // The input button: the app knows the device's port names, and it owns the
-    // picker's popup and the engine.inputs list.
-    tcp.inputText = [this](const model::Id& track, const std::string& channels) {
-        return inputText(track, channels);
+    tcp.inputText = [this](const model::Id& track, const std::string&) {
+        return menus_->inputLabel(track);
     };
     tcp.pickInput = [this](const model::Id& track, const ui::Rect& anchor) {
-        openInputMenu(track, anchor);
+        menus_->openInputs(track, anchor);
     };
     tcp.envelopes = [this](const model::Id& track, const ui::Rect& anchor) {
-        openEnvelopeMenu(track, anchor);
+        menus_->openEnvelopes(track, anchor);
     };
     // A right-click on a strip's fader, pan or button: the parameter menu
     // (MIDI learn, lane, reset; a pan's mode and law), as in the mixer.
-    tcp.learn = [&root, &actions](const model::Id& track, const std::string& param,
-                                  const ui::Rect& anchor) {
-        openParamMenu(root, actions, track, param, anchor);
+    tcp.learn = [this, &actions](const model::Id& track, const std::string& param,
+                                 const ui::Rect& anchor) {
+        openParamMenu(*root_, actions, track, param, anchor);
     };
-    trackMenu_ = std::make_unique<TrackMenu>(
-        TrackMenu{root, commands_, selection_, [&actions](const char* id, const model::Id& track) {
-                      actions.run(id, json::Value::object({{"track", track.str()}}));
-                  }});
+    tcp.modulationSource = [this, &actions](const model::EnvTarget& target,
+                                            const ui::Rect& anchor) {
+        const auto catalog = racks::catalog(app_);
+        openModSource(*root_, actions, app_.head(), catalog.get(), target, anchor);
+    };
+    tcp.menu = [this](const model::Id& track, const ui::Rect& anchor,
+                      std::function<void()> rename) {
+        trackMenu_->open(track, anchor, std::move(rename));
+    };
     // The panel header's Mixer and Racks toggles: the actions (their windows
     // are the app's), lit while the action is checked.
     auto checked = [&actions](const char* id) {
@@ -382,10 +208,6 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
     tcp.mixerShown = [checked] { return checked("ui.mixer"); };
     tcp.racks = [&actions] { (void)actions.run("ui.rack"); };
     tcp.racksShown = [checked] { return checked("ui.rack"); };
-    tcp.menu = [this](const model::Id& track, const ui::Rect& anchor,
-                      std::function<void()> rename) {
-        trackMenu_->open(track, anchor, std::move(rename));
-    };
     // "fx": the chain window; "+": the plugin browser on its own.
     auto runFor = [&actions](const char* id, const model::Id& track) {
         actions.run(id, json::Value::object({{"track", track.str()}}));
@@ -400,7 +222,6 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
         auto args = json::Value::object({{"from", from.str()}, {"to", to.str()}});
         return commands_.tryRun("route.add", std::move(args));
     };
-    tcp.onError = [this](const Error& error) { commands_.notices().error(error); };
     tcp.routing = [this, &actions](const model::Id& track, const ui::Rect& anchor) {
         if (onRouting)
             onRouting(track, anchor);
@@ -408,42 +229,7 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
             (void)actions.run("ui.routing");
     };
     tcp.lanesRect = [this] { return arrange_->lanesRect(); };
-    tcp.modulationSource = [this, &root, &actions](const model::EnvTarget& target,
-                                                   const ui::Rect& anchor) {
-        const auto catalog = racks::catalog(app_);
-        openModSource(root, actions, app_.head(), catalog.get(), target, anchor);
-    };
-
     arrange_->setTcpCallbacks(std::move(tcp));
-    // Plugin parameter lanes take their scale from the effect's description.
-    arrange_->trackLayout().pluginScales =
-        [scales = std::make_shared<PluginScales>(commands_.dispatcher(), &app_)](
-            const model::Envelope& env) { return (*scales)(env); };
-    // A modulated lane's band spans 0..1 sources one way (ADR-0096).
-    arrange_->trackLayout().unipolarSource = [this](const model::Session& s,
-                                                    const model::ModSource& source) {
-        const auto catalog = racks::catalog(app_);
-        return catalog && racks::unipolarSource(s, *catalog, source);
-    };
-    auto status = std::make_unique<StatusLine>(status_, actions, *arrange_);
-    counts_ = status.get();
-    shownVersion_ = ~std::uint64_t{0};
-    return std::make_unique<Workspace>(std::move(deck), std::move(banner), std::move(arrangement),
-                                       std::move(panels), std::move(status));
-}
-
-std::string Shell::hoverName() const {
-    if (hovered_.empty()) return {};
-    std::string name = hovered_.name;
-    std::string keys;
-    if (actions_ && !hovered_.action.empty()) {
-        if (const actions::Action* a = actions_->registry().find(hovered_.action);
-            a && name.empty())
-            name = a->name;
-        keys = actions_->keysFor(hovered_.action, true);
-    }
-    if (name.empty()) return {};  // an action this build does not have
-    return keys.empty() ? name : name + " (" + keys + ")";
 }
 
 std::optional<TrackTarget> Shell::trackTargetAt(ui::Point p) const {
@@ -484,151 +270,88 @@ void Shell::installOverlay(ui::Root& root) {
     if (arrange_) arrange_->installOverlay(root);
 }
 
-void Shell::sync(bool event) {
+bool Shell::showProject() {
     const model::Session& s = app_.head();
     const bool replaced = app_.projectGeneration() != projectGeneration_;
-    const bool moved = replaced || s.version != shownVersion_;
-    if (replaced && transport_ && transport_->masterMeter()) transport_->masterMeter()->reset();
-    // A load override or a failed plug-in changes "fx" without a new project version.
-    if (attention_.poll() && arrange_) arrange_->tcpPanel().refresh();
-    if (replaced && arrange_) arrange_->clearLauncherSelection();
-    selection_.follow(app_.projectGeneration());
-    if (moved) {
-        // A folded track must not remain a target of Delete or a selection edit.
-        auto hidden = [&](model::Id id) {
-            const auto* t = s.tracks.find(id);
-            while (t && t->parent) {
-                t = s.tracks.find(*t->parent);
-                if (t && t->folderCompact == 2) return true;
-            }
-            return !t;
-        };
-        selection_.drop(hidden, [&](model::Id id) {
-            const auto* item = s.items.find(id);
-            return !item || hidden(item->track);
-        });
-        const std::vector<model::Change>* changes = nullptr;
-        const auto* next = app_.versions().version(s.version);
-        const auto* previous = app_.versions().version(shownVersion_);
-        if (!replaced && next && !next->parents.empty() && next->parents.front() == shownVersion_)
-            changes = &next->changes;
-        else if (!replaced && previous && !previous->parents.empty() &&
-                 previous->parents.front() == s.version)
-            changes = &previous->changes;
-        shownVersion_ = s.version;
-        projectGeneration_ = app_.projectGeneration();
-        arrange_->show(s, changes, projectGeneration_);
-        const bool blank = arrange_->trackLayout().rowCount() == 0 && views::countTracks(s) == 0;
-        if (blank != empty_->visible) {
-            if (!blank && root_ && root_->focused() && root_->focused()->parent() == empty_)
-                root_->focus(nullptr);
-            empty_->visible = blank;
-            empty_->invalidate();
-        }
+    if (replaced) {
+        if (transport_->masterMeter()) transport_->masterMeter()->reset();
+        arrange_->clearLauncherSelection();
     }
+    selection_.follow(app_.projectGeneration());
+    if (!replaced && s.version == shownVersion_) return false;
+    // A folded track must not remain a target of Delete or a selection edit.
+    auto hidden = [&](model::Id id) {
+        const auto* t = s.tracks.find(id);
+        while (t && t->parent) {
+            t = s.tracks.find(*t->parent);
+            if (t && t->folderCompact == 2) return true;
+        }
+        return !t;
+    };
+    selection_.drop(hidden, [&](model::Id id) {
+        const auto* item = s.items.find(id);
+        return !item || hidden(item->track);
+    });
+    // One step on from what is shown, or one back: only what changed is drawn.
+    const std::vector<model::Change>* changes = nullptr;
+    auto follows = [](const auto* version, std::uint64_t parent) {
+        return version && !version->parents.empty() && version->parents.front() == parent;
+    };
+    const auto* next = app_.versions().version(s.version);
+    const auto* previous = app_.versions().version(shownVersion_);
+    if (!replaced && follows(next, shownVersion_))
+        changes = &next->changes;
+    else if (!replaced && follows(previous, s.version))
+        changes = &previous->changes;
+    shownVersion_ = s.version;
+    projectGeneration_ = app_.projectGeneration();
+    arrange_->show(s, changes, projectGeneration_);
+    const bool blank = arrange_->trackLayout().rowCount() == 0 && views::countTracks(s) == 0;
+    if (blank != empty_->visible) {
+        if (!blank && root_->focused() && root_->focused()->parent() == empty_)
+            root_->focus(nullptr);
+        empty_->visible = blank;
+        empty_->invalidate();
+    }
+    return true;
+}
+
+void Shell::sync(bool event) {
+    // A load override or a failed plug-in changes "fx" without a new project version.
+    if (attention_.poll()) arrange_->tcpPanel().refresh();
+    const bool moved = showProject();
     if (selection_.revision() != shownSelection_) {  // the mixer selects too
         shownSelection_ = selection_.revision();
-        if (arrange_) arrange_->tcpPanel().invalidate();
+        arrange_->tcpPanel().invalidate();
     }
-    // A note is transient: it goes after kNoteLife, and with the project
-    // it was said on (a note said while the next one opened stays).
-    if (!editStatus_.empty() &&
-        (app_.projectGeneration() != noteGeneration_ || clock() - noteAt_ >= kNoteLife))
-        editStatus_.clear();
-    // A named control under the pointer is said in the note's place, until
-    // the pointer leaves it or a newer note arrives.
-    if (const ui::Hint hint = root_ ? root_->hint() : ui::Hint{}; hint != hovered_) {
-        hovered_ = hint;
-        hoveredAtNote_ = noteSerial_;
-    }
-    const std::string name = noteSerial_ == hoveredAtNote_ ? hoverName() : std::string{};
-    const auto note = !name.empty()                      ? name
-                      : app_.preparingAudio()            ? std::string("Preparing audio…")
-                      : !app_.preparationError().empty() ? app_.preparationError()
-                                                         : editStatus_;
-    counts_->show(countsText(s), note);
     if (arrange_->gestures().selection() != selection_.items())
         arrange_->gestures().setSelection(selection_.items());
-    // Modulation telemetry (ADR-0096, M2): live values on the modulated
-    // controls and lanes (nothing is redrawn while it holds still).
+    line_->show(countsText(app_.head()), note.current(root_->hint(), *actions_));
+    // Live values on the modulated controls and lanes (ADR-0096); nothing is
+    // redrawn while they hold still.
     arrange_->setModulationOffsets(liveModulation_.read(commands_.dispatcher(), app_));
     // What each track with clips plays (ADR-0097): the launcher's playing,
-    // queued and held cells, its Arr dots and the held tracks' lanes.
+    // queued and held cells, its Arr dots and the held tracks' lanes; and what
+    // a press on each clip and scene would be refused for.
     arrange_->setLaunchState(launchViews(app_.launchState()));
-    // What a press on each clip and scene would be refused for (step E): the
-    // engine's own answer, asked again only when it can have changed.
     refusals_.update(app_, *arrange_);
-    // Capture (L4): a capture the transport or the engine ended is
-    // committed, and the toggle shows whether it is armed, ending, or a take
-    // is kept uncommitted.
+    // A capture the transport or the engine ended is committed, and the toggle
+    // shows whether it is armed, ending, or a take is kept uncommitted.
     capture_.service();
     arrange_->setCaptureArmed(capture_.lit());
     arrange_->setCaptureEnding(capture_.ending());
     arrange_->setCaptureKept(capture_.keptLine());
     // The bar changes with the model or while the engine runs; refreshing it on
     // every idle pass would repaint (and cost) for nothing.
-    if (transport_) transport_->sync(event || moved);
+    transport_->sync(event || moved);
     arrange_->refreshPanelToggles();  // the mixer or racks may have opened or closed
     // The input names track the engine (started or stopped), not the model.
-    if (moved || app_.engine()) inputs();
-}
-
-std::string countsText(const model::Session& s) {
-    const std::size_t tracks = views::countTracks(s);
-    const std::size_t scenes = s.scenes.size();
-    std::string text = std::to_string(tracks) + (tracks == 1 ? " track  " : " tracks  ");
-    if (scenes > 0)  // the launcher's, only when there are some (gui.md §4.15)
-        text += std::to_string(scenes) + (scenes == 1 ? " scene  " : " scenes  ");
-    return text + "version " + std::to_string(s.version);
-}
-
-views::LaunchViews launchViews(const std::vector<engine::TrackLaunch>& state) {
-    using Plays = engine::TrackLaunch::Plays;
-    using Action = engine::LaunchLogEntry::Action;
-    views::LaunchViews out;
-    for (const auto& t : state) {
-        views::LaunchView v;
-        v.plays = t.plays == Plays::Clip      ? views::LaunchView::Plays::Clip
-                  : t.plays == Plays::Held    ? views::LaunchView::Plays::Held
-                  : t.plays == Plays::Stopped ? views::LaunchView::Plays::Stopped
-                                              : views::LaunchView::Plays::Arrangement;
-        if (t.plays == Plays::Clip || t.plays == Plays::Held) v.clip = t.clip;
-        v.position = t.position;
-        if (t.queued) {
-            const auto& request = t.queued->request;
-            v.queued = request.action == Action::Clip ? views::LaunchView::Queued::Clip
-                       : request.action == Action::Arrangement
-                           ? views::LaunchView::Queued::Arrangement
-                           : views::LaunchView::Queued::Stop;
-            if (request.action == Action::Clip) v.queuedClip = request.clip;
-        }
-        out[t.track] = v;
-    }
-    return out;
-}
-
-views::LaunchRefusals launchRefusalViews(const engine::EngineApp::LaunchRefusals& refusals) {
-    views::LaunchRefusals out;
-    for (const auto& [clip, error] : refusals.clips) out.clips.emplace(clip, error.code);
-    for (const auto& [scene, error] : refusals.scenes) out.scenes.emplace(scene, error.code);
-    return out;
-}
-
-void RefusalWatch::update(const engine::EngineApp& app, views::ArrangeView& view) {
-    if (!view.launcherShown()) return;  // asked again when it shows
-    const std::uint64_t generation = app.launchRefusalGeneration();
-    if (generation == seen_) return;
-    seen_ = generation;
-    ++asked_;
-    view.setLaunchRefusals(launchRefusalViews(source_ ? source_(app) : app.launchRefusals()));
+    if (moved || app_.engine()) menus_->inputs();
 }
 
 std::optional<std::chrono::steady_clock::time_point> Shell::nextDeadline() const {
     auto next = transport_ ? transport_->nextDeadline() : std::nullopt;
-    if (!editStatus_.empty()) {  // the pass that clears the note
-        const auto expiry = noteAt_ + kNoteLife;
-        next = next ? std::min(*next, expiry) : expiry;
-    }
+    if (const auto expiry = note.expiry()) next = next ? std::min(*next, *expiry) : expiry;
     return next;
 }
 
@@ -638,203 +361,6 @@ json::Value Shell::saveTransportLayout() const {
 
 void Shell::loadTransportLayout(const json::Value& value) {
     if (transport_) transport_->loadLayout(value);
-}
-
-const json::Value& Shell::inputs(bool force) {
-    const double now = nowMs();
-    if (!force && inputs_.isObject() && now - inputsAtMs_ < 500.0) return inputs_;
-    inputsAtMs_ = now;
-    if (inputsSource_) {
-        inputs_ = inputsSource_();
-    } else {
-        auto r = commands_.tryRun("engine.inputs");
-        inputs_ = r ? *r : json::Value::object();
-    }
-    if (!inputs_.isObject()) inputs_ = json::Value::object();
-    return inputs_;
-}
-
-std::string Shell::inputText(const model::Id& track, const std::string& channels) const {
-    const model::Session& s = app_.head();
-    const model::Track* tr = s.tracks.find(track);
-    // The audio input (record.input): a rack's Out module (ADR-0062),
-    // "Bells » Out 1", or the device's channels.
-    std::string audio;
-    if (tr && tr->record.input)
-        if (const model::Route* r = s.routes.find(*tr->record.input); r && r->from.module)
-            if (s.modules.find(*r->from.module))
-                audio = model::rackLabel(s, s.modules.find(*r->from.module)->rack) + " \u00bb " +
-                        model::moduleLabel(s, *r->from.module);
-    if (audio.empty() && !channels.empty()) {
-        for (const int ch : channelList(channels)) {
-            std::string name = std::to_string(ch);
-            if (const std::string port = portOf(inputs_, ch); !port.empty()) name = shortPort(port);
-            audio += audio.empty() ? "" : "+";
-            audio += name;
-        }
-        if (audio.empty()) audio = "in " + channels;
-    }
-    if (!audio.empty()) return audio;
-    if (const model::Route* r = model::midiInputRoute(s, track))
-        return *r->from.midiDevice == "*" ? std::string("midi *") : *r->from.midiDevice;
-    return "in \u2014";
-}
-
-std::string Shell::inputLabel(const model::Id& track) const {
-    const model::Session& s = app_.head();
-    std::string channels;
-    if (const model::Track* tr = s.tracks.find(track); tr && tr->record.input)
-        if (const model::Route* r = s.routes.find(*tr->record.input); r && r->from.hwChannels)
-            for (std::size_t i = 0; i < r->from.hwChannels->size(); ++i)
-                channels += (i ? "/" : "") + std::to_string((*r->from.hwChannels)[i]);
-    return inputText(track, channels);
-}
-
-void Shell::openEnvelopeMenu(const model::Id& track, const ui::Rect& anchor) {
-    if (!root_) return;
-    const model::Session& s = app_.head();
-    const model::Track* tr = s.tracks.find(track);
-    const auto* group = s.groups.find(track);
-    if (!tr && !(group && group->vca)) return;
-    std::vector<ui::MenuItem> items, removals;
-    std::vector<const char*> params = group ? std::vector<const char*>{"volume", "mute"}
-                                            : std::vector<const char*>{"volume", "pan", "mute"};
-    if (tr && tr->type != model::StripType::Master)
-        for (const char* param : {"width", "pan_left", "pan_right", "pan_boost"})
-            params.push_back(param);
-    if (track == model::kMaster) params.push_back("playrate");
-    for (const char* param : params) {
-        std::optional<model::Id> env;
-        bool shown = false;
-        for (const auto& e : s.envelopes)
-            if (e.value->target.object == track && e.value->target.param == param) {
-                env = e.id;
-                shown = e.value->visible;
-            }
-        ui::MenuItem m;
-        model::Envelope probe;
-        probe.target = {track, param};
-        m.label = views::envTitle(probe) + " envelope";
-        m.checked = env && shown;
-        if (env) {
-            m.run = [this, id = *env, shown] {
-                auto args = json::Value::object({{"env", id.str()}, {"visible", !shown}});
-                commit("env.set", std::move(args), {});
-            };
-            ui::MenuItem remove;
-            remove.label = "Remove " + std::string(param) + " envelope";
-            remove.run = [this, id = *env] {
-                auto args = json::Value::object({{"env", id.str()}});
-                commit("env.remove", std::move(args), {});
-            };
-            removals.push_back(std::move(remove));
-        } else {
-            // A new envelope starts flat at the strip's current value.
-            const double value = envelopeStartValue(s, track, param);
-            m.run = [this, track, param = std::string(param), value] {
-                json::Value args = json::Value::object(), points = json::Value::array(),
-                            first = json::Value::object();
-                args[track.kind == model::Kind::Group ? "group" : "track"] = track.str();
-                args["param"] = param;
-                first["beat"] = 0.0;
-                first["value"] = value;
-                points.push_back(std::move(first));
-                args["points"] = std::move(points);
-                commit("env.add", std::move(args), {});
-            };
-        }
-        items.push_back(std::move(m));
-    }
-    // The strip's effects' automated parameters (created from the FX window).
-    bool firstPlugin = true;
-    for (const auto& e : s.envelopes) {
-        const model::Id target = e.value->target.object;
-        if (!tr || target.kind != model::Kind::Fx) continue;
-        const bool owned =
-            std::find(tr->chain.begin(), tr->chain.end(), target) != tr->chain.end() ||
-            std::find(tr->inputChain.begin(), tr->inputChain.end(), target) != tr->inputChain.end();
-        const model::FxInstance* fx = s.fx.find(target);
-        if (!owned || !fx) continue;
-        if (firstPlugin) items.push_back({"", "", {}, true, true});  // separator
-        firstPlugin = false;
-        const std::string name =
-            (fx->label.empty() ? fx->plugin.name : fx->label) + ": " + e.value->target.param;
-        ui::MenuItem m;
-        m.label = name;
-        m.checked = e.value->visible;
-        m.run = [this, id = e.id, shown = e.value->visible] {
-            auto args = json::Value::object({{"env", id.str()}, {"visible", !shown}});
-            commit("env.set", std::move(args), {});
-        };
-        items.push_back(std::move(m));
-        ui::MenuItem remove;
-        remove.label = "Remove " + name;
-        remove.run = [this, id = e.id] {
-            auto args = json::Value::object({{"env", id.str()}});
-            commit("env.remove", std::move(args), {});
-        };
-        removals.push_back(std::move(remove));
-    }
-    // The strip's sends: their level, pan and mute, automated like the fader's.
-    bool firstSend = true;
-    for (const auto& r : s.routes) {
-        if (!tr || r.value->from.track != track) continue;
-        if (firstSend) items.push_back({"", "", {}, true, true});  // separator
-        firstSend = false;
-        for (const char* param : {"volume", "pan", "mute"}) {
-            model::Envelope probe;
-            probe.target = {r.id, param};
-            std::optional<model::Id> env;
-            bool shown = false;
-            for (const auto& e : s.envelopes)
-                if (e.value->target.object == r.id && e.value->target.param == param) {
-                    env = e.id;
-                    shown = e.value->visible;
-                }
-            const std::string name = views::envTitle(probe, s) + " envelope";
-            ui::MenuItem m;
-            m.label = name;
-            m.checked = env && shown;
-            if (env) {
-                m.run = [this, id = *env, shown] {
-                    auto args = json::Value::object({{"env", id.str()}, {"visible", !shown}});
-                    commit("env.set", std::move(args), {});
-                };
-                ui::MenuItem remove;
-                remove.label = "Remove " + name;
-                remove.run = [this, id = *env] {
-                    auto args = json::Value::object({{"env", id.str()}});
-                    commit("env.remove", std::move(args), {});
-                };
-                removals.push_back(std::move(remove));
-            } else {
-                // Flat at the send's current value.
-                const double value = param == std::string_view("volume") ? r.value->volumeDb
-                                     : param == std::string_view("pan")
-                                         ? r.value->pan.resolve(tr->pan)
-                                         : (r.value->mute ? 1.0 : 0.0);
-                m.run = [this, route = r.id, param = std::string(param), value] {
-                    json::Value args = json::Value::object(), points = json::Value::array(),
-                                first = json::Value::object();
-                    args["route"] = route.str();
-                    args["param"] = param;
-                    first["beat"] = 0.0;
-                    first["value"] = value;
-                    points.push_back(std::move(first));
-                    args["points"] = std::move(points);
-                    commit("env.add", std::move(args), {});
-                };
-            }
-            items.push_back(std::move(m));
-        }
-    }
-    if (!removals.empty()) {
-        items.push_back({"", "", {}, true, true});  // separator
-        for (auto& r : removals) items.push_back(std::move(r));
-    }
-    root_->openPopup(
-        ui::makeMenu("tcp.env." + track.str(), std::move(items), [this] { root_->closePopup(); }),
-        anchor);
 }
 
 void Shell::addStrip(std::string_view type) {
@@ -858,243 +384,6 @@ Status Shell::openChannelsMenu(const model::Id& track, const ui::Rect& anchor) {
     return {};
 }
 
-void Shell::openInputMenu(const model::Id& track, const ui::Rect& anchor) {
-    if (!root_) return;
-    const json::Value& list = inputs(/*force=*/true);
-    const model::Session& s = app_.head();
-    const model::Track* tr = s.tracks.find(track);
-    // One input selection: audio, MIDI or a rack Out (ADR-0074).
-    std::vector<int> current;
-    std::string midiDevice;
-    if (tr && tr->record.input)
-        if (const model::Route* r = s.routes.find(*tr->record.input); r && r->from.hwChannels)
-            current = *r->from.hwChannels;
-    if (const model::Route* r = model::midiInputRoute(s, track)) midiDevice = *r->from.midiDevice;
-    auto pick = [this, track](json::Value args) {
-        args["track"] = track.str();
-        commit("track.set", std::move(args), {});
-    };
-    std::vector<ui::MenuItem> items;
-    ui::MenuItem none;
-    none.label = "No input";
-    none.checked = tr && !tr->record.input && !tr->record.midiInput;
-    none.run = [pick] {
-        auto args = json::Value::object();
-        for (const char* field : {"record_input", "record_midi", "record_rack"})
-            args[field] = json::Value();
-        pick(std::move(args));
-    };
-    items.push_back(std::move(none));
-    items.push_back({"", "", {}, true, true});
-    const json::Value* running = list.find("running");
-    if (!running || !running->asBool()) {
-        // The device only reports its ports while the engine holds it open
-        // (engine.inputs), so say so rather than showing a stale list; what
-        // is chosen can still be taken off.
-        items.push_back(
-            {"engine stopped \u2014 start the engine to list its inputs", "", {}, false});
-    } else {
-        const json::Value* audio = list.find("audio");
-        const std::size_t count = audio && audio->isArray() ? audio->size() : 0;
-        for (std::size_t i = 0; i < count; ++i) {
-            const json::Value& e = audio->at(i);
-            const json::Value* c = e.find("channel");
-            if (!c) continue;
-            const int ch = static_cast<int>(c->asInt());
-            const json::Value* p = e.find("port");
-            const std::string port = p && p->isString() ? p->asString() : std::string();
-            ui::MenuItem m;
-            m.label = port.empty() ? ("input " + std::to_string(ch)) : port;
-            m.shortcut = "in " + std::to_string(ch);
-            m.checked = current.size() == 1 && current[0] == ch;
-            m.run = [pick, ch] {
-                json::Value args = json::Value::object();
-                json::Value channels = json::Value::array();
-                channels.push_back(json::Value(static_cast<std::int64_t>(ch)));
-                args["record_input"] = std::move(channels);
-                pick(std::move(args));
-            };
-            items.push_back(std::move(m));
-        }
-        // The adjacent pairs are what a stereo take uses ([n, n+1]).
-        for (std::size_t i = 0; i + 1 < count; ++i) {
-            const json::Value& a = audio->at(i);
-            const json::Value& b = audio->at(i + 1);
-            const json::Value* ca = a.find("channel");
-            const json::Value* cb = b.find("channel");
-            if (!ca || !cb) continue;
-            const int first = static_cast<int>(ca->asInt()), second = static_cast<int>(cb->asInt());
-            const json::Value* pa = a.find("port");
-            const json::Value* pb = b.find("port");
-            const std::string nameA = pa && pa->isString() ? pa->asString() : std::string();
-            const std::string nameB = pb && pb->isString() ? pb->asString() : std::string();
-            ui::MenuItem m;
-            m.label = (nameA.empty() ? "input " + std::to_string(first) : nameA) + " + " +
-                      (nameB.empty() ? "input " + std::to_string(second) : nameB);
-            m.shortcut = "stereo " + std::to_string(first) + "-" + std::to_string(second);
-            m.checked = current.size() == 2 && current[0] == first && current[1] == second;
-            m.run = [pick, first, second] {
-                json::Value args = json::Value::object();
-                json::Value channels = json::Value::array();
-                channels.push_back(json::Value(static_cast<std::int64_t>(first)));
-                channels.push_back(json::Value(static_cast<std::int64_t>(second)));
-                args["record_input"] = std::move(channels);
-                pick(std::move(args));
-            };
-            items.push_back(std::move(m));
-        }
-        const json::Value* midi = list.find("midi");
-        const std::size_t devices = midi && midi->isArray() ? midi->size() : 0;
-        if (devices || !midiDevice.empty()) {
-            items.push_back({"", "", {}, true, true});  // separator
-            ui::MenuItem any;
-            any.label = "any MIDI device";
-            any.shortcut = "midi";
-            any.checked = midiDevice == "*";
-            any.run = [pick] {
-                auto args = json::Value::object({{"record_midi", "*"}});
-                pick(std::move(args));
-            };
-            items.push_back(std::move(any));
-            for (std::size_t i = 0; i < devices; ++i) {
-                const json::Value& d = midi->at(i);
-                const std::string name = d.isString() ? d.asString() : std::string();
-                if (name.empty()) continue;
-                ui::MenuItem m;
-                m.label = name;
-                m.shortcut = "midi";
-                m.checked = midiDevice == name;
-                m.run = [pick, name] {
-                    auto args = json::Value::object({{"record_midi", name}});
-                    pick(std::move(args));
-                };
-                items.push_back(std::move(m));
-            }
-        }
-        if (count == 0 && devices == 0)
-            items.push_back({"the device reports no inputs", "", {}, false, false, false});
-    }
-    // Racks' Out modules feed channels as an input does (ADR-0062), listed
-    // whatever the device; and a new rack on this channel.
-    if (tr && tr->type == model::StripType::Channel) {
-        std::optional<model::Id> currentOut;
-        if (tr->record.input)
-            if (const model::Route* r = s.routes.find(*tr->record.input); r && r->from.module)
-                currentOut = r->from.module;
-        std::vector<ui::MenuItem> racks;
-        for (const auto& e : s.modules) {
-            if (e.value->type != model::kOutModule) continue;
-            ui::MenuItem m;
-            m.label = model::rackLabel(s, e.value->rack) + " \u00bb " + model::moduleLabel(s, e.id);
-            m.shortcut = "rack";
-            m.checked = currentOut == e.id;
-            if (const model::Rack* rk = s.racks.find(e.value->rack))
-                if (const model::Track* home = s.tracks.find(rk->track))
-                    m.swatch = root_->theme().trackColor(home->color);
-            m.run = [pick, id = e.id] {
-                auto args = json::Value::object({{"record_rack", id.str()}});
-                pick(std::move(args));
-            };
-            racks.push_back(std::move(m));
-        }
-        std::sort(racks.begin(), racks.end(),
-                  [](const ui::MenuItem& a, const ui::MenuItem& b) { return a.label < b.label; });
-        if (!items.empty()) items.push_back({"", "", {}, true, true});
-        for (auto& m : racks) items.push_back(std::move(m));
-        const bool rackAction = actions_ && actions_->registry().find("ui.rack.add");
-        items.push_back({"New rack on this channel", "",
-                         [this, track] {
-                             actions_->run("ui.rack.add",
-                                           json::Value::object({{"track", track.str()}}));
-                         },
-                         rackAction});
-    }
-    root_->openPopup(
-        ui::makeMenu("tcp.input." + track.str(), std::move(items), [this] { root_->closePopup(); }),
-        anchor);
-}
-
-std::string Shell::outputLabel(const model::Id& track) const {
-    const model::Track* tr = app_.head().tracks.find(track);
-    const auto channels = tr ? model::hardwareOutputs(*tr, track) : std::vector<int>{};
-    if (channels.empty()) return "out \u2014";
-    std::string out = "out ";
-    for (std::size_t i = 0; i < channels.size(); ++i)
-        out += (i ? "/" : "") + std::to_string(channels[i]);
-    return out;
-}
-
-void Shell::openOutputMenu(const model::Id& track, const ui::Rect& anchor) {
-    if (!root_) return;
-    const json::Value& list = inputs(/*force=*/true);
-    const model::Track* tr = app_.head().tracks.find(track);
-    if (!tr || tr->type != model::StripType::Master) return;
-    const std::vector<int> current = model::hardwareOutputs(*tr, track);
-    auto pick = [this, track](std::vector<int> channels) {
-        auto args = json::Value::object({{"track", track.str()}});
-        json::Value out = json::Value::array();
-        for (int ch : channels) out.push_back(json::Value(static_cast<std::int64_t>(ch)));
-        args["hw_output"] = std::move(out);
-        commit("track.set", std::move(args), {});
-    };
-    std::vector<ui::MenuItem> items;
-    ui::MenuItem none;
-    none.label = "None";
-    none.checked = current.empty();
-    none.run = [pick] { pick({}); };
-    items.push_back(std::move(none));
-    const json::Value* running = list.find("running");
-    const json::Value* outputs = list.find("outputs");
-    const std::size_t count = outputs && outputs->isArray() ? outputs->size() : 0;
-    // The device's port names where it reports them (JACK), else "output N".
-    auto name = [&](int ch) {
-        for (std::size_t i = 0; i < count; ++i) {
-            const json::Value& e = outputs->at(i);
-            const json::Value* c = e.find("channel");
-            const json::Value* p = e.find("port");
-            if (c && static_cast<int>(c->asInt()) == ch && p && p->isString() &&
-                !p->asString().empty())
-                return p->asString();
-        }
-        return "output " + std::to_string(ch);
-    };
-    auto add = [&](std::vector<int> channels) {
-        ui::MenuItem m;
-        m.label = channels.size() == 2 ? name(channels[0]) + " + " + name(channels[1])
-                                       : name(channels[0]);
-        m.shortcut = channels.size() == 2 ? "stereo " + std::to_string(channels[0]) + "-" +
-                                                std::to_string(channels[1])
-                                          : "mono " + std::to_string(channels[0]);
-        m.checked = channels == current;
-        m.run = [pick, channels] { pick(channels); };
-        items.push_back(std::move(m));
-    };
-    if (!running || !running->asBool()) {
-        // The device's outputs are known only while the engine holds it open.
-        items.push_back({"", "", {}, true, true});
-        items.push_back(
-            {"engine stopped \u2014 start the engine to list its outputs", "", {}, false});
-    } else {
-        const int n = static_cast<int>(count);
-        items.push_back({"", "", {}, true, true});
-        bool listed = current.empty();
-        for (int ch = 1; ch + 1 <= n; ch += 2) {
-            listed = listed || current == std::vector<int>{ch, ch + 1};
-            add({ch, ch + 1});
-        }
-        items.push_back({"", "", {}, true, true});
-        for (int ch = 1; ch <= n; ++ch) {
-            listed = listed || current == std::vector<int>{ch};
-            add({ch});
-        }
-        // Set elsewhere (an agent, another device): still shown, and checked.
-        if (!listed) add(current);
-    }
-    root_->openPopup(
-        ui::makeMenu("output." + track.str(), std::move(items), [this] { root_->closePopup(); }),
-        anchor);
-}
-
 void Shell::selectTrack(const model::Id& track, unsigned mods) {
     std::vector<model::Id> order;
     for (const auto& row : arrange_->trackLayout().rows())
@@ -1105,23 +394,12 @@ void Shell::selectTrack(const model::Id& track, unsigned mods) {
 }
 
 void Shell::commit(std::string_view command, json::Value args, std::string gesture) {
-    if (arrange_ && arrange_->projectGeneration() != app_.projectGeneration()) {
-        commands_.notices().error("The project changed: edit the control again");
-        return;
-    }
-    if (command == "track.set") {  // a strip control: the whole selection when it is selected
-        const bool input =
-            args.find("record_input") || args.find("record_midi") || args.find("record_rack");
-        if (auto r = selectionEdit_.set(std::move(args), gesture); !r) {
-            commands_.notices().error(r.error());
-        } else if (input && !selectionEdit_.inputReplacement().empty()) {
-            commands_.notices().say(selectionEdit_.inputReplacement());
-        }
-        return;
-    }
-
-    auto r = commands_.tryRun(std::string(command), std::move(args),
-                              cmd::Origin::gui("gui", std::move(gesture)));
+    if (arrange_->projectGeneration() != app_.projectGeneration())
+        return commands_.notices().error("The project changed: edit the control again");
+    if (command == "track.set")  // a strip control: the whole selection when it is selected
+        return selectionEdit_.run(std::move(args), gesture);
+    const auto r = commands_.tryRun(std::string(command), std::move(args),
+                                    cmd::Origin::gui("gui", std::move(gesture)));
     if (!r) commands_.notices().error(r.error());
 }
 

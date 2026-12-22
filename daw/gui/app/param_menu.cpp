@@ -26,10 +26,8 @@ namespace {
 // A strip control's value, as a double-click or the fader would set it: the
 // whole selection when the track is selected, groups linked.
 void setTrack(AppActions& actions, const model::Id& track, json::Value fields) {
-    json::Value args = std::move(fields);
-    args["track"] = track.str();
-    const auto r = SelectionEdit(actions.commands(), actions.selection()).set(std::move(args), {});
-    if (!r) actions.commands().notices().error(r.error());
+    fields["track"] = track.str();
+    SelectionEdit(actions.commands(), actions.selection()).run(std::move(fields));
 }
 
 std::string lawText(double db) {

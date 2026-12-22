@@ -42,6 +42,7 @@ class AppActions {
                std::filesystem::path keymapFile, std::filesystem::path controlsFile = {});
 
     actions::ActionRegistry& registry() { return registry_; }
+    const actions::ActionRegistry& registry() const { return registry_; }
     actions::Keymap& keymap() { return keymap_; }
     // Every binding back to the defaults; the keymap file then holds no changes.
     Status resetKeymap();

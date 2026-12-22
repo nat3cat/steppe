@@ -942,17 +942,17 @@ TEST_CASE("a master's outputs menu lists the device's outputs and sets hw_output
     const model::Id cue = f.add("master", "Cue");
     f.sync();
     // Stopped: the device's outputs are unknown; None is still offered.
-    f.shell->openOutputMenu(cue, {10, 10, 40, 18});
+    f.shell->menus().openOutputs(cue, {10, 10, 40, 18});
     const auto* menu = f.root->find("output." + cue.str());
     REQUIRE(menu);
     CHECK(ui::menuItems(*menu).front().label == "None");
     CHECK(ui::menuItems(*menu).front().checked);  // a new master plays nowhere
-    CHECK(f.shell->outputLabel(cue) == "out \u2014");
-    CHECK(f.shell->outputLabel(model::kMaster) == "out 1/2");
+    CHECK(f.shell->menus().outputLabel(cue) == "out \u2014");
+    CHECK(f.shell->menus().outputLabel(model::kMaster) == "out 1/2");
     f.root->closePopup();
     auto start = json::Value::object({{"backend", "dummy"}, {"outputs", std::int64_t{4}}});
     f.exec("engine.start", std::move(start));
-    f.shell->openOutputMenu(cue, {10, 10, 40, 18});
+    f.shell->menus().openOutputs(cue, {10, 10, 40, 18});
     menu = f.root->find("output." + cue.str());
     REQUIRE(menu);
     std::vector<std::string> rows;
@@ -965,7 +965,7 @@ TEST_CASE("a master's outputs menu lists the device's outputs and sets hw_output
     const auto* track = f.app->head().tracks.find(cue);
     REQUIRE(track);
     CHECK(model::hardwareOutputs(*track, cue) == std::vector<int>{3, 4});
-    CHECK(f.shell->outputLabel(cue) == "out 3/4");
+    CHECK(f.shell->menus().outputLabel(cue) == "out 3/4");
     f.exec("engine.stop");
 }
 
@@ -974,7 +974,7 @@ TEST_CASE("a strip's envelope menu automates its sends; their lanes sit under th
     f.send(f.a, f.b);
     const auto route = model::Id::parse(f.routes().asArray()[0].find("id")->asString());
     REQUIRE(route);
-    f.shell->openEnvelopeMenu(f.a, {10, 10, 40, 18});
+    f.shell->menus().openEnvelopes(f.a, {10, 10, 40, 18});
     const auto* menu = f.root->find("tcp.env." + f.a.str());
     REQUIRE(menu);
     std::function<void()> pick;
@@ -1226,7 +1226,7 @@ TEST_CASE("pan controls: channel and buss envelope menus create and hide pan lan
     SendsFixture f;
     for (const model::Id track : {f.a, f.b}) {
         const auto open = [&]() {
-            f.shell->openEnvelopeMenu(track, {});
+            f.shell->menus().openEnvelopes(track, {});
             f.root->frame(false);
             auto* menu = f.root->find("tcp.env." + track.str());
             REQUIRE(menu);
