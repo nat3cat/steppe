@@ -9,12 +9,6 @@ struct Frame {
     double r = 0.0;
 };
 
-// What the strokes put into a mode at one frame.
-struct Drive {
-    double re = 0.0;
-    double im = 0.0;
-};
-
 // A piece as it rings.
 struct Obj {
     bool ringing = false;

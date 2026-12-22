@@ -1693,12 +1693,6 @@ struct Spruce : Instrument {
         }
     }
 
-    void clearHarp() {
-        for (int i = 0; i < kHarp * harpStride; ++i) harpBuf[i] = 0.0;
-        for (int j = 0; j < kHarp; ++j) harpLow[j] = 0.0;
-        harpWrite = 0;
-    }
-
     // What an editor shows: each key's level, the output, the harp.
     void show() {
         for (int k = 0; k < kKeys; ++k) activeKeys[k] = 0.0f;

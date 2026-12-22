@@ -2406,7 +2406,6 @@ struct Marram : Instrument {
     static constexpr int kGrass = 0xA9BC72;     // the oscillators: marram's blades
     static constexpr int kSand = 0xDDBA80;      // the filters: the dune
     static constexpr int kSeaGlass = 0x8FB3AC;  // the voice
-    static constexpr int kStem = 0x8C7553;
 
     // Parameter codes: what a dial or a button edits. The oscillators' are
     // 100 + 20 o + field, the filters' 200 + 20 f + field, the LFOs'

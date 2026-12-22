@@ -181,15 +181,15 @@ struct Path {
 // A channel's phaser: the stages, their corners gliding from tick to tick,
 // the loop, the pair for rise and fall, and the photocell.
 struct Side {
-    Array<Stage, 24> stage;
-    Array<double, 24> G, step;  // each corner now, and its step per frame
-    Array<double, 24> place;    // each stage's octaves from the centre, gliding
-    double fed = 0.0;           // the chain's last output, fed back
-    Path dryPath, wetI, wetQ;   // the pair: the dry's reference, the wet's two
-    double cell = 1.0;          // the photocell's conductance (1: the range's top)
-    double lamp = 1.0;          // the lamp's light
-    double octaves = 0.0;       // the centre's offset now, octaves
-    bool turning = false;       // the pair has run since it was cleared
+    Array<Stage, kStages> stage;
+    Array<double, kStages> G, step;  // each corner now, and its step per frame
+    Array<double, kStages> place;    // each stage's octaves from the centre, gliding
+    double fed = 0.0;                // the chain's last output, fed back
+    Path dryPath, wetI, wetQ;        // the pair: the dry's reference, the wet's two
+    double cell = 1.0;               // the photocell's conductance (1: the range's top)
+    double lamp = 1.0;               // the lamp's light
+    double octaves = 0.0;            // the centre's offset now, octaves
+    bool turning = false;            // the pair has run since it was cleared
     Biquad split;
 };
 
@@ -223,7 +223,7 @@ struct Pollia : Effect {
 
     // --- the stages ---------------------------------------------------------------------------
 
-    Param stages = integer("Stages", 1, 24, 6)
+    Param stages = integer("Stages", 1, kStages, 6)
                        .in("Stages")
                        .help("All-pass stages in the chain: every two make one notch.");
     Param centre = frequency("Centre", 30, 10000, 700)
