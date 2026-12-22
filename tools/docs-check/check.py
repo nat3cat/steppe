@@ -14,8 +14,8 @@ Run: tools/docs-check/check.py [--root <repo>]
 """
 import argparse
 import collections
-import os
 import pathlib
+import posixpath
 import re
 import subprocess
 import sys
@@ -99,7 +99,7 @@ def check_links(tree, errors):
                 continue
             path, _, anchor = target.partition("#")
             where = f"{doc}:{line_of(text, match.start())}"
-            linked = os.path.normpath(os.path.join(os.path.dirname(doc), path)) if path else doc
+            linked = posixpath.normpath(posixpath.join(posixpath.dirname(doc), path)) if path else doc
             if not tree.exists(linked):
                 errors.append(f"{where}: link to {target}, which does not exist")
             elif anchor and linked in tree.text and anchor not in tree.anchors(linked):

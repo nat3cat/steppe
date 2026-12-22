@@ -8,7 +8,9 @@ import re
 import subprocess
 import sys
 
-tools = Path(__file__).resolve().parent / "common" / "tools"
+plugins = Path(__file__).resolve().parent
+tools = plugins / "common" / "tools"
+overlap = plugins / "template" / "framework" / "test" / "x11_overlap_test.sh"
 
 
 def run(args):
@@ -51,4 +53,4 @@ else:
     if full and sys.platform == "win32":
         run([probe, plugin, name + "-no-timer.ppm", "--no-host-timer"])
     elif full:
-        run(["bash", template / "framework/test/x11_overlap_test.sh", probe, plugin, name + "-overlap"])
+        run(["bash", overlap, probe, plugin, name + "-overlap"])
