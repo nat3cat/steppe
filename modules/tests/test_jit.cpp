@@ -198,12 +198,12 @@ TEST_CASE("every stock module compiled as a script restarts to its prepared stat
 TEST_CASE(
     "module arrays, bit operations, gate helpers and reference arguments agree in all backends") {
     using T = supple::script::array_test::ArrayModule;
-    const sd::NativeModuleCode<T> native(
-        {{&T::pitch, "pitch"}, {&T::enabled, "enabled"}, {&T::amount, "amount"}},
-        {{&T::signalIn, "signal_in"},
-         {&T::signalOut, "signal_out"},
-         {&T::gate, "gate"},
-         {&T::triggerOut, "trigger_out"}});
+    const sd::NativeModuleCode<T> native([](const T& m) {
+        return sd::NamedMembers{{&m.pitch, "pitch"},           {&m.enabled, "enabled"},
+                                {&m.amount, "amount"},         {&m.signalIn, "signal_in"},
+                                {&m.signalOut, "signal_out"},  {&m.gate, "gate"},
+                                {&m.triggerOut, "trigger_out"}};
+    });
     REQUIRE(native.valid());
     const auto sourcePath =
         std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() /

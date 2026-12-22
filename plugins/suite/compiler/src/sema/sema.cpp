@@ -92,6 +92,10 @@ void Sema::collect() {
     };
     std::function<void(StructDecl*)> addStruct = [&](StructDecl* s) {
         allStructs_.push_back(s);
+        if (s->base == PluginKind::None)
+            for (const FieldDecl* f : s->fields)
+                s->holdsParams |=
+                    f->spec && !f->spec->path.empty() && f->spec->path.back() == "Param";
         for (StructDecl* n : s->nested) {
             if (b_.reserved(n->name))
                 error(

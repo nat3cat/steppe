@@ -124,7 +124,9 @@ or rate. `update()` follows knob changes; it is not called per cable sample.
 ## Declaration arrays
 
 `Params<N>`, `Inputs<N>` and `Outputs<N>` replicate one factory spec, as
-direct members of `Module`, one declaration per line:
+direct members of the module, one declaration per line. (Several parameters
+that belong together, several times, are a
+[group](dsp-parameters.md#dsp-parameters-and-patches).)
 
 ```cpp
 Params<16> stepPitch = semitones("Pitch", -24, 24, 0).help("The step's pitch.");

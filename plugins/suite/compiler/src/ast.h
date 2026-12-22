@@ -118,6 +118,7 @@ struct Type {
     const BuiltinClass* builtin = nullptr;
     bool members = false;  // Params<N>, Inputs<N>, Outputs<N> (with a spare sample)
     bool shared = false;   // a SharedArray<T, N>: an Array the editor sees
+    bool group = false;    // a Group<T, N>: an Array of a struct of parameters
 
     bool isArithmetic() const {
         return kind == TypeKind::Bool || kind == TypeKind::Int || kind == TypeKind::Float ||
@@ -568,6 +569,8 @@ struct StructDecl : Decl {
     bool isClass = false;
     // Sema.
     Type* type = nullptr;
+    bool holdsParams = false;  // Param members outside the plugin: a Group's struct
+    bool grouped = false;      // and a Group repeats it
     bool laidOut = false;
     bool layingOut = false;
     explicit StructDecl(Loc l) : Decl(DeclKind::Struct, l) {}

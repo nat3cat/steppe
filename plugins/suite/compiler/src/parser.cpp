@@ -29,12 +29,13 @@ bool isRuntimeType(const std::string& name) {
         "Array",  "Buffer",     "Shared",     "SharedArray", "ScratchBuffer",
         "Effect", "Instrument", "NoteEffect", "Unit",        "Curve"};
     const Builtins& b = Builtins::get();
-    return others.count(name) || name == "Params" || name == "Inputs" || name == "Outputs" ||
-           b.cls(name) || b.enumNamed(name);
+    return others.count(name) || name == "Params" || name == "Group" || name == "Inputs" ||
+           name == "Outputs" || b.cls(name) || b.enumNamed(name);
 }
 const std::set<std::string>& runtimeTemplates() {
-    static const std::set<std::string> names = {"Array",  "Buffer", "Shared",        "SharedArray",
-                                                "Params", "Inputs", "ScratchBuffer", "Outputs"};
+    static const std::set<std::string> names = {"Array",         "Buffer",  "Shared",
+                                                "SharedArray",   "Params",  "Inputs",
+                                                "ScratchBuffer", "Outputs", "Group"};
     return names;
 }
 // Types the runtime declares inside its classes: Oscillator::Shape.

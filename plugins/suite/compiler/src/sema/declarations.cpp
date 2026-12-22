@@ -26,7 +26,7 @@ using Signal = PortModel::Signal;
 
 // A function that describes a member: decibels("Gain", -24, 24, 0).
 struct Factory {
-    enum class Makes { Param, Port, AnyPort, File, Source };
+    enum class Makes { Param, Group, Port, AnyPort, File, Source };
     Makes makes = Makes::Param;
 
     // A parameter's.
@@ -76,6 +76,7 @@ const Factory* factoryNamed(const std::string& name) {
           .example = "choice(\"Mode\", {\"Clean\", \"Warm\"}, 0)"}},
         {"toggle",
          {.kind = P::Toggle, .minArgs = 2, .maxArgs = 2, .example = "toggle(\"Enabled\", true)"}},
+        {"group", {.makes = Makes::Group}},
         {"audioIn", port(Signal::Audio, false)},
         {"pitchIn", port(Signal::Pitch, false)},
         {"gateIn", port(Signal::Gate, false)},
@@ -135,6 +136,8 @@ class Reader {
         switch (f.makes) {
             case Factory::Makes::Param:
                 return param(name, f);
+            case Factory::Makes::Group:
+                return group();
             case Factory::Makes::Port:
             case Factory::Makes::AnyPort:
                 return port(f);
@@ -237,6 +240,25 @@ class Reader {
                           "portSpec(\"In\", SignalKind::Audio, false)");
         c.port.signal = static_cast<Signal>(signal->intValue);
         c.port.output = output->asDouble() != 0.0;
+        return c;
+    }
+
+    // group("Pad"), group("Oscillator", "osc")
+    Value group() {
+        std::vector<Constant> args;
+        if (!evaluateAll(args)) return {};
+        if (args.empty() || args.size() > 2 ||
+            std::any_of(args.begin(), args.end(),
+                        [](const Constant& a) { return a.kind != Kind::String; }) ||
+            args[0].stringValue.empty())
+            return refuse(call_->loc, "script.group.declaration",
+                          "group() takes the name people see and, if you like, a stem for the keys",
+                          "group(\"Oscillator\", \"osc\")");
+        Constant c;
+        c.kind = Kind::Group;
+        c.stringValue = args[0].stringValue;
+        c.groupKey =
+            args.size() == 2 ? args[1].stringValue : script::detail::labelKey(args[0].stringValue);
         return c;
     }
 
@@ -574,6 +596,7 @@ class Reader {
         const std::string& mod = m->member;
         if (mod == "activeAbove" || mod == "activeBelow") return activeBeyond(mod, std::move(c));
         if (mod == "activeWhen" || mod == "activeUnless") return activeWhen(mod, std::move(c));
+        if (mod == "defaults") return defaults(std::move(c));
         if (c.repeated && mod != "withId")
             return refuse(call_->loc, "script.param.repeat",
                           "only activity conditions and .withId() can follow .repeat()",
@@ -586,7 +609,7 @@ class Reader {
                 ".polyModulated(), .offAtMin(), .meter(), .notAutomatable(), .restarts(), "
                 ".role({...}), .keys({...}), .curved(Curve::..., k), .activeWhen(...), "
                 ".activeUnless(...), .activeAbove(...), .activeBelow(...), "
-                ".routeRange(min, max), .withKey(key), .withId(n)");
+                ".routeRange(min, max), .defaults({...}), .withKey(key), .withId(n)");
         const Modifier& how = it->second;
         std::vector<Constant> args;
         if (!evaluateAll(args)) return {};
@@ -600,6 +623,20 @@ class Reader {
             how.flag(c.spec);
         else if (!(this->*how.apply)(how, mod, c.spec, args))
             return {};
+        return c;
+    }
+
+    // .defaults({0, -6, -6, -3})
+    Value defaults(Constant c) {
+        const auto list = only();
+        if (!list || list->kind != Kind::List || list->list.empty() ||
+            !std::all_of(list->list.begin(), list->list.end(),
+                         [](const Constant& d) { return d.numeric(); }))
+            return refuse(call_->loc, "script.param.modifier",
+                          ".defaults() takes a list of constant numbers, one for each element",
+                          ".defaults({0, -6, -6, -3})");
+        c.elementDefaults.clear();
+        for (const Constant& d : list->list) c.elementDefaults.push_back(d.asDouble());
         return c;
     }
 

@@ -271,13 +271,12 @@ void sameDrawing(const std::string& file, int frames = 4800) {
 // keys are given (keys: true), and otherwise those withKey() sets.
 template <class T>
 void sameDescription(const char* file,
-                     std::vector<typename script::detail::NativeCode<T>::Key> keys = {}) {
+                     typename script::detail::NativeCode<T>::Names names = nullptr) {
     auto result = scriptc::compile(readExample(file));
     INFO(scriptc::toText(result.diagnostics));
     REQUIRE(result.program);
     const scriptc::Program& jit = *result.program;
-    const bool withKeys = !keys.empty();
-    const script::detail::NativeCode<T> native(std::move(keys));
+    const script::detail::NativeCode<T> native(names);
     CHECK(native.factoryPatches() == jit.factoryPatches());
     CHECK(native.kind() == jit.kind());
     const auto &a = jit.info(), &b = native.info();
@@ -298,7 +297,7 @@ void sameDescription(const char* file,
     for (size_t i = 0; i < jit.params().size(); ++i) {
         const auto &p = jit.params()[i], &q = native.params()[i];
         CAPTURE(p.key);
-        if (withKeys) {
+        if (names) {
             CHECK(p.key == q.key);
             CHECK(p.id == q.id);
         }
@@ -774,8 +773,10 @@ TEST_CASE("Oversampler: the way down alone is the 1 or 2 samples the instruments
 
 TEST_CASE("a script compiled as C++ describes the plugin the compiler describes") {
     using script::ex_tilt::Tilt;
-    sameDescription<Tilt>(
-        "tilt.cpp", {{&Tilt::tilt, "tilt"}, {&Tilt::pivot, "pivot"}, {&Tilt::output, "output"}});
+    sameDescription<Tilt>("tilt.cpp", [](const Tilt& t) {
+        return script::detail::NamedMembers{
+            {&t.tilt, "tilt"}, {&t.pivot, "pivot"}, {&t.output, "output"}};
+    });
     sameDescription<script::ex_gain::Gain>("gain.cpp");
     sameDescription<script::ex_echo::Echo>("echo.cpp");
     sameDescription<script::ex_drive::Drive>("drive.cpp");
@@ -785,7 +786,7 @@ TEST_CASE("a script compiled as C++ describes the plugin the compiler describes"
     sameDescription<script::ex_bell::Bell>("bell.cpp");
     sameDescription<script::ex_meter::Meter>("meter.cpp");
     sameDescription<script::ex_brickwall::Brickwall>("brickwall.cpp");
-    // Without its keys, a Param's key is its name's: "Pivot" -> pivot.
+    // Without its members' names, a Param's key is its name's: "Pivot" -> pivot.
     const script::detail::NativeCode<Tilt> keyless;
     CHECK(keyless.params()[1].key == "pivot");
 }
@@ -977,8 +978,9 @@ TEST_CASE("a script compiled as C++ has the sources and routes the compiler sees
     auto result = scriptc::compile(source.str());
     REQUIRE_MESSAGE(result.program, scriptc::toText(result.diagnostics));
     using Routes = script::ex_routes::Routes;
-    const script::detail::NativeCode<Routes> native(
-        {}, {{&Routes::lfo, "lfo"}, {&Routes::env, "env"}, {&Routes::macro, "macro"}});
+    const script::detail::NativeCode<Routes> native([](const Routes& r) {
+        return script::detail::NamedMembers{{&r.lfo, "lfo"}, {&r.env, "env"}, {&r.macro, "macro"}};
+    });
     const auto& jit = *result.program;
     REQUIRE(jit.sources().size() == 3);
     REQUIRE(native.sources().size() == 3);

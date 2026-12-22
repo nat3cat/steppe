@@ -27,12 +27,12 @@ std::string Sema::typeName(const QualType& q) const {
     return (q.isConst ? "const " : "") + q.type->name + (q.isRef ? "&" : "");
 }
 
-const Type* Sema::arrayType(const Type* element, int count, bool shared,
-                            const std::string& members) {
-    const std::string name = members.empty()
-                                 ? (shared ? "SharedArray<" : "Array<") + element->name + ", " +
-                                       std::to_string(count) + ">"
-                                 : members + "<" + std::to_string(count) + ">";
+// `form` is what the script writes: Array, SharedArray, Group, or a module's
+// Params, Inputs and Outputs, which name no element type.
+const Type* Sema::arrayType(const Type* element, int count, const std::string& form) {
+    const bool members = form == "Params" || form == "Inputs" || form == "Outputs";
+    const std::string name =
+        form + "<" + (members ? "" : element->name + ", ") + std::to_string(count) + ">";
     auto it = arrays_.find(name);
     if (it != arrays_.end()) return it->second;
     auto t = std::make_unique<Type>();
@@ -40,16 +40,47 @@ const Type* Sema::arrayType(const Type* element, int count, bool shared,
     t->name = name;
     t->element = element;
     t->count = count;
-    t->shared = shared;
-    t->members = !members.empty();
-    t->align = t->members ? std::max(8, element->align) : element->align;
+    t->shared = form == "SharedArray";
+    t->group = form == "Group";
+    t->members = members;
+    t->align = members ? std::max(8, element->align) : element->align;
     const long long bytes = static_cast<long long>(element->size) * (count + 1) +
-                            (t->members ? 8 : 0);  // spare element and sample
+                            (members ? 8 : 0);  // spare element and sample
     t->size = bytes > kMaxStructBytes ? kMaxStructBytes + 1 : static_cast<int>(bytes);
     Type* raw = t.get();
     unit_.types.push_back(std::move(t));
     arrays_[name] = raw;
     return raw;
+}
+
+// Group<Pad, 16>.
+const Type* Sema::groupType(TypeSpec* spec) {
+    const std::string example =
+        "struct Pad { Param level = decibels(...); };  and in the plugin  "
+        "Group<Pad, 16> pads = group(\"Pad\");";
+    const bool written = spec->typeArgs.size() == 1 && spec->valueArgs.size() == 1 &&
+                         !spec->argIsType.empty() && spec->argIsType[0];
+    const TypeSpec* of = written ? spec->typeArgs[0] : nullptr;
+    StructDecl* s = of && of->path.size() == 1 ? findStruct(of->path[0]) : nullptr;
+    if (!s || of->isRef || of->isConst || !s->holdsParams) {
+        error(spec->loc, "script.group.element", "a Group repeats a struct of parameters", example);
+        return nullptr;
+    }
+    std::int64_t n = 0;
+    if (!constantInt(spec->valueArgs[0], n) || n < 1 || n > 64) {
+        error(spec->loc, "script.group.size", "a Group has 1 to 64 elements",
+              "Group<" + of->path[0] + ", 4>, with a literal or a constexpr int");
+        return nullptr;
+    }
+    declaredBefore(s, of->loc);
+    s->grouped = true;
+    layout(s);
+    return s->type ? arrayType(s->type, static_cast<int>(n), "Group") : nullptr;
+}
+
+// Whether a value of this type would be a copy of parameters.
+bool Sema::holdsParams(const Type* t) {
+    return t && (t->group || (t->kind == TypeKind::Struct && t->structDecl->holdsParams));
 }
 
 const Type* Sema::bufferType(const Type* element) {
@@ -88,7 +119,10 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
                                          : first == "Inputs" ? "Input"
                                                              : "Output")
                                       ->type;
-            t = arrayType(element, static_cast<int>(n), false, first);
+            t = arrayType(element, static_cast<int>(n), first);
+        } else if (first == "Group" && !findStruct(first)) {
+            t = groupType(spec);
+            if (!t) return nullptr;
         } else if (first == "Shared") {
             const Type* value = spec->typeArgs.size() == 1 && spec->valueArgs.empty()
                                     ? resolve(spec->typeArgs[0])
@@ -130,10 +164,11 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
             const Type* element = resolve(spec->typeArgs[0]);
             if (!element) return nullptr;
             if (element->members) {
-                error(spec->loc, "script.module.array_location",
-                      "declaration arrays are direct module members",
-                      "declare Params<N>, Inputs<N> or Outputs<N> directly in the Module, one per "
-                      "line");
+                error(
+                    spec->loc, "script.module.array_location",
+                    "declaration arrays are direct members",
+                    "declare Params<N>, Inputs<N> or Outputs<N> directly in the plugin or module, "
+                    "one per line");
                 return nullptr;
             }
             if (spec->typeArgs[0]->isRef || spec->typeArgs[0]->isConst) {
@@ -195,7 +230,7 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
                           "use a Buffer<T> and resize it in prepare()");
                     return nullptr;
                 }
-                t = arrayType(element, static_cast<int>(n), first == "SharedArray");
+                t = arrayType(element, static_cast<int>(n), first);
                 if (t->size > kMaxStructBytes)
                     error(spec->loc, "script.type.array_size", t->name + " is larger than 64 MiB",
                           "use a Buffer<T> and resize it in prepare()");
@@ -271,6 +306,13 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
     if (t->isVoid() && !allowVoid) {
         error(spec->loc, "script.type.void", "void is only a function's result",
               "give it a value's type: double, float, int or bool");
+        return nullptr;
+    }
+    if (t->kind == TypeKind::Struct && holdsParams(t) && !spec->isRef) {
+        error(spec->loc, "script.param.location",
+              "'" + t->name + "' holds parameters, which a Group makes and nothing copies",
+              "Group<" + t->name + ", 4> name = group(\"" + t->name +
+                  "\"); and hand one on as const " + t->name + "&");
         return nullptr;
     }
     spec->resolved = t;
@@ -360,9 +402,13 @@ void Sema::layout(StructDecl* s) {
                   "hold the value itself, or an index into an Array");
             continue;
         }
-        if (ft->members && (s->base != PluginKind::Module || f->isStatic || !f->oneDeclarator))
+        const bool params = ft->members && ft->element->builtin == b_.param();
+        if (ft->members &&
+            ((s->base != PluginKind::Module && !(params && s->base != PluginKind::None)) ||
+             f->isStatic || !f->oneDeclarator))
             error(f->loc, "script.module.array_location",
-                  "declaration arrays are direct Module members, declared separately",
+                  params ? "Params<N> is a member of the plugin struct itself, declared by itself"
+                         : "declaration arrays are direct Module members, declared separately",
                   "declare one Params<N>, Inputs<N> or Outputs<N> member per line");
         const Type* held = ft;
         while (held->kind == TypeKind::Array || held->kind == TypeKind::Buffer)
@@ -410,10 +456,15 @@ void Sema::layout(StructDecl* s) {
                   "static constexpr " + identity + " info = {.name = \"...\", .id = \"...\"};");
             continue;
         }
-        if (ft->kind == TypeKind::Object && ft->builtin == b_.param() &&
-            s->base == PluginKind::None) {
+        if (s->holdsParams && ft->builtin != b_.param()) {
+            error(f->loc, "script.group.member",
+                  s->name + " holds parameters, and then nothing else",
+                  "keep '" + f->name + "' in a struct of its own: Array<" + s->name + "State, 16>");
+            continue;
+        }
+        if (ft->group && s->base == PluginKind::None) {
             error(f->loc, "script.param.location",
-                  "parameters are members of the plugin struct itself",
+                  "a Group is a member of the plugin struct itself",
                   "move '" + f->name + "' into the struct that derives from Effect");
             continue;
         }
@@ -469,6 +520,14 @@ void Sema::enumTypes() {
 
 void Sema::checkStructs() {
     for (StructDecl* s : allStructs_) layout(s);
+    for (StructDecl* s : allStructs_)
+        for (FieldDecl* f : s->fields)
+            if (s->holdsParams && !s->grouped && f->qt.type && f->qt.type->builtin == b_.param())
+                error(f->loc, "script.param.location",
+                      "parameters are members of the plugin struct itself, or of a Group's struct",
+                      "move '" + f->name +
+                          "' into the struct that derives from Effect, or repeat " + s->name +
+                          " there: Group<" + s->name + ", 4> name = group(\"" + s->name + "\");");
     // Static constants and default member initializers.
     for (StructDecl* s : allStructs_) {
         const InStruct scope(*this, s, true);
@@ -492,6 +551,12 @@ void Sema::checkStructs() {
                           "a declaration array needs a factory spec",
                           "Params<16> pitch = semitones(\"Pitch\", -24, 24, 0);");
                 continue;
+            }
+            if (t->group) {
+                if (!f->init)
+                    error(f->loc, "script.group.declaration", "a Group is declared with its name",
+                          t->name + " " + f->name + " = group(\"" + t->element->name + "\");");
+                continue;  // evaluated with the plugin
             }
             if (t->kind == TypeKind::Object && t->builtin == b_.param()) {
                 if (!f->init)
@@ -683,12 +748,15 @@ void Sema::buildConstruction() {
         p.paramSlots.push_back({pm.offset, static_cast<int>(i), percent ? pm.def * 0.01 : pm.def,
                                 percent ? pm.min * 0.01 : pm.min, pm.offAtMinimum});
     }
-    for (FieldDecl* f : p.decl->fields)
-        if (!f->isStatic && f->qt.type && f->qt.type->members) {
-            const Type* t = f->qt.type;
-            p.memberSpares.push_back(
-                {f->offset + t->count * t->element->size, f->offset, t->element->builtin});
-        }
+    for (FieldDecl* f : p.decl->fields) {
+        const Type* t = f->qt.type;
+        if (f->isStatic || !t || t->kind != TypeKind::Array) continue;
+        const int spare = f->offset + t->count * t->element->size;
+        if (t->members) p.memberSpares.push_back({spare, f->offset, t->element->builtin});
+        if (t->group)
+            for (const FieldDecl* m : t->element->structDecl->fields)
+                if (!m->isStatic) p.paramSlots.push_back({spare + m->offset, -1});
+    }
     collectObjects(p.decl->type, 0, p.objects);
 }
 

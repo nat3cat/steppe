@@ -70,7 +70,7 @@ std::string hookList(std::uint8_t contexts) {
 
 bool isParams(const Builtins& b, const Type* t) {
     return (t->kind == TypeKind::Object && t->builtin == b.param()) ||
-           (t->members && t->element->builtin == b.param());
+           (t->members && t->element->builtin == b.param()) || t->group;
 }
 
 class MemberRules {

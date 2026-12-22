@@ -13,21 +13,20 @@ namespace supple::scriptc {
 using TemplateFields = std::map<std::string, std::string>;
 
 inline TemplateFields catalogFields(const Program& program, const std::string& file) {
-    std::string params, files;
-    const auto append = [](std::string& keys, const auto& members) {
+    std::string names;
+    const auto append = [&](const auto& members) {
         for (const auto& member : members) {
-            if (!keys.empty()) keys += '\n';
-            keys += "                {&Script::" + member.member + ", \"" + member.key + "\"},";
+            if (!names.empty()) names += '\n';
+            names += "                    {&s." + member.member + ", \"" + member.key + "\"},";
         }
     };
-    append(params, program.params());
-    append(files, program.files());
-    append(files, program.sources());
+    append(program.params());
+    append(program.files());
+    append(program.sources());
     return {{"NAME", program.info().name},
             {"FILE", file},
             {"TYPE", program.typeName()},
-            {"KEYS", std::move(params)},
-            {"FILE_KEYS", std::move(files)},
+            {"NAMES", std::move(names)},
             // An export's reset() copies the whole struct, however its
             // author changes it (NativeCode's default).
             {"AUDIO_STATE", ""}};

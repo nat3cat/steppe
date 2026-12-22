@@ -215,7 +215,8 @@ struct FactoryPatchModel {
 
 std::string factoryPatchProblems(const std::vector<ParamModel>& params,
                                  const std::vector<FactoryPatchModel>& patches);
-std::string factoryChoiceKey(std::string_view label);
+// A name people see as a patch key: "Low Cut" is low_cut, "12 dB/oct" p12_db_oct.
+std::string labelKey(std::string_view label);
 // Option k's patch key: the one .keys() gave, or its label in snake_case.
 std::string choiceKey(const ParamModel& param, size_t k);
 // Conditions and rack edits accept both patch keys and display labels.

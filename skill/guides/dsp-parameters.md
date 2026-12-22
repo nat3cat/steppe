@@ -70,47 +70,76 @@ others out, and the editor dims their controls (the automatic one too). The audi
 script's: it still reads every value, and an inactive one keeps its value
 for when it applies again.
 
-**Repeating parameters.** When a plugin has matching bands, oscillators, LFOs
-or pads, call `.repeat(name, key, group)` or
-`.repeat(name, key, group, default)` on an earlier `Param` member of the same
-plugin. The new parameter copies the original's kind, unit, range, curve,
-choices and choice keys, smoothing, modulation (`modulated`, `polyModulated`,
-`routeRange`), flags (`offAtMin`, `restarts`, `notAutomatable`, `meter`), roles
-and `.help()` text. Its display name, non-empty patch key, group, CLAP ID
-(hashed from the new key), default and activity conditions stay independent.
-Omitting the fourth argument reuses the original default, while passing one sets
-a new default checked against the copied range (`script.param.range`). Activity
-conditions are never copied from the original, so attach each repeated
-parameter's own conditions. Only activity conditions and `.withId()` may follow
-`.repeat()`, and shared modifiers belong on the original parameter
-(`script.param.repeat`).
+**Groups.** Matching bands, oscillators, LFOs or pads are one struct of
+parameters, several times over:
 
 ```cpp
-Param b1On = toggle("Band 1 On", true).in("Band 1").withKey("band1.on");
-Param b1Shape = choice("Band 1 Shape", {"Bell", "Low Shelf", "Low Cut"}, 0)
-                    .keys({"bell", "low_shelf", "low_cut"})
-                    .in("Band 1")
-                    .withKey("band1.shape")
-                    .activeWhen(b1On)
-                    .help("Filter shape for this band.");
-Param b1Gain = decibels("Band 1 Gain", -24, 24, 0)
-                   .smoothed(20)
-                   .modulated()
-                   .in("Band 1")
-                   .withKey("band1.gain")
-                   .activeUnless(b1Shape, {"Low Cut"})
-                   .help("Boost or cut for bell and shelf shapes.");
+#include <supple/script.h>
 
-// b2On overrides the default to false, and b2Shape overrides the default
-// index to 1 ("Low Shelf") while copying options, keys and help.
-// b2Gain reuses b1Gain's default (0 dB), range, smoothing, modulation and help.
-// Each gets a fresh CLAP ID from its new key (or .withId() if overridden)
-// and declares its own activity rules.
-Param b2On = b1On.repeat("Band 2 On", "band2.on", "Band 2", false);
-Param b2Shape = b1Shape.repeat("Band 2 Shape", "band2.shape", "Band 2", 1).activeWhen(b2On);
-Param b2Gain = b1Gain.repeat("Band 2 Gain", "band2.gain", "Band 2")
-                   .activeUnless(b2Shape, {"Low Cut"});
+struct Band {
+    Param on = toggle("On", true).defaults({1, 1, 0});
+    Param shape = choice("Shape", {"Bell", "Low Shelf", "Low Cut"}, 0).activeWhen(on);
+    Param freq = frequency("Frequency", 20, 20000, 1000)
+                     .defaults({120, 1000, 6000})
+                     .activeWhen(on)
+                     .help("The band's centre or corner.");
+    Param gain = decibels("Gain", -24, 24, 0)
+                     .smoothed(20)
+                     .activeWhen(on)
+                     .activeUnless(shape, {"Low Cut"})
+                     .help("Boost or cut of the bell and the shelf.");
+};
+
+struct Bands : Effect {
+    static constexpr Info info = {.name = "Bands", .id = "com.example.bands"};
+    Group<Band, 3> bands = group("Band");
+    Array<Array<Biquad, 2>, 3> filters;
+
+    void tune(const Band& band, Array<Biquad, 2>& pair) {
+        for (Biquad& f : pair) {
+            if (band.shape.index() == 0) f.peak(band.freq, 0.7, band.gain);
+            if (band.shape.index() == 1) f.lowShelf(band.freq, 0.7, band.gain);
+            if (band.shape.index() == 2) f.highpass(band.freq, 0.7);
+        }
+    }
+    void update() {
+        for (int k = 0; k < bands.size(); ++k) tune(bands[k], filters[k]);
+    }
+    void process(Block& io) {
+        for (int c = 0; c < io.channels; ++c)
+            for (int i = 0; i < io.frames; ++i)
+                for (int k = 0; k < bands.size(); ++k)
+                    if (bands[k].on) io[c][i] = filters[k][c].process(io[c][i]);
+    }
+    void factoryPatches(Patches& p) {
+        p.add("Open").set(bands[1].gain, -3).set(bands[2].on, true).set(bands[2].gain, 4);
+    }
+};
 ```
+
+`bands[2].gain` is a parameter like any other: "Band 3 Gain" in the section
+"Band 3", with the patch key `band3.gain`. The key takes the group's name in
+snake_case, the number from 1 and the member's name; `group("Oscillator",
+"osc")` gives another stem (`osc1.level`), and `.withKey("cutoff")` in the
+struct another last part. `.in("Fine")` there is a section within the
+element's: "Band 3/Fine". `.defaults({...})` gives each element its own
+default, in order; elements past the list keep the ordinary one.
+
+A group has 1 to 64 elements. Its struct holds only parameters, and functions
+that read them. Conditions name parameters of the same element. Pass an
+element on as a `const Band&`; it cannot be copied. In `process()` and
+`update()` the index may be any `int`, and one outside the group reads
+zeros and counts as an out-of-range access. In declarations and factory
+patches it is a constant.
+
+One parameter many times needs no struct: `Params<8> steps =
+semitones("Step", -24, 24, 0);` is "Step 1" to "Step 8", with the keys
+`steps_1` to `steps_8` (see [declaration arrays](modules.md#declaration-arrays)).
+
+`.repeat(name, key, group[, default])` on an earlier parameter declares one
+more like it, with its own name, key, section and conditions. It copies the
+rest, so only conditions and `.withId()` may follow it. Use it when the
+copies differ too much for a group.
 
 **Factory patches** are declared in the plugin struct, in patch values (a
 percent as 30, though the audio code reads it as 0.3):

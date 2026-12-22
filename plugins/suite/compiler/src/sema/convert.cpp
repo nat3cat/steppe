@@ -433,7 +433,8 @@ bool Sema::requireModifiable(Expr* e, Loc loc, const std::string& what) {
               "assign to a variable or a member, not to a value");
         return false;
     }
-    if (e->type()->kind == TypeKind::Object && e->type()->builtin == b_.param()) {
+    if (holdsParams(e->type()) ||
+        (e->type()->kind == TypeKind::Object && e->type()->builtin == b_.param())) {
         error(loc, "script.param.read_only", what + ": parameters are read-only in a script",
               "the host, the editor and patches set them; keep a working copy in a member if you "
               "need one");

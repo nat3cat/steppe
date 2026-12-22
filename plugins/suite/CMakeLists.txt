@@ -68,7 +68,7 @@ endif()
 if(SUPPLE_BUILD_TESTS)
   # The examples compiled as C++, as a source export builds them: warnings
   # are the script author's business (not -Werror), signed overflow wraps.
-  add_executable(script-examples.tests compiler/tests/test_examples.cpp)
+  add_executable(script-examples.tests compiler/tests/test_examples.cpp compiler/tests/test_groups.cpp)
   target_include_directories(script-examples.tests PRIVATE compiler/tests examples)
   target_link_libraries(script-examples.tests PRIVATE supple::script-compiler supple::doctest-main)
   target_compile_features(script-examples.tests PRIVATE cxx_std_20)

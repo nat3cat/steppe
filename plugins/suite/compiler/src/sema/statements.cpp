@@ -44,9 +44,9 @@ void Sema::signature(FunctionDecl* f) {
         const bool hasModule =
             std::any_of(allStructs_.begin(), allStructs_.end(),
                         [](const StructDecl* s) { return s->base == PluginKind::Module; });
-        if (t->members && !hasModule)
-            error(p->loc, "script.module.array_location", "declaration arrays belong to a Module",
-                  "plugins declare scalar Param members and process a Block");
+        if (t->members && b_.isPort(t->element) && !hasModule)
+            error(p->loc, "script.module.array_location", "ports belong to a Module",
+                  "plugins process a Block; modules use Input and Output members");
         if (b_.isPort(t) && !hasModule)
             error(p->loc, "script.module.port_location", "ports belong to a Module",
                   "plugins process a Block; modules use Input and Output members");
@@ -120,6 +120,11 @@ void Sema::checkLocalDecl(VarDecl* v) {
             error(v->loc, "script.shared.where", "auto would copy the " + t->name + " member",
                   t->kind == TypeKind::Array ? "refer to it: const auto& " + v->name + " = ...;"
                                              : "read it: auto " + v->name + " = ....get();");
+            return;
+        }
+        if (!spec->isRef && holdsParams(t)) {
+            error(v->loc, "script.local.param_copy", "auto would copy parameters",
+                  "refer to them: const auto& " + v->name + " = ...;");
             return;
         }
         if (!spec->isRef && t->kind == TypeKind::Object && t->builtin == b_.param()) {
@@ -527,6 +532,9 @@ void Sema::checkReturn(ReturnStmt* r) {
                          !n->field->isStatic) ||
                         (n->ref == RefKind::Local && n->var->isParam && n->var->qt.isConst &&
                          n->var->qt.isRef);
+        } else if (r->value->kind == ExprKind::Member) {
+            // Only a Group of the plugin holds values of such a struct.
+            parameter = holdsParams(static_cast<MemberExpr*>(r->value)->object->type());
         } else if (r->value->kind == ExprKind::Call) {
             const auto* c = static_cast<CallExpr*>(r->value);
             parameter = c->function && c->function->owner == fn_->owner &&
@@ -536,8 +544,8 @@ void Sema::checkReturn(ReturnStmt* r) {
         if (!parameter || r->value->type() != rt.type)
             error(r->loc, "script.function.result_reference",
                   "a parameter selector must return a parameter of this plugin",
-                  "return a parameter member, a const Param& argument or another "
-                  "selector's result");
+                  "return a parameter member, a Group element's, a const Param& argument or "
+                  "another selector's result");
         return;
     }
     const bool braced = r->value->kind == ExprKind::InitList;

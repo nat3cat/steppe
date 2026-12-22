@@ -17,8 +17,9 @@ const StockModule& module_@NAME@() {
     using Code = script::detail::NativeModuleCode<S>;
     static const StockModule module{
         "@NAME@",
-        std::make_shared<const Code>(std::vector<Code::Key>{@KEYS@},
-                                     std::vector<Code::PortKey>{@PORTKEYS@}),
+        std::make_shared<const Code>([]([[maybe_unused]] const S& s) {
+            return script::detail::NamedMembers{@NAMES@};
+        }),
         std::string_view(reinterpret_cast<const char*>(kSource), sizeof kSource)};
     return module;
 }

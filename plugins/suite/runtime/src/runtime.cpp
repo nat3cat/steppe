@@ -77,7 +77,7 @@ Patches& Patches::file(const Convolver& file, const char* factoryFile) {
 
 namespace detail {
 
-std::string factoryChoiceKey(std::string_view label) {
+std::string labelKey(std::string_view label) {
     std::string key;
     bool gap = false;
     for (unsigned char c : label) {
@@ -103,7 +103,7 @@ bool factoryFileName(std::string_view reference) {
 
 std::string choiceKey(const ParamModel& param, size_t k) {
     if (k < param.choiceKeys.size()) return param.choiceKeys[k];
-    return k < param.choices.size() ? factoryChoiceKey(param.choices[k]) : std::string();
+    return k < param.choices.size() ? labelKey(param.choices[k]) : std::string();
 }
 
 std::optional<size_t> findChoice(const ParamModel& param, std::string_view text) {
@@ -471,6 +471,9 @@ T numbered(const Spec& spec, int index) {
     Spec element = spec;
     element.name = name.c_str();
     element.key = key.c_str();
+    if constexpr (requires { spec.elementDefaults; })
+        if (static_cast<size_t>(index) < spec.elementDefaults.size())
+            element.def = spec.elementDefaults.begin()[index];
     return T(element);
 }
 }  // namespace
@@ -486,6 +489,52 @@ void resetMember(Output& p, double* spare) {
     *spare = 0.0;
     PortBinding::bindOutput(p, nullptr, spare, 0, 1, 0);
     PortBinding::setSlot(p, -1);
+}
+}  // namespace detail
+
+namespace detail {
+namespace {
+class GroupRegistrar final : public ParamRegistrar {
+  public:
+    GroupRegistrar(ParamRegistrar* outer, const GroupSpec& spec, int index)
+        : outer_(outer), spec_(spec), index_(index) {}
+    void declare(Param& param, const ParamSpec& spec) override {
+        if (index_ < 0) return ParamBinding::reset(param);
+        ParamSpec element = spec;
+        if (static_cast<size_t>(index_) < spec.elementDefaults.size()) {
+            element.def = spec.elementDefaults.begin()[index_];
+            ParamBinding::setValue(param, element.def, false);
+        }
+        if (!outer_) return;
+        const std::string number = std::to_string(index_ + 1);
+        const std::string group = std::string(spec_.name) + " " + number;
+        const std::string name = group + " " + spec.name;
+        // Only what withKey() says: else the member's name makes the key, which
+        // whoever collects these knows.
+        std::string key;
+        if (*spec.key)
+            key = (*spec_.key ? spec_.key : labelKey(spec_.name)) + number + "." + spec.key;
+        const std::string path = *spec.group ? group + "/" + spec.group : group;
+        element.name = name.c_str();
+        element.key = key.c_str();
+        element.group = path.c_str();
+        outer_->declare(param, element);
+    }
+
+  private:
+    ParamRegistrar* outer_;
+    GroupSpec spec_;
+    int index_;
+};
+}  // namespace
+
+GroupScope::GroupScope(const GroupSpec& spec, int index)
+    : outer_(registrar()), own_(new GroupRegistrar(outer_, spec, index)) {
+    setRegistrar(own_);
+}
+GroupScope::~GroupScope() {
+    setRegistrar(outer_);
+    delete own_;
 }
 }  // namespace detail
 

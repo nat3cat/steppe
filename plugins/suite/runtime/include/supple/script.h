@@ -262,6 +262,7 @@ struct ParamSpec {
     bool restart = false;  // a change restarts the plugin: prepare() runs again
     std::initializer_list<const char*> roles = {};       // "level", "time", "brightness" ...
     std::initializer_list<const char*> choiceKeys = {};  // a choice's patch keys (.keys())
+    std::initializer_list<double> elementDefaults = {};  // .defaults()
     // When it applies (.activeWhen(), .activeUnless(), .activeAbove(),
     // .activeBelow()), each condition on a parameter declared above.
     struct Condition {
@@ -370,6 +371,13 @@ struct ParamSpec {
     ParamSpec keys(std::initializer_list<const char*> k) const {
         ParamSpec p = *this;
         p.choiceKeys = k;
+        return p;
+    }
+    // One of several of a kind (a Group's, or a module's Params<N>): the
+    // default of each in turn, where one for all will not do.
+    ParamSpec defaults(std::initializer_list<double> values) const {
+        ParamSpec p = *this;
+        p.elementDefaults = values;
         return p;
     }
     ParamSpec curved(Curve c, double k = 1.0) const {
@@ -591,6 +599,73 @@ class Param {
     double min_ = 0.0;
     double reported_ = 0.0;
     int slot_ = -1;
+};
+
+// Several of the same: a struct of parameters, N times over, as a member of
+// the plugin.
+//
+//   struct Pad {
+//       Param level = decibels("Level", -48, 6, 0).defaults({0, -6, -6, -3});
+//       Param play = choice("Play", {"One Shot", "Gated"}, 0);
+//       Param release = milliseconds("Release", 1, 5000, 200).activeWhen(play, {"Gated"});
+//   };
+//   struct Kit : Instrument {
+//       Group<Pad, 4> pads = group("Pad");
+//
+// pads[2].level is an ordinary parameter: "Pad 3 Level", in the group
+// "Pad 3", with the patch key "pad3.level". group("Oscillator", "osc") gives
+// the keys another stem than the name's. The struct holds only parameters,
+// and functions that read them; pass one on as a const Pad&.
+struct GroupSpec {
+    const char* name = "";
+    const char* key = "";
+};
+inline GroupSpec group(const char* name, const char* key = "") { return {name, key}; }
+
+namespace detail {
+class ParamRegistrar;
+// While element `index` of a group is made, its parameters register as that
+// element's; the spare's (index -1) register nowhere and read zero.
+class GroupScope {
+  public:
+    GroupScope(const GroupSpec& spec, int index);
+    ~GroupScope();
+    GroupScope(const GroupScope&) = delete;
+    GroupScope& operator=(const GroupScope&) = delete;
+
+  private:
+    ParamRegistrar* outer_;
+    ParamRegistrar* own_;
+};
+}  // namespace detail
+
+template <class T, int N>
+class Group {
+    static_assert(N > 0 && N <= 64, "a Group has 1 to 64 elements");
+    template <std::size_t... I>
+    Group(const GroupSpec& spec, std::index_sequence<I...>)
+        : items_{make(spec, static_cast<int>(I))...}, spare_(make(spec, -1)) {}
+    // Made where it stays: its parameters register by address.
+    static T make(const GroupSpec& spec, int i) {
+        const detail::GroupScope scope(spec, i);
+        return T{};
+    }
+
+  public:
+    Group(const GroupSpec& spec) : Group(spec, std::make_index_sequence<N>{}) {}
+    const T& operator[](int i) const {
+        if (static_cast<unsigned>(i) < static_cast<unsigned>(N)) [[likely]]
+            return items_[i];
+        detail::outOfRange(0);
+        return spare_;
+    }
+    static constexpr int size() { return N; }
+    const T* begin() const { return items_; }
+    const T* end() const { return items_ + N; }
+
+  private:
+    T items_[N];
+    T spare_;
 };
 
 // --- files ---------------------------------------------------------------------

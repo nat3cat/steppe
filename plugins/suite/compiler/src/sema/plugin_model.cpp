@@ -133,8 +133,10 @@ void Sema::extractParams(std::set<std::string>& keys) {
     PluginModel& p = out_.plugin;
     for (FieldDecl* f : p.decl->fields) {
         const Type* t = f->qt.type;
-        if (t && f->init && !f->isStatic &&
-            (t->builtin == b_.param() || (t->members && t->element->builtin == b_.param())))
+        if (!t || !f->init || f->isStatic) continue;
+        if (t->group)
+            evaluateGroup(f);
+        else if (t->builtin == b_.param() || (t->members && t->element->builtin == b_.param()))
             evaluateParam(f);
     }
     std::map<std::uint32_t, std::string> ids;
@@ -242,6 +244,11 @@ std::string Sema::paramMember(Expr* e) {
         if (!name.empty() && constantInt(index->index, at))
             return name + "[" + std::to_string(at) + "]";
     }
+    if (e->kind == ExprKind::Member) {
+        const auto* member = static_cast<MemberExpr*>(e);
+        const std::string of = paramMember(member->object);
+        if (!of.empty()) return of + "." + member->member;
+    }
     return {};
 }
 
@@ -318,7 +325,7 @@ void Sema::evaluatePatches(FunctionDecl* f) {
                 continue;
             }
             if (static_cast<MemberExpr*>(set->callee)->member != "set" || set->args.size() != 2 ||
-                (set->args[0]->kind != ExprKind::Name && set->args[0]->kind != ExprKind::Index)) {
+                paramMember(set->args[0]).empty()) {
                 syntax(set->loc);
                 continue;
             }
@@ -833,18 +840,20 @@ void Sema::evaluateFile(FieldDecl* f) {
     out_.plugin.fileFields.push_back(f);
 }
 
-void Sema::evaluateParam(FieldDecl* f) {
+// A member's description, whole and checked; for one of several, what they
+// have in common.
+std::optional<Constant> Sema::describeParam(FieldDecl* f) {
     auto value = evaluate(f->init);
-    if (!value) return;
+    if (!value) return {};
     if (value->kind != Constant::Kind::Spec) {
         error(
             f->init->loc, "script.param.declaration", "a parameter is declared with a factory",
             "Param " + f->name +
                 " = decibels(\"Gain\", -24, 24, 0);  (or frequency, milliseconds, percent, ratio, "
                 "semitones, cents, integer, choice, toggle)");
-        return;
+        return {};
     }
-    ParamModel p = value->spec;
+    ParamModel& p = value->spec;
     p.member = f->name;
     if (p.key.empty()) p.key = snakeCase(f->name);
     if (!validKey(p.key))
@@ -940,31 +949,115 @@ void Sema::evaluateParam(FieldDecl* f) {
             bad("unknown role '" + r + "'", "roles: " + all);
         }
     p.choices.shrink_to_fit();
+    return value;
+}
+
+void Sema::addParam(FieldDecl* f, ParamModel p, std::vector<Constant::Condition> conditions) {
+    if (p.name.size() > 63)
+        error(f->init->loc, "script.param.range",
+              "'" + p.name + "': a numbered name is at most 63 bytes",
+              "shorten the name it is made from");
+    out_.plugin.params.push_back(std::move(p));
+    out_.plugin.paramFields.push_back(f);
+    conditions_.push_back(std::move(conditions));
+}
+
+// Element `element`'s default: .defaults() has one for each of them.
+double Sema::elementDefault(const FieldDecl* f, const Constant& value, int element, int count) {
+    const ParamModel& p = value.spec;
+    const auto& all = value.elementDefaults;
+    if (all.empty()) return p.def;
+    const auto bad = [&](const std::string& what, const std::string& hint) {
+        if (element == 0) error(f->init->loc, "script.param.defaults", p.name + ": " + what, hint);
+        return p.def;
+    };
+    if (all.size() != static_cast<std::size_t>(count))
+        return bad(count == 1 ? ".defaults() is for one of several parameters"
+                              : ".defaults() has " + std::to_string(all.size()) + " numbers for " +
+                                    std::to_string(count) + " elements",
+                   count == 1 ? "give the factory its default instead"
+                              : "give one default for each element, in order");
+    for (const double d : all)
+        if (!(d >= p.min && d <= p.max) ||
+            (p.kind != ParamModel::Kind::Continuous && d != std::floor(d)))
+            return bad("the default " + std::to_string(d) + " is outside the range, or not whole",
+                       "use values the parameter can have, from " + std::to_string(p.min) + " to " +
+                           std::to_string(p.max));
+    return all[static_cast<std::size_t>(element)];
+}
+
+void Sema::evaluateParam(FieldDecl* f) {
+    const auto value = describeParam(f);
+    if (!value) return;
     f->paramIndex = static_cast<int>(out_.plugin.params.size());
     const Type* t = f->qt.type;
     const int count = t->members ? t->count : 1;
-    if (t->members && value->spec.id != 0)
+    if (t->members && value->spec.id != script::detail::keyId(value->spec.key))
         error(f->loc, "script.module.array_id",
               "a parameter array derives an ID for each element's key",
               "omit .withId() on Params<N>; use .withKey() to set its key stem");
     for (int j = 0; j < count; ++j) {
-        ParamModel element = p;
+        ParamModel element = value->spec;
+        element.def = elementDefault(f, *value, j, count);
         if (t->members) {
             element.member += "[" + std::to_string(j) + "]";
             element.name += " " + std::to_string(j + 1);
             element.key += "_" + std::to_string(j + 1);
             element.id = script::detail::keyId(element.key);
             element.offset += j * t->element->size;
-            if (element.name.size() > 63)
-                bad("an indexed name exceeds 63 bytes", "shorten the array's display name");
         }
-        out_.plugin.params.push_back(std::move(element));
-        out_.plugin.paramFields.push_back(f);
-        conditions_.push_back(value->conditions);
+        addParam(f, std::move(element), value->conditions);
     }
     if (out_.plugin.kind == PluginKind::Module && out_.plugin.params.size() > 256)
         error(f->loc, "script.module.param_limit", "a module has at most 256 parameters",
               "reduce the parameter arrays or split the module");
+}
+
+// Group<Pad, 16> pads = group("Pad"): Pad's parameters, sixteen times.
+void Sema::evaluateGroup(FieldDecl* f) {
+    const Type* t = f->qt.type;
+    const auto group = evaluate(f->init);
+    if (!group) return;
+    if (group->kind != Constant::Kind::Group || !validKey(group->groupKey + "1")) {
+        error(f->init->loc, "script.group.declaration",
+              group->kind == Constant::Kind::Group
+                  ? "'" + group->groupKey + "' cannot start a patch key"
+                  : "a Group is declared with its name",
+              t->name + " " + f->name + " = group(\"" + t->element->name +
+                  "\");  (or group(\"Oscillator\", \"osc\"), whose keys start osc1)");
+        return;
+    }
+    std::vector<std::pair<const FieldDecl*, Constant>> members;
+    {
+        const InStruct scope(*this, t->element->structDecl, true);
+        for (FieldDecl* m : t->element->structDecl->fields) {
+            if (m->isStatic || !m->init) continue;
+            auto value = describeParam(m);
+            if (!value) continue;
+            if (value->spec.id != script::detail::keyId(value->spec.key))
+                error(m->loc, "script.param.id", "a Group makes an id for each element's key",
+                      "omit .withId()");
+            members.emplace_back(m, std::move(*value));
+        }
+    }
+    for (int j = 0; j < t->count; ++j) {
+        const std::string number = std::to_string(j + 1);
+        const std::string element = f->name + "[" + std::to_string(j) + "].";
+        const std::string name = group->stringValue + " " + number;
+        for (const auto& [m, value] : members) {
+            ParamModel p = value.spec;
+            p.member = element + p.member;
+            p.name = name + " " + p.name;
+            p.key = group->groupKey + number + "." + p.key;
+            p.id = script::detail::keyId(p.key);
+            p.group = p.group.empty() ? name : name + "/" + p.group;
+            p.offset = f->offset + j * t->element->size + m->offset;
+            p.def = elementDefault(m, value, j, t->count);
+            auto conditions = value.conditions;
+            for (auto& c : conditions) c.member = element + c.member;
+            addParam(f, std::move(p), std::move(conditions));
+        }
+    }
 }
 
 void Sema::resolveActivity() {

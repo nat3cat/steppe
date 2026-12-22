@@ -20,7 +20,20 @@ namespace supple::scriptc {
 
 // A value known at compile time.
 struct Constant {
-    enum class Kind { None, Bool, Int, Double, String, List, Spec, File, Source, Port, Enum };
+    enum class Kind {
+        None,
+        Bool,
+        Int,
+        Double,
+        String,
+        List,
+        Spec,
+        Group,
+        File,
+        Source,
+        Port,
+        Enum
+    };
     Kind kind = Kind::None;
     bool boolValue = false;
     std::int64_t intValue = 0;
@@ -30,6 +43,8 @@ struct Constant {
     std::vector<std::string> designators;
     ParamModel spec;  // a ParamSpec under construction
     bool repeated = false;
+    std::vector<double> elementDefaults;  // .defaults(): one for each of a Group's elements
+    std::string groupKey;                 // group("Pad", "pad"): its name is stringValue
     // Its .activeWhen()/.activeUnless()/.activeAbove()/.activeBelow()
     // conditions, by member name: resolved once every parameter is known
     // (Sema::resolveActivity).
@@ -155,8 +170,9 @@ class Sema {
 
     // Types.
     const Type* resolve(TypeSpec* spec, bool allowVoid = false);
-    const Type* arrayType(const Type* element, int count, bool shared = false,
-                          const std::string& members = {});
+    const Type* arrayType(const Type* element, int count, const std::string& form = "Array");
+    const Type* groupType(TypeSpec* spec);
+    static bool holdsParams(const Type* t);
     const Type* bufferType(const Type* element);
     StructDecl* findStruct(const std::string& name) const;
     EnumDecl* findEnum(const std::string& name) const;
@@ -256,6 +272,10 @@ class Sema {
     void evaluateInfo(FieldDecl* f);
     void evaluatePort(FieldDecl* f);
     void evaluateParam(FieldDecl* f);
+    std::optional<Constant> describeParam(FieldDecl* f);
+    void addParam(FieldDecl* f, ParamModel p, std::vector<Constant::Condition> conditions);
+    double elementDefault(const FieldDecl* f, const Constant& value, int element, int count);
+    void evaluateGroup(FieldDecl* f);
     std::string paramMember(Expr* e);
     void resolveActivity();
     std::vector<std::vector<Constant::Condition>> conditions_;  // by parameter index

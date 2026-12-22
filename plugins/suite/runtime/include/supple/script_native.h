@@ -9,23 +9,24 @@
 //   #include "script/tilt.cpp"
 //   }
 //   using Tilt = supple::script::user::Tilt;
-//   const NativeCode<Tilt> code({{&Tilt::tilt, "tilt"}, {&Tilt::pivot, "pivot"}});
+//   const NativeCode<Tilt> code([](const Tilt& t) {
+//       return NamedMembers{{&t.tilt, "tilt"}, {&t.pivot, "pivot"}};
+//   });
 //
 // The description comes from the script itself: Info from `info`, each
 // Param's spec from its constructor, in declaration order. What C++ cannot
-// see is a member's name, which a parameter's patch key is made from: the
-// keys come with the code, by member (what the script compiler worked out).
-// A Param with no key there takes the one withKey() gives, or else its
-// name's in snake_case; file members (AudioFile, Convolver) and Source
-// members the same, from a second list. Shared members report where they
-// are as they are constructed, as Params do. Scripts never see this header.
+// see is a member's name, which a patch key is made from: the keys of
+// parameters, files and sources come with the code, by member (what the
+// script compiler worked out). A member without one there takes the key
+// withKey() gives, or else its label's (labelKey). Shared members report
+// where they are as they are constructed, as Params do. Scripts never see
+// this header.
 #pragma once
 
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <deque>
-#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -38,6 +39,31 @@
 #include "supple/script_runtime.h"
 
 namespace supple::script::detail {
+
+// A member of a script's struct and its patch key; for a row of them
+// (Params<N>, Inputs<N>, Outputs<N>) the stem of its elements' keys.
+class NamedMember {
+  public:
+    NamedMember(const void* member, const char* key) : first_(member), key_(key) {}
+    template <class T, class Spec, int N>
+    NamedMember(const Members<T, Spec, N>* row, const char* stem)
+        : first_(&(*row)[0]), stride_(sizeof(T)), count_(N), key_(stem) {}
+
+    // The key of this member, or of this element of the row; else empty.
+    std::string keyOf(const void* member) const {
+        const auto at =
+            static_cast<const unsigned char*>(member) - static_cast<const unsigned char*>(first_);
+        if (count_ == 0) return at == 0 ? key_ : std::string();
+        if (at < 0 || at % stride_ != 0 || at / stride_ >= count_) return {};
+        return key_ + '_' + std::to_string(at / stride_ + 1);
+    }
+
+  private:
+    const void* first_;
+    std::ptrdiff_t stride_ = 0, count_ = 0;
+    std::string key_;
+};
+using NamedMembers = std::vector<NamedMember>;
 
 // What a script compiled as C++ declares, collected while one instance is
 // made (a plugin's, NativeCode; a module's, NativeModuleCode).
@@ -124,22 +150,6 @@ inline ParamModel model(const ParamSpec& s) {
     m.routeMax = s.routeMax;
     return m;
 }
-
-template <class T>
-struct MemberKey {
-    template <class M>
-    MemberKey(M T::* m, const char* stem)
-        : keyFor([m, key = std::string(stem ? stem : "")](const T& t, const void* member) {
-              if (key.empty()) return std::string();
-              if constexpr (requires { (t.*m).size(); }) {
-                  for (int i = 0; i < (t.*m).size(); ++i)
-                      if (&(t.*m)[i] == member) return key + "_" + std::to_string(i + 1);
-              } else if (&(t.*m) == member)
-                  return key;
-              return std::string();
-          }) {}
-    std::function<std::string(const T&, const void*)> keyFor;
-};
 
 struct Collector final : ParamRegistrar {
     std::vector<const Param*> params;
@@ -233,39 +243,21 @@ struct Collector final : ParamRegistrar {
         fileModels.push_back(std::move(m));
     }
 };
-// A parameter's name as a key: "Low Cut" -> low_cut.
-inline std::string snakeCase(const std::string& name) {
-    std::string out;
-    bool gap = false;
-    for (char ch : name) {
-        const auto c = static_cast<unsigned char>(ch);
-        if (std::isalnum(c)) {
-            if (gap && !out.empty()) out += '_';
-            gap = false;
-            out += static_cast<char>(std::tolower(c));
-        } else {
-            gap = true;
-        }
-    }
-    if (!out.empty() && std::isdigit(static_cast<unsigned char>(out[0]))) out = "p" + out;
-    return out;
-}
-
-// Each description has the same member offset and key rules. Explicit
-// keys need no lookup. Modules also accept indexed keys for arrays.
-template <class T, class Key, class Member, class Model>
-void bindMembers(const T& object, const std::vector<Key>& keys, const std::vector<Member>& members,
+// Each description has the same member offset and key rules: the key
+// withKey() gave, else the member's among `named`, else the label's.
+template <class T, class Member, class Model>
+void bindMembers(const T& object, const NamedMembers& named, const std::vector<Member>& members,
                  std::vector<Model>& models) {
     const auto* base = reinterpret_cast<const unsigned char*>(&object);
     for (size_t i = 0; i < members.size(); ++i) {
         const auto* member = members[i];
         auto& m = models[i];
         m.offset = static_cast<int>(reinterpret_cast<const unsigned char*>(member) - base);
-        for (const auto& key : keys) {
+        for (const NamedMember& n : named) {
             if (!m.key.empty()) break;
-            m.key = key.keyFor(object, member);
+            m.key = n.keyOf(member);
         }
-        if (m.key.empty()) m.key = snakeCase(m.name);
+        if (m.key.empty()) m.key = labelKey(m.name);
         if constexpr (requires { m.id; }) {
             if (m.id == 0) m.id = keyId(m.key);
         }
@@ -286,21 +278,14 @@ inline std::vector<SharedModel> sharedMembers(const void* object, const Collecto
 template <class T>
 class NativeCode final : public Code {
   public:
-    struct Key {
-        Param T::* member;
-        const char* key;
-        const char* keyFor(const T& object, const Param* p) const {
-            return &(object.*member) == p && key ? key : "";
-        }
-    };
-    using FileKey = native::MemberKey<T>;
     // What reset() copies back (copyAudioState): the members audio code can
     // change, by assignment. A stock build generates it from the script
     // compiler's Program::audioStateMembers(); without it, the whole struct.
     using AudioState = void (*)(T& dst, const T& src);
 
-    explicit NativeCode(std::vector<Key> keys = {}, std::vector<FileKey> fileKeys = {},
-                        AudioState audioState = nullptr)
+    using Names = NamedMembers (*)(const T&);
+
+    explicit NativeCode(Names names = nullptr, AudioState audioState = nullptr)
         : audioState_(audioState) {
         static_assert(std::is_base_of_v<Plugin, T>, "a plugin struct derives from Effect");
         describe(T::info);
@@ -313,9 +298,10 @@ class NativeCode final : public Code {
         params_ = std::move(collector.models);
         files_ = std::move(collector.fileModels);
         sources_ = std::move(collector.sourceModels);
-        native::bindMembers(*probe, keys, collector.params, params_);
-        native::bindMembers(*probe, fileKeys, collector.files, files_);
-        native::bindMembers(*probe, fileKeys, collector.sources, sources_);
+        const NamedMembers named = names ? names(*probe) : NamedMembers{};
+        native::bindMembers(*probe, named, collector.params, params_);
+        native::bindMembers(*probe, named, collector.files, files_);
+        native::bindMembers(*probe, named, collector.sources, sources_);
         shared_ = native::sharedMembers(probe.get(), collector);
         if constexpr (requires(T& t, Patches& p) { t.factoryPatches(p); }) {
             native::FactoryCollector builder(params_, collector.params, factoryPatches_);

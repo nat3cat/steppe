@@ -63,6 +63,12 @@ every parameter without running the script.
 - The **key** names a parameter in projects and presets: the member's name in
   snake case, unless `.withKey()` gives another. Its CLAP id is made from the key.
   Changing a key loses the value in saved projects; changing the order does not.
+- A **group**, `Group<Pad, 16>`, is a struct of parameters that many times, and
+  `Params<8>` one parameter eight times. An element is an ordinary parameter, with
+  its number in its name and key ("Pad 3 Level", `pad3.level`; `steps_3`), so
+  changing how many there are keeps the values of the rest. The struct holds only
+  parameters, and is read where it stands: an element is never copied, since a
+  parameter is known by its place. Conditions stay within an element.
 - `.repeat()` copies an earlier member's whole description, and takes its own name,
   key, group and, if it needs one, default. Conditions are not copied, since they
   usually name a neighbour; only they and `.withId()` can follow it.

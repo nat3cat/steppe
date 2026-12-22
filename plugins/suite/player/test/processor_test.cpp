@@ -363,9 +363,11 @@ TEST(a_reset_returns_the_script_to_what_prepare_left) {
 TEST(an_audio_state_copy_is_the_whole_struct_unless_members_are_named) {
     using Native = script::native_held::Held;
     using Code = script::detail::NativeCode<Native>;
-    const Code full(std::vector<Code::Key>{{&Native::gain, "gain"}});
-    const Code typed(std::vector<Code::Key>{{&Native::gain, "gain"}}, std::vector<Code::FileKey>{},
-                     &script::native_held::heldAudioState);
+    const Code full(
+        [](const Native& m) { return script::detail::NamedMembers{{&m.gain, "gain"}}; });
+    const Code typed(
+        [](const Native& m) { return script::detail::NamedMembers{{&m.gain, "gain"}}; },
+        &script::native_held::heldAudioState);
     script::detail::Instance record;
     record.sampleRate = 44100.0;
     for (const Code* code : {&full, &typed}) {
@@ -397,8 +399,7 @@ TEST(only_a_stock_catalog_names_the_audio_state_it_copies) {
     for (const auto& member : program->audioStateMembers())
         CHECK_MSG(copy.find("dst." + member + " = src." + member + ";") != std::string::npos, "%s",
                   member.c_str());
-    const std::string text =
-        scriptc::substitute("Code({@KEYS@}, {@FILE_KEYS@}@AUDIO_STATE@);", fields);
+    const std::string text = scriptc::substitute("Code({@NAMES@}@AUDIO_STATE@);", fields);
     CHECK(text.find('@') == std::string::npos);
 }
 
@@ -410,7 +411,7 @@ TEST(a_reset_returns_to_the_last_prepare_from_a_copy_kept_without_empty_storage)
     using Code = script::detail::NativeCode<Native>;
     for (bool typed : {false, true}) {
         const auto d = makeScriptDefinition(std::make_shared<const Code>(
-            std::vector<Code::Key>{{&Native::gain, "gain"}}, std::vector<Code::FileKey>{},
+            [](const Native& m) { return script::detail::NamedMembers{{&m.gain, "gain"}}; },
             typed ? &script::native_held::heldAudioState : nullptr));
         CHECK(d != nullptr);
         if (!d) continue;
@@ -464,7 +465,7 @@ TEST(a_native_struct_resets_the_same_by_its_audio_state_or_whole) {
     std::vector<double> played[2];
     for (bool typed : {false, true}) {
         const auto d = makeScriptDefinition(std::make_shared<const Code>(
-            std::vector<Code::Key>{{&Native::gain, "gain"}}, std::vector<Code::FileKey>{},
+            [](const Native& m) { return script::detail::NamedMembers{{&m.gain, "gain"}}; },
             typed ? &script::native_held::heldAudioState : nullptr));
         CHECK(d != nullptr);
         if (!d) continue;
@@ -845,18 +846,13 @@ TEST(an_instrument_plays_its_notes_the_same_compiled_either_way_and_ends_each) {
     text << in.rdbuf();
     const auto jit = compileText(text.str());
     using Native = supple::script::native_synth::Synth;
-    const auto native =
-        makeScriptDefinition(std::make_shared<const supple::script::detail::NativeCode<Native>>(
-            std::vector<supple::script::detail::NativeCode<Native>::Key>{
-                {&Native::attack, "attack"},
-                {&Native::release, "release"},
-                {&Native::cutoff, "cutoff"},
-                {&Native::rate, "rate"},
-                {&Native::voices, "voices"},
-                {&Native::glide, "glide"},
-                {&Native::level, "level"}},
-            std::vector<supple::script::detail::NativeCode<Native>::FileKey>{
-                {&Native::lfo, "lfo"}}));
+    const auto native = makeScriptDefinition(
+        std::make_shared<const supple::script::detail::NativeCode<Native>>([](const Native& m) {
+            return script::detail::NamedMembers{{&m.attack, "attack"}, {&m.release, "release"},
+                                                {&m.cutoff, "cutoff"}, {&m.rate, "rate"},
+                                                {&m.voices, "voices"}, {&m.glide, "glide"},
+                                                {&m.level, "level"},   {&m.lfo, "lfo"}};
+        }));
     CHECK(jit != nullptr && native != nullptr);
     if (!jit || !native) return;
     CHECK(jit->info().instrument() && jit->info().takesNotes() && jit->info().voices == 8);
@@ -894,12 +890,13 @@ TEST(a_sampler_plays_its_file_the_same_compiled_either_way_and_ends_with_it) {
     const auto jit = compileText(exampleScript("sampler.cpp"));
     using Native = supple::script::native_sampler::Sampler;
     using Code = supple::script::detail::NativeCode<Native>;
-    const auto native = makeScriptDefinition(
-        std::make_shared<const Code>(std::vector<Code::Key>{{&Native::root, "root"},
-                                                            {&Native::attack, "attack"},
-                                                            {&Native::release, "release"},
-                                                            {&Native::level, "level"}},
-                                     std::vector<Code::FileKey>{{&Native::sample, "sample"}}));
+    const auto native = makeScriptDefinition(std::make_shared<const Code>([](const Native& m) {
+        return script::detail::NamedMembers{{&m.root, "root"},
+                                            {&m.attack, "attack"},
+                                            {&m.release, "release"},
+                                            {&m.level, "level"},
+                                            {&m.sample, "sample"}};
+    }));
     CHECK(jit != nullptr && native != nullptr);
     if (!jit || !native) return;
     CHECK(jit->properties().count() == 1 && jit->properties().at(0).isFile());
@@ -1002,10 +999,10 @@ TEST(a_convolution_reverb_plays_its_room_the_same_compiled_either_way) {
     const auto jit = compileText(exampleScript("reverb.cpp"));
     using Native = supple::script::native_reverb::Reverb;
     using Code = supple::script::detail::NativeCode<Native>;
-    const auto native = makeScriptDefinition(std::make_shared<const Code>(
-        std::vector<Code::Key>{
-            {&Native::predelay, "predelay"}, {&Native::tone, "tone"}, {&Native::mix, "mix"}},
-        std::vector<Code::FileKey>{{&Native::room, "room"}}));
+    const auto native = makeScriptDefinition(std::make_shared<const Code>([](const Native& m) {
+        return script::detail::NamedMembers{
+            {&m.predelay, "predelay"}, {&m.tone, "tone"}, {&m.mix, "mix"}, {&m.room, "room"}};
+    }));
     CHECK(jit != nullptr && native != nullptr);
     if (!jit || !native) return;
     // A quarter second of fading noise: a small room.
@@ -1473,14 +1470,12 @@ TEST(marram_synced_factory_patch_is_identical_across_transport_block_splits) {
     const auto jit = compileText(text.str());
     using Native = supple::script::native_marram::Marram;
     using Code = supple::script::detail::NativeCode<Native>;
-    const auto native = makeScriptDefinition(std::make_shared<const Code>(
-        std::vector<Code::Key>{}, std::vector<Code::FileKey>{{&Native::lfo1, "lfo1"},
-                                                             {&Native::lfo2, "lfo2"},
-                                                             {&Native::lfo3, "lfo3"},
-                                                             {&Native::macro1, "macro1"},
-                                                             {&Native::macro2, "macro2"},
-                                                             {&Native::macro3, "macro3"},
-                                                             {&Native::macro4, "macro4"}}));
+    const auto native = makeScriptDefinition(std::make_shared<const Code>([](const Native& m) {
+        return script::detail::NamedMembers{{&m.lfo1, "lfo1"},     {&m.lfo2, "lfo2"},
+                                            {&m.lfo3, "lfo3"},     {&m.macro1, "macro1"},
+                                            {&m.macro2, "macro2"}, {&m.macro3, "macro3"},
+                                            {&m.macro4, "macro4"}};
+    }));
     CHECK(jit && native);
     if (!jit || !native) return;
     const auto play = [&](const std::shared_ptr<const ScriptDefinition>& d, int partition,

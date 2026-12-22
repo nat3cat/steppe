@@ -94,7 +94,10 @@ void* Program::create() const {
         spec.min = p.min;
         spec.offAtMinimum = p.offAtMinimum;
         auto* param = new (base + p.offset) S::Param(spec);
-        D::ParamBinding::setSlot(*param, p.index);
+        if (p.index < 0)
+            D::ParamBinding::reset(*param);  // a Group's spare
+        else
+            D::ParamBinding::setSlot(*param, p.index);
     }
     for (const SourceSlot& s : d_->sourceSlots) {
         S::SourceSpec spec;

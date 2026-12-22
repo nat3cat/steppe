@@ -12,19 +12,15 @@
 //   #include "stock/fold.cpp"
 //   }
 //   using Fold = supple::script::user::Fold;
-//   const NativeModuleCode<Fold> code({{&Fold::folds, "folds"}},
-//                                     {{&Fold::in, "in"}, {&Fold::out, "out"}});
+//   const NativeModuleCode<Fold> code([](const Fold& m) {
+//       return NamedMembers{{&m.folds, "folds"}, {&m.in, "in"}, {&m.out, "out"}};
+//   });
 //
-// As with NativeCode, what C++ cannot see is a member's name, which a key is
-// made from: the keys come with the code, by member (what the script
-// compiler worked out; for the stock modules, what modules/cmake/
-// stock_module.cmake reads from the declarations). A
-// member missing from the lists takes the key withKey() gives, or else its
-// name's in snake_case.
+// As with NativeCode, the members' names come with the code: for the stock
+// modules, what modules/cmake/stock_module.cmake reads from the declarations.
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -101,10 +97,9 @@ class ModuleCode {
 template <class T>
 class NativeModuleCode final : public ModuleCode {
   public:
-    using Key = native::MemberKey<T>;
-    using PortKey = native::MemberKey<T>;
+    using Names = NamedMembers (*)(const T&);
 
-    explicit NativeModuleCode(std::vector<Key> keys = {}, std::vector<PortKey> portKeys = {}) {
+    explicit NativeModuleCode(Names names = nullptr) {
         static_assert(std::is_base_of_v<Module, T>, "a module struct derives from Module");
         describe(T::info);
         native::Collector collector;
@@ -112,7 +107,8 @@ class NativeModuleCode final : public ModuleCode {
         if (collector.params.size() > 256)
             error_ = "script.module.param_limit: a module has at most 256 parameters";
         params_ = std::move(collector.models);
-        native::bindMembers(*probe, keys, collector.params, params_);
+        const NamedMembers named = names ? names(*probe) : NamedMembers{};
+        native::bindMembers(*probe, named, collector.params, params_);
         int inputs = 0, outputs = 0;
         for (const PortSpec& spec : collector.portSpecs) {
             PortModel m;
@@ -126,7 +122,7 @@ class NativeModuleCode final : public ModuleCode {
             m.index = spec.output ? outputs++ : inputs++;
             ports_.push_back(std::move(m));
         }
-        native::bindMembers(*probe, portKeys, collector.ports, ports_);
+        native::bindMembers(*probe, named, collector.ports, ports_);
         if ((inputs > 32 || outputs > 32) && error_.empty())
             error_ = "script.module.port_limit: a module has at most 32 inputs and 32 outputs";
         shared_ = native::sharedMembers(probe.get(), collector);

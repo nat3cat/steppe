@@ -519,13 +519,12 @@ TEST_CASE("module declaration arrays flatten metadata and preserve helper refere
     std::stringstream text;
     text << in.rdbuf();
     const sd::NativeModuleCode<script::module_test::ArrayModule> native(
-        {{&script::module_test::ArrayModule::pitch, "pitch"},
-         {&script::module_test::ArrayModule::enabled, "enabled"},
-         {&script::module_test::ArrayModule::amount, "amount"}},
-        {{&script::module_test::ArrayModule::signalIn, "signal_in"},
-         {&script::module_test::ArrayModule::signalOut, "signal_out"},
-         {&script::module_test::ArrayModule::gate, "gate"},
-         {&script::module_test::ArrayModule::triggerOut, "trigger_out"}});
+        [](const script::module_test::ArrayModule& m) {
+            return sd::NamedMembers{{&m.pitch, "pitch"},           {&m.enabled, "enabled"},
+                                    {&m.amount, "amount"},         {&m.signalIn, "signal_in"},
+                                    {&m.signalOut, "signal_out"},  {&m.gate, "gate"},
+                                    {&m.triggerOut, "trigger_out"}};
+        });
     REQUIRE(native.valid());
     REQUIRE(native.params().size() == 8);
     REQUIRE(native.ports().size() == 6);
@@ -580,7 +579,8 @@ struct NativeOverLimit : ss::Module {
 }  // namespace
 
 TEST_CASE("declaration arrays respect total module limits and storage rules") {
-    const sd::NativeModuleCode<NativeAtLimit> atLimit({{&NativeAtLimit::values, "values"}});
+    const sd::NativeModuleCode<NativeAtLimit> atLimit(
+        [](const NativeAtLimit& m) { return sd::NamedMembers{{&m.values, "values"}}; });
     REQUIRE(atLimit.valid());
     REQUIRE(atLimit.params().size() == 256);
     CHECK(atLimit.params().back().key == "values_256");
@@ -642,8 +642,9 @@ TEST_CASE("declaration arrays respect total module limits and storage rules") {
 
 TEST_CASE("invalid declaration-array elements are reset zero-valued disconnected spares") {
     using T = script::module_test::ArrayBounds;
-    const sd::NativeModuleCode<T> native({{&T::knobs, "knobs"}},
-                                         {{&T::in, "in"}, {&T::out, "out"}});
+    const sd::NativeModuleCode<T> native([](const T& m) {
+        return sd::NamedMembers{{&m.knobs, "knobs"}, {&m.in, "in"}, {&m.out, "out"}};
+    });
     const std::string file = __FILE__;
     std::ifstream in(file.substr(0, file.find_last_of("/\\") + 1) + "module_array_bounds.h");
     REQUIRE(in);
@@ -703,12 +704,12 @@ TEST_CASE("invalid declaration-array elements are reset zero-valued disconnected
 
 TEST_CASE("module banks and gate helpers run in real-time native and generated hooks") {
     using T = script::module_test::ArrayModule;
-    const sd::NativeModuleCode<T> native(
-        {{&T::pitch, "pitch"}, {&T::enabled, "enabled"}, {&T::amount, "amount"}},
-        {{&T::signalIn, "signal_in"},
-         {&T::signalOut, "signal_out"},
-         {&T::gate, "gate"},
-         {&T::triggerOut, "trigger_out"}});
+    const sd::NativeModuleCode<T> native([](const T& m) {
+        return sd::NamedMembers{{&m.pitch, "pitch"},           {&m.enabled, "enabled"},
+                                {&m.amount, "amount"},         {&m.signalIn, "signal_in"},
+                                {&m.signalOut, "signal_out"},  {&m.gate, "gate"},
+                                {&m.triggerOut, "trigger_out"}};
+    });
     const std::string file = __FILE__;
     std::ifstream in(file.substr(0, file.find_last_of("/\\") + 1) + "module_arrays.h");
     REQUIRE(in);
