@@ -19,6 +19,49 @@ namespace supple::engine {
 
 // --- recording (ADR-0014) --------------------------------------------------------------------
 
+namespace {
+
+// Gives each target that records something the plan renders its distance from the device's clock.
+// What comes from the device itself is a round trip late, which the recorder corrects.
+Status alignRendered(const detail::Plan* plan, std::vector<RecordTarget>& targets) {
+    const auto nodeOf = [plan](model::Id track) -> const detail::Node* {
+        if (!plan) return nullptr;
+        const auto at = std::find_if(plan->nodes.begin(), plan->nodes.end(),
+                                     [&](const detail::Node& n) { return n.id == track; });
+        return at == plan->nodes.end() ? nullptr : &*at;
+    };
+    for (RecordTarget& t : targets) {
+        if (!t.rackInput) continue;
+        const detail::Node* node = nodeOf(t.track);
+        if (!node || !node->recordRack)
+            return Error("record.rack_input",
+                         "the loaded plan has no armed rack input for " + t.track.str(), "/track",
+                         "assign a rack Out with track.set {record_rack, armed: true} and load it "
+                         "before recording");
+        t.outputShift = node->timelineShift + node->inputLatency;
+    }
+    for (RecordTarget& t : targets) {
+        if (!t.midi || !t.midi->routed) continue;
+        const detail::Node* node = nodeOf(t.track);
+        if (!node || !node->live)
+            return Error("record.midi_route",
+                         "the Note Out destination is not armed in the loaded plan", "/track",
+                         "arm the destination in a MIDI record mode, load it, and record again");
+        t.midi->shift = node->timelineShift;
+    }
+    for (RecordTarget& t : targets) {
+        if (!t.output) continue;
+        const detail::Node* node = nodeOf(t.track);
+        if (!node || !node->master)
+            return Error("record.output", t.track.str() + " is not a master of the loaded plan",
+                         "/track", "arm a master (track.list, type master) and record again");
+        t.outputShift = node->itemShift;
+    }
+    return okStatus();
+}
+
+}  // namespace
+
 Status Engine::Impl::setRecordingPunch(RecordedPunch punch) {
     SUPPLE_TRY(detail::validateRecordingPunch(punch));
     return control().recorderOwned_ ? control().recorderOwned_->setPunch(punch) : okStatus();
@@ -74,43 +117,7 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
         return Error("record.nothing_armed", "no track is armed with an input", {},
                      "use track.list for a channel id, then track.set {track, armed: true, "
                      "record_input: [1, 2]}, or arm a master to record its output");
-    // Rendered inputs use their musical clock; device inputs use round trip.
-    const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-    for (RecordTarget& target : targets) {
-        if (!target.rackInput) continue;
-        const auto node = plan ? std::find_if(plan->nodes.begin(), plan->nodes.end(),
-                                              [&](const auto& n) { return n.id == target.track; })
-                               : std::vector<detail::Node>::const_iterator{};
-        if (!plan || node == plan->nodes.end() || !node->recordRack)
-            return Error("record.rack_input",
-                         "the loaded plan has no armed rack input for " + target.track.str(),
-                         "/track",
-                         "assign a rack Out with track.set {record_rack, armed: true} and load it "
-                         "before recording");
-        target.outputShift = node->timelineShift + node->inputLatency;
-    }
-    for (RecordTarget& target : targets) {
-        if (!target.midi || !target.midi->routed) continue;
-        const auto node = plan ? std::find_if(plan->nodes.begin(), plan->nodes.end(),
-                                              [&](const auto& n) { return n.id == target.track; })
-                               : std::vector<detail::Node>::const_iterator{};
-        if (!plan || node == plan->nodes.end() || !node->live)
-            return Error("record.midi_route",
-                         "the Note Out destination is not armed in the loaded plan", "/track",
-                         "arm the destination in a MIDI record mode, load it, and record again");
-        target.midi->shift = node->timelineShift;
-    }
-    for (RecordTarget& t : targets) {
-        if (!t.output) continue;
-        const auto node = plan
-                              ? std::find_if(plan->nodes.begin(), plan->nodes.end(),
-                                             [&](const detail::Node& n) { return n.id == t.track; })
-                              : std::vector<detail::Node>::const_iterator{};
-        if (!plan || node == plan->nodes.end() || !node->master)
-            return Error("record.output", t.track.str() + " is not a master of the loaded plan",
-                         "/track", "arm a master (track.list, type master) and record again");
-        t.outputShift = node->itemShift;
-    }
+    SUPPLE_TRY(alignRendered(shared_.handoff.latestPlan_.load(std::memory_order_acquire), targets));
     // The device's latencies now (takeDevice: sync and the horizon take them
     // too), fixed for this take.
     takeDevice(control().backend_->status());
