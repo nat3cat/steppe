@@ -394,6 +394,7 @@ struct Sequence {
         if (!partialPin) return;
         partialPin = false;
         engine.holdRendererFrom(std::numeric_limits<std::int64_t>::max());
+        settle();  // let go, it applies launches ahead: all of them, not as many as it got to
     }
     // The step that releases a late leave, `cycles` long: released as far
     // ahead as the renderer goes after them, or part of the way, the renderer
@@ -457,6 +458,7 @@ struct Sequence {
     void relocated() {
         if (!relocatedCapture) return;
         relocatedCapture = false;
+        settle();  // reading the capture is a service: it places again what was taken back
         if (const auto c = engine.launchCapture(); c && c->on) {
             captureSegment = -1;
             captureOut = -1;
@@ -641,6 +643,7 @@ struct Sequence {
     }
     Result<LaunchPlaced> tryLaunch(const std::vector<LaunchRequest>& requests,
                                    model::LaunchQuantize q) {
+        settle();  // it is placed past what the renderer has rendered
         return engine.launch(requests, q);
     }
     void launched(const std::vector<LaunchRequest>& requests, const Result<LaunchPlaced>& placed) {

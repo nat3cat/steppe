@@ -13,7 +13,9 @@
 // is as heard sounds as its own replay. The steps come from a fixed seed (no
 // clock decides them), and the anticipative renderer is let run until it can
 // hold no more before every step's actions and every service, so a run
-// repeats from its seed on both executors (checked, a live seed too); a
+// repeats from its seed on both executors (checked, a live seed too). So it is
+// before every launch, and before a capture is read after a relocation, which
+// is a service too: a launch is placed past what the renderer has rendered. A
 // failure prints the seed and the step. No check here may decide by thread
 // timing: the anticipative engine's cycles play only what the renderer has
 // rendered, a cycle with nothing rendered while playing runs with the

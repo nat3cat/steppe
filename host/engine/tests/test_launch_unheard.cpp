@@ -1284,6 +1284,59 @@ TEST_CASE(
     }
 }
 
+TEST_CASE("a launch is placed again when the renderer passes its frame as it is published" *
+          doctest::description("rt")) {
+    // Placed just after a seek, before the renderer has rendered any of the new
+    // stretch. The main thread is then preempted, before the slot can be seen or
+    // before it is decided, while the renderer goes as far as it can, past the
+    // frame picked.
+    Project p;
+    twoAudioClips(p);
+    const model::Session s = p.app->head();
+    for (const auto preempt :
+         {&EngineTestAccess::whileLaunchWritten, &EngineTestAccess::beforeLaunchCommit}) {
+        CAPTURE(preempt == &EngineTestAccess::whileLaunchWritten);
+        Manual e(s, p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 8);
+        e.engine.play();
+        e.run(100);
+        e.engine.service();
+        e.engine.holdRenderer(true);
+        while (!e.engine.awaitRendererHeld()) {
+        }
+        e.engine.seek(5);
+        struct Preempted {
+            Manual* m;
+            int calls = 0;
+        } preempted{&e};
+        preempt(
+            e.engine,
+            [](void* c) {
+                auto& w = *static_cast<Preempted*>(c);
+                if (++w.calls > 1) return;
+                w.m->engine.holdRenderer(false);
+                w.m->settle();
+            },
+            &preempted);
+        const auto r = request("tr_1", "cl_1");
+        const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
+        preempt(e.engine, nullptr, nullptr);
+        REQUIRE(placed);
+        CHECK(preempted.calls == 2);  // missed there, and placed where it can be reached
+        CHECK(placed->stream >= EngineTestAccess::aheadFrames(e.engine));
+        e.runPast(placed->stream + 4096);
+        e.engine.service();
+        const auto log = e.engine.launchLog();
+        INFO("log:" << describe(log));
+        REQUIRE(log.size() == 1);
+        CHECK(log[0].runningFrame == placed->stream);
+        CHECK(log[0].anchorSample == placed->anchorSample);
+        CHECK(e.node() == "clip cl_1");
+        CHECK(EngineTestAccess::passedPending(e.engine) == 0);
+        CHECK(e.engine.anticipationMisses() == 0);
+        e.engine.stop();
+    }
+}
+
 TEST_CASE("a playrate moved before a launch's stretch is heard moves the launch's frame with it" *
           doctest::description("rt")) {
     Project p;
