@@ -464,7 +464,17 @@ struct Engine::Impl {
     void publishRateClock(detail::Plan& plan, std::int64_t device, std::int64_t stream,
                           std::uint64_t epoch, bool live) SUPPLE_RT;
     detail::PlayedRateClock readRateClock() const;
+    // Where a rate plan takes over: a stream frame of its epoch, and the device
+    // frame heard there.
+    struct RateHand {
+        std::int64_t stream = 0, device = 0;
+    };
     Status prepareRatePlan(detail::Plan& plan);
+    Status prepareRateHandover(detail::Plan& p, detail::Plan& previous,
+                               const detail::PlayrateTimeline::Snapshot& seed, std::uint64_t epoch,
+                               std::int64_t granularity, RateHand& hand);
+    std::int64_t rateFrontier(std::uint64_t epoch) const;
+    void primeLaunchSpares(detail::Plan& p, std::uint64_t epoch, bool changed);
     // Classify a live edit once, before publishing any part of it.
     bool tryLiveEdit(const model::Session& session, const std::filesystem::path& projectDir);
     bool applyScalarRate(detail::Plan& plan, double saved);

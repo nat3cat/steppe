@@ -206,10 +206,113 @@ void Engine::Impl::setSyncRate(double scale) {
     if (!tryLiveEdit(*session, dir)) control().scalarPending_ = false;
 }
 
+// The spare readers of `p`: with `changed`, one per track, primed for the clip
+// that will play at its switch, which the newest log entry predicts (from the
+// log, never from live readers). Each retry primes again for its own switch,
+// and its lead includes that cost.
+void Engine::Impl::primeLaunchSpares(detail::Plan& p, std::uint64_t epoch, bool changed) {
+    // The executor can have applied a launch since the last service, including
+    // while preparing a previous attempt at this transition.
+    if (changed) launcher().readAcks();
+    const auto& log = launcher().log().entries();
+    std::map<model::Id, detail::Node*> pending;
+    for (auto& node : p.nodes) {
+        node.launchSpare.reset();
+        if (changed && node.launchWarm > 0 && !log.empty()) pending.emplace(node.id, &node);
+    }
+    for (auto i = log.size(); !pending.empty() && i-- > 0;) {
+        const auto& e = log[i];
+        if (e.epoch < epoch) break;
+        if (e.epoch != epoch) continue;
+        auto it = pending.find(e.track);
+        if (it == pending.end()) continue;
+        if (e.action == LaunchLogEntry::Action::Clip) detail::primeLaunchSpare(p, *it->second, e);
+        pending.erase(it);  // a stop or return masks earlier launches too
+    }
+}
+
+// How far the executors are in `epoch`: a plan can only take over later.
+std::int64_t Engine::Impl::rateFrontier(std::uint64_t epoch) const {
+    const auto consumed = playedStream(epoch);
+    return start_.options_.anticipative &&
+                   shared_.rendered.epochDone_.load(std::memory_order_acquire) == epoch
+               ? std::max(consumed,
+                          shared_.rendered.renderedStream_.load(std::memory_order_acquire))
+               : consumed;
+}
+
+// `p` taking over from `previous`, which plays on until then: its sources
+// primed on the old trajectory from `seed`, and `hand` moved later each time
+// the preparation took longer than there was.
+Status Engine::Impl::prepareRateHandover(detail::Plan& p, detail::Plan& previous,
+                                         const Timeline::Snapshot& seed, std::uint64_t epoch,
+                                         std::int64_t granularity, RateHand& hand) {
+    const auto clockClass = start_.options_.anticipative ? 1u : 0u;
+    const auto points = previous.rateEnabled ? previous.timelines[clockClass]->points()
+                                             : std::vector<detail::RatePoint>{};
+    Timeline old(p.timelines[0]->capacity(), seed.clock.target, points);
+    old.seed(seed);
+    for (const auto& edit : previous.scalarHistory)
+        if (edit.device > seed.device) old.scalarEdits.push(edit);
+    if (previous.rateEnabled) {
+        old.inheritControls(*previous.timelines[clockClass]);
+        const auto past = seed.device - p.rateDeviceMargin - 64;
+        if (!old.copyPast(*previous.timelines[clockClass], past, seed.device))
+            return Error("playrate.history", "the changed graph needs unavailable clock history",
+                         {}, "prepare a fresh seek at the consumed position");
+    }
+    // The old trajectory through the hand's window (configureRateTransition
+    // extends it through the switch's).
+    const auto window = [&] {
+        old.ensure(hand.device + p.block + detail::rateReserve(p, hand.device));
+    };
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        const auto began = std::chrono::steady_clock::now();
+        window();
+        // A plan at unity wraps its device coordinate; a rate plan keeps it
+        // monotonic from adoption on.
+        if (attempt == 0 && !previous.rateEnabled) {
+            const auto wrapped = static_cast<std::int64_t>(std::llround(old.position(hand.device)));
+            const auto offset = wrapped - hand.device;
+            hand.device = wrapped;
+            old.seed(seed, offset);
+            window();
+        }
+        p.rateOrigin = hand.device - hand.stream;
+        const Status configured = detail::configureRateTransition(p, &previous, old, hand.device);
+        primeLaunchSpares(
+            p, epoch, configured && previous.rateEnabled && p.rateStretch && p.rateControlsChanged);
+        const auto elapsed =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        control().ratePreparationSeconds_ =
+            std::max(elapsed, control().ratePreparationSeconds_ * .9);
+        if (!configured) return configured;
+        std::int64_t reached = rateFrontier(epoch);
+        if (control().lateAttemptsForTests_ > 0) {  // as if the renderer had passed the hand
+            --control().lateAttemptsForTests_;
+            reached = std::max(reached, hand.stream - granularity);
+        }
+        if (reached + granularity < hand.stream) return {};
+        // Priming must finish before its scheduled boundary. A busy machine
+        // can need more than the ordinary render horizon; predict farther ahead
+        // and prepare again while old audio runs.
+        const auto lead = static_cast<std::int64_t>(std::ceil(
+                              (control().backend_->ownsThread() ? elapsed : 0) * p.rate * 2)) +
+                          2 * granularity + 128;
+        const auto from = hand.stream;
+        hand.stream = (std::max(rateFrontier(epoch), reached) + lead + 63) / 64 * 64;
+        hand.device += hand.stream - from;
+        p.handAt = hand.stream;
+    }
+    return Error("playrate.prepare_late", "source preparation could not reach a future boundary",
+                 {}, "prepare a fresh seek at the consumed position");
+}
+
 Status Engine::Impl::prepareRatePlan(detail::Plan& p) {
     const auto transport = transportSnapshot();
-    p.handEpoch = transport.epoch + (control().rateSeekTarget_ ? 1 : 0);
-    p.rateSeekSequence = control().rateSeekTarget_ ? transport.seekSeq + 1 : 0;
+    const auto& seek = control().rateSeekTarget_;
+    p.handEpoch = transport.epoch + (seek ? 1 : 0);
+    p.rateSeekSequence = seek ? transport.seekSeq + 1 : 0;
     const auto published = readRateClock();
     auto seed = published.snapshot();
     if (published.generation == 0) seed.clock = Clock::State{};
@@ -229,142 +332,40 @@ Status Engine::Impl::prepareRatePlan(detail::Plan& p) {
     p.rateFromGeneration = previous ? previous->generation : 0;
     p.rateFromUnity = !previous || !previous->rateEnabled;
     const bool playing = previous && shared_.xport.wantPlaying_.load(std::memory_order_acquire);
-    const LoopRange loop = control().rateLoopTarget_.value_or(transport.loop);
-    const auto heard = playedStream(transport.epoch);
-    const auto frontier = [&] {
-        const auto consumed = playedStream(transport.epoch);
-        return start_.options_.anticipative && shared_.rendered.epochDone_.load(
-                                                   std::memory_order_acquire) == transport.epoch
-                   ? std::max(consumed,
-                              shared_.rendered.renderedStream_.load(std::memory_order_acquire))
-                   : consumed;
-    };
     // Rate-enabled render passes stop on the 64-frame grid even when the
     // graph's allocated block is larger. Unity still uses full render blocks.
-    const auto granularity = previous && previous->rateEnabled
-                                 ? 64u
-                                 : (start_.options_.anticipative ? start_.options_.renderBlock
-                                                                 : start_.config_.blockSize);
-    std::int64_t handStream = heard;
-    std::int64_t handDevice = seed.device;
-    if (control().rateSeekTarget_) {
-        handStream = 0;
-        handDevice = static_cast<std::int64_t>(std::llround(*control().rateSeekTarget_));
+    const std::int64_t granularity =
+        previous && previous->rateEnabled
+            ? 64
+            : (start_.options_.anticipative ? start_.options_.renderBlock
+                                            : start_.config_.blockSize);
+    RateHand hand{playedStream(transport.epoch), seed.device};
+    if (seek) {
+        hand = {0, static_cast<std::int64_t>(std::llround(*seek))};
     } else if (playing) {
-        const auto lead = start_.options_.anticipative
-                              ? start_.aheadFrames_
-                              : static_cast<std::int64_t>(start_.config_.sampleRate *
-                                                          start_.options_.renderAheadMs / 1000.);
         const auto preparation = static_cast<std::int64_t>(
             std::ceil((control().backend_->ownsThread() ? control().ratePreparationSeconds_ : 0) *
                       start_.config_.sampleRate * 2));
-        handStream = std::max({heard + std::max<std::int64_t>(lead, 64) + 64,
-                               frontier() + preparation + 2 * granularity + 64, baseStream + 64});
-        handStream = (handStream + 63) / 64 * 64;
-        handDevice = seed.device + handStream - baseStream;
+        hand.stream = std::max({hand.stream + std::max<std::int64_t>(rateLead(), 64) + 64,
+                                rateFrontier(transport.epoch) + preparation + 2 * granularity + 64,
+                                baseStream + 64});
+        hand.stream = (hand.stream + 63) / 64 * 64;
+        hand.device = seed.device + hand.stream - baseStream;
     }
-    p.handAt = handStream;
-    // The newest entry per track predicts the clip playing at the switch.
-    // Take this snapshot from the log, never from live readers. Each retry
-    // must prime again for its own switch and include that cost in its lead.
-    const auto spares = [&](bool changed) {
-        // The executor can have applied a launch since the last service,
-        // including while preparing a previous attempt at this transition.
-        if (changed) launcher().readAcks();
-        const auto& log = launcher().log().entries();
-        std::map<model::Id, detail::Node*> pending;
-        for (auto& node : p.nodes) {
-            node.launchSpare.reset();
-            if (changed && node.launchWarm > 0 && !log.empty()) pending.emplace(node.id, &node);
-        }
-        for (auto i = log.size(); !pending.empty() && i-- > 0;) {
-            const auto& e = log[i];
-            if (e.epoch < transport.epoch) break;
-            if (e.epoch != transport.epoch) continue;
-            auto it = pending.find(e.track);
-            if (it == pending.end()) continue;
-            if (e.action == LaunchLogEntry::Action::Clip)
-                detail::primeLaunchSpare(p, *it->second, e);
-            pending.erase(it);  // a stop or return masks earlier launches too
-        }
-    };
+    p.handAt = hand.stream;
     Status result;
     try {
-        if (control().rateSeekTarget_ || !playing) {
-            spares(false);
-            const double timeline = control().rateSeekTarget_ ? double(*control().rateSeekTarget_)
-                                                              : seed.clock.timeline;
-            result = detail::prepareRateSources(p, handDevice, timeline, &loop);
-            p.rateOrigin = handDevice - handStream;
+        if (seek || !playing) {
+            primeLaunchSpares(p, transport.epoch, false);
+            const LoopRange loop = control().rateLoopTarget_.value_or(transport.loop);
+            result = detail::prepareRateSources(p, hand.device, seek ? *seek : seed.clock.timeline,
+                                                &loop);
+            p.rateOrigin = hand.device - hand.stream;
         } else {
-            const auto clockClass = start_.options_.anticipative ? 1u : 0u;
-            const auto points = previous->rateEnabled ? previous->timelines[clockClass]->points()
-                                                      : std::vector<detail::RatePoint>{};
-            Timeline old(p.timelines[0]->capacity(), seed.clock.target, points);
-            old.seed(seed);
-            for (const auto& edit : previous->scalarHistory)
-                if (edit.device > seed.device) old.scalarEdits.push(edit);
-            if (previous->rateEnabled) {
-                old.inheritControls(*previous->timelines[clockClass]);
-                const auto past = seed.device - p.rateDeviceMargin - 64;
-                if (!old.copyPast(*previous->timelines[clockClass], past, seed.device)) {
-                    return Error("playrate.history",
-                                 "the changed graph needs unavailable clock history", {},
-                                 "prepare a fresh seek at the consumed position");
-                }
-            }
-            // The old trajectory through the hand's window (configureRateTransition
-            // extends it through the switch's).
-            const auto window = [&] {
-                old.ensure(handDevice + p.block + detail::rateReserve(p, handDevice));
-            };
-            for (int attempt = 0; attempt < 3; ++attempt) {
-                const auto began = std::chrono::steady_clock::now();
-                window();
-                // The legacy unity executor wraps its device coordinate;
-                // the rate executor keeps it monotonic from adoption on.
-                if (attempt == 0 && !previous->rateEnabled) {
-                    const auto wrapped =
-                        static_cast<std::int64_t>(std::llround(old.position(handDevice)));
-                    const auto offset = wrapped - handDevice;
-                    handDevice = wrapped;
-                    old.seed(seed, offset);
-                    window();
-                }
-                p.rateOrigin = handDevice - handStream;
-                result = detail::configureRateTransition(p, previous, old, handDevice);
-                spares(result && previous->rateEnabled && p.rateStretch && p.rateControlsChanged);
-                const auto elapsed =
-                    std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-                control().ratePreparationSeconds_ =
-                    std::max(elapsed, control().ratePreparationSeconds_ * .9);
-                if (!result) break;
-                std::int64_t reached = frontier();
-                if (control().lateAttemptsForTests_ >
-                    0) {  // as if the renderer had passed the hand
-                    --control().lateAttemptsForTests_;
-                    reached = std::max(reached, handStream - granularity);
-                }
-                if (reached + granularity < handStream) break;
-                // Priming must finish before its scheduled boundary. A busy
-                // machine can need more than the ordinary render horizon;
-                // predict farther ahead and prepare again while old audio runs.
-                const auto lead =
-                    static_cast<std::int64_t>(
-                        std::ceil((control().backend_->ownsThread() ? elapsed : 0) * p.rate * 2)) +
-                    2 * granularity + 128;
-                const auto oldHand = handStream;
-                handStream = (std::max(frontier(), reached) + lead + 63) / 64 * 64;
-                handDevice += handStream - oldHand;
-                p.handAt = handStream;
-                if (attempt == 2)
-                    result = Error("playrate.prepare_late",
-                                   "source preparation could not reach a future boundary", {},
-                                   "prepare a fresh seek at the consumed position");
-            }
+            result = prepareRateHandover(p, *previous, seed, transport.epoch, granularity, hand);
         }
-        p.rateHandDevice = handDevice;
-        p.preparedRateBoundary = {handStream, p.handEpoch};
+        p.rateHandDevice = hand.device;
+        p.preparedRateBoundary = {hand.stream, p.handEpoch};
     } catch (const std::exception& error) {
         return Error("playrate.prepare", error.what(), {},
                      "reduce source/FX count and retry the transport request");

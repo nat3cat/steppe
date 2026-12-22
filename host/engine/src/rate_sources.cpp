@@ -157,11 +157,7 @@ Status primeRateSources(Plan& p, std::int64_t device) {
         auto& clock = *p.timelines[node.live ? 1 : 0];
         for (auto& clip : node.clips) {
             auto& state = *clip.rateState;
-            const auto ahead =
-                clip.takeChain >= 0
-                    ? node.takeChains[static_cast<std::size_t>(clip.takeChain)].latency
-                    : 0;
-            const auto first = quantumAt(p, device + ahead - clip.deviceShift);
+            const auto first = quantumAt(p, device + node.leadOf(clip));
             const auto start = p.rateControlsChanged ? p.rateSwitchDevice : commonStart;
             if (!primeClip(state, clip, clock, start))
                 return Error("playrate.trajectory",
@@ -218,41 +214,75 @@ RateAdoption rateAdoption(const Plan& p, const Plan* previous, std::int64_t stre
     return stream == p.handAt ? RateAdoption::Ready : RateAdoption::Wait;
 }
 
+namespace {
+// Whether a stretched item of `previous` plays on in `p` at another lead.
+// Moving it in compensated device time needs its past converter state, not just
+// past clock samples: priming it alone would shift its phase against unchanged
+// linked sources.
+bool stretchLeadMoved(const Plan& p, const Plan& previous) {
+    if (!previous.rateEnabled ||
+        !(p.masterPlayrate.preservePitch || previous.masterPlayrate.preservePitch))
+        return false;
+    for (const Node& node : p.nodes) {
+        const auto was = std::find_if(previous.nodes.begin(), previous.nodes.end(),
+                                      [&](const Node& n) { return n.id == node.id; });
+        if (was == previous.nodes.end()) continue;
+        for (const Clip& clip : node.clips)
+            for (const Clip& old : was->clips)
+                if (old.item == clip.item && old.take == clip.take && old.data == clip.data &&
+                    was->leadOf(old) != node.leadOf(clip))
+                    return true;
+    }
+    return false;
+}
+
+// Launched audio under stretch.
+bool stretchesPlayers(const Plan& plan) {
+    if (!plan.rateStretch) return false;
+    for (const Node& node : plan.nodes)
+        for (const ClipPlayer& pl : node.players)
+            if (!pl.midi) return true;
+    return false;
+}
+
+// How long the old trajectory is read after a switch: an outgoing launched
+// reading may still read it through its switch crossfade, 240 song samples, at
+// the slowest rate.
+std::int64_t oldTrajectoryKept(const Plan& p, const Plan* previous) {
+    std::int64_t keep = p.smoothFrames;
+    if (stretchesPlayers(p) || (previous && stretchesPlayers(*previous)))
+        for (const Node& node : p.nodes)
+            keep = std::max<std::int64_t>(
+                keep, static_cast<std::int64_t>(
+                          std::ceil(double(node.launchFadeFrames) / model::kMinPlayrate)));
+    return keep;
+}
+
+// Fallback readers for newly added or replaced sources, by the previous plan's
+// converters (`stretch`: a plan's are its own kind from its switch on).
+// Existing sources transfer their running converters at the executor's adoption
+// boundary. Returns how far ahead they read; without `read`, there are none.
+std::int64_t makeFallbacks(Plan& p, bool read, bool stretch) {
+    std::int64_t ahead = 0;
+    for (auto& node : p.nodes)
+        for (auto& clip : node.clips) {
+            auto& fallback = clip.rateState->previous;
+            fallback.reset();
+            if (!read) continue;
+            fallback = std::make_unique<RateClipState>(clip.data->channelCount(), p.rate, stretch);
+            if (fallback->stretch)
+                ahead = std::max<std::int64_t>(ahead, fallback->stretch->lookahead());
+        }
+    return ahead;
+}
+}  // namespace
+
 Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
                                std::int64_t device) {
-    if (previous && previous->rateEnabled &&
-        (p.masterPlayrate.preservePitch || previous->masterPlayrate.preservePitch)) {
-        // Moving an existing stretch source in compensated device time needs
-        // its past converter state, not just past clock samples. Independent
-        // priming would shift its phase relative to unchanged linked sources.
-        for (const auto& node : p.nodes)
-            for (const auto& clip : node.clips)
-                for (const auto& oldNode : previous->nodes) {
-                    if (oldNode.id != node.id) continue;
-                    for (const auto& oldClip : oldNode.clips) {
-                        if (oldClip.item != clip.item || oldClip.take != clip.take ||
-                            oldClip.data != clip.data)
-                            continue;
-                        const auto before =
-                            (oldClip.takeChain >= 0
-                                 ? oldNode.takeChains[static_cast<std::size_t>(oldClip.takeChain)]
-                                       .latency
-                                 : 0) -
-                            oldClip.deviceShift;
-                        const auto after =
-                            (clip.takeChain >= 0
-                                 ? node.takeChains[static_cast<std::size_t>(clip.takeChain)].latency
-                                 : 0) -
-                            clip.deviceShift;
-                        if (before != after)
-                            return Error(
-                                "playrate.history",
-                                "a compensated stretch source needs fresh converter history", {},
-                                "prepare a fresh seek at the consumed position");
-                    }
-                    break;
-                }
-    }
+    if (previous && stretchLeadMoved(p, *previous))
+        return Error("playrate.history",
+                     "a compensated stretch source needs fresh converter history", {},
+                     "prepare a fresh seek at the consumed position");
     // A changed trajectory, or the same one read by other converters (stretch
     // or tape, Plan::rateStretch), switches sources: this plan's own take
     // over at rateSwitchDevice, crossfaded from the previous plan's
@@ -270,55 +300,26 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
     // a knob's glide to 1.0 still under way keeps the stretch converters
     // (Engine::loadNow), so tape takes over at once, as any switch does.
     p.rateSwitchDevice = changed ? quantumAt(p, device + ahead + 63) : previous->rateSwitchDevice;
-    // Launched audio under stretch on either side: an outgoing reading may
-    // still read the old trajectory through its switch crossfade, 240 song
-    // samples, at the slowest rate.
-    const auto stretchedAudio = [](const Plan& plan) {
-        if (!plan.rateStretch) return false;
-        for (const Node& node : plan.nodes)
-            for (const ClipPlayer& pl : node.players)
-                if (!pl.midi) return true;
-        return false;
-    };
-    std::int64_t keep = p.smoothFrames;
-    if (stretchedAudio(p) || (previous && stretchedAudio(*previous)))
-        for (const Node& node : p.nodes)
-            keep = std::max<std::int64_t>(
-                keep, static_cast<std::int64_t>(
-                          std::ceil(double(node.launchFadeFrames) / model::kMinPlayrate)));
     // An unchanged trajectory keeps its switch (none after a seek). The
     // previous trajectory is read until this plan's latest source has played
     // the crossfade: later than the previous plan's, when this one delays a
     // source more.
-    const auto safe = p.rateSwitchDevice == INT64_MIN
-                          ? INT64_MIN
-                          : p.rateSwitchDevice + keep + p.rateSourceBehind + 64;
+    const auto safe =
+        p.rateSwitchDevice == INT64_MIN
+            ? INT64_MIN
+            : p.rateSwitchDevice + oldTrajectoryKept(p, previous) + p.rateSourceBehind + 64;
     p.rateSafeDevice = changed ? safe : std::max(previous->rateSafeDevice, safe);
-    // Prepared fallbacks for newly added/replaced sources, while the previous
-    // trajectory is still read (playRateClip: through the switch's crossfade,
-    // from the earliest source frame this plan plays), by the previous plan's
-    // converters (a plan's are its own kind from its switch on). Existing
-    // sources transfer their running converters at the executor's adoption
-    // boundary.
-    const bool mode = previous && previous->rateStretch;
+    // While the previous trajectory is still read (playRateClip: through the
+    // switch's crossfade, from the earliest source frame this plan plays).
     const bool read = changed || device - p.rateSourceBehind < p.rateSwitchDevice + p.smoothFrames;
-    std::int64_t fallbacks = 0;
-    for (auto& node : p.nodes)
-        for (auto& clip : node.clips) {
-            auto& fallback = clip.rateState->previous;
-            fallback.reset();
-            if (!read) continue;
-            fallback = std::make_unique<RateClipState>(clip.data->channelCount(), p.rate, mode);
-            if (fallback->stretch)
-                fallbacks = std::max<std::int64_t>(fallbacks, fallback->stretch->lookahead());
-        }
+    const std::int64_t fallbacks = makeFallbacks(p, read, previous && previous->rateStretch);
     // Inherited converters read as far ahead as in the plan that prepared
     // them (rateReserve). Unchanged controls and converters carry the
     // previous plan's running ones on (carryRateSources, carryLaunchReaders):
     // its items' are of this plan's kind, in its own horizon, but a retiring
     // launch has no reader of its own here (addRetiring). Until the safe
     // frame its outgoing ones and the fallbacks read on as well.
-    if (!changed && stretchedAudio(*previous))
+    if (!changed && stretchesPlayers(*previous))
         p.rateHorizon = std::max(p.rateHorizon, previous->rateHorizon);
     const auto outgoing = !previous ? 0
                           : changed ? previous->rateHorizon
@@ -394,15 +395,7 @@ void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop
                     old.start - old.deviceShift != clip.start - clip.deviceShift ||
                     old.loop != clip.loop)
                     continue;
-                const auto oldAhead =
-                    old.takeChain >= 0
-                        ? oldNode.takeChains[static_cast<std::size_t>(old.takeChain)].latency
-                        : 0;
-                const auto newAhead =
-                    clip.takeChain >= 0
-                        ? node.takeChains[static_cast<std::size_t>(clip.takeChain)].latency
-                        : 0;
-                if (oldAhead - old.deviceShift != newAhead - clip.deviceShift) continue;
+                if (oldNode.leadOf(old) != node.leadOf(clip)) continue;
                 if (!to.rateControlsChanged)
                     clip.rateState.swap(old.rateState);
                 else if (clip.rateState->previous) {

@@ -295,6 +295,13 @@ struct Node {
     bool releaseLive = false;  // the device's notes end (its input is no longer heard)
     std::vector<Clip> clips;
     std::vector<TakeChain> takeChains;
+    // How far ahead of the song `clip` is read: through its take chain's
+    // latency, less its own shift.
+    std::int64_t leadOf(const Clip& clip) const SUPPLE_RT {
+        return (clip.takeChain >= 0 ? takeChains[static_cast<std::size_t>(clip.takeChain)].latency
+                                    : 0) -
+               clip.deviceShift;
+    }
     // The clip launcher (ADR-0097): the channel's clips, what it plays, and
     // this block's arrangement gain (null: 1 throughout) with its buffers.
     std::vector<ClipPlayer> players;
