@@ -391,7 +391,18 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_mixer_drags.cpp
     tests/test_mixer_menus.cpp
     tests/test_modulation_words.cpp
+    tests/test_music_drawing.cpp
     tests/test_music_editor.cpp
+    tests/test_music_files.cpp
+    tests/test_music_inside.cpp
+    tests/test_music_instruments.cpp
+    tests/test_music_keys.cpp
+    tests/test_music_parts.cpp
+    tests/test_music_racks.cpp
+    tests/test_music_scores.cpp
+    tests/test_music_stages.cpp
+    tests/test_music_transfer.cpp
+    tests/test_music_words.cpp
     tests/test_native_dialogs.cpp
     tests/test_plugin_windows.cpp
     tests/test_preferences.cpp
@@ -440,12 +451,11 @@ if(SUPPLE_BUILD_TESTS)
                        gui-app.tests.test_fx_window gui-app.tests.test_gestures
                        gui-app.tests.test_lane_gestures gui-app.tests.test_launch_capture
                        gui-app.tests.test_launcher gui-app.tests.test_midi_editor
-                       gui-app.tests.test_music_editor gui-app.tests.test_rack_browser
+                       gui-app.tests.test_rack_browser
                        gui-app.tests.test_rack_capture gui-app.tests.test_racks
                        gui-app.tests.test_render_dialog gui-app.tests.test_safe_load
                        gui-app.tests.test_shell gui-app.tests.test_takes
                        PROPERTIES TIMEOUT 1200 COST 55)
-  set_tests_properties(gui-app.tests.test_music_editor PROPERTIES COST 80)
   supple_add_tests(gui-ui
     SOURCES tests/test_controls.cpp tests/test_text_editing.cpp tests/test_ui.cpp
     DEPS SDL3::SDL3 LABELS gui)
