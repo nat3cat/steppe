@@ -91,6 +91,12 @@ void setFileSyncHookForTesting(std::function<bool(const std::filesystem::path&)>
 // Not for concurrent reconfiguration while checkpoints are running.
 void setDurabilityHookForTesting(std::function<bool(const std::filesystem::path&, bool)> hook);
 
+// Tests only: from now on a file takes a free name as on exFAT, FAT and many
+// network shares, which refuse both a hard link and a rename that would not
+// replace. Nothing changes on Windows, which needs neither. Not for concurrent
+// use with moves.
+void setPlainRenamesForTesting(bool plain);
+
 #ifdef _WIN32
 // Windows only. Antivirus scanners, indexers, sync clients and viewers often
 // hold a just-written file open without FILE_SHARE_DELETE, which fails a

@@ -5,7 +5,10 @@
 #include <array>
 #include <cerrno>
 #include <cstddef>
+#include <system_error>
 #include <vector>
+
+#include "supple/base/files.h"
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -225,12 +228,6 @@ Status privatePublish(const fs::path& path, const std::string& text,
         WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &bytes, nullptr) &&
         bytes == text.size() && FlushFileBuffers(file);
     CloseHandle(file);
-    std::error_code ec;
-    if (written) fs::last_write_time(temporary, *written, ec);
-    if (!complete || !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(temporary.c_str());
-        return failure();
-    }
 #else
     const int fd =
         ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -244,19 +241,14 @@ Status privatePublish(const fs::path& path, const std::string& text,
     }
     const bool complete = at == text.size() && ::fsync(fd) == 0;
     ::close(fd);
+#endif
     std::error_code ec;
     if (written) fs::last_write_time(temporary, *written, ec);
-    const bool linked = complete && ::link(temporary.c_str(), path.c_str()) == 0;
-    (void)::unlink(temporary.c_str());
-    if (!linked) return failure();
-    const int directory =
-        ::open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (directory < 0) return failure();
-    const int sync = ::fsync(directory);
-    ::close(directory);
-    if (sync != 0) return failure();
-#endif
-    return okStatus();
+    if (!complete || !moveFileNew(temporary, path)) {
+        fs::remove(temporary, ec);
+        return failure();
+    }
+    return syncParentDirectories(path) ? okStatus() : Status(failure());
 }
 Result<std::string> privateRead(const fs::path& path) {
 #if defined(_WIN32)

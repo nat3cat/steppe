@@ -332,6 +332,22 @@ TEST_CASE("private files reject hard links and oversized payloads") {
     CHECK_FALSE(privateRead(path));
 }
 
+TEST_CASE("private files are published on a disk without hard links") {
+    struct PlainRenames {
+        PlainRenames() { setPlainRenamesForTesting(true); }
+        ~PlainRenames() { setPlainRenamesForTesting(false); }
+    } const renames;
+    Root root;
+    const auto path = root.path / "private.json";
+    const auto written = fs::file_time_type::clock::now() - std::chrono::hours(5);
+    REQUIRE(privatePublish(path, "{}", written));
+    CHECK(requireValue(privateRead(path)) == "{}");  // whole, and still the user's alone
+    CHECK(std::chrono::abs(fs::last_write_time(path) - written) < std::chrono::seconds(3));
+    CHECK_FALSE(privatePublish(path, "[]"));  // never replaces
+    CHECK(requireValue(privateRead(path)) == "{}");
+    CHECK(std::distance(fs::directory_iterator(root.path), fs::directory_iterator()) == 1);
+}
+
 TEST_CASE("removal is idempotent and refuses what is not a private file") {
     Root root;
     const auto path = root.path / "private.json";

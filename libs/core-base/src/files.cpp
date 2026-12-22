@@ -282,6 +282,7 @@ std::function<bool(const fs::path&, bool)>& durabilityHook() {
 bool durabilityAllowed(const fs::path& path, bool directory) {
     return !durabilityHook() || durabilityHook()(path, directory);
 }
+[[maybe_unused]] bool gPlainRenames = false;
 }  // namespace
 
 void setFileSyncHookForTesting(std::function<bool(const fs::path&)> hook) {
@@ -290,6 +291,7 @@ void setFileSyncHookForTesting(std::function<bool(const fs::path&)> hook) {
 void setDurabilityHookForTesting(std::function<bool(const fs::path&, bool)> hook) {
     durabilityHook() = std::move(hook);
 }
+void setPlainRenamesForTesting(bool plain) { gPlainRenames = plain; }
 
 namespace {
 #ifndef _WIN32
@@ -462,8 +464,10 @@ bool replaceOnce(const fs::path& temp, const fs::path& target, bool& flushed) {
                          MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING) != 0;
 }
 #else
-// `temp` takes the free name `target`: 0 or an errno.
-int renameToNew(const fs::path& temp, const fs::path& target) {
+// `temp` takes the free name `target` in one step: 0 or an errno, EEXIST only
+// when it is taken.
+int renameToFree(const fs::path& temp, const fs::path& target) {
+    if (gPlainRenames) return EPERM;
     int done = -1;
     errno = ENOSYS;
 #if defined(__linux__) && defined(SYS_renameat2)
@@ -479,7 +483,12 @@ int renameToNew(const fs::path& temp, const fs::path& target) {
         ::unlink(temp.c_str());
         return 0;
     }
-    if (errno == EEXIST) return EEXIST;
+    return errno;
+}
+// The same on every disk.
+int renameToNew(const fs::path& temp, const fs::path& target) {
+    const int refused = renameToFree(temp, target);
+    if (refused == 0 || refused == EEXIST) return refused;
     // exFAT, FAT and many network shares have neither: take the name with an
     // empty file, then replace that.
     const int reserved = ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);

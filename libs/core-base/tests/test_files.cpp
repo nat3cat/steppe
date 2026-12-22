@@ -446,6 +446,14 @@ TEST_CASE("a folder lists by name, and a missing one reports why") {
 }
 
 TEST_CASE("a finished file takes a free name only") {
+    struct PlainRenames {
+        explicit PlainRenames(bool plain) { setPlainRenamesForTesting(plain); }
+        ~PlainRenames() { setPlainRenamesForTesting(false); }
+    };
+    bool plain = false;
+    SUBCASE("in one step") {}
+    SUBCASE("where the disk knows only a rename that replaces") { plain = true; }
+    const PlainRenames renames(plain);
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-move-" + std::to_string(std::random_device{}()));
     std::filesystem::create_directories(dir);
@@ -459,6 +467,7 @@ TEST_CASE("a finished file takes a free name only") {
     CHECK(supple::readTextFile(dir / "a").value() == "1");
     CHECK(supple::readTextFile(dir / "two").value() == "2");
     CHECK(supple::moveFileNew(dir / "none", dir / "b").error().code == "file.write");
+    CHECK_FALSE(std::filesystem::exists(dir / "b"));  // nor is the name left taken
     std::filesystem::remove_all(dir);
 }
 
