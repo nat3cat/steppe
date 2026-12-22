@@ -1,0 +1,2714 @@
+[
+  {
+    "name": "analyze_compare",
+    "title": "Compare two renders or track outputs by perceptual descriptors.",
+    "description": "Compare two renders or track outputs by perceptual descriptors.",
+    "inputSchema": {
+      "type": "object",
+      "title": "analyze_compare_args",
+      "properties": {
+        "reference": {
+          "type": "string",
+          "minLength": 1
+        },
+        "test": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["reference", "test"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "analyze_render",
+    "title": "Analyze a render or audio file: loudness, spectrum, envelope, stereo.",
+    "description": "Analyze a render or audio file: loudness, spectrum, envelope, stereo.",
+    "inputSchema": {
+      "type": "object",
+      "title": "analyze_render_args",
+      "properties": {
+        "render": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detail": {
+          "type": "string",
+          "enum": ["summary", "standard", "full"],
+          "description": "summary: key scalars; standard: + percentiles and spectrum; full: + time series.",
+          "default": "summary"
+        }
+      },
+      "required": ["render"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "analyze_track",
+    "title": "Render one track's output offline and analyze it.",
+    "description": "Render one track's output offline and analyze it.",
+    "inputSchema": {
+      "type": "object",
+      "title": "analyze_track_args",
+      "properties": {
+        "track": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start_beat": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "end_beat": {
+          "type": "number",
+          "exclusiveMinimum": 0.0
+        },
+        "tap": {
+          "type": "string",
+          "enum": ["post_fader", "pre_fader", "pre_fx"],
+          "default": "post_fader"
+        },
+        "detail": {
+          "type": "string",
+          "enum": ["summary", "standard", "full"],
+          "description": "summary: key scalars; standard: + percentiles and spectrum; full: + time series.",
+          "default": "summary"
+        }
+      },
+      "required": ["track"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "batch",
+    "title": "Run commands atomically.",
+    "description": "Run commands atomically.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "args": {
+                "type": "object"
+              },
+              "as": {
+                "type": "string"
+              }
+            },
+            "required": ["command"],
+            "additionalProperties": false
+          },
+          "maxItems": 256
+        }
+      },
+      "required": ["steps"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "branch_create",
+    "title": "Start a branch from a head or an earlier version and switch to it.",
+    "description": "Start a branch from a head or an earlier version and switch to it. Agents: work on agent/<you>/<topic> branches, then branch.diff and branch.merge into main. Merging replays your edits onto main even if main moved; conflicting edits are reported.",
+    "inputSchema": {
+      "type": "object",
+      "title": "branch_create_args",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
+        },
+        "from": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1.0,
+          "description": "Start at this version of the current branch's history (history.list; a render result's version) instead of a head"
+        },
+        "switch": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "required": ["name"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "branch_diff",
+    "title": "What differs between two branch heads: added, removed, changed objects.",
+    "description": "What differs between two branch heads: added, removed, changed objects.",
+    "inputSchema": {
+      "type": "object",
+      "title": "branch_diff_args",
+      "properties": {
+        "a": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
+        },
+        "b": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
+        }
+      },
+      "required": ["a", "b"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "branch_merge",
+    "title": "Merge a branch into another (default: main) by replaying its edits.",
+    "description": "Merge a branch into another (default: main) by replaying its edits. Fast-forwards when the target has not moved. Otherwise replays the branch's edits; IDs it created are renumbered where needed (see remapped). If both sides changed the same field of an object, nothing is merged and the error lists each conflict.",
+    "inputSchema": {
+      "type": "object",
+      "title": "branch_merge_args",
+      "properties": {
+        "from": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
+        },
+        "into": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
+        }
+      },
+      "required": ["from"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "branch_switch",
+    "title": "Make another branch current (edits, undo and playback follow it).",
+    "description": "Make another branch current (edits, undo and playback follow it).",
+    "inputSchema": {
+      "type": "object",
+      "title": "branch_name",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$",
+          "description": "a branch name like agent/claude/darker"
+        }
+      },
+      "required": ["name"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "dsp_check",
+    "title": "Check a custom C++ DSP instrument or effect without saving it.",
+    "description": "Check a custom C++ DSP instrument or effect without saving it. Give source (a whole script) or name (one in the library). ok is true when it compiles; plugin then lists its id, name and parameters as the patch shows them.",
+    "inputSchema": {
+      "type": "object",
+      "title": "dsp_check_args",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "engine_start",
+    "title": "Start playback through JACK, native PortAudio, or a device-free dummy.",
+    "description": "Start playback through JACK, native PortAudio, or a device-free dummy. Use engine.devices for exact PortAudio device names. The dummy backend needs no hardware.",
+    "inputSchema": {
+      "type": "object",
+      "title": "engine_start_args",
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": ["jack", "dummy", "portaudio"]
+        },
+        "host_api": {
+          "type": "string"
+        },
+        "input_device": {
+          "type": "string"
+        },
+        "output_device": {
+          "type": "string"
+        },
+        "rate": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 768000.0
+        },
+        "inputs": {
+          "type": "integer",
+          "minimum": 0.0,
+          "maximum": 64.0
+        },
+        "outputs": {
+          "type": "integer",
+          "minimum": 2.0,
+          "maximum": 64.0
+        },
+        "block": {
+          "type": "integer",
+          "minimum": 16.0,
+          "maximum": 4096.0
+        },
+        "anticipative": {
+          "type": "boolean"
+        },
+        "force_graph": {
+          "type": "boolean"
+        },
+        "hybrid_scheduling": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "env_add",
+    "title": "Automate a parameter: a track's or route's mixer control, or a plugin's.",
+    "description": "Automate a parameter: a track's or route's mixer control, or a plugin's. Give one target and its parameter. Optional points use the parameter's units.",
+    "inputSchema": {
+      "type": "object",
+      "title": "env_add_args",
+      "properties": {
+        "track": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "Track id, e.g. \"tr_1\"."
+        },
+        "module": {
+          "type": "string",
+          "pattern": "^mo_[0-9]+$",
+          "description": "Rack module id, e.g. \"mo_1\"."
+        },
+        "take": {
+          "type": "string",
+          "pattern": "^tk_[0-9]+$",
+          "description": "Take id, e.g. \"tk_1\"."
+        },
+        "group": {
+          "type": "string",
+          "pattern": "^gr_[0-9]+$",
+          "description": "VCA group id, e.g. \"gr_1\"."
+        },
+        "fx": {
+          "type": "string",
+          "pattern": "^fx_[0-9]+$",
+          "description": "Plugin instance id, e.g. \"fx_1\"."
+        },
+        "route": {
+          "type": "string",
+          "pattern": "^sd_[0-9]+$",
+          "description": "Route id, e.g. \"sd_1\"."
+        },
+        "param": {
+          "type": "string"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "title": "env_point_arg",
+            "properties": {
+              "beat": {
+                "type": "number",
+                "minimum": 0.0
+              },
+              "bar": {
+                "type": "integer",
+                "minimum": 1.0,
+                "maximum": 2147483647.0
+              },
+              "seconds": {
+                "type": "number",
+                "minimum": 0.0
+              },
+              "value": {},
+              "shape": {
+                "type": "string",
+                "enum": ["linear", "square", "slow", "fast_start", "fast_end", "bezier"]
+              },
+              "tension": {
+                "type": "number",
+                "minimum": -1.0,
+                "maximum": 1.0
+              }
+            },
+            "required": ["value"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["param"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "env_points_set",
+    "title": "Replace an envelope's points (all of them, or those in a beat range).",
+    "description": "Replace an envelope's points (all of them, or those in a beat range). from_beat/to_beat: replace only points with from_beat <= beat < to_beat. On a clip's take or take FX they are in the clip's unit from its start (beats, or seconds on an audio clip).",
+    "inputSchema": {
+      "type": "object",
+      "title": "env_points_set_args",
+      "properties": {
+        "env": {
+          "type": "string",
+          "pattern": "^en_[0-9]+$",
+          "description": "Envelope id, e.g. \"en_1\"."
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "title": "env_point_arg",
+            "properties": {
+              "beat": {
+                "type": "number",
+                "minimum": 0.0
+              },
+              "bar": {
+                "type": "integer",
+                "minimum": 1.0,
+                "maximum": 2147483647.0
+              },
+              "seconds": {
+                "type": "number",
+                "minimum": 0.0
+              },
+              "value": {},
+              "shape": {
+                "type": "string",
+                "enum": ["linear", "square", "slow", "fast_start", "fast_end", "bezier"]
+              },
+              "tension": {
+                "type": "number",
+                "minimum": -1.0,
+                "maximum": 1.0
+              }
+            },
+            "required": ["value"],
+            "additionalProperties": false
+          }
+        },
+        "from_beat": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "to_beat": {
+          "type": "number",
+          "minimum": 0.0
+        }
+      },
+      "required": ["env", "points"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "fx_add",
+    "title": "Insert a plugin into a track's (or a take's) FX chain and return its id.",
+    "description": "Insert a plugin into a track's (or a take's) FX chain and return its id. Find an instrument or effect with plugin.list. For semantic plugins give knob values in patch.params.",
+    "inputSchema": {
+      "type": "object",
+      "title": "fx_add_args",
+      "properties": {
+        "track": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "Track id, e.g. \"tr_1\"."
+        },
+        "take": {
+          "type": "string",
+          "pattern": "^tk_[0-9]+$",
+          "description": "Take id, e.g. \"tk_1\"."
+        },
+        "plugin": {
+          "type": "string",
+          "minLength": 1
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0.0
+        },
+        "patch": {
+          "description": "Try plugin.describe first. Put knob values under params."
+        },
+        "chain": {
+          "type": "string",
+          "pattern": "^(main|input)$"
+        }
+      },
+      "required": ["plugin"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "fx_describe",
+    "title": "Describe an FX and its live status. Set full:true for controls and patch.",
+    "description": "Describe an FX and its live status. Set full:true for controls and patch.",
+    "inputSchema": {
+      "type": "object",
+      "title": "fx_describe_args",
+      "properties": {
+        "fx": {
+          "type": "string",
+          "pattern": "^fx_[0-9]+$",
+          "description": "Plugin instance id, e.g. \"fx_1\"."
+        },
+        "full": {
+          "type": "boolean",
+          "default": false
+        },
+        "filter": {
+          "type": "string",
+          "description": "Plain parameters only: list those whose name contains this text (case-insensitive)."
+        }
+      },
+      "required": ["fx"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "fx_patch_get",
+    "title": "Read a semantic plugin's saved patch.",
+    "description": "Read a semantic plugin's saved patch.",
+    "inputSchema": {
+      "type": "object",
+      "title": "fx_patch_get_args",
+      "properties": {
+        "fx": {
+          "type": "string",
+          "pattern": "^fx_[0-9]+$",
+          "description": "Plugin instance id, e.g. \"fx_1\"."
+        },
+        "changed_only": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": ["fx"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "fx_patch_merge",
+    "title": "Merge a partial patch into a plugin instance; returns the effective change.",
+    "description": "Merge a partial patch into a plugin instance; returns the effective change. Semantic plugins only. Values in physical units: {\"params\": {\"gain\": \"-6 dB\"}}. changed holds only the members the merge changed: against the saved patch, or for an instance never saved against the plug-in's defaults (a value set to what it already is changes nothing).",
+    "inputSchema": {
+      "type": "object",
+      "title": "fx_patch_args",
+      "properties": {
+        "fx": {
+          "type": "string",
+          "pattern": "^fx_[0-9]+$",
+          "description": "Plugin instance id, e.g. \"fx_1\"."
+        },
+        "patch": {}
+      },
+      "required": ["fx", "patch"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "fx_remove",
+    "title": "Remove a plugin instance (and its envelopes).",
+    "description": "Remove a plugin instance (and its envelopes).",
+    "inputSchema": {
+      "type": "object",
+      "title": "fx_ref",
+      "properties": {
+        "fx": {
+          "type": "string",
+          "pattern": "^fx_[0-9]+$",
+          "description": "Plugin instance id, e.g. \"fx_1\"."
+        }
+      },
+      "required": ["fx"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "history_undo",
+    "title": "Undo the last change on the current branch.",
+    "description": "Undo the last change on the current branch. Steps the current branch back one version. The result is the version that is current afterwards and its label: the step before the one undone, not the undone step (history.list shows both).",
+    "inputSchema": {
+      "type": "object",
+      "title": "no_args",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "item_add",
+    "title": "Add an item on a track: notation, a MIDI or audio file, or a clip's copy.",
+    "description": "Add an item on a track: notation, a MIDI or audio file, or a clip's copy. Position and length use quarter beats. Bars start at 1. Fill each bar of notation, e.g. in 4/4 \"voice bass; 1: C2:q r:q C2:q r:q\".",
+    "inputSchema": {
+      "type": "object",
+      "title": "item_add_args",
+      "properties": {
+        "track": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "Track id, e.g. \"tr_1\"."
+        },
+        "position": {
+          "type": "number",
+          "minimum": 0.0,
+          "description": "Beats."
+        },
+        "bar": {
+          "type": "integer",
+          "minimum": 1.0,
+          "maximum": 2147483647.0,
+          "description": "Start at this bar (1-based)."
+        },
+        "length": {
+          "type": "number",
+          "exclusiveMinimum": 0.0,
+          "description": "Beats."
+        },
+        "notation": {
+          "type": "string"
+        },
+        "audio_file": {
+          "type": "string"
+        },
+        "midi_file": {
+          "type": "string"
+        },
+        "clip": {
+          "type": "string",
+          "pattern": "^cl_[0-9]+$",
+          "description": "Lay a copy of this clip's takes here."
+        },
+        "follow": {
+          "type": "string",
+          "enum": ["none", "key", "chords"],
+          "description": "How the clip's notes are mapped to the key (or chords) under the item (ADR-0098): none, key or chords. Default: the clip's own follow."
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": ["track"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "item_remove",
+    "title": "Remove an item with its takes (unpooled sources go too).",
+    "description": "Remove an item with its takes (unpooled sources go too).",
+    "inputSchema": {
+      "type": "object",
+      "title": "item_ref",
+      "properties": {
+        "bypass_groups": {
+          "type": "boolean",
+          "default": false
+        },
+        "item": {
+          "type": "string",
+          "pattern": "^(it|cl)_[0-9]+$",
+          "description": "Item id, e.g. \"it_1\" (a clip's id is refused with item.kind)."
+        }
+      },
+      "required": ["item"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "item_set",
+    "title": "Set an item's position, length, playback, fades, name, color, or lock.",
+    "description": "Set an item's position, length, playback, fades, name, color, or lock. Positions and lengths are in beats. Fades are in seconds.",
+    "inputSchema": {
+      "type": "object",
+      "title": "item_set_args",
+      "properties": {
+        "bypass_groups": {
+          "type": "boolean",
+          "default": false
+        },
+        "item": {
+          "type": "string",
+          "pattern": "^(it|cl)_[0-9]+$",
+          "description": "Item id, e.g. \"it_1\" (a clip's id is refused with item.kind)."
+        },
+        "position": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "bar": {
+          "type": "integer",
+          "minimum": 1.0,
+          "maximum": 2147483647.0
+        },
+        "length": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "mute": {
+          "type": "boolean"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "The arrange view marks locked items."
+        },
+        "gain_db": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -150.0,
+              "maximum": 24.0
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:dB|db))?\\s*$"
+            }
+          ],
+          "x-unit": "dB",
+          "description": "Quantity strings are range-checked by the server. (dB)"
+        },
+        "fade_in": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "fade_in_shape": {
+          "type": "string",
+          "enum": ["linear", "slow", "fast", "slow_fast", "fast_slow", "cos", "exp"]
+        },
+        "fade_out_shape": {
+          "type": "string",
+          "enum": ["linear", "slow", "fast", "slow_fast", "fast_slow", "cos", "exp"]
+        },
+        "fade_out": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "name": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "timebase": {
+          "type": "string",
+          "enum": ["track", "time", "beats", "beats_position"]
+        }
+      },
+      "required": ["item"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "midi_get",
+    "title": "Read an item's or clip's MIDI as notation, with its key and chords.",
+    "description": "Read an item's or clip's MIDI as notation, with its key and chords. For a following take, sounding:true gives the notes as played.",
+    "inputSchema": {
+      "type": "object",
+      "title": "midi_get_args",
+      "properties": {
+        "item": {
+          "type": "string",
+          "pattern": "^(it|cl)_[0-9]+$",
+          "description": "Item or clip id, e.g. \"it_1\" or \"cl_1\"."
+        },
+        "sounding": {
+          "type": "boolean",
+          "description": "Answer what sounds (a following take's notes as they play), in item time, not what is written. A clip is refused: midi.sounding_clip.",
+          "default": false
+        },
+        "from": {
+          "type": "number",
+          "description": "With sounding: the first song beat; the heard notes of from..to answer, passes as they fall."
+        },
+        "to": {
+          "type": "number",
+          "description": "With sounding: the end song beat."
+        }
+      },
+      "required": ["item"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "midi_write",
+    "title": "Replace an item's or clip's MIDI with notation (keeping its place and length).",
+    "description": "Replace an item's or clip's MIDI with notation (keeping its place and length). Notation beyond the existing length is stored but will not play past the end.",
+    "inputSchema": {
+      "type": "object",
+      "title": "midi_write_args",
+      "properties": {
+        "item": {
+          "type": "string",
+          "pattern": "^(it|cl)_[0-9]+$",
+          "description": "Item or clip id, e.g. \"it_1\" or \"cl_1\"."
+        },
+        "notation": {
+          "type": "string"
+        },
+        "discard_turns": {
+          "type": "boolean",
+          "description": "Allow replacing notes that carry knob turns.",
+          "default": false
+        }
+      },
+      "required": ["item", "notation"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "modulate",
+    "title": "Modulate a parameter or mixer level: LFO, follower, random, macro.",
+    "description": "Modulate a parameter or mixer level: LFO, follower, random, macro. Builds the source and routing together. An existing Mod Out can supply the signal.",
+    "inputSchema": {
+      "type": "object",
+      "title": "modulate_args",
+      "properties": {
+        "target": {
+          "type": "object",
+          "title": "modulation_target",
+          "properties": {
+            "fx": {
+              "type": "string",
+              "pattern": "^fx_[0-9]+$",
+              "description": "Plugin instance id, e.g. \"fx_1\"."
+            },
+            "track": {
+              "type": "string",
+              "pattern": "^tr_[0-9]+$",
+              "description": "A track's volume, pan or width."
+            },
+            "route": {
+              "type": "string",
+              "pattern": "^sd_[0-9]+$",
+              "description": "A send's volume."
+            },
+            "param": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A plug-in parameter's key, name or decimal CLAP id (fx.describe marks the modulatable ones); volume, pan or width for a track; volume for a route."
+            }
+          },
+          "required": ["param"],
+          "additionalProperties": false
+        },
+        "source": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": ["lfo", "follower", "random", "macro"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "module": {
+                  "type": "string",
+                  "pattern": "^mo_[0-9]+$"
+                },
+                "input": {
+                  "type": "string",
+                  "pattern": "^in_([1-9]|1[0-6])$"
+                }
+              },
+              "required": ["module", "input"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "depth": {
+          "type": "number"
+        },
+        "from": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "The track a follower listens to."
+        },
+        "rack": {
+          "type": "string",
+          "pattern": "^rk_[0-9]+$",
+          "description": "Rack id, e.g. \"rk_1\"."
+        }
+      },
+      "required": ["target", "source"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "module_list",
+    "title": "Discover built-in and custom rack modules by name, type and tags.",
+    "description": "Discover built-in and custom rack modules by name, type and tags. Search names, IDs, tags and descriptions with query. Use module.describe for ports and knobs.",
+    "inputSchema": {
+      "type": "object",
+      "title": "module_list_args",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "music_examples",
+    "title": "Read playable Music Code examples for Lua synthesis, MIDI and automation.",
+    "description": "Read playable Music Code examples for Lua synthesis, MIDI and automation. Try music.check, music.preview or music.write with the source. Use music.instrument to turn a compatible named voice into a playable instrument.",
+    "inputSchema": {
+      "type": "object",
+      "title": "no_args",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "music_list",
+    "title": "Find Music Code scores on active takes and automation items.",
+    "description": "Find Music Code scores on active takes and automation items. Read source with music.get using item or automation_item. Use next as first to continue.",
+    "inputSchema": {
+      "type": "object",
+      "title": "music_list",
+      "properties": {
+        "track": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "Take scores and automation directly on this track. id, e.g. \"tr_1\"."
+        },
+        "input": {
+          "type": "string",
+          "pattern": "^it_[0-9]+$",
+          "description": "Scores that sampled this audio item, even if it is gone. id, e.g. \"it_1\"."
+        },
+        "part": {
+          "type": "string",
+          "pattern": "^it_[0-9]+$",
+          "description": "Scores holding a copy of this MIDI item, even if it is gone. id, e.g. \"it_1\"."
+        },
+        "kind": {
+          "type": "string",
+          "pattern": "^(audio|midi|automation)$"
+        },
+        "first": {
+          "type": "integer",
+          "minimum": 1.0,
+          "description": "Row to start at, counting from 1. Pass next to continue.",
+          "default": 1
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1.0,
+          "maximum": 128.0,
+          "default": 32
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "music_write",
+    "title": "Compose and synthesize audio or MIDI items with Lua Music Code.",
+    "description": "Compose and synthesize audio or MIDI items with Lua Music Code. Give source, length in quarter beats (default 4) and track or new_track:true. Use item instead for another take. emit() produces audio. note() writes MIDI that needs an instrument or rack to sound. See music.examples, music.check and music.preview. Use music.instrument to turn a compatible named voice into a playable track or rack instrument.",
+    "inputSchema": {
+      "type": "object",
+      "title": "music_args",
+      "description": "Code comes from source or library, or the voice of fx or voice_file. Source replaces a voice's code. A voice takes no library program, or the saved recipe of item or automation_item. patch revises that code. Choose one of item for another take, track for a new item, new_track, or rack for notes a rack's Notes module plays (with new_track: on a new routed channel). item owns its track, start and length. Give position or bar, not both. code_lanes needs edits=keep.",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536,
+          "description": "Lua score. Example: play(sine(pitch)*decay(.2),0,'A4',1)"
+        },
+        "patch": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "title": "music_replacement",
+            "properties": {
+              "old": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 65536,
+                "description": "Exact text to find once in the original source."
+              },
+              "new": {
+                "type": "string",
+                "maxLength": 65536,
+                "description": "Text to put in its place, empty to delete."
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1.0,
+                "description": "Limit the start to this line, from 1."
+              },
+              "column": {
+                "type": "integer",
+                "minimum": 1.0,
+                "description": "With line, pin the start to this byte column, from 1."
+              }
+            },
+            "required": ["old", "new"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 32,
+          "description": "Non-overlapping changes to the original program. Preserve compatible control settings."
+        },
+        "expect_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "The recipe_hash from music.get. Refuse if the saved recipe changed."
+        },
+        "edits": {
+          "type": "string",
+          "pattern": "^(keep|leave)$"
+        },
+        "code_lanes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "minItems": 1,
+          "maxItems": 4096,
+          "description": "With edits=keep, use the program's version of these MIDI lanes. Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal."
+        },
+        "expect_midi_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "midi_hash from music.get to guard the current performance"
+        },
+        "library": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96,
+          "description": "A saved program name instead of source. Choose material with input."
+        },
+        "library_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "the expected hash of the named program"
+        },
+        "fx": {
+          "type": "string",
+          "pattern": "^fx_[0-9]+$",
+          "description": "A music instrument on a track. Read its independent voice, current knob values, keyboard response and recording. id, e.g. \"fx_1\"."
+        },
+        "fx_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "Guard fx with the hash returned by music.check."
+        },
+        "voice_file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absolute path to a portable .instrument file. Reads the independent voice and its sample. Explicit source or input overrides either."
+        },
+        "voice_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "Guard voice_file with the hash from music.check."
+        },
+        "item": {
+          "type": "string",
+          "pattern": "^it_[0-9]+$",
+          "description": "an item with music on its active take id, e.g. \"it_1\"."
+        },
+        "part": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "MIDI item to read with part() and part_controls(). A fresh item supplies the default placement for a new score. Omit to keep the saved notes, give its item ID to refresh, none to clear or saved:tk_1 or saved:ai_1 to reuse."
+        },
+        "expect_part_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "part.hash from music.check to guard the selected performance"
+        },
+        "expect_input_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "input.range_hash from music.check to guard the selected samples"
+        },
+        "input": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 104,
+          "description": "Audio item for sampling, cycles, hits, levels, partials and pitches. Omit to keep the saved input. Use none to clear it or saved:tk_1 or saved:ai_1 to reuse a saved input. A score or instrument can borrow an installed sample with input.selector from music.check or sample_input from music.instrument."
+        },
+        "new_track": {
+          "type": "boolean",
+          "description": "Use a new channel for this performance.",
+          "default": false
+        },
+        "track": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "a channel for a new performance id, e.g. \"tr_1\"."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "rack": {
+          "type": "string",
+          "pattern": "^(rk|mo)_[0-9]+$",
+          "description": "Notes for this Notes module (mo_N), or a rack (rk_N) with one: on its source channel, its rack's channel, or a new channel routed into it."
+        },
+        "position": {
+          "type": "number",
+          "minimum": 0.0,
+          "description": "Start in quarter beats."
+        },
+        "bar": {
+          "type": "integer",
+          "minimum": 1.0,
+          "description": "Start bar, from 1."
+        },
+        "length": {
+          "type": "number",
+          "exclusiveMinimum": 0.0,
+          "maximum": 4096.0,
+          "description": "Quarter beats including tails, default 4."
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0.0,
+          "description": "Default 1."
+        },
+        "controls": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "Values by control name."
+        },
+        "recall": {
+          "type": "boolean",
+          "description": "Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls.",
+          "default": false
+        },
+        "job": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "plugin_list",
+    "title": "Find plug-ins by feature, id, name or vendor. Inspect one with plugin.describe.",
+    "description": "Find plug-ins by feature, id, name or vendor. Inspect one with plugin.describe.",
+    "inputSchema": {
+      "type": "object",
+      "title": "plugin_list_args",
+      "properties": {
+        "filter": {
+          "type": "string",
+          "description": "Text in id, name or vendor."
+        },
+        "feature": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Whole feature, ignoring ASCII case. Try instrument, reverb or delay. For VST3, audio-effect, synthesizer and equalizer also match Fx, Synth and EQ."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "project_get",
+    "title": "Show the project: name, rate, tempo, meter, file, version and branch.",
+    "description": "Show the project: name, rate, tempo, meter, file, version and branch. recoverable: recordings a crash left out of the project (project.recoverable). autosave_available: a newer autosave exists next to the file; open it as a project if you want it (nothing is loaded silently).",
+    "inputSchema": {
+      "type": "object",
+      "title": "no_args",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "project_open",
+    "title": "Open a project file and its branches (replaces the current project).",
+    "description": "Open a project file and its branches (replaces the current project). Use project.get to check the current project before replacing it.",
+    "inputSchema": {
+      "type": "object",
+      "title": "path_args",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "expect_hash": {
+          "type": "string",
+          "description": "The hash project.plugins returned: the file is opened only if its bytes are those it checked (project.changed otherwise)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "project_save",
+    "title": "Save the project (canonical JSON) to its file or a new path.",
+    "description": "Save the project (canonical JSON) to its file or a new path. Omit path to save in place. Supplying a new path makes it the project file.",
+    "inputSchema": {
+      "type": "object",
+      "title": "save_args",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "history": {
+          "type": "boolean",
+          "description": "Also keep undo and redo history (ADR-0076)",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "rack_add",
+    "title": "Create a modular rack with an Out module.",
+    "description": "Create a modular rack with an Out module. Omit track to create a channel. On an existing channel this replaces its input. Returns rack, track and out. Wire modules to out with rack.patch.",
+    "inputSchema": {
+      "type": "object",
+      "title": "rack_add_args",
+      "properties": {
+        "track": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "rack_get",
+    "title": "Inspect a rack graph. Trace signal paths upstream, downstream or in feedback.",
+    "description": "Inspect a rack graph. Trace signal paths upstream, downstream or in feedback. Use detail graph for compact named modules and cable IDs, full for port keys. Focus with module, direction, port and depth. For signal measurements see rack.probe.",
+    "inputSchema": {
+      "type": "object",
+      "title": "rack_get_args",
+      "properties": {
+        "rack": {
+          "type": "string",
+          "pattern": "^rk_[0-9]+$"
+        },
+        "detail": {
+          "type": "string",
+          "pattern": "^(brief|full|graph)$"
+        },
+        "module": {
+          "type": "string",
+          "pattern": "^mo_[0-9]+$"
+        },
+        "direction": {
+          "type": "string",
+          "pattern": "^(upstream|downstream|both|feedback)$",
+          "description": "Requires module. Choose upstream, downstream, both (default) or feedback."
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1.0,
+          "description": "Maximum cable hops from module. Omit for all. Excludes feedback mode."
+        },
+        "port": {
+          "type": "string",
+          "minLength": 1,
+          "description": "First hop only, by port or knob key (without @). Excludes feedback mode."
+        }
+      },
+      "required": ["rack"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "rack_list",
+    "title": "List modular racks, their home channels, module counts and outputs.",
+    "description": "List modular racks, their home channels, module counts and outputs. Use rack.get for a compact graph or to trace a signal path. rack.add creates a rack.",
+    "inputSchema": {
+      "type": "object",
+      "title": "no_args",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "rack_patch",
+    "title": "Build a modular rack patch with named modules and cables in one edit.",
+    "description": "Build a modular rack patch with named modules and cables in one edit. Use rack.add for a new rack. If mo_1 is its Out, try modules {\"osc\":{\"type\":\"vco\"}} and cables [[\"osc.saw\",\"mo_1.l\"]].",
+    "inputSchema": {
+      "type": "object",
+      "title": "rack_patch_args",
+      "properties": {
+        "rack": {
+          "type": "string",
+          "pattern": "^rk_[0-9]+$"
+        },
+        "modules": {},
+        "cables": {
+          "type": "array",
+          "items": {}
+        },
+        "x": {
+          "type": "number",
+          "minimum": -1e+06,
+          "maximum": 1e+06
+        },
+        "y": {
+          "type": "number",
+          "minimum": -1e+06,
+          "maximum": 1e+06
+        }
+      },
+      "required": ["rack", "modules"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "rack_probe",
+    "title": "Measure rack audio, pitch, gates, notes and control signals offline.",
+    "description": "Measure rack audio, pitch, gates, notes and control signals offline. Probe up to eight outputs (e.g. mo_2.pitch) for up to ten seconds.",
+    "inputSchema": {
+      "type": "object",
+      "title": "rack_probe_args",
+      "properties": {
+        "rack": {
+          "type": "string",
+          "pattern": "^rk_[0-9]+$",
+          "description": "Rack id"
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^mo_[0-9]+\\.[a-z][a-z0-9_]*$",
+            "description": "an output port"
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 10.0
+        },
+        "from_beat": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["rack", "ports"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "render_audition",
+    "title": "Render bars to listen to, soloed or A/B; no edit, no undo step.",
+    "description": "Render bars to listen to, soloed or A/B; no edit, no undo step. Default: whole song, MP3, sent as MCP audio. before: A, gap_s silence, then B; a_range_s, silence_s, b_range_s locate them, a and b hold their bars and markers. Levels as heard (no normalize, limit, trim).",
+    "inputSchema": {
+      "type": "object",
+      "title": "render_audition_args",
+      "properties": {
+        "start_bar": {
+          "type": "integer",
+          "minimum": 1.0,
+          "maximum": 1e+05,
+          "description": "1-based"
+        },
+        "bars": {
+          "type": "integer",
+          "minimum": 1.0,
+          "maximum": 1000.0
+        },
+        "start_beat": {
+          "type": "number",
+          "minimum": 0.0,
+          "description": "Or beats"
+        },
+        "end_beat": {
+          "type": "number",
+          "exclusiveMinimum": 0.0
+        },
+        "solo": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^tr_[0-9]+$"
+          },
+          "maxItems": 64,
+          "description": "This render only"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0.0
+        },
+        "before": {
+          "type": "object",
+          "title": "audition_before",
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 0.0
+            },
+            "branch": {
+              "type": "string"
+            },
+            "render": {
+              "type": "string",
+              "pattern": "^rd_[0-9]+$"
+            }
+          },
+          "additionalProperties": false,
+          "description": "A/B: one of version, branch, render"
+        },
+        "gap_s": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 5.0,
+          "default": 0.5
+        },
+        "tail_s": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 10.0,
+          "default": 0.0
+        },
+        "preview": {
+          "type": "boolean",
+          "description": "false: float WAV",
+          "default": true
+        },
+        "include_audio": {
+          "type": "boolean",
+          "default": true
+        },
+        "analyze": {
+          "type": "string",
+          "enum": ["none", "summary", "full"],
+          "default": "none"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "render_mix",
+    "title": "Render the mix offline to audio files using project defaults.",
+    "description": "Render the mix offline to audio files using project defaults. Use bounds custom with start_beat and end_beat for a range. See render.stems for individual tracks.",
+    "inputSchema": {
+      "type": "object",
+      "title": "render_args",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": ["mix", "stems", "regions"],
+          "description": "The dialog's source; render.mix always renders the mix"
+        },
+        "masters": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^tr_[0-9]+$"
+          },
+          "minItems": 1,
+          "maxItems": 256,
+          "description": "The mix: the masters to render, a file each (default: tr_0)"
+        },
+        "bounds": {
+          "type": "string",
+          "enum": ["project", "loop", "custom"],
+          "description": "project (default), loop or custom (start_beat, end_beat)"
+        },
+        "start_beat": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1e+09
+        },
+        "end_beat": {
+          "type": "number",
+          "exclusiveMinimum": 0.0,
+          "maximum": 1e+09
+        },
+        "tail_s": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 600.0,
+          "description": "Seconds rendered past the end"
+        },
+        "pattern": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "title": "pattern per source",
+              "properties": {
+                "mix": {
+                  "type": "string"
+                },
+                "stems": {
+                  "type": "string"
+                },
+                "regions": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          ],
+          "description": "File name pattern (session-model §7.3; may contain / for subfolders), for every source or as {mix, stems, regions}"
+        },
+        "sample_rate": {
+          "type": "integer",
+          "minimum": 8000.0,
+          "maximum": 384000.0,
+          "description": "Default: the project rate"
+        },
+        "channels": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "enum": [1, 2]
+            },
+            {
+              "type": "string",
+              "enum": ["track"]
+            }
+          ],
+          "description": "1 (mono, (L+R)/2), 2 (stereo) or \"track\" (stems: mono files for 1-channel tracks)"
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "title": "render output",
+            "description": "One encoding of the rendered audio",
+            "properties": {
+              "format": {
+                "type": "string",
+                "enum": ["wav", "aiff", "flac", "mp3", "vorbis"]
+              },
+              "bit_depth": {
+                "type": "integer",
+                "enum": [16, 24, 32],
+                "description": "WAV 16/24/32 (float) [32]; AIFF and FLAC 16/24 [24]; none for MP3 and Vorbis"
+              },
+              "dither": {
+                "type": "string",
+                "enum": ["none", "tpdf", "shaped"],
+                "description": "16- and 24-bit output: none, tpdf (default) or shaped"
+              },
+              "sample_rate": {
+                "type": "integer",
+                "minimum": 8000.0,
+                "maximum": 384000.0,
+                "description": "This output's own rate"
+              },
+              "mp3": {
+                "type": "object",
+                "title": "mp3 options",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": ["cbr", "vbr"],
+                    "description": "cbr (default) or vbr"
+                  },
+                  "bitrate_kbps": {
+                    "type": "integer",
+                    "enum": [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+                    "description": "CBR bit rate [320]"
+                  },
+                  "vbr_quality": {
+                    "type": "integer",
+                    "minimum": 0.0,
+                    "maximum": 9.0,
+                    "description": "VBR quality, 0 (best) to 9 [2]"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "vorbis_quality": {
+                "type": "number",
+                "minimum": -1.0,
+                "maximum": 10.0,
+                "description": "Ogg Vorbis quality, -1 to 10 [6]"
+              },
+              "suffix": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9 _.+-]{1,32}$",
+                "description": "Inserted before the extension of a second or later output, e.g. \"-16bit\""
+              }
+            },
+            "required": ["format"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 4,
+          "description": "1-4 encodings of the same audio [[{format: wav, bit_depth: 32}]]"
+        },
+        "normalize": {
+          "type": "object",
+          "title": "normalize",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["none", "lufs_i", "lufs_s", "lufs_m", "peak", "true_peak", "rms"]
+            },
+            "target": {
+              "type": "number",
+              "minimum": -100.0,
+              "maximum": 0.0,
+              "description": "LUFS or dB [-14]"
+            },
+            "only_reduce": {
+              "type": "boolean",
+              "description": "Never raise the level"
+            },
+            "scope": {
+              "type": "string",
+              "enum": ["file", "master"],
+              "description": "file (default), or master: stems share the master mix's gain"
+            }
+          },
+          "required": ["mode"],
+          "additionalProperties": false
+        },
+        "limit_true_peak_db": {
+          "type": "number",
+          "minimum": -60.0,
+          "maximum": 0.0,
+          "description": "A true-peak ceiling (dBTP)"
+        },
+        "trim": {
+          "type": "object",
+          "title": "trim",
+          "properties": {
+            "start": {
+              "type": "boolean"
+            },
+            "end": {
+              "type": "boolean"
+            },
+            "threshold_db": {
+              "type": "number",
+              "minimum": -144.0,
+              "maximum": 0.0,
+              "description": "[-60]"
+            }
+          },
+          "additionalProperties": false
+        },
+        "seamless_loop": {
+          "type": "boolean",
+          "description": "Sum the tail into the start (needs tail_s)"
+        },
+        "handles_s": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 60.0,
+          "description": "Regions: seconds added at both ends"
+        },
+        "stems": {
+          "type": "object",
+          "title": "stems",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["isolated", "through_master"],
+              "description": "isolated (default; no master processing) or through_master"
+            },
+            "tap": {
+              "type": "string",
+              "enum": ["post_fader", "pre_fader", "pre_fx"]
+            },
+            "tracks": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^tr_[0-9]+$"
+              },
+              "maxItems": 4096,
+              "description": "Track ids (default: every top-level track)"
+            },
+            "skip_silent": {
+              "type": "boolean",
+              "description": "Leave out stems whose peak is below -90 dBFS"
+            }
+          },
+          "additionalProperties": false
+        },
+        "matrix": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^tr_[0-9]+$"
+            }
+          },
+          "propertyNames": {
+            "pattern": "^project$|^rg_[0-9]+$"
+          }
+        },
+        "if_exists": {
+          "type": "string",
+          "enum": ["overwrite", "number", "skip", "error"]
+        },
+        "metadata": {
+          "type": "object",
+          "title": "render metadata",
+          "description": "Tags written into each file; text members accept the file-name tokens",
+          "properties": {
+            "title": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "artist": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "album": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "track_number": {
+              "type": "integer",
+              "minimum": 1.0,
+              "maximum": 9999.0
+            },
+            "date": {
+              "type": "string",
+              "pattern": "^[0-9]{4}(-[0-9]{2}-[0-9]{2})?$",
+              "description": "YYYY or YYYY-MM-DD"
+            },
+            "genre": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "comment": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "isrc": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$",
+              "description": "a 12-character ISRC like USRC17607839"
+            },
+            "cover": {
+              "type": "string",
+              "maxLength": 1024,
+              "description": "A PNG or JPEG of at most 10 MiB, relative to the project folder"
+            },
+            "bwf": {
+              "type": "boolean",
+              "description": "WAV: a BWF bext chunk (v2) with time reference and loudness"
+            },
+            "markers": {
+              "type": "boolean",
+              "description": "WAV cue points / AIFF markers for the markers and regions in the file's range"
+            }
+          },
+          "additionalProperties": false
+        },
+        "report": {
+          "type": "boolean",
+          "description": "Write <file>.loudness.txt beside each file"
+        },
+        "add_to_project": {
+          "type": "boolean"
+        },
+        "master": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "Mix: one master for this call (default: the settings' masters, else tr_0)"
+        },
+        "branch": {
+          "type": "string",
+          "description": "Render this branch's head (default: the current one)"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0.0,
+          "description": "Render the session as of this version (history.list); the render queue pins its renders"
+        },
+        "name": {
+          "type": "string",
+          "description": "A file name instead of the pattern, for this call"
+        },
+        "operation": {
+          "type": "string",
+          "enum": ["mix", "stems", "regions"],
+          "description": "Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source)"
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^rg_[0-9]+$"
+          },
+          "description": "Regions: region ids (default: all, with the render matrix)"
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^tr_[0-9]+$"
+          },
+          "description": "Stems: track ids (sets stems.tracks for this call)"
+        },
+        "format": {
+          "type": "string",
+          "enum": ["wav", "aiff", "flac", "mp3", "vorbis"],
+          "description": "Sets outputs[0].format for this call"
+        },
+        "bit_depth": {
+          "type": "integer",
+          "minimum": 16.0,
+          "maximum": 32.0,
+          "description": "Sets outputs[0].bit_depth for this call"
+        },
+        "secondary": {
+          "description": "Replaces outputs[1] ({format, bit_depth}), or \"none\" removes it, for this call"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["isolated", "through_master"],
+          "description": "Sets stems.mode for this call"
+        },
+        "tap": {
+          "type": "string",
+          "enum": ["post_fader", "pre_fader", "pre_fx"],
+          "description": "Sets stems.tap for this call"
+        },
+        "target": {
+          "type": "number",
+          "description": "Sets normalize.target for this call"
+        },
+        "analyze": {
+          "type": "string",
+          "enum": ["summary", "full"],
+          "description": "Mix: a supple.analysis-report/1.0 inline"
+        },
+        "performance": {
+          "description": "Mix, stems: play a launcher performance: \"captured\", a captured_performance, or {from: \"launcher\", start_beat, end_beat}; its range replaces bounds"
+        },
+        "job": {
+          "type": "boolean",
+          "default": false
+        },
+        "as_heard": {
+          "type": "boolean",
+          "description": "With performance: refuse unless it renders as heard",
+          "default": false
+        },
+        "include_audio": {
+          "type": "boolean",
+          "default": false
+        },
+        "preview": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "route_add",
+    "title": "Send audio between tracks, or MIDI between channels and rack modules.",
+    "description": "Send audio between tracks, or MIDI between channels and rack modules. The destination must not feed the source. Use fx instead of to for sidechain audio.",
+    "inputSchema": {
+      "type": "object",
+      "title": "route_add_args",
+      "properties": {
+        "from": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^(tr|mo)_[0-9]+$"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "module": {
+                  "type": "string",
+                  "pattern": "^mo_[0-9]+$"
+                }
+              },
+              "required": ["module"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "track": {
+                  "type": "string",
+                  "pattern": "^tr_[0-9]+$"
+                }
+              },
+              "required": ["track"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "to": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^(tr|mo)_[0-9]+$"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "module": {
+                  "type": "string",
+                  "pattern": "^mo_[0-9]+$"
+                }
+              },
+              "required": ["module"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "track": {
+                  "type": "string",
+                  "pattern": "^tr_[0-9]+$"
+                }
+              },
+              "required": ["track"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "to_midi": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact hardware MIDI output name; requires midi: {} and replaces to/fx."
+        },
+        "midi": {
+          "type": "object",
+          "title": "midi_routing",
+          "properties": {
+            "from_channel": {
+              "type": "integer",
+              "minimum": 0.0,
+              "maximum": 16.0,
+              "default": 0
+            },
+            "to_channel": {
+              "type": "integer",
+              "minimum": 0.0,
+              "maximum": 16.0,
+              "default": 0
+            }
+          },
+          "additionalProperties": false,
+          "description": "MIDI send routing; {} means every channel unchanged. Channel values 0..16: from 0 = all, to 0 = original."
+        },
+        "fx": {
+          "type": "string",
+          "pattern": "^fx_[0-9]+$",
+          "description": "Feed this plug-in's sidechain (key) input instead of a track's input; `to` may be left out"
+        },
+        "tap": {
+          "type": "string",
+          "enum": ["post_fader", "pre_fader", "pre_fx"]
+        },
+        "volume_db": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -150.0,
+              "maximum": 12.0
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:dB|db))?\\s*$"
+            }
+          ],
+          "x-unit": "dB",
+          "description": "Quantity strings are range-checked by the server. (dB)"
+        },
+        "pan": {
+          "oneOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": -100.0,
+                  "maximum": 100.0
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*%)?\\s*$"
+                }
+              ],
+              "x-unit": "%",
+              "x-unit-strings": true,
+              "description": "Quantity strings are range-checked by the server."
+            },
+            {
+              "const": "follow"
+            }
+          ]
+        },
+        "mute": {
+          "type": "boolean"
+        },
+        "mono": {
+          "type": "boolean",
+          "description": "Sum the source to mono before the pan"
+        },
+        "phase_invert": {
+          "type": "boolean"
+        },
+        "channels": {
+          "type": "object",
+          "title": "channel_map",
+          "properties": {
+            "from": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1.0,
+                "maximum": 128.0
+              }
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1.0,
+                "maximum": 128.0
+              }
+            }
+          },
+          "required": ["from", "to"],
+          "additionalProperties": false,
+          "description": "Which source channel feeds which destination channel, pair by pair: {from: [1, 2], to: [2, 1]} swaps, {from: [1, 1], to: [1, 2]} sends the left channel to both, {from: [], to: []} restores the identity"
+        }
+      },
+      "required": ["from"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "session_describe",
+    "title": "Inspect the session, tracks, racks, Music Code, effects and routing.",
+    "description": "Inspect the session, tracks, racks, Music Code, effects and routing. Use the IDs with rack.get, music.get or track.describe. The duration covers the arrangement.",
+    "inputSchema": {
+      "type": "object",
+      "title": "no_args",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "tempo_set",
+    "title": "Replace the tempo map: points {beat, bpm, ramp?}, the first at beat 0.",
+    "description": "Replace the tempo map: points {beat, bpm, ramp?}, the first at beat 0. ramp: true changes the tempo linearly (in beats) to the next point; otherwise it steps.",
+    "inputSchema": {
+      "type": "object",
+      "title": "tempo_set_args",
+      "properties": {
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "title": "tempo_point",
+            "properties": {
+              "beat": {
+                "type": "number",
+                "minimum": 0.0
+              },
+              "bpm": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 1.0,
+                    "maximum": 1000.0
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*bpm)?\\s*$"
+                  }
+                ],
+                "x-unit": "bpm",
+                "x-unit-strings": true,
+                "description": "Quantity strings are range-checked by the server."
+              },
+              "ramp": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "required": ["beat", "bpm"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["points"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "track_add",
+    "title": "Add a track (a channel, buss or master) and return its id.",
+    "description": "Add a track (a channel, buss or master) and return its id. For a channel or buss, parent selects its buss or master (default tr_0).",
+    "inputSchema": {
+      "type": "object",
+      "title": "track_add_args",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["channel", "buss", "master"],
+          "default": "channel"
+        },
+        "name": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "Parent track id, e.g. \"tr_1\"."
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0.0
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 1.0,
+          "maximum": 128.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "track_list",
+    "title": "List tracks in tree order with their level, mute/solo, fx and items.",
+    "description": "List tracks in tree order with their level, mute/solo, fx and items.",
+    "inputSchema": {
+      "type": "object",
+      "title": "track_list_args",
+      "properties": {
+        "at": {
+          "type": "number",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "track_remove",
+    "title": "Remove a track with its items, clips, fx, routes and envelopes (not a folder).",
+    "description": "Remove a track with its items, clips, fx, routes and envelopes (not a folder). Also removes racks unless another channel hears them.",
+    "inputSchema": {
+      "type": "object",
+      "title": "track_ref",
+      "properties": {
+        "track": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "Track id, e.g. \"tr_1\"."
+        }
+      },
+      "required": ["track"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "track_set",
+    "title": "Set track volume, pan, mute, solo, monitoring and recording inputs.",
+    "description": "Set track volume, pan, mute, solo, monitoring and recording inputs. Only supplied fields change. Choosing an audio, MIDI or rack input replaces the others.",
+    "inputSchema": {
+      "type": "object",
+      "title": "track_set_args",
+      "properties": {
+        "bypass_groups": {
+          "type": "boolean",
+          "default": false
+        },
+        "track": {
+          "type": "string",
+          "pattern": "^tr_[0-9]+$",
+          "description": "Track id, e.g. \"tr_1\"."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["channel", "buss", "master"]
+        },
+        "name": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "string"
+        },
+        "volume_db": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -150.0,
+              "maximum": 12.0
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:dB|db))?\\s*$"
+            }
+          ],
+          "x-unit": "dB",
+          "description": "Quantity strings are range-checked by the server. (dB)"
+        },
+        "pan": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100.0,
+              "maximum": 100.0
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*%)?\\s*$"
+            }
+          ],
+          "x-unit": "%",
+          "description": "Quantity strings are range-checked by the server. (%)"
+        },
+        "pan_mode": {
+          "type": "string",
+          "enum": ["pan", "dual", "width"],
+          "description": "Channels and busses: pan (balance a stereo image, pan a mono one), dual (pan_left and pan_right place each input on its own) or width (width narrows, widens or swaps the image, pan places it)"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100.0,
+              "maximum": 100.0
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*%)?\\s*$"
+            }
+          ],
+          "x-unit": "%",
+          "description": "Width mode: 100 as recorded, 0 mono, -100 sides swapped Quantity strings are range-checked by the server. (%)"
+        },
+        "pan_left": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100.0,
+              "maximum": 100.0
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*%)?\\s*$"
+            }
+          ],
+          "x-unit": "%",
+          "description": "Dual mode: where the left input goes (default -100) Quantity strings are range-checked by the server. (%)"
+        },
+        "pan_right": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": -100.0,
+              "maximum": 100.0
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*%)?\\s*$"
+            }
+          ],
+          "x-unit": "%",
+          "description": "Dual mode: where the right input goes (default 100) Quantity strings are range-checked by the server. (%)"
+        },
+        "pan_law": {
+          "anyOf": [
+            {
+              "type": "object",
+              "title": "pan_law",
+              "properties": {
+                "db": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\s*[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:\\s*(?:dB|db))?\\s*$"
+                    }
+                  ],
+                  "x-unit": "dB",
+                  "x-unit-strings": true,
+                  "description": "Quantity strings are range-checked by the server.",
+                  "enum": [0.0, -2.5, -3.0, -4.5, -6.0],
+                  "default": 0.0
+                },
+                "boost": {
+                  "type": "boolean",
+                  "default": false
+                }
+              },
+              "additionalProperties": false,
+              "description": "This track's pan law: db is the centre's cut (0, -2.5, -3, -4.5 or -6); boost raises the sides instead. null follows project.pan_law"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mute": {
+          "type": "boolean"
+        },
+        "phase_invert": {
+          "type": "boolean",
+          "description": "Flip the polarity of the main pair (after the FX chain, before the fader)"
+        },
+        "mono": {
+          "type": "boolean",
+          "description": "Sum the main pair to mono (after the FX chain, before the fader and pan): a mono check on the master"
+        },
+        "solo": {
+          "type": "string",
+          "pattern": "^(off|on|in_place|defeat)$"
+        },
+        "armed": {
+          "type": "boolean"
+        },
+        "record_input": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1.0,
+                "maximum": 64.0
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Hardware audio input; replaces MIDI or rack input. null clears hardware audio only"
+        },
+        "record_midi": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "MIDI device; replaces hardware audio or rack input. null clears MIDI only"
+        },
+        "record_rack": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^mo_[0-9]+$",
+              "description": "A rack's Out module as the channel's input: the rack plays on the channel, replacing hardware audio or MIDI (rack.list lists them); null takes a rack's Out off the input"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "midi_channel": {
+          "type": "integer",
+          "minimum": 0.0,
+          "maximum": 16.0
+        },
+        "record_mode": {
+          "type": "string",
+          "enum": ["input", "midi_overdub", "midi_replace"]
+        },
+        "monitor": {
+          "type": "string",
+          "enum": ["off", "on", "auto"]
+        },
+        "collapsed": {
+          "type": "boolean",
+          "description": "Fold a buss in the track panel and mixer without changing audio"
+        },
+        "parent_send": {
+          "type": "boolean",
+          "description": "The implicit send to the parent buss/master (off: only explicit sends leave the track)"
+        },
+        "timebase": {
+          "type": "string",
+          "enum": ["project", "time", "beats", "beats_position"],
+          "description": "What this channel's items follow when the tempo changes (those that inherit it): project, beats, time or beats_position; they keep their place now"
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 1.0,
+          "maximum": 128.0,
+          "description": "1-2: the track's main pair; up to 128 adds auxiliary channels 3-128 for routes and plug-in pins (a detector on 3/4, a multi-out instrument's outputs), outside the fader, pan and parent send"
+        },
+        "hw_output": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1.0,
+            "maximum": 64.0
+          },
+          "description": "Masters: the device outputs the main pair plays to: [l, r], [mono] or [] for none (engine.inputs lists them). Default: tr_0 [1, 2], other masters []"
+        },
+        "lane_mute": {
+          "type": "boolean",
+          "description": "Masters: silence the master's own items (its prints) and nothing else"
+        },
+        "chain_midi": {
+          "type": "string",
+          "enum": ["bus", "instrument"],
+          "description": "What the FX chain does with MIDI: bus (default; plug-ins hear and feed it in order) or instrument (only the first plug-in with a note input hears the track's MIDI; plug-ins' note output goes nowhere)"
+        }
+      },
+      "required": ["track"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "transport_play",
+    "title": "Start playback from the current position.",
+    "description": "Start playback from the current position.",
+    "inputSchema": {
+      "type": "object",
+      "title": "no_args",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "transport_seek",
+    "title": "Move the play position (one of seconds, beat or bar).",
+    "description": "Move the play position (one of seconds, beat or bar). With master playrate enabled, prepare file-source converters off-thread before publishing the audible seek. Existing playback and live monitoring continue until ready; preparation errors leave the old seek epoch intact.",
+    "inputSchema": {
+      "type": "object",
+      "title": "seek_args",
+      "properties": {
+        "seconds": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "beat": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "bar": {
+          "type": "integer",
+          "minimum": 1.0,
+          "maximum": 2147483647.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
+    "name": "transport_stop",
+    "title": "Stop playback and return to where it started (ends a recording).",
+    "description": "Stop playback and return to where it started (ends a recording).",
+    "inputSchema": {
+      "type": "object",
+      "title": "no_args",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  }
+]
+
