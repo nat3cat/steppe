@@ -49,33 +49,39 @@ class ParamPanel {
     std::function<std::vector<ui::MenuItem>(const model::EnvTarget&)> sourceItems;
 
   private:
-    // A row's MIDI learn button: the bound control, or "MIDI".
-    void learnButton(ui::Node& row, const std::string& id, const std::string& param,
-                     const std::string& title);
-    void learn(const std::string& param, const std::string& title);
-    std::map<std::string, LearnChoice> learned_;  // by parameter, for the shown effect
-    void setValue(const std::string& key, json::Value value, bool gesture);
-    // Shows the parameter's automation lane, creating the envelope (flat at
-    // the current value) when it has none (P5.14).
-    Status automate(const std::string& key, double physical);
-    // A modulatable slider's routes (ADR-0096), and a depth drag on its bar
-    // (modulation.set; a drag is one undo step).
+    struct Param;   // what a row shows
+    struct Travel;  // a slider's
+    std::size_t plainRows(ui::Node& parent, const json::Array& params);
+    std::size_t semanticRows(ui::Node& parent, const json::Value& params);
+    void semanticRow(ui::Node& parent, const Param& param);
+    void slider(ui::Node& row, const std::string& key, Travel travel);
+    // The parameter's modulation routes on its slider (ADR-0096), and a depth
+    // drag on their bar (modulation.set).
     std::optional<ui::ModulationView> modulationView(const std::string& key);
-    void setDepth(const std::string& key, double depth, ui::Gesture g);
-    // A row's right-click menu at `at` (window coordinates). `lane`: offer
-    // Show or Hide lane (a plain parameter has no lane).
-    void openMenu(const std::string& key, const std::string& name, bool learnable, bool modulatable,
-                  double physical, ui::Point at, bool lane = true);
+    void setDepth(const std::string& key, double depth);
+    // Whether `g` is an edit of `control`; a drag's edits are one undo step.
+    bool edits(ui::Gesture g, const std::string& control);
+    void run(const char* command, json::Value args);
+    void setValue(const std::string& key, json::Value value);
+    // Shows or hides the parameter's automation lane; a new one is flat at `value`.
+    void showLane(const std::string& key, bool shown, double value);
+    // A row's right-click menu at `at` (window coordinates).
+    void openMenu(const Param& param, ui::Point at);
+    // A row's MIDI learn button: the bound control, or "MIDI".
+    void learnButton(ui::Node& row, const std::string& id, const Param& param);
+    void learn(const std::string& key, const std::string& name);
+    void readLearned();
 
     engine::EngineApp& app_;
     cmd::Dispatcher& dispatcher_;
     ui::Root& root_;
     model::Id fx_;
-    std::string gesture_, depthGesture_;
+    std::map<std::string, LearnChoice> learned_;  // by parameter, for the shown effect
+    std::string gesture_;                         // the undo step of the drag in hand
+    std::uint64_t gestureSerial_ = 0;
     std::vector<std::string> modulatable_;  // the shown modulatable parameters
     LiveModulation liveModulation_;         // the live offsets, inert routes left out
     std::map<model::Id, double> live_;      // the telemetry they show
-    std::uint64_t gestureSerial_ = 0;
 };
 
 }  // namespace supple::gui

@@ -19,6 +19,7 @@
 #include "supple/engine/app.h"
 #include "supple/rack/module_type.h"
 #include "supple/ui/popup.h"
+#include "supple/views/envelope_lane.h"
 
 namespace supple::gui::racks {
 
@@ -63,6 +64,10 @@ std::vector<model::Id> modRacks(const model::Session& s, model::Id track);
 // unpatched input, or one fed by any other output, carries -1..1.
 bool unipolarSource(const model::Session& s, const rack::Catalog& catalog,
                     const model::ModSource& source);
+// What moves a control now (views::controlModulation, by the app's modules).
+std::optional<views::ControlModulation> controlModulation(
+    engine::EngineApp& app, const model::EnvTarget& target,
+    const std::map<model::Id, double>* live = nullptr);
 
 // A knob's right-click rows, in the strips' parameter menu's order and
 // wording (gui.md §4.2): MIDI learn… (and Remove MIDI learn), Show or Hide

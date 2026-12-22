@@ -118,6 +118,18 @@ bool unipolarSource(const model::Session& s, const rack::Catalog& catalog,
     return cabled;
 }
 
+std::optional<views::ControlModulation> controlModulation(engine::EngineApp& app,
+                                                          const model::EnvTarget& target,
+                                                          const std::map<model::Id, double>* live) {
+    const auto catalog = app.modules();
+    return views::controlModulation(
+        app.head(), target,
+        [&](const model::Session& s, const model::ModSource& source) {
+            return catalog && unipolarSource(s, *catalog, source);
+        },
+        live);
+}
+
 std::vector<ui::MenuItem> knobMenu(const model::Session& s, model::Id module,
                                    const sd::ParamModel& p, double current, KnobMenuHooks hooks) {
     // The strips' parameter menu's order and wording (gui.md §4.2): MIDI

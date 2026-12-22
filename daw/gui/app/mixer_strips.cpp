@@ -566,21 +566,10 @@ const char* Mixer::learnableAt(const std::string& track, ui::Point p) const {
     return nullptr;
 }
 
-std::optional<views::ControlModulation> Mixer::modulationOf(const model::Session& s,
-                                                            const model::EnvTarget& target) {
-    const auto catalog = app_.modules();
-    return views::controlModulation(
-        s, target,
-        [&catalog](const model::Session& at, const model::ModSource& source) {
-            return catalog && racks::unipolarSource(at, *catalog, source);
-        },
-        &live_);
-}
-
 void Mixer::setDepth(const model::EnvTarget& target, double depth, ui::Gesture g) {
     if (!editing(target.object.str())) return;
     const auto gesture = changing(target.object.str(), g);
-    const auto mod = gesture ? modulationOf(app_.head(), target) : std::nullopt;
+    const auto mod = gesture ? racks::controlModulation(app_, target) : std::nullopt;
     if (mod)
         execute("modulation.set",
                 json::Value::object({{"modulation", mod->route.str()}, {"depth", depth}}),
@@ -594,7 +583,7 @@ void Mixer::showModulation(Strip& st, const model::Track& t) {
     const model::Id id = st.id;
     auto view = [&](const char* param) -> std::optional<ui::ModulationView> {
         if (!views::stripModulatable(s, id, param)) return std::nullopt;
-        const auto mod = modulationOf(s, {id, param});
+        const auto mod = racks::controlModulation(app_, {id, param}, &live_);
         return mod ? std::optional(mod->view) : std::nullopt;
     };
     st.fader->setModulation(view("volume"));

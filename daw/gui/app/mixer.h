@@ -243,10 +243,8 @@ class Mixer {
     FxAttention attention_{app_};  // disabled and failed plug-ins: the marks' one rule
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     std::uint64_t gesture_ = 0;  // a serial per drag: separate drags are separate undo steps
-    // Modulation (ADR-0096): a strip control's routes, and a depth drag on its
-    // bar (modulation.set on the route it edits; a drag is one undo step).
-    std::optional<views::ControlModulation> modulationOf(const model::Session& s,
-                                                         const model::EnvTarget& target);
+    // Modulation (ADR-0096): a depth drag on a control's bar (modulation.set
+    // on the route it edits; a drag is one undo step), and the bars.
     void setDepth(const model::EnvTarget& target, double depth, ui::Gesture g);
     void showModulation(Strip& st, const model::Track& t);
     std::map<model::Id, double> live_;  // telemetry: each route's target's offset now
