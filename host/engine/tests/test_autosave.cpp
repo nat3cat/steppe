@@ -120,8 +120,8 @@ struct Project {
     // Main is "Main"; agent/claude/mix is "Mix", with the agent branch current.
     void diverge() {
         rename("Main");
-        REQUIRE(app->versions().createBranch("agent/claude/mix", "main"));
-        REQUIRE(app->switchBranch("agent/claude/mix"));
+        REQUIRE(app->history().store().createBranch("agent/claude/mix", "main"));
+        REQUIRE(app->history().switchBranch("agent/claude/mix"));
         rename("Mix");
     }
 };
@@ -235,7 +235,7 @@ TEST_CASE("save as preserves audio referenced only by a saved branch regardless 
     CHECK(fs::exists(p.root / "first" / "media" / name));
     REQUIRE(fs::exists(p.root / "second" / "media" / name));
     REQUIRE(p.app->open(p.root / "second" / "project.json"));
-    REQUIRE(p.app->switchBranch("kept"));
+    REQUIRE(p.app->history().switchBranch("kept"));
     REQUIRE(p.app->head().items.size() == 1);
     REQUIRE(p.app->head().media.size() == 1);
     CHECK(p.app->head().media.begin()->value->path == name);
@@ -259,7 +259,7 @@ TEST_CASE("a saved project is main's head and brings back its branches and curre
     CHECK(p.app->versions().branch() == "agent/claude/mix");
     CHECK(p.app->head().project->name == "Mix");
     CHECK(p.nameOn("main") == "Main");
-    REQUIRE(p.app->undo());  // the branch's step survives, undoable
+    REQUIRE(p.app->history().undo());  // the branch's step survives, undoable
     CHECK(p.app->head().project->name == "Main");
 }
 
@@ -268,7 +268,7 @@ TEST_CASE("an edit on another branch counts as a change to autosave") {
     REQUIRE(p.app->save("song.json"));
     p.app->tick();
     p.diverge();
-    REQUIRE(p.app->switchBranch("main"));
+    REQUIRE(p.app->history().switchBranch("main"));
     p.app->setFixedClock(1'060'000);  // an autosave keeps the branches too
     p.app->tick();
     const auto autosave = p.app->autosaveDir() / "autosave-1.json";
@@ -279,9 +279,9 @@ TEST_CASE("an edit on another branch counts as a change to autosave") {
 
     // Then only the branch changes: main's head stays, and it autosaves again.
     const auto mainHead = p.app->versions().headVersion("main");
-    REQUIRE(p.app->switchBranch("agent/claude/mix"));
+    REQUIRE(p.app->history().switchBranch("agent/claude/mix"));
     p.rename("Mix 2");
-    REQUIRE(p.app->switchBranch("main"));
+    REQUIRE(p.app->history().switchBranch("main"));
     CHECK(p.app->versions().headVersion("main") == mainHead);
     p.app->setFixedClock(1'120'000);
     p.app->tick();
@@ -409,11 +409,11 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
     REQUIRE(p.app->save("song.json"));
     auto other = run("track.add", R"({"name": "Other"})");
     const std::string otherTrack = other["track"].asString();
-    REQUIRE(p.app->versions().createBranch("agent/claude/fx", "main"));
-    REQUIRE(p.app->switchBranch("agent/claude/fx"));
+    REQUIRE(p.app->history().store().createBranch("agent/claude/fx", "main"));
+    REQUIRE(p.app->history().switchBranch("agent/claude/fx"));
     run("item.apply-fx", R"({"item": "it_1"})");
     run("track.set", R"({"track": ")" + otherTrack + R"(", "name": "Renamed"})");
-    REQUIRE(p.app->switchBranch("main"));
+    REQUIRE(p.app->history().switchBranch("main"));
 
     SUBCASE("media_dir outside the project: refused before anything is written") {
         const fs::path outside =
@@ -554,10 +554,10 @@ TEST_CASE("a saved branch step that is not an edit is refused at open and at rep
         REQUIRE(r);
     };
     run("track.add", R"({"name": "Drums"})");
-    REQUIRE(p.app->versions().createBranch("agent/claude/bass", "main"));
-    REQUIRE(p.app->switchBranch("agent/claude/bass"));
+    REQUIRE(p.app->history().store().createBranch("agent/claude/bass", "main"));
+    REQUIRE(p.app->history().switchBranch("agent/claude/bass"));
     run("track.add", R"({"name": "Bass"})");
-    REQUIRE(p.app->switchBranch("main"));
+    REQUIRE(p.app->history().switchBranch("main"));
     run("track.add", R"({"name": "Keys"})");  // main moves on: a merge replays the branch
     REQUIRE(p.app->save("song.json"));
     const fs::path victim = p.root / "victim.txt";
@@ -585,7 +585,7 @@ TEST_CASE("a saved branch step that is not an edit is refused at open and at rep
 
     // And should one reach a replay, it is refused there too.
     auto saveArgs = json::Value::object({{"path", victim.string()}});
-    auto replayed = requireError(p.app->replay(
+    auto replayed = requireError(p.app->history().replay(
         registry, p.app->head(), {{"project.save", saveArgs}}, p.app->versions().nextVersion()));
     CHECK(replayed.code == "history.command");
     CHECK(*readTextFile(victim) == "precious");
@@ -659,13 +659,13 @@ TEST_CASE("a recording committed on a branch reaches main through a replayed mer
         return requireValue(d.execute({command, json::parse(args).value(), unit}));
     };
     p.app->setupFixture(d, "recording_interrupted");  // tr_1 + rec/Vocal-1.wav, on main
-    REQUIRE(p.app->versions().createBranch("agent/claude/take", "main"));
-    REQUIRE(p.app->switchBranch("agent/claude/take"));
+    REQUIRE(p.app->history().store().createBranch("agent/claude/take", "main"));
+    REQUIRE(p.app->history().switchBranch("agent/claude/take"));
     run("project.recover", "{}");  // the take is committed as a recording stop commits it
     REQUIRE(p.app->head().items.size() == 1);
     const model::Item branchItem = *p.app->head().items.begin()->value;
     const std::string branchMedia = p.app->head().media.begin()->value->path;
-    REQUIRE(p.app->switchBranch("main"));
+    REQUIRE(p.app->history().switchBranch("main"));
     run("track.add", R"({"name": "Keys"})");  // main moves on: the merge replays the branch
     SUBCASE("live") {}
     SUBCASE("after saving and reopening: record.commit is a saved step that may replay") {
@@ -673,7 +673,7 @@ TEST_CASE("a recording committed on a branch reaches main through a replayed mer
         std::vector<schema::Warning> warnings;
         REQUIRE(p.app->open("song.json", &warnings));
         CHECK_FALSE(hasWarning(warnings, "project.history"));
-        REQUIRE(p.app->switchBranch("main"));
+        REQUIRE(p.app->history().switchBranch("main"));
     }
     auto merged = run("branch.merge", R"({"from": "agent/claude/take"})");
     CHECK_FALSE(merged["fast_forward"].asBool());
@@ -802,10 +802,10 @@ TEST_CASE("an unsaved project a run left behind is listed, recovered and deleted
     CHECK(app->head().items.size() == 1);
     CHECK(app->options().scratchDir == u.folder(left));
     CHECK_FALSE(fs::exists(u.folder("20261114-100000-1")));  // this run's own, unused
-    REQUIRE(app->undo());  // the recordings came back as their own step
+    REQUIRE(app->history().undo());  // the recordings came back as their own step
     CHECK(app->head().items.size() == 0);
     CHECK(app->head().tracks.size() == 2);
-    REQUIRE(app->redo());
+    REQUIRE(app->history().redo());
 
     // The folder is this run's now: another run does not list it, and the
     // autosaves continue there.
@@ -885,10 +885,10 @@ TEST_CASE("a recovered autosave's saved steps are checked like an opened file's"
         auto earlier = u.run(left);
         cmd::Dispatcher d(registry, *earlier);
         REQUIRE(d.execute({"track.add", json::parse(R"({"name": "Drums"})").value(), kUnit}));
-        REQUIRE(earlier->versions().createBranch("agent/claude/bass", "main"));
-        REQUIRE(earlier->switchBranch("agent/claude/bass"));
+        REQUIRE(earlier->history().store().createBranch("agent/claude/bass", "main"));
+        REQUIRE(earlier->history().switchBranch("agent/claude/bass"));
         REQUIRE(d.execute({"track.add", json::parse(R"({"name": "Bass"})").value(), kUnit}));
-        REQUIRE(earlier->switchBranch("main"));
+        REQUIRE(earlier->history().switchBranch("main"));
         earlier->setFixedClock(1'060'000);
         earlier->tick();
         REQUIRE(fs::exists(u.folder(left) / "autosave-1.json"));
@@ -1042,10 +1042,10 @@ TEST_CASE("a saved project's recovered autosave keeps what it could not restore 
         return requireValue(d.execute({command, json::parse(args).value(), kUnit}));
     };
     run("track.add", R"({"name": "Drums"})");
-    REQUIRE(p.app->versions().createBranch("agent/claude/bass", "main"));
-    REQUIRE(p.app->switchBranch("agent/claude/bass"));
+    REQUIRE(p.app->history().store().createBranch("agent/claude/bass", "main"));
+    REQUIRE(p.app->history().switchBranch("agent/claude/bass"));
     run("track.add", R"({"name": "Bass"})");
-    REQUIRE(p.app->switchBranch("main"));
+    REQUIRE(p.app->history().switchBranch("main"));
     REQUIRE(p.app->save("song.json"));
     p.rename("After the save");
     p.app->setFixedClock(1'060'000);
@@ -1091,10 +1091,10 @@ std::string leaveRejectedBranches(const Unsaved& u, const std::string& left) {
         auto earlier = u.run(left);
         cmd::Dispatcher d(registry, *earlier);
         REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
-        REQUIRE(earlier->versions().createBranch("topic", "main"));
-        REQUIRE(earlier->switchBranch("topic"));
+        REQUIRE(earlier->history().store().createBranch("topic", "main"));
+        REQUIRE(earlier->history().switchBranch("topic"));
         REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
-        REQUIRE(earlier->switchBranch("main"));
+        REQUIRE(earlier->history().switchBranch("main"));
         earlier->setFixedClock(1'060'000);
         earlier->tick();
     }
@@ -1123,10 +1123,10 @@ TEST_CASE("a recovered unsaved session keeps what it writes inside its own folde
             {"item.add",
              json::parse(R"({"track": "tr_1", "notation": "voice lead; 1: C4:q r:*"})").value(),
              kUnit}));
-        REQUIRE(earlier->versions().createBranch("topic", "main"));
-        REQUIRE(earlier->switchBranch("topic"));
+        REQUIRE(earlier->history().store().createBranch("topic", "main"));
+        REQUIRE(earlier->history().switchBranch("topic"));
         REQUIRE(d.execute({"item.apply-fx", json::parse(R"({"item": "it_1"})").value(), kUnit}));
-        REQUIRE(earlier->switchBranch("main"));
+        REQUIRE(earlier->history().switchBranch("main"));
         // No command sets media_dir: only a file not written by this program
         // names a folder outside the session.
         auto t = requireValue(earlier->beginTransaction(kUnit, "Media elsewhere"));

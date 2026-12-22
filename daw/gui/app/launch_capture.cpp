@@ -24,9 +24,9 @@ Result<json::Value> CaptureControl::run(const std::string& command, json::Value 
 }
 
 namespace {
-using CaptureView = engine::EngineApp::CaptureView;
-using CaptureCommit = engine::EngineApp::CaptureCommit;
-using CaptureEnd = engine::EngineApp::CaptureEnd;
+using CaptureView = engine::CaptureView;
+using CaptureCommit = engine::CaptureCommit;
+using CaptureEnd = engine::CaptureEnd;
 
 // A take kept for the pane: uncommitted as the app judges it
 // (captureUncommitted: a performance to write, holdsPerformance), and not
@@ -53,7 +53,7 @@ std::string CaptureControl::takeWords(const CaptureView& v) {
 
 std::string CaptureControl::refusalWords(const Error& e) {
     const model::Session& s = app_.head();
-    const auto v = app_.launchCapture();
+    const auto v = app_.captures().current();
     // The launch a path's index names (/performance/launches/N/...).
     const auto launchAt = [&]() -> const engine::LaunchLogEntry* {
         const std::string key = "/launches/";
@@ -157,7 +157,7 @@ std::string CaptureControl::refusalWords(const Error& e) {
 bool CaptureControl::kept() { return !keptLine().empty(); }
 
 std::string CaptureControl::keptLine() {
-    // Asked every frame (the header's cell); launchCapture() walks the history,
+    // Asked every frame (the header's cell); LaunchCaptures::current() walks the history,
     // so it is asked again only when what a kept take depends on can have
     // changed.
     const KeptKey key{app_.projectGeneration(),
@@ -176,7 +176,7 @@ std::string CaptureControl::keptLine() {
 
 std::string CaptureControl::describeKept() {
     if (lit()) return {};
-    const auto v = app_.launchCapture();
+    const auto v = app_.captures().current();
     if (!pending(v)) return {};
     std::string line = "A take is kept, not committed: " + takeWords(*v) + ".";
     if (refused_)
@@ -191,7 +191,7 @@ std::string CaptureControl::describeKept() {
 }
 
 std::string CaptureControl::lostLine(bool saveOffered) {
-    const auto v = app_.launchCapture();
+    const auto v = app_.captures().current();
     if (!pending(v)) return {};
     std::string line = "The launcher take (" + takeWords(*v) + ")";
     line += refusal_.empty() ? std::string(" could not be written to the arrangement.")
@@ -201,7 +201,7 @@ std::string CaptureControl::lostLine(bool saveOffered) {
 }
 
 std::string CaptureControl::takeKey() {
-    const auto v = app_.launchCapture();
+    const auto v = app_.captures().current();
     if (!pending(v)) return {};
     return std::to_string(v->capture.startSample) + ":" + std::to_string(v->capture.frames) + ":" +
            std::to_string(v->capture.launches.size()) + ":" + std::to_string(v->capture.version);
@@ -243,7 +243,7 @@ Status CaptureControl::set(bool on) {
         // keeps it, and only the click after the one that said so drops it.
         // A declined take (its commit undone) is not committed again: the
         // new capture replaces it once it hears a frame.
-        const auto view = app_.launchCapture();
+        const auto view = app_.captures().current();
         bool dropping = false;
         if (pending(view) && (view->kept || !app_.launchCapturing())) {
             if (auto st = commit(); !st) {
@@ -261,13 +261,13 @@ Status CaptureControl::set(bool on) {
             }
         }
         const bool declined =
-            view && view->commit == CaptureCommit::Undone && app_.captureUncommitted();
+            view && view->commit == CaptureCommit::Undone && app_.captures().uncommitted();
         auto args = json::Value::object({{"on", true}});
         auto r = run("launch.capture", std::move(args));  // also cancels a pending end
         if (!r) return std::move(r).error();
         // Dropped by the user: the app keeps no copy of it for later (an
         // engine stop's warning, the unsaved-work question; ADR-0097).
-        if (dropping) app_.dropKeptCapture();
+        if (dropping) app_.captures().dropKept();
         warned_ = false;
         refusal_.clear();
         refused_ = false;
@@ -316,7 +316,7 @@ Status CaptureControl::commit() {
     // commit was undone: the user declined it. Nothing ran, or every track
     // followed the arrangement throughout: there is nothing to write, and no
     // empty undo step.
-    const auto view = app_.launchCapture();
+    const auto view = app_.captures().current();
     if (!pending(view)) return {};
     // A take the engine ended is said, once, as committed (the warnings of
     // engine.stop and of the device events, in the pane's words).
@@ -373,7 +373,7 @@ void CaptureControl::service() {
         // Armed over a declined take: the new capture replaced it once it
         // heard a frame (said once); a redo of its commit, or its project
         // going, ends the wait with nothing to say.
-        const auto v = app_.launchCapture();
+        const auto v = app_.captures().current();
         if (v && !v->kept) {
             replacing_ = false;
             if (onNotice) onNotice("The earlier capture was replaced by this one.");
@@ -382,7 +382,7 @@ void CaptureControl::service() {
         }
     }
     if (refused_ || warned_)
-        if (!pending(app_.launchCapture())) {  // committed, dropped or replaced
+        if (!pending(app_.captures().current())) {  // committed, dropped or replaced
             refusal_.clear();
             refused_ = false;
             warned_ = false;
@@ -410,7 +410,7 @@ void CaptureControl::service() {
         // kept (this engine is not the one it ran on, or none is armed any
         // more) leaves the toggle dark; otherwise the next one is armed. A
         // refusal keeps it and arms nothing, since arming would replace it.
-        const auto v = app_.launchCapture();
+        const auto v = app_.captures().current();
         const bool restarted = !v || v->kept;
         armed_ = !restarted;
         if (auto st = commit(); !st) {

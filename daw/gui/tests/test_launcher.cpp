@@ -1447,9 +1447,9 @@ TEST_CASE("launcher: a take kept across Restart audio is committed by the pane")
     const std::uint64_t before = f.app->head().version;
     // Restart audio: the engine stops (the take is kept, and said) and starts.
     f.exec("engine.stop", "{}");
-    CHECK(f.app->captureUncommitted());
-    REQUIRE(f.app->captureKeptWarning());
-    CHECK(f.app->captureKeptWarning()->find("was running when the engine stopped") !=
+    CHECK(f.app->captures().uncommitted());
+    REQUIRE(f.app->captures().keptWarning());
+    CHECK(f.app->captures().keptWarning()->find("was running when the engine stopped") !=
           std::string::npos);
     f.exec("engine.start", R"({"backend":"dummy"})");
     capture.service();
@@ -1459,7 +1459,7 @@ TEST_CASE("launcher: a take kept across Restart audio is committed by the pane")
     CHECK_FALSE(capture.armed());
     CHECK_FALSE(f.app->launchCapturing());
     CHECK(f.laidOn("tr_1"));
-    CHECK_FALSE(f.app->captureUncommitted());
+    CHECK_FALSE(f.app->captures().uncommitted());
     // Not written twice: a later pass finds it committed.
     capture.service();
     CHECK(f.app->head().version == before + 1);
@@ -1467,11 +1467,11 @@ TEST_CASE("launcher: a take kept across Restart audio is committed by the pane")
     // the pane's pass (which commits a capture it finds gone) does not
     // write it again; it arms a new capture, as a click would.
     f.exec("history.undo", "{}");
-    CHECK(f.app->launchCapture()->commit == engine::EngineApp::CaptureCommit::Undone);
+    CHECK(f.app->captures().current()->commit == engine::CaptureCommit::Undone);
     f.exec("engine.stop", "{}");
     f.exec("engine.start", R"({"backend":"dummy"})");
-    REQUIRE(f.app->launchCapture());
-    CHECK(f.app->launchCapture()->kept);
+    REQUIRE(f.app->captures().current());
+    CHECK(f.app->captures().current()->kept);
     capture.service();
     REQUIRE(capture.set(true));
     CHECK(capture.armed());
@@ -1507,12 +1507,12 @@ TEST_CASE("launcher: Stop audio, then Start: the pane commits the kept take and 
     captureKitA(f, capture);
     const std::uint64_t before = f.app->head().version;
     f.exec("engine.stop", "{}");
-    REQUIRE(f.app->captureUncommitted());
+    REQUIRE(f.app->captures().uncommitted());
     capture.service();
     CHECK(refused.empty());
     CHECK(f.app->head().version == before + 1);
     CHECK(f.laidOn("tr_1"));
-    CHECK_FALSE(f.app->captureUncommitted());
+    CHECK_FALSE(f.app->captures().uncommitted());
     CHECK_FALSE(capture.armed());
     CHECK_FALSE(capture.lit());
     CHECK(capture.keptLine().empty());
@@ -1570,8 +1570,8 @@ TEST_CASE("launcher: a device restart while capturing commits the take; nothing 
     const std::uint64_t before = f.app->head().version;
     backend.requestRestart("the device went away");
     f.app->tick();  // stops the engine, keeping the take (endedBy Device)
-    REQUIRE(f.app->launchCapture());
-    CHECK(f.app->launchCapture()->endedBy == engine::EngineApp::CaptureEnd::Device);
+    REQUIRE(f.app->captures().current());
+    CHECK(f.app->captures().current()->endedBy == engine::CaptureEnd::Device);
     for (int pass = 0; pass < 3; ++pass) {  // the restart's own passes too
         capture.service();
         f.app->tick();
@@ -1579,7 +1579,7 @@ TEST_CASE("launcher: a device restart while capturing commits the take; nothing 
     CHECK(refused.empty());
     CHECK(f.app->head().version == before + 1);
     CHECK(f.laidOn("tr_1"));
-    CHECK_FALSE(f.app->captureUncommitted());
+    CHECK_FALSE(f.app->captures().uncommitted());
     CHECK_FALSE(capture.armed());
     CHECK_FALSE(f.app->launchCapturing());
     REQUIRE(said.size() == 1);
@@ -1625,7 +1625,7 @@ void captureFromCrossfade(LauncherFixture& f, gui::CaptureControl& capture, bool
         f.exec("launch.capture", R"({"on":true})");
     if (launched) CHECK(f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble() == 12);
     until(launched ? 288000 + 48000 : 192000 + 48000);
-    const auto view = f.app->launchCapture();
+    const auto view = f.app->captures().current();
     REQUIRE(view);
     // The crossfade's entries are there: the pane's old count saw them.
     std::size_t clips = 0;
@@ -1652,10 +1652,10 @@ TEST_CASE(
         capture.onNotice = [&](const std::string& n) { said.push_back(n); };
         captureFromCrossfade(f, capture, byPane, false);
         const std::uint64_t before = f.app->head().version;
-        REQUIRE(f.app->launchCapture());
-        CHECK_FALSE(f.app->launchCapture()->holdsPerformance);
-        CHECK(f.app->launchCapture()->held == 0);
-        CHECK_FALSE(f.app->captureUncommitted());
+        REQUIRE(f.app->captures().current());
+        CHECK_FALSE(f.app->captures().current()->holdsPerformance);
+        CHECK(f.app->captures().current()->held == 0);
+        CHECK_FALSE(f.app->captures().uncommitted());
         for (int pass = 0; pass < 2; ++pass) capture.service();
         // Nothing said committed, nothing written; no kept take for the
         // cell, the question before another project, or what it would lose.
@@ -1683,9 +1683,9 @@ TEST_CASE("launcher: a capture with one launch beside a crossfade's entries says
         capture.onNotice = [&](const std::string& n) { said.push_back(n); };
         captureFromCrossfade(f, capture, byPane, true);
         const std::uint64_t before = f.app->head().version;
-        REQUIRE(f.app->launchCapture());
-        CHECK(f.app->launchCapture()->held == 1);
-        CHECK(f.app->captureUncommitted());
+        REQUIRE(f.app->captures().current());
+        CHECK(f.app->captures().current()->held == 1);
+        CHECK(f.app->captures().uncommitted());
         if (byPane) {
             // The pane armed it: its next pass commits it and says so.
             capture.service();
@@ -1780,14 +1780,14 @@ TEST_CASE(
     REQUIRE_FALSE(again);
     CHECK_FALSE(capture.armed());
     CHECK_FALSE(f.app->launchCapturing());
-    CHECK(f.app->captureUncommitted());
+    CHECK(f.app->captures().uncommitted());
     CHECK(capture.keptLine().find("Click Capture again to drop it and arm.") != std::string::npos);
     lock(false);
     const std::uint64_t unlocked = f.app->head().version;
     REQUIRE(capture.set(true));
     CHECK(f.app->head().version == unlocked + 1);
     CHECK(f.app->head().version > locked);
-    CHECK_FALSE(f.app->captureUncommitted());
+    CHECK_FALSE(f.app->captures().uncommitted());
     CHECK(capture.armed());
     CHECK(capture.keptLine().empty());
     CHECK(capture.lit());  // armed: Refresh would cut it short
@@ -1922,8 +1922,8 @@ TEST_CASE("launcher: a take whose commit was undone is declined: a click arms ov
     f.exec("transport.stop", "{}");
     REQUIRE(f.laidOn("tr_1"));
     f.exec("history.undo", "{}");
-    REQUIRE(f.app->launchCapture());
-    CHECK(f.app->launchCapture()->commit == engine::EngineApp::CaptureCommit::Undone);
+    REQUIRE(f.app->captures().current());
+    CHECK(f.app->captures().current()->commit == engine::CaptureCommit::Undone);
     capture.service();
     CHECK(capture.keptLine().empty());
     CHECK_FALSE(capture.kept());
@@ -1931,13 +1931,13 @@ TEST_CASE("launcher: a take whose commit was undone is declined: a click arms ov
     said.clear();
     REQUIRE(capture.set(true));
     CHECK(capture.armed());
-    CHECK(f.app->head().version == undone);  // not committed again
-    CHECK(f.app->launchCapture()->kept);     // the declined take, until a frame
+    CHECK(f.app->head().version == undone);    // not committed again
+    CHECK(f.app->captures().current()->kept);  // the declined take, until a frame
     CHECK(said.empty());
     f.exec("transport.play", "{}");
     // The beat bound is the transport's, wherever the stop left it.
-    REQUIRE(f.runUntil([&] { return !f.app->launchCapture()->kept; }, 1e6, "the new capture heard",
-                       service));
+    REQUIRE(f.runUntil([&] { return !f.app->captures().current()->kept; }, 1e6,
+                       "the new capture heard", service));
     capture.service();
     REQUIRE(said.size() == 1);
     CHECK(said[0] == "The earlier capture was replaced by this one.");
@@ -2217,7 +2217,7 @@ TEST_CASE("launcher: a refused capture commit keeps the performance; a click com
     CHECK(capture.armed());
     CHECK(f.app->head().version == locked);
     // Dropped: the app keeps no copy of it either (ADR-0097, a capture kept).
-    CHECK_FALSE(f.app->captureUncommitted());
+    CHECK_FALSE(f.app->captures().uncommitted());
     REQUIRE(capture.set(false));
     CHECK(f.app->head().version == locked);
     f.exec("engine.stop", "{}");
@@ -2381,8 +2381,8 @@ TEST_CASE("launcher: a locked item under a fade-out's tail counts in a refused t
     REQUIRE(refused.size() == 1);
     CHECK(refused[0].code == "item.locked");
     CHECK(refused[0].path.ends_with("/performance/launches/1"));  // Drums' first launch
-    REQUIRE(f.app->launchCapture());
-    REQUIRE(f.app->launchCapture()->endBeat < b1 + 8);  // the tail's item is past the take
+    REQUIRE(f.app->captures().current());
+    REQUIRE(f.app->captures().current()->endBeat < b1 + 8);  // the tail's item is past the take
     const std::string line = capture.keptLine();
     INFO(line);
     CHECK(line.find("Its commit was refused: a locked item on Drums is in the way.") !=

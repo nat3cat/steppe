@@ -133,7 +133,7 @@ bool EngineApp::hasLearn() const {
 }
 
 void EngineApp::pollControl() {
-    if (!txn_) commitLearned(false);
+    if (!history_.open()) commitLearned(false);
     if (!engine_) return;
     controlTaken_.clear();
     engine_->takeControlMidi(controlTaken_);
@@ -145,7 +145,7 @@ void EngineApp::pollControl() {
         events.push_back({e, e.port < ports.size() ? ports[e.port] : std::string()});
     if (onControl) onControl(events);
     // A caller's open transaction is not ours to add to; the messages go.
-    if (learning_ || txn_) return;
+    if (learning_ || history_.open()) return;
     applyLearn(events);
 }
 

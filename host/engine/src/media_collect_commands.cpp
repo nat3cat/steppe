@@ -94,7 +94,7 @@ std::optional<std::string> entryIdentity(const fs::path& file) {
 }
 
 // Why the media folder may not receive copies, "" when it may: as for a
-// replayed import (replayMayWriteMedia), it names no ".." and resolves inside
+// replayed import (mediaInsideProject), it names no ".." and resolves inside
 // the project folder.
 std::string folderUnsafe(const fs::path& root, const std::string& setting) {
     const fs::path named(setting);
@@ -209,7 +209,7 @@ std::string hintFor(const std::string& status) {
 }
 
 Result<Plan> check(EngineApp& host, const std::function<bool()>& cancel = {}) {
-    if (host.replaying())
+    if (host.history().replaying())
         return mediaError("cannot collect media during replay", {},
                           "finish the merge, then check again");
     if (host.projectPath().empty())

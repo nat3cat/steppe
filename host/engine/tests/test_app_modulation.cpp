@@ -677,7 +677,7 @@ TEST_CASE_FIXTURE(
     CHECK(copiedRoute.target.param == "gain");
     CHECK(copiedRoute.depth == 0.25);
     CHECK(model::modulationsInto(s, *model::Id::parse(fx)).size() == 1);
-    REQUIRE(app->undo());
+    REQUIRE(app->history().undo());
     CHECK(app->view().modulations.size() == 1);
     CHECK_FALSE(app->view().takes.contains(*second));
 }
@@ -857,7 +857,7 @@ TEST_CASE_FIXTURE(
     CHECK(one(dup.chain[0], "gain", "in_4", 0.25) == 1);
     CHECK(one(*dupTakeFx, "gain", "in_5", -0.25) == 1);
     CHECK(one(*model::Id::parse("tr_1"), "volume", "in_6", -3) == 1);  // not copied
-    REQUIRE(app->undo());
+    REQUIRE(app->history().undo());
     CHECK(app->view().modulations.size() == 7);
 }
 

@@ -326,8 +326,8 @@ void TrackSetter::spread(std::string_view attribute, Change change) {
         }
         app.txn().modify<model::Track>(member, [&](model::Track& t) { change(t, old); });
         const model::Track now = *app.view().tracks.find(member);
-        if (attribute == "volume") app.recordAutomation(member, "volume", now.volumeDb);
-        if (attribute == "mute") app.recordAutomation(member, "mute", now.mute ? 1 : 0);
+        if (attribute == "volume") app.automation().record(member, "volume", now.volumeDb);
+        if (attribute == "mute") app.automation().record(member, "mute", now.mute ? 1 : 0);
         if (attribute == "pan") recordPan(member, old, now);
     }
 }
@@ -369,21 +369,21 @@ void TrackSetter::spreadPan() {
 }
 
 void TrackSetter::recordPan(Id track, const model::Track& before, const model::Track& after) {
-    if (a.pan) app.recordAutomation(track, "pan", after.pan);
+    if (a.pan) app.automation().record(track, "pan", after.pan);
     if (after.type == model::StripType::Master) return;
-    if (a.width) app.recordAutomation(track, "width", after.width);
-    if (a.panLeft) app.recordAutomation(track, "pan_left", after.panLeft);
-    if (a.panRight) app.recordAutomation(track, "pan_right", after.panRight);
+    if (a.width) app.automation().record(track, "width", after.width);
+    if (a.panLeft) app.automation().record(track, "pan_left", after.panLeft);
+    if (a.panRight) app.automation().record(track, "pan_right", after.panRight);
     if (!a.panLaw) return;
     const bool boost = model::panLawOf(*s.project, after).boost;
     if (boost != model::panLawOf(*s.project, before).boost)
-        app.recordAutomation(track, "pan_boost", boost ? 1 : 0);
+        app.automation().record(track, "pan_boost", boost ? 1 : 0);
 }
 
 void TrackSetter::recordTouch() {
-    if (a.volumeDb) app.recordAutomation(id, "volume", *a.volumeDb);
+    if (a.volumeDb) app.automation().record(id, "volume", *a.volumeDb);
     recordPan(id, was, *app.view().tracks.find(id));
-    if (a.mute) app.recordAutomation(id, "mute", *a.mute ? 1.0 : 0.0);
+    if (a.mute) app.automation().record(id, "mute", *a.mute ? 1.0 : 0.0);
 }
 
 Status TrackSetter::checkGraph() const {

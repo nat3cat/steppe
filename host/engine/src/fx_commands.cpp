@@ -619,12 +619,12 @@ void registerFxCommands(cmd::Registry& registry) {
             const auto fx = model::Id::parse(a.fx);
             if (!fx) return merged;
             for (const auto& m : a.values.asObject()) {
-                if (!app(ctx).writesAutomation(*fx, m.key)) continue;
+                if (!app(ctx).automation().writes(*fx, m.key)) continue;
                 const model::EnvTarget target{*fx, m.key};
                 auto domain = envDomain(app(ctx), app(ctx).view(), target, "/values");
                 if (!domain) continue;
                 if (auto v = envValue(*domain, m.value, "/values/" + m.key); v)
-                    app(ctx).recordAutomation(*fx, m.key, *v);
+                    app(ctx).automation().record(*fx, m.key, *v);
             }
             return merged;
         };

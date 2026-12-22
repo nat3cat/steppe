@@ -135,7 +135,7 @@ TEST_CASE("master playrate commands: tempo bake is atomic and retains tempo poin
         CHECK(baked->beat == point.value->beat);
         CHECK(baked->ramp == point.value->ramp);
     }
-    REQUIRE(h.app->undo());
+    REQUIRE(h.app->history().undo());
     CHECK(model::serializeProject(h.app->head()) == model::serializeProject(before));
     h.run("tempo.set", R"({"points":[{"beat":0,"bpm":900}]})");
     const auto bytes = model::serializeProject(h.app->head());
@@ -252,18 +252,18 @@ TEST_CASE("master playrate recording guard: history and branches cannot bypass u
         h.run("branch.switch", R"({"name":"main"})");
         h.run("transport.playrate.set", R"({"rate":2})");
         if (redo)
-            REQUIRE(h.app->undo());
+            REQUIRE(h.app->history().undo());
         else
             h.run("transport.playrate.set", R"({"rate":1})");
         h.start();
         h.run("transport.record");
         const auto before = model::serializeProject(h.app->head());
-        const auto result = redo ? h.app->redo() : h.app->undo();
+        const auto result = redo ? h.app->history().redo() : h.app->history().undo();
         REQUIRE_FALSE(result);
         CHECK(result.error().code == "record.playrate");
         CHECK(model::serializeProject(h.app->head()) == before);
         recordError(h.execute("branch.switch", R"({"name":"unsafe"})"));
-        auto merged = h.app->mergeBranch(h.registry, "unsafe", "main");
+        auto merged = h.app->history().merge(h.registry, "unsafe", "main");
         CHECK_FALSE(merged.conflicts.empty());
         CHECK(h.app->versions().branch() == "main");
         CHECK(model::serializeProject(h.app->head()) == before);
@@ -348,7 +348,7 @@ TEST_CASE("master playrate recording guard distinguishes fast forward from safe 
         h.start();
         h.run("transport.record");
         const auto before = model::serializeProject(h.app->head());
-        const auto merged = h.app->mergeBranch(h.registry, "source", "main");
+        const auto merged = h.app->history().merge(h.registry, "source", "main");
         if (safeReplay) {
             CHECK(merged.conflicts.empty());
             CHECK(h.app->head().project->title == "safe replay");
@@ -395,7 +395,7 @@ TEST_CASE("master playrate UI accessor reads cached curves without commands or h
     CHECK(h.app->versions().history().size() == steps);
     h.run("env.set", R"({"env":"en_1","active":false})");
     CHECK_FALSE(h.app->playrateState().envelopeValue);
-    REQUIRE(h.app->undo());
+    REQUIRE(h.app->history().undo());
     CHECK(h.app->playrateState().envelopeValue == .5);
 }
 

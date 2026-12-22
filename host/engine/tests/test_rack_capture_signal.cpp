@@ -165,19 +165,19 @@ TEST_CASE("rack.capture port: inside a batch or script the file lives and dies w
         Fixture f;
         std::vector<int> ran;
         auto id = requireValue(f.app->beginTransaction(origin, "test"));
-        f.app->onRollback([&] { ran.push_back(1); });
+        f.app->history().onRollback([&] { ran.push_back(1); });
         auto restore = requireValue(f.app->invocationSavepoint());
-        f.app->onRollback([&] { ran.push_back(2); });
-        f.app->onRollback([&] { ran.push_back(3); });
+        f.app->history().onRollback([&] { ran.push_back(2); });
+        f.app->history().onRollback([&] { ran.push_back(3); });
         REQUIRE(restore());
         CHECK(ran == std::vector<int>{3, 2});
         REQUIRE(f.app->commitTransaction(id));
         CHECK(ran == std::vector<int>{3, 2});
         id = requireValue(f.app->beginTransaction(origin, "test"));
-        f.app->onRollback([&] { ran.push_back(4); });
+        f.app->history().onRollback([&] { ran.push_back(4); });
         REQUIRE(f.app->rollbackTransaction(id));
         CHECK(ran == std::vector<int>{3, 2, 4});
-        f.app->onRollback([&] { ran.push_back(5); });  // no transaction: ignored
+        f.app->history().onRollback([&] { ran.push_back(5); });  // no transaction: ignored
         CHECK(ran == std::vector<int>{3, 2, 4});
     }
 }

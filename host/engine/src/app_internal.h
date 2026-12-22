@@ -21,10 +21,6 @@ namespace fs = std::filesystem;
 constexpr std::uint64_t kAutosaveIntervalMs = 60'000;
 constexpr int kAutosaveKeep = 5;
 constexpr std::uint64_t kRestartGiveUpMs = 30'000;
-// A touch envelope's hold ends this long after its last write (ADR-0061):
-// nothing reports a strip control's release.
-constexpr std::uint64_t kTouchReleaseMs = 500;
-
 // Every project file the engine reads (opened, autosaves listed or
 // recovered) checks its saved steps with the same rule (ADR-0076).
 Status replayableStep(const model::Invocation& step);

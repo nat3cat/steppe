@@ -441,7 +441,7 @@ TEST_CASE("engine shutdown commits captured audio and MIDI to the session") {
     REQUIRE(app.save("recorded.json"));
     auto reopened = requireValue(model::parseProject(model::serializeProject(app.head())));
     CHECK(reopened.midi.begin()->value->sequence.notes.size() == 1);
-    REQUIRE(app.undo());
+    REQUIRE(app.history().undo());
     CHECK(app.head().version == before);
     CHECK(app.head().items.empty());
 }
@@ -1369,7 +1369,7 @@ TEST_CASE("mixed recovered punches survive one undo step and record commit repla
     CHECK(invocations[1].args.find("punch")->find("start")->asDouble() == 64. / 48000);
     EngineRegistry registry;
     const auto replayed =
-        requireValue(app.replay(registry, base, invocations, app.head().version + 1));
+        requireValue(app.history().replay(registry, base, invocations, app.head().version + 1));
     REQUIRE(replayed.session.items.size() == 2);
     auto check = [&](const model::Session& session) {
         std::size_t i = 0;
@@ -1382,9 +1382,9 @@ TEST_CASE("mixed recovered punches survive one undo step and record commit repla
     };
     check(app.head());
     check(replayed.session);
-    REQUIRE(app.undo());
+    REQUIRE(app.history().undo());
     CHECK(app.head().items.empty());
-    REQUIRE(app.redo());
+    REQUIRE(app.history().redo());
     check(app.head());
     REQUIRE(app.save(root / "after.json"));
     REQUIRE(app.open(root / "after.json"));

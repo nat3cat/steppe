@@ -440,7 +440,7 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
         SUPPLE_TRY(destination(host.view(), result.track, result.item, result.previous));
     const bool sampling = work.recording != nullptr;
     if ((result.audio || sampling) && !work.projectDir.empty())
-        SUPPLE_TRY(host.replayMayWriteMedia());
+        SUPPLE_TRY(host.mediaInsideProject());
     PendingMedia local;
     auto& created = group ? group->files : local.files;
     auto store = [&](model::MediaSource& media, std::span<const std::uint8_t> payload) -> Status {

@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "supple/engine/edit_history.h"
+
+#include <cassert>
+#include <set>
+#include <utility>
+
+namespace supple::engine {
+namespace fs = std::filesystem;
+
+namespace {
+std::string originText(const cmd::Origin& o) {
+    static constexpr const char* kTypes[] = {"ui",   "lua",      "mcp",  "rpc",
+                                             "test", "internal", "agent"};
+    std::string s = kTypes[static_cast<int>(o.type)];
+    if (!o.client.empty()) s += ":" + o.client;
+    if (!o.agent.empty()) s += "/" + o.agent;
+    return s;
+}
+
+bool reaches(const model::VersionStore& store, std::uint64_t from, std::uint64_t target) {
+    std::vector<std::uint64_t> pending{from};
+    std::set<std::uint64_t> seen;
+    while (!pending.empty()) {
+        const auto id = pending.back();
+        pending.pop_back();
+        if (id == target) return true;
+        if (!seen.insert(id).second) continue;
+        if (const auto* version = store.version(id))
+            pending.insert(pending.end(), version->parents.begin(), version->parents.end());
+    }
+    return false;
+}
+}  // namespace
+
+void EditHistory::replace(model::VersionStore store) {
+    assert(!open_);
+    store_ = std::make_unique<model::VersionStore>(std::move(store));
+}
+
+model::Session EditHistory::view() const { return open_ ? open_->txn.preview() : head(); }
+
+model::EditTxn& EditHistory::txn() {
+    assert(open_ && "edit command outside a transaction");
+    return open_->txn;
+}
+
+Result<std::uint64_t> EditHistory::begin(const cmd::Origin& origin, std::string_view label) {
+    if (open_)
+        return Error(
+            "history.nested", "a transaction is already open", {},
+            "commit or roll back the open transaction before beginning another transaction");
+    model::TxnRecord record{std::string(label), originText(origin), {}, {}};
+    // Scoped by origin, so two clients' gestures never merge into one step.
+    if (!origin.gesture.empty()) record.coalesceKey = record.origin + "|" + origin.gesture;
+    open_.reset(new Open{
+        ++lastId_, model::EditTxn(head(), store_->nextVersion()), std::move(record), {}, {}});
+    for (Companion* companion : companions_) open_->companions.push_back(companion->saved());
+    return open_->id;
+}
+
+Result<std::uint64_t> EditHistory::commit(Open& open) {
+    auto changes = open.txn.changes();
+    auto created = open.txn.created();
+    if (changes.empty() && !open.txn.projectChanged() && created.empty()) return std::uint64_t{0};
+    auto session = open.txn.commit(model::EditTxn::Source::Command);
+    if (!session) return std::move(session).error();
+    SUPPLE_TRY(client_.headAllowed(*session));
+    return store_->commit(std::move(*session), std::move(open.record), std::move(changes),
+                          std::move(created), env_.clockMs());
+}
+
+Status EditHistory::commit(std::uint64_t id) {
+    if (!open_ || id != open_->id)
+        return Error(
+            "history.transaction", "no such open transaction", {},
+            "use the id returned by beginTransaction while that transaction is still open");
+    const std::unique_ptr<Open> open = std::move(open_);
+    env_.wake();  // resume work deferred by this transaction
+    auto version = commit(*open);
+    if (!version) {
+        undoAll(*open);
+        return std::move(version).error();
+    }
+    for (Companion* companion : companions_) companion->committed(*version);
+    if (*version != 0) client_.headMoved(HeadMove::Edit);
+    return okStatus();
+}
+
+void EditHistory::rollback(std::uint64_t id) {
+    if (!open_ || id != open_->id) return;
+    const std::unique_ptr<Open> open = std::move(open_);
+    undoAll(*open);
+    env_.wake();
+}
+
+void EditHistory::undoWork(Open& open, std::size_t keep) {
+    while (open.undo.size() > keep) {
+        auto undo = std::move(open.undo.back());
+        open.undo.pop_back();
+        undo();
+    }
+}
+
+void EditHistory::undoAll(Open& open) {
+    undoWork(open, 0);
+    for (const auto& restore : open.companions) restore();
+}
+
+std::function<void()> EditHistory::savepoint() {
+    if (!open_) return {};
+    std::vector<std::function<void()>> companions;
+    for (Companion* companion : companions_) companions.push_back(companion->saved());
+    return [this, txn = open_->txn, steps = open_->record.invocations.size(),
+            undo = open_->undo.size(), companions = std::move(companions)]() mutable {
+        open_->txn = std::move(txn);
+        // Invocations append. Keep all earlier JSON in place.
+        open_->record.invocations.resize(steps);
+        undoWork(*open_, undo);
+        for (const auto& restore : companions) restore();
+    };
+}
+
+void EditHistory::record(std::string command, json::Value args) {
+    if (open_) open_->record.invocations.push_back({std::move(command), std::move(args)});
+}
+
+void EditHistory::onRollback(std::function<void()> undo) {
+    if (open_ && undo) open_->undo.push_back(std::move(undo));
+}
+
+Status EditHistory::undo() {
+    SUPPLE_TRY(store_->undo());
+    if (auto allowed = client_.headAllowed(head()); !allowed) {
+        SUPPLE_TRY(store_->redo());
+        return allowed;
+    }
+    client_.headMoved(HeadMove::Jump);
+    return okStatus();
+}
+
+Status EditHistory::redo() {
+    SUPPLE_TRY(store_->redo());
+    if (auto allowed = client_.headAllowed(head()); !allowed) {
+        SUPPLE_TRY(store_->undo());
+        return allowed;
+    }
+    client_.headMoved(HeadMove::Jump);
+    return okStatus();
+}
+
+Status EditHistory::switchBranch(std::string_view name) {
+    if (const auto target = store_->head(name)) SUPPLE_TRY(client_.headAllowed(*target));
+    SUPPLE_TRY(store_->switchBranch(name));
+    client_.headMoved(HeadMove::Jump);
+    return okStatus();
+}
+
+Status EditHistory::replayable(const cmd::Registry& registry, const model::Invocation& step) {
+    auto refuse = [&](std::string why) {
+        return Error("history.command", step.command + ": " + why, "/command",
+                     "a branch may replay only edits of the session");
+    };
+    const cmd::CommandInfo* info = registry.find(step.command);
+    if (!info) return refuse("not a command of this program");
+    if (info->kind != cmd::Kind::Edit || step.command == "batch")
+        return refuse("not an edit of the session, so a saved step may not run it");
+    if (Status fits = info->validate(step.args); !fits)
+        return refuse("its arguments do not fit the command: " + fits.error().message);
+    return okStatus();
+}
+
+Result<model::Replayed> EditHistory::replay(const cmd::Registry& registry,
+                                            const model::Session& base,
+                                            const std::vector<model::Invocation>& steps,
+                                            std::uint64_t version) {
+    // Before any step runs, and before the open transaction is set aside.
+    SUPPLE_TRY(client_.replayAllowed());
+    struct Aside {
+        EditHistory& history;
+        std::unique_ptr<Open> open;
+        bool replaying;
+        ~Aside() {
+            history.open_ = std::move(open);
+            history.replaying_ = replaying;
+        }
+    } aside{*this, std::exchange(open_, nullptr), std::exchange(replaying_, true)};
+    open_.reset(new Open{0, model::EditTxn(base, version), {}, {}, {}});
+    const auto run = [&]() -> Result<model::Replayed> {
+        for (const model::Invocation& step : steps) {
+            const cmd::CommandInfo* info = registry.find(step.command);
+            if (!info)
+                return Error(
+                    "history.replay", "unknown command " + step.command + " in history", {},
+                    "use history undo or a branch predating the unsupported command, or open "
+                    "this history with an engine that provides that command");
+            SUPPLE_TRY(replayable(registry, step));
+            cmd::Context ctx = client_.makeContext({cmd::Origin::Type::Internal, "replay", ""});
+            ctx.provide<const cmd::Registry>(registry);
+            auto done = info->invoke(step.args, ctx);
+            if (!done) {
+                Error e = std::move(done).error();
+                e.message = step.command + ": " + e.message;
+                return e;
+            }
+        }
+        model::Replayed out;
+        out.changes = open_->txn.changes();
+        out.created = open_->txn.created();
+        auto session = open_->txn.commit(model::EditTxn::Source::Command);
+        if (!session) return std::move(session).error();
+        out.session = std::move(*session);
+        return out;
+    };
+    auto out = run();
+    if (!out) undoAll(*open_);
+    return out;
+}
+
+model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::string_view from,
+                                       std::string_view into) {
+    const bool current = store_->branch() == into;
+    // A fast-forward bypasses the replayer, so its head is checked here. Any other source need not
+    // be allowed for its replay to be (its playrate may be inherited from the fork and already
+    // reset on the target branch).
+    if (current)
+        if (const auto source = store_->head(from))
+            if (auto allowed = client_.headAllowed(*source); !allowed) {
+                const auto target = store_->headVersion(into);
+                if (reaches(*store_, source->version, target)) {
+                    model::MergeOutcome refused;
+                    refused.head = target;
+                    refused.conflicts.push_back(
+                        {model::Conflict::Kind::Invalid, 0, 0, {}, allowed.error().toString()});
+                    return refused;
+                }
+            }
+    std::vector<fs::path> created;
+    created_ = &created;
+    auto outcome = store_->merge(
+        from, into,
+        [&](const model::Session& base, const std::vector<model::Invocation>& steps,
+            std::uint64_t version) -> Result<model::Replayed> {
+            auto next = replay(registry, base, steps, version);
+            if (next && current) SUPPLE_TRY(client_.headAllowed(next->session));
+            return next;
+        },
+        [&](std::string_view command) -> const json::Value* {
+            const cmd::CommandInfo* info = registry.find(command);
+            return info ? &info->argsSchema : nullptr;
+        },
+        env_.clockMs(),
+        [&](const model::Version& source, const model::Session& replayed,
+            const std::map<model::Id, model::Id>& remap) {
+            return client_.replayFits(source, replayed, remap);
+        });
+    created_ = nullptr;
+    std::error_code ec;
+    if (!outcome.conflicts.empty())  // files, then the folders made for them, deepest first
+        for (auto it = created.rbegin(); it != created.rend(); ++it) fs::remove(*it, ec);
+    if (outcome.conflicts.empty() && !outcome.upToDate && current)
+        client_.headMoved(HeadMove::Edit);
+    return outcome;
+}
+}  // namespace supple::engine

@@ -316,7 +316,7 @@ void hearCapture(App& a, gui::CaptureControl& capture) {
         a.advancePlayback();
         a.app->tick();
         capture.service();
-        const auto c = a.app->launchCapture();
+        const auto c = a.app->captures().current();
         if (c && !c->capture.launches.empty() && c->capture.frames > 48000) return;
     }
     FAIL("the launched clip did not reach the capture");
@@ -362,7 +362,7 @@ TEST_CASE(
     if (!locked) {
         // Committed before the question, which is the usual one.
         CHECK(a.app->head().version == before + 1);
-        CHECK_FALSE(a.app->captureUncommitted());
+        CHECK_FALSE(a.app->captures().uncommitted());
         CHECK(text == "The project has unsaved changes.");
         REQUIRE(a.root->click("file.confirm.discard"));
         CHECK(quit);
@@ -385,7 +385,7 @@ TEST_CASE(
         CHECK(a.root->focused() == a.root->find("file.confirm.cancel"));
         REQUIRE(a.root->click("file.confirm.cancel"));
         CHECK_FALSE(quit);
-        CHECK(a.app->captureUncommitted());
+        CHECK(a.app->captures().uncommitted());
         // With unsaved changes too, Save / Don't save / Cancel, and the
         // take's line says Save keeps the project without it.
         a.exec("track.add", R"({"type":"channel","name":"Bass"})");
@@ -404,7 +404,7 @@ TEST_CASE(
         a.exec("item.set", R"({"item":")" + item + R"(","locked":false})");
         REQUIRE(a.actions->run("ui.quit"));
         a.root->frame(false);
-        CHECK_FALSE(a.app->captureUncommitted());
+        CHECK_FALSE(a.app->captures().uncommitted());
         CHECK(a.root->find("file.confirm.text")->valueText() == "The project has unsaved changes.");
         REQUIRE(a.root->click("file.confirm.discard"));
         CHECK(quit);
@@ -434,12 +434,12 @@ TEST_CASE("file actions: a take whose commit was undone is not counted by Quit")
     }
     REQUIRE_FALSE(capture.lit());  // quantized end, then commit
     a.exec("transport.stop", "{}");
-    REQUIRE_FALSE(a.app->captureUncommitted());  // committed by the toggle's end
+    REQUIRE_FALSE(a.app->captures().uncommitted());  // committed by the toggle's end
     a.exec("history.undo", "{}");
-    REQUIRE(a.app->launchCapture()->commit == engine::EngineApp::CaptureCommit::Undone);
+    REQUIRE(a.app->captures().current()->commit == engine::CaptureCommit::Undone);
     // Saved as undone: only the declined take could make Quit ask.
     files.saveAs(a.dir / "declined");
-    REQUIRE(a.app->launchCapture()->commit == engine::EngineApp::CaptureCommit::Undone);
+    REQUIRE(a.app->captures().current()->commit == engine::CaptureCommit::Undone);
     REQUIRE_FALSE(files.unsaved.dirty());
     const std::uint64_t undone = a.app->head().version;
     REQUIRE(a.actions->run("ui.quit"));

@@ -393,7 +393,7 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
         REQUIRE(app->instanceOf(fx));
         CHECK(app->instanceOf(fx)->editorOpen());
         CHECK(title().starts_with("Sorrel"));
-        REQUIRE(app->undo());
+        REQUIRE(app->history().undo());
         pump(200);
         REQUIRE(app->instanceOf(fx));
         CHECK(app->instanceOf(fx)->editorOpen());

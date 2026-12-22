@@ -862,7 +862,7 @@ TEST_CASE("safe-load: a capture an agent starts while the question is open is fi
     for (;;) {
         r.a.app->tick();
         capture.service();
-        const auto c = r.a.app->launchCapture();
+        const auto c = r.a.app->captures().current();
         if (c && !c->capture.launches.empty() && c->capture.frames > 48000) break;
         REQUIRE(std::chrono::steady_clock::now() - start < std::chrono::minutes(2));
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -874,7 +874,7 @@ TEST_CASE("safe-load: a capture an agent starts while the question is open is fi
     CHECK(r.name() == "Open now");
     CHECK_FALSE(capture.lit());
     CHECK(r.a.app->head().version == before + 1);
-    CHECK_FALSE(r.a.app->captureUncommitted());
+    CHECK_FALSE(r.a.app->captures().uncommitted());
     REQUIRE(r.a.root->find("file.confirm"));
     REQUIRE(r.a.root->click("file.confirm.discard"));
     r.a.root->frame(false);

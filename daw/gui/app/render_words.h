@@ -36,6 +36,6 @@ std::optional<std::string> refusalWords(const Error& refusal, const RenderWordin
 // A reason a performance render is not as heard; "" for `given` and
 // `from_launcher`, which only say that the source is not a capture. An unknown
 // one reads as its code in words.
-std::string notHeardWords(const std::string& reason, engine::EngineApp::CaptureEnd endedBy);
+std::string notHeardWords(const std::string& reason, engine::CaptureEnd endedBy);
 
 }  // namespace supple::gui

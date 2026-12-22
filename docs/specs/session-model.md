@@ -1010,7 +1010,7 @@ wraps each handler after selector resolution.
    a passing check sets `editValidated_` (cleared by any later draft mutation).
    `EditTxn::commit(Source)` defaults to `Source::Model` (running strip rules
    inside `checkStructure` as `model.invariant`), while `Source::Command`
-   (`EngineApp::commitTransaction`, `EngineApp::replay`) runs
+   (`EditHistory::commit`, `EditHistory::replay`) runs
    `validateStripRules` first so strip errors keep `track.strip_type` and
    `route.strip_type`. Commit refreshes views, checks `validateAudioWarp` and
    structural invariants, skips repeating numeric and group checks when
@@ -1025,8 +1025,12 @@ wraps each handler after selector resolution.
 - `diff(Session a, Session b) → [{op: add|remove|update, id, kind, fields:
   [{field, before, after}]}]` — object-level, deterministic order (kind
   order as in §1, then ID). Large arrays diff as summaries (`notes: 3 added,
-  1 changed`) with an optional detailed form. Used by `session.changed`
-  events, branch reviews and the undo history display.
+  1 changed`) with an optional detailed form. Used by branch reviews and
+  `branch.diff`.
+- Every move of the head (an edit, undo, redo, another branch, a merge into
+  the current one, another project) emits `session.changed` once, with
+  `{version, branch}` as they are then. It names no objects: a client reads
+  what it shows again.
 - `session.describe` returns a compact text overview of the whole session.
 
 The summary shows input, track and active take effects, identifies module and
@@ -1434,7 +1438,7 @@ and nothing else is kept (the file is then the document alone).
   someone else must not name a step that does more than edit the session.
   Every saved invocation must be a registered edit command of this program
   (`kind: edit`, not `batch`) whose arguments fit its schema
-  (`EngineApp::replayableFromFile`). Saves, renders, transport, jobs and
+  (`EditHistory::replayable`). Saves, renders, transport, jobs and
   every other action never run from a log. Replayed edits create files only
   in the media folder (`item.apply-fx` renders, `item.add` copies of
   imports), published under a free name and never through or over an
@@ -1992,8 +1996,7 @@ eviction; blob dedup.
 
 ### Follow-up contracts (2026-10-04)
 
-- Undo/redo reloads the active engine plan and emits `session.changed` as
-  `{version, branch}`, like an edit. Per-lineage ID high-water counters survive
+- Undo/redo reloads the active engine plan. Per-lineage ID high-water counters survive
   undo; adding after undo cannot reuse an ID. Independent branches may allocate
   overlapping IDs; merge remaps each creation before replaying the next command,
   including commands in the same batch, and a later merge of the same branch
@@ -2325,7 +2328,7 @@ replaced when one of the type is at its beat (the id stays). Nothing changes on 
 error, and a write that resolves to nothing records no step. History records the
 steps it resolved to, removes first and then the sets in beat order, as
 `chord.remove`, `key.remove`, `chord.set {at, symbol}` and `key.set {at, tonic,
-scale}`, never the text (`EngineApp::recordInvocation`; `invoked` skips
+scale}`, never the text (`EditHistory::record`; `invoked` skips
 `context.write` itself), so two branches that write different bars merge, and a
 replay on another branch makes the same points. Errors: `context.syntax`,
 `context.bar_order`, `context.bar_length`, `context.empty`, `context.too_long`,

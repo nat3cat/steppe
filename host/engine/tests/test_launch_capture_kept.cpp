@@ -64,11 +64,10 @@ TEST_CASE("an engine stop keeps the capture, running or ended, committable after
             CHECK(warning.find("2 launches") != std::string::npos);
             CHECK(warning.find("kept uncommitted") != std::string::npos);
             CHECK((warning.find("was running") != std::string::npos) == !endFirst);
-            const auto kept = p.app->launchCapture();
+            const auto kept = p.app->captures().current();
             REQUIRE(kept);
             CHECK(kept->kept);
-            CHECK(kept->endedBy ==
-                  (endFirst ? EngineApp::CaptureEnd::None : EngineApp::CaptureEnd::EngineStop));
+            CHECK(kept->endedBy == (endFirst ? CaptureEnd::None : CaptureEnd::EngineStop));
             // With the engine stopped, launch.state answers for it.
             json::Value state = p.run("launch.state", "{}");
             CHECK(state["capture_kept"].asBool());
@@ -80,7 +79,7 @@ TEST_CASE("an engine stop keeps the capture, running or ended, committable after
             auto got = json::Value::object({{"commit", p.run("launch.commit", "{}")}});
             CHECK(got == twin);
             // Committed: kept still, and the next stop names nothing.
-            CHECK_FALSE(p.app->captureUncommitted());
+            CHECK_FALSE(p.app->captures().uncommitted());
             if (!restart) live.emplace(p, kInCallback, kBlock, 48000);
             CHECK(warningsOf(p.run("engine.stop", "{}")).empty());
             live.reset();
@@ -106,9 +105,9 @@ TEST_CASE("a device restart and a device failure keep the capture") {
                 if (topic == "engine.restarting") announced = warningsOf(payload);
             INFO(announced);
             CHECK(announced.find("kept uncommitted") != std::string::npos);
-            REQUIRE(p.app->launchCapture());
-            CHECK(p.app->launchCapture()->endedBy ==
-                  (endFirst ? EngineApp::CaptureEnd::None : EngineApp::CaptureEnd::Device));
+            REQUIRE(p.app->captures().current());
+            CHECK(p.app->captures().current()->endedBy ==
+                  (endFirst ? CaptureEnd::None : CaptureEnd::Device));
             if (fails) {
                 // No reopen succeeds: the restart gives up, and says so.
                 for (std::uint64_t t : {1'000'250ull, 1'010'000ull, 1'031'000ull}) {
@@ -146,8 +145,8 @@ TEST_CASE("a kept capture at another device rate commits where it was heard") {
     p.app->tick();
     REQUIRE(p.app->engine() != nullptr);
     CHECK(p.app->engine()->config().sampleRate == 44100.0);
-    REQUIRE(p.app->launchCapture());
-    CHECK(p.app->launchCapture()->sampleRate == 48000.0);
+    REQUIRE(p.app->captures().current());
+    CHECK(p.app->captures().current()->sampleRate == 48000.0);
     json::Value commit = p.run("launch.commit", "{}");
     for (const char* key : {"from", "to", "tracks", "sections"})
         CHECK(commit[key] == twin["commit"][key]);
@@ -159,7 +158,7 @@ TEST_CASE("a newer capture replaces an uncommitted one only once it begins, and 
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 6);
     take(p, live, 150016, true);
-    const auto first = p.app->launchCapture();
+    const auto first = p.app->captures().current();
     REQUIRE(first);
     REQUIRE(p.run("transport.stop", "{}").isObject());
     live.until(151040);
@@ -170,7 +169,7 @@ TEST_CASE("a newer capture replaces an uncommitted one only once it begins, and 
     CHECK(said.find("2 launches") != std::string::npos);
     CHECK(said.find("version " + std::to_string(first->capture.version)) != std::string::npos);
     p.run("launch.capture", R"({"on": false})");  // never begun: the first is still there
-    auto still = p.app->launchCapture();
+    auto still = p.app->captures().current();
     REQUIRE(still);
     CHECK(still->capture.frames == first->capture.frames);
     CHECK(still->capture.launches.size() == 2);
@@ -178,7 +177,7 @@ TEST_CASE("a newer capture replaces an uncommitted one only once it begins, and 
     p.run("launch.capture", R"({"on": true})");
     REQUIRE(p.app->transport("play"));
     live.until(160128);
-    const auto newer = p.app->launchCapture();
+    const auto newer = p.app->captures().current();
     REQUIRE(newer);
     CHECK_FALSE(newer->kept);
     CHECK(newer->capture.on);
@@ -203,14 +202,14 @@ TEST_CASE("a recovery seek ends a running capture, which stays committable") {
     lateAttemptsForTests(*p.app->engine(), 0);
     live.until(160000);
     CHECK_FALSE(p.run("launch.state", "{}")["capturing"].asBool());  // the seek ended it
-    const auto ended = p.app->launchCapture();
+    const auto ended = p.app->captures().current();
     REQUIRE(ended);
     CHECK(ended->capture.launches.size() == 2);
     CHECK(ended->capture.frames > 0);
-    CHECK(p.app->captureUncommitted());
+    CHECK(p.app->captures().uncommitted());
     const json::Value commit = p.run("launch.commit", "{}");
     CHECK(commit.isObject());
-    CHECK_FALSE(p.app->captureUncommitted());
+    CHECK_FALSE(p.app->captures().uncommitted());
     CHECK(warningsOf(p.run("engine.stop", "{}")).empty());
 }
 
@@ -233,21 +232,21 @@ TEST_CASE("launch.state says both a capture armed and a kept one") {
     CHECK(state["capture_kept"].asBool());
     // The view carries what the replace warning says, as fields.
     {
-        const auto view = p.app->launchCapture();
+        const auto view = p.app->captures().current();
         REQUIRE(view);
         CHECK(view->kept);
         CHECK(view->replacedOnBegin);
-        CHECK(view->endedBy == EngineApp::CaptureEnd::None);  // ended before the stop
-        CHECK(view->commit == EngineApp::CaptureCommit::None);
+        CHECK(view->endedBy == CaptureEnd::None);  // ended before the stop
+        CHECK(view->commit == CaptureCommit::None);
         CHECK(view->capture.launches.size() == 2);
         CHECK(view->endBeat > view->startBeat);
         // What arming would replace is said once, by launch.capture.
         CHECK(warningsOf(armed).find("2 launches") != std::string::npos);
-        CHECK_FALSE(p.app->captureReplaceWarning());  // armed: nothing more to replace
+        CHECK_FALSE(p.app->captures().replaceWarning());  // armed: nothing more to replace
     }
     // A halt now keeps the old one, not the empty new one (round 168 S2).
     (void)p.run("engine.stop", "{}");
-    const auto kept = p.app->launchCapture();
+    const auto kept = p.app->captures().current();
     REQUIRE(kept);
     CHECK(kept->capture.launches.size() == 2);
     CHECK(kept->capture.frames > 0);
@@ -266,31 +265,31 @@ TEST_CASE("an undo of the commit makes a kept capture uncommitted again; a redo 
     // The pane tells a take never committed (a click commits it) from one
     // whose commit was undone (declined: a click arms a new capture).
     const auto commitState = [&] {
-        const auto view = p.app->launchCapture();
+        const auto view = p.app->captures().current();
         REQUIRE(view);
         CHECK(view->kept);
-        CHECK(view->endedBy == EngineApp::CaptureEnd::None);  // ended before the stop
+        CHECK(view->endedBy == CaptureEnd::None);  // ended before the stop
         return view->commit;
     };
-    CHECK(commitState() == EngineApp::CaptureCommit::None);
-    CHECK(p.app->captureUncommitted());
+    CHECK(commitState() == CaptureCommit::None);
+    CHECK(p.app->captures().uncommitted());
     (void)p.run("launch.commit", "{}");
-    CHECK(commitState() == EngineApp::CaptureCommit::Committed);
-    CHECK_FALSE(p.app->captureUncommitted());
-    CHECK_FALSE(p.app->captureKeptWarning());
+    CHECK(commitState() == CaptureCommit::Committed);
+    CHECK_FALSE(p.app->captures().uncommitted());
+    CHECK_FALSE(p.app->captures().keptWarning());
     p.run("history.undo", "{}");
-    CHECK(commitState() == EngineApp::CaptureCommit::Undone);
-    CHECK(p.app->captureUncommitted());
-    REQUIRE(p.app->captureKeptWarning());
-    CHECK(p.app->captureKeptWarning()->find("kept uncommitted") != std::string::npos);
+    CHECK(commitState() == CaptureCommit::Undone);
+    CHECK(p.app->captures().uncommitted());
+    REQUIRE(p.app->captures().keptWarning());
+    CHECK(p.app->captures().keptWarning()->find("kept uncommitted") != std::string::npos);
     p.run("history.redo", "{}");
-    CHECK(commitState() == EngineApp::CaptureCommit::Committed);
-    CHECK_FALSE(p.app->captureUncommitted());
+    CHECK(commitState() == CaptureCommit::Committed);
+    CHECK_FALSE(p.app->captures().uncommitted());
     // Undone, then an edit: the redo is gone, and so is the commit.
     p.run("history.undo", "{}");
     p.run("track.add", R"({"name": "After"})");
-    CHECK(commitState() == EngineApp::CaptureCommit::Undone);
-    CHECK(p.app->captureUncommitted());
+    CHECK(commitState() == CaptureCommit::Undone);
+    CHECK(p.app->captures().uncommitted());
     // So a new capture warns that it replaces it.
     live.emplace(p, kInCallback, kBlock, 48000 * 4);
     CHECK(warningsOf(p.run("launch.capture", R"({"on": true})")).find("this capture replaces") !=
@@ -311,12 +310,12 @@ TEST_CASE("a halt with a quantized end pending ends the capture where it was hea
     REQUIRE(ending["ends_at"].isNumber());
     CHECK(p.run("launch.state", "{}")["capturing"].asBool());
     (void)p.run("engine.stop", "{}");
-    const auto kept = p.app->launchCapture();
+    const auto kept = p.app->captures().current();
     REQUIRE(kept);
     CHECK_FALSE(kept->capture.on);
     CHECK(kept->capture.startSample + kept->capture.frames < 192000);
     CHECK(kept->capture.frames > 0);
-    CHECK(kept->endedBy == EngineApp::CaptureEnd::EngineStop);
+    CHECK(kept->endedBy == CaptureEnd::EngineStop);
 }
 
 TEST_CASE("a restart that gives up after a slow last attempt names the kept capture") {
@@ -351,8 +350,8 @@ void keptTake(Project& p) {
     (void)p.run("engine.stop", "{}");
 }
 
-EngineApp::CaptureCommit commitOf(Project& p) {
-    const auto view = p.app->launchCapture();
+CaptureCommit commitOf(Project& p) {
+    const auto view = p.app->captures().current();
     REQUIRE(view);
     return view->commit;
 }
@@ -367,15 +366,15 @@ TEST_CASE("a history squash after an undone commit leaves it undone") {
     p.run("project.set", R"({"history_budget_bytes": 1})");
     keptTake(p);
     (void)p.run("launch.commit", "{}");
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::Committed);
+    CHECK(commitOf(p) == CaptureCommit::Committed);
     p.run("history.undo", "{}");
     p.run("track.add", R"({"name": "E1"})");
     p.run("track.add", R"({"name": "E2"})");
     p.run("track.add", R"({"name": "E3"})");
     CHECK(p.run("history.list", "{}")["truncated"].asBool());
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::Undone);
-    CHECK(p.app->captureUncommitted());
-    CHECK(p.app->captureKeptWarning());
+    CHECK(commitOf(p) == CaptureCommit::Undone);
+    CHECK(p.app->captures().uncommitted());
+    CHECK(p.app->captures().keptWarning());
 }
 
 TEST_CASE("a commit merged into main from a branch counts as committed") {
@@ -385,19 +384,19 @@ TEST_CASE("a commit merged into main from a branch counts as committed") {
     keptTake(p);
     p.run("branch.create", R"({"name": "idea"})");
     (void)p.run("launch.commit", "{}");
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::Committed);
+    CHECK(commitOf(p) == CaptureCommit::Committed);
     // An edit after it on the branch: the merge's last step replays that,
     // so the merge finds the commit through its replays or second parent
     // (review round 168 recheck 2 S2).
     p.run("track.add", R"({"name": "On idea"})");
     p.run("branch.switch", R"({"name": "main"})");
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::Undone);  // main has not got it
+    CHECK(commitOf(p) == CaptureCommit::Undone);  // main has not got it
     p.run("track.add", R"({"name": "Main moved"})");
     json::Value merged = p.run("branch.merge", R"({"from": "idea"})");
     CHECK_FALSE(merged["fast_forward"].asBool());
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::Committed);
-    CHECK_FALSE(p.app->captureUncommitted());
-    CHECK_FALSE(p.app->captureKeptWarning());
+    CHECK(commitOf(p) == CaptureCommit::Committed);
+    CHECK_FALSE(p.app->captures().uncommitted());
+    CHECK_FALSE(p.app->captures().keptWarning());
 }
 
 TEST_CASE("a rolled-back launch.commit leaves the capture unmarked") {
@@ -424,12 +423,12 @@ TEST_CASE("a rolled-back launch.commit leaves the capture unmarked") {
          kOrigin});
     REQUIRE_FALSE(failed);
     CHECK(p.app->head().version == before);
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::None);
+    CHECK(commitOf(p) == CaptureCommit::None);
     auto args = json::Value::object({{"performance", performance}});
     (void)p.runArgs("launch.commit", args);
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::None);
-    CHECK(p.app->captureUncommitted());
-    CHECK(p.app->captureKeptWarning());
+    CHECK(commitOf(p) == CaptureCommit::None);
+    CHECK(p.app->captures().uncommitted());
+    CHECK(p.app->captures().keptWarning());
 }
 
 TEST_CASE("a commit stays committed while edits after it squash history") {
@@ -443,8 +442,8 @@ TEST_CASE("a commit stays committed while edits after it squash history") {
     p.run("track.add", R"({"name": "E2"})");
     p.run("track.add", R"({"name": "E3"})");
     CHECK(p.run("history.list", "{}")["truncated"].asBool());
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::Committed);
-    CHECK_FALSE(p.app->captureUncommitted());
+    CHECK(commitOf(p) == CaptureCommit::Committed);
+    CHECK_FALSE(p.app->captures().uncommitted());
 }
 
 TEST_CASE("a commit merged twice stays committed when only the last merged step is undone") {
@@ -462,17 +461,17 @@ TEST_CASE("a commit merged twice stays committed when only the last merged step 
     json::Value first = p.run("branch.merge", R"({"from": "a", "into": "c"})");
     CHECK_FALSE(first["fast_forward"].asBool());
     p.run("track.add", R"({"name": "On c"})");
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::Committed);
+    CHECK(commitOf(p) == CaptureCommit::Committed);
     p.run("branch.switch", R"({"name": "main"})");
     p.run("track.add", R"({"name": "Main 2"})");
     json::Value second = p.run("branch.merge", R"({"from": "c"})");
     CHECK_FALSE(second["fast_forward"].asBool());
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::Committed);
+    CHECK(commitOf(p) == CaptureCommit::Committed);
     p.run("history.undo", "{}");  // c's own edit, replayed last
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::Committed);
-    CHECK_FALSE(p.app->captureUncommitted());
+    CHECK(commitOf(p) == CaptureCommit::Committed);
+    CHECK_FALSE(p.app->captures().uncommitted());
     p.run("history.undo", "{}");  // the commit's replay too: undone
-    CHECK(commitOf(p) == EngineApp::CaptureCommit::Undone);
+    CHECK(commitOf(p) == CaptureCommit::Undone);
 }
 
 namespace {
@@ -514,14 +513,14 @@ json::Value commitResult(Project& p) {
 
 // launch.commit refused for the removed cl_1, the capture kept.
 void refusedForRemovedClip(Project& p) {
-    const auto before = p.app->launchCapture();
+    const auto before = p.app->captures().current();
     REQUIRE(before);
     auto r = p.bus->execute({"launch.commit", json::Value::object(), kOrigin});
     REQUIRE_FALSE(r);
     CHECK(r.error().code == "launch.commit");
     CHECK(r.error().path == "/args/performance/launches/0/clip");
     CHECK(r.error().message.find("cl_1") != std::string::npos);
-    const auto after = p.app->launchCapture();
+    const auto after = p.app->captures().current();
     REQUIRE(after);
     CHECK(after->capture.launches.size() == before->capture.launches.size());
 }
@@ -544,11 +543,11 @@ TEST_CASE("a clip removed after its capture keeps what it played, and commits on
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 4);
     heldTake(p, live, [] {});
-    const auto taken = p.app->launchCapture();
+    const auto taken = p.app->captures().current();
     REQUIRE(taken);
     REQUIRE(taken->capture.launches.size() == 1);  // cl_1, from frame 0
     p.run("clip.remove", R"({"clip": "cl_1"})");
-    const auto kept = p.app->launchCapture();
+    const auto kept = p.app->captures().current();
     REQUIRE(kept);
     CHECK(kept->capture.launches.size() == 1);
     refusedForRemovedClip(p);
@@ -567,7 +566,7 @@ TEST_CASE("a clip removed mid-capture is kept up to its return to the arrangemen
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 4);
     heldTake(p, live, [&] { p.run("clip.remove", R"({"clip": "cl_1"})"); });
-    const auto view = p.app->launchCapture();
+    const auto view = p.app->captures().current();
     REQUIRE(view);
     const auto& got = view->capture.launches;
     REQUIRE(got.size() == 2);
@@ -624,7 +623,7 @@ void launchNow(Project& p, const char* track, const char* clip, model::LaunchQua
 // The capture's launches as (action, clip, frame), for a failure's message
 // and comparison.
 std::string launchesOf(Project& p) {
-    const auto view = p.app->launchCapture();
+    const auto view = p.app->captures().current();
     REQUIRE(view);
     std::string out;
     for (const LaunchLogEntry& e : view->capture.launches)
@@ -711,7 +710,7 @@ TEST_CASE("a clip removed as its capture began returns where the executor took t
     p.run("launch.capture", R"({"on": true})");
     live.until(150016);
     p.run("launch.capture", R"({"on": false})");
-    const auto view = p.app->launchCapture();
+    const auto view = p.app->captures().current();
     REQUIRE(view);
     CHECK(view->capture.startSample == 782 * std::int64_t(kBlock));
     CHECK(view->capture.launches.empty());
@@ -739,12 +738,12 @@ TEST_CASE("under a master playrate a removed clip's return is where its plan han
     const std::int64_t handAt = EngineTestAccess::latestHandAt(*p.app->engine());
     CHECK(handAt > 1201 * std::int64_t(kBlock));  // later than an immediate launch's floor
     live.until(1400 * kBlock);
-    REQUIRE(p.app->launchCapture());  // drains the ack
+    REQUIRE(p.app->captures().current());  // drains the ack
     const auto returns = EngineTestAccess::launchReturns(*p.app->engine());
     REQUIRE(returns.size() == 1);
     CHECK(returns[0].runningFrame == handAt - 64);  // on tr_1's timeline
     p.run("launch.capture", R"({"on": false})");
-    const auto view = p.app->launchCapture();
+    const auto view = p.app->captures().current();
     REQUIRE(view);
     REQUIRE(view->capture.launches.size() == 2);
     CHECK(view->capture.launches[1].action == LaunchLogEntry::Action::Arrangement);
@@ -776,12 +775,12 @@ TEST_CASE("an ack drained late does not move a removed clip's return (round 172 
     late.songFrame -= kBlock;
     late.anchorSample -= kBlock;
     EngineTestAccess::drainedLate(*p.app->engine(), late);
-    REQUIRE(p.app->launchCapture());  // drains it, re-sorting the log
+    REQUIRE(p.app->captures().current());  // drains it, re-sorting the log
     live.until(1100 * kBlock);
     p.run("launch.capture", R"({"on": false})");
     const auto returns = EngineTestAccess::launchReturns(*p.app->engine());
     REQUIRE(returns.size() == 1);
-    const auto view = p.app->launchCapture();
+    const auto view = p.app->captures().current();
     REQUIRE(view);
     REQUIRE(view->capture.launches.size() == 2);
     CHECK(view->capture.launches[1].action == LaunchLogEntry::Action::Arrangement);
@@ -814,7 +813,7 @@ TEST_CASE("acks drained in and out of order sort the log by epoch and frame, tie
             e.songFrame = tag;
             EngineTestAccess::drainedLate(*p.app->engine(), e);
         }
-        REQUIRE(p.app->launchCapture());  // drains them
+        REQUIRE(p.app->captures().current());  // drains them
     };
     const auto tags = [&] {
         std::vector<std::int64_t> out;
@@ -850,7 +849,7 @@ TEST_CASE("a removed clip's return is logged where its executor adopted the plan
     p.run("clip.remove", R"({"clip": "cl_1"})");
     CHECK(EngineTestAccess::launchReturns(*p.app->engine()).empty());  // not adopted yet
     live.until(940 * kBlock);
-    REQUIRE(p.app->launchCapture());  // drains the acks
+    REQUIRE(p.app->captures().current());  // drains the acks
     const auto returns = EngineTestAccess::launchReturns(*p.app->engine());
     REQUIRE(returns.size() == 1);
     CHECK(returns[0].track == model::Id{model::Kind::Track, 1});
@@ -880,7 +879,7 @@ TEST_CASE("a lost return ack leaves the track on the arrangement and the capture
     live.backend.run(2);  // two cycles with no service (until() services)
     live.cycles += 2;
     CHECK(EngineTestAccess::loseReturnAcks(*p.app->engine()) == 1);
-    REQUIRE(p.app->launchCapture());  // the counter moved: the fallback
+    REQUIRE(p.app->captures().current());  // the counter moved: the fallback
     const auto returns = EngineTestAccess::launchReturns(*p.app->engine());
     REQUIRE(returns.size() == 1);
     CHECK(returns[0].runningFrame >= 940 * std::int64_t(kBlock));  // a bound, not the frame
@@ -919,7 +918,7 @@ TEST_CASE(
         p.run("launch.capture", R"({"on": true})");
         live.until(96000 + 48000);
         p.run("launch.capture", R"({"on": false})");
-        const auto view = p.app->launchCapture();
+        const auto view = p.app->captures().current();
         REQUIRE(view);
         INFO("launches:" << describe(view->capture.launches));
         REQUIRE(view->capture.launches.size() == 4);  // each track's arrangement, then its clip
@@ -927,8 +926,8 @@ TEST_CASE(
             CHECK(e.runningFrame == 0);
             CHECK(e.scene.has_value() == (e.action == LaunchLogEntry::Action::Clip));
         }
-        CHECK(p.app->captureUncommitted());
-        const auto line = p.app->captureReplaceWarning();
+        CHECK(p.app->captures().uncommitted());
+        const auto line = p.app->captures().replaceWarning();
         REQUIRE(line);
         CHECK(line->find("(2 launches,") != std::string::npos);
         json::Value done = p.run("launch.commit", "{}");
@@ -941,7 +940,7 @@ TEST_CASE(
         REQUIRE(launches);
         for (const json::Value& e : launches->asArray())
             CHECK((e.find("scene") == nullptr || e.find("action")->asString() == "clip"));
-        CHECK_FALSE(p.app->captureUncommitted());
+        CHECK_FALSE(p.app->captures().uncommitted());
         live.stop();
     }
 }
@@ -972,18 +971,18 @@ TEST_CASE("a capture holding only a return's crossfade holds no performance (rou
             if (launched) p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 4
             live.until(launched ? 288000 + 48000 : 192000 + 48000);
             p.run("launch.capture", R"({"on": false})");
-            const auto view = p.app->launchCapture();
+            const auto view = p.app->captures().current();
             REQUIRE(view);
             INFO("launches:" << describe(view->capture.launches));
             CHECK(view->capture.launches.size() == (launched ? 5u : 4u));
-            CHECK(p.app->captureUncommitted() == launched);
-            const auto line = p.app->captureReplaceWarning();
+            CHECK(p.app->captures().uncommitted() == launched);
+            const auto line = p.app->captures().replaceWarning();
             CHECK(line.has_value() == launched);
             if (line) CHECK(line->find("(1 launch,") != std::string::npos);
             json::Value done = p.run("launch.commit", "{}");
             CHECK(done["tracks"].size() == (launched ? 1u : 0u));
             CHECK(done["sections"].size() == 0);
-            CHECK_FALSE(p.app->captureUncommitted());
+            CHECK_FALSE(p.app->captures().uncommitted());
             live.stop();
         }
 }

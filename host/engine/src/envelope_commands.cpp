@@ -368,7 +368,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             if (!id) return std::move(id).error();
             std::vector<model::EnvPoint> points;
             for (const auto& p : a.points) points.push_back({p.pos, p.value});
-            engine.writeEnvelope(*id, a.after, a.through, points, false);
+            engine.automation().write(*id, a.after, a.through, points);
             return Empty{};
         };
         addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
@@ -451,7 +451,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             auto id = existing<model::Envelope>(s, a.env, "/env");
             if (!id) return std::move(id).error();
             // A saved step from before this rule still replays: its pass writes nothing.
-            if (a.mode && model::writes(*a.mode) && !app.replaying() &&
+            if (a.mode && model::writes(*a.mode) && !app.history().replaying() &&
                 !model::recordable(s, s.envelopes.find(*id)->target))
                 return Error("env.mode",
                              "moves are not recorded into the envelopes of takes, clip take FX "

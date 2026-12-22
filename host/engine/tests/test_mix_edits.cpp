@@ -549,15 +549,15 @@ TEST_CASE("automation a pass wrote on a branch reaches main through a replayed m
     // so a merge that replays the branch dropped them.
     WriteHost h("latch");
     h.run("transport.pause");
-    REQUIRE(h.app->versions().createBranch("agent/claude/ride", "main"));
-    REQUIRE(h.app->switchBranch("agent/claude/ride"));
+    REQUIRE(h.app->history().store().createBranch("agent/claude/ride", "main"));
+    REQUIRE(h.app->history().switchBranch("agent/claude/ride"));
     h.run("transport.play");
     h.backend.run(4);
     for (double db : {-3.0, -6.0, -9.0}) h.fader(db);
     h.run("transport.pause");  // "Automation written": held to the stop
     const auto written = h.app->head().envelopes.begin()->value->points;
     REQUIRE(written.size() > 2);
-    REQUIRE(h.app->switchBranch("main"));
+    REQUIRE(h.app->history().switchBranch("main"));
     h.run("track.add");  // main moves on: the merge replays the branch
     auto merged = h.run("branch.merge", R"({"from": "agent/claude/ride"})");
     CHECK_FALSE(merged["fast_forward"].asBool());
@@ -571,15 +571,15 @@ TEST_CASE("a merge while main plays replays a pass's writes without capturing ne
     // main's live position, and joined main's own write pass.
     WriteHost h("latch");
     h.run("transport.pause");
-    REQUIRE(h.app->versions().createBranch("agent/claude/ride", "main"));
-    REQUIRE(h.app->switchBranch("agent/claude/ride"));
+    REQUIRE(h.app->history().store().createBranch("agent/claude/ride", "main"));
+    REQUIRE(h.app->history().switchBranch("agent/claude/ride"));
     h.run("transport.play");
     h.backend.run(4);
     for (double db : {-3.0, -6.0, -9.0}) h.fader(db);
     h.run("transport.pause");
     const auto written = h.app->head().envelopes.begin()->value->points;
     REQUIRE(written.size() > 2);
-    REQUIRE(h.app->switchBranch("main"));
+    REQUIRE(h.app->history().switchBranch("main"));
     h.run("track.add");                            // main moves on: the merge replays the branch
     h.run("transport.seek", R"({"seconds": 4})");  // farther ahead than the pass
     h.run("transport.play");

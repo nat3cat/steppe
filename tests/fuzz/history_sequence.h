@@ -176,7 +176,7 @@ inline Status historySequence(engine::EngineApp& app, cmd::Dispatcher& bus,
         if (result && app.versions().branch() == priorBranch && app.versions().canUndo() &&
             command != "history.undo" && command != "history.redo") {
             const std::string after = model::serializeProject(app.head());
-            if (!app.versions().undo() || !app.versions().redo() ||
+            if (!app.history().undo() || !app.history().redo() ||
                 model::serializeProject(app.head()) != after)
                 return fail(i, "undo/redo changed " + command);
         }
@@ -184,21 +184,21 @@ inline Status historySequence(engine::EngineApp& app, cmd::Dispatcher& bus,
     const std::string selected = app.versions().branch();
     const std::string final = model::serializeProject(app.head());
     for (const auto& branch : app.versions().branches()) {
-        if (auto st = app.switchBranch(branch); !st) return st;
+        if (auto st = app.history().switchBranch(branch); !st) return st;
         const std::string tip = model::serializeProject(app.head());
         std::size_t undone = 0;
         while (app.versions().canUndo()) {
-            if (!app.versions().undo()) return fail(bytes.size(), "undo failed");
+            if (!app.history().undo()) return fail(bytes.size(), "undo failed");
             ++undone;
         }
         if (contentSnapshot(app.head()) != bases.at(branch))
             return fail(bytes.size(), "undo-all missed " + branch + " base");
         for (std::size_t n = 0; n < undone; ++n)
-            if (!app.versions().redo()) return fail(bytes.size(), "redo failed");
+            if (!app.history().redo()) return fail(bytes.size(), "redo failed");
         if (model::serializeProject(app.head()) != tip)
             return fail(bytes.size(), "redo-all changed " + branch);
     }
-    if (auto st = app.switchBranch(selected); !st) return st;
+    if (auto st = app.history().switchBranch(selected); !st) return st;
     if (auto st = app.save("history-fuzz.project"); !st) return st;
     if (auto st = app.open("history-fuzz.project"); !st) return st;
     if (model::serializeProject(app.head()) != final)

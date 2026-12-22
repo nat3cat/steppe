@@ -1342,7 +1342,7 @@ TEST_CASE(
                 CHECK(e.engine.launchesPending().empty());
                 CHECK(EngineTestAccess::slotsHeld(e.engine) == 0);
                 e.engine.stop();
-                REQUIRE(p.app->undo());  // cl_2 back for the next case
+                REQUIRE(p.app->history().undo());  // cl_2 back for the next case
             }
 }
 

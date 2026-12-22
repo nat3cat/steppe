@@ -296,8 +296,8 @@ references accept IDs or selectors (`{"name": "Bass"}`), resolved and logged
 as IDs. Validation reports every problem at once, each with a JSON Pointer
 path and a concrete fix.
 
-Events (`session.changed` with per-object change lists; rate-limited
-transport/meter/analysis topics) replace polling.
+Events (`session.changed` with the version and branch that are current now;
+rate-limited transport/meter/analysis topics) replace polling.
 
 ## 6. Plugins
 

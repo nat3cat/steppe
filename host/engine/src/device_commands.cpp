@@ -432,7 +432,7 @@ void registerDeviceCommands(cmd::Registry& registry) {
             a.stopEngine();
             EngineStopDone out;
             // The same line a client in-process reads (captureKeptWarning).
-            if (auto warning = a.captureKeptWarning())
+            if (auto warning = a.captures().keptWarning())
                 out.warnings = std::vector<std::string>{std::move(*warning)};
             return out;
         };

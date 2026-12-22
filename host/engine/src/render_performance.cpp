@@ -163,7 +163,7 @@ Result<PerformanceRequest> decodePerformance(const json::Value& v) {
 }
 
 std::optional<std::uint64_t> capturedVersion(EngineApp& app) {
-    const auto c = app.launchCapture();
+    const auto c = app.captures().current();
     if (!c || !c->capture.placed) return std::nullopt;
     return c->capture.version;
 }
@@ -173,7 +173,7 @@ Result<RenderPerformance> resolvePerformance(EngineApp& app, const PerformanceRe
     RenderPerformance out;
     switch (request.kind) {
         case PerformanceRequest::Kind::Captured: {
-            const auto c = app.launchCapture();
+            const auto c = app.captures().current();
             if (!c || !c->capture.placed || c->capture.frames <= 0)
                 return Error("launch.capture", "no performance has been captured", "/performance",
                              "launch.capture {on: true}, play and launch clips, then render");
@@ -191,7 +191,7 @@ Result<RenderPerformance> resolvePerformance(EngineApp& app, const PerformanceRe
             if (f.launchUnlogged) why.push_back("launch_unlogged");
             if (f.launchUnsettled) why.push_back("launch_unsettled");
             if (f.pluginFailed) why.push_back("plugin_failed");
-            if (c->endedBy != EngineApp::CaptureEnd::None) why.push_back("ended_by_engine");
+            if (c->endedBy != CaptureEnd::None) why.push_back("ended_by_engine");
             if (s.version != c->capture.version) why.push_back("other_version");
             out.capturedOn = c->capture.version;
             break;

@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Automation writing during playback (ADR-0061).
+#include "supple/engine/automation_writer.h"
+
 #include <algorithm>
-#include <string_view>
-#include <tuple>
-#include "app_internal.h"
-#include "rack_runtime.h"
-#include "supple/engine/app.h"
-#include "supple/model/env_shape.h"
+#include <utility>
+#include "supple/engine/realtime.h"
 
 namespace supple::engine {
 
-namespace fs = std::filesystem;
 using model::Id;
 
 namespace {
+
+// A touch envelope's hold ends this long after its last write: nothing
+// reports a strip control's release.
+constexpr std::uint64_t kTouchReleaseMs = 500;
 
 double envelopePosition(const model::Session& s, const model::Envelope& env, double seconds) {
     return env.timebase == model::Timebase::Time ? seconds : s.timeMap->beatAt(seconds);
@@ -52,23 +52,37 @@ double staticValue(const model::Session& s, const model::EnvTarget& t) {
 
 }  // namespace
 
-void EngineApp::beginAutomationPass(double seconds) {
-    autoWrite_.clear();
-    const model::Session s = view();
+AutomationWriter::AutomationWriter(const AppEnv& env, EditHistory& history)
+    : env_(env), history_(history) {
+    history.follow(*this);
+}
+
+bool AutomationWriter::playing() const { return engine_ && engine_->transport().playing; }
+
+void AutomationWriter::engineStopping() {
+    pass_.clear();
+    engine_ = nullptr;
+}
+
+std::function<void()> AutomationWriter::saved() {
+    return [this, pass = pass_] { pass_ = pass; };
+}
+
+void AutomationWriter::beginPass(double seconds) {
+    pass_.clear();
+    const model::Session s = history_.view();
     for (const auto& e : s.envelopes)
         if (e.value->active && e.value->mode == model::EnvMode::Write &&
             e.value->target.object.kind != model::Kind::Fx &&
             model::recordable(s, e.value->target)) {
-            AutoWrite w;
-            w.startSeconds = w.lastSeconds = seconds;
-            w.lastValue = staticValue(s, e.value->target);
-            autoWrite_[e.id] = w;
+            const double value = staticValue(s, e.value->target);
+            pass_[e.id] = {.startSeconds = seconds, .lastSeconds = seconds, .lastValue = value};
         }
 }
 
-bool EngineApp::writesAutomation(model::Id object, const std::string& param) const {
-    if (!engine_ || !txn_ || !engine_->transport().playing) return false;
-    const model::Session s = view();
+bool AutomationWriter::writes(Id object, const std::string& param) const {
+    if (!history_.open() || !playing()) return false;
+    const model::Session s = history_.view();
     if (!model::recordable(s, {object, param})) return false;
     for (const auto& e : s.envelopes)
         if (e.value->target.object == object && e.value->target.param == param && e.value->active &&
@@ -77,16 +91,15 @@ bool EngineApp::writesAutomation(model::Id object, const std::string& param) con
     return false;
 }
 
-void EngineApp::recordAutomation(model::Id object, const std::string& param, double value) {
+void AutomationWriter::record(Id object, const std::string& param, double value) {
     // A replayed step's writes come from its logged env.write.commit, not
     // from where the live transport is now (nor into the live pass).
-    if (replaying_ || !engine_ || !txn_ || !engine_->transport().playing) return;
-    recordAutomationAt(object, param, value, engine_->transport().seconds);
+    if (history_.replaying() || !history_.open() || !playing()) return;
+    recordAt(object, param, value, engine_->transport().seconds);
 }
 
-void EngineApp::recordAutomationAt(model::Id object, const std::string& param, double value,
-                                   double seconds) {
-    const model::Session s = view();
+void AutomationWriter::recordAt(Id object, const std::string& param, double value, double seconds) {
+    const model::Session s = history_.view();
     if (!model::recordable(s, {object, param})) return;
     std::optional<model::Id> envId;
     for (const auto& e : s.envelopes)
@@ -94,13 +107,13 @@ void EngineApp::recordAutomationAt(model::Id object, const std::string& param, d
             model::writes(e.value->mode))
             envId = e.id;
     if (!envId) return;
-    auto it = autoWrite_.find(*envId);
-    const bool first = it == autoWrite_.end() || !it->second.touched;
+    auto it = pass_.find(*envId);
+    const bool first = it == pass_.end() || !it->second.touched;
     // Keep capture times in seconds, even if the tempo changes during a pass.
     // A loop wrap restarts the erase window at the current write.
     const double fromSeconds =
         !first && it->second.lastSeconds < seconds ? it->second.lastSeconds : seconds;
-    const double startSeconds = it == autoWrite_.end() ? seconds : it->second.startSeconds;
+    const double startSeconds = it == pass_.end() ? seconds : it->second.startSeconds;
     {
         const model::Envelope& env = *s.envelopes.find(*envId);
         const double pos = envelopePosition(s, env, seconds);
@@ -114,31 +127,25 @@ void EngineApp::recordAutomationAt(model::Id object, const std::string& param, d
             points.push_back({envelopePosition(s, env, s.timeMap->secondsAt(beat - 1e-3)), before});
         points.push_back({pos, value});
         // The first write replaces only a point at its own position.
-        writeEnvelope(*envId, first ? pos - 1e-9 : from, pos + 1e-9, points, true);
+        writeStep(*envId, first ? pos - 1e-9 : from, pos + 1e-9, points);
     }
-    AutoWrite w;
-    w.startSeconds = startSeconds;
-    w.lastSeconds = seconds;
-    w.lastValue = value;
-    w.touched = true;
-    w.lastMs = serviceClockMs();
-    autoWrite_[*envId] = w;
+    pass_[*envId] = {startSeconds, seconds, value, true, env_.serviceMs()};
 }
 
-std::vector<model::EnvTarget> EngineApp::writeHolds() const {
+std::vector<model::EnvTarget> AutomationWriter::holds() const {
     std::vector<model::EnvTarget> holds;
     // Holds belong to a playing pass: a stopped engine holds nothing (a halt
     // also ends the pass that was playing).
-    if (!engine_ || !engine_->transport().playing) return holds;
-    const std::uint64_t now = serviceClockMs();
-    for (const auto& [id, w] : autoWrite_) {
-        const model::Envelope* env = head().envelopes.find(id);
+    if (!playing()) return holds;
+    const std::uint64_t now = env_.serviceMs();
+    for (const auto& [id, w] : pass_) {
+        const model::Envelope* env = history_.head().envelopes.find(id);
         if (!w.touched || !env || !env->active || !model::writes(env->mode)) continue;
         if (env->mode == model::EnvMode::Touch && now >= w.lastMs + kTouchReleaseMs) continue;
         const auto kind = env->target.object.kind;
         const std::string& param = env->target.param;
-        // A plug-in parameter's lane is held too (ADR-0061, amended
-        // 2026-11-20); the plug-in's own gesture holds it in the engine.
+        // A plug-in parameter is held too; the plug-in's own gesture also
+        // holds it in the engine.
         if ((kind == model::Kind::Track || kind == model::Kind::Route)
                 ? param == "volume" || param == "pan" ||
                       (kind == model::Kind::Track && (param == "width" || param == "pan_left" ||
@@ -149,15 +156,14 @@ std::vector<model::EnvTarget> EngineApp::writeHolds() const {
     return holds;
 }
 
-void EngineApp::updateWriteHolds() {
-    if (engine_ && engine_->setWriteHolds(writeHolds())) headChanged();
+bool AutomationWriter::updateHolds(bool compile) {
+    return engine_ && engine_->setWriteHolds(holds(), compile);
 }
 
-Status EngineApp::finishAutomationPass(double stopSeconds) {
-    std::map<model::Id, AutoWrite> pass;
-    pass.swap(autoWrite_);
-    const model::Session s = head();
-    std::vector<std::pair<model::Id, AutoWrite>> work;
+Status AutomationWriter::finishPass(double stopSeconds) {
+    const auto pass = std::exchange(pass_, {});
+    const model::Session s = history_.head();
+    std::vector<std::pair<Id, Written>> work;
     for (const auto& [id, w] : pass) {
         const model::Envelope* env = s.envelopes.find(id);
         if (!env || stopSeconds <= w.lastSeconds) continue;
@@ -165,8 +171,7 @@ Status EngineApp::finishAutomationPass(double stopSeconds) {
             work.emplace_back(id, w);
     }
     if (work.empty()) return {};
-    auto txnId =
-        beginTransaction({cmd::Origin::Type::Internal, "engine", ""}, "Automation written");
+    auto txnId = history_.begin({cmd::Origin::Type::Internal, "engine", ""}, "Automation written");
     if (!txnId) return std::move(txnId).error();
     for (const auto& [id, w] : work) {
         const model::Envelope& env = *s.envelopes.find(id);
@@ -176,26 +181,56 @@ Status EngineApp::finishAutomationPass(double stopSeconds) {
         std::vector<model::EnvPoint> points;
         if (!w.touched) points.push_back({start, w.lastValue});
         points.push_back({stop, w.lastValue});
-        writeEnvelope(id, from, stop + 1e-9, points, true);
+        writeStep(id, from, stop + 1e-9, points);
     }
-    return commitTransaction(*txnId);
+    return history_.commit(*txnId);
 }
 
-void EngineApp::writeEnvelope(model::Id env, double after, double through,
-                              const std::vector<model::EnvPoint>& points, bool log) {
-    txn().modify<model::Envelope>(env, [&](model::Envelope& e) {
+void AutomationWriter::write(Id env, double after, double through,
+                             const std::vector<model::EnvPoint>& points) {
+    history_.txn().modify<model::Envelope>(env, [&](model::Envelope& e) {
         std::erase_if(e.points,
                       [&](const model::EnvPoint& p) { return p.pos > after && p.pos <= through; });
         for (const auto& p : points) insertPoint(e.points, p.pos, p.value);
     });
-    if (!log) return;
+}
+
+void AutomationWriter::writeStep(Id env, double after, double through,
+                                 const std::vector<model::EnvPoint>& points) {
+    write(env, after, through, points);
     auto args = json::Value::object({{"env", env.str()}, {"after", after}, {"through", through}});
     json::Value list = json::Value::array();
     for (const auto& p : points) {
         list.push_back(json::Value::object({{"pos", p.pos}, {"value", p.value}}));
     }
     args["points"] = std::move(list);
-    record_.invocations.push_back({"env.write.commit", std::move(args)});
+    history_.record("env.write.commit", std::move(args));
+}
+
+void AutomationWriter::restartPass() {
+    if (playing())
+        beginPass(engine_->transport().seconds);
+    else
+        pass_.clear();
+}
+
+void AutomationWriter::releaseFx(const std::function<bool(Id fx)>& lost) {
+    std::erase_if(pass_, [&](const auto& entry) {
+        const auto* env = history_.head().envelopes.find(entry.first);
+        return env && env->target.object.kind == model::Kind::Fx && lost(env->target.object);
+    });
+}
+
+std::optional<std::uint64_t> AutomationWriter::nextRelease() const {
+    std::optional<std::uint64_t> next;
+    if (!engine_) return next;
+    const auto& held = engine_->writeHolds();
+    for (const auto& [id, w] : pass_)
+        if (const auto* env = history_.head().envelopes.find(id);
+            w.touched && env && env->mode == model::EnvMode::Touch &&
+            std::find(held.begin(), held.end(), env->target) != held.end())
+            next = std::min(next.value_or(UINT64_MAX), w.lastMs + kTouchReleaseMs);
+    return next;
 }
 
 }  // namespace supple::engine

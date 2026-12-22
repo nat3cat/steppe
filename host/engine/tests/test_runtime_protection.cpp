@@ -539,7 +539,7 @@ TEST_CASE("CPU latency releases on device recovery and failed initial load") {
     route.to.track = route.from.track;
     bad.routes = bad.routes.with({model::Kind::Route, 1}, bad.version,
                                  std::make_shared<const model::Route>(route));
-    REQUIRE(app->versions().commit(std::move(bad), {}, {}, {}));
+    REQUIRE(app->history().store().commit(std::move(bad), {}, {}, {}));
     CHECK_FALSE(app->startEngine(backend, {}, {.anticipative = false, .workers = 0}));
     CHECK(fake.opens == 2);  // no request acquired until initial plan loads
     CHECK_FALSE(app->engine());

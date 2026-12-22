@@ -57,7 +57,7 @@ std::string mediaOutside(const fs::path& folder, const std::string& setting,
 }
 }  // namespace
 
-Status EngineApp::replayMayWriteMedia() {
+Status EngineApp::mediaInsideProject() {
     // A project with no folder (a headless engine's unsaved one) keeps its
     // media in the engine's own <workdir>/media, which no file names. An
     // unsaved project with a session folder is held to that folder: its
@@ -94,8 +94,7 @@ Status EngineApp::replayMayWriteMedia() {
         for (auto it = made.rbegin(); it != made.rend(); ++it) fs::remove(*it, ec);
         return outside("is outside the project folder");
     }
-    if (mergeCreated_)  // a failed merge removes them (after its files)
-        mergeCreated_->insert(mergeCreated_->begin(), made.begin(), made.end());
+    for (const fs::path& folder : made) history_.noteCreated(folder);
     return okStatus();
 }
 
@@ -949,7 +948,7 @@ Status EngineApp::moveScratchMedia(const fs::path& dest, const std::function<Sta
     // What an earlier project's first save could not remove is not this project's, unless a
     // version of this project names it (media imported in place, say): that is copied.
     std::set<std::string> referenced;
-    versions_->forEachVersion([&](const model::Version& v) {
+    versions().forEachVersion([&](const model::Version& v) {
         for (const auto& e : v.session->media) {
             const fs::path named = e.value->path;
             referenced.insert(named.is_absolute() ? named.lexically_normal().generic_string()
@@ -1188,7 +1187,7 @@ std::vector<RecoverableInfo> EngineApp::recoverable(std::vector<RecordingWarning
     // Every file a version uses, resolved the way plans resolve media.
     std::set<fs::path> used;
     const fs::path projectDir = this->projectDir();
-    versions_->forEachVersion([&](const model::Version& v) {
+    versions().forEachVersion([&](const model::Version& v) {
         for (const auto& e : v.session->media) {
             const fs::path p = e.value->path;
             if (p.is_absolute()) {

@@ -154,7 +154,6 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
     auto id =
         beginTransaction({cmd::Origin::Type::Internal, "plugin", ""}, "Plug-in parameter edit");
     if (!id) return id.error();
-    const auto writing = autoWrite_;
     txn().put<model::FxInstance>(key.first, next);
     if (state)
         txn().putBlob(*next.state,
@@ -172,24 +171,23 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
             if (env.value->target.object == key.first &&
                 (env.value->target.param == paramKey ||
                  (!semantic && env.value->target.param == param->name)))
-                recordAutomationAt(key.first, env.value->target.param, physical, seconds);
+                automation_.recordAt(key.first, env.value->target.param, physical, seconds);
     }
     if (gesture.ended)
         for (const auto& env : before.envelopes)
             if (env.value->target.object == key.first && env.value->target.param == paramKey &&
                 env.value->mode == model::EnvMode::Touch)
-                autoWrite_.erase(env.id);
+                automation_.release(env.id);
     // Replay metadata only: consuming an output never executes a setter.
     auto args = json::Value::object({{"fx", key.first.str()}, {"values", json::Value::object()}});
     args["values"][paramKey] = semantic ? (*next.patch)["params"][paramKey] : json::Value(*value);
-    record_.invocations.push_back({"fx.param.set", std::move(args)});
+    history_.record("fx.param.set", std::move(args));
     if (semantic && next.patch)
         pool_->acknowledgeOutputPatch(key.first, *next.patch);
     else if (!semantic)
         pool_->acknowledgeOutputState(key.first, *next.state);
     auto committed = commitTransaction(*id);
     if (!committed) {
-        autoWrite_ = writing;
         if (fx->patch)
             pool_->acknowledgeOutputPatch(key.first, *fx->patch);
         else
@@ -227,7 +225,7 @@ void EngineApp::consumePluginOutputs() {
             if (!app.engine_) return;
             std::int64_t target = INT64_MAX;
             const auto epoch = app.engine_->meterClock().epoch;
-            if (!app.txn_)
+            if (!app.history_.open())
                 for (const auto& output : app.pendingOutputs_)
                     if (output.anticipative && !output.idle && output.epoch == epoch)
                         target = std::min(target, output.streamSample);
@@ -312,7 +310,7 @@ void EngineApp::consumePluginOutputs() {
     }
     // Do not nest a model transaction inside a caller's batch.
     outputOverflow_ = overflow;
-    if (txn_) return;
+    if (history_.open()) return;
     auto commit = [&](const OutputKey& key, const OutputGesture& gesture) {
         auto result = commitOutputGesture(key, gesture);
         if (!result) emit("engine.error", cmd::encodeError(result.error()));
@@ -333,10 +331,7 @@ void EngineApp::consumePluginOutputs() {
         };
         std::erase_if(pendingOutputs_, [&](const PluginOutput& o) { return dropped(o.fx); });
         std::erase_if(outputGestures_, [&](const auto& g) { return dropped(g.first.first); });
-        std::erase_if(autoWrite_, [&](const auto& entry) {
-            const auto* env = head().envelopes.find(entry.first);
-            return env && env->target.object.kind == model::Kind::Fx && dropped(env->target.object);
-        });
+        automation_.releaseFx(dropped);
         // Read current values rather than guessing missing events or points.
         const auto session = head();
         for (const auto& fx : session.fx) {

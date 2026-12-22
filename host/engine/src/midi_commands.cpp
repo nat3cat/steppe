@@ -267,7 +267,7 @@ Result<json::Value> describe(const model::Session& s, const Target& t, const Not
 // amounts and exact knob descriptors in one operation per selection.
 // Replaying an edit cannot consult a new player, a library or a Lua program.
 Status spellWords(EditArgs& edit, EngineApp& app, const model::Session& s, const Target& t) {
-    if (app.replaying())
+    if (app.history().replaying())
         return Error("midi.word", "the recorded word has no knob settings", "/ops",
                      "repeat this edit with the original instrument");
     const auto players = detail::turnPlayers(app, s, t.item, t.take);

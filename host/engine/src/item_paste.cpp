@@ -211,11 +211,11 @@ Result<ItemPasteResult> paste(const ItemPasteArgs& a, Context& ctx, bool receipt
     auto& txn = eng.txn();
     std::optional<Clipboard> clipboard;
     std::optional<model::Session> processing;
-    if (receipt && (!a.version || !eng.replaying())) return changed("clipboard record");
+    if (receipt && (!a.version || !eng.history().replaying())) return changed("clipboard record");
     if (a.version) {
         // Before the separate history step, a merge could have rewritten the
         // source key itself. It cannot safely be inferred from a legacy step.
-        if (eng.replaying() && !receipt)
+        if (eng.history().replaying() && !receipt)
             return Error("history.version", "this paste predates recorded clipboard bindings",
                          "/version", "copy the items into the destination branch again");
         const auto version = static_cast<std::uint64_t>(*a.version);
@@ -309,7 +309,7 @@ Result<ItemPasteResult> paste(const ItemPasteArgs& a, Context& ctx, bool receipt
         auto recorded = a;
         for (const auto& [id, use] : clipboard->bindings)
             recorded.bindings.push_back({id.str(), use});
-        eng.recordInvocation("item.paste.commit", pasteSchema(true).encode(recorded));
+        eng.history().record("item.paste.commit", pasteSchema(true).encode(recorded));
     }
     return out;
 }

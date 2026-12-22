@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+#include "supple/cmd/bus.h"
+#include "supple/engine/app_env.h"
+#include "supple/model/versions.h"
+
+namespace supple::engine {
+// How the head became another version.
+enum class HeadMove {
+    Edit,     // a transaction or a merge added to it
+    Jump,     // undo, redo or another branch
+    Project,  // another project
+};
+
+// The open project's versions and the transaction open on them. Everything that moves the head
+// goes through here, so everything that follows it is told once (Client::headMoved). Model thread.
+class EditHistory {
+  public:
+    // What the history asks of the app around it.
+    class Client {
+      public:
+        // What a replayed command runs in.
+        virtual cmd::Context makeContext(const cmd::Origin& origin) = 0;
+        // Refuses a session that cannot become the head now.
+        virtual Status headAllowed(const model::Session& next) const = 0;
+        // Before a replay, whose commands may write media. Names what it makes (noteCreated).
+        virtual Status replayAllowed() = 0;
+        // Refuses a merge whose replay leaves something of `source` without what it needs.
+        virtual Status replayFits(const model::Version& source, const model::Session& replayed,
+                                  const std::map<model::Id, model::Id>& remap) = 0;
+        virtual void headMoved(HeadMove move) = 0;
+
+      protected:
+        ~Client() = default;
+    };
+    // State outside the model that changes with an edit.
+    class Companion {
+      public:
+        // What puts the state back as it is now, for a transaction or an invocation that is undone.
+        virtual std::function<void()> saved() = 0;
+        // The transaction committed as `version`; 0: it changed nothing.
+        virtual void committed(std::uint64_t version) { (void)version; }
+
+      protected:
+        ~Companion() = default;
+    };
+
+    EditHistory(const AppEnv& env, Client& client) : env_(env), client_(client) {}
+    EditHistory(const EditHistory&) = delete;
+    EditHistory& operator=(const EditHistory&) = delete;
+    void follow(Companion& companion) { companions_.push_back(&companion); }
+
+    // Another project's versions. No transaction may be open.
+    void replace(model::VersionStore store);
+    bool empty() const { return !store_; }  // before the first project
+    const model::VersionStore& versions() const { return *store_; }
+    // For what moves no head: adding and deleting branches, media hashes.
+    model::VersionStore& store() { return *store_; }
+    const model::Session& head() const { return *store_->head(); }
+    model::Session view() const;  // the open transaction's preview, else the head
+
+    // --- the open transaction
+    bool open() const { return open_ != nullptr; }
+    model::EditTxn& txn();
+    Result<std::uint64_t> begin(const cmd::Origin& origin, std::string_view label);
+    // Records one version, or none when nothing changed. A failure undoes the transaction.
+    Status commit(std::uint64_t id);
+    void rollback(std::uint64_t id);
+    // Puts the open transaction back as it is now. Empty without one.
+    std::function<void()> savepoint();
+    // Adds a step to the record a merge replays. Ignored without a transaction, as is onRollback.
+    void record(std::string command, json::Value args);
+    // Work that undoes what a command did outside the model (a file it wrote): run, newest first,
+    // when the transaction is undone or an invocation savepoint restores to before it.
+    void onRollback(std::function<void()> undo);
+
+    // --- moving through history
+    Status undo();
+    Status redo();
+    Status switchBranch(std::string_view name);
+    model::MergeOutcome merge(const cmd::Registry& registry, std::string_view from,
+                              std::string_view into);
+
+    // --- replay
+    // Whether a saved step may run at all: it names an edit of the session, with arguments that
+    // fit it. A project file says what steps its branches replay, and may come from anyone.
+    static Status replayable(const cmd::Registry& registry, const model::Invocation& step);
+    // Runs recorded steps on `base` as `version`, in a transaction of its own.
+    Result<model::Replayed> replay(const cmd::Registry& registry, const model::Session& base,
+                                   const std::vector<model::Invocation>& steps,
+                                   std::uint64_t version);
+    // True while replay() runs steps: an edit that would otherwise write outside the project
+    // refuses instead.
+    bool replaying() const { return replaying_; }
+    // A file or folder a replayed edit is about to create. A merge that fails removes them, newest
+    // first.
+    void noteCreated(const std::filesystem::path& path) {
+        if (created_) created_->push_back(path);
+    }
+
+  private:
+    struct Open {
+        std::uint64_t id = 0;
+        model::EditTxn txn;
+        model::TxnRecord record;
+        std::vector<std::function<void()>> undo;        // onRollback's
+        std::vector<std::function<void()>> companions;  // their state as it opened
+    };
+    Result<std::uint64_t> commit(Open& open);
+    static void undoWork(Open& open, std::size_t keep);
+    static void undoAll(Open& open);
+
+    const AppEnv& env_;
+    Client& client_;
+    std::vector<Companion*> companions_;
+    std::unique_ptr<model::VersionStore> store_;
+    std::unique_ptr<Open> open_;
+    std::uint64_t lastId_ = 0;
+    bool replaying_ = false;
+    std::vector<std::filesystem::path>* created_ = nullptr;
+};
+}  // namespace supple::engine

@@ -51,9 +51,9 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
         if (!stopped) return stopped.error();
     }
     projectGeneration_.fetch_add(1, std::memory_order_acq_rel);
-    keptCapture_.reset();  // the old project's (the GUI asks first: captureUncommitted)
-    pendingCommit_.reset();
-    commitPins_.clear();  // leases in the old project's history
+    captures_.engineStopping(CaptureEnd::None);
+    captures_.clear();  // the GUI asked first about an uncommitted one
+    automation_.engineStopping();
     audition_.engineStopping();
     // A control still moving belongs to the old project's effects.
     learnCommits_.clear();
@@ -74,7 +74,8 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
         faultWatch_.clear();
         backend_ = nullptr;
     }
-    if (versions_ && projectPath_.empty()) clearScratch();
+    const bool first = history_.empty();
+    if (!first && projectPath_.empty()) clearScratch();
     loadedHead_.reset();
     media_ = MediaCache{};
     scratch_.clear();
@@ -86,7 +87,6 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     recordingJournalsPending_.clear();
     unpublishedCopies_.clear();
     endMasterRecording();
-    autoWrite_.clear();
     renders_.clear();
     // The project's copies of the user's modules (ADR-0062), or none.
     const fs::path moduleFolder = projectModuleDir(path);
@@ -125,7 +125,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
         clearScripts_ = scripts_->active();
         if (!clearScripts_) scripts_->clear();
     }
-    versions_ = std::make_unique<model::VersionStore>(std::move(store));
+    history_.replace(std::move(store));
     projectPath_ = std::move(path);
     openedFile_.reset();
     autosavedThrough_.reset();  // open() sets the file's
@@ -136,12 +136,15 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     recoveryKeep_.clear();
     autosaveMarked_ = !autosaveDir().empty();
     autosaveMs_ = serviceClockMs();
-    autosaveHeads_ = versions_->heads();
+    autosaveHeads_ = versions().heads();
     fileHeads_ = autosaveHeads_;
     const Status prepared = prepare ? prepare() : Status{};
     if (projectPath_.empty()) holdScratch();  // an unsaved project's folder is this run's
     if (running) SUPPLE_TRY(startEngine(*running, config, settings));
-    headChanged();
+    if (first)
+        headChanged();  // no one follows the events yet
+    else
+        headMoved(HeadMove::Project);
     return prepared;
 }
 
@@ -181,7 +184,7 @@ bool holds(const std::vector<fs::path>& files, const fs::path& file) {
 Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warnings,
                        bool history) {
     const fs::path path = resolve(where);
-    if (!txn_) commitLearned(true);  // a control just moved: its values in the file
+    if (!history_.open()) commitLearned(true);  // a control just moved: its values in the file
     // What running plug-ins hold now (a sampler's loaded files), as hosts
     // save it, whether or not they said it changed.
     std::vector<model::Id> running;
@@ -259,7 +262,7 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
         const fs::path media = path.parent_path() / head().project->mediaDir;
         if (fs::is_directory(media, ec)) SUPPLE_TRY(syncParentDirectories(media / "any"));
         auto written =
-            writeFileAtomic(path, model::serializeProjectFile(*versions_, history, through));
+            writeFileAtomic(path, model::serializeProjectFile(versions(), history, through));
         if (!written && written.error().code != "file.sync_published") return written;
         auto confirmed = written ? syncFile(path) : written;
         if (confirmed) confirmed = syncParentDirectories(path);
@@ -308,7 +311,7 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     if (const fs::path dir = projectModuleDir(path); !dir.empty()) {
         std::set<std::string> seen;
         std::vector<std::string> types;
-        versions_->forEachVersion([&](const model::Version& v) {
+        versions().forEachVersion([&](const model::Version& v) {
             for (const auto& e : v.session->modules)
                 if (seen.insert(e.value->type).second) types.push_back(e.value->type);
         });
@@ -346,7 +349,7 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     if (fromScratch && engine_) headChanged();  // plays the media from where they are now
     autosaveMarked_ = true;                     // the file itself is the newest copy
     autosaveMs_ = serviceClockMs();
-    autosaveHeads_ = versions_->heads();
+    autosaveHeads_ = versions().heads();
     fileHeads_ = autosaveHeads_;
     return okStatus();
 }
@@ -392,9 +395,9 @@ EngineApp::ProjectPlugins EngineApp::currentPlugins() const {
     ProjectPlugins report;
     report.catalogueEmpty = !catalogue_ || catalogue_->empty();
     std::vector<NamedHead> heads;
-    for (const auto& name : versions_->branches())
-        if (auto head = versions_->head(name)) heads.emplace_back(name, std::move(head));
-    report.plugins = gatherPlugins(heads, versions_->branch());
+    for (const auto& name : versions().branches())
+        if (auto head = versions().head(name)) heads.emplace_back(name, std::move(head));
+    report.plugins = gatherPlugins(heads, versions().branch());
     return report;
 }
 
@@ -722,119 +725,6 @@ Status EngineApp::openTemplate(const fs::path& where, std::vector<schema::Warnin
 
 // --- branches ----------------------------------------------------------------------------
 
-Status EngineApp::replayableFromFile(const cmd::Registry& registry,
-                                     const model::Invocation& invocation) {
-    auto refuse = [&](std::string why) {
-        return Error("history.command", invocation.command + ": " + why, "/command",
-                     "a branch may replay only edits of the session");
-    };
-    const cmd::CommandInfo* info = registry.find(invocation.command);
-    if (!info) return refuse("not a command of this program");
-    if (info->kind != cmd::Kind::Edit || invocation.command == "batch")
-        return refuse("not an edit of the session, so a saved step may not run it");
-    if (Status fits = info->validate(invocation.args); !fits)
-        return refuse("its arguments do not fit the command: " + fits.error().message);
-    return okStatus();
-}
-
-Result<model::Replayed> EngineApp::replay(const cmd::Registry& registry, const model::Session& base,
-                                          const std::vector<model::Invocation>& invocations,
-                                          std::uint64_t version) {
-    // Before any step runs, and before the live transaction is set aside: a
-    // replay writes files only inside the project's own folder (a file's
-    // media_dir may name any folder, or a link out).
-    SUPPLE_TRY(replayMayWriteMedia());
-    std::unique_ptr<model::EditTxn> saved = std::move(txn_);
-    model::TxnRecord savedRecord = std::move(record_);
-    txn_ = std::make_unique<model::EditTxn>(base, version);
-    const bool wasReplaying = std::exchange(replaying_, true);
-    auto restore = [&] {
-        txn_ = std::move(saved);
-        record_ = std::move(savedRecord);
-        replaying_ = wasReplaying;
-    };
-    for (std::size_t i = 0; i < invocations.size(); ++i) {
-        const model::Invocation& inv = invocations[i];
-        const cmd::CommandInfo* info = registry.find(inv.command);
-        if (!info) {
-            restore();
-            return Error("history.replay", "unknown command " + inv.command + " in history", {},
-                         "use history undo or a branch predating the unsupported command, or open "
-                         "this history with an engine that provides that command");
-        }
-        if (Status allowed = replayableFromFile(registry, inv); !allowed) {
-            restore();
-            return std::move(allowed).error();
-        }
-        cmd::Context ctx = makeContext({cmd::Origin::Type::Internal, "replay", ""});
-        ctx.provide<const cmd::Registry>(registry);
-        auto r = info->invoke(inv.args, ctx);
-        if (!r) {
-            Error e = std::move(r).error();
-            restore();
-            e.message = inv.command + ": " + e.message;
-            return e;
-        }
-    }
-    model::Replayed out;
-    out.changes = txn_->changes();
-    out.created = txn_->created();
-    auto s = txn_->commit(model::EditTxn::Source::Command);
-    restore();
-    if (!s) return std::move(s).error();
-    out.session = std::move(*s);
-    return out;
-}
-
-void EngineApp::restartAutomationPass() {
-    // Moving through history mid-pass (ADR-0061): the writes so far belong to
-    // the version left behind, so nothing they wrote stays held or gets a
-    // latch tail at stop; the pass starts again here.
-    if (engine_ && engine_->transport().playing)
-        beginAutomationPass(engine_->transport().seconds);
-    else
-        autoWrite_.clear();
-}
-
-Status EngineApp::undo() {
-    SUPPLE_TRY(versions_->undo());
-    if (engine_ && engine_->recording())
-        if (auto valid = model::validateRecordingPlayrate(head()); !valid) {
-            // Restore history before publishing any audio/model notification.
-            SUPPLE_TRY(versions_->redo());
-            return valid;
-        }
-    restartAutomationPass();
-    headChanged();
-    auto ev = json::Value::object({{"version", head().version}, {"branch", versions_->branch()}});
-    emit("session.changed", std::move(ev));
-    return {};
-}
-
-Status EngineApp::redo() {
-    SUPPLE_TRY(versions_->redo());
-    if (engine_ && engine_->recording())
-        if (auto valid = model::validateRecordingPlayrate(head()); !valid) {
-            SUPPLE_TRY(versions_->undo());
-            return valid;
-        }
-    restartAutomationPass();
-    headChanged();
-    auto ev = json::Value::object({{"version", head().version}, {"branch", versions_->branch()}});
-    emit("session.changed", std::move(ev));
-    return {};
-}
-
-Status EngineApp::switchBranch(std::string_view name) {
-    if (engine_ && engine_->recording())
-        if (const auto target = versions_->head(name))
-            SUPPLE_TRY(model::validateRecordingPlayrate(*target));
-    SUPPLE_TRY(versions_->switchBranch(name));
-    restartAutomationPass();
-    headChanged();
-    return okStatus();
-}
-
 namespace {
 // An envelope, a learn binding or a modulation can be added on one branch
 // while its destination changes instruments on another. Both definitions
@@ -961,62 +851,9 @@ Status checkConnections(EngineApp& app, const model::Version& source,
 }
 }  // namespace
 
-model::MergeOutcome EngineApp::mergeBranch(const cmd::Registry& registry, std::string_view from,
-                                           std::string_view into) {
-    const bool recordingTarget = engine_ && engine_->recording() && versions_->branch() == into;
-    // Fast-forwards bypass the replayer. Only preflight those: an unsafe
-    // source snapshot need not make a replay unsafe (its rate may be inherited
-    // from the fork and already reset on the recording branch).
-    if (recordingTarget)
-        if (const auto source = versions_->head(from)) {
-            bool fastForward = false;
-            std::vector<std::uint64_t> pending{source->version};
-            std::set<std::uint64_t> seen;
-            const auto target = versions_->headVersion(into);
-            while (!pending.empty() && !fastForward) {
-                const auto id = pending.back();
-                pending.pop_back();
-                if (!seen.insert(id).second) continue;
-                fastForward = id == target;
-                if (const auto* version = versions_->version(id))
-                    pending.insert(pending.end(), version->parents.begin(), version->parents.end());
-            }
-            if (auto valid = model::validateRecordingPlayrate(*source); fastForward && !valid) {
-                model::MergeOutcome refused;
-                refused.head = target;
-                refused.conflicts.push_back(
-                    {model::Conflict::Kind::Invalid, 0, 0, {}, valid.error().toString()});
-                return refused;
-            }
-        }
-    // Files and folders the replays create are removed if nothing is merged.
-    std::vector<fs::path> created;
-    std::error_code ec;
-    mergeCreated_ = &created;
-    auto outcome = versions_->merge(
-        from, into,
-        [&](const model::Session& base, const std::vector<model::Invocation>& inv,
-            std::uint64_t version) -> Result<model::Replayed> {
-            auto next = replay(registry, base, inv, version);
-            if (!next) return std::move(next).error();
-            if (recordingTarget) SUPPLE_TRY(model::validateRecordingPlayrate(next->session));
-            return next;
-        },
-        [&](std::string_view command) -> const json::Value* {
-            const cmd::CommandInfo* info = registry.find(command);
-            return info ? &info->argsSchema : nullptr;
-        },
-        clockMs(),
-        [&](const model::Version& source, const model::Session& replayed,
-            const std::map<Id, Id>& remap) {
-            return checkConnections(*this, source, replayed, remap);
-        });
-    mergeCreated_ = nullptr;
-    if (!outcome.conflicts.empty())  // files first, then the folders deepest first
-        for (auto it = created.rbegin(); it != created.rend(); ++it) fs::remove(*it, ec);
-    if (outcome.conflicts.empty() && !outcome.upToDate && versions_->branch() == into)
-        headChanged();
-    return outcome;
+Status EngineApp::replayFits(const model::Version& source, const model::Session& replayed,
+                             const std::map<Id, Id>& remap) {
+    return checkConnections(*this, source, replayed, remap);
 }
 
 }  // namespace supple::engine

@@ -11,7 +11,9 @@ namespace supple::engine {
 // What EngineApp lends the services it is made of. Each outlives them.
 struct AppEnv {
     const AppOptions& options;
-    std::function<std::uint64_t()> clockMs;  // the service clock, which tests can fix
+    // Tests can fix both.
+    std::function<std::uint64_t()> clockMs;    // the time of day, for what is saved
+    std::function<std::uint64_t()> serviceMs;  // steady, for deadlines
     // Has the model thread run EngineApp::tick() soon. Any thread but the audio thread.
     std::function<void()> wake;
     std::function<void(std::string_view topic, json::Value payload)> emit;

@@ -26,19 +26,8 @@ using model::Id;
 // Every project file the engine reads (opened, autosaves listed or
 // recovered) checks its saved steps with the same rule (ADR-0076).
 Status replayableStep(const model::Invocation& step) {
-    return EngineApp::replayableFromFile(engineCommands(), step);
+    return EditHistory::replayable(engineCommands(), step);
 }
-
-namespace {
-std::string originText(const cmd::Origin& o) {
-    static constexpr const char* kTypes[] = {"ui",   "lua",      "mcp",  "rpc",
-                                             "test", "internal", "agent"};
-    std::string s = kTypes[static_cast<int>(o.type)];
-    if (!o.client.empty()) s += ":" + o.client;
-    if (!o.agent.empty()) s += "/" + o.agent;
-    return s;
-}
-}  // namespace
 
 EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
     // The scripting runtime exists from the start (its commands are attached
@@ -88,15 +77,6 @@ Result<std::unique_ptr<EngineApp>> EngineApp::create(AppOptions options, model::
     SUPPLE_TRY(app->newProject(std::move(project)));
     app->pruneEmptySessions();
     return app;
-}
-
-const model::Session& EngineApp::head() const { return *versions_->head(); }
-
-model::Session EngineApp::view() const { return txn_ ? txn_->preview() : head(); }
-
-model::EditTxn& EngineApp::txn() {
-    assert(txn_ && "edit command outside a transaction");
-    return *txn_;
 }
 
 // --- rendering ----------------------------------------------------------------------------
@@ -247,12 +227,12 @@ void EngineApp::headChanged() {
                     if (const auto* in = pool_->find(e.id);
                         !in || in->processFault() == host::Instance::ProcessFault::None)
                         pool_->restart(e.id);
-    (void)engine_->setWriteHolds(writeHolds(), false);  // the load takes them
+    (void)automation_.updateHolds(false);  // the load takes them
     // An edit that a reload since the last tick found would never play (a
     // seek's, say) is reported first: a failure of this load would take it.
     noteUnplayedEdit();
     auto st = engine_->load(head(), projectDir());
-    if (st) loadedHead_ = versions_->head();
+    if (st) loadedHead_ = history_.versions().head();
     if (!st) {
         // This failure also ends an edit deferred before it: neither played.
         if (engine_->takeUnplayedEdit()) loadedHead_ = engine_->latestSession();
@@ -294,108 +274,41 @@ cmd::Context EngineApp::makeContext(const cmd::Origin& origin) {
 
 Result<std::uint64_t> EngineApp::beginTransaction(const cmd::Origin& origin,
                                                   std::string_view label) {
-    if (txn_)
-        return Error(
-            "history.nested", "a transaction is already open", {},
-            "commit or roll back the open transaction before beginning another transaction");
-    txn_ = std::make_unique<model::EditTxn>(head(), versions_->nextVersion());
-    autoWriteRollback_ = autoWrite_;
-    rollbackWork_.clear();
-    record_ = model::TxnRecord{std::string(label), originText(origin), {}, {}};
-    // Scoped by origin, so two clients' gestures never merge into one step.
-    if (!origin.gesture.empty()) record_.coalesceKey = record_.origin + "|" + origin.gesture;
-    return ++txnId_;
+    return history_.begin(origin, label);
 }
 
-Status EngineApp::commitTransaction(std::uint64_t id) {
-    if (!txn_ || id != txnId_)
-        return Error(
-            "history.transaction", "no such open transaction", {},
-            "use the id returned by beginTransaction while that transaction is still open");
-    // Automation has transient latch/write state as well as model points.
-    // Restore both on failure, including internal callers without a dispatcher.
-    struct WriterRollback {
-        std::map<model::Id, AutoWrite>& writer;
-        std::optional<std::map<model::Id, AutoWrite>> before;
-        bool committed = false;
-        ~WriterRollback() {
-            if (!committed && before) writer = std::move(*before);
-        }
-    } writing{autoWrite_, std::exchange(autoWriteRollback_, std::nullopt)};
-    // onRollback's work runs on any return before the commit, and is dropped after it.
-    struct WorkRollback {
-        std::vector<std::function<void()>> work;
-        bool committed = false;
-        ~WorkRollback() {
-            if (!committed) runRollback(work, 0);
-        }
-    } undoing{std::exchange(rollbackWork_, {})};
-    std::unique_ptr<model::EditTxn> t = std::move(txn_);
-    // launch.commit's mark counts only if this commits (review round 168
-    // re-check R3): any return before that drops it.
-    const auto commitMark = std::exchange(pendingCommit_, std::nullopt);
-    mainWake_.notify();  // resume work deferred by this transaction
-    auto changes = t->changes();
-    if (changes.empty() && !t->projectChanged() && t->created().empty()) {
-        writing.committed = undoing.committed = true;
-        return okStatus();  // nothing to record
-    }
-    auto created = t->created();
-    auto s = t->commit(model::EditTxn::Source::Command);
-    if (!s) return std::move(s).error();
-    if (engine_ && engine_->recording()) SUPPLE_TRY(model::validateRecordingPlayrate(*s));
-    auto v = versions_->commit(std::move(*s), std::move(record_), std::move(changes),
-                               std::move(created), clockMs());
-    if (!v) return std::move(v).error();
-    writing.committed = undoing.committed = true;
-    if (commitMark) applyCommitMark(*commitMark, *v);
-    auto ev = json::Value::object({{"version", *v}, {"branch", versions_->branch()}});
-    emit("session.changed", std::move(ev));
-    headChanged();
-    return okStatus();
-}
+Status EngineApp::commitTransaction(std::uint64_t id) { return history_.commit(id); }
 
 Status EngineApp::rollbackTransaction(std::uint64_t id) {
-    if (id == txnId_) {
-        txn_.reset();
-        pendingCommit_.reset();  // its launch.commit did not happen
-        if (autoWriteRollback_) autoWrite_ = std::move(*autoWriteRollback_);
-        autoWriteRollback_.reset();
-        runRollback(rollbackWork_, 0);
-        mainWake_.notify();
-    }
+    history_.rollback(id);
     return okStatus();
-}
-
-void EngineApp::onRollback(std::function<void()> undo) {
-    if (txn_ && undo) rollbackWork_.push_back(std::move(undo));
-}
-
-void EngineApp::runRollback(std::vector<std::function<void()>>& work, std::size_t keep) {
-    while (work.size() > keep) {
-        auto undo = std::move(work.back());
-        work.pop_back();
-        undo();
-    }
 }
 
 Result<std::function<Status()>> EngineApp::invocationSavepoint() {
-    if (!txn_) return std::function<Status()>{};
+    auto restore = history_.savepoint();
+    if (!restore) return std::function<Status()>{};
     auto scriptEvents = scripts_ ? scripts_->eventSavepoint() : std::function<void()>{};
-    return std::function<Status()>([this, saved = *txn_, count = record_.invocations.size(),
-                                    writing = autoWrite_, eventCount = events_.size(),
-                                    mark = pendingCommit_, undoCount = rollbackWork_.size(),
-                                    scriptEvents = std::move(scriptEvents)]() mutable {
-        *txn_ = std::move(saved);
-        // Invocations and events append. Keep all earlier JSON in place.
-        record_.invocations.resize(count);
-        pendingCommit_ = mark;                  // a launch.commit undone with its step
-        runRollback(rollbackWork_, undoCount);  // and what the step did outside the model
-        autoWrite_ = std::move(writing);
-        if (events_.size() > eventCount) events_.resize(eventCount);
+    return std::function<Status()>([this, restore = std::move(restore), events = events_.size(),
+                                    scriptEvents = std::move(scriptEvents)] {
+        restore();
+        if (events_.size() > events) events_.resize(events);
         if (scriptEvents) scriptEvents();
         return okStatus();
     });
+}
+
+// --- EditHistory::Client ----------------------------------------------------------------------
+
+Status EngineApp::headAllowed(const model::Session& next) const {
+    if (engine_ && engine_->recording()) return model::validateRecordingPlayrate(next);
+    return okStatus();
+}
+
+void EngineApp::headMoved(HeadMove move) {
+    if (move == HeadMove::Jump) automation_.restartPass();
+    emit("session.changed",
+         json::Value::object({{"version", head().version}, {"branch", versions().branch()}}));
+    headChanged();
 }
 
 void EngineApp::log(cmd::LogRecord record) {
@@ -438,16 +351,11 @@ std::uint64_t EngineApp::clockMs() const {
 }
 
 void EngineApp::invoked(std::string_view command, int, const json::Value& args, cmd::Kind kind) {
-    // These commands log the resolved steps themselves with recordInvocation().
+    // These commands record the steps they resolved to themselves.
     if (command == "context.write" ||
         (command == "item.paste" && args.find("version") && args.find("version")->isNumber()))
         return;
-    if (txn_ && kind == cmd::Kind::Edit)
-        record_.invocations.push_back({std::string(command), args});
-}
-
-void EngineApp::recordInvocation(std::string command, json::Value args) {
-    if (txn_) record_.invocations.push_back({std::move(command), std::move(args)});
+    if (kind == cmd::Kind::Edit) history_.record(std::string(command), args);
 }
 
 // The commands read view(); outside a transaction (the GUI's frames) that is
@@ -468,7 +376,7 @@ std::optional<Error> EngineApp::clipRefusal(const model::Session& s, model::Id c
 }
 
 std::optional<Error> EngineApp::launchRefusal(model::Id clip) const {
-    return txn_ ? clipRefusal(view(), clip) : clipRefusal(head(), clip);
+    return history_.open() ? clipRefusal(view(), clip) : clipRefusal(head(), clip);
 }
 
 EngineApp::LaunchRefusals EngineApp::launchRefusals() const {
@@ -498,7 +406,7 @@ EngineApp::LaunchRefusals EngineApp::launchRefusals() const {
                 }
         }
     };
-    if (txn_)
+    if (history_.open())
         all(view());
     else
         all(head());
@@ -531,7 +439,7 @@ std::optional<Error> EngineApp::sceneLaunchRefusal(model::Id scene) const {
             }
         return std::nullopt;
     };
-    return txn_ ? refusal(view()) : refusal(head());
+    return history_.open() ? refusal(view()) : refusal(head());
 }
 
 }  // namespace supple::engine

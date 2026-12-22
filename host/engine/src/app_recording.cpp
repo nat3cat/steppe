@@ -834,13 +834,11 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
         if (!placed) return std::move(placed).error();
         out.insert(out.end(), std::make_move_iterator(placed->begin()),
                    std::make_move_iterator(placed->end()));
-        record_.invocations.push_back(
-            {"record.commit", detail::recordCommitArgs(group, punch, media, stack)});
+        history_.record("record.commit", detail::recordCommitArgs(group, punch, media, stack));
         first = last;
     }
     if (takes.empty())
-        record_.invocations.push_back(
-            {"record.commit", detail::recordCommitArgs(takes, punch_, media, stack)});
+        history_.record("record.commit", detail::recordCommitArgs(takes, punch_, media, stack));
     rollback.armed = false;
     SUPPLE_TRY(commitTransaction(*txnId));
     // A pass's own warnings went out as record.warning events as it was placed. The commit's
@@ -890,7 +888,7 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
         const model::MediaSource expected = *head().media.find(source);
         pendingTake.sampleRate = expected.sampleRate;
         const auto generation = projectGeneration();
-        const auto branch = versions_->branch();
+        const auto branch = versions().branch();
         auto* dispatcher = commands_;
         const std::size_t chunk = options_.hashChunkBytes ? options_.hashChunkBytes : 65536;
         startJob([this, dispatcher, source, expected, take = std::move(pendingTake), reader,
@@ -996,7 +994,7 @@ Result<std::vector<RecordedInfo>> EngineApp::placeTakes(
                                           ? relative.generic_string()
                                           : r.file.string();
         if (!live && hash.empty())
-            versions_->forEachVersion([&](const model::Version& v) {
+            versions().forEachVersion([&](const model::Version& v) {
                 for (const auto& e : v.session->media)
                     if (hash.empty() && e.value->path == mediaPath) hash = e.value->hash;
             });
@@ -1151,7 +1149,7 @@ Result<std::vector<RecordedInfo>> EngineApp::placeTakes(
 void EngineApp::finalizeRecordingHash(Id source, model::MediaSource expected, RecordedTake take,
                                       std::string hash, std::string branch,
                                       std::uint64_t generation) {
-    const auto current = versions_->head(branch);
+    const auto current = versions().head(branch);
     if (!current || !current->media.find(source)) return;
     const fs::path base = projectDir().empty() ? options_.workdir : projectDir();
     const fs::path path = fs::path(expected.path).is_absolute()
@@ -1184,7 +1182,7 @@ void EngineApp::finalizeRecordingHash(Id source, model::MediaSource expected, Re
              branch = std::move(branch), generation, path,
              finalized = std::move(finalized)]() mutable -> Status {
                 if (projectGeneration() != generation) return {};
-                const auto latest = versions_->head(branch);
+                const auto latest = versions().head(branch);
                 if (!latest || !latest->media.find(source)) return {};
                 const fs::path folder = projectDir().empty() ? options_.workdir : projectDir();
                 const fs::path now = fs::path(expected.path).is_absolute()
@@ -1196,9 +1194,9 @@ void EngineApp::finalizeRecordingHash(Id source, model::MediaSource expected, Re
                     return {};
                 }
                 SUPPLE_TRY(finalized);
-                if (versions_->updateMediaHash(source, expected, hash, branch)) {
+                if (history_.store().updateMediaHash(source, expected, hash, branch)) {
                     auto event = json::Value::object(
-                        {{"version", versions_->headVersion(branch)}, {"branch", branch}});
+                        {{"version", versions().headVersion(branch)}, {"branch", branch}});
                     emit("session.changed", std::move(event));
                 }
                 return {};

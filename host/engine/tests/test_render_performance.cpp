@@ -1127,7 +1127,7 @@ TEST_CASE("a capture begun while playing inside a sounding note says began_in_no
                 p.run("item.remove", json::writeCompact(args));
             }
         live.until(48000 + 9600 + 1280 * 3);
-        const auto view = p.app->launchCapture();
+        const auto view = p.app->captures().current();
         REQUIRE(view);
         CHECK(view->capture.facts.beganInNote);
         CHECK(reasons(p) == Reasons{"began_mid_run", "began_in_note"});

@@ -54,7 +54,7 @@ void registerHistoryCommands(cmd::Registry& registry) {
                        undo ? "song" : "song_undone"}};
         c.run = [undo](const NoArgs&, Context& ctx) -> Result<HistoryResult> {
             EngineApp& app = engine::app(ctx);
-            SUPPLE_TRY(undo ? app.undo() : app.redo());
+            SUPPLE_TRY(undo ? app.history().undo() : app.history().redo());
             const model::Version* v =
                 app.versions().version(app.versions().headVersion(app.versions().branch()));
             return HistoryResult{static_cast<std::int64_t>(v->id), v->txn.label};
@@ -167,12 +167,12 @@ void registerHistoryCommands(cmd::Registry& registry) {
                 if (a.from)
                     return Error("branch.args", "give from or version, not both", "/version",
                                  "version starts the branch at a version of the current branch");
-                SUPPLE_TRY(
-                    app.versions().createBranchAt(a.name, static_cast<std::uint64_t>(*a.version)));
+                SUPPLE_TRY(app.history().store().createBranchAt(
+                    a.name, static_cast<std::uint64_t>(*a.version)));
             } else
-                SUPPLE_TRY(
-                    app.versions().createBranch(a.name, a.from.value_or(app.versions().branch())));
-            if (a.switchTo) SUPPLE_TRY(app.switchBranch(a.name));
+                SUPPLE_TRY(app.history().store().createBranch(
+                    a.name, a.from.value_or(app.versions().branch())));
+            if (a.switchTo) SUPPLE_TRY(app.history().switchBranch(a.name));
             return BranchName{a.name};
         };
         addChecked(registry, std::move(c));
@@ -188,7 +188,7 @@ void registerHistoryCommands(cmd::Registry& registry) {
             schema::object<BranchName>("branch_name").field("name", &BranchName::name).build();
         c.examples = {{"Back to main", j(R"({"name": "main"})"), j(R"({"name": "main"})"), "song"}};
         c.run = [](const BranchName& a, Context& ctx) -> Result<BranchName> {
-            SUPPLE_TRY(app(ctx).switchBranch(a.name));
+            SUPPLE_TRY(app(ctx).history().switchBranch(a.name));
             return BranchName{a.name};
         };
         addChecked(registry, std::move(c));
@@ -271,7 +271,7 @@ void registerHistoryCommands(cmd::Registry& registry) {
         c.run = [](const BranchMergeArgs& a, Context& ctx) -> Result<BranchMergeResult> {
             EngineApp& app = engine::app(ctx);
             const std::string into = a.into.value_or("main");
-            auto out = app.mergeBranch(ctx.service<const cmd::Registry>(), a.from, into);
+            auto out = app.history().merge(ctx.service<const cmd::Registry>(), a.from, into);
             if (!out.conflicts.empty()) {
                 Error e("branch.conflict", std::to_string(out.conflicts.size()) +
                                                " conflict(s) merging " + a.from + " into " + into +
@@ -304,7 +304,7 @@ void registerHistoryCommands(cmd::Registry& registry) {
                      .build();
         c.examples = {{"Delete", j(R"({"name": "agent/claude/darker"})"), j("{}"), "branch_ahead"}};
         c.run = [](const BranchName& a, Context& ctx) -> Result<Empty> {
-            SUPPLE_TRY(app(ctx).versions().deleteBranch(a.name));
+            SUPPLE_TRY(app(ctx).history().store().deleteBranch(a.name));
             return Empty{};
         };
         addChecked(registry, std::move(c));

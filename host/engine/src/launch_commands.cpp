@@ -429,8 +429,8 @@ void registerLaunchCommands(cmd::Registry& registry) {
             EngineApp& app = engine::app(ctx);
             // Both at once (review round 168 F2): the engine's own capture,
             // armed or running, and a kept one beside it.
-            const bool kept = app.captureKept();
-            const auto capture = app.launchCapture();
+            const bool kept = app.captures().kept();
+            const auto capture = app.captures().current();
             auto engine = runningEngine(app);
             if (!engine && !kept) return std::move(engine).error();
             LaunchStateResult out;
@@ -523,8 +523,8 @@ void registerLaunchCommands(cmd::Registry& registry) {
                 // A capture is a buffer until committed: a newer one replaces
                 // it once it begins, said here (captureReplaceWarning, as a
                 // client in-process reads it); the app keeps it until then.
-                replaced = app.captureReplaceWarning();
-                app.keepEngineCapture();
+                replaced = app.captures().replaceWarning();
+                app.captures().keepRunning();
             }
             SUPPLE_TRY((*engine)->captureLaunches(a.on, a.on ? std::nullopt : a.quantize));
             CaptureDone out = captureDone(app, **engine);
@@ -645,7 +645,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
             EngineApp& app = engine::app(ctx);
             // The engine's capture, or the one kept across an engine stop or
             // a newer capture not yet begun (EngineApp::launchCapture).
-            auto capture = app.launchCapture();
+            auto capture = app.captures().current();
             if (capture && !capture->kept && capture->capture.on) {
                 if (capture->capture.endsBeat)
                     return Error("launch.capture.ending",
@@ -656,7 +656,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
                                  "commit once launch.state says capturing is false, or "
                                  "launch.capture {on: false} to end it now");
                 (void)app.engine()->captureLaunches(false);
-                capture = app.launchCapture();
+                capture = app.captures().current();
             }
             if (!capture || capture->capture.frames <= 0)
                 return Error("launch.capture", "no performance has been captured", "",
@@ -679,13 +679,13 @@ void registerLaunchCommands(cmd::Registry& registry) {
                 s.project->playrate.preservePitch &&
                 (s.project->playrate.rate != 1 || model::activePlayrateEnvelope(s).has_value());
             if (a.fromCapture)
-                if (const auto kept = app.launchCapture())
+                if (const auto kept = app.captures().current())
                     stretched = kept->capture.facts.stretched;
             auto done = commitPerformance(ctx, *a.performance, a.pooled, stretched);
             // Committed in this transaction's version: an undo of it makes
             // the capture uncommitted again (review round 168 F4).
             if (done && a.fromCapture)
-                engine::app(ctx).markCaptureCommitted(engine::app(ctx).txn().version());
+                engine::app(ctx).captures().markCommitted(engine::app(ctx).txn().version());
             // The item commands it ran recorded their own resolved arguments
             // (item.split); history records this command's.
             ctx.setResolvedArgs(commitArgsSchema().encode(a));

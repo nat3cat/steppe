@@ -649,7 +649,7 @@ void registerRackLinks(cmd::Registry& registry) {
             if (!r) return r.error();
             // A branch replay restores the recorded output. Its ids may have been
             // remapped, so the original render-time state hash cannot match.
-            if (!e.replaying() && r->stateHash != a.expect) return stale();
+            if (!e.history().replaying() && r->stateHash != a.expect) return stale();
             const bool audio = a.link.kind == "audio";
             if (audio != (r->link->kind == "audio") || audio != a.media.has_value() ||
                 audio == a.source.has_value() || a.link.kind != r->link->kind)
@@ -748,7 +748,7 @@ void registerRackLinks(cmd::Registry& registry) {
                        "song_with_rack_link"}};
         c.run = [](const RefreshArgs& a, Context& ctx) -> Result<Value> {
             EngineApp& e = ctx.service<EngineApp>();
-            if (a.async && e.inTransaction())
+            if (a.async && e.history().open())
                 return Error("batch.not_transactional",
                              "async refresh cannot start inside a transaction", "/async",
                              "run rack.capture.refresh with async:true outside the batch");

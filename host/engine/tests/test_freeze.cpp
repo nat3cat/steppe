@@ -394,7 +394,7 @@ TEST_CASE("freeze: cancellation and a branch switch cannot publish a finished jo
         if (cancel)
             REQUIRE(f.bus->jobs().cancel(job["job"].asString()));
         else {
-            REQUIRE(f.app->switchBranch("other"));
+            REQUIRE(f.app->history().switchBranch("other"));
         }
         f.bus->flushJobEvents();
         CHECK_FALSE(f.app->head().tracks.find(track)->freeze);

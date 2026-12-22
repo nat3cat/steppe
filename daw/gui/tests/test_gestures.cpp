@@ -2590,7 +2590,7 @@ TEST_CASE("the Item menu inserts a stretch marker at the cursor and skips MIDI")
             ui::menuItems(*f.root->find("item.menu"))[menuIndex(f, "Add stretch marker at cursor")]
                 .enabled);
         f.root->closePopups();
-        REQUIRE(f.app->undo());
+        REQUIRE(f.app->history().undo());
         f.sync();
     }
     f.view->setPlayhead(span.endSec + 1);
@@ -3511,7 +3511,7 @@ TEST_CASE("clipboard keeps a discarded redo version available until replaced") {
     f.sync();
     CHECK(f.item(g.selection()[0]).position == 200);
     g.copySelection();
-    f.app->versions().collectUnused();
+    f.app->history().store().collectUnused();
     CHECK_FALSE(f.app->versions().version(copiedVersion));
     CHECK(weak.expired());
 }

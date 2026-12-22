@@ -3293,7 +3293,7 @@ to be written. The body scrolls, keeping the bottom actions in reach.
     Arrangement is what is lit (the choice comes back with Master mix or
     Stems). File > Mix always plays the arrangement.
     - **Last capture** renders `performance: "captured"`, the capture
-      `EngineApp::launchCapture()` returns (also after an engine stop), on
+      `LaunchCaptures::current()` returns (also after an engine stop), on
       the version it played on: the Version dropdown gives way to "As
       played (vN)", and no `version` is sent. It is off while there is no
       capture with running time (hint "No capture") or the capture ran at
@@ -4417,7 +4417,7 @@ same heights, scroll and colours.
 - **A take the engine ended is committed** (ADR-0097, a capture kept).
   When an engine stop (Stop audio, Restart audio, a device choice) or a
   device restart ends a capture the Capture toggle armed or is ending, the
-  app keeps the take (`EngineApp::launchCapture`), and the pane's next pass
+  app keeps the take (`LaunchCaptures::current`), and the pane's next pass
   commits it, one undo step, also while no engine runs. A capture another
   caller armed (an agent's `launch.capture`) is not committed at a stop, as
   at a transport stop: its take stays kept, shown by the outline dot below;

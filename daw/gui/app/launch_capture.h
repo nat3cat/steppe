@@ -102,7 +102,7 @@ class CaptureControl {
     // committed, a refusal kept and sent to onError.
     void settle();
     // "bars 3–18, 2 launches", on the current time map.
-    std::string takeWords(const engine::EngineApp::CaptureView& v);
+    std::string takeWords(const engine::CaptureView& v);
     // A commit's refusal in the pane's words, from its code and path and
     // the model (never its message or hint): "the item at bar 1 on Drums is
     // locked". Empty for a cause it does not know.

@@ -242,11 +242,10 @@ std::optional<std::string> refusalWords(const Error& refusal, const RenderWordin
     return speak(kRender, refusal.code, path, about);
 }
 
-std::string notHeardWords(const std::string& reason, engine::EngineApp::CaptureEnd endedBy) {
+std::string notHeardWords(const std::string& reason, engine::CaptureEnd endedBy) {
     if (reason == "ended_by_engine")
-        return endedBy == engine::EngineApp::CaptureEnd::Device
-                   ? "the audio device restarted during it"
-                   : "the engine stopped during it";
+        return endedBy == engine::CaptureEnd::Device ? "the audio device restarted during it"
+                                                     : "the engine stopped during it";
     for (const Reason& known : kReasons)
         if (reason == known.code) return std::string(known.words);
     std::string words = reason;

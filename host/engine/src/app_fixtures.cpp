@@ -328,7 +328,7 @@ struct Gain : Effect {
     }
     if (fixture == "song_undone") {
         run("track.set", R"({"track": "tr_1", "volume_db": -3})");
-        (void)versions_->undo();
+        (void)history_.undo();
         return;
     }
     run("item.add",

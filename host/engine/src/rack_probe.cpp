@@ -850,7 +850,7 @@ Status publishSignal(Signal& signal, const std::filesystem::path& mediaDir) {
 void keepSignal(EngineApp& e, const std::shared_ptr<SignalFile>& file) {
     file->kept = true;
     // Joined an outer batch or script: the file goes if that does not commit.
-    if (e.inTransaction()) e.onRollback([file] { file->drop(); });
+    if (e.history().open()) e.history().onRollback([file] { file->drop(); });
 }
 
 Status checkSignalMedia(EngineApp& e, const model::Session& s, const model::MediaSource& media,
@@ -1182,7 +1182,7 @@ void registerRackCapture(cmd::Registry& registry) {
                    "song_with_rack_preset"}};
     c.run = [](const CaptureArgs& a, Context& ctx) -> Result<json::Value> {
         EngineApp& e = ctx.service<EngineApp>();
-        if (a.async && e.inTransaction())
+        if (a.async && e.history().open())
             return Error(
                 "batch.not_transactional", "async capture cannot start inside a transaction",
                 "/async",

@@ -443,9 +443,9 @@ void registerRouteCommands(cmd::Registry& registry) {
             if (!r) return std::move(r).error();
             app(ctx).txn().put<model::Route>(*id, std::move(*r));
             // Touch/latch/write envelopes record the change while playing.
-            if (a.volumeDb) app(ctx).recordAutomation(*id, "volume", *a.volumeDb);
-            if (a.pan && a.pan->percent) app(ctx).recordAutomation(*id, "pan", *a.pan->percent);
-            if (a.mute) app(ctx).recordAutomation(*id, "mute", *a.mute ? 1.0 : 0.0);
+            if (a.volumeDb) app(ctx).automation().record(*id, "volume", *a.volumeDb);
+            if (a.pan && a.pan->percent) app(ctx).automation().record(*id, "pan", *a.pan->percent);
+            if (a.mute) app(ctx).automation().record(*id, "mute", *a.mute ? 1.0 : 0.0);
             return Empty{};
         };
         addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});

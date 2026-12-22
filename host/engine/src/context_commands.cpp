@@ -640,7 +640,7 @@ void registerContextCommands(cmd::Registry& registry) {
             for (const auto& [beat, type] : removes) {
                 SUPPLE_TRY(removePoint(s, engine.txn(), type, beat));
                 auto args = json::Value::object({{"at", beat}});
-                engine.recordInvocation(type == ContextType::Key ? "key.remove" : "chord.remove",
+                engine.history().record(type == ContextType::Key ? "key.remove" : "chord.remove",
                                         std::move(args));
                 ++out.removed;
             }
@@ -655,14 +655,14 @@ void registerContextCommands(cmd::Registry& registry) {
                     set.tonic = p.tonic;
                     set.scale = p.scale;
                     SUPPLE_TRY(keySet(s, engine.txn(), set));
-                    engine.recordInvocation("key.set", std::move(args));
+                    engine.history().record("key.set", std::move(args));
                 } else {
                     args["symbol"] = p.symbol;
                     ChordSetArgs set;
                     set.at = p.beat;
                     set.symbol = p.symbol;
                     SUPPLE_TRY(chordSet(s, engine.txn(), set));
-                    engine.recordInvocation("chord.set", std::move(args));
+                    engine.history().record("chord.set", std::move(args));
                 }
                 step.replace ? ++out.replaced : ++out.added;
             }

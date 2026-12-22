@@ -1217,8 +1217,8 @@ the same.*
   launches while it is open. An internal offline replay applies a log at
   its logged running frames; the tests use it.
 - **A capture is kept (ADR-0097, revision 2026-11-24).** The engine holds
-  the capture it runs; `EngineApp` keeps the last one (`keptCapture_`,
-  `EngineApp::launchCapture`) across what destroys the engine: an engine
+  the capture it runs; `LaunchCaptures` keeps the last one
+  (`current()`) across what destroys the engine: an engine
   stop (`stopEngine`), an unrequested device restart and a device failure
   the restart gives up on (both `beginRestart` → `haltEngine`). A capture
   running then is ended at the heard position first, as
@@ -3148,7 +3148,7 @@ in, it is as heard and lists only what was heard (round 201).
 
 **The selector.** `render.mix`, `render.stems`, `render.dry-run` and
 `render.queue.add` take an optional `performance`, one of:
-- `"captured"`: the capture `EngineApp::launchCapture()` returns (the
+- `"captured"`: the capture `LaunchCaptures::current()` returns (the
   engine's own once it has heard a frame, else the one kept across an
   engine stop, a device restart or failure, or beside a newer capture not
   yet begun). A running capture renders its frames so far.
@@ -3292,7 +3292,7 @@ tracks' entries may be stale; §1.4.2) and `capture_version`
 `capture_ends` and `capture_kept`, whenever there is a capture, and with
 the engine stopped for a kept one; `launch.capture`'s result gains
 `version` when it ends or reports a capture. In-process,
-`EngineApp::launchCapture()`'s `CaptureView` (§1.4.2) gives the span,
+`LaunchCaptures::current()`'s `CaptureView` (§1.4.2) gives the span,
 version, rate, `kept`, `endedBy` and `commit` that a dialog shows before
 asking a dry run for as_heard.
 

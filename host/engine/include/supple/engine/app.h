@@ -37,7 +37,10 @@
 #include "supple/engine/app_env.h"
 #include "supple/engine/app_options.h"
 #include "supple/engine/audition_player.h"
+#include "supple/engine/automation_writer.h"
+#include "supple/engine/edit_history.h"
 #include "supple/engine/known_hashes.h"
+#include "supple/engine/launch_captures.h"
 #include "supple/engine/midi_control.h"
 #include "supple/engine/midi_ports.h"
 #include "supple/engine/offline.h"
@@ -305,7 +308,7 @@ struct EngineDeviceOptions {
     bool hybridScheduling = true;  // allow the app preference for this device start
 };
 
-class EngineApp : public cmd::Host {
+class EngineApp : public cmd::Host, private EditHistory::Client {
   public:
     static Result<std::unique_ptr<EngineApp>> create(AppOptions options,
                                                      model::Project project = {});
@@ -314,25 +317,16 @@ class EngineApp : public cmd::Host {
     EngineApp& operator=(const EngineApp&) = delete;
 
     // --- state ------------------------------------------------------------------
-    const model::Session& head() const;
-    model::Session view() const;  // the open transaction's preview, else the head
-    model::EditTxn& txn();        // the open transaction (edit commands only)
-    bool inTransaction() const { return txn_ != nullptr; }
-    // Work that undoes what a command in the open transaction did outside the model (a
-    // file it wrote): run, newest first, when the transaction rolls back, its commit fails
-    // or an invocation savepoint restores to before it; dropped once it commits. A command
-    // that joined an outer batch or script cannot know that outcome itself. Ignored with
-    // no transaction open.
-    void onRollback(std::function<void()> undo);
-    // Adds a step to the open transaction's history record. context.write uses it to
-    // record the key.set, chord.set and remove steps it resolved to instead of its text
-    // (a merge replays those, so branches that write different bars merge).
-    void recordInvocation(std::string command, json::Value args);
-    model::VersionStore& versions() { return *versions_; }
-    const model::VersionStore& versions() const { return *versions_; }
+    // The versions, undo, branches, merges and the open transaction.
+    EditHistory& history() { return history_; }
+    const EditHistory& history() const { return history_; }
+    const model::VersionStore& versions() const { return history_.versions(); }
+    const model::Session& head() const { return history_.head(); }
+    model::Session view() const { return history_.view(); }  // the open transaction's preview
+    model::EditTxn& txn() { return history_.txn(); }         // edit commands only
     const AppOptions& options() const { return options_; }
     const std::filesystem::path& projectPath() const { return projectPath_; }
-    bool projectUnsaved() const { return projectPath_.empty() || fileHeads_ != versions_->heads(); }
+    bool projectUnsaved() const { return projectPath_.empty() || fileHeads_ != versions().heads(); }
     // Where relative media paths resolve: the saved project's folder, or the
     // scratch folder of an unsaved one (empty without either).
     std::filesystem::path projectDir() const;
@@ -619,44 +613,6 @@ class EngineApp : public cmd::Host {
         return projectGeneration_.load(std::memory_order_acquire);
     }
 
-    // --- branches ------------------------------------------------------------------
-    // Whether a logged step may be replayed from a saved file (ADR-0076,
-    // "Replayable steps"): a registered edit command of this program (Kind
-    // Edit, not batch) whose arguments fit its schema. Edits change the session
-    // and at most add new files to the project's media folder; anything else
-    // (saves, renders, transport, files elsewhere) never runs from a log.
-    // open() checks every saved step against the engine's commands, replay()
-    // every step it runs.
-    static Status replayableFromFile(const cmd::Registry& registry,
-                                     const model::Invocation& invocation);
-    // True while replay() runs steps: an edit that would otherwise write
-    // outside the project (rack.preset.load installing modules into the
-    // library) refuses instead.
-    bool replaying() const { return replaying_; }
-    // A replayed edit that creates a file names it here before writing it;
-    // a merge that then fails removes the files its replays created.
-    void noteCreatedFile(const std::filesystem::path& file) {
-        if (mergeCreated_) mergeCreated_->push_back(file);
-    }
-    // Files whose bytes need no reading again (model thread).
-    KnownHashes& knownHashes() { return knownHashes_; }
-    // Where a replayed edit may create files: the project's media folder,
-    // which must resolve (symlinks followed) inside the project's own folder.
-    // "history.media_outside" otherwise, also for a media_dir naming "..".
-    // Makes the folder to resolve it, and removes what it made if refused.
-    Status replayMayWriteMedia();
-    // Re-executes recorded invocations on `base` as `version` (the replayer
-    // for merges): commands run against a temporary transaction on that base,
-    // each first checked with replayableFromFile().
-    Result<model::Replayed> replay(const cmd::Registry& registry, const model::Session& base,
-                                   const std::vector<model::Invocation>& invocations,
-                                   std::uint64_t version);
-    Status undo();  // moves history, reloads the engine and emits session.changed
-    Status redo();
-    Status switchBranch(std::string_view name);  // reloads the engine
-    model::MergeOutcome mergeBranch(const cmd::Registry& registry, std::string_view from,
-                                    std::string_view into);
-
     // --- rendering ---------------------------------------------------------------
     Result<OfflineResult> renderMix(const OfflineSettings& settings);
     Result<OfflineResult> renderSession(const model::Session& session,
@@ -700,6 +656,8 @@ class EngineApp : public cmd::Host {
     // Render ids, the last mix's readouts and the render queue.
     RenderRegistry& renders() { return renders_; }
     const RenderRegistry& renders() const { return renders_; }
+    // Files whose bytes need no reading again.
+    KnownHashes& knownHashes() { return knownHashes_; }
     // A render id's file, else a path (resolve()).
     Result<std::filesystem::path> renderPath(std::string_view reference) const;
     void startJob(std::function<void(supple::StopToken)> work);
@@ -736,73 +694,8 @@ class EngineApp : public cmd::Host {
     std::uint64_t midiPreferencesRevision() const { return midiPreferencesRevision_; }
     void stopEngine();
     Engine* engine() { return engine_.get(); }
-    // --- the clip launcher's capture, kept (ADR-0097, revision 2026-11-24) ---
-    // The engine holds the capture it runs; the app keeps the last one across
-    // an engine stop, a device restart or failure (dropEngine), and while a
-    // newer capture has captured nothing (no frame heard). Nothing
-    // of it is lost until a newer capture runs, the project is replaced, or
-    // the app quits.
-    enum class CaptureEnd : std::uint8_t { None, EngineStop, Device };
-    // Its commit as the history stands: never written; written, the head
-    // descending from that version; or written and taken back (an undo, or
-    // an undo and an edit), which the user declined.
-    enum class CaptureCommit : std::uint8_t { None, Committed, Undone };
-    // Everything the warnings say, as fields, so a client words its own line
-    // (the GUI's pane) instead of reading captureKeptWarning's text.
-    struct CaptureView {
-        LaunchCapture capture;                  // its span: startSample and frames; launches
-        double sampleRate = 0;                  // the engine's as it ran
-        bool kept = false;                      // the app's, not the running engine's
-        CaptureEnd endedBy = CaptureEnd::None;  // running when that ended it
-        CaptureCommit commit = CaptureCommit::None;
-        // Its span in beats on the current time map (as the warnings say it).
-        double startBeat = 0, endBeat = 0;
-        // Kept while the engine has a newer capture armed: that one replaces
-        // it once it hears a frame (launch.capture's warning).
-        bool replacedOnBegin = false;
-        // What it lays down (heldLaunches): the launches the warnings count,
-        // never what a crossfade at its start faded from (round 219 F1).
-        std::size_t held = 0;
-        // It began, heard a frame and holds a performance (a clip or a stop
-        // among those, holdsLaunches): the test captureUncommitted and
-        // launch.commit share, so a client never counts launches itself
-        // (round 221 F1).
-        bool holdsPerformance = false;
-    };
-    // The engine's once it has begun (or when none is kept), else the kept
-    // one; what launch.commit and launch.state read (the GUI's Capture
-    // commits whichever is uncommitted, and words its line from the view).
-    std::optional<CaptureView> launchCapture();
-    // A capture holding a performance (CaptureView::holdsPerformance) that
-    // launch.commit has not written, or whose commit an undo took back (the
-    // head no longer descends from it).
-    bool captureUncommitted();
-    // launch.commit wrote launchCapture()'s, in `version` (its transaction's):
-    // marked once that transaction commits, with the version pinned so that
-    // no history squash or collection loses it; a rollback drops the mark.
-    void markCaptureCommitted(std::uint64_t version);
-    // What the history says of launchCapture()'s commit (CaptureView::commit).
-    CaptureCommit captureCommit(const LaunchCapture& c) const;
-    // A capture is kept beside the engine's (from before an engine stop or a
-    // device restart, or one a newer capture replaces once it hears a frame).
-    bool captureKept();
-    // The warnings engine.stop, the device events and launch.capture give,
-    // for a client in-process (the GUI): an uncommitted kept capture, said
-    // by what ended it; and what launch.capture {on: true} would replace.
-    std::optional<std::string> captureKeptWarning();
-    std::optional<std::string> captureReplaceWarning();
-    // Keeps the engine's capture (one that has begun) before a newer one
-    // replaces it in the engine (launch.capture {on: true}).
-    void keepEngineCapture();
-    // Forgets the kept capture: the GUI dropped it (a refused take, Capture
-    // clicked again to drop it and arm).
-    void dropKeptCapture() {
-        keptCapture_.reset();
-        pruneCommitPins();
-    }
-    // A line naming launchCapture() for a warning: its span, launches and
-    // version, then `then`.
-    std::string captureLine(const CaptureView& c, std::string_view then) const;
+    // The clip launcher's capture that launch.commit writes.
+    LaunchCaptures& captures() { return captures_; }
     const Backend* backend() const { return backend_; }  // null while stopped
     EngineStatus engineStatus();
     // Main thread. Reads the device fields in one Backend::status() call.
@@ -851,6 +744,10 @@ class EngineApp : public cmd::Host {
     // media/ before the project has one. Recordings go to its rec/.
     std::filesystem::path mediaDir() const;
     std::filesystem::path recordDir() const { return mediaDir() / "rec"; }
+    // Makes the media folder and checks that it resolves, links followed, inside the project's own
+    // folder: a file's media_dir may name any folder. Error: "history.media_outside". What a
+    // replayed edit or generated music writes goes only there.
+    Status mediaInsideProject();
     // The monitoring mode track.add gives a new channel (a user preference the
     // GUI sets; on: it monitors once armed).
     model::Monitor defaultMonitor() const { return defaultMonitor_; }
@@ -875,22 +772,8 @@ class EngineApp : public cmd::Host {
     // Effective rate is consumption telemetry; envelope points are cached when
     // the model head changes, never expanded during GUI synchronization.
     PlayrateState playrateState() const;
-    // Automation writing (P5.14): while the transport plays, a change to a
-    // strip's volume/pan/mute or tr_0/playrate (inside the edit's transaction) is recorded into
-    // its envelope when that envelope is in touch, latch or write mode. At
-    // pause/stop latch and write hold the last value to the stop position, and
-    // a write envelope never touched is flattened over the pass (one
-    // transaction, "Automation written").
-    void recordAutomation(model::Id object, const std::string& param, double value);
-    // A write pass's edit of one envelope, in the open transaction: the points
-    // with after < pos <= through go, `points` come in (each where its
-    // position sorts). `log`: also log it as env.write.commit, so a merge
-    // replays it on another branch (what the pass computed from the transport
-    // cannot be computed again there). env.write.commit runs it unlogged.
-    void writeEnvelope(model::Id env, double after, double through,
-                       const std::vector<model::EnvPoint>& points, bool log);
-    // Whether a change to this parameter would be recorded now.
-    bool writesAutomation(model::Id object, const std::string& param) const;
+    // Automation recorded from moves of the controls while the transport plays.
+    AutomationWriter& automation() { return automation_; }
     // transport.loop / transport.punch (ADR-0015): transport state, not
     // versioned; the loop reaches the engine (now, and whenever it starts),
     // the punch range trims takes when a recording is committed.
@@ -1079,25 +962,6 @@ class EngineApp : public cmd::Host {
     // Tears the engine down (stopEngine also cancels a restart), keeping its
     // capture: one running is ended at the heard position, `why` its cause.
     void haltEngine(CaptureEnd why = CaptureEnd::EngineStop);
-    std::optional<CaptureView> keptCapture_;
-    CaptureView described(CaptureView view) const;  // fills commit, the beats, replacedOnBegin
-    // launch.commit's mark, applied when its transaction commits (review
-    // round 168 re-check R3), and the versions marks name, leased (R1).
-    struct CommitMark {
-        std::uint64_t version = 0;
-        bool kept = false;  // on keptCapture_, else on the engine's
-    };
-    std::optional<CommitMark> pendingCommit_;
-    KnownHashes knownHashes_;
-    std::vector<std::function<void()>> rollbackWork_;  // onRollback's, for the open transaction
-    static void runRollback(std::vector<std::function<void()>>& work, std::size_t keep);
-    std::map<std::uint64_t, std::shared_ptr<const model::Session>> commitPins_;
-    void applyCommitMark(const CommitMark& mark, std::uint64_t version);
-    void pruneCommitPins();  // keeps the pins a capture's committedIn names
-    // Whether `at`'s first-parent line, or a line merged into it, holds `in`.
-    // `seen`: versions walked already, so shared history after merges is
-    // walked once.
-    bool reachesCommit(std::uint64_t at, std::uint64_t in, std::set<std::uint64_t>& seen) const;
     // The device changed under the running engine: stop it and remember to
     // start it again (same backend kind, block and options).
     void beginRestart(std::string reason, double seconds);
@@ -1130,15 +994,21 @@ class EngineApp : public cmd::Host {
     std::uint64_t midiPreferencesRevision_ = 0;
     AppOptions options_;
     const AppEnv env_{
-        options_, [this] { return clockMs(); }, [this] { mainWake_.notify(); },
+        options_, [this] { return clockMs(); }, [this] { return serviceClockMs(); },
+        [this] { mainWake_.notify(); },
         [this](std::string_view topic, json::Value payload) { emit(topic, std::move(payload)); }};
+    EditHistory history_{env_, *this};
+    LaunchCaptures captures_{history_};
+    AutomationWriter automation_{env_, history_};
+    // EditHistory::Client
+    Status headAllowed(const model::Session& next) const override;
+    Status replayAllowed() override { return mediaInsideProject(); }
+    Status replayFits(const model::Version& source, const model::Session& replayed,
+                      const std::map<model::Id, model::Id>& remap) override;
+    void headMoved(HeadMove move) override;
     std::atomic<std::uint64_t> projectGeneration_{0};
     cmd::Dispatcher* commands_ = nullptr;
     bool clearScripts_ = false;
-    std::unique_ptr<model::VersionStore> versions_;
-    std::unique_ptr<model::EditTxn> txn_;
-    model::TxnRecord record_;
-    std::uint64_t txnId_ = 0;
     std::optional<std::vector<host::PluginInfo>> catalogue_;
     host::ScanReport scanReport_;
     std::string pluginScanJob_;
@@ -1147,6 +1017,7 @@ class EngineApp : public cmd::Host {
     std::shared_ptr<const rack::Catalog> modules_;
     MediaCache media_;
     RenderRegistry renders_;
+    KnownHashes knownHashes_;
     struct JobThread {
         supple::JoiningThread thread;
         std::shared_ptr<std::atomic<bool>> finished;
@@ -1216,22 +1087,6 @@ class EngineApp : public cmd::Host {
     std::optional<model::Id> playrateEnvelope_;
     model::Timebase playrateTimebase_ = model::Timebase::Beats;
     std::vector<model::EnvPoint> playratePoints_;
-    // Automation written during this pass, per envelope (transient).
-    struct AutoWrite {
-        double startSeconds = 0, lastSeconds = 0, lastValue = 0;
-        bool touched = false;
-        std::uint64_t lastMs = 0;  // service clock of the last write (touch release)
-    };
-    // The volume, pan and plug-in parameter targets this pass holds in the
-    // engine (ADR-0061): touched envelopes in a writing mode; a touch envelope
-    // only until kTouchReleaseMs after its last write. updateWriteHolds hands
-    // them over, reloading when a released curve needs compiling. (The engine
-    // also holds a plug-in parameter through the plug-in's own gesture.)
-    std::vector<model::EnvTarget> writeHolds() const;
-    void updateWriteHolds();
-    void restartAutomationPass();  // undo, redo and branch switches mid-pass
-    std::map<model::Id, AutoWrite> autoWrite_;
-    std::optional<std::map<model::Id, AutoWrite>> autoWriteRollback_;
     struct OutputGesture {
         std::optional<PluginOutput> latest;
         std::vector<PluginOutput> recording;
@@ -1279,10 +1134,6 @@ class EngineApp : public cmd::Host {
     void applyControlLearn(const std::vector<ControlEvent>& events);  // control_learn.cpp
     // Commits the plain parameters that rested (all of them: `all`).
     void commitLearned(bool all);
-    void recordAutomationAt(model::Id object, const std::string& param, double value,
-                            double seconds);
-    void beginAutomationPass(double seconds);
-    Status finishAutomationPass(double stopSeconds);
     TransportRange loop_, punch_;  // kept across engine restarts (not in the session)
     MetronomeSettings metronome_;
     // External sync (ADR-0071, sync_commands.cpp).
@@ -1381,8 +1232,6 @@ class EngineApp : public cmd::Host {
                                                        const std::string& path);
     Status publishRecoveryKeeps(const std::filesystem::path& file,
                                 std::vector<schema::Warning>* warnings);
-    bool replaying_ = false;
-    std::vector<std::filesystem::path>* mergeCreated_ = nullptr;
     // The OS lock on the scratch folder while an unsaved project uses it
     // (ADR-0078).
     std::unique_ptr<detail::SessionLock> scratchLock_;

@@ -228,9 +228,9 @@ TEST_CASE("consolidation bakes item and take FX with silence in gaps, leaving tr
     auto after = requireValue(f.app->renderSession(f.app->head(), settings));
     CHECK(bool(after.audio.channels == full.audio.channels));
     CHECK(f.app->head().version == original.version + 1);
-    REQUIRE(f.app->undo());
+    REQUIRE(f.app->history().undo());
     CHECK(f.app->head().items.size() == 2);
-    REQUIRE(f.app->redo());
+    REQUIRE(f.app->history().redo());
     CHECK(f.app->head().items.size() == 1);
     CHECK(std::filesystem::exists(result.find("files")->asArray()[0].asString()));
 }
@@ -440,7 +440,7 @@ TEST_CASE("healing restores pre-split and pre-slice audio bit for bit without ta
     REQUIRE(f.app->head().items.size() == 1);
     auto healed = requireValue(f.app->renderSession(f.app->head(), settings));
     CHECK(bool(healed.audio.channels == before.audio.channels));
-    REQUIRE(f.app->undo());
+    REQUIRE(f.app->history().undo());
     CHECK(f.app->head().items.size() == 3);
 }
 
@@ -601,7 +601,7 @@ TEST_CASE("item.mix-to-track sums the selected items' strips onto a new muted ch
         }
     CHECK(peak > 0.1f);
     // One undo step removes the channel and its item.
-    REQUIRE(f.app->undo());
+    REQUIRE(f.app->history().undo());
     CHECK(f.app->head().tracks.size() == tracks);
 }
 
@@ -632,7 +632,7 @@ TEST_CASE("healing joins take FX routes that match, and refuses ones that differ
             CHECK(w.find("code")->asString() != "modulation.removed");
     REQUIRE(f.app->head().modulations.size() == 1);
     CHECK(f.app->head().modulations.begin()->value->target.object == model::Id::parse("fx_1"));
-    REQUIRE(f.app->undo());
+    REQUIRE(f.app->history().undo());
     CHECK(f.app->head().modulations.size() == 2);
 }
 

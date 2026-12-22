@@ -81,7 +81,7 @@ Result<AudioImport> importAudioFile(EngineApp& app, model::EditTxn& t, const mod
         bool created = false;
         auto name = detail::copyIntoFolder(path, app.mediaDir(), &created);
         if (!name) return std::move(name).error();
-        if (created) app.noteCreatedFile(app.mediaDir() / *name);
+        if (created) app.history().noteCreated(app.mediaDir() / *name);
         md.path = *name;
     }
     md.hash = *hash;

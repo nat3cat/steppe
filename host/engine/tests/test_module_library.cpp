@@ -1130,12 +1130,12 @@ TEST_CASE("rack presets: a replayed step does not install modules (ADR-0076)") {
     there.run("track.add", R"({"name": "Synth"})");
     there.run("rack.add", R"({"track": "tr_1"})");
     auto args = json::Value::object({{"rack", "rk_1"}, {"path", saved["path"].asString()}});
-    auto replayed = requireError(there.app->replay(there.registry, there.app->head(),
-                                                   {{"rack.preset.load", args}},
-                                                   there.app->versions().nextVersion()));
+    auto replayed = requireError(there.app->history().replay(there.registry, there.app->head(),
+                                                             {{"rack.preset.load", args}},
+                                                             there.app->versions().nextVersion()));
     CHECK(replayed.code == "rack.preset_module");
     CHECK_FALSE(std::filesystem::exists(there.app->moduleDir() / "level"));
-    CHECK_FALSE(there.app->replaying());
+    CHECK_FALSE(there.app->history().replaying());
 }
 
 TEST_CASE("module library: a project keeps copies of the modules it plays") {
@@ -1176,11 +1176,11 @@ TEST_CASE("module library: a save keeps the modules every kept version plays") {
     here.run("project.set", R"({"console9": false})");
     here.run("track.add", R"({"name": "Synth"})");
     here.run("rack.add", R"({"track": "tr_1"})");
-    REQUIRE(here.app->versions().createBranch("topic", "main"));
-    REQUIRE(here.app->switchBranch("topic"));
+    REQUIRE(here.app->history().store().createBranch("topic", "main"));
+    REQUIRE(here.app->history().switchBranch("topic"));
     here.run("rack.patch", R"({"rack": "rk_1", "modules": {"lvl": {"type": "com.example.level"}},
                                "cables": [["lvl.out", "mo_1.l"]]})");
-    REQUIRE(here.app->switchBranch("main"));  // main plays no custom module
+    REQUIRE(here.app->history().switchBranch("main"));  // main plays no custom module
     const auto song = here.dir / "song" / "song.json";
     auto args = json::Value::object({{"path", song.string()}});
     REQUIRE(here.call("project.save", args));
@@ -1189,7 +1189,7 @@ TEST_CASE("module library: a save keeps the modules every kept version plays") {
     // Opened where the library lacks it: the branch still plays it.
     Fixture there;
     REQUIRE(there.call("project.open", args));
-    REQUIRE(there.app->switchBranch("topic"));
+    REQUIRE(there.app->history().switchBranch("topic"));
     CHECK(there.app->modules()->find("com.example.level") != nullptr);
     CHECK(there.level() == doctest::Approx(0.25).epsilon(1e-3));
 }
@@ -2443,7 +2443,7 @@ TEST_CASE("a deferred playrate edit whose reload fails never frees what the play
         CHECK(f.app->engineStatus().preparedVersion < withSends - 1);
         // Undoing the sends leaves the removal, which compiles and plays; the
         // gain goes only once a plan without it is running.
-        REQUIRE(f.app->undo());
+        REQUIRE(f.app->history().undo());
         for (int i = 0; i < 400 && f.app->instances().find(d.fx) != nullptr; ++i) d.cycle();
         CHECK(engine.planGeneration() > generation);
         CHECK(f.app->instances().find(d.fx) == nullptr);

@@ -80,7 +80,7 @@ TEST_CASE("zero-crossing split uses the heard source offset and falls back on DC
           doctest::Approx(expected).epsilon(1e-9));
     CHECK(h.app->head().takes.find(*right.activeTake)->startOffset ==
           doctest::Approx(.013 + (expected - 1) * rate));
-    REQUIRE(h.app->undo());
+    REQUIRE(h.app->history().undo());
     auto restored = h.app->head();
     restored.next = model::parseProject(before)->next;
     CHECK(model::serializeProject(restored) == before);
@@ -111,9 +111,9 @@ TEST_CASE("audio warp commands quantize split and undo atomically") {
     CHECK(take->stretchMarkers[2].itemPos == .75);
     const auto after = model::serializeProject(h.app->head());
     REQUIRE(model::parseProject(after));
-    REQUIRE(h.app->undo());
+    REQUIRE(h.app->history().undo());
     CHECK(model::serializeProject(h.app->head()) == before);
-    REQUIRE(h.app->redo());
+    REQUIRE(h.app->history().redo());
     CHECK(model::serializeProject(h.app->head()) == after);
     auto bad = h.call("take.stretch.move", R"({"take":"tk_1","index":1,"item_pos":0.9})");
     CHECK_FALSE(bad);
@@ -123,7 +123,7 @@ TEST_CASE("audio warp commands quantize split and undo atomically") {
     h.run("audio.warp.reset", R"({"items":["it_1"]})");
     h.run("audio.quantize", R"({"items":["it_1"],"grid":0.25,"mode":"slice","strength":0})");
     CHECK(h.app->head().items.size() == 3);
-    REQUIRE(h.app->undo());
+    REQUIRE(h.app->history().undo());
     CHECK(h.app->head().items.size() == 1);
 }
 TEST_CASE("stretch marker insertion keeps source timing and does not duplicate an anchor") {
@@ -143,9 +143,9 @@ TEST_CASE("stretch marker insertion keeps source timing and does not duplicate a
     CHECK(markers[1].sourcePos == .5);
     auto after = requireValue(renderOffline(h.app->head(), pool, settings));
     CHECK(bool(before.audio.channels == after.audio.channels));
-    REQUIRE(h.app->undo());
+    REQUIRE(h.app->history().undo());
     CHECK(h.app->head().takes.find(take)->stretchMarkers.empty());
-    REQUIRE(h.app->redo());
+    REQUIRE(h.app->history().redo());
     h.run("take.stretch.add", R"({"take":"tk_1","item_pos":0.375})");
     CHECK(h.app->head().takes.find(take)->stretchMarkers.size() == 3);
     h.run("take.stretch.move", R"({"take":"tk_1","index":1,"item_pos":0.5})");
@@ -252,6 +252,7 @@ TEST_CASE("the media a plan plays is prepared off the model thread and arrives c
     h.run("take.stretch.add", R"({"take":"tk_1","source_pos":0.6,"item_pos":0.5})");
     std::atomic<bool> woken{false};
     const AppEnv env{h.app->options(),
+                     {},
                      {},
                      [&] {
                          woken.store(true);
@@ -434,7 +435,7 @@ TEST_CASE("hit detection job completes only after its one result edit commits") 
     const auto* committed = h.app->versions().version(h.app->head().version);
     REQUIRE(committed);
     CHECK(committed->parents == std::vector<std::uint64_t>{version});
-    REQUIRE(h.app->undo());
+    REQUIRE(h.app->history().undo());
     CHECK_FALSE(h.app->head().takes.find({model::Kind::Take, 1})->transients);
     CHECK(model::serializeProject(h.app->head()) == original);
 }
@@ -630,8 +631,8 @@ TEST_CASE("a command that runs another command is recorded with its own argument
     CHECK(invocations[0].args.find("items"));
     CHECK(invocations[0].args.find("grid"));
     CHECK_FALSE(invocations[0].args.find("at"));  // item.split's
-    const auto replayed =
-        requireValue(h.app->replay(h.registry, base, invocations, h.app->head().version + 1));
+    const auto replayed = requireValue(
+        h.app->history().replay(h.registry, base, invocations, h.app->head().version + 1));
     CHECK(replayed.session.items.size() == h.app->head().items.size());
     for (const auto& entry : h.app->head().items) {
         const auto* other = replayed.session.items.find(entry.id);

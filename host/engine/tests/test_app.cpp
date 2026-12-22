@@ -2974,11 +2974,11 @@ TEST_CASE_FIXTURE(AppRig, "project replacement joins jobs and drops stale render
         if (topic == "render.stale_target") stale = true;
     CHECK(stale);
     const auto branchTarget = renderTarget(*app);
-    REQUIRE(app->versions().createBranch("other", "main"));
+    REQUIRE(app->history().store().createBranch("other", "main"));
     const auto branchJob = d.jobs().create();
     completeRenderJob(*app, d, d.jobs(), branchJob, branchTarget, result,
                       [&] { published = true; });
-    REQUIRE(app->switchBranch("other"));
+    REQUIRE(app->history().switchBranch("other"));
     d.flushJobEvents();
     CHECK_FALSE(published);
     auto status = requireValue(d.jobs().status(branchJob));
@@ -3367,21 +3367,21 @@ TEST_CASE_FIXTURE(AppRig, "an FX replacement retires the old editor and its unfi
     app->tick();
     CHECK(app->head().version == revision);
     CHECK(*app->head().fx.find(fx) == next);
-    REQUIRE(app->undo());
+    REQUIRE(app->history().undo());
     CHECK(*app->head().fx.find(fx) == original);
     if (!stopped) {
         REQUIRE(app->instanceOf(fx));
         CHECK(app->instanceOf(fx)->info().id == original.plugin.id);
         backend.run(1);
     }
-    REQUIRE(app->redo());
+    REQUIRE(app->history().redo());
     CHECK(*app->head().fx.find(fx) == next);
     app->stopEngine();
     if (!stopped) {
         REQUIRE(app->instanceOf(fx));
         run("fx.remove", R"({"fx":"fx_1"})");
         CHECK_FALSE(app->instanceOf(fx));
-        REQUIRE(app->undo());
+        REQUIRE(app->history().undo());
         CHECK(*app->head().fx.find(fx) == next);
     }
 }
@@ -4055,7 +4055,7 @@ TEST_CASE("failed initial load rolls back a supplied backend and permits another
     const model::Id id{model::Kind::Route, 1};
     routes.put(id, bad.version, std::make_shared<const model::Route>(route));
     bad.routes = routes.build();
-    REQUIRE(app->versions().commit(std::move(bad), {}, {}, {}));
+    REQUIRE(app->history().store().commit(std::move(bad), {}, {}, {}));
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     const auto failed = app->startEngine(backend, {}, {.anticipative = false});
     REQUIRE_FALSE(failed);
@@ -4065,7 +4065,7 @@ TEST_CASE("failed initial load rolls back a supplied backend and permits another
     CHECK_FALSE(app->engineStatus().running);
     auto repaired = good;
     repaired.version = app->versions().nextVersion();
-    REQUIRE(app->versions().commit(std::move(repaired), {}, {}, {}));
+    REQUIRE(app->history().store().commit(std::move(repaired), {}, {}, {}));
     REQUIRE(app->startEngine(backend, {}, {.anticipative = false}));
     CHECK(app->engineStatus().running);
     app->stopEngine();

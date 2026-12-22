@@ -139,13 +139,13 @@ Status finishEdit(const EditStep& step, const model::Session& before, const Fiel
     // past the route limit is refused whole. An original whose copy stays lives
     // on, so a cut (copy, then remove) warns nothing for it (ADR-0096).
     std::vector<model::Id> livesOn;
-    if (app.inTransaction()) {
+    if (app.history().open()) {
         for (const model::RouteNotCopied& d : settleCopiedRoutes(app.txn(), false, &livesOn))
             ctx.warn("modulation.not_copied", d.message, "/modulations/" + d.original.str(),
                      std::string(model::reasonWord(d.reason)));
     }
     auto after = app.view();
-    if (app.inTransaction()) {
+    if (app.history().open()) {
         const std::size_t routes = after.modulations.size();
         if (routes > model::kMaxModulations && routes > before.modulations.size()) {
             const std::string copied(step.policy.copies);
@@ -164,7 +164,7 @@ Status finishEdit(const EditStep& step, const model::Session& before, const Fiel
     }
     // The transaction removed the routes whose source or target this edit took
     // away; one whose target stopped fitting (a send turned MIDI) goes here.
-    if (step.edit && app.inTransaction() && !step.policy.editsRoutes &&
+    if (step.edit && app.history().open() && !step.policy.editsRoutes &&
         (!before.modulations.empty() || !after.modulations.empty())) {
         const auto removed = [&](model::Id route, const model::Modulation& m,
                                  const std::string& why, model::RouteWarningReason reason) {

@@ -2088,7 +2088,7 @@ TEST_CASE_FIXTURE(Commands, "merge remaps creations within a batch and versions 
     auto conflict = requireError(
         bus.execute({"branch.merge", j(R"({"from":"other","into":"main"})"), kOrigin}));
     CHECK(conflict.code == "branch.conflict");
-    REQUIRE(app->undo());
+    REQUIRE(app->history().undo());
     run(bus, "project.set", R"({"name":"Mine"})");
     run(bus, "branch.merge", R"({"from":"other","into":"main"})");
 }
@@ -2243,7 +2243,7 @@ TEST_CASE_FIXTURE(Commands,
     run(bus, "track.set", R"({"track":"tr_1","name":"Discard redo"})");
     REQUIRE(app->versions().version(queuedVersion));
     REQUIRE(run(bus, "render.queue.run", "{}").find("renders"));
-    app->versions().collectUnused();
+    app->history().store().collectUnused();
     CHECK_FALSE(app->versions().version(queuedVersion));
     CHECK(weak.expired());
     const auto nested =

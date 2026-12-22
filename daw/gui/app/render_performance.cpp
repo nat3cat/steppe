@@ -25,7 +25,7 @@ bool wrapsLoop(double start, double frames, bool loopOn, double loopEnd) {
     return loopOn && start < loopEnd && start + frames > loopEnd;
 }
 
-bool wrapsLoop(const engine::EngineApp::CaptureView& v) {
+bool wrapsLoop(const engine::CaptureView& v) {
     const auto& c = v.capture;
     return wrapsLoop(static_cast<double>(c.startSample), static_cast<double>(c.frames),
                      c.loop.active(), static_cast<double>(c.loop.end));
@@ -33,7 +33,7 @@ bool wrapsLoop(const engine::EngineApp::CaptureView& v) {
 
 // A capture's span in beats as a render plays it: one that wrapped its loop
 // covers the song up to the loop's end, which it plays as wraps.
-std::pair<double, double> span(const engine::EngineApp::CaptureView& v, const time::TimeMap& tm) {
+std::pair<double, double> span(const engine::CaptureView& v, const time::TimeMap& tm) {
     double last = v.endBeat;
     if (v.sampleRate > 0 && wrapsLoop(v))
         last = std::min(last, tm.beatAt(static_cast<double>(v.capture.loop.end) / v.sampleRate));
@@ -65,7 +65,7 @@ void RenderPerformance::forgetAnswer() {
 }
 
 std::string RenderPerformance::unavailable() const {
-    const auto capture = app_.launchCapture();
+    const auto capture = app_.captures().current();
     if (!capture || capture->capture.frames <= 0) return "No capture";
     const double project = app_.head().project->sampleRate;
     if (project > 0 && capture->sampleRate > 0 && std::abs(capture->sampleRate - project) > 0.5) {
@@ -91,7 +91,7 @@ bool RenderPerformance::follow() {
 }
 
 std::optional<RenderPerformance::Capture> RenderPerformance::captureNow() const {
-    const auto view = app_.launchCapture();
+    const auto view = app_.captures().current();
     if (!view || view->capture.frames <= 0) return std::nullopt;
     Capture c;
     c.start = view->capture.startSample;
@@ -192,12 +192,12 @@ std::optional<RenderPerformance::Heard> RenderPerformance::heard(const json::Val
     const json::Value* all = reply.find("as_heard");
     if (!all || !all->isBool()) return std::nullopt;
     if (all->asBool()) return Heard{true, "As heard"};
-    const auto capture = app_.launchCapture();
+    const auto capture = app_.captures().current();
     std::string why;
     for (const json::Value& reason : json::items(reply, "not_heard_because")) {
         if (!reason.isString()) continue;
-        const std::string words = notHeardWords(
-            reason.asString(), capture ? capture->endedBy : engine::EngineApp::CaptureEnd::None);
+        const std::string words =
+            notHeardWords(reason.asString(), capture ? capture->endedBy : engine::CaptureEnd::None);
         if (!words.empty()) why += (why.empty() ? "" : ", ") + words;
     }
     return Heard{false, why.empty() ? "Not as heard" : "Not as heard: " + why};
@@ -205,7 +205,7 @@ std::optional<RenderPerformance::Heard> RenderPerformance::heard(const json::Val
 
 std::string RenderPerformance::rangeLine() const {
     const time::TimeMap& tm = *app_.head().timeMap;
-    const auto capture = app_.launchCapture();
+    const auto capture = app_.captures().current();
     // The dry run's once it has answered; the capture's own until then.
     double first = 0, last = 0;
     if (range_)
@@ -224,7 +224,7 @@ std::string RenderPerformance::rangeLine() const {
 }
 
 std::string RenderPerformance::version() const {
-    const auto capture = app_.launchCapture();
+    const auto capture = app_.captures().current();
     return capture ? "As played (v" + std::to_string(capture->capture.version) + ")" : "As played";
 }
 
@@ -234,7 +234,7 @@ std::string RenderPerformance::queueName() const {
     std::string what = "launcher";
     if (captured()) {
         what = "last capture as played";
-        if (const auto capture = app_.launchCapture()) {
+        if (const auto capture = app_.captures().current()) {
             std::tie(first, last) = span(*capture, tm);
             what += " (v" + std::to_string(capture->capture.version) + ")";
         }

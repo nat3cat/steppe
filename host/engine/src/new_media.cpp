@@ -121,7 +121,7 @@ Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
             if (moved) {
                 file.published = target;
                 file.pending.clear();
-                app.noteCreatedFile(target);
+                app.history().noteCreated(target);
                 app.knownHashes().remember(target, file.stamp, file.source.hash);
             } else if (moved.error().code != "file.exists") {
                 return std::move(moved).error();
@@ -138,7 +138,7 @@ Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
 
 void NewMedia::keep(EngineApp& app) {
     files_->kept = true;
-    if (app.inTransaction()) app.onRollback([files = files_] { files->drop(); });
+    if (app.history().open()) app.history().onRollback([files = files_] { files->drop(); });
 }
 
 Result<fs::path> checkedMedia(EngineApp& app, const model::MediaSource& source) {

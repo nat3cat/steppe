@@ -190,7 +190,7 @@ struct Transfer {
 };
 
 Result<Transfer> plan(EngineApp& host, Direction direction, const Options& options) {
-    if (host.replaying())
+    if (host.history().replaying())
         return transferError("cannot transfer instruments during replay",
                              "finish the merge and check the project instruments");
     if (!options.dry && !options.expected)
@@ -677,7 +677,7 @@ Result<Value> publishTransfer(EngineApp& host, Transfer& work) {
                              "confirm the durations and set include_recordings=true to share them",
                              "/include_recordings");
     auto now = snapshot(host, work.direction);
-    if (!now || *now != work.song || host.replaying()) return stale();
+    if (!now || *now != work.song || host.history().replaying()) return stale();
     SUPPLE_TRY(checkFolders(work.song));
     if (!work.rows.empty() && !work.library.current(work.song.library)) return stale();
     for (const auto& [key, row] : work.rows) {
@@ -1058,7 +1058,7 @@ Result<Value> publishProject(EngineApp& host, Transfer& work) {
                             "confirm the durations and set include_recordings=true to share them",
                             "/include_recordings");
     // Nothing is written unless every file the plan relied on is as it was.
-    if (host.replaying() || host.versions().heads() != part.heads ||
+    if (host.history().replaying() || host.versions().heads() != part.heads ||
         host.modules() != part.catalog || !part.scripts.current(part.scriptsFrom))
         return projectStale();
     for (const auto& [file, identity] : part.files) {

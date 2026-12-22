@@ -7,9 +7,11 @@ supple_add_library(engine
     src/analysis_commands.cpp
     src/app.cpp
     src/app/audition_player.cpp
+    src/app/automation_writer.cpp
+    src/app/edit_history.cpp
+    src/app/launch_captures.cpp
     src/app/plan_media.cpp
     src/app/render_registry.cpp
-    src/app_automation.cpp
     src/app_autosave.cpp
     src/app_engine.cpp
     src/app_fixtures.cpp
@@ -272,6 +274,7 @@ set(_engine_test_sources
   tests/test_crash_commands.cpp
   tests/test_device_transitions.cpp
   tests/test_dsp.cpp
+  tests/test_edit_history.cpp
   tests/test_freeze.cpp
   tests/test_groups.cpp
   tests/test_idle_hold.cpp

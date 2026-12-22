@@ -616,7 +616,7 @@ TEST_CASE("the render dialog: every not-as-heard reason has the dialog's words")
     // fails until it has words: each reads in words, never as its code (the
     // fallback for one the dialog does not know); given and from_launcher
     // say nothing on the line.
-    using End = engine::EngineApp::CaptureEnd;
+    using End = engine::CaptureEnd;
     std::ifstream spec(std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR)
                            .parent_path()
                            .parent_path()
@@ -1034,8 +1034,8 @@ TEST_CASE("the render dialog's Last capture: as heard, on the version it played 
         f.app->tick();
     };
     take(false);
-    REQUIRE(f.app->launchCapture());
-    const std::uint64_t played = f.app->launchCapture()->capture.version;
+    REQUIRE(f.app->captures().current());
+    const std::uint64_t played = f.app->captures().current()->capture.version;
     f.render->open();
     f.render->setDebounceMs(0);
     CHECK(f.uiRoot().find("render.plays.capture")->enabled);
@@ -1081,16 +1081,16 @@ TEST_CASE("the render dialog's Last capture: as heard, on the version it played 
           "Not as heard: the session or a clip it played changed during it");
     REQUIRE(f.uiRoot().find("render.version.played"));
     CHECK(f.uiRoot().find("render.version.played")->valueText() ==
-          "As played (v" + std::to_string(f.app->launchCapture()->capture.version) + ")");
+          "As played (v" + std::to_string(f.app->captures().current()->capture.version) + ")");
     // The queue pins this capture, and its label says which.
     f.render->addToQueue();
     CHECK(f.render->statusText().find("last capture as played (v" +
-                                      std::to_string(f.app->launchCapture()->capture.version) +
+                                      std::to_string(f.app->captures().current()->capture.version) +
                                       ")") != std::string::npos);
     // Gone: Last capture is off and Plays goes back to Arrangement.
     f.app->stopEngine();
-    f.app->dropKeptCapture();
-    REQUIRE_FALSE(f.app->launchCapture());
+    f.app->captures().dropKept();
+    REQUIRE_FALSE(f.app->captures().current());
     f.render->followCapture();
     f.frame();
     CHECK(f.render->plays() == gui::RenderDialog::Plays::Arrangement);
@@ -1651,7 +1651,7 @@ TEST_CASE("the render dialog: a looped capture's range ends at the loop's end") 
     f.exec("transport.stop", "{}");
     backend.run(1);
     f.app->tick();
-    const auto capture = f.app->launchCapture();
+    const auto capture = f.app->captures().current();
     REQUIRE(capture);
     REQUIRE(capture->capture.loop.active());
     REQUIRE(capture->endBeat > 4);  // its running length is past the loop's end
@@ -1713,7 +1713,7 @@ TEST_CASE("the render dialog: a capture begun past the loop's end is not clamped
     f.exec("transport.stop", "{}");
     backend.run(1);
     f.app->tick();
-    const auto capture = f.app->launchCapture();
+    const auto capture = f.app->captures().current();
     REQUIRE(capture);
     REQUIRE(capture->capture.loop.active());
     REQUIRE(capture->capture.startSample >= capture->capture.loop.end);
@@ -1753,8 +1753,8 @@ TEST_CASE("the render dialog: a capture at another sample rate is not offered") 
     f.app->tick();
     f.exec("transport.stop", "{}");
     f.app->tick();
-    REQUIRE(f.app->launchCapture());
-    REQUIRE(f.app->launchCapture()->sampleRate == 44100);
+    REQUIRE(f.app->captures().current());
+    REQUIRE(f.app->captures().current()->sampleRate == 44100);
     f.render->open();
     f.frame();
     auto* capture = f.uiRoot().find("render.plays.capture");
@@ -1862,7 +1862,7 @@ TEST_CASE("replacing an FX plug-in ends a parameter drag without writing to the 
             REQUIRE(title() == "Sundew");
             interrupted(depth, sync, [&] { f.replacePlugin(effect, "Sorrel"); });
             CHECK(title() == "Sorrel");
-            interrupted(depth, sync, [&] { REQUIRE(f.app->undo()); });
+            interrupted(depth, sync, [&] { REQUIRE(f.app->history().undo()); });
             CHECK(title() == "Sundew");
         }
     CHECK(f.app->head().modulations.find(route)->depth == doctest::Approx(0.25));
@@ -1946,7 +1946,7 @@ TEST_CASE("replacing an FX plug-in closes its learn dialog, presets and unsent t
     f.key("Return");
     REQUIRE(root.find("fx.preset.prompt")->visible);
     f.type("Old settings");
-    REQUIRE(f.app->undo());
+    REQUIRE(f.app->history().undo());
     f.fx->syncProject();
     CHECK_FALSE(root.find("fx.preset.prompt")->visible);
     CHECK(root.find("fx.name." + effect.str())->valueText() == "Sundew");
@@ -1967,7 +1967,7 @@ TEST_CASE("replacing an FX plug-in closes its learn dialog, presets and unsent t
     root.focus(root.find("fx.param.text.attack"));
     f.key("Ctrl+A");
     f.type("7");
-    REQUIRE(f.app->undo());
+    REQUIRE(f.app->history().undo());
     f.fx->syncProject();
     const auto version = f.app->head().version;
     f.key("Return");
@@ -2016,9 +2016,9 @@ TEST_CASE("a plug-in parameter's scale follows the plug-in its effect holds") {
     check(250, false);
     f.replacePlugin(effect, "Sorrel");
     check(50, true);
-    REQUIRE(f.app->undo());
+    REQUIRE(f.app->history().undo());
     check(250, false);
-    REQUIRE(f.app->redo());
+    REQUIRE(f.app->history().redo());
     check(50, true);
 }
 

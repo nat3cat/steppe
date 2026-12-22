@@ -71,7 +71,8 @@ fs::path EngineApp::newerAutosave(const fs::path& project) const {
 
 bool EngineApp::captureFxState(model::Id id, Error* failure) {
     // A frozen home locks its racks' plug-ins (ADR-0075): their state stays.
-    if (txn_ || !pool_ || model::frozenOwner(head(), id) || model::frozenRackHome(head(), id))
+    if (history_.open() || !pool_ || model::frozenOwner(head(), id) ||
+        model::frozenRackHome(head(), id))
         return false;
     const model::FxInstance* fx = head().fx.find(id);
     if (!fx) return false;
@@ -90,7 +91,7 @@ bool EngineApp::captureFxState(model::Id id, Error* failure) {
     if (!txid) return false;
     // Logged as fx.state.capture, so a merge replays it on another branch.
     auto args = json::Value::object({{"fx", id.str()}, {"state", hash}});
-    record_.invocations.push_back({"fx.state.capture", std::move(args)});
+    history_.record("fx.state.capture", std::move(args));
     txn().putBlob(hash, std::move(blob));
     model::FxInstance next = *fx;
     next.state = hash;
@@ -161,7 +162,7 @@ void EngineApp::autosave() {
     }
     const fs::path file = dir / ("autosave-" + std::to_string(next) + ".json");
     auto st = checkpointRecordingJournals();
-    if (st) st = writeFileAtomic(file, model::serializeProjectFile(*versions_));
+    if (st) st = writeFileAtomic(file, model::serializeProjectFile(versions()));
     if (!st) {
         emit("engine.error", json::Value(st.error().toString()));
         autosaveMs_ = serviceClockMs();  // try again after an interval, not every tick
@@ -176,7 +177,7 @@ void EngineApp::autosave() {
         fs::remove(existing.front().second, ignored);
         existing.erase(existing.begin());
     }
-    autosaveHeads_ = versions_->heads();
+    autosaveHeads_ = versions().heads();
     autosaveMs_ = serviceClockMs();
     autosaveMarked_ = true;
 }
