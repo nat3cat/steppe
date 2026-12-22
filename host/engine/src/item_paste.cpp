@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A clipboard version is a separate ID space. Read it by its original keys and
-// record just the references a paste borrows from its destination.
+// item.paste: copies items to other places, from the project or from the version they
+// were copied from. A version is an id space of its own: it is read by its own ids, and
+// history records only what the paste took from its destination.
 #include <algorithm>
+#include <map>
+#include <optional>
+#include <set>
+
 #include "command_helpers.h"
 #include "owner_args.h"
 #include "supple/model/schemas.h"
@@ -201,115 +206,151 @@ struct Clipboard {
     }
 };
 
+// The version the items were copied from. A replayed paste (`receipt`) brings the
+// bindings the first one made; the others are matched by the branches' history.
+Result<Clipboard> openClipboard(EngineApp& app, const model::Session& now, const ItemPasteArgs& a,
+                                bool receipt) {
+    const auto number = static_cast<std::uint64_t>(*a.version);
+    const model::Version* version = app.versions().version(number);
+    if (!version || !version->session)
+        return Error("history.version", "no version " + std::to_string(number), "/version",
+                     "recopy the items from a version still listed by history.list");
+    Clipboard out{*version->session, now, app.txn(), receipt, {}, {}, {}};
+    if (!receipt) out.history = app.versions().correspondence(number);
+    for (const auto& b : a.bindings) {
+        const auto source = Id::parse(b.source);
+        if (!source || source->kind != b.use.kind || !out.bindings.emplace(*source, b.use).second)
+            return changed("binding");
+    }
+    return out;
+}
+
+// The plug-ins on the takes of the items to paste.
+Result<std::set<Id>> takeEffects(const model::Session& s,
+                                 const std::vector<PastePlacement>& items) {
+    std::set<Id> fx;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        auto id = existing<model::Item>(s, items[i].item, "/items/" + std::to_string(i) + "/item");
+        if (!id) return std::move(id).error();
+        for (Id take : s.items.find(*id)->takes)
+            if (const auto* t = s.takes.find(take)) fx.insert(t->chain.begin(), t->chain.end());
+    }
+    return fx;
+}
+
+// Pastes items of `source`, the clipboard's session or the project itself, into the
+// project as it was, `now`.
+class ItemPaster {
+  public:
+    ItemPaster(model::EditTxn& txn, const model::Session& source, const model::Session& now,
+               Clipboard* clipboard)
+        : txn_(txn), source_(source), now_(now), clipboard_(clipboard) {}
+
+    Result<Id> paste(const PastePlacement& p, const std::string& path) {
+        auto item = existing<model::Item>(source_, p.item, path + "/item");
+        if (!item) return std::move(item).error();
+        auto track = existing<model::Track>(now_, p.track, path + "/track");
+        if (!track) return std::move(track).error();
+        const model::Item& original = *source_.items.find(*item);
+        SUPPLE_TRY(checkItemTrack(now_, *track, original.takes, path + "/track", &source_));
+        model::Item copy = original;
+        copy.track = *track;
+        model::placeItem(now_, copy, p.position, lengthAt(original, p.position));
+        copy.takes.clear();
+        copy.activeTake.reset();
+        for (Id id : original.takes) {
+            auto fresh = pasteTake(id, path + "/item");
+            if (!fresh) return std::move(fresh).error();
+            copy.takes.push_back(*fresh);
+            if (original.activeTake == id) copy.activeTake = *fresh;
+        }
+        return txn_.create(std::move(copy));
+    }
+
+    // A warp bundle pasted whole, once, is a bundle again.
+    void linkPeers() {
+        for (const auto& [original, copies] : copies_) {
+            const auto& bundle = source_.takes.find(original)->warpPeers;
+            std::vector<Id> peers;
+            for (Id peer : bundle)
+                if (const auto found = copies_.find(peer);
+                    found != copies_.end() && found->second.size() == 1)
+                    peers.push_back(found->second.front());
+            if (copies.size() != 1 || peers.empty() || peers.size() != bundle.size()) continue;
+            std::sort(peers.begin(), peers.end());
+            txn_.modify<model::Take>(copies.front(),
+                                     [&](model::Take& take) { take.warpPeers = peers; });
+        }
+    }
+
+  private:
+    // In beats at `position`: what its timebase keeps, beats or seconds, on the tempo
+    // map there is now.
+    double lengthAt(const model::Item& item, double position) const {
+        const model::ItemSpan span = model::itemSpan(source_, item);
+        if (model::itemTimebase(source_, item) == model::Timebase::Beats)
+            return source_.timeMap->beatAt(span.endSec) - span.startBeat;
+        return now_.timeMap->beatAt(now_.timeMap->secondsAt(position) + span.endSec -
+                                    span.startSec) -
+               position;
+    }
+
+    Result<Id> pasteTake(Id id, const std::string& path) {
+        auto original = dangling<model::Take>(source_, id, path);
+        if (!original) return std::move(original).error();
+        model::Take take = **original;
+        if (clipboard_)
+            SUPPLE_TRY(clipboard_->prepare(take));
+        else
+            unpoolCopiedSource(take, source_, txn_);
+        auto fresh = copyTake(source_, txn_, id, std::move(take));
+        if (fresh) copies_[id].push_back(*fresh);
+        return fresh;
+    }
+
+    model::EditTxn& txn_;
+    const model::Session &source_, &now_;
+    Clipboard* clipboard_;
+    std::map<Id, std::vector<Id>> copies_;
+};
+
 Result<ItemPasteResult> paste(const ItemPasteArgs& a, Context& ctx, bool receipt) {
     for (std::size_t k = 0; k < a.items.size(); ++k)
         SUPPLE_TRY(refuseClip(
             a.items[k].item, "/items/" + std::to_string(k) + "/item",
             "copy clips with clip.duplicate, or lay one on the timeline with item.add {clip}"));
-    EngineApp& eng = app(ctx);
-    const auto now = eng.view();
-    auto& txn = eng.txn();
+    EngineApp& app = engine::app(ctx);
+    const model::Session now = app.view();
+    if (receipt && (!a.version || !app.history().replaying())) return changed("clipboard record");
+    // A merge may have rewritten the ids of a paste recorded without its bindings.
+    if (a.version && app.history().replaying() && !receipt)
+        return Error("history.version", "this paste predates recorded clipboard bindings",
+                     "/version", "copy the items into the destination branch again");
     std::optional<Clipboard> clipboard;
-    std::optional<model::Session> processing;
-    if (receipt && (!a.version || !eng.history().replaying())) return changed("clipboard record");
+    model::Session source = now;
     if (a.version) {
-        // Before the separate history step, a merge could have rewritten the
-        // source key itself. It cannot safely be inferred from a legacy step.
-        if (eng.history().replaying() && !receipt)
-            return Error("history.version", "this paste predates recorded clipboard bindings",
-                         "/version", "copy the items into the destination branch again");
-        const auto version = static_cast<std::uint64_t>(*a.version);
-        const model::Version* v = eng.versions().version(version);
-        if (!v || !v->session)
-            return Error("history.version", "no version " + std::to_string(version), "/version",
-                         "recopy the items from a version still listed by history.list");
-        clipboard.emplace(Clipboard{*v->session, now, txn, receipt, {}, {}, {}});
-        if (receipt) {
-            for (const auto& b : a.bindings) {
-                auto source = Id::parse(b.source);
-                if (!source || source->kind != b.use.kind ||
-                    !clipboard->bindings.emplace(*source, b.use).second)
-                    return changed("binding");
-            }
-        } else
-            clipboard->history = eng.versions().correspondence(version);
-
-        std::set<Id> fx;
-        for (std::size_t i = 0; i < a.items.size(); ++i) {
-            auto id = existing<model::Item>(*v->session, a.items[i].item,
-                                            "/items/" + std::to_string(i) + "/item");
-            if (!id) return id.error();
-            for (auto take : v->session->items.find(*id)->takes)
-                if (auto* t = v->session->takes.find(take))
-                    fx.insert(t->chain.begin(), t->chain.end());
-        }
-        auto view = clipboard->processing(fx, ctx);
-        if (!view) return view.error();
-        processing = std::move(*view);
+        auto opened = openClipboard(app, now, a, receipt);
+        if (!opened) return std::move(opened).error();
+        clipboard.emplace(std::move(*opened));
+        auto fx = takeEffects(clipboard->source, a.items);
+        if (!fx) return std::move(fx).error();
+        auto view = clipboard->processing(*fx, ctx);
+        if (!view) return std::move(view).error();
+        source = std::move(*view);
     }
-    const model::Session& s = processing ? *processing : now;
-    std::map<Id, std::vector<Id>> copiedTakes;
+    ItemPaster paster(app.txn(), source, now, clipboard ? &*clipboard : nullptr);
     ItemPasteResult out;
     for (std::size_t i = 0; i < a.items.size(); ++i) {
-        const PastePlacement& p = a.items[i];
-        const std::string at = "/items/" + std::to_string(i);
-        auto item = existing<model::Item>(s, p.item, at + "/item");
+        auto item = paster.paste(a.items[i], "/items/" + std::to_string(i));
         if (!item) return std::move(item).error();
-        auto track = existing<model::Track>(now, p.track, at + "/track");
-        if (!track) return std::move(track).error();
-        const model::Item& original = *s.items.find(*item);
-        SUPPLE_TRY(checkItemTrack(now, *track, original.takes, at + "/track", &s));
-        model::Item copy = original;
-        // Its length as its timebase kept it in the copied version (beats
-        // for beats, seconds otherwise), placed on today's tempo map.
-        const model::ItemSpan span = model::itemSpan(s, original);
-        const bool beats = model::itemTimebase(s, original) == model::Timebase::Beats;
-        copy.track = *track;
-        const double lengthBeats = beats ? s.timeMap->beatAt(span.endSec) - span.startBeat
-                                         : now.timeMap->beatAt(now.timeMap->secondsAt(p.position) +
-                                                               span.endSec - span.startSec) -
-                                               p.position;
-        model::placeItem(now, copy, p.position, lengthBeats);
-        copy.takes.clear();
-        copy.activeTake.reset();
-        for (Id oldId : original.takes) {
-            auto old = dangling<model::Take>(s, oldId, at + "/item");
-            if (!old) return std::move(old).error();
-            model::Take tk = **old;
-            if (clipboard) {
-                SUPPLE_TRY(clipboard->prepare(tk));
-            } else
-                unpoolCopiedSource(tk, s, txn);
-            auto cloned = copyTake(s, txn, oldId, std::move(tk));
-            if (!cloned) return std::move(cloned).error();
-            const Id fresh = *cloned;
-            copiedTakes[oldId].push_back(fresh);
-            copy.takes.push_back(fresh);
-            if (original.activeTake == oldId) copy.activeTake = fresh;
-        }
-        out.items.push_back(txn.create(std::move(copy)).str());
+        out.items.push_back(item->str());
     }
-    for (const auto& [oldId, copies] : copiedTakes) {
-        const auto& original = *s.takes.find(oldId);
-        if (copies.size() != 1 || original.warpPeers.empty()) continue;
-        std::vector<Id> peers;
-        for (auto peer : original.warpPeers) {
-            const auto found = copiedTakes.find(peer);
-            if (found == copiedTakes.end() || found->second.size() != 1) {
-                peers.clear();
-                break;
-            }
-            peers.push_back(found->second.front());
-        }
-        if (peers.size() != original.warpPeers.size()) continue;
-        std::sort(peers.begin(), peers.end());
-        txn.modify<model::Take>(copies.front(), [&](auto& take) { take.warpPeers = peers; });
-    }
+    paster.linkPeers();
     if (clipboard && !receipt) {
         auto recorded = a;
         for (const auto& [id, use] : clipboard->bindings)
             recorded.bindings.push_back({id.str(), use});
-        eng.history().record("item.paste.commit", pasteSchema(true).encode(recorded));
+        app.history().record("item.paste.commit", pasteSchema(true).encode(recorded));
     }
     return out;
 }
