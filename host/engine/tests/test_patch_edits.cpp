@@ -159,7 +159,7 @@ TEST_CASE("a patch-only edit while playing sounds exactly like a compiled reload
                     // The renderer takes the compiled plan where it stands,
                     // full: one still finishing the pass that filled it would
                     // otherwise render one more block from the old plan once
-                    // the callback plays on (round 65 F1).
+                    // the callback plays on.
                     if (options.anticipative)
                         while (!engine.awaitPlan()) {
                         }

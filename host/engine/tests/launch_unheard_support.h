@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // The helpers of the unheard-launch tests (test_launch_unheard.cpp describes
 // them), shared by its entries: test_launch_unheard, test_launch_unheard_f6
-// and test_launch_unheard_rate. Round 227: split so each entry fits a native
+// and test_launch_unheard_rate. Three, so that each fits a native
 // CI runner.
 #pragma once
 

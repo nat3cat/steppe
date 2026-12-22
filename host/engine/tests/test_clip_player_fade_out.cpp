@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A clip's fade-out at a switch and at a capture's end (ADR-0097 L4): played
+// A clip's fade-out at a switch and at a capture's end (ADR-0097): played
 // out, committed as a stand-in, as heard, at every tempo. Its own entry so
 // test_clip_player fits a native CI runner.
 #include <doctest/doctest.h>

@@ -38,8 +38,7 @@ void followingClip(Project& p, const char* follow, const char* notation,
     p.runArgs("clip.add", clip);
 }
 // Lays cl_1 on bar `bar` as written (follow none) and gives the laid take what
-// placement gives it under the amendment (X4d builds that into the commands):
-// the clip's context in context beats, its length as the period, the phase
+// placement gives it: the clip's context in context beats, its length as the period, the phase
 // that puts each note at its clip beat (c0 x r - o, c0 = 0), and `follow`.
 model::Id layFollowing(Project& p, int bar, model::ClipFollow follow) {
     json::Value add = j(R"({"track": "tr_1", "clip": "cl_1", "follow": "none"})");
@@ -516,8 +515,8 @@ TEST_CASE("a context edit mid-note leaves no following take's note sounding" *
 
 TEST_CASE(
     "before a clip's first chord point it follows by the first chord, as the model reads it") {
-    // Builder's note on X4b: soundingKey holds a context's first key and chord
-    // before their first points; the live tables read none there. cl_1 (D
+    // soundingKey holds a context's first key and chord
+    // before their first points, and the live tables must too. cl_1 (D
     // minor, its first chord {Bb} on beat 2) follows the chords: its first
     // beats map by {Bb} as soundingKey says (D, its third, to Ab under {Fm};
     // by the key it would be C), launched as laid.

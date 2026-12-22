@@ -106,7 +106,7 @@ TEST_CASE("a capture across a stop holds no unheard launch; it is logged once la
           doctest::description("rt")) {
     // A capture runs when the transport stops 160 frames before cl_1's
     // switch on bar 2, which the renderer had applied: the capture (ended by
-    // the stop, ADR-0097 L4) holds no cl_1, launch.state has it queued
+    // the stop, ADR-0097) holds no cl_1, launch.state has it queued
     // meanwhile, and after the play it is logged once, in the new epoch.
     Project p;
     twoAudioClips(p);

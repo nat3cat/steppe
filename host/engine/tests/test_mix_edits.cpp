@@ -540,8 +540,8 @@ TEST_CASE("automation a pass wrote on a branch reaches main through a replayed m
 }
 
 TEST_CASE("a merge while main plays replays a pass's writes without capturing new ones") {
-    // Round-3 review, finding 3: the replayed track.set steps also wrote at
-    // main's live position, and joined main's own write pass.
+    // The replayed track.set steps must not write at main's live position, nor
+    // join main's own write pass.
     WriteHost h("latch");
     h.run("transport.pause");
     REQUIRE(h.app->history().store().createBranch("agent/claude/ride", "main"));

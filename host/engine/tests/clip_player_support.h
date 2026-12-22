@@ -146,7 +146,7 @@ inline float rampAt(std::int64_t k) { return float(k + 1) / float(1 << 20); }
 // the master's output, its latency and the engine's own launch log. With
 // `loop` (timeline seconds) the transport loops there.
 using Loop = std::optional<std::pair<double, double>>;
-// Round 66's looped variant: bars 1.5-2.5. A clip launched on bar 2 plays
+// A loop over bars 1.5-2.5. A clip launched on bar 2 plays
 // into the wrap, after which the song is before its anchor, and a launch
 // decided after bar 2 finds its next bar past the loop end: the song wraps
 // before that anchor too, and it lands on bar 2 of the next pass.
@@ -430,7 +430,7 @@ inline void liveIsReplay(const model::Session& s, const fs::path& dir, const Liv
     CHECK(maxDiff(live.left, live.latency, *replays.plain, frames) > 0.0);
 }
 
-// --- Capturing a performance and committing it (ADR-0097 L4) ---
+// --- Capturing a performance and committing it (ADR-0097) ---
 
 // The app's own engine on a manual backend, driven cycle by cycle in
 // either executor, its service run after each stretch.
@@ -623,7 +623,7 @@ inline const EngineOptions kAnticipative{.workers = 0};
 using supple::engine::test::fullSet;
 using supple::engine::test::pairwise;
 
-// --- A captured performance, committed (ADR-0097 L4) ---
+// --- A captured performance, committed (ADR-0097) ---
 
 struct Captured {
     std::vector<LaunchLogEntry> log;

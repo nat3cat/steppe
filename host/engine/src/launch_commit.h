@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// launch.commit's layout (ADR-0097 L4, "Scenes and the arrangement"): a
+// launch.commit's layout (ADR-0097): a
 // captured performance written onto the timeline as ordinary items.
 #pragma once
 

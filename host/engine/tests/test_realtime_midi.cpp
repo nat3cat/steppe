@@ -299,8 +299,8 @@ TEST_CASE("a bridged note plug-in's lost block ends the notes its output held" *
     // shared memory that the test opens only after the run: that block, which
     // held the echo's 67 off, is lost however loaded the machine is, and the
     // 1 s deadline keeps every healthy block on time. The host must end 67
-    // and reset the controllers itself. (Round 22: a 30 ms spin against a
-    // 10 ms deadline let a loaded machine skip the check.)
+    // and reset the controllers itself. (A shorter pair of times would
+    // let a loaded machine skip the check.)
     host::setBridgeExecutable(BRIDGE_PATH);
     // The gate: a page the bridge maps too (a file on POSIX, a section on Windows).
     const std::string gateName = supple::test::SharedPage::nameFor("supple-echo-gate");

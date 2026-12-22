@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A seeded launch sequence with a live Notes feed repeats from its seed on
-// both executors (test_launch_sequence.cpp describes the harness). Round 222:
-// seed 10's anticipative log once differed by run (a launch placed again by a
-// service that did not wait for the renderer to settle), red at 200 steps, so
-// the default runs it at 200. Its own entry so it fits a native CI runner;
+// both executors (test_launch_sequence.cpp describes the harness). Seed 10
+// at 200 steps places a launch again while the renderer has yet to settle, so
+// the default runs that. Its own entry so it fits a native CI runner;
 // sizes in launch_sequence_support.h's sets().
 #include "launch_sequence_support.h"
 

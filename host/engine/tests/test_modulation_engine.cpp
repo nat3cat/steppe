@@ -537,7 +537,7 @@ TEST_CASE("modulation: a target whose latency moves while modulated turns its ro
 
 TEST_CASE(
     "modulation: a route into a frozen track's FX is inert, and the plan has no chain to read") {
-    // Review round 54's probe: the frozen node's plan chain is empty, so the
+    // The frozen node's plan chain is empty, so the
     // route must not index it (the latency solve, the binding).
     Patch patch;
     model::EditTxn t(patch.s, 2);
@@ -887,8 +887,7 @@ model::Session locateScene(double bpm, bool send) {
     return commit(t);
 }
 
-// The reviewer's four positions (round 208 F2: 16, 31, 0 and 1 frames past
-// the 32-frame grid).
+// Four positions: 16, 31, 0 and 1 frames past the 32-frame grid.
 std::vector<std::int64_t> namedTargets() { return {145360, 145375, 145376, 145377}; }
 
 // The four, then every offset 0..31 from a grid point.
@@ -969,7 +968,7 @@ void checkLocates(const model::Session& s, std::uint32_t block, bool stopped, st
 // each. The short set, the default (and the sanitizers' reduced one), keeps
 // every axis on fewer points: every target at 97.3 BPM, block 128, seeking
 // while playing (at 113 BPM the sweep's offsets do not show a missed
-// first-frame send; at 97.3 and 120 each does); the reviewer's four at
+// first-frame send; at 97.3 and 120 each does); the four at
 // every other point; 512 frames each, which still reach many grid points
 // past a locate (what a locate kept shows before the first, or in the
 // pre-roll).
@@ -1298,8 +1297,8 @@ TEST_CASE("modulation: a mixer target is linear between grid points, a plug-in s
 }
 
 TEST_CASE("modulation: removing another Mod Out keeps a latency-disabled route off") {
-    // Review round 54, F1: what M-d keeps names the source by module and
-    // input, so a shift in the rack's Mod Outs is no route edit. The route
+    // A route kept off is known by its source's module and input, so a shift
+    // in the rack's Mod Outs is no route edit. The route
     // comes from the rack's second Mod Out; the first, unrouted, goes.
     const Emit emit("playing", std::nullopt);
     model::EditTxn t(emit.s, 2);
@@ -1351,7 +1350,7 @@ TEST_CASE("modulation: removing another Mod Out keeps a latency-disabled route o
 
 TEST_CASE(
     "modulation: an FX moved into its track's input chain with its route removed gets its 0") {
-    // Review round 54, F2: the memo follows the instance between the input
+    // The memo follows the instance between the input
     // chain and the main chain, so the removed route's offset is cleared.
     const Emit on("playing", 0.1);
     model::EditTxn a(on.s, 2);
@@ -1383,7 +1382,7 @@ TEST_CASE(
 
 TEST_CASE("modulation: a handover that also changes the routes sends the new offsets" *
           doctest::description("rt")) {
-    // Review round 54's open question: the memo carried when a track goes
+    // The memo carried when a track goes
     // live (arming B) must describe what its instance last heard. A constant
     // source makes a stale memo visible: a matching sum would not be resent.
     // Arming B and halving the depth at once, then arming off and removing
@@ -1609,7 +1608,7 @@ TEST_CASE(
     // M-f: while another executor still owns the source rack's modules, a
     // lane holds its last sum, as Mod Outs and the PARAM_MOD memo do. The
     // sum comes with the plan swap; a fresh one would send its envelope's
-    // base alone (review 63, probe P2).
+    // base alone.
     const model::Session s = throughEnvelope("beat_phase", 0.2);
     InstancePool pool = makePool();
     MediaCache media;
@@ -1654,7 +1653,7 @@ TEST_CASE("modulation through an envelope: a target handed to the live executor 
     // Arming B moves it, and the rack that modulates it, to the callback
     // (M-f). While the rack's modules are still the renderer's, the lane
     // holds its last sum, carried with the plan, as the PARAM_MOD memo
-    // does; it never falls back to its envelope's base (review 63, P2).
+    // does; it never falls back to its envelope's base.
     const model::Session s = throughEnvelope("beat_phase", 0.2);
     model::EditTxn t(s, 3);
     const Id b = s.tracks.find(kMaster)->children.at(1);
@@ -1711,7 +1710,7 @@ TEST_CASE(
 
 namespace {
 
-// ADR-0061, amended 2026-11-20: B's gain is the fixed gain (automatable, not
+// ADR-0061: B's gain is the fixed gain (automatable, not
 // modulatable), its envelope moving from -30 dB to 0 dB over a second, in
 // `mode`; `modulated`, a route of depth 0.2 from the beat phase reaches it
 // through that envelope (ADR-0096 step M4).
@@ -1758,7 +1757,7 @@ double dbGain(double db) { return std::pow(10.0, db / 20.0); }
 TEST_CASE(
     "write holds: a touch over a moving lane plays the hand, and the rest the offline render" *
     doctest::description("rt")) {
-    // ADR-0061, amended 2026-11-20: from the block after the plug-in's
+    // ADR-0061: from the block after the plug-in's
     // gesture begins to the one it ends in, the lane sends nothing, so the
     // plug-in plays what the hand set, whatever the curve or the modulation
     // does. Released, the lane sends at once and from its next grid point
@@ -2193,7 +2192,7 @@ TEST_CASE("modulation: a mixer target behind a chain under 32 samples stays on t
         }
 }
 
-// --- Review round 192 F1: S1, S2, R1, R4, the bridge ----------------------------------
+// --- Seeks, loops and swaps while a lane sends, bridged too ----------------------------
 
 namespace {
 // The master's output of `s` played live from `startSeconds` (a locate when
@@ -2280,9 +2279,8 @@ TEST_CASE("modulation: a latent take chain's route across a loop's early wrap (M
     // smooths remembers every grid value sent between the chain's entry,
     // at a block boundary, and the onset, so its output after the onset
     // depends on the block size and, after an off-grid wrap, on the pass's
-    // alignment, and no pass could equal the span exactly (review round 193:
-    // measured with a gain smoothed over 64 frames, offline at 37 and 512
-    // against 128 differ from the onset; live equals offline at one
+    // alignment, and no pass could equal the span exactly (measured with a gain smoothed over 64
+    // frames, offline at 37 and 512 against 128 differ from the onset; live equals offline at one
     // alignment).
     ConstantFile file;
     const TakeRoute route(file, "beat_phase", 0.2, true);

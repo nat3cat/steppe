@@ -80,7 +80,7 @@ TEST_CASE("a capture armed while clips play under a master playrate commits from
 
 TEST_CASE("a capture armed while a launched clip's note sounds commits it struck again" *
           doctest::description("rt")) {
-    // Round 113, a stated limit at any rate: armed at song 112500, while
+    // A stated limit at any rate: armed at song 112500, while
     // tr_1's clip holds E3 (beats 4.5 to 5, song 108000 to 120000), the
     // commit's MIDI piece starts at the capture's start, inside the note,
     // and the arrangement strikes a note held into an item's start again

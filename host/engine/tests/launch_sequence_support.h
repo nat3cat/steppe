@@ -3,8 +3,8 @@
 // The seeded launch-sequence harness (test_launch_sequence.cpp describes it),
 // shared by its three entries: test_launch_sequence (the Notes-feed seeds and
 // the fault cases), test_launch_sequence_live (the live-feed seeds) and
-// test_launch_sequence_repeat (a live seed run twice). Round 227: split so each
-// entry fits a native CI runner.
+// test_launch_sequence_repeat (a live seed run twice). Three, so that each
+// fits a native CI runner.
 #pragma once
 
 #include <cmath>

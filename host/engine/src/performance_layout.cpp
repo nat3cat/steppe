@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// How a captured performance becomes items (ADR-0097 L4, launcher.md). A
+// How a captured performance becomes items (ADR-0097, launcher.md). A
 // launch at running frame f of a capture that began at song sample S lands at
 // timeline sample S + f, whatever the transport loop did. What each clip played
 // there is laid out as it was heard: its phase is the song position's, so a loop

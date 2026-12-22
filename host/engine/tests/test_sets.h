@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Which set a heavy test runs (round 227). By default a short one, sized so
+// Which set a heavy test runs. By default a short one, sized so
 // the entry fits a native CI runner (ctest runs 6 entries on 4 cores there);
 // SUPPLE_TESTS_FULL=1 runs the full set (tools/ci/run-all.sh sets it for the
 // release preset).

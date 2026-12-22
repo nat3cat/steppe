@@ -82,7 +82,7 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
     // the modulation, so the plug-in reports that and a drag from it: the
     // current offset comes off, as the lane last applied it (a fraction of
     // the range; of the normalized one for a VST3). Not in a write pass that
-    // holds the lane (ADR-0061, amended 2026-11-20): the lane sent nothing,
+    // holds the lane (ADR-0061): the lane sent nothing,
     // so what the plug-in reports is the hand's value, recorded as it is.
     const bool records =
         std::any_of(head().envelopes.begin(), head().envelopes.end(), [&](const auto& env) {

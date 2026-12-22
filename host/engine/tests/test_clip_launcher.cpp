@@ -1018,7 +1018,6 @@ TEST_CASE("take.extract moves a clip's take onto the timeline at a position") {
 }
 
 TEST_CASE("envelopes on a clip take's FX are in clip time, and convert with the take") {
-    // ADR-0097, amended 2026-11-20 (C2).
     Launcher l;
     const auto fxOn = [&](model::Id take) {
         auto r = l.runArgs("fx.add", json::parse(R"({"take": ")" + take.str() +

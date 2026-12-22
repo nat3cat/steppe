@@ -383,7 +383,7 @@ class Engine {
     // function of the latest published plan; launch() runs the same checks
     // first. The caller builds the request from the session it reads (the
     // commands', not the engine's: an edit can be on its way). Transport-
-    // state refusals (launch.later, launch.queue) are not reported (step E).
+    // state refusals (launch.later, launch.queue) are not reported.
     std::optional<Error> launchRefusal(const LaunchRequest& request) const;
     // Main thread: the launches applied since the engine started, in order
     // of epoch and running frame (service() collects them), and the pending
@@ -392,7 +392,7 @@ class Engine {
     std::vector<LaunchPending> launchesPending() const;
     std::vector<TrackLaunch> launchState() const;
     // Main thread: what the running plan's player for `clip` on `track`
-    // follows by, and whether the follow budget forced that (ADR-0098 X4c);
+    // follows by, and whether the follow budget forced that (ADR-0098);
     // unset when the plan has no such player.
     std::optional<ClipFollowed> clipFollowed(model::Id track, model::Id clip) const;
     // Main thread: the clips the running plan left out of the memory
@@ -410,7 +410,7 @@ class Engine {
     // ends a capture that has run any frames, ending or not; one that has
     // not starts again where the transport goes. Under a master playrate it
     // runs on the song's count, through rate edits (S3 B), and while the
-    // pitch is kept, over launched audio too (revision 2026-11-29).
+    // pitch is kept, over launched audio too.
     Status captureLaunches(bool on, std::optional<model::LaunchQuantize> quantize = std::nullopt);
     // Main thread: the running capture, else the last one; none before the
     // first. Collects the executors' acknowledgements first.
@@ -418,7 +418,7 @@ class Engine {
     bool launchCapturing() const;  // main thread
     // Main thread: this engine has lost a launch ack (a full ring), so the
     // launch log, and launch.state's tracks, may miss a launch that was
-    // heard; sticky for the engine's life (round 178 F4).
+    // heard; sticky for the engine's life.
     bool launchesUnlogged() const;
     // Main thread: launch.commit wrote the capture in `version`
     // (EngineApp's captureUncommitted, the stop's warning).

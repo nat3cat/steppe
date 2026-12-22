@@ -1278,7 +1278,7 @@ TEST_CASE("a launch onto a track with a clip chain waits the chain's latency lon
     }
 }
 
-// --- Capturing a performance and committing it (ADR-0097 L4) ------------------
+// --- Capturing a performance and committing it (ADR-0097) ------------------
 
 namespace {
 

@@ -170,7 +170,7 @@ Result<LaunchDone> toAll(EngineApp& app, Context&, Action action, const TrackArg
     return launchNow(app, action, requests, q, a.track ? "/track" : "");
 }
 
-// The capture's span on the timeline, laid out linearly (L-f), in beats.
+// The capture's span on the timeline, laid out linearly, in beats.
 CaptureDone captureDone(EngineApp& app, Engine& engine) {
     CaptureDone out;
     const auto capture = engine.launchCapture();
