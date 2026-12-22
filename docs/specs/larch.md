@@ -5,14 +5,12 @@ The stock upright piano: 88 keys of an old, tired saloon instrument, in one scri
 [stock plug-ins](stock-plugins.md#what-all-of-them-promise). [Spruce](spruce.md) is the concert
 grand.
 
-A note is a bank of decaying partials at a stiff string's frequencies. The lowest six sound once for
-each of the key's strings, a few cents apart, and beat as a neglected upright does. Around them are
-the hammer's knock, the harp's sympathy and the room. The curves were fitted to FreePats' Old Piano
-FB, an antique upright recorded by Piotr Barcz and given to the public domain (CC0; [credited in
-THIRD_PARTY.md](../../THIRD_PARTY.md#recordings-the-instruments-were-fitted-to)): 78 keys, one
-velocity, a coincident pair of microphones. Only equations and compact tables are in the script
-([fitting](fitting.md)). *Hammer* at 50 %, and 100 % of *Honky-Tonk* and *Age*, are the measured
-piano.
+A note is a bank of decaying partials at a stiff string's frequencies. The lowest six sound once
+for each of the key's strings, a few cents apart, and beat as a neglected upright does. Around them
+are the hammer's knock, the harp's sympathy and the room. The curves were fitted to a recorded
+antique upright: 78 keys, one velocity, a coincident pair of microphones. Only equations and
+compact tables are in the script ([fitting](fitting.md)). *Hammer* at 50 %, and 100 % of
+*Honky-Tonk* and *Age*, are the measured piano.
 
 ## A voice
 

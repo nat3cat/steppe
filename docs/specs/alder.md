@@ -8,11 +8,9 @@ Each note is one decaying tine with its bell overtones and a low coupled mode, s
 magnetic pickup. **The pickup makes the tone.** The bark of a hard bass strike, the rich middle and
 the nearly pure treble all come from one swing and one offset through one function.
 
-The curves were fitted to jRhodes3d, Jeff Learman's recordings of a stage piano of 1977: every
-fourth white key, up to five velocities. Only equations and fifteen anchors along the keyboard are
-in the script ([fitting](fitting.md)); the samples, under CC BY-NC 4.0, are not ([credited in
-THIRD_PARTY.md](../../THIRD_PARTY.md#recordings-the-instruments-were-fitted-to)). At their defaults,
-and *Bark* at 50 %, the controls give the measured instrument.
+The curves were fitted to a sampled stage piano of 1977: all keys, five velocities. Only equations
+and fifteen anchors along the keyboard are in the script ([fitting](fitting.md)). At their
+defaults, and *Bark* at 50 %, the controls give the measured instrument.
 
 ## A voice
 

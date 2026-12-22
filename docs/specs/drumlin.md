@@ -10,12 +10,9 @@ An 18-inch stave kick with a hard and a round beater, two snares with their wire
 toms, a hi-hat with a continuous pedal, two rides, three crashes, two chinas, a splash, an accent
 bell and a cowbell, heard by a stereo pair over the kit.
 
-**The numbers come from one library**: the overhead recordings of the
-[Salamander Drumkit](https://archive.org/details/SalamanderDrumkit), version 1, by Alexander Holm,
-under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). What was taken is
-measurements: how high, how loud and how long each partial rings, and how loud each band of noise is
-over time. No audio of it is in the repository or the plug-in. Its readme limits share-alike to
-changed samples and new sample libraries.
+The numbers come from measurements of one Creative Commons licensed library of overhead recordings:
+how high, how loud and how long each partial rings, and how loud each band of noise is over time. No
+audio of it is in the repository or the plug-in.
 
 Up to 0.7.3 Drumlin was a drum machine. The name, the ids and the note keys stayed, so old parts
 still play. Its saved pad settings are refused with `params.unknown_key`.

@@ -81,20 +81,6 @@ from Marram by `tools/factory-samples/render.py` and dedicated to the public
 domain under CC0 1.0 (`plugins/coppice/samples/LICENSE`); so are Pollard's
 factory hits (`plugins/pollard/samples/*.flac`, `plugins/pollard/samples/LICENSE`).
 
-### Recordings the instruments were fitted to
-
-Five stock instruments are synthesized from equations and numbers fitted to
-measurements of these recordings ([how](docs/specs/fitting.md)). No audio of
-them is in this repository, in a plugin or in a package.
-
-| Instrument | Recordings | By | Licence |
-|---|---|---|---|
-| Alder | [jRhodes3d](https://github.com/sfzinstruments/jlearman.jRhodes3d) | Jeff Learman | CC BY-NC 4.0 for the samples, CC0 for the rest |
-| Drumlin | [Salamander Drumkit](https://archive.org/details/SalamanderDrumkit), version 1, overhead microphones | Alexander Holm | CC BY-SA 3.0; its readme limits share-alike to changed samples and new sample libraries |
-| Larch | [Old Piano FB](https://freepats.zenvoid.org/Piano/honky-tonk-piano.html), 2020-04-01 | recorded by Piotr Barcz, published by FreePats | CC0 1.0 |
-| Rowan | [RickenbackerBass](https://www.airwindows.com/rickenbackerbass/), 2022 | Chris Johnson, Airwindows | MIT and CC BY 3.0 |
-| Spruce | [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) | Alexander Holm | CC BY 3.0 |
-
 Development tool (not linked, bundled, or used at runtime):
 `free-audio/clap-validator` 0.4.1, tag `0.4.1` at
 `152b9823e992d782c5c1fd33bca0295478b919aa`, MIT license. The source,

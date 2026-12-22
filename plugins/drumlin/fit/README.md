@@ -17,12 +17,9 @@ Two tools live here:
 
 ## Recordings
 
-The kit was fitted to the 536 files in the `OH` folder of the
-[Salamander Drumkit](https://archive.org/details/SalamanderDrumkit), version 1,
-by Alexander Holm, under
-[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). `kit_data.h`
-holds what was measured in them: partials, bands of noise and their decays, no
-audio. `THIRD_PARTY.md` credits the library.
+The kit was fitted to a Creative Commons licensed library of overhead
+recordings, 536 files. `kit_data.h` holds what was measured in them: partials,
+bands of noise and their decays, no audio.
 
 One hit per file, 48 kHz stereo (a pair of overhead microphones), named:
 

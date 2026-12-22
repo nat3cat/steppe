@@ -11,12 +11,9 @@ How an instrument that plays no samples is made from physics and measurements, a
   equations, constants and a few anchors along the keyboard.
 - **Original work.** Write from the physics and your own measurements, never from another product's
   code. The script is MIT.
-- **The source is named.** The recordings' title, author and licence stand in the instrument's spec
-  and in [THIRD_PARTY.md](../../THIRD_PARTY.md#recordings-the-instruments-were-fitted-to). Read the
-  licence before measuring: Drumlin's first sounds came from a library with restrictive terms, and
-  the maintainer had them replaced.
-- **No maker's name** in a parameter, a patch or the editor, nor in a document except in a source's
-  title: "a stage tine piano of 1977".
+- **Read the licence before measuring.** Drumlin's first sounds came from a library with restrictive
+  terms, and the maintainer had them replaced.
+- **No maker's name** in a parameter, a patch, the editor or a document: "a stage tine piano of 1977".
 - **A person decides.** Measurements catch most faults and miss some that matter. Nothing ships
   before somebody has compared it with the recording by ear.
 
