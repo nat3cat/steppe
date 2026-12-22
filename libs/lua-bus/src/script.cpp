@@ -215,7 +215,7 @@ Result<json::Value> runCommand(lua_State* L, ScriptImpl& impl, std::string_view 
 
 int bindingCall(lua_State* L) {
     ScriptImpl* impl = implOf(L);
-    const char* name = lua_tostring(L, lua_upvalueindex(2));
+    const char* name = lua_tostring(L, lua_upvalueindex(1));
     if (!name) return raiseError(L, Error("script.binding", "the binding lost its command"));
     auto result = runCommand(L, *impl, name, 1);
     if (!result) return raiseError(L, result.error());
@@ -341,15 +341,14 @@ int logCall(lua_State* L) {
     return 0;
 }
 
-void pushBinding(lua_State* L, ScriptImpl& impl, const std::string& name) {
-    lua_pushlightuserdata(L, &impl);
+void pushBinding(lua_State* L, const std::string& name) {
     lua_pushlstring(L, name.data(), name.size());
-    lua_pushcclosure(L, bindingCall, 2);
+    lua_pushcclosure(L, bindingCall, 1);
 }
 
 // q.track.add -> the table q.track holds add. A name whose segment is already
 // a function is left out (q.run reaches it); no such name exists today.
-void installBinding(lua_State* L, ScriptImpl& impl, int qIndex, const std::string& name) {
+void installBinding(lua_State* L, int qIndex, const std::string& name) {
     const int depth = lua_gettop(L);
     int current = qIndex;
     std::size_t start = 0;
@@ -380,7 +379,7 @@ void installBinding(lua_State* L, ScriptImpl& impl, int qIndex, const std::strin
         const bool taken = !lua_isnil(L, -1);
         lua_pop(L, 1);
         if (!taken) {
-            pushBinding(L, impl, name);
+            pushBinding(L, name);
             lua_setfield(L, current, leaf.c_str());
         }
     }
@@ -400,15 +399,14 @@ void installBindings(lua_State* L, ScriptImpl& impl) {
                                                                       {"on", onCall},
                                                                       {"off", offCall},
                                                                       {"log", logCall}}) {
-        lua_pushlightuserdata(L, &impl);
-        lua_pushcclosure(L, function, 1);
+        lua_pushcfunction(L, function);
         lua_setfield(L, qIndex, key);
     }
     for (auto* info :
          impl.registry ? impl.registry->all() : std::vector<const cmd::CommandInfo*>{}) {
         if (info->name == "batch") continue;                    // q.batch is the transaction above
         if (impl.registry->find(info->name) != info) continue;  // only the newest version
-        installBinding(L, impl, qIndex, info->name);
+        installBinding(L, qIndex, info->name);
     }
     lua_setglobal(L, "q");
 }
@@ -478,8 +476,7 @@ void openSandbox(lua_State* L, ScriptImpl& impl) {
     lua_setglobal(L, "dofile");
     lua_pushnil(L);
     lua_setglobal(L, "loadfile");
-    lua_pushlightuserdata(L, &impl);
-    lua_pushcclosure(L, logCall, 1);
+    lua_pushcfunction(L, logCall);
     lua_setglobal(L, "print");
     installBindings(L, impl);
     impl.instructions = 0;

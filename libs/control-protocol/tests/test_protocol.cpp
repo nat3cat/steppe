@@ -908,8 +908,8 @@ TEST_CASE("fd watches cancel ready snapshots before owners or descriptors are re
 
 TEST_CASE("embedded loop wake fd covers posted work and idle shutdown signals") {
     rpc::ModelLoop loop;
-    REQUIRE(loop.wakeFd() >= 0);
-    pollfd watched{loop.wakeFd(), POLLIN, 0};
+    REQUIRE(loop.waitable().fd() >= 0);
+    pollfd watched{loop.waitable().fd(), POLLIN, 0};
     CHECK(::poll(&watched, 1, 0) == 0);
     int calls = 0;
     loop.post([&] { ++calls; });
