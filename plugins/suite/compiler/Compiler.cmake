@@ -11,13 +11,27 @@ function(supple_script_compiler target framework)
             -DSYMBOL=supple_sampler_header -P "${bin2c}"
     DEPENDS "${sampler}" "${bin2c}" VERBATIM)
   add_library(${target} STATIC "${embedded}"
+    ${compiler}/src/builtins.cpp
+    ${compiler}/src/codegen/calls.cpp
+    ${compiler}/src/codegen/codegen.cpp
+    ${compiler}/src/codegen/places.cpp
+    ${compiler}/src/codegen/statements.cpp
+    ${compiler}/src/codegen/values.cpp
+    ${compiler}/src/compiler.cpp
     ${compiler}/src/lexer.cpp
     ${compiler}/src/parser.cpp
-    ${compiler}/src/builtins.cpp
-    ${compiler}/src/sema.cpp
-    ${compiler}/src/sema_expr.cpp
-    ${compiler}/src/codegen.cpp
-    ${compiler}/src/compiler.cpp)
+    ${compiler}/src/program.cpp
+    ${compiler}/src/sema/calls.cpp
+    ${compiler}/src/sema/constants.cpp
+    ${compiler}/src/sema/convert.cpp
+    ${compiler}/src/sema/declarations.cpp
+    ${compiler}/src/sema/expressions.cpp
+    ${compiler}/src/sema/flow.cpp
+    ${compiler}/src/sema/plugin_model.cpp
+    ${compiler}/src/sema/scope.cpp
+    ${compiler}/src/sema/sema.cpp
+    ${compiler}/src/sema/statements.cpp
+    ${compiler}/src/sema/types.cpp)
   target_include_directories(${target} PUBLIC ${compiler}/include PRIVATE ${compiler}/src)
 endfunction()
 

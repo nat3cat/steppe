@@ -73,6 +73,15 @@ struct Access {
     std::vector<const FieldDecl*> path;  // nullptr matches any element
 };
 
+inline constexpr const char* kToIntHint =
+    "C++ leaves a double that does not fit in an int undefined; convert explicitly with toInt(x) "
+    "(toward zero), "
+    "floorToInt(x), ceilToInt(x) or roundToInt(x)";
+std::string article(const std::string& type);  // "an int", "a double"
+bool reservedIdentifier(const std::string& name);
+FieldDecl* findField(StructDecl* s, const std::string& name);
+FunctionDecl* findMethod(StructDecl* s, const std::string& name);
+
 class Sema {
   public:
     Sema(Unit& unit, Analysis& out, Diagnostics& diags);

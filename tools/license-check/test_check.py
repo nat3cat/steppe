@@ -160,7 +160,7 @@ class ComponentPaths(unittest.TestCase):
     def test_native_windows_paths_keep_the_same_license_boundary(self):
         for path, expected in (("cmake/product.h.in", True),
                                ("libs/core-base/src/files.cpp", True),
-                               ("plugins/suite/compiler/src/codegen.cpp", True),
+                               ("plugins/suite/compiler/src/compiler.cpp", True),
                                ("modules/stock/vca.cpp", True),
                                ("libs/command-bus/src/bus.cpp", False),
                                ("host/engine/src/app.cpp", False)):

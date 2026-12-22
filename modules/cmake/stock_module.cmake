@@ -21,7 +21,7 @@ endif()
 string(REGEX REPLACE "^struct ([A-Za-z_][A-Za-z0-9_]*) : Module.*$" "\\1" STRUCT "${_decl}")
 
 # lowCut -> low_cut, HTTPServer -> http_server, osc2Level -> osc2_level: the
-# compiler's rule (plugins/suite/compiler/src/sema.cpp, snakeCase).
+# compiler's rule (plugins/suite/compiler/src/sema/plugin_model.cpp, snakeCase).
 function(_member_key name out)
   string(REGEX REPLACE "([A-Z])([A-Z][a-z])" "\\1_\\2" k "${name}")
   string(REGEX REPLACE "([a-z0-9])([A-Z])" "\\1_\\2" k "${k}")
