@@ -164,6 +164,7 @@ class Instance {
     // channels, its output is copied to the block's second channel.
     std::uint32_t audioInputChannels() const { return ports_.in; }
     std::uint32_t audioOutputChannels() const { return ports_.out; }
+    // Any thread, also during a restart: it never changes.
     bool acceptsNotes() const { return ports_.acceptsNotes; }
     // The plug-in declares note output (ADR-0068): a CLAP output note port
     // (note-ports, is_input false) or a VST3 event output bus. Its process()

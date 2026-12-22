@@ -248,9 +248,14 @@ Status Instance::activate(double sampleRate, std::uint32_t minFrames, std::uint3
                      "use a finite positive rate and 0 < minFrames <= maxFrames");
     if (active_) return okStatus();
     const auto status = backend_->activate({sampleRate, minFrames, maxFrames, keyActive_});
-    // What the plug-in settled on, also when it then refused: the engine sizes its channels
-    // from this and refuses a plan it cannot serve.
-    ports_ = backend_->ports();
+    // The audio ports the plug-in settled on, also when it then refused: the engine sizes its
+    // channels from this and refuses a plan it cannot serve. The note ports stay as they were
+    // when it was made: an audio thread may ask for them while the plug-in restarts.
+    const PluginPorts& settled = backend_->ports();
+    ports_.in = settled.in;
+    ports_.out = settled.out;
+    ports_.key = settled.key;
+    ports_.aux = settled.aux;
     keyActive_ = keyActive_ && ports_.key > 0;
     if (!status) return status;
     monoIn_.assign(ports_.in == 1 ? maxFrames : 0, 0.0f);
