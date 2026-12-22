@@ -445,7 +445,13 @@ double routeReach(const ParamDef& p, const ParamMeaning& pm) {
 }
 double routeScale(const ParamDef& p) { return 1.0 / physicalUnit(p).scale; }
 
-namespace {}  // namespace
+namespace {
+// `text` in at most `limit` bytes, ending in "..." when it was cut.
+std::string shortened(std::string_view text, size_t limit) {
+    return text.size() <= limit ? std::string(text)
+                                : std::string(json::utf8Prefix(text, limit - 3)) + "...";
+}
+}  // namespace
 
 // --- the codec ------------------------------------------------------------------------------
 
@@ -1125,10 +1131,14 @@ bool PatchCodec::apply(const json::Value& document, bool merge, state::Snapshot&
         return false;
     }
     if (major != ourMajor) {
-        errors.push_back({"patch.too_new",
-                          "patch version " + std::to_string(major) + " is not version " +
-                              std::to_string(ourMajor),
-                          "/schema", "use \"" + meaning_.patchType + "\""});
+        const bool newer = major > ourMajor;
+        errors.push_back({newer ? "patch.too_new" : "patch.too_old",
+                          "this is version " + std::to_string(major) + " of the patch, " +
+                              (newer ? "newer" : "older") + " than version " +
+                              std::to_string(ourMajor) + ", which this plugin reads",
+                          "/schema",
+                          newer ? "open it in a newer version of the plugin"
+                                : "write it again as \"" + meaning_.patchType + "\""});
         return false;
     }
     strict = minor <= ourMinor;  // a newer minor's additions are ignored
@@ -1403,13 +1413,11 @@ std::string PatchCodec::describe(const state::Snapshot& s, bool changedOnly) con
         const std::string value = s.hasProperty[i] ? s.property[i] : properties.at(i).def;
         if (changedOnly && value == properties.at(i).def) continue;
         if (!out.empty()) out += "; ";
-        out += std::string(properties.at(i).name) + " \"" +
-               (value.size() > 40 ? value.substr(0, 37) + "..." : value) + "\"";
+        out += std::string(properties.at(i).name) + " \"" + shortened(value, 40) + "\"";
     }
     if (out.empty()) out = "default settings";
     out = definition_.info().name + ": " + out;
-    if (changedOnly && out.size() > 600) out = out.substr(0, 597) + "...";
-    return out;
+    return changedOnly ? shortened(out, 600) : out;
 }
 
 // --- state framing --------------------------------------------------------------------------

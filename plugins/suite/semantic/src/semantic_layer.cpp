@@ -252,7 +252,12 @@ std::vector<uint8_t> SemanticLayer::saveChunk(const state::Snapshot& snapshot, s
 
 bool SemanticLayer::loadChunk(const uint8_t* data, size_t size, state::Snapshot& snapshot,
                               state::Context) {
-    if (!codec_ || size == 0) return true;  // nothing to prefer: the framework's values stand
+    if (!codec_) return true;
+    if (size == 0) {
+        // A state without a patch: the framework's values stand, unnamed.
+        envelope_ = {};
+        return true;
+    }
     std::string text;
     if (!unframe(data, size, state::fourcc(snapshot.definition->info().stateTag.c_str()), text))
         return false;

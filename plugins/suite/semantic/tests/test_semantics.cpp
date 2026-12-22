@@ -238,6 +238,14 @@ TEST_CASE("a patch says each value in physical units, and only what changed when
     CHECK(full.find("properties")->find("text")->asString() == "hello");
     CHECK(codec.patch(s, {}, true).find("params")->size() == 0);
     CHECK(codec.describe(s, true) == "Fixture: default settings");
+    // A long text is cut between characters, never inside one.
+    for (size_t before = 34; before < 38; ++before) {
+        s.property[1] = std::string(before, 'a') + "\u00fc\u20ac\u00fc\u20ac";
+        const std::string said = codec.describe(s, true);
+        CHECK(json::parse(
+                  "\"" + said.substr(said.find("aaa"), said.rfind("...") - said.find("aaa")) + "\"")
+                  .ok());
+    }
 }
 
 TEST_CASE("a replacing patch sets what it says and defaults the rest") {
@@ -383,6 +391,22 @@ TEST_CASE("a bad patch changes nothing, and every error says where and how to fi
     errors.clear();
     CHECK(codec.apply(parsed(R"({"schema": "supple.fixture-patch/1.3", "future": true})"), false, s,
                       env, errors));
+}
+
+TEST_CASE("a patch of another major version is refused, saying which side is behind") {
+    const auto d = fixture(true, [](Meaning& m) { m.patchType = "supple.fixture-patch/2.0"; });
+    const PatchCodec codec(*d);
+    state::Snapshot s(*d);
+    Envelope env;
+    for (const auto& [version, code] :
+         {std::pair{"1.0", "patch.too_old"}, std::pair{"3.0", "patch.too_new"}}) {
+        std::vector<Error> errors;
+        const auto other =
+            json::Value::object({{"schema", std::string("supple.fixture-patch/") + version}});
+        CHECK_FALSE(codec.apply(other, false, s, env, errors));
+        REQUIRE_FALSE(errors.empty());
+        CHECK(errors.at(0).code == std::string(code));
+    }
 }
 
 TEST_CASE("a saved patch restores leniently and frames round trip") {

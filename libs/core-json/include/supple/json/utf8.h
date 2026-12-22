@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 // UTF-8 validity (RFC 3629: no overlong forms, no surrogates, at most
-// U+10FFFF), shared by the parser, the writer and callers that check text
-// before it becomes a JSON string.
+// U+10FFFF), shared by the parser, the writer and callers that check or cut
+// text before it becomes a JSON string.
 #pragma once
 #include <cstddef>
 #include <string_view>
@@ -35,5 +35,12 @@ inline std::size_t firstInvalidUtf8(std::string_view s) {
         i += n;
     }
     return std::string_view::npos;
+}
+// The longest start of `s` that fits in `limit` bytes and ends between
+// characters.
+constexpr std::string_view utf8Prefix(std::string_view s, std::size_t limit) {
+    if (s.size() <= limit) return s;
+    while (limit > 0 && (static_cast<unsigned char>(s[limit]) & 0xc0) == 0x80) --limit;
+    return s.substr(0, limit);
 }
 }  // namespace supple::json

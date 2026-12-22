@@ -341,6 +341,16 @@ TEST_CASE("the writer replaces bytes that are not UTF-8, so its output parses ba
                                                                  "b"));
 }
 
+TEST_CASE("text is cut between UTF-8 characters") {
+    using supple::json::utf8Prefix;
+    CHECK(utf8Prefix("abc", 3) == "abc");
+    CHECK(utf8Prefix("abc", 2) == "ab");
+    CHECK(utf8Prefix("a\u00fcb", 2) == "a");
+    CHECK(utf8Prefix("a\u00fcb", 3) == "a\u00fc");
+    CHECK(utf8Prefix("\u20ac", 2) == "");
+    CHECK(utf8Prefix("", 0) == "");
+}
+
 TEST_CASE("keys that write the same once repaired are refused, or the first kept") {
     using namespace supple::json;
     Value object = Value::object();
