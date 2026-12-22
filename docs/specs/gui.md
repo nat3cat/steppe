@@ -2287,7 +2287,7 @@ clip is edited, its context included:
   another key (the `context.mismatch` warning) shows on the item's roll; on a
   clip's roll the key is the clip's own.
 
-Tests: test_midi_editor "a clip in another key than the project's: degrees
+Tests: test_midi_clips "a clip in another key than the project's: degrees
 preview what commits" (review round 73, F4), "a clip's key and chords are
 edited in its roll", "a clip's chords and keys drag to another beat in its
 strip", "a looped clip's key is read through its loop: degrees preview what
@@ -2375,7 +2375,7 @@ compiles) and, for a place no note has yet, `model::placeAt` and
   "Pass 2 · bar 3"...), the first by default; edits change every pass.
 - A clip has no place: its roll stays as written (`midi.sounding_clip`).
 
-Tests: test_midi_editor "a following take's roll: where its notes sound,
+Tests: test_midi_follow "a following take's roll: where its notes sound,
 the written outlined, Written, two rows", "…: the pencil writes what
 sounds as the row, or says it cannot" and "a take that does not follow
 opens its roll as written, with no Written cell".
@@ -2410,7 +2410,7 @@ one `midi.edit` on release (`poly_pressure.clear`, and for a drawing,
 `poly_pressure.set`). Escape, losing capture, changing the selected
 note or replacing the sequence discards a draft. Keep the note
 selected through the stroke and its undo/redo when the same take
-still has the same notes. Tests in `test_midi_editor` under "finger
+still has the same notes. Tests in `test_midi_play` under "finger
 pressure".
 
 **Clip-time lanes** (the clip-lane proposal, mock 92). A launcher clip's take
@@ -2505,7 +2505,7 @@ timeline:
   ruler's labelled lines; **Snap** stays in the header and turns it off
   ("· snap off" in the title).
 
-Tests: test_midi_editor "an audio clip opens as its take's waveform in
+Tests: test_midi_clips "an audio clip opens as its take's waveform in
 seconds, its end marked" (golden `audio-clip-pane-dark.png`), "an audio
 clip's Lanes menu and clip-time lanes are in seconds" (golden
 `audio-clip-lanes-dark.png`) and "an audio clip's key button sets its one
@@ -2686,7 +2686,7 @@ Clear the mark with a click on the bar numbers or **Clear** at their
 left (`midi.bars.hear`, normally **Hear** or **Stop**). Changing the
 selection or reopening the roll also clears it. Escape or capture loss
 cancels a drag, keeping a previous mark. A stale gesture starts no
-audition. Tests in `test_midi_editor` under "hear selection".
+audition. Tests in `test_midi_play` under "hear selection".
 
 **Edge scroll**, as in the arrange view (§4.3, the same zone and speeds): a
 note move, a change of a note's start or end, or a marquee held within 24

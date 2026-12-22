@@ -352,13 +352,18 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_application.cpp
     tests/test_audio_device.cpp
     tests/test_crash_viewer.cpp
+    tests/test_docks.cpp
+    tests/test_event_list.cpp
     tests/test_file_actions.cpp
     tests/test_fx_render.cpp
     tests/test_gestures.cpp
     tests/test_help.cpp
     tests/test_launcher.cpp
+    tests/test_midi_clips.cpp
     tests/test_midi_editor.cpp
+    tests/test_midi_follow.cpp
     tests/test_midi_learn.cpp
+    tests/test_midi_play.cpp
     tests/test_mixer.cpp
     tests/test_music_editor.cpp
     tests/test_native_dialogs.cpp
@@ -366,6 +371,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_preferences.cpp
     tests/test_racks.cpp
     tests/test_render_settings.cpp
+    tests/test_routing.cpp
     tests/test_ruler.cpp
     tests/test_safe_load.cpp
     tests/test_shell.cpp
