@@ -936,6 +936,26 @@ TEST_CASE("a VST3 that renames or adds parameters has its list read again") {
     CHECK(made->setParam(3, 0.25));
 }
 
+TEST_CASE("a VST3 that announces the state it was given has not been edited") {
+    auto made = create(findVst3("Test VST3 Presets"));
+    const auto state = requireValue(made->saveState());
+    REQUIRE(made->loadState(state));
+    made->serviceMainThread();
+    CHECK_FALSE(made->takeNotifications().stateDirty);
+    // One it refuses is no edit either: it has the state it had.
+    auto bad = state;
+    bad.resize(17);
+    bad[8] = 1;
+    bad[9] = bad[10] = bad[11] = 0;
+    REQUIRE_FALSE(made->loadState(bad));
+    made->serviceMainThread();
+    CHECK_FALSE(made->takeNotifications().stateDirty);
+    // A preset picked after it is.
+    REQUIRE(made->setParam(2, 0.25));
+    made->serviceMainThread();
+    CHECK(made->takeNotifications().stateDirty);
+}
+
 TEST_CASE("a VST3 that edits through the handler of an instance that has gone is refused") {
     auto module = requireValue(platform::openLibrary(FIXTURE_VST3_MODULE));
     struct ModuleGuard {

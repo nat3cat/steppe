@@ -429,6 +429,12 @@ Status Vst3Backend::loadState(std::span<const std::uint8_t> bytes) {
         return okStatus();
     };
     SUPPLE_TRY(check(bytes));
+    // A plug-in may announce the values a state gave it. They came from the host, so there is no
+    // edit in them to capture, as there is in a preset picked in the plug-in's own editor.
+    struct Loading {
+        Handler& handler;
+        ~Loading() { handler.restart.fetch_and(~vst::kParamValuesChanged); }
+    } const loading{*state_->handler};
     auto previous = saveState();
     state_->changes.barrier();
     state_->handler->open.clear();

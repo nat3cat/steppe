@@ -201,6 +201,7 @@ class Fixture final : public SingleComponentEffect {
     // loads a preset (gain 0.9, announced as kParamValuesChanged alone), 0.5
     // renames the gain "Drive" and adds "Tone" (id 3, kParamTitlesChanged), 0.75
     // marks its project changed through IComponentHandler2, 1 asks to be reloaded.
+    // A state it is given is announced like a preset.
     enum Kind {
         Gain,
         Sine,
@@ -318,6 +319,8 @@ class Fixture final : public SingleComponentEffect {
             return kResultFalse;
         value_ = std::clamp(value, 0.0, 1.0);
         parameters.getParameter(1)->setNormalized(value_);
+        if (kind_ == Presets && componentHandler)
+            componentHandler->restartComponent(kParamValuesChanged);
         return kResultOk;
     }
     tresult PLUGIN_API setComponentHandler(IComponentHandler* handler) override {
