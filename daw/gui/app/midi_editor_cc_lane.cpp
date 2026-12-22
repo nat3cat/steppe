@@ -14,18 +14,10 @@ constexpr double kFreePerBeat = 960;  // a free stroke's places in a beat
 }
 
 CcLane::CcLane(RollState& s, MidiEditor& editor, ui::Node*& roll)
-    : Node("midi.cc"), s_(s), editor_(editor), roll_(roll) {
-    interactive = true;
-    layout.height = ui::SizeRule::fixed(52);
-}
-
-ui::Rect CcLane::area() const {
-    const ui::Rect b = bounds();
-    return {b.x + kKeysWidth, b.y + 4, std::max(0.0f, b.w - kKeysWidth), b.h - 8};
-}
+    : LaneNode("midi.cc", s, editor, roll, 52, 4, 4) {}
 
 Stroke::Place CcLane::placeAt(float x) const {
-    const double beat = Geometry{s_, roll_ ? roll_->bounds() : area()}.beatOf(x);
+    const double beat = geometry().beatOf(x);
     const RollState::CcStroke& c = *s_.ccStroke;
     if (!c.snapped)
         return static_cast<Stroke::Place>(std::llround(std::max(0.0, beat) * kFreePerBeat));
@@ -52,7 +44,7 @@ void CcLane::paint(ui::Canvas& c) {
     const ui::Rect b = bounds();
     paintLane(c, b, s_, "CC " + std::to_string(s_.ccNumber));
     const ui::Rect a = area();
-    const Geometry g{s_, roll_ ? roll_->bounds() : a};
+    const Geometry g = geometry();
     auto yOf = [&](int v) { return a.bottom() - a.h * static_cast<float>(v) / 127.0f; };
     // Committed points outside the stroke's span, its own inside it.
     const auto& stroke = s_.ccStroke;
@@ -87,14 +79,9 @@ void CcLane::paint(ui::Canvas& c) {
 bool CcLane::onPointer(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
     if (e.type == T::Cancel) {
-        s_.cancelGesture();
-        if (root()) root()->requestAnimationFrame();
+        cancelGesture();
         return true;
     }
-    const ui::Rect a = area();
-    const auto valueAt = [&](float y) {
-        return std::clamp(static_cast<int>(std::lround((a.bottom() - y) / a.h * 127.0f)), 0, 127);
-    };
     if (e.type == T::Down) {
         s_.gestureVersion = editor_.beginGesture();
         if (e.button != 1 && e.button != 3) return false;
@@ -102,7 +89,7 @@ bool CcLane::onPointer(const ui::PointerEvent& e) {
                                           .erasing = e.button == 3 || (e.mods & ui::kAlt),
                                           .snapped = s_.snap,
                                           .step = s_.grid > 0 ? s_.grid : 0.25};
-        s_.ccStroke->stroke = {placeAt(e.pos.x), valueAt(e.pos.y)};
+        s_.ccStroke->stroke = {placeAt(e.pos.x), midiValueAt(e.pos.y)};
         if (ui::Root* r = root()) r->capture(this);
         invalidate();
         return true;
@@ -112,7 +99,7 @@ bool CcLane::onPointer(const ui::PointerEvent& e) {
         Stroke& stroke = s_.ccStroke->stroke;
         const Stroke::Place at = placeAt(e.pos.x);
         const Stroke::Place free = std::max<Stroke::Place>(20, std::abs(at - stroke.at()) / 2048);
-        stroke.to(at, valueAt(e.pos.y), s_.ccStroke->snapped ? 1 : free);
+        stroke.to(at, midiValueAt(e.pos.y), s_.ccStroke->snapped ? 1 : free);
         invalidate();
         return true;
     }

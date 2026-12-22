@@ -16,9 +16,8 @@ using Value = json::Value;
 }  // namespace
 
 PressureLane::PressureLane(RollState& s, MidiEditor& editor, ui::Node*& roll)
-    : Node("midi.pressure"), s_(s), editor_(editor), roll_(roll) {
-    interactive = focusable = true;
-    layout.height = ui::SizeRule::fixed(68);
+    : LaneNode("midi.pressure", s, editor, roll, 68, kHeading + 4, 5) {
+    focusable = true;
 }
 
 void PressureLane::refresh(bool reload) {
@@ -77,19 +76,13 @@ void PressureLane::refresh(bool reload) {
     }
 }
 
-ui::Rect PressureLane::area() const {
-    const auto b = bounds();
-    return {b.x + kKeysWidth, b.y + kHeading + 4, std::max(0.f, b.w - kKeysWidth),
-            std::max(1.f, b.h - kHeading - 9)};
-}
-
 double PressureLane::beat(Tick tick) const {
     return attack_ + static_cast<double>(tick) / ticksPerBeat_;
 }
 
 std::pair<PressureLane::Tick, int> PressureLane::point(ui::Point p) const {
     const auto a = area();
-    const Geometry g{s_, roll_ ? roll_->bounds() : a};
+    const Geometry g = geometry();
     const auto at = std::llround((g.beatOf(p.x) - attack_) * ticksPerBeat_);
     return {std::clamp<Tick>(at, 1, length_ - 1),
             static_cast<int>(std::lround(std::clamp((a.bottom() - p.y) / a.h, 0.f, 1.f) * 127))};
@@ -97,7 +90,7 @@ std::pair<PressureLane::Tick, int> PressureLane::point(ui::Point p) const {
 
 bool PressureLane::inside(ui::Point p) const {
     if (!note_ || length_ < 2 || p.x < area().x || p.y < bounds().y + kHeading) return false;
-    const Geometry g{s_, roll_ ? roll_->bounds() : area()};
+    const Geometry g = geometry();
     const float start = g.xOf(attack_);
     return p.x >= start && p.x <= std::max(start + 3, g.xOf(beat(length_)));
 }
@@ -139,7 +132,7 @@ void PressureLane::paint(ui::Canvas& c) {
     c.text({b.x, a.y + a.h / 2, kKeysWidth, a.h / 2}, "Ch " + std::to_string(channel_),
            ui::Font::Ui, size, faint, ui::kCenter | ui::kMiddle);
     if (length_ < 2) return;
-    const Geometry g{s_, roll_ ? roll_->bounds() : a};
+    const Geometry g = geometry();
     const auto x = [&](Tick tick) { return g.xOf(beat(tick)); };
     const auto y = [&](int value) { return a.bottom() - a.h * static_cast<float>(value) / 127.f; };
     c.save();

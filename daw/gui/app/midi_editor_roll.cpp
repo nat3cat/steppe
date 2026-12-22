@@ -220,18 +220,40 @@ ui::Cursor Roll::cursorAt(ui::Point p) const {
 }
 
 bool Roll::onPointer(const ui::PointerEvent& e) {
-    // An audio clip's waveform is not edited: the wheel zooms and
-    // scrolls it, as the roll.
-    if (e.type == ui::PointerEvent::Type::Down) {
+    using T = ui::PointerEvent::Type;
+    if (e.type == T::Down) {
         s_.envLastLane.reset();  // the editor's keys are the notes' again
         if (!s_.envSel.empty()) {
             s_.envSel.clear();  // a press on the roll takes the lanes' selection away
             editor_.repaintLanes();
         }
     }
-    if (s_.audio && e.type != ui::PointerEvent::Type::Wheel) return false;
-    const bool handled = handle(e);
-    if (s_.audio) return handled;
+    if (e.type == T::Wheel) {
+        wheel(e);
+        return true;
+    }
+    if (s_.audio) return false;  // a waveform is not edited here
+    bool handled = true;
+    switch (e.type) {
+        case T::Cancel:
+            s_.cancelGesture();
+            if (root()) root()->requestAnimationFrame();
+            break;
+        case T::Down:
+            s_.gestureVersion = editor_.beginGesture();
+            handled = press(e);
+            break;
+        case T::Move:
+            handled = s_.drag != RollState::Drag::None;
+            if (handled) drag(e);
+            break;
+        case T::Up:
+            handled = s_.drag != RollState::Drag::None;
+            if (handled) release(e);
+            break;
+        default:
+            handled = false;
+    }
     noteDrag(e);
     return handled;
 }
@@ -317,7 +339,7 @@ bool Roll::autoScroll(double seconds) {
 }
 
 void Roll::replayDrag() {
-    if (dragging()) handle(last_);
+    if (dragging()) drag(last_);
 }
 
 ui::Point Roll::pressPoint() const {
@@ -345,248 +367,216 @@ void Roll::noteDrag(const ui::PointerEvent& e) {
     if (autoScrolling() && root()) root()->requestAnimationFrame();  // sync advances it
 }
 
-bool Roll::handle(const ui::PointerEvent& e) {
+// What each combination does is the mouse map's (midi.wheel).
+void Roll::wheel(const ui::PointerEvent& e) {
+    std::string_view behaviour = editor_.wheelBehaviour(e.mods);
+    // A waveform has no pitch axis: scrolling it vertically moves in time.
+    if (s_.audio && behaviour == "scroll_pitch") behaviour = "scroll_time";
+    const auto scroll = [this](float notches) {
+        s_.scrollBeat -= static_cast<double>(notches) * 60 / s_.pixelsPerBeat;
+    };
+    if (behaviour == "zoom" && e.wheelX == 0) {  // in time, around the pointer
+        const double at = Geometry{s_, bounds()}.beatOf(e.pos.x);
+        s_.pixelsPerBeat = std::clamp(s_.pixelsPerBeat * std::pow(1.15, e.wheelY), 8.0, 1200.0);
+        s_.scrollBeat = at - static_cast<double>(e.pos.x - bounds().x) / s_.pixelsPerBeat;
+    } else if (behaviour == "zoom_rows") {
+        editor_.zoomRows(e.wheelY != 0 ? e.wheelY : e.wheelX, e.pos.y);
+    } else if (behaviour == "scroll_time") {
+        scroll(e.wheelY + e.wheelX);
+    } else {  // a sideways wheel scrolls in time
+        if (behaviour != "zoom") editor_.scrollPitch(e.wheelY);
+        scroll(e.wheelX);
+    }
+    replayDrag();
+    editor_.repaint();
+}
+
+bool Roll::press(const ui::PointerEvent& e) {
     const Geometry g{s_, bounds()};
-    using T = ui::PointerEvent::Type;
-    if (e.type == T::Cancel) {
-        s_.cancelGesture();
-        if (root()) root()->requestAnimationFrame();
-        return true;
-    }
-    if (e.type == T::Down) s_.gestureVersion = editor_.beginGesture();
-    if (e.type == T::Wheel) {
-        // What each combination does is the mouse map's (midi.wheel).
-        std::string_view behaviour = editor_.wheelBehaviour(e.mods);
-        // A waveform has no pitch axis: scrolling it vertically moves in time.
-        if (s_.audio && behaviour == "scroll_pitch") behaviour = "scroll_time";
-        if (behaviour == "zoom" && e.wheelX != 0) {  // a sideways wheel scrolls in time
-            s_.scrollBeat -= static_cast<double>(e.wheelX) * 60 / s_.pixelsPerBeat;
-        } else if (behaviour == "zoom") {  // zoom in time around the pointer
-            const double at = g.beatOf(e.pos.x);
-            s_.pixelsPerBeat = std::clamp(s_.pixelsPerBeat * std::pow(1.15, e.wheelY), 8.0, 1200.0);
-            s_.scrollBeat = at - static_cast<double>(e.pos.x - bounds().x) / s_.pixelsPerBeat;
-        } else if (behaviour == "zoom_rows") {  // zoom the keys and rows around the pointer
-            editor_.zoomRows(e.wheelY != 0 ? e.wheelY : e.wheelX, e.pos.y);
-        } else if (behaviour == "scroll_time") {
-            s_.scrollBeat -= static_cast<double>(e.wheelY + e.wheelX) * 60 / s_.pixelsPerBeat;
-        } else {  // scroll_pitch; a sideways wheel scrolls in time
-            editor_.scrollPitch(e.wheelY);
-            s_.scrollBeat -= static_cast<double>(e.wheelX) * 60 / s_.pixelsPerBeat;
-        }
-        replayDrag();
-        editor_.repaint();
-        return true;
-    }
-    if (e.type == T::Down && e.button == 3) {
-        focusSelf();
-        if (const auto hit = noteAt(e.pos, nullptr); hit && !s_.selected.contains(*hit))
-            s_.selected = {*hit};
+    if (e.button != 1 && e.button != 3) return false;
+    if (root()) root()->focus(this);
+    int edge = 0;
+    const auto hit = noteAt(e.pos, &edge);
+    if (e.button == 3) {
+        if (hit && !s_.selected.contains(*hit)) s_.selected = {*hit};
         editor_.repaint();
         editor_.openNoteMenu(e.pos, std::max(0.0, s_.snapBeat(g.beatOf(e.pos.x))));
         return true;
     }
-    if (e.type == T::Down && e.button == 1) {
-        focusSelf();
-        press_ = {g.beatOf(e.pos.x), s_.topPitch - static_cast<double>(e.pos.y - bounds().y) /
-                                                       static_cast<double>(s_.rowHeight)};
-        moved_ = false;
-        int edge = 0;
-        const auto hit = noteAt(e.pos, &edge);
-        if (e.clicks >= 2) {
-            if (hit) {  // double-click a note: delete it
-                s_.selected = {*hit};
-                editor_.removeSelected();
-            } else {
-                const double start = std::max(
-                    0.0, std::floor((s_.itemPosition + g.beatOf(e.pos.x)) / s_.grid) * s_.grid -
-                             s_.itemPosition);
-                const double at = s_.snap ? start : std::max(0.0, g.beatOf(e.pos.x));
-                int pitch = std::clamp(g.pitchOf(e.pos.y), 0, 127);
-                // The sounding view draws where notes sound: the note
-                // written is the one that sounds as the row clicked there.
-                if (s_.soundingView()) {
-                    const auto written = writtenFor(pitch, at);
-                    if (!written) {
-                        editor_.refuse("MIDI: nothing written sounds as " +
-                                       harmony::spell(pitch, s_.heardPlace(at, s_.passShift)) +
-                                       " here: draw it in Written");
-                        s_.drag = RollState::Drag::None;
-                        return true;
-                    }
-                    pitch = *written;
-                }
-                auto op = json::Value::object({{"op", "add"},
-                                               {"pitch", pitch},
-                                               {"start", at - s_.frameShift},
-                                               {"length", s_.lastLength},
-                                               {"velocity", s_.lastVelocity}});
-                json::Value ops = json::Value::array();
-                ops.push_back(std::move(op));
-                (void)editor_.edit(std::move(ops), s_.gestureVersion);
-            }
-            s_.drag = RollState::Drag::None;
-            return true;
-        }
-        if (hit) {
-            if (e.mods & ui::kShift) {
-                if (!s_.selected.erase(*hit)) s_.selected.insert(*hit);
-            } else if (!s_.selected.contains(*hit)) {
-                s_.selected = {*hit};
-            }
-            anchor_ = *hit;
-            s_.drag = edge > 0   ? RollState::Drag::ResizeEnd
-                      : edge < 0 ? RollState::Drag::ResizeStart
-                                 : RollState::Drag::Move;
-            s_.lastLength = s_.notes[*hit].length;
-            s_.lastVelocity = s_.notes[*hit].velocity;
-        } else {
-            if (!(e.mods & ui::kShift)) s_.selected.clear();
-            s_.drag = RollState::Drag::Marquee;
-            marqueeBase_ = s_.selected;
-            s_.marquee = {e.pos.x, e.pos.y, 0, 0};
-        }
-        s_.dBeats = s_.dLength = s_.dStart = 0;
-        s_.dPitch = 0;
-        if (Root()) Root()->capture(this);
-        editor_.repaint();
-        return true;
-    }
-    if (e.type == T::Move && s_.drag != RollState::Drag::None) {
-        const ui::Point press = pressPoint();
-        moved_ = moved_ || std::abs(e.pos.x - press.x) + std::abs(e.pos.y - press.y) > 3;
-        const bool free = (e.mods & ui::kAlt) || !s_.snap;
-        const double raw = g.beatOf(e.pos.x) - press_.beat;
-        auto snapped = [&](double anchorBeat) {
-            if (free) return raw;
-            return s_.snapBeat(anchorBeat + raw) - anchorBeat;
-        };
-        switch (s_.drag) {
-            case RollState::Drag::Move: {
-                s_.dBeats = snapped(s_.notes[anchor_].start);
-                s_.dPitch = static_cast<int>(std::lround((press.y - e.pos.y) / s_.rowHeight));
-                // Degrees: the note in hand goes to the scale pitch nearest the
-                // pointer's row, in the key where it lands; the others move as
-                // many degrees.
-                s_.dDegrees = 0;
-                const RollNote& anchor = s_.notes[anchor_];
-                const double at = s_.itemPosition + anchor.start + s_.dBeats;
-                if (s_.degrees && s_.dPitch != 0)
-                    if (const auto key = s_.degreeKeyAt(anchor_, at)) {
-                        if (s_.soundingView()) {
-                            // Steps of the written pitch in the take's key,
-                            // the one that sounds nearest the pointer's row
-                            // where the note lands.
-                            RollNote moved = anchor;
-                            moved.start += s_.dBeats;
-                            const int from = s_.drawnPitch(anchor_, anchor);
-                            s_.dDegrees = nearestSoundingDegrees(
-                                anchor.pitch, *key, from, from + s_.dPitch, [&](int w) {
-                                    moved.pitch = w;
-                                    return s_.soundingPitch(anchor_, moved).value_or(w);
-                                });
-                        } else {
-                            s_.dDegrees = nearestDegrees(anchor.pitch, *key, s_.dPitch);
-                        }
-                    }
-                break;
-            }
-            case RollState::Drag::ResizeEnd:
-                s_.dLength = snapped(s_.notes[anchor_].start + s_.notes[anchor_].length);
-                break;
-            case RollState::Drag::ResizeStart:
-                s_.dStart = snapped(s_.notes[anchor_].start);
-                break;
-            case RollState::Drag::Marquee: {
-                s_.marquee = {std::min(press.x, e.pos.x), std::min(press.y, e.pos.y),
-                              std::abs(e.pos.x - press.x), std::abs(e.pos.y - press.y)};
-                s_.selected = marqueeBase_;
-                for (std::size_t i = 0; i < s_.notes.size(); ++i) {
-                    const ui::Rect r = g.rectOf(g.placed(i));
-                    if (r.x < s_.marquee.right() && r.right() > s_.marquee.x &&
-                        r.y < s_.marquee.bottom() && r.bottom() > s_.marquee.y)
-                        s_.selected.insert(i);
-                }
-                break;
-            }
-            default:
-                break;
-        }
-        editor_.repaint();
-        return true;
-    }
-    if (e.type == T::Up && s_.drag != RollState::Drag::None) {
-        if (Root()) Root()->capture(nullptr);
-        const auto drag = s_.drag;
+    if (e.clicks >= 2) {
         s_.drag = RollState::Drag::None;
-        json::Value ops = json::Value::array();
-        json::Value sel = json::Value::array();
-        for (std::size_t i : s_.selected) sel.push_back(static_cast<std::int64_t>(i));
-        auto op = json::Value::object({{"notes", sel}});
-        const int pitchMove = s_.degrees ? s_.dDegrees : s_.dPitch;
-        if (drag == RollState::Drag::Move && moved_ && (s_.dBeats != 0 || pitchMove != 0)) {
-            // In time first: a degree op reads the key where the move left the note.
-            if (s_.dBeats != 0 || !s_.degrees) {
-                json::Value move = op;
-                move["op"] = "move";
-                if (s_.dBeats != 0) move["beats"] = s_.dBeats;
-                if (!s_.degrees && s_.dPitch != 0) move["semitones"] = s_.dPitch;
-                ops.push_back(std::move(move));
-            }
-            if (s_.degrees && s_.dDegrees != 0) {
-                op["op"] = "transpose_degrees";
-                op["degrees"] = s_.dDegrees;
-                ops.push_back(std::move(op));
-            }
-        } else if (drag == RollState::Drag::ResizeEnd && moved_ && s_.dLength != 0) {
-            op["op"] = "resize";
-            op["length_delta"] = s_.dLength;
-            ops.push_back(std::move(op));
-            s_.lastLength = std::max(1.0 / 64, s_.notes[anchor_].length + s_.dLength);
-        } else if (drag == RollState::Drag::ResizeStart && moved_ && s_.dStart != 0) {
-            op["op"] = "resize";
-            op["start_delta"] = s_.dStart;
-            ops.push_back(std::move(op));
-        } else if (drag == RollState::Drag::Move && !moved_ && !(e.mods & ui::kShift)) {
-            s_.selected = {anchor_};  // a click on a selected note selects just it
+        if (hit) {
+            s_.selected = {*hit};
+            editor_.removeSelected();
+        } else {
+            pencil(g.beatOf(e.pos.x), std::clamp(g.pitchOf(e.pos.y), 0, 127));
         }
-        // The sounding view, by semitones: where the note in hand lands on
-        // a pitch that a neighbouring written pitch also sounds as there,
-        // say so (the mapping merges them, gui.md §4.7). A degree step
-        // lands in the scale, where a merge is with an alteration only.
-        std::string merged;
-        if (drag == RollState::Drag::Move && moved_ && !s_.degrees && s_.dPitch != 0 &&
-            s_.soundingView()) {
-            s_.drag = drag;  // the preview as it was drawn
-            const RollNote landed = g.shown(anchor_);
-            s_.drag = RollState::Drag::None;
-            if (const auto heard = s_.soundingPitch(anchor_, landed))
-                for (const int other : {landed.pitch - 1, landed.pitch + 1}) {
-                    RollNote twin = landed;
-                    twin.pitch = std::clamp(other, 0, 127);
-                    if (twin.pitch == landed.pitch || s_.soundingPitch(anchor_, twin) != heard)
-                        continue;
-                    // The written pitches by the take's place, the
-                    // sounding one by the song's, as each view names them.
-                    const harmony::Place own =
-                        s_.writtenPlace ? s_.writtenPlace(landed.start) : harmony::Place{};
-                    const double shift =
-                        anchor_ < s_.sounds.size() ? s_.sounds[anchor_].shift : s_.passShift;
-                    const int lo = std::min(landed.pitch, twin.pitch);
-                    const int hi = std::max(landed.pitch, twin.pitch);
-                    merged = harmony::spell(lo, own) + " and " + harmony::spell(hi, own) +
-                             " both sound as " +
-                             harmony::spell(*heard, s_.heardPlace(landed.start, shift)) + " here";
-                    break;
-                }
-        }
-        s_.dBeats = s_.dLength = s_.dStart = 0;
-        s_.dPitch = s_.dDegrees = 0;
-        if (ops.size() > 0 && editor_.edit(std::move(ops), s_.gestureVersion) && !merged.empty())
-            editor_.notice(merged);
-        editor_.repaint();
         return true;
     }
-    return false;
+    press_ = {g.beatOf(e.pos.x), s_.topPitch - static_cast<double>(e.pos.y - bounds().y) /
+                                                   static_cast<double>(s_.rowHeight)};
+    moved_ = false;
+    if (hit) {
+        if (e.mods & ui::kShift) {
+            if (!s_.selected.erase(*hit)) s_.selected.insert(*hit);
+        } else if (!s_.selected.contains(*hit)) {
+            s_.selected = {*hit};
+        }
+        anchor_ = *hit;
+        s_.drag = edge > 0   ? RollState::Drag::ResizeEnd
+                  : edge < 0 ? RollState::Drag::ResizeStart
+                             : RollState::Drag::Move;
+        s_.lastLength = s_.notes[*hit].length;
+        s_.lastVelocity = s_.notes[*hit].velocity;
+    } else {
+        if (!(e.mods & ui::kShift)) s_.selected.clear();
+        s_.drag = RollState::Drag::Marquee;
+        marqueeBase_ = s_.selected;
+        s_.marquee = {e.pos.x, e.pos.y, 0, 0};
+    }
+    s_.dBeats = s_.dLength = s_.dStart = 0;
+    s_.dPitch = s_.dDegrees = 0;
+    if (root()) root()->capture(this);
+    editor_.repaint();
+    return true;
+}
+
+// A new note in the row pressed, from the grid line before.
+void Roll::pencil(double beat, int pitch) {
+    const double line = std::floor((s_.itemPosition + beat) / s_.grid) * s_.grid - s_.itemPosition;
+    const double at = std::max(0.0, s_.snap ? line : beat);
+    // The sounding view draws where notes sound: the note written is the one
+    // that sounds as the row clicked there.
+    if (s_.soundingView()) {
+        const auto written = writtenFor(pitch, at);
+        if (!written) {
+            editor_.refuse("MIDI: nothing written sounds as " +
+                           harmony::spell(pitch, s_.heardPlace(at, s_.passShift)) +
+                           " here: draw it in Written");
+            return;
+        }
+        pitch = *written;
+    }
+    (void)editor_.edit(json::Array{json::Value::object({{"op", "add"},
+                                                        {"pitch", pitch},
+                                                        {"start", at - s_.frameShift},
+                                                        {"length", s_.lastLength},
+                                                        {"velocity", s_.lastVelocity}})},
+                       s_.gestureVersion);
+}
+
+void Roll::drag(const ui::PointerEvent& e) {
+    const Geometry g{s_, bounds()};
+    const ui::Point press = pressPoint();
+    moved_ = moved_ || std::abs(e.pos.x - press.x) + std::abs(e.pos.y - press.y) > 3;
+    const bool free = (e.mods & ui::kAlt) || !s_.snap;
+    const double raw = g.beatOf(e.pos.x) - press_.beat;
+    const auto snapped = [&](double anchorBeat) {
+        return free ? raw : s_.snapBeat(anchorBeat + raw) - anchorBeat;
+    };
+    switch (s_.drag) {
+        case RollState::Drag::Move:
+            s_.dBeats = snapped(s_.notes[anchor_].start);
+            s_.dPitch = static_cast<int>(std::lround((press.y - e.pos.y) / s_.rowHeight));
+            s_.dDegrees = s_.degrees && s_.dPitch != 0 ? degreesInHand() : 0;
+            break;
+        case RollState::Drag::ResizeEnd:
+            s_.dLength = snapped(s_.notes[anchor_].start + s_.notes[anchor_].length);
+            break;
+        case RollState::Drag::ResizeStart:
+            s_.dStart = snapped(s_.notes[anchor_].start);
+            break;
+        case RollState::Drag::Marquee:
+            s_.marquee = {std::min(press.x, e.pos.x), std::min(press.y, e.pos.y),
+                          std::abs(e.pos.x - press.x), std::abs(e.pos.y - press.y)};
+            s_.selected = marqueeBase_;
+            for (std::size_t i = 0; i < s_.notes.size(); ++i) {
+                const ui::Rect r = g.rectOf(g.placed(i));
+                if (r.x < s_.marquee.right() && r.right() > s_.marquee.x &&
+                    r.y < s_.marquee.bottom() && r.bottom() > s_.marquee.y)
+                    s_.selected.insert(i);
+            }
+            break;
+        default:
+            break;
+    }
+    editor_.repaint();
+}
+
+// The note in hand goes to the scale pitch nearest the pointer's row, in the
+// key where it lands; the others move as many degrees. In the sounding view
+// the written pitch steps in the take's own key, to the step that sounds
+// nearest the row.
+int Roll::degreesInHand() const {
+    const RollNote& anchor = s_.notes[anchor_];
+    const auto key = s_.degreeKeyAt(anchor_, s_.itemPosition + anchor.start + s_.dBeats);
+    if (!key) return 0;
+    if (!s_.soundingView()) return nearestDegrees(anchor.pitch, *key, s_.dPitch);
+    RollNote moved = anchor;
+    moved.start += s_.dBeats;
+    const int from = s_.drawnPitch(anchor_, anchor);
+    return nearestSoundingDegrees(anchor.pitch, *key, from, from + s_.dPitch, [&](int written) {
+        moved.pitch = written;
+        return s_.soundingPitch(anchor_, moved).value_or(written);
+    });
+}
+
+void Roll::release(const ui::PointerEvent& e) {
+    using Drag = RollState::Drag;
+    if (root()) root()->capture(nullptr);
+    const Drag drag = s_.drag;
+    RollNote landed;  // the note in hand, as the drag left it
+    if (drag != Drag::Marquee) landed = Geometry{s_, bounds()}.shown(anchor_);
+    s_.drag = Drag::None;
+    json::Value ops = json::Value::array();
+    const auto add = [&](std::string_view op, const char* key, json::Value value) {
+        ops.push_back(json::Value::object(
+            {{"op", std::string(op)}, {"notes", selectionOf(s_)}, {key, std::move(value)}}));
+    };
+    std::string merged;
+    if (moved_ && drag == Drag::Move) {
+        // In time first: a degree op reads the key where the move left the note.
+        const int semitones = s_.degrees ? 0 : s_.dPitch;
+        auto op = json::Value::object({{"op", "move"}, {"notes", selectionOf(s_)}});
+        if (s_.dBeats != 0) op["beats"] = s_.dBeats;
+        if (semitones != 0) op["semitones"] = semitones;
+        if (s_.dBeats != 0 || semitones != 0) ops.push_back(std::move(op));
+        if (s_.degrees && s_.dDegrees != 0) add("transpose_degrees", "degrees", s_.dDegrees);
+        if (semitones != 0 && s_.soundingView()) merged = mergedWith(landed);
+    } else if (moved_ && drag == Drag::ResizeEnd && s_.dLength != 0) {
+        add("resize", "length_delta", s_.dLength);
+        s_.lastLength = landed.length;
+    } else if (moved_ && drag == Drag::ResizeStart && s_.dStart != 0) {
+        add("resize", "start_delta", s_.dStart);
+    } else if (!moved_ && drag == Drag::Move && !(e.mods & ui::kShift)) {
+        s_.selected = {anchor_};  // a click on a selected note selects just it
+    }
+    s_.dBeats = s_.dLength = s_.dStart = 0;
+    s_.dPitch = s_.dDegrees = 0;
+    if (ops.size() > 0 && editor_.edit(std::move(ops), s_.gestureVersion) && !merged.empty())
+        editor_.notice(merged);
+    editor_.repaint();
+}
+
+// In the sounding view, where the note in hand lands on a pitch that a
+// neighbouring written pitch also sounds as: words that say so (gui.md §4.7).
+// A degree step lands in the scale, where a merge is with an alteration only.
+std::string Roll::mergedWith(const RollNote& landed) const {
+    const auto heard = s_.soundingPitch(anchor_, landed);
+    if (!heard) return {};
+    for (const int other : {landed.pitch - 1, landed.pitch + 1}) {
+        RollNote twin = landed;
+        twin.pitch = std::clamp(other, 0, 127);
+        if (twin.pitch == landed.pitch || s_.soundingPitch(anchor_, twin) != heard) continue;
+        // The written pitches by the take's place, the sounding one by the
+        // song's, as each view names them.
+        const harmony::Place own =
+            s_.writtenPlace ? s_.writtenPlace(landed.start) : harmony::Place{};
+        const auto [low, high] = std::minmax(landed.pitch, twin.pitch);
+        return harmony::spell(low, own) + " and " + harmony::spell(high, own) + " both sound as " +
+               harmony::spell(*heard, s_.heardPlace(landed.start, s_.shiftOf(anchor_))) + " here";
+    }
+    return {};
 }
 
 std::optional<int> Roll::writtenFor(int sounding, double at) const {
@@ -598,10 +588,6 @@ std::optional<int> Roll::writtenFor(int sounding, double at) const {
             if (d == 0) break;
         }
     return std::nullopt;
-}
-
-void Roll::focusSelf() {
-    if (ui::Root* r = root()) r->focus(this);
 }
 
 }  // namespace supple::gui::midi_editor_detail

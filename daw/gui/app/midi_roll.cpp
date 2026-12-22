@@ -555,8 +555,7 @@ std::optional<int> RollModel::soundingPitch(std::size_t i, const RollNote& n) co
 
 std::optional<harmony::Key> RollModel::degreeKeyAt(std::size_t i, double projectBeat) const {
     if (!following || !writtenKeyAt) return keyAt(projectBeat);
-    const double shift = i < sounds.size() && sounds[i].pitch >= 0 ? sounds[i].shift : passShift;
-    return writtenKeyAt(projectBeat + shift);
+    return writtenKeyAt(projectBeat + shiftOf(i));
 }
 
 harmony::Place RollModel::heardPlace(double rollBeat, double shift) const {
@@ -564,7 +563,7 @@ harmony::Place RollModel::heardPlace(double rollBeat, double shift) const {
 }
 
 harmony::Place RollModel::namePlace(std::size_t i, const RollNote& n) const {
-    if (soundingView()) return heardPlace(n.start, i < sounds.size() ? sounds[i].shift : passShift);
+    if (soundingView()) return heardPlace(n.start, shiftOf(i));
     return writtenPlace ? writtenPlace(n.start) : harmony::Place{};
 }
 

@@ -216,6 +216,8 @@ class MidiEditor {
     Status setContext(const std::vector<model::ContextPoint>& points);
     Status setContextPoint(const model::ContextPoint& point, bool remove = false);
     void editContextKey(double beat, ui::Point at);
+    // One midi.edit op on the selected notes.
+    void editSelected(std::string_view op, const char* key, json::Value value);
     void addRemoveKeyRow(std::vector<ui::MenuItem>& items, double beat);
     void addFromProjectRow(std::vector<ui::MenuItem>& items);
     // sync's work apart from the edge scroll. `pass`: the pass's time; none

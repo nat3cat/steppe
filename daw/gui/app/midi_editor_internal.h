@@ -69,6 +69,8 @@ class EditorBody : public ui::Node {
 };
 
 void paintLane(ui::Canvas& c, const ui::Rect& area, const RollState& s, std::string_view name);
+// The selected notes as midi.edit takes them.
+json::Value selectionOf(const RollState& s);
 
 // ----------------------------------------------------------------- geometry
 
@@ -151,39 +153,40 @@ ui::Color velocityColor(const ui::Theme& t, const RollState& s, int velocity, bo
 class Roll : public ui::Node {
   public:
     Roll(RollState& s, MidiEditor& editor);
-
     void paint(ui::Canvas& c) override;
-
-    std::optional<std::size_t> noteAt(ui::Point p, int* edge) const;
-
+    // An audio clip's waveform.
+    void paintGl(const ui::GlFrame& frame) override;
     // A note's ends set its length; a note in hand is being moved.
     ui::Cursor cursorAt(ui::Point p) const override;
-
     bool onPointer(const ui::PointerEvent& e) override;
-
-    // An audio clip (gui.md §4.7): time lines at the ruler's labels, the
-    // clip shaded outside its span, its end marked. The waveform is drawn
-    // in paintGl.
-    void paintAudio(ui::Canvas& c, const Geometry& g);
-
-    // Before the start and past the end: shaded; the end a line with "end".
-    void paintBounds(ui::Canvas& c, const Geometry& g);
-
-    void paintGl(const ui::GlFrame& frame) override;
 
     // Edge scroll, as in the arrange view (gui.md §4.3): a note drag or a
     // marquee held within the zone at the roll's left or right edge, or
     // past it, scrolls in time; a move and a marquee also scroll the
     // pitches at the top and bottom.
     bool autoScrolling() const { return edgeVx_ != 0 || edgeVy_ != 0; }
-    std::optional<ui::StripRenderer> strips_;  // the waveform's, made on first use
-    bool glFailed_ = false;
-    const ui::Theme* theme_ = nullptr;  // from the last paint (paintGl has no canvas)
     bool autoScroll(double seconds);
 
   private:
     static constexpr double kLeftLimit = -0.5;  // beats before the item's start
-    bool dragging() const;                      // notes or a marquee
+    void paintAudio(ui::Canvas& c, const Geometry& g);
+    // Before the start and past the end: shaded; the end a line with "end".
+    void paintBounds(ui::Canvas& c, const Geometry& g);
+    std::optional<std::size_t> noteAt(ui::Point p, int* edge) const;
+
+    void wheel(const ui::PointerEvent& e);
+    bool press(const ui::PointerEvent& e);
+    void pencil(double beat, int pitch);
+    void drag(const ui::PointerEvent& e);
+    void release(const ui::PointerEvent& e);
+    int degreesInHand() const;
+    std::string mergedWith(const RollNote& landed) const;
+    // The written pitch nearest `sounding` that sounds as it at roll beat
+    // `at` (channel 1), within an octave either way; none when no written
+    // pitch does (the mapping can merge two pitches and skip one).
+    std::optional<int> writtenFor(int sounding, double at) const;
+
+    bool dragging() const;  // notes or a marquee
     void noteDrag(const ui::PointerEvent& e);
     // The view moved under a drag: the pointer is over other content now,
     // which for the drag is a move.
@@ -191,16 +194,6 @@ class Roll : public ui::Node {
     float edgeVx_ = 0, edgeVy_ = 0;  // design units per second
     ui::PointerEvent last_;          // where a drag's pointer is, as a move
 
-  public:
-    bool handle(const ui::PointerEvent& e);
-
-  private:
-    // The written pitch nearest `sounding` that sounds as it at roll beat
-    // `at` (channel 1), within an octave either way; none when no written
-    // pitch does (the mapping can merge two pitches and skip one).
-    std::optional<int> writtenFor(int sounding, double at) const;
-    ui::Root* Root() { return root(); }
-    void focusSelf();
     RollState& s_;
     MidiEditor& editor_;
     // The press on the content, not the screen: the view can scroll and zoom
@@ -212,6 +205,9 @@ class Roll : public ui::Node {
     bool moved_ = false;
     std::size_t anchor_ = 0;
     std::set<std::size_t> marqueeBase_;
+    std::optional<ui::StripRenderer> strips_;  // the waveform's, made on first use
+    bool glFailed_ = false;
+    const ui::Theme* theme_ = nullptr;  // from the last paint (paintGl has no canvas)
 };
 
 // ----------------------------------------------------------------- keyboard
@@ -301,22 +297,38 @@ class BarStrip : public ui::Node {
 
 void drawLanePicker(ui::Canvas& c, ui::Point p, std::string_view label);
 
-class VelocityLane : public ui::Node {
+// A lane under the roll, its time aligned with the roll's.
+class LaneNode : public ui::Node {
   public:
-    VelocityLane(RollState& s, MidiEditor& editor, ui::Node*& roll);
+    // Where the values are: right of the keyboard column, between the insets.
     ui::Rect area() const;
-    void paint(ui::Canvas& c) override;
-    bool onPointer(const ui::PointerEvent& e) override;
 
-  private:
+  protected:
+    LaneNode(std::string id, RollState& s, MidiEditor& editor, ui::Node*& roll, float height,
+             float topInset, float bottomInset);
+    Geometry geometry() const { return {s_, roll_ ? roll_->bounds() : area()}; }
+    // The value from 0 at the area's bottom to 127 at its top.
+    int midiValueAt(float y) const;
+    // A gesture on the notes or the controller ends uncommitted.
+    void cancelGesture();
     RollState& s_;
     MidiEditor& editor_;
     ui::Node*& roll_;
+
+  private:
+    float topInset_, bottomInset_;
+};
+
+class VelocityLane : public LaneNode {
+  public:
+    VelocityLane(RollState& s, MidiEditor& editor, ui::Node*& roll);
+    void paint(ui::Canvas& c) override;
+    bool onPointer(const ui::PointerEvent& e) override;
 };
 
 void placeTurnHandles(const std::vector<RollNote>& before, std::vector<RollNote>& notes);
 
-class TurnLane : public ui::Node {
+class TurnLane : public LaneNode {
   public:
     TurnLane(RollState& s, MidiEditor& editor, ui::Node*& roll);
     void forgetClick() { previous_.reset(); }
@@ -326,14 +338,10 @@ class TurnLane : public ui::Node {
     ui::Cursor cursorAt(ui::Point pos) const override;
 
   private:
-    ui::Rect area() const;
     ui::Point handle(std::size_t i) const;
     double amount(std::size_t i) const;
     std::optional<std::size_t> noteAt(ui::Point pos, bool* crowded = nullptr) const;
     std::string readout(std::size_t i) const;
-    RollState& s_;
-    MidiEditor& editor_;
-    ui::Node*& roll_;
     std::size_t anchor_ = 0;
     std::set<std::size_t> selection_;
     std::optional<std::size_t> previous_;
@@ -347,10 +355,9 @@ class TurnLane : public ui::Node {
 // One controller's values over time: a step line (a CC holds until the next
 // value). Drag to draw (a point per grid step), Alt- or right-drag to erase;
 // one midi.edit on release.
-class CcLane : public ui::Node {
+class CcLane : public LaneNode {
   public:
     CcLane(RollState& s, MidiEditor& editor, ui::Node*& roll);
-    ui::Rect area() const;
     void paint(ui::Canvas& c) override;
     bool onPointer(const ui::PointerEvent& e) override;
 
@@ -359,14 +366,11 @@ class CcLane : public ui::Node {
     double beatOf(Stroke::Place at) const;   // where it is drawn, in item beats
     std::pair<double, double> span() const;  // the beats the stroke replaces
     void commit();
-    RollState& s_;
-    MidiEditor& editor_;
-    ui::Node*& roll_;
 };
 
 // A note picks one key and channel. Pressure messages address all
 // sounding unisons there. A stroke lives in ticks from the chosen attack.
-class PressureLane : public ui::Node {
+class PressureLane : public LaneNode {
   public:
     PressureLane(RollState& s, MidiEditor& editor, ui::Node*& roll);
     void refresh(bool reload = false);
@@ -379,16 +383,12 @@ class PressureLane : public ui::Node {
   private:
     using Tick = std::int64_t;
     using Curve = std::map<Tick, int>;
-    ui::Rect area() const;
     double beat(Tick tick) const;
     std::pair<Tick, int> point(ui::Point p) const;
     bool inside(ui::Point p) const;
     void finish();
     void cancel();
 
-    RollState& s_;
-    MidiEditor& editor_;
-    ui::Node*& roll_;
     std::optional<std::size_t> note_;
     std::string key_, caption_;
     int pitch_ = 0, channel_ = 1;
@@ -409,11 +409,10 @@ class PressureLane : public ui::Node {
 // Alt-click removes one; each is one env.points.set on release. The header
 // at the left names the lane and hides it. Clip time takes no writing mode
 // and no automation items, so there is no read/write cell.
-class EnvLane : public ui::Node {
+class EnvLane : public LaneNode {
   public:
     static constexpr float kHeight = 56, kTitle = 14;
     EnvLane(RollState& s, MidiEditor& editor, ui::Node*& roll, const std::string& key);
-    ui::Rect area() const;
     // The header column holds only "hide": the lane's title row names it in
     // full ("Volume (take)"), which the narrow column could only cut short.
     ui::Rect hideRect() const;
@@ -422,12 +421,8 @@ class EnvLane : public ui::Node {
     bool onPointer(const ui::PointerEvent& e) override;
 
   private:
-    RollState& s_;
-    MidiEditor& editor_;
-    ui::Node*& roll_;
     std::string key_;
     model::Id env_;  // none for a modulation-only lane
-    Geometry geometry() const;
     ui::Point place(const RollEnvLane& lane, const model::EnvPoint& point) const;
     double valueAt(const RollEnvLane& lane, float y) const;
     double beatAt(float x) const;  // on the grid, inside the clip

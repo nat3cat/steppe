@@ -16,17 +16,9 @@
 namespace supple::gui::midi_editor_detail {
 
 EnvLane::EnvLane(RollState& s, MidiEditor& editor, ui::Node*& roll, const std::string& key)
-    : Node(key), s_(s), editor_(editor), roll_(roll), key_(key) {
+    : LaneNode(key, s, editor, roll, kHeight, kTitle, 4), key_(key) {
     for (const RollEnvLane& l : s_.envLanes)
         if (l.key() == key_) env_ = l.env;
-    interactive = true;
-    layout.height = ui::SizeRule::fixed(kHeight);
-}
-
-ui::Rect EnvLane::area() const {
-    const ui::Rect b = bounds();
-    return {b.x + kKeysWidth, b.y + kTitle, std::max(0.0f, b.w - kKeysWidth),
-            std::max(1.0f, b.h - kTitle - 4)};
 }
 
 ui::Rect EnvLane::hideRect() const {
@@ -157,8 +149,6 @@ void EnvLane::paint(ui::Canvas& c) {
                    t.color("ground").withAlpha(0.6f));
     c.restore();
 }
-
-Geometry EnvLane::geometry() const { return {s_, roll_ ? roll_->bounds() : area()}; }
 
 ui::Point EnvLane::place(const RollEnvLane& lane, const model::EnvPoint& point) const {
     const ui::Rect a = area();

@@ -217,6 +217,8 @@ struct RollModel {
         bool heard = true;
     };
     std::vector<Sounds> sounds;
+    // Note `i`'s, or a new note's where it has none.
+    double shiftOf(std::size_t i) const { return i < sounds.size() ? sounds[i].shift : passShift; }
     int pass = 0, passes = 1;        // the pass shown, of those the item plays
     double passShift = 0;            // its song beats less the roll's, for a new note
     bool passesDiffer = false;       // some note sounds otherwise in another pass

@@ -17,20 +17,32 @@ namespace supple::gui {
 
 using namespace midi_editor_detail;
 
+json::Value midi_editor_detail::selectionOf(const RollState& s) {
+    json::Value notes = json::Value::array();
+    for (std::size_t i : s.selected) notes.push_back(static_cast<std::int64_t>(i));
+    return notes;
+}
+
 namespace {
-void copyTurns(const RollNote& n, json::Value& op) {
-    if (!n.turns) return;
-    auto list = json::Value::array();
-    for (const auto& offset : *n.turns)
-        list.push_back(json::Value::object(
-            {{"knob", model::toJson(*offset.knob)}, {"amount", offset.amount}}));
-    op["turns"] = std::move(list);
+
+// midi.edit's op that adds `n` at `start` engine beats.
+json::Value addOf(const RollNote& n, double start) {
+    auto op = json::Value::object({{"op", "add"},
+                                   {"pitch", n.pitch},
+                                   {"start", start},
+                                   {"length", n.length},
+                                   {"velocity", n.velocity}});
+    if (n.channel != 1) op["channel"] = n.channel;
+    if (n.turns) {
+        auto turns = json::Value::array();
+        for (const midi::Turn& turn : *n.turns)
+            turns.push_back(json::Value::object(
+                {{"knob", model::toJson(*turn.knob)}, {"amount", turn.amount}}));
+        op["turns"] = std::move(turns);
+    }
+    return op;
 }
-json::Value selectionOf(const RollState& s) {
-    json::Value sel = json::Value::array();
-    for (std::size_t i : s.selected) sel.push_back(static_cast<std::int64_t>(i));
-    return sel;
-}
+
 }  // namespace
 
 void MidiEditor::selectAll() {
@@ -44,41 +56,26 @@ void MidiEditor::selectNone() {
     repaint();
 }
 
+void MidiEditor::editSelected(std::string_view op, const char* key, json::Value value) {
+    if (!isOpen() || state_.selected.empty()) return;
+    (void)edit(json::Array{json::Value::object(
+        {{"op", std::string(op)}, {"notes", selectionOf(state_)}, {key, std::move(value)}})});
+}
+
 void MidiEditor::quantize() {
     if (!isOpen()) return;
     auto op = json::Value::object({{"op", "quantize"}, {"grid", state_.grid}});
     if (!state_.selected.empty()) op["notes"] = selectionOf(state_);
-    json::Value ops = json::Value::array();
-    ops.push_back(std::move(op));
-    (void)edit(std::move(ops));
+    (void)edit(json::Array{std::move(op)});
 }
 
-void MidiEditor::transpose(int semitones) {
-    if (!isOpen() || state_.selected.empty()) return;
-    auto op = json::Value::object(
-        {{"op", "move"}, {"notes", selectionOf(state_)}, {"semitones", semitones}});
-    json::Value ops = json::Value::array();
-    ops.push_back(std::move(op));
-    (void)edit(std::move(ops));
-}
+void MidiEditor::transpose(int semitones) { editSelected("move", "semitones", semitones); }
 
 void MidiEditor::transposeDegrees(int degrees) {
-    if (!isOpen() || state_.selected.empty()) return;
-    auto op = json::Value::object(
-        {{"op", "transpose_degrees"}, {"notes", selectionOf(state_)}, {"degrees", degrees}});
-    json::Value ops = json::Value::array();
-    ops.push_back(std::move(op));
-    (void)edit(std::move(ops));
+    editSelected("transpose_degrees", "degrees", degrees);
 }
 
-void MidiEditor::nudge(int steps) {
-    if (!isOpen() || state_.selected.empty()) return;
-    auto op = json::Value::object(
-        {{"op", "move"}, {"notes", selectionOf(state_)}, {"beats", steps * state_.grid}});
-    json::Value ops = json::Value::array();
-    ops.push_back(std::move(op));
-    (void)edit(std::move(ops));
-}
+void MidiEditor::nudge(int steps) { editSelected("move", "beats", steps * state_.grid); }
 
 void MidiEditor::removeSelected() {
     if (!isOpen()) return;
@@ -91,10 +88,8 @@ void MidiEditor::removeSelected() {
         return;
     }
     if (state_.selected.empty()) return;
-    auto op = json::Value::object({{"op", "remove"}, {"notes", selectionOf(state_)}});
-    json::Value ops = json::Value::array();
-    ops.push_back(std::move(op));
-    (void)edit(std::move(ops));
+    (void)edit(
+        json::Array{json::Value::object({{"op", "remove"}, {"notes", selectionOf(state_)}})});
 }
 
 void MidiEditor::duplicate() {
@@ -110,14 +105,7 @@ void MidiEditor::duplicate() {
     json::Value ops = json::Value::array();
     for (std::size_t i : state_.selected) {
         const RollNote& n = state_.notes[i];
-        auto op = json::Value::object({{"op", "add"},
-                                       {"pitch", n.pitch},
-                                       {"start", n.start + span - state_.frameShift},
-                                       {"length", n.length},
-                                       {"velocity", n.velocity}});
-        if (n.channel != 1) op["channel"] = n.channel;
-        copyTurns(n, op);
-        ops.push_back(std::move(op));
+        ops.push_back(addOf(n, n.start + span - state_.frameShift));
     }
     (void)edit(std::move(ops));
 }
@@ -155,14 +143,7 @@ void MidiEditor::paste(std::optional<double> itemBeat) {
                     : std::max(0.0, actions_.context().playheadBeats - state_.itemPosition));
     json::Value ops = json::Value::array();
     for (const RollNote& n : clipboard_) {
-        auto op = json::Value::object({{"op", "add"},
-                                       {"pitch", n.pitch},
-                                       {"start", at + n.start - state_.frameShift},
-                                       {"length", n.length},
-                                       {"velocity", n.velocity}});
-        if (n.channel != 1) op["channel"] = n.channel;
-        copyTurns(n, op);
-        ops.push_back(std::move(op));
+        ops.push_back(addOf(n, at + n.start - state_.frameShift));
     }
     (void)edit(std::move(ops));
 }

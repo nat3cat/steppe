@@ -298,16 +298,7 @@ void drawLanePicker(ui::Canvas& c, ui::Point p, std::string_view label) {
     ui::drawIcon(c, ui::Icon::Down, {key.right() - 17, key.y, 15, key.h}, t.color("ink-quiet"), 13);
 }
 TurnLane::TurnLane(RollState& state, MidiEditor& editor, ui::Node*& roll)
-    : Node("midi.turn"), s_(state), editor_(editor), roll_(roll) {
-    interactive = true;
-    layout.height = ui::SizeRule::fixed(76);
-}
-
-ui::Rect TurnLane::area() const {
-    const auto b = bounds();
-    return {b.x + kKeysWidth, b.y + kCaption + 4, std::max(0.f, b.w - kKeysWidth),
-            std::max(1.f, b.h - kCaption - 9)};
-}
+    : LaneNode("midi.turn", state, editor, roll, 76, kCaption + 4, 5) {}
 
 double TurnLane::amount(std::size_t i) const {
     const auto& knob = s_.turn->knob;
@@ -324,7 +315,7 @@ double TurnLane::amount(std::size_t i) const {
 
 ui::Point TurnLane::handle(std::size_t i) const {
     const auto a = area();
-    const Geometry g{s_, roll_ ? roll_->bounds() : a};
+    const Geometry g = geometry();
     const auto& knob = s_.turn->knob;
     const float u = static_cast<float>(amount(i) / (knob.maximum - knob.minimum));
     // Keep coincident notes independently reachable, even at zero.

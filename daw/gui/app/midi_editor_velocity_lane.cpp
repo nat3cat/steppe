@@ -7,19 +7,41 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <utility>
 
 namespace supple::gui::midi_editor_detail {
 
-VelocityLane::VelocityLane(RollState& s, MidiEditor& editor, ui::Node*& roll)
-    : Node("midi.velocity"), s_(s), editor_(editor), roll_(roll) {
+LaneNode::LaneNode(std::string id, RollState& s, MidiEditor& editor, ui::Node*& roll, float height,
+                   float topInset, float bottomInset)
+    : Node(std::move(id)),
+      s_(s),
+      editor_(editor),
+      roll_(roll),
+      topInset_(topInset),
+      bottomInset_(bottomInset) {
     interactive = true;
-    layout.height = ui::SizeRule::fixed(60);
+    layout.height = ui::SizeRule::fixed(height);
 }
 
-ui::Rect VelocityLane::area() const {  // aligned with the roll
+ui::Rect LaneNode::area() const {
     const ui::Rect b = bounds();
-    return {b.x + kKeysWidth, b.y + 4, std::max(0.0f, b.w - kKeysWidth), b.h - 8};
+    return {b.x + kKeysWidth, b.y + topInset_, std::max(0.0f, b.w - kKeysWidth),
+            std::max(1.0f, b.h - topInset_ - bottomInset_)};
 }
+
+int LaneNode::midiValueAt(float y) const {
+    const ui::Rect a = area();
+    return std::clamp(static_cast<int>(std::lround((a.bottom() - y) / a.h * 127.0f)), 0, 127);
+}
+
+void LaneNode::cancelGesture() {
+    s_.cancelGesture();
+    if (root()) root()->requestAnimationFrame();
+}
+
+VelocityLane::VelocityLane(RollState& s, MidiEditor& editor, ui::Node*& roll)
+    : LaneNode("midi.velocity", s, editor, roll, 60, 4, 4) {}
 
 void VelocityLane::paint(ui::Canvas& c) {
     const ui::Theme& t = c.theme();
@@ -27,7 +49,7 @@ void VelocityLane::paint(ui::Canvas& c) {
     paintLane(c, b, s_, s_.knobs.empty() ? "Velocity" : "");
     if (!s_.knobs.empty()) drawLanePicker(c, {b.x, b.y + b.h * .5f}, "Vel");
     const ui::Rect a = area();
-    const Geometry g{s_, roll_ ? roll_->bounds() : a};
+    const Geometry g = geometry();
     c.save();
     c.clip(a);
     for (std::size_t i = 0; i < s_.notes.size(); ++i) {
@@ -50,8 +72,7 @@ void VelocityLane::paint(ui::Canvas& c) {
 bool VelocityLane::onPointer(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
     if (e.type == T::Cancel) {
-        s_.cancelGesture();
-        if (root()) root()->requestAnimationFrame();
+        cancelGesture();
         return true;
     }
     if (e.type == T::Down && !s_.knobs.empty() && e.pos.x < area().x) {
@@ -59,11 +80,8 @@ bool VelocityLane::onPointer(const ui::PointerEvent& e) {
         return true;
     }
     if (e.type == T::Down) s_.gestureVersion = editor_.beginGesture();
-    const ui::Rect a = area();
-    const Geometry g{s_, roll_ ? roll_->bounds() : a};
-    auto valueAt = [&](float y) {
-        return std::clamp(static_cast<int>(std::lround((a.bottom() - y) / a.h * 127.0f)), 1, 127);
-    };
+    const Geometry g = geometry();
+    const auto valueAt = [this](float y) { return std::max(1, midiValueAt(y)); };
     if (e.type == T::Down && e.button == 1) {
         // The nearest note start within 6 px, selected notes first.
         std::optional<std::size_t> best;
@@ -93,10 +111,7 @@ bool VelocityLane::onPointer(const ui::PointerEvent& e) {
     if (e.type == T::Up && s_.drag == RollState::Drag::Velocity) {
         if (ui::Root* r = root()) r->capture(nullptr);
         s_.drag = RollState::Drag::None;
-        json::Value op = json::Value::object(), sel = json::Value::array();
-        for (std::size_t i : s_.selected) sel.push_back(static_cast<std::int64_t>(i));
-        op["op"] = "velocity";
-        op["notes"] = std::move(sel);
+        auto op = json::Value::object({{"op", "velocity"}, {"notes", selectionOf(s_)}});
         if (s_.selected.size() == 1)
             op["velocity"] = std::clamp(s_.notes[*s_.velocityNote].velocity + s_.dVelocity, 1, 127);
         else
@@ -104,9 +119,7 @@ bool VelocityLane::onPointer(const ui::PointerEvent& e) {
         s_.lastVelocity = std::clamp(s_.notes[*s_.velocityNote].velocity + s_.dVelocity, 1, 127);
         s_.dVelocity = 0;
         s_.velocityNote.reset();
-        json::Value ops = json::Value::array();
-        ops.push_back(std::move(op));
-        (void)editor_.edit(std::move(ops), s_.gestureVersion);
+        (void)editor_.edit(json::Array{std::move(op)}, s_.gestureVersion);
         editor_.repaint();
         return true;
     }
