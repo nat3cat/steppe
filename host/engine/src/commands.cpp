@@ -66,6 +66,7 @@ void registerAuditionCommands(cmd::Registry& registry);
 void registerSceneCommands(cmd::Registry& registry);
 void registerClipCommands(cmd::Registry& registry);
 void registerSceneSectionCommands(cmd::Registry& registry);
+void registerSceneCaptureCommand(cmd::Registry& registry);
 void registerLaunchCommands(cmd::Registry& registry);
 
 // One line per command group (the name before the first '.'), as the agent index shows it. A
@@ -209,6 +210,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerSceneCommands(registry);
     registerClipCommands(registry);
     registerSceneSectionCommands(registry);
+    registerSceneCaptureCommand(registry);
     registerLaunchCommands(registry);
 }
 

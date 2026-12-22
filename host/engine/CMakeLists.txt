@@ -195,9 +195,11 @@ supple_add_library(engine
     src/route_matrix_command.cpp
     src/ruler_commands.cpp
     src/runtime_protection.cpp
+    src/scene_capture_command.cpp
     src/scene_commands.cpp
     src/scene_launch.cpp
     src/scene_section_commands.cpp
+    src/section_context.cpp
     src/session_lock.cpp
     src/stretch.cpp
     src/suspects.cpp
