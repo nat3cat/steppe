@@ -574,8 +574,7 @@ Status RackWindow::addModule(const std::string& type, std::optional<ui::Point> a
         return addTo(json::Value::object({{"type", type}}), at, 50);
     // Which plug-in: the plug-in browser says.
     if (!plugins_)
-        plugins_ =
-            std::make_unique<PluginBrowser>(app_, commands_.dispatcher(), root(), favouritesFile);
+        plugins_ = std::make_unique<PluginBrowser>(commands_.dispatcher(), root(), favouritesFile);
     plugins_->open(
         [this, at](const std::string& id) {
             if (plugins_) plugins_->close();

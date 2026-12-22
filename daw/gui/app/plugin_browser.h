@@ -39,7 +39,7 @@ struct Favourites {
 
 class PluginBrowser {
   public:
-    PluginBrowser(engine::EngineApp&, cmd::Dispatcher& dispatcher, ui::Root& root,
+    PluginBrowser(cmd::Dispatcher& dispatcher, ui::Root& root,
                   std::filesystem::path favouritesFile);
     // Opens the browser (titled `title`, default "Add plugin"); `onAdd` runs
     // with a plugin id on Enter or a double click. Its Close button closes it.
