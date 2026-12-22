@@ -635,6 +635,7 @@ struct Pollard : Instrument {
     double restFade = 0.99;
     double peakL = 0.0;
     double peakR = 0.0;
+    double peakFall = 1.0;  // a sample's, 62.5 dB a second
     int newest = -1;
     int tail = 0;
 
@@ -666,6 +667,7 @@ struct Pollard : Instrument {
         restFade = exp(-1.0 / (0.003 * rate));
         peakL = 0.0;
         peakR = 0.0;
+        peakFall = pow(0.99985, 48000.0 / sampleRate());
         newest = -1;
         hits.fill(0);
         tail = 0;
@@ -1128,8 +1130,8 @@ struct Pollard : Instrument {
             }
             if (quiet[b] >= 4096) {
                 if (b == 0) {
-                    peakL *= 0.99985;
-                    peakR *= 0.99985;
+                    peakL *= peakFall;
+                    peakR *= peakFall;
                 }
                 continue;
             }
@@ -1149,8 +1151,8 @@ struct Pollard : Instrument {
                 right[i] = safety(r * g);
             }
             if (b == 0) {
-                peakL = max(abs(left[i]), peakL * 0.99985);
-                peakR = max(abs(right[i]), peakR * 0.99985);
+                peakL = max(abs(left[i]), peakL * peakFall);
+                peakR = max(abs(right[i]), peakR * peakFall);
             }
         }
     }

@@ -471,6 +471,7 @@ struct Coppice : Instrument {
     int newest = -1;     // the voice of the latest note
     double peakL = 0.0;  // the output's peaks, falling back
     double peakR = 0.0;
+    double peakFall = 1.0;  // a sample's, 62.5 dB a second
     double restL = 0.0;     // what stolen voices were playing, fading out
     double restR = 0.0;
     double restFade = 0.99;
@@ -527,6 +528,7 @@ struct Coppice : Instrument {
         newest = -1;
         peakL = 0.0;
         peakR = 0.0;
+        peakFall = pow(0.99985, 48000.0 / sampleRate());
         mixL.resize(maxBlockSize() * 4);
         mixR.resize(maxBlockSize() * 4);
         for (Voice& s : voice) silence(s);
@@ -1016,8 +1018,8 @@ struct Coppice : Instrument {
                 io[0][i] = safety(l * g);
                 io[1][i] = safety(r * g);
             }
-            peakL = max(abs(io[0][i]), peakL * 0.99985);
-            peakR = max(abs(io[io.channels - 1][i]), peakR * 0.99985);
+            peakL = max(abs(io[0][i]), peakL * peakFall);
+            peakR = max(abs(io[io.channels - 1][i]), peakR * peakFall);
         }
         bool sounding = false;
         for (int v = 0; v < voiceCount(); ++v)
