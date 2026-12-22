@@ -3770,6 +3770,15 @@ TEST_CASE_FIXTURE(AppRig,
     backend.run(1);
     app->tick();
     CHECK(app->head().envelopes.find(env)->points.back().pos == doctest::Approx(128.0 / 48000));
+    // The gesture's step says once what it wrote, and never as a whole envelope.
+    const auto* step = app->versions().version(app->head().version);
+    REQUIRE(step);
+    CHECK(std::ranges::any_of(step->txn.invocations, [](const auto& invocation) {
+        return invocation.command == "env.write.commit";
+    }));
+    CHECK(std::ranges::none_of(step->txn.invocations, [](const auto& invocation) {
+        return invocation.command == "env.points.set";
+    }));
     instance->closeEditor();
     app->stopEngine();
     run("branch.switch", R"({"name":"main"})");

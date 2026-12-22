@@ -183,30 +183,6 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
     auto args = json::Value::object({{"fx", key.first.str()}, {"values", json::Value::object()}});
     args["values"][paramKey] = semantic ? (*next.patch)["params"][paramKey] : json::Value(*value);
     record_.invocations.push_back({"fx.param.set", std::move(args)});
-    static constexpr const char* shapes[]{"linear",     "square",   "slow",
-                                          "fast_start", "fast_end", "bezier"};
-    const auto preview = txn().preview();
-    for (const auto& env : preview.envelopes) {
-        const auto* old = before.envelopes.find(env.id);
-        if (!old || (old->points.size() == env.value->points.size() &&
-                     std::equal(old->points.begin(), old->points.end(), env.value->points.begin(),
-                                [](const auto& a, const auto& b) {
-                                    return a.pos == b.pos && a.value == b.value &&
-                                           a.shape == b.shape && a.tension == b.tension;
-                                })))
-            continue;
-        auto envelope =
-            json::Value::object({{"env", env.id.str()}, {"points", json::Value::array()}});
-        for (const auto& point : env.value->points) {
-            auto p = json::Value::object();
-            p[env.value->timebase == model::Timebase::Time ? "seconds" : "beat"] = point.pos;
-            p["value"] = point.value;
-            p["shape"] = shapes[static_cast<unsigned>(point.shape)];
-            p["tension"] = point.tension;
-            envelope["points"].asArray().push_back(std::move(p));
-        }
-        record_.invocations.push_back({"env.points.set", std::move(envelope)});
-    }
     if (semantic && next.patch)
         pool_->acknowledgeOutputPatch(key.first, *next.patch);
     else if (!semantic)
