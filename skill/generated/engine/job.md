@@ -262,8 +262,8 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 ```json
 {
-  "job": "jb_1",
-  "timeout_s": 0
+  "timeout_s": 0,
+  "job": "jb_1"
 }
 
 ```

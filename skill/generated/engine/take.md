@@ -66,7 +66,7 @@ Result:
 
 Add a take to an item or clip, optionally copied from one of its takes.
 
-from: copy that take of the same item or clip as every take copy is made: its FX, the envelopes on the take and on its FX (with their automation items) and the modulation routes into its FX (ADR-0096 M5), in the same undo step; the copy is in no warp bundle.
+from: copy that take of the same item or clip as every take copy is made: its FX, the envelopes on the take and on its FX (with their automation items) and the modulation routes into its FX, in the same undo step; the copy is in no warp bundle.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -433,7 +433,7 @@ Result:
 
 Take a take out of its item or clip into an item of its own on any channel.
 
-The new item copies the old one's length, fades, gain and timebase and starts at position (beats; default: where the item starts). The take keeps its FX and envelopes. The only take of an item moves the item itself. From a clip, position is required (a clip has no place in time), track defaults to the clip's, the item is as long as the clip, and its loop and take envelopes convert at the tempo where it lands (ADR-0097); the clip goes with its last take.
+The new item copies the old one's length, fades, gain and timebase and starts at position (beats; default: where the item starts). The take keeps its FX and envelopes. The only take of an item moves the item itself. From a clip, position is required (a clip has no place in time), track defaults to the clip's, the item is as long as the clip, and its loop and take envelopes convert at the tempo where it lands; the clip goes with its last take.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -571,7 +571,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `take` | string |  |  |  | Matches `^tk_[0-9]+$`. |
+| `take` | string |  |  |  | Take id, e.g. "tk_1". |
 | `positions` | array |  |  |  |  |
 | `source_hash` | string |  |  | "" |  |
 | `algorithm` | string |  |  | "manual" |  |
@@ -837,7 +837,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `pitch` | number or string | st | -48.0..48.0 |  | Pitch offset in semitones. Stretched when the pitch is preserved, otherwise a further speed factor of 2^(pitch/12). Quantity strings are range-checked by the server. |
 | `pitch_mode` | string |  |  |  | Time-stretch algorithm: "signalsmith" (pitch-preserving, the default) or "resample" (varispeed). One of: resample, signalsmith. |
 | `context` | string |  |  |  | A MIDI take's lead sheet, as context.write's text: bars of the meter at its item's position, bar 1 at context beat 0, in context beats (the take's playrate does not scale them); "" clears it. A point at or past the context's period is take.context_range. |
-| `follow` | string |  |  |  | How the take's notes sound against the project's context (ADR-0098, following is playback): none plays them as written, key or chords maps them as they play. Needs a MIDI take with a readable key in its context. The notes stay as written; take.bake writes them. One of: none, key, chords. |
+| `follow` | string |  |  |  | How the take's notes sound against the project's context: none plays them as written, key or chords maps them as they play. Needs a MIDI take with a readable key in its context. The notes stay as written; take.bake writes them. One of: none, key, chords. |
 
 ### Result
 
@@ -967,7 +967,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `take` | string |  |  |  | Matches `^tk_[0-9]+$`. |
+| `take` | string |  |  |  | Take id, e.g. "tk_1". |
 | `source_pos` | number |  |  |  |  |
 | `item_pos` | number |  | 0.0.. |  |  |
 
@@ -1034,7 +1034,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `take` | string |  |  |  | Matches `^tk_[0-9]+$`. |
+| `take` | string |  |  |  | Take id, e.g. "tk_1". |
 | `index` | integer |  |  |  |  |
 | `item_pos` | number |  | 0.0.. |  |  |
 
@@ -1084,7 +1084,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `take` | string |  |  |  | Matches `^tk_[0-9]+$`. |
+| `take` | string |  |  |  | Take id, e.g. "tk_1". |
 | `index` | integer |  |  |  |  |
 
 ### Result

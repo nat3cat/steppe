@@ -112,7 +112,7 @@ Kind: `query`. Exposure: `mcp-exec`.
           },
           "stacked": {
             "type": "boolean",
-            "description": "The takes went into an existing item (ADR-0103)."
+            "description": "The takes went into an existing item."
           },
           "warnings": {
             "type": "array",
@@ -504,7 +504,7 @@ Kind: `action`. Exposure: `mcp-exec`.
           },
           "stacked": {
             "type": "boolean",
-            "description": "The takes went into an existing item (ADR-0103)."
+            "description": "The takes went into an existing item."
           },
           "warnings": {
             "type": "array",
@@ -700,7 +700,7 @@ Kind: `action`. Exposure: `mcp-tool`.
           },
           "stacked": {
             "type": "boolean",
-            "description": "The takes went into an existing item (ADR-0103)."
+            "description": "The takes went into an existing item."
           },
           "warnings": {
             "type": "array",
@@ -1188,7 +1188,7 @@ Kind: `action`. Exposure: `mcp-exec`.
           },
           "stacked": {
             "type": "boolean",
-            "description": "The takes went into an existing item (ADR-0103)."
+            "description": "The takes went into an existing item."
           },
           "warnings": {
             "type": "array",
@@ -1391,7 +1391,7 @@ Kind: `action`. Exposure: `mcp-tool`.
           },
           "stacked": {
             "type": "boolean",
-            "description": "The takes went into an existing item (ADR-0103)."
+            "description": "The takes went into an existing item."
           },
           "warnings": {
             "type": "array",
@@ -1588,7 +1588,7 @@ Kind: `action`. Exposure: `mcp-tool`.
           },
           "stacked": {
             "type": "boolean",
-            "description": "The takes went into an existing item (ADR-0103)."
+            "description": "The takes went into an existing item."
           },
           "warnings": {
             "type": "array",

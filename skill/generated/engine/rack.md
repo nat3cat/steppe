@@ -602,7 +602,7 @@ Result:
 
 List modular racks, their home channels, module counts and outputs.
 
-Each Out lists the channels it is the input of (channels) and, when it has any, its rack sends to busses and masters (sends: {route, to}, ADR-0075).
+Each Out lists the channels it is the input of (channels) and, when it has any, its rack sends to busses and masters (sends: {route, to}).
 
 Kind: `query`. Exposure: `mcp-tool`.
 
@@ -1130,7 +1130,7 @@ Result:
 
 Rename a rack or move it to another channel.
 
-name "" shows the home channel's name. track moves its home (its Out modules keep feeding the channels they feed; Notes modules without a source follow the new home's MIDI; its rack sends to busses and masters follow the new home's mute and solo, ADR-0075). A frozen home's rack cannot move (track.frozen).
+name "" shows the home channel's name. track moves its home (its Out modules keep feeding the channels they feed; Notes modules without a source follow the new home's MIDI; its rack sends to busses and masters follow the new home's mute and solo). A frozen home's rack cannot move (track.frozen).
 
 Kind: `edit`. Exposure: `mcp-exec`.
 

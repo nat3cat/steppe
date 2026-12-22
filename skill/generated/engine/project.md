@@ -620,7 +620,7 @@ Kind: `action`. Exposure: `mcp-exec`.
           },
           "stacked": {
             "type": "boolean",
-            "description": "The takes went into an existing item (ADR-0103)."
+            "description": "The takes went into an existing item."
           },
           "warnings": {
             "type": "array",

@@ -230,7 +230,7 @@ Result:
 
 ## `env.list@1`
 
-List envelopes (optionally of one track, route or plugin).
+List envelopes, all or those of one object.
 
 
 
@@ -240,7 +240,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `object` | string |  |  |  | ID of a track, route or plug-in instance. |
+| `object` | string |  |  |  | Id of a track, route, take, VCA group, plug-in or module. |
 
 ### Result
 

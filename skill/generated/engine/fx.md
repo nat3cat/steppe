@@ -517,7 +517,7 @@ Kind: `query`. Exposure: `mcp-tool`.
       "type": "string"
     },
     "params": {
-      "description": "With full: each parameter; modulatable_by_envelope: true when a route reaches it through its envelope (ADR-0096 M4); modulatable: true when a modulation route can take it (modulation.add)"
+      "description": "With full: each parameter; modulatable_by_envelope: true when a route reaches it through its envelope; modulatable: true when a modulation route can take it (modulation.add)"
     },
     "patch": {},
     "status_available": {

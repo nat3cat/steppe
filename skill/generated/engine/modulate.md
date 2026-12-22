@@ -26,8 +26,8 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | `target.route` | string |  |  |  | A send's volume. |
 | `target.param` | string |  |  |  | A plug-in parameter's key, name or decimal CLAP id (fx.describe marks the modulatable ones); volume, pan or width for a track; volume for a route. |
 | `source` | string or object |  |  |  |  |
-| `source.module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
-| `source.input` | string |  |  |  | Matches `^in_([1-9]\|1[0-6])$`. |
+| `source.module` | string |  |  |  | Mod Out module id, e.g. "mo_1". |
+| `source.input` | string |  |  |  | One of the Mod Out's inputs, in_1 .. in_16. |
 | `depth` | number |  |  |  |  |
 | `from` | string |  |  |  | The track a follower listens to. |
 | `rack` | string |  |  |  | Rack id, e.g. "rk_1". |

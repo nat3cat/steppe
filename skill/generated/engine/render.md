@@ -1159,7 +1159,7 @@ Result:
 
 The render settings that apply, and the layer each one comes from.
 
-effective: what a render with these arguments would use (every member filled in); project: project.render as stored; default: the user's render default (null if none); from: per member, args, project, default or built-in (ADR-0055). Change the project's settings with project.set {render} or render.preset.load.
+effective: what a render with these arguments would use (every member filled in); project: project.render as stored; default: the user's render default (null if none); from: per member, args, project, default or built-in. Change the project's settings with project.set {render} or render.preset.load.
 
 Kind: `query`. Exposure: `mcp-exec`.
 

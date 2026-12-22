@@ -63,6 +63,7 @@ Result:
   "tags": [],
   "args": {
     "type": "object",
+    "title": "registry_list_args",
     "properties": {
       "tag": {
         "type": "string"
@@ -77,7 +78,6 @@ Result:
         "type": "string"
       }
     },
-    "required": [],
     "additionalProperties": false
   },
   "result": {

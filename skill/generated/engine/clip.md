@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Add a clip to a scene's cell: from notation, a file or an item.
 
-One source at most: notation (as item.add's), midi_file, audio_file, or item (a copy of that item's takes; pooled shares its MIDI instead). Without one, an empty MIDI clip of one bar. A MIDI clip is measured in beats, as long as its notes rounded up to whole bars; an audio clip in seconds of take time, as long as the file. From an item, the length, loop and take envelopes convert at the tempo where the item sits (ADR-0097); the clip is named as the item is (its active take's name) unless name is given. Clips live on channels, one per (track, scene). A clip keeps the key and chords it was written against (context): as a lead sheet in clip bars ("1: key D minor {Dm}:w"), read from the project at a place (context_at), under the item it copies, or from the {SYMBOL} chords of its notation (a stated context holding chords wins over them; clip.chords_ignored warns when they differ from it). follow (none, key or chords) needs a MIDI clip with a key at its start (clip.no_key, clip.follow_audio); laying the clip (item.add {clip}, scene.insert, arrangement.build) lays its notes as written, the take carrying the clip's context and the follow (their follow argument), so they sound as the key or chords under them say; a launched clip follows them live (ADR-0098).
+One source at most: notation (as item.add's), midi_file, audio_file, or item (a copy of that item's takes; pooled shares its MIDI instead). Without one, an empty MIDI clip of one bar. A MIDI clip is measured in beats, as long as its notes rounded up to whole bars; an audio clip in seconds of take time, as long as the file. From an item, the length, loop and take envelopes convert at the tempo where the item sits; the clip is named as the item is (its active take's name) unless name is given. Clips live on channels, one per (track, scene). A clip keeps the key and chords it was written against (context): as a lead sheet in clip bars ("1: key D minor {Dm}:w"), read from the project at a place (context_at), under the item it copies, or from the {SYMBOL} chords of its notation (a stated context holding chords wins over them; clip.chords_ignored warns when they differ from it). follow (none, key or chords) needs a MIDI clip with a key at its start (clip.no_key, clip.follow_audio); laying the clip (item.add {clip}, scene.insert, arrangement.build) lays its notes as written, the take carrying the clip's context and the follow (their follow argument), so they sound as the key or chords under them say; a launched clip follows them live.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -32,7 +32,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `context_at` | object |  |  |  | A place in the project, by bar or in beats: the clip takes the key and chords holding there, and the changes up to its length after it. |
 | `context_at.bar` | integer |  | 1.0..1e+06 |  |  |
 | `context_at.at` | number |  | 0.0.. |  |  |
-| `follow` | string |  |  |  | How the clip's notes are mapped when it is laid on the timeline (ADR-0098): none (default), key or chords. Needs a MIDI clip with a key at its start. One of: none, key, chords. |
+| `follow` | string |  |  |  | How the clip's notes are mapped when it is laid on the timeline: none (default), key or chords. Needs a MIDI clip with a key at its start. One of: none, key, chords. |
 
 ### Result
 
@@ -359,7 +359,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `context_at` | object |  |  |  | A place in the project, by bar or in beats: the clip takes the key and chords holding there, and the changes up to its length after it. |
 | `context_at.bar` | integer |  | 1.0..1e+06 |  |  |
 | `context_at.at` | number |  | 0.0.. |  |  |
-| `follow` | string |  |  |  | How the clip's notes are mapped when it is laid on the timeline (ADR-0098): none (default), key or chords. Needs a MIDI clip with a key at its start. One of: none, key, chords. |
+| `follow` | string |  |  |  | How the clip's notes are mapped when it is laid on the timeline: none (default), key or chords. Needs a MIDI clip with a key at its start. One of: none, key, chords. |
 
 ### Result
 

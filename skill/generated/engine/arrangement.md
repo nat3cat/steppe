@@ -26,7 +26,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `at` | number |  | 0.0.. |  | Start in beats, on a bar line. |
 | `bar` | integer |  | 1.0..1e+05 |  | Start bar, 1-based [1]. |
 | `pooled` | boolean |  |  | false |  |
-| `follow` | string |  |  |  | How the clip's notes are mapped to the key (or chords) under the item (ADR-0098): none, key or chords. Default: the clip's own follow. One of: none, key, chords. |
+| `follow` | string |  |  |  | How the clip's notes are mapped to the key (or chords) under the item: none, key or chords. Default: the clip's own follow. One of: none, key, chords. |
 | `write_context` | boolean |  |  | false | Write the scene's clips' own key and chords onto the context track under each section that has none (shifted to the section, repeating with a loop clip), in the same undo step, before the clips are laid. Left alone: a section with points under it; not written: one whose clips disagree. The answer's context says which (default false). |
 
 ### Result
