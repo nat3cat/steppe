@@ -325,6 +325,18 @@ TEST_CASE_FIXTURE(Commands,
     const double keyed =
         peak(run(bus, "render.mix", R"({"name":"keyed","end_beat":2})")["path"].asString());
     CHECK(keyed > 0.05);
+    // A stereo buss cannot take over the route to 3/4, unless it gets a map that fits.
+    run(bus, "track.add", R"({"name":"Stereo","type":"buss"})");
+    const auto moved = failure(bus, "route.set", R"({"route":"sd_1","to":"tr_3"})");
+    CHECK(moved.code == "route.channels");
+    CHECK(moved.path == "/args/channels/to/0");
+    run(bus, "route.set", R"({"route":"sd_1","to":"tr_3","channels":{"from":[1,2],"to":[2,1]}})");
+    // Pins name their own track's channels: a move drops them.
+    run(bus, "fx.move", R"({"fx":"fx_2","track":"tr_3","index":0})");
+    CHECK(app->head().fx.find(*model::Id::parse("fx_2"))->pins.empty());
+    run(bus, "history.undo", "{}");
+    run(bus, "history.undo", "{}");
+    run(bus, "history.undo", "{}");
     // {} restores the default pins.
     run(bus, "fx.set", R"({"fx":"fx_2","pins":{}})");
     CHECK(app->head().fx.find(*model::Id::parse("fx_2"))->pins.empty());
@@ -332,8 +344,8 @@ TEST_CASE_FIXTURE(Commands,
     run(bus, "track.set", R"({"track":"tr_2","channels":9})");
     CHECK_FALSE(bus.execute({"track.set", j(R"({"track":"tr_2","channels":129})"), kOrigin}));
     // A new strip takes them too, but a buss is never mono.
-    run(bus, "track.add", R"({"channels":8})");
-    CHECK(app->head().tracks.find(*model::Id::parse("tr_3"))->channels == 8);
+    const auto wide = run(bus, "track.add", R"({"channels":8})")["track"].asString();
+    CHECK(app->head().tracks.find(*model::Id::parse(wide))->channels == 8);
     CHECK(failure(bus, "track.add", R"({"type":"buss","channels":1})").code == "track.channels");
 }
 

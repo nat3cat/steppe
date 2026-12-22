@@ -844,8 +844,11 @@ void registerFxCommands(cmd::Registry& registry) {
                              "use an index from 0 to " + std::to_string(targetChain.size()));
             targetChain.insert(targetChain.begin() + a.index, *id);
             auto& txn = app(ctx).txn();
-            if (target != *source)
+            if (target != *source) {
                 txn.modify<model::Track>(*source, [&](model::Track& tr) { tr.chain = chain; });
+                // The pins name the old track's channels.
+                txn.modify<model::FxInstance>(*id, [](model::FxInstance& fx) { fx.pins = {}; });
+            }
             txn.modify<model::Track>(target, [&](model::Track& tr) { tr.chain = targetChain; });
             return Empty{};
         };

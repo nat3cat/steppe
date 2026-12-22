@@ -333,8 +333,9 @@ Result<model::Route> buildRoute(const RouteArgs& a, const model::Session& s, Eng
     if (a.mute) r.mute = *a.mute;
     if (a.mono) r.mono = *a.mono;
     if (a.phaseInvert) r.phaseInvert = *a.phaseInvert;
-    if (a.channels) {
-        const model::ChannelMap& m = *a.channels;
+    if (a.channels) r.channels = *a.channels;
+    if (a.channels || !a.from.empty() || a.to || a.fx) {  // a kept map has to fit the new ends
+        const model::ChannelMap& m = r.channels;
         if (m.from.size() != m.to.size())
             return Error("route.channels", "channels.from and channels.to differ in length",
                          "/channels", "pair them: {from: [1, 2], to: [2, 1]}");
@@ -342,7 +343,8 @@ Result<model::Route> buildRoute(const RouteArgs& a, const model::Session& s, Eng
         const int sourceChannels = std::max(2, s.tracks.find(*r.from.track)->channels);
         const int targetChannels =
             r.to.fx || r.to.module ? 2 : std::max(2, s.tracks.find(*target)->channels);
-        const std::string more = "track.set channels adds channels 3-128";
+        const std::string more = a.channels ? "track.set channels adds channels 3-128"
+                                            : "give channels for the route's new ends";
         for (std::size_t k = 0; k < m.from.size(); ++k) {
             if (m.from[k] > sourceChannels)
                 return Error("route.channels",
@@ -356,7 +358,7 @@ Result<model::Route> buildRoute(const RouteArgs& a, const model::Session& s, Eng
         }
         const bool identity =
             m.from.empty() || (m.from == std::vector<int>{1, 2} && m.to == std::vector<int>{1, 2});
-        r.channels = identity ? model::ChannelMap{} : m;
+        if (identity) r.channels = {};
     }
     return r;
 }
