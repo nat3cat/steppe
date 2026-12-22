@@ -18,9 +18,8 @@
 #include "fx_window.h"
 #include "plugin_browser.h"
 #include "supple/base/paths.h"
+#include "supple/json/get.h"
 #include "supple/ui/canvas.h"
-#include "supple/ui/list.h"
-#include "supple/ui/scroll_view.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/theme.h"
 #include "supple/ui/widgets.h"
@@ -28,6 +27,8 @@
 namespace supple::gui {
 
 namespace {
+
+namespace fs = std::filesystem;
 
 struct Kind {
     const char* id;
@@ -44,7 +45,7 @@ struct FileType {
 constexpr std::array<FileType, 5> kFileTypes{
     {{".wav", "WAV"}, {".flac", "FLAC"}, {".mp3", "MP3"}, {".mid", "MIDI"}, {".midi", "MIDI"}}};
 
-const char* fileTypeName(const std::filesystem::path& file) {
+const char* fileTypeName(const fs::path& file) {
     std::string ext = file.extension().string();
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     for (const FileType& type : kFileTypes)
@@ -52,27 +53,55 @@ const char* fileTypeName(const std::filesystem::path& file) {
     return nullptr;
 }
 
-std::string lower(std::string_view s) {
-    std::string out(s);
-    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return out;
+// By name without regard to case.
+bool before(const BrowserItem& a, const BrowserItem& b) {
+    auto lower = [](const std::string& s) {
+        std::string out(s);
+        for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return out;
+    };
+    const std::string x = lower(a.name), y = lower(b.name);
+    return x != y ? x < y : a.name != b.name ? a.name < b.name : a.id < b.id;
 }
 
-void browserRow(ui::Canvas& c, const ui::Rect& r, ui::Icon icon, const std::string& name,
-                const std::string& detail) {
-    const auto& t = c.theme();
-    const auto w =
-        std::min(r.w * 0.43f, c.textWidth(detail, ui::Font::Mono, t.type("caption")) + 1);
-    const auto tint = t.color(icon == ui::Icon::Folder    ? "ink-quiet"
-                              : icon == ui::Icon::Midi    ? "track-violet"
-                              : icon == ui::Icon::Effects ? "track-blue"
-                                                          : "accent");
-    ui::drawIcon(c, icon, {r.x + 9, r.y, 18, r.h}, tint, 16);
-    c.text({r.x + 34, r.y, std::max(0.f, r.w - 52 - w), r.h}, name,
-           icon == ui::Icon::Folder ? ui::Font::UiBold : ui::Font::Ui, t.type("small"),
-           t.color("ink"));
-    c.text({r.right() - w - 9, r.y, w, r.h}, detail, ui::Font::Mono, t.type("caption"),
-           t.color("ink-quiet"), ui::kRight | ui::kMiddle);
+BrowserItem folderItem(const fs::path& path, std::string name) {
+    return {.name = std::move(name),
+            .detail = "folder",
+            .path = path,
+            .icon = ui::Icon::Folder,
+            .folder = true};
+}
+
+// The folders in `folder`, then the files that can be imported; hidden ones
+// are left out.
+std::vector<BrowserItem> listFolder(const fs::path& folder, std::error_code& failed) {
+    std::vector<BrowserItem> out;
+    fs::directory_iterator it(folder, fs::directory_options::skip_permission_denied, failed);
+    if (failed) return out;
+    std::error_code ec;
+    for (const fs::directory_iterator end; it != end; it.increment(ec)) {
+        if (ec) break;  // what was read so far is shown
+        const fs::path path = it->path();
+        const std::string name = path.filename().string();
+        if (name.empty() || name.front() == '.') continue;
+        std::error_code type;
+        if (it->is_directory(type) && !type) {
+            out.push_back(folderItem(path, name));
+        } else if (const char* kind = fileTypeName(path);
+                   kind && it->is_regular_file(type) && !type) {
+            // A MIDI file has no instrument here to play it.
+            const bool midi = std::string_view(kind) == "MIDI";
+            out.push_back({.name = name,
+                           .detail = kind,
+                           .path = path,
+                           .icon = midi ? ui::Icon::Midi : ui::Icon::Audio,
+                           .playable = !midi});
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const BrowserItem& a, const BrowserItem& b) {
+        return a.folder != b.folder ? a.folder : before(a, b);
+    });
+    return out;
 }
 
 // Protect at least one full result row on short screens. The four
@@ -152,47 +181,6 @@ class Kinds : public ui::Node {
     std::function<void(const std::string&)> pick_;
 };
 
-// A path on one line. When it does not fit, its start is cut, at a
-// separator where there is one, so that the last folders stay readable: the
-// end of a path says where you are.
-class PathLabel : public ui::Node {
-  public:
-    explicit PathLabel(std::string id) : Node(std::move(id), ui::Role::Label) {}
-    void setText(std::string text) {
-        if (text == text_) return;
-        text_ = std::move(text);
-        invalidate();
-    }
-    const std::string& shown() const { return shown_; }
-    std::string valueText() const override { return text_; }
-    void paint(ui::Canvas& c) override {
-        const ui::Theme& t = c.theme();
-        const float size = t.type("caption");
-        shown_ = fitted(c, size, bounds().w);
-        c.text(bounds(), shown_, ui::Font::Mono, size, t.color("ink-quiet"));
-    }
-
-  private:
-    std::string fitted(const ui::Canvas& c, float size, float width) const {
-        auto fits = [&](const std::string& s) {
-            return c.textWidth(s, ui::Font::Mono, size) <= width;
-        };
-        if (fits(text_)) return text_;
-        const std::string ellipsis = "\xE2\x80\xA6";
-        // From the left, the first separator from which the rest fits.
-        for (std::size_t i = 1; i < text_.size(); ++i)
-            if ((text_[i] == '/' || text_[i] == '\\') && fits(ellipsis + text_.substr(i)))
-                return ellipsis + text_.substr(i);
-        // One long name: its end, cut on a UTF-8 boundary.
-        for (std::size_t i = 1; i < text_.size(); ++i) {
-            if ((static_cast<unsigned char>(text_[i]) & 0xC0) == 0x80) continue;
-            if (fits(ellipsis + text_.substr(i))) return ellipsis + text_.substr(i);
-        }
-        return ellipsis;
-    }
-    std::string text_, shown_;
-};
-
 // A length as the Media page says it: "0:07", "3:25", "1:02:03".
 std::string lengthText(double seconds) {
     const auto total = static_cast<long long>(seconds + 0.5);
@@ -203,14 +191,6 @@ std::string lengthText(double seconds) {
     else
         std::snprintf(buf, sizeof buf, "%lld:%02lld", m, sec);
     return buf;
-}
-
-// Play and Stop are one button: wide enough for either, so that it and Add
-// stay where they are when it changes. Add beside it is as wide.
-constexpr float kPlayWidth = 76;
-
-std::string effectsText(int count) {
-    return count == 1 ? std::string("1 effect") : std::to_string(count) + " effects";
 }
 
 }  // namespace
@@ -225,12 +205,12 @@ SideBrowser::SideBrowser(ui::Root& root, UiCommands& commands, const views::Sele
       drag_(drag) {}
 
 std::unique_ptr<ui::Node> SideBrowser::build() {
-    auto page = std::make_unique<BrowserPane>();
-    auto& top = page->emplace<ui::Node>("side.browser.top");
+    auto pane = std::make_unique<BrowserPane>();
+    auto& top = pane->emplace<ui::Node>("side.browser.top");
     top.layout.dir = ui::Layout::Dir::Column;
     top.layout.height = ui::SizeRule::content();
-    kinds_ = &top.emplace<Kinds>("side.browser.kinds", kind_,
-                                 [this](const std::string& kind) { show(kind); });
+    top.emplace<Kinds>("side.browser.kinds", kind_,
+                       [this](const std::string& kind) { show(kind); });
     // Over the Browser itself a dragged row is at home, not refused.
     drag_.home = [this] {
         const ui::Node* browser = root_.find("side.browser");
@@ -241,44 +221,36 @@ std::unique_ptr<ui::Node> SideBrowser::build() {
         fx_.sideBrowser().setStatus(added ? "Added to " + model::trackLabel(app_.head(), track)
                                           : added.error().message);
     };
-    auto plugins = fx_.buildSideBrowser(
+    plugins_ = &pane->add(fx_.buildSideBrowser(
         selection_, [this](const std::string& plugin, const std::string& name, ui::DragPhase phase,
-                           ui::Point at) { drag_.drag(plugin, name, phase, at); });
-    pluginsPage_ = plugins.get();
-    page->add(std::move(plugins));
-    auto chains = buildChains();
-    chainsPage_ = chains.get();
-    chainsPage_->visible = false;
-    page->add(std::move(chains));
-    auto filesPage = buildFiles();
-    filesPage_ = filesPage.get();
-    filesPage_->visible = false;
-    page->add(std::move(filesPage));
-    auto mediaPage = buildMedia();
-    mediaPage_ = mediaPage.get();
-    mediaPage_->visible = false;
-    page->add(std::move(mediaPage));
-    return page;
+                           ui::Point at) { drag_.drag(plugin, name, phase, at); }));
+    buildChains(*pane);
+    buildFiles(*pane);
+    buildMedia(*pane);
+    for (ui::Node* page : {chains_, files_, media_}) page->visible = false;
+    return pane;
 }
 
-ui::Node* SideBrowser::pageOf(const std::string& kind) const {
-    return kind == "plugins"  ? pluginsPage_
-           : kind == "chains" ? chainsPage_
-           : kind == "files"  ? filesPage_
-                              : mediaPage_;
+void SideBrowser::buildChains(ui::Node& pane) {
+    chains_ = &pane.emplace<BrowserPage>("side.browser.chains");
+    chains_->onAdd = [this](const BrowserItem& chain) {
+        loadChain(chain, selection_.tracksIn(app_.head()));
+    };
+    chains_->onDrag = [this](const BrowserItem& chain, ui::DragPhase phase, ui::Point at) {
+        drag_.drag(chain.name, phase, at,
+                   [this, chain](const model::Id& track) { loadChain(chain, {track}); });
+    };
+    chains_->addResults({.search = "Search chains…",
+                         // Nothing saved yet: say where chains come from, in the list's place.
+                         .none = {ui::Icon::Effects, "No saved chains yet",
+                                  "Choose Save chain… in a track’s FX window to keep a copy here."},
+                         .noMatch = {ui::Icon::Search, "No chain matches.", ""}});
 }
 
-bool SideBrowser::importable(const std::filesystem::path& file) {
-    return fileTypeName(file) != nullptr;
-}
-
-std::unique_ptr<ui::Node> SideBrowser::buildFiles() {
-    auto page = std::make_unique<ui::Node>("side.browser.files");
-    page->layout.dir = ui::Layout::Dir::Column;
-    page->layout.padding = ui::Insets::all(12);
-    page->layout.gap = 8;
+void SideBrowser::buildFiles(ui::Node& pane) {
+    files_ = &pane.emplace<BrowserPage>("side.browser.files");
     // The folder listed, and the way to the one above it.
-    auto& where = page->emplace<ui::Node>("side.browser.files.where");
+    auto& where = files_->emplace<ui::Node>("side.browser.files.where");
     where.layout.dir = ui::Layout::Dir::Row;
     where.layout.height = ui::SizeRule::fixed(24);
     where.layout.gap = 6;
@@ -287,79 +259,155 @@ std::unique_ptr<ui::Node> SideBrowser::buildFiles() {
     up.quiet = true;
     up.icon = ui::Icon::Up;
     up_ = &up;
-    folderLabel_ =
+    folderName_ =
         &where.emplace<ui::Label>("side.browser.files.folder", "", ui::Font::UiBold, "small");
-    folderLabel_->layout.width = ui::SizeRule::fraction();
-    fileSearch_ =
-        &page->emplace<ui::TextField>("side.browser.files.search", "", "Search this folder…");
-    fileSearch_->search = true;
-    fileSearch_->layout.height = ui::SizeRule::fixed(32);
-    fileList_ = &page->emplace<ui::List>("side.browser.files.results");
-    fileList_->rowHeight = 32;
-    fileList_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
-        if (i >= fileShown_.size()) return;
-        const FileRow row = fileRow(i);
-        browserRow(c, r,
-                   row.folder             ? ui::Icon::Folder
-                   : row.detail == "MIDI" ? ui::Icon::Midi
-                                          : ui::Icon::Audio,
-                   row.name, row.detail);
-    };
-    fileSearch_->onChange = [this](const std::string&) { filterFiles(); };
-    fileSearch_->onSubmit = [this](const std::string&) {
-        if (const auto row = fileList_->selected()) activateFile(*row);
-    };
-    fileList_->onSelect = [this](std::size_t) {
-        chosen();
-        playFollows();
-    };
-    fileSearch_->onOtherKey = [this](const ui::KeyEvent& e) { return fileList_->onKey(e); };
-    fileList_->onActivate = [this](std::size_t row) { activateFile(row); };
-    fileList_->onDrag = [this](std::size_t row, ui::DragPhase phase, ui::Point at) {
-        // Files drag, folders do not; the file is the one the drag began on.
-        if (phase == ui::DragPhase::Begin) {
-            if (row >= fileShown_.size() || entries_[fileShown_[row]].folder) return;
-            draggedFile_ = entries_[fileShown_[row]];
-        }
-        if (!draggedFile_) return;
-        const Entry file = *draggedFile_;
-        if (phase == ui::DragPhase::End || phase == ui::DragPhase::Cancel) draggedFile_.reset();
-        drag_.dragTo(file.name, phase, at, files.where, [this, file](ui::Point released) {
-            if (!files.drop) return;
-            stopPlay();  // it is added: no longer only heard
-            const Status dropped = files.drop(file.path, released);
-            setFileStatus(dropped ? "Added " + file.name : dropped.error().message);
-        });
-    };
-    auto& footer = page->emplace<ui::Node>("side.browser.files.footer");
-    footer.layout.dir = ui::Layout::Dir::Row;
-    footer.layout.height = ui::SizeRule::fixed(28);
-    footer.layout.align = ui::Layout::Align::Center;
-    footer.layout.gap = 6;
-    footer.emplace<ui::Node>("side.browser.files.footer.rest").layout.width =
-        ui::SizeRule::fraction();
-    filePlay_ =
-        &footer.emplace<ui::Button>("side.browser.files.play", "Play", [this] { togglePlay(); });
-    filePlay_->icon = ui::Icon::Play;
-    filePlay_->layout.width = ui::SizeRule::fixed(kPlayWidth);
-    filePlay_->enabled = false;  // until an audio file is chosen
-    fileAdd_ = &footer.emplace<ui::Button>("side.browser.files.add", "Add", [this] {
-        if (const auto row = fileList_->selected()) activateFile(*row);
-    });
-    fileAdd_->icon = ui::Icon::Plus;
-    fileAdd_->primary = true;
-    fileAdd_->layout.width = ui::SizeRule::fixed(kPlayWidth);  // two cells alike
-    fileStatus_ = &page->emplace<ui::Label>("side.browser.files.status", "", ui::Font::Ui,
-                                            "caption", "ink-quiet");
-    fileStatus_->layout.height = ui::SizeRule::fixed(16);
-    folderPath_ = &page->emplace<PathLabel>("side.browser.files.path");
+    folderName_->layout.width = ui::SizeRule::fraction();
+    addAudioFiles(*files_,
+                  {.search = "Search this folder…",
+                   .none = {ui::Icon::Folder, "No folders and no audio or MIDI files here.", ""},
+                   .noMatch = {ui::Icon::Search, "Nothing here matches.", ""},
+                   .plays = true});
+    folderPath_ = &files_->emplace<PathLabel>("side.browser.files.path");
     folderPath_->layout.height = ui::SizeRule::fixed(16);
-    return page;
 }
 
-std::vector<std::filesystem::path> SideBrowser::roots() const {
+void SideBrowser::buildMedia(ui::Node& pane) {
+    media_ = &pane.emplace<BrowserPage>("side.browser.media");
+    addAudioFiles(*media_, {.search = "Search media…",
+                            .none = {ui::Icon::Audio, "No project audio yet",
+                                     "Record audio or import a file to see it here."},
+                            .noMatch = {ui::Icon::Search, "No matching media", "Try another name."},
+                            .plays = true});
+}
+
+// What the Files and Media pages do with a row. `item.add` knows the bytes and
+// uses the source the project has: for one of its own nothing is copied.
+void SideBrowser::addAudioFiles(BrowserPage& page, BrowserPage::Texts texts) {
+    auto place = [this, &page](const BrowserItem& file, const std::function<Status()>& add) {
+        stopPlay();  // it is added: no longer only heard
+        const Status added = add();
+        page.setStatus(added ? "Added " + file.name : added.error().message);
+    };
+    page.onAdd = [this, place](const BrowserItem& file) {
+        if (file.folder)
+            openFolder(file.path);
+        else if (files.add)
+            place(file, [&] { return files.add(file.path); });
+    };
+    page.onDrag = [this, place](const BrowserItem& file, ui::DragPhase phase, ui::Point at) {
+        drag_.dragTo(file.name, phase, at, files.where, [this, place, file](ui::Point released) {
+            if (files.drop) place(file, [&] { return files.drop(file.path, released); });
+        });
+    };
+    page.onPlay = [this, &page] { playing_ ? stopPlay() : play(page); };
+    page.onChosen = [this, &page] {  // another row: what plays stops
+        const BrowserItem* chosen = page.chosen();
+        if (playing_ && playing_->page == &page && (!chosen || chosen->path != playing_->path))
+            stopPlay();
+    };
+    page.addResults(std::move(texts));
+}
+
+BrowserPage& SideBrowser::page(std::string_view kind) {
+    return kind == "chains" ? *chains_ : kind == "files" ? *files_ : *media_;
+}
+
+ui::Node& SideBrowser::shownPage() { return kind_ == "plugins" ? *plugins_ : page(kind_); }
+
+void SideBrowser::show(const std::string& kind) {
+    const bool known = std::ranges::any_of(kKinds, [&](const Kind& k) { return kind == k.id; });
+    if (!known || kind == kind_ || !plugins_) return;
+    stopPlay();
+    ui::Node& leaving = shownPage();
+    root_.releaseWithin(&leaving);  // it gives up the keyboard
+    leaving.visible = false;
+    kind_ = kind;
+    shownPage().visible = true;
+    if (visible_) reload();
+    root_.relayout();
+    root_.damageAll();
+}
+
+void SideBrowser::setVisible(bool visible) {
+    visible_ = visible;
+    if (visible)
+        reload();
+    else
+        stopPlay();  // out of view: nothing goes on playing unseen
+}
+
+void SideBrowser::focusSearch() {
+    if (kind_ == "plugins")
+        fx_.sideBrowser().focusSearch();
+    else
+        root_.focus(&page(kind_).search());
+}
+
+void SideBrowser::reload() {
+    if (kind_ == "plugins") {
+        fx_.sideBrowser().reload();
+    } else if (kind_ == "chains") {
+        loadChains();
+    } else if (kind_ == "media") {
+        loadMedia(false);  // in view again: the files are looked for too
+    } else if (atRoots_) {
+        openRoots();
+    } else {
+        // The first time: the project's folder, or the home folder for a
+        // project not saved yet. After that, wherever the user went; a
+        // folder that has gone falls back the same way.
+        std::error_code ec;
+        if (folder_.empty() || !fs::is_directory(folder_, ec)) {
+            const fs::path project = app_.projectPath();
+            folder_ = project.has_parent_path() ? project.parent_path() : paths::home();
+        }
+        listFiles(folder_);  // a reload keeps what was typed
+    }
+}
+
+// --- Chains
+
+void SideBrowser::loadChains() {
+    std::vector<BrowserItem> found;
+    if (const auto listed = commands_.tryRun("fx.chain.list"); !listed) {
+        chains_->setStatus(listed.error().message);
+    } else {
+        for (const json::Value& c : json::items(*listed, "chains")) {
+            const auto effects = json::integer(c, "effects");
+            if (const std::string path = json::text(c, "path"); !path.empty())
+                found.push_back(
+                    {.name = json::text(c, "name"),
+                     .detail = effects == 1 ? "1 effect" : std::to_string(effects) + " effects",
+                     .path = path,
+                     .icon = ui::Icon::Effects});
+        }
+    }
+    chains_->setItems(std::move(found));
+}
+
+void SideBrowser::loadChain(const BrowserItem& chain, const std::vector<model::Id>& tracks) {
+    if (tracks.empty()) return chains_->setStatus("Select a track first");
+    // Several tracks: all of them or none, as one undo step.
+    const Status loaded = commands_.tryTransact("Load chain", [&]() -> Status {
+        for (const model::Id& track : tracks)
+            SUPPLE_TRY(commands_.tryRun(
+                "fx.chain.load",
+                json::Value::object({{"track", track.str()}, {"path", chain.path.string()}})));
+        return {};
+    });
+    chains_->setStatus(!loaded ? loaded.error().message
+                       : tracks.size() == 1
+                           ? "Loaded onto " + model::trackLabel(app_.head(), tracks.front())
+                           : "Loaded onto " + std::to_string(tracks.size()) + " tracks");
+}
+
+// --- Files
+
+bool SideBrowser::importable(const fs::path& file) { return fileTypeName(file) != nullptr; }
+
+std::vector<fs::path> SideBrowser::roots() const {
     if (files.roots) return files.roots();
-    std::vector<std::filesystem::path> out;
+    std::vector<fs::path> out;
 #if defined(_WIN32)
     // The drives there are, without touching any of them.
     const DWORD drives = GetLogicalDrives();
@@ -379,283 +427,51 @@ void SideBrowser::goUp() {
 }
 
 void SideBrowser::openRoots() {
-    entries_.clear();
-    for (const std::filesystem::path& root : roots())
-        entries_.push_back({root.string(), {}, root, true});
+    std::vector<BrowserItem> found;
+    for (const fs::path& root : roots()) found.push_back(folderItem(root, root.string()));
     atRoots_ = true;
     folder_.clear();
-    if (fileSearch_ && !fileSearch_->text().empty()) fileSearch_->setText("");
-    if (folderLabel_) {
-        folderLabel_->setText("Computer");
-        static_cast<PathLabel*>(folderPath_)->setText("");
-        up_->enabled = false;
-    }
-    setFileStatus({});
-    filterFiles();
+    folderName_->setText("Computer");
+    folderPath_->setText("");
+    up_->enabled = false;
+    files_->setStatus({});
+    files_->clearSearch();
+    files_->setItems(std::move(found));
 }
 
-std::string SideBrowser::shownPath() const {
-    return folderPath_ ? static_cast<const PathLabel*>(folderPath_)->shown() : std::string();
+bool SideBrowser::openFolder(const fs::path& folder) {
+    const std::string typed = files_->search().text();
+    files_->clearSearch();
+    if (listFiles(folder)) return true;
+    files_->search().setText(typed);
+    return false;
 }
 
-SideBrowser::FileRow SideBrowser::fileRow(std::size_t row) const {
-    if (row >= fileShown_.size()) return {};
-    const Entry& entry = entries_[fileShown_[row]];
-    return {entry.name, entry.folder ? std::string("folder") : entry.kind, entry.folder};
-}
-
-void SideBrowser::setFileStatus(std::string text) {
-    if (fileStatus_) fileStatus_->setText(std::move(text));
-    root_.damageAll();
-}
-
-bool SideBrowser::openFolder(const std::filesystem::path& folder) {
-    std::error_code ec;
-    std::vector<Entry> found;
-    std::filesystem::directory_iterator it(
-        folder, std::filesystem::directory_options::skip_permission_denied, ec);
-    if (ec) {
-        setFileStatus("Cannot open " + folder.filename().string() + ": " + ec.message());
+bool SideBrowser::listFiles(const fs::path& folder) {
+    std::error_code failed;
+    std::vector<BrowserItem> found = listFolder(folder, failed);
+    if (failed) {
+        files_->setStatus("Cannot open " + folder.filename().string() + ": " + failed.message());
         return false;
     }
-    for (const std::filesystem::directory_iterator end; it != end; it.increment(ec)) {
-        if (ec) break;  // what was read so far is shown
-        const std::filesystem::path path = it->path();
-        const std::string name = path.filename().string();
-        if (name.empty() || name.front() == '.') continue;  // hidden
-        std::error_code type;
-        if (it->is_directory(type) && !type) {
-            found.push_back({name, {}, path, true});
-            continue;
-        }
-        const char* kind = fileTypeName(path);
-        if (kind && it->is_regular_file(type) && !type) found.push_back({name, kind, path, false});
-    }
-    // Folders first, then files, each by name without regard to case.
-    std::sort(found.begin(), found.end(), [](const Entry& a, const Entry& b) {
-        if (a.folder != b.folder) return a.folder;
-        const std::string x = lower(a.name), y = lower(b.name);
-        return x != y ? x < y : a.name < b.name;
-    });
     folder_ = folder;
     atRoots_ = false;
-    entries_ = std::move(found);
-    if (fileSearch_ && !fileSearch_->text().empty()) fileSearch_->setText("");
-    if (folderLabel_) {
-        // A root has no name of its own: its path stands for it.
-        const std::string name = folder_.filename().string();
-        folderLabel_->setText(name.empty() ? folder_.string() : name);
-        static_cast<PathLabel*>(folderPath_)->setText(folder_.string());
-        up_->enabled =
-            (folder_.has_parent_path() && folder_.parent_path() != folder_) || roots().size() > 1;
-    }
-    setFileStatus({});
-    filterFiles();
+    // A root has no name of its own: its path stands for it.
+    const std::string name = folder_.filename().string();
+    folderName_->setText(name.empty() ? folder_.string() : name);
+    folderPath_->setText(folder_.string());
+    up_->enabled =
+        (folder_.has_parent_path() && folder_.parent_path() != folder_) || roots().size() > 1;
+    files_->setStatus({});
+    files_->setItems(std::move(found));
     return true;
 }
 
-void SideBrowser::filterFiles() {
-    const std::string query = fileSearch_ ? lower(fileSearch_->text()) : std::string();
-    fileShown_.clear();
-    for (std::size_t i = 0; i < entries_.size(); ++i)
-        if (query.empty() || lower(entries_[i].name).find(query) != std::string::npos)
-            fileShown_.push_back(i);
-    if (!fileList_) return;
-    fileList_->setEmptyState(
-        entries_.empty() ? ui::Icon::Folder : ui::Icon::Search,
-        entries_.empty() ? "No folders and no audio or MIDI files here." : "Nothing here matches.",
-        "", "side.browser.files.empty");
-    fileList_->setCount(fileShown_.size());
-    // A row is chosen by a click, the arrow keys or a search (its first hit):
-    // Add does nothing until then.
-    fileList_->select(fileShown_.empty() || query.empty() ? std::nullopt
-                                                          : std::optional<std::size_t>(0));
-    chosen();
-    playFollows();
-    fileList_->invalidate();
-    root_.relayout();
-    root_.damageAll();
+std::string SideBrowser::shownPath() const {
+    return folderPath_ ? folderPath_->shown() : std::string();
 }
 
-void SideBrowser::activateFile(std::size_t row) {
-    if (row >= fileShown_.size()) return;
-    const Entry entry = entries_[fileShown_[row]];
-    if (entry.folder) {
-        openFolder(entry.path);
-        return;
-    }
-    if (!files.add) return;
-    stopPlay();  // it is added: no longer only heard
-    const Status added = files.add(entry.path);
-    setFileStatus(added ? "Added " + entry.name : added.error().message);
-}
-
-std::unique_ptr<ui::Node> SideBrowser::buildChains() {
-    auto page = std::make_unique<ui::Node>("side.browser.chains");
-    page->layout.dir = ui::Layout::Dir::Column;
-    page->layout.padding = ui::Insets::all(12);
-    page->layout.gap = 8;
-    chainSearch_ =
-        &page->emplace<ui::TextField>("side.browser.chains.search", "", "Search chains…");
-    chainSearch_->search = true;
-    chainSearch_->layout.height = ui::SizeRule::fixed(32);
-    chainList_ = &page->emplace<ui::List>("side.browser.chains.results");
-    chainList_->rowHeight = 32;
-    chainList_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
-        if (i >= shown_.size()) return;
-        const ChainRow row = chainRow(i);
-        browserRow(c, r, ui::Icon::Effects, row.name, row.detail);
-    };
-    chainSearch_->onChange = [this](const std::string&) { filterChains(); };
-    chainSearch_->onSubmit = [this](const std::string&) {
-        if (const auto row = chainList_->selected()) addChain(*row);
-    };
-    chainList_->onSelect = [this](std::size_t) { chosen(); };
-    chainSearch_->onOtherKey = [this](const ui::KeyEvent& e) { return chainList_->onKey(e); };
-    chainList_->onActivate = [this](std::size_t row) { addChain(row); };
-    chainList_->onDrag = [this](std::size_t row, ui::DragPhase phase, ui::Point at) {
-        // The chain is the one the drag began on, whatever the rows become.
-        if (phase == ui::DragPhase::Begin) {
-            if (row >= shown_.size()) return;
-            dragged_ = chains_[shown_[row]];
-        }
-        if (!dragged_) return;
-        const Chain chain = *dragged_;
-        if (phase == ui::DragPhase::End || phase == ui::DragPhase::Cancel) dragged_.reset();
-        drag_.drag(chain.name, phase, at, [this, chain](const model::Id& track) {
-            const Status loaded = loadChain(chain, {track});
-            setChainStatus(loaded ? "Loaded onto " + model::trackLabel(app_.head(), track)
-                                  : loaded.error().message);
-        });
-    };
-    auto& footer = page->emplace<ui::Node>("side.browser.chains.footer");
-    footer.layout.dir = ui::Layout::Dir::Row;
-    footer.layout.height = ui::SizeRule::fixed(28);
-    footer.layout.align = ui::Layout::Align::Center;
-    footer.emplace<ui::Node>("side.browser.chains.footer.rest").layout.width =
-        ui::SizeRule::fraction();
-    chainAdd_ = &footer.emplace<ui::Button>("side.browser.chains.add", "Add", [this] {
-        if (const auto row = chainList_->selected()) addChain(*row);
-    });
-    chainAdd_->icon = ui::Icon::Plus;
-    chainAdd_->primary = true;
-    chainStatus_ = &page->emplace<ui::Label>("side.browser.chains.status", "", ui::Font::Ui,
-                                             "caption", "ink-quiet");
-    chainStatus_->layout.height = ui::SizeRule::fixed(16);
-    return page;
-}
-
-SideBrowser::ChainRow SideBrowser::chainRow(std::size_t row) const {
-    if (row >= shown_.size()) return {};
-    const Chain& chain = chains_[shown_[row]];
-    return {chain.name, effectsText(chain.effects)};
-}
-
-void SideBrowser::setChainStatus(std::string text) {
-    if (chainStatus_) chainStatus_->setText(std::move(text));
-    root_.damageAll();
-}
-
-std::unique_ptr<ui::Node> SideBrowser::buildMedia() {
-    auto page = std::make_unique<ui::Node>("side.browser.media");
-    page->layout.dir = ui::Layout::Dir::Column;
-    page->layout.padding = ui::Insets::all(12);
-    page->layout.gap = 8;
-    mediaSearch_ = &page->emplace<ui::TextField>("side.browser.media.search", "", "Search media…");
-    mediaSearch_->search = true;
-    mediaSearch_->layout.height = ui::SizeRule::fixed(32);
-    mediaList_ = &page->emplace<ui::List>("side.browser.media.results");
-    mediaList_->rowHeight = 32;
-    mediaList_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
-        if (i >= mediaShown_.size()) return;
-        const MediaRow row = mediaRow(i);
-        browserRow(c, r, ui::Icon::Audio, row.name, row.detail);
-    };
-    mediaSearch_->onChange = [this](const std::string&) {
-        filterMedia();
-        playFollows();
-    };
-    mediaSearch_->onSubmit = [this](const std::string&) {
-        if (const auto row = mediaList_->selected()) addMedia(*row);
-    };
-    mediaList_->onSelect = [this](std::size_t) {
-        chosen();
-        playFollows();
-    };
-    mediaSearch_->onOtherKey = [this](const ui::KeyEvent& e) { return mediaList_->onKey(e); };
-    mediaList_->onActivate = [this](std::size_t row) { addMedia(row); };
-    mediaList_->onDrag = [this](std::size_t row, ui::DragPhase phase, ui::Point at) {
-        // It drags into the arrangement as a file does; the one the drag
-        // began on, whatever the rows become.
-        if (phase == ui::DragPhase::Begin) {
-            if (row >= mediaShown_.size()) return;
-            draggedMedia_ = media_[mediaShown_[row]];
-        }
-        if (!draggedMedia_) return;
-        const Media media = *draggedMedia_;
-        if (phase == ui::DragPhase::End || phase == ui::DragPhase::Cancel) draggedMedia_.reset();
-        drag_.dragTo(media.name, phase, at, files.where, [this, media](ui::Point released) {
-            if (!files.drop) return;
-            stopPlay();
-            const Status dropped = files.drop(media.path, released);
-            setMediaStatus(dropped ? "Added " + media.name : dropped.error().message);
-        });
-    };
-    auto& footer = page->emplace<ui::Node>("side.browser.media.footer");
-    footer.layout.dir = ui::Layout::Dir::Row;
-    footer.layout.height = ui::SizeRule::fixed(28);
-    footer.layout.align = ui::Layout::Align::Center;
-    footer.layout.gap = 6;
-    footer.emplace<ui::Node>("side.browser.media.footer.rest").layout.width =
-        ui::SizeRule::fraction();
-    mediaPlay_ =
-        &footer.emplace<ui::Button>("side.browser.media.play", "Play", [this] { togglePlay(); });
-    mediaPlay_->icon = ui::Icon::Play;
-    mediaPlay_->layout.width = ui::SizeRule::fixed(kPlayWidth);
-    mediaPlay_->enabled = false;
-    mediaAdd_ = &footer.emplace<ui::Button>("side.browser.media.add", "Add", [this] {
-        if (const auto row = mediaList_->selected()) addMedia(*row);
-    });
-    mediaAdd_->icon = ui::Icon::Plus;
-    mediaAdd_->primary = true;
-    mediaAdd_->enabled = false;  // until a row is chosen; an empty project never lists one
-    mediaAdd_->layout.width = ui::SizeRule::fixed(kPlayWidth);
-    mediaStatus_ = &page->emplace<ui::Label>("side.browser.media.status", "", ui::Font::Ui,
-                                             "caption", "ink-quiet");
-    mediaStatus_->layout.height = ui::SizeRule::fixed(16);
-    // A new project's empty cache is already current on the first sync.
-    filterMedia();
-    return page;
-}
-
-SideBrowser::MediaRow SideBrowser::mediaRow(std::size_t row) const {
-    if (row >= mediaShown_.size()) return {};
-    const Media& media = media_[mediaShown_[row]];
-    return {media.name, media.detail};
-}
-
-void SideBrowser::setMediaStatus(std::string text) {
-    if (mediaStatus_) mediaStatus_->setText(std::move(text));
-    root_.damageAll();
-}
-
-void SideBrowser::sync() {
-    if (!auditioned_.empty()) {
-        // It ended, was stopped or replaced from elsewhere (an agent's
-        // audition.play, the engine stopping, another project): Play again.
-        const engine::AuditionStatus now = app_.auditionStatus();
-        if (!now.playing || std::filesystem::path(now.path) != auditioned_) {
-            playEnded({});
-        } else if (now.decoding != auditionReading_) {
-            auditionReading_ = now.decoding;
-            setPlayStatus(
-                playingText(auditionedName_, auditionedSeconds_, auditionedCut_, auditionReading_));
-        }
-    }
-    if (!visible_ || kind_ != "media") return;
-    if (app_.head().version != mediaVersion_ || app_.projectGeneration() != mediaGeneration_)
-        loadMedia(true);
-}
+// --- Media
 
 // The session's audio sources, by file name without regard to case. A list
 // that comes out as it was is left alone, so an edit elsewhere in the
@@ -667,92 +483,37 @@ void SideBrowser::sync() {
 void SideBrowser::loadMedia(bool whenChanged) {
     const model::Session& s = app_.head();
     const bool sameProject = app_.projectGeneration() == mediaGeneration_;
-    const std::filesystem::path dir = app_.mediaDir();
+    const fs::path dir = app_.mediaDir();
     mediaVersion_ = s.version;
     mediaGeneration_ = app_.projectGeneration();
     if (whenChanged && sameProject && s.media.sameStorage(mediaSeen_) && dir == mediaDir_) return;
     mediaSeen_ = s.media;
     mediaDir_ = dir;
-    std::vector<Media> found;
+    std::vector<BrowserItem> found;
     for (const auto& e : s.media) {
-        Media media;
-        media.id = e.id.str();
-        media.path = std::filesystem::path(e.value->path);
-        if (media.path.is_relative()) media.path = dir / media.path;
-        media.name = media.path.filename().string();
-        std::string format = e.value->format;
-        for (char& c : format) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        fs::path path(e.value->path);
+        if (path.is_relative()) path = dir / path;
+        std::string detail = e.value->format;
+        for (char& c : detail) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         std::error_code ec;
-        if (!std::filesystem::exists(media.path, ec))
-            media.detail = "missing";
+        if (!fs::exists(path, ec))
+            detail = "missing";
         else if (e.value->sampleRate > 0)
-            media.detail = (format.empty() ? std::string() : format + " \u00b7 ") +
-                           lengthText(static_cast<double>(e.value->frames) / e.value->sampleRate);
-        else
-            media.detail = format;
-        found.push_back(std::move(media));
+            detail += (detail.empty() ? "" : " \u00b7 ") +
+                      lengthText(static_cast<double>(e.value->frames) / e.value->sampleRate);
+        found.push_back({.name = path.filename().string(),
+                         .detail = std::move(detail),
+                         .path = path,
+                         .playable = true,
+                         .id = e.id.str()});
     }
-    std::sort(found.begin(), found.end(), [](const Media& a, const Media& b) {
-        const std::string x = lower(a.name), y = lower(b.name);
-        return x != y ? x < y : a.id < b.id;
-    });
-    if (found == media_) return;
-    // The chosen row stays chosen while its source is still listed. Another
-    // project's source with the same id is another file, and is not chosen.
-    std::string chosenId;
-    if (mediaList_ && sameProject)
-        if (const auto row = mediaList_->selected(); row && *row < mediaShown_.size())
-            chosenId = media_[mediaShown_[*row]].id;
-    media_ = std::move(found);
-    filterMedia();
-    if (mediaList_ && !chosenId.empty()) {
-        for (std::size_t i = 0; i < mediaShown_.size(); ++i)
-            if (media_[mediaShown_[i]].id == chosenId) mediaList_->select(i);
-        chosen();
-    }
-    playFollows();  // after the row is chosen again: a source that went stops
+    std::ranges::sort(found, before);
+    if (found == media_->items()) return;
+    // Another project's source with the same id is another file, and is not chosen.
+    media_->setItems(std::move(found), sameProject);
 }
 
-void SideBrowser::filterMedia() {
-    const std::string query = mediaSearch_ ? lower(mediaSearch_->text()) : std::string();
-    mediaShown_.clear();
-    for (std::size_t i = 0; i < media_.size(); ++i)
-        if (query.empty() || lower(media_[i].name).find(query) != std::string::npos)
-            mediaShown_.push_back(i);
-    if (!mediaList_) return;
-    mediaList_->setEmptyState(
-        media_.empty() ? ui::Icon::Audio : ui::Icon::Search,
-        media_.empty() ? "No project audio yet" : "No matching media",
-        media_.empty() ? "Record audio or import a file to see it here." : "Try another name.",
-        "side.browser.media.empty");
-    mediaList_->setCount(mediaShown_.size());
-    mediaList_->select(mediaShown_.empty() || query.empty() ? std::nullopt
-                                                            : std::optional<std::size_t>(0));
-    chosen();
-    mediaList_->invalidate();
-    root_.relayout();
-    root_.damageAll();
-}
-
-// As a file from the Files page: `item.add` knows the bytes and uses the
-// source the project has, so nothing is copied and no second source is made.
-void SideBrowser::addMedia(std::size_t row) {
-    if (row >= mediaShown_.size() || !files.add) return;
-    const Media media = media_[mediaShown_[row]];
-    stopPlay();
-    const Status added = files.add(media.path);
-    setMediaStatus(added ? "Added " + media.name : added.error().message);
-}
-
-void SideBrowser::setVisible(bool visible) {
-    visible_ = visible;
-    if (visible)
-        reload();
-    else
-        stopPlay();  // out of view: nothing goes on playing unseen
-}
-
-// --- Play: hearing a file before it is added (ADR-0094) ---------------------
+// --- Play: hearing a file before it is added (ADR-0094)
 
 std::string SideBrowser::playingText(const std::string& name, double seconds, bool truncated,
                                      bool reading) {
@@ -761,236 +522,73 @@ std::string SideBrowser::playingText(const std::string& name, double seconds, bo
     return reading ? "Reading " + what + "\u2026" : "Playing " + what;
 }
 
-std::optional<SideBrowser::Playable> SideBrowser::playable(std::string_view kind) const {
-    if (kind == "files" && fileList_) {
-        const auto row = fileList_->selected();
-        if (!row || *row >= fileShown_.size()) return std::nullopt;
-        const Entry& entry = entries_[fileShown_[*row]];
-        // Not a folder, and not a MIDI file: it has no instrument here to play it.
-        if (entry.folder || entry.kind == "MIDI") return std::nullopt;
-        return Playable{entry.path, entry.name};
-    }
-    if (kind == "media" && mediaList_) {
-        const auto row = mediaList_->selected();
-        if (!row || *row >= mediaShown_.size()) return std::nullopt;
-        const Media& media = media_[mediaShown_[*row]];
-        return Playable{media.path, media.name};
-    }
-    return std::nullopt;
+void SideBrowser::sayPlaying() {
+    playing_->said =
+        playingText(playing_->name, playing_->seconds, playing_->truncated, playing_->reading);
+    playing_->page->setStatus(playing_->said);
 }
 
-void SideBrowser::setPlayStatus(std::string text) {
-    if (kind_ == "files")
-        setFileStatus(std::move(text));
-    else if (kind_ == "media")
-        setMediaStatus(std::move(text));
-}
-
-void SideBrowser::togglePlay() {
-    if (!auditioned_.empty()) {
-        stopPlay();
-        return;
-    }
-    const auto file = playable(kind_);
-    if (!file) return;
-    auto args = json::Value::object({{"path", file->path.string()}});
-    const auto played = commands_.tryRun("audition.play", args);
-    if (!played) {
-        setPlayStatus(played.error().message);
-        return;
-    }
-    auditioned_ = file->path;
-    auditionedName_ = file->name;
-    const json::Value* seconds = played->find("seconds");
-    const json::Value* cut = played->find("truncated");
-    auditionedSeconds_ = seconds && seconds->isNumber() ? seconds->asDouble() : 0;
-    auditionedCut_ = cut && cut->isBool() && cut->asBool();
-    auditionReading_ = app_.auditionStatus().decoding;
-    for (ui::Button* play : {filePlay_, mediaPlay_})
-        if (play) {
-            play->icon = ui::Icon::Stop;
-            play->setText("Stop");
-        }
-    setPlayStatus(
-        playingText(auditionedName_, auditionedSeconds_, auditionedCut_, auditionReading_));
+void SideBrowser::play(BrowserPage& page) {
+    const BrowserItem* file = page.chosen();
+    if (!file || !file->playable) return;
+    const auto played =
+        commands_.tryRun("audition.play", json::Value::object({{"path", file->path.string()}}));
+    if (!played) return page.setStatus(played.error().message);
+    playing_ = Playing{&page,
+                       file->path,
+                       file->name,
+                       json::number(*played, "seconds"),
+                       json::flag(*played, "truncated"),
+                       app_.auditionStatus().decoding,
+                       {}};
+    page.setPlaying(true);
+    sayPlaying();
 }
 
 void SideBrowser::stopPlay() {
-    if (auditioned_.empty()) return;
+    if (!playing_) return;
     // Only what was played from here: another file an agent has since
     // started is not this page's to stop.
     const engine::AuditionStatus now = app_.auditionStatus();
-    if (now.playing && std::filesystem::path(now.path) == auditioned_)
+    if (now.playing && fs::path(now.path) == playing_->path)
         (void)commands_.tryRun("audition.stop");
     playEnded({});
 }
 
-void SideBrowser::playFollows() {
-    if (auditioned_.empty()) return;
-    const auto file = playable(kind_);
-    if (!file || file->path != auditioned_) stopPlay();
+void SideBrowser::playEnded(const std::string& say) {
+    if (!playing_) return;
+    const Playing was = *std::exchange(playing_, std::nullopt);
+    was.page->setPlaying(false);
+    // The line stops saying it plays; what was said since (Added…) stays.
+    if (was.page->status() == was.said) was.page->setStatus(say);
+    root_.damageAll();
 }
 
-void SideBrowser::playEnded(std::string say) {
-    if (auditioned_.empty()) return;
-    const std::string was[] = {
-        playingText(auditionedName_, auditionedSeconds_, auditionedCut_, false),
-        playingText(auditionedName_, auditionedSeconds_, auditionedCut_, true)};
-    auditioned_.clear();
-    auditionedName_.clear();
-    auditionReading_ = false;
-    for (ui::Button* play : {filePlay_, mediaPlay_})
-        if (play) {
-            play->icon = ui::Icon::Play;
-            play->setText("Play");
-        }
-    // The line stops saying it plays; what was said since (Added…) stays.
-    for (ui::Label* status : {fileStatus_, mediaStatus_})
-        if (status && (status->valueText() == was[0] || status->valueText() == was[1]))
-            status->setText(say);
-    root_.damageAll();
+const fs::path& SideBrowser::auditioned() const {
+    static const fs::path none;
+    return playing_ ? playing_->path : none;
 }
 
 void SideBrowser::auditionFailed(const json::Value& event) {
-    const json::Value* path = event.find("path");
-    const json::Value* message = event.find("message");
-    if (auditioned_.empty() || !path || !path->isString() ||
-        std::filesystem::path(path->asString()) != auditioned_)
-        return;
-    playEnded(message && message->isString() ? message->asString() : std::string());
+    if (playing_ && fs::path(json::text(event, "path")) == playing_->path)
+        playEnded(json::text(event, "message"));
 }
 
-void SideBrowser::show(const std::string& kind) {
-    const bool known =
-        std::any_of(kKinds.begin(), kKinds.end(), [&](const Kind& k) { return kind == k.id; });
-    if (!known || kind == kind_ || !pluginsPage_) return;
-    stopPlay();  // what the page leaving view was playing
-    // The page leaving view gives up the keyboard.
-    root_.releaseWithin(pageOf(kind_));
-    kind_ = kind;
-    for (const Kind& k : kKinds) pageOf(k.id)->visible = kind_ == k.id;
-    if (visible_) reload();
-    root_.relayout();
-    root_.damageAll();
-}
-
-void SideBrowser::focusSearch() {
-    if (kind_ == "plugins")
-        fx_.sideBrowser().focusSearch();
-    else if (ui::TextField* search = kind_ == "chains"  ? chainSearch_
-                                     : kind_ == "files" ? fileSearch_
-                                                        : mediaSearch_)
-        root_.focus(search);
-}
-
-void SideBrowser::reload() {
-    if (kind_ == "plugins") {
-        fx_.sideBrowser().reload();
-        return;
-    }
-    if (kind_ == "media") {
-        loadMedia(false);  // in view again: the files are looked for too
-        return;
-    }
-    if (kind_ == "files" && atRoots_) {
-        openRoots();
-        return;
-    }
-    if (kind_ == "files") {
-        // The first time: the project's folder, or the home folder for a
-        // project not saved yet. After that, wherever the user went; a
-        // folder that has gone falls back the same way.
-        std::error_code ec;
-        if (folder_.empty() || !std::filesystem::is_directory(folder_, ec)) {
-            const std::filesystem::path project = app_.projectPath();
-            folder_ = !project.empty() && project.has_parent_path() ? project.parent_path()
-                                                                    : paths::home();
-        }
-        const std::string search = fileSearch_ ? fileSearch_->text() : std::string();
-        if (openFolder(folder_) && fileSearch_ && !search.empty()) {
-            fileSearch_->setText(search);  // a reload keeps what was typed
-            filterFiles();
-        }
-        return;
-    }
-    chains_.clear();
-    auto listed = commands_.tryRun("fx.chain.list");
-    if (!listed) {
-        setChainStatus(listed.error().message);
-    } else if (const json::Value* chains = listed->find("chains"); chains && chains->isArray()) {
-        for (const json::Value& c : chains->asArray()) {
-            Chain chain;
-            if (const json::Value* v = c.find("name"); v && v->isString())
-                chain.name = v->asString();
-            if (const json::Value* v = c.find("path"); v && v->isString())
-                chain.path = v->asString();
-            if (const json::Value* v = c.find("effects"); v && v->isNumber())
-                chain.effects = static_cast<int>(v->asDouble());
-            if (!chain.path.empty()) chains_.push_back(std::move(chain));
+void SideBrowser::sync() {
+    if (playing_) {
+        // It ended, was stopped or replaced from elsewhere (an agent's
+        // audition.play, the engine stopping, another project): Play again.
+        const engine::AuditionStatus now = app_.auditionStatus();
+        if (!now.playing || fs::path(now.path) != playing_->path) {
+            playEnded({});
+        } else if (now.decoding != playing_->reading) {
+            playing_->reading = now.decoding;
+            sayPlaying();
         }
     }
-    filterChains();
-}
-
-// Add is for the row chosen: a stray click on it must not put the list's
-// first plug-in chain or file on every selected track.
-void SideBrowser::chosen() {
-    if (chainAdd_ && chainList_) chainAdd_->enabled = chainList_->selected().has_value();
-    if (fileAdd_ && fileList_) fileAdd_->enabled = fileList_->selected().has_value();
-    if (mediaAdd_ && mediaList_) mediaAdd_->enabled = mediaList_->selected().has_value();
-    // Play is for an audio file: what a press would play, or nothing.
-    if (filePlay_) filePlay_->enabled = playable("files").has_value();
-    if (mediaPlay_) mediaPlay_->enabled = playable("media").has_value();
-    root_.damageAll();
-}
-
-void SideBrowser::filterChains() {
-    const std::string query = chainSearch_ ? lower(chainSearch_->text()) : std::string();
-    shown_.clear();
-    for (std::size_t i = 0; i < chains_.size(); ++i)
-        if (query.empty() || lower(chains_[i].name).find(query) != std::string::npos)
-            shown_.push_back(i);
-    if (!chainList_) return;
-    // Nothing saved yet: say where chains come from, in the list's place.
-    const bool none = chains_.empty();
-    chainList_->setEmptyState(
-        none ? ui::Icon::Effects : ui::Icon::Search,
-        none ? "No saved chains yet" : "No chain matches.",
-        none ? "Choose Save chain… in a track’s FX window to keep a copy here." : "",
-        "side.browser.chains.empty");
-    chainList_->setCount(shown_.size());
-    chainList_->select(shown_.empty() || query.empty() ? std::nullopt
-                                                       : std::optional<std::size_t>(0));
-    chosen();
-    chainList_->invalidate();
-    root_.relayout();
-    root_.damageAll();
-}
-
-Status SideBrowser::loadChain(const Chain& chain, const std::vector<model::Id>& tracks) {
-    // Several tracks: all of them or none, as one undo step.
-    return commands_.tryTransact("Load chain", [&]() -> Status {
-        for (const model::Id& track : tracks)
-            SUPPLE_TRY(commands_.tryRun(
-                "fx.chain.load",
-                json::Value::object({{"track", track.str()}, {"path", chain.path}})));
-        return {};
-    });
-}
-
-void SideBrowser::addChain(std::size_t row) {
-    if (row >= shown_.size()) return;
-    const Chain chain = chains_[shown_[row]];
-    const std::vector<model::Id> tracks = selection_.tracksIn(app_.head());
-    if (tracks.empty()) {
-        setChainStatus("Select a track first");
-        return;
-    }
-    const Status loaded = loadChain(chain, tracks);
-    setChainStatus(!loaded ? loaded.error().message
-                   : tracks.size() == 1
-                       ? "Loaded onto " + model::trackLabel(app_.head(), tracks.front())
-                       : "Loaded onto " + std::to_string(tracks.size()) + " tracks");
+    if (!visible_ || kind_ != "media") return;
+    if (app_.head().version != mediaVersion_ || app_.projectGeneration() != mediaGeneration_)
+        loadMedia(true);
 }
 
 }  // namespace supple::gui

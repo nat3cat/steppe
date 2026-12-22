@@ -130,6 +130,7 @@ add_library(gui-app STATIC
   app/audio_edit.cpp
   app/base_actions.cpp
   app/bench.cpp
+  app/browser_page.cpp
   app/chrome.cpp
   app/clip_clipboard.cpp
   app/clip_context_edit.cpp

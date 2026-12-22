@@ -3287,7 +3287,7 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
     // The page that left gave up the keyboard.
     CHECK(f.root->focused() != f.root->find("side.browser.plugins.search"));
     // Nothing saved: the page says where chains come from.
-    CHECK(browser.chainCount() == 0);
+    CHECK(browser.page("chains").rowCount() == 0);
     REQUIRE(inView("side.browser.chains.empty"));
     CHECK(text("side.browser.chains.empty").find("Save chain") != std::string::npos);
 
@@ -3297,15 +3297,15 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
     REQUIRE(f.run("fx.chain.save", f.args({{"track", source.str()}, {"name", "Clean"}})));
     REQUIRE(f.run("fx.add", f.args({{"track", source.str()}, {"plugin", f.pluginId("Hickory")}})));
     REQUIRE(f.run("fx.chain.save", f.args({{"track", source.str()}, {"name", "Vocal bus"}})));
-    CHECK(browser.chainCount() == 0);  // not read while nothing asked
+    CHECK(browser.page("chains").rowCount() == 0);  // not read while nothing asked
     pick(0.125f);
     pick(0.375f);
-    REQUIRE(browser.chainCount() == 2);
+    REQUIRE(browser.page("chains").rowCount() == 2);
     CHECK_FALSE(inView("side.browser.chains.empty"));
-    CHECK(browser.chainRow(0).name == "Clean");
-    CHECK(browser.chainRow(0).detail == "1 effect");
-    CHECK(browser.chainRow(1).name == "Vocal bus");
-    CHECK(browser.chainRow(1).detail == "2 effects");
+    CHECK(browser.page("chains").row(0).name == "Clean");
+    CHECK(browser.page("chains").row(0).detail == "1 effect");
+    CHECK(browser.page("chains").row(1).name == "Vocal bus");
+    CHECK(browser.page("chains").row(1).detail == "2 effects");
     // Add waits for a chosen row: nothing loads onto the selected tracks
     // from a click on it, or from Enter in an empty search.
     {
@@ -3329,8 +3329,8 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
     CHECK(f.root->focused() == f.root->find("side.browser.chains.search"));
     f.root->text("voc");
     f.root->frame(false);
-    REQUIRE(browser.chainCount() == 1);
-    CHECK(browser.chainRow(0).name == "Vocal bus");
+    REQUIRE(browser.page("chains").rowCount() == 1);
+    CHECK(browser.page("chains").row(0).name == "Vocal bus");
     // Enter with nothing selected: nothing loads.
     auto before = f.historyCount();
     f.root->key(SDLK_RETURN, 0);
@@ -3393,7 +3393,7 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
     browser.focusSearch();
     f.root->text("zzz");
     f.root->frame(false);
-    CHECK(browser.chainCount() == 0);
+    CHECK(browser.page("chains").rowCount() == 0);
     CHECK(text("side.browser.chains.empty") == "No chain matches.");
     f.root->focus(f.root->find("side.browser.kinds"));
     f.root->key(SDLK_LEFT, 0);
@@ -3479,8 +3479,8 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
     // Folders first, then what imports, by name whatever the case.
     auto names = [&] {
         std::vector<std::string> out;
-        for (std::size_t i = 0; i < browser.fileCount(); ++i) {
-            const auto row = browser.fileRow(i);
+        for (std::size_t i = 0; i < browser.page("files").rowCount(); ++i) {
+            const auto row = browser.page("files").row(i);
             out.push_back(row.name + "|" + row.detail);
         }
         return out;
@@ -3532,11 +3532,11 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
     REQUIRE(f.root->click("side.browser.files.up"));
     f.root->frame(false);
     CHECK(browser.folder() == media);
-    CHECK(browser.fileCount() == 5);
+    CHECK(browser.page("files").rowCount() == 5);
     // An empty folder says so.
     doubleClick(1);
     CHECK(browser.folder() == media / "zeta");
-    CHECK(browser.fileCount() == 0);
+    CHECK(browser.page("files").rowCount() == 0);
     REQUIRE(inView("side.browser.files.empty"));
     CHECK(text("side.browser.files.empty") == "No folders and no audio or MIDI files here.");
     REQUIRE(f.root->click("side.browser.files.up"));
@@ -3564,13 +3564,13 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
     browser.focusSearch();
     f.root->text("zzz");
     f.root->frame(false);
-    CHECK(browser.fileCount() == 0);
+    CHECK(browser.page("files").rowCount() == 0);
     CHECK(text("side.browser.files.empty") == "Nothing here matches.");
     // Going into a folder starts with an empty search.
     REQUIRE(browser.openFolder(media));
     f.root->frame(false);
     CHECK(text("side.browser.files.search").empty());
-    CHECK(browser.fileCount() == 5);
+    CHECK(browser.page("files").rowCount() == 5);
 
     // A file drags to where the app says it may land; released there it is
     // dropped at that point, elsewhere nothing happens.
@@ -3668,7 +3668,7 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
     CHECK_FALSE(browser.openFolder(media / "gone"));
     CHECK(text("side.browser.files.status").find("Cannot open gone") != std::string::npos);
     CHECK(browser.folder() == media);
-    CHECK(browser.fileCount() == 5);
+    CHECK(browser.page("files").rowCount() == 5);
     // A folder removed while the tab was closed: the page falls back to
     // somewhere that exists when it comes into view again.
     REQUIRE(browser.openFolder(media / "zeta"));
@@ -3738,8 +3738,8 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     auto text = [&](const char* id) { return f.root->find(id)->valueText(); };
     auto names = [&] {
         std::vector<std::string> out;
-        for (std::size_t i = 0; i < browser.mediaCount(); ++i) {
-            const auto row = browser.mediaRow(i);
+        for (std::size_t i = 0; i < browser.page("media").rowCount(); ++i) {
+            const auto row = browser.page("media").row(i);
             out.push_back(row.name + "|" + row.detail);
         }
         return out;
@@ -3757,7 +3757,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     // A project with no audio: no rows, and Add waits.
     ui::Node* add = f.root->find("side.browser.media.add");
     REQUIRE(add);
-    CHECK(browser.mediaCount() == 0);
+    CHECK(browser.page("media").rowCount() == 0);
     CHECK_FALSE(add->enabled);
     const auto* empty = f.root->find("side.browser.media.empty");
     REQUIRE(empty);
@@ -3769,7 +3769,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     // next pass, by name whatever the case, with its format and length.
     (void)import(kick, 0);
     (void)import(bass, 32);
-    CHECK(browser.mediaCount() == 0);
+    CHECK(browser.page("media").rowCount() == 0);
     pass();
     CHECK_FALSE(empty->visibleInTree());
     CHECK(names() ==
@@ -3802,7 +3802,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
                                               "kick.wav|WAV \u00b7 0:12",
                                               "pad.wav|WAV \u00b7 0:01"});
     REQUIRE(list->selected());
-    CHECK(browser.mediaRow(*list->selected()).name == "kick.wav");
+    CHECK(browser.page("media").row(*list->selected()).name == "kick.wav");
 
     // Add puts the chosen media on a track: the file the source names, so
     // the project gains an item and no second source.
@@ -3836,7 +3836,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     CHECK(f.app->head().media.size() == 3);
     for (int i = 0; i < 4; ++i) f.root->key(SDLK_BACKSPACE, 0);
     f.root->frame(false);
-    CHECK(browser.mediaCount() == 3);
+    CHECK(browser.page("media").rowCount() == 3);
 
     // It drags into the arrangement as a file does.
     const ui::Point row = rowPoint(2);
@@ -3875,7 +3875,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     (void)tone("pad.wav", 1, 0.125f);
     (void)f.call("track.add", json::parse(R"({"name":"Elsewhere"})").value());
     pass();
-    CHECK(browser.mediaRow(2).detail == "missing");
+    CHECK(browser.page("media").row(2).detail == "missing");
     (void)import(tone("hat.wav", 3, 0.25f), 80);
     pass();
     CHECK(names() == std::vector<std::string>{"Bass.wav|WAV \u00b7 1:05", "hat.wav|WAV \u00b7 0:03",
@@ -3883,7 +3883,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
                                               "pad.wav|WAV \u00b7 0:01"});
     (void)f.call("history.undo", json::Value::object());
     pass();
-    CHECK(browser.mediaCount() == 3);
+    CHECK(browser.page("media").rowCount() == 3);
     // The other kinds are a click away, and the page comes back as it was.
     browser.show("files");
     f.root->frame(false);
@@ -3896,7 +3896,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     f.root->key(SDLK_RIGHT, 0);
     CHECK(browser.kind() == "media");
     CHECK(results->visibleInTree());
-    CHECK(browser.mediaCount() == 3);
+    CHECK(browser.page("media").rowCount() == 3);
 }
 
 // A saved project that copies what it imports names its media relative to
@@ -3941,9 +3941,9 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
     side.show("browser");
     browser.show("media");
     f.root->frame(false);
-    REQUIRE(browser.mediaCount() == 1);
-    CHECK(browser.mediaRow(0).name == "clap.wav");
-    CHECK(browser.mediaRow(0).detail == "WAV \u00b7 0:03");  // found, not "missing"
+    REQUIRE(browser.page("media").rowCount() == 1);
+    CHECK(browser.page("media").row(0).name == "clap.wav");
+    CHECK(browser.page("media").row(0).detail == "WAV \u00b7 0:03");  // found, not "missing"
     auto* list = dynamic_cast<ui::List*>(f.root->find("side.browser.media.results"));
     REQUIRE(list);
     const ui::Point row{list->bounds().x + 20, list->bounds().y + 0.5f * list->rowHeight};
@@ -3967,14 +3967,15 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
     (void)f.call("track.add", json::parse(R"({"name":"Other"})").value());
     browser.sync();
     f.root->frame(false);
-    REQUIRE(browser.mediaCount() == 1);
+    REQUIRE(browser.page("media").rowCount() == 1);
     f.root->pointer({ui::PointerEvent::Type::Down, row, 1, 1});
     f.root->pointer({ui::PointerEvent::Type::Up, row, 1, 1});
     f.root->frame(false);
     REQUIRE(f.root->click("side.browser.media.add"));
     REQUIRE(added.size() == 2);
     CHECK(added[1] == f.app->mediaDir() / stored);
-    CHECK(browser.mediaRow(0).detail == "WAV \u00b7 0:03");  // the save took its copy along
+    CHECK(browser.page("media").row(0).detail ==
+          "WAV \u00b7 0:03");  // the save took its copy along
 }
 
 // Two projects made by the same steps have the same head version: the page
@@ -4018,8 +4019,8 @@ TEST_CASE("the side panel's browser lists the opened project's media, not the la
     f.root->frame(false);
     auto names = [&] {
         std::vector<std::string> out;
-        for (std::size_t i = 0; i < browser.mediaCount(); ++i) {
-            const auto row = browser.mediaRow(i);
+        for (std::size_t i = 0; i < browser.page("media").rowCount(); ++i) {
+            const auto row = browser.page("media").row(i);
             out.push_back(row.name + "|" + row.detail);
         }
         return out;
@@ -4057,7 +4058,7 @@ TEST_CASE("the side panel's browser lists the opened project's media, not the la
     // And an empty one.
     REQUIRE(f.app->newProject({}));
     pass();
-    CHECK(browser.mediaCount() == 0);
+    CHECK(browser.page("media").rowCount() == 0);
 }
 
 // Play, beside Add on the Files and Media pages: the chosen audio file is
@@ -4095,9 +4096,9 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     REQUIRE(browser.openFolder(sounds));
     f.root->frame(false);
     // Folders first, then the files by name: Loops, kick.wav, snare.wav, tune.mid.
-    REQUIRE(browser.fileCount() == 4);
-    REQUIRE(browser.fileRow(1).name == "kick.wav");
-    REQUIRE(browser.fileRow(3).name == "tune.mid");
+    REQUIRE(browser.page("files").rowCount() == 4);
+    REQUIRE(browser.page("files").row(1).name == "kick.wav");
+    REQUIRE(browser.page("files").row(3).name == "tune.mid");
     auto text = [&](const char* id) { return f.root->find(id)->valueText(); };
     auto choose = [&](const char* results, std::size_t row) {
         auto* list = dynamic_cast<ui::List*>(f.root->find(results));
@@ -4234,7 +4235,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     browser.focusSearch();  // the press took the keyboard
     f.root->key(SDLK_BACKSPACE, 0);
     f.root->frame(false);
-    CHECK(browser.fileCount() == 1);  // "kic" still finds it
+    CHECK(browser.page("files").rowCount() == 1);  // "kic" still finds it
     CHECK(f.app->auditionStatus().playing);
     for (int i = 0; i < 3; ++i) f.root->key(SDLK_BACKSPACE, 0);  // no search: no row chosen
     f.root->frame(false);
@@ -4312,7 +4313,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     pass();
     const char* const media = "side.browser.media.results";
     const char* const mediaPlay = "side.browser.media.play";
-    REQUIRE(browser.mediaCount() == 2);
+    REQUIRE(browser.page("media").rowCount() == 2);
     CHECK_FALSE(f.root->find(mediaPlay)->enabled);
     choose(media, 1);
     CHECK(f.root->find(mediaPlay)->enabled);
@@ -4329,8 +4330,8 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     CHECK(text(mediaPlay) == "Stop");
     import(tone("alpha.wav", 0.125f), 32);
     pass();
-    REQUIRE(browser.mediaCount() == 3);
-    CHECK(browser.mediaRow(2).name == "snare.wav");
+    REQUIRE(browser.page("media").rowCount() == 3);
+    CHECK(browser.page("media").row(2).name == "snare.wav");
     CHECK(text(mediaPlay) == "Stop");
     CHECK(f.app->auditionStatus().playing);
     // Another project opened ends it in the engine; the button follows.
