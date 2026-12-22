@@ -3,13 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <string_view>
 #include <utility>
 #include <vector>
 
-#include "Check.h"
-#include "core/Catalog.h"
-#include "core/Engine.h"
+#include "../../common/tests/stock_engine.h"
 
 using namespace supple;
 
@@ -19,30 +16,21 @@ using Change = std::pair<int, int>;  // absolute frame, Listen choice
 
 Signal render(double rate, int initial, const std::vector<Change>& changes = {},
               const std::vector<int>& blocks = {512}, bool reset = false) {
-    Engine engine(catalog().list().front());
-    const auto set = [&](std::string_view name, double value) {
-        const auto& table = engine.definition()->params();
-        for (size_t i = 0; i < table.count(); ++i)
-            if (name == table.at(i).name) {
-                engine.store().set(i, toHost(table.at(i), value));
-                return;
-            }
-        CHECK_MSG(false, "missing parameter %.*s", static_cast<int>(name.size()), name.data());
-    };
+    test::StockEngine engine;
     // At 1x there is no resampling filter after the blend, so the expected
     // output is the crossfade of three independently rendered live signals.
-    set("Quality", 0);
-    set("Drive", 18);
-    set("Mix", 35);
-    set("Band Low", 200);
-    set("Listen", initial);
+    engine.set("Quality", 0);
+    engine.set("Drive", 18);
+    engine.set("Mix", 35);
+    engine.set("Band Low", 200);
+    engine.set("Listen", initial);
     engine.activate(rate, *std::max_element(blocks.begin(), blocks.end()), 2, 2);
     if (reset) {
-        set("Listen", (initial + 1) % 3);
+        engine.set("Listen", (initial + 1) % 3);
         std::array<double, 17> left{}, right{};
         double* io[] = {left.data(), right.data()};
         engine.process(io, io, 17);
-        set("Listen", initial);
+        engine.set("Listen", initial);
         engine.reset();
     }
     const int frames = 4 * static_cast<int>(std::lround(rate * 0.01)) + 31;
@@ -56,7 +44,7 @@ Signal render(double rate, int initial, const std::vector<Change>& changes = {},
     size_t next = 0, block = 0;
     for (int frame = 0; frame < frames;) {
         if (next < changes.size() && changes[next].first == frame) {
-            set("Listen", changes[next].second);
+            engine.set("Listen", changes[next].second);
             ++next;
         }
         int n = std::min(blocks[block++ % blocks.size()], frames - frame);

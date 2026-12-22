@@ -3,12 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <string_view>
 #include <vector>
 
-#include "Check.h"
-#include "core/Catalog.h"
-#include "core/Engine.h"
+#include "../../common/tests/stock_engine.h"
 
 using namespace supple;
 
@@ -20,26 +17,16 @@ struct Change {
     int mode;
 };
 
-void setPlain(Engine& engine, std::string_view name, double value) {
-    const auto& table = engine.definition()->params();
-    for (size_t i = 0; i < table.count(); ++i) {
-        if (name != table.at(i).name) continue;
-        engine.store().set(i, toHost(table.at(i), value));
-        return;
-    }
-    CHECK_MSG(false, "no parameter %.*s", static_cast<int>(name.size()), name.data());
-}
-
 Signal render(double rate, int channels, int ahead, int initialMode,
               const std::vector<Change>& changes, const std::vector<int>& blocks,
               bool neutral = false) {
     const int fade = static_cast<int>(std::lround(rate * 0.01));
     const int frames = 5 * fade + 83;
-    Engine engine(catalog().list().front());
-    setPlain(engine, "Listen", initialMode);
-    setPlain(engine, "Lookahead", ahead);
-    setPlain(engine, "Output", neutral ? 0.0 : -6.0);
-    if (neutral) setPlain(engine, "Ratio", 1.0);
+    test::StockEngine engine;
+    engine.set("Listen", initialMode);
+    engine.set("Lookahead", ahead);
+    engine.set("Output", neutral ? 0.0 : -6.0);
+    if (neutral) engine.set("Ratio", 1.0);
     engine.activate(rate, *std::max_element(blocks.begin(), blocks.end()), channels, channels);
     Signal output(static_cast<size_t>(channels), std::vector<double>(static_cast<size_t>(frames)));
     for (int c = 0; c < channels; ++c)
@@ -49,7 +36,7 @@ Signal render(double rate, int channels, int ahead, int initialMode,
     size_t change = 0, block = 0;
     for (int start = 0; start < frames;) {
         while (change < changes.size() && changes[change].frame == start) {
-            setPlain(engine, "Listen", changes[change].mode);
+            engine.set("Listen", changes[change].mode);
             ++change;
         }
         int count = std::min(blocks[block++ % blocks.size()], frames - start);

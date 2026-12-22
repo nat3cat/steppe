@@ -307,6 +307,7 @@ struct Sorrel : Effect {
     int sinceAbove = 0;
     // The gain, in the audio's time.
     double gainDb = -40.0, amp = 0.0, fallRate = 0.0, fallSpeed = 0.0;
+    double ownRate = -1.0;  // measuredRate() when the gate last closed
     bool ramping = false;
     double rampFrom = 0.0, rampTo = 1.0, rampToDb = 0.0, rampAt = 0.0, rampStep = 0.1;
     int holdCount = 0;
@@ -395,6 +396,7 @@ struct Sorrel : Effect {
         ramping = false;
         holdCount = 0;
         fallSpeed = 0.0;
+        ownRate = -1.0;
         colAt = 0.0;
         colIn = 0.0;
         colOut = 0.0;
@@ -422,7 +424,7 @@ struct Sorrel : Effect {
         riseStep = 1.0 - exp(-3.0 / max(1, attackSamples));
         holdSamples = roundToInt(hold * 0.001 * rate);
         releaseRate = 60.0 / (release * 0.001 * rate);
-        fallRate = releaseRate;
+        fallRate = closingRate();
         hpOn = keyHpf > 20.5;
         lpOn = keyLpf < 19900.0;
         for (int c = 0; c < 2; ++c) {
@@ -470,21 +472,25 @@ struct Sorrel : Effect {
         return max(floorDb, -r * e * e / (2.0 * k));
     }
 
-    // The rate to close at: the release's, or with Follow the rate the
-    // level fell at from 50 ms before it went under the close level to
-    // 20 ms after (or now, if the hold is shorter), within a factor of four
-    // of the release's. A sound that stops dead closes fast; one that rings
-    // fades as it rang.
+    // The rate to close at: the release's, or with Follow the sound's own,
+    // within a factor of four of the release's. A sound that stops dead
+    // closes fast; one that rings fades as it rang.
     double closingRate() const {
-        if (!follow.on() || expand) return releaseRate;
+        if (!follow.on() || expand || ownRate < 0.0) return releaseRate;
+        return clamp(ownRate, 0.25 * releaseRate, 4.0 * releaseRate);
+    }
+
+    // The sound's own rate as the gate closes: how the level fell from 50 ms
+    // before it went under the close level to 20 ms after (or now, if the
+    // hold is shorter). -1 when too little has been heard to tell.
+    double measuredRate() const {
         const int sinceMs = roundToInt(sinceAbove / msLength);
         const int span = roundToInt(kFollowMs);
         const int after = min(sinceMs, 20);
-        if (msFilled < sinceMs + span + 2) return releaseRate;
+        if (msFilled < sinceMs + span + 2) return -1.0;
         const double later = msLevel[wrap(msHead - 1 - sinceMs + after, kMsRing)];
         const double before = msLevel[wrap(msHead - 1 - sinceMs - span, kMsRing)];
-        const double slope = (before - later) / ((span + after) * msLength);
-        return clamp(slope, 0.25 * releaseRate, 4.0 * releaseRate);
+        return max(0.0, (before - later) / ((span + after) * msLength));
     }
 
     void process(Block& io) {
@@ -537,6 +543,7 @@ struct Sorrel : Effect {
                 sinceAbove += 1;
                 if (sinceAbove > holdSamples) {
                     open = false;
+                    ownRate = measuredRate();
                     fallRate = closingRate();
                 }
             }

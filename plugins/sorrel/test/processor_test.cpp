@@ -7,9 +7,7 @@
 #include <utility>
 #include <vector>
 
-#include "Check.h"
-#include "core/Catalog.h"
-#include "core/Engine.h"
+#include "../../common/tests/stock_engine.h"
 
 using namespace supple;
 
@@ -18,30 +16,16 @@ namespace {
 using Signal = std::vector<std::vector<double>>;
 using Change = std::pair<int, int>;  // absolute frame, Listen choice
 
-size_t parameter(const Definition& definition, std::string_view name) {
-    for (size_t i = 0; i < definition.params().count(); ++i)
-        if (name == definition.params().at(i).name) return i;
-    CHECK_MSG(false, "parameter %.*s missing", static_cast<int>(name.size()), name.data());
-    return 0;
-}
-
 Signal render(double rate, int channels, int initial, const std::vector<Change>& changes = {},
               const std::vector<int>& blocks = {512}) {
-    auto definitions = product::makeCatalog()->list();
-    CHECK(definitions.size() == 1);
-    const auto& definition = definitions.front();
-    Engine engine(definition);
-    const auto set = [&](std::string_view name, double plain) {
-        const size_t index = parameter(*definition, name);
-        engine.store().set(index, toHost(definition->params().at(index), plain));
-    };
+    test::StockEngine engine;
     // Keep the gate closed so Off, Key and Delta are all positive, distinct
     // signals. Vary them independently to catch a frozen-sample crossfade.
-    set("Threshold", 0.0);
-    set("Range", -12.0);
-    set("Key", 1.0);
-    set("Lookahead", 3.0);
-    set("Listen", initial);
+    engine.set("Threshold", 0.0);
+    engine.set("Range", -12.0);
+    engine.set("Key", 1.0);
+    engine.set("Lookahead", 3.0);
+    engine.set("Listen", initial);
     engine.activate(rate, *std::max_element(blocks.begin(), blocks.end()), channels, channels);
     const int frames = static_cast<int>(std::round(0.08 * rate));
     Signal output(static_cast<size_t>(channels), std::vector<double>(static_cast<size_t>(frames)));
@@ -60,7 +44,7 @@ Signal render(double rate, int channels, int initial, const std::vector<Change>&
         // Listen is an editor control, not host-automatable. Deliver edits
         // through the store at their exact frame, splitting a block there.
         if (next < changes.size() && changes[next].first == frame) {
-            set("Listen", changes[next].second);
+            engine.set("Listen", changes[next].second);
             ++next;
         }
         int n = std::min(blocks[block % blocks.size()], frames - frame);
@@ -139,12 +123,50 @@ TEST(interrupted_listen_fades_start_from_the_mix_currently_heard_and_ignore_bloc
         }
 }
 
+TEST(follow_keeps_the_fade_it_measured_when_a_control_moves) {
+    constexpr double rate = 48000.0;
+    constexpr int block = 64;
+    // A drum ringing down 40 dB a second, slower than the release: the gate
+    // closes about 0.9 s in and fades for the rest. At `movedAt` a control
+    // moves that changes nothing heard: the Key LPF, still above its top.
+    const auto ringing = [&](double movedAt) {
+        test::StockEngine engine;
+        engine.activate(rate, block, 1, 1);
+        std::vector<double> sound(static_cast<size_t>(1.5 * rate));
+        for (size_t i = 0; i < sound.size(); ++i) {
+            const double t = static_cast<double>(i) / rate;
+            sound[i] = 0.5 * std::pow(10.0, -2.0 * t) * std::sin(2.0 * dsp::kPi * 200.0 * t);
+        }
+        for (size_t frame = 0; frame + block <= sound.size(); frame += block) {
+            const double t = static_cast<double>(frame) / rate;
+            if (t >= movedAt && t < movedAt + block / rate) engine.set("Key LPF", 19950.0);
+            double* audio = sound.data() + frame;
+            engine.process(&audio, &audio, block);
+        }
+        engine.deactivate();
+        return sound;
+    };
+    const auto untouched = ringing(10.0);
+    const auto fading = [&](double t) {
+        double peak = 0.0;
+        for (size_t i = 0; i < 480; ++i)
+            peak = std::max(peak, std::abs(untouched[static_cast<size_t>(t * rate) + i]));
+        return 20.0 * std::log10(peak);
+    };
+    // The fade follows the drum as far as a quarter of the release's rate,
+    // 100 dB a second, on top of the drum's own 40.
+    CHECK_NEAR(fading(1.1) - fading(1.2), 14.0, 1.0);
+    CHECK(ringing(1.08) == untouched);
+}
+
 TEST(hold_applies_in_both_gate_and_expand) {
-    auto definitions = product::makeCatalog()->list();
-    CHECK(definitions.size() == 1);
-    const auto& definition = definitions.front();
-    const size_t hold = parameter(*definition, "Hold");
-    const size_t mode = parameter(*definition, "Mode");
+    const auto definition = product::makeCatalog()->list().front();
+    const auto named = [&](std::string_view name) {
+        size_t i = 0;
+        while (name != definition->params().at(i).name) ++i;
+        return i;
+    };
+    const size_t hold = named("Hold"), mode = named("Mode");
     for (int choice : {0, 1})
         CHECK(definition->applies(hold, [&](size_t i) {
             const auto& p = definition->params().at(i);
