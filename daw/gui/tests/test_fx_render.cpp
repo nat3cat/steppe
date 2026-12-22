@@ -6240,7 +6240,9 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
     const std::filesystem::path gui =
         std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR).parent_path().parent_path();
     const std::map<std::string, std::string> through{
-        {"item_gestures.cpp", "ItemGestures::run (main's runner) and runLauncher"},
+        {"item_gestures.cpp", "ItemGestures::run (main's runner)"},
+        {"item_edits.cpp", "ItemGestures::run"},
+        {"item_menus.cpp", "ItemGestures::run"},
         {"launcher.cpp", "ArrangeView::runLauncher"},
         {"generate.cpp", "the --generate demo, whose project has no routes"},
         {"file_actions.cpp", "item.add of a media file, which copies no route"},
