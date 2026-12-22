@@ -6,15 +6,12 @@
 // renderer that really falls behind, and what a play start resets, with the
 // dummy backend calling back on a thread of its own as a device does.
 //
-// Its own file (and ctest entry) because these cases run under the
-// ThreadSanitizer preset with no tsan-skip label, and test_realtime.cpp is
-// already the longest real-time file there. No case decides pass or fail by
-// wall-clock time: the device's cycles run only as the test grants them (a
-// gate in the backend's input hook, on the device thread), each cycle's
-// result is logged on that thread, and every played frame is compared with
-// an offline render from where its epoch began. Where an action lands
-// relative to the cycles may vary from run to run; the checks do not depend
-// on it.
+// No case decides pass or fail by wall-clock time: the device's cycles run only
+// as the test grants them (a gate in the backend's input hook, on the device
+// thread), each cycle's result is logged on that thread, and every played frame
+// is compared with an offline render from where its epoch began. Where an
+// action lands relative to the cycles may vary from run to run; the checks do
+// not depend on it.
 #include <doctest/doctest.h>
 
 #include "engine_test_access.h"

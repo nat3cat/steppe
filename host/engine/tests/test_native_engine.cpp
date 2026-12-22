@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // RT/offline equivalence through the bridges (shared and dedicated), run with
-// the native headless engine; the in-process contract is test_realtime.cpp's.
+// the native headless engine; the in-process contract is test_realtime_*.cpp's.
 #include "realtime_common.h"
 #include "supple/engine/offline.h"
 

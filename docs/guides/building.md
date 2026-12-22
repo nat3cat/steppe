@@ -155,7 +155,7 @@ out of `gcc`, `tsan` and `rtsan`; `gcc-skip`, `tsan-skip` and `asan-skip` name
 theirs. To run one file of the engine's tests:
 
 ```sh
-ctest --preset dev -R '^engine\.tests\.test_realtime$'
+ctest --preset dev -R '^engine\.tests\.test_realtime_transport$'
 build/dev/host/engine/engine.tests '-tc=*punch*'
 ```
 

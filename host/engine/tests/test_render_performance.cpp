@@ -866,7 +866,8 @@ TEST_CASE("each render.* command declares every code its sources answer") {
     const auto renderCodes =
         codesIn({"host/engine/src/render_commands.cpp", "host/engine/src/render_performance.cpp",
                  "host/engine/src/render_chain.cpp", "host/engine/src/offline.cpp",
-                 "host/engine/src/prepared_sources.cpp", "host/engine/src/stretch.cpp",
+                 "host/engine/src/media_cache.cpp", "host/engine/src/render_view.cpp",
+                 "host/engine/src/instance_pool.cpp", "host/engine/src/stretch.cpp",
                  "libs/core-base/src/files.cpp", "libs/audio-file/src/audio_file.cpp",
                  "libs/audio-file/src/flac_encode.cpp", "libs/audio-file/src/metadata.cpp",
                  "libs/audio-codecs/src/mp3.cpp", "libs/audio-codecs/src/vorbis.cpp",
@@ -900,8 +901,8 @@ TEST_CASE("each render.* command declares every code its sources answer") {
         for (const auto& [c, file] : renderCodes) {
             if (others.count(c)) continue;
             // InstancePool reports existing quarantine as a warning. A new
-            // failure refuses the render with engine.process_error (test_realtime).
-            if (file == "host/engine/src/offline.cpp" &&
+            // failure refuses the render with engine.process_error (test_realtime_plugins).
+            if (file == "host/engine/src/instance_pool.cpp" &&
                 (c == "engine.plugin_process" || c == "engine.plugin_nonfinite"))
                 continue;
             if (which == "render.regions" && performance(c)) continue;

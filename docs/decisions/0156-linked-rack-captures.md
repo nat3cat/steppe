@@ -82,7 +82,7 @@ without a schema change:
 - Refresh dispatches on `kind`. The audio branch renders through the signal
   capture's renderer, writes a new file and swaps the take's media source in
   its commit (the old file stays for undo, as the capture's own commit
-  does). `prepared_sources` already ignores the link when it keys audio
+  does). `MediaCache` already ignores the link when it keys audio
   preparation.
 
 *Implemented as planned for `rack.capture {port, link: true}`*
