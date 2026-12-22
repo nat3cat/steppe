@@ -93,6 +93,19 @@ Riff parseRiff(std::span<const std::uint8_t> head) {
     return out;
 }
 
+constexpr std::uint32_t kMsAdpcm = 2, kImaAdpcm = 0x11;
+
+// The frames `bytes` of 4-bit ADPCM decode to: blocks of `blockAlign` bytes, each a header per
+// channel that holds its first samples (Microsoft's two in seven bytes, IMA's one in four), then
+// two samples a byte. A "fact" chunk may say fewer, but decoding goes by the data.
+std::uint64_t adpcmFrames(const Riff& riff, std::uint64_t bytes) {
+    const bool microsoft = riff.formatTag == kMsAdpcm;
+    const std::uint64_t blocks = (bytes + riff.blockAlign - 1) / riff.blockAlign;
+    const std::uint64_t headers = blocks * (microsoft ? 7 : 4) * riff.channels;
+    const std::uint64_t coded = bytes > headers ? (bytes - headers) * 2 / riff.channels : 0;
+    return coded + blocks * (microsoft ? 2 : 1);
+}
+
 Result<FileInfo> inspectWav(std::ifstream& in, std::span<const std::uint8_t> head,
                             std::uint64_t fileBytes) {
     Riff riff = parseRiff(head);
@@ -127,7 +140,9 @@ Result<FileInfo> inspectWav(std::ifstream& in, std::span<const std::uint8_t> hea
         info.truncated = bytes > present;
         bytes = std::min(bytes, present);
     }
-    info.frames = static_cast<std::int64_t>(bytes / align);
+    const bool adpcm = riff.formatTag == kMsAdpcm || riff.formatTag == kImaAdpcm;
+    if (adpcm && riff.blockAlign == 0) return Error("audio.format", "the WAV header is incomplete");
+    info.frames = static_cast<std::int64_t>(adpcm ? adpcmFrames(riff, bytes) : bytes / align);
     if (riff.rf64 && riff.rf64Frames != 0 &&
         riff.rf64Frames < static_cast<std::uint64_t>(info.frames))
         info.frames = static_cast<std::int64_t>(riff.rf64Frames);

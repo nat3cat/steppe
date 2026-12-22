@@ -1146,6 +1146,65 @@ TEST_CASE("readAudioHead reads a file's start as readAudio decodes it, and no fu
     CHECK(missing.code == "audio.open");
 }
 
+namespace {
+// A WAV of a compressed format, whose fmt chunk carries its samples per block.
+void writeCodedWav(const fs::path& path, std::uint32_t format, std::uint32_t align,
+                   std::uint32_t bits, std::uint32_t fact, const std::vector<std::uint8_t>& data,
+                   std::uint32_t channels = 1) {
+    std::vector<std::uint8_t> wav;
+    auto put = [&](std::uint32_t value, int bytes) {
+        for (int b = 0; b < bytes; ++b) wav.push_back(static_cast<std::uint8_t>(value >> (8 * b)));
+    };
+    auto tag = [&](const char* text) { wav.insert(wav.end(), text, text + 4); };
+    tag("RIFF");
+    put(static_cast<std::uint32_t>(4 + 28 + 12 + 8 + data.size()), 4);
+    tag("WAVE");
+    tag("fmt ");
+    put(20, 4);
+    put(format, 2);
+    put(channels, 2);
+    put(8000, 4);
+    put(8000, 4);
+    put(align, 2);
+    put(bits, 2);
+    put(2, 2);
+    put(65, 2);
+    tag("fact");
+    put(4, 4);
+    put(fact, 4);
+    tag("data");
+    put(static_cast<std::uint32_t>(data.size()), 4);
+    wav.insert(wav.end(), data.begin(), data.end());
+    REQUIRE(supple::writeFileAtomic(path, wav));
+}
+}  // namespace
+
+TEST_CASE("inspect counts the frames of a compressed WAV as decoding it does") {
+    const fs::path dir = fs::temp_directory_path() / "supple-audio-coded";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::vector<std::uint8_t> data(72 * 50, 0);  // silence: every ADPCM block header is valid
+    struct Coded {
+        std::uint32_t format, align, bits, fact, channels;
+        std::int64_t frames;
+    };
+    for (const Coded& c : {Coded{0x11, 36, 4, 0, 1, 100 * 65},   // IMA, mono
+                           Coded{0x11, 72, 4, 0, 2, 50 * 65},    // stereo
+                           Coded{0x11, 36, 4, 10, 1, 100 * 65},  // its fact chunk is not read
+                           Coded{2, 36, 4, 0, 1, 100 * 60},      // Microsoft, mono
+                           Coded{2, 72, 4, 0, 2, 50 * 60},       // stereo
+                           Coded{2, 36, 4, 5950, 1, 100 * 60},   // its fact chunk is not read
+                           Coded{6, 1, 8, 20, 1, 72 * 50}}) {    // A-law
+        CAPTURE(c.format);
+        CAPTURE(c.channels);
+        CAPTURE(c.fact);
+        const auto path = dir / "coded.wav";
+        writeCodedWav(path, c.format, c.align, c.bits, c.fact, data, c.channels);
+        CHECK(requireValue(inspect(path)).frames == c.frames);
+        CHECK(requireValue(readAudio(path)).frames() == static_cast<std::size_t>(c.frames));
+    }
+}
+
 TEST_CASE("readAudioHead reads a window from firstFrame exactly as readAudio decodes it") {
     const fs::path dir =
         fs::temp_directory_path() /
@@ -1168,42 +1227,11 @@ TEST_CASE("readAudioHead reads a window from firstFrame exactly as readAudio dec
     REQUIRE(requireValue(readAudio(dir / "damaged.flac")).frames() < wide.frames());
     // A-law with a "fact" frame count below what the data holds, and IMA ADPCM
     // (mono, 36-byte blocks: a 4-byte header and 64 nibbles, 65 frames).
-    auto put = [](std::vector<std::uint8_t>& out, std::uint32_t value, int bytes) {
-        for (int b = 0; b < bytes; ++b) out.push_back(static_cast<std::uint8_t>(value >> (8 * b)));
-    };
-    auto tag = [](std::vector<std::uint8_t>& out, const char* text) {
-        out.insert(out.end(), text, text + 4);
-    };
-    auto writeCoded = [&](const fs::path& path, std::uint32_t format, std::uint32_t align,
-                          std::uint32_t bits, std::uint32_t fact,
-                          const std::vector<std::uint8_t>& data) {
-        std::vector<std::uint8_t> wav;
-        tag(wav, "RIFF");
-        put(wav, static_cast<std::uint32_t>(4 + 28 + 12 + 8 + data.size()), 4);
-        tag(wav, "WAVE");
-        tag(wav, "fmt ");
-        put(wav, 20, 4);
-        put(wav, format, 2);
-        put(wav, 1, 2);
-        put(wav, 8000, 4);
-        put(wav, 8000, 4);
-        put(wav, align, 2);
-        put(wav, bits, 2);
-        put(wav, 2, 2);
-        put(wav, 65, 2);
-        tag(wav, "fact");
-        put(wav, 4, 4);
-        put(wav, fact, 4);
-        tag(wav, "data");
-        put(wav, static_cast<std::uint32_t>(data.size()), 4);
-        wav.insert(wav.end(), data.begin(), data.end());
-        REQUIRE(supple::writeFileAtomic(path, wav));
-    };
     std::vector<std::uint8_t> coded(36 * 600);
     for (std::size_t i = 0; i < coded.size(); ++i)
         coded[i] = i % 36 < 4 ? 0 : static_cast<std::uint8_t>(i * 37 + i / 36);
-    writeCoded(dir / "alaw.wav", 6, 1, 8, 20000, coded);
-    writeCoded(dir / "ima.wav", 0x11, 36, 4, 65 * 600, coded);
+    writeCodedWav(dir / "alaw.wav", 6, 1, 8, 20000, coded);
+    writeCodedWav(dir / "ima.wav", 0x11, 36, 4, 65 * 600, coded);
     // An MP3 of several chunks: the fixture's frames repeated, without the
     // first (417 bytes), whose LAME tag would end the decode at one copy.
     auto once = requireValue(supple::readFile(kData / "sine440.mp3"));
