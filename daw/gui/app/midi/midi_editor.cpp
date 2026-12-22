@@ -661,7 +661,7 @@ void MidiEditor::refreshScores() {
     if (!scores_) return;
     bool show = false;
     const auto item = model::Id::parse(state_.item);
-    if (item && item->kind == model::Kind::Item && actions_.registry().find("ui.music.update")) {
+    if (item && item->kind == model::Kind::Item) {
         const auto readers = engine::music_code::readers(app_.head(), *item);
         if (readers.total) {
             const auto count =

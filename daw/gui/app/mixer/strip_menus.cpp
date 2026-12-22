@@ -186,8 +186,7 @@ void StripMenus::openInputs(const model::Id& track, const ui::Rect& anchor) {
         items.push_back({.label = "New rack on this channel",
                          .run = here([this, track] {
                              actions_.run("ui.rack.add", Value::object({{"track", track.str()}}));
-                         }),
-                         .enabled = actions_.registry().find("ui.rack.add") != nullptr});
+                         })});
     }
     root_.openMenu("tcp.input." + track.str(), std::move(items), anchor);
 }

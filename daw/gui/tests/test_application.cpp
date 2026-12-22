@@ -166,6 +166,10 @@ TEST_CASE("the window has its keys, and every key, menu and shortcut runs an act
     CHECK(a.node("chrome.engine").interactive);
     check(*a->root.content());
 
+    // What the transport's and an input's menu, and the piano roll's Scores key run.
+    for (const char* id :
+         {"ui.master.envelopes", "ui.sync.settings", "ui.rack.add", "ui.music.update"})
+        CHECK_MESSAGE(known.find(id), id);
     const auto bars = gui::ChromeLayout::defaults();
     for (const auto& menu : bars.menus)
         for (const std::string& id : menu.items)

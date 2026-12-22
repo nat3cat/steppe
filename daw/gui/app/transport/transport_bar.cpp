@@ -557,10 +557,8 @@ void TransportBar::openRateMenu() {
                              },
                          .checked = i == actions_.controls().playrateRange});
     }
-    if (actions_.registry().find("ui.master.envelopes")) {
-        items.push_back(ui::MenuItem::divider());
-        action("Master envelopes...", "ui.master.envelopes");
-    }
+    items.push_back(ui::MenuItem::divider());
+    action("Master envelopes...", "ui.master.envelopes");
     root_.openMenu("transport.rate.menu", std::move(items), rateAnchor());
 }
 
@@ -585,11 +583,9 @@ void TransportBar::openSyncMenu() {
                              },
                          .checked = source == value});
     }
-    if (actions_.registry().find("ui.sync.settings")) {
-        items.push_back(ui::MenuItem::divider());
-        items.push_back({"Sync settings...", actions_.keysFor("ui.sync.settings"),
-                         [this] { actions_.invoke("ui.sync.settings"); }});
-    }
+    items.push_back(ui::MenuItem::divider());
+    items.push_back({"Sync settings...", actions_.keysFor("ui.sync.settings"),
+                     [this] { actions_.invoke("ui.sync.settings"); }});
     root_.openMenu("transport.sync.menu", std::move(items), tempo_ ? tempo_->bounds() : ui::Rect{});
 }
 
