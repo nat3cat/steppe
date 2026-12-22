@@ -715,6 +715,11 @@ struct Teasel : Effect {
     Shared<double> compShown, compSetShown;  // the auto gain now, and at the drive as set
 
     void prepare() {
+        harmonics.fill(-120.0f);  // none, until the probe has measured them
+        restoreShared();          // the display goes on where it was
+        ringAt = ringHead.get();
+        ringCount = ringWritten.get();
+        traceAt = traceHead.get();
         rate = sampleRate();
         const int q = quality.index();
         factor = q == 0 ? 1 : (q == 1 ? 2 : (q == 2 ? 4 : (q == 3 ? 8 : 16)));

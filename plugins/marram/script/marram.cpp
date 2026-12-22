@@ -1172,7 +1172,6 @@ struct Marram : Instrument {
     int notes = 0;
     int quiet = 0;
     int tail = 0;  // the tail last reported, in samples
-    bool tablesMade = false;
     Array<FreeLfo, 3> freeLfo;
     double tempo = 120.0;
     double beats = 0.0;
@@ -1211,8 +1210,7 @@ struct Marram : Instrument {
         }
         restFade = exp(-1.0 / (0.003 * rate));
         reportTail(false);
-        if (!tablesMade) makeTables();
-        tablesMade = true;
+        makeTables();
     }
 
     void update() {

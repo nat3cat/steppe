@@ -285,6 +285,9 @@ struct Treeline : Effect {
     Shared<double> secondsShown, matchShown, plrPeakShown, grDeepShown;
 
     void prepare() {
+        restoreShared();  // the display goes on where it was
+        hw = hHead.get();
+        filled = hFilled.get();
         rate = sampleRate();
         designTruePeak(fir);
         broadSpan = max(2, roundToInt(kBroadMs * 0.001 * rate));

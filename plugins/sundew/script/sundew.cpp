@@ -526,6 +526,9 @@ struct Sundew : Effect {
     Shared<bool> keyLive;
 
     void prepare() {
+        restoreShared();  // the display goes on where it was
+        hw = hHead.get();
+        filled = hFilled.get();
         rate = sampleRate();
         const int choice = lookahead.index();
         const double ms = choice == 1 ? 1.0 : (choice == 2 ? 2.0 : (choice == 3 ? 5.0 : 0.0));

@@ -536,7 +536,6 @@ struct Spruce : Instrument {
     Array<double, kKeys> stringDecay3;
     Array<double, kKeys> panScatter;
     Array<double, kKeys> turn;
-    bool dealt = false;
 
     // --- State --------------------------------------------------------------------------
 
@@ -798,34 +797,31 @@ struct Spruce : Instrument {
         stealMask = sSize - 1;
         stealL.resize(sSize);
         stealR.resize(sSize);
-        if (!dealt) {
-            Random dice;
-            dice.seed(1853);
-            for (int k = 0; k < kKeys; ++k) {
-                weight1[k] = 0.7 + 0.3 * dice.next();
-                weight2[k] = 0.7 + 0.3 * dice.next();
-                weight3[k] = 0.7 + 0.3 * dice.next();
-                splitScale[k] = 1.0 + 0.25 * dice.bipolar();
-                stringDecay1[k] = 1.0 + 0.25 * dice.bipolar();
-                stringDecay2[k] = 1.0 + 0.25 * dice.bipolar();
-                stringDecay3[k] = 1.0 + 0.25 * dice.bipolar();
-                panScatter[k] = clamp(0.8 * dice.gaussian(), -1.6, 1.6);
-                const double turnSide = dice.next() < 0.5 ? -1.0 : 1.0;
-                turn[k] = turnSide * (70.0 + 40.0 * dice.next()) * pi / 180.0;
-            }
-            for (int a = 0; a < kAnchors; ++a) {
-                double sum = 0.0;
-                int got = 0;
-                for (int n = 37; n <= 40; ++n) {
-                    const double l = spectrumAt[a * kSpecN + n - 1];
-                    if (l > -110.0) {
-                        sum += l;
-                        ++got;
-                    }
+        Random dice;
+        dice.seed(1853);
+        for (int k = 0; k < kKeys; ++k) {
+            weight1[k] = 0.7 + 0.3 * dice.next();
+            weight2[k] = 0.7 + 0.3 * dice.next();
+            weight3[k] = 0.7 + 0.3 * dice.next();
+            splitScale[k] = 1.0 + 0.25 * dice.bipolar();
+            stringDecay1[k] = 1.0 + 0.25 * dice.bipolar();
+            stringDecay2[k] = 1.0 + 0.25 * dice.bipolar();
+            stringDecay3[k] = 1.0 + 0.25 * dice.bipolar();
+            panScatter[k] = clamp(0.8 * dice.gaussian(), -1.6, 1.6);
+            const double turnSide = dice.next() < 0.5 ? -1.0 : 1.0;
+            turn[k] = turnSide * (70.0 + 40.0 * dice.next()) * pi / 180.0;
+        }
+        for (int a = 0; a < kAnchors; ++a) {
+            double sum = 0.0;
+            int got = 0;
+            for (int n = 37; n <= 40; ++n) {
+                const double l = spectrumAt[a * kSpecN + n - 1];
+                if (l > -110.0) {
+                    sum += l;
+                    ++got;
                 }
-                specTail[a] = got > 0 ? sum / got : -120.0;
             }
-            dealt = true;
+            specTail[a] = got > 0 ? sum / got : -120.0;
         }
         // Each key's partials at its hardest strike, brought to unit energy.
         for (int k = 0; k < kKeys; ++k) {

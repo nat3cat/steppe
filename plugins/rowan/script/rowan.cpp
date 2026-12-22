@@ -530,7 +530,6 @@ struct Rowan : Instrument {
     Array<double, kStrings * kTableFrets * kSections> tableT;
     Array<int, kStrings * kTableFrets> tableBest;
     Array<int, kStrings * kTableFrets> tableMost;
-    double tableRate = 0.0;  // the rate it was worked out for
     // The fit's working values: the partials it is fitted at.
     Array<double, kFit> fitW;
     Array<double, kFit> fitTarget;
@@ -582,7 +581,6 @@ struct Rowan : Instrument {
     double volNow = 1.0;
     int cabNow = -1;
     int quiet = 0;
-    bool hashed = false;
 
     // --- Patches ------------------------------------------------------------------------
 
@@ -742,16 +740,10 @@ struct Rowan : Instrument {
         for (int j = 0; j < restLen; ++j)
             restWin[j] = 0.5 + 0.5 * cos(pi * (j + 1) / (restLen + 1.0));
         chokeK = 1.0 - exp(-kTick / (kChokeSeconds * sampleRate()));
-        if (!hashed) {
-            Random dice;
-            dice.seed(7919);
-            for (int k = 0; k < 128; ++k) detuneHash[k] = dice.bipolar();
-            hashed = true;
-        }
-        if (tableRate != rate2) {
-            buildDispersion();
-            tableRate = rate2;
-        }
+        Random dice;
+        dice.seed(7919);
+        for (int k = 0; k < 128; ++k) detuneHash[k] = dice.bipolar();
+        buildDispersion();
     }
 
     void update() {

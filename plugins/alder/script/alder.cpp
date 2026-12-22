@@ -376,7 +376,6 @@ struct Alder : Instrument {
     int quiet = 0;      // frames with nothing on the buses
     int roomQuiet = 0;  // frames with nothing coming out of the room
     int newest = -1;
-    bool hashed = false;
 
     // --- Patches ------------------------------------------------------------------------
 
@@ -509,17 +508,14 @@ struct Alder : Instrument {
         }
         prepareRoom();
         restFade = exp(-1.0 / (0.003 * rate2));
-        if (!hashed) {
-            Random dice;
-            dice.seed(7371);
-            for (int k = 0; k < 128; ++k) {
-                tuneHash[k] = dice.bipolar();
-                qHash[k] = dice.bipolar();
-                bellHash[k] = dice.bipolar();
-                decayHash[k] = dice.bipolar();
-                qSign[k] = dice.next() < 0.5 ? -1.0 : 1.0;
-            }
-            hashed = true;
+        Random dice;
+        dice.seed(7371);
+        for (int k = 0; k < 128; ++k) {
+            tuneHash[k] = dice.bipolar();
+            qHash[k] = dice.bipolar();
+            bellHash[k] = dice.bipolar();
+            decayHash[k] = dice.bipolar();
+            qSign[k] = dice.next() < 0.5 ? -1.0 : 1.0;
         }
     }
 

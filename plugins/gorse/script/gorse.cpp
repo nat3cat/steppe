@@ -224,6 +224,9 @@ struct Gorse : Effect {
     Shared<double> inLeft, inRight, outLeft, outRight, onsetShown, tailShown;
 
     void prepare() {
+        restoreShared();  // the display goes on where it was
+        hw = hHead.get();
+        filled = hFilled.get();
         rate = sampleRate();
         look = max(2, roundToInt(kLookMs * 0.001 * rate));
         // Two boxes whose ramp spans the lookahead: a step in the gain

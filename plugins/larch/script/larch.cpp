@@ -508,7 +508,6 @@ struct Larch : Instrument {
     Array<double, 88> stringDecay2;
     Array<double, 88> stringDecay3;
     Array<double, 88> shimmer;
-    bool dealt = false;
 
     // --- State --------------------------------------------------------------------------
 
@@ -700,21 +699,18 @@ struct Larch : Instrument {
         restFade = exp(-1.0 / (0.003 * fs));
         smoothK = 1.0 - exp(-1.0 / (0.02 * fs));
         harpOpenK = 1.0 - exp(-1.0 / (0.05 * fs));
-        if (!dealt) {
-            Random dice;
-            dice.seed(1888);
-            for (int k = 0; k < kKeys; ++k) {
-                panScatter[k] = clamp(1.0 * dice.gaussian(), -2.0, 2.0);
-                groupSplit[k] = 1.0 + 1.2 * dice.next();
-                weight1[k] = 0.6 + 0.4 * dice.next();
-                weight2[k] = 0.6 + 0.4 * dice.next();
-                weight3[k] = 0.6 + 0.4 * dice.next();
-                stringDecay1[k] = 1.0 + 0.25 * dice.bipolar();
-                stringDecay2[k] = 1.0 + 0.25 * dice.bipolar();
-                stringDecay3[k] = 1.0 + 0.25 * dice.bipolar();
-                shimmer[k] = 0.3 + 0.7 * dice.next();
-            }
-            dealt = true;
+        Random dice;
+        dice.seed(1888);
+        for (int k = 0; k < kKeys; ++k) {
+            panScatter[k] = clamp(1.0 * dice.gaussian(), -2.0, 2.0);
+            groupSplit[k] = 1.0 + 1.2 * dice.next();
+            weight1[k] = 0.6 + 0.4 * dice.next();
+            weight2[k] = 0.6 + 0.4 * dice.next();
+            weight3[k] = 0.6 + 0.4 * dice.next();
+            stringDecay1[k] = 1.0 + 0.25 * dice.bipolar();
+            stringDecay2[k] = 1.0 + 0.25 * dice.bipolar();
+            stringDecay3[k] = 1.0 + 0.25 * dice.bipolar();
+            shimmer[k] = 0.3 + 0.7 * dice.next();
         }
         // The body (RBJ biquads), as fitted to the measured cabinet.
         for (int c = 0; c < 2; ++c) {

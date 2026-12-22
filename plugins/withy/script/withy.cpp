@@ -455,6 +455,8 @@ struct Withy : Effect {
     SharedArray<float, 256> trailLevel;   // the input's peak at each point
 
     void prepare() {
+        restoreShared();  // the display goes on where it was
+        trailAt = trailHead.get();
         rate48 = sampleRate();
         buildSinc();
         const int length = ceilToInt(kLine * rate48) + 2 * kTaps;

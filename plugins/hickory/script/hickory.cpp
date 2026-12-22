@@ -206,6 +206,8 @@ struct Hickory : Effect {
     Shared<double> inLeft, inRight, outLeft, outRight, corrNow, balanceNow;
 
     void prepare() {
+        restoreShared();  // the display goes on where it was
+        scopeAt = scopeHead.get();
         rate = sampleRate();
         fade = max(1, roundToInt(0.01 * rate));
         delayStep = 1.0 / max(1.0, 0.02 * rate);

@@ -762,6 +762,8 @@ struct Bracken : Effect {
     SharedArray<float, 128> trailInShown, trailEchoShown, trailDuckShown;
 
     void prepare() {
+        restoreShared();  // the display goes on where it was
+        trailAt = trailHead.get();
         rate = sampleRate();
         const int length = ceilToInt((kLongest + kSliceLongest + 2.0 * kModReach + 0.05) * rate);
         diffuseSum = 0.0;

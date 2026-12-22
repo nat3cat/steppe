@@ -627,6 +627,9 @@ struct Yarrow : Effect {
     Shared<double> autoDb;
 
     void prepare() {
+        restoreShared();  // the display goes on where it was
+        pos = head.get();
+        total = written.get();
         rate = sampleRate();
         wetStep = 1.0 / (0.012 * rate);
         glide = 1.0 - exp(-16.0 / (0.025 * rate));

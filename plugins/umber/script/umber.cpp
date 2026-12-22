@@ -1010,6 +1010,9 @@ struct Umber : Effect {
     }
 
     void prepare() {
+        restoreShared();  // the display goes on where it was
+        scopeAt = scopeHead.get();
+        trailAt = trailHead.get();
         rate = sampleRate();
         const bool low = latency.index() == 1;
         const int want = timesOf(oversampling.index());

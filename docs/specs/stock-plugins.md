@@ -41,9 +41,9 @@ frames, automation included. Whatever moves on a grid counts frames, never block
 `plugin.<name>.blocks` plays 400 parameter jumps both ways.
 
 **A render depends only on the settings.** After `reset()`, and after a second activation at any
-rate, an instance plays what a new one would, meters included. The runtime sees to that: it
-returns the members that audio code changes to their first values, so a script clears nothing by
-hand. What a script must do is start its own glides at their targets, since the first `update()`
+rate, an instance plays what a new one would, meters included and a held pedal or bent wheel
+forgotten. The [runtime](dsp-scripts.md#running-as-a-plug-in) sees to that, so a script clears nothing by hand.
+Only a display that scrolls goes on over an activation. What a script must do is start its own glides at their targets, since the first `update()`
 comes before the host's settings. `plugin.<name>.reset` compares with a new instance, and
 `reset-stepped` does it again with every switch and choice moved, so that a plug-in whose defaults
 pass the input through shows its state as well. Randomness comes from fixed seeds.
