@@ -14,11 +14,11 @@
 
 namespace supple::engine::detail {
 
-// A plugin module (rack.md §5): its plug-in, a stage of the rack node, runs
+// A plugin module (rack.md#plug-ins): its plug-in, a stage of the rack node, runs
 // on the rack's grid. Audio in_l/in_r (R normalled to L) to out_l/out_r;
 // poly pitch and gate cables play notes to an instrument (velocity 0..1).
 // A plugin module's hidden knobs mod_1..mod_16: each cable into one of its
-// plug-in's parameters moves one (rack.md §6).
+// plug-in's parameters moves one (rack.md#plug-ins).
 inline constexpr int kPluginMods = 16;
 // The plugin module's own switch, after its mod_N knobs (music-racks.md#play-a-voice-note-by-note).
 inline constexpr std::string_view kPerVoiceKey = "per_voice";

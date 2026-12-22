@@ -57,7 +57,7 @@ void RackWindow::captureNotes(model::Id module, model::Id track, int bars) {
     args["beats"] = beats;
     args["from_beat"] = from;
     args["async"] = true;
-    args["link"] = true;  // Linked captures… refreshes it (rack.md §7.4)
+    args["link"] = true;  // Linked captures… refreshes it (music-racks.md#linked-captures)
     auto r = exec("rack.capture", std::move(args));
     if (!r) return;
     followJob(*r, track, false);

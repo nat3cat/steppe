@@ -112,7 +112,7 @@ instance.
 
 `module(name, component, ports)` in a score declares that a component can be a rack module. It checks and records
 the declaration; the score sounds and costs the same with or without it. `music.module` compiles the program and
-installs the module like `module.write` ([racks](rack.md#38-the-library)).
+installs the module like `module.write` ([racks](rack.md#modules-as-files)).
 
 - Every input is a port, in the order of `process()`; there is one output and there are no knobs. Keys are the
   parameter names in snake case.

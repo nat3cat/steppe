@@ -79,8 +79,8 @@ ${_entries}    };
 " @ONLY)
 
 # --- the factory rack patches --------------------------------------------------------------
-# Every patches/<name>.json is a rack preset shipped with the app (rack.md
-# §7.1), compiled in as bytes so no install path is needed.
+# Every patches/<name>.json is a rack preset shipped with the app
+# (docs/specs/rack.md#modules-as-files), compiled in as bytes so no install path is needed.
 file(GLOB _patch_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/patches/*.json)
 list(SORT _patch_files)
 # Read at configure time: an edited patch configures again.

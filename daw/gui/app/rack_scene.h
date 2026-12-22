@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A rack as the rack window draws it (docs/specs/rack.md §8): its modules
-// with their faces (the type's layout, rack.md §4.5), their knob values and
+// A rack as the rack window draws it (docs/specs/gui-editors.md#racks): its modules
+// with their faces (the type's layout, skill/guides/modules.md#the-face), their knob values and
 // telemetry, and its cables with the points they join, all in the rack's
 // space (design units). Built from the session and the module catalog; no
 // GL, so tests read it directly.

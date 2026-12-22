@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Whole patches in one edit: rack.patch builds named modules and cables,
-// rack.arrange lays a rack out by signal flow (rack.md §7, §7.2).
+// rack.arrange lays a rack out by signal flow (rack.md#editing).
 #include <algorithm>
 #include <map>
 #include <optional>
@@ -150,7 +150,7 @@ std::vector<std::string> wordsOf(const std::string& name) {
     return words;
 }
 
-// The label a patch's name gives its module (rack.md §7): none when the name
+// The label a patch's name gives its module (rack.md#editing): none when the name
 // is the type's ("vco"), the type's name and a number for the type's with a
 // number ("vco2", "vco_2": "VCO 2"), else the name made readable ("bass_env":
 // "Bass env", "osc1": "Osc 1"), a word that is a type's key spelled as that

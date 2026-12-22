@@ -1,6 +1,6 @@
 # ADR-0070: Following and leading other machines
 
-The contracts are [sync](../specs/sync.md) and [engine](../specs/engine.md).
+The contract is [sync](../specs/sync.md).
 
 ## Decision
 

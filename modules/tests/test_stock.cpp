@@ -153,7 +153,7 @@ TEST_CASE("stock modules stay finite and within budget on any input") {
 
 // A host block need not end on the rack's grid (after a seek off it, say),
 // so a grid interval may reach a module in two calls. What a module plays
-// must not depend on where those calls fall (rack.md §4.2): RT and offline
+// must not depend on where those calls fall (rack.md#running): RT and offline
 // renders split differently.
 TEST_CASE("stock modules play the same however host blocks split the grid") {
     // 0: defaults; 1: every knob turned part way; 2: and every one modulated;

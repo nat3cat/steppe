@@ -36,7 +36,7 @@ RackGraph::RackGraph(const model::Session& s, Id rack) {
     }
     const auto comp = rack::components(next);
     for (std::size_t i = 0; i < nodes.size(); ++i) component.emplace(nodes[i], comp[i]);
-    // The runtime visits each feedback group in module ID order (rack.md §4.3).
+    // The runtime visits each feedback group in module ID order (rack.md#running).
     for (auto& [id, edge] : edges)
         edge.feedback = edge.from >= edge.to && component.at(edge.from) == component.at(edge.to);
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The rack window's tabs: a tab per rack, a menu of them all when they do not
-// fit, and "+" for a new one (docs/specs/rack.md §8).
+// fit, and "+" for a new one (docs/specs/gui-editors.md#racks).
 #pragma once
 
 #include <functional>

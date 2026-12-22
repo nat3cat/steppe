@@ -14,7 +14,7 @@
 namespace supple::engine {
 
 // A module knob's value from its JSON in the session (a number, a choice's
-// key, a bool; rack.md §2.2), in the physical units Instance::setParam
+// key, a bool; rack.md#in-the-project), in the physical units Instance::setParam
 // takes; its default when absent or not one of its values.
 double moduleParamValue(const script::detail::ParamModel& param, const json::Value* value);
 // The JSON a physical value is written as (module.set takes it).

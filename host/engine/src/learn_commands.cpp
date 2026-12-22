@@ -278,7 +278,7 @@ Family pluginFamily() {
     return f;
 }
 
-// --- rack modules' knobs (rack.md §7) ----------------------------------------------------
+// --- rack modules' knobs -----------------------------------------------------------------
 
 Family moduleFamily() {
     Family f;

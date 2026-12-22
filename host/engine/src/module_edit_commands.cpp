@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The modules of a rack (rack.md §7): finding types, and adding, removing,
+// The modules of a rack (rack.md#editing): finding types, and adding, removing,
 // setting, copying and randomizing modules.
 #include <algorithm>
 #include <cmath>

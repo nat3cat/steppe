@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// External sync input and LTC output in the real-time engine (ADR-0071,
-// engine.md § External sync). The audio callback feeds the chosen source's
+// External sync input and LTC output in the real-time engine (ADR-0070,
+// docs/specs/sync.md). The audio callback feeds the chosen source's
 // receiver (MIDI clock, MTC, or the LTC decoder on an input channel), runs
 // the chase tracker against the transport it plays, and writes LTC to an
 // output channel and MIDI clock and MTC to MIDI outputs (ADR-0073); the main

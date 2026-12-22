@@ -626,14 +626,14 @@ struct AutomationItem {
     std::optional<MusicRecipe> music;  // the item's own: the model does not match it in a pool
 };
 
-// --- modular racks (ADR-0062, rack.md §2) ------------------------------------------------
+// --- modular racks (ADR-0062, rack.md#in-the-project) ------------------------------------
 
 inline constexpr std::size_t kMaxRacks = 64;
 inline constexpr std::size_t kMaxRackModules = 512, kMaxRackCables = 4096;
 inline constexpr std::size_t kMaxRackOuts = 32, kMaxRackIns = 32;
 inline constexpr double kMaxRackCoordinate = 1e6;
 
-// The host module types the model knows by id (rack.md §5): Out modules feed
+// The host module types the model knows by id (rack.md#host-modules): Out modules feed
 // channels, In modules take sends, Plugin modules hold a plug-in instance,
 // Notes modules play a track's MIDI.
 inline constexpr std::string_view kOutModule = "com.suppleaudio.rack.out";
@@ -686,7 +686,7 @@ struct CableEnd {
 };
 
 // From an output to an input, or to a parameter by `amount` (in the
-// parameter's modulation unit, rack.md §3.4).
+// parameter's modulation unit, rack.md#in-the-project).
 struct Cable {
     CableEnd from, to;
     std::optional<double> amount;  // exactly when `to` is a parameter

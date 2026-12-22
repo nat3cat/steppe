@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A module's display (rack.md §3.5): its draw() hook, run on the window's
+// A module's display (skill/guides/modules.md#the-face): its draw() hook, run on the window's
 // own copy of the module struct, which takes the module's knob values and
 // the Shared bytes its telemetry carries, and draws through NanoVG in the
 // module's coordinates, under its controls; and its pointer() hook, which

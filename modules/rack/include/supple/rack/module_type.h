@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// Module types (ADR-0062, docs/specs/rack.md §4): what a rack can hold, by id.
+// Module types (ADR-0062, docs/specs/rack.md#running): what a rack can hold, by id.
 // A type is compiled module code (a script, by the JIT or as C++) or a host
 // module's description (the host implements its audio, rack::HostModule).
 // Either way it describes itself with the script runtime's models, so the
@@ -50,7 +50,7 @@ struct PanelLayout {
     bool custom = false;  // from the module's panel(), not the automatic layout
 };
 
-// The automatic layout's measures (rack.md §4.5).
+// The automatic layout's measures (skill/guides/modules.md#the-face).
 inline constexpr double kTitleHeight = 24;
 inline constexpr double kKnobSize = 36;
 inline constexpr double kColumn = 44;   // a knob and its label
@@ -121,7 +121,7 @@ class ModuleType {
 double knobPosition(const sd::ParamModel& param, double value);
 double knobValue(const sd::ParamModel& param, double position);
 
-// The automatic layout for a description (rack.md §4.5).
+// The automatic layout for a description (skill/guides/modules.md#the-face).
 PanelLayout automaticLayout(const std::vector<sd::ParamModel>& params,
                             const std::vector<sd::PortModel>& ports, int width = 0, int height = 0);
 // The layout a module's panel() makes, run on a probe instance; the

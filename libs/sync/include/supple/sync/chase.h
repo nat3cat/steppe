@@ -3,7 +3,7 @@
 // The chase tracker, shared by MIDI clock, MTC and LTC input: it turns a
 // stream of observations of an external position into the master playrate
 // that makes the local transport follow it, a relocate decision when it is
-// too far off, and a lock state (spec: docs/specs/sync.md §6, ADR-0070 §7).
+// too far off, and a lock state (spec: docs/specs/sync.md#the-tracker, ADR-0070 §7).
 //
 // Units: positions are whatever the observations use (beats for MIDI clock,
 // timecode seconds for MTC and LTC); the local position passed to update()

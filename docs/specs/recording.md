@@ -1,0 +1,188 @@
+# Recording and media files
+
+How a performance gets from the audio callback into the project, what lies on the disk meanwhile, how it comes back
+after a crash, and how the project keeps its audio files. Why it works this way is in
+[ADR-0014](../decisions/0014-recording-and-live-nodes.md). What a musician sees is in
+[the manual](../guides/manual.md#recording).
+
+| Part | Where |
+| --- | --- |
+| what each armed track records, and under which name | `host/engine/src/app/record_targets.cpp` |
+| the rings and the writer thread | `host/engine/src/recorder.cpp` |
+| sidecars, journals, placing a MIDI take | `host/engine/src/recording_files.cpp` |
+| starting and stopping in the engine | `host/engine/src/realtime_recording.cpp` |
+| takes into items | `host/engine/src/app/take_placement.cpp`, `app_recording.cpp`, `record_commands.cpp` |
+| hashes, once the takes are in | `host/engine/src/app/recording_hashes.cpp` |
+| recovery | `host/engine/src/app/recording_check.cpp`, `app_recovery.cpp` |
+| files that commands make, copies, hashes | `host/engine/src/new_media.cpp`, `media_files.cpp`, `media_import.cpp` |
+| the WAV file that grows | `libs/audio-file/src/wav_stream.cpp` |
+
+## The promise
+
+- **The callback copies and goes on.** It never opens, writes or waits for a file. What didn't fit is counted.
+- **A take lies where it was played.** Stopping, recovery after a crash and replaying the step on another branch
+  place it with the same rules, from the same numbers.
+- **A program crash costs about 20 ms, a power cut about 5 s.**
+- **A failing track fails alone.** It keeps every whole frame that reached the file, says so at once, and the others
+  go on.
+- **No recording is deleted that no saved file holds**, and nothing that was there before is overwritten.
+
+## What a track records
+
+`recordTargets` turns the armed tracks into files, before the first one is created. A track that would record
+nothing is left out.
+
+| the track | records | its clock |
+| --- | --- | --- |
+| hears device channels | them, as float; with input effects, what those give | the device's round trip |
+| hears a rack's Out | the track's input after its input effects, before its items, inserts and fader | the track's input in the plan |
+| is a master | its output before its own items, two channels | the master's items in the plan |
+| hears a MIDI device | channel messages, filtered and moved to another channel as its route says | the device's round trip |
+| is in a MIDI record mode and has MIDI sends | what the sends deliver, after filter, mute and compensation | the track's input in the plan |
+
+The last two can go into one take. A rendered signal needs no correction for the device, so each target carries the
+distance between the two clocks (`outputShift`, `shift`), and all files of a recording start at the same position. Its
+first frames are dropped, or silence is put before it. A master being recorded doesn't play its own earlier items in
+the punch range (`setRecordingMasters`).
+
+`host/engine/tests/test_realtime_recording.cpp` proves that a rack's or a master's take equals its offline render.
+
+**Names.** `<Track>-<n>` in the media folder's `rec/`. A name is taken when anything has it, a dangling link too, with
+any of the extensions below, and two names that differ only in case are one. Each file is still created exclusively.
+
+## From the callback to the disk
+
+Each audio track has a ring of ten seconds, each MIDI track one of 4096 messages, and all share a ring of 4096 *runs*.
+A run starts where the timeline doesn't go on from the last frame: at a loop wrap or a seek.
+
+Every 20 ms the writer thread empties the rings, writes audio, and then appends to the journals. The order matters: a
+journal never claims frames the system doesn't have. Every 5 s, and at stop, it syncs audio and header first, then
+the journal. Creating the files is the writer's work too, and `open()` waits for it.
+
+- **Frames that didn't fit** become silence of the same length, so what follows stays in place. They are counted
+  in `overflow_frames`.
+- **If the ring of runs is full,** recording stops taking input, keeps what it has, and reports
+  `recording.loop_runs_full` at once.
+- **While the transport follows another machine** it doesn't move one frame per frame. A position within a block of the
+  expected one continues the run; only a larger jump starts a new one ([sync](sync.md#following)).
+
+A speed other than 1 would put a take in the wrong place, so recording is refused while the playrate, or what still
+sounds of it, isn't 1 (`record.playrate`).
+
+## Files
+
+| file | holds | schema |
+| --- | --- | --- |
+| `<name>.wav` | float samples; header rewritten every 5 s | WAV, or RF64 above 4 GiB |
+| `<name>.rec.json` | track, start, rate, runs, loop, punch, trusted frames, hash | `supple.recording/1.2` |
+| `<name>.audio.jsonl` | the audio take's journal | `supple.audio-recording/1.1` |
+| `<name>.midi.jsonl` | the MIDI take's journal, and all of it there is until the project is saved | `supple.midi-recording/1.1` |
+
+Older versions of all four are read. Without a punch in them it counts as off.
+
+**The WAV reserves room to grow.** Its header has an unused 28-byte chunk where RF64 keeps its 64-bit sizes. Past the
+limit of a RIFF header the file becomes RF64 in place, with the sizes written before the marker. A crash between the two
+leaves a form that `repairWavStream` recognizes. Repair sets both sizes to the whole frames that are there.
+
+**A journal is JSON Lines:** a header with everything known at the start, then one line per event, run or progress
+(`captured`, and for audio `frames`), and per change of the punch. Clocks count captured frames, not song positions, so
+nothing has to be corrected later. Readers stop at the first line that is torn or that the writer can't have written: a
+message that isn't a channel message, or a clock beyond 2^48 frames. That bound keeps the sums of placement inside 64
+bits.
+
+## Placing a take
+
+What was heard at a position arrives one round trip later (output, plug-in and input latency, fixed when recording
+starts). A take starts that much before the position its first frame came in at, and each later run too.
+
+- **Loop:** the runs are the passes. They become takes of one item, the newest heard. The loop is the one in effect
+  at the start, and changing it while recording doesn't change how the take is cut. Runs made by seeks aren't passes.
+- **Punch** cuts the items, never the file. The range at the *stop* counts. The writer notes each change in the journal,
+  so that recovery uses it too, and not whatever the transport says later.
+- **MIDI** notes are paired from their ons and offs. A note held at the end of a run ends there. Notes sent from other
+  tracks keep their route and voice, so equal pitches from two sources stay two notes.
+- **`midi_overdub`** merges into the MIDI item under the pass, as a new take. If that item's take
+  [follows the harmony](session-model.md), the notes become items of their own (`record.follow_kept`).
+
+## Recording over an item
+
+With `stack_takes` on, which is the default, a pass that starts inside an item becomes a take of that item.
+`record.set` turns it off, for as long as the engine runs; the interface keeps its preference and sets it at start. The
+choice is stored in each `record.commit`, so undo, redo and merging repeat what was done, whatever the setting is then.
+
+**The target** is the item under the first frame heard, the lowest id if several overlap. These get an item of their
+own instead, with a `record.stack_skipped` warning that names the obstacle: a pass that starts before the item, and one
+over an item that is locked, looped, or holds the other kind of material.
+
+**The item stays as long as it was.** The take reads the file at the offset that puts each frame where it was played, so
+it is silent before the pass begins. What runs past the item's end stays in the file, hidden (`record.take_beyond_item`).
+If the item is a piece of a [comp](session-model.md#151-comping), every piece gets the take, so the pieces keep the
+same takes.
+
+**The take is heard where it was recorded and nowhere else.** A pass over a whole item becomes its active take.
+Otherwise the commit runs `take.comp` for each stretch, newer passes over older ones, inside the same undo step. The
+seams it makes are crossfaded, 10 ms for a lone item. The seams it doesn't touch stay.
+
+**Edit groups** don't widen a recording. If only some tracks of a group are recorded, their takes are one ahead of the
+others', and comping the group with the new take is refused until the others have it. The commit says so
+(`record.stack_group`).
+
+**A frozen track takes no recording**, since a new item would break its print. Arming it is refused, and freezing an
+armed track too. If it happens anyway, or if the track is gone, that take is left out with a warning
+(`record.frozen_skipped`, `record.track_removed`) and stays on the disk for `project.recover`. The other tracks'
+takes are placed.
+
+`host/engine/tests/test_take_stack.cpp` holds these cases.
+
+## Committing
+
+`transport.stop` commits all takes of a recording as one undo step, `record.commit`. It is in the history with
+everything placement needs, so another branch can repeat it as long as the files are there. If any part of it is
+refused, all of it is rolled back: the project is as it was, and the recording is still on the disk.
+
+- **The hash comes later.** The step is made at once with an empty hash. A worker reads the closed file, finishes the
+  sidecar, and the hash goes into every version that names the file, without making a new one. A save meanwhile
+  writes the empty hash. If the take is undone or the project replaced, the result is dropped.
+- **An engine that stops** for any reason (a device lost, a restart, the end of the program) hands its takes over, and
+  they are committed the same way. It doesn't save the project.
+- **Journals go once a save or autosave holds the take.** Only a journal this recording created is ever deleted,
+  recognized by the file's identity and not by its path. Saving into another folder deletes the copy it made there and
+  leaves the old folder's.
+- **A project can't be saved into another folder while it records** (`project.recording`).
+
+**Errors reach the user when they happen.** The writer keeps each track's first error and wakes the main thread, which
+emits `record.error`. Warnings of a commit are in the command's reply and also go out as `record.warning`, once each,
+since a device can stop a recording that no command waits for.
+
+## Recovery
+
+`project.recoverable` lists what no take of the project names: WAV files with a sidecar or journal, and MIDI
+journals with at least one event. `project.recover` puts them back as one undo step, never as takes of an existing
+item. Autosaves and the folders of unsaved projects are the [session model's](session-model.md#53-files-on-disk).
+
+- Placement uses the last complete line of progress, not the length of the file. Frames past it stay in the file.
+- A take whose sidecar or journal doesn't read is skipped with a warning; the others come back.
+- **Recovery reads only regular files inside the project's folder.** A link out of it, a pipe or a device is refused
+  without being opened. An autosave may come from anywhere, and what it names must not make the program write there.
+
+## Media files
+
+A source names its file relative to the media folder when it is inside, and holds the SHA-256 of its bytes. Adding
+the same bytes again uses the same source. Facts about a file (rate, channels, frames) come from its header and are never
+got by decoding it.
+
+**Making files.** Commands that write audio (freeze, consolidate, export to a track, captures) use `NewMedia`. A
+worker writes, syncs and hashes the file under a temporary name, the main thread only renames it, and the edit runs. A
+job that fails, is cancelled, or comes too late leaves nothing.
+
+**Copies** go to a temporary name first, are synced, and are published without replacing: a file of the same name with
+other bytes makes the new one `-2`. The project file is written after the media it names is safe. Only then are
+originals removed. If the project can't be confirmed on the disk (`project.sync`), both copies stay.
+
+**The first save moves an unsaved project's media** out of its scratch folder. Windows can't delete a file that is open,
+so whoever reads there must let go. The hash worker, the plan's decoder and the file audition are the engine's; a reader
+outside it registers with `EngineApp::addScratchReader`. A job that is decoding can't be asked. Its file stays,
+with a warning.
+
+On Windows the directory itself can't be synced without rights we don't ask for, so a power cut can lose a rename
+there that Linux and macOS would keep.

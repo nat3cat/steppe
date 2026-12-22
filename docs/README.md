@@ -25,10 +25,12 @@ One file per part. The last column is the length to aim for, in lines.
 | [automation](specs/automation.md) | envelopes, writing with a hand on the fader, modulation | `host/engine` | 250 |
 | [launcher](specs/launcher.md) | clips, scenes, follow, capture and commit | `host/engine` | 300 |
 | [playrate](specs/playrate.md) | master playrate, stretch, warp | `host/engine` | 200 |
-| `recording` | takes, media files, journals, crash recovery of audio and MIDI | `host/engine` | 250 |
+| [recording](specs/recording.md) | takes, media files, journals, crash recovery of audio and MIDI | `host/engine` | 200 |
 | [render](specs/render.md) | offline render, settings, stems, freeze | `host/engine` | 200 |
-| `devices` | audio and MIDI devices, MIDI learn, [clock and timecode](specs/sync.md) | `host/engine`, `libs/sync` | 350 |
-| [rack](specs/rack.md) | module graph, cables, joining a channel, the stock library | `modules`, `host/engine` | 600 |
+| [devices](specs/devices.md) | audio and MIDI devices, each port's settings, MIDI learn | `host/engine` | 150 |
+| [midi](specs/midi.md) | a track's notes, sends, the effects' MIDI bus, MIDI to devices | `host/engine` | 120 |
+| [sync](specs/sync.md) | following and sending MIDI clock, MTC and LTC | `libs/sync`, `host/engine` | 150 |
+| [rack](specs/rack.md) | module graph, cables, joining a channel, the stock library | `modules`, `host/engine` | 250 |
 | [session-model](specs/session-model.md) | objects, ids, invariants, versions and branches, the project file | `host/engine/model` | 800 |
 | `project-transfer` | [collecting](specs/project-collect.md) a project and its [media](specs/project-media-collect.md) | `host/engine` | 200 |
 | [plugin-hosting](specs/plugin-hosting.md) | CLAP and VST3, scanning, editors, the bridge process | `host/clap-host` | 300 |

@@ -918,7 +918,7 @@ class Channel {
 // (offset 0). A module's
 // gridTransport() is read at the start of the rack's 32-frame grid interval,
 // offset being how far into it the block starts: computed from it, a frame's
-// position is the same however host blocks split the grid (rack.md §4.2).
+// position is the same however host blocks split the grid (rack.md#running).
 struct Transport {
     bool playing = false;
     double tempo = 120.0;  // beats per minute (120 when the host sent none)

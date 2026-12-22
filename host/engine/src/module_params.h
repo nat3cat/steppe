@@ -28,7 +28,7 @@ Result<json::Value> presetParams(const rack::ModuleType& t, const std::string& n
 inline constexpr double kPluginCableAmount = 0.5;
 // The movement of a modulation cable into the knob `key` of `module`, by
 // default an octave for a frequency and half the range for anything else
-// (rack.md §3.4). An error when it is no knob, or one cables cannot move.
+// (rack.md#in-the-project). An error when it is no knob, or one cables cannot move.
 Result<double> knobCableAmount(const rack::ModuleType& t, const std::string& module,
                                const std::string& key, std::optional<double> amount);
 

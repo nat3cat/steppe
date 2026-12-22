@@ -99,7 +99,7 @@ RackPool::NotesInput notesInput(const Session& s, const model::RackModule& m) {
     return input;
 }
 
-// Deterministic per module and project (rack.md §4.2).
+// Deterministic per module and project (rack.md#running).
 int moduleSeed(const Session& s, Id module) {
     const std::uint64_t mix =
         (s.project->seed ^ (std::uint64_t{module.n} << 20)) * 0x9E3779B97F4A7C15ULL;
@@ -269,7 +269,7 @@ void RackCompiler::addPluginCable(Id id, const model::Cable& c, int from) {
     patch_.cables.push_back(cable);
 }
 
-// A module knob's envelope (rack.md §6), positioned in prepareRack.
+// A module knob's envelope (rack.md#in-the-mixer), positioned in prepareRack.
 void RackCompiler::addEnvelope(Id id, const model::Envelope& env) {
     const auto module = modules_.find(env.target.object);
     if (module == modules_.end() || !env.active) return;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Modular racks in the render plan (ADR-0062, rack.md §6): Out modules feed
+// Modular racks in the render plan (ADR-0062, rack.md#in-the-mixer): Out modules feed
 // their channels, sends reach In modules, Notes plays a track's MIDI, knob
 // envelopes move module knobs, and the output does not depend on the block.
 #include <doctest/doctest.h>
@@ -1810,7 +1810,7 @@ TEST_CASE("racks: In sends preserve tap level and pan without Console 9 trim" *
     }
 }
 
-// The rack is not a summing stage (rack.md §2.4): a buss's send into an In
+// The rack is not a summing stage (rack.md#joining-the-mixer): a buss's send into an In
 // carries the buss's own signal, after the decode of the sum it receives and
 // before its encode to its parent, with the route's level and pan alone.
 TEST_CASE("racks: In sends from a buss carry its signal without Console 9 encoding" *

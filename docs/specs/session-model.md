@@ -33,7 +33,7 @@ Session
 ├── envelopes      en_*  automation (targets any param), automation items ai_*
 ├── groups         gr_*  track edit groups and optional VCA controls (ADR-0052)
 ├── racks          rk_*  modular racks on channels, with modules mo_* and
-│                        cables cb_* (ADR-0062, rack.md §2)
+│                        cables cb_* (ADR-0062, rack.md)
 ├── modulations    mr_*  modulation routes: a rack's Mod Out input → a
 │                        parameter, with a depth (ADR-0096, "Modulation")
 ├── scenes         sc_*  launcher columns (ADR-0097, "Scenes and clips")
@@ -647,7 +647,7 @@ codes (`fx.param_unknown`, `fx.param_ambiguous`, `fx.param_id`,
 
 | field | notes |
 |---|---|
-| `from` | `{track: id}` or `{hw_input: {channels: [..]}}` or `{midi_input: device}` or `{module: id}` (a rack's Out module: a channel's record input, or a rack send to a buss or master, ADR-0075; or Note Out with `midi`: a channel or Notes module, rack.md §5–6) |
+| `from` | `{track: id}` or `{hw_input: {channels: [..]}}` or `{midi_input: device}` or `{module: id}` (a rack's Out module: a channel's record input, or a rack send to a buss or master, ADR-0075; or Note Out with `midi`: a channel or Notes module, [rack](rack.md#host-modules)) |
 | `to` | `{midi_device: name}` for MIDI-only hardware output (ADR-0072), or `{track: id}` or `{fx: id}` (a plug-in's key, ADR-0018) or `{module: id}` (audio into In, MIDI into Notes); hardware outputs are a master's `hw_output` (§1.4, ADR-0056), and a route to `hw_channels` is refused with `route.hw_output` |
 | `tap` | `post_fader` (default), `pre_fader` (post-FX), `pre_fx` |
 | `volume` dB, `pan` % or `follow` (default: the strip's pan), `mute`, `phase_invert`, `mono` | into a buss/master: realized by the send's own C9 Channel (ADR-0019 §3) |
@@ -955,7 +955,7 @@ only on masters; routes obey ADR-0019 §4; every referenced ID exists; items'
 tracks/lanes exist; `active_take` ∈ `takes`; sources referenced by takes
 exist (or are marked missing); no route cycles (including parent sends);
 envelope targets exist (a module's knob among them); points sorted; every fx
-belongs to exactly one chain or one plugin module; racks obey rack.md §2.5
+belongs to exactly one chain or one plugin module; racks obey [rack](rack.md#in-the-project)
 (homes are channels, cables within one rack, Out modules feed channels as
 their record inputs, no cycle through a rack, the limits); modulation
 routes obey "Modulation" (a Mod Out source, an existing target, no cycle
@@ -2433,7 +2433,7 @@ those targets. Existing files still load in this build.
 ### Modular racks (schema 2.7, ADR-0062)
 
 The 2.7 change added the `racks`, `modules` and
-`cables` collections, written only when present, and a route end `module` (rack.md §2).
+`cables` collections, written only when present, and a route end `module` ([rack](rack.md#in-the-project)).
 A 2.6 file loads unchanged; an older application opening a 2.7 file keeps the
 collections as unknown sections and refuses routes with a module end.
 
@@ -2460,7 +2460,7 @@ warning at its path that names it and says why.
 
 | Field | Meaning |
 |---|---|
-| `source` | `{module, input}` (required): a Mod Out module (`com.suppleaudio.rack.mod-out`, rack.md §5) and one of its inputs, `in_1` .. `in_16`. |
+| `source` | `{module, input}` (required): a Mod Out module (`com.suppleaudio.rack.mod-out`, [rack](rack.md#host-modules)) and one of its inputs, `in_1` .. `in_16`. |
 | `target` | `{object, param}` as an envelope's target is stored (required): an `fx_*` with `param` a key, name or decimal parameter id, stored canonical ("Plug-in parameter references"); a `tr_*` with `volume`, `pan` or `width` (`width`: not on a master); an `sd_*` with `volume`, for an audio send between strips or a rack send. |
 | `depth` | The offset at a signal of 1 (required). Plug-in parameter: a fraction of its CLAP range, −1..1. Volume and send level: dB, −48..48. Pan and width: percent, −200..200. |
 | `enabled` | Default true. |

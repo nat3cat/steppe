@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The rack window's browser (docs/specs/rack.md §8): the module types to add,
+// The rack window's browser (docs/specs/gui-editors.md#racks): the module types to add,
 // host first, then stock, library and project, and the rack patches.
 #pragma once
 

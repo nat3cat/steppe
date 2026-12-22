@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // How the rack's module browser and its add list rank what they hold against the
-// words typed (docs/specs/rack.md §8).
+// words typed (docs/specs/gui-editors.md#racks).
 #pragma once
 
 #include <cstddef>

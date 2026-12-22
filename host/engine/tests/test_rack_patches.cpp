@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The factory rack patches (modules/patches, docs/specs/rack.md §7.1): each
+// The factory rack patches (modules/patches, docs/specs/rack.md#modules-as-files): each
 // is a canonical rack preset of stock modules that loads into a fresh rack
 // without a warning and, played as a user would play it, sounds without
 // going over full scale. An instrument patch hears notes from its track, an

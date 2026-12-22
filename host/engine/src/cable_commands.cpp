@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The cables of a rack (rack.md §7).
+// The cables of a rack (rack.md#editing).
 #include <optional>
 
 #include "command_helpers.h"

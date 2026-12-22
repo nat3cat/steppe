@@ -53,7 +53,7 @@ std::shared_ptr<const rack::ModuleType> pluginModuleType() {
              "Each voice's pressure while its gate is high, 0 to 1.");
         port("out_l", "Out L", Signal::Audio, true, "The plug-in's left output.");
         port("out_r", "Out R", Signal::Audio, true, "Its right output.");
-        // Hidden: cables into the plug-in's parameters ride these (rack.md §6).
+        // Hidden: cables into the plug-in's parameters ride these (rack.md#plug-ins).
         std::vector<sd::ParamModel> params;
         for (int k = 1; k <= detail::kPluginMods; ++k) {
             sd::ParamModel p;

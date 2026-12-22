@@ -23,7 +23,7 @@ struct StockModule {
 const std::vector<const StockModule*>& stockModules();
 
 // A factory rack patch (modules/patches/<file>.json): a rack preset that
-// ships with the app (docs/specs/rack.md §7.1), its text as written.
+// ships with the app (docs/specs/rack.md#modules-as-files), its text as written.
 struct FactoryPatch {
     std::string_view file;  // its file name without .json
     std::string_view text;

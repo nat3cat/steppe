@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The rack window (docs/specs/rack.md §8, gui.md §4.10): a separate,
+// The rack window (docs/specs/gui-editors.md#racks): a separate,
 // resizable utility window, as the routing matrix's. Racks are tabs along
 // its top, with "+" for a new one on the selected channel; the space below
 // shows the open rack (RackSpace); a module browser on its left lists the
@@ -193,7 +193,7 @@ class RackWindow final : private RackSpace::Host {
     void presetsSaved();
     // A Notes module's live MIDI input (`device`: None, Any or a device from
     // engine.inputs) and the track whose MIDI it plays (`source`: Home or a
-    // channel), each `module.set`, null for the default (rack.md §2.2).
+    // channel), each `module.set`, null for the default (rack.md#in-the-project).
     void notesInputMenu(model::Id module, ui::Point at);
     void notesSourceMenu(model::Id module, ui::Point at);
 

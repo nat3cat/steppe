@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The module types racks use, as commands name and describe them (rack.md §7).
+// The module types racks use, as commands name and describe them (rack.md#modules-as-files).
 #pragma once
 
 #include <memory>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Racks and their channels (rack.md §7).
+// Racks and their channels (rack.md#editing).
 #include <algorithm>
 #include <map>
 #include <optional>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Internal: modular racks in the render plan (ADR-0062, rack.md §6). A rack
+// Internal: modular racks in the render plan (ADR-0062, rack.md#in-the-mixer). A rack
 // is a node of its own: sends reach its In modules, its Out modules feed the
 // channels whose record input they are, as edges, so compensation and the
 // executors' split treat it as any strip. Its module instances live in the

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A rack preset (rack.md §7.1): a group of modules and the cables among them,
+// A rack preset (rack.md#modules-as-files): a group of modules and the cables among them,
 // saved apart from any project as canonical JSON. What belongs to a project
 // stays out: a Notes module's source track, MIDI learn, envelopes, sends and
 // the channels an Out feeds.

@@ -49,7 +49,7 @@ schema::Schema<LaunchQuantize> launchQuantizeSchema();  // bar | beat | 1/2 … 
 // none | console9 | original | sin_asin | console6 | console7 | bshifty | console_zero
 schema::Schema<ConsoleAlgorithm> consoleAlgorithmSchema();
 schema::Schema<Id> idSchema();  // "tr_3"
-// A cable end, "mo_3.out" (rack.md §2.3); merges remap the object's id in
+// A cable end, "mo_3.out" (rack.md#in-the-project); merges remap the object's id in
 // strings matching kCableEndPattern.
 inline constexpr std::string_view kCableEndPattern =
     "^(mo_[0-9]+\\.[a-z][a-z0-9_]*|fx_[0-9]+\\.([a-z][a-z0-9_]*|[0-9]+))$";

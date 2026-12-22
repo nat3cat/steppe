@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What a take linked to a rack capture says now (rack.md §7.4, ADR-0156): the fingerprints of
-// what the capture heard, the take's own output, and what plays or reads the take.
+// What a take linked to a rack capture says now (music-racks.md#linked-captures, ADR-0156): the
+// fingerprints of what the capture heard, the take's own output, and what plays or reads the take.
 #pragma once
 
 #include <optional>

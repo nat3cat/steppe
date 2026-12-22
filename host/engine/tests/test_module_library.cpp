@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The module library (ADR-0062, rack.md §7): modules written by commands or
+// The module library (ADR-0062, rack.md#modules-as-files): modules written by commands or
 // found in the folder join the catalog; an edit rebuilds the modules playing
 // it, in the running engine and in renders.
 #include <doctest/doctest.h>

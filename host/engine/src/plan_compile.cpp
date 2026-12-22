@@ -954,7 +954,7 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
         e.stripMute = source.autoMute;
         e.staticGain = sendGain(e.volumeDb, e.tap, source.volumeDb);
         const auto salt = std::rotl(source.id.n, 32) ^ ((e.route->n << 3) | 3);
-        // A send into a rack is never console encoded (rack.md §2.4).
+        // A send into a rack is never console encoded (rack.md#joining-the-mixer).
         e.encoder.init(console::seedsFor(s.project->seed, salt),
                        e.rackIn >= 0 ? model::ConsoleAlgorithm::None : p.consoleEncode);
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// rack.probe (rack.md §7): an agent's ears on a patch. An offline render of
+// rack.probe (rack.md#listening): an agent's ears on a patch. An offline render of
 // a copy of the session with a listener cabled to each port asked for; each
 // recording is described as its signal kind suggests: level and pitch for
 // audio, rate and duty for gates, the notes a pitch visits, the range and

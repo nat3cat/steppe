@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Shared pieces of the sync library (spec: docs/specs/sync.md §1):
+// Shared pieces of the sync library (spec: docs/specs/sync.md#the-promise):
 // timestamped MIDI events in a caller-owned bounded buffer, the mapping from
 // device frames to transport position that the engine implements, and the
 // observations the receivers hand to the chase tracker.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The rack window's space (docs/specs/rack.md §8): a plain background where
+// The rack window's space (docs/specs/gui-editors.md#racks): a plain background where
 // modules sit anywhere, drawn from a RackScene. Middle-drag or Space-drag
 // pans, the wheel scrolls, Ctrl+wheel zooms at the pointer (10-400 %).
 // Modules are dragged by their body, selected by a click, Ctrl+click or a

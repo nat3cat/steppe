@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Internal: the module library (ADR-0062, rack.md §3): <dir>/<name>/<name>.cpp,
+// Internal: the module library (ADR-0062, rack.md#modules-as-files): <dir>/<name>/<name>.cpp,
 // each a module type compiled into the catalog racks use. The module.write,
 // module.edit, module.check, module.get and module.fork commands work on it.
 #pragma once

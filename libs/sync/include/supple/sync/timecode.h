@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // SMPTE timecode: rates, HH:MM:SS:FF labels, frame counts and seconds
-// (spec: docs/specs/sync.md §2, ADR-0070).
+// (spec: docs/specs/sync.md#timecode, ADR-0070).
 //
 // A frame count is the number of frames since 00:00:00:00. Labels and counts
 // differ only for drop-frame 29.97, which skips labels :00 and :01 at the

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-// The rack runtime (docs/specs/rack.md §4–5): order, cables, feedback, the
+// The rack runtime (docs/specs/rack.md#running): order, cables, feedback, the
 // grid's invariance to the host's block, and the host modules.
 #include <doctest/doctest.h>
 

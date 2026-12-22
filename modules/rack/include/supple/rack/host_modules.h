@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// The host modules the rack runtime implements itself (docs/specs/rack.md
-// §5): Out (audio to the host), In (audio from it), Notes (MIDI to poly
-// pitch and gates), Transport (the timeline as clocks and phases) and Mod
-// Out (control signals to the host's parameters, ADR-0096). The
-// host binds each to its block's buffers or events before Schedule::process.
-// Plugin modules are the engine's (they need its plugin hosting).
+// The host modules the rack runtime implements itself
+// (docs/specs/rack.md#host-modules): Out (audio to the host), In (audio from it), Notes (MIDI to
+// poly pitch and gates), Transport (the timeline as clocks and phases) and Mod Out (control signals
+// to the host's parameters, ADR-0096). The host binds each to its block's buffers or events before
+// Schedule::process. Plugin modules are the engine's (they need its plugin hosting).
 #pragma once
 
 #include <array>

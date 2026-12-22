@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Effects as preset entries, shared by FX chain presets, track templates and
-// rack presets (rack.md §7): an entry is a model FxInstance with the plug-in's
+// rack presets (rack.md#modules-as-files): an entry is a model FxInstance with the plug-in's
 // name and its settings as a semantic patch or base64 state, independent of
 // session ids.
 #pragma once

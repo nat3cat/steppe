@@ -73,8 +73,8 @@ the second as its recording.
   frames.
 - The same project and arguments give the same take.
 - A job renders a snapshot. It publishes only if the rack, its automation and the timing are as they were
-  (`rack.capture_stale`), and the target is still free. Changed input notes do not stop it, since they were part of the
-  snapshot.
+  (`rack.capture_stale`), and the target is still free. Moving or renaming a module does not stop it, and neither do
+  changed input notes, since they were part of the snapshot.
 - The commit carries the notes, or the file's name and hash. Undo, redo and branch replay never render.
 
 ### Linked captures

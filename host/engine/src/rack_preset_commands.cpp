@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Rack presets, saved and factory (rack.md §7.1).
+// Rack presets, saved and factory (rack.md#modules-as-files).
 #include <algorithm>
 #include <set>
 

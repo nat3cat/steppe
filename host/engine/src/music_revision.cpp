@@ -94,7 +94,7 @@ Status checkRevision(const model::Session& song, Id fx, const std::vector<std::s
                      const std::vector<midi::Knob>& displaced) {
     const auto* effect = song.fx.find(fx);
     const auto track = model::trackOfFx(song, fx);
-    // A rack's plugin module owns its FX outside any chain (rack.md §2.2).
+    // A rack's plugin module owns its FX outside any chain (rack.md#in-the-project).
     const auto module = track ? std::nullopt : model::moduleOfFx(song, fx);
     if (!effect || (!track && !module))
         return Error("music.target", "this instrument is not on a track's main chain or in a rack",

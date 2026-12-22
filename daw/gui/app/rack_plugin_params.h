@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A plugin module's plug-in parameters as cables reach them (rack.md §6, §8):
+// A plugin module's plug-in parameters as cables reach them (rack.md#plug-ins):
 // what the rack window lists when a cable is dropped on a plugin module, and
 // the names its parameter cables show. A cable names a parameter by its
 // semantic key, its CLAP id or its name; the window makes cables by the

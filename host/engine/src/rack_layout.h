@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The automatic layout of a rack's modules (rack.md §7.2).
+// The automatic layout of a rack's modules (rack.md#editing).
 #pragma once
 
 #include <utility>

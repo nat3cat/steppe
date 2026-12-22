@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The rack window (rack.md §8) driven like a user: a patch made through the
+// The rack window (gui-editors.md#racks) driven like a user: a patch made through the
 // commands, drawn offscreen, moved, zoomed, cabled and turned through the
 // root's pointer path, with the session read back.
 #include <SDL3/SDL.h>

@@ -917,7 +917,7 @@ control is one `sync.set`; rows follow the source. Every change, an agent's
 `sync.set` included, is saved as `preferences.json`'s `sync` (1.7), which
 the app applies at start. The MIDI outputs' clock and MTC settings
 (ADR-0073) are members of the MIDI port records, which the engine keeps in
-`midi_ports.json` (engine.md, Hardware MIDI routing).
+`midi_ports.json` ([devices](devices.md#settings-of-a-port)).
 
 ### 4.14 Side panel and inspector
 
@@ -1650,8 +1650,8 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   device's own rate; for JACK, `force_graph` only when forcing.
 
 **Audio device errors** (`errorWords`, audio_device.cpp). The words key on
-the engine's error code, which carries the cause (engine.md, the codes of a
-failed start), and the audio system; the error's path only says which device.
+the engine's error code, which carries the cause
+([devices](devices.md#when-it-doesnt-start)), and the audio system; the error's path only says which device.
 No message text is compared. The audio systems are JACK (Linux, through
 PipeWire), Core Audio (macOS), WASAPI in shared mode and ASIO (Windows), and
 Dummy, which opens no device and has no rows; no ALSA and no WASAPI exclusive

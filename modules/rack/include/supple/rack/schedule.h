@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// A compiled rack (ADR-0062 §5, docs/specs/rack.md §4.2–4.4): the modules in
+// A compiled rack (ADR-0062 §5, docs/specs/rack.md#running): the modules in
 // the order they run, feedback groups that run frame by frame, the cables'
 // buffers and sums, and the cables into parameters. Built on the main
 // thread from a Patch the host compiles from its session; immutable after,

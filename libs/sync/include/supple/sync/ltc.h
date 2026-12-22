@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // SMPTE linear timecode (LTC) audio: an encoder and a decoder over libltc
-// (LGPL-3.0-or-later, ADR-0070; DAW only). Spec: docs/specs/sync.md §5.
+// (LGPL-3.0-or-later, ADR-0070; DAW only). Spec: docs/specs/sync.md#timecode.
 //
 // create() allocates everything (libltc's buffers and queue); the per-block
 // calls never allocate. An LTC frame names the frame that starts with it;

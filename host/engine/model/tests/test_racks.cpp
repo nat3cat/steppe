@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Racks, modules and cables in the session (ADR-0062, rack.md §2).
+// Racks, modules and cables in the session (ADR-0062, rack.md#in-the-project).
 #include <doctest/doctest.h>
 #include <supple/model/groups.h>
 #include <supple/model/schemas.h>

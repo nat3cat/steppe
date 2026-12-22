@@ -184,7 +184,7 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
                          .run = [this, module, at] { presetsMenu(module, at); },
                          .enabled = one});
     if (m->type == model::kNotesModule) {
-        // What it plays (rack.md §2.2): its own MIDI input, and which track's MIDI.
+        // What it plays (rack.md#in-the-project): its own MIDI input, and which track's MIDI.
         const std::string device = !m->device ? "none" : m->device->empty() ? "any" : *m->device;
         items.push_back({.label = "MIDI input…",
                          .shortcut = device,

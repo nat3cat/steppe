@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The module library's commands (ADR-0062, rack.md §7): module.write,
+// The module library's commands (ADR-0062, rack.md#modules-as-files): module.write,
 // module.edit, module.check, module.get and module.fork. A library module is
 // <moduleDir>/<name>/<name>.cpp; once it compiles, racks use it under its id
 // and modules playing it are rebuilt with the new code.

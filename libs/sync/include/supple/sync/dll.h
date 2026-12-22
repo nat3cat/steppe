@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // A second-order delay-locked loop over the arrival times of periodic events
 // (MIDI clocks, MTC quarter frames, LTC frames), used by the receivers
-// (spec: docs/specs/sync.md §1.3).
+// (spec: docs/specs/sync.md#the-tracker).
 //
 // The loop predicts the next event time t1 from a period estimate. For each
 // event at time t, with error e = t - t1:
