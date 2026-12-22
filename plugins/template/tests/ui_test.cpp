@@ -1322,7 +1322,6 @@ TEST(widgets_clip_inside_an_enclosing_clip_and_leave_it_in_place) {
     NVGcontext* vg = test::createClipRecorder(&clips);
     nvgBeginFrame(vg, 400, 400, 1.0f);
     nvgScissor(vg, 0, 0, 100, 100);
-    const Rect r{50, 50, 200, 200};
     widgets::control(vg, Theme{}, ui.control(0), ui.state(0));
     nvgBeginPath(vg);
     nvgRect(vg, 0, 0, 10, 10);
@@ -1641,6 +1640,38 @@ TEST(the_editor_draws_without_a_window_at_any_scale) {
     // Drawn again, the same picture, and the editor left as it was.
     Picture again;
     CHECK(drawOffscreen(*editor, 1.5, again) && again.rgba == picture.rgba);
+}
+
+TEST(a_long_name_leaves_the_header_controls_clear) {
+    const DefinitionPtr usual = test::plugin();
+    const auto draw = [&](const char* name, Picture& picture, std::string& why) {
+        PluginInfo info = usual->info();
+        info.name = name;
+        const DefinitionPtr named =
+            std::make_shared<Definition>(std::move(info), test::copyOfParams(), PropertyList{}, usual->presets());
+        test::plugin() = named;
+        MockHost host;
+        const bool drawn = drawOffscreen(*automaticEditor(host), 1.0, picture, &why);
+        test::plugin() = usual;
+        return drawn;
+    };
+    Picture brief, lengthy;
+    std::string why;
+    if (!draw("A", brief, why) ||
+        !draw("Wideband Mastering Compressor with Many Wonderful Warm Modes", lengthy, why)) {
+        CHECK_MSG(!std::getenv("SUPPLE_REQUIRE_OFFSCREEN"), "%s", why.c_str());
+        std::printf("    (%s: skipped)\n", why.c_str());
+        return;
+    }
+    CHECK(brief.width == lengthy.width && brief.height == lengthy.height);
+    if (brief.width != lengthy.width) return;
+    const int controls = brief.width - 24 - (test::params().bypassIndex() >= 0 ? 128 : 0) - (usual->info().presets ? 312 : 0);
+    int named = 0, covered = 0;
+    for (int y = 0; y < 44; ++y)
+        for (int x = 0; x < brief.width; ++x)
+            if (brief.rgb(x, y) != lengthy.rgb(x, y)) ++(x < controls ? named : covered);
+    CHECK(named > 0);
+    CHECK(covered == 0);
 }
 
 // Fixed colours make channel order, row order, scaling and compositing

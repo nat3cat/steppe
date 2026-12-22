@@ -204,7 +204,11 @@ class AutoEditor : public EditorBase {
             ui().toggle(params.at(static_cast<size_t>(params.bypassIndex())).id, {right - 112.0f, 16.0f, 112.0f, 28.0f});
             right -= 112.0f + 16.0f;
         }
-        if (definition().info().presets) ui().presetBar({right - 296.0f, 16.0f, 296.0f, 28.0f});
+        if (definition().info().presets) {
+            ui().presetBar({right - 296.0f, 16.0f, 296.0f, 28.0f});
+            right -= 296.0f + 16.0f;
+        }
+        nameEnd_ = right;
         for (Group& g : plan_.groups) {
             const Rect body = inner(g);
             for (Cell& c : g.cells) {
@@ -243,12 +247,18 @@ class AutoEditor : public EditorBase {
         std::string name = definition().info().name;
         for (char& ch : name) ch = (ch >= 'a' && ch <= 'z') ? static_cast<char>(ch - 'a' + 'A') : ch;
         nvgSave(vg);
-        nvgFontFace(vg, font::kDisplay);
-        nvgFontSize(vg, 25.0f);
         nvgTextLetterSpacing(vg, 2.5f);
+        float size = 25.0f;
+        const float left = kMargin + 2.0f, room = nameEnd_ - left;
+        if (widgets::textWidth(vg, name.c_str(), size, font::kDisplay) > room) {
+            nvgTextLetterSpacing(vg, 0.0f);
+            size = widgets::fitText(vg, name, size, 15.0f, room, font::kDisplay);
+        }
+        nvgFontFace(vg, font::kDisplay);
+        nvgFontSize(vg, size);
         nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
         nvgFillColor(vg, rgb(t.text));
-        nvgText(vg, kMargin + 2.0f, 27.0f, name.c_str(), nullptr);
+        nvgText(vg, left, 27.0f, name.c_str(), nullptr);
         nvgRestore(vg);
         char version[96];
         std::snprintf(version, sizeof(version), "%s  \xC2\xB7  v%s", definition().info().vendor.c_str(),
@@ -352,6 +362,7 @@ class AutoEditor : public EditorBase {
     }
 
     Plan plan_;
+    float nameEnd_ = 0.0f;  // where the header's controls begin
     std::vector<std::unique_ptr<AutoPanel>> panels_;
     AutoPanel* held_ = nullptr;   // the panel that took the press being held
     AutoPanel* hover_ = nullptr;  // the panel the pointer is over
