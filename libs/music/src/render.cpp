@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "budget.h"
-#include "buffer.h"
 #include "compiler.h"
+#include "cubic.h"
 #include "observer.h"
 
 #include <supple/base/thread.h>
@@ -78,19 +78,6 @@ struct State {
     std::uint64_t noise = 0;
 };
 
-// Cubic interpolation at arbitrary source times, including backwards
-// playback. Check before converting to an integer, even for huge signals.
-template <typename Samples>
-double cubic(const Samples& samples, double position) {
-    if (!(position >= 0 && position < static_cast<double>(samples.size()))) return 0.;
-    const auto i = static_cast<std::size_t>(position);
-    const double t = position - static_cast<double>(i);
-    const double a = i == 0 ? 0. : static_cast<double>(samples[i - 1]);
-    const double b = static_cast<double>(samples[i]);
-    const double c = i + 1 >= samples.size() ? 0. : static_cast<double>(samples[i + 1]);
-    const double d = i + 2 >= samples.size() ? 0. : static_cast<double>(samples[i + 2]);
-    return dsp::kernel::catmullRom(a, b, c, d, t);
-}
 double readMaterial(const audio::AudioData& in, double seconds, int channel) {
     const double position = seconds * in.sampleRate;
     if (!(position >= 0 && position < static_cast<double>(in.frames()))) return 0.;
@@ -604,114 +591,23 @@ Status detail::observe(const Plan& plan, std::size_t event, Observation& view,
     return Player(plan).perform<true>(event, audio, cancelled, true, nullptr, &view);
 }
 
-namespace detail {
-namespace {
-constexpr const char* kRenderExample =
-    "use buffer.render(signal, seconds [, {key='A4', velocity=1, pressure=0, offset=0, "
-    "gate=seconds}])";
-constexpr std::int64_t kRenderFrames = kMaxFrames;
-
-// The voice reachable from `root`, without leaving it in the plan: a
-// capture is data, and the score keeps the voices its events play.
-// Rendering the same signal again charges no further expansion, but its
-// lowering counts as work once the lowered nodes pass the expansion limit.
-Voice captureVoice(lua_State* L, int root) {
-    auto& b = builder(L);
-    if (const auto it = b.compiled.find(root); it != b.compiled.end())
-        return b.plan.voices[static_cast<std::size_t>(it->second)];
-    return std::move(b.lower(L, root).voice);
-}
-}  // namespace
-
-// buffer.render(signal, seconds [, options]): one note of `signal` from its
-// onset, sample for sample what the player computes for a scored note at
-// frame 0, before the end taper, gain, pan, master and effects. Returns one
-// buffer, or left and right buffers for a stereo signal, at the score's rate.
-int renderBuffer(lua_State* L) {
-    arity(L, 2, 3, kRenderExample);
-    auto& b = builder(L);
-    const double rate = b.plan.score.sampleRate;
-    const double seconds = range(L, 2, 0, 86400, "seconds must be greater than 0");
-    const auto frames = time::samplesAt(seconds, rate);
-    if (frames < 1) argumentError(L, 2, "seconds must cover at least one sample");
-    if (frames > kRenderFrames)
-        return bufferError(L, "music.limit", "a rendered buffer holds at most 12000000 frames",
-                           "render a shorter note, or render sections and join them");
-    if (!lua_isnoneornil(L, 3) && !lua_istable(L, 3))
-        argumentError(L, 3, "expected an options table, e.g. {key='C4', velocity=.8}");
-    const bool named = options(L, 3, {"key", "velocity", "pressure", "offset", "gate"},
-                               "render options are key, velocity, pressure, offset and gate");
-    const auto supplied = [&](int slot) { return named && !lua_isnoneornil(L, slot); };
-    const double semitones = supplied(3) ? tunedPitch(L, 3) : 69.;
-    const int key = static_cast<int>(std::round(semitones));
-    Event event{0, 0, key, 1, 0, 1, line(L), {}, 0, frames};
-    event.cents = (semitones - key) * 100;
-    if (supplied(4)) event.velocity = range(L, 4, 0, 1, "velocity must be 0..1");
-    if (supplied(5)) event.pressure = range(L, 5, 0, 1, "pressure must be 0..1");
-    if (supplied(6)) event.offset = range(L, 6, 0, 86400, "offset must be 0..86400 seconds");
-    std::int64_t gate = frames;
-    if (supplied(7))
-        gate = time::samplesAt(range(L, 7, 0, 86400, "gate must be 0..86400 seconds"), rate);
-    const int root = signal(L, 1);
-    const Voice voice = captureVoice(L, root);
-    if (!supplied(3) && !voice.keys.all())
-        return bufferError(L, "music.key", "this voice is mapped by key",
-                           "give the key to render, e.g. {key='C4'}");
-    if (!voice.keys.test(static_cast<std::size_t>(key)))
-        return bufferError(L, "music.key",
-                           "MIDI key " + std::to_string(key) + " is not in this voice's by_key map",
-                           "choose one of the mapped keys or give by_key a fallback");
-    if (event.offset != 0 && !voice.usesOffset)
-        return bufferError(L, "music.offset", "the voice does not use offset",
-                           "try sample(offset + t)");
-    const bool stereo = voice.nodes.back().op == Op::Stereo;
-    // Delays are checked before anything is allocated for them.
-    const auto layout = delayLayout(b.plan, voice);
-    if (!layout.empty())
-        if (auto ok = checkDelayLayout(layout); !ok)
-            return bufferError(L, ok.error().code.c_str(), ok.error().message,
-                               ok.error().hint.c_str());
-    // The player's scratch: one block per node, its state, component fields
-    // and the note's delay memory.
+std::size_t detail::noteScratchBytes(const Plan& plan, const Voice& voice) {
     std::size_t fields = 0;
     for (const auto& n : voice.nodes)
         if (n.op == Op::Component)
-            fields += b.plan.components[static_cast<std::size_t>(n.x)].init.size();
-    const double scratch =
-        static_cast<double>(voice.nodes.size()) * (sizeof(Block) + sizeof(State)) +
-        static_cast<double>(fields) * sizeof(double) +
-        (layout.empty() ? 0. : static_cast<double>(delayScratchBytes(layout, rate)));
-    const double result = (stereo ? 2. : 1.) * static_cast<double>(frames) * sizeof(double);
-    admitBuffer(L, static_cast<double>(frames) * static_cast<double>(voice.work), result + scratch);
-
-    std::shared_ptr<BufferData> left, right;
-    Status status;
-    bool exhausted = false;
-    try {
-        left = newBuffer(L, static_cast<std::size_t>(frames), rate);
-        if (stereo) right = newBuffer(L, static_cast<std::size_t>(frames), rate);
-        const Take take{event, voice.nodes, 0, gate};
-        status = Player(b.plan).capture(take, left->values.data(),
-                                        right ? right->values.data() : nullptr, b.cancelled);
-    } catch (const std::bad_alloc&) {
-        exhausted = true;
-    }
-    if (exhausted)
-        return bufferError(L, "music.memory", "out of memory while rendering a signal",
-                           "render a shorter note");
-    if (!status) {
-        const auto& e = status.error();
-        auto message = e.message;
-        if (e.loc && e.loc->line != event.line)
-            message += " (signal made on line " + std::to_string(e.loc->line) + ")";
-        return bufferError(L, e.code.c_str(), message, e.hint.c_str());
-    }
-    pushBuffer(L, std::move(left), "buffer.render");
-    if (!stereo) return 1;
-    pushBuffer(L, std::move(right), "buffer.render");
-    return 2;
+            fields += plan.components[static_cast<std::size_t>(n.x)].init.size();
+    const auto layout = delayLayout(plan, voice);
+    return voice.nodes.size() * (sizeof(Block) + sizeof(State)) + fields * sizeof(double) +
+           (layout.empty()
+                ? 0
+                : static_cast<std::size_t>(delayScratchBytes(layout, plan.score.sampleRate)));
 }
-}  // namespace detail
+
+Status detail::captureNote(const Plan& plan, const Event& event, const Voice& voice,
+                           std::int64_t gate, double* left, double* right,
+                           const std::function<bool()>& cancelled) {
+    return Player(plan).capture({event, voice.nodes, 0, gate}, left, right, cancelled);
+}
 
 Result<audio::AudioData> renderEvent(const Program& program, size_t index,
                                      const std::function<bool()>& cancelled) {

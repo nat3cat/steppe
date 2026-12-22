@@ -66,8 +66,7 @@ Error locate(const Builder& b, Error error, std::string_view text, int callLine)
 }
 
 // Check and record a declaration. Returns the index in Plan::components,
-// or -1 with b.sourceError set. Raises no Lua error, so every C++ object
-// here is destroyed before the caller unwinds.
+// or -1 with b.sourceError set.
 int admit(Builder& b, std::string_view text, int callLine) {
     if (const auto seen = b.componentTexts.find(text); seen != b.componentTexts.end())
         return seen->second;

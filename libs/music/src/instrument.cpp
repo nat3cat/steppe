@@ -6,11 +6,11 @@
 #include "delay_pool_source.h"
 #include "live.h"
 #include "observer.h"
+#include "text.h"
 
 #include <supple/base/sha256.h>
 #include <supple/product.h>
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <optional>
 #include <set>
@@ -24,31 +24,11 @@ using namespace detail;
 using std::string;
 using std::to_string;
 
-string real(double x) {
-    char buffer[64];
-    auto result = std::to_chars(buffer, buffer + sizeof buffer, x, std::chars_format::general);
-    string out(buffer, result.ptr);
-    if (out.find_first_of(".eE") == string::npos) out += ".0";
-    return out;
-}
-
 bool displayable(std::string_view label) {
     return !label.empty() && label.size() <= 63 &&
            std::none_of(label.begin(), label.end(),
                         [](unsigned char ch) { return ch < 32 || ch == 127; });
 }
-}  // namespace
-
-std::string detail::literal(std::string_view text) {
-    string out = "\"";
-    for (char ch : text) {
-        if (ch == '"' || ch == '\\') out += '\\';
-        out += ch;
-    }
-    return out + "\"";
-}
-
-namespace {
 string patchKey(const string& name, std::set<string>& taken) {
     string base;
     bool gap = false;
@@ -153,7 +133,7 @@ struct Writer {
                 return a + " * sqrt(1.0 " + (n.x < 0 ? "- " : "+ ") + "clamp(" + b +
                        ", -1.0, 1.0))";
             case Op::Number:
-                return real(n.x);
+                return realText(n.x);
             case Op::Time:
                 return "t";
             case Op::Travel: {
@@ -182,14 +162,14 @@ struct Writer {
                 params += "    Array<double, 128> map" + i + " = {";
                 for (int k = 0; k < 128; ++k) {
                     if (k) params += ", ";
-                    params += real(m.values[k]);
+                    params += realText(m.values[k]);
                 }
                 params += "};\n";
                 setup += "            const double mapped" + i + " = map" + i + "[playedKey];\n";
                 return "mapped" + i;
             }
             case Op::OneShot:
-                return "clamp((" + (n.a >= 0 ? a : real(n.x)) +
+                return "clamp((" + (n.a >= 0 ? a : realText(n.x)) +
                        " - t) / min(remaining, 0.002), 0.0, 1.0)";
             case Op::Play:  // liveVoice refuses computed buffers before this
                 return "0.0";
@@ -214,8 +194,8 @@ struct Writer {
                 auto key = patchKey(knob.name, keys);
                 out.parameters.emplace(knob.name, key);
                 params += "    Param k" + i + " = continuous(" + literal(knob.name) + ", " +
-                          real(knob.minimum) + ", " + real(knob.maximum) + ", " + real(knob.value) +
-                          ").withKey(" + literal(key) +
+                          realText(knob.minimum) + ", " + realText(knob.maximum) + ", " +
+                          realText(knob.value) + ").withKey(" + literal(key) +
                           ").polyModulated().help(\"Shape the voice with this music control.\");\n";
                 setup += "            const double knob" + i + " = k" + i + ".forVoice(v);\n";
                 return "knob" + i;
@@ -274,7 +254,7 @@ struct Writer {
                     params += "    Array<double, 128> " + table + " = {";
                     for (int j = 0; j < 2 * spectrum.count; ++j) {
                         if (j) params += ", ";
-                        params += real(spectrum.weights[j]);
+                        params += realText(spectrum.weights[j]);
                     }
                     params += "};\n";
                     return "harmonics(" + p + " * twoPi, " + w + ", " + table + ", " +
@@ -318,8 +298,8 @@ struct Writer {
                 return "exp(-t / max(1e-9, " + a + "))";
             case Op::Adsr:
                 envelope = true;
-                return "envelope(t, s.gate, " + real(n.x) + ", " + real(n.y) + ", " + real(n.z) +
-                       ", " + real(n.w) + ")";
+                return "envelope(t, s.gate, " + realText(n.x) + ", " + realText(n.y) + ", " +
+                       realText(n.z) + ", " + realText(n.w) + ")";
             case Op::Component: {
                 // Only generated names reach the script. The component's own
                 // names reach the voice ID through a digest of its canonical text.
@@ -330,8 +310,8 @@ struct Writer {
                     names.inputs.push_back("n" + to_string(from[k]));
                 for (std::size_t k = 0; k < c.fields.size(); ++k) {
                     const auto field = "c" + i + "_" + to_string(k);
-                    state += "        double " + field + " = " + real(c.init[k]) + ";\n";
-                    reset += "        s." + field + " = " + real(c.init[k]) + ";\n";
+                    state += "        double " + field + " = " + realText(c.init[k]) + ";\n";
+                    reset += "        s." + field + " = " + realText(c.init[k]) + ";\n";
                     names.state.push_back("s." + field);
                 }
                 names.prefix = "u" + i + "_";
@@ -398,7 +378,7 @@ struct Writer {
                 extra = name + " (keyboard " + to_string(i) + ")";
             return literal(extra);
         };
-        const string tail = real(std::max(.002, voice.release));
+        const string tail = realText(std::max(.002, voice.release));
         const auto& output = voice.nodes.back();
         const bool stereo = output.op == Op::Stereo;
         const string root =
@@ -406,9 +386,9 @@ struct Writer {
         const string right = stereo ? "z" : "y";
         const string suffix = " * min(1.0, remaining / 0.002) * outputGain.at(i);\n";
         string release = "s.gate + " + tail;
-        if (voice.minimum > 0) release = "max(" + real(voice.minimum) + ", " + release + ")";
+        if (voice.minimum > 0) release = "max(" + realText(voice.minimum) + ", " + release + ")";
         if (!voice.mappedShots.empty()) {
-            setup += "            double ring = " + real(voice.minimum) + ";\n";
+            setup += "            double ring = " + realText(voice.minimum) + ";\n";
             for (int index : voice.mappedShots)
                 setup += "            ring = max(ring, mapped" + to_string(index) + ");\n";
             release = "max(ring, s.gate + " + tail + ")";
@@ -442,7 +422,7 @@ struct Writer {
                             .help("Choose how key velocity shapes the sound.");
     Param articulation = continuous()dsp" +
                       label("Articulation") + R"dsp(, 0, 1, )dsp" +
-                      (keyboard.articulation == 1 ? string("1") : real(keyboard.articulation)) +
+                      (keyboard.articulation == 1 ? string("1") : realText(keyboard.articulation)) +
                       R"dsp()
                              .help("Fixed articulation when the key controls level only.");
 )dsp";
@@ -459,7 +439,7 @@ struct Writer {
                R"dsp(, 1, )dsp" + to_string(pool.voices) + ", " + voiceLimit +
                R"dsp().help("Maximum simultaneous notes.");
     Param outputGain = continuous()dsp" +
-               label("Output gain") + R"dsp(, 0, 1, )dsp" + real(keyboard.gain) + R"dsp()
+               label("Output gain") + R"dsp(, 0, 1, )dsp" + realText(keyboard.gain) + R"dsp()
                            .smoothed(10).help("Gain per voice at full key velocity.");
 
 )dsp" + (mode ? kMode : "") +

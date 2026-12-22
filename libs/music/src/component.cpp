@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "component.h"
+
 #include <supple/base/chars.h>
 #include <supple/script_scalar.h>
 #include <algorithm>
 #include <bit>
-#include <charconv>
 #include <cmath>
 #include <optional>
+#include "text.h"
 
 namespace supple::music::detail {
 namespace {
@@ -69,16 +70,6 @@ bool reserved(string_view name) {
 
 bool alpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
 bool digit(char c) { return c >= '0' && c <= '9'; }
-
-// Shortest text that reads back as the same double, always with a point or
-// exponent so Script Player sees a double literal.
-string real(double x) {
-    char buffer[64];
-    const auto r = std::to_chars(buffer, buffer + sizeof buffer, x, std::chars_format::general);
-    string out(buffer, r.ptr);
-    if (out.find_first_of(".eE") == string::npos) out += ".0";
-    return out;
-}
 
 struct Stop {};
 
@@ -349,7 +340,7 @@ class Parser {
             c_.init.push_back(value);
             current_.push_back(
                 static_cast<std::uint8_t>(Component::kStateBase + c_.fields.size() - 1));
-            grow(at, "    double " + field + " = " + real(value) + ";\n");
+            grow(at, "    double " + field + " = " + realText(value) + ";\n");
         }
         if (tok_.kind == Tok::Ident && (tok_.text == "float" || tok_.text == "int" ||
                                         tok_.text == "auto" || tok_.text == "bool"))
@@ -579,7 +570,7 @@ class Parser {
         }
         if (tok_.kind == Tok::Number) {
             Value v;
-            v.text = real(tok_.value);
+            v.text = realText(tok_.value);
             v.reg = emit(at, {Fn::Const, 0, 0, 0, tok_.value});
             advance();
             return v;
@@ -708,7 +699,7 @@ class Parser {
         --depth_;
         const auto lane = static_cast<std::uint8_t>(c_.delays.size());
         Value v;
-        v.text = "delay(" + input.text + ", " + seconds.text + ", " + real(most);
+        v.text = "delay(" + input.text + ", " + seconds.text + ", " + realText(most);
         v.need = std::max(2 + input.need, 2 + seconds.need);
         Component::Instruction in{Fn::Delay, input.reg, seconds.reg, lane, most};
         if (feedback) {
@@ -971,7 +962,7 @@ Result<std::string> Component::writeBody(const Names& names, std::string_view in
     const auto ref = [&](int reg) -> string {
         if (reg >= kTempBase) {
             const auto& in = code[static_cast<std::size_t>(reg - kTempBase)];
-            if (in.fn == Fn::Const) return real(in.value);
+            if (in.fn == Fn::Const) return realText(in.value);
             return p + std::to_string(reg - kTempBase);
         }
         if (reg == kRate) return p + "rate";
@@ -997,7 +988,7 @@ Result<std::string> Component::writeBody(const Names& names, std::string_view in
             const string x = names.delays, v = names.voice;
             const string read = p + std::to_string(i);
             line("const double " + d + " = max(min(" + ref(in.b) + " * " + p + "rate, " +
-                 real(in.value) + " * " + p + "rate), 0.0);");
+                 realText(in.value) + " * " + p + "rate), 0.0);");
             line("const double " + read + " = " + x + ".read(" + v + ", " + lane + ", isFinite(" +
                  d + ") ? " + d + " : 0.0);");
             string a = ref(in.a);
@@ -1005,7 +996,8 @@ Result<std::string> Component::writeBody(const Names& names, std::string_view in
                 // Feedback: the pushed value is in + clamp(feedback) * read.
                 a = p + "w" + std::to_string(in.c);
                 line("const double " + a + " = " + ref(in.a) + " + clamp(" + ref(in.feedback) +
-                     ", " + real(-kMaxFeedback) + ", " + real(kMaxFeedback) + ") * " + read + ";");
+                     ", " + realText(-kMaxFeedback) + ", " + realText(kMaxFeedback) + ") * " +
+                     read + ";");
             }
             line(x + ".push(" + v + ", " + lane + ", isFinite(" + a + ") ? " + a + " : 0.0);");
             continue;
@@ -1047,7 +1039,7 @@ Result<std::string> Component::writeBody(const Names& names, std::string_view in
     // value may be another field's value from before this sample (b = a).
     for (std::size_t i = 0; i < fields.size(); ++i)
         line("const double " + p + "s" + std::to_string(i) + " = " + p + "ok ? " + ref(next[i]) +
-             " : (" + real(init[i]) + ");");
+             " : (" + realText(init[i]) + ");");
     for (std::size_t i = 0; i < fields.size(); ++i) {
         const string v = p + "s" + std::to_string(i);
         line(names.state[i] + " = abs(" + v + ") < 1e-30 ? 0.0 : " + v + ";");

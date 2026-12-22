@@ -5,6 +5,7 @@ supple_add_library(music-code
     src/budget.cpp
     src/buffer.cpp
     src/buffer_math.cpp
+    src/buffer_render.cpp
     src/buffer_shape.cpp
     src/buffer_transform.cpp
     src/compile.cpp
@@ -36,27 +37,12 @@ supple_add_library(music-code
     src/words.cpp
   DEPS supple::notation supple::timeline supple::audio-file supple::core-json
   PRIVATE_DEPS supple::lua supple::lua-source supple::core-analysis supple::product-info)
-# Use the same restricted C++ functions offline and inside live scripts.
-# Embed them with LF line endings so instrument IDs travel across platforms.
-function(music_oscillator_source file name)
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/${file}.inc)
-  file(READ src/${file}.inc body)
-  string(REGEX REPLACE "^(//[^\n]*\n)+" "" body "${body}")
-  string(STRIP "${body}" body)
-  string(REPLACE "\n" "\n    " body "${body}")
-  file(CONFIGURE OUTPUT ${file}_source.h CONTENT [=[
-constexpr char k@name@[] = R"dsp(    @body@
-
-)dsp";
-]=] @ONLY NEWLINE_STYLE LF)
-endfunction()
-music_oscillator_source(formant Formant)
-music_oscillator_source(harmonics Harmonics)
-# The other per-sample kernels, embedded by the same rules but
-# with their historical spacing in generated scripts, which must not change
-# by a byte (ADR-0153): a FUNCTION follows a blank line, a BLOCK is followed
-# by one, and neither indents an empty line. STATEMENTS stay unindented, one
-# emitted line each; instrument.cpp renames their identifiers per node.
+# The per-sample kernels: the renderer compiles them, and generated scripts
+# embed the same text. A script is named by its bytes (ADR-0153), so neither
+# the line endings (LF) nor the spacing may change. A FUNCTION follows a blank
+# line and a BLOCK is followed by one. BLOCK_PADDED also indents the empty
+# lines inside. STATEMENTS stay unindented, one emitted line each;
+# instrument.cpp renames their identifiers per node.
 function(music_kernel_source file name style)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/${file}.inc)
   file(READ src/${file}.inc body)
@@ -65,7 +51,11 @@ function(music_kernel_source file name style)
   if(style STREQUAL "STATEMENTS")
     set(text "${body}\n")
   else()
-    string(REGEX REPLACE "\n([^\n])" "\n    \\1" body "${body}")
+    if(style STREQUAL "BLOCK_PADDED")
+      string(REPLACE "\n" "\n    " body "${body}")
+    else()
+      string(REGEX REPLACE "\n([^\n])" "\n    \\1" body "${body}")
+    endif()
     if(style STREQUAL "FUNCTION")
       set(text "\n    ${body}\n")
     else()
@@ -76,6 +66,8 @@ function(music_kernel_source file name style)
 constexpr char k@name@[] = R"dsp(@text@)dsp";
 ]=] @ONLY NEWLINE_STYLE LF)
 endfunction()
+music_kernel_source(formant Formant BLOCK_PADDED)
+music_kernel_source(harmonics Harmonics BLOCK_PADDED)
 music_kernel_source(edge Edge FUNCTION)
 music_kernel_source(envelope Envelope FUNCTION)
 music_kernel_source(resonate Mode BLOCK)

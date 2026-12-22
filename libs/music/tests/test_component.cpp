@@ -1325,7 +1325,7 @@ TEST_CASE("component: the written feedback delay prints step's arithmetic") {
     CHECK(p0 < r1);
     CHECK(r1 < w1);
     CHECK(w1 < p1);
-    // Three arguments print exactly as before: no feedback temporary.
+    // Three arguments need no feedback temporary.
     const auto plain = parse(wrap("return delay(in, 0.001, 0.1);"));
     Component::Names n{.inputs = {"x"}, .state = {}, .prefix = "k_", .output = "out"};
     n.delays = "delays";

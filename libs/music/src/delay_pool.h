@@ -98,8 +98,9 @@ inline std::int64_t delayScratchBytes(const std::vector<double>& seconds, double
            static_cast<std::int64_t>(seconds.size()) * std::int64_t{sizeof(DelayLane)};
 }
 
-// The shortest decimal that reads back as exactly `x`, independent of the
-// C and C++ locales; always a floating literal ("0.05", "1.0", "1e-05").
+// The shortest decimal that reads back as exactly `x`, always a floating
+// literal ("0.05", "1.0", "1e-04"). realText() would write 0.0001, and
+// installed instruments have the text below in their names.
 inline std::string delayReal(double x) {
     char buffer[64];
     const auto result = std::to_chars(buffer, buffer + sizeof buffer, x);

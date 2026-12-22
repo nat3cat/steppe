@@ -17,7 +17,6 @@
 
 #include <supple/base/result.h>
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -27,6 +26,7 @@
 #include "compiler.h"
 #include "component.h"
 #include "delay_pool.h"
+#include "text.h"
 
 namespace supple::music::detail {
 
@@ -36,16 +36,6 @@ inline constexpr double kSignalDelayDefaultMax = 0.05;
 static_assert(Component::kMaxDelaySeconds == kDelayLineSeconds,
               "a delay call's maximum and a delay stage's are one limit");
 
-// The number as the component parser's canonical text spells it: shortest
-// round trip in general format, always with a '.', 'e' or 'E'.
-inline std::string signalDelayReal(double x) {
-    char buffer[64];
-    const auto r = std::to_chars(buffer, buffer + sizeof buffer, x, std::chars_format::general);
-    std::string out(buffer, r.ptr);
-    if (out.find_first_of(".eE") == std::string::npos) out += ".0";
-    return out;
-}
-
 // The canonical text of the built-in delay with this maximum. Three inputs,
 // no fields; the output is the delayed (wet) signal only. Feedback is
 // clamped to ±Component::kMaxFeedback by the component's own delay().
@@ -53,7 +43,7 @@ inline std::string signalDelayText(double maxSeconds) {
     return "struct Delay : Processor {\n"
            "    double process(double signal, double seconds, double feedback) {\n"
            "        return delay(signal, seconds, " +
-           signalDelayReal(maxSeconds) +
+           realText(maxSeconds) +
            ", feedback);\n"
            "    }\n"
            "};\n";
@@ -76,21 +66,21 @@ inline Result<double> signalDelayMax(std::optional<double> seconds,
         const double m = *maxSeconds;
         if (!std::isfinite(m) || !(m > 0.0) || m > most)
             return Error("music.arguments",
-                         "delay's maxSeconds must be above 0 and at most " + signalDelayReal(most),
+                         "delay's maxSeconds must be above 0 and at most " + realText(most),
                          "/source", "pass the longest delay in seconds, like 0.1, up to 2");
         if (seconds && *seconds > m)
             return Error("music.arguments",
-                         "delay of " + signalDelayReal(*seconds) +
-                             " s is longer than its maxSeconds " + signalDelayReal(m),
+                         "delay of " + realText(*seconds) + " s is longer than its maxSeconds " +
+                             realText(m),
                          "/source", "raise maxSeconds to at least the delay, up to 2");
         return m;
     }
     if (seconds) {
         if (*seconds > most)
-            return Error("music.arguments",
-                         "delay of " + signalDelayReal(*seconds) + " s is longer than " +
-                             signalDelayReal(most) + " s",
-                         "/source", "keep delays at 2 s or less");
+            return Error(
+                "music.arguments",
+                "delay of " + realText(*seconds) + " s is longer than " + realText(most) + " s",
+                "/source", "keep delays at 2 s or less");
         if (*seconds > 0.0) return *seconds;
     }
     return kSignalDelayDefaultMax;

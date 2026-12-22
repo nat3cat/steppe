@@ -176,6 +176,14 @@ struct Plan {
 std::size_t renderMemory(const Plan& plan);
 std::optional<Error> renderRefusal(const Plan& plan, bool job);
 
+// One note of `voice` from frame 0, before the end taper, gain, pan, master
+// and effects. `right` is null for a mono voice.
+Status captureNote(const Plan& plan, const Event& event, const Voice& voice, std::int64_t gate,
+                   double* left, double* right, const std::function<bool()>& cancelled);
+// What the player allocates for one note: a block and a state per node,
+// component fields and delay memory.
+std::size_t noteScratchBytes(const Plan& plan, const Voice& voice);
+
 // The delay stages of a voice (delay_pool.h): every delay lane of every
 // component node, in node order and, within a node, in the component's lane
 // order. The lanes of node j start after those of the component nodes before

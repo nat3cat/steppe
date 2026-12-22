@@ -11,6 +11,7 @@
 // music.memory and catches nothing else: a catch-all would swallow Lua's
 // own errors, which are exceptions too.
 #include "buffer_binding.h"
+#include "cubic.h"
 
 #include <supple/dsp/dsp.h>
 #include <supple/dsp/kernels.h>
@@ -590,20 +591,6 @@ int toTable(lua_State* L) {
 // ---------------------------------------------------------------------------
 // Reading at fractional positions
 
-// The value b:play(position) gives at `frame` (position times the rate):
-// four-point Catmull-Rom with zeros outside [0, #b), written as render.cpp's
-// reader so data and playback agree bit for bit. Checked before converting
-// to an integer, so any finite position is safe.
-double cubicAt(const std::vector<double>& v, double frame) {
-    if (!(frame >= 0 && frame < static_cast<double>(v.size()))) return 0.;
-    const auto i = static_cast<std::size_t>(frame);
-    const double t = frame - static_cast<double>(i);
-    const double a = i == 0 ? 0. : v[i - 1];
-    const double c = i + 1 >= v.size() ? 0. : v[i + 1];
-    const double d = i + 2 >= v.size() ? 0. : v[i + 2];
-    return dsp::kernel::catmullRom(a, v[i], c, d, t);
-}
-
 // b:read(position): what b:play(position) would play, as data. Positions
 // are seconds (a number or a real buffer); the result takes their rate.
 // This is the gather for pitched grains, varispeed and scrubbing, where
@@ -617,7 +604,7 @@ int read(lua_State* L) {
     if (lua_type(L, 2) == LUA_TNUMBER) {
         const double at = number(L, 2);
         admitBuffer(L, 4, 0);
-        lua_pushnumber(L, cubicAt(d->values, at * d->rate));
+        lua_pushnumber(L, cubic(d->values, at * d->rate));
         return 1;
     }
     if (luaL_testudata(L, 2, kSignal))
@@ -629,7 +616,7 @@ int read(lua_State* L) {
     return produceBuffer(L, "read", [&] {
         auto out = make(L, p->size(), p->rate);
         for (std::size_t i = 0; i < p->size(); ++i)
-            out->values[i] = cubicAt(d->values, p->values[i] * d->rate);
+            out->values[i] = cubic(d->values, p->values[i] * d->rate);
         return out;
     });
 }

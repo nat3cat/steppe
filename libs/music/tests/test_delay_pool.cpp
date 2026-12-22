@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../src/delay_pool_source.h"
+#include "../src/text.h"
 
 namespace m = supple::music::detail;
 
@@ -340,5 +341,8 @@ TEST_CASE("delay pool: longer layouts take a buffer for each voice the instrumen
 TEST_CASE("delay pool: lengths are written so that they read back exactly") {
     CHECK(m::delayReal(1.0) == "1.0");
     CHECK(m::delayReal(1e-5) == "1e-05");
+    // Written into installed scripts, each in its own way.
+    CHECK(m::delayReal(1e-4) == "1e-04");
+    CHECK(m::realText(1e-4) == "0.0001");
     CHECK(m::delayReal(0.1 + 0.2) == "0.30000000000000004");
 }

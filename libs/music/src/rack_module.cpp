@@ -15,9 +15,11 @@
 
 #include "delay_pool_source.h"
 #include "observer.h"
+#include "text.h"
 
 namespace supple::music {
 namespace {
+using detail::literal;
 
 using detail::Component;
 using detail::ExportRecord;
@@ -29,16 +31,6 @@ constexpr std::string_view kKindNames[] = {"audio", "cv", "pitch", "gate", "unip
 
 std::string factory(PortKind kind, bool output) {
     return std::string(kKindNames[static_cast<int>(kind)]) + (output ? "Out" : "In");
-}
-
-// A C++ string literal. The texts are checked printable ASCII.
-std::string literal(std::string_view text) {
-    std::string out = "\"";
-    for (char ch : text) {
-        if (ch == '"' || ch == '\\') out += '\\';
-        out += ch;
-    }
-    return out + "\"";
 }
 
 // Labels of letters, digits and '-', two or more, joined by '.', as the

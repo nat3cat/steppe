@@ -6,6 +6,7 @@
 // and the installed script's identity, even for independent branches.
 #include "live.h"
 #include "observer.h"
+#include "text.h"
 
 #include <bit>
 #include <charconv>

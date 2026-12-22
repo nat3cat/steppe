@@ -110,7 +110,7 @@ int Builder::voice(lua_State* L, int root, bool shareable) {
         return fail(L, Error(ok.error()).at("/source").withLoc({at > 0 ? at : line(L), 1}));
     }
     // Every root keeps a voice of its own while the kept voices fit the
-    // expansion limit, exactly as before reuse. Beyond it, a root of a
+    // expansion limit. Beyond it, a root of a
     // repeated shape plays the voice of the first such root. Its noise is
     // seeded by each event, so sharing changes no sample.
     int index = -1;

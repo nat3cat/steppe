@@ -984,9 +984,8 @@ TEST_CASE("buffer: mix overlap-adds placed buffers in one pass and cuts at the e
     CHECK(music::detail::liveBufferBytes() == 0);
 }
 
-// Section 2.1 of the music-code review: 200 half-second notes in a minute
-// were refused through pad and +. Mixed, the work is the length plus the
-// frames written.
+// Placed with pad and + instead, 200 half-second notes in a minute pass the
+// limit. Mixed, the work is the length plus the frames written.
 TEST_CASE("buffer: 200 placements in a 60 second mix stay well within the work limit") {
     Rig r;
     const auto program = r.program(R"(
