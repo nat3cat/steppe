@@ -409,17 +409,19 @@ void BridgeProcess::reap() {
     // grace after the failure, so that a bridge that faulted as it was failed (50 ms of late
     // blocks is far shorter than any other deadline) finishes its record first; a hung one is not
     // kept for it longer than that. Not a wait: a later reap() kills.
-    if (failed_.load() && failSignal_.load() == kHung && child_ && child_->alive()) {
+    // Nor does a block that found an answer no bridge gives: that bridge is killed at once.
+    const int why = failed_.load() ? failSignal_.load() : 0;
+    if ((why == kHung || why == kProtocolViolation) && child_ && child_->alive()) {
         const std::int64_t failedAt = hungAt_.load(std::memory_order_acquire);
         if (failedAt != 0 && steadyNanoseconds() - failedAt < killGraceNs()) return;
         killBridge();
     }
     if (!child_ || child_->alive()) return;
-    const int why = child_->exitStatus();
+    const int status = child_->exitStatus();
     pid_ = -1;
-    announceEnd(why, false);  // the only place a bridge's end is observed
-    fail(why);
-    if (failSignal_.load() == -1) failSignal_.store(why);
+    announceEnd(status, false);  // the only place a bridge's end is observed
+    fail(status);
+    if (failSignal_.load() == -1) failSignal_.store(status);
 }
 
 bool BridgeProcess::alive() const {

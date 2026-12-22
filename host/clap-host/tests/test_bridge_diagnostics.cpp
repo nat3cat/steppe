@@ -162,6 +162,21 @@ TEST_CASE("a bridge the host kills ends as the host's, once, when it is reaped")
     CHECK(Ends::count(ordinal) == 1);
 }
 
+TEST_CASE("a bridge that broke its protocol under a block is killed when it is reaped") {
+    // The audio thread only fails it (remote_audio.cpp): the kill is the main thread's.
+    setBridgeExecutable(BRIDGE_PATH);
+    const Ends ends;
+    auto process = requireValue(createBridgeProcess());
+    const auto ordinal = process->ordinal();
+    process->fail(BridgeProcess::kProtocolViolation);
+    CHECK(process->alive());
+    process->reap();
+    awaitEnded(*process);
+    process->reap();
+    CHECK(Ends::of(ordinal).how == diagctx::BridgeHow::Host);
+    CHECK(process->failure() == "the plugin's bridge broke its protocol and was killed");
+}
+
 namespace {
 PluginInfo fixture(std::string_view id) {
     ScanOptions options;

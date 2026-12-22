@@ -63,7 +63,8 @@ void setBridgeExitWaitForTests(std::int64_t milliseconds);
 class BridgeProcess {
   public:
     static constexpr int kHung = -2;
-    static constexpr int kAbandoned = -4;  // abandon(): its user no longer wants an answer
+    static constexpr int kProtocolViolation = -3;  // an answer that no bridge gives
+    static constexpr int kAbandoned = -4;          // abandon(): its user no longer wants an answer
     static Result<std::shared_ptr<BridgeProcess>> spawn();
     ~BridgeProcess();
     // How long the bridge has to answer a request. One that has not by then is taken for hung
@@ -106,7 +107,6 @@ class BridgeProcess {
   private:
     friend struct BridgeTestAccess;
     friend class RemoteInstance;
-    static constexpr int kProtocolViolation = -3;
     BridgeProcess() = default;
     Error malformedReply();
     Status initializeNotifications();
