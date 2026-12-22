@@ -1200,11 +1200,11 @@ Expr* Sema::checkCall(CallExpr* c) {
                 c->lvalue = f->resultType.isRef;
                 c->qt.isRef = false;
                 if (fn_) fn_->calls.push_back(f);
-                if (f->name == "prepare" || f->name == "process" || f->name == "startVoice" ||
-                    f->name == "releaseVoice" || f->name == "stopVoice" || f->name == "draw" ||
-                    f->name == "editor" ||
-                    (f->name == "panel" && self_ && self_->base == PluginKind::Module) ||
-                    f->name == "pointer") {
+                static const std::set<std::string> hooks = {
+                    "prepare",   "update", "process", "startVoice", "releaseVoice",
+                    "stopVoice", "draw",   "editor",  "pointer"};
+                if (hooks.count(f->name) ||
+                    (f->name == "panel" && self_ && self_->base == PluginKind::Module)) {
                     if (self_ && self_->base != PluginKind::None && f->owner == self_)
                         error(c->loc, "script.call.hook",
                               f->name + "() is called by the runtime, not by the script",

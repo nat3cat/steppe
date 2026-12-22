@@ -8,6 +8,7 @@
 // new, exceptions...) is parsed far enough to say what to write instead.
 #include <set>
 #include <string>
+#include <utility>
 
 #include "ast.h"
 #include "builtins.h"
@@ -162,6 +163,16 @@ class Parser {
         Nest(const Nest&) = delete;
         Nest& operator=(const Nest&) = delete;
         Parser& p;
+    };
+    // Brackets inside template arguments: a '>' in them compares again.
+    struct Brackets {
+        explicit Brackets(Parser& parser)
+            : p(parser), saved(std::exchange(parser.inTemplate_, 0)) {}
+        ~Brackets() { p.inTemplate_ = saved; }
+        Brackets(const Brackets&) = delete;
+        Brackets& operator=(const Brackets&) = delete;
+        Parser& p;
+        int saved;
     };
     // Skips to the end of the current statement or declaration after an error.
     void recover() {
@@ -1362,6 +1373,7 @@ class Parser {
                     c->target = typeSpec(false);
                     expect(">");
                     expect("(");
+                    const Brackets brackets(*this);
                     c->operand = expression();
                     expect(")");
                     return c;
@@ -1372,6 +1384,7 @@ class Parser {
                     c->cast = CastKind::Functional;
                     c->target = typeSpec(false);
                     if (accept("(")) {
+                        const Brackets brackets(*this);
                         c->operand = expression();
                         expect(")");
                     } else if (atPunct("{")) {
@@ -1399,6 +1412,7 @@ class Parser {
             case Tok::Punct:
                 if (t.text == "(") {
                     advance();
+                    const Brackets brackets(*this);
                     Expr* e = expression();
                     expect(")");
                     return e;
@@ -1479,6 +1493,7 @@ class Parser {
                 break;
             deeper();
             ++links;
+            const Brackets brackets(*this);
             if (t.punct("(")) {
                 auto* c = unit_.expr<CallExpr>(advance().loc);
                 c->callee = e;
@@ -1532,6 +1547,7 @@ class Parser {
 
     InitListExpr* initList() {
         const Nest nest(*this);
+        const Brackets brackets(*this);
         auto* l = unit_.expr<InitListExpr>(cur().loc);
         expect("{");
         while (!atPunct("}") && !at(Tok::End)) {

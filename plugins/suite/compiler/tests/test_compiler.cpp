@@ -1592,6 +1592,18 @@ TEST_CASE("constants are settled once, in the scope they are written in") {
                             "Array<double, S::kB> a;")) == "");
 }
 
+TEST_CASE("wide strings and hooks called by hand are refused by name") {
+    auto plugin = [](const std::string& name, const std::string& members) {
+        return "#include <supple/script.h>\nstruct T : Effect {\n"
+               "static constexpr Info info = {.name = " +
+               name + ", .id = \"com.example.t\"};\n" + members +
+               "\nvoid update() {}\nvoid process(Block& io) {}\n};\n";
+    };
+    for (const char* name : {"L\"T\"", "u\"T\"", "U\"T\"", "u8\"T\""})
+        CHECK_MESSAGE(firstError(plugin(name, "")) == "script.lex.wide_string", name);
+    CHECK(firstError(plugin("\"T\"", "void f() { update(); }")) == "script.call.hook");
+}
+
 TEST_CASE("the frames along a chain of calls are limited together") {
     // Each function holds 60 KiB; a chain of n of them needs n times that.
     auto chain = [](int n) {

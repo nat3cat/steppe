@@ -121,7 +121,7 @@ class Lexer {
             } else if (isDigit(c) ||
                        (c == '.' && pos_ + 1 < src_.size() && isDigit(src_[pos_ + 1]))) {
                 lexNumber(t);
-            } else if (c == '"' || ((c == 'u' || c == 'U' || c == 'L') && peek(1) == '"')) {
+            } else if (c == '"') {
                 lexString(t);
             } else if (c == '\'') {
                 lexChar(t);
@@ -197,6 +197,14 @@ class Lexer {
             Token ignored;
             lexString(ignored);
             t.kind = Tok::StringLit;
+            return;
+        }
+        if ((t.text == "L" || t.text == "u" || t.text == "U" || t.text == "u8") &&
+            pos_ < src_.size() && src_[pos_] == '"') {
+            diags_.error(t.loc, "script.lex.wide_string",
+                         "wide and Unicode string literals are not in the subset",
+                         "write an ordinary string literal: \"...\" (it may hold UTF-8)");
+            lexString(t);
             return;
         }
         for (const auto& a : kAlternatives)
@@ -375,12 +383,6 @@ class Lexer {
 
     void lexString(Token& t) {
         t.kind = Tok::StringLit;
-        if (src_[pos_] != '"') {
-            diags_.error(here(), "script.lex.wide_string",
-                         "wide and Unicode string literals are not in the subset",
-                         "write an ordinary string literal: \"...\" (it may hold UTF-8)");
-            advance();
-        }
         const size_t start = pos_;
         advance();  // the opening quote
         std::string value;

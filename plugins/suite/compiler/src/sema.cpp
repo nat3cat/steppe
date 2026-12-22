@@ -2243,8 +2243,7 @@ void Sema::evaluateInfo(FieldDecl* f) {
                 info.features.push_back(c.stringValue);
             }
             if (info.features.size() > 4)
-                error(item.loc, code, "at most four " + d,
-                      "keep the main category first and three more");
+                error(item.loc, code, "at most four " + d, "keep the four that say most about it");
         } else if (d == "outputs") {
             if (v->kind != Constant::Kind::List) {
                 error(item.loc, code, ".outputs is a list of names: {\"Kick\", \"Snare\"}",
