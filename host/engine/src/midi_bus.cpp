@@ -71,8 +71,8 @@ bool beginMidiBus(Node& node, const void* self) SUPPLE_RT {
         Stage& st = node.chain[static_cast<std::size_t>(index)];
         // On the bus: it will run (a bypassed or quarantined plug-in passes the
         // bus as it passes audio). A plug-in that fails mid-block outputs nothing.
-        const bool live = !st.bypass && !st.callbackBypass && st.instance &&
-                          st.instance->processing() && (!self || st.instance->owner() == self) &&
+        const bool live = !st.bypass && st.instance && st.instance->processing() &&
+                          (!self || st.instance->owner() == self) &&
                           st.instance->processFault() == host::Instance::ProcessFault::None;
         if (!live)
             for (auto& v : st.busHeld) v.high = false;

@@ -881,11 +881,6 @@ Status prepareItemAudio(Plan& p, const Session& s) {
             if (!take || !take->source || take->source->kind != Kind::Media) continue;
             const model::MediaSource* src = s.media.find(*take->source);
             if (!src) continue;
-            std::filesystem::path path = src->path;
-            if (path.is_relative()) {
-                const auto inMedia = p.projectDir / s.project->mediaDir / path;
-                path = std::filesystem::exists(inMedia) ? inMedia : p.projectDir / path;
-            }
             // The take's playback variant (session-model §1.5): resample
             // (varispeed, the pitch follows the rate) or a pitch-preserving
             // stretch. Built and kept once per combination (engine.md §4).

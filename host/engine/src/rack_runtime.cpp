@@ -1258,8 +1258,8 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     // The module and its hosted plug-in have separate ownership handoffs.
     // While the plug-in is unavailable, keep our gate/modulation history:
     // runStage's compensated bypass has delivered none of those events.
-    if (st.callbackBypass || !st.instance || (self && st.instance->owner() != self) ||
-        !st.instance->processing() || quarantined()) {
+    if (!st.instance || (self && st.instance->owner() != self) || !st.instance->processing() ||
+        quarantined()) {
         if (quarantined()) {
             forget();
         } else {

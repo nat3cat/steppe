@@ -299,23 +299,19 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
             p.rateOrigin = handDevice - handStream;
         } else {
             const auto clockClass = start_.options_.anticipative ? 1u : 0u;
-            const auto points = previous && previous->rateEnabled
-                                    ? previous->timelines[clockClass]->points()
-                                    : std::vector<detail::RatePoint>{};
+            const auto points = previous->rateEnabled ? previous->timelines[clockClass]->points()
+                                                      : std::vector<detail::RatePoint>{};
             Timeline old(p.timelines[0]->capacity(), seed.clock.target, points);
             old.seed(seed);
-            if (previous)
-                for (const auto& edit : previous->scalarHistory)
-                    if (edit.device > seed.device) old.scalarEdits.push(edit);
-            if (previous && previous->rateEnabled)
+            for (const auto& edit : previous->scalarHistory)
+                if (edit.device > seed.device) old.scalarEdits.push(edit);
+            if (previous->rateEnabled) {
                 old.inheritControls(*previous->timelines[clockClass]);
-            if (previous && previous->rateEnabled) {
                 const auto past = seed.device - p.rateDeviceMargin - 64;
                 if (!old.copyPast(*previous->timelines[clockClass], past, seed.device)) {
-                    result = Error("playrate.history",
-                                   "the changed graph needs unavailable clock history", {},
-                                   "prepare a fresh seek at the consumed position");
-                    return result;
+                    return Error("playrate.history",
+                                 "the changed graph needs unavailable clock history", {},
+                                 "prepare a fresh seek at the consumed position");
                 }
             }
             // The old trajectory through the hand's window (configureRateTransition
@@ -328,7 +324,7 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
                 window();
                 // The legacy unity executor wraps its device coordinate;
                 // the rate executor keeps it monotonic from adoption on.
-                if (attempt == 0 && (!previous || !previous->rateEnabled)) {
+                if (attempt == 0 && !previous->rateEnabled) {
                     const auto wrapped =
                         static_cast<std::int64_t>(std::llround(old.position(handDevice)));
                     const auto offset = wrapped - handDevice;
@@ -338,8 +334,7 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
                 }
                 p.rateOrigin = handDevice - handStream;
                 result = detail::configureRateTransition(p, previous, old, handDevice);
-                spares(result && previous && previous->rateEnabled && p.rateStretch &&
-                       p.rateControlsChanged);
+                spares(result && previous->rateEnabled && p.rateStretch && p.rateControlsChanged);
                 const auto elapsed =
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
                 control().ratePreparationSeconds_ =

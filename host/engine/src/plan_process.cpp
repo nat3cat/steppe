@@ -68,8 +68,8 @@ bool stageQuarantined(const Stage& st) noexcept SUPPLE_RT {
     return st.instance && st.instance->processFault() != host::Instance::ProcessFault::None;
 }
 bool stageUnavailable(const Stage& st, const void* self) noexcept SUPPLE_RT {
-    return st.callbackBypass || !st.instance || (self && st.instance->owner() != self) ||
-           !st.instance->processing() || stageQuarantined(st);
+    return !st.instance || (self && st.instance->owner() != self) || !st.instance->processing() ||
+           stageQuarantined(st);
 }
 // What a stage hears: its pair's invalid samples (a file's, the device's, a
 // send's, an earlier stage's overflow) zeroed before its plug-in, resamplers
@@ -198,10 +198,6 @@ bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t n,
 }
 
 namespace {
-double fadeCurve(model::FadeShape shape, double curve, double t) {
-    return model::fadeGain(shape, curve, t);
-}
-
 void playSpan(Clip& c, Stereo& into, std::int64_t pos, std::int64_t from, std::int64_t to,
               std::int64_t shift, std::int64_t frames) SUPPLE_RT;
 
@@ -257,11 +253,12 @@ void playSpan(Clip& c, Stereo& into, std::int64_t pos, std::int64_t from, std::i
         }
         double fade = 1.0;
         if (c.fadeIn > 0 && k < c.fadeIn)
-            fade *= fadeCurve(c.fadeInShape, c.fadeInCurve,
-                              static_cast<double>(k) / static_cast<double>(c.fadeIn));
+            fade *= model::fadeGain(c.fadeInShape, c.fadeInCurve,
+                                    static_cast<double>(k) / static_cast<double>(c.fadeIn));
         if (c.fadeOut > 0 && k >= c.length - c.fadeOut)
-            fade *= fadeCurve(c.fadeOutShape, c.fadeOutCurve,
-                              static_cast<double>(c.length - k) / static_cast<double>(c.fadeOut));
+            fade *=
+                model::fadeGain(c.fadeOutShape, c.fadeOutCurve,
+                                static_cast<double>(c.length - k) / static_cast<double>(c.fadeOut));
         const auto i = static_cast<std::size_t>(t - pos);
         into.l[i] += static_cast<float>(static_cast<double>(l) * c.gainL * fade);
         into.r[i] += static_cast<float>(static_cast<double>(r) * c.gainR * fade);
@@ -1563,11 +1560,11 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         const double k = mapped - start;
         double g = 1.0;
         if (tc.fadeIn > 0 && k < tc.fadeIn)
-            g *= fadeCurve(tc.fadeInShape, tc.fadeInCurve,
-                           static_cast<double>(k) / static_cast<double>(tc.fadeIn));
+            g *= model::fadeGain(tc.fadeInShape, tc.fadeInCurve,
+                                 static_cast<double>(k) / static_cast<double>(tc.fadeIn));
         if (tc.fadeOut > 0 && k >= length - tc.fadeOut)
-            g *= fadeCurve(tc.fadeOutShape, tc.fadeOutCurve,
-                           static_cast<double>(length - k) / static_cast<double>(tc.fadeOut));
+            g *= model::fadeGain(tc.fadeOutShape, tc.fadeOutCurve,
+                                 static_cast<double>(length - k) / static_cast<double>(tc.fadeOut));
         if (tc.volume.active()) g *= dbToGain(tc.volume.at(t));
         if (tc.mute.active() && tc.mute.at(t) >= .5) g = 0.0;
         if (node.arrangementGain) g *= double(node.arrangementGain[i]);  // the clip launcher's

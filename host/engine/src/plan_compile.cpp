@@ -569,10 +569,6 @@ void compileEdges(Plan& p, const Session& s, const std::map<Id, std::size_t>& in
         const model::Track& sourceTrack = *s.tracks.find(*r.from.track);
         ed.pan = r.pan.resolve(sourceTrack.pan);
         ed.source = stripPan(*s.project, sourceTrack);
-        const double g = dbToGain(r.volumeDb);
-        const PanMatrix pm = panMatrix(ed.panSettings(ed.pan, 0));
-        ed.gainL = g * pm.ll;
-        ed.gainR = g * pm.rr;
         ed.mono = r.mono;
         ed.invert = r.phaseInvert;
         if (!r.channels.from.empty()) {
@@ -694,7 +690,6 @@ void compileSolo(Plan& p, const Session& s) {
 void compilePlayrate(Plan& p, const Session& s, const SyncOverrides* sync) {
     p.masterPlayrate = s.project->playrate;
     p.rateEnabled = p.masterPlayrate.rate != 1 || model::activePlayrateEnvelope(s).has_value();
-    if (sync) p.syncPlan = true;
     if (sync && sync->rate) {
         // External sync chases with the live rate, pitch preserved (ADR-0071).
         p.syncRate = true;

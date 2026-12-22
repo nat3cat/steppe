@@ -1166,21 +1166,6 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
     // cancels the render.
     watch.finish();
     if (watch.abandoned()) return renderCancelled();
-    for (const Node& n : p.nodes) {
-        std::string line = n.id.str() + " in=[";
-        for (std::size_t k = 0; k < n.in.size(); ++k) {
-            const Edge& e = p.edges[n.in[k]];
-            static constexpr const char* kTaps[] = {"post_fader", "pre_fader", "pre_fx"};
-            char g[64];
-            std::snprintf(g, sizeof g, " d%lld g%.3f/%.3f", static_cast<long long>(e.delay.length),
-                          e.gainL, e.gainR);
-            line += (k ? ", " : "") + p.nodes[e.from].id.str() + " " +
-                    kTaps[static_cast<int>(e.tap)] + g;
-        }
-        line += "] lat_in=" + std::to_string(n.latIn) + " lat_chain=" + std::to_string(n.latChain);
-        line += " timeline_shift=" + std::to_string(n.timelineShift);
-        r.graph.push_back(std::move(line));
-    }
     if (opt.freezeTail && (invalidTail || reportedTail() < 0))
         return Error("freeze.tail_limit", "the tail became infinite while rendering", "/track",
                      "disable infinite hold/feedback before freezing");

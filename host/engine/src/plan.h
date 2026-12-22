@@ -397,7 +397,6 @@ struct Edge {
     // input this feeds (-1: the node's input sum).
     int stage = -1;
     model::Tap tap = model::Tap::PostFader;
-    double gainL = 1.0, gainR = 1.0;
     double volumeDb = 0.0, pan = 0.0;
     double staticGain = 1;
     // The source strip's pan (ADR-0066): a following send uses its mode,
@@ -807,7 +806,6 @@ struct Stage {
     bool faultCleared = false, badInput = false;
     std::int64_t inputLatency = 0;  // stage input's timeline shift, also corrects output events
     bool rateLive = false;
-    bool callbackBypass = false;  // synchronous bridges never run on the device thread
     double wet = 1.0;
     // The wet level applied at the end of the last block (-1: none yet) and
     // a ramp toward the target (0 when bypassed): a bypass or wet change
@@ -1514,12 +1512,9 @@ struct Plan {
     model::Playrate masterPlayrate;
     Automation rateEnvelope;
     bool rateEnabled = false;
-    // ... with stretch converters (the pitch preserved): a launched audio
-    // clip cannot play yet (S3 step 1b), so its launch is refused.
+    // ... with stretch converters: the pitch is preserved.
     bool rateStretch = false;
-    // Compiled for external sync (ADR-0071): every node live.
-    bool syncPlan = false;
-    // ... and a chase can change the rate: the rate path on with stretch
+    // An external sync chase can change the rate (ADR-0071): the rate path on with stretch
     // converters even at 1.0, the chase scale composed into masterPlayrate.rate.
     bool syncRate = false;
     // Curves/anchors are complete before publication. Executors advance their
@@ -1566,9 +1561,6 @@ struct Plan {
     double rateSeconds(std::int64_t device, bool live = false) const SUPPLE_RT {
         return rateEnabled ? timelines[live ? 1 : 0]->absolutePosition(device) / rate
                            : startSeconds + double(device) / rate;
-    }
-    double ratePhase(std::int64_t device, bool live = false) const SUPPLE_RT {
-        return rateEnabled ? timelines[live ? 1 : 0]->phase(device) : double(device);
     }
     double rate = 48000.0;
     std::uint32_t smoothFrames = 480;  // 10 ms: ramps at plan swaps (carryMix)

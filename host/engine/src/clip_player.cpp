@@ -261,7 +261,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s) {
             const auto found = prepared && clip.activeTake
                                    ? prepared->takes.find(*clip.activeTake)
                                    : std::map<Id, PreparedSource>::const_iterator{};
-            if (take && take->source && !skipped) {
+            if (take && take->source) {
                 if (!prepared || found == prepared->takes.end() || !found->second.data) {
                     p.warnings.push_back(
                         id.str() + ": " +

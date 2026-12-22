@@ -227,16 +227,16 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   busHeld, busControllers, instance, fx, lanes, laneModRoutes,
                                   laneSlot, mods, modRoutes, modEvents, modHeard, modEpoch,
                                   modRunStart, bypass, instrument, autoBypassOnSilence, sleeping,
-                                  processed, faultCleared, badInput, inputLatency, rateLive,
-                                  callbackBypass, wet, appliedWet, rampFromWet, rampToWet,
-                                  wetRampLeft, preserveDryOnLocate, latency, dry, out, keyed,
-                                  keyChannels, key, inPin, outPin, keyPins, pinned, chanDelay,
-                                  pinBuf, auxOutPin, auxOut, auxOutPtr, auxWritten, blockEvents,
-                                  voices, pendingVoices, noteSources, noteSourceIndex, turns,
-                                  sourceIds, nextNoteId, ownNoteIds, releases, voiceDropped,
-                                  modDeferred, outStorage, outEvents, blocks, openGesture,
-                                  openGestures, pdcIgnore, parallel, group, groupEnd, before, align,
-                                  groupIn, groupOut, os, osFilters, osIn, osOut, osKey, osPad] = st;
+                                  processed, faultCleared, badInput, inputLatency, rateLive, wet,
+                                  appliedWet, rampFromWet, rampToWet, wetRampLeft,
+                                  preserveDryOnLocate, latency, dry, out, keyed, keyChannels, key,
+                                  inPin, outPin, keyPins, pinned, chanDelay, pinBuf, auxOutPin,
+                                  auxOut, auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
+                                  noteSources, noteSourceIndex, turns, sourceIds, nextNoteId,
+                                  ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
+                                  outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
+                                  group, groupEnd, before, align, groupIn, groupOut, os, osFilters,
+                                  osIn, osOut, osKey, osPad] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -283,7 +283,6 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "autoBypassOnSilence", st.autoBypassOnSilence);
     d.put(a, "inputLatency", st.inputLatency);
     d.put(a, "rateLive", st.rateLive);
-    d.put(a, "callbackBypass", st.callbackBypass);
     d.put(a, "wet", st.wet);
     d.put(a, "latency", st.latency);
     d.put(a, "dry", st.dry.length);
@@ -680,11 +679,11 @@ void dumpModEdge(Dump& d, std::string_view a, const ModEdge& e) {
 }
 
 void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
-    [[maybe_unused]] const auto& [from, to, fromId, route, stage, tap, gainL, gainR, volumeDb, pan,
-                                  staticGain, source, panCache, mono, invert, mapped, map,
-                                  autoVolume, autoPan, autoMute, vcas, stripWidth, stripPanLeft,
-                                  stripPanRight, stripPanBoost, stripVolume, stripPan, stripMute,
-                                  encode, followPan, muted, holdVolume, holdPan, holdStripVolume,
+    [[maybe_unused]] const auto& [from, to, fromId, route, stage, tap, volumeDb, pan, staticGain,
+                                  source, panCache, mono, invert, mapped, map, autoVolume, autoPan,
+                                  autoMute, vcas, stripWidth, stripPanLeft, stripPanRight,
+                                  stripPanBoost, stripVolume, stripPan, stripMute, encode,
+                                  followPan, muted, holdVolume, holdPan, holdStripVolume,
                                   holdStripPan, holdStripWidth, holdStripPanLeft, holdStripPanRight,
                                   holdStripPanBoost, encoder, fader, encoded, delay,
                                   preserveDelayOnLocate, auxLinks, auxOnly, auxTmp, rackIn, rackOut,
@@ -700,7 +699,6 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
     d.put(a, "route", e.route);
     d.put(a, "stage", e.stage);
     d.put(a, "tap", e.tap);
-    d.put(a, "gain", std::array{e.gainL, e.gainR});
     d.put(a, "volumeDb", e.volumeDb);
     d.put(a, "pan", e.pan);
     d.put(a, "staticGain", e.staticGain);
@@ -788,23 +786,23 @@ std::string dumpPlan(const Plan& p) {
     [[maybe_unused]] const auto& [sourceNotes, pool, buffers, sessionVersion, generation, nodes,
                                   mainMaster, outputs, monitoredOutputs, edges, modEdges,
                                   modOffsets, modOffsetOf, nodeIndex, consoleEncode, consoleDecode,
-                                  masterPlayrate, rateEnvelope, rateEnabled, rateStretch, syncPlan,
-                                  syncRate, timelines, previousTimelines, rateControl,
-                                  preparedRateBoundary, rateHandDevice, rateSeekSequence,
-                                  rateEpochSeekSequence, rateFromGeneration, rateFromUnity,
-                                  ratePrepared, rateOrigin, rateDeviceMargin, rateBackendLatency,
-                                  rateSourceAhead, rateSourceBehind, rateSwitchDevice,
-                                  rateSafeDevice, rateHorizon, rateCrossHorizon,
-                                  rateControlsChanged, scalarPublication, scalarHistory,
-                                  requestedScalar, rate, smoothFrames, mix, startSeconds,
-                                  outputLatency, block, timeMap, warnings, clipPlayers, follow,
-                                  gestureHolds, projectDir, preparedSources, media, instances,
-                                  graph, anyLive, heldLive, rendererNodes, liveNodes, rendererGraph,
-                                  liveGraph, rendererInstances, liveInstances, modules,
-                                  rendererModules, liveModules, rendererMeterNodes, liveMeterNodes,
-                                  meterNodes, frontier, rateOutput, frontierRings, recordTaps,
-                                  recordRings, handAt, handEpoch, handContinuable, liveCarried,
-                                  split, deviceIn, deviceInChannels, deviceRecording, hardwareMidi,
+                                  masterPlayrate, rateEnvelope, rateEnabled, rateStretch, syncRate,
+                                  timelines, previousTimelines, rateControl, preparedRateBoundary,
+                                  rateHandDevice, rateSeekSequence, rateEpochSeekSequence,
+                                  rateFromGeneration, rateFromUnity, ratePrepared, rateOrigin,
+                                  rateDeviceMargin, rateBackendLatency, rateSourceAhead,
+                                  rateSourceBehind, rateSwitchDevice, rateSafeDevice, rateHorizon,
+                                  rateCrossHorizon, rateControlsChanged, scalarPublication,
+                                  scalarHistory, requestedScalar, rate, smoothFrames, mix,
+                                  startSeconds, outputLatency, block, timeMap, warnings,
+                                  clipPlayers, follow, gestureHolds, projectDir, preparedSources,
+                                  media, instances, graph, anyLive, heldLive, rendererNodes,
+                                  liveNodes, rendererGraph, liveGraph, rendererInstances,
+                                  liveInstances, modules, rendererModules, liveModules,
+                                  rendererMeterNodes, liveMeterNodes, meterNodes, frontier,
+                                  rateOutput, frontierRings, recordTaps, recordRings, handAt,
+                                  handEpoch, handContinuable, liveCarried, split, deviceIn,
+                                  deviceInChannels, deviceRecording, hardwareMidi,
                                   midiInputsSettings, midiOutputsSettings, hardwareLead,
                                   hardwareLeadBase, deviceMidi, deviceMidiOffset, processedInputs,
                                   processErrors] = p;
@@ -831,7 +829,7 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "preservePitch", p.masterPlayrate.preservePitch);
     dumpAutomation(d, "plan rateEnvelope", p.rateEnvelope);
     d.put(a, "rateEnabled", std::array{p.rateEnabled, p.rateStretch});
-    d.put(a, "sync", std::array{p.syncPlan, p.syncRate});
+    d.put(a, "sync", p.syncRate);
     d.put(a, "timelines", std::array{p.timelines[0] != nullptr, p.timelines[1] != nullptr});
     d.put(a, "rateMargins",
           std::array{p.rateDeviceMargin, p.rateBackendLatency, p.rateSourceAhead,

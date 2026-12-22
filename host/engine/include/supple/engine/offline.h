@@ -260,11 +260,6 @@ struct OfflineResult {
     std::uint32_t outputLatency = 0;    // the compensated master latency (samples)
     std::vector<std::string> warnings;  // e.g. missing plugins rendered as pass-through
     std::vector<std::string> log;       // plugin log lines
-    // The compiled graph, one line per track in processing order:
-    // "tr_3 in=[tr_2 pre_fader d0 g0.707/0.707] lat_in=0 lat_chain=0 timeline_shift=0".
-    // lat_in is the forward arrival diagnostic; timeline_shift schedules the
-    // node input at processing position - timeline_shift (ADR-0051).
-    std::vector<std::string> graph;
     // Each plugin's read-only values (meters, readouts) as the render ended,
     // by FX id, for the plugins that have any (instanceReadouts).
     std::map<std::string, json::Value> meters;
