@@ -161,8 +161,11 @@ supple_add_library(engine
     src/performance_layout.cpp
     src/plan.cpp
     src/plan_compile.cpp
+    src/plan_events.cpp
     src/plan_prepare.cpp
     src/plan_process.cpp
+    src/plan_stage.cpp
+    src/plan_takes.cpp
     src/playback_view.cpp
     src/playrate_dsp.cpp
     src/playrate_timeline.cpp
@@ -244,7 +247,7 @@ supple_add_library(engine
   PRIVATE_DEPS supple::music-code supple::lua-source supple::diagnostics supple::image-identity supple::rack-stock supple::product-info supple::script-compiler supple::host-commands supple::audio-codecs ${CMAKE_DL_LIBS})
 
 supple_precompile(engine supple/engine/app.h)
-supple_hot_sources(src/playrate_dsp.cpp src/stretch.cpp src/plan_process.cpp)
+supple_hot_sources(src/playrate_dsp.cpp src/stretch.cpp src/plan_process.cpp src/plan_stage.cpp src/plan_events.cpp src/plan_takes.cpp)
 target_include_directories(engine SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/portaudio-19.7.0/include)
 if(APPLE)
   target_sources(engine PRIVATE src/midi_input_mac.mm)
