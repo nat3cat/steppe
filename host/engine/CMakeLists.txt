@@ -191,6 +191,9 @@ supple_add_library(engine
     src/preview_file.cpp
     src/project_collect.cpp
     src/project_commands.cpp
+    src/project_plugins_command.cpp
+    src/project_recover_commands.cpp
+    src/project_set_command.cpp
     src/project_template_commands.cpp
     src/rack_capture.cpp
     src/rack_capture_commands.cpp
