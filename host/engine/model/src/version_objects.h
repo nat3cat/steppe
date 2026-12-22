@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Objects of a session by id, whatever their kind, and the steps between versions: what
+// VersionStore's parts share.
+#pragma once
+#include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "supple/model/versions.h"
+
+namespace supple::model {
+bool sameMediaFile(const MediaSource& a, const MediaSource& b);
+
+// Coalesces two change lists (a then b) per object, like EditTxn does.
+std::vector<Change> coalesce(const std::vector<Change>& a, const std::vector<Change>& b);
+
+// The entry for `id` in whichever collection holds its kind.
+struct EntryInfo {
+    bool exists = false;
+    std::uint64_t rev = 0;
+};
+EntryInfo entryInfo(const Session& s, Id id);
+
+// The object's JSON form (null when absent), for field-level comparisons.
+json::Value objectJson(const Session& s, Id id);
+std::set<std::string> changedFields(const json::Value& a, const json::Value& b);
+std::set<std::string> changedFields(const Session& before, const Session& after, Id id);
+
+// Structural lists that a replayed command recomputes on the target (a track
+// added on each side appends to the parent's children on both): never a
+// conflict by themselves.
+bool structural(const std::string& field);
+
+// `inner`, then `outer`.
+std::map<Id, Id> compose(const std::map<Id, Id>& inner, const std::map<Id, Id>& outer);
+
+// An object of `s` as JSON, its ID fields (not names or other text) rewritten
+// through `remap`: a branch object as it reads with the target's IDs.
+json::Value withTargetIds(const Session& s, Id id, const std::map<Id, Id>& remap);
+
+// Combines each unprotected linear step into its only child, oldest first,
+// while `more()` holds. The child keeps its end snapshot and takes the
+// combined replay log, changes, created IDs and the fields both touched.
+// Roots, merges and `exact` children (leased snapshots) stay as they are.
+void squashSteps(std::map<std::uint64_t, Version>& versions,
+                 const std::set<std::uint64_t>& protectedIds,
+                 const std::function<bool(const Version&)>& exact,
+                 const std::function<bool()>& more,
+                 const std::function<void(std::uint64_t)>& dropped,
+                 const std::function<void(const Version&)>& added);
+}  // namespace supple::model

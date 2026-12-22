@@ -30,7 +30,11 @@ supple_add_library(model
     src/strips.cpp
     src/take_copy.cpp
     src/take_owner.cpp
+    src/version_objects.cpp
     src/versions.cpp
+    src/versions_budget.cpp
+    src/versions_merge.cpp
+    src/versions_saved.cpp
   DEPS supple::core-base supple::core-json supple::core-schema supple::midi supple::harmony supple::timeline supple::sync)
 supple_precompile(model supple/model/session.h)
 if(SUPPLE_BUILD_TESTS)
