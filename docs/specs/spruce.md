@@ -5,10 +5,12 @@ and no impulse responses. What every stock plug-in promises is in
 [stock plug-ins](stock-plugins.md#what-all-of-them-promise). It is built as [Larch](larch.md) is, a
 bank of decaying partials with two decays; this file says where it differs.
 
-The curves were fitted to a recorded modern grand: a key every minor third, sixteen strengths of
-strike, a spaced pair close to the strings. Only equations and compact tables are in the script
-([fitting](fitting.md)). *Hammer* and *Duplex* at 50 % and the others at 100 % are the measured
-piano.
+The curves were fitted to the Salamander Grand Piano V3, Alexander Holm's recordings of a modern
+grand, under CC BY 3.0 ([credited in
+THIRD_PARTY.md](../../THIRD_PARTY.md#recordings-the-instruments-were-fitted-to)): a key every minor
+third, sixteen strengths of strike, a spaced pair close to the strings. Only equations and compact
+tables are in the script ([fitting](fitting.md)). *Hammer* and *Duplex* at 50 % and the others at
+100 % are the measured piano.
 
 ## A voice
 

@@ -5,9 +5,11 @@ The stock electric bass: four strings, E1 to G2 open, two pickups, in one script
 [stock plug-ins](stock-plugins.md#what-all-of-them-promise).
 
 Each note is a plucked string, read by two pickups where they sit. A pickup's comb therefore follows
-every fret, and the bridge pickup's magnet gives a hard pluck its snarl. The curves were fitted to a
-sampled bass of this kind, its pickups recorded apart: finger, thumb and palm mute. Only equations
-and compact curves are in the script ([fitting](fitting.md)). 100 % of *Clank* and *Growl* is as
+every fret, and the bridge pickup's magnet gives a hard pluck its snarl. The curves were fitted to
+Airwindows' RickenbackerBass, Chris Johnson's recordings of a bass of this kind with its pickups
+apart: finger, thumb and palm mute, under MIT and CC BY 3.0 ([credited in
+THIRD_PARTY.md](../../THIRD_PARTY.md#recordings-the-instruments-were-fitted-to)). Only equations and
+compact curves are in the script ([fitting](fitting.md)). 100 % of *Clank* and *Growl* is as
 measured.
 
 ## Strings and notes

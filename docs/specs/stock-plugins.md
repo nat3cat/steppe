@@ -243,10 +243,25 @@ nothing combs against the oversampling filters. The rate inside stops at 768 kHz
 
 ### Umber: tape
 
-A tape machine modelled part by part, fitted to published figures for current tape: third harmonic
-against level, saturation at 10 and 16 kHz, hiss, print-through. Where nothing was published the
-value is a judgement, and the script says so. Changing the oxide, the amplifiers or the highs'
-stage moves the fit; `plugin.umber.response` holds its main points.
+A tape machine modelled part by part and fitted to the datasheets of two current studio tapes, RTM
+SM911 and ATR Master Tape. Their reference level, 320 nWb/m, is 0 VU: a sine at −18 dBFS RMS at
+*Drive* 0. Levels below are over it.
+
+| Target | 30 ips | 15 ips | 7.5 ips |
+|---|---|---|---|
+| third harmonic of 1 kHz at reference | 0.04 % | 0.10 % | 0.28 % |
+| 1 % third harmonic at | +10 dB | +9 dB | +6 dB |
+| 3 % third harmonic at | +13 dB | +12.5 dB | +10 dB |
+| the most a sine gets out at 10 kHz | 11.5 dB | 10.5 dB | 0.5 dB |
+| the most a sine gets out at 16 kHz | 9.0 dB | 7.5 dB | −3.5 dB, at 12.5 kHz |
+
+A-weighted noise is about −60 dB, print-through −56 dB, and a magnetized head's noise −56 dB (SM911's
+sheet). Bias past the recommended point costs the highs the sheets' ΔS10: 1.5, 3 and 6.5 dB. 3.75 ips
+is carried on from these by the wavelength. Heads and transports follow common figures: a bump near
+4 Hz for each ips, 0.03 to 0.05 % weighted wow and flutter. The amplifiers' harmonics, the scrape's
+level and crosstalk have no published figure and are judgements. Changing the oxide, the amplifiers
+or the highs' stage moves the fit; `plugin.umber.response` holds its main points, and sweeps of a
+sine find the rest.
 
 **The path**: record amplifier and equalization, oxide, highs, the moving read (wow, flutter,
 azimuth), playback amplifier, the head and playback equalization, then print-through, hiss,
@@ -254,12 +269,12 @@ dropouts, crosstalk and hum. The amplifiers, the oxide and the read run oversamp
 
 **The highs saturate by themselves.** The flux is split; the highs meet a curve of their own and are
 taken from the lows. Lifting the highs into the oxide, as a real recorder does, let a cymbal squash
-the middle with it: 8 dB more distortion between 500 Hz and 4 kHz on music. A slope limit after the
-oxide aliased.
+the middle with it: 8 dB more distortion between 500 Hz and 4 kHz on music than Ferric, a
+Jiles–Atherton model with a bias carrier. A slope limit after the oxide aliased.
 
-**The oxide's step is exact.** Hysteresis is stiff when its loop is narrow, and an explicit solver
-diverges. Each step relaxes toward the curve by the exact exponential instead, stable for any
-loop.
+**The oxide's step is exact.** The hysteresis is Jiles and Atherton's, around the two-state Langevin
+curve. It is stiff when its loop is narrow, and an explicit solver diverges. Each step relaxes toward
+the curve by the exact exponential instead, stable for any loop.
 
 - Wow and flutter are scaled to fit the read's reach, never clipped. Clipping turned deep wow into
   jerks. Low latency leaves 9 samples of reach, so it allows less.
@@ -270,7 +285,8 @@ loop.
 ### Hornbeam: amp and cabinet
 
 **No recorded data, by rule.** The cabinet is a physical model and stays one: no impulse responses,
-no convolution, no measured curves, nothing from other cabinet simulators.
+no convolution, no measured curves, nothing from other cabinet simulators. Airwindows' Cabs2 was an
+example of the kind of plug-in; none of its code or constants is used.
 
 - *Preamp.* Two to four triode stages by voice, each with its coupling, cathode and grid current,
   then the passive three-knob tone stack, solved with its source and load. The knobs lean on each
