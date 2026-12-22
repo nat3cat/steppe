@@ -1933,6 +1933,8 @@ void Ui::openPresetMenu(int i) {
     const auto& entries = library->entries();
     const int current = library->current();
     const bool user = current >= 0 && entries[static_cast<size_t>(current)].user();
+    // Rename and Delete ask first, and the host may load a state meanwhile.
+    const PresetLibrary::Entry preset = user ? entries[static_cast<size_t>(current)] : PresetLibrary::Entry{};
 
     std::vector<MenuItem> items;
     std::vector<std::function<void()>> actions;
@@ -1945,8 +1947,9 @@ void Ui::openPresetMenu(int i) {
         if (row.entry < 0) {
             add(MenuItem::header(row.text), nullptr);
         } else {
-            const int k = row.entry;
-            add(MenuItem::item(row.text, k == current), [library, k] { library->load(k); });
+            const PresetLibrary::Entry entry = library->entries()[static_cast<size_t>(row.entry)];
+            add(MenuItem::item(row.text, row.entry == current),
+                [library, entry] { library->load(library->find(entry)); });
         }
     }
     if (!items.empty()) add(MenuItem::separator(), nullptr);
@@ -1975,21 +1978,21 @@ void Ui::openPresetMenu(int i) {
                },
                i);
     });
-    add(MenuItem::item("Rename…", false, user), [this, i, library, name, current, currentName] {
+    add(MenuItem::item("Rename…", false, user), [this, i, library, name, preset, currentName] {
         prompt(name, currentName, static_cast<int>(PresetLibrary::kMaxName),
-               [this, library, current](std::string_view text) {
-                   const bool ok = library->rename(current, text);
+               [this, library, preset](std::string_view text) {
+                   const bool ok = library->rename(library->find(preset), text);
                    syncPresets(true);
                    return ok;
                },
                i);
     });
-    add(MenuItem::item("Delete…", false, user), [this, i, library, name, current, currentName] {
+    add(MenuItem::item("Delete…", false, user), [this, i, library, name, preset, currentName] {
         popup(name,
               {MenuItem::header("Delete “" + currentName + "”?"), MenuItem::item("Delete"),
                MenuItem::item("Cancel")},
-              [this, library, current](int row) {
-                  if (row == 1) library->remove(current);
+              [this, library, preset](int row) {
+                  if (row == 1) library->remove(library->find(preset));
                   syncPresets(true);
               },
               220.0f, i);

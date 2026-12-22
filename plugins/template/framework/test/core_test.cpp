@@ -1826,6 +1826,19 @@ TEST(user_presets_save_load_rename_and_delete) {
     if (test::presets().size() > 0) CHECK(!lib.rename(0, "Mine") && !lib.remove(0));
 }
 
+TEST(a_preset_is_found_again_after_the_library_changes) {
+    TempFolder folder;
+    MemoryState st;
+    PresetLibrary lib(st, folder.path);
+    CHECK(lib.save("Zulu", false) == PresetLibrary::SaveResult::Ok);
+    const PresetLibrary::Entry zulu = lib.entries()[static_cast<size_t>(lib.current())];
+    CHECK(lib.save("Alpha", false) == PresetLibrary::SaveResult::Ok);  // moves Zulu down
+    CHECK(lib.find(zulu) == lib.current() + 1);
+    CHECK(lib.remove(lib.find(zulu)));
+    CHECK(lib.find(zulu) == -1);
+    CHECK(!lib.load(lib.find(zulu)) && !lib.rename(lib.find(zulu), "Beta"));
+}
+
 TEST(comparison_slots_follow_preset_identity_through_library_changes) {
     TempFolder folder;
     MemoryState st;

@@ -179,6 +179,12 @@ std::vector<uint8_t> PresetLibrary::factoryBlob(size_t index) const {
     return blob(s);
 }
 
+int PresetLibrary::find(const Entry& entry) const {
+    for (size_t i = 0; i < entries_.size(); ++i)
+        if (entries_[i].factory == entry.factory && entries_[i].file == entry.file) return static_cast<int>(i);
+    return -1;
+}
+
 bool PresetLibrary::load(int index) {
     if (index < 0 || index >= static_cast<int>(entries_.size())) return false;
     const Entry entry = entries_[static_cast<size_t>(index)];

@@ -81,6 +81,9 @@ class PresetLibrary {
     // --- the list: factory presets in table order, then the user's by name ---
     void refresh();
     const std::vector<Entry>& entries() const { return entries_; }
+    // Where an entry taken from the list is now, or -1 once it is gone: for
+    // what the user answers later, when the list may have been read again.
+    int find(const Entry& entry) const;
     // Changes whenever entries() may have, for what is built from the list.
     uint64_t revision() const { return revision_; }
     const std::filesystem::path& userFolder() const { return folder_; }
