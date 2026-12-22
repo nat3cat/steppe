@@ -107,6 +107,14 @@ const CrashRecord* crashOf(const RunRecord& record) {
     return whole ? &crash : nullptr;
 }
 
+// What the bridge's host said of its end, nothing in another build's record.
+RunEnd endOf(const RunRecord& record) {
+    return record.header.version == kRunVersion ? record.ended : RunEnd{};
+}
+bool died(const RunEnd& end) {
+    return end.how == BridgeHow::Signal || end.how == BridgeHow::Exception;
+}
+
 // The plug-ins the run met and still knew of, by ordinal.
 std::vector<const PluginRecord*> pluginsOf(const RunRecord& record) {
     std::vector<const PluginRecord*> plugins;
@@ -329,8 +337,7 @@ std::string cleanText(std::string_view text) {
 }
 
 bool endedBadly(const RunRecord& record) {
-    return record.header.role != RunRole::Bridge || crashOf(record) ||
-           record.ended.how == BridgeHow::Signal || record.ended.how == BridgeHow::Exception;
+    return record.header.role != RunRole::Bridge || crashOf(record) || died(endOf(record));
 }
 
 json::Value reportFrom(const RunRecord& record) {
@@ -350,7 +357,8 @@ json::Value reportFrom(const RunRecord& record) {
     if (header.version == kRunVersion)
         dropped["plugins"] = static_cast<std::int64_t>(record.pluginsForgotten);
     Attribution attribution;
-    const auto status = static_cast<std::int64_t>(static_cast<std::uint32_t>(record.ended.status));
+    const RunEnd end = endOf(record);
+    const auto status = static_cast<std::int64_t>(static_cast<std::uint32_t>(end.status));
     if (crash) {
         report["kind"] = "crash";
         report["native_fatal_status"] = true;
@@ -376,7 +384,7 @@ json::Value reportFrom(const RunRecord& record) {
         count("cells", std::uint64_t{crash->entriesUnplaced} + crash->scopeOverflow);
         count("untracked", crash->pluginsUntracked);
         attribution = attribute(*crash, plugins);
-    } else if (record.ended.how == BridgeHow::Signal || record.ended.how == BridgeHow::Exception) {
+    } else if (died(end)) {
         report["native_fatal_status"] = true;
         report["code"] = status;
     }

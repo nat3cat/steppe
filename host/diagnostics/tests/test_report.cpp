@@ -225,6 +225,16 @@ TEST_CASE("a record of another build is read as far as its header") {
     CHECK(str(report, "kind") == "unexpected_exit");
     CHECK(report.find("plugins")->size() == 0);
     CHECK(mentions(report, "another build's"));
+    // What stands where this build keeps the end of a bridge says nothing of one.
+    auto bridge = run(2, RunRole::Bridge);
+    bridge->ended.how = BridgeHow::Signal;
+    bridge->ended.status = 11;
+    CHECK(endedBadly(*bridge));
+    bridge->header.version = diagctx::kRunVersion + 1;
+    CHECK_FALSE(endedBadly(*bridge));
+    const auto other = reportFrom(*bridge);
+    CHECK(other.find("code")->asInt() == 0);
+    CHECK_FALSE(other.find("native_fatal_status")->asBool());
 }
 
 TEST_CASE("a crash that was not written whole is none") {
