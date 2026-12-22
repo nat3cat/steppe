@@ -106,7 +106,7 @@ Result<json::Value> ArrangeView::runLauncher(const std::string& command, json::V
     const model::Session before = session();
     auto r = launcherCallbacks_.run(command, std::move(args));
     // Refusals reach the user with names, not ids (objectNames), and what
-    // ADR-0096 M5 adds to a copy or a move in the GUI's words.
+    // ADR-0096 adds to a copy or a move in the GUI's words.
     if (!r && launcherCallbacks_.onError)
         launcherCallbacks_.onError(
             objectNames(before, modulationRefusal(before, command, r.error())));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Automation lanes (gui.md §4.3, P5.14): how an envelope's values map to a
-// lane's height and read as text. A track's volume sits on the fader's taper
+// Automation lanes (gui.md §4.3): how an envelope's values map to a lane's
+// height and read as text. A track's volume sits on the fader's taper
 // (so the lane and the fader agree), pan is centred, mute is off/on. Plugin
 // parameter lanes take their range and curve from the plugin's description
 // (the app supplies it, see TrackLayout::pluginScales).
@@ -103,7 +103,7 @@ std::optional<ui::ModulationView> modulationBand(const model::Session& session,
                                                  const model::EnvTarget& target,
                                                  const EnvScale& scale,
                                                  const UnipolarSource& unipolar);
-// Whether a strip's control takes modulation (ADR-0096, step M2): a
+// Whether a strip's control takes modulation (ADR-0096): a
 // track's volume and pan, and a channel's or buss's width in width mode,
 // while it is not frozen. A dual pan's bars, switches and a VCA's controls
 // do not.

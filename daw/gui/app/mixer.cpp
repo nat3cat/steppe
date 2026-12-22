@@ -332,7 +332,7 @@ void Mixer::sync(std::chrono::steady_clock::time_point now) {
         edgeClock_.reset();
     }
     follow();
-    // Modulation telemetry (ADR-0096, M2): the modulated controls' live
+    // Modulation telemetry (ADR-0096): the modulated controls' live
     // values, redrawn only when they move.
     if (auto live = liveModulation_.read(dispatcher_, app_); live != live_) {
         live_ = std::move(live);

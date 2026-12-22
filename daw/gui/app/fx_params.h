@@ -37,7 +37,7 @@ class ParamPanel {
     // Builds the rows for `fx` under `parent` (a column). Returns how many
     // parameters are shown; an error is returned to display in the panel.
     Result<std::size_t> build(ui::Node& parent, model::Id fx);
-    // The modulatable sliders' live values (telemetry, ADR-0096 M2): call
+    // The modulatable sliders' live values (telemetry, ADR-0096): call
     // each pass; redraws only when they move.
     void tickLive();
     // Errors from edits (shown by the window).

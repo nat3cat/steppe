@@ -330,7 +330,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
         });
         items.push_back(std::move(menu));
     }
-    // The active take's own chain and envelopes (gap log #22).
+    // The active take's own chain and envelopes.
     if (item && item->activeTake) {
         const model::Id take = *item->activeTake;
         items.push_back(rule);

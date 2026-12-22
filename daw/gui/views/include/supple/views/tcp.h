@@ -145,7 +145,7 @@ class TcpPanel : public ui::Node {
 
   private:
     class Row;
-    class EnvRow;  // an automation lane's header (P5.14)
+    class EnvRow;  // an automation lane's header
     class OutButton;
     class SendGhost;
     class ReorderGhost;

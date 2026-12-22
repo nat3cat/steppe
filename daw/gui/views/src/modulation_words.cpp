@@ -32,7 +32,7 @@ std::optional<std::string> copying(std::string_view command) {
 }
 
 // The commands that make, change or remove a route keep their own words
-// (gui.md §2): only what M5 adds to copies, moves and joins is said here.
+// (gui.md §2): only what modulation adds to copies, moves and joins is said here.
 bool routeCommand(std::string_view command) {
     return command == "modulate" || command.starts_with("modulation.");
 }
@@ -175,7 +175,7 @@ std::optional<std::string> modulationRefusalWords(const model::Session&, std::st
                                                   const Error& e) {
     if (routeCommand(command)) return std::nullopt;
     // Only a (command, code) pair known here has words: any other keeps its
-    // caller's (a generic verb once worded a send as a take's move).
+    // caller's.
     if (e.code == "modulation.limit") {
         const auto verb = copying(command);
         if (!verb) return std::nullopt;

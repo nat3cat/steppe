@@ -770,9 +770,9 @@ void MidiEditor::refreshKeyButton() {
     const bool known = point && model::parseKey(*point);
     std::string text = point ? model::keyWords(*point) : "No key";
     // An audio clip's button sets its key (it has no degrees), with or
-    // without one. On a following take degrees count in the take's own key
-    // (midi.edit reads it, X4d); the sounding view picks the step that
-    // sounds nearest the pointer.
+    // without one. On a following take degrees count in the take's own key,
+    // which midi.edit reads; the sounding view picks the step that sounds
+    // nearest the pointer.
     keyButton_->enabled = known || state_.audio;
     if (!known && state_.degrees) {  // nothing to count degrees in
         state_.degrees = false;
@@ -891,7 +891,7 @@ void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pas
             root_.requestAnimationFrame();
         }
     }
-    // The clip-time lanes' live values (ADR-0096 M5): redrawn when the
+    // The clip-time lanes' live values (ADR-0096): redrawn when the
     // offsets or the playhead under them move, and once more as they stop.
     if (live_ && !state_.envLanes.empty()) {
         const bool moved = state_.playheadBeat != playheadBefore && !live_->empty();

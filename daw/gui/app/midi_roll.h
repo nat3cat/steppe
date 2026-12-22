@@ -81,7 +81,7 @@ struct RollEnvLane {
     views::EnvScale scale;
     double fallback = 0;  // the value without points
     std::string title;    // "Volume (take)", "Teasel · Drive (take)": the lane's one name
-    // A take FX parameter a modulation route shows (`lane`, ADR-0096 M5)
+    // A take FX parameter a modulation route shows (`lane`, ADR-0096)
     // without any envelope on it: its value and the band, no points, no
     // press but hide; `env` and `envelope` name nothing.
     bool modOnly = false;

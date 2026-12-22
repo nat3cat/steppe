@@ -471,7 +471,7 @@ LaneTitle laneTitle(const model::Envelope& env, const model::Session& session,
         if (!take) return title;
         // Another item on the track with the same effect's same parameter
         // would give its lane this title too: each says its item. Another
-        // take of the same item (a copy, ADR-0096 M5 copies its envelopes)
+        // take of the same item (a copy, ADR-0096 copies its envelopes)
         // would too: each says its own take.
         const model::Item* item = takeItemOf(session, env.target.object);
         const auto own = model::takeFxOwner(session, env.target.object);

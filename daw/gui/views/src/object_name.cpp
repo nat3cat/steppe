@@ -186,7 +186,7 @@ std::string objectName(const model::Session& s, model::Id id) {
                                      : !fx->plugin.name.empty() ? fx->plugin.name
                                      : fx->plugin.id.empty()    ? std::string("a plug-in")
                                                                 : fx->plugin.id;
-            // A take's plug-in (ADR-0096 M5) by its owner, so a copy's
+            // A take's plug-in (ADR-0096) by its owner, so a copy's
             // reads apart from the original's: "Filter on Bass's item at
             // bar 9", "Filter on Take 2 of Riff" where it has several takes.
             const auto owner = model::takeFxOwner(s, id);

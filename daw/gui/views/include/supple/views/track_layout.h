@@ -25,7 +25,7 @@ namespace supple::views {
 // A visible row: a track and its indentation under the first root (the
 // masters' children are at depth 0). An automation lane is a row too: it
 // carries its track (and type/depth) plus the parameter it shows, and that
-// parameter's envelope when it has one (P5.14). A lane is keyed by its target,
+// parameter's envelope when it has one. A lane is keyed by its target,
 // not by an envelope, so a parameter can have a lane without automation (a
 // modulated one); whether a row is a lane is lane(), never `env`.
 struct TrackRow {
@@ -138,7 +138,7 @@ class TrackLayout {
     void clearTakesExpanded();
     float heightOf(std::size_t row) const { return rowHeights_[row]; }
     float yOf(std::size_t row) const { return yOffsets_[row]; }  // content space
-    std::optional<std::size_t> rowAt(float y) const;               // content space
+    std::optional<std::size_t> rowAt(float y) const;             // content space
     float contentHeight() const { return contentHeight_; }
     // A plugin parameter envelope's scale (the app reads fx.describe); empty
     // or nullopt: plugin lanes are not shown.
@@ -149,7 +149,7 @@ class TrackLayout {
     // A modulation route's signal range (the app reads the rack catalog);
     // empty: every source -1..1. The lanes' bands read it.
     UnipolarSource unipolarSource;
-    // Modulation telemetry (ADR-0096, M2): each bound route's target's live
+    // Modulation telemetry (ADR-0096): each bound route's target's live
     // offset (EngineApp::modulationOffsets), given each pass through
     // ArrangeView::setModulationOffsets; empty while nothing plays.
     std::map<model::Id, double> liveOffsets;

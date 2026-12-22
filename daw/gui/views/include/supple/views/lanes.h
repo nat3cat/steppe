@@ -68,11 +68,10 @@ class Lanes : public ui::Node {
     ui::Rect itemRect(std::size_t row, const model::Item& item) const;
     // An automation lane's value area inside its row (gestures map y with it).
     static ui::Rect envArea(const ui::Rect& row);
-    // Where a take's envelopes (gap log #22) are drawn over its item: under its label.
+    // Where a take's envelopes are drawn over its item: under its label.
     static ui::Rect takeEnvArea(const ui::Rect& item);
-    // An automation lane's items (gap log #28): the header band that moves
-    // one, and the screen value of an item point (values scale about the
-    // item's baseline).
+    // An automation lane's items: the header band that moves one, and the
+    // screen value of an item point (values scale about the item's baseline).
     static constexpr float kAutoHeader = 10;
     static double autoItemValue(const model::AutomationItem& ai, double value) {
         return ai.baseline + ai.amplitude * (value - ai.baseline);

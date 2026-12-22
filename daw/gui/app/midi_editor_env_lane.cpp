@@ -58,7 +58,7 @@ void EnvLane::paint(ui::Canvas& c) {
     c.fillRect({a.x, yOf(l->scale.reference()), a.w, 1}, t.color("rule").withAlpha(0.5f));
     const ui::Color ink = t.color("accent").withAlpha(env.active || l->modOnly ? 1.0f : 0.4f);
     const float end = g.xOf(s_.itemLength);
-    // Modulation (ADR-0096 M5): the band the enabled routes can add around
+    // Modulation (ADR-0096): the band the enabled routes can add around
     // the base, faint signal-cv under the curve, and the live value at
     // the playhead, as on the timeline's lanes (gui.md §4.3).
     auto baseAt = [&](float x) {

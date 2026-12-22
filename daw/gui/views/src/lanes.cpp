@@ -65,7 +65,7 @@ class LaneLabels : public ui::Node {
         // one, gathered once: each item then finds its own without a scan.
         takeEnvelopes_.clear();
         // What this paint draws (also when the GL layers failed and
-        // paintGl's reset never runs; round 165 F5).
+        // paintGl's reset never runs).
         lanes_.stats_.labels.clear();
         for (const auto& e : s.envelopes)
             if (e.value->visible && e.value->target.object.kind == model::Kind::Take)
@@ -213,9 +213,9 @@ class LaneLabels : public ui::Node {
     }
 
   private:
-    // The active take's visible envelopes over the item (gap log #22): the
-    // curve as the engine plays it, its points; volume, pan and mute each in
-    // a colour of their own.
+    // The active take's visible envelopes over the item: the curve as the
+    // engine plays it, and its points; volume, pan and mute each in a colour of
+    // their own.
     void paintTakeEnvelopes(ui::Canvas& c, std::size_t row, const model::Item& item) {
         const ui::Theme& t = c.theme();
         const model::Session& s = lanes_.layout_.session();
@@ -519,7 +519,7 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
                         bottom = y(modulatedValue(*scale, base, band->low));
             c.fillRect({x, top, std::min(3.0f, bx1 - x), std::max(1.0f, bottom - top)}, cv);
         }
-        // The live value (telemetry, M2) at the playhead: bright, from the
+        // The live value (telemetry) at the playhead: bright, from the
         // base to a dot, as on a modulated control.
         const auto live = liveOffset(s, *lane.target, layout_.liveOffsets);
         const float px = xAt(livePlayhead);

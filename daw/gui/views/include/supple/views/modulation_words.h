@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The GUI's own words for what ADR-0096 M5 adds to the commands that copy,
+// The GUI's own words for what ADR-0096 adds to the commands that copy,
 // move or join takes (gui.md §2, "Modulation words"): the refusals
 // modulation.limit, modulation.cycle and item.heal_fx, and the warnings
 // modulation.not_copied and modulation.removed. Each is keyed on the
@@ -24,8 +24,8 @@
 
 namespace supple::views {
 
-// The words for `e`, refused by `command`, when its code is one of M5's
-// copy, move or join refusals; nullopt for any other code (its caller keeps
+// The words for `e`, refused by `command`, when its code is a
+// refusal of a copy, move or join; nullopt for any other code (its caller keeps
 // its own words). `s` is the session the command ran on.
 std::optional<std::string> modulationRefusalWords(const model::Session& s, std::string_view command,
                                                   const Error& e);

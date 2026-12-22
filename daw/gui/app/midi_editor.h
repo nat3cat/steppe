@@ -93,7 +93,7 @@ class MidiEditor {
     // The peak service an audio clip's waveform reads (the app's); none: no
     // waveform is drawn. peaksReady() repaints it when a pyramid arrives.
     void setPeaks(peaks::PeakService* peaks) { peaks_ = peaks; }
-    // Modulation on the clip-time lanes (ADR-0096 M5, gui.md §4.7): which
+    // Modulation on the clip-time lanes (ADR-0096, gui.md §4.7): which
     // sources are 0..1, for the band, and the engine's live offsets (the
     // arrange's, each pass), for the live dot. Unset: every source counts
     // as -1..1 and no live value is drawn.
