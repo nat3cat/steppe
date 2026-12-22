@@ -77,7 +77,7 @@ struct Studio : OffscreenWindow, TestEngine {
         panel = std::make_unique<FloatingPanel>(*platform, *window, *root, SUPPLE_GUI_FONTS_DIR,
                                                 "Music code", small ? 820 : 1040, small ? 480 : 680,
                                                 820, 480);
-        music = std::make_unique<MusicEditor>(*panel, *actions, *dispatcher, *app, selection);
+        music = std::make_unique<MusicEditor>(*panel, *actions, selection);
         music->range = [] { return std::pair{8., 4.}; };
     }
     ~Studio() {

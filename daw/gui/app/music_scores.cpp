@@ -55,7 +55,7 @@ MusicScores::MusicScores(MusicEditor& editor) : MusicSheet(editor) {
         [this](const Value& value) -> Status {
             auto id = value.isString() ? Id::parse(value.asString()) : std::nullopt;
             if (!id && !value.isString() && !editor_.selection_.items().empty())
-                id = Id::parse(*editor_.selection_.items().begin());
+                id = *editor_.selection_.items().begin();
             const auto& song = editor_.app_.head();
             const auto* item = id ? song.items.find(*id) : nullptr;
             if (!item)
@@ -249,7 +249,7 @@ void MusicScores::read(bool keepSelection) {
     std::string functions, source;
     bool found = false;
     for (;;) {
-        auto result = editor_.bus_.execute({"music.list", args, kOrigin});
+        auto result = editor_.commands_.tryRun("music.list", args, kOrigin);
         if (!result) {
             message_ = result.error().message;
             rows_.clear();
@@ -711,7 +711,7 @@ void MusicScores::reloadDraft(bool before) {
 
 void MusicScores::undo() {
     if (!written_ || !current()) return;
-    auto back = editor_.bus_.execute({"history.undo", Value::object(), kOrigin});
+    auto back = editor_.commands_.tryRun("history.undo", Value::object(), kOrigin);
     if (!back) {
         message_ = back.error().message;
         return display();

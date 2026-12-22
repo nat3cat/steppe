@@ -47,8 +47,7 @@ class MusicTransfer;
 // active-take change never silently retargets a draft, even if ids are reused.
 class MusicEditor {
   public:
-    MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& bus,
-                engine::EngineApp& app, const views::Selection& selection);
+    MusicEditor(FloatingPanel& panel, AppActions& actions, const views::Selection& selection);
     ~MusicEditor();
     Status open(const std::string& item, std::optional<double> at = {});
     Status fromInstrument(model::Id fx);
@@ -275,7 +274,7 @@ class MusicEditor {
 
     FloatingPanel& panel_;
     AppActions& actions_;
-    cmd::Dispatcher& bus_;
+    UiCommands& commands_;
     engine::EngineApp& app_;
     const views::Selection& selection_;
     std::unique_ptr<MusicScores> scores_;

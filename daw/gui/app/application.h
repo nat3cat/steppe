@@ -141,7 +141,7 @@ class Application {
     }
     AppActions actions;
     RackWindow racks{rackPanel, actions};
-    MusicEditor music{musicPanel, actions, dispatcher, *app, selection};
+    MusicEditor music{musicPanel, actions, selection};
     Chrome chrome;
     PluginWindows editors;
     MidiEditor midi{root, actions};

@@ -25,9 +25,9 @@ class LibraryWindow final : public ui::Node {
     std::function<void(std::string)> onInsert;
     std::function<void()> onSave, onInstrument;
 
-    LibraryWindow(cmd::Dispatcher& bus, ui::Root& parent, bool fixed, const std::string& length,
+    LibraryWindow(UiCommands& commands, ui::Root& parent, bool fixed, const std::string& length,
                   bool canSave, const std::string& current, bool instrument)
-        : Node("music.shelf"), bus_(bus), root_(parent) {
+        : Node("music.shelf"), commands_(commands), root_(parent) {
         layout.dir = Dir::Column;
         layout.width = SizeRule::fixed(958);
         layout.height = SizeRule::fixed(584);
@@ -152,7 +152,7 @@ class LibraryWindow final : public ui::Node {
     void readPage(const std::string& preselect = {}) {
         auto args = Value::object({{"search", search_->text()}, {"limit", 24}});
         if (!pages_.empty()) args["after"] = pages_.back();
-        auto page = bus_.execute({"music.library.list", std::move(args), kOrigin});
+        auto page = commands_.tryRun("music.library.list", std::move(args), kOrigin);
         after_.clear();
         names_.clear();
         skipped_.clear();
@@ -225,8 +225,8 @@ class LibraryWindow final : public ui::Node {
         enable(*insert_, !selected_.isNull() && selected_["has_functions"].asBool());
     }
     Result<Value> get(const std::string& name, const char* part) {
-        return bus_.execute(
-            {"music.library.get", Value::object({{"name", name}, {"part", part}}), kOrigin});
+        return commands_.tryRun("music.library.get",
+                                Value::object({{"name", name}, {"part", part}}), kOrigin);
     }
     void open() {
         if (selected_.isNull()) return;
@@ -247,7 +247,7 @@ class LibraryWindow final : public ui::Node {
         callback(str(*prefix, "source"));
     }
 
-    cmd::Dispatcher& bus_;
+    UiCommands& commands_;
     ui::Root& root_;
     ui::TextField* search_ = nullptr;
     ui::List* list_ = nullptr;
@@ -265,7 +265,7 @@ class LibraryWindow final : public ui::Node {
 void MusicEditor::library() {
     if (publishing()) return;
     auto& root = panel_.root();
-    auto page = std::make_unique<LibraryWindow>(bus_, root, draft_.pinned(), draft_.length,
+    auto page = std::make_unique<LibraryWindow>(commands_, root, draft_.pinned(), draft_.length,
                                                 !draft_.source.empty(), file_->name,
                                                 !draft_.env && !conflict_ && !!chooseInstrument);
     page->onInstrument = [this] { chooseVoiceFile(VoiceDialog::Open); };
@@ -370,7 +370,7 @@ void MusicEditor::saveProgram() {
                                    {"controls", Value::object()}});
         for (const auto& [key, value] : draft_.values) args["controls"][key] = value;
         if (!file_->hash.empty() && name.text() == file_->name) args["expect_hash"] = file_->hash;
-        auto saved = bus_.execute({"music.library.save", std::move(args), kOrigin});
+        auto saved = commands_.tryRun("music.library.save", std::move(args), kOrigin);
         if (!saved) {
             const auto& error = saved.error();
             if (error.code == "music.library.changed")

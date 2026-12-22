@@ -22,26 +22,26 @@ namespace {
 using namespace music_ui;
 
 // Every music job is a UI-origin command run in job mode.
-auto execute(cmd::Dispatcher& bus) {
-    return [&bus](std::string command, json::Value args) {
-        return bus.execute({std::move(command), std::move(args), kOrigin});
+auto execute(UiCommands& commands) {
+    return [&commands](std::string command, json::Value args) {
+        return commands.tryRun(command, std::move(args), kOrigin);
     };
 }
 }  // namespace
 
-MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& bus,
-                         engine::EngineApp& app, const views::Selection& selection)
+MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions,
+                         const views::Selection& selection)
     : panel_(panel),
       actions_(actions),
-      bus_(bus),
-      app_(app),
+      commands_(actions.commands()),
+      app_(commands_.app()),
       selection_(selection),
       scores_(std::make_unique<MusicScores>(*this)),
       transfer_(std::make_unique<MusicTransfer>(*this)),
-      jobs_(bus.jobs(), execute(bus), [this] { return revision_; },
-            {[&app] { return app.audition().reserve(); },
-             [&app](std::uint64_t ticket) { return app.audition().current(ticket); }}),
-      trace_(bus.jobs(), execute(bus)) {
+      jobs_(commands_.dispatcher().jobs(), execute(commands_), [this] { return revision_; },
+            {[this] { return app_.audition().reserve(); },
+             [this](std::uint64_t ticket) { return app_.audition().current(ticket); }}),
+      trace_(commands_.dispatcher().jobs(), execute(commands_)) {
     actions.addUi("ui.music.new", "Item: new music code", [this, &actions] {
         const auto [position, length] = range ? range() : std::pair{0., 4.};
         if (auto done = create(selectedTrack(), position, length); !done)
@@ -110,8 +110,8 @@ music_draft::Song MusicEditor::song() const {
 Result<MusicEditor::Draft> MusicEditor::read(const std::string& item) {
     const auto id = model::Id::parse(item);
     const bool gesture = id && id->kind == model::Kind::AutoItem;
-    auto result = bus_.execute(
-        {"music.get", Value::object({{gesture ? "automation_item" : "item", item}}), kOrigin});
+    auto result = commands_.tryRun(
+        "music.get", Value::object({{gesture ? "automation_item" : "item", item}}), kOrigin);
     if (!result) return result.error();
     auto& recipe = (*result)["recipe"];
     Draft d;
@@ -150,7 +150,7 @@ Result<MusicEditor::Draft> MusicEditor::read(const std::string& item) {
 
 Status MusicEditor::readExamples() {
     if (!examples_.empty()) return {};
-    auto result = bus_.execute({"music.examples", Value::object(), kOrigin});
+    auto result = commands_.tryRun("music.examples", Value::object(), kOrigin);
     if (!result) return result.error();
     const auto list = [&](const char* key) {
         std::vector<Example> out;
@@ -455,7 +455,7 @@ void MusicEditor::cancel() {
 void MusicEditor::stop() {
     if (!publishing()) cancel();
     if (!playing_.empty() && app_.audition().status().path == playing_)
-        (void)bus_.execute({"audition.stop", Value::object(), kOrigin});
+        (void)commands_.tryRun("audition.stop", Value::object(), kOrigin);
     playing_.clear();
     animation_.reset();
     if (w_.phrase) w_.phrase->setPlayhead(-1);
