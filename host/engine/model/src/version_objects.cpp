@@ -375,4 +375,16 @@ json::Value withTargetIds(const Session& s, Id id, const std::map<Id, Id>& remap
     return schema ? remapIds(object, *schema, remap) : object;
 }
 
+std::set<std::uint64_t> reachableFrom(const std::map<std::uint64_t, Version>& versions,
+                                      std::vector<std::uint64_t> from) {
+    std::set<std::uint64_t> reached;
+    while (!from.empty()) {
+        const std::uint64_t id = from.back();
+        from.pop_back();
+        if (!reached.insert(id).second) continue;
+        if (const auto it = versions.find(id); it != versions.end())
+            from.insert(from.end(), it->second.parents.begin(), it->second.parents.end());
+    }
+    return reached;
+}
 }  // namespace supple::model

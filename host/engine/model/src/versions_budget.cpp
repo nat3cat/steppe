@@ -27,17 +27,10 @@ void VersionStore::collectUnused() {
         if (!leases.empty()) pending.push_back(id);
     }
     std::erase_if(metadataLeases_, [](const auto& entry) { return entry.second.empty(); });
-    std::set<std::uint64_t> reachable;
-    while (!pending.empty()) {
-        const auto id = pending.back();
-        pending.pop_back();
-        if (!reachable.insert(id).second) continue;
-        if (const auto* found = version(id))
-            pending.insert(pending.end(), found->parents.begin(), found->parents.end());
-    }
+    const auto kept = reachableFrom(versions_, std::move(pending));
     (void)retainedSize();
     std::erase_if(versions_, [&](const auto& entry) {
-        if (reachable.count(entry.first)) return false;
+        if (kept.contains(entry.first)) return false;
         unaccount(entry.first);
         return true;
     });
@@ -49,15 +42,7 @@ void VersionStore::collectUnused() {
         pending.push_back(branch.base);
         pending.insert(pending.end(), branch.redo.begin(), branch.redo.end());
     }
-    reachable.clear();
-    while (!pending.empty()) {
-        const auto id = pending.back();
-        pending.pop_back();
-        if (!reachable.insert(id).second) continue;
-        const auto& v = versions_.at(id);
-        pending.insert(pending.end(), v.parents.begin(), v.parents.end());
-    }
-    collectionNeeded_ = reachable.size() != versions_.size();
+    collectionNeeded_ = reachableFrom(versions_, std::move(pending)).size() != versions_.size();
 }
 
 namespace {
@@ -223,12 +208,11 @@ bool VersionStore::historyTruncated() const {
     const auto& b = branches_.at(current_);
     for (auto id : b.redo)
         if (versions_.at(id).squashedSteps) return true;
-    for (auto id = b.head;;) {
-        const auto& v = versions_.at(id);
-        if (v.squashedSteps) return true;
-        if (id == b.base || v.parents.empty()) return false;
-        id = v.parents.front();
+    for (const Version* v = version(b.head); v; v = previous(*v)) {
+        if (v->squashedSteps) return true;
+        if (v->id == b.base) break;
     }
+    return false;
 }
 
 void squashSteps(std::map<std::uint64_t, Version>& versions,

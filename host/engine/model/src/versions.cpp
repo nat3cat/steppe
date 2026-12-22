@@ -221,12 +221,9 @@ Status VersionStore::redo() {
 std::vector<const Version*> VersionStore::history(std::size_t limit) const {
     std::vector<const Version*> out;
     const Branch& b = branches_.at(current_);
-    std::uint64_t id = b.head;
-    while (out.size() < limit) {
-        const Version& v = versions_.at(id);
-        out.push_back(&v);
-        if (id == b.base || v.parents.empty()) break;
-        id = v.parents.front();
+    for (const Version* v = version(b.head); v && out.size() < limit; v = previous(*v)) {
+        out.push_back(v);
+        if (v->id == b.base) break;
     }
     return out;
 }
@@ -296,30 +293,24 @@ std::vector<std::string> VersionStore::branches() const {
     return out;
 }
 
+const Version* VersionStore::previous(const Version& v) const {
+    return v.parents.empty() ? nullptr : version(v.parents.front());
+}
+
 std::set<std::uint64_t> VersionStore::ancestors(std::uint64_t start) const {
-    std::set<std::uint64_t> seen;
-    std::vector<std::uint64_t> stack{start};
-    while (!stack.empty()) {
-        const std::uint64_t id = stack.back();
-        stack.pop_back();
-        if (!seen.insert(id).second) continue;
-        auto it = versions_.find(id);
-        if (it == versions_.end()) continue;
-        for (std::uint64_t p : it->second.parents) stack.push_back(p);
-    }
-    return seen;
+    return reachableFrom(versions_, {start});
 }
 
 bool VersionStore::descends(std::uint64_t from, std::uint64_t ancestor) const {
     // First parents only: along them a lineage keeps its IDs, while a merge's
     // source parent has IDs of its own (parents are older, smaller IDs).
-    for (std::uint64_t id = from; id >= ancestor;) {
-        if (id == ancestor) return true;
-        const auto it = versions_.find(id);
-        if (it == versions_.end() || it->second.parents.empty()) return false;
-        id = it->second.parents.front();
+    std::uint64_t id = from;
+    while (id > ancestor) {
+        const Version* v = version(id);
+        if (!v || v->parents.empty()) return false;
+        id = v->parents.front();
     }
-    return false;
+    return id == ancestor;
 }
 
 std::uint64_t VersionStore::forkPoint(std::uint64_t a, std::uint64_t b) const {

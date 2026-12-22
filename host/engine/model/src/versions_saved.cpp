@@ -30,24 +30,16 @@ SavedHistory VersionStore::saved(bool fullHistory) const {
         if (name != "main") addBranch(name, b);
 
     // Only what the branches reach: leased snapshots are not saved.
-    auto reachableFrom = [&](const std::map<std::uint64_t, Version>& versions) {
+    auto reached = [&](const std::map<std::uint64_t, Version>& versions) {
         std::vector<std::uint64_t> pending;
         for (const auto& b : out.branches) {
             pending.push_back(b.head);
             pending.push_back(b.base);
             pending.insert(pending.end(), b.redo.begin(), b.redo.end());
         }
-        std::set<std::uint64_t> reachable;
-        while (!pending.empty()) {
-            const auto id = pending.back();
-            pending.pop_back();
-            if (!reachable.insert(id).second) continue;
-            if (const auto it = versions.find(id); it != versions.end())
-                pending.insert(pending.end(), it->second.parents.begin(), it->second.parents.end());
-        }
-        return reachable;
+        return reachableFrom(versions, std::move(pending));
     };
-    for (const auto id : reachableFrom(versions_)) out.versions.emplace(id, versions_.at(id));
+    for (const auto id : reached(versions_)) out.versions.emplace(id, versions_.at(id));
     for (auto& [id, v] : out.versions)
         v.txn.coalesceKey.clear();  // nothing folds into a saved step
     if (fullHistory) return out;
@@ -86,7 +78,7 @@ SavedHistory VersionStore::saved(bool fullHistory) const {
         });
         if (!needed) v.parents.pop_back();
     }
-    const auto reachable = reachableFrom(out.versions);
+    const auto reachable = reached(out.versions);
     std::erase_if(out.versions, [&](const auto& e) { return !reachable.contains(e.first); });
 
     std::set<std::uint64_t> protectedIds = keep;

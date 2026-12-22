@@ -161,6 +161,8 @@ class VersionStore {
     // The current branch's versions, newest first (up to `limit`).
     std::vector<const Version*> history(std::size_t limit = 50) const;
     const Version* version(std::uint64_t id) const;
+    // The versions `start` came from, itself included, through merges too.
+    std::set<std::uint64_t> ancestors(std::uint64_t start) const;
     // Model-thread lease for a render/clipboard snapshot. Holding it keeps the
     // version addressable even after its branch/redo tail is discarded.
     std::shared_ptr<const Session> pin(std::uint64_t id) const;
@@ -202,6 +204,9 @@ class VersionStore {
         const std::map<Id, Id>* remap(const VersionStore&, std::uint64_t source) const;
     };
     HeldVersions heldVersions(std::uint64_t head) const;
+    Result<Version> replayStep(const Version& step, const Session& state, std::uint64_t id,
+                               const Replayer& replay, const ArgSchemas& schemas,
+                               std::map<Id, Id>& remap) const;
     friend struct VersionStoreAccountingTest;
     VersionStore() = default;  // restore() fills it
     struct Branch {
@@ -212,7 +217,8 @@ class VersionStore {
     };
     Result<Branch*> find(std::string_view name);
     const Branch* lookup(std::string_view name) const;
-    std::set<std::uint64_t> ancestors(std::uint64_t start) const;     // including start
+    // The version before `v` on its own line (its first parent), or null.
+    const Version* previous(const Version& v) const;
     bool descends(std::uint64_t from, std::uint64_t ancestor) const;  // by first parents
     std::uint64_t forkPoint(std::uint64_t a, std::uint64_t b) const;
 

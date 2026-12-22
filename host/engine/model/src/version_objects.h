@@ -41,6 +41,11 @@ std::map<Id, Id> compose(const std::map<Id, Id>& inner, const std::map<Id, Id>& 
 // through `remap`: a branch object as it reads with the target's IDs.
 json::Value withTargetIds(const Session& s, Id id, const std::map<Id, Id>& remap);
 
+// `from` and every version they descend from, by any parent. An id `versions` no longer holds is
+// included, and ends its line.
+std::set<std::uint64_t> reachableFrom(const std::map<std::uint64_t, Version>& versions,
+                                      std::vector<std::uint64_t> from);
+
 // Combines each unprotected linear step into its only child, oldest first,
 // while `more()` holds. The child keeps its end snapshot and takes the
 // combined replay log, changes, created IDs and the fields both touched.

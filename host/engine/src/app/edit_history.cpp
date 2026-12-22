@@ -3,7 +3,6 @@
 #include "supple/engine/edit_history.h"
 
 #include <cassert>
-#include <set>
 #include <utility>
 
 namespace supple::engine {
@@ -17,20 +16,6 @@ std::string originText(const cmd::Origin& o) {
     if (!o.client.empty()) s += ":" + o.client;
     if (!o.agent.empty()) s += "/" + o.agent;
     return s;
-}
-
-bool reaches(const model::VersionStore& store, std::uint64_t from, std::uint64_t target) {
-    std::vector<std::uint64_t> pending{from};
-    std::set<std::uint64_t> seen;
-    while (!pending.empty()) {
-        const auto id = pending.back();
-        pending.pop_back();
-        if (id == target) return true;
-        if (!seen.insert(id).second) continue;
-        if (const auto* version = store.version(id))
-            pending.insert(pending.end(), version->parents.begin(), version->parents.end());
-    }
-    return false;
 }
 }  // namespace
 
@@ -228,7 +213,7 @@ model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::strin
         if (const auto source = store_->head(from))
             if (auto allowed = client_.headAllowed(*source); !allowed) {
                 const auto target = store_->headVersion(into);
-                if (reaches(*store_, source->version, target)) {
+                if (store_->ancestors(source->version).contains(target)) {
                     model::MergeOutcome refused;
                     refused.head = target;
                     refused.conflicts.push_back(
