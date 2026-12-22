@@ -75,7 +75,7 @@ Error alreadyRunning() {
                  "use engine.stop before changing the backend or starting another engine");
 }
 
-// The device's fields, from one status read (engineStatus, deviceReadout).
+// The device's fields, from one status read (report, device).
 DeviceReadout readDevice(const Engine& engine, const Backend& backend, const BackendStatus& b) {
     DeviceReadout r;
     r.running = true;

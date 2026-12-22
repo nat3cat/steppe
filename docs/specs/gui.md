@@ -307,7 +307,7 @@ units before it (`chrome.engine.gap`, hidden unless both parts appear), bold
 stopped or nonzero fault counts since start for dropouts (device xruns plus
 late bridged cycles), render gaps (anticipation misses) and processing errors
 (`processErrors`, covering start, processing or signal faults).
-`TransportBar::sync` reads `EngineApp::deviceReadout()` on each event pass
+`TransportBar::sync` reads `EngineHost::device()` on each event pass
 while stopped and at 4 Hz while playing, recording or synced, forwarding it
 through `TransportBar::onEngineReadout` and `Shell::onEngineReadout`. The top
 bar keeps the text across rebuilds (`setMenuSource`) and skips unchanged text.
@@ -398,7 +398,7 @@ in all display ranges: logarithmic travel on either side maps 0.25..4.0
 resets to 1.0. Drag moves use `transport.playrate.set` with one origin gesture
 per drag, hence one undo step; model/effective readback cannot take over
 while dragging. With an active nonempty master playrate envelope, readback
-uses `EngineApp::playrateState().effectiveRate` from consumption telemetry;
+uses `TransportControl::playrate().effectiveRate` from consumption telemetry;
 otherwise it shows that accessor's `requestedRate`. It does not display the
 accessor's distinct `envelopeValue`, which describes the latest authored curve
 at the consumed position and may differ from the audible rate. The engine owns
@@ -1474,7 +1474,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   below the row identifies which policy is active. It also explains when
   changes to the two thread settings take effect. The optional boolean
   `hybrid_scheduling` in `preferences.json` (realtime.md, ADR-0120)
-  defaults to true for older files. The dialog calls `EngineApp::setHybridScheduling` at
+  defaults to true for older files. The dialog calls `EngineHost::setHybridScheduling` at
   start-up and on each choice. It takes effect on the next engine start and
   never restarts playback. Other types return `preferences.hybrid_scheduling`
   at `/hybrid_scheduling` with a corrective hint, and a failed save leaves the
@@ -1589,7 +1589,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   **Buffer size** (32–2048 frames, with milliseconds) and, for JACK,
   **PipeWire graph** (Request, shared with other apps, or Force). A short note
   explains what the choices mean on that system. Status lines read
-  `EngineApp::deviceReadout()` to show the running backend, rate, block, device
+  `EngineHost::device()` to show the running backend, rate, block, device
   period and output latency, a needed restart ("The device changed or went away.
   Restart audio."), or why audio is stopped. MIDI devices plugged in or taken out
   while audio runs are used from its next start (`midi_devices_changed`): the
@@ -2087,7 +2087,7 @@ remains, and both take precedence over offline and bypassed in the mixer.
 instance's reason and optional crash report ID (matching `fx.failed` and
 `engine.status.failed_errors`). The mixer, track list, FX window and rack
 window each hold an `FxAttention` that compares `EngineApp::reportedFailures()`
-and `EngineApp::loadOverridesVersion()` on its regular tick or sync pass and
+and `PluginLibrary::overridesVersion()` on its regular tick or sync pass and
 refreshes whenever either changes.
 
 *Mixer and track list.* Each 18-unit mixer slot keeps its size across four

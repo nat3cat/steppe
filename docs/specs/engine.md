@@ -633,7 +633,7 @@ bridged plug-in made late, ADR-0081), `bridge_timing` (live bridged call waits
 and overrun causes, [plug-ins in a session](session-plugins.md)), callback deadlines ([realtime](realtime.md)), anticipation misses, process
 errors, meter drops, MIDI state, scheduling, `cpu_placement` (`method`,
 `preferred_live_helpers`, ADR-0120), `workgroup`, warnings, sync and `failed_fx` /
-`failed_errors`. For frequent GUI updates, `EngineApp::deviceReadout()` returns
+`failed_errors`. For frequent GUI updates, `EngineHost::device()` returns
 the `DeviceReadout` base fields from one `Backend::status()` read (`running`,
 `backend`, `sampleRate`, `block`, `period`, `deviceLatency`, `xruns`,
 `bridgeLate`, `processErrors`, `anticipationMisses`, `restartNeeded` and
@@ -1168,7 +1168,7 @@ time from its frames. Unresolvable members become warnings in
 `engine.status.sync.warnings` and `sync.set`'s warnings, as does an LTC
 output channel a master's `hw_output` plays to. An LTC output channel the
 device lacks uses its last output instead, with a warning. The owner-thread
-`EngineApp::resolvedLtcOutputChannel()` shares that resolution with the GUI
+`SyncFollower::ltcOutputChannel()` shares that resolution with the GUI
 (1-based, zero when LTC is off or no engine/output is available); the setting is
 kept. `engine.status.sync`:
 `{source, input, present, running, locked, state, bpm, timecode, rate,

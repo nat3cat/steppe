@@ -1892,7 +1892,7 @@ TEST_CASE(
 }
 
 TEST_CASE("write holds: the main thread's hold keeps a latch and its release lets it go") {
-    // The pass's own hold (EngineApp::writeHolds, through the mix slots)
+    // The pass's own hold (AutomationWriter, through the mix slots)
     // holds the lane with no gesture and no compile; when it lets go before
     // the stop (an undo starts the pass again) the latch goes with it.
     const HeldLane held = movingLane(false, model::EnvMode::Latch);

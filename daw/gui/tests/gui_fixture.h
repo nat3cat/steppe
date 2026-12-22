@@ -114,7 +114,7 @@ inline std::vector<std::string> texts(const std::vector<model::Id>& ids) {
 
 // Gives `app` the catalogue of `path`, scanned once per test process and
 // shared by every fixture that searches the same folders, as
-// EngineApp::plugins() would scan it (the stock folder's modules load in
+// PluginLibrary::catalogue() would scan it (the stock folder's modules load in
 // process: a scan per fixture loaded every one of them again).
 inline void installScanned(engine::EngineApp& app, const std::vector<std::filesystem::path>& path) {
     struct Scan {

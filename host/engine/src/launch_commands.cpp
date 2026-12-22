@@ -521,7 +521,7 @@ Result<CommitDone> launchCommit(const CommitArgs& a, Context& ctx) {
 }
 
 // Fills in the performance the caller left out: the engine's capture, or the one kept across an
-// engine stop or a newer capture not yet begun (EngineApp::launchCapture). A running one ends.
+// engine stop or a newer capture not yet begun (LaunchCaptures::current). A running one ends.
 Status capturedPerformance(CommitArgs& a, Context& ctx) {
     if (a.performance) return {};
     EngineApp& app = engine::app(ctx);
