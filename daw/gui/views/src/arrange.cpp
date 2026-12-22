@@ -1728,15 +1728,18 @@ void ArrangeView::show(const model::Session& session, const std::vector<model::C
         if (const auto* old = before.autoItems.find(id)) dirtyEnvelopes.insert(old->envelope);
         if (const auto* now = session.autoItems.find(id)) dirtyEnvelopes.insert(now->envelope);
     }
-    // Track values are the fallback of mixer envelopes with no points.
+    // A lane with no points draws its control's own value.
+    std::set<model::Id> controls = tracks;
+    controls.insert(routes.begin(), routes.end());
+    controls.merge(changedObjects(before.groups, session.groups, changes));
+    controls.merge(changedObjects(before.fx, session.fx, changes));
     if (before.project->playrate.rate != session.project->playrate.rate)
-        for (const auto& entry : session.envelopes)
-            if (entry.value->target.object == model::kMaster &&
-                entry.value->target.param == "playrate")
-                dirtyEnvelopes.insert(entry.id);
-    if (!tracks.empty())
-        for (const auto& entry : session.envelopes)
-            if (tracks.contains(entry.value->target.object)) dirtyEnvelopes.insert(entry.id);
+        controls.insert(model::kMaster);
+    for (std::size_t i = 0; i < layout_.rowCount(); ++i) {
+        const auto& target = layout_.rows()[i].target;
+        if (target && controls.contains(target->object))
+            lanes_->invalidate(lanes_->rowRect(i).intersect(lanes_->bounds()));
+    }
     for (auto id : dirtyEnvelopes) {
         for (const auto* snapshot : {&before, &session})
             if (const auto* env = snapshot->envelopes.find(id))

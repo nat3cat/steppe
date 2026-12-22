@@ -3051,6 +3051,51 @@ TEST_CASE(
     CHECK_FALSE(views::holdsItem(s, modulated, nullptr));
 }
 
+TEST_CASE("an automation lane with no points draws the value its control is set to") {
+    model::EditTxn txn(model::Session::create(), 1);
+    model::Track strip;
+    strip.parent = model::kMaster;
+    strip.volumeDb = -6;
+    strip.pan = 20;
+    strip.width = 70;
+    strip.panLeft = -80;
+    strip.panRight = 60;
+    strip.mute = true;
+    const auto track = txn.create(strip);
+    txn.modify<model::Track>(model::kMaster, [&](auto& m) { m.children.push_back(track); });
+    model::Route route;
+    route.from.track = track;
+    route.to.track = model::kMaster;
+    route.volumeDb = -9;
+    route.pan.percent = -40;
+    route.mute = true;
+    const auto send = txn.create(route);
+    model::TrackGroup group;
+    group.vca = model::Vca{.volumeDb = -3, .mute = true};
+    const auto vca = txn.create(group);
+    txn.modifyProject([](model::Project& p) { p.playrate.rate = 1.25; });
+    const auto s = requireValue(txn.commit());
+    const auto value = [&](model::Id object, const char* param) {
+        model::Envelope env;
+        env.target = {object, param};
+        const auto scale = views::envScale(env);
+        REQUIRE(scale);
+        return views::targetValue(s, env.target, *scale);
+    };
+    CHECK(value(track, "volume") == -6);
+    CHECK(value(track, "pan") == 20);
+    CHECK(value(track, "width") == 70);
+    CHECK(value(track, "pan_left") == -80);
+    CHECK(value(track, "pan_right") == 60);
+    CHECK(value(track, "mute") == 1);
+    CHECK(value(send, "volume") == -9);
+    CHECK(value(send, "pan") == -40);
+    CHECK(value(send, "mute") == 1);
+    CHECK(value(vca, "volume") == -3);
+    CHECK(value(vca, "mute") == 1);
+    CHECK(value(model::kMaster, "playrate") == 1.25);
+}
+
 TEST_CASE("modulated targets have lanes keyed by target, with or without an envelope") {
     // Built with EditTxn, as the model tests build them (the views take no
     // engine; the app's tests make routes with modulate): channel A homes a

@@ -390,15 +390,25 @@ std::optional<ControlModulation> controlModulation(const model::Session& session
 double targetValue(const model::Session& session, const model::EnvTarget& target,
                    const EnvScale& scale) {
     const std::string& p = target.param;
+    if (target.object == model::kMaster && p == "playrate") return session.project->playrate.rate;
     if (const model::Track* tr = session.tracks.find(target.object)) {
         if (p == "volume") return tr->volumeDb;
         if (p == "pan") return tr->pan;
         if (p == "width") return tr->width;
         if (p == "pan_left") return tr->panLeft;
         if (p == "pan_right") return tr->panRight;
+        if (p == "pan_boost") return model::panLawOf(*session.project, *tr).boost ? 1.0 : 0.0;
+        if (p == "mute") return tr->mute ? 1.0 : 0.0;
     }
-    if (const model::Route* r = session.routes.find(target.object); r && p == "volume")
-        return r->volumeDb;
+    if (const model::Route* r = session.routes.find(target.object)) {
+        if (p == "volume") return r->volumeDb;
+        if (p == "pan") return r->pan.percent.value_or(0.0);
+        if (p == "mute") return r->mute ? 1.0 : 0.0;
+    }
+    if (const auto* g = session.groups.find(target.object); g && g->vca) {
+        if (p == "volume") return g->vca->volumeDb;
+        if (p == "mute") return g->vca->mute ? 1.0 : 0.0;
+    }
     // A plug-in parameter: the semantic patch's value, else the last CLAP
     // value of a plain one (keyed by its decimal id).
     if (const model::FxInstance* fx = session.fx.find(target.object)) {

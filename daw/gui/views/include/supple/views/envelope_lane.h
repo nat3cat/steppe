@@ -143,8 +143,8 @@ std::optional<ControlModulation> controlModulation(
 std::optional<double> liveOffset(const model::Session& session, const model::EnvTarget& target,
                                  const std::map<model::Id, double>& live);
 
-// A parameter's value without automation: a strip's volume, pan, width or
-// pan bar, a send's level, a plug-in parameter's patch value (semantic) or
+// A parameter's value without automation: what the strip, VCA master, send or
+// transport control is set to, a plug-in parameter's patch value (semantic) or
 // last CLAP value (plain, by decimal id); the scale's reference for the rest.
 double targetValue(const model::Session& session, const model::EnvTarget& target,
                    const EnvScale& scale);
