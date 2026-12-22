@@ -83,8 +83,6 @@ class RackSpace : public ui::Node {
         std::function<void(const View&)> viewChanged;
         std::function<void()> deleteSelected;
         std::function<void()> spaceTap;  // Space pressed and released without a drag
-        // Something dropped on the space from the browser (a type id).
-        std::function<void(const std::string& type, ui::Point space)> dropType;
         // Add a module where the pointer is (window and space points): typed
         // into the space (`text`, the first letters), a double-click on it,
         // or a new cable let go on nothing (`from`: its end, an output when
@@ -195,8 +193,12 @@ class RackSpace : public ui::Node {
     };
     Hit hitAt(ui::Point space) const;
     bool words() const { return view_.zoom >= kWordsZoom; }
-    void frameRect(const ui::Rect& r, double maxZoom);
+    double zoomToFit(const ui::Rect& r) const;
     void paintNames(ui::Canvas& c) const;  // below kWordsZoom
+    std::optional<ui::Rect> boundsOf(const std::set<model::Id>& ids) const;
+    void centreOn(const ui::Rect& r, double zoom);
+    ui::Point middle() const;           // window
+    ui::Point pointerOrMiddle() const;  // window
     void nudge(double dx, double dy);
     std::optional<std::size_t> cableNear(ui::Point space) const;
     void paintModule(ui::Canvas& c, const RackScene::Module& m, bool selected, bool hot) const;
@@ -215,51 +217,88 @@ class RackSpace : public ui::Node {
     // view, its measured level.
     double outputLevel(const RackScene::Module& src, int out) const;
     model::CableEnd endOf(const RackScene::Module& m, const rack::PanelItem& item) const;
-    void endDrag(bool commit);
-    void hover(std::optional<model::Id> module);
     // The module's display copy (made on first use; null without draw() or
     // pointer()), and pointer() run on it with a window point.
     ModuleFace* faceOf(const RackScene::Module& m) const;
-    void sendPointer(model::Id module, script::PointerAction action, ui::Point window,
-                     ui::Point moved, double wheel, bool doubleClick, unsigned mods,
-                     const std::string& gesture);
+    struct DisplayEvent {
+        script::PointerAction action;
+        ui::Point at;          // window
+        ui::Point moved = {};  // window units since the last one
+        double wheel = 0;
+        bool doubleClick = false;
+        unsigned mods = 0;
+        std::string gesture = {};  // the undo step of what it changes
+    };
+    void tellDisplay(model::Id module, const DisplayEvent& event);
+    void leaveDisplay();  // the display under the pointer hears it go
     std::string nextDisplayGesture(model::Id module);
 
+    // What a press has in hand.
+    struct Pan {};
+    struct Marquee {
+        std::set<model::Id> before;  // with Ctrl or Shift: the selection it adds to
+    };
+    struct MoveModules {
+        model::Id pressed;
+        std::map<model::Id, ui::Point> origins;  // each module's place at the press
+    };
+    // A control's position (0..1) or a modulation cable's amount under a
+    // vertical drag: `held` at the drag's start, `now` where it is.
+    struct Turn {
+        double held = 0, now = 0;
+    };
+    struct TurnControl : Turn {
+        model::Id module;
+        std::size_t item = 0;  // in the module's face
+    };
+    struct SetAmount : Turn {
+        model::Id cable;
+        bool fraction = false;  // a plug-in parameter's: a fraction of its range
+    };
+    struct DrawCable {
+        model::CableEnd from;
+        bool fromOutput = true;
+        std::optional<model::Id> replace;  // the cable it moves, picked up at its input
+    };
+    struct PlayDisplay {
+        model::Id module;
+        std::string gesture;
+    };
     struct Drag {
-        enum class Kind {
-            None,
-            Pan,
-            Marquee,
-            Move,
-            Control,
-            Cable,
-            Amount,
-            Display
-        } kind = Kind::None;
-        ui::Point start;  // window
-        ui::Point last;   // window
+        ui::Point start, last;  // window
         // The press in the space. Modules in hand, a marquee's corner and a
         // pan measure from it, so they hold when the view scrolls or zooms
         // under the drag.
         ui::Point at;
-        bool moved = false;
-        std::size_t module = 0, item = 0;
-        double value = 0;  // a control's at the start (a position 0..1)
         unsigned mods = 0;
-        // Move: each module's place at the start.
-        std::vector<std::pair<std::size_t, ui::Point>> origins;
-        std::set<model::Id> before;  // Marquee with Ctrl: the selection it adds to
-        // Cable: the output it starts from, and the cable it moves (from an
-        // input), with that cable's end left behind.
-        model::CableEnd from;
-        bool fromOutput = true;
-        std::optional<model::Id> replace;
-        std::optional<model::Id> cable;  // Amount
-        double amount = 0;
-        bool fraction = false;  // Amount: a plug-in parameter's (a fraction of its range)
-        model::Id display;      // Display: the module pressed
-        std::string gesture;    // Display: the press's undo step
+        std::variant<Pan, Marquee, MoveModules, TurnControl, SetAmount, DrawCable, PlayDisplay>
+            what;
+        bool moved = false;
     };
+    template <class T>
+    const T* inHand() const {
+        return drag_ ? std::get_if<T>(&drag_->what) : nullptr;
+    }
+    template <class T>
+    T* inHand() {
+        return drag_ ? std::get_if<T>(&drag_->what) : nullptr;
+    }
+    bool turning(const RackScene::Module& m, std::size_t item) const;
+    void hold(const ui::PointerEvent& press, decltype(Drag::what) what);
+    void keepDrag(RackScene& next);  // through a new scene
+    void wheel(const ui::PointerEvent& e);
+    void hoverAt(const ui::PointerEvent& e);
+    void press(const ui::PointerEvent& e);
+    void pressOn(const Hit& h, const ui::PointerEvent& e);
+    void pressControl(const Hit& h, const ui::PointerEvent& e);
+    void openMenuAt(const Hit& h, ui::Point at);
+    void moveDrag(ui::Point to, unsigned mods);
+    void rebase(Turn& turn, ui::Point from, unsigned mods);
+    void turnControl(TurnControl& turn, ui::Point from, unsigned mods);
+    void turnAmount(SetAmount& turn, ui::Point from, unsigned mods);
+    void endDrag(bool commit);
+    void clickModule(model::Id module, unsigned mods);
+    void dropCable(const DrawCable& cable, ui::Point at);
 
     Hooks hooks_;
     RackScene scene_;
@@ -277,13 +316,12 @@ class RackSpace : public ui::Node {
     std::optional<int> startLinkAt(ui::Point window) const;
     std::string dropName_;
     std::optional<ui::Point> dropAt_;
-    Drag drag_;
-    void noteDragEdge(const ui::PointerEvent& e);
+    std::optional<Drag> drag_;
+    void noteDragEdge();
     bool edgeDrag() const;           // a drag that scrolls at the edges
     float edgeVx_ = 0, edgeVy_ = 0;  // window units per second
     bool spaceHeld_ = false, spaceUsed_ = false, frameOnLayout_ = false;
     std::set<model::Id> revealOnLayout_;  // revealWhenLaidOut's, until then
-    int gesture_ = 0;
     // pointer(): the display under the pointer (it hears Leave when it goes),
     // and the wheel's burst.
     std::optional<model::Id> displayHot_;

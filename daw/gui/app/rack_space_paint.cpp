@@ -103,8 +103,7 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
     const ui::Color face = t.color("module"), ink = t.color("ink"), quiet = t.color("ink-quiet");
     const ui::Color well = t.color("module-well");
     const ui::Point centre = centreOf(m, item);
-    const bool dragging = drag_.kind == Drag::Kind::Control &&
-                          &scene_.modules[drag_.module] == &m && drag_.item == index;
+    const bool dragging = turning(m, index);
     if (isJack(item.kind)) {
         const bool output = item.kind == Kind::Output;
         const auto& port = output ? m.type->output(item.index) : m.type->input(item.index);
@@ -133,7 +132,7 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
         if (level > 0.02)
             c.fillCircle(centre, kJackR - 7.5f, sig.withAlpha(static_cast<float>(0.9 * level)));
         // While a cable is drawn, the jacks it may end on answer.
-        if (drag_.kind == Drag::Kind::Cable && output != drag_.fromOutput)
+        if (const auto* cable = inHand<DrawCable>(); cable && output != cable->fromOutput)
             c.strokeCircle(centre, kJackR + 2.5f, sig.withAlpha(0.75f), 1.5f);
         if (hot) c.strokeCircle(centre, kJackR + 1.5f, t.color("focus"), 1.5f);
         if (m.live && output &&
@@ -312,8 +311,7 @@ void RackSpace::paintLabels(ui::Canvas& c, const RackScene::Module& m,
     const auto x0 = static_cast<float>(m.x), y0 = static_cast<float>(m.y);
     for (const auto& l : labels) {
         const PanelItem& item = m.face.items[l.item];
-        const bool dragging = drag_.kind == Drag::Kind::Control &&
-                              &scene_.modules[drag_.module] == &m && drag_.item == l.item;
+        const bool dragging = turning(m, l.item);
         if (item.kind == Kind::Knob && (hotItem == l.item || dragging) && item.index >= 0 &&
             static_cast<std::size_t>(item.index) < m.type->params().size()) {
             const auto i = static_cast<std::size_t>(item.index);
@@ -408,8 +406,8 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
                    t.color(m.mark == FxAttention::Mark::Failed ? "meter-clip" : "ink-quiet"),
                    ui::kCenter | ui::kMiddle);
         // A cable over it: a drop picks one of its plug-in's parameters.
-        if (drag_.kind == Drag::Kind::Cable && drag_.fromOutput && pointer_ &&
-            r.contains(toSpace(*pointer_))) {
+        if (const auto* cable = inHand<DrawCable>();
+            cable && cable->fromOutput && pointer_ && r.contains(toSpace(*pointer_))) {
             c.strokeRound({r.x - 1.5f, r.y - 1.5f, r.w + 3, r.h + 3}, radius + 1.5f,
                           t.color("accent"), 1.5f);
             c.fillRect({r.x + 1, r.y + 31, r.w - 2, 16}, plate);
@@ -448,7 +446,7 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
                t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
     } else {
         std::optional<std::size_t> hotItem;
-        if (pointer_ && hot && drag_.kind == Drag::Kind::None) {
+        if (pointer_ && hot && !drag_) {
             const Hit h = hitAt(toSpace(*pointer_));
             if (h.kind == Hit::Kind::Control || h.kind == Hit::Kind::Jack ||
                 h.kind == Hit::Kind::Ring)
@@ -505,10 +503,10 @@ void RackSpace::paintSockets(ui::Canvas& c, const RackScene::Module& m) const {
     if (!m.fx) return;
     const ui::Theme& t = c.theme();
     std::optional<std::size_t> hot;
-    if (drag_.kind == Drag::Kind::Amount && drag_.fraction &&
-        drag_.module < scene_.modules.size() && &scene_.modules[drag_.module] == &m)
-        hot = drag_.item;
-    else if (drag_.kind == Drag::Kind::None && pointer_)
+    if (const auto* amount = inHand<SetAmount>(); amount && amount->fraction) {
+        if (const auto* k = scene_.cable(amount->cable); k && k->to.object == *m.fx)
+            hot = static_cast<std::size_t>(std::ranges::find(m.mods, k->to.key) - m.mods.begin());
+    } else if (!drag_ && pointer_)
         if (const Hit h = hitAt(toSpace(*pointer_));
             h.kind == Hit::Kind::Socket && &scene_.modules[h.module] == &m)
             hot = h.item;
@@ -592,6 +590,7 @@ void RackSpace::paintCables(ui::Canvas& c) const {
     const ui::Theme& t = c.theme();
     NVGcontext* vg = c.vg();
     const bool many = static_cast<int>(scene_.cables.size()) >= kManyCables;
+    const auto* drawn = inHand<DrawCable>();
     // A feedback cable: dashes over a dim cord.
     auto dashes = [&](const Curve& k, ui::Color col, float width, float alpha) {
         constexpr int n = 40;
@@ -691,15 +690,15 @@ void RackSpace::paintCables(ui::Canvas& c) const {
             if (focused(i)) order.push_back(i);
     for (const std::size_t i : order) {
         const auto& k = scene_.cables[i];
-        if (drag_.kind == Drag::Kind::Cable && drag_.replace == k.id) continue;  // in the hand
+        if (drawn && drawn->replace == k.id) continue;  // in the hand
         const auto a = scene_.endPoint(k.from, true), b = scene_.endPoint(k.to, false);
         if (!a || !b) continue;
         const bool focus = anyFocus && focused(i);
-        const float alpha = drag_.kind == Drag::Kind::Cable ? (many ? 0.3f : 0.6f)
-                            : focus                         ? 1.0f
-                            : anyFocus                      ? (many ? 0.12f : 0.45f)
-                            : many                          ? 0.7f
-                                                            : 1.0f;
+        const float alpha = drawn      ? (many ? 0.3f : 0.6f)
+                            : focus    ? 1.0f
+                            : anyFocus ? (many ? 0.12f : 0.45f)
+                            : many     ? 0.7f
+                                       : 1.0f;
         ui::Color col = colorOf(k);
         const auto* src = scene_.module(k.from.object);
         bool poly = false;
@@ -723,14 +722,13 @@ void RackSpace::paintCables(ui::Canvas& c) const {
         plug(*a, col, alpha, false);
         if (k.to.object.kind != model::Kind::Fx) plug(*b, col, alpha, k.param);  // else a socket
     }
-    if (drag_.kind == Drag::Kind::Cable && pointer_) {
-        const auto start = scene_.endPoint(drag_.from, drag_.fromOutput);
+    if (drawn && pointer_) {
+        const auto start = scene_.endPoint(drawn->from, drawn->fromOutput);
         if (start) {
             const ui::Point end = toSpace(*pointer_);
             const ui::Color col =
-                t.color(signalToken(drag_.fromOutput ? scene_.signalOf(drag_.from, true)
-                                                     : scene_.signalOf(drag_.from, false)));
-            const Curve k = drag_.fromOutput ? curveOf(*start, end) : curveOf(end, *start);
+                t.color(signalToken(scene_.signalOf(drawn->from, drawn->fromOutput)));
+            const Curve k = drawn->fromOutput ? curveOf(*start, end) : curveOf(end, *start);
             stroke(k, col, 3.0f, 1.0f);
             plug(*start, col, 1.0f, false);
             plug(end, col, 1.0f, false);
@@ -795,10 +793,10 @@ void RackSpace::paint(ui::Canvas& c) {
     nvgRestore(vg);
     if (!words()) paintNames(c);
     paintHover(c);
-    if (drag_.kind == Drag::Kind::Marquee && drag_.moved) {
-        const ui::Point from = toWindow(drag_.at);
-        const ui::Rect r{std::min(from.x, drag_.last.x), std::min(from.y, drag_.last.y),
-                         std::fabs(drag_.last.x - from.x), std::fabs(drag_.last.y - from.y)};
+    if (inHand<Marquee>() && drag_->moved) {
+        const ui::Point from = toWindow(drag_->at), to = drag_->last;
+        const ui::Rect r{std::min(from.x, to.x), std::min(from.y, to.y), std::fabs(to.x - from.x),
+                         std::fabs(to.y - from.y)};
         c.fillRect(r, t.color("selection").withAlpha(0.35f));
         c.strokeRect(r, t.color("focus").withAlpha(0.8f));
     }
@@ -811,7 +809,7 @@ void RackSpace::paint(ui::Canvas& c) {
                ui::kCenter | ui::kMiddle);
     }
     startLinks_[0] = startLinks_[1] = {};
-    if (startHint_ && drag_.kind == Drag::Kind::None && b.w >= 164) {
+    if (startHint_ && !drag_ && b.w >= 164) {
         const bool empty = scene_.modules.empty();
         const bool stack = b.w < 328;
         const float mid = b.x + b.w / 2;

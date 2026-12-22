@@ -26,39 +26,7 @@ RackSpace::RackSpace(Hooks hooks) : Node("rack.space", ui::Role::Custom), hooks_
 }
 
 void RackSpace::setScene(RackScene scene) {
-    // A gesture on a module that stays carries on: the dragged modules stay
-    // where the pointer has them, a knob keeps the value it set; one whose
-    // module went ends.
-    const bool onModule = drag_.kind != Drag::Kind::None && drag_.kind != Drag::Kind::Pan &&
-                          drag_.kind != Drag::Kind::Marquee;
-    if (onModule) {
-        const auto& old = scene_.modules;
-        auto indexIn = [&](model::Id id) -> std::optional<std::size_t> {
-            for (std::size_t k = 0; k < scene.modules.size(); ++k)
-                if (scene.modules[k].id == id) return k;
-            return std::nullopt;
-        };
-        const auto moved = drag_.module < old.size() ? indexIn(old[drag_.module].id) : std::nullopt;
-        if (!moved) {
-            drag_ = {};
-        } else {
-            std::vector<std::pair<std::size_t, ui::Point>> origins;
-            for (auto& [index, origin] : drag_.origins)
-                if (index < old.size())
-                    if (auto k = indexIn(old[index].id)) {
-                        origins.emplace_back(*k, origin);
-                        if (drag_.kind == Drag::Kind::Move && drag_.moved) {
-                            scene.modules[*k].x = old[index].x;
-                            scene.modules[*k].y = old[index].y;
-                        }
-                    }
-            drag_.origins = std::move(origins);
-            if (drag_.kind == Drag::Kind::Control &&
-                scene.modules[*moved].values.size() == old[drag_.module].values.size())
-                scene.modules[*moved].values = old[drag_.module].values;
-            drag_.module = *moved;
-        }
-    }
+    keepDrag(scene);
     // Telemetry carries over until the next read.
     for (auto& m : scene.modules)
         if (const auto* before = scene_.module(m.id)) {
@@ -98,16 +66,10 @@ void RackSpace::setView(View v) {
     view_ = v;
     invalidate();
     if (hooks_.viewChanged) hooks_.viewChanged(view_);
-    const bool onSpace = drag_.kind == Drag::Kind::Move || drag_.kind == Drag::Kind::Marquee ||
-                         drag_.kind == Drag::Kind::Cable;
-    if (!onSpace) return;
+    if (!inHand<MoveModules>() && !inHand<Marquee>() && !inHand<DrawCable>()) return;
     // The pointer is over another place now: for what is in hand that is a move.
-    drag_.moved = true;
-    ui::PointerEvent e;
-    e.type = ui::PointerEvent::Type::Move;
-    e.pos = drag_.last;
-    e.mods = drag_.mods;
-    onPointer(e);
+    drag_->moved = true;
+    moveDrag(drag_->last, drag_->mods);
 }
 
 void RackSpace::zoomAt(ui::Point p, double factor) {
@@ -120,68 +82,58 @@ void RackSpace::zoomAt(ui::Point p, double factor) {
     setView(v);
 }
 
+ui::Point RackSpace::middle() const {
+    return {bounds().x + bounds().w / 2, bounds().y + bounds().h / 2};
+}
+
+ui::Point RackSpace::pointerOrMiddle() const {
+    return pointer_ && bounds().contains(*pointer_) ? *pointer_ : middle();
+}
+
+std::optional<ui::Rect> RackSpace::boundsOf(const std::set<model::Id>& ids) const {
+    std::optional<ui::Rect> out;
+    for (const auto& m : scene_.modules)
+        if (ids.contains(m.id)) out = out ? out->unite(m.rect()) : m.rect();
+    return out;
+}
+
+double RackSpace::zoomToFit(const ui::Rect& r) const {
+    constexpr double kPad = 48;
+    return std::min((D(bounds().w) - 2 * kPad) / std::max(1.0, D(r.w)),
+                    (D(bounds().h) - 2 * kPad) / std::max(1.0, D(r.h)));
+}
+
+void RackSpace::centreOn(const ui::Rect& r, double zoom) {
+    zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
+    setView({D(r.x) + D(r.w) / 2 - D(bounds().w) / 2 / zoom,
+             D(r.y) + D(r.h) / 2 - D(bounds().h) / 2 / zoom, zoom});
+}
+
 void RackSpace::frameAll() {
     const ui::Rect r = scene_.bounds();
-    if (r.empty() || bounds().empty()) {
+    if (r.empty() || bounds().empty())
         setView({-40, -40, 1});
-        return;
-    }
-    frameRect(r, 1.0);
+    else
+        centreOn(r, std::min(zoomToFit(r), 1.0));
 }
 
 void RackSpace::frame(const std::set<model::Id>& ids) {
-    ui::Rect r;
-    bool any = false;
-    for (const auto& m : scene_.modules)
-        if (ids.contains(m.id)) {
-            r = any ? r.unite(m.rect()) : m.rect();
-            any = true;
-        }
-    if (any) frameRect(r, 1.5);
+    if (const auto r = boundsOf(ids); r && !bounds().empty())
+        centreOn(*r, std::min(zoomToFit(*r), 1.5));
+}
+
+void RackSpace::reveal(const std::set<model::Id>& ids) {
+    const auto r = boundsOf(ids);
+    if (!r || bounds().empty()) return;
+    const ui::Rect seen = visibleSpace();
+    if (seen.contains({r->x, r->y}) && seen.contains({r->right(), r->bottom()})) return;
+    centreOn(*r, std::min(zoomToFit(*r), view_.zoom));
 }
 
 ui::Point RackSpace::pastePoint() const {
     if (pointer_ && bounds().contains(*pointer_)) return toSpace(*pointer_);
     const ui::Rect v = visibleSpace();
     return {v.x + v.w / 2 - 60, v.y + v.h / 2 - 60};
-}
-
-void RackSpace::frameRect(const ui::Rect& r, double maxZoom) {
-    const ui::Rect b = bounds();
-    if (b.empty()) return;
-    constexpr double kPad = 48;
-    const double zoom = std::clamp(std::min((D(b.w) - 2 * kPad) / std::max(1.0, D(r.w)),
-                                            (D(b.h) - 2 * kPad) / std::max(1.0, D(r.h))),
-                                   kMinZoom, maxZoom);
-    View v;
-    v.zoom = zoom;
-    v.x = D(r.x) + D(r.w) / 2 - D(b.w) / 2 / zoom;
-    v.y = D(r.y) + D(r.h) / 2 - D(b.h) / 2 / zoom;
-    setView(v);
-}
-
-void RackSpace::reveal(const std::set<model::Id>& ids) {
-    ui::Rect r;
-    bool any = false;
-    for (const auto& m : scene_.modules)
-        if (ids.contains(m.id)) {
-            r = any ? r.unite(m.rect()) : m.rect();
-            any = true;
-        }
-    const ui::Rect b = bounds();
-    if (!any || b.empty()) return;
-    const ui::Rect seen = visibleSpace();
-    if (seen.contains({r.x, r.y}) && seen.contains({r.right(), r.bottom()})) return;
-    // Centred, zoomed out only as far as they need.
-    constexpr double kPad = 48;
-    const double zoom = std::clamp(
-        std::min({view_.zoom, (D(b.w) - 2 * kPad) / D(r.w), (D(b.h) - 2 * kPad) / D(r.h)}),
-        kMinZoom, kMaxZoom);
-    View v;
-    v.zoom = zoom;
-    v.x = D(r.x) + D(r.w) / 2 - D(b.w) / 2 / zoom;
-    v.y = D(r.y) + D(r.h) / 2 - D(b.h) / 2 / zoom;
-    setView(v);
 }
 
 ui::Point RackSpace::toSpace(ui::Point w) const {
@@ -409,20 +361,19 @@ std::optional<ui::Point> RackSpace::cableAt(model::Id cable) const {
 
 std::optional<std::pair<const RackScene::Cable*, ui::Point>> RackSpace::hovered() const {
     std::optional<model::Id> id;
-    if (drag_.kind == Drag::Kind::Amount && drag_.fraction)
-        id = drag_.cable;
-    else if (drag_.kind == Drag::Kind::None && pointer_) {
+    if (const auto* amount = inHand<SetAmount>(); amount && amount->fraction)
+        id = amount->cable;
+    else if (!drag_ && pointer_) {
         if (const Hit h = hitAt(toSpace(*pointer_)); h.kind == Hit::Kind::Socket)
             id = h.cable;
         else if (hotCable_ && *hotCable_ < scene_.cables.size() &&
                  scene_.cables[*hotCable_].to.object.kind == model::Kind::Fx)
             id = scene_.cables[*hotCable_].id;
     }
-    if (!id) return std::nullopt;
-    for (const auto& k : scene_.cables)
-        if (k.id == *id)
-            if (const auto b = scene_.endPoint(k.to, false)) return std::pair{&k, *b};
-    return std::nullopt;
+    const auto* k = id ? scene_.cable(*id) : nullptr;
+    const auto end = k ? scene_.endPoint(k->to, false) : std::nullopt;
+    if (!end) return std::nullopt;
+    return std::pair{k, *end};
 }
 
 std::string RackSpace::hoverText() const {
@@ -445,12 +396,6 @@ std::string RackSpace::valueText() const {
 
 // --- input ---------------------------------------------------------------------------
 
-void RackSpace::hover(std::optional<model::Id> module) {
-    if (module == hot_) return;
-    hot_ = module;
-    invalidate();
-}
-
 ModuleFace* RackSpace::faceOf(const RackScene::Module& m) const {
     if (!m.type) return nullptr;
     auto& face = faces_[m.id];
@@ -462,56 +407,49 @@ std::string RackSpace::nextDisplayGesture(model::Id module) {
     return "rack.display:" + module.str() + ":" + std::to_string(++displayGesture_);
 }
 
-void RackSpace::sendPointer(model::Id id, script::PointerAction action, ui::Point window,
-                            ui::Point moved, double wheel, bool doubleClick, unsigned mods,
-                            const std::string& gesture) {
-    RackScene::Module* m = nullptr;
-    for (auto& x : scene_.modules)
-        if (x.id == id) m = &x;
-    if (!m) return;
-    ModuleFace* face = faceOf(*m);
+void RackSpace::tellDisplay(model::Id id, const DisplayEvent& event) {
+    RackScene::Module* m = scene_.module(id);
+    ModuleFace* face = m ? faceOf(*m) : nullptr;
     if (!face || !face->hearsPointer()) return;
     face->update(*m);  // the knobs as they are now
-    const ui::Point sp = toSpace(window);
+    const ui::Point sp = toSpace(event.at);
     ModuleFace::Pointer p;
-    p.action = action;
+    p.action = event.action;
     p.x = D(sp.x) - m->x;
     p.y = D(sp.y) - m->y;
-    p.dx = D(moved.x) / view_.zoom;
-    p.dy = D(moved.y) / view_.zoom;
-    p.wheel = wheel;
-    p.doubleClick = doubleClick;
-    p.shift = mods & ui::kShift;
-    p.ctrl = mods & ui::kCtrl;
-    p.alt = mods & ui::kAlt;
+    p.dx = D(event.moved.x) / view_.zoom;
+    p.dy = D(event.moved.y) / view_.zoom;
+    p.wheel = event.wheel;
+    p.doubleClick = event.doubleClick;
+    p.shift = event.mods & ui::kShift;
+    p.ctrl = event.mods & ui::kCtrl;
+    p.alt = event.mods & ui::kAlt;
     const std::vector<ModuleFace::Edit> edits = face->pointer(p);
     for (const auto& e : edits)
         if (e.param >= 0 && static_cast<std::size_t>(e.param) < m->values.size())
             m->values[static_cast<std::size_t>(e.param)] = e.value;
     invalidate();  // the display redraws after every call
-    if (!edits.empty() && hooks_.displayEdit) hooks_.displayEdit(id, edits, gesture);
+    if (!edits.empty() && hooks_.displayEdit) hooks_.displayEdit(id, edits, event.gesture);
+}
+
+void RackSpace::leaveDisplay() {
+    if (const auto left = std::exchange(displayHot_, std::nullopt))
+        tellDisplay(*left, {.action = script::PointerAction::Leave, .at = displayLast_});
 }
 
 bool RackSpace::edgeDrag() const {
-    switch (drag_.kind) {
-        case Drag::Kind::Move:
-        case Drag::Kind::Marquee:
-            return drag_.moved;
-        case Drag::Kind::Cable:
-            return true;
-        default:
-            return false;
-    }
+    if (inHand<DrawCable>()) return true;
+    return (inHand<MoveModules>() || inHand<Marquee>()) && drag_->moved;
 }
 
-void RackSpace::noteDragEdge(const ui::PointerEvent& e) {
+void RackSpace::noteDragEdge() {
     if (!edgeDrag()) {
         edgeVx_ = edgeVy_ = 0;
         return;
     }
     const ui::Rect b = bounds();
-    edgeVx_ = ui::edgeScrollSpeed(e.pos.x, b.x, b.right());
-    edgeVy_ = ui::edgeScrollSpeed(e.pos.y, b.y, b.bottom());
+    edgeVx_ = ui::edgeScrollSpeed(drag_->last.x, b.x, b.right());
+    edgeVy_ = ui::edgeScrollSpeed(drag_->last.y, b.y, b.bottom());
     if (autoScrolling() && root()) root()->requestAnimationFrame();  // the window's tick steps it
 }
 
@@ -523,428 +461,419 @@ bool RackSpace::autoScroll(double seconds) {
         return false;
     }
     const View before = view_;
-    View v = view_;
-    v.x += D(edgeVx_) * seconds / v.zoom;
-    v.y += D(edgeVy_) * seconds / v.zoom;
-    setView(v);
+    setView({view_.x + D(edgeVx_) * seconds / view_.zoom,
+             view_.y + D(edgeVy_) * seconds / view_.zoom, view_.zoom});
     return view_ != before;  // else at the space's limit
 }
 
 ui::Cursor RackSpace::cursorAt(ui::Point) const {
-    const bool inHand = drag_.kind == Drag::Kind::Move || drag_.kind == Drag::Kind::Pan;
-    return inHand && drag_.moved ? ui::Cursor::Move : ui::Cursor::Arrow;
+    const bool moving = (inHand<MoveModules>() || inHand<Pan>()) && drag_->moved;
+    return moving ? ui::Cursor::Move : ui::Cursor::Arrow;
 }
 
 bool RackSpace::onPointer(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
-    const ui::Point sp = toSpace(e.pos);
-    if (e.type == T::Leave) {
-        startHot_.reset();
-        if (const auto left = std::exchange(displayHot_, std::nullopt))
-            sendPointer(*left, script::PointerAction::Leave, displayLast_, {}, 0, false, 0, {});
-        pointer_.reset();
-        hover(std::nullopt);
-        hotCable_.reset();
-        invalidate();
-        return true;
-    }
-    if (e.type == T::Wheel) {
-        // Over a display that hears the pointer, the wheel is the module's
-        // (one undo step a burst); Ctrl+wheel zooms the space even there.
-        if (e.wheelY != 0 && !(e.mods & ui::kCtrl) && drag_.kind == Drag::Kind::None)
-            if (const Hit h = hitAt(sp); h.kind == Hit::Kind::Display) {
-                const model::Id id = scene_.modules[h.module].id;
-                const auto now = std::chrono::steady_clock::now();
-                if (wheelModule_ != id || now - wheelAt_ > std::chrono::milliseconds(400)) {
-                    wheelModule_ = id;
-                    wheelGesture_ = nextDisplayGesture(id);
-                }
-                wheelAt_ = now;
-                sendPointer(id, script::PointerAction::Wheel, e.pos, {}, D(e.wheelY), false, e.mods,
-                            wheelGesture_);
-                return true;
-            }
-        // Plain wheel scrolls up and down (a sideways wheel across), Shift+wheel
-        // scrolls across, Ctrl+wheel zooms at the pointer.
-        View v = view_;
-        const double step = 40 / view_.zoom;
-        if (e.mods & ui::kShift) {
-            v.x -= D(e.wheelY + e.wheelX) * step;
-            setView(v);
-        } else if (e.mods & ui::kCtrl) {
-            zoomAt(e.pos, std::pow(1.15, static_cast<double>(e.wheelY)));
-            v = view_;
-            v.x += D(e.wheelX) * step;
-            setView(v);
-        } else {
-            v.y -= D(e.wheelY) * step;
-            v.x += D(e.wheelX) * step;
-            setView(v);
-        }
-        return true;
-    }
-    if (e.type == T::Move || e.type == T::Enter) {
-        pointer_ = e.pos;
-        if (const auto link = startLinkAt(e.pos); link != startHot_) {
-            startHot_ = link;
-            invalidate();
-        }
-        if (drag_.kind == Drag::Kind::None) {
-            const Hit h = hitAt(sp);
-            hover(h.kind == Hit::Kind::None ? std::nullopt
-                                            : std::optional(scene_.modules[h.module].id));
-            // A display that hears the pointer hears it move over it, and leave.
-            const std::optional<model::Id> over = h.kind == Hit::Kind::Display
-                                                      ? std::optional(scene_.modules[h.module].id)
-                                                      : std::nullopt;
-            if (displayHot_ && displayHot_ != over)
-                sendPointer(*std::exchange(displayHot_, std::nullopt), script::PointerAction::Leave,
-                            displayLast_, {}, 0, false, 0, {});
-            if (over) {
-                const ui::Point moved =
-                    displayHot_ ? ui::Point{e.pos.x - displayLast_.x, e.pos.y - displayLast_.y}
-                                : ui::Point{};
-                displayHot_ = over;
-                displayLast_ = e.pos;
-                sendPointer(*over, script::PointerAction::Move, e.pos, moved, 0, false, e.mods, {});
-            }
-            const auto cable = h.kind == Hit::Kind::None ? cableNear(sp) : std::nullopt;
-            if (cable != hotCable_) hotCable_ = cable;
+    switch (e.type) {
+        case T::Leave:
+            startHot_.reset();
+            leaveDisplay();
+            pointer_.reset();
+            hot_.reset();
+            hotCable_.reset();
             invalidate();
             return true;
-        }
-        const ui::Point d{e.pos.x - drag_.start.x, e.pos.y - drag_.start.y};
-        if (!drag_.moved && std::hypot(d.x, d.y) >= 3) drag_.moved = true;
-        if (drag_.kind == Drag::Kind::Display) {  // each move a Drag, wherever it goes
-            const ui::Point moved{e.pos.x - drag_.last.x, e.pos.y - drag_.last.y};
-            drag_.last = e.pos;
-            displayLast_ = e.pos;
-            sendPointer(drag_.display, script::PointerAction::Drag, e.pos, moved, 0, false, e.mods,
-                        drag_.gesture);
+        case T::Wheel:
+            wheel(e);
             return true;
-        }
-        drag_.last = e.pos;
-        switch (drag_.kind) {
-            case Drag::Kind::Pan: {
-                View v = view_;
-                v.x = D(drag_.at.x) - D(e.pos.x - bounds().x) / v.zoom;
-                v.y = D(drag_.at.y) - D(e.pos.y - bounds().y) / v.zoom;
-                setView(v);
-                break;
-            }
-            case Drag::Kind::Marquee: {
-                if (!drag_.moved) break;
-                const ui::Point a = drag_.at;
-                const ui::Rect r{std::min(a.x, sp.x), std::min(a.y, sp.y), std::fabs(sp.x - a.x),
-                                 std::fabs(sp.y - a.y)};
-                std::set<model::Id> next = drag_.before;
-                for (const auto& m : scene_.modules)
-                    if (!r.intersect(m.rect()).empty()) next.insert(m.id);
-                select(std::move(next));
-                break;
-            }
-            case Drag::Kind::Move: {
-                if (!drag_.moved) break;
-                const double dx = D(sp.x - drag_.at.x), dy = D(sp.y - drag_.at.y);
-                for (auto& [index, origin] : drag_.origins) {
-                    auto& m = scene_.modules[index];
-                    m.x = std::round(D(origin.x) + dx);
-                    m.y = std::round(D(origin.y) + dy);
-                }
-                break;
-            }
-            case Drag::Kind::Control: {
-                auto& m = scene_.modules[drag_.module];
-                const PanelItem& item = m.face.items[drag_.item];
-                const auto& p = m.type->params()[static_cast<std::size_t>(item.index)];
-                const bool fine = e.mods & ui::kShift;
-                // Vertical travel, whatever the zoom: 160 points end to end.
-                const bool across = item.kind == Kind::Slider && item.w >= item.h;
-                const float travel = across ? d.x : -d.y;
-                const double pos =
-                    std::clamp(drag_.value + D(travel) / (fine ? 1600.0 : 160.0), 0.0, 1.0);
-                const double value = rack::knobValue(p, pos);
-                if (static_cast<std::size_t>(item.index) < m.values.size() &&
-                    m.values[static_cast<std::size_t>(item.index)] != value) {
-                    m.values[static_cast<std::size_t>(item.index)] = value;
-                    if (hooks_.param) hooks_.param(m.id, item.index, value, ui::Gesture::Move);
-                }
-                // Shift taken or released mid-drag: carry on from here.
-                if ((e.mods & ui::kShift) != (drag_.mods & ui::kShift)) {
-                    drag_.value = pos;
-                    drag_.start = e.pos;
-                    drag_.mods = e.mods;
-                }
-                break;
-            }
-            case Drag::Kind::Amount: {
-                // A knob's in its unit, 40 points a unit; a plug-in parameter's a
-                // fraction of its range, 160 points end to end. Shift: fine.
-                const double scale =
-                    (drag_.fraction ? 160.0 : 40.0) * (e.mods & ui::kShift ? 10 : 1);
-                double next = drag_.amount - D(d.y) / scale;
-                if (drag_.fraction) next = std::clamp(next, -1.0, 1.0);
-                for (auto& k : scene_.cables)
-                    if (k.id == drag_.cable) k.amount = next;
-                if (hooks_.amount && drag_.cable)
-                    hooks_.amount(*drag_.cable, next, ui::Gesture::Move);
-                break;
-            }
-            default:
-                break;
-        }
-        noteDragEdge(e);
-        invalidate();
-        return true;
-    }
-    if (e.type == T::Down && e.button == 1 && !spaceHeld_)
-        if (const auto link = startLinkAt(e.pos); link && hooks_.start) {
-            hooks_.start(*link == 1);
+        case T::Move:
+        case T::Enter:
+            pointer_ = e.pos;
+            startHot_ = startLinkAt(e.pos);
+            if (drag_)
+                moveDrag(e.pos, e.mods);
+            else
+                hoverAt(e);
+            invalidate();
             return true;
-        }
-    if (e.type == T::Down) {
-        if (root()) root()->focus(this);
-        pointer_ = e.pos;
-        // One whose release was lost: what was in hand goes back.
-        if (drag_.kind != Drag::Kind::None) endDrag(false);
-        drag_ = {};
-        drag_.start = drag_.last = e.pos;
-        drag_.at = sp;
-        drag_.mods = e.mods;
-        if (e.button == 2 || (e.button == 1 && spaceHeld_)) {
-            drag_.kind = Drag::Kind::Pan;
-            spaceUsed_ = spaceHeld_;
+        case T::Down:
+            press(e);
+            invalidate();
             return true;
-        }
-        const Hit h = hitAt(sp);
-        if (e.button == 3) {
-            const auto cable = h.kind == Hit::Kind::None ? cableNear(sp) : std::nullopt;
-            if (h.kind == Hit::Kind::Control && hooks_.paramMenu) {
-                const auto& m = scene_.modules[h.module];
-                hooks_.paramMenu(m.id, m.face.items[h.item].index, e.pos);
-            } else if (h.kind == Hit::Kind::Socket && h.cable && hooks_.cableMenu) {
-                hooks_.cableMenu(*h.cable, e.pos);
-            } else if (cable && hooks_.cableMenu) {
-                hooks_.cableMenu(scene_.cables[*cable].id, e.pos);
-            } else if (h.kind != Hit::Kind::None) {
-                const model::Id id = scene_.modules[h.module].id;
-                if (!selection_.contains(id)) select({id});
-                if (hooks_.moduleMenu) hooks_.moduleMenu(id, e.pos);
-            } else if (hooks_.spaceMenu) {
-                hooks_.spaceMenu(e.pos, sp);
-            }
+        case T::Up:
+        case T::Cancel:
+            if (drag_) drag_->last = e.pos;
+            endDrag(e.type == T::Up);
+            if (spaceHeld_ && !SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_SPACE] &&
+                SDL_GetKeyboardFocus())
+                spaceHeld_ = false;
             return true;
-        }
-        if (e.button != 1) return true;
-        switch (h.kind) {
-            case Hit::Kind::None: {
-                if (e.clicks >= 2 && !(e.mods & (ui::kCtrl | ui::kShift)) && hooks_.quickAdd) {
-                    hooks_.quickAdd(e.pos, sp, {}, std::nullopt, true);
-                    return true;
-                }
-                drag_.kind = Drag::Kind::Marquee;
-                if (e.mods & (ui::kCtrl | ui::kShift))
-                    drag_.before = selection_;
-                else
-                    select({});
-                break;
-            }
-            case Hit::Kind::Body: {
-                const model::Id id = scene_.modules[h.module].id;
-                if (e.mods & (ui::kCtrl | ui::kShift)) {
-                    auto next = selection_;
-                    if (!next.erase(id)) next.insert(id);
-                    select(std::move(next));
-                    if (!selection_.contains(id)) break;  // toggled off: no drag
-                } else if (!selection_.contains(id)) {
-                    select({id});
-                }
-                drag_.kind = Drag::Kind::Move;
-                drag_.module = h.module;
-                for (std::size_t i = 0; i < scene_.modules.size(); ++i)
-                    if (selection_.contains(scene_.modules[i].id))
-                        drag_.origins.emplace_back(
-                            i, ui::Point{static_cast<float>(scene_.modules[i].x),
-                                         static_cast<float>(scene_.modules[i].y)});
-                break;
-            }
-            case Hit::Kind::Control: {
-                auto& m = scene_.modules[h.module];
-                const PanelItem& item = m.face.items[h.item];
-                const auto& p = m.type->params()[static_cast<std::size_t>(item.index)];
-                const auto index = static_cast<std::size_t>(item.index);
-                const double v = index < m.values.size() ? m.values[index] : p.def;
-                auto set = [&](double value) {
-                    if (index < m.values.size()) m.values[index] = value;
-                    if (hooks_.param) hooks_.param(m.id, item.index, value, ui::Gesture::Set);
-                    invalidate();
-                };
-                if (item.kind == Kind::Toggle) {
-                    set(v >= 0.5 ? 0.0 : 1.0);
-                    break;
-                }
-                if (e.clicks >= 2) {  // back to its default
-                    set(p.def);
-                    break;
-                }
-                if (item.kind == Kind::Choice) {  // the next option, round
-                    set(v + 1 > p.max ? p.min : v + 1);
-                    break;
-                }
-                if (item.kind == Kind::Readout) break;
-                drag_.kind = Drag::Kind::Control;
-                drag_.module = h.module;
-                drag_.item = h.item;
-                drag_.value = rack::knobPosition(p, v);
-                ++gesture_;
-                if (hooks_.param) hooks_.param(m.id, item.index, v, ui::Gesture::Begin);
-                break;
-            }
-            case Hit::Kind::Display: {
-                drag_.kind = Drag::Kind::Display;
-                drag_.module = h.module;
-                drag_.display = scene_.modules[h.module].id;
-                drag_.gesture = nextDisplayGesture(drag_.display);
-                displayHot_ = drag_.display;
-                displayLast_ = e.pos;
-                sendPointer(drag_.display, script::PointerAction::Press, e.pos, {}, 0,
-                            e.clicks >= 2, e.mods, drag_.gesture);
-                break;
-            }
-            case Hit::Kind::Socket:
-            case Hit::Kind::Ring: {
-                drag_.kind = Drag::Kind::Amount;
-                drag_.fraction = h.kind == Hit::Kind::Socket;
-                drag_.module = h.module;
-                drag_.item = h.item;
-                drag_.cable = h.cable;
-                for (const auto& k : scene_.cables)
-                    if (k.id == h.cable) drag_.amount = k.amount;
-                if (hooks_.amount && h.cable)
-                    hooks_.amount(*h.cable, drag_.amount, ui::Gesture::Begin);
-                break;
-            }
-            case Hit::Kind::Jack: {
-                const auto& m = scene_.modules[h.module];
-                const PanelItem& item = m.face.items[h.item];
-                drag_.kind = Drag::Kind::Cable;
-                drag_.module = h.module;
-                drag_.item = h.item;
-                const model::CableEnd end = endOf(m, item);
-                if (item.kind == Kind::Output) {
-                    drag_.from = end;
-                    drag_.fromOutput = true;
-                } else if (const auto cables = scene_.cablesAt(end, false); !cables.empty()) {
-                    // Pick up the input's last cable by its plug: it moves, or goes.
-                    drag_.from = cables.back()->from;
-                    drag_.fromOutput = true;
-                    drag_.replace = cables.back()->id;
-                } else {
-                    drag_.from = end;  // drawn backwards, to an output
-                    drag_.fromOutput = false;
-                }
-                break;
-            }
-        }
-        invalidate();
-        return true;
-    }
-    if (e.type == T::Up || e.type == T::Cancel) {
-        drag_.last = e.pos;
-        endDrag(e.type == T::Up);
-        if (spaceHeld_ && !SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_SPACE] &&
-            SDL_GetKeyboardFocus())
-            spaceHeld_ = false;
-        return true;
     }
     return false;
 }
 
+void RackSpace::wheel(const ui::PointerEvent& e) {
+    // Over a display that hears the pointer, the wheel is the module's (one
+    // undo step a burst); Ctrl+wheel zooms the space even there.
+    if (e.wheelY != 0 && !(e.mods & ui::kCtrl) && !drag_)
+        if (const Hit h = hitAt(toSpace(e.pos)); h.kind == Hit::Kind::Display) {
+            const model::Id id = scene_.modules[h.module].id;
+            const auto now = std::chrono::steady_clock::now();
+            if (wheelModule_ != id || now - wheelAt_ > std::chrono::milliseconds(400)) {
+                wheelModule_ = id;
+                wheelGesture_ = nextDisplayGesture(id);
+            }
+            wheelAt_ = now;
+            tellDisplay(id, {.action = script::PointerAction::Wheel,
+                             .at = e.pos,
+                             .wheel = D(e.wheelY),
+                             .mods = e.mods,
+                             .gesture = wheelGesture_});
+            return;
+        }
+    // The wheel scrolls up and down (a sideways wheel across), Shift+wheel
+    // across; Ctrl+wheel zooms at the pointer.
+    if ((e.mods & ui::kCtrl) && !(e.mods & ui::kShift)) zoomAt(e.pos, std::pow(1.15, D(e.wheelY)));
+    View v = view_;
+    const double step = 40 / v.zoom;
+    if (e.mods & ui::kShift) {
+        v.x -= D(e.wheelY + e.wheelX) * step;
+    } else {
+        v.x += D(e.wheelX) * step;
+        if (!(e.mods & ui::kCtrl)) v.y -= D(e.wheelY) * step;
+    }
+    setView(v);
+}
+
+void RackSpace::hoverAt(const ui::PointerEvent& e) {
+    const Hit h = hitAt(toSpace(e.pos));
+    const bool onModule = h.kind != Hit::Kind::None;
+    hot_ = onModule ? std::optional(scene_.modules[h.module].id) : std::nullopt;
+    hotCable_ = onModule ? std::nullopt : cableNear(toSpace(e.pos));
+    // A display that hears the pointer hears it move over it, and leave.
+    const auto over = h.kind == Hit::Kind::Display ? hot_ : std::nullopt;
+    if (displayHot_ != over) leaveDisplay();
+    if (!over) return;
+    const ui::Point from = displayHot_ ? displayLast_ : e.pos;
+    displayHot_ = over;
+    displayLast_ = e.pos;
+    tellDisplay(*over, {.action = script::PointerAction::Move,
+                        .at = e.pos,
+                        .moved = {e.pos.x - from.x, e.pos.y - from.y},
+                        .mods = e.mods});
+}
+
+// --- a press and what it has in hand -------------------------------------------------
+
+bool RackSpace::turning(const RackScene::Module& m, std::size_t item) const {
+    const auto* turn = inHand<TurnControl>();
+    return turn && turn->module == m.id && turn->item == item;
+}
+
+void RackSpace::hold(const ui::PointerEvent& e, decltype(Drag::what) what) {
+    drag_ = Drag{e.pos, e.pos, toSpace(e.pos), e.mods, std::move(what)};
+}
+
+void RackSpace::press(const ui::PointerEvent& e) {
+    if (e.button == 1 && !spaceHeld_)
+        if (const auto link = startLinkAt(e.pos); link && hooks_.start)
+            return hooks_.start(*link == 1);
+    if (root()) root()->focus(this);
+    pointer_ = e.pos;
+    endDrag(false);  // one whose release was lost: what was in hand goes back
+    if (e.button == 2 || (e.button == 1 && spaceHeld_)) {
+        spaceUsed_ = spaceHeld_;
+        return hold(e, Pan{});
+    }
+    const Hit h = hitAt(toSpace(e.pos));
+    if (e.button == 3)
+        openMenuAt(h, e.pos);
+    else if (e.button == 1)
+        pressOn(h, e);
+}
+
+void RackSpace::openMenuAt(const Hit& h, ui::Point at) {
+    const auto cable = h.kind == Hit::Kind::None ? cableNear(toSpace(at)) : std::nullopt;
+    if (h.kind == Hit::Kind::Control && hooks_.paramMenu) {
+        const auto& m = scene_.modules[h.module];
+        hooks_.paramMenu(m.id, m.face.items[h.item].index, at);
+    } else if (h.kind == Hit::Kind::Socket && h.cable && hooks_.cableMenu) {
+        hooks_.cableMenu(*h.cable, at);
+    } else if (cable && hooks_.cableMenu) {
+        hooks_.cableMenu(scene_.cables[*cable].id, at);
+    } else if (h.kind != Hit::Kind::None) {
+        const model::Id id = scene_.modules[h.module].id;
+        if (!selection_.contains(id)) select({id});
+        if (hooks_.moduleMenu) hooks_.moduleMenu(id, at);
+    } else if (hooks_.spaceMenu) {
+        hooks_.spaceMenu(at, toSpace(at));
+    }
+}
+
+void RackSpace::pressOn(const Hit& h, const ui::PointerEvent& e) {
+    const bool adds = e.mods & (ui::kCtrl | ui::kShift);
+    if (h.kind == Hit::Kind::None) {
+        if (e.clicks >= 2 && !adds && hooks_.quickAdd)
+            return hooks_.quickAdd(e.pos, toSpace(e.pos), {}, std::nullopt, true);
+        if (!adds) select({});
+        return hold(e, Marquee{selection_});
+    }
+    const RackScene::Module& m = scene_.modules[h.module];
+    switch (h.kind) {
+        case Hit::Kind::None:
+            break;
+        case Hit::Kind::Body: {
+            auto next = selection_;
+            if (adds && next.erase(m.id)) return select(std::move(next));  // toggled off: no drag
+            if (!adds && !next.contains(m.id)) next.clear();
+            next.insert(m.id);
+            select(std::move(next));
+            MoveModules move{m.id, {}};
+            for (const auto& each : scene_.modules)
+                if (selection_.contains(each.id))
+                    move.origins[each.id] = {each.rect().x, each.rect().y};
+            hold(e, std::move(move));
+            break;
+        }
+        case Hit::Kind::Control:
+            pressControl(h, e);
+            break;
+        case Hit::Kind::Display:
+            hold(e, PlayDisplay{m.id, nextDisplayGesture(m.id)});
+            displayHot_ = m.id;
+            displayLast_ = e.pos;
+            tellDisplay(m.id, {.action = script::PointerAction::Press,
+                               .at = e.pos,
+                               .doubleClick = e.clicks >= 2,
+                               .mods = e.mods,
+                               .gesture = inHand<PlayDisplay>()->gesture});
+            break;
+        case Hit::Kind::Socket:
+        case Hit::Kind::Ring: {
+            const auto* k = h.cable ? scene_.cable(*h.cable) : nullptr;
+            if (!k) break;
+            hold(e, SetAmount{{k->amount, k->amount}, k->id, h.kind == Hit::Kind::Socket});
+            if (hooks_.amount) hooks_.amount(k->id, k->amount, ui::Gesture::Begin);
+            break;
+        }
+        case Hit::Kind::Jack: {
+            const PanelItem& item = m.face.items[h.item];
+            const model::CableEnd end = endOf(m, item);
+            const auto cables = scene_.cablesAt(end, false);
+            if (item.kind == Kind::Output)
+                hold(e, DrawCable{end, true, {}});
+            else if (cables.empty())  // drawn backwards, to an output
+                hold(e, DrawCable{end, false, {}});
+            else  // the input's last cable, picked up by its plug: it moves, or goes
+                hold(e, DrawCable{cables.back()->from, true, cables.back()->id});
+            break;
+        }
+    }
+}
+
+void RackSpace::pressControl(const Hit& h, const ui::PointerEvent& e) {
+    auto& m = scene_.modules[h.module];
+    const PanelItem& item = m.face.items[h.item];
+    const auto* p = m.param(item.index);
+    if (!p) return;
+    const double v = m.value(item.index);
+    auto set = [&](double value) {
+        if (static_cast<std::size_t>(item.index) < m.values.size())
+            m.values[static_cast<std::size_t>(item.index)] = value;
+        if (hooks_.param) hooks_.param(m.id, item.index, value, ui::Gesture::Set);
+    };
+    if (item.kind == Kind::Toggle) return set(v >= 0.5 ? 0.0 : 1.0);
+    if (e.clicks >= 2) return set(p->def);
+    if (item.kind == Kind::Choice) return set(v + 1 > p->max ? p->min : v + 1);  // round
+    if (item.kind == Kind::Readout) return;
+    const double position = rack::knobPosition(*p, v);
+    hold(e, TurnControl{{position, position}, m.id, h.item});
+    if (hooks_.param) hooks_.param(m.id, item.index, v, ui::Gesture::Begin);
+}
+
+void RackSpace::moveDrag(ui::Point to, unsigned mods) {
+    Drag& d = *drag_;
+    const ui::Point from = std::exchange(d.last, to), sp = toSpace(to);
+    if (std::hypot(to.x - d.start.x, to.y - d.start.y) >= 3) d.moved = true;
+    if (inHand<Pan>()) {
+        setView({D(d.at.x) - D(to.x - bounds().x) / view_.zoom,
+                 D(d.at.y) - D(to.y - bounds().y) / view_.zoom, view_.zoom});
+    } else if (const auto* marquee = inHand<Marquee>(); marquee && d.moved) {
+        const ui::Rect r{std::min(d.at.x, sp.x), std::min(d.at.y, sp.y), std::fabs(sp.x - d.at.x),
+                         std::fabs(sp.y - d.at.y)};
+        std::set<model::Id> next = marquee->before;
+        for (const auto& m : scene_.modules)
+            if (!r.intersect(m.rect()).empty()) next.insert(m.id);
+        select(std::move(next));
+    } else if (const auto* move = inHand<MoveModules>(); move && d.moved) {
+        for (const auto& [id, origin] : move->origins) {
+            auto* m = scene_.module(id);
+            m->x = std::round(D(origin.x) + D(sp.x - d.at.x));
+            m->y = std::round(D(origin.y) + D(sp.y - d.at.y));
+        }
+    } else if (auto* turn = inHand<TurnControl>()) {
+        turnControl(*turn, from, mods);
+    } else if (auto* amount = inHand<SetAmount>()) {
+        turnAmount(*amount, from, mods);
+    } else if (const auto* display = inHand<PlayDisplay>()) {
+        displayLast_ = to;
+        tellDisplay(display->module, {.action = script::PointerAction::Drag,
+                                      .at = to,
+                                      .moved = {to.x - from.x, to.y - from.y},
+                                      .mods = mods,
+                                      .gesture = display->gesture});
+    }
+    noteDragEdge();
+}
+
+// Shift taken or let go part way: the turn carries on from where the pointer
+// was then, ten times finer or coarser.
+void RackSpace::rebase(Turn& turn, ui::Point from, unsigned mods) {
+    if (!((mods ^ drag_->mods) & ui::kShift)) return;
+    turn.held = turn.now;
+    drag_->start = from;
+    drag_->mods = mods;
+}
+
+void RackSpace::turnControl(TurnControl& turn, ui::Point from, unsigned mods) {
+    auto* m = scene_.module(turn.module);
+    if (!m || turn.item >= m->face.items.size()) return;
+    const PanelItem& item = m->face.items[turn.item];
+    const auto* p = m->param(item.index);
+    if (!p) return;
+    rebase(turn, from, mods);
+    // Vertical travel, whatever the zoom: 160 points end to end.
+    const bool across = item.kind == Kind::Slider && item.w >= item.h;
+    const float travel = across ? drag_->last.x - drag_->start.x : drag_->start.y - drag_->last.y;
+    turn.now = std::clamp(turn.held + D(travel) / (mods & ui::kShift ? 1600.0 : 160.0), 0.0, 1.0);
+    const double value = rack::knobValue(*p, turn.now);
+    const auto i = static_cast<std::size_t>(item.index);
+    if (i >= m->values.size() || m->values[i] == value) return;
+    m->values[i] = value;
+    if (hooks_.param) hooks_.param(m->id, item.index, value, ui::Gesture::Move);
+}
+
+void RackSpace::turnAmount(SetAmount& turn, ui::Point from, unsigned mods) {
+    rebase(turn, from, mods);
+    // A knob's in its unit, 40 points a unit; a plug-in parameter's a fraction
+    // of its range, 160 points end to end.
+    const double scale = (turn.fraction ? 160.0 : 40.0) * (mods & ui::kShift ? 10 : 1);
+    turn.now = turn.held + D(drag_->start.y - drag_->last.y) / scale;
+    if (turn.fraction) turn.now = std::clamp(turn.now, -1.0, 1.0);
+    if (auto* k = scene_.cable(turn.cable)) k->amount = turn.now;
+    if (hooks_.amount) hooks_.amount(turn.cable, turn.now, ui::Gesture::Move);
+}
+
+// A drag of what is still there carries on into a new scene: modules in hand
+// stay where the pointer has them, a knob keeps the value it set. One whose
+// module or cable went ends.
+void RackSpace::keepDrag(RackScene& next) {
+    if (auto* move = inHand<MoveModules>()) {
+        std::erase_if(move->origins, [&](const auto& each) { return !next.module(each.first); });
+        if (!next.module(move->pressed)) return drag_.reset();
+        if (!drag_->moved) return;
+        for (const auto& [id, origin] : move->origins) {
+            next.module(id)->x = scene_.module(id)->x;
+            next.module(id)->y = scene_.module(id)->y;
+        }
+    } else if (const auto* turn = inHand<TurnControl>()) {
+        const auto* before = scene_.module(turn->module);
+        auto* now = next.module(turn->module);
+        if (!now) return drag_.reset();
+        if (before && now->values.size() == before->values.size()) now->values = before->values;
+    } else if (const auto* cable = inHand<DrawCable>()) {
+        if (!next.module(cable->from.object) || (cable->replace && !next.cable(*cable->replace)))
+            drag_.reset();
+    } else if (const auto* amount = inHand<SetAmount>()) {
+        if (!next.cable(amount->cable)) drag_.reset();
+    } else if (const auto* display = inHand<PlayDisplay>()) {
+        if (!next.module(display->module)) drag_.reset();
+    }
+}
+
 void RackSpace::endDrag(bool commit) {
-    Drag d = std::exchange(drag_, {});
+    if (!drag_) return;
+    const Drag d = *std::exchange(drag_, std::nullopt);
     invalidate();
-    switch (d.kind) {
-        case Drag::Kind::Move: {
-            if (!d.moved) {
-                // A click: a plugin module opens its editor.
-                if (commit && d.module < scene_.modules.size() && scene_.modules[d.module].plugin &&
-                    !(d.mods & (ui::kCtrl | ui::kShift)) && hooks_.open)
-                    hooks_.open(scene_.modules[d.module].id);
-                break;
+    if (const auto* move = std::get_if<MoveModules>(&d.what)) {
+        if (!d.moved) {
+            if (commit) clickModule(move->pressed, d.mods);
+            return;
+        }
+        std::vector<Move> moves;
+        for (const auto& [id, origin] : move->origins) {
+            auto* m = scene_.module(id);
+            if (!commit) {
+                m->x = D(origin.x);
+                m->y = D(origin.y);
+            } else if (m->x != D(origin.x) || m->y != D(origin.y)) {
+                moves.push_back({id, m->x, m->y});
             }
-            std::vector<Move> moves;
-            for (auto& [index, origin] : d.origins) {
-                auto& m = scene_.modules[index];
-                if (!commit) {
-                    m.x = D(origin.x);
-                    m.y = D(origin.y);
-                } else if (m.x != D(origin.x) || m.y != D(origin.y)) {
-                    moves.push_back({m.id, m.x, m.y});
-                }
+        }
+        if (!moves.empty() && hooks_.move) hooks_.move(moves);
+    } else if (const auto* turn = std::get_if<TurnControl>(&d.what)) {
+        const auto* m = scene_.module(turn->module);
+        if (!m || turn->item >= m->face.items.size() || !hooks_.param) return;
+        const int index = m->face.items[turn->item].index;
+        hooks_.param(m->id, index, m->value(index), ui::Gesture::End);
+    } else if (const auto* amount = std::get_if<SetAmount>(&d.what)) {
+        if (hooks_.amount) hooks_.amount(amount->cable, amount->now, ui::Gesture::End);
+    } else if (const auto* display = std::get_if<PlayDisplay>(&d.what)) {
+        tellDisplay(display->module, {.action = script::PointerAction::Release,
+                                      .at = d.last,
+                                      .mods = d.mods,
+                                      .gesture = display->gesture});
+    } else if (const auto* cable = std::get_if<DrawCable>(&d.what)) {
+        if (commit && d.moved) dropCable(*cable, d.last);
+    }
+}
+
+// A click on a plugin module opens its editor.
+void RackSpace::clickModule(model::Id module, unsigned mods) {
+    const auto* m = scene_.module(module);
+    if (m && m->plugin && !(mods & (ui::kCtrl | ui::kShift)) && hooks_.open) hooks_.open(module);
+}
+
+void RackSpace::dropCable(const DrawCable& cable, ui::Point at) {
+    const Hit h = hitAt(toSpace(at));
+    const auto* m = h.kind == Hit::Kind::None ? nullptr : &scene_.modules[h.module];
+    std::optional<model::CableEnd> target;
+    switch (h.kind) {
+        case Hit::Kind::None:
+            break;
+        case Hit::Kind::Socket:  // another cable to the same parameter
+            if (cable.fromOutput && m->fx) target = model::CableEnd{*m->fx, m->mods[h.item]};
+            break;
+        case Hit::Kind::Body:
+        case Hit::Kind::Display:
+            // On a plugin module's body: which of its plug-in's parameters.
+            if (cable.fromOutput && m->plugin) {
+                if (hooks_.pickParam) hooks_.pickParam(cable.from, m->id, cable.replace, at);
+                return;
             }
-            if (!moves.empty() && hooks_.move) hooks_.move(moves);
+            break;
+        case Hit::Kind::Jack:
+        case Hit::Kind::Control:
+        case Hit::Kind::Ring: {
+            // An input or a parameter when the cable comes from an output; an
+            // output when it was drawn backwards from an input.
+            const PanelItem& item = m->face.items[h.item];
+            const bool output = item.kind == Kind::Output;
+            if (cable.fromOutput ? !output && item.kind != Kind::Toggle : output)
+                target = endOf(*m, item);
             break;
         }
-        case Drag::Kind::Control: {
-            if (d.module >= scene_.modules.size()) break;
-            const auto& m = scene_.modules[d.module];
-            if (d.item >= m.face.items.size()) break;
-            const int index = m.face.items[d.item].index;
-            if (hooks_.param && index >= 0 && static_cast<std::size_t>(index) < m.values.size())
-                hooks_.param(m.id, index, m.values[static_cast<std::size_t>(index)],
-                             ui::Gesture::End);
-            break;
-        }
-        case Drag::Kind::Display:
-            sendPointer(d.display, script::PointerAction::Release, d.last, {}, 0, false, d.mods,
-                        d.gesture);
-            break;
-        case Drag::Kind::Amount:
-            if (hooks_.amount && d.cable)
-                for (const auto& k : scene_.cables)
-                    if (k.id == d.cable) hooks_.amount(k.id, k.amount, ui::Gesture::End);
-            break;
-        case Drag::Kind::Cable: {
-            if (!commit || !d.moved) break;
-            const Hit h = hitAt(toSpace(d.last));
-            std::optional<model::CableEnd> target;
-            if (h.kind == Hit::Kind::Socket) {  // another cable to the same parameter
-                const auto& m = scene_.modules[h.module];
-                if (d.fromOutput && m.fx) target = model::CableEnd{*m.fx, m.mods[h.item]};
-            } else if (d.fromOutput &&
-                       (h.kind == Hit::Kind::Body || h.kind == Hit::Kind::Display) &&
-                       scene_.modules[h.module].plugin) {
-                // On a plugin module's body: which of its plug-in's parameters.
-                if (hooks_.pickParam)
-                    hooks_.pickParam(d.from, scene_.modules[h.module].id, d.replace, d.last);
-                break;
-            } else if (h.kind == Hit::Kind::Jack || h.kind == Hit::Kind::Control ||
-                       h.kind == Hit::Kind::Ring) {
-                const auto& m = scene_.modules[h.module];
-                const PanelItem& item = m.face.items[h.item];
-                const bool output = item.kind == Kind::Output;
-                // An input or a parameter when the cable comes from an output;
-                // an output when it was drawn backwards from an input.
-                if (d.fromOutput ? !output && item.kind != Kind::Toggle : output)
-                    target = endOf(m, item);
-            }
-            if (target && !target->key.empty()) {
-                if (hooks_.connect) {
-                    if (d.fromOutput)
-                        hooks_.connect(d.from, *target, d.replace);
-                    else
-                        hooks_.connect(*target, d.from, std::nullopt);
-                }
-            } else if (d.replace && hooks_.disconnect) {
-                hooks_.disconnect(*d.replace);  // pulled out and let go
-            } else if (!d.replace && h.kind == Hit::Kind::None && hooks_.quickAdd) {
-                // A new cable let go on nothing: a module for it to plug into.
-                hooks_.quickAdd(d.last, toSpace(d.last), {}, d.from, d.fromOutput);
-            }
-            break;
-        }
-        default:
-            break;
+    }
+    if (target && !target->key.empty()) {
+        if (!hooks_.connect) return;
+        if (cable.fromOutput)
+            hooks_.connect(cable.from, *target, cable.replace);
+        else
+            hooks_.connect(*target, cable.from, std::nullopt);
+    } else if (cable.replace) {
+        if (hooks_.disconnect) hooks_.disconnect(*cable.replace);  // pulled out and let go
+    } else if (!m && hooks_.quickAdd) {
+        // A new cable let go on nothing: a module for it to plug into.
+        hooks_.quickAdd(at, toSpace(at), {}, cable.from, cable.fromOutput);
     }
 }
 
@@ -956,7 +885,7 @@ bool RackSpace::onKey(const ui::KeyEvent& e) {
         }
         return true;  // the transport hears it on release, if no drag used it
     }
-    if (e.key == SDLK_ESCAPE && drag_.kind != Drag::Kind::None) {
+    if (e.key == SDLK_ESCAPE && drag_) {
         endDrag(false);
         return true;
     }
@@ -1001,27 +930,20 @@ bool RackSpace::onKey(const ui::KeyEvent& e) {
         select(std::move(all));
         return true;
     }
-    if (e.key == SDLK_HOME || (e.key == SDLK_0 && (e.mods & ui::kCtrl))) {
-        if (e.key == SDLK_HOME)
-            frameAll();
-        else
-            zoomAt({bounds().x + bounds().w / 2, bounds().y + bounds().h / 2}, 1.0 / view_.zoom);
+    if (e.key == SDLK_HOME) {
+        frameAll();
         return true;
     }
-    if ((e.key == SDLK_EQUALS || e.key == SDLK_PLUS || e.key == SDLK_KP_PLUS) &&
-        (e.mods & ui::kCtrl)) {
-        zoomAt(
-            pointer_.value_or(ui::Point{bounds().x + bounds().w / 2, bounds().y + bounds().h / 2}),
-            1.25);
-        return true;
-    }
-    if ((e.key == SDLK_MINUS || e.key == SDLK_KP_MINUS) && (e.mods & ui::kCtrl)) {
-        zoomAt(
-            pointer_.value_or(ui::Point{bounds().x + bounds().w / 2, bounds().y + bounds().h / 2}),
-            0.8);
-        return true;
-    }
-    return false;
+    if (!(e.mods & ui::kCtrl)) return false;
+    if (e.key == SDLK_0)
+        zoomAt(middle(), 1.0 / view_.zoom);
+    else if (e.key == SDLK_EQUALS || e.key == SDLK_PLUS || e.key == SDLK_KP_PLUS)
+        zoomAt(pointer_.value_or(middle()), 1.25);
+    else if (e.key == SDLK_MINUS || e.key == SDLK_KP_MINUS)
+        zoomAt(pointer_.value_or(middle()), 0.8);
+    else
+        return false;
+    return true;
 }
 
 void RackSpace::nudge(double dx, double dy) {
@@ -1038,22 +960,19 @@ void RackSpace::nudge(double dx, double dy) {
 
 // Typing a letter or digit into the space adds a module there by name.
 bool RackSpace::onText(std::string_view text) {
-    if (text.empty() || drag_.kind != Drag::Kind::None || !hooks_.quickAdd) return false;
-    const auto ch = static_cast<unsigned char>(text.front());
-    if (!std::isalnum(ch)) return false;
-    const ui::Point at = pointer_ && bounds().contains(*pointer_)
-                             ? *pointer_
-                             : ui::Point{bounds().x + bounds().w / 2, bounds().y + bounds().h / 2};
+    if (text.empty() || drag_ || !hooks_.quickAdd) return false;
+    if (!std::isalnum(static_cast<unsigned char>(text.front()))) return false;
+    const ui::Point at = pointerOrMiddle();
     hooks_.quickAdd(at, toSpace(at), std::string(text), std::nullopt, true);
     return true;
 }
 
-bool RackSpace::coalescesDrag() const { return drag_.kind != Drag::Kind::None; }
+bool RackSpace::coalescesDrag() const { return drag_.has_value(); }
 
 bool RackSpace::onKeyUp(const ui::KeyEvent& e) {
     if (e.key != SDLK_SPACE || !spaceHeld_) return false;
     spaceHeld_ = false;
-    if (!spaceUsed_ && drag_.kind != Drag::Kind::Pan && hooks_.spaceTap) hooks_.spaceTap();
+    if (!spaceUsed_ && !inHand<Pan>() && hooks_.spaceTap) hooks_.spaceTap();
     return true;
 }
 

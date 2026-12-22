@@ -74,6 +74,10 @@ struct RackScene {
             return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(w),
                     static_cast<float>(h)};
         }
+        // Parameter `index` of the type (null: there is none), and where its
+        // knob is.
+        const script::detail::ParamModel* param(int index) const;
+        double value(int index) const;
     };
     struct Cable {
         model::Id id;
@@ -97,6 +101,8 @@ struct RackScene {
 
     const Module* module(model::Id id) const;
     Module* module(model::Id id);
+    const Cable* cable(model::Id id) const;
+    Cable* cable(model::Id id);
     // Where a cable end sits in the space: a jack's centre, a knob's, or for
     // a plug-in's parameter its socket on the plugin module's top edge.
     std::optional<ui::Point> endPoint(const model::CableEnd& end, bool output) const;

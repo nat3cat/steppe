@@ -230,6 +230,28 @@ RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack
     return scene;
 }
 
+const script::detail::ParamModel* RackScene::Module::param(int index) const {
+    if (!type || index < 0 || static_cast<std::size_t>(index) >= type->params().size())
+        return nullptr;
+    return &type->params()[static_cast<std::size_t>(index)];
+}
+
+double RackScene::Module::value(int index) const {
+    const auto* p = param(index);
+    const auto i = static_cast<std::size_t>(index);
+    return p && i < values.size() ? values[i] : p ? p->def : 0;
+}
+
+const RackScene::Cable* RackScene::cable(model::Id id) const {
+    const auto it = std::ranges::find(cables, id, &Cable::id);
+    return it == cables.end() ? nullptr : &*it;
+}
+
+RackScene::Cable* RackScene::cable(model::Id id) {
+    const auto it = std::ranges::find(cables, id, &Cable::id);
+    return it == cables.end() ? nullptr : &*it;
+}
+
 const RackScene::Module* RackScene::module(model::Id id) const {
     const auto it = index_.find(id);
     return it == index_.end() ? nullptr : &modules[it->second];
