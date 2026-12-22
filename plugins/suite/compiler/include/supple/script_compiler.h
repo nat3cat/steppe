@@ -9,6 +9,7 @@
 //   result.program->params();  result.program->process();
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -17,6 +18,9 @@
 namespace supple::scriptc {
 
 class Program;
+
+// The longest script anything compiles, saves or loads.
+inline constexpr std::size_t kMaxScriptBytes = std::size_t(1) << 20;
 
 struct Message {
     bool error = true;  // false: a warning

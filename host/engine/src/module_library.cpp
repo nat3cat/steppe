@@ -86,7 +86,7 @@ Result<std::string> availableModuleName(const fs::path& dir, std::string_view st
                          file.string(), "check the module folder's permissions and path");
         if (!fs::exists(status)) return name;
         if (!replaceId.empty() && fs::is_regular_file(status)) {
-            if (auto source = readTextFile(file, kMaxModuleBytes)) {
+            if (auto source = readTextFile(file, scriptc::kMaxScriptBytes)) {
                 const auto compiled = compileModule(*source, rack::Origin::Project, file);
                 if (compiled.type && compiled.type->id() == replaceId) return name;
             }
@@ -126,7 +126,7 @@ std::shared_ptr<const rack::Catalog> loadFolder(const std::shared_ptr<const rack
             skip(file, ec ? ec.message() : "not a regular source file");
             continue;
         }
-        auto text = readTextFile(file, kMaxModuleBytes);
+        auto text = readTextFile(file, scriptc::kMaxScriptBytes);
         if (!text) {
             skip(file, text.error().message);
             continue;
@@ -185,7 +185,8 @@ Status saveProjectModules(const rack::Catalog& catalog, const std::vector<std::s
         auto destination = availableModuleName(dir, name, id);
         if (!destination) return std::move(destination).error();
         const fs::path file = modulePath(dir, *destination);
-        if (auto old = readTextFile(file, kMaxModuleBytes); old && *old == t.source()) continue;
+        if (auto old = readTextFile(file, scriptc::kMaxScriptBytes); old && *old == t.source())
+            continue;
         SUPPLE_TRY(writeFileAtomic(file, t.source()));
     }
     return {};
@@ -263,7 +264,7 @@ std::size_t modulesPlaying(const model::Session& s, const std::string& id) {
 Result<json::Value> saveLibraryModule(EngineApp& e, const std::string& name,
                                       const std::string& source, const char* path) {
     SUPPLE_TRY(detail::validModuleName(name, "/name"));
-    if (source.size() > detail::kMaxModuleBytes)
+    if (source.size() > scriptc::kMaxScriptBytes)
         return Error("module.size",
                      "the module is " + std::to_string(source.size()) + " bytes, more than 1 MiB",
                      path, "split it into smaller modules");

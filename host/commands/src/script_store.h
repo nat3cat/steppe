@@ -17,9 +17,6 @@
 namespace supple::dsp_commands::detail {
 namespace fs = std::filesystem;
 
-// The longest script: the player reads no more.
-inline constexpr std::size_t kMaxScriptBytes = std::size_t(1) << 20;
-
 struct Diagnostic {
     std::string severity, code, message, hint;
     std::int64_t line = 0, column = 0;

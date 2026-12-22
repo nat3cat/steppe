@@ -38,7 +38,7 @@ std::vector<std::string> scriptsWithId(const Host& a, const std::string& id,
     std::vector<std::string> out;
     for (const auto& name : scriptNames(a.scriptDir)) {
         if (name == except) continue;
-        auto text = readTextFile(scriptPath(a, name), kMaxScriptBytes);
+        auto text = readTextFile(scriptPath(a, name), scriptc::kMaxScriptBytes);
         if (!text) continue;
         const scriptc::Result r = scriptc::compile(*text);
         if (r.program && r.program->info().id == id) out.push_back(name);
@@ -143,7 +143,7 @@ Result<std::string> readScript(const Host& a, const std::string& name, const std
         return Error("dsp.unknown", "no script '" + name + "' in " + a.scriptDir.string(), path,
                      known.empty() ? "write one with dsp.write" : "there are: " + known);
     }
-    return readTextFile(file, kMaxScriptBytes);
+    return readTextFile(file, scriptc::kMaxScriptBytes);
 }
 
 Status uniqueId(const Host& a, const std::string& id, const std::string& name,
@@ -211,7 +211,7 @@ Status storeInstrument(const Host& host, const std::string& name, const std::str
         if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec)))
             return Error("dsp.conflict", "a non-file exists at " + path.string(), "/source",
                          "move it before installing the instrument");
-        const auto existing = readTextFile(path, detail::kMaxScriptBytes);
+        const auto existing = readTextFile(path, scriptc::kMaxScriptBytes);
         if (!existing || *existing != source)
             return Error("dsp.conflict", "the existing script " + name + " has changed", "/source",
                          "keep the edited version or rename the instrument to install another");
@@ -226,7 +226,7 @@ ScriptLibrary::Files libraryFiles(const std::filesystem::path& folder) {
         auto path = folder / name / (name + ".cpp");
         std::error_code ec;
         const auto size = std::filesystem::file_size(path, ec);
-        if (ec || size > detail::kMaxScriptBytes) continue;
+        if (ec || size > scriptc::kMaxScriptBytes) continue;
         const auto written = std::filesystem::last_write_time(path, ec);
         if (!ec) files.emplace(name, std::pair{size, written});
     }
@@ -241,7 +241,7 @@ Result<ScriptLibrary> inspectLibrary(const std::filesystem::path& folder,
     for (const auto& [name, file] : result.files) {
         if (cancelled && cancelled())
             return Error("job.cancelled", "library check cancelled", {}, "check again");
-        auto text = readTextFile(folder / name / (name + ".cpp"), detail::kMaxScriptBytes);
+        auto text = readTextFile(folder / name / (name + ".cpp"), scriptc::kMaxScriptBytes);
         if (!text) continue;
         const auto compiled = scriptc::compile(*text);
         if (compiled.program) result.owners.emplace(compiled.program->info().id, name);

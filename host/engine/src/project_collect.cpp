@@ -13,6 +13,7 @@
 #include <supple/base/files.h>
 #include <supple/base/sha256.h>
 #include <supple/engine/music.h>
+#include <supple/script_compiler.h>
 #include <algorithm>
 #include <set>
 
@@ -183,7 +184,7 @@ Status inspectProject(Transfer& work, ProjectPart& part, const Cancel& cancel) {
             part.files[file] = *identity;
             if (identity->empty()) {
                 row["status"] = "collect";
-            } else if (auto old = readTextFile(file, detail::kMaxModuleBytes);
+            } else if (auto old = readTextFile(file, scriptc::kMaxScriptBytes);
                        old && *old == type.source()) {
                 row["status"] = "collected";
                 return {};

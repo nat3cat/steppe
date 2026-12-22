@@ -13,6 +13,7 @@
 #include "dsp_commands.h"
 #include "script_store.h"
 #include "supple/base/files.h"
+#include "supple/script_compiler.h"
 
 namespace supple::dsp_commands {
 namespace {
@@ -57,7 +58,7 @@ struct ListResult {
 // dsp.write and dsp.edit return. `path` is the argument the source came from.
 Result<WriteResult> saveScript(const Host& owner, const std::string& name,
                                const std::string& source, const std::string& path) {
-    if (source.size() > kMaxScriptBytes)
+    if (source.size() > scriptc::kMaxScriptBytes)
         return Error("dsp.size",
                      "the script is " + std::to_string(source.size()) + " bytes, more than 1 MiB",
                      path, "split it up");
@@ -308,7 +309,7 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
             ListResult out{owner.scriptDir.string(), {}};
             for (const auto& [name, file] : readableScripts(owner)) {
                 ListEntry e{name, file.string(), false, 0, {}, {}};
-                if (auto text = readTextFile(file, kMaxScriptBytes)) {
+                if (auto text = readTextFile(file, scriptc::kMaxScriptBytes)) {
                     const Compiled compiled = compile(*text);
                     e.ok = compiled.ok;
                     e.errors =

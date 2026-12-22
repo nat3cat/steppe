@@ -15,6 +15,7 @@
 #include "supple/json/parse.h"
 #include "supple/json/pointer.h"
 #include "supple/rack/stock.h"
+#include "supple/script_compiler.h"
 
 namespace supple::engine {
 using model::Id;
@@ -125,7 +126,7 @@ class PresetReader {
         const json::Value* source = in.isObject() ? in.find("source") : nullptr;
         if (!name || !name->isString() || !detail::validModuleName(name->asString(), {}) ||
             !source || !source->isString() || source->asString().empty() ||
-            source->asString().size() > detail::kMaxModuleBytes)
+            source->asString().size() > scriptc::kMaxScriptBytes)
             return invalid(at, "a module's source is not {name, source}");
         return RackPreset::Source{name->asString(), source->asString()};
     }

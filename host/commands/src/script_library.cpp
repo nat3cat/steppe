@@ -16,8 +16,8 @@ namespace supple::dsp_commands {
 namespace fs = std::filesystem;
 namespace {
 constexpr const char* kVariable = "SUPPLE_SCRIPT_LIBRARY";
-using detail::kMaxScriptBytes;
 using detail::scriptNames;
+using scriptc::kMaxScriptBytes;
 
 struct Named {
     std::mutex guard;

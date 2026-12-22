@@ -13,6 +13,7 @@
 #include "supple/base/files.h"
 #include "supple/commands/dsp.h"
 #include "supple/engine/app.h"
+#include "supple/script_compiler.h"
 
 namespace supple::engine {
 
@@ -64,7 +65,7 @@ Result<std::string> readModule(EngineApp& e, const std::string& name, const char
                      path,
                      known.empty() ? "write one with module.write" : "the library has: " + known);
     }
-    return readTextFile(file, detail::kMaxModuleBytes);
+    return readTextFile(file, scriptc::kMaxScriptBytes);
 }
 
 constexpr const char* kWriteResult =

@@ -19,9 +19,6 @@
 
 namespace supple::engine::detail {
 
-// The longest module source the library reads.
-inline constexpr std::size_t kMaxModuleBytes = std::size_t(1) << 20;
-
 Status checkModuleId(const rack::Catalog& catalog, const std::string& name, const std::string& id,
                      const char* path);
 

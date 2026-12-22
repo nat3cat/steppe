@@ -39,8 +39,8 @@ inline constexpr std::string_view kExportSchema = "supple.script-export/1.0";
 inline constexpr char kExportResource[] = "supple-script.json";
 // The length and the magic, after the payload.
 inline constexpr std::size_t kExportFooterBytes = 16;
-// The longest payload a player reads: a script is at most 1 MiB, and JSON's
-// escapes can make it longer.
+// The longest payload a player reads: a script (kMaxScriptBytes) with JSON's
+// escapes, which can make it longer.
 inline constexpr std::uint64_t kMaxExportPayload = std::uint64_t(8) << 20;
 
 // What to append to a copy of the player.

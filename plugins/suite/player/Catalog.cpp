@@ -76,10 +76,10 @@ bool readScript(const std::filesystem::path& file, std::string& text) {
     if (!in) return false;
     // Bound the read itself, not only the result: a mistakenly huge file
     // must not exhaust memory while the catalog or reload tick reads it.
-    text.resize(kMaxScriptBytes + 1);
+    text.resize(scriptc::kMaxScriptBytes + 1);
     in.read(text.data(), static_cast<std::streamsize>(text.size()));
     text.resize(static_cast<size_t>(in.gcount()));
-    return in.eof() && !in.bad() && text.size() <= kMaxScriptBytes;
+    return in.eof() && !in.bad() && text.size() <= scriptc::kMaxScriptBytes;
 }
 
 std::vector<std::filesystem::path> libraryScripts(const std::filesystem::path& folder) {

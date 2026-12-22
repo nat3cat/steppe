@@ -807,16 +807,16 @@ TEST(script_reads_are_bounded_and_reject_io_errors) {
     CHECK(!readScript(std::filesystem::temp_directory_path(), text));
     {
         std::ofstream out(path, std::ios::binary);
-        out << std::string(kMaxScriptBytes, 'x');
+        out << std::string(scriptc::kMaxScriptBytes, 'x');
     }
     CHECK(readScript(path, text));
-    CHECK(text.size() == kMaxScriptBytes);
+    CHECK(text.size() == scriptc::kMaxScriptBytes);
     {
         std::ofstream out(path, std::ios::binary | std::ios::app);
-        out << std::string(kMaxScriptBytes, 'y');
+        out << std::string(scriptc::kMaxScriptBytes, 'y');
     }
     CHECK(!readScript(path, text));
-    CHECK(text.size() <= kMaxScriptBytes + 1);
+    CHECK(text.size() <= scriptc::kMaxScriptBytes + 1);
     std::filesystem::remove(path);
 }
 
