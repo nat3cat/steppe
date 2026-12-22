@@ -6,6 +6,8 @@
 #include <cmath>
 #include <string_view>
 
+#include "supple/base/ascii.h"
+
 namespace supple::suite {
 
 using script::detail::ParamModel;

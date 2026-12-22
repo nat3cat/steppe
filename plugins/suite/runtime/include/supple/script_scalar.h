@@ -3,7 +3,7 @@
 //
 // The scalar formulas that <supple/script.h> gives scripts, defined once.
 //
-// Script Player's runtime (script.h, runtime.cpp) and the music library's
+// Script Player's runtime (script.h, numbers.cpp) and the music library's
 // component interpreter both evaluate clamp, lerp, sign, mtof and the rest;
 // they must agree to the bit, so both take the formula from here. Each body
 // fixes its comparisons and operation order: min returns a when the two

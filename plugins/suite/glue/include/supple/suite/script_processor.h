@@ -66,12 +66,10 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -84,123 +82,13 @@
 #include "dsp/Voices.h"
 #include "supple/script_files.h"
 #include "supple/script_runtime.h"
+#include "supple/suite/script_crossfade.h"
 #include "supple/suite/script_definition.h"
-#include "supple/suite/script_shared.h"
+#include "supple/suite/script_generation.h"
+#include "supple/suite/script_notes.h"
+#include "supple/suite/script_routes.h"
 
 namespace supple::suite {
-
-namespace S = supple::script;
-namespace D = supple::script::detail;
-
-// One build of a script's running struct, its post-prepare copy, its Param
-// members by parameter table index, and its file members by property index.
-class Generation {
-  public:
-    Generation(std::shared_ptr<const D::Code> code, const ParamTable& table,
-               const PropertyList& properties, D::Instance* instance)
-        : program_(std::move(code)), self_(program_->create()) {
-        D::Instance::bind(*static_cast<S::Plugin*>(self_), instance);
-        params_.assign(table.count(), nullptr);
-        for (const D::ParamModel& m : program_->params()) {
-            const int i = table.indexOf(m.id);
-            if (i < 0) continue;
-            auto* p = reinterpret_cast<S::Param*>(static_cast<unsigned char*>(self_) + m.offset);
-            params_[static_cast<size_t>(i)] = p;
-            D::ParamBinding::setSlot(*p, i);  // forVoice() finds its modulation by it
-            const ParamDef& def = table.at(static_cast<size_t>(i));
-            D::ParamBinding::setRange(*p, def.min, def.is(pflag::kOffAtMin));
-        }
-        files_.assign(properties.count(), -1);
-        for (const D::FileModel& m : program_->files())
-            if (const int i = properties.indexOf(m.id); i >= 0)
-                files_[static_cast<size_t>(i)] = m.offset;
-        if (!program_->shared().empty())
-            channel_ = std::make_shared<SharedChannel>(program_->shared());
-    }
-    ~Generation() {
-        if (reset_) program_->destroy(reset_);
-        program_->destroy(self_);
-    }
-    Generation(const Generation&) = delete;
-    Generation& operator=(const Generation&) = delete;
-
-    const D::Code& program() const { return *program_; }
-    void* self() const { return self_; }
-    // Its Shared members' way to the editor; null when it has none.
-    const std::shared_ptr<SharedChannel>& channel() const { return channel_; }
-    // Audio thread: the Shared members, as they are, to the editor.
-    void publish() const noexcept {
-        if (channel_) channel_->publish(self_);
-    }
-    S::Param* param(size_t index) const { return params_[index]; }
-    size_t paramCount() const { return params_.size(); }
-    // Points file property `index`'s member at `contents` (null: none).
-    void bindFile(size_t index, D::FileContents* contents) {
-        if (index < files_.size() && files_[index] >= 0)
-            D::FileBinding::bind(static_cast<unsigned char*>(self_) + files_[index], contents);
-    }
-
-    // Main thread, before a prepare(): what audio code has changed since the
-    // struct was made, as a new struct has it. What only prepare() changes (a
-    // stock build's tables) stays, for a prepare() that makes it once.
-    void renew(const ParamTable& table, const PropertyList& properties, D::Instance* instance) {
-        if (!reset_) return;  // never prepared, so never played
-        const Generation made(program_, table, properties, instance);
-        program_->copyAudioState(self_, made.self_);
-    }
-
-    // Main thread: the script's prepare(), then the copy reset() returns to.
-    // Again and again: each takes a new copy into the same struct, sized as
-    // this prepare() sized the running one.
-    void prepare(D::Instance* instance) {
-        D::CurrentScope scope(instance);
-        instance->budget = std::int64_t{1} << 40;
-        instance->status.memoryRefused.store(false, std::memory_order_relaxed);
-        if (auto hook = program_->prepare()) {
-            const D::Preparing preparing(*instance);
-            hook(instance, self_);
-        }
-        preparedTail = instance->tail;
-        if (!reset_) {
-            reset_ = program_->create();
-            // The record, whether or not the copy carries it.
-            D::Instance::bind(*static_cast<S::Plugin*>(reset_), instance);
-        }
-        // Around the copy alone: copies the script's prepare() made keep
-        // their storage.
-        D::PristineCopy kept;
-        program_->copyAudioState(reset_, self_);
-    }
-    // Audio thread: back to what prepare() left.
-    void reset() {
-        if (reset_) program_->copyAudioState(self_, reset_);
-    }
-    // What a replacement's prepare() asked of the voices (setVoiceMode,
-    // setGlide, setBendRange), for the swap to apply; NaN or -1 when nothing.
-    struct VoiceSettings {
-        int mode = -1;
-        double glideMs = std::numeric_limits<double>::quiet_NaN();
-        double bendRange = std::numeric_limits<double>::quiet_NaN();
-        int limit = -1;
-    };
-    VoiceSettings preparedVoices;
-    // setTail() writes the runtime record, outside the copied script struct.
-    int preparedTail = D::Instance::kInfoTail;
-
-    // The runtime record its code runs with, in the struct and its copy.
-    void bindInstance(D::Instance* instance) {
-        D::Instance::bind(*static_cast<S::Plugin*>(self_), instance);
-        if (reset_) D::Instance::bind(*static_cast<S::Plugin*>(reset_), instance);
-    }
-
-  private:
-    std::shared_ptr<const D::Code> program_;
-    void* self_;
-    void* reset_ = nullptr;
-    std::vector<S::Param*> params_;
-    std::vector<int> files_;  // each file property's member offset, or -1
-    std::shared_ptr<SharedChannel> channel_;
-};
 
 class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
   public:
@@ -212,7 +100,8 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
           table_(&definition_->params()),
           current_(std::make_unique<Generation>(definition_->code(), *table_,
                                                 definition_->properties(), &instance_)),
-          files_(definition_->properties().count(), nullptr) {
+          files_(definition_->properties().count(), nullptr),
+          notes_(*table_) {
         const D::InfoModel& info = definition_->code()->info();
         latency_ = std::max(0, info.latency);
         tail_ = info.tail < 0 ? UINT32_MAX : static_cast<uint32_t>(info.tail);
@@ -220,13 +109,6 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         voiceCount_ = std::clamp(info.voices > 0 ? info.voices : kDefaultVoices, 1, kMaxVoices);
         if (instrument_) instance_.voices = &bank_;
         setUpRoutes();
-        polySlot_.assign(table_->count(), -1);
-        for (size_t i = 0; i < table_->count(); ++i)
-            if (instrument_ && table_->at(i).is(pflag::kPolyMod)) {
-                polySlot_[i] = static_cast<int>(polyAmount_.size());
-                polyAmount_.emplace_back();
-            }
-        for (int v = 0; v < kMaxVoices; ++v) noteBegins(v);
         editorCode_ = definition_->code();
         editorChannel_ = current_->channel();
     }
@@ -259,25 +141,12 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         current_->renew(*table_, definition_->properties(), &instance_);
         load(*current_, v, true);
         bindFiles(*current_);
-        resetControllers();
+        notes_.rest();
         running_ = current_.get();
         current_->prepare(&instance_);
         applyVoiceLimit();
         stopped_ = refusedMemory();
-        const size_t channels = static_cast<size_t>(std::max(setup.channels, 0));
-        const size_t frames = static_cast<size_t>(std::max(setup.maxBlockSize, 1));
-        fadeBuffer_.assign(channels, std::vector<double>(frames, 0.0));
-        fadePointers_.resize(channels);
-        for (size_t c = 0; c < channels; ++c) fadePointers_[c] = fadeBuffer_[c].data();
-        const size_t auxiliaries = definition_->info().auxOutputs.size();
-        fadeAuxBuffer_.assign(auxiliaries * channels, std::vector<double>(frames, 0.0));
-        fadeAuxPointers_.resize(fadeAuxBuffer_.size());
-        for (size_t c = 0; c < fadeAuxPointers_.size(); ++c)
-            fadeAuxPointers_[c] = fadeAuxBuffer_[c].data();
-        fadeAuxBuses_.resize(auxiliaries);
-        for (size_t b = 0; b < auxiliaries; ++b)
-            fadeAuxBuses_[b] = fadeAuxPointers_.data() + b * channels;
-        fadeLength_ = std::max(1, static_cast<int>(setup.sampleRate * 0.01));
+        crossfade_.prepare(setup, definition_->info().auxOutputs.size());
     }
 
     void update(const ParamValues& v) {
@@ -292,7 +161,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         instance_.status.clear();
         budgetSeen_ = 0;
         if (instrument_) voices_.reset(*this);
-        resetControllers();
+        notes_.rest();
         current_->reset();  // which restores the files prepare() saw
         instance_.tail = current_->preparedTail;
         bindFiles(*current_);
@@ -350,21 +219,19 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     void midi(const MidiMessage& m) {
         if (!instrument_) return;
         voices_.midi(m, *this);
-        if (m.isPitchBend()) pitchBend_ = m.pitchBend();
-        if (m.isChannelPressure()) aftertouch_ = m.pressure();
+        notes_.receive(m);
         // MIDI poly pressure addresses all sounding notes on this port,
         // channel and key, including notes that started with a CLAP ID.
         if (m.isPolyPressure() && m.data[1] < 128 && m.data[2] < 128)
             noteExpression({NoteExpression::Type::Pressure,
                             {-1, m.port, static_cast<int16_t>(m.channel()), m.data[1]},
                             m.pressure()});
-        if (m.isController() && m.controller() >= 0 && m.controller() < 128)
-            controllers_[static_cast<size_t>(m.controller())] = m.value() / 127.0;
     }
 
     // Properties: the routes, into the table the audio thread reads.
     void property(uint32_t id, std::string_view value) {
-        if (id == kRoutesProperty && definition_->meaning().routes >= 0) loadRoutes(value);
+        if (id == kRoutesProperty && definition_->meaning().routes >= 0)
+            routeTable_.load(value, definition_->meaning());
     }
 
     // CLAP voice-info: the voices the mode and the limit let play.
@@ -374,15 +241,14 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         if (!instrument_) return;
         for (int v = 0; v < voiceCount_; ++v)
             if (voices_[v].active && x.address.matches(voices_[v].note))
-                expression_[static_cast<size_t>(v)][static_cast<size_t>(x.type)] = x.value;
+                notes_.setExpression(v, x.type, x.value);
     }
     void noteModulation(const NoteModulation& m) {
-        const int i = table_->indexOf(m.id);
-        if (i < 0 || polySlot_[static_cast<size_t>(i)] < 0) return;
-        auto& amounts = polyAmount_[static_cast<size_t>(polySlot_[static_cast<size_t>(i)])];
+        const int param = table_->indexOf(m.id);
+        if (!instrument_ || !notes_.modulates(param)) return;
         for (int v = 0; v < voiceCount_; ++v)
             if (voices_[v].active && m.address.matches(voices_[v].note))
-                amounts[static_cast<size_t>(v)] = m.amount;
+                notes_.setModulation(param, v, m.amount);
     }
 
     void process(Block& block) {
@@ -412,38 +278,16 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         if (instrument_) silence(block);  // the voices add into it
         endFrame_ = std::max(block.frames - 1, 0);
         if (fading_) {
-            // The old generation plays on a copy of the input; the two meet
-            // along a linear fade.
-            const size_t channels =
-                std::min(fadePointers_.size(), static_cast<size_t>(std::max(block.channels, 0)));
-            for (size_t c = 0; c < channels; ++c)
-                std::copy(block.data[c], block.data[c] + block.frames, fadePointers_[c]);
-            Block copy = block;
-            copy.data = fadePointers_.data();
-            // Extra outputs are silent on entry for each generation, and
-            // need the same fade as the main output. Sharing the host's
-            // buffers would let old code's writes enter the new code.
-            copy.auxData = fadeAuxBuses_.data();
-            for (auto& channel : fadeAuxBuffer_) std::fill_n(channel.data(), block.frames, 0.0);
+            Block old = crossfade_.old(block);
             if (!fadingStopped_) {
                 fadingNow_ = true;  // its voices end with it, not in the voice manager
-                runFading([&] { runProcess(*fading_, copy); });
+                runFading([&] { runProcess(*fading_, old); });
                 fadingNow_ = false;
             }
-            if (fadingStopped_) silence(copy);
+            if (fadingStopped_) silence(old);
             runProcess(*current_, block);
-            for (int i = 0; i < block.frames; ++i) {
-                const double t = std::min(1.0, static_cast<double>(fadeDone_ + i) / fadeLength_);
-                for (int c = 0; c < block.channels && c < static_cast<int>(fadePointers_.size());
-                     ++c)
-                    block.data[c][i] =
-                        fadePointers_[static_cast<size_t>(c)][i] * (1.0 - t) + block.data[c][i] * t;
-                for (int b = 0; b < block.auxOutputs; ++b)
-                    for (int c = 0; c < block.channels; ++c)
-                        block.aux(b)[c][i] = copy.aux(b)[c][i] * (1.0 - t) + block.aux(b)[c][i] * t;
-            }
-            fadeDone_ += block.frames;
-            if (fadeDone_ >= fadeLength_) retire(std::move(fading_));
+            crossfade_.mix(old, block);
+            if (crossfade_.over()) retire(std::move(fading_));
         } else {
             runProcess(*current_, block);
         }
@@ -528,7 +372,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     // --- the voice manager's (dsp/Voices.h): the script's voice hooks -------------
 
     void voiceStart(int v, bool retrigger) {
-        noteBegins(v);
+        notes_.begin(v);
         startVoice(v, retrigger);
     }
     void startVoice(int v, bool retrigger) {
@@ -662,7 +506,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         bindFiles(*current_);
         if (fading_)
             for (size_t i = 0; i < files_.size(); ++i) fading_->bindFile(i, nullptr);
-        fadeDone_ = 0;
+        crossfade_.start();
         stopped_ = false;
         running_ = current_.get();
         checkBudget();
@@ -674,19 +518,6 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
                     startVoice(v, true);  // the same note: its expressions stay
                     if (!voices_[v].held) voiceRelease(v);
                 }
-    }
-
-    // A new note on voice v: its expressions neutral, its modulation none,
-    // its random value drawn.
-    void noteBegins(int v) {
-        expression_[static_cast<size_t>(v)] = {1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0};
-        for (auto& amounts : polyAmount_) amounts[static_cast<size_t>(v)] = 0.0;
-        // PCG32's step, as the script's Random takes it.
-        random_ = random_ * 6364136223846793005ULL + 1442695040888963407ULL;
-        const auto bits = static_cast<uint32_t>(((random_ >> 18u) ^ random_) >> 27u);
-        const auto turn = static_cast<uint32_t>(random_ >> 59u);
-        const uint32_t word = (bits >> turn) | (bits << ((32u - turn) & 31u));
-        noteRandom_[static_cast<size_t>(v)] = word / 2147483648.0 - 1.0;
     }
 
     void bindFiles(Generation& g) {
@@ -732,21 +563,15 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         int channel(int v) const override { return p_.voices_[v].note.channel; }
         double velocity(int v) const override { return p_.voices_[v].velocity; }
         double pitch(int v, int frame) const override {
-            return p_.voices_.pitchAt(v, frame) + p_.expression_[static_cast<size_t>(v)][2];
+            return p_.voices_.pitchAt(v, frame) +
+                   p_.notes_.expression(v, static_cast<int>(NoteExpression::Type::Tuning));
         }
         double expression(int v, int which) const override {
-            return which >= 0 && which < 7
-                       ? p_.expression_[static_cast<size_t>(v)][static_cast<size_t>(which)]
-                       : 0.0;
+            return p_.notes_.expression(v, which);
         }
         double modulated(int slot, int v, double value) const override {
-            if (slot < 0 || static_cast<size_t>(slot) >= p_.polySlot_.size()) return value;
-            const int k = p_.polySlot_[static_cast<size_t>(slot)];
-            if (k < 0) return value;
-            const double hosts =
-                modulatedPlain(p_.table_->at(static_cast<size_t>(slot)), value,
-                               p_.polyAmount_[static_cast<size_t>(k)][static_cast<size_t>(v)]);
-            return p_.routes_.routed(slot, v, hosts);
+            if (!p_.notes_.modulates(slot)) return value;
+            return p_.routes_.routed(slot, v, p_.notes_.modulated(slot, v, value));
         }
         void finished(int v) override {
             if (!p_.fadingNow_) p_.voices_.finished(v, p_);
@@ -760,136 +585,28 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         ScriptProcessor& p_;
     };
 
-    // A replacement's voices while its prepare() runs on the main thread:
-    // as many as the running code has, none sounding; what it sets is kept
-    // for the swap.
-    class PreparingBank final : public D::VoiceBank {
-      public:
-        PreparingBank(int count, Generation::VoiceSettings& settings)
-            : count_(count), settings_(settings) {}
-        int count() const override { return count_; }
-        bool playing(int) const override { return false; }
-        int key(int) const override { return 0; }
-        int channel(int) const override { return 0; }
-        double velocity(int) const override { return 0.0; }
-        double pitch(int, int) const override { return 0.0; }
-        double expression(int, int which) const override {
-            return which == 0 ? 1.0 : which == 1 ? 0.5 : 0.0;  // as a new note's
-        }
-        double modulated(int, int, double value) const override { return value; }
-        void finished(int) override {}
-        void setMode(S::VoiceMode mode) override { settings_.mode = static_cast<int>(mode); }
-        void setGlide(double ms) override { settings_.glideMs = ms; }
-        void setBendRange(double semitones) override { settings_.bendRange = semitones; }
-        void setVoiceLimit(int voices) override { settings_.limit = voices; }
-
-      private:
-        int count_;
-        Generation::VoiceSettings& settings_;
-    };
-
     // The patch's routes, as Param::routed() and forVoice() read them.
     class Routes final : public D::RouteHost {
       public:
         explicit Routes(ScriptProcessor& p) : p_(p) {}
-
         double routed(int slot, int v, double value) const override {
-            if (slot < 0 || static_cast<size_t>(slot) >= count_.size()) return value;
-            const int n = count_[static_cast<size_t>(slot)];
-            if (n == 0) return value;
-            double sum = 0.0;
-            for (int k = first_[static_cast<size_t>(slot)], end = k + n; k < end; ++k) {
-                const Route& r = table_[static_cast<size_t>(k)];
-                double x = p_.sourceValue(r.source, v);
-                if (r.via >= 0) x *= p_.sourceValue(r.via, v);
-                sum += r.amount * x;
-            }
-            const Reach& reach = reach_[static_cast<size_t>(slot)];
-            const double moved = reach.octaves ? value * std::exp2(sum) : value + sum * reach.scale;
-            return std::isfinite(moved) ? std::clamp(moved, reach.low, reach.high) : value;
-        }
-
-        // Main thread, once: each parameter's reach, room for its routes.
-        void setUp(const ParamTable& table, const Meaning& meaning) {
-            count_.assign(table.count(), 0);
-            first_.assign(table.count(), 0);
-            reach_.assign(table.count(), Reach{});
-            for (size_t i = 0; i < table.count(); ++i) {
-                const ParamDef& p = table.at(i);
-                const ParamMeaning& pm = meaning.params[i];
-                Reach& r = reach_[i];
-                r.octaves = routeInOctaves(p);
-                r.scale = routeScale(p);
-                r.low = p.min;
-                r.high = p.max;
-                if (pm.routeMin < pm.routeMax) {
-                    r.low = pm.routeMin * r.scale;
-                    r.high = pm.routeMax * r.scale;
-                }
-            }
-        }
-
-        // Audio thread: the property's routes, in place of the table's.
-        // A route naming what the plugin lacks is left out (the codec wrote
-        // the text, so there are none).
-        void load(std::string_view text, const Meaning& meaning) {
-            std::fill(count_.begin(), count_.end(), 0);
-            size_t used = 0;
-            auto source = [&](std::string_view key) {
-                for (size_t s = 0; s < meaning.sources.size(); ++s)
-                    if (meaning.sources[s].key == key) return static_cast<int>(s);
-                return -1;
-            };
-            forEachRoute(text, [&](const RouteLine& line) {
-                if (used == table_.size()) return;
-                int dest = -1;
-                for (size_t i = 0; i < meaning.params.size(); ++i)
-                    if (meaning.params[i].routable != Routable::No &&
-                        meaning.params[i].key == line.destination)
-                        dest = static_cast<int>(i);
-                const int from = source(line.source);
-                const int via = line.via.empty() ? -1 : source(line.via);
-                if (dest < 0 || from < 0 || (!line.via.empty() && via < 0)) return;
-                table_[used++] = Route{from, via, dest, line.amount};
-            });
-            // By destination, in the order they came (a stable insertion
-            // sort: at most kMaxRoutes).
-            for (size_t i = 1; i < used; ++i)
-                for (size_t j = i; j > 0 && table_[j - 1].dest > table_[j].dest; --j)
-                    std::swap(table_[j - 1], table_[j]);
-            for (size_t k = 0; k < used; ++k) {
-                const auto d = static_cast<size_t>(table_[k].dest);
-                if (count_[d]++ == 0) first_[d] = static_cast<int>(k);
-            }
+            return p_.routeTable_.routed(
+                slot, v, value, [this](int k, int voice) { return p_.sourceValue(k, voice); });
         }
 
       private:
-        struct Route {
-            int source = 0, via = -1, dest = 0;
-            double amount = 0.0;
-        };
-        // How the routes move a parameter's plain value, and how far.
-        struct Reach {
-            bool octaves = false;
-            double scale = 1.0, low = 0.0, high = 1.0;
-        };
         ScriptProcessor& p_;
-        std::array<Route, kMaxRoutes> table_{};
-        std::vector<int> count_, first_;  // by parameter table index
-        std::vector<Reach> reach_;
     };
 
     void setUpRoutes() {
         const Meaning& meaning = definition_->meaning();
         if (meaning.routes < 0) return;
-        routes_.setUp(*table_, meaning);
+        routeTable_.setUp(*table_, meaning);
         instance_.routes = &routes_;
         const auto& own = definition_->code()->sources();
         scriptSources_ = static_cast<int>(own.size());
         for (const D::SourceModel& s : own) sourceOffsets_.push_back(s.offset);
-        resetControllers();
     }
-    void loadRoutes(std::string_view text) { routes_.load(text, definition_->meaning()); }
 
     // Source `k` (the meaning's order: the script's, then an instrument's
     // own) for voice v; -1 asks for the value shared by every voice, which a
@@ -906,39 +623,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
             return s->get(v);
         }
         const bool voice = v >= 0 && v < voiceCount_;
-        const auto at = static_cast<size_t>(voice ? v : 0);
-        switch (k - scriptSources_) {  // script::detail::kInstrumentSources' order
-            case 0:                    // velocity
-                return voice ? voices_[v].velocity : 0.0;
-            case 1:  // key
-                return voice ? std::clamp((voices_[v].note.key - 60) / 60.0, -1.0, 1.0) : 0.0;
-            case 2:  // random
-                return voice ? noteRandom_[at] : 0.0;
-            case 3:  // pressure
-                return voice ? expression_[at][6] : 0.0;
-            case 4:  // slide
-                return voice ? expression_[at][5] : 0.0;
-            case 5:  // modwheel
-                return controllers_[1];
-            case 6:  // breath
-                return controllers_[2];
-            case 7:  // expression
-                return controllers_[11];
-            case 8:
-                return aftertouch_;
-            case 9:
-                return pitchBend_;
-            default:
-                return 0.0;
-        }
-    }
-
-    // The controllers at rest, and the notes' random values from the start.
-    void resetControllers() {
-        controllers_.fill(0.0);
-        aftertouch_ = pitchBend_ = 0.0;
-        random_ = 0x853c49e6748fea9bULL;
-        noteRandom_.fill(0.0);
+        return notes_.source(k - scriptSources_, voice ? &voices_[v] : nullptr, voice ? v : 0);
     }
 
     void retire(std::unique_ptr<Generation> g) {
@@ -980,7 +665,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
 
     // Loop iterations a hook may take: generous for real work, small enough
     // that a runaway loop is stopped within a block or so.
-    static constexpr int kMaxVoices = 64, kDefaultVoices = 8;
+    static constexpr int kMaxVoices = NoteValues::kMaxVoices, kDefaultVoices = 8;
     using Voices = dsp::Voices<kMaxVoices>;
     static_assert(static_cast<int>(S::VoiceMode::Legato) == static_cast<int>(Voices::Mode::Legato));
 
@@ -998,12 +683,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     std::vector<D::FileContents*> files_;  // by property index: the framework's, lent
     std::atomic<Generation*> incoming_{nullptr};
     Ring<Generation*, 3> retired_;
-    std::vector<std::vector<double>> fadeBuffer_;
-    std::vector<double*> fadePointers_;
-    std::vector<std::vector<double>> fadeAuxBuffer_;
-    std::vector<double*> fadeAuxPointers_;
-    std::vector<double* const*> fadeAuxBuses_;
-    int fadeLength_ = 480, fadeDone_ = 0;
+    Crossfade crossfade_;
     double spare_ = 0.0;
     bool stopped_ = false;
     bool swapRefusedMemory_ = false;
@@ -1018,22 +698,14 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     Bank bank_{*this};
     int pendingMode_ = -1, pendingLimit_ = -1;
     int endFrame_ = 0;
+    NoteValues notes_;
     // Routes, and what their sources read: which generation's hook is
-    // running, where its Source members are, the controllers last received
-    // and each note's random value.
+    // running, and where its Source members are.
+    RouteTable routeTable_;
     Routes routes_{*this};
     const Generation* running_ = nullptr;
     int scriptSources_ = 0;
     std::vector<int> sourceOffsets_;
-    std::array<double, 128> controllers_{};
-    double aftertouch_ = 0.0, pitchBend_ = 0.0;
-    uint64_t random_ = 0;
-    std::array<double, kMaxVoices> noteRandom_{};
-    // Each voice's note expressions (CLAP's order), and per poly-modulated
-    // parameter (polySlot_, by table index) each voice's modulation.
-    std::array<std::array<double, 7>, kMaxVoices> expression_{};
-    std::vector<int> polySlot_;
-    std::vector<std::array<double, kMaxVoices>> polyAmount_;
     bool fadingNow_ = false;
     // block.offline as the audio thread last saw it, for swap()'s prepare.
     std::atomic<bool> offlineNow_{false};
