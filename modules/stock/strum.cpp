@@ -80,6 +80,7 @@ struct Strum : Module {
     bool down = false;
     bool manual = false;
     Trigger beat;
+    StepClock songSteps;
     Trigger restart;
     Pulse finish;
 
@@ -164,15 +165,8 @@ struct Strum : Module {
                 v.available = v.held.high();
                 v.raw = raw;
             }
-            if (!clock.connected()) {
-                const double now =
-                    song.beats + (song.offset + i) * song.tempo / 60.0 / sampleRate();
-                const double before =
-                    song.beats + (song.offset + i - 1) * song.tempo / 60.0 / sampleRate();
-                tick = active.connected()
-                           ? press
-                           : song.playing && floor(now + 1.0e-9) > floor(before + 1.0e-9);
-            }
+            if (!clock.connected())
+                tick = active.connected() ? press : songSteps.starts(song, i, 1.0);
             if (hand) {
                 // Keep crossing history by position, even when a string bends or changes rank.
                 const int previous = count;

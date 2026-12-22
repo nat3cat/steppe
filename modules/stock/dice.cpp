@@ -40,6 +40,7 @@ struct Dice : Module {
     struct Voice {
         Random random;
         Trigger edge;
+        StepClock steps;
         Trigger rewind;
         Trigger reload;
         Pulse first;
@@ -95,7 +96,6 @@ struct Dice : Module {
     void process(int frames) {
         const Transport t = gridTransport();
         const bool song = t.playing && !clock.connected();
-        const double stepPerFrame = 1.0 * t.tempo / 60.0 / sampleRate();
         for (int c = 0; c < channels(); ++c) {
             auto& v = voices[c];
             for (int i = 0; i < frames; ++i) {
@@ -112,14 +112,7 @@ struct Dice : Module {
                     if (c == 0) last.set(0);
                 }
                 double clockLevel = clock[c][i];
-                if (song) {
-                    // Round sub-frame residue at exact boundaries. A locate only
-                    // starts a step if its first frame crosses the song grid.
-                    double beat = t.beats + (t.offset + i) * t.tempo / 60.0 / sampleRate();
-                    double ticks = beat * 1.0 + 1.0e-10;
-                    double phase = ticks - floor(ticks);
-                    clockLevel = phase < stepPerFrame ? 1.0 : 0.0;
-                }
+                if (song) clockLevel = v.steps.starts(t, i, 1.0) ? 1.0 : 0.0;
                 if (v.edge.rose(clockLevel)) drawOne(v, i, c);
                 value[c][i] = v.amount;
                 odds[c][i] = v.chance;

@@ -70,6 +70,7 @@ struct Maze : Module {
 
     struct Voice {
         Trigger edge;
+        StepClock steps;
         Trigger rewind;
         Trigger lock;
         Pulse found;
@@ -126,7 +127,6 @@ struct Maze : Module {
     void process(int frames) {
         const Transport t = gridTransport();
         const bool song = t.playing && !clock.connected();
-        const double stepPerFrame = 2.0 * t.tempo / 60.0 / sampleRate();
         for (int c = 0; c < channels(); ++c) {
             auto& v = voices[c];
             for (int i = 0; i < frames; ++i) {
@@ -148,13 +148,10 @@ struct Maze : Module {
                 v.lock.rose(freeze[c][i]);
                 double clockLevel = clock[c][i];
                 if (song) {
-                    // Round sub-frame residue at exact boundaries. A locate only
-                    // starts a step if its first frame crosses the song grid.
-                    double beat = t.beats + (t.offset + i) * t.tempo / 60.0 / sampleRate();
-                    double ticks = beat * 2.0 + 1.0e-10;
-                    double phase = ticks - floor(ticks);
-                    clockLevel =
-                        phase < stepPerFrame || (v.edge.high() && phase < 0.65) ? 1.0 : 0.0;
+                    // The gate lasts 65 % of the step, to the frame.
+                    const bool starts = v.steps.starts(t, i, 0.5);
+                    const bool open = v.edge.high() && v.steps.phase() + 1.0e-10 < 0.65;
+                    clockLevel = starts || open ? 1.0 : 0.0;
                 }
                 if (v.edge.rose(clockLevel)) visit(v, i, c);
                 pitch[c][i] = v.note;

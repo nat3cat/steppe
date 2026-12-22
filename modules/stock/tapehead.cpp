@@ -55,6 +55,7 @@ struct Tapehead : Module {
     struct Voice {
         Array<double, 32> tape;
         Trigger edge;
+        StepClock steps;
         Trigger enable;
         Trigger rewind;
         Trigger clear;
@@ -76,7 +77,6 @@ struct Tapehead : Module {
     void process(int frames) {
         const Transport t = gridTransport();
         const bool song = t.playing && !clock.connected();
-        const double stepPerFrame = 4.0 * t.tempo / 60.0 / sampleRate();
         for (int c = 0; c < channels(); ++c) {
             auto& v = voices[c];
             for (int i = 0; i < frames; ++i) {
@@ -95,14 +95,7 @@ struct Tapehead : Module {
                 }
                 v.enable.rose(punch[c][i]);
                 double clockLevel = clock[c][i];
-                if (song) {
-                    // Round sub-frame residue at exact boundaries. A locate only
-                    // starts a step if its first frame crosses the song grid.
-                    double beat = t.beats + (t.offset + i) * t.tempo / 60.0 / sampleRate();
-                    double ticks = beat * 4.0 + 1.0e-10;
-                    double phase = ticks - floor(ticks);
-                    clockLevel = phase < stepPerFrame ? 1.0 : 0.0;
-                }
+                if (song) clockLevel = v.steps.starts(t, i, 0.25) ? 1.0 : 0.0;
                 if (v.edge.rose(clockLevel)) {
                     if (v.writer >= 0) v.reader = circle(v.reader + speed.at(i, c), n);
                     v.writer = wrap(v.writer + 1, n);

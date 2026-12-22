@@ -63,6 +63,7 @@ struct Hocket : Module {
     Array<int, 16> order;
     int width = 0;
     Trigger beat;
+    StepClock songSteps;
     Trigger restart;
     Pulse handover;
     int turn = 0;
@@ -142,15 +143,7 @@ struct Hocket : Module {
             for (int c = 0; c < n; ++c)
                 if (parts[c].held.rose(active[c][i])) press = true;
             const bool free = !clock.connected() && !active.connected();
-            if (!clock.connected()) {
-                const double now =
-                    song.beats + (song.offset + i) * song.tempo / 60.0 / sampleRate();
-                const double before =
-                    song.beats + (song.offset + i - 1) * song.tempo / 60.0 / sampleRate();
-                tick =
-                    free ? song.playing && floor(now * 2.0 + 1.0e-9) > floor(before * 2.0 + 1.0e-9)
-                         : press;
-            }
+            if (!clock.connected()) tick = free ? songSteps.starts(song, i, 0.5) : press;
             if (restart.rose(reset[0][i]) || (free && !song.playing)) {
                 repeats = 0;
                 turn = 0;

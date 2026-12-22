@@ -75,6 +75,7 @@ struct Arpeggio : Module {
 
     Array<Trigger, 16> held;
     Trigger beat;
+    StepClock songSteps;
     Trigger restart;
     Array<double, 16> notes;
     Array<double, 16> levels;
@@ -134,13 +135,7 @@ struct Arpeggio : Module {
         for (int i = 0; i < frames; ++i) {
             const bool first = restart.rose(reset[0][i]);
             bool tick = beat.rose(clock[0][i]);
-            if (!external && song.playing) {
-                const double now =
-                    song.beats + (song.offset + i) * song.tempo / 60.0 / sampleRate();
-                const double before =
-                    song.beats + (song.offset + i - 1) * song.tempo / 60.0 / sampleRate();
-                tick = floor(now * 4.0 + 1.0e-9) > floor(before * 4.0 + 1.0e-9);
-            }
+            if (!external && song.playing) tick = songSteps.starts(song, i, 0.25);
             if (first || (!external && !song.playing)) {
                 timer.clear();
                 turn.clear();
