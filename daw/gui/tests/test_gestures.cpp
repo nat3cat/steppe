@@ -154,7 +154,7 @@ TEST_CASE("arrange gestures: copy validates the unselected anchor's destination"
                                kUser});
     REQUIRE(env);
     f.sync();
-    g.setSelection({selected});
+    g.select({selected});
     const ui::Rect r = f.rectOf(anchor);
     const ui::Point press{r.x + 14, r.y + r.h / 2};
     const ui::Rect lane = f.view->rowRect(1);
@@ -171,7 +171,7 @@ TEST_CASE(
     if (!f.ok) return;
     auto& g = f.view->gestures();
     const model::Id anchor = f.itemOnRow(1), selected = f.itemOnRow(0);
-    g.setSelection({selected});
+    g.select({selected});
     const ui::Rect r = f.rectOf(anchor);
     const ui::Point press{r.x + 14, r.y + r.h / 2};
     const ui::Point target{press.x + 16, f.view->rowRect(4).y + r.h / 2};
@@ -288,14 +288,10 @@ TEST_CASE("arrange gestures: select, move (snapped, free, across tracks), trim, 
     CHECK(f.item(b).position == posB);
 }
 
-// The app re-applies its own copy of the selection every frame (Shell::sync):
-// a frame between the marquee's last move and its release must not undo it.
-TEST_CASE("arrange gestures: a marquee survives the app re-applying the selection each frame") {
+TEST_CASE("arrange gestures: a marquee selects as it grows, in row order") {
     Fixture f;
     if (!f.ok) return;
     auto& g = f.view->gestures();
-    std::vector<model::Id> published;
-    g.onSelection = [&](const std::vector<model::Id>& items) { published = items; };
     const ui::Rect lanes = f.view->lanesRect();
     const ui::Rect r0 = f.view->rowRect(0), r1 = f.view->rowRect(1);
     const ui::Point from{lanes.x + 4, r0.y + 4}, to{lanes.x + 200, r1.bottom() - 4};
@@ -303,9 +299,9 @@ TEST_CASE("arrange gestures: a marquee survives the app re-applying the selectio
     f.pointer(T::Down, from, {.button = 3});
     f.pointer(T::Move, {(from.x + to.x) / 2, (from.y + to.y) / 2});
     f.pointer(T::Move, to);
-    g.setSelection(published);  // a frame: the app's copy goes back to the view
-    f.pointer(T::Up, to, {.button = 3});
+    const std::vector<model::Id> published = f.view->selection().items();
     CHECK(published.size() >= 2);
+    f.pointer(T::Up, to, {.button = 3});
     CHECK(g.selection() == published);
     // The time index accelerates the search. Commands still receive the
     // selection in row order and then id order within the row.
@@ -1403,7 +1399,7 @@ TEST_CASE("arrange clipboard: copy, cut, paste onto another channel, duplicate")
     auto& g = f.view->gestures();
     const model::Id a = f.itemOnRow(0);
     const double len = f.item(a).length;
-    g.setSelection({a});
+    g.select({a});
     // Copy, then paste at beat 200 onto row 1's channel: one undo step, selected.
     g.copySelection();
     REQUIRE(g.canPaste());
@@ -1419,7 +1415,7 @@ TEST_CASE("arrange clipboard: copy, cut, paste onto another channel, duplicate")
     CHECK(f.item(pasted).length == doctest::Approx(len));
     CHECK(f.steps() == steps + 1);
     // Cut removes it; a paste brings it back as it was (from the copy's version).
-    g.setSelection({pasted});
+    g.select({pasted});
     REQUIRE(g.cutSelection());
     f.sync();
     CHECK_FALSE(f.app->head().items.find(pasted));
@@ -2403,7 +2399,7 @@ void rightClick(Fixture& f, ui::Point p) {
 // in place of the item menu so pick and menuIndex read it.
 void barMenu(Fixture& f, model::Id item) {
     auto& g = f.view->gestures();
-    if (!g.isSelected(item)) g.setSelection({item});
+    if (!g.isSelected(item)) g.select({item});
     f.root->closePopups();
     f.root->openPopup(ui::makeMenu("item.menu", g.itemBarMenu(), [&f] { f.root->closePopup(); }),
                       {0, 0, 1, 1});
@@ -2528,7 +2524,7 @@ TEST_CASE("the Item menu inserts a stretch marker at the cursor and skips MIDI")
     const auto span = model::itemSpan(f.app->head(), f.item(audio));
     f.view->setPlayhead(span.startSec + .25);
     auto& gestures = f.view->gestures();
-    gestures.setSelection({audio, midi});
+    gestures.select({audio, midi});
     barMenu(f, audio);
     const auto* menu = f.root->find("item.menu");
     REQUIRE(menu);
@@ -2545,13 +2541,13 @@ TEST_CASE("the Item menu inserts a stretch marker at the cursor and skips MIDI")
     CHECK(markers[1].itemPos == .25);
     CHECK(f.steps() == steps + 1);
     CHECK(f.app->head().takes.find(*f.item(midi).activeTake)->stretchMarkers.empty());
-    gestures.setSelection({midi});
+    gestures.select({midi});
     barMenu(f, midi);
     menu = f.root->find("item.menu");
     REQUIRE(menu);
     CHECK_FALSE(ui::menuItems(*menu)[menuIndex(f, "Add stretch marker at cursor")].enabled);
     f.root->closePopups();
-    gestures.setSelection({audio});
+    gestures.select({audio});
     for (const auto& [command, field, value] : {std::tuple{"item.set", "loop", true},
                                                 {"item.set", "locked", true},
                                                 {"take.set", "preserve_pitch", false}}) {
@@ -2593,7 +2589,7 @@ TEST_CASE("arrange menu consolidates audio and heals compatible splits with shar
     auto split = requireValue(f.dispatcher->execute({"item.split", args, kUser}));
     const auto right = *model::Id::parse(split.find("right")->asString());
     f.sync();
-    f.view->gestures().setSelection({audio, right});
+    f.view->gestures().select({audio, right});
     rightClick(f, onItem(f, audio, f.rectOf(audio).y + f.rectOf(audio).h / 2));
     auto* menu = f.root->find("item.menu");
     REQUIRE(menu);
@@ -2632,7 +2628,7 @@ TEST_CASE("arrange menu consolidates audio and heals compatible splits with shar
     args["from"] = f.item(midi).takes.front().str();
     REQUIRE(f.dispatcher->execute({"take.add", args, kUser}));
     f.sync();
-    f.view->gestures().setSelection({midi});
+    f.view->gestures().select({midi});
     rightClick(f, onItem(f, midi, f.rectOf(midi).y + f.rectOf(midi).h / 2));
     menu = f.root->find("item.menu");
     REQUIRE(menu);
@@ -2769,7 +2765,7 @@ TEST_CASE("the renders act on every selected item; deleting FX empties their tra
                                    kUser}))
             break;
     f.sync();
-    f.view->gestures().setSelection({audio, midi});
+    f.view->gestures().select({audio, midi});
     const auto steps = f.steps();
     const ui::Rect r = f.rectOf(audio);
     rightClick(f, onItem(f, audio, r.y + r.h / 2));
@@ -2820,7 +2816,7 @@ TEST_CASE(
     CHECK(g.selection().empty());
     // With several selected, Delete takes them all in one step.
     const model::Id a = f.itemOnRow(0), b = f.itemOnRow(1);
-    g.setSelection({a, b});
+    g.select({a, b});
     const ui::Rect ra = f.rectOf(a);
     f.rightClick({ra.x + ra.w / 2, ra.y + ra.h / 2});
     REQUIRE(f.root->find("item.menu"));
@@ -2871,7 +2867,7 @@ TEST_CASE("arrange gestures: the menus paste where they open; the menu bar's has
     CHECK(f.item(pasted).position > f.item(one).position);
     // Several MIDI items combine with Consolidate items. The menu bar's Item
     // menu has the other entries, none of these.
-    g.setSelection({one, two});
+    g.select({one, two});
     f.sync();
     f.rightClick({r1.x + 4, r1.y + r1.h / 2});
     const auto* menu = f.root->find("item.menu");
@@ -2911,7 +2907,7 @@ TEST_CASE("arrange gestures: the Item menu sets how a MIDI take sounds against t
     };
     g.onBake = [&](const std::vector<model::Id>& items) { baked.push_back(items); };
     g.followRefusal = [&](model::Id) { return refusal; };
-    g.setSelection({midi});
+    g.select({midi});
     auto rows = [&] {
         std::map<std::string, const ui::MenuItem*> out;
         static std::vector<ui::MenuItem> held;
@@ -2952,7 +2948,7 @@ TEST_CASE("arrange gestures: the Item menu sets how a MIDI take sounds against t
     REQUIRE(baked.size() == 1);
     CHECK(baked[0] == std::vector<model::Id>{midi});
     // An audio item has none of them.
-    g.setSelection({f.itemOnRow(0)});
+    g.select({f.itemOnRow(0)});
     f.sync();
     CHECK_FALSE(rows().contains("Play as written"));
 }
@@ -3296,25 +3292,36 @@ TEST_CASE("the view may scroll, zoom or play on under a drag: what is in hand st
     CHECK(f.item(a).position == doctest::Approx(position + delta));
 }
 
-TEST_CASE("a press on a frozen track's item selects it, and tells the app so") {
+TEST_CASE("a press on a frozen track's item selects it") {
     Fixture f;
     if (!f.ok) return;
     auto& g = f.view->gestures();
     const model::Id a = f.itemOnRow(0), b = f.itemOnRow(1);
-    std::vector<model::Id> told;
-    g.onSelection = [&](const std::vector<model::Id>& items) { told = items; };
     const auto press = [&](model::Id item) {
         const ui::Rect r = f.rectOf(item);
         f.click({r.x + r.w / 2, r.y + r.h / 2});
     };
     press(a);
-    REQUIRE(told == std::vector<model::Id>{a});
+    REQUIRE(g.selection() == std::vector<model::Id>{a});
     REQUIRE(f.dispatcher->execute(
         {"track.freeze", json::Value::object({{"track", f.item(b).track.str()}}), kUser}));
     f.sync();
     press(b);
     CHECK(g.selection() == std::vector<model::Id>{b});
-    CHECK(told == std::vector<model::Id>{b});
+}
+
+TEST_CASE("dragging a selected item gives the keys back to the items") {
+    Fixture f;
+    if (!f.ok) return;
+    const model::Id item = f.itemOnRow(0);
+    views::Selection& selection = f.view->selection();
+    f.view->gestures().select({item});
+    selection.selectTracks({f.item(item).track});  // Delete would remove the track
+    const ui::Rect r = f.rectOf(item);
+    const ui::Point from{r.x + r.w / 2, r.y + r.h / 2};
+    f.drag(from, {from.x + 2 * f.beatPx(), from.y});
+    CHECK(selection.focusOn(views::Selection::Focus::Items));
+    CHECK(selection.items() == std::vector<model::Id>{item});
 }
 
 TEST_CASE("a click on empty lane space seeks to the time that was pressed") {
@@ -3365,7 +3372,7 @@ TEST_CASE("a trim moves the same edge of every selected item, audio and MIDI, in
     Fixture f;
     REQUIRE(f.ok);
     const model::Id audio = f.itemOnRow(0), midi = f.itemOnRow(1, true);
-    f.view->gestures().setSelection({audio, midi});
+    f.view->gestures().select({audio, midi});
     const double len0 = f.item(audio).length, len1 = f.item(midi).length;
     const double pos0 = f.item(audio).position, pos1 = f.item(midi).position;
     const float step = f.beatPx();
@@ -3437,7 +3444,7 @@ TEST_CASE("clipboard channel offsets skip envelope rows and report missing targe
     const auto target = f.view->trackLayout().rows()[2].track;
     const auto next = f.view->trackLayout().rows()[3].track;
     const auto last = f.view->trackLayout().rows()[5].track;
-    gestures.setSelection({a, b});
+    gestures.select({a, b});
     gestures.copySelection();
     REQUIRE(f.dispatcher->execute(
         {"env.add",
@@ -3463,7 +3470,7 @@ TEST_CASE("clipboard keeps a discarded redo version available until replaced") {
     if (!f.ok) return;
     const auto original = f.itemOnRow(0);
     auto& g = f.view->gestures();
-    g.setSelection({original});
+    g.select({original});
     REQUIRE(g.duplicateSelection());
     f.sync();
     const auto copiedVersion = f.app->head().version;

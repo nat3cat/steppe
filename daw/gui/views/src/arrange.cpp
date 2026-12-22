@@ -143,11 +143,14 @@ double contentEnd(const model::Session& s) {
 
 }  // namespace
 
-ArrangeView::ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSource transport)
+ArrangeView::ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSource transport,
+                         Selection* selection)
     : Node("arrange", ui::Role::Custom),
       peaks_(peaks),
       resolve_(std::move(resolve)),
-      transportSource_(std::move(transport)) {
+      transportSource_(std::move(transport)),
+      ownSelection_(selection ? nullptr : std::make_unique<Selection>()),
+      selection_(selection ? *selection : *ownSelection_) {
     gestures_ = std::make_unique<ItemGestures>(*this);
     interactive = true;
     focusable = true;
@@ -168,7 +171,7 @@ ArrangeView::ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSo
 
     auto& body = emplace<Node>("arrange-body");
     body.layout.dir = ui::Layout::Dir::Row;
-    tcp_ = &body.emplace<TcpPanel>(layout_, view_);
+    tcp_ = &body.emplace<TcpPanel>(layout_, view_, selection_);
     setTcpCallbacks({});
     tcp_->layout.width = ui::SizeRule::fixed(TcpRowGeometry::kWidth);
     launcherPane_ = &body.emplace<LauncherPane>(*this, peaks_, resolve_);

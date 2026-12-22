@@ -407,8 +407,6 @@ void Application::joinArrange() {
         // Without an engine there is nothing to move but the shown playhead.
         (void)commands.tryRun("transport.seek", json::Value::object({{"seconds", seconds}}));
     };
-    g.onSelection = [this](const std::vector<model::Id>& items) { selection.selectItems(items); };
-    g.onEnvelopeFocus = [this](bool lane) { selection.focusEnvelope(lane); };
     g.onAudioEdit = [this](const auto& items, const auto& operation, double grid) {
         audioEdit.run(items, operation, grid);
     };
@@ -442,9 +440,6 @@ void Application::joinArrange() {
         // A MIDI clip's roll, or an audio clip's waveform and lanes.
         if (const model::Clip* clip = app->head().clips.find(id))
             refused(midi.open(id.str()), clip->kind == model::ClipKind::Midi ? "MIDI" : "Audio");
-    };
-    launcher.onSelection = [this](const std::vector<model::Id>& clips) {
-        selection.selectClips(clips, arrange().selectedCell().has_value());
     };
     launcher.remove = [this, refused](const std::vector<model::Id>& clips) {
         refused(removeClips(commands, clips), "Clip launcher");

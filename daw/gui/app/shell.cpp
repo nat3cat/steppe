@@ -100,7 +100,8 @@ void Shell::buildArrange(ui::Node& body, AppActions& actions) {
                 t.seconds = st.seconds;
             }
             return t;
-        });
+        },
+        &selection_);
     arrange_->layout.width = ui::SizeRule::fraction();
     empty_ = &arrange_->lanes().add(emptyArrangement(actions, [this] { addStrip("channel"); }));
     // The timeline's gestures (item drags, envelope points, the item and take
@@ -163,8 +164,6 @@ void Shell::addViewActions(AppActions& actions) {
 // drag's gesture), the strip's menus and the meters it pools with its rows.
 void Shell::joinTrackPanel(AppActions& actions) {
     views::TcpCallbacks tcp;
-    tcp.selected = [this](const model::Id& track) { return selection_.hasTrack(track); };
-    tcp.select = [this](const model::Id& track, unsigned mods) { selectTrack(track, mods); };
     tcp.commit = [this](std::string_view command, json::Value args, std::string gesture) {
         commit(command, std::move(args), std::move(gesture));
     };
@@ -273,10 +272,7 @@ void Shell::installOverlay(ui::Root& root) {
 bool Shell::showProject() {
     const model::Session& s = app_.head();
     const bool replaced = app_.projectGeneration() != projectGeneration_;
-    if (replaced) {
-        if (transport_->masterMeter()) transport_->masterMeter()->reset();
-        arrange_->clearLauncherSelection();
-    }
+    if (replaced && transport_->masterMeter()) transport_->masterMeter()->reset();
     selection_.follow(app_.projectGeneration());
     if (!replaced && s.version == shownVersion_) return false;
     // A folded track must not remain a target of Delete or a selection edit.
@@ -286,12 +282,9 @@ bool Shell::showProject() {
             t = s.tracks.find(*t->parent);
             if (t && t->folderCompact == 2) return true;
         }
-        return !t;
+        return false;
     };
-    selection_.drop(hidden, [&](model::Id id) {
-        const auto* item = s.items.find(id);
-        return !item || hidden(item->track);
-    });
+    selection_.keepShown(s, hidden);
     // One step on from what is shown, or one back: only what changed is drawn.
     const std::vector<model::Change>* changes = nullptr;
     auto follows = [](const auto* version, std::uint64_t parent) {
@@ -320,12 +313,7 @@ void Shell::sync(bool event) {
     // A load override or a failed plug-in changes "fx" without a new project version.
     if (attention_.poll()) arrange_->tcpPanel().refresh();
     const bool moved = showProject();
-    if (selection_.revision() != shownSelection_) {  // the mixer selects too
-        shownSelection_ = selection_.revision();
-        arrange_->tcpPanel().invalidate();
-    }
-    if (arrange_->gestures().selection() != selection_.items())
-        arrange_->gestures().setSelection(selection_.items());
+    arrange_->showSelection();  // the mixer selects too
     line_->show(countsText(app_.head()), note.current(root_->hint(), *actions_));
     // Live values on the modulated controls and lanes (ADR-0096); nothing is
     // redrawn while they hold still.
@@ -382,15 +370,6 @@ Status Shell::openChannelsMenu(const model::Id& track, const ui::Rect& anchor) {
         return Error("track.unknown", "no track " + track.str(), "/track", "select a track");
     trackMenu_->openChannels(track, anchor);
     return {};
-}
-
-void Shell::selectTrack(const model::Id& track, unsigned mods) {
-    std::vector<model::Id> order;
-    for (const auto& row : arrange_->trackLayout().rows())
-        if (!row.lane()) order.push_back(row.track);
-    selection_.clickTrack(app_.head(), track, mods, order);
-    shownSelection_ = selection_.revision();
-    arrange_->tcpPanel().invalidate();  // the highlight is the panel's own
 }
 
 void Shell::commit(std::string_view command, json::Value args, std::string gesture) {

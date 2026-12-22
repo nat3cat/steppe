@@ -31,8 +31,7 @@ Result<model::Id> ItemGestures::newMidiItem(model::Id track, double fromBeat,
     if (!r) return std::move(r).error();
     const auto id = idIn(*r, "item");
     if (!id) return Error("gui.new_midi", "item.add returned no item");
-    selection_ = {*id};
-    changed();
+    select({*id});
     if (onOpenMidi) onOpenMidi(*id);
     return *id;
 }
@@ -49,7 +48,7 @@ ItemGestures::Clip ItemGestures::clip() const {
     for (const auto& row : view_.trackLayout().rows())
         if (holdsItem(s, row, nullptr)) channels.push_back(row.track);
     std::ptrdiff_t first = static_cast<std::ptrdiff_t>(channels.size());
-    for (auto id : selection_) {
+    for (auto id : selection()) {
         const auto* item = itemOf(s, id);
         if (!item) continue;
         const auto found = std::find(channels.begin(), channels.end(), item->track);
@@ -82,8 +81,7 @@ Status ItemGestures::cutSelection() {
     auto r = run(c.items.size() == 1 ? "Cut item" : "Cut items", steps);
     if (!r) return std::move(r).error();
     clipboard_ = std::move(c);
-    selection_.clear();
-    changed();
+    select({});
     return {};
 }
 
@@ -139,11 +137,7 @@ Status ItemGestures::pasteClip(const Clip& c, double atBeat, std::optional<model
     args["items"] = std::move(placements);
     auto r = run(label, {{"item.paste", std::move(args)}});
     if (!r) return std::move(r).error();
-    selection_.clear();
-    if (const json::Value* made = r->find("items"); made && made->isArray())
-        for (const json::Value& id : made->asArray())
-            if (auto parsed = model::Id::parse(id.asString())) selection_.push_back(*parsed);
-    changed();
+    select(idsIn(*r, "items"));
     if (dropped && onError)
         onError(Error("gui.clipboard.targets", "paste dropped " + std::to_string(dropped) +
                                                    " items without a target track"));
@@ -151,39 +145,34 @@ Status ItemGestures::pasteClip(const Clip& c, double atBeat, std::optional<model
 }
 
 Status ItemGestures::deleteSelection() {
-    if (selection_.empty() || !run) return {};
+    if (selection().empty() || !run) return {};
     std::vector<EditStep> steps;
-    for (model::Id item : selection_) {
+    for (model::Id item : selection()) {
         auto args = json::Value::object({{"item", item.str()}});
         steps.push_back({"item.remove", std::move(args)});
     }
-    auto r = run(selection_.size() == 1 ? "Delete item" : "Delete items", steps);
+    auto r = run(selection().size() == 1 ? "Delete item" : "Delete items", steps);
     if (!r) return r.error();
-    selection_.clear();
-    changed();
+    select({});
     return {};
 }
 
 bool ItemGestures::canConsolidate() const {
-    return static_cast<bool>(model::consolidationGroups(view_.session(), selection_));
+    return static_cast<bool>(model::consolidationGroups(view_.session(), selection()));
 }
 bool ItemGestures::canHeal() const {
-    return static_cast<bool>(model::healingGroups(view_.session(), selection_));
+    return static_cast<bool>(model::healingGroups(view_.session(), selection()));
 }
 void ItemGestures::consolidateSelection() {
-    if (onConsolidate) onConsolidate(selection_);
+    if (onConsolidate) onConsolidate(selection());
 }
 Status ItemGestures::healSelection() {
     if (!run) return {};
     auto args = json::Value::object({{"items", json::Value::array()}});
-    for (auto id : selection_) args["items"].push_back(id.str());
+    for (auto id : selection()) args["items"].push_back(id.str());
     auto result = run("Heal splits", {{"item.heal", std::move(args)}});
     if (!result) return result.error();
-    selection_.clear();
-    if (const auto* items = result->find("items"))
-        for (const auto& item : items->asArray())
-            if (auto id = model::Id::parse(item.asString())) selection_.push_back(*id);
-    changed();
+    select(idsIn(*result, "items"));
     return {};
 }
 
@@ -193,7 +182,7 @@ Status ItemGestures::splitSelection(bool zeroCrossing) {
     const double seconds = view_.playhead();
     std::set<model::Id> visited;
     std::vector<EditStep> steps;
-    for (auto id : selection_) {
+    for (auto id : selection()) {
         if (visited.contains(id)) continue;
         const auto* item = s.items.find(id);
         if (!item) continue;
@@ -219,7 +208,7 @@ Status ItemGestures::addStretchMarkerAtCursor() {
     const double cursor = view_.playhead();
     std::set<model::Id> visited;
     std::vector<EditStep> steps;
-    for (auto id : selection_) {
+    for (auto id : selection()) {
         const auto* item = s.items.find(id);
         const auto* take = activeTake(s, item);
         if (!take || !take->source || take->source->kind != model::Kind::Media ||
@@ -357,15 +346,14 @@ Status ItemGestures::deleteAll() {
     const EnvEdits edits = pointDeletions(&count);
     // The points first: a take envelope goes with its item.
     std::vector<EditStep> steps = pointSteps(edits);
-    for (model::Id item : selection_) {
+    for (model::Id item : selection()) {
         auto args = json::Value::object({{"item", item.str()}});
         steps.push_back({"item.remove", std::move(args)});
     }
     if (steps.empty()) return {};
     if (auto r = run("Delete items and envelope points", steps); !r) return r.error();
     adoptPoints(edits);
-    selection_.clear();
-    changed();
+    select({});
     return {};
 }
 

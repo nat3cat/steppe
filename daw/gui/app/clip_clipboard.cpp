@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "supple/views/launcher.h"
+#include "supple/views/object_name.h"
 
 namespace supple::gui {
 
@@ -108,8 +109,7 @@ Result<std::vector<model::Id>> pasteClips(UiCommands& commands, const std::vecto
             auto one = commands.tryRun(move ? "clip.move" : "clip.duplicate", std::move(args));
             if (!one) return std::move(one).error();
             if (move) continue;
-            if (const json::Value* id = one->find("id"); id && id->isString())
-                if (const auto clip = model::Id::parse(id->asString())) made.push_back(*clip);
+            if (const auto clip = views::idIn(*one, "id")) made.push_back(*clip);
         }
         return {};
     }));

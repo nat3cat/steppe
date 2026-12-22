@@ -74,24 +74,26 @@ void ArrangeView::syncLauncher() {
         launcherHeader_->invalidate();
     }
 }
+void ArrangeView::showSelection() {
+    if (std::exchange(shownSelection_, selection_.revision()) == selection_.revision()) return;
+    tcp_->invalidate();
+    launcherPane_->invalidate();
+    if (ui::Root* r = root()) r->requestAnimationFrame();  // the items' are on the overlay
+}
 void ArrangeView::selectClips(std::vector<model::Id> clips) {
     selectedCell_.reset();
-    if (clips != selectedClips_) {
-        selectedClips_ = std::move(clips);
-        if (launcherCallbacks_.onSelection) launcherCallbacks_.onSelection(selectedClips_);
-    }
-    if (launcherPane_) launcherPane_->invalidate();
+    selection_.selectClips(std::move(clips));
+    launcherPane_->invalidate();
+    showSelection();
 }
 void ArrangeView::selectCell(std::optional<Cell> cell) {
-    // Always told, cell or none: with a cell, a launcher cell was clicked last
-    // (the app's Delete then takes clips only, and there are none).
-    selectedClips_.clear();
     selectedCell_ = cell;
-    if (launcherCallbacks_.onSelection) launcherCallbacks_.onSelection(selectedClips_);
-    if (launcherPane_) launcherPane_->invalidate();
+    selection_.selectClips({}, cell.has_value());
+    launcherPane_->invalidate();
+    showSelection();
 }
 void ArrangeView::clearLauncherSelection() {
-    if (selectedClips_.empty() && !selectedCell_) return;
+    if (selection_.clips().empty() && !selectedCell_) return;
     selectCell(std::nullopt);
 }
 Result<json::Value> ArrangeView::runLauncher(const std::string& command, json::Value args) {

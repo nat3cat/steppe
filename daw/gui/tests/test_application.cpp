@@ -193,8 +193,7 @@ TEST_CASE("the clipboard keys take what was pressed last: clips, automation poin
     addItem(a);
     const auto before = itemIds(a);
     REQUIRE(before.size() == 1);
-    a->gestures().setSelection({*model::Id::parse(before[0])});
-    a->gestures().onSelection({*model::Id::parse(before[0])});
+    a->gestures().select({*model::Id::parse(before[0])});
     a->arrange().setPlayhead(8);
     REQUIRE(a->actions.tryRun("ui.item.copy"));
     REQUIRE(a->actions.tryRun("ui.item.paste"));
@@ -205,7 +204,6 @@ TEST_CASE("the clipboard keys take what was pressed last: clips, automation poin
     a.exec("scene.add", R"({"name":"B"})");
     a.exec("clip.add", R"({"track":"tr_1","scene":"sc_1","notation":"1: C4:w"})");
     a->arrange().selectClips({*model::Id::parse("cl_1")});
-    a->arrange().launcherCallbacks().onSelection({*model::Id::parse("cl_1")});
     REQUIRE(a->actions.tryRun("ui.item.cut"));
     CHECK(a.note().find("Cut 1 clip") != std::string::npos);
     CHECK(a->app->head().clips.size() == 1);

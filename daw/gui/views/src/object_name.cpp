@@ -316,4 +316,13 @@ std::optional<model::Id> idIn(const json::Value& object, std::string_view key) {
     return id && id->isString() ? model::Id::parse(id->asString()) : std::nullopt;
 }
 
+std::vector<model::Id> idsIn(const json::Value& object, std::string_view key) {
+    std::vector<model::Id> out;
+    if (const json::Value* ids = object.find(key); ids && ids->isArray())
+        for (const json::Value& id : ids->asArray())
+            if (const auto parsed = id.isString() ? model::Id::parse(id.asString()) : std::nullopt)
+                out.push_back(*parsed);
+    return out;
+}
+
 }  // namespace supple::views

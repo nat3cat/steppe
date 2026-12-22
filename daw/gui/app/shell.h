@@ -108,7 +108,6 @@ class Shell {
     void joinTrackPanel(AppActions& actions);
     void addViewActions(AppActions& actions);
     bool showProject();  // the head version, if it is not shown yet; true if so
-    void selectTrack(const model::Id& track, unsigned mods);
     void commit(std::string_view command, json::Value args, std::string gesture);
 
     UiCommands& commands_;
@@ -123,7 +122,6 @@ class Shell {
     peaks::PeakService& peaks_;
     MeterFeed& meters_;
     StripMenus::InputsSource inputsSource_;
-    std::uint64_t shownSelection_ = 0;  // Selection::revision() the TCP shows
     std::uint64_t shownVersion_ = ~std::uint64_t{0};
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     // From build():

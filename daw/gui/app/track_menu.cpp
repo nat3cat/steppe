@@ -47,13 +47,10 @@ Result<std::vector<model::Id>> duplicateTracks(UiCommands& commands,
         const model::Track* t = commands.app().head().tracks.find(id);
         if (t && t->type != model::StripType::Master) ids.push_back(id.str());
     }
-    std::vector<model::Id> copies;
-    if (ids.asArray().empty()) return copies;
+    if (ids.asArray().empty()) return std::vector<model::Id>{};
     auto r = commands.tryRun("track.duplicate", json::Value::object({{"tracks", std::move(ids)}}));
     if (!r) return std::move(r).error();
-    for (const json::Value& text : (*r)["tracks"].asArray())
-        if (const auto id = model::Id::parse(text.asString())) copies.push_back(*id);
-    return copies;
+    return views::idsIn(*r, "tracks");
 }
 
 // Move the selected roots only. A selected buss already carries its descendants.

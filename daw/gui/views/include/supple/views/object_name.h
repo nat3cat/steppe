@@ -55,5 +55,7 @@ Error objectNames(const model::Session& session, Error error);
 
 // The id an object (a command's answer, a saved layout) holds under `key`.
 std::optional<model::Id> idIn(const json::Value& object, std::string_view key);
+// The ids in the array under `key`; none when there is no such array.
+std::vector<model::Id> idsIn(const json::Value& object, std::string_view key);
 
 }  // namespace supple::views

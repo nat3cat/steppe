@@ -5,9 +5,11 @@
 // Selection, on the GUI thread; the app saves it with the project's layout.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "supple/model/session.h"
@@ -30,7 +32,9 @@ class Selection {
     const Ids& clips() const { return clips_; }
     Focus focus() const { return focus_; }
     bool focusOn(Focus what) const { return focus_ == what; }
-    bool hasTrack(model::Id track) const;
+    bool hasTrack(model::Id track) const { return has(tracks_, track); }
+    bool hasItem(model::Id item) const { return has(items_, item); }
+    bool hasClip(model::Id clip) const { return has(clips_, clip); }
     // The selected tracks that `session` holds.
     Ids tracksIn(const model::Session& session) const;
     // Counts the changes: a window that shows the selection compares it with
@@ -50,10 +54,12 @@ class Selection {
     // when the cell is empty.
     void selectClips(Ids clips, bool cell = false);
     void focusEnvelope(bool on);
+    // An item was pressed that may be selected already.
+    void focusItems() { set(focus_, Focus::Items); }
 
-    // Drops the tracks and items for which `gone` is true.
-    void drop(const std::function<bool(model::Id)>& goneTrack,
-              const std::function<bool(model::Id)>& goneItem);
+    // Drops what `session` no longer holds, and what is on a track that
+    // `hidden` says cannot be seen.
+    void keepShown(const model::Session& session, const std::function<bool(model::Id)>& hidden);
     // Ids restart in each project, so a selection is of one of them: naming
     // another (engine::EngineApp::projectGeneration) clears it.
     void follow(std::uint64_t project);
@@ -61,8 +67,13 @@ class Selection {
     void restore(std::uint64_t project, Ids tracks, Ids items);
 
   private:
+    static bool has(const Ids& ids, model::Id id) { return std::ranges::find(ids, id) != ids.end(); }
     template <class T>
-    void set(T& member, T value);
+    void set(T& member, T value) {
+        if (member == value) return;
+        member = std::move(value);
+        ++revision_;
+    }
 
     Ids tracks_, items_, clips_;
     std::optional<model::Id> anchor_;  // Shift+click extends from here

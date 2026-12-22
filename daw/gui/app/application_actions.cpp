@@ -201,13 +201,13 @@ void Application::addItemActions() {
     // What a take that follows the song sounds as, written into its notes
     // (take.bake): one undo step.
     actions.addUi("ui.take.bake", "Take: bake what the selected items sound as into notes",
-                  [this] { gestures().onBake(gestures().selection()); });
+                  [this] { gestures().onBake(selection.items()); });
     actions.addUi("ui.item.export", "Item: export the selected item’s audio or MIDI…", [this] {
-        if (gestures().selection().empty()) return notices.error("Export: select an item");
-        files.exportItem(gestures().selection().front());
+        if (selection.items().empty()) return notices.error("Export: select an item");
+        files.exportItem(selection.items().front());
     });
     actions.addUi("ui.item.mix-to-track", "Item: mix to new track",
-                  [this] { audioEdit.mixToTrack(gestures().selection()); });
+                  [this] { audioEdit.mixToTrack(selection.items()); });
     actions.setEnabled("ui.item.mix-to-track",
                        [](const actions::Context& c) { return !c.selectedItems.empty(); });
     actions.addUi("ui.item.heal", "Item: heal selected audio splits",

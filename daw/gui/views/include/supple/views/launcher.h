@@ -71,9 +71,6 @@ struct LauncherCallbacks {
     // A double-click on a clip: open its editor (MIDI: the piano roll; audio:
     // the inspector).
     std::function<void(model::Id clip)> open;
-    // The selected clips changed, or a cell was selected (selectedCell set
-    // then): the app's selection and Delete follow.
-    std::function<void(const std::vector<model::Id>& clips)> onSelection;
     // Removes clips in one undo step (the menu's Delete).
     std::function<void(const std::vector<model::Id>& clips)> remove;
     // The header's Capture toggle pressed: arm (true) or end and commit
@@ -228,6 +225,7 @@ class LauncherPane : public ui::Node {
 
     void press(const ui::PointerEvent& e);
     void pressClip(const ui::PointerEvent& e, const Hit& hit);
+    void pickClip(model::Id clip);
     void addClip(const Hit& hit);
     void dragTo(const ui::PointerEvent& e);
     void drop(const ui::PointerEvent& e);

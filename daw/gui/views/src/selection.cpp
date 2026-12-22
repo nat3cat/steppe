@@ -11,17 +11,6 @@
 
 namespace supple::views {
 
-template <class T>
-void Selection::set(T& member, T value) {
-    if (member == value) return;
-    member = std::move(value);
-    ++revision_;
-}
-
-bool Selection::hasTrack(model::Id track) const {
-    return std::find(tracks_.begin(), tracks_.end(), track) != tracks_.end();
-}
-
 Selection::Ids Selection::tracksIn(const model::Session& session) const {
     Ids out = tracks_;
     std::erase_if(out, [&](model::Id id) { return !session.tracks.find(id); });
@@ -57,15 +46,12 @@ void Selection::clickTrack(const model::Session& session, model::Id track, unsig
         tracks = {track};
         anchor_ = track;
     }
-    auto has = [&](model::Id id) {
-        return std::find(tracks.begin(), tracks.end(), id) != tracks.end();
-    };
-    if (!has(track))  // toggled off, and the tracks linked to it with it
+    if (!has(tracks, track))  // toggled off, and the tracks linked to it with it
         for (model::Id peer : model::linkedTracks(session, track, "selection"))
             std::erase(tracks, peer);
     for (std::size_t i = 0, n = tracks.size(); i < n; ++i)
         for (model::Id peer : model::linkedTracks(session, tracks[i], "selection"))
-            if (!has(peer)) tracks.push_back(peer);
+            if (!has(tracks, peer)) tracks.push_back(peer);
     set(focus_, Focus::Tracks);
     set(tracks_, std::move(tracks));
 }
@@ -90,9 +76,19 @@ void Selection::focusEnvelope(bool on) {
         set(focus_, Focus::Items);
 }
 
-void Selection::drop(const std::function<bool(model::Id)>& goneTrack,
-                     const std::function<bool(model::Id)>& goneItem) {
-    if (std::erase_if(tracks_, goneTrack) + std::erase_if(items_, goneItem) > 0) ++revision_;
+void Selection::keepShown(const model::Session& session,
+                          const std::function<bool(model::Id)>& hidden) {
+    auto goneTrack = [&](model::Id id) { return !session.tracks.find(id) || hidden(id); };
+    auto goneFrom = [&](const auto& objects) {
+        return [&](model::Id id) {
+            const auto* object = objects.find(id);
+            return !object || goneTrack(object->track);
+        };
+    };
+    if (std::erase_if(tracks_, goneTrack) + std::erase_if(items_, goneFrom(session.items)) +
+            std::erase_if(clips_, goneFrom(session.clips)) >
+        0)
+        ++revision_;
     if (anchor_ && goneTrack(*anchor_)) anchor_.reset();
 }
 

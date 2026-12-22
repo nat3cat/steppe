@@ -1312,7 +1312,7 @@ TEST_CASE("a selected item's outline is set off from its body by a hairline of t
     arrange->setFollow(views::Follow::Off);
     root.setContent(std::move(arrange));
     view->installOverlay(root);
-    view->gestures().setSelection({o.item});
+    view->gestures().select({o.item});
     root.damageAll();
     root.frame(false);
     const ui::Rect r = view->lanes().itemRect(0, *o.session.items.find(o.item));
@@ -1506,13 +1506,11 @@ TEST_CASE("item bodies draw from a take and a content window, without an item") 
 namespace {
 
 // Mounts an arrange view whose TCP commits through the fixture's bus, the way
-// the shell wires it (selection in a vector, Origin::Ui, drag gestures).
+// the shell wires it (Origin::Ui, drag gestures).
 struct TcpHarness {
     Session* session = nullptr;
-    std::vector<std::string> selected;
     std::string error;
     std::vector<std::string> gestures;  // every commit's coalescing key (tests)
-    std::optional<std::string> anchor;
     gui::MeterFeed* feed = nullptr;
     views::ArrangeView* view = nullptr;
     std::string pickedTrack;  // the input button was clicked for this strip
@@ -1526,10 +1524,6 @@ struct TcpHarness {
         auto arrange =
             std::make_unique<views::ArrangeView>(*s.peaks, s.resolve(), views::TransportSource{});
         views::TcpCallbacks cb;
-        cb.selected = [this](const model::Id& id) {
-            return std::find(selected.begin(), selected.end(), id.str()) != selected.end();
-        };
-        cb.select = [this](const model::Id& id, unsigned mods) { select(id, mods); };
         cb.commit = [this](std::string_view command, json::Value args, std::string gesture) {
             gestures.push_back(gesture);
             cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
@@ -1547,8 +1541,7 @@ struct TcpHarness {
                 error = r.error().code;
                 return;
             }
-            selected = {(*r)["track"].asString()};  // the new strip is selected
-            anchor = selected.front();
+            view->selection().selectTracks({*views::idIn(*r, "track")});  // as the app does
         };
         // The app names the ports (engine.inputs); these tests stand in for it.
         cb.inputText = [](const model::Id&, const std::string& channels) {
@@ -1584,39 +1577,11 @@ struct TcpHarness {
         return view_;
     }
 
-    void select(const model::Id& id, unsigned mods) {
-        const std::string key = id.str();
-        if (mods & ui::kShift) {  // extend from the anchor, in row order
-            const auto& rows = view->trackLayout().rows();
-            auto index = [&](const std::string& want) {
-                for (std::size_t i = 0; i < rows.size(); ++i)
-                    if (rows[i].track.str() == want) return static_cast<int>(i);
-                return -1;
-            };
-            const std::string from = anchor.value_or(key);
-            const int a = index(from), b = index(key);
-            if (a >= 0 && b >= 0) {
-                selected.clear();
-                for (int i = std::min(a, b); i <= std::max(a, b); ++i)
-                    selected.push_back(rows[static_cast<std::size_t>(i)].track.str());
-            } else {
-                selected = {key};
-            }
-        } else if (mods & ui::kCtrl) {
-            const auto it = std::find(selected.begin(), selected.end(), key);
-            if (it == selected.end())
-                selected.push_back(key);
-            else
-                selected.erase(it);
-        } else {
-            selected = {key};
-        }
-        anchor = key;
-    }
     // Undo steps on the branch so far. (history.list stops at the last 20.)
     std::size_t versions() const { return session->app->versions().history(10000).size(); }
+    const std::vector<model::Id>& selected() const { return view->selection().tracks(); }
     bool is(const char* track) const {
-        return std::find(selected.begin(), selected.end(), std::string(track)) != selected.end();
+        return view->selection().hasTrack(*model::Id::parse(track));
     }
 };
 
@@ -1869,7 +1834,7 @@ TEST_CASE("TCP selection follows click, Ctrl+click and Shift+click") {
     REQUIRE(panel->rowNode(tr1));
     pressRow(root, panel->rowNode(tr1));
     CHECK(tcp.is("tr_1"));
-    CHECK(tcp.selected.size() == 1);
+    CHECK(tcp.selected().size() == 1);
     pressRow(root, panel->rowNode(tr3), 1, ui::kCtrl);
     CHECK(tcp.is("tr_1"));
     CHECK(tcp.is("tr_3"));
@@ -1877,7 +1842,7 @@ TEST_CASE("TCP selection follows click, Ctrl+click and Shift+click") {
     CHECK_FALSE(tcp.is("tr_3"));
     pressRow(root, panel->rowNode(tr1));
     pressRow(root, panel->rowNode(tr3), 1, ui::kShift);  // extends
-    CHECK(tcp.selected.size() == 3);                     // tr_1..tr_3
+    CHECK(tcp.selected().size() == 3);                     // tr_1..tr_3
     CHECK(tcp.error.empty());
 }
 
@@ -1980,7 +1945,7 @@ TEST_CASE("golden: the TCP with one strip of each type") {
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
     TcpHarness tcp;
     views::ArrangeView* arrange = tcp.mount(root, s);
-    tcp.selected = {child};  // and the child is selected
+    arrange->selection().selectTracks({*model::Id::parse(child)});  // and the child is selected
     views::Viewport v;
     v.pixelsPerSecond = 40;
     v.scrollY = 1e6f;  // the buss and its child are the last rows
@@ -2027,8 +1992,8 @@ TEST_CASE("the TCP header's Add track offers exactly Channel, Buss and Master, b
         const std::size_t before = s.app->head().tracks.size();
         menu->onActivate(static_cast<std::size_t>(index));
         CHECK(s.app->head().tracks.size() == before + 1);
-        REQUIRE(tcp.selected.size() == 1);
-        const model::Track* created = s.app->head().tracks.find(*model::Id::parse(tcp.selected[0]));
+        REQUIRE(tcp.selected().size() == 1);
+        const model::Track* created = s.app->head().tracks.find(tcp.selected()[0]);
         REQUIRE(created);
         CHECK(created->type == type);
     }
@@ -2148,8 +2113,8 @@ TEST_CASE("a double-click on the TCP's empty space adds a channel; on a row it d
     // Below the last row: a channel, selected.
     doubleClick({rows.x + rows.w / 2, rows.bottom() - 10});
     CHECK(s.app->head().tracks.size() == before + 1);
-    REQUIRE(tcp.selected.size() == 1);
-    const model::Track* created = s.app->head().tracks.find(*model::Id::parse(tcp.selected[0]));
+    REQUIRE(tcp.selected().size() == 1);
+    const model::Track* created = s.app->head().tracks.find(tcp.selected()[0]);
     REQUIRE(created);
     CHECK(created->type == model::StripType::Channel);
     // A single click there adds nothing.
@@ -2169,8 +2134,8 @@ TEST_CASE("a double-click on the TCP's empty space adds a channel; on a row it d
     root.pointer({ui::PointerEvent::Type::Down, buss, 1, 1});
     root.pointer({ui::PointerEvent::Type::Up, buss, 1, 1});
     CHECK(s.app->head().tracks.size() == before + 2);
-    REQUIRE(tcp.selected.size() == 1);
-    CHECK(s.app->head().tracks.find(*model::Id::parse(tcp.selected[0]))->type ==
+    REQUIRE(tcp.selected().size() == 1);
+    CHECK(s.app->head().tracks.find(tcp.selected()[0])->type ==
           model::StripType::Buss);
     CHECK(tcp.error.empty());
 }

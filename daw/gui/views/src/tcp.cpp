@@ -599,7 +599,7 @@ void TcpPanel::Row::paint(ui::Canvas& c) {
     const model::Track* tr = panel_.session_.tracks.find(*track_);
     if (!tr) return;
     const ui::Rect r = bounds();
-    const bool selected = panel_.cb_.selected && panel_.cb_.selected(*track_);
+    const bool selected = panel_.selection_.hasTrack(*track_);
     const bool paper = t.design() == ui::Design::Linen;
     const bool ion = t.design() == ui::Design::Ion;
     const auto tint = t.trackColor(tr->color).value_or(t.color(channel_  ? "channel"
@@ -697,8 +697,7 @@ bool TcpPanel::Row::onPointer(const ui::PointerEvent& e) {
                 const bool dragged = panel_.reorder_->moved;
                 const model::Id track = *track_;
                 panel_.endReorder(e.button == 1);
-                if (std::exchange(deferSelect_, false) && !dragged && panel_.cb_.select)
-                    panel_.cb_.select(track, 0);
+                if (std::exchange(deferSelect_, false) && !dragged) panel_.selectTrack(track, 0);
             }
             return true;
         }
@@ -731,15 +730,14 @@ bool TcpPanel::Row::onPointer(const ui::PointerEvent& e) {
     // A right-click on a selected track keeps the selection (its menu acts on
     // all of it), and so does a plain press on one (a drag moves all of it; a
     // release without one selects it alone); otherwise the press selects as usual.
-    const bool selected = panel_.cb_.selected && panel_.cb_.selected(*track_);
+    const bool selected = panel_.selection_.hasTrack(*track_);
     const bool keep = e.button == 3 && selected;
     deferSelect_ = e.button == 1 && selected && !(e.mods & (ui::kShift | ui::kCtrl));
-    if (panel_.cb_.select && !keep)
-        panel_.cb_.select(*track_, e.button == 3 ? 0 : deferSelect_ ? kSelectKeep : e.mods);
+    if (!keep) panel_.selectTrack(*track_, e.button == 3 ? 0 : deferSelect_ ? kSelectKeep : e.mods);
     if (e.button == 1) panel_.beginReorder(*track_, e.pos);  // a drag from here moves the track
     if (deferSelect_ && !panel_.reorder_) {  // nothing to drag (a master): select it now
         deferSelect_ = false;
-        if (panel_.cb_.select) panel_.cb_.select(*track_, 0);
+        panel_.selectTrack(*track_, 0);
     }
     // A right-click: the track's menu, at the pointer.
     if (e.button == 3 && panel_.cb_.menu) {
@@ -789,11 +787,19 @@ class RowsHost : public ui::Node {
 
 }  // namespace
 
-TcpPanel::TcpPanel(const TrackLayout& rowLayout, const Viewport& view)
-    : Node("tcp", ui::Role::List), layout_(rowLayout), view_(view) {
+TcpPanel::TcpPanel(const TrackLayout& rowLayout, const Viewport& view, Selection& selection)
+    : Node("tcp", ui::Role::List), layout_(rowLayout), view_(view), selection_(selection) {
     clipsChildren = true;
     interactive = true;  // its empty space takes a double-click
     rowsHost_ = &emplace<RowsHost>();
+}
+
+void TcpPanel::selectTrack(model::Id track, unsigned mods) {
+    Selection::Ids order;
+    for (const TrackRow& row : layout_.rows())
+        if (!row.lane()) order.push_back(row.track);
+    selection_.clickTrack(session_, track, mods, order);
+    invalidate();
 }
 
 // The three strip types, offered by the header's "Add track" and by a
@@ -931,7 +937,7 @@ void TcpPanel::updateReorder(ui::Point p) {
     r.moves.clear();
     const auto own = layout_.indexOf(r.track);
     r.home = own && rowRect(*own).contains({rowRect(*own).x, p.y});  // still over its own row
-    auto selected = [this](model::Id id) { return cb_.selected && cb_.selected(id); };
+    auto selected = [this](model::Id id) { return selection_.hasTrack(id); };
     const std::vector<model::Id> group = reorderGroup(session_, r.track, selected);
     const model::Track* t = session_.tracks.find(r.track);
     const model::Track* parent = t && t->parent ? session_.tracks.find(*t->parent) : nullptr;

@@ -180,31 +180,21 @@ void ItemGestures::showClipGhost(std::optional<ClipGhost> ghost) {
     if (root_) root_->requestAnimationFrame();
 }
 
-void ItemGestures::setSelection(std::vector<model::Id> items) {
-    selection_ = std::move(items);
-    if (root_) root_->requestAnimationFrame();
-}
+const std::vector<model::Id>& ItemGestures::selection() const { return view_.selection().items(); }
 
-bool ItemGestures::isSelected(model::Id item) const {
-    return std::find(selection_.begin(), selection_.end(), item) != selection_.end();
-}
+bool ItemGestures::isSelected(model::Id item) const { return view_.selection().hasItem(item); }
 
 void ItemGestures::select(std::vector<model::Id> items) {
-    selection_ = std::move(items);
-    changed();
-}
-
-void ItemGestures::changed() {
     const auto& s = view_.session();
     if (!s.groups.empty()) {
-        const auto seeds = selection_.size();
-        std::set<model::Id> seen(selection_.begin(), selection_.end());
+        const auto seeds = items.size();
+        std::set<model::Id> seen(items.begin(), items.end());
         for (std::size_t i = 0; i < seeds; ++i)
-            for (auto peer : model::linkedItems(s, selection_[i]))
-                if (seen.insert(peer).second) selection_.push_back(peer);
+            for (auto peer : model::linkedItems(s, items[i]))
+                if (seen.insert(peer).second) items.push_back(peer);
     }
-    if (root_) root_->requestAnimationFrame();
-    if (onSelection) onSelection(selection_);
+    view_.selection().selectItems(std::move(items));
+    view_.showSelection();
 }
 
 double ItemGestures::gridBeats() const {
@@ -329,7 +319,7 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
     if (e.type == T::Cancel) {
         if (const auto dropped = std::move(tool_)) dropped->cancelled();
-        changed();
+        if (root_) root_->requestAnimationFrame();
         return true;
     }
     if (e.type == T::Down) {
@@ -370,17 +360,17 @@ DragPtr ItemGestures::press(const ui::PointerEvent& e) {
         }
         // A take envelope drawn on the item takes the press near its line.
         if (const auto env = e.clicks < 2 ? takeEnvelopeAt(h->item, e.pos) : std::nullopt) {
-            if (onEnvelopeFocus) onEnvelopeFocus(true);
+            view_.selection().focusEnvelope(true);
             return pressPoints(*this, e, *env, {});
         }
         clearPoints();  // a press elsewhere leaves the automation points
-        if (onEnvelopeFocus) onEnvelopeFocus(false);
+        view_.selection().focusItems();
         return pressItem(e, *h);
     }
     // A marquee: a right-drag anywhere, or a drag from empty space.
     const bool adds = mouse.behaviour("lane.drag", e.mods) == "add";
     if (!adds) clearPoints();
-    if (onEnvelopeFocus) onEnvelopeFocus(false);
+    view_.selection().focusEnvelope(false);
     if (e.button == 1 && e.clicks >= 2 && at && at->type == model::StripType::Channel) {
         if (auto made = newMidiItem(at->track, beatAtX(e.pos.x)); !made && onError)
             onError(made.error());
@@ -394,7 +384,7 @@ DragPtr ItemGestures::pressLane(const ui::PointerEvent& e, const TrackRow& lane)
     // edit yet: the press stops there.
     if (!lane.env) return nullptr;
     const model::Id env = *lane.env;
-    if (onEnvelopeFocus) onEnvelopeFocus(true);
+    view_.selection().focusEnvelope(true);
     if (e.button == 3)  // a marquee; without a drag, the lane's menu
         return dragMarquee(*this, e, mouse.behaviour("lane.drag", e.mods) == "add", env, {});
     const auto ai = autoItemAt(env, e.pos);
@@ -494,14 +484,15 @@ void ItemGestures::clickItem(model::Id id, bool badge, unsigned mods, unsigned p
         return;
     }
     const std::string_view click = mouse.behaviour("item.click", mods);
+    std::vector<model::Id> items = selection();
     if (click == "toggle" && isSelected(id)) {
-        for (auto peer : model::linkedItems(s, id)) std::erase(selection_, peer);
+        for (auto peer : model::linkedItems(s, id)) std::erase(items, peer);
     } else if (click == "toggle" || click == "extend") {
-        if (!isSelected(id)) selection_.push_back(id);
+        if (!isSelected(id)) items.push_back(id);
     } else {
-        selection_ = {id};
+        items = {id};
     }
-    changed();
+    select(std::move(items));
 }
 
 std::optional<model::Id> ItemGestures::takeEnvelopeAt(model::Id item, ui::Point p) const {
@@ -594,9 +585,8 @@ void ItemGestures::selectPointsIn(const ui::Rect& m, PointSelection base) {
 
 void ItemGestures::finishMarquee() {
     // The keys act on the points it took (with items too: deleteAll).
-    mixed_ = !selection_.empty() && !pointSel_.empty();
-    changed();
-    if (onEnvelopeFocus) onEnvelopeFocus(!pointSel_.empty());
+    mixed_ = !selection().empty() && !pointSel_.empty();
+    view_.selection().focusEnvelope(!pointSel_.empty());
 }
 
 }  // namespace supple::views

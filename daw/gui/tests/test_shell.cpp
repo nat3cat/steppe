@@ -1006,11 +1006,9 @@ TEST_CASE("another project starts with nothing selected in the launcher") {
     };
     project();
     rig.shell.arrange()->selectClips({*model::Id::parse("cl_1")});
-    a.selection.selectClips(ids({"cl_1"}));
     a.exec("project.new");
     project();
     REQUIRE(a.app->head().clips.size() == 1);  // cl_1 again, another clip
-    CHECK(rig.shell.arrange()->selectedClips().empty());
     CHECK(a.selection.clips().empty());
     (void)a.actions->run("edit.delete");
     CHECK(a.app->head().clips.size() == 1);

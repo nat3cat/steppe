@@ -66,7 +66,6 @@ class ItemGestures {
         projectGeneration;  // app identity, even before the next resnapshot
     // Keep the copied version available to item.paste until the clipboard changes.
     std::function<std::shared_ptr<const model::Session>(std::uint64_t)> pinVersion;
-    std::function<void(const std::vector<model::Id>&)> onSelection;  // after every change
     std::function<void(model::Id item)> onOpenMusic, onSampleMusic, onAnswerMusic, onUpdateMusic;
     std::function<std::size_t(model::Id item)> recordingReaders;
     std::function<void(model::Id target, double beat)> onDrawMusic;
@@ -94,9 +93,10 @@ class ItemGestures {
     // What each modifier does where the press lands; the ruler reads it too.
     MouseMap mouse;
 
-    const std::vector<model::Id>& selection() const { return selection_; }
-    void setSelection(std::vector<model::Id> items);  // no onSelection call
-    void select(std::vector<model::Id> items);        // tells onSelection
+    // The selected items (views::Selection's). Selecting some takes along the
+    // items grouped with them.
+    const std::vector<model::Id>& selection() const;
+    void select(std::vector<model::Id> items);
     bool isSelected(model::Id item) const;
 
     // From ArrangeView::onPointer (everything but the wheel); true when used.
@@ -195,8 +195,8 @@ class ItemGestures {
     }
     // Selected automation points, in any number of envelopes (a click selects
     // in one lane, a marquee in every lane it covers). The keyboard's Delete
-    // and clipboard keys act on them while the lanes have the focus
-    // (onEnvelopeFocus); the lane's menu offers the same.
+    // and clipboard keys act on them while the selection's focus is on an
+    // envelope; the lane's menu offers the same.
     std::optional<model::Id> pointEnvelope() const { return pointEnv_; }  // the lane clicked last
     std::vector<model::Id> pointEnvelopes() const;  // the envelopes with selected points
     // The selected points that the envelopes still have (as they are now):
@@ -214,7 +214,7 @@ class ItemGestures {
     void clearPoints();
     // A marquee took items and points: Delete removes both (deleteAll), and
     // the clipboard keys take the items.
-    bool mixedSelection() const { return mixed_ && !selection_.empty() && !pointSel_.empty(); }
+    bool mixedSelection() const { return mixed_ && !selection().empty() && !pointSel_.empty(); }
     Status deletePoints();  // in every envelope, one undo step
     Status deleteAll();     // the selected items and points, one undo step
     void copyPoints();
@@ -225,8 +225,6 @@ class ItemGestures {
     Status pastePoints(double atBeat, std::optional<model::Id> env = {});
     bool canPastePoints() const { return !pointClip_.parts.empty(); }
     Status shapePoints(model::PointShape shape);
-    // A press on an automation lane (true) or elsewhere in the lanes (false).
-    std::function<void(bool)> onEnvelopeFocus;
 
     // For the drags (src/drag_tool.h). An edit as one transaction, a refusal
     // to onError; runComp for take.comp, whose refusals and warnings are put
@@ -313,11 +311,9 @@ class ItemGestures {
         };
         std::vector<Part> parts;
     } pointClip_;
-    void changed();
     ArrangeView& view_;
     std::optional<ClipGhost> clipGhost_;
     std::optional<SceneGhost> sceneGhost_;
-    std::vector<model::Id> selection_;
     std::unique_ptr<DragTool> tool_;
     ui::Root::OverlayHandle overlay_;
     struct Clip {

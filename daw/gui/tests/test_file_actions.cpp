@@ -1067,7 +1067,7 @@ TEST_CASE("project replacement clears the item clipboard") {
     gestures.run = [&](const auto&, const auto& steps) {
         return a.dispatcher->execute({steps.back().command, steps.back().args, {}});
     };
-    gestures.setSelection({item});
+    gestures.select({item});
     gestures.copySelection();
     REQUIRE(a.app->newProject({}));
     CHECK_FALSE(gestures.canPaste());

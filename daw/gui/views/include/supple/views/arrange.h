@@ -29,6 +29,7 @@
 #include "supple/views/item_gestures.h"
 #include "supple/views/lanes.h"
 #include "supple/views/launcher.h"
+#include "supple/views/selection.h"
 #include "supple/views/tcp.h"
 #include "supple/views/track_layout.h"
 
@@ -111,7 +112,10 @@ class ArrangeView : public ui::Node {
   public:
     using Resolve = Lanes::Resolve;
 
-    ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSource transport = {});
+    // `selection` is the app's, which all its windows share; a view given none
+    // has its own.
+    ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSource transport = {},
+                Selection* selection = nullptr);
     ~ArrangeView() override;
 
     // Takes the session to show (cheap: sessions share structure) and
@@ -235,13 +239,14 @@ class ArrangeView : public ui::Node {
     // draws its dot in outline, and the line is its hover hint. Empty: none.
     void setCaptureKept(std::string line);
     const std::string& captureKept() const { return captureKept_; }
-    // The launcher's selection (gui.md §4.15): clips (a click on a body; Ctrl
-    // adds), or one empty cell (a click beside its square) where a clip can
-    // be made or pasted. A click on the lanes clears it.
-    const std::vector<model::Id>& selectedClips() const { return selectedClips_; }
-    bool clipSelected(model::Id clip) const {
-        return std::ranges::find(selectedClips_, clip) != selectedClips_.end();
-    }
+    Selection& selection() { return selection_; }
+    const Selection& selection() const { return selection_; }
+    // Redraws what shows the selection if it changed: call each pass, since
+    // other windows change it too.
+    void showSelection();
+    // The launcher selects clips (a click on a body; Ctrl adds), or one empty
+    // cell (a click beside its square) where a clip can be made or pasted. A
+    // click on the lanes clears both.
     void selectClips(std::vector<model::Id> clips);
     struct Cell {
         model::Id track, scene;
@@ -356,10 +361,12 @@ class ArrangeView : public ui::Node {
     bool captureArmed_ = false;
     bool captureEnding_ = false;
     std::string captureKept_;
-    std::vector<model::Id> selectedClips_;
     std::optional<Cell> selectedCell_;
     float launcherRoom() const;  // the widest the pane is before it fills the view
     void syncLauncher();
+    std::unique_ptr<Selection> ownSelection_;  // unless the app gave its own
+    Selection& selection_;
+    std::uint64_t shownSelection_ = 0;  // Selection::revision() drawn last
     std::unique_ptr<ItemGestures> gestures_;
     ui::ScrollBar* hbar_ = nullptr;
     ui::ScrollBar* vbar_ = nullptr;

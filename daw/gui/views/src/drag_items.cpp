@@ -757,8 +757,6 @@ class Marquee : public DragTool {
             // Keep the gesture's row, then item-id order for later edits.
             std::sort(picked.begin() + first, picked.end());
         }
-        // Published as it grows: the app re-applies its selection every frame,
-        // which would otherwise undo the marquee before release.
         g_.select(std::move(picked));
     }
     void drop(const ui::PointerEvent&) override { g_.finishMarquee(); }

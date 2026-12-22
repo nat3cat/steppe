@@ -72,7 +72,7 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui:
     std::vector<json::Value> sent;  // each command's arguments, as sent
     std::vector<Error> errors;
     std::vector<std::string> notices;  // the status line's notes (onNotice)
-    std::vector<model::Id> opened, selected, removed, takeFx;
+    std::vector<model::Id> opened, removed, takeFx;
     gui::RefusalWatch refusals;  // as the shell keeps them, each pass
 
     LauncherFixture() {
@@ -98,7 +98,6 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui:
              },
              [this](const Error& error) { errors.push_back(error); },
              [this](model::Id clip) { opened.push_back(clip); },
-             [this](const std::vector<model::Id>& clips) { selected = clips; },
              [this](const std::vector<model::Id>& clips) { removed = clips; },
              {},
              [this](model::Id take) { takeFx.push_back(take); },
@@ -385,23 +384,22 @@ TEST_CASE("launcher: click zones: a clip's ▶ launches, its body selects, the s
     CHECK(pane.stats.squares == 3);
     // A click on a body selects it and launches nothing.
     f.click(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 1))));
-    CHECK(f.view->selectedClips() == std::vector<model::Id>{kitB});
-    CHECK(f.selected == std::vector<model::Id>{kitB});
+    CHECK(f.view->selection().clips() == std::vector<model::Id>{kitB});
     CHECK(f.ran.empty());
     // Ctrl adds one.
     f.click(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 0))), {.mods = ui::kCtrl});
-    CHECK(f.view->selectedClips() == std::vector<model::Id>{kitB, kitA});
+    CHECK(f.view->selection().clips() == std::vector<model::Id>{kitB, kitA});
     CHECK(pane.stats.selected == 2);
     f.snapshot("launcher-selected.png");
     // A click on a ▶ launches and keeps the selection.
     f.click(centre(views::LauncherPane::playZone(pane.cellRect(drums, 0))));
     CHECK(f.ran == std::vector<std::string>{"launch.clip"});
-    CHECK(f.view->selectedClips() == std::vector<model::Id>{kitB, kitA});
+    CHECK(f.view->selection().clips() == std::vector<model::Id>{kitB, kitA});
     // An empty cell's square stops the track and selects nothing.
     f.ran.clear();
     f.click(centre(views::LauncherPane::stopZone(pane.cellRect(bass, 0))));
     CHECK(f.ran == std::vector<std::string>{"launch.stop"});
-    CHECK(f.view->selectedClips() == std::vector<model::Id>{kitB, kitA});
+    CHECK(f.view->selection().clips() == std::vector<model::Id>{kitB, kitA});
     CHECK_FALSE(f.view->selectedCell());
     // Beside the square, a click selects the cell and stops nothing; so does
     // the middle of a cell on a track without clips.
@@ -414,7 +412,7 @@ TEST_CASE("launcher: click zones: a clip's ▶ launches, its body selects, the s
     CHECK(f.ran.empty());
     REQUIRE(f.view->selectedCell());
     CHECK(f.view->selectedCell()->scene == model::Id::parse("sc_1"));
-    CHECK(f.view->selectedClips().empty());
+    CHECK(f.view->selection().clips().empty());
     CHECK(pane.stats.selected == 1);
     // A press on the lanes clears it.
     f.click({f.view->lanesRect().x + 300, f.view->lanesRect().y + 400});
@@ -439,7 +437,7 @@ TEST_CASE("launcher: a double-click opens a clip, or makes a one-bar MIDI clip a
     CHECK(clip->kind == model::ClipKind::Midi);
     CHECK(clip->length == doctest::Approx(4));  // one 4/4 bar
     CHECK(f.opened.back() == *made);
-    CHECK(f.view->selectedClips() == std::vector<model::Id>{*made});
+    CHECK(f.view->selection().clips() == std::vector<model::Id>{*made});
     CHECK(f.ran == std::vector<std::string>{"clip.add"});
 }
 
@@ -468,9 +466,23 @@ TEST_CASE("launcher: a clip drags to an empty cell (Ctrl copies); an occupied on
     const auto copy = views::LauncherGrid(f.app->head())
                           .clip(*model::Id::parse("tr_1"), *model::Id::parse("sc_3"));
     REQUIRE(copy);
-    CHECK(f.view->selectedClips() == std::vector<model::Id>{*copy});
+    CHECK(f.view->selection().clips() == std::vector<model::Id>{*copy});
     CHECK(f.app->head().clips.find(*model::Id::parse("cl_2")));  // the original stays
     CHECK(f.errors.empty());
+}
+
+TEST_CASE("launcher: a press on a selected clip gives the keys back to the clips") {
+    LauncherFixture f;
+    f.song();
+    views::Selection& selection = f.view->selection();
+    const ui::Rect cell = f.view->launcherPane().cellRect(f.row("tr_1"), 0);
+    f.click(centre(views::LauncherPane::bodyRect(cell)));
+    const std::vector<model::Id> clips = selection.clips();
+    REQUIRE(clips.size() == 1);
+    selection.selectTracks({*model::Id::parse("tr_2")});  // Delete would remove the track
+    f.click(centre(views::LauncherPane::bodyRect(cell)));
+    CHECK(selection.focusOn(views::Selection::Focus::Clips));
+    CHECK(selection.clips() == clips);
 }
 
 TEST_CASE("launcher: another project starts with no clip selected") {
@@ -478,11 +490,9 @@ TEST_CASE("launcher: another project starts with no clip selected") {
     f.song();
     const model::Id clip = *model::Id::parse("cl_1");
     f.view->selectClips({clip});
-    REQUIRE(f.selected == std::vector<model::Id>{clip});
     // The next project has a cl_1 of its own.
     f.view->show(f.app->head(), nullptr, 1);
-    CHECK(f.view->selectedClips().empty());
-    CHECK(f.selected.empty());
+    CHECK(f.view->selection().clips().empty());
 }
 
 TEST_CASE("launcher: a cancelled drag lets go of what it held") {
@@ -592,7 +602,7 @@ TEST_CASE("launcher: the header's buttons, scene ▶, rename, move, + and the sc
     // Delete hands the app the selected clips, which the right-click selected.
     remove();
     CHECK(f.removed == std::vector<model::Id>{*clip});
-    CHECK(f.view->selectedClips().empty());
+    CHECK(f.view->selection().clips().empty());
     f.exec("engine.stop", "{}");
     CHECK(f.errors.empty());
 }
@@ -703,7 +713,7 @@ TEST_CASE(
     CHECK(f.ran == std::vector<std::string>{"clip.add"});
     const auto made = views::LauncherGrid(f.app->head()).clip(keysTrack, *model::Id::parse("sc_1"));
     REQUIRE(made);
-    CHECK(f.view->selectedClips() == std::vector<model::Id>{*made});
+    CHECK(f.view->selection().clips() == std::vector<model::Id>{*made});
     CHECK(f.app->head().items.size() == items);  // the item stays where it was
     CHECK(f.errors.empty());
 }
@@ -738,7 +748,7 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
     // cells outlined, Bass's and the Keys' one row down.
     // `on`: the pressed item's track.
     auto dragInto = [&](model::Id on, std::size_t row, std::size_t column, bool hold) {
-        f.view->gestures().setSelection({onBass, onKeys});
+        f.view->gestures().select({onBass, onKeys});
         const ui::Point grab = grabOn(on);
         const ui::Rect cell = pane.cellRect(row, column);
         const ui::Point into{cell.x + 8, cell.bottom() - 8};
@@ -766,7 +776,7 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
     CHECK(f.app->head().clips.size() == clips + 2);
     CHECK(f.app->head().items.size() == items);  // the items stay where they were
     CHECK(steps() == before + 1);                // one undo step
-    std::vector<model::Id> selected = f.view->selectedClips();
+    std::vector<model::Id> selected = f.view->selection().clips();
     std::sort(selected.begin(), selected.end());
     std::vector<model::Id> made{*onBassClip, *onKeysClip};
     std::sort(made.begin(), made.end());
@@ -807,7 +817,7 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
     CHECK(f.app->head().clips.size() == clips);
     // One item alone onto a taken cell: clip.add says so too.
     f.errors.clear();
-    f.view->gestures().setSelection({});
+    f.view->gestures().select({});
     const ui::Point grab = grabOn(bass);
     const ui::Rect taken = pane.cellRect(rowOf(bass), 1);
     f.pointer(Pointer::Down, grab);
@@ -855,7 +865,7 @@ TEST_CASE("launcher: items on one track dropped into cells take the scenes after
                     std::size_t column, bool centre, const char* shot = nullptr) {
         f.ran.clear();
         f.errors.clear();
-        f.view->gestures().setSelection(selection);
+        f.view->gestures().select(selection);
         const model::Item* it = f.app->head().items.find(press);
         REQUIRE(it);
         const ui::Rect lane = f.view->rowRect(f.row(it->track.str().c_str()));
@@ -976,7 +986,7 @@ TEST_CASE("launcher: an item on a hidden track refuses a drop of the selection i
     const model::Id onBass = *model::Id::parse("it_1"), hidden = *model::Id::parse("it_2");
     REQUIRE(f.app->head().items.find(hidden));
     f.ran.clear();
-    f.view->gestures().setSelection({onBass, hidden});
+    f.view->gestures().select({onBass, hidden});
     views::LauncherPane& pane = f.view->launcherPane();
     const ui::Rect lane = f.view->rowRect(f.row("tr_2"));
     const ui::Point grab{f.view->xAt(f.app->head().timeMap->secondsAt(8.5)), lane.y + lane.h / 2};

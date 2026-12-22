@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 
+#include <memory>
+#include <utility>
+
 #include "supple/model/session.h"
 #include "supple/ui/node.h"
 #include "supple/views/selection.h"
@@ -17,6 +20,10 @@ namespace {
 model::Id tr(std::uint32_t n) { return {model::Kind::Track, n}; }
 model::Id it(std::uint32_t n) { return {model::Kind::Item, n}; }
 model::Id cl(std::uint32_t n) { return {model::Kind::Clip, n}; }
+template <class T>
+std::shared_ptr<const T> make(T value) {
+    return std::make_shared<const T>(std::move(value));
+}
 
 }  // namespace
 
@@ -84,18 +91,40 @@ TEST_CASE("selection: another project starts with nothing selected; a restored o
     CHECK(s.items() == Ids{it(2)});
 }
 
-TEST_CASE("selection: the revision counts changes only, and gone tracks and items drop out") {
+TEST_CASE("selection: the revision counts changes only, and what is gone or hidden drops out") {
+    // Tracks 1 to 3; item n and clip n are on track n.
+    auto holding = [](const Ids& items, const Ids& clips) {
+        model::Session session;
+        for (std::uint32_t n : {1, 2, 3})
+            session.tracks = session.tracks.with(tr(n), 1, make(model::Track{}));
+        for (model::Id id : items) {
+            model::Item item;
+            item.track = tr(id.n);
+            session.items = session.items.with(id, 1, make(std::move(item)));
+        }
+        for (model::Id id : clips) {
+            model::Clip clip;
+            clip.track = tr(id.n);
+            session.clips = session.clips.with(id, 1, make(std::move(clip)));
+        }
+        return session;
+    };
     Selection s;
     s.selectTracks({tr(1), tr(2)});
-    s.selectItems({it(1), it(2)});
+    s.selectItems({it(1), it(2), it(3)});
+    s.selectClips({cl(1), cl(2), cl(3)});
     const auto before = s.revision();
-    s.selectItems({it(1), it(2)});
-    s.drop([](model::Id) { return false; }, [](model::Id) { return false; });
+    s.selectClips({cl(1), cl(2), cl(3)});
+    s.keepShown(holding({it(1), it(2), it(3)}, {cl(1), cl(2), cl(3)}),
+                [](model::Id) { return false; });
     CHECK(s.revision() == before);
-    s.drop([](model::Id id) { return id == tr(1); }, [](model::Id id) { return id == it(2); });
+    // Two of the objects are removed; the first track is in a closed folder.
+    s.keepShown(holding({it(1), it(3)}, {cl(1), cl(2)}), [](model::Id id) { return id == tr(1); });
     CHECK(s.revision() > before);
     CHECK(s.tracks() == Ids{tr(2)});
-    CHECK(s.items() == Ids{it(1)});
+    CHECK(s.items() == Ids{it(3)});
+    CHECK(s.clips() == Ids{cl(2)});
+    CHECK(s.focusOn(Focus::Clips));  // Delete still means the launcher
     // The track Shift+click extended from is gone: the click starts anew.
     s.clickTrack(model::Session{}, tr(3), ui::kShift, {tr(1), tr(2), tr(3)});
     CHECK(s.tracks() == Ids{tr(3)});

@@ -54,7 +54,7 @@ class ItemMenu {
     void addTakes();
 
   private:
-    const std::vector<model::Id>& selection() const { return g_.selection_; }
+    const std::vector<model::Id>& selection() const { return g_.selection(); }
     bool isAudio(const model::Take* take) const {
         return take && take->source && take->source->kind == model::Kind::Media;
     }
@@ -132,7 +132,7 @@ void ItemMenu::addEdits(bool onItem) {
              selection(), [&](model::Id id) { return isAudio(activeTake(s_, s_.items.find(id))); }),
          [g] { return g->splitSelection(true); });
     edit("Mix to new track", "ui.item.mix-to-track", any && g_.onMixToTrack, [g] {
-        g->onMixToTrack(g->selection_);
+        g->onMixToTrack(g->selection());
         return Status{};
     });
     divide();
@@ -254,7 +254,7 @@ void ItemMenu::addTimebases() {
           {"Follow the track", model::ItemTimebase::Track, "track"}}) {
         ui::MenuItem& m = row(label, [&g = g_, timebase = std::string(name)] {
             std::vector<EditStep> steps;
-            for (model::Id id : g.selection_)
+            for (model::Id id : g.selection())
                 steps.push_back({"item.set", json::Value::object(
                                                  {{"item", id.str()}, {"timebase", timebase}})});
             run(g, "Item timebase", steps);
@@ -279,7 +279,7 @@ void ItemMenu::addAudioEdits() {
             if (marker)
                 say(g, g.addStretchMarkerAtCursor());
             else if (g.onAudioEdit)
-                g.onAudioEdit(g.selection_, operation, g.gridBeats());
+                g.onAudioEdit(g.selection(), operation, g.gridBeats());
         }).enabled = std::ranges::any_of(selection(), [&](model::Id id) {
             return isStored(id) && (!marker || takesMarkerAtCursor(id));
         });
@@ -412,7 +412,7 @@ void ItemGestures::openSpaceMenu(ui::Point at) {
 }
 
 void ItemGestures::openItemMenu(ui::Point at, model::Id item) {
-    if (!root_ || selection_.empty()) return;
+    if (!root_ || selection().empty()) return;
     MenuPlace place = placeAt(at);
     place.item = item;
     root_->openMenu("item.menu", itemMenu(place), {at.x, at.y, 1, 1});

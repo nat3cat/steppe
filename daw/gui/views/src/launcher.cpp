@@ -352,7 +352,7 @@ void LauncherPane::paintClip(ui::Canvas& c, const ui::Rect& cell, model::Id id,
         strokeDashed(c, face.inset(-1), t.color("playing"));
         ++stats.queued;
     }
-    if (view_.clipSelected(id)) {
+    if (view_.selection().hasClip(id)) {
         c.strokeRound(face.inset(-1), radius, t.color("focus"), 2);
         if (face.w > 8 && face.h > 8) c.strokeRound(face.inset(1), radius, t.color("ground"), 1);
         ++stats.selected;
@@ -596,7 +596,7 @@ void LauncherPane::press(const ui::PointerEvent& e) {
     }
     const Hit hit = hitAt(e.pos);
     if (e.button == 3 && hit.clip) {
-        if (!view_.clipSelected(*hit.clip)) view_.selectClips({*hit.clip});
+        pickClip(*hit.clip);
         openClipMenu(*hit.clip, e.pos);
     }
     if (e.button != 1) return;
@@ -629,6 +629,13 @@ void LauncherPane::press(const ui::PointerEvent& e) {
     }
 }
 
+// A press on a selected clip keeps the others selected: it may drag them, or
+// open the menu for them all. The keys go to the clips either way.
+void LauncherPane::pickClip(model::Id clip) {
+    const Selection& selection = view_.selection();
+    view_.selectClips(selection.hasClip(clip) ? selection.clips() : std::vector{clip});
+}
+
 void LauncherPane::pressClip(const ui::PointerEvent& e, const Hit& hit) {
     const model::Id clip = *hit.clip;
     if (e.clicks >= 2) {
@@ -637,11 +644,11 @@ void LauncherPane::pressClip(const ui::PointerEvent& e, const Hit& hit) {
         return;
     }
     if (e.mods & ui::kCtrl) {  // adds the clip, or takes it back
-        std::vector<model::Id> selected = view_.selectedClips();
+        std::vector<model::Id> selected = view_.selection().clips();
         if (std::erase(selected, clip) == 0) selected.push_back(clip);
         view_.selectClips(std::move(selected));
-    } else if (!view_.clipSelected(clip)) {
-        view_.selectClips({clip});
+    } else {
+        pickClip(clip);
     }
     drag_ = Drag{clip, e.pos, false, hit};
     if (root()) root()->capture(this);

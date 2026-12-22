@@ -24,6 +24,7 @@
 #include "supple/ui/controls.h"
 #include "supple/ui/geometry.h"
 #include "supple/ui/node.h"
+#include "supple/views/selection.h"
 #include "supple/views/track_layout.h"
 
 namespace supple::ui {
@@ -36,9 +37,6 @@ class MonitorButton;
 namespace supple::views {
 
 struct TcpCallbacks {
-    // Selection rules (click, Ctrl+click toggles, Shift+click extends).
-    std::function<bool(const model::Id& track)> selected;
-    std::function<void(const model::Id& track, unsigned mods)> select;
     // One command, with a gesture name for a drag (empty: a single edit).
     std::function<void(std::string_view command, json::Value args, std::string gesture)> commit;
     // Add a strip of a type ("channel", "buss", "master"): the app runs
@@ -99,7 +97,7 @@ struct TcpCallbacks {
 
 class TcpPanel : public ui::Node {
   public:
-    TcpPanel(const TrackLayout& layout, const Viewport& view);
+    TcpPanel(const TrackLayout& layout, const Viewport& view, Selection& selection);
     ~TcpPanel() override;
     void setCallbacks(TcpCallbacks callbacks) { cb_ = std::move(callbacks); }
     const TcpCallbacks& callbacks() const { return cb_; }
@@ -149,6 +147,7 @@ class TcpPanel : public ui::Node {
     friend class Row;
     friend class EnvRow;
     void bindRows();
+    void selectTrack(model::Id track, unsigned mods);  // as a click on its row does
     ui::Meter* meterOf(Row* row) const;
     bool sendPointer(const ui::PointerEvent& e, const model::Id& from, const ui::Rect& anchor);
     void cancelSend();
@@ -174,6 +173,7 @@ class TcpPanel : public ui::Node {
 
     const TrackLayout& layout_;
     const Viewport& view_;
+    Selection& selection_;
     TcpCallbacks cb_;
     model::Session session_;
     ui::Node* rowsHost_ = nullptr;     // the rows, clipped to the panel
