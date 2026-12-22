@@ -76,8 +76,8 @@ Result<json::Value> cableAdd(const CableAdd& a, Context& ctx) {
         if (!owner)
             return Error("rack.port", to->object.str() + " is not a plugin module's", "/to",
                          "cables reach the plug-ins of plugin modules");
-        SUPPLE_TRY(e.validatePluginMod(to->object, *s.fx.find(to->object), to->key, "/to", {},
-                                       nullptr, &cable.to.key));
+        SUPPLE_TRY(e.fx().validateMod(to->object, *s.fx.find(to->object), to->key, "/to", {},
+                                      nullptr, &cable.to.key));
         cable.amount = a.amount.value_or(kPluginCableAmount);
     } else {
         auto toId = existing<model::RackModule>(s, to->object.str(), "/to");

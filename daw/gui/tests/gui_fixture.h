@@ -130,7 +130,7 @@ inline void installScanned(engine::EngineApp& app, const std::vector<std::filesy
         scan.list = std::move(*list);
         it = scans.emplace(path, std::move(scan)).first;
     }
-    app.installPlugins(it->second.list, it->second.report);
+    app.plugins().install(it->second.list, it->second.report);
 }
 
 // Stops the engine a test started on a backend of its own before that

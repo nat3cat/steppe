@@ -13,6 +13,10 @@
 #include "supple/model/session_edits.h"
 #include "supple/notation/notation.h"
 
+namespace supple::dsp_commands {
+struct Host;  // supple/commands/dsp.h
+}
+
 namespace supple::engine {
 
 std::vector<schema::Warning> removeRacksOn(model::EditTxn& t, const model::Session& s,
@@ -141,5 +145,8 @@ schema::Schema<IdResult> idResultSchema();
 // Synth". With ids, each name is followed by its id instead, "Keys (tr_2) ->
 // Synth (rk_1)", for a message an agent acts on.
 std::string cycleText(const model::Session& s, const std::vector<Id>& path, bool ids);
+
+// The dsp.* commands' view of `app`: its script library, and renders at `sampleRate`.
+dsp_commands::Host dspHost(EngineApp& app, double sampleRate);
 
 }  // namespace supple::engine

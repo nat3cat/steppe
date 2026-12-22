@@ -116,7 +116,7 @@ class RouteMatrix {
             const model::FxInstance& plugin = *s_.fx.find(fx);
             const auto& pins = plugin.pins.out;
             if (pins.size() <= 2) continue;
-            const auto ports = app_.fxAuxOutputs(plugin);
+            const auto ports = app_.fx().auxOutputs(plugin);
             if (!ports) continue;
             std::size_t pin = 2;
             for (const host::AudioPortInfo& port : *ports)
@@ -190,7 +190,7 @@ class RouteMatrix {
     void addKeys(Id track) {
         for (Id fx : strip(track).chain) {
             const model::FxInstance& plugin = *s_.fx.find(fx);
-            const auto key = app_.fxSidechainChannels(plugin);
+            const auto key = app_.fx().sidechainChannels(plugin);
             if (!key || *key == 0) continue;
             columns_.push_back({fx, track});
             destinations_.push_back(json::Value::object(

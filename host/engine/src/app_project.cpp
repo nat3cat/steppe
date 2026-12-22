@@ -66,7 +66,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     if (!first && file_.path.empty()) clearScratch();
     loadedHead_.reset();
     media_ = MediaCache{};
-    scratch_.clear();
+    plugins_.dropProbes();
     reportedFailures_.clear();
     renders_.clear();
     // The project's copies of the user's modules (ADR-0062), or none.
@@ -95,11 +95,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     }
     harvestRan();  // what this project ran in process counts for the run
     observedFx_ = {};
-    pool_ = std::make_unique<InstancePool>(
-        [this](const model::PluginRef& ref) { return findPlugin(ref.id); }, options_.identity);
-    pool_->setMainThreadWake(mainWake_);
-    pool_->setDefaultIsolation(pluginIsolation_);
-    pool_->setOverrides(overrides_);
+    pool_ = plugins_.makePool();
     pool_->racks().setCatalog(modules_);
     pendingDirtyStates_.clear();
     if (scripts_) {
@@ -340,9 +336,8 @@ std::vector<EngineApp::ProjectPlugin> EngineApp::gatherPlugins(const std::vector
         for (const auto& entry : session->fx) {
             const model::PluginRef& ref = entry.value->plugin;
             std::optional<host::PluginInfo> resolved;
-            if (catalogue_)
-                if (auto found = findPlugin(std::span<const host::PluginInfo>(*catalogue_), ref.id))
-                    resolved = std::move(*found);
+            if (const auto found = PluginLibrary::find(plugins_.known(), ref.id))
+                resolved = std::move(*found);
             const Key key =
                 resolved ? Key(resolved->format, resolved->id) : Key(ref.format, ref.id);
             auto [it, added] = byKey.try_emplace(key);
@@ -354,7 +349,7 @@ std::vector<EngineApp::ProjectPlugin> EngineApp::gatherPlugins(const std::vector
                 p.vendor = ref.vendor.empty() && resolved ? resolved->vendor : ref.vendor;
                 p.version = ref.version.empty() && resolved ? resolved->version : ref.version;
                 p.resolved = std::move(resolved);
-                p.mode = overrides_.mode(key.first, key.second);
+                p.mode = plugins_.overrides().mode(key.first, key.second);
                 p.stock = p.resolved && pool_ && pool_->isStock(*p.resolved);
                 p.bridgeable = p.resolved && !p.stock && !host::bridgeExecutable().empty();
             }
@@ -369,7 +364,7 @@ std::vector<EngineApp::ProjectPlugin> EngineApp::gatherPlugins(const std::vector
 
 EngineApp::ProjectPlugins EngineApp::currentPlugins() const {
     ProjectPlugins report;
-    report.catalogueEmpty = !catalogue_ || catalogue_->empty();
+    report.catalogueEmpty = plugins_.known().empty();
     std::vector<NamedHead> heads;
     for (const auto& name : versions().branches())
         if (auto head = versions().head(name)) heads.emplace_back(name, std::move(head));
@@ -431,7 +426,7 @@ void EngineApp::warnStoreSuspects(const model::VersionStore& store,
         }
     if (!holdsPlugins) return;
     // The load scans the catalogue for these plug-ins anyway; the check needs it first.
-    if (!catalogue_) (void)plugins();
+    (void)plugins_.catalogue();
     auto list = gatherPlugins(heads, store.branch());
     annotateSuspects(list);
     warnSuspects(list, out);
@@ -461,7 +456,7 @@ Result<EngineApp::ProjectPlugins> EngineApp::projectPlugins(
         for (const auto& name : opened->store.branches())
             if (auto head = opened->store.head(name)) heads.emplace_back(name, std::move(head));
     }
-    out.catalogueEmpty = !catalogue_ || catalogue_->empty();
+    out.catalogueEmpty = plugins_.known().empty();
     out.plugins = gatherPlugins(heads, current);
     annotateSuspects(out.plugins);
     return out;
@@ -520,10 +515,10 @@ void EngineApp::warnStoredParamRefs(const model::Session& s,
                              bool envelope) -> std::optional<Resolved> {
         const model::FxInstance* fx = s.fx.find(t.object);
         if (!fx) return std::nullopt;
-        auto info = findPlugin(fx->plugin.id);
+        auto info = plugins_.find(fx->plugin.id);
         if (!info) return std::nullopt;
-        auto list = fxParams(*fx);
-        auto schema = fxSchema(*fx);
+        auto list = fx_.params(*fx);
+        auto schema = fx_.schema(*fx);
         if (!list || !schema) return std::nullopt;
         const json::Value* described = schema->isObject() ? &*schema : nullptr;
         auto strict = detail::resolveParam(*list, described, t.param, info->name);
@@ -616,15 +611,15 @@ Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warn
     if (warnings) {
         // Scoped so that its probes are released before the engine creates
         // the real instances (no probe sits beside its instance during open).
-        PluginModValidation validation{*s, {}};
+        FxQueries::ModValidation validation{*s, {}};
         for (const auto& cable : s->cables) {
             const auto& target = cable.value->to;
             if (target.object.kind != model::Kind::Fx) continue;
             const auto* fx = s->fx.find(target.object);
             // Missing plug-ins remain reopenable, as with strip FX.
-            if (!fx || !findPlugin(fx->plugin.id)) continue;
-            auto checked = validatePluginMod({}, *fx, target.key,
-                                             "/cables/" + cable.id.str() + "/to", {}, &validation);
+            if (!fx || !plugins_.find(fx->plugin.id)) continue;
+            auto checked = fx_.validateMod({}, *fx, target.key, "/cables/" + cable.id.str() + "/to",
+                                           {}, &validation);
             if (!checked)
                 warnings->push_back({checked.error().code,
                                      checked.error().message + "; cable retained but not heard. " +
@@ -730,8 +725,8 @@ Status checkConnections(EngineApp& app, const model::Version& source,
         };
         if (received.object != mapped(target.object) || received.param != target.param)
             return conflict();
-        const auto oldSchema = app.fxSchema(*before);
-        const auto newSchema = app.fxSchema(*after);
+        const auto oldSchema = app.fx().schema(*before);
+        const auto newSchema = app.fx().schema(*after);
         if (!oldSchema || !newSchema) return conflict();
         const auto control = [&](const json::Value& schema) -> const json::Value* {
             const auto* params = schema.find("params");
@@ -806,16 +801,16 @@ Status checkConnections(EngineApp& app, const model::Version& source,
                                  "/fx",
                                  "check the revised knobs and reapply the turns on that branch");
                 };
-                const auto oldSchema = app.fxSchema(*before);
-                const auto oldList = app.fxParams(*before);
+                const auto oldSchema = app.fx().schema(*before);
+                const auto oldList = app.fx().params(*before);
                 if (!oldSchema || !oldList) return conflict();
                 const auto oldKnobs = detail::turnParams(*oldSchema, *oldList);
                 if (std::none_of(used.begin(), used.end(),
                                  [&](const auto& knob) { return oldKnobs.contains(knob); }))
                     continue;
                 if (!isMusicInstrument(after->plugin)) return conflict();
-                const auto newSchema = app.fxSchema(*after);
-                const auto newList = app.fxParams(*after);
+                const auto newSchema = app.fx().schema(*after);
+                const auto newList = app.fx().params(*after);
                 if (!newSchema || !newList) return conflict();
                 const auto newKnobs = detail::turnParams(*newSchema, *newList);
                 for (const auto& knob : used)

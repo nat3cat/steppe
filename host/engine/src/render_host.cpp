@@ -11,12 +11,12 @@
 namespace supple::engine {
 
 Result<RenderHost> RenderHost::of(EngineApp& app) {
-    auto plugins = app.plugins();
+    auto plugins = app.plugins().catalogue();
     if (!plugins) return std::move(plugins).error();
     RenderHost host;
     host.catalogue.assign(plugins->begin(), plugins->end());
     host.identity = app.options().identity;
-    host.overrides = app.loadOverrides();
+    host.overrides = app.plugins().overrides();
     host.modules = app.modules();
     host.projectDir = app.projectDir();
     return host;

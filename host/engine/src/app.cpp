@@ -64,7 +64,7 @@ EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
 EngineApp::~EngineApp() {
     stopEngine();
     stopJobs();
-    scratch_.clear();
+    plugins_.dropProbes();
 }
 
 Result<std::unique_ptr<EngineApp>> EngineApp::create(AppOptions options, model::Project project) {
@@ -86,13 +86,7 @@ Result<std::unique_ptr<EngineApp>> EngineApp::create(AppOptions options, model::
     if (!app->serviceWaitable().valid())
         return Error("engine.service_wake", "cannot create the main-thread service descriptor", {},
                      "close unused files/descriptors and retry creating the engine app");
-    EngineApp* self = app.get();
-    app->pool_ = std::make_unique<InstancePool>(
-        [self](const model::PluginRef& ref) { return self->findPlugin(ref.id); },
-        app->options_.identity);
-    app->pool_->setMainThreadWake(app->mainWake_);
-    app->pool_->setDefaultIsolation(app->pluginIsolation_);
-    app->pool_->setOverrides(app->overrides_);
+    app->pool_ = app->plugins_.makePool();
     app->modules_ = detail::loadModuleLibrary(detail::builtinModuleCatalog(), app->moduleDir());
     app->pool_->racks().setCatalog(app->modules_);
     SUPPLE_TRY(app->newProject(std::move(project)));
@@ -116,9 +110,9 @@ Result<OfflineResult> EngineApp::renderSession(const model::Session& session,
     if (!s.media) s.media = &localMedia;
     // Offline renders use their own plugin instances (render.md): playback
     // is never disturbed and state is deterministic.
-    InstancePool offlinePool([this](const model::PluginRef& ref) { return findPlugin(ref.id); },
+    InstancePool offlinePool([this](const model::PluginRef& ref) { return plugins_.find(ref.id); },
                              options_.identity);
-    offlinePool.setOverrides(overrides_);
+    offlinePool.setOverrides(plugins_.overrides());
     if (!s.modules) s.modules = modules_;
     return renderOffline(session, offlinePool, s);
 }
@@ -201,7 +195,7 @@ void EngineApp::headChanged() {
     }
     if (const model::FrozenObjects frozen(head()); !frozen.empty())
         for (const auto& e : head().fx)
-            if (frozen.owner(e.id)) scratch_.erase(e.value->plugin.id);
+            if (frozen.owner(e.id)) plugins_.dropProbe(e.value->plugin.id);
     transport_.headChanged();
     mainWake_.notify();
     if (!engine()) {

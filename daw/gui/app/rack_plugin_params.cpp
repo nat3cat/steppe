@@ -45,7 +45,7 @@ std::string PluginParams::nameOf(const std::string& key) const {
 PluginParams pluginParams(engine::EngineApp& app, const model::FxInstance& fx) {
     PluginParams out;
     const bool vst3 = fx.plugin.format == "vst3";
-    auto list = app.fxParams(fx);
+    auto list = app.fx().params(fx);
     if (!list) {
         out.note = vst3 ? "VST3 plug-ins take no modulation."
                         : "The plug-in could not be asked: " + list.error().message;
@@ -53,7 +53,7 @@ PluginParams pluginParams(engine::EngineApp& app, const model::FxInstance& fx) {
     }
     // A semantic plug-in's keys and groups, by CLAP id.
     std::map<std::uint32_t, std::pair<std::string, std::string>> semantic;
-    if (auto schema = app.fxSchema(fx); schema && schema->isObject())
+    if (auto schema = app.fx().schema(fx); schema && schema->isObject())
         if (const json::Value* ps = schema->find("params"); ps && ps->isObject())
             for (const auto& member : ps->asObject()) {
                 const json::Value* id = member.value.find("id");

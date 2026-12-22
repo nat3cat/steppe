@@ -329,7 +329,7 @@ void addLatencies(json::Value& out, json::Value& problems, EngineApp& e, const m
             if (auto* instance = e.instanceOf(*module.value->fx); instance && instance->active()) {
                 moduleLatencies[module.id] = e.instances().rememberedLatency(*module.value->fx);
             } else if (ask) {
-                auto latency = e.fxLatencySamples(*module.value->fx, *fx, true);
+                auto latency = e.fx().latencySamples(*module.value->fx, *fx, true);
                 if (latency)
                     moduleLatencies[module.id] = *latency;
                 else {

@@ -3,12 +3,10 @@
 #include "app/scratch_session.h"
 #include <algorithm>
 #include <atomic>
-#include <cerrno>
 #include <chrono>
 #include <thread>
 #include <utility>
 #include "app/autosaves.h"
-#include "file_platform.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 

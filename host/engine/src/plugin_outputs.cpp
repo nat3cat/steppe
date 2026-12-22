@@ -35,13 +35,13 @@ void EngineApp::touchParam(model::Id fx, std::string param) {
 std::string EngineApp::paramName(model::Id id, const std::string& param) {
     const model::FxInstance* fx = head().fx.find(id);
     if (!fx) return param;
-    if (auto schema = fxSchema(*fx); schema && schema->isObject()) {
+    if (auto schema = fx_.schema(*fx); schema && schema->isObject()) {
         const json::Value* ps = schema->find("params");
         const json::Value* d = ps && ps->isObject() ? ps->find(param) : nullptr;
         const json::Value* name = d ? d->find("name") : nullptr;
         return name && name->isString() ? name->asString() : param;
     }
-    if (auto list = fxParams(*fx))
+    if (auto list = fx_.params(*fx))
         for (const host::ParamInfo& p : *list)
             if (std::to_string(p.id) == param) return p.name;
     return param;

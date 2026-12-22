@@ -305,7 +305,8 @@ std::string FxWindow::latencyOf(model::Id fx) {
         (!observed || cached.samples == observed))
         return cached.text;
     cached = {model, live, rate, observed, "-"};
-    auto measured = observed ? Result<std::uint32_t>(*observed) : app_.fxLatencySamples(fx, *model);
+    auto measured =
+        observed ? Result<std::uint32_t>(*observed) : app_.fx().latencySamples(fx, *model);
     if (measured) {
         cached.samples = *measured;
         cached.text = std::to_string(*measured) + " spl";
@@ -320,7 +321,7 @@ const FxWindow::Notes& FxWindow::notesOf(model::Id fx) {
     host::Instance* live = app_.instanceOf(fx);
     if (cached.plugin == model->plugin.id && cached.live == live && !cached.plugin.empty())
         return cached;
-    const auto out = app_.fxOutputsNotes(fx, *model), in = app_.fxAcceptsNotes(fx, *model);
+    const auto out = app_.fx().outputsNotes(fx, *model), in = app_.fx().acceptsNotes(fx, *model);
     return cached = {model->plugin.id, live, out && *out, in && *in};
 }
 

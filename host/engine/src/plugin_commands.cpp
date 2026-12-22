@@ -71,12 +71,12 @@ auto loadModeSchema() {
 // The fx of the head session that load `info`.
 std::vector<std::string> fxOf(EngineApp& app, const host::PluginInfo& info) {
     std::vector<std::string> out;
-    auto plugins = app.plugins();
+    auto plugins = app.plugins().catalogue();
     for (const auto& entry : app.head().fx) {
         const auto& ref = entry.value->plugin;
         bool same = ref.id == info.id;
         if (!same && plugins)
-            if (auto found = EngineApp::findPlugin(*plugins, ref.id))
+            if (auto found = PluginLibrary::find(*plugins, ref.id))
                 same = found->id == info.id && found->format == info.format;
         if (same) out.push_back(entry.id.str());
     }
@@ -106,9 +106,9 @@ void registerPluginCommands(cmd::Registry& registry) {
         c.examples = {{"Find a test synth", j(R"({"filter":"test.sine"})"),
                        j(R"({"plugins":"<any>","scan":"<any>"})"), "empty"}};
         c.run = [](const PluginArgs& a, Context& ctx) -> Result<PluginList> {
-            auto found = app(ctx).plugins();
+            auto found = app(ctx).plugins().catalogue();
             if (!found) return std::move(found).error();
-            auto out = plugin_commands::pluginList(*found, app(ctx).pluginScanReport(),
+            auto out = plugin_commands::pluginList(*found, app(ctx).plugins().scanReport(),
                                                    a.filter.value_or(""));
             if (a.feature)
                 std::erase_if(out.plugins,
@@ -139,7 +139,7 @@ void registerPluginCommands(cmd::Registry& registry) {
             std::optional<std::string> job;
             if (!wait) {
                 auto& jobs = ctx.service<cmd::JobManager>();
-                std::string& running = engine.pluginScanJob();
+                std::string& running = engine.plugins().scanJob();
                 const auto state =
                     running.empty() ? Result<json::Value>(json::Value()) : jobs.status(running);
                 if (!state || !state->isObject() || !state->find("status") ||
@@ -165,7 +165,7 @@ void registerPluginCommands(cmd::Registry& registry) {
                              report = std::move(report)]() mutable -> Status {
                                 auto result = json::Value::object(
                                     {{"plugins", static_cast<std::int64_t>(list.size())}});
-                                engine.installPlugins(std::move(list), std::move(report));
+                                engine.plugins().install(std::move(list), std::move(report));
                                 return jobs.complete(id, std::move(result));
                             });
                     });
@@ -173,10 +173,10 @@ void registerPluginCommands(cmd::Registry& registry) {
                 job = running;
             }
             if (wait)
-                if (auto scanned = engine.plugins(host::Rescan::Failed); !scanned)
+                if (auto scanned = engine.plugins().catalogue(host::Rescan::Failed); !scanned)
                     return std::move(scanned).error();
-            auto out =
-                plugin_commands::pluginList(engine.knownPlugins(), engine.pluginScanReport());
+            auto out = plugin_commands::pluginList(engine.plugins().known(),
+                                                   engine.plugins().scanReport());
             out.job = std::move(job);
             return out;
         };
@@ -218,7 +218,7 @@ void registerPluginCommands(cmd::Registry& registry) {
              "empty"}};
         c.run = [](const OverrideArgs& a, Context& ctx) -> Result<OverrideResult> {
             EngineApp& engine = app(ctx);
-            auto info = engine.lookupPlugin(a.plugin);
+            auto info = engine.plugins().lookup(a.plugin);
             if (!info) return std::move(info).error().at("/plugin");
             auto changed = engine.setLoadOverride(*info, a.mode);
             if (!changed) return std::move(changed).error();
@@ -258,8 +258,8 @@ void registerPluginCommands(cmd::Registry& registry) {
             EngineApp& engine = app(ctx);
             OverrideList out;
             out.bridgeAvailable = !host::bridgeExecutable().empty();
-            auto plugins = engine.plugins();
-            for (const auto& [key, mode] : engine.loadOverrides().all()) {
+            auto plugins = engine.plugins().catalogue();
+            for (const auto& [key, mode] : engine.plugins().overrides().all()) {
                 OverrideEntry e;
                 e.plugin = key.second;
                 e.format = key.first;

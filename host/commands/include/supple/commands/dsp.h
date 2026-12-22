@@ -17,15 +17,6 @@ namespace supple::dsp_commands {
 // A short-lived view of the caller's library. Lookup and rescan stay lazy:
 // checking source and reading a script must never open a plug-in.
 struct Host {
-    template <class App>
-    Host(App& app, sandbox::RenderSettings render, std::filesystem::path output)
-        : scriptDir(app.scriptDir()),
-          outputDir(std::move(output)),
-          settings(render),
-          identity(app.options().identity),
-          findPlugin([&app](std::string_view id) { return app.findPlugin(id); }),
-          rescan([&app] { return app.plugins(host::Rescan::Changed); }) {}
-
     std::filesystem::path scriptDir, outputDir;
     sandbox::RenderSettings settings;
     const host::HostIdentity& identity;

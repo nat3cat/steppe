@@ -215,7 +215,7 @@ Status restoreKnobBases(EngineApp& app, const model::Session& s, Id id,
             Value defaults;
             const auto* saved = base.patch ? &*base.patch : nullptr;
             if (!saved) {
-                auto values = app.mergedPatch(base, Value::object(), false);
+                auto values = app.fx().mergedPatch(base, Value::object(), false);
                 if (!values) return values.error();
                 defaults = std::move(*values);
                 saved = &defaults;

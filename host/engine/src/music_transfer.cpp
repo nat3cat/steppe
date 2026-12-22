@@ -5,6 +5,7 @@
 // baked into new defaults. Only an explicit request reads the documents.
 // Project open, history and branch replay know nothing about installation.
 #include "music_transfer.h"
+#include "command_helpers.h"
 #include "media_files.h"
 #include "module_library.h"
 #include "music_hash.h"
@@ -109,8 +110,8 @@ Result<Snapshot> snapshot(EngineApp& host, Direction direction) {
             group.unsupported = unsupported;
             // Sending doesn't load a player. On receipt, check the local
             // override before writing anything, including at publication.
-            group.disabled =
-                direction == Direction::Bring && host.loadModeOf(fx.plugin) == LoadMode::Disable;
+            group.disabled = direction == Direction::Bring &&
+                             host.plugins().modeOf(fx.plugin) == LoadMode::Disable;
             group.uses.push_back({branch, row.id, std::move(path)});
         }
     };
@@ -565,8 +566,7 @@ Status install(EngineApp& host, Transfer& work) {
             SUPPLE_TRY(checkInstallation(song.library, group, *row.install,
                                          row.install->material.size(), existing));
         }
-        const dsp_commands::Host owner(host, {.sampleRate = host.head().project->sampleRate},
-                                       host.rendersDir());
+        const dsp_commands::Host owner = dspHost(host, host.head().project->sampleRate);
         for (const auto& [key, row] : work.rows) {
             if (!row.install) continue;
             const auto& live = *row.install;
@@ -582,7 +582,7 @@ Status install(EngineApp& host, Transfer& work) {
     }
     // Scan just once for the whole band. Explicit plug-in overrides
     // (including a disabled player) remain in force.
-    auto plugins = host.plugins(host::Rescan::Changed);
+    auto plugins = host.plugins().catalogue(host::Rescan::Changed);
     if (!plugins) return plugins.error();
     std::vector<Id> restart;
     for (const auto& [key, row] : work.rows) {
@@ -592,7 +592,7 @@ Status install(EngineApp& host, Transfer& work) {
             return Error("music.player", "saved " + group.name + " but the player did not list it",
                          "/instruments",
                          "add Script Player to the plug-in search path, rescan and try again");
-        if (auto info = host.findPlugin(group.plugin); !info) return info.error();
+        if (auto info = host.plugins().find(group.plugin); !info) return info.error();
         for (const auto& use : group.uses) {
             // Branches can reuse IDs. Retry a failed binding even when
             // another window already restored the WAV and we wrote nothing.

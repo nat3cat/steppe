@@ -158,7 +158,7 @@ Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin
     const auto fx = original.fx;
     const auto& before = *work.snapshot.fx.find(fx);
     Revision change{fx, basis(before), {}, live.compatible, live.displaced};
-    auto info = host.findPlugin(live.instrument.id);
+    auto info = host.plugins().find(live.instrument.id);
     if (!info) return info.error();
     change.sound.plugin = {info->format, info->id, info->name, info->vendor, info->version};
     auto patch = Value::object();
@@ -175,7 +175,7 @@ Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin
     // independent score saved with the script.
     for (const auto* key : {"name", "author", "tags", "notes"})
         if (const auto* saved = original.patch.find(key)) patch[key] = *saved;
-    auto merged = host.mergedPatch(change.sound, patch, false);
+    auto merged = host.fx().mergedPatch(change.sound, patch, false);
     if (!merged) return merged.error();
     change.sound.patch = std::move(*merged);
     SUPPLE_TRY(current(host, work));

@@ -254,11 +254,11 @@ Family pluginFamily() {
     f.param = [](EngineApp& a, const model::Session& s, Id id,
                  const std::string& param) -> Result<std::string> {
         const model::FxInstance& fx = *s.fx.find(id);
-        auto schema = a.fxSchema(fx);
+        auto schema = a.fx().schema(fx);
         if (!schema) return std::move(schema).error().at("/fx");
-        auto list = a.fxParams(fx);
+        auto list = a.fx().params(fx);
         if (!list) return std::move(list).error().at("/fx");
-        const auto info = a.findPlugin(fx.plugin.id);
+        const auto info = a.plugins().find(fx.plugin.id);
         const std::string plugin = info && !info->name.empty() ? info->name : fx.plugin.id;
         auto ref =
             detail::resolveParam(*list, schema->isObject() ? &*schema : nullptr, param, plugin);

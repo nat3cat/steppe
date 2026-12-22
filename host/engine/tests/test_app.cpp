@@ -478,7 +478,7 @@ TEST_CASE_FIXTURE(BridgedRig,
                   "the plug-in isolation preference places inherit plug-ins as they load") {
     // ADR-0081 commit 7: a third-party plug-in left on inherit runs where
     // the preference says; the project keeps inherit, fx.describe says where.
-    CHECK(app->pluginIsolation() == model::Isolation::InProcess);  // as shipped
+    CHECK(app->plugins().isolation() == model::Isolation::InProcess);  // as shipped
     CHECK_FALSE(app->setPluginIsolation(model::Isolation::Inherit));
     REQUIRE(app->setPluginIsolation(model::Isolation::SharedBridge));
     run("batch", R"({"steps": [
@@ -516,7 +516,8 @@ TEST_CASE(
     Root root;
     EngineRegistry registry;
     auto app = makeApp(root.path);
-    REQUIRE(app->plugins());  // a scan finds the bridge again: as when none is installed
+    REQUIRE(
+        app->plugins().catalogue());  // a scan finds the bridge again: as when none is installed
     host::setBridgeExecutable({});
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -3015,7 +3016,7 @@ TEST_CASE_FIXTURE(AppRig, "latency probes restore semantic patch and standard pa
     run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})");
     run("fx.param.set", R"({"fx":"fx_1","values":{"latency":"short"}})");
     auto latency = requireValue(
-        app->fxLatencySamples(*model::Id::parse("fx_1"), *app->head().fx.begin()->value));
+        app->fx().latencySamples(*model::Id::parse("fx_1"), *app->head().fx.begin()->value));
     CHECK(latency > 0);
 }
 
@@ -3033,7 +3034,7 @@ TEST_CASE("plain plugin parameter setters validate names ids text and saved stat
     const auto* fx = app->head().fx.find(*model::Id::parse("fx_1"));
     REQUIRE(fx->state);
     CHECK(fx->params.at(1) == doctest::Approx(0.25));
-    auto info = requireValue(app->findPlugin(fx->plugin.id));
+    auto info = requireValue(app->plugins().find(fx->plugin.id));
     auto instance = requireValue(host::Instance::create(info, {}));
     REQUIRE(instance->loadState(app->head().blobs.at(*fx->state)->data));
     CHECK(instance->paramValue(1).value() == doctest::Approx(0.25));
@@ -3881,7 +3882,7 @@ TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key an
         rig.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
         // The gain's id is 0; its plain values are the plug-in's CLAP range.
         const model::FxInstance& fxModel = *app->head().fx.find({model::Kind::Fx, 1});
-        const auto list = requireValue(app->fxParams(fxModel));
+        const auto list = requireValue(app->fx().params(fxModel));
         const auto gain =
             std::find_if(list.begin(), list.end(), [](const auto& p) { return p.id == 0; });
         REQUIRE(gain != list.end());
@@ -3900,7 +3901,7 @@ TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key an
         const model::Envelope& stored = *app->head().envelopes.find(env);
         CHECK(stored.target.param == "gain");
         // The plain midpoint, converted to the key's dB.
-        auto described = requireValue(app->fxSchema(fxModel));
+        auto described = requireValue(app->fx().schema(fxModel));
         REQUIRE(described.isObject());
         auto spec =
             requireValue(params::fromDescription("gain", *described.find("params")->find("gain")));
@@ -4085,7 +4086,7 @@ TEST_CASE_FIXTURE(
     app->stopEngine();
     CHECK_FALSE(app->nextServiceDelayMs());
     // Use an edge fixture so its host callbacks and timer extension are visible.
-    auto info = requireValue(app->findPlugin("com.suppleaudio.test.edge"));
+    auto info = requireValue(app->plugins().find("com.suppleaudio.test.edge"));
     auto transaction = requireValue(app->beginTransaction(kTest, "Local subscriptions"));
     app->txn().modify<model::FxInstance>(fx, [&](auto& value) {
         value.plugin.id = info.id;

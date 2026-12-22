@@ -437,8 +437,8 @@ TEST_CASE("music component: one definition is shared and another implementation 
     auto c = k.keys(other);
     CHECK(c["plugin"] != a["plugin"]);
     CHECK(k.definitions() == 2);
-    CHECK(k.app->findPlugin(a["plugin"].asString()));
-    CHECK(k.app->findPlugin(c["plugin"].asString()));
+    CHECK(k.app->plugins().find(a["plugin"].asString()));
+    CHECK(k.app->plugins().find(c["plugin"].asString()));
 
     // Installing the other leaves the first two as they sounded.
     k.mute(c["track"], true);
@@ -598,7 +598,7 @@ TEST_CASE("music component: a collected song brings its component voice to an em
 
     Studio k;
     k.run("project.open", Value::object({{"path", song.string()}}));
-    CHECK_FALSE(bool(k.app->findPlugin(made["plugin"].asString())));
+    CHECK_FALSE(bool(k.app->plugins().find(made["plugin"].asString())));
     k.run("music.bring", publication(k.run("music.bring")));
     CHECK(k.definitions() == 1);
     CHECK(k.mix("arrived") == reference);

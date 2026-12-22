@@ -656,7 +656,7 @@ void FxWindow::moveSelected(int delta) {
 
 bool FxWindow::disabledFx(model::Id fx) const {
     const model::FxInstance* inst = app_.head().fx.find(fx);
-    return inst && app_.loadModeOf(inst->plugin) == engine::LoadMode::Disable;
+    return inst && app_.plugins().modeOf(inst->plugin) == engine::LoadMode::Disable;
 }
 
 void FxWindow::openEditor(model::Id fx) {

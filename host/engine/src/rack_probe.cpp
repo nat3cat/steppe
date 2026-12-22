@@ -335,9 +335,9 @@ void registerRackProbe(cmd::Registry& registry) {
         if (a.notes) SUPPLE_TRY(addNotes(t, s, *rack, *a.notes, fromBeat));
         auto copy = t.commit();
         if (!copy) return std::move(copy).error();
-        InstancePool pool([&e](const model::PluginRef& ref) { return e.findPlugin(ref.id); },
+        InstancePool pool([&e](const model::PluginRef& ref) { return e.plugins().find(ref.id); },
                           e.options().identity);
-        pool.setOverrides(e.loadOverrides());
+        pool.setOverrides(e.plugins().overrides());
         auto catalog = std::make_shared<rack::Catalog>(*e.modules());
         catalog->add(detail::probeModuleType());
         OfflineSettings settings;

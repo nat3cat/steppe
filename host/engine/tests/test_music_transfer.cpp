@@ -295,7 +295,7 @@ TEST_CASE("music transfer: a song's voices and recordings play the same in an em
     k.file("project.open", song);
     // Opening shows what is missing. It neither installs nor changes anything.
     CHECK_FALSE(fs::exists(k.app->scriptDir()));
-    CHECK_FALSE(bool(k.app->findPlugin(sea["plugin"].asString())));
+    CHECK_FALSE(bool(k.app->plugins().find(sea["plugin"].asString())));
     const auto missing = k.effects();
     REQUIRE(missing.size() == donated.size());
     for (const auto& [id, fx] : donated) {
@@ -1008,7 +1008,7 @@ TEST_CASE("music transfer: a ready plan identifies other plug-ins and missing de
     k.file("project.open", song);
     // Script Player without installed scripts lists nothing. The absence
     // of a catalogue must not be interpreted as a clean bill of health.
-    REQUIRE(k.app->plugins(host::Rescan::Changed));
+    REQUIRE(k.app->plugins().catalogue(host::Rescan::Changed));
     auto unknown = k.run("music.bring");
     CHECK(unknown["catalogue_empty"] == true);
     REQUIRE(unknown["other_plugins"].size() == 1);

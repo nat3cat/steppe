@@ -337,7 +337,7 @@ TEST_CASE("MIDI learn: a plain parameter moves the running plug-in, then the pro
     CHECK(rig.app->versions().history(1000).size() == before + 1);
     // The saved state holds it too.
     REQUIRE(after.state);
-    auto info = requireValue(rig.app->findPlugin(after.plugin.id));
+    auto info = requireValue(rig.app->plugins().find(after.plugin.id));
     auto probe = requireValue(host::Instance::create(info, {}));
     REQUIRE(probe->loadState(rig.app->head().blobs.at(*after.state)->data));
     CHECK(probe->paramValue(1).value() == doctest::Approx(32.0 / 127).epsilon(0.001));

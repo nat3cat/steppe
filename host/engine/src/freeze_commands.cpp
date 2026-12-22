@@ -245,7 +245,7 @@ Result<json::Value> trackFreeze(const Args& a, cmd::Context& ctx) {
                                });
         for (model::Id fx : t.chain)
             if (auto notes =
-                    postSends ? app.fxOutputsNotes(fx, *s.fx.find(fx)) : Result<bool>(false);
+                    postSends ? app.fx().outputsNotes(fx, *s.fx.find(fx)) : Result<bool>(false);
                 notes && *notes) {
                 ctx.warn("freeze.midi_output",
                          fx.str() +

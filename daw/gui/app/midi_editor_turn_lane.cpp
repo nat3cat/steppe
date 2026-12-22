@@ -81,7 +81,7 @@ std::string signedTurn(double value) { return (value > 0 ? "+" : "") + number(va
 void MidiEditor::collectKnobs(const Value& result) {
     wordLayers_.clear();
     wordPathIssue_ = music_ui::str(result, "turn_warning");
-    loadVersion_ = app_.loadOverridesVersion();
+    loadVersion_ = app_.plugins().overridesVersion();
     if (const auto* players = result.find("turn_players"))
         for (const auto& p : players->asArray())
             wordLayers_.push_back({music_ui::str(p, "fx"), music_ui::str(p, "name")});

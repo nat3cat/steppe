@@ -325,7 +325,7 @@ struct Bus {
             REQUIRE(app->newProject({}));  // its autosave interval starts on that clock
         }
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
-        if (scan) REQUIRE(app->plugins());
+        if (scan) REQUIRE(app->plugins().catalogue());
     }
     // The run ends without discarding its project, as a crash does.
     void die() {
@@ -351,13 +351,14 @@ struct Bus {
     }
     std::string quoted(const fs::path& p) { return json::writeCompact(json::Value(p.string())); }
     // The catalogue entry the app resolves the gain to.
-    host::PluginInfo gain() { return requireValue(app->lookupPlugin(kGain)); }
+    host::PluginInfo gain() { return requireValue(app->plugins().lookup(kGain)); }
     // The installed gain, as described to the catalogue with another file behind it.
     void installAt(const fs::path& file) {
-        auto list = std::vector<host::PluginInfo>(app->plugins()->begin(), app->plugins()->end());
+        auto list = std::vector<host::PluginInfo>(app->plugins().catalogue()->begin(),
+                                                  app->plugins().catalogue()->end());
         for (auto& p : list)
             if (p.id == kGain) p.path = file;
-        app->installPlugins(std::move(list), {});
+        app->plugins().install(std::move(list), {});
     }
     std::string crash(const char* incident, const std::string& build) {
         REQUIRE(diag::writeSampleCrash(incident, "Test Gain", "Supple Audio", app->diagnosticsDir(),
@@ -509,7 +510,7 @@ TEST_CASE("project.plugins answers from the catalogue as it stands, never scanni
         CHECK(item["suspect"].isNull());  // not installed here: nothing to protect
     }
     // It did not scan: asking for the catalogue does, and then the same call resolves.
-    REQUIRE(empty.app->plugins());
+    REQUIRE(empty.app->plugins().catalogue());
     CHECK_FALSE(
         empty.call("project.plugins", R"({"path": )" + empty.quoted(song) + "}")["catalogue_empty"]
             .asBool());

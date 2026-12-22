@@ -80,7 +80,7 @@ std::optional<std::int64_t> playingPlace(EngineApp& app, const model::Session& s
     if (!plugin.instrument) return {};
     std::int64_t at = 0;
     for (const Id fx : s.tracks.find(track)->chain) {
-        const auto known = app.findPlugin(s.fx.find(fx)->plugin.id);
+        const auto known = app.plugins().find(s.fx.find(fx)->plugin.id);
         if (!known || !noteEffect(*known)) break;
         ++at;
     }
@@ -108,7 +108,7 @@ Result<model::FxChain> chainOf(const model::Session& s, const FxAddArgs& a) {
 // output on a new channel after the track's own as far as the track can grow, 0 past that. Empty
 // when it has no auxiliary output or none fits.
 std::vector<int> auxiliaryPins(EngineApp& app, const model::FxInstance& fx, int channels) {
-    const auto ports = app.fxAuxOutputs(fx);
+    const auto ports = app.fx().auxOutputs(fx);
     if (!ports) return {};
     std::vector<int> out{1, 2};
     for (const host::AudioPortInfo& port : *ports)
@@ -122,12 +122,12 @@ Result<FxAddResult> fxAdd(const FxAddArgs& a, Context& ctx) {
     const model::Session s = app.view();
     const auto chain = chainOf(s, a);
     if (!chain) return chain.error();
-    auto info = app.findPlugin(a.plugin);
+    auto info = app.plugins().find(a.plugin);
     if (!info) return std::move(info).error().at("/plugin");
     model::FxInstance fx;
     fx.plugin = detail::pluginRef(*info);
     if (a.patch) {
-        auto merged = app.mergedPatch(fx, *a.patch, false);
+        auto merged = app.fx().mergedPatch(fx, *a.patch, false);
         if (!merged) return patchError(std::move(merged).error());
         fx.patch = std::move(*merged);
     }

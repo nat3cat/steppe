@@ -95,7 +95,8 @@ Result<Id> automated(const model::Session& s, const std::string& text, const std
 Status checkTakeSounds(EngineApp& app, const model::Session& s, const model::Take& take) {
     if (!take.source || take.source->kind != model::Kind::Midi) return {};
     for (Id fx : take.chain)
-        if (const auto info = app.findPlugin(s.fx.find(fx)->plugin.id); info && info->instrument)
+        if (const auto info = app.plugins().find(s.fx.find(fx)->plugin.id);
+            info && info->instrument)
             return {};
     return Error("env.take_midi", "a MIDI take's envelope needs an instrument in its take FX",
                  "/take", "fx.add {take, plugin: an instrument} first, or automate the track");
@@ -125,7 +126,7 @@ Result<Id> envTarget(EngineApp& app, const model::Session& s, const EnvAddArgs& 
 // has.
 Status checkAutomatable(EngineApp& app, const model::Session& s, Id fx, const EnvDomain& domain) {
     if (!domain.paramId) return {};
-    const auto params = app.fxStateParams(fx, *s.fx.find(fx));
+    const auto params = app.fx().stateParams(fx, *s.fx.find(fx));
     if (!params) return {};
     for (const host::ParamInfo& p : *params)
         if (p.id == *domain.paramId && !(p.flags & CLAP_PARAM_IS_AUTOMATABLE))

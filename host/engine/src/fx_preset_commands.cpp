@@ -64,7 +64,7 @@ Error unknownFx(const std::string& fx) {
 
 // The factory patches' names in the plugin's order; none for a plain plugin.
 Result<std::vector<std::string>> factoryNames(EngineApp& app, Id id, const model::FxInstance& fx) {
-    auto patches = app.fxFactoryPatches(id, fx);
+    auto patches = app.fx().factoryPatches(id, fx);
     if (!patches) return std::move(patches).error();
     std::vector<std::string> names;
     if (patches->isArray())
@@ -233,14 +233,14 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
     }
     const PresetDocument& doc = mine->doc;
     if (doc.patch) {
-        auto patch = app.mergedPatch(*fx, *doc.patch, true);
+        auto patch = app.fx().mergedPatch(*fx, *doc.patch, true);
         if (!patch)
             return Error("fx.preset_invalid", mine->path.string() + ": " + patch.error().message,
                          "/name", "the plugin refused this preset; save it again or delete it");
         app.txn().modify<model::FxInstance>(id, [&](model::FxInstance& f) { f.patch = *patch; });
         return PresetLoadResult{a.name, "user"};
     }
-    auto info = app.findPlugin(fx->plugin.id);
+    auto info = app.plugins().find(fx->plugin.id);
     if (!info) return std::move(info).error();
     if (info->semantic)
         return Error("fx.preset_invalid",
@@ -251,7 +251,7 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
         return Error("fx.preset_invalid", mine->path.string() + ": the state is not base64",
                      "/name", "save the preset again");
     // The plugin checks the state on a probe before the model changes.
-    auto probe = app.makeInstance(*info);
+    auto probe = app.plugins().make(*info);
     if (!probe) return std::move(probe).error();
     if (auto loaded = (*probe)->loadState(*bytes); !loaded)
         return Error("fx.preset_invalid", mine->path.string() + ": " + loaded.error().message,

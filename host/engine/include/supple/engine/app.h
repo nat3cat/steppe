@@ -40,12 +40,14 @@
 #include "supple/engine/automation_writer.h"
 #include "supple/engine/edit_history.h"
 #include "supple/engine/engine_host.h"
+#include "supple/engine/fx_queries.h"
 #include "supple/engine/known_hashes.h"
 #include "supple/engine/launch_captures.h"
 #include "supple/engine/media_cache.h"
 #include "supple/engine/midi_control.h"
 #include "supple/engine/midi_ports.h"
 #include "supple/engine/offline.h"
+#include "supple/engine/plugin_library.h"
 #include "supple/engine/realtime.h"
 #include "supple/engine/render_registry.h"
 #include "supple/engine/sync_follower.h"
@@ -117,7 +119,8 @@ class EngineApp : public cmd::Host,
                   private EditHistory::Client,
                   private EngineHost::Client,
                   private TransportControl::Client,
-                  private SyncFollower::Client {
+                  private SyncFollower::Client,
+                  private FxQueries::Client {
   public:
     static Result<std::unique_ptr<EngineApp>> create(AppOptions options,
                                                      model::Project project = {});
@@ -173,24 +176,15 @@ class EngineApp : public cmd::Host,
     Status deleteSession(const std::string& session);
 
     // --- plugins ----------------------------------------------------------------
-    const host::ScanReport& pluginScanReport() const { return scanReport_; }
-    Result<std::span<const host::PluginInfo>> plugins(host::Rescan rescan = host::Rescan::No);
-    // The catalogue as it stands, never a scan: empty before the first one.
-    std::span<const host::PluginInfo> knownPlugins() const {
-        return catalogue_ ? std::span<const host::PluginInfo>(*catalogue_)
-                          : std::span<const host::PluginInfo>();
-    }
-    // A finished background scan (plugin.scan {wait: false}), on the model thread.
-    void installPlugins(std::vector<host::PluginInfo> list, host::ScanReport report);
-    std::string& pluginScanJob() { return pluginScanJob_; }  // the running one, if any
-    // By id (exact, then case-insensitive) or display name; hint lists the closest ids.
-    // The same id/name fallback for immutable render-job catalogues.
-    static Result<host::PluginInfo> findPlugin(std::span<const host::PluginInfo> catalogue,
-                                               std::string_view idOrName);
-    // Refuses a plug-in this run has disabled (plugin.disabled); lookupPlugin
-    // finds it all the same, for the commands that manage overrides.
-    Result<host::PluginInfo> findPlugin(std::string_view idOrName);
-    Result<host::PluginInfo> lookupPlugin(std::string_view idOrName);
+    // Which there are and how this run loads them.
+    PluginLibrary& plugins() { return plugins_; }
+    const PluginLibrary& plugins() const { return plugins_; }
+    // What the session's plug-ins say about themselves.
+    FxQueries& fx() { return fx_; }
+    // Loads a plug-in in another way from now on (PluginLibrary::setOverride) and retires its
+    // instances: the next plan plays fresh ones (a disabled one a pass-through placeholder, in a
+    // rack silence). Returns whether anything changed.
+    Result<bool> setLoadOverride(const host::PluginInfo& info, LoadMode mode);
     // --- crash safe-load (topic 7d) -----------------------------------------------------
     // One plug-in a project names, as project.plugins reports it.
     struct ProjectPlugin {
@@ -233,37 +227,7 @@ class EngineApp : public cmd::Host,
     // that build (E12). Bridged and disabled ones never do. Writes only `.settled` markers.
     void settleCleanSuspects();
 
-    // --- load overrides (topic 7d): how this run loads a named plug-in, whatever
-    // the project says. Main thread; not in the project, not in history, kept
-    // across open and new; every pool made takes a copy. ------------------------
-    const LoadOverrides& loadOverrides() const { return overrides_; }
-    // Rises with every change of an override, for a view that shows one (the model's own version
-    // does not move: an override is not in the project).
-    std::uint64_t loadOverridesVersion() const { return overridesVersion_; }
-    // How a plug-in reference loads now: by the key it carries, else by the
-    // catalogue entry it names (the catalogue as it stands, never a scan).
-    LoadMode loadModeOf(const model::PluginRef& ref) const;
-    // Sets one plug-in's mode. Bridge is refused with plugin.override_unavailable
-    // when there is no bridge executable or the plug-in is a stock one. A change
-    // drops the probes made for that plug-in and retires its instances: the next
-    // plan plays fresh ones (a disabled one a pass-through placeholder, in a rack
-    // silence). Returns whether anything changed.
-    Result<bool> setLoadOverride(const host::PluginInfo& info, LoadMode mode);
-    // Where a probe of `info` is made: on a dedicated bridge under Bridge, else in
-    // this process; a disabled plug-in is refused. Every probe, scratch or
-    // per-call, is made here.
-    Result<std::unique_ptr<host::Instance>> makeInstance(const host::PluginInfo& info);
-    // The cached probe fx.describe and the like use for a plug-in named as an fx
-    // names it (null before any): whether it runs on a bridge is what an override
-    // decides. For tests and diagnostics.
-    const host::Instance* scratchProbe(std::string_view fxPluginId) const {
-        const auto it = scratch_.find(std::string(fxPluginId));
-        return it == scratch_.end() ? nullptr : it->second.get();
-    }
-    // How many probes makeInstance has made, so a test can tell that a load made one
-    // process where it once made one per fx.
-    std::size_t instancesMade() const { return instancesMade_; }
-    InstancePool& instances() { return *pool_; }
+    InstancePool& instances() override { return *pool_; }
     // Each bound modulation route's target's live offset (ADR-0096, M2;
     // Engine::modulationOffsets): empty without a running engine.
     std::map<model::Id, double> modulationOffsets() const {
@@ -307,56 +271,11 @@ class EngineApp : public cmd::Host,
     bool launchCapturing() const { return engine() && engine()->launchCapturing(); }
     bool launchCaptureEnding() const { return engine() && engine()->launchCaptureEnding(); }
     MediaCache& media() { return media_; }
-    // The plugin's semantic schema (null for plugins without the extension).
-    Result<json::Value> fxSchema(const model::FxInstance& fx);
-    Result<json::Value> fxFactoryPatches(model::Id id, const model::FxInstance& fx);
-    // The plugin's CLAP parameters (from a scratch instance).
-    Result<std::vector<host::ParamInfo>> fxParams(const model::FxInstance& fx);
-    // Its parameters in its own state: the live instance's, else a probe's
-    // with the fx's patch, state and parameters restored (a plug-in's list
-    // and flags may depend on its state).
-    Result<std::vector<host::ParamInfo>> fxStateParams(model::Id id, const model::FxInstance& fx);
     // At open: stored plug-in parameter references that resolve to nothing
     // or ambiguously, and two envelopes on one parameter.
     void warnStoredParamRefs(const model::Session& s, std::vector<schema::Warning>& warnings);
-    Result<std::uint32_t> fxSidechainChannels(const model::FxInstance& fx);  // 0: no key input
-    // It sends notes or MIDI (ADR-0068): the live instance's answer, else a scratch's.
-    Result<bool> fxOutputsNotes(model::Id id, const model::FxInstance& fx);
-    // It has an input note port: the live instance's answer, else a scratch's.
-    Result<bool> fxAcceptsNotes(model::Id id, const model::FxInstance& fx);
-    // Active MIDI note names (CLAP_EXT_NOTE_NAME): live instance's, else a scratch's with patch.
-    Result<std::vector<host::NoteNameInfo>> fxNoteNames(model::Id id, const model::FxInstance& fx);
-    // The plug-in's output ports past the main one (a multi-out instrument's),
-    // ADR-0021.
-    Result<std::vector<host::AudioPortInfo>> fxAuxOutputs(const model::FxInstance& fx);
-    // The instance's reported latency in samples (the running one when there is
-    // one, else a throwaway activation at the project rate).
+    // FxQueries::withPlainParams(), in the open transaction. The values as they were set.
     Result<json::Value> setPlainParams(model::Id id, const json::Value& values);
-    // Load-scoped probes use the incoming session and restore each FX only once,
-    // caching failures too. FX objects must remain alive for this scope.
-    struct PluginModValidation {
-        const model::Session& session;
-        std::map<const model::FxInstance*, Result<std::unique_ptr<host::Instance>>> probes;
-        // Under a bridge override (one process per probe): the shared probes, see
-        // validatePluginMod. restoredFor: which fx's state a plug-in's scratch probe holds.
-        std::map<std::string, std::unique_ptr<host::Instance>> pristine = {};
-        std::map<std::string, const model::FxInstance*> restoredFor = {};
-        std::map<const model::FxInstance*, Error> failures = {};
-    };
-    // Cable checks use the live FX or a private probe restored from its saved state.
-    // `canonical`, when given, receives the reference a new cable stores
-    // (session-model "Plug-in parameter references").
-    Status validatePluginMod(model::Id id, const model::FxInstance& fx, const std::string& key,
-                             const std::string& path, std::shared_ptr<const model::Blob> blob = {},
-                             PluginModValidation* validation = nullptr,
-                             std::string* canonical = nullptr);
-    Result<std::uint32_t> fxLatencySamples(model::Id id, const model::FxInstance& fx,
-                                           bool compensated = false);
-    // fx's patch after applying `patch` (a merge patch, or a complete patch
-    // when `replace`), validated by the plugin; the complete canonical patch.
-    Result<json::Value> mergedPatch(const model::FxInstance& fx, const json::Value& patch,
-                                    bool replace);
-    Result<std::string> describeFx(const model::FxInstance& fx, bool changedOnly);
 
     // --- project files ------------------------------------------------------------
     // Atomic; becomes the project path. The file holds main's head and every
@@ -401,7 +320,6 @@ class EngineApp : public cmd::Host,
     // stay in process. engine.status warns of an instance kept in process
     // because no bridge was found. inherit is not a preference.
     Status setPluginIsolation(model::Isolation isolation);
-    model::Isolation pluginIsolation() const { return pluginIsolation_; }
     // Where `fx` runs, or would if its instance were made now.
     model::Isolation effectiveIsolation(model::Id fx) const;
     std::uint64_t projectGeneration() const {
@@ -553,7 +471,7 @@ class EngineApp : public cmd::Host,
                                               std::optional<model::Id> track,
                                               std::vector<RecordingWarning>* warnings = nullptr);
     // The real-time engine's instance of `fx` (tests and tools), or null.
-    host::Instance* instanceOf(model::Id fx) const { return pool_ ? pool_->find(fx) : nullptr; }
+    host::Instance* instanceOf(model::Id fx) const { return pool_->find(fx); }
     // Playing, stopping, recording, the loop and punch ranges and the metronome.
     TransportControl& transport() { return transport_; }
     const TransportControl& transport() const { return transport_; }
@@ -692,17 +610,6 @@ class EngineApp : public cmd::Host,
     std::shared_ptr<const RackClip> rackClipboard_;
     model::Monitor defaultMonitor_ = model::Monitor::On;
     explicit EngineApp(AppOptions options);
-    Result<host::Instance*> scratch(const model::FxInstance& fx);
-    Result<host::Instance*> scratch(const host::PluginInfo& info, std::string key);
-    // A probe for a one-off job on `fx`: a fresh instance, except under Bridge when
-    // the fx carries a saved state or patch (loading it replaces everything), where
-    // the cached bridged scratch probe is borrowed so that a call does not spawn a
-    // process of its own.
-    struct Probe {
-        std::unique_ptr<host::Instance> own;
-        host::Instance* use = nullptr;
-    };
-    Result<Probe> probeFor(const host::PluginInfo& info, const model::FxInstance& fx);
     bool inRecordDir(const std::filesystem::path& file) const;
     void headChanged();       // reload the real-time engine
     void noteUnplayedEdit();  // a deferred edit failed to compile: engine.error
@@ -729,7 +636,6 @@ class EngineApp : public cmd::Host,
                           std::vector<schema::Warning>* warnings = nullptr);
     bool copyImports_ = false;
     bool stackRecordedTakes_ = true;
-    model::Isolation pluginIsolation_ = model::Isolation::InProcess;
     // Declared first: outlives instances, engine/backend, and worker joins.
     MainThreadWake mainWake_;
     MidiPortPreferences midiInputsPreferences_, midiOutputsPreferences_;
@@ -764,9 +670,11 @@ class EngineApp : public cmd::Host,
     std::atomic<std::uint64_t> projectGeneration_{0};
     cmd::Dispatcher* commands_ = nullptr;
     bool clearScripts_ = false;
-    std::optional<std::vector<host::PluginInfo>> catalogue_;
-    host::ScanReport scanReport_;
-    std::string pluginScanJob_;
+    PluginLibrary plugins_{env_, mainWake_};
+    FxQueries fx_{plugins_, *this};
+    double playingRate() const override {  // FxQueries::Client
+        return engine() ? engine()->config().sampleRate : head().project->sampleRate;
+    }
     std::unique_ptr<InstancePool> pool_;
     model::IdMap<model::FxInstance> observedFx_;  // also follows the head while stopped
     std::shared_ptr<const rack::Catalog> modules_;
@@ -778,10 +686,6 @@ class EngineApp : public cmd::Host,
         std::shared_ptr<std::atomic<bool>> finished;
     };
     std::vector<JobThread> jobs_;
-    std::map<std::string, std::unique_ptr<host::Instance>> scratch_;
-    LoadOverrides overrides_;
-    std::uint64_t overridesVersion_ = 0;
-    std::size_t instancesMade_ = 0;
     // Topic 7d. The plug-ins earlier projects of this run ran in process (the pool that made
     // them is replaced with the project), and the ones this run already said it suspects.
     std::vector<InstancePool::Ran> ranBefore_;

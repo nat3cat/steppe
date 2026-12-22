@@ -4,6 +4,7 @@
 // are separate operations. Replaying the project never installs scripts.
 #include <algorithm>
 #include <cmath>
+#include "command_helpers.h"
 #include "media_files.h"
 #include "music_publish.h"
 #include "supple/base/files.h"
@@ -224,8 +225,7 @@ Result<Value> publishLive(EngineApp& host, cmd::Dispatcher& bus, const cmd::Orig
     if (ec || !detail::resolvedInside(host.scriptDir(), path))
         return Error("music.library", "cannot install inside the script library", "/target",
                      "check the library location and write permissions");
-    const dsp_commands::Host owner(host, {.sampleRate = work.snapshot.project->sampleRate},
-                                   host.rendersDir());
+    const dsp_commands::Host owner = dspHost(host, work.snapshot.project->sampleRate);
     auto listed = dsp_commands::installInstrument(owner, voice.script, voice.source, voice.id);
     if (!listed) return listed.error();
     if (voice.material) {

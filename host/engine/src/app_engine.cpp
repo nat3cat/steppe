@@ -111,7 +111,7 @@ void EngineApp::tick() {
         for (const Id fx : engine()->takeDirtyStates()) stateDirty(fx);
     // Probes too own callback, FD and timer subscriptions. Their idle outputs describe the probe
     // only and never edit an FX.
-    for (const auto& [id, instance] : scratch_) {
+    for (const auto& [id, instance] : plugins_.probes()) {
         instance->serviceMainThread();
         instance->takeNotifications();
         instance->takeIdleOutputs();
@@ -134,8 +134,7 @@ std::uint64_t EngineApp::serviceClockMs() const {
 }
 std::vector<host::Instance*> EngineApp::serviceInstances() const {
     auto out = pool_->instances();
-    for (const auto& [id, instance] : scratch_)
-        if (instance) out.push_back(instance.get());
+    for (const auto& [id, instance] : plugins_.probes()) out.push_back(instance.get());
     return out;
 }
 std::vector<EngineApp::ServiceFd> EngineApp::serviceFds() const {
@@ -214,32 +213,6 @@ void EngineApp::maybeAutosave() {
     autosave();
 }
 
-Status EngineApp::setPluginIsolation(model::Isolation isolation) {
-    if (isolation == model::Isolation::Inherit)
-        return Error("preferences.plugin_isolation", "inherit is not a default isolation",
-                     "/plugin_isolation", "use in_process, shared_bridge or dedicated");
-    pluginIsolation_ = isolation;
-    if (pool_) pool_->setDefaultIsolation(isolation);
-    return okStatus();
-}
-
-model::Isolation EngineApp::effectiveIsolation(model::Id fx) const {
-    const model::FxInstance* instance = head().fx.find(fx);
-    if (!instance) return model::Isolation::InProcess;
-    return pool_ ? pool_->effectiveIsolation(fx, *instance) : instance->isolation;
-}
-
-void EngineApp::restartFx(model::Id fx) { restartPlayers({&fx, 1}); }
-
-void EngineApp::restartPlayers(std::span<const model::Id> effects) {
-    if (effects.empty()) return;
-    for (auto id : effects) {
-        pool_->restart(id);
-        reportedFailures_.erase(id);
-    }
-    headChanged();  // a running engine gets all the new instances in one plan
-}
-
 EngineStatus EngineApp::engineStatus() {
     EngineStatus st;
     checkFailures(&st);
@@ -251,7 +224,7 @@ EngineStatus EngineApp::engineStatus() {
     st.preparedVersion = loadedHead_ ? loadedHead_->version : 0;
     st.preparationError = planMedia_->error();
     for (const auto& entry : head().fx)
-        if (loadModeOf(entry.value->plugin) == LoadMode::Disable)
+        if (plugins_.modeOf(entry.value->plugin) == LoadMode::Disable)
             st.disabledFx.push_back(entry.id.str());
     for (model::Id id : pool_->isolationFallbacks()) {
         const model::FxInstance* fx = head().fx.find(id);

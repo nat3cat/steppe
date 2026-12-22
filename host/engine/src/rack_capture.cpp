@@ -294,20 +294,20 @@ Result<Render> prepare(EngineApp& e, const model::Session& s, const model::RackC
     if (!copy) return std::move(copy).error();
     InstancePool::Resolver resolver;
     if (!snapshot)
-        resolver = [&e](const model::PluginRef& ref) { return e.findPlugin(ref.id); };
+        resolver = [&e](const model::PluginRef& ref) { return e.plugins().find(ref.id); };
     else {
         std::vector<host::PluginInfo> catalogue;
         if (!copy->fx.empty()) {
-            auto plugins = e.plugins();
+            auto plugins = e.plugins().catalogue();
             if (!plugins) return plugins.error();
             catalogue.assign(plugins->begin(), plugins->end());
         }
         resolver = [catalogue = std::move(catalogue)](const model::PluginRef& ref) {
-            return EngineApp::findPlugin(catalogue, ref.id);
+            return PluginLibrary::find(catalogue, ref.id);
         };
     }
     return Render([copy = std::move(*copy), resolver = std::move(resolver),
-                   identity = e.options().identity, overrides = e.loadOverrides(),
+                   identity = e.options().identity, overrides = e.plugins().overrides(),
                    read = std::move(*reader)](OfflineSettings renderSettings) -> Result<Rendered> {
         InstancePool pool(resolver, identity);
         pool.setOverrides(overrides);

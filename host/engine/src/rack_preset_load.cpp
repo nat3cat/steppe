@@ -212,7 +212,7 @@ class Loader {
     Status planCables() {
         std::size_t held = 0;
         for (const auto& c : s_.cables) held += model::rackOfEnd(s_, c.value->from) == load_.rack;
-        EngineApp::PluginModValidation validation{s_, {}};
+        FxQueries::ModValidation validation{s_, {}};
         for (std::size_t k = 0; k < preset_.cables.size(); ++k) {
             RackPreset::Cable cable = preset_.cables[k];
             const std::string at = "/cables/" + std::to_string(k);
@@ -236,7 +236,7 @@ class Loader {
 
     // Also settles the amount: a modulation cable has one, a signal's none.
     Status checkCable(RackPreset::Cable& cable, const std::string& at,
-                      EngineApp::PluginModValidation& validation) {
+                      FxQueries::ModValidation& validation) {
         const Slot &from = slots_[cable.from.module], &to = slots_[cable.to.module];
         if (from.type->output(cable.from.port) < 0)
             return Error("rack.port", from.type->info().name + " has no output " + cable.from.port);
@@ -244,8 +244,8 @@ class Loader {
             if (!to.plugin)
                 return Error("rack.port", "module " + std::to_string(cable.to.module) +
                                               " is not a plugin module");
-            SUPPLE_TRY(app_.validatePluginMod({}, to.plugin->fx, cable.to.port, at + "/to/port",
-                                              to.plugin->blob, &validation));
+            SUPPLE_TRY(app_.fx().validateMod({}, to.plugin->fx, cable.to.port, at + "/to/port",
+                                             to.plugin->blob, &validation));
             cable.amount = cable.amount.value_or(kPluginCableAmount);
         } else if (to.type->input(cable.to.port) >= 0) {
             cable.amount.reset();

@@ -112,15 +112,15 @@ TEST_CASE_FIXTURE(DescribeRig, "plugin.describe uses a fresh probe under a bridg
     host::setBridgeExecutable(BRIDGE_PATH);
     auto args = withPatch(kGain, j(R"({"params":{"gain":-4}})"));
     const auto local = run("plugin.describe", args);
-    CHECK_FALSE(app->scratchProbe(kGain));
+    CHECK_FALSE(app->plugins().keptProbe(kGain));
     auto mode = ask(kGain);
     mode["mode"] = "bridge";
     run("plugin.override", mode);
-    auto count = app->instancesMade();
+    auto count = app->plugins().instancesMade();
     CHECK(run("plugin.describe", args) == local);
     CHECK(run("plugin.describe", args) == local);
-    CHECK(app->instancesMade() == count + 2);
-    CHECK_FALSE(app->scratchProbe(kGain));
+    CHECK(app->plugins().instancesMade() == count + 2);
+    CHECK_FALSE(app->plugins().keptProbe(kGain));
 }
 
 TEST_CASE("plugin.describe finds a VST3 control by name and keeps its numeric id") {

@@ -193,7 +193,7 @@ TEST_CASE("rack clipboard: unavailable clips, modules and plug-ins leave the pro
     expect("module.copy", R"({"modules":["mo_999"]})", "module.unknown");
     f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.edge"})");
     f.run("module.copy", R"({"modules":["mo_2"]})");
-    f.app->installPlugins({}, {});
+    f.app->plugins().install({}, {});
     expect("rack.paste", R"({"rack":"rk_1"})", "chain.plugin_missing");
     f.run("module.copy", R"({"modules":["mo_1"]})");
     f.app->setModules(std::make_shared<const rack::Catalog>());

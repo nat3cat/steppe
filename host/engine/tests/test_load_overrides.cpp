@@ -191,8 +191,8 @@ TEST_CASE("the override commands, and what they do to a project that is playing"
     CHECK_FALSE(original->isolated());
     // A probe made now is in process, and goes with the override.
     f.call("fx.describe", R"({"fx": "fx_2"})");
-    REQUIRE(f.app->scratchProbe(kGain));
-    CHECK_FALSE(f.app->scratchProbe(kGain)->isolated());
+    REQUIRE(f.app->plugins().keptProbe(kGain));
+    CHECK_FALSE(f.app->plugins().keptProbe(kGain)->isolated());
 
     SUBCASE("bridge") {
         auto set = f.call("plugin.override",
@@ -215,12 +215,12 @@ TEST_CASE("the override commands, and what they do to a project that is playing"
         REQUIRE(now);
         CHECK(now != original);
         CHECK(now->isolated());
-        CHECK(f.app->scratchProbe(kGain) == nullptr);
+        CHECK(f.app->plugins().keptProbe(kGain) == nullptr);
         auto described = f.call("fx.describe", R"({"fx": "fx_2"})");
         CHECK(described["isolation_effective"].asString() == "dedicated");
         CHECK(described["override"].asString() == "bridge");
-        REQUIRE(f.app->scratchProbe(kGain));
-        CHECK(f.app->scratchProbe(kGain)->isolated());
+        REQUIRE(f.app->plugins().keptProbe(kGain));
+        CHECK(f.app->plugins().keptProbe(kGain)->isolated());
         // The project keeps what it said.
         CHECK(f.app->head().fx.find(fx)->isolation == model::Isolation::Inherit);
         CHECK(f.call("plugin.overrides", "{}")["overrides"].size() == 1);
@@ -229,14 +229,14 @@ TEST_CASE("the override commands, and what they do to a project that is playing"
                                                   R"(","mode":"bridge"})")["changed"]
                         .asBool());
         // The latency probe borrows the bridged probe: no process of its own per call.
-        const auto pid = f.app->scratchProbe(kGain)->bridgePid();
+        const auto pid = f.app->plugins().keptProbe(kGain)->bridgePid();
         f.call("engine.stop", "{}");
         for (int i = 0; i < 3; ++i)
-            REQUIRE(f.app->fxLatencySamples(fx, *f.app->head().fx.find(fx)));
-        CHECK(f.app->scratchProbe(kGain)->bridgePid() == pid);
+            REQUIRE(f.app->fx().latencySamples(fx, *f.app->head().fx.find(fx)));
+        CHECK(f.app->plugins().keptProbe(kGain)->bridgePid() == pid);
         // Normal again.
         f.call("plugin.override", std::string(R"({"plugin":")") + kGain + R"(","mode":"normal"})");
-        CHECK(f.app->scratchProbe(kGain) == nullptr);
+        CHECK(f.app->plugins().keptProbe(kGain) == nullptr);
         CHECK(f.call("plugin.overrides", "{}")["overrides"].size() == 0);
     }
 
@@ -254,7 +254,7 @@ TEST_CASE("the override commands, and what they do to a project that is playing"
             f.app->tick();
         }
         CHECK(f.app->instanceOf(fx) == nullptr);
-        CHECK(f.app->scratchProbe(kGain) == nullptr);
+        CHECK(f.app->plugins().keptProbe(kGain) == nullptr);
         auto status = f.call("engine.status", "{}");
         REQUIRE(status["disabled_fx"].size() == 1);
         CHECK(status["disabled_fx"].at(0).asString() == "fx_2");
@@ -289,7 +289,7 @@ TEST_CASE("bridge is refused without a bridge executable and for a stock plug-in
     } restore;
     Bus f;
     f.song();
-    REQUIRE(f.app->plugins());
+    REQUIRE(f.app->plugins().catalogue());
     host::setBridgeExecutable({});
     CHECK_FALSE(f.call("plugin.overrides", "{}")["bridge_available"].asBool());
     auto refused = requireError(
@@ -493,11 +493,11 @@ TEST_CASE("opening a project with cables into plug-in modules starts one bridge,
         f.call("plugin.override", std::string(R"({"plugin":")") + kGain + R"(","mode":")" +
                                       std::string(loadModeName(mode)) + "\"}");
         std::vector<schema::Warning> warnings;
-        const auto before = f.app->instancesMade();
+        const auto before = f.app->plugins().instancesMade();
         REQUIRE(f.app->open(song, &warnings));
         CHECK(warnings.empty());
         CHECK(f.app->head().fx.size() == 3);
-        return f.app->instancesMade() - before;
+        return f.app->plugins().instancesMade() - before;
     };
     CHECK(open(LoadMode::Normal) == 3);  // in process: a probe per fx, as always
     f.call("project.new", "{}");

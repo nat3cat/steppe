@@ -230,7 +230,7 @@ std::optional<MidiLearn::Movable> MidiLearn::plugin(Id id, const std::string& pa
     const model::Session s = app_.head();
     const model::FxInstance* fx = s.fx.find(id);
     if (!fx || model::frozenOwner(s, id)) return std::nullopt;
-    const auto schema = app_.fxSchema(*fx);
+    const auto schema = app_.fx().schema(*fx);
     if (!schema) return std::nullopt;
     if (schema->isObject()) return semantic(id, param, *schema);
 
@@ -239,7 +239,7 @@ std::optional<MidiLearn::Movable> MidiLearn::plugin(Id id, const std::string& pa
     if (parsed.ec != std::errc{} || parsed.ptr != param.data() + param.size()) return std::nullopt;
     host::Instance* live = app_.instances().find(id);
     if (live && live->failed()) live = nullptr;
-    const auto list = live ? Result(live->params()) : app_.fxParams(*fx);
+    const auto list = live ? Result(live->params()) : app_.fx().params(*fx);
     if (!list) return std::nullopt;
     const auto info =
         std::find_if(list->begin(), list->end(), [&](const auto& p) { return p.id == number; });

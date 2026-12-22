@@ -154,9 +154,9 @@ struct Inspection {
 
 Result<Inspection> inspectPlugin(const InspectArgs& a, Context& ctx) {
     auto& studio = app(ctx);
-    auto info = studio.findPlugin(a.plugin);
+    auto info = studio.plugins().find(a.plugin);
     if (!info) return std::move(info).error().at("/plugin");
-    auto made = studio.makeInstance(*info);
+    auto made = studio.plugins().make(*info);
     if (!made) return std::move(made).error().at("/plugin");
     auto& probe = **made;
     model::FxInstance fx;

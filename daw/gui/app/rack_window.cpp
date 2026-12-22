@@ -358,7 +358,7 @@ RackScene RackWindow::makeScene() {
     // Whether a plug-in plays notes: from the scan, which adding a plugin
     // module (or loading one) has made.
     auto instrument = [this](const model::PluginRef& ref) {
-        const auto list = app_.plugins();
+        const auto list = app_.plugins().catalogue();
         return list && std::ranges::any_of(
                            *list, [&](const auto& p) { return p.id == ref.id && p.instrument; });
     };

@@ -50,7 +50,7 @@ TurnPath turnPlayers(EngineApp& app, const model::Session& s, model::Id owner, m
                 if (bus && (fx.bypass || fx.midiOutput != model::MidiOutputMode::Replace)) continue;
                 // A missing synth or note processor may be the stage that
                 // consumed or replaced the notes in the original studio.
-                auto stops = bus ? app.fxOutputsNotes(id, fx) : app.fxAcceptsNotes(id, fx);
+                auto stops = bus ? app.fx().outputsNotes(id, fx) : app.fx().acceptsNotes(id, fx);
                 if (!stops) {
                     result.blocked = std::move(stops).error();
                     return result;
@@ -63,13 +63,13 @@ TurnPath turnPlayers(EngineApp& app, const model::Session& s, model::Id owner, m
                 continue;
             }
             auto& player = result.layers.emplace_back(TurnPlayer{id, {}});
-            auto schema = app.fxSchema(fx);
+            auto schema = app.fx().schema(fx);
             if (!schema) {
                 player.unavailable = schema.error();
                 if (!bus) return result;
                 continue;
             }
-            auto list = app.fxParams(fx);
+            auto list = app.fx().params(fx);
             if (!list) {
                 player.unavailable = list.error();
                 if (!bus) return result;

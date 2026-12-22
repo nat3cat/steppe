@@ -92,7 +92,7 @@ void MidiEditor::addEnvLaneRows(std::vector<ui::MenuItem>& items) {
     const auto isInstrument = [&](model::Id id) {
         const model::FxInstance* fx = head.fx.find(id);
         if (!fx) return false;
-        const auto info = app_.findPlugin(fx->plugin.id);
+        const auto info = app_.plugins().find(fx->plugin.id);
         return info && info->instrument;
     };
     const bool shapes = owner->audio || std::ranges::any_of(owner->take->chain, isInstrument);

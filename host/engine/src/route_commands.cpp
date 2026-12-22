@@ -226,7 +226,7 @@ class RouteBuilder {
         if (fields_.to && *fields_.to != owner->str())
             return Error("route.endpoint", text + " is on " + owner->str() + ", not " + *fields_.to,
                          "/to", "leave out `to` or give " + owner->str());
-        auto channels = app_.fxSidechainChannels(*s_.fx.find(*fx));
+        auto channels = app_.fx().sidechainChannels(*s_.fx.find(*fx));
         if (!channels) return std::move(channels).error().at("/fx");
         if (*channels == 0)
             return Error("route.no_sidechain", text + " has no sidechain input", "/fx",

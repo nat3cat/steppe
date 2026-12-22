@@ -184,8 +184,7 @@ void registerEngineCommands(cmd::Registry& registry) {
         registry,
         [](cmd::Context& ctx) {
             auto& engine = ctx.service<EngineApp>();
-            return dsp_commands::Host(engine, {.sampleRate = engine.head().project->sampleRate},
-                                      engine.rendersDir());
+            return dspHost(engine, engine.head().project->sampleRate);
         },
         "com.suppleaudio.test.gain", cmd::Exposure::McpExec);
     registerRackCommands(registry);

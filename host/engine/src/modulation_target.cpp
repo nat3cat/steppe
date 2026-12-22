@@ -54,7 +54,7 @@ Status checkOneTarget(const TargetArg& target) {
 namespace {
 
 std::string pluginName(EngineApp& app, const model::FxInstance& fx) {
-    auto info = app.findPlugin(fx.plugin.id);
+    auto info = app.plugins().find(fx.plugin.id);
     return info && !info->name.empty() ? info->name : fx.plugin.id;
 }
 
@@ -62,9 +62,9 @@ std::string pluginName(EngineApp& app, const model::FxInstance& fx) {
 
 Result<PluginParam> modulatableParam(EngineApp& app, const model::FxInstance& fx,
                                      const std::string& key, detail::Ambiguity ambiguity) {
-    auto params = app.fxParams(fx);
+    auto params = app.fx().params(fx);
     if (!params) return std::move(params).error();
-    auto schema = app.fxSchema(fx);
+    auto schema = app.fx().schema(fx);
     const json::Value* described = schema && schema->isObject() ? &*schema : nullptr;
     auto target = detail::resolvePluginMod(*params, described, key, fx.plugin.format == "vst3",
                                            true, ambiguity, pluginName(app, fx));
@@ -82,9 +82,9 @@ Result<PluginParam> modulatableParam(EngineApp& app, const model::FxInstance& fx
 
 bool activeEnvelopeOn(EngineApp& app, const model::Session& s, Id fxId, const model::FxInstance& fx,
                       std::uint32_t clapId) {
-    auto params = app.fxParams(fx);
+    auto params = app.fx().params(fx);
     if (!params) return false;
-    auto schema = app.fxSchema(fx);
+    auto schema = app.fx().schema(fx);
     const json::Value* described = schema && schema->isObject() ? &*schema : nullptr;
     for (const auto& e : s.envelopes) {
         const model::Envelope& env = *e.value;

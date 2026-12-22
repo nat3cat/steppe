@@ -85,7 +85,7 @@ class Describer {
     // A disabled plug-in is not loaded to be described: the session and the override are all
     // there is.
     bool disabled() {
-        const LoadMode mode = app_.loadModeOf(fx_.plugin);
+        const LoadMode mode = app_.plugins().modeOf(fx_.plugin);
         if (mode != LoadMode::Normal) out_.loadOverride = std::string(loadModeName(mode));
         if (mode != LoadMode::Disable) return false;
         out_.description =
@@ -116,7 +116,7 @@ class Describer {
     // From a scratch instance; a bad saved revision may prevent making one, and then the older
     // version that is loaded describes itself.
     Status description() {
-        auto text = app_.describeFx(fx_, !args_.full);
+        auto text = app_.fx().describe(fx_, !args_.full);
         if (!text && live_)
             text = live_->info().semantic ? live_->describe(!args_.full)
                                           : Result<std::string>(live_->info().name);
@@ -125,24 +125,24 @@ class Describer {
         return {};
     }
     void ports() {
-        if (const auto key = app_.fxSidechainChannels(fx_); key && *key > 0)
+        if (const auto key = app_.fx().sidechainChannels(fx_); key && *key > 0)
             out_.sidechainChannels = *key;
-        if (const auto latency = app_.fxLatencySamples(id_, fx_)) out_.latencySamples = *latency;
-        if (const auto notes = app_.fxOutputsNotes(id_, fx_); notes && *notes)
+        if (const auto latency = app_.fx().latencySamples(id_, fx_)) out_.latencySamples = *latency;
+        if (const auto notes = app_.fx().outputsNotes(id_, fx_); notes && *notes)
             out_.outputsNotes = true;
-        if (const auto names = app_.fxNoteNames(id_, fx_); names && !names->empty())
+        if (const auto names = app_.fx().noteNames(id_, fx_); names && !names->empty())
             out_.noteNames = noteNameList(*names);
         auto isolation = app_.effectiveIsolation(id_);
         if (isolation == model::Isolation::Inherit) isolation = model::Isolation::InProcess;
         out_.isolationEffective = model::schemaOf<model::Isolation>().encode(isolation).asString();
     }
     void controls() {
-        auto schema = app_.fxSchema(fx_);
+        auto schema = app_.fx().schema(fx_);
         if (!schema && live_) schema = live_->semanticSchema();
         if (const auto* params = schema ? schema->find("params") : nullptr) {
             out_.params =
                 semanticParams(*params, fx_.plugin.format == "vst3", {}, params->size()).params;
-        } else if (const auto list = app_.fxParams(fx_)) {
+        } else if (const auto list = app_.fx().params(fx_)) {
             auto listing = plainParams(fx_, *list, args_.filter.value_or(""));
             out_.params = std::move(listing.params);
             out_.paramsTotal = listing.total;

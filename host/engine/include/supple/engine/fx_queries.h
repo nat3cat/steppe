@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+#include "supple/engine/plugin_library.h"
+#include "supple/json/json.h"
+#include "supple/model/session.h"
+
+namespace supple::engine {
+
+// What the plug-ins of the session say about themselves: from the instance that plays where there
+// is one, else from a probe of the library's. Model thread.
+class FxQueries {
+  public:
+    class Client {
+      public:
+        virtual ~Client() = default;
+        virtual model::Session view() const = 0;
+        virtual InstancePool& instances() = 0;
+        // The rate the FX play at: the engine's, or the project's while it is stopped.
+        virtual double playingRate() const = 0;
+    };
+    FxQueries(PluginLibrary& library, Client& client) : library_(library), client_(client) {}
+
+    // The plug-in's semantic schema; null for one without the extension.
+    Result<json::Value> schema(const model::FxInstance& fx);
+    Result<json::Value> factoryPatches(model::Id id, const model::FxInstance& fx);
+    // Its CLAP parameters as a new instance has them.
+    Result<std::vector<host::ParamInfo>> params(const model::FxInstance& fx);
+    // The same with the FX's patch, state and parameters restored: a plug-in's list and flags may
+    // depend on them.
+    Result<std::vector<host::ParamInfo>> stateParams(model::Id id, const model::FxInstance& fx);
+    Result<std::uint32_t> sidechainChannels(const model::FxInstance& fx);  // 0: no key input
+    // It sends notes or MIDI (ADR-0068).
+    Result<bool> outputsNotes(model::Id id, const model::FxInstance& fx);
+    Result<bool> acceptsNotes(model::Id id, const model::FxInstance& fx);
+    // The names it gives notes now (CLAP_EXT_NOTE_NAME).
+    Result<std::vector<host::NoteNameInfo>> noteNames(model::Id id, const model::FxInstance& fx);
+    // Its output ports past the main one (a multi-out instrument's), ADR-0021.
+    Result<std::vector<host::AudioPortInfo>> auxOutputs(const model::FxInstance& fx);
+    // The latency it reports, in samples: activated at the project's rate when nothing plays it.
+    // `compensated`: in the frames the plan makes up for, with oversampling and offline FX.
+    Result<std::uint32_t> latencySamples(model::Id id, const model::FxInstance& fx,
+                                         bool compensated = false);
+    // The FX's complete patch after `patch` is applied (merged, or in its place when `replace`),
+    // as the plug-in accepts it.
+    Result<json::Value> mergedPatch(const model::FxInstance& fx, const json::Value& patch,
+                                    bool replace);
+    Result<std::string> describe(const model::FxInstance& fx, bool changedOnly);
+
+    // What `values` (by parameter name or id, a number or the plug-in's text) make of the FX.
+    struct PlainEdit {
+        model::FxInstance fx;
+        std::shared_ptr<const model::Blob> state;  // fx.state names it
+        json::Value changed;                       // the values as they were set
+    };
+    Result<PlainEdit> withPlainParams(model::Id id, const json::Value& values);
+
+    // The probes of one load, so that each FX is restored once and each failure met once. The FX
+    // objects must outlive it.
+    struct ModValidation {
+        const model::Session& session;
+        std::map<const model::FxInstance*, Result<std::unique_ptr<host::Instance>>> probes = {};
+        // Under a bridge override (one process per probe) the FX share probes, see validateMod().
+        std::map<std::string, std::unique_ptr<host::Instance>> pristine = {};
+        std::map<std::string, const model::FxInstance*> restoredFor = {};
+        std::map<const model::FxInstance*, Error> failures = {};
+    };
+    // Whether a cable can drive the parameter `key` of the FX. `canonical`, when given, receives
+    // the reference a new cable stores (session-model "Plug-in parameter references"). With
+    // `validation` the FX comes from a session being opened, and an ambiguous name binds as the
+    // plan binds it.
+    Status validateMod(model::Id id, const model::FxInstance& fx, const std::string& key,
+                       const std::string& path, std::shared_ptr<const model::Blob> blob = {},
+                       ModValidation* validation = nullptr, std::string* canonical = nullptr);
+
+  private:
+    struct Probe {
+        std::unique_ptr<host::Instance> own;
+        host::Instance* use = nullptr;
+    };
+    // The library's kept probe for a plug-in of the session; refused for a frozen FX.
+    Result<host::Instance*> probe(const model::FxInstance& fx);
+    // A probe for a one-off job on `fx`: a fresh instance, except under Bridge when the FX carries
+    // a saved state or patch (loading it replaces everything), where the kept one is borrowed so
+    // that a call does not start a process of its own.
+    Result<Probe> probeFor(const host::PluginInfo& info, const model::FxInstance& fx);
+    // Why the instance that plays `id` cannot answer, or none.
+    std::optional<Error> failure(model::Id id, const host::Instance& live);
+    Result<host::Instance*> validationProbe(const model::FxInstance& fx,
+                                            const std::shared_ptr<const model::Blob>& blob,
+                                            ModValidation& validation);
+    Result<std::unique_ptr<host::Instance>> restoredProbe(
+        const model::FxInstance& fx, const model::Session& session,
+        const std::shared_ptr<const model::Blob>& blob);
+
+    PluginLibrary& library_;
+    Client& client_;
+};
+}  // namespace supple::engine

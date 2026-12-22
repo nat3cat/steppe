@@ -55,11 +55,11 @@ Status prepareMix(EngineApp& app, Request& work) {
     if ((settings.endSeconds - settings.startSeconds) * s.project->sampleRate / speed > 12000000.)
         return Error("music.length", "the mix preview exceeds 12000000 frames", "/length",
                      "listen to a shorter passage");
-    auto plugins = app.plugins();
+    auto plugins = app.plugins().catalogue();
     if (!plugins) return plugins.error();
     mix.catalogue.assign(plugins->begin(), plugins->end());
     mix.identity = app.options().identity;
-    mix.overrides = app.loadOverrides();
+    mix.overrides = app.plugins().overrides();
     return {};
 }
 

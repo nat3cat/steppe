@@ -97,7 +97,7 @@ TEST_CASE("saved music: a collected song installs its voices and sounds as it di
     // The scripts are written again from the voices' code, so the ids the
     // song asks for prove that they came out byte for byte.
     CHECK(k.app->head().fx.size() == 5);
-    for (const auto& row : k.app->head().fx) CHECK(k.app->findPlugin(row.value->plugin.id));
+    for (const auto& row : k.app->head().fx) CHECK(k.app->plugins().find(row.value->plugin.id));
     const auto mix =
         k.run("render.mix", Value::object({{"name", "Again"}, {"start_beat", 0}, {"end_beat", 2}}));
     const auto now = requireValue(audio::readAudio(fs::path(mix.find("path")->asString())));

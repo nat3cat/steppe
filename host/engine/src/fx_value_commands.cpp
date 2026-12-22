@@ -78,7 +78,7 @@ std::vector<std::string> inactiveParams(EngineApp& app, const model::FxInstance&
     std::vector<std::string> out;
     const json::Value* set = patch.find("params");
     if (!set || !set->isObject()) return out;
-    const auto schema = app.fxSchema(fx);
+    const auto schema = app.fx().schema(fx);
     const json::Value* known = schema ? schema->find("params") : nullptr;
     if (!known) return out;
     for (const auto& m : set->asObject()) {
@@ -93,7 +93,7 @@ Result<MergeResult> mergePatch(EngineApp& app, Id id, const json::Value& patch,
                                const char* patchPath) {
     const model::Session s = app.view();
     const model::FxInstance& fx = *s.fx.find(id);
-    auto merged = app.mergedPatch(fx, patch, false);
+    auto merged = app.fx().mergedPatch(fx, patch, false);
     if (!merged) return patchError(std::move(merged).error(), patchPath);
     // What the instance holds before: its saved patch, or for one never saved the defaults its
     // schema gives (an empty patch merged), so a first merge reports the members it changed, not
@@ -101,14 +101,14 @@ Result<MergeResult> mergePatch(EngineApp& app, Id id, const json::Value& patch,
     json::Value before = json::Value::object();
     if (fx.patch)
         before = *fx.patch;
-    else if (auto defaults = app.mergedPatch(fx, json::Value::object(), false))
+    else if (auto defaults = app.fx().mergedPatch(fx, json::Value::object(), false))
         before = std::move(*defaults);
     MergeResult r;
     auto changed = json::createMergePatch(before, *merged);
     r.changed = changed ? std::move(*changed) : json::Value::object();
     model::FxInstance next = fx;
     next.patch = std::move(*merged);
-    if (auto text = app.describeFx(next, true)) r.description = std::move(*text);
+    if (auto text = app.fx().describe(next, true)) r.description = std::move(*text);
     if (auto inactive = inactiveParams(app, next, patch); !inactive.empty())
         r.inactive = std::move(inactive);
     app.txn().put<model::FxInstance>(id, std::move(next));
@@ -159,7 +159,7 @@ Result<MergeResult> setPlain(EngineApp& app, Id id, const json::Value& values, b
     auto changed = app.setPlainParams(id, values);
     if (!changed) return changed.error();
     if (touches && changed->isObject())
-        if (const auto list = app.fxParams(*app.view().fx.find(id)))
+        if (const auto list = app.fx().params(*app.view().fx.find(id)))
             for (const auto& m : changed->asObject())
                 if (const auto ref = detail::resolveParam(*list, nullptr, m.key, ""))
                     app.touchParam(id, ref->canonical);
@@ -182,7 +182,7 @@ Result<MergeResult> fxParamSet(const FxParamSetArgs& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
     const auto id = existing<model::FxInstance>(app.view(), a.fx, "/fx");
     if (!id) return id.error();
-    const auto schema = app.fxSchema(*app.view().fx.find(*id));
+    const auto schema = app.fx().schema(*app.view().fx.find(*id));
     if (!schema) return schema.error();
     const bool touches = ctx.origin().type == cmd::Origin::Type::Ui;
     if (schema->isNull()) return setPlain(app, *id, a.values, touches);
@@ -217,12 +217,12 @@ Result<FxPatchResult> fxPatchGet(const FxPatchGetArgs& a, Context& ctx) {
     auto id = existing<model::FxInstance>(s, a.fx, "/fx");
     if (!id) return id.error();
     const auto& fx = *s.fx.find(*id);
-    auto effective = app(ctx).mergedPatch(fx, json::Value::object(), false);
+    auto effective = app(ctx).fx().mergedPatch(fx, json::Value::object(), false);
     if (!effective) return std::move(effective).error();
     if (a.changedOnly) {
         model::FxInstance defaults = fx;
         defaults.patch.reset();
-        auto baseline = app(ctx).mergedPatch(defaults, json::Value::object(), false);
+        auto baseline = app(ctx).fx().mergedPatch(defaults, json::Value::object(), false);
         if (!baseline) return std::move(baseline).error();
         auto diff = json::createMergePatch(*baseline, *effective);
         if (!diff) return std::move(diff).error();
@@ -252,7 +252,7 @@ Result<FxPatchListResult> fxPatchList(const FxPatchListArgs& a, Context& ctx) {
     const auto s = app(ctx).view();
     auto id = existing<model::FxInstance>(s, a.fx, "/fx");
     if (!id) return id.error();
-    auto patches = app(ctx).fxFactoryPatches(*id, *s.fx.find(*id));
+    auto patches = app(ctx).fx().factoryPatches(*id, *s.fx.find(*id));
     if (!patches) return std::move(patches).error();
     return FxPatchListResult{std::move(*patches)};
 }
@@ -274,7 +274,7 @@ void addFxPatchList(cmd::Registry& registry) {
 }
 
 Result<json::Value> factoryPatch(EngineApp& app, Id id, const std::string& name) {
-    const auto patches = app.fxFactoryPatches(id, *app.view().fx.find(id));
+    const auto patches = app.fx().factoryPatches(id, *app.view().fx.find(id));
     if (!patches) return patches.error();
     std::string names;
     for (const auto& candidate : patches->asArray()) {
@@ -297,7 +297,7 @@ Result<FxPatchResult> fxPatchSet(const FxPatchSetArgs& a, Context& ctx) {
     if (!id) return id.error();
     const auto document = a.patch ? Result<json::Value>(*a.patch) : factoryPatch(app, *id, *a.name);
     if (!document) return document.error();
-    auto patch = app.mergedPatch(*s.fx.find(*id), *document, true);
+    auto patch = app.fx().mergedPatch(*s.fx.find(*id), *document, true);
     if (!patch) return patchError(std::move(patch).error());
     app.txn().modify<model::FxInstance>(*id, [&](model::FxInstance& fx) { fx.patch = *patch; });
     return FxPatchResult{std::move(*patch)};
@@ -331,7 +331,7 @@ Result<FxParamResult> fxParamGet(const FxParamGetArgs& a, Context& ctx) {
     auto id = existing<model::FxInstance>(s, a.fx, "/fx");
     if (!id) return id.error();
     const auto& fx = *s.fx.find(*id);
-    auto effective = app(ctx).mergedPatch(fx, json::Value::object(), false);
+    auto effective = app(ctx).fx().mergedPatch(fx, json::Value::object(), false);
     if (!effective && effective.error().code != "fx.not_semantic")
         return std::move(effective).error();  // a broken patch is the cause
     const auto* params = effective ? effective->find("params") : nullptr;

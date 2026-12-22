@@ -246,12 +246,12 @@ Result<Work> prepare(EngineApp& app, const Args& a) {
         return Error("midi.preview",
                      "the preview including earlier controls exceeds 12000000 frames", "/notes",
                      "choose a shorter passage nearer the start of the item");
-    auto plugins = app.plugins();
+    auto plugins = app.plugins().catalogue();
     if (!plugins) return plugins.error();
     w.catalogue.assign(plugins->begin(), plugins->end());
     w.identity = app.options().identity;
-    w.overrides = app.loadOverrides();
-    w.overridesVersion = app.loadOverridesVersion();
+    w.overrides = app.plugins().overrides();
+    w.overridesVersion = app.plugins().overridesVersion();
     w.report = Value::object({{"item", a.item},
                               {"track", track.str()},
                               {"start_beat", span->first},
@@ -313,7 +313,7 @@ Result<ResultAudio> evaluate(const Work& w, const Args& args,
 Result<Value> deliver(EngineApp& app, const Work& w, ResultAudio&& result) {
     if (result.playback) {
         if (w.target.generation != app.projectGeneration() ||
-            w.overridesVersion != app.loadOverridesVersion() ||
+            w.overridesVersion != app.plugins().overridesVersion() ||
             w.target.branch != app.versions().branch() || w.snapshot.version != app.view().version)
             return Error("midi.stale", "the song changed during the audition", "/item",
                          "read the notes again before listening");

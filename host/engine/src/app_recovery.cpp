@@ -424,7 +424,7 @@ Result<EngineApp::ProjectPlugins> EngineApp::recoverPlugins(
         if (candidates.empty()) return noAutosave();
         out.source = "autosave";
     }
-    out.catalogueEmpty = !catalogue_ || catalogue_->empty();
+    out.catalogueEmpty = plugins_.known().empty();
     if (auto read = firstReadable(folder, candidates)) {  // the one recover would open
         if (warnings)
             std::move(read->warnings.begin(), read->warnings.end(), std::back_inserter(*warnings));

@@ -265,7 +265,7 @@ Result<json::Value> addModule(const ModuleAdd& a, Context& ctx) {
                      "give type (module.list) for a module, or plugin (a plugin.list id) "
                      "for a plug-in");
     if (a.plugin) {
-        auto info = e.findPlugin(*a.plugin);
+        auto info = e.plugins().find(*a.plugin);
         if (!info)
             return Error("fx.unknown_plugin", "no plug-in " + *a.plugin, "/plugin",
                          "give a plug-in id from plugin.list");

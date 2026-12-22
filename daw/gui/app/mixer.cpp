@@ -252,7 +252,7 @@ void Mixer::openFxMenu(model::Id fx, const ui::Rect& slot, ui::Point at) {
     std::vector<ui::MenuItem> items;
     // First, for a plug-in this run has disabled: loading it again is the
     // likeliest thing wanted.
-    if (app_.loadModeOf(inst->plugin) == engine::LoadMode::Disable)
+    if (app_.plugins().modeOf(inst->plugin) == engine::LoadMode::Disable)
         items.push_back({.label = "Enable", .run = [this, fx] {
                              actions_.run("ui.fx.enable", json::Value::object({{"fx", fx.str()}}));
                          }});

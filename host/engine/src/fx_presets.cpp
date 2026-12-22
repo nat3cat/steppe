@@ -45,7 +45,7 @@ Result<std::vector<json::Value>> encodeEffects(EngineApp& app, const model::Sess
     std::vector<json::Value> effects;
     for (Id id : chain) {
         const auto& fx = *s.fx.find(id);
-        auto info = app.findPlugin(fx.plugin.id);
+        auto info = app.plugins().find(fx.plugin.id);
         if (!info) return std::move(info).error();
         auto value = model::toJson(fx);
         value["plugin"]["name"] = fx.plugin.name;
@@ -60,7 +60,7 @@ Result<std::vector<json::Value>> encodeEffects(EngineApp& app, const model::Sess
         value["isolation"] = isolation[static_cast<std::size_t>(fx.isolation)];
         value["oversampling"] = fx.oversampling;
         if (info->semantic) {
-            auto patch = app.mergedPatch(fx, json::Value::object(), false);
+            auto patch = app.fx().mergedPatch(fx, json::Value::object(), false);
             if (!patch) return std::move(patch).error();
             value["patch"] = std::move(*patch);
             value.asObject().erase("state");
@@ -76,7 +76,7 @@ Result<std::vector<json::Value>> encodeEffects(EngineApp& app, const model::Sess
                                  "capture the plugin state again");
                 bytes = blob->second->data;
             } else {
-                auto probe = app.makeInstance(*info);
+                auto probe = app.plugins().make(*info);
                 if (!probe) return std::move(probe).error();
                 for (const auto& [param, v] : fx.params) SUPPLE_TRY((*probe)->setParam(param, v));
                 auto state = (*probe)->saveState();
@@ -102,7 +102,7 @@ Result<std::vector<PreparedFx>> prepareEffects(EngineApp& app,
         if ((fx->oversampling & (fx->oversampling - 1)) != 0)
             return Error("chain.invalid", "oversampling must be 1, 2, 4 or 8", at + "/oversampling",
                          "set oversampling to one of 1, 2, 4 or 8");
-        auto info = app.findPlugin(fx->plugin.id);
+        auto info = app.plugins().find(fx->plugin.id);
         if (!info || info->id != fx->plugin.id || info->format != fx->plugin.format)
             return Error("chain.plugin_missing",
                          "plugin " + fx->plugin.name + " (" + fx->plugin.format + ":" +
@@ -114,7 +114,7 @@ Result<std::vector<PreparedFx>> prepareEffects(EngineApp& app,
                 return Error("chain.invalid", "a semantic effect needs a patch", at + "/patch",
                              "provide patch containing this semantic plugin's patch document and "
                              "omit state");
-            auto patch = app.mergedPatch(*fx, *fx->patch, true);
+            auto patch = app.fx().mergedPatch(*fx, *fx->patch, true);
             if (!patch) return std::move(patch).error().at(at + "/patch");
             p.fx.patch = std::move(*patch);
         } else {
@@ -124,7 +124,7 @@ Result<std::vector<PreparedFx>> prepareEffects(EngineApp& app,
                     "provide base64 state from a saved instance of this plugin and omit patch");
             auto bytes = base64Decode(*fx->state);
             if (!bytes) return std::move(bytes).error().at(at + "/state");
-            auto probe = app.makeInstance(*info);
+            auto probe = app.plugins().make(*info);
             if (!probe) return std::move(probe).error().at(at + "/plugin");
             SUPPLE_TRY((*probe)->loadState(*bytes));
             p.fx.state = stateHash(*bytes);

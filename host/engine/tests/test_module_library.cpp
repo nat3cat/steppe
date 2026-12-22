@@ -1991,7 +1991,7 @@ TEST_CASE("rack cables: numeric CLAP ids modulate a raw plugin and survive save 
     f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.raw-gain"})");
     const auto* fx = f.app->head().fx.find({model::Kind::Fx, 1});
     REQUIRE(fx);
-    auto schema = requireValue(f.app->fxSchema(*fx));
+    auto schema = requireValue(f.app->fx().schema(*fx));
     CHECK(schema.isNull());
     f.run("cable.add", R"({"from":"mo_2.playing","to":"mo_3.in_l"})");
     f.run("cable.add", R"({"from":"mo_3.out_l","to":"mo_1.l"})");
@@ -2139,7 +2139,7 @@ TEST_CASE("rack cables: loading probes each FX once and skips probes without war
             {{"from", "mo_" + std::to_string(i + 3) + ".playing"}, {"to", "fx_1.0"}});
         REQUIRE(f.call("cable.add", args));
     }
-    const auto info = requireValue(f.app->findPlugin("com.suppleaudio.test.gain"));
+    const auto info = requireValue(f.app->plugins().find("com.suppleaudio.test.gain"));
     // Keep the library loaded while opening replaces the app's instance pool.
     auto keeper = requireValue(host::Instance::create(info, f.app->options().identity));
     const auto* control = supple::test::gainControlOf(keeper->raw());
@@ -2158,7 +2158,7 @@ TEST_CASE("rack cables: loading probes each FX once and skips probes without war
     auto saved = f.run("rack.preset.save", R"({"rack":"rk_1","name":"Many cables"})");
     // The preset's normal patch preparation reuses a scratch instance; count
     // only the additional restored probe used to check its four cables.
-    REQUIRE(f.app->fxSchema(*f.app->head().fx.find({model::Kind::Fx, 1})));
+    REQUIRE(f.app->fx().schema(*f.app->head().fx.find({model::Kind::Fx, 1})));
     auto args = json::Value::object({{"rack", "rk_1"}, {"path", saved["path"]}});
     before = control->creates();
     REQUIRE(f.call("rack.preset.load", args));
@@ -2589,18 +2589,18 @@ TEST_CASE(
     Fixture f;
     f.run("rack.add");
     f.run("module.add", R"({"rack":"rk_1","type":"notes"})");
-    CHECK(f.app->pluginScanReport().warnings.empty());
+    CHECK(f.app->plugins().scanReport().warnings.empty());
     f.run("rack.capture", R"({"rack":"rk_1","track":"tr_1","pitch":"mo_2.pitch",
         "gate":"mo_2.gate","beats":1,"notes":"voice v; 1: C4:q r:*"})");
-    CHECK(f.app->pluginScanReport().warnings.empty());
-    REQUIRE(f.app->plugins());
-    CHECK_FALSE(f.app->pluginScanReport().warnings.empty());
+    CHECK(f.app->plugins().scanReport().warnings.empty());
+    REQUIRE(f.app->plugins().catalogue());
+    CHECK_FALSE(f.app->plugins().scanReport().warnings.empty());
     host::PluginInfo plugin;
     plugin.id = "com.example.effect";
     plugin.name = "Some Effect";
     const std::vector<host::PluginInfo> catalogue{plugin};
-    REQUIRE(EngineApp::findPlugin(catalogue, "COM.EXAMPLE.EFFECT"));
-    REQUIRE(EngineApp::findPlugin(catalogue, "some effect"));
+    REQUIRE(PluginLibrary::find(catalogue, "COM.EXAMPLE.EFFECT"));
+    REQUIRE(PluginLibrary::find(catalogue, "some effect"));
 }
 
 TEST_CASE("rack inputs: MIDI and rack replace each other in either order and across reopen") {

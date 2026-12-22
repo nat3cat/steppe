@@ -258,11 +258,11 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     REQUIRE(isolationMenu);
     auto choose = isolationMenu->onActivate;
     choose(1);  // In a shared bridge process
-    CHECK(f.app->pluginIsolation() == model::Isolation::SharedBridge);
+    CHECK(f.app->plugins().isolation() == model::Isolation::SharedBridge);
     CHECK(f.node("prefs.isolation.set")->valueText() == "In a shared bridge process");
     CHECK_FALSE(
         store.change([&](gui::Preferences& p) { p.pluginIsolation = model::Isolation::Inherit; }));
-    CHECK(f.app->pluginIsolation() == model::Isolation::SharedBridge);
+    CHECK(f.app->plugins().isolation() == model::Isolation::SharedBridge);
     // Recording over an item (ADR-0103), from the menu: the engine's setting at once.
     CHECK(f.app->stackRecordedTakes());
     CHECK(f.node("prefs.stack.set")->valueText() == "New take");

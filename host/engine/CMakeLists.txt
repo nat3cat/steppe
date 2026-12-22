@@ -20,10 +20,12 @@ supple_add_library(engine
     src/app/autosaves.cpp
     src/app/edit_history.cpp
     src/app/engine_host.cpp
+    src/app/fx_queries.cpp
     src/app/launch_captures.cpp
     src/app/left_sessions.cpp
     src/app/midi_learn.cpp
     src/app/plan_media.cpp
+    src/app/plugin_library.cpp
     src/app/record_targets.cpp
     src/app/recording_check.cpp
     src/app/recording_hashes.cpp

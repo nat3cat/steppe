@@ -38,11 +38,15 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         [](cmd::Context& ctx) {
             auto& session = ctx.service<Session>();
             const auto& settings = session.settings();
-            return dsp_commands::Host(session,
-                                      {.sampleRate = settings.sampleRate,
-                                       .blockSize = settings.blockSize,
-                                       .tailLimitSeconds = settings.tailLimitSeconds},
-                                      session.options().workdir / "renders");
+            return dsp_commands::Host{
+                .scriptDir = session.scriptDir(),
+                .outputDir = session.options().workdir / "renders",
+                .settings = {.sampleRate = settings.sampleRate,
+                             .blockSize = settings.blockSize,
+                             .tailLimitSeconds = settings.tailLimitSeconds},
+                .identity = session.options().identity,
+                .findPlugin = [&session](std::string_view id) { return session.findPlugin(id); },
+                .rescan = [&session] { return session.plugins(host::Rescan::Changed); }};
         },
         ex.effect, cmd::Exposure::McpTool);
 }

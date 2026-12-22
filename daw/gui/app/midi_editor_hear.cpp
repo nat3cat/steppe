@@ -20,7 +20,7 @@ MidiEditor::Performance::Performance(MidiEditor& owner, std::uint64_t v)
     : editor(owner),
       version(v),
       generation(owner.app_.projectGeneration()),
-      loadVersion(owner.app_.loadOverridesVersion()),
+      loadVersion(owner.app_.plugins().overridesVersion()),
       branch(owner.app_.versions().branch()),
       item(owner.state_.item),
       selected(owner.state_.selected) {
@@ -34,7 +34,7 @@ bool MidiEditor::Performance::current() const {
     const auto& roll = editor.state_;
     const auto& app = editor.app_;
     return version == app.head().version && generation == app.projectGeneration() &&
-           loadVersion == app.loadOverridesVersion() && branch == app.versions().branch() &&
+           loadVersion == app.plugins().overridesVersion() && branch == app.versions().branch() &&
            item == roll.item && selected == roll.selected && (!pass || *pass == roll.pass);
 }
 

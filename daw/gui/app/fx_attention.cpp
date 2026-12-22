@@ -5,7 +5,7 @@
 namespace supple::gui {
 
 FxAttention::Mark FxAttention::markOf(model::Id fx, const model::FxInstance& instance) const {
-    if (app_.loadModeOf(instance.plugin) == engine::LoadMode::Disable) return Mark::Disabled;
+    if (app_.plugins().modeOf(instance.plugin) == engine::LoadMode::Disable) return Mark::Disabled;
     return failed_.contains(fx) ? Mark::Failed : Mark::None;
 }
 
@@ -26,7 +26,7 @@ std::string FxAttention::failureMessage(model::Id fx, std::string label,
 }
 
 bool FxAttention::poll() {
-    const auto version = app_.loadOverridesVersion();
+    const auto version = app_.plugins().overridesVersion();
     if (version == overrides_ && failed_ == reports.get()) return false;
     overrides_ = version;
     failed_ = reports.get();

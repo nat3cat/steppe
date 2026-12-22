@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "env_domain.h"
+#include "supple/commands/dsp.h"
 #include "supple/engine/racks.h"
 #include "supple/time/timeline.h"
 
@@ -122,11 +123,11 @@ Result<EnvDomain> envDomain(EngineApp& app, const model::Session& s, const model
         return d;
     }
     const model::FxInstance& fx = *s.fx.find(t.object);
-    auto schema = app.fxSchema(fx);
+    auto schema = app.fx().schema(fx);
     if (!schema) return std::move(schema).error();
-    auto list = app.fxParams(fx);
+    auto list = app.fx().params(fx);
     if (!list) return std::move(list).error();
-    auto info = app.findPlugin(fx.plugin.id);
+    auto info = app.plugins().find(fx.plugin.id);
     const std::string plugin = info && !info->name.empty() ? info->name : fx.plugin.id;
     // The one resolver (session-model "Plug-in parameter references").
     auto ref = detail::resolveParam(*list, schema->isObject() ? &*schema : nullptr, t.param, plugin,
@@ -278,6 +279,15 @@ std::string cycleText(const model::Session& s, const std::vector<Id>& path, bool
         if (ids || rack) out += " (" + (ids ? at.str() : std::string("rack")) + ")";
     }
     return out;
+}
+
+dsp_commands::Host dspHost(EngineApp& app, double sampleRate) {
+    return {.scriptDir = app.scriptDir(),
+            .outputDir = app.rendersDir(),
+            .settings = {.sampleRate = sampleRate},
+            .identity = app.options().identity,
+            .findPlugin = [&app](std::string_view id) { return app.plugins().find(id); },
+            .rescan = [&app] { return app.plugins().catalogue(host::Rescan::Changed); }};
 }
 
 }  // namespace supple::engine

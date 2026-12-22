@@ -76,7 +76,7 @@ Result<double> envelopeValueNow(EngineApp& app, Id fxId, const model::FxInstance
         }
     }
     std::unique_ptr<params::DescribedParam> semantic;
-    if (auto schema = app.fxSchema(fx); schema && schema->isObject())
+    if (auto schema = app.fx().schema(fx); schema && schema->isObject())
         if (const auto* ps = schema->find("params"); ps && ps->isObject())
             if (const auto* entry = ps->find(key))
                 if (auto d = params::fromDescription(key, *entry); d) semantic = std::move(*d);

@@ -859,7 +859,7 @@ void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pas
         if (replaced || !text_ || !text_->focused() || !textDirty_ || state_.turnedNotes ||
             turnDraft_)
             reloadText();
-    } else if (!state_.audio && loadVersion_ != app_.loadOverridesVersion()) {
+    } else if (!state_.audio && loadVersion_ != app_.plugins().overridesVersion()) {
         // A plug-in may now block or accept these notes. Their indices and
         // the notation draft are unchanged by a loading preference.
         if (!reload()) {
