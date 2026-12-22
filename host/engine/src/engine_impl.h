@@ -294,7 +294,14 @@ struct Engine::Impl {
     static constexpr int kRendererTransportTries = 64;
     void rendererLoop(std::uint64_t firstEpoch);
     void scheduleBackground();  // main thread, start(): renderer and pool policy
+    // What the callback reads from its first cycle on.
+    void prepareCallback(Backend& backend, const BackendConfig& config);
+    void startLiveWorkers(Backend& backend);
     void startRenderer(Backend& backend);
+    // stop(): lets external sync's Stop leave, and takes the instances back
+    // once no audio thread runs.
+    void awaitFarewell();
+    void releasePlugins();
     void publishLiveWorkers(Backend& backend);
     // The background policy start() asks for under the callback's (ADR-0026),
     // or why none: for the renderer and `helpers` pool threads.
@@ -392,6 +399,18 @@ struct Engine::Impl {
     // Classify a live edit once, before publishing any part of it.
     bool tryLiveEdit(const model::Session& session, const std::filesystem::path& projectDir);
     bool applyScalarRate(detail::Plan& plan, double saved);
+    // Whether a playrate transition the executors are preparing is still ahead
+    // of what is played: an edit waits for it (rateDeferred_).
+    bool rateBusy() const;
+    std::int64_t rateLead() const;
+    // service()'s steps.
+    void reclaimSync();          // the sync runtimes the callback has moved past
+    void retryScalarRate();      // a playrate move that came too late, or waits
+    void recoverRate();          // the renderer could not adopt a rate plan
+    void seekToRecover();        // from the heard position, with fresh sources
+    void compileDeferredEdit();  // once its transition was played
+    bool servicePlugins();       // true: what they notified needs a new plan
+    void reloadIfNeeded(bool reload);
     bool applyMixValues(detail::Plan& plan, const model::Session& session);
     bool applyPatches(const model::Session& session, const std::vector<model::Id>& changed);
     bool releasesStaleCurve() const;  // a load must compile
@@ -759,7 +778,7 @@ struct Engine::Impl {
         std::span<const MidiInputEvent> deviceMidi_;
         // The callback: the last handoff it skipped since its adoption; kept
         // alive while the callback's own plan is (oldestInUse), reset at the
-        // adoption and by start() and stop() (round 180 F2).
+        // adoption.
         detail::Plan* classBase_ = nullptr;
         std::uint64_t rtEpoch_ = 0;   // audio thread
         std::uint32_t rtOffset_ = 0;  // audio thread: into the front chunk

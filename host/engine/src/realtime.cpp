@@ -108,167 +108,23 @@ void Engine::Impl::armOutputWake(std::uint64_t epoch, std::int64_t stream) {
 }
 
 void Engine::Impl::service(const BackendStatus* device) {
-    // The device's period and latencies now: a JACK period or latency may
-    // move while the engine runs (the backend wakes the main thread).
-    if (control().backend_) takeDevice(device ? *device : control().backend_->status());
-    audition_.reclaim();
-    // Sync runtimes the callback has moved past (ADR-0071).
-    if (const auto* adopted = shared_.sync.syncAdopted_.load(std::memory_order_acquire)) {
-        const auto at = std::find_if(control().syncRuntimes_.begin(), control().syncRuntimes_.end(),
-                                     [&](const auto& rt) { return rt.get() == adopted; });
-        if (at != control().syncRuntimes_.end())
-            control().syncRuntimes_.erase(control().syncRuntimes_.begin(), at);
+    if (control().backend_) {
+        // The device's period and latencies now: a JACK period or latency may
+        // move while the engine runs (the backend wakes the main thread).
+        takeDevice(device ? *device : control().backend_->status());
+        audition_.reclaim();
+        reclaimSync();
+        retryScalarRate();
+        launcher().service();
+        if (const auto deferred = pluginOutputs_.takeModulationDeferred())
+            control().warnings_.push_back("modulation: " + std::to_string(deferred) +
+                                          " events waited past their grid point for room in a "
+                                          "block (modulation.events)");
+        recoverRate();
+        compileDeferredEdit();
     }
-    bool reload = false;
-    bool scalarLate = false;
-    for (const auto& p : control().plans_)
-        if (p->rateEnabled)
-            for (const auto& timeline : p->timelines)
-                scalarLate |= timeline->scalarLate.exchange(false, std::memory_order_acq_rel);
-    if (scalarLate && control().latest_) {
-        const auto ready = prepareSeek(transport().seconds);
-        if (!ready) control().warnings_.push_back("playrate recovery: " + ready.error().toString());
-    }
-    if (control().scalarPending_ && control().latest_) {
-        const auto session = control().latest_;
-        const auto dir = control().rateDeferredDir_;
-        tryLiveEdit(*session, dir);
-    }
-    launcher().service();
-    // ADR-0096: modulation events that had to wait are reported, not lost.
-    if (const auto deferred = pluginOutputs_.takeModulationDeferred())
-        control().warnings_.push_back("modulation: " + std::to_string(deferred) +
-                                      " events waited past their grid point for room in a block "
-                                      "(modulation.events)");
-    const auto reseek = shared_.rate.rateReseekGeneration_.load(std::memory_order_acquire);
-    if (reseek != 0 && reseek != control().rateReseekServiced_) {
-        control().rateReseekServiced_ = reseek;
-        const auto* requested = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-        // A newer prepared locate supersedes the failed queue entry. Ordinary
-        // edits remain ordered behind it, so recover with the latest model.
-        if (control().latest_ && requested &&
-            (requested->generation == reseek || requested->rateSeekSequence == 0)) {
-            const auto ready = prepareSeek(transport().seconds);
-            if (!ready)
-                control().warnings_.push_back("playrate recovery: " + ready.error().toString());
-        }
-    }
-    if (control().rateDeferred_ && control().latest_) {
-        const auto e = shared_.xport.epoch_.load(std::memory_order_acquire);
-        const auto lead = start_.options_.anticipative
-                              ? start_.aheadFrames_
-                              : static_cast<std::int64_t>(start_.config_.sampleRate *
-                                                          start_.options_.renderAheadMs / 1000.);
-        if (!shared_.xport.wantPlaying_.load(std::memory_order_acquire) ||
-            e != shared_.rate.rateSafeEpoch_.load(std::memory_order_acquire) ||
-            playedStream(e) + lead >=
-                shared_.rate.rateSafeStream_.load(std::memory_order_acquire)) {
-            const auto session = control().latest_;  // load() replaces latest_
-            const auto dir = control().rateDeferredDir_;
-            control().rateDeferred_ = false;
-            const auto loaded = load(*session, dir);
-            if (!loaded)
-                control().warnings_.push_back(
-                    "deferred playrate edit: " + loaded.error().toString() +
-                    "; it never played: the engine plays the session before it");
-        }
-    }
-    if (control().latest_) {
-        const auto clock = transport();
-        std::set<host::Instance*> serviced;
-        auto drainIdle = [&](host::Instance& instance, model::Id fx, std::uint64_t generation) {
-            auto idle = instance.takeIdleOutputs();
-            pluginOutputs_.dropIdle(fx, idle.dropped);
-            for (const auto& event : idle.events) {
-                PluginOutput output;
-                output.fx = fx;
-                output.planGeneration = generation;
-                output.epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
-                output.patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_relaxed);
-                output.timelineSample = clock.sample;
-                output.event = event;
-                output.idle = true;
-                pluginOutputs_.addIdle(output);
-            }
-        };
-        for (const auto& fx : control().latest_->fx) {
-            auto* instance = plugins_.find(fx.id);
-            if (!instance) continue;
-            serviced.insert(instance);
-            const bool active = instance->active();
-            const bool restarting = plugins_.restarting(fx.id);
-            const bool cleared = plugins_.automationCleared(fx.id);
-            auto notes = plugins_.service(fx.id);
-            if (notes.stateDirty &&
-                std::find(control().dirtyStates_.begin(), control().dirtyStates_.end(), fx.id) ==
-                    control().dirtyStates_.end())
-                control().dirtyStates_.push_back(fx.id);
-            // A restart waiting on processing takes the plug-in off the
-            // executors; once restarted, its (new) latency is compensated.
-            // A values rescan matters only to automation (ADR-0092): one the
-            // plug-in had cleared plays again, and an envelope's values are
-            // sent again over what the plug-in changed.
-            const bool rescan =
-                detail::rescansParamList(notes) ||
-                (notes.paramsRescan && (cleared || detail::automated(*control().latest_, fx.id)));
-            // A quarantined plug-in needs no compile: its stages already pass
-            // through compensated dry, its owner let go of it after the block
-            // (releaseQuarantined) and plugins_.service() deactivates it.
-            const bool quarantined = instance->processFault() != host::Instance::ProcessFault::None;
-            reload |= rescan || !notes.paramsClear.empty() || notes.restartError.has_value() ||
-                      (!quarantined && active != instance->active()) || notes.latencyChanged ||
-                      restarting != plugins_.restarting(fx.id);
-            drainIdle(*instance, fx.id, control().publishedGen_);
-        }
-        // Replaced instances still belong to older executor plans. Keep their
-        // callbacks/timers and idle sinks serviced until both executors retire them.
-        for (auto it = control().plans_.rbegin(); it != control().plans_.rend(); ++it)
-            for (const auto& node : (*it)->nodes)
-                detail::forEachStage(node, [&](const detail::Stage& st) {
-                    if (!st.instance || !serviced.insert(st.instance).second) return;
-                    st.instance->serviceMainThread();
-                    st.instance->takeNotifications();
-                    drainIdle(*st.instance, st.fx, (*it)->generation);
-                });
-        // A failed compilation may retire an instance before it appears in a
-        // plan. Its subscriptions remain live until pruning is safe.
-        for (auto* instance : plugins_.instances())
-            if (serviced.insert(instance).second) {
-                instance->serviceMainThread();
-                instance->takeNotifications();
-                instance->takeIdleOutputs();
-            }
-    }
-    // A strip kept live while playing (load()) leaves once the transport stops.
-    if (!control().plans_.empty() && control().plans_.back()->heldLive &&
-        !shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
-        !shared_.played.reportedPlaying_.load(std::memory_order_acquire))
-        reload = true;
-    // Not while an edit is deferred: its compile takes the device as it is
-    // then, and a latency latched now is lost when that compile fails.
-    const bool deviceReload = !control().rateDeferred_ && deviceLatencyMoved();
-    // The notifications behind `reload` are consumed: while an edit is
-    // deferred they are owed (coalesced) to its compile, which carries them
-    // (loadNow). One that failed leaves them to one reload here.
-    if (control().rateDeferred_)
-        control().reloadOwed_ |= reload;
-    else if (std::exchange(control().reloadOwed_, false))
-        reload = true;
-    if ((reload || deviceReload) && !control().rateDeferred_ && control().backend_ &&
-        control().latest_) {
-        const auto session = control().latest_;  // load() replaces latest_
-        const auto dir = control().plans_.empty() ? std::filesystem::path{}
-                                                  : control().plans_.back()->projectDir;
-        control().notificationReload_ = true;
-        const auto loaded = load(*session, dir);
-        control().notificationReload_ = false;
-        // loadNow deferred this reload itself (a playrate span ahead).
-        if (control().rateDeferred_) control().reloadOwed_ = true;
-        if (!loaded)
-            control().warnings_.push_back(
-                (reload ? "plugin notification reload: " : "device latency reload: ") +
-                loaded.error().toString());
-    }
+    const bool reload = servicePlugins();
+    if (control().backend_) reloadIfNeeded(reload);
     // The pool is pruned at the generation the plans were collected at: a
     // newer reading may let an executor's adoption since then free an
     // instance that a plan kept above still names (the next service()
@@ -284,6 +140,107 @@ void Engine::Impl::service(const BackendStatus* device) {
         plugins_.prune(*control().compiled_, live);
         control().prunePending_ = false;
     }
+}
+
+bool Engine::Impl::servicePlugins() {
+    if (!control().latest_) return false;
+    bool reload = false;
+    const std::int64_t sample = transport().sample;
+    std::set<host::Instance*> serviced;
+    const auto drainIdle = [&](host::Instance& instance, model::Id fx, std::uint64_t generation) {
+        auto idle = instance.takeIdleOutputs();
+        pluginOutputs_.dropIdle(fx, idle.dropped);
+        for (const auto& event : idle.events) {
+            PluginOutput output;
+            output.fx = fx;
+            output.planGeneration = generation;
+            output.epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
+            output.patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_relaxed);
+            output.timelineSample = sample;
+            output.event = event;
+            output.idle = true;
+            pluginOutputs_.addIdle(output);
+        }
+    };
+    for (const auto& fx : control().latest_->fx) {
+        auto* instance = plugins_.find(fx.id);
+        if (!instance) continue;
+        serviced.insert(instance);
+        const bool active = instance->active();
+        const bool restarting = plugins_.restarting(fx.id);
+        const bool cleared = plugins_.automationCleared(fx.id);
+        auto notes = plugins_.service(fx.id);
+        auto& dirty = control().dirtyStates_;
+        if (notes.stateDirty && std::find(dirty.begin(), dirty.end(), fx.id) == dirty.end())
+            dirty.push_back(fx.id);
+        // A restart waiting on processing takes the plug-in off the
+        // executors; once restarted, its (new) latency is compensated.
+        // A values rescan matters only to automation (ADR-0092): one the
+        // plug-in had cleared plays again, and an envelope's values are
+        // sent again over what the plug-in changed.
+        const bool rescan =
+            detail::rescansParamList(notes) ||
+            (notes.paramsRescan && (cleared || detail::automated(*control().latest_, fx.id)));
+        // A quarantined plug-in needs no compile: its stages already pass
+        // through compensated dry, its owner let go of it after the block
+        // (releaseQuarantined) and plugins_.service() deactivates it.
+        const bool quarantined = instance->processFault() != host::Instance::ProcessFault::None;
+        reload |= rescan || !notes.paramsClear.empty() || notes.restartError.has_value() ||
+                  (!quarantined && active != instance->active()) || notes.latencyChanged ||
+                  restarting != plugins_.restarting(fx.id);
+        drainIdle(*instance, fx.id, control().publishedGen_);
+    }
+    // Replaced instances still belong to older executor plans. Keep their
+    // callbacks/timers and idle sinks serviced until both executors retire them.
+    for (auto it = control().plans_.rbegin(); it != control().plans_.rend(); ++it)
+        for (const auto& node : (*it)->nodes)
+            detail::forEachStage(node, [&](const detail::Stage& st) {
+                if (!st.instance || !serviced.insert(st.instance).second) return;
+                st.instance->serviceMainThread();
+                st.instance->takeNotifications();
+                drainIdle(*st.instance, st.fx, (*it)->generation);
+            });
+    // A failed compilation may retire an instance before it appears in a
+    // plan. Its subscriptions remain live until pruning is safe.
+    for (auto* instance : plugins_.instances())
+        if (serviced.insert(instance).second) {
+            instance->serviceMainThread();
+            instance->takeNotifications();
+            instance->takeIdleOutputs();
+        }
+    return reload;
+}
+
+void Engine::Impl::reloadIfNeeded(bool reload) {
+    // A strip kept live while playing (load()) leaves once the transport stops.
+    if (!control().plans_.empty() && control().plans_.back()->heldLive &&
+        !shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
+        !shared_.played.reportedPlaying_.load(std::memory_order_acquire))
+        reload = true;
+    // The notifications behind `reload` are consumed: while an edit is
+    // deferred they are owed (coalesced) to its compile, which carries them
+    // (loadNow). One that failed leaves them to one reload here. A device
+    // latency is not looked at meanwhile: its compile takes the device as it is
+    // then, and one latched now is lost when that compile fails.
+    if (control().rateDeferred_) {
+        control().reloadOwed_ |= reload;
+        return;
+    }
+    const bool deviceReload = deviceLatencyMoved();
+    reload |= std::exchange(control().reloadOwed_, false);
+    if ((!reload && !deviceReload) || !control().latest_) return;
+    const auto session = control().latest_;  // load() replaces latest_
+    const auto dir =
+        control().plans_.empty() ? std::filesystem::path{} : control().plans_.back()->projectDir;
+    control().notificationReload_ = true;
+    const auto loaded = load(*session, dir);
+    control().notificationReload_ = false;
+    // loadNow deferred this reload itself (a playrate span ahead).
+    if (control().rateDeferred_) control().reloadOwed_ = true;
+    if (!loaded)
+        control().warnings_.push_back(
+            (reload ? "plugin notification reload: " : "device latency reload: ") +
+            loaded.error().toString());
 }
 
 }  // namespace supple::engine

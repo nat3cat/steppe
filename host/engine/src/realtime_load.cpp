@@ -71,14 +71,7 @@ Status Engine::Impl::loadNow(const model::Session& session,
         return {};
     }
     const auto controlEpoch = shared_.xport.epoch_.load(std::memory_order_acquire);
-    const auto lead = start_.options_.anticipative
-                          ? start_.aheadFrames_
-                          : static_cast<std::int64_t>(start_.config_.sampleRate *
-                                                      start_.options_.renderAheadMs / 1000.);
-    if (!control().rateSeekTarget_ && shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
-        shared_.rate.rateSafeEpoch_.load(std::memory_order_acquire) == controlEpoch &&
-        playedStream(controlEpoch) + lead <
-            shared_.rate.rateSafeStream_.load(std::memory_order_acquire)) {
+    if (!control().rateSeekTarget_ && rateBusy()) {
         if (!control().rateDeferredFrom_) {
             control().rateDeferredFrom_ = control().latest_;  // what keeps playing meanwhile
             control().rateDeferredScalarPending_ = control().scalarPending_;
@@ -87,7 +80,7 @@ Status Engine::Impl::loadNow(const model::Session& session,
         control().rateDeferredDir_ = projectDir;
         control().rateDeferred_ = true;
         shared_.rate.rateDeferredWake_.store(true);
-        if (playedStream(controlEpoch) + lead >= shared_.rate.rateSafeStream_.load()) notifyMain();
+        if (!rateBusy()) notifyMain();  // played past it meanwhile
         return {};
     }
     control().rateDeferred_ = false;

@@ -451,12 +451,14 @@ TEST_CASE("the engine follows JACK's period and latencies while it runs" *
     engine.stop();
     CHECK(engine.processErrors() == 0);
 
+    // The same device for the next engine: its timing from scratch.
     fake.reset(256);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
-    CHECK(EngineTestAccess::aheadFrames(engine) == 512);
-    CHECK(EngineTestAccess::syncLatencies(engine) == Latencies{512, 0});
-    CHECK_FALSE(warned());
-    engine.stop();
+    Engine next(pool, media, {.renderBlock = 256, .renderAheadMs = 5, .workers = 0});
+    REQUIRE(next.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    CHECK(EngineTestAccess::aheadFrames(next) == 512);
+    CHECK(EngineTestAccess::syncLatencies(next) == Latencies{512, 0});
+    CHECK(next.warnings().empty());
+    next.stop();
     fake.reset();
 }
 

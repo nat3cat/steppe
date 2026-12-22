@@ -148,4 +148,12 @@ Status Engine::Impl::setSync(const SyncConfig& config) {
     return {};
 }
 
+void Engine::Impl::reclaimSync() {
+    const auto* adopted = shared_.sync.syncAdopted_.load(std::memory_order_acquire);
+    auto& runtimes = control().syncRuntimes_;
+    const auto at = std::find_if(runtimes.begin(), runtimes.end(),
+                                 [&](const auto& rt) { return rt.get() == adopted; });
+    if (at != runtimes.end()) runtimes.erase(runtimes.begin(), at);
+}
+
 }  // namespace supple::engine

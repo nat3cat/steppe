@@ -372,4 +372,61 @@ Status Engine::Impl::prepareRatePlan(detail::Plan& p) {
     return result;
 }
 
+void Engine::Impl::retryScalarRate() {
+    if (!control().latest_) return;
+    bool late = false;
+    for (const auto& p : control().plans_)
+        if (p->rateEnabled)
+            for (const auto& timeline : p->timelines)
+                late |= timeline->scalarLate.exchange(false, std::memory_order_acq_rel);
+    if (late) seekToRecover();
+    if (control().scalarPending_) {
+        const auto session = control().latest_;
+        const auto dir = control().rateDeferredDir_;
+        tryLiveEdit(*session, dir);
+    }
+}
+
+void Engine::Impl::recoverRate() {
+    const auto reseek = shared_.rate.rateReseekGeneration_.load(std::memory_order_acquire);
+    if (reseek == 0 || reseek == control().rateReseekServiced_) return;
+    control().rateReseekServiced_ = reseek;
+    const auto* requested = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
+    // A newer prepared locate supersedes the failed queue entry. Ordinary
+    // edits remain ordered behind it, so recover with the latest model.
+    if (control().latest_ && requested &&
+        (requested->generation == reseek || requested->rateSeekSequence == 0))
+        seekToRecover();
+}
+
+void Engine::Impl::seekToRecover() {
+    if (const auto ready = prepareSeek(transport().seconds); !ready)
+        control().warnings_.push_back("playrate recovery: " + ready.error().toString());
+}
+
+std::int64_t Engine::Impl::rateLead() const {
+    return start_.options_.anticipative
+               ? start_.aheadFrames_
+               : static_cast<std::int64_t>(start_.config_.sampleRate *
+                                           start_.options_.renderAheadMs / 1000.);
+}
+
+bool Engine::Impl::rateBusy() const {
+    const auto epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
+    return shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
+           shared_.rate.rateSafeEpoch_.load(std::memory_order_acquire) == epoch &&
+           playedStream(epoch) + rateLead() <
+               shared_.rate.rateSafeStream_.load(std::memory_order_acquire);
+}
+
+void Engine::Impl::compileDeferredEdit() {
+    if (!control().rateDeferred_ || !control().latest_ || rateBusy()) return;
+    const auto session = control().latest_;  // load() replaces latest_
+    const auto dir = control().rateDeferredDir_;
+    control().rateDeferred_ = false;
+    if (const auto loaded = load(*session, dir); !loaded)
+        control().warnings_.push_back("deferred playrate edit: " + loaded.error().toString() +
+                                      "; it never played: the engine plays the session before it");
+}
+
 }  // namespace supple::engine

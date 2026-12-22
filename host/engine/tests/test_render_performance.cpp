@@ -771,31 +771,22 @@ TEST_CASE("a rate handoff the callback skips leaves each class move acked once")
     }
 }
 
-TEST_CASE("an engine stop and start forget the handoff the callback skipped") {
-    // classBase_ points into plans_, which stop() frees; a restarted engine
-    // must not judge its first handoff against it.
-    Project p;
-    twoTracks(p);
+TEST_CASE("an engine starts once") {
     InstancePool pool = makePool();
     MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     Engine engine(pool, media, EngineOptions{.workers = 0});
-    for (int run = 0; run < 2; ++run) {
-        INFO("run " << run);
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
-        CHECK(EngineTestAccess::classBase(engine) == nullptr);
-        REQUIRE(engine.load(p.app->head(), p.app->projectDir()));
-        while (!engine.awaitPlan()) {
-        }
-        backend.run(4);
-        // As a skip leaves it: the latest plan, never adopted.
-        EngineTestAccess::skipped(engine);
-        REQUIRE(EngineTestAccess::classBase(engine) != nullptr);
-        engine.stop();
-        CHECK(EngineTestAccess::classBase(engine) == nullptr);
-        if (run == 0)  // stale, before the restart
-            EngineTestAccess::skipped(engine, reinterpret_cast<detail::Plan*>(&media));
-    }
+    const BackendConfig config{.sampleRate = 48000, .blockSize = kBlock};
+    REQUIRE(engine.start(backend, config));
+    REQUIRE_FALSE(engine.start(backend, config));
+    CHECK(engine.start(backend, config).error().code == "engine.running");
+    engine.stop();
+    REQUIRE_FALSE(engine.start(backend, config));
+    CHECK(engine.start(backend, config).error().code == "engine.stopped");
+    CHECK_FALSE(engine.running());
+    Engine next(pool, media, EngineOptions{.workers = 0});
+    REQUIRE(next.start(backend, config));
+    next.stop();
 }
 
 TEST_CASE("a launch ack lost just before the capture ends still marks it") {

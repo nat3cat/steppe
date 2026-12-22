@@ -262,12 +262,6 @@ struct EngineTestAccess {
     static std::int64_t played(const Engine& e) {
         return e.playedStream(e.impl_->shared_.xport.epoch_.load());
     }
-    // The handoff the callback last skipped (round 180 F2), and one set as
-    // a skip leaves it: the latest plan by default (between manual cycles).
-    static const detail::Plan* classBase(const Engine& e) { return e.impl_->callback_.classBase_; }
-    static void skipped(Engine& e, detail::Plan* plan = nullptr) {
-        e.impl_->callback_.classBase_ = plan ? plan : e.impl_->shared_.handoff.latestPlan_.load();
-    }
     // The renderer waits for the callback to free room (a ring or its lead).
     static bool rendererWaitsForRoom(const Engine& e) {
         return e.impl_->shared_.rendered.rendererWakeAt_.load() != INT64_MAX;

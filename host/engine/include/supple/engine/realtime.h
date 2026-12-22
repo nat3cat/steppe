@@ -143,7 +143,8 @@ class Engine {
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
 
-    // Starts the backend with the engine's callback.
+    // Starts the backend with the engine's callback. Once: after stop() or a
+    // refused start, a new engine is needed.
     Status start(Backend& backend, const BackendConfig& config);
     // Stops processing on every instance (on the audio thread), then the backend.
     void stop();
