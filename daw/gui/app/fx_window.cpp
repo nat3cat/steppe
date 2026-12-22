@@ -709,10 +709,10 @@ Status FxWindow::openTake(model::Id take) {
     return {};
 }
 
-Status FxWindow::openFor(const UiState& ui, const json::Value& prompt) {
+Status FxWindow::openFor(const views::Selection& selection, const json::Value& prompt) {
     std::string text;
     if (prompt.isString()) text = prompt.asString();
-    if (text.empty() && !ui.selectedTracks.empty()) text = ui.selectedTracks.front();
+    if (text.empty() && !selection.tracks().empty()) return open(selection.tracks().front());
     if (text.empty())
         return Error("gui.track", "no track given and nothing is selected", "/track",
                      "select a track, or give a track id like tr_1");
@@ -725,7 +725,7 @@ Status FxWindow::openFor(const UiState& ui, const json::Value& prompt) {
 // The plugin browser on its own: what it adds goes last in the chain of the
 // track given (a strip's "+"), else of every selected track; a chain window
 // open on one of them shows it.
-Status FxWindow::openToAdd(const UiState& ui, const json::Value& prompt) {
+Status FxWindow::openToAdd(const views::Selection& selection, const json::Value& prompt) {
     std::string text;
     if (prompt.isString()) text = prompt.asString();
     if (const json::Value* t = prompt.isObject() ? prompt.find("track") : nullptr;
@@ -739,9 +739,7 @@ Status FxWindow::openToAdd(const UiState& ui, const json::Value& prompt) {
             return Error("gui.track", "no track " + text, "/track", "give a track id like tr_1");
         tracks.push_back(*id);
     } else {
-        for (const std::string& selected : ui.selectedTracks)
-            if (const auto id = model::Id::parse(selected); id && s.tracks.find(*id))
-                tracks.push_back(*id);
+        tracks = selection.tracksIn(s);
         if (tracks.empty())
             return Error("gui.track", "nothing is selected", "/track", "select a track first");
     }
@@ -754,12 +752,12 @@ Status FxWindow::openToAdd(const UiState& ui, const json::Value& prompt) {
 }
 
 std::unique_ptr<ui::Node> FxWindow::buildSideBrowser(
-    const UiState& ui,
+    const views::Selection& selection,
     std::function<void(const std::string&, const std::string&, ui::DragPhase, ui::Point)> drag) {
     sideBrowser_->onDrag = std::move(drag);
     return sideBrowser_->buildEmbedded(
-        "side.browser.plugins", [this, &ui](const std::string& plugin) {
-            const auto added = addToSelection(ui, plugin);
+        "side.browser.plugins", [this, &selection](const std::string& plugin) {
+            const auto added = addToSelection(selection, plugin);
             std::string status;
             if (!added)
                 status = added.error().code == "gui.track" ? std::string("Select a track first")
@@ -772,13 +770,9 @@ std::unique_ptr<ui::Node> FxWindow::buildSideBrowser(
         });
 }
 
-Result<std::vector<model::Id>> FxWindow::addToSelection(const UiState& ui,
+Result<std::vector<model::Id>> FxWindow::addToSelection(const views::Selection& selection,
                                                         const std::string& pluginId) {
-    const model::Session& s = app_.head();
-    std::vector<model::Id> tracks;
-    for (const std::string& selected : ui.selectedTracks)
-        if (const auto id = model::Id::parse(selected); id && s.tracks.find(*id))
-            tracks.push_back(*id);
+    const std::vector<model::Id> tracks = selection.tracksIn(app_.head());
     if (tracks.empty())
         return Error("gui.track", "nothing is selected", "/track", "select a track first");
     if (auto added = addFxTo(tracks, pluginId); !added) return added.error();

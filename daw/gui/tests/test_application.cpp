@@ -17,6 +17,8 @@
 #include "supple/json/write.h"
 
 using namespace supple;
+using gui::test::ids;
+using gui::test::texts;
 using gui::test::WholeApp;
 
 namespace {
@@ -103,16 +105,16 @@ TEST_CASE("a project's UI file brings back its selection, panels and screensets"
     addItem(a);
     const auto project = a.scratch.path / "song" / "song.json";
     a.exec("project.save", json::writeCompact(json::Value::object({{"path", project.string()}})));
-    a->uiState.selectedTracks = {"tr_1"};
-    a->uiState.selectedItems = {"it_1"};
+    a->selection.selectTracks(ids({"tr_1"}));
+    a->selection.selectItems(ids({"it_1"}));
     a->mixer.setVisible(true);
     a->side.show("history");
     REQUIRE(a->actions.tryRun("ui.screenset.save", json::Value::object({{"name", "Mix"}})));
     REQUIRE(a->state.flush(project));
     a.restart(project);
     REQUIRE(a);
-    CHECK(a->uiState.selectedTracks == std::vector<std::string>{"tr_1"});
-    CHECK(a->uiState.selectedItems == std::vector<std::string>{"it_1"});
+    CHECK(texts(a->selection.tracks()) == std::vector<std::string>{"tr_1"});
+    CHECK(texts(a->selection.items()) == std::vector<std::string>{"it_1"});
     CHECK(a->mixer.visible());
     CHECK(a->side.showing("history"));
     a->mixer.setVisible(false);
@@ -184,7 +186,7 @@ TEST_CASE("a new MIDI item goes on the selected channel, over the loop when it i
     CHECK(refused.message == "add a channel first");
     a.exec("track.add", R"({"name":"A"})");
     a.exec("track.add", R"({"name":"B"})");
-    a->uiState.selectedTracks = {"tr_2"};
+    a->selection.selectTracks(ids({"tr_2"}));
     a.exec("transport.loop", R"({"start_seconds":4,"end_seconds":8,"enabled":true})");
     REQUIRE(a->actions.tryRun("ui.midi.new"));
     a.frame();

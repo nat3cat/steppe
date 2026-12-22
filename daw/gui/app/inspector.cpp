@@ -335,24 +335,24 @@ std::string fileText(const model::MediaSource& media) {
 
 template <class T>
 std::vector<std::pair<model::Id, const T*>> held(const model::IdMap<T>& table,
-                                                 const std::vector<std::string>& ids) {
+                                                 const std::vector<model::Id>& ids) {
     std::vector<std::pair<model::Id, const T*>> out;
-    for (const std::string& text : ids)
-        if (const auto id = model::Id::parse(text))
-            if (const T* value = table.find(*id)) out.emplace_back(*id, value);
+    for (model::Id id : ids)
+        if (const T* value = table.find(id)) out.emplace_back(id, value);
     return out;
 }
 
 }  // namespace
 
-InspectorSubject inspectorSubject(const model::Session& s, const UiState& selection,
+InspectorSubject inspectorSubject(const model::Session& s, const views::Selection& selection,
                                   const ui::Theme& theme) {
     InspectorSubject out;
-    const auto tracks = held(s.tracks, selection.selectedTracks);
-    const auto items = held(s.items, selection.selectedItems);
+    using Focus = views::Selection::Focus;
+    const auto tracks = held(s.tracks, selection.tracks());
+    const auto items = held(s.items, selection.items());
     std::vector<std::pair<model::Id, const model::Clip*>> clips;
-    if (selection.clipsFocused) clips = held(s.clips, selection.selectedClips);
-    const bool showTracks = !tracks.empty() && (selection.tracksFocused || items.empty());
+    if (selection.focusOn(Focus::Clips)) clips = held(s.clips, selection.clips());
+    const bool showTracks = !tracks.empty() && (selection.focusOn(Focus::Tracks) || items.empty());
     if (clips.size() == 1) {
         const auto& [id, clip] = clips.front();
         out.kind = InspectorSubject::Kind::Clip;
@@ -469,7 +469,7 @@ Result<double> inspectorParseNumber(std::string_view text, std::string_view unit
 Inspector::Inspector(ui::Root& root, AppActions& actions)
     : root_(root),
       app_(actions.app()),
-      selection_(actions.ui()),
+      selection_(actions.selection()),
       actions_(actions),
       commands_(actions.commands()) {}
 
@@ -1360,9 +1360,7 @@ void Inspector::commit(const std::string& key, const std::string& text) {
 void Inspector::sync() {
     if (!visible_ || !panel_) return;
     if (app_.head().version == version_ && app_.projectGeneration() == generation_ &&
-        selection_.selectedTracks == tracks_ && selection_.selectedItems == items_ &&
-        selection_.tracksFocused == tracksFocused_ && selection_.selectedClips == clips_ &&
-        selection_.clipsFocused == clipsFocused_ && design_ == root_.theme().design())
+        selection_.revision() == selected_ && design_ == root_.theme().design())
         return;
     using Kind = InspectorSubject::Kind;
     InspectorSubject subject = inspectorSubject(app_.head(), selection_, root_.theme());
@@ -1377,11 +1375,7 @@ void Inspector::sync() {
     }
     version_ = app_.head().version;
     generation_ = app_.projectGeneration();
-    tracks_ = selection_.selectedTracks;
-    items_ = selection_.selectedItems;
-    tracksFocused_ = selection_.tracksFocused;
-    clips_ = selection_.selectedClips;
-    clipsFocused_ = selection_.clipsFocused;
+    selected_ = selection_.revision();
     if (title_->text() != subject.title) title_->setText(subject.title);
     if (detail_->text() != subject.detail) detail_->setText(subject.detail);
     detail_->visible = !subject.detail.empty();

@@ -215,9 +215,14 @@ std::string effectsText(int count) {
 
 }  // namespace
 
-SideBrowser::SideBrowser(ui::Root& root, UiCommands& commands, const UiState& ui, FxWindow& fx,
-                         PluginDrag& drag)
-    : root_(root), commands_(commands), app_(commands.app()), ui_(ui), fx_(fx), drag_(drag) {}
+SideBrowser::SideBrowser(ui::Root& root, UiCommands& commands, const views::Selection& selection,
+                         FxWindow& fx, PluginDrag& drag)
+    : root_(root),
+      commands_(commands),
+      app_(commands.app()),
+      selection_(selection),
+      fx_(fx),
+      drag_(drag) {}
 
 std::unique_ptr<ui::Node> SideBrowser::build() {
     auto page = std::make_unique<BrowserPane>();
@@ -237,8 +242,8 @@ std::unique_ptr<ui::Node> SideBrowser::build() {
                                           : added.error().message);
     };
     auto plugins = fx_.buildSideBrowser(
-        ui_, [this](const std::string& plugin, const std::string& name, ui::DragPhase phase,
-                    ui::Point at) { drag_.drag(plugin, name, phase, at); });
+        selection_, [this](const std::string& plugin, const std::string& name, ui::DragPhase phase,
+                           ui::Point at) { drag_.drag(plugin, name, phase, at); });
     pluginsPage_ = plugins.get();
     page->add(std::move(plugins));
     auto chains = buildChains();
@@ -976,11 +981,7 @@ Status SideBrowser::loadChain(const Chain& chain, const std::vector<model::Id>& 
 void SideBrowser::addChain(std::size_t row) {
     if (row >= shown_.size()) return;
     const Chain chain = chains_[shown_[row]];
-    const model::Session& s = app_.head();
-    std::vector<model::Id> tracks;
-    for (const std::string& selected : ui_.selectedTracks)
-        if (const auto id = model::Id::parse(selected); id && s.tracks.find(*id))
-            tracks.push_back(*id);
+    const std::vector<model::Id> tracks = selection_.tracksIn(app_.head());
     if (tracks.empty()) {
         setChainStatus("Select a track first");
         return;

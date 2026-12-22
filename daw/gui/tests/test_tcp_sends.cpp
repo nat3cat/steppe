@@ -20,6 +20,8 @@
 #include "supple/ui/widgets.h"
 
 using namespace supple;
+using gui::test::ids;
+using gui::test::texts;
 
 namespace {
 const cmd::Origin kSendUi{cmd::Origin::Type::Ui, "gui", {}};
@@ -27,7 +29,7 @@ using Pointer = ui::PointerEvent::Type;
 
 struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    gui::UiState state;
+    views::Selection selection;
     gui::MeterFeed meters;
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<peaks::PeakService> peaks;
@@ -47,10 +49,11 @@ struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         startEngine(std::move(options), gui::test::Attach::Yes);
         a = add(busses ? "buss" : "channel", "A");
         b = add("buss", "B");
-        actions = std::make_unique<gui::AppActions>(registry, *commands, state, dir / "keys.json");
+        actions =
+            std::make_unique<gui::AppActions>(registry, *commands, selection, dir / "keys.json");
         peaks = std::make_unique<peaks::PeakService>(dir / "cache", [](std::function<void()>) {});
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
-        shell = std::make_unique<gui::Shell>(*commands, state, "", *peaks, meters);
+        shell = std::make_unique<gui::Shell>(*commands, selection, "", *peaks, meters);
         notices.onError = [this](const std::string& error) { errors.push_back(error); };
         shell->onRouting = [this](model::Id track, const ui::Rect& anchor) {
             opened.emplace_back(track, anchor);
@@ -346,30 +349,30 @@ TEST_CASE("shell selection sync replaces equal-sized selections and drops delete
         return *id;
     };
     const auto a = add(), b = add();
-    f.state.selectedItems = {a.str()};
+    f.selection.selectItems(ids({a.str()}));
     f.sync();
     CHECK(f.view().gestures().selection() == std::vector<model::Id>{a});
-    f.state.selectedItems = {b.str()};
+    f.selection.selectItems(ids({b.str()}));
     f.sync();
     CHECK(f.view().gestures().selection() == std::vector<model::Id>{b});
     auto args = json::Value::object({{"item", b.str()}});
     f.exec("item.remove", std::move(args));
     f.sync();
     CHECK(f.view().gestures().selection().empty());
-    CHECK(f.state.selectedItems.empty());
+    CHECK(f.selection.items().empty());
     f.exec("history.undo", json::Value::object());
     f.sync();
     REQUIRE(f.app->head().items.find(b));
-    CHECK(f.state.selectedItems.empty());
-    f.state.selectedTracks = {f.b.str()};
+    CHECK(f.selection.items().empty());
+    f.selection.selectTracks(ids({f.b.str()}));
     args = json::Value::object();
     args["track"] = f.b.str();
     f.exec("track.remove", std::move(args));
     f.sync();
-    CHECK(f.state.selectedTracks.empty());
+    CHECK(f.selection.tracks().empty());
     f.exec("history.undo", json::Value::object());
     f.sync();
-    CHECK(f.state.selectedTracks.empty());
+    CHECK(f.selection.tracks().empty());
 }
 
 TEST_CASE("TCP rows refresh strip type and depth while keeping the same identity") {
@@ -418,10 +421,10 @@ TEST_CASE("TCP: a selection survives a right-click; Delete removes all of it in 
     };
     press(f.a, 1, 0);
     press(c, 1, ui::kCtrl);
-    CHECK(f.state.selectedTracks == std::vector<std::string>{f.a.str(), c.str()});
+    CHECK(texts(f.selection.tracks()) == std::vector<std::string>{f.a.str(), c.str()});
     // A right-click on one of them keeps both; its menu deletes both, one step.
     press(c, 3, 0);
-    CHECK(f.state.selectedTracks == std::vector<std::string>{f.a.str(), c.str()});
+    CHECK(texts(f.selection.tracks()) == std::vector<std::string>{f.a.str(), c.str()});
     const std::string menu = "track.menu." + c.str();
     ui::Node* m = f.root->find(menu);
     REQUIRE(m);
@@ -436,7 +439,7 @@ TEST_CASE("TCP: a selection survives a right-click; Delete removes all of it in 
     CHECK_FALSE(f.app->head().tracks.find(c));
     CHECK(f.app->head().tracks.find(f.b));
     CHECK(f.history() == before + 1);
-    CHECK(f.state.selectedTracks.empty());
+    CHECK(f.selection.tracks().empty());
     f.exec("history.undo");
     f.sync();
     CHECK(f.app->head().tracks.find(f.a));
@@ -445,12 +448,12 @@ TEST_CASE("TCP: a selection survives a right-click; Delete removes all of it in 
     press(f.a, 1, 0);
     press(c, 1, ui::kCtrl);
     press(f.b, 3, 0);
-    CHECK(f.state.selectedTracks == std::vector<std::string>{f.b.str()});
+    CHECK(texts(f.selection.tracks()) == std::vector<std::string>{f.b.str()});
     f.root->closePopup();
     // The Delete key removes the selected tracks (tracks were selected last).
     press(f.a, 1, 0);
     press(c, 1, ui::kShift);  // the range includes the intervening buss
-    CHECK(f.state.selectedTracks == std::vector<std::string>{f.a.str(), f.b.str(), c.str()});
+    CHECK(texts(f.selection.tracks()) == std::vector<std::string>{f.a.str(), f.b.str(), c.str()});
     const auto keyed = f.history();
     f.root->key(SDLK_DELETE);
     f.sync();
@@ -497,7 +500,7 @@ TEST_CASE("TCP: the right-click menu renames, colours and deletes a track (one u
     };
     // Color… opens the swatches; teal is the fifth. A selected track's
     // colour goes to the whole selection.
-    f.state.selectedTracks = {f.a.str(), f.b.str()};
+    f.selection.selectTracks(ids({f.a.str(), f.b.str()}));
     rightClick();
     REQUIRE(f.root->find(menu));
     auto before = f.history();
@@ -507,7 +510,7 @@ TEST_CASE("TCP: the right-click menu renames, colours and deletes a track (one u
     CHECK(f.app->head().tracks.find(f.a)->color == "teal");
     CHECK(f.app->head().tracks.find(f.b)->color == "teal");
     CHECK(f.history() == before + 1);
-    f.state.selectedTracks = {f.a.str()};
+    f.selection.selectTracks(ids({f.a.str()}));
     // Rename edits the name in place.
     rightClick();
     pickTrack("Rename");
@@ -681,7 +684,7 @@ TEST_CASE("the Delete key removes the selected items") {
     args["notation"] = "voice a; 1: C4:w";
     const auto item = f.exec("item.add", std::move(args));
     const std::string id = item.find("item")->asString();
-    f.state.selectedItems = {id};
+    f.selection.selectItems(ids({id}));
     f.sync();
     f.root->key(SDLK_DELETE);
     f.sync();
@@ -746,8 +749,7 @@ TEST_CASE("TCP: folding a nested buss hides descendants and clears hidden select
     const auto inner = f.add("buss", "Inner");
     f.exec("track.move", json::Value::object({{"track", inner.str()}, {"parent", f.b.str()}}));
     f.exec("track.move", json::Value::object({{"track", f.a.str()}, {"parent", inner.str()}}));
-    f.state.selectedTracks = {f.a.str()};
-    f.state.trackAnchor = f.a.str();
+    f.selection.selectTracks(ids({f.a.str()}));
     f.sync();
     auto fold = [&](model::Id id) {
         auto* button = f.view().tcpPanel().controlNode(id, "fold");
@@ -762,8 +764,7 @@ TEST_CASE("TCP: folding a nested buss hides descendants and clears hidden select
     const auto before = f.history();
     fold(inner);
     CHECK(f.history() == before + 1);
-    CHECK(f.state.selectedTracks.empty());
-    CHECK_FALSE(f.state.trackAnchor);
+    CHECK(f.selection.tracks().empty());
     CHECK(trackRows(f) == std::vector<model::Id>{f.b, inner});
     fold(f.b);
     CHECK(trackRows(f) == std::vector<model::Id>{f.b});
@@ -831,12 +832,12 @@ TEST_CASE("TCP: dragging one of several selected tracks moves them all, one undo
     const model::Id d = f.add("channel", "D");
     f.sync();
     REQUIRE(trackRows(f) == std::vector<model::Id>{f.a, f.b, c, d});
-    f.state.selectedTracks = {f.a.str(), c.str()};
+    f.selection.selectTracks(ids({f.a.str(), c.str()}));
     f.sync();
     const auto before = f.history();
     // The press keeps the selection; the drop puts both after D, in order.
     f.pointer(Pointer::Down, emptyPartOf(f, f.a));
-    CHECK(f.state.selectedTracks == std::vector<std::string>{f.a.str(), c.str()});
+    CHECK(texts(f.selection.tracks()) == std::vector<std::string>{f.a.str(), c.str()});
     f.pointer(Pointer::Move, below(f, d));
     f.pointer(Pointer::Up, below(f, d));
     f.sync();
@@ -846,7 +847,7 @@ TEST_CASE("TCP: dragging one of several selected tracks moves them all, one undo
     f.pointer(Pointer::Down, emptyPartOf(f, c));
     f.pointer(Pointer::Up, emptyPartOf(f, c));
     f.sync();
-    CHECK(f.state.selectedTracks == std::vector<std::string>{c.str()});
+    CHECK(texts(f.selection.tracks()) == std::vector<std::string>{c.str()});
     CHECK(f.errors.empty());
 }
 
@@ -893,7 +894,7 @@ TEST_CASE("TCP: a selected row's controls act on every selected track; Space sta
     SendsFixture f;
     const model::Id c = f.add("channel", "C");
     const model::Id d = f.add("channel", "D");
-    f.state.selectedTracks = {f.a.str(), f.b.str(), c.str()};
+    f.selection.selectTracks(ids({f.a.str(), f.b.str(), c.str()}));
     f.sync();
     auto* mute = f.view().tcpPanel().controlNode(f.a, "mute");
     REQUIRE(mute);

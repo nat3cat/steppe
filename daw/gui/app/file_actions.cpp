@@ -102,12 +102,10 @@ std::string templateCommand(FileActions::Template kind) {
 }
 
 // The track a track template is saved from: the first selected one but a master.
-std::optional<model::Id> templateTrack(const model::Session& s, const UiState& ui) {
-    for (const std::string& text : ui.selectedTracks) {
-        const auto id = model::Id::parse(text);
-        const model::Track* t = id ? s.tracks.find(*id) : nullptr;
-        if (t && t->type != model::StripType::Master) return id;
-    }
+std::optional<model::Id> templateTrack(const model::Session& s, const views::Selection& selection) {
+    for (model::Id id : selection.tracks())
+        if (const model::Track* t = s.tracks.find(id); t && t->type != model::StripType::Master)
+            return id;
     return std::nullopt;
 }
 
@@ -119,7 +117,7 @@ FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dia
       actions_(actions),
       commands_(actions.commands()),
       app_(actions.app()),
-      ui_(actions.ui()),
+      selection_(actions.selection()),
       dialogs_(dialogs),
       post_(std::move(post)) {
     markSaved();
@@ -424,8 +422,7 @@ void FileActions::recoverProjectAutosave(const std::string& autosave, std::uint6
                     args["autosave_file"] = read->asString();
                 auto r = commands_.run("project.recover", std::move(args), "Recover");
                 if (!r) return false;
-                ui_.selectedTracks.clear();
-                ui_.selectedItems.clear();
+                selection_.follow(app_.projectGeneration());
                 // Not marked saved: the file on disk is still the older version.
                 std::string text =
                     "Opened the newest autosave in place of the saved file. It is not saved yet: "
@@ -462,8 +459,7 @@ void FileActions::recoverSession(const std::string& session, const std::string& 
                     auto args = json::Value::object({{"session", session}});
                     auto r = commands_.run("project.recover", std::move(args), "Recover");
                     if (!r) return false;
-                    ui_.selectedTracks.clear();
-                    ui_.selectedItems.clear();
+                    selection_.follow(app_.projectGeneration());
                     // Not marked saved: it is unsaved until the user saves it.
                     std::string text;
                     if (const json::Value* a = r->find("autosave"); a && a->isString())
@@ -586,8 +582,7 @@ void FileActions::openPath(const std::filesystem::path& path) {
             args["expect_hash"] = hash->asString();
         auto opened = commands_.run("project.open", std::move(args), "Open");
         if (opened) {
-            ui_.selectedTracks.clear();
-            ui_.selectedItems.clear();
+            selection_.follow(app_.projectGeneration());
             markSaved();
             // An offer made for the project this replaced no longer applies.
             if (root_.find("file.recover")) root_.closePopups();
@@ -708,7 +703,7 @@ void FileActions::openSaveTemplate(Template kind) {
     const std::string ids = templateIds(kind);
     std::string title = "Save project template";
     if (kind == Template::Track) {
-        const auto track = templateTrack(app_.head(), ui_);
+        const auto track = templateTrack(app_.head(), selection_);
         if (!track)
             return commands_.notices().error("Save track template: select a channel or buss first");
         title = "Save " + model::trackLabel(app_.head(), *track) + " as a track template";
@@ -738,7 +733,7 @@ void FileActions::saveTemplate(const std::string& name, Template kind) {
     auto* status = dynamic_cast<ui::Label*>(root_.find(ids + ".status"));
     json::Value args = json::Value::object();
     if (kind == Template::Track) {
-        const auto track = templateTrack(app_.head(), ui_);
+        const auto track = templateTrack(app_.head(), selection_);
         if (!track)
             return commands_.notices().error("Save track template: select a channel or buss first");
         args["track"] = track->str();
@@ -807,15 +802,15 @@ void FileActions::openTemplateList(Template kind) {
 void FileActions::loadTrackTemplate(const std::string& name) {
     auto args = json::Value::object({{"name", name}});
     if (auto added = commands_.run("track.template.load", std::move(args), "Add from template"))
-        ui_.selectedTracks = {(*added)["track"].asString()};
+        if (const auto track = model::Id::parse((*added)["track"].asString()))
+            selection_.selectTracks({*track});
 }
 
 void FileActions::loadTemplate(const std::string& name) {
     auto load = [this, name](const json::Value&) {
         auto args = json::Value::object({{"name", name}});
         if (!commands_.run("project.template.load", std::move(args), "Load template")) return false;
-        ui_.selectedTracks.clear();
-        ui_.selectedItems.clear();
+        selection_.follow(app_.projectGeneration());
         markSaved();
         return true;
     };
@@ -849,8 +844,8 @@ Status FileActions::import(const std::vector<std::filesystem::path>& files) {
     const Status imported = commands_.tryTransact("Import", [&]() -> Status {
         for (std::size_t i = 0; i < files.size(); ++i) {
             std::string track;
-            if (files.size() == 1 && !ui_.selectedTracks.empty()) {
-                track = ui_.selectedTracks.front();
+            if (files.size() == 1 && !selection_.tracks().empty()) {
+                track = selection_.tracks().front().str();
             } else {
                 auto add = json::Value::object({{"name", files[i].stem().string()}});
                 auto t = commands_.tryRun("track.add", std::move(add));

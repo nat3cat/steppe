@@ -27,6 +27,7 @@
 #include "supple/engine/app.h"
 #include "supple/model/ids.h"
 #include "supple/ui/node.h"
+#include "supple/views/selection.h"
 
 namespace supple::ui {
 class Root;
@@ -36,8 +37,6 @@ class TextField;
 }  // namespace supple::ui
 
 namespace supple::gui {
-
-struct UiState;
 
 class FxWindow {
   public:
@@ -73,24 +72,26 @@ class FxWindow {
     Status openTake(model::Id take);
     std::optional<model::Id> take() const { return take_; }
     // The `ui.fx.chain` action: a track id in `prompt`, else the selected track.
-    Status openFor(const UiState& ui, const json::Value& prompt);
+    Status openFor(const views::Selection& selection, const json::Value& prompt);
     // The plugin browser alone, adding to that track's chain, or with no
     // track given to every selected track's (ui.fx.add).
-    Status openToAdd(const UiState& ui, const json::Value& prompt);
+    Status openToAdd(const views::Selection& selection, const json::Value& prompt);
     // The side panel's Browser tab (gui.md §4.14): the plugin browser as a
     // panel's content, node ids under `side.browser`. What is chosen goes on
-    // every track selected in `ui` (which must outlive the window) as one
+    // every selected track (`selection` must outlive the window) as one
     // undo step, the browser stays, and its status line says what happened.
     // Built once.
     // `drag`, when given, hears a row dragged out of its list.
     std::unique_ptr<ui::Node> buildSideBrowser(
-        const UiState& ui, std::function<void(const std::string& plugin, const std::string& name,
-                                              ui::DragPhase, ui::Point)>
-                               drag = {});
+        const views::Selection& selection,
+        std::function<void(const std::string& plugin, const std::string& name, ui::DragPhase,
+                           ui::Point)>
+            drag = {});
     PluginBrowser& sideBrowser() { return *sideBrowser_; }
     // Adds a plugin to every selected track, as one undo step. Says which
     // tracks it went on.
-    Result<std::vector<model::Id>> addToSelection(const UiState& ui, const std::string& pluginId);
+    Result<std::vector<model::Id>> addToSelection(const views::Selection& selection,
+                                                  const std::string& pluginId);
     void close();
     bool isOpen() const { return page_ != nullptr; }
 

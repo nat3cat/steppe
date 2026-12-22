@@ -96,6 +96,7 @@ supple_add_library(gui-views SOURCES
   views/src/modulation_words.cpp
   views/src/mouse_map.cpp
   views/src/object_name.cpp
+  views/src/selection.cpp
   views/src/tcp.cpp
   views/src/track_layout.cpp
   DEPS supple::gui-ui supple::gui-peaks supple::model supple::timeline supple::core-params SDL3::SDL3)
@@ -128,6 +129,7 @@ add_library(gui-app STATIC
   app/audio_edit.cpp
   app/bench.cpp
   app/chrome.cpp
+  app/clip_clipboard.cpp
   app/clip_context_edit.cpp
   app/control_map.cpp
   app/crash_banner.cpp
@@ -281,7 +283,7 @@ if(SUPPLE_BUILD_TESTS)
   supple_add_tests(gui-service-watcher SOURCES tests/test_service_watcher.cpp LABELS gui)
   supple_add_tests(gui-peaks SOURCES tests/test_peaks.cpp LABELS gui)
   supple_add_tests(gui-music-draft SOURCES tests/test_music_draft.cpp LABELS gui)
-  supple_add_tests(gui-views SOURCES tests/test_views.cpp DEPS gui-app LABELS gui)
+  supple_add_tests(gui-views SOURCES tests/test_views.cpp tests/test_selection.cpp DEPS gui-app LABELS gui)
   target_compile_definitions(gui-views.tests PRIVATE
     SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
     SUPPLE_GUI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/golden")

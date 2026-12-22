@@ -55,6 +55,7 @@
 #include "supple/views/mouse_map.h"
 
 using namespace supple;
+using gui::test::ids;
 
 namespace {
 
@@ -67,7 +68,7 @@ const cmd::Origin kTest{cmd::Origin::Type::Ui, "test", {}};
 
 struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    gui::UiState ui;
+    views::Selection selection;
     std::unique_ptr<ui::Root> root;
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<gui::MidiEditor> editor;
@@ -85,8 +86,8 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
-        editor = std::make_unique<gui::MidiEditor>(*root, *actions, *dispatcher, *app, ui);
+            registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
+        editor = std::make_unique<gui::MidiEditor>(*root, *actions, *dispatcher, *app, selection);
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
         frame->emplace<ui::Node>("arrange").layout.height = ui::SizeRule::fraction();
@@ -1111,7 +1112,7 @@ TEST_CASE("keys act where the pointer is: Alt+C deletes notes over the editor, i
     f.frame();
     auto& s = f.editor->state();
     s.selected = {0};
-    f.ui.selectedItems = {f.item};
+    f.selection.selectItems(ids({f.item}));
     f.pointer(ui::PointerEvent::Type::Move, f.at(8, 40));  // over the editor
     f.root->key(SDLK_C, ui::kAlt);
     f.frame();
@@ -4311,8 +4312,7 @@ TEST_CASE("MIDI editor: an audio clip's key button sets its one key point") {
     const model::Id id = *model::Id::parse(clip);
     // Nothing open yet: Alt+E opens the audio clip picked in the launcher
     // (before the MIDI item it would open otherwise).
-    f.ui.selectedClips = {clip};
-    f.ui.clipsFocused = true;
+    f.selection.selectClips(ids({clip}));
     f.actions->invoke("ui.midi.toggle");
     CHECK(f.editor->state().item == clip);
     f.editor->close();

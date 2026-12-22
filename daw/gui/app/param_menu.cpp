@@ -28,7 +28,7 @@ namespace {
 void setTrack(AppActions& actions, const model::Id& track, json::Value fields) {
     json::Value args = std::move(fields);
     args["track"] = track.str();
-    const auto r = SelectionEdit(actions.commands(), actions.ui()).set(std::move(args), {});
+    const auto r = SelectionEdit(actions.commands(), actions.selection()).set(std::move(args), {});
     if (!r) actions.commands().notices().error(r.error());
 }
 

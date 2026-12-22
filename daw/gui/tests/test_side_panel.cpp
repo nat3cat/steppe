@@ -47,6 +47,7 @@
 #include "supple/views/envelope_lane.h"
 
 using namespace supple;
+using gui::test::ids;
 
 namespace {
 
@@ -57,7 +58,7 @@ const cmd::Origin kTest{cmd::Origin::Type::Test, "side-test", {}};
 struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
     std::unique_ptr<ui::Root> root;
-    gui::UiState ui;
+    views::Selection selection;
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<gui::HistoryPanel> history;
     std::unique_ptr<gui::Inspector> inspector;
@@ -75,7 +76,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
         history = std::make_unique<gui::HistoryPanel>(*root, *actions);
         inspector = std::make_unique<gui::Inspector>(*root, *actions);
         side = std::make_unique<gui::SidePanel>(*root);
@@ -325,14 +326,14 @@ TEST_CASE("inspector: it says what is selected, and follows the selection and th
     const model::Session& s = f.app->head();
     using Kind = gui::InspectorSubject::Kind;
 
-    gui::UiState sel;
+    views::Selection sel;
     gui::InspectorSubject subject = gui::inspectorSubject(s, sel, theme);
     CHECK(subject.kind == Kind::Nothing);
     CHECK(subject.title == "Nothing selected");
     CHECK(subject.detail.empty());  // no hint text in an empty panel
     CHECK_FALSE(subject.color);
 
-    sel.selectedItems = {empty};
+    sel.selectItems(ids({empty}));
     subject = gui::inspectorSubject(s, sel, theme);
     CHECK(subject.kind == Kind::Item);
     CHECK(subject.title == "Bass's item at bar 1");  // no take name and no file
@@ -340,30 +341,30 @@ TEST_CASE("inspector: it says what is selected, and follows the selection and th
     REQUIRE(subject.color);
     CHECK(ui::packRgba(*subject.color) == ui::packRgba(theme.color("track-orange")));
 
-    sel.selectedItems = {midi};
+    sel.selectItems(ids({midi}));
     CHECK(gui::inspectorSubject(s, sel, theme).detail == "MIDI item on Bass");
 
-    // Items win over the tracks selected with them, unless tracks came last.
-    sel.selectedItems = {empty, midi};
-    sel.selectedTracks = {bass};
+    // Of tracks and items, what was selected last.
+    sel.selectTracks(ids({bass}));
+    sel.selectItems(ids({empty, midi}));
     subject = gui::inspectorSubject(s, sel, theme);
     CHECK(subject.kind == Kind::Items);
     CHECK(subject.title == "2 items");
     CHECK(subject.detail == "On Bass");
     CHECK_FALSE(subject.color);
-    sel.tracksFocused = true;
+    sel.selectTracks(ids({bass}));
     subject = gui::inspectorSubject(s, sel, theme);
     CHECK(subject.kind == Kind::Track);
     CHECK(subject.title == "Bass");
     CHECK(subject.detail == "Channel");
     REQUIRE(subject.color);
 
-    sel.selectedTracks = {buss};
+    sel.selectTracks(ids({buss}));
     subject = gui::inspectorSubject(s, sel, theme);
     CHECK(subject.title == "buss_1");
     CHECK(subject.detail == "Buss");
     CHECK_FALSE(subject.color);  // a track with no colour has no swatch
-    sel.selectedTracks = {bass, buss, "tr_999", "nonsense"};
+    sel.selectTracks(ids({bass, buss, "tr_999", "nonsense"}));
     subject = gui::inspectorSubject(s, sel, theme);
     CHECK(subject.kind == Kind::Tracks);
     CHECK(subject.title == "2 tracks");  // ids the session does not hold are left out
@@ -373,8 +374,7 @@ TEST_CASE("inspector: it says what is selected, and follows the selection and th
     f.pass();
     CHECK(f.text("inspector.title") == "Nothing selected");
     CHECK_FALSE(f.inView("inspector.detail"));
-    f.ui.selectedTracks = {bass};
-    f.ui.tracksFocused = true;
+    f.selection.selectTracks(ids({bass}));
     f.pass();
     CHECK(f.text("inspector.title") == "Bass");
     CHECK(f.text("inspector.detail") == "Channel");
@@ -382,8 +382,7 @@ TEST_CASE("inspector: it says what is selected, and follows the selection and th
     f.exec("track.set", R"({"track":")" + bass + R"(","name":"Upright"})");
     f.pass();
     CHECK(f.text("inspector.title") == "Upright");
-    f.ui.selectedItems = {midi};
-    f.ui.tracksFocused = false;
+    f.selection.selectItems(ids({midi}));
     f.pass();
     CHECK(f.text("inspector.detail") == "MIDI item on Upright");
     f.exec("item.remove", R"({"item":")" + midi + R"("})");
@@ -391,7 +390,7 @@ TEST_CASE("inspector: it says what is selected, and follows the selection and th
     CHECK(f.text("inspector.title") == "Upright");  // the item is gone: its track remains
     // Hidden, it reads nothing; shown again, it is current.
     f.side->show("history");
-    f.ui.selectedTracks = {buss};
+    f.selection.selectTracks(ids({buss}));
     f.pass();
     CHECK(f.text("inspector.title") == "Upright");
     f.side->show("inspector");
@@ -416,8 +415,7 @@ TEST_CASE("inspector: a MIDI take's Follow and Bake") {
     f.actions->onNotice = [&](const std::string& n) { notices.push_back(n); };
     f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
     f.side->show("inspector");
-    f.ui.selectedItems = {item};
-    f.ui.tracksFocused = false;
+    f.selection.selectItems(ids({item}));
     f.pass();
     REQUIRE(f.inView("inspector.row.follow"));
     auto* follow = dynamic_cast<ui::Dropdown*>(f.node("inspector.follow"));
@@ -468,8 +466,7 @@ TEST_CASE("inspector: one item's Timebase, and Written in while its take has a c
                R"({"track":")" + keys + R"(","bar":1,"notation":"voice v; 1: C4:w"})")["item"]
             .asString();
     f.side->show("inspector");
-    f.ui.selectedItems = {item};
-    f.ui.tracksFocused = false;
+    f.selection.selectItems(ids({item}));
     f.pass();
     REQUIRE(f.inView("inspector.item"));
     auto* timebase = dynamic_cast<ui::Label*>(f.node("inspector.label.timebase"));
@@ -497,7 +494,7 @@ TEST_CASE("inspector: one item's Timebase, and Written in while its take has a c
         out << json::writeCompact(doc);
     }
     REQUIRE(f.app->open(path));
-    f.ui.selectedItems = {item};
+    f.selection.selectItems(ids({item}));
     f.pass();
     REQUIRE(f.inView("inspector.row.written_in"));
     auto* written = dynamic_cast<ui::Label*>(f.node("inspector.written_in"));
@@ -529,14 +526,14 @@ TEST_CASE("inspector: one item's Timebase, and Written in while its take has a c
         f.exec("item.add",
                R"({"track":")" + keys + R"(","bar":3,"notation":"voice v; 1: E4:w"})")["item"]
             .asString();
-    f.ui.selectedItems = {item, other};
+    f.selection.selectItems(ids({item, other}));
     f.pass();
     CHECK_FALSE(f.inView("inspector.row.written_in"));
     // A split's right part keeps the whole context but plays from bar 2: it
     // starts in F major and hears one change, not the one before it.
     const std::string right =
         f.exec("item.split", R"({"item":")" + item + R"(","at":4})")["right"].asString();
-    f.ui.selectedItems = {right};
+    f.selection.selectItems(ids({right}));
     f.pass();
     REQUIRE(f.inView("inspector.row.written_in"));
     written = dynamic_cast<ui::Label*>(f.node("inspector.written_in"));
@@ -556,8 +553,7 @@ TEST_CASE("inspector: a track's Modulation row leads to each source, 'N routes' 
                             return {};
                         });
     f.side->show("inspector");
-    f.ui.selectedTracks = {bass};
-    f.ui.tracksFocused = true;
+    f.selection.selectTracks(ids({bass}));
     f.pass();
     REQUIRE(f.inView("inspector.track"));
     CHECK_FALSE(f.inView("inspector.row.track.modulation"));  // nothing modulated: no row
@@ -608,7 +604,7 @@ TEST_CASE("inspector: a track's Modulation row leads to each source, 'N routes' 
     f.root->closePopups();
     // Two tracks selected: no row (it is one track's).
     const std::string keys = f.exec("track.add", R"({"name":"Keys"})")["track"].asString();
-    f.ui.selectedTracks = {bass, keys};
+    f.selection.selectTracks(ids({bass, keys}));
     f.pass();
     CHECK_FALSE(f.inView("inspector.row.track.modulation"));
 }
@@ -633,8 +629,7 @@ TEST_CASE("inspector: a track's Modulation row lists its input chain's routes") 
         return;
     }
     f.side->show("inspector");
-    f.ui.selectedTracks = {bass};
-    f.ui.tracksFocused = true;
+    f.selection.selectTracks(ids({bass}));
     f.pass();
     CHECK_FALSE(f.inView("inspector.row.track.modulation"));
     const std::string route = f.exec("modulate", R"({"target":{"fx":")" + fx + R"(","param":")" +
@@ -700,7 +695,7 @@ TEST_CASE("inspector: one item's fields each run item.set, one undo step each") 
     f.side->show("inspector");
     f.pass();
     CHECK_FALSE(f.inView("inspector.item"));  // nothing selected: no fields
-    f.ui.selectedItems = {it};
+    f.selection.selectItems(ids({it}));
     f.pass();
     REQUIRE(f.inView("inspector.item"));
     CHECK(f.field("inspector.start").text() == "2.1.000");
@@ -799,7 +794,7 @@ TEST_CASE("inspector: one item's fields each run item.set, one undo step each") 
         f.exec("item.add", R"({"track":")" + track + R"(","position":40,"length":2})")["item"]
             .asString();
     f.type("inspector.gain_db", "-30", 0);
-    f.ui.selectedItems = {empty};
+    f.selection.selectItems(ids({empty}));
     f.pass();
     CHECK(f.field("inspector.gain_db").text() == "0.0 dB");
     CHECK(f.item(it).gainDb == -30);
@@ -850,7 +845,7 @@ TEST_CASE("inspector: a comp piece's crossfade, length and shape, for every seam
     std::vector<std::string> pieces;
     for (const auto& p : comp["pieces"].asArray()) pieces.push_back(p.find("item")->asString());
     f.side->show("inspector");
-    f.ui.selectedItems = {pieces[1]};
+    f.selection.selectItems(ids({pieces[1]}));
     f.pass();
     REQUIRE(f.inView("inspector.crossfade"));
     CHECK(f.field("inspector.crossfade").text() == "0.010 s");
@@ -886,18 +881,19 @@ TEST_CASE("inspector: a comp piece's crossfade, length and shape, for every seam
     CHECK(f.item(pieces[2]).fadeIn.shape == model::FadeShape::Linear);
     CHECK(f.item(pieces[1]).fadeIn.length == doctest::Approx(0.05).epsilon(0.01));
     // The first piece keeps its own fade-in; the last, its fade-out.
-    f.ui.selectedItems = {pieces[0]};
+    f.selection.selectItems(ids({pieces[0]}));
     f.pass();
     CHECK(f.inView("inspector.fade_in"));
     CHECK_FALSE(f.inView("inspector.fade_out"));
-    f.ui.selectedItems = {pieces[2]};
+    f.selection.selectItems(ids({pieces[2]}));
     f.pass();
     CHECK_FALSE(f.inView("inspector.fade_in"));
     CHECK(f.inView("inspector.fade_out"));
     // An item that is no comp has no Crossfade row.
-    f.ui.selectedItems = {f.exec("item.add", R"({"track":")" + track +
-                                                 R"(","bar":5,"notation":"1: C4:q r:*"})")["item"]
-                              .asString()};
+    f.selection.selectItems(
+        ids({f.exec("item.add",
+                    R"({"track":")" + track + R"(","bar":5,"notation":"1: C4:q r:*"})")["item"]
+                 .asString()}));
     f.pass();
     CHECK_FALSE(f.inView("inspector.crossfade"));
     CHECK(f.inView("inspector.fade_in"));
@@ -906,7 +902,7 @@ TEST_CASE("inspector: a comp piece's crossfade, length and shape, for every seam
     // The Takes list switches a piece as a lane click does (take.comp): the
     // middle piece back to the first take joins the three into one item,
     // with no seam left to bump.
-    f.ui.selectedItems = {pieces[1]};
+    f.selection.selectItems(ids({pieces[1]}));
     f.pass();
     auto* list = dynamic_cast<ui::List*>(f.node("inspector.takes"));
     REQUIRE(list);
@@ -946,7 +942,7 @@ TEST_CASE("inspector: an audio take's speed and pitch, and the choice of the tak
     };
 
     f.side->show("inspector");
-    f.ui.selectedItems = {it};
+    f.selection.selectItems(ids({it}));
     f.pass();
     REQUIRE(f.inView("inspector.take"));
     CHECK(f.field("inspector.playrate").text() == "1.000 x");
@@ -1003,7 +999,7 @@ TEST_CASE("inspector: an audio take's speed and pitch, and the choice of the tak
         f.exec("item.add", R"({"track":")" + track +
                                R"(","bar":9,"notation":"voice keys; 1: C4:h E4:h"})")["item"]
             .asString();
-    f.ui.selectedItems = {midi};
+    f.selection.selectItems(ids({midi}));
     f.pass();
     CHECK_FALSE(f.inView("inspector.take"));
     CHECK_FALSE(f.inView("inspector.takes"));
@@ -1024,7 +1020,7 @@ TEST_CASE("inspector: several items show what they share; one edit is one undo s
     const std::string a = add(1), b = add(3), c = add(5);
     f.exec("item.set", R"({"item":")" + b + R"(","gain_db":-3})");
     f.side->show("inspector");
-    f.ui.selectedItems = {a, b, c};
+    f.selection.selectItems(ids({a, b, c}));
     f.pass();
     CHECK(f.text("inspector.title") == "3 items");
     REQUIRE(f.inView("inspector.item"));
@@ -1107,8 +1103,7 @@ TEST_CASE("inspector: a track's name, colour, volume and pan; several tracks as 
         f.pass();
     };
     f.side->show("inspector");
-    f.ui.selectedTracks = {bass};
-    f.ui.tracksFocused = true;
+    f.selection.selectTracks(ids({bass}));
     f.pass();
     REQUIRE(f.inView("inspector.track"));
     CHECK_FALSE(f.inView("inspector.item"));
@@ -1141,7 +1136,7 @@ TEST_CASE("inspector: a track's name, colour, volume and pan; several tracks as 
 
     // Two tracks: no name; what differs is empty; an edit goes to both as
     // one undo step.
-    f.ui.selectedTracks = {bass, keys};
+    f.selection.selectTracks(ids({bass, keys}));
     f.pass();
     CHECK(f.text("inspector.title") == "2 tracks");
     CHECK_FALSE(f.inView("inspector.track.name"));
@@ -1167,12 +1162,11 @@ TEST_CASE("inspector: a track's name, colour, volume and pan; several tracks as 
                R"({"track":")" + bass +
                    R"(","bar":1,"notation":"voice bass; 1: C2:q r:q C2:q r:q"})")["item"]
             .asString();
-    f.ui.selectedItems = {it};
-    f.ui.tracksFocused = false;
+    f.selection.selectItems(ids({it}));
     f.pass();
     CHECK(f.inView("inspector.item"));
     CHECK_FALSE(f.inView("inspector.track"));
-    f.ui.tracksFocused = true;
+    f.selection.selectTracks(ids({bass, keys}));
     f.pass();
     CHECK(f.inView("inspector.track"));
     CHECK_FALSE(f.inView("inspector.item"));
@@ -1186,8 +1180,7 @@ TEST_CASE("inspector: the colour swatches are chosen from the keyboard") {
         return *f.app->head().tracks.find(*model::Id::parse(id));
     };
     f.side->show("inspector");
-    f.ui.selectedTracks = {bass};
-    f.ui.tracksFocused = true;
+    f.selection.selectTracks(ids({bass}));
     f.pass();
     // The focus starts on the colour the track has; Left and Right move,
     // Enter or Space picks.
@@ -1242,8 +1235,7 @@ TEST_CASE("inspector: a track's notes are typed over several lines and applied o
     };
     f.exec("track.set", R"({"track":")" + keys + R"(","notes":"Rhodes, take the DI"})");
     f.side->show("inspector");
-    f.ui.selectedTracks = {bass};
-    f.ui.tracksFocused = true;
+    f.selection.selectTracks(ids({bass}));
     f.pass();
     auto* notes = dynamic_cast<ui::TextArea*>(f.node("inspector.track.notes"));
     REQUIRE(notes);
@@ -1289,13 +1281,13 @@ TEST_CASE("inspector: a track's notes are typed over several lines and applied o
     const std::string typed = track(bass).notes;
     REQUIRE(f.root->click("inspector.track.notes"));
     f.root->text("?");
-    f.ui.selectedTracks = {keys};
+    f.selection.selectTracks(ids({keys}));
     f.pass();
     CHECK(track(bass).notes.size() == typed.size() + 1);
     CHECK(track(keys).notes == "Rhodes, take the DI");
     CHECK(notes->text() == "Rhodes, take the DI");
     // Several tracks have no notes field.
-    f.ui.selectedTracks = {bass, keys};
+    f.selection.selectTracks(ids({bass, keys}));
     f.pass();
     CHECK_FALSE(f.inView("inspector.track.notes"));
 }
@@ -1324,10 +1316,7 @@ TEST_CASE("inspector: a launcher clip's fields each run clip.set; several clips 
     };
     f.side->show("inspector");
     // Items selected; a launcher click hands the inspector the clip.
-    f.ui.selectedClips = {cl};
-    f.pass();
-    CHECK_FALSE(f.inView("inspector.clip"));  // not focused: the clips wait
-    f.ui.clipsFocused = true;
+    f.selection.selectClips(ids({cl}));
     f.pass();
     REQUIRE(f.inView("inspector.clip"));
     CHECK_FALSE(f.inView("inspector.item"));
@@ -1365,7 +1354,7 @@ TEST_CASE("inspector: a launcher clip's fields each run clip.set; several clips 
     CHECK(f.field("inspector.clip.length").text() == "8 beats");
     REQUIRE(errors.size() == 1);
     // Several clips: a count, no fields.
-    f.ui.selectedClips = {cl, cl2};
+    f.selection.selectClips(ids({cl, cl2}));
     f.pass();
     CHECK(f.text("inspector.title") == "2 clips");
     CHECK_FALSE(f.inView("inspector.clip"));
@@ -1404,8 +1393,7 @@ TEST_CASE(
         f.pass();
     };
     f.side->show("inspector");
-    f.ui.selectedClips = {cl};
-    f.ui.clipsFocused = true;
+    f.selection.selectClips(ids({cl}));
     f.pass();
     REQUIRE(f.inView("inspector.clip"));
     REQUIRE(f.inView("inspector.clip.fade_in"));
@@ -1449,14 +1437,14 @@ TEST_CASE(
     REQUIRE(errors.size() == 1);
     CHECK(errors.back().find("clip.set") != std::string::npos);
     // A MIDI clip has no fades: neither row.
-    f.ui.selectedClips = {midi};
+    f.selection.selectClips(ids({midi}));
     f.pass();
     REQUIRE(f.inView("inspector.clip"));
     CHECK_FALSE(f.inView("inspector.clip.fade_in"));
     CHECK_FALSE(f.inView("inspector.clip.fade_out"));
     look("inspector-clip-midi.png");
     // Back on the audio clip: both again.
-    f.ui.selectedClips = {cl};
+    f.selection.selectClips(ids({cl}));
     f.pass();
     CHECK(f.inView("inspector.clip.fade_in"));
     CHECK(f.text("inspector.clip.fade_in_shape") == "Equal power");
@@ -1476,8 +1464,7 @@ TEST_CASE("inspector: a clip's Follow needs a MIDI clip with a key at its start"
         return *f.app->head().clips.find(*model::Id::parse(cl));
     };
     f.side->show("inspector");
-    f.ui.selectedClips = {cl};
-    f.ui.clipsFocused = true;
+    f.selection.selectClips(ids({cl}));
     f.pass();
     REQUIRE(f.inView("inspector.clip"));
     auto* follow = dynamic_cast<ui::Dropdown*>(f.node("inspector.clip.follow"));
@@ -1557,7 +1544,7 @@ TEST_CASE("inspector: a refused grouped comp names Alt for a Takes pick, not for
     REQUIRE(comp["pieces"].size() == 3);
     f.exec("item.set", R"({"item":")" + items[1] + R"(","locked":true,"bypass_groups":true})");
     f.side->show("inspector");
-    f.ui.selectedItems = {comp["pieces"].asArray()[1].find("item")->asString()};
+    f.selection.selectItems(ids({comp["pieces"].asArray()[1].find("item")->asString()}));
     f.pass();
     REQUIRE(f.inView("inspector.crossfade"));
     const std::uint64_t version = f.app->head().version;
@@ -1624,7 +1611,7 @@ TEST_CASE("inspector: a grouped comp piece that differs from its group names the
     REQUIRE(memberPieces->asArray().size() == 3);
     const std::string roomMiddle = memberPieces->asArray()[1].find("item")->asString();
     f.side->show("inspector");
-    f.ui.selectedItems = {roomMiddle};
+    f.selection.selectItems(ids({roomMiddle}));
     f.pass();
     REQUIRE(f.inView("inspector.crossfade"));
     CHECK_FALSE(f.inView("inspector.group"));  // in step: no row
@@ -1634,7 +1621,7 @@ TEST_CASE("inspector: a grouped comp piece that differs from its group names the
     REQUIRE(f.inView("inspector.group"));
     CHECK(f.text("inspector.group") == "Differs from Close");
     // Close's own pieces are the reference: no row there.
-    f.ui.selectedItems = {comp["pieces"].asArray()[1].find("item")->asString()};
+    f.selection.selectItems(ids({comp["pieces"].asArray()[1].find("item")->asString()}));
     f.pass();
     CHECK_FALSE(f.inView("inspector.group"));
     // An ordinary comp gesture on Close (the lane click on its last piece, which
@@ -1662,7 +1649,7 @@ TEST_CASE("inspector: a grouped comp piece that differs from its group names the
     REQUIRE(roomPieces().size() == 2);
     CHECK(f.app->head().items.find(*model::Id::parse(roomPieces()[1].second))->fadeIn.length ==
           doctest::Approx(0.3));
-    f.ui.selectedItems = {roomPieces()[1].second};
+    f.selection.selectItems(ids({roomPieces()[1].second}));
     f.pass();
     REQUIRE(f.inView("inspector.group"));
     CHECK(f.text("inspector.group") == "Differs from Close");
@@ -1672,12 +1659,12 @@ TEST_CASE("inspector: a grouped comp piece that differs from its group names the
     for (const auto& e : f.app->head().items)
         if (e.value->track.str() == tracks[0] && e.value->takes.size() == 2)
             closePiece = e.id.str();
-    f.ui.selectedItems = {closePiece};
+    f.selection.selectItems(ids({closePiece}));
     f.pass();
     REQUIRE(f.inView("inspector.crossfade"));
     f.type("inspector.crossfade", "0.02");
     f.pass();
-    f.ui.selectedItems = {roomPieces()[1].second};
+    f.selection.selectItems(ids({roomPieces()[1].second}));
     f.pass();
     CHECK(f.app->head().items.find(*model::Id::parse(roomPieces()[1].second))->fadeIn.length ==
           doctest::Approx(0.02));
@@ -1717,7 +1704,7 @@ TEST_CASE("inspector: an item's and a clip's Modulation rows list their heard ta
                             return {};
                         });
     f.side->show("inspector");
-    f.ui.selectedItems = {item};
+    f.selection.selectItems(ids({item}));
     f.pass();
     REQUIRE(f.inView("inspector.item"));
     CHECK_FALSE(f.inView("inspector.row.item.modulation"));  // nothing modulated: no row
@@ -1748,9 +1735,8 @@ TEST_CASE("inspector: an item's and a clip's Modulation rows list their heard ta
     f.pass();
     CHECK(f.inView("inspector.row.item.modulation"));
     // The track's own row leaves take FX out (they are the item's).
-    f.ui.selectedItems.clear();
-    f.ui.selectedTracks = {bass};
-    f.ui.tracksFocused = true;
+    f.selection.selectItems({});
+    f.selection.selectTracks(ids({bass}));
     f.pass();
     CHECK_FALSE(f.inView("inspector.row.track.modulation"));
     // A launcher clip: its active take's routes, the same row.
@@ -1761,10 +1747,7 @@ TEST_CASE("inspector: an item's and a clip's Modulation rows list their heard ta
     const std::string clipId = clip["clip"].asString();
     const std::string clipTake =
         f.app->head().clips.find(*model::Id::parse(clipId))->activeTake->str();
-    f.ui.tracksFocused = false;
-    f.ui.selectedTracks.clear();
-    f.ui.selectedClips = {clipId};
-    f.ui.clipsFocused = true;
+    f.selection.selectClips(ids({clipId}));
     f.pass();
     REQUIRE(f.inView("inspector.clip"));
     CHECK_FALSE(f.inView("inspector.row.clip.modulation"));

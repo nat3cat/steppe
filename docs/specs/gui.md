@@ -4708,8 +4708,8 @@ same heights, scroll and colours.
   pointer, as the track and item menus do, never in the window's centre.
 - **Delete** removes the selected clips (`clip.remove`), one undo step,
   while a cell was clicked last, as Delete takes points after a lane click
-  (§4.3; `UiState::clipsFocused`, set by a clip or cell click and cleared
-  by a track, item or lane click). With only a cell selected it removes
+  (§4.3; the focus of `views::Selection`, which a clip or cell click sets
+  and a track, item or lane click takes). With only a cell selected it removes
   nothing: never the timeline items selected before.
 - **Copy and paste** (with the launcher's keys, as Delete): Ctrl+C copies
   the selected clips; Ctrl+V pastes them from the selected empty cell, each

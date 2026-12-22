@@ -11,13 +11,15 @@
 #include <string>
 #include <utility>
 
-#include "app_actions.h"
+#include "supple/views/selection.h"
+#include "ui_commands.h"
 
 namespace supple::gui {
 
 class SelectionEdit {
   public:
-    SelectionEdit(UiCommands& commands, UiState& ui) : commands_(commands), ui_(ui) {}
+    SelectionEdit(UiCommands& commands, const views::Selection& selection)
+        : commands_(commands), selection_(selection) {}
     // A track.set from a strip ({track, field: value}); `gesture` names a drag
     // (empty: a single edit). A drag's level and pan are relative to where each
     // track was when it began; a single edit sets the same value everywhere.
@@ -27,7 +29,7 @@ class SelectionEdit {
 
   private:
     UiCommands& commands_;
-    UiState& ui_;
+    const views::Selection& selection_;
     std::string inputReplacement_;
     std::string gesture_;                        // the drag start_ belongs to
     std::map<std::string, model::Track> start_;  // controls at gesture start

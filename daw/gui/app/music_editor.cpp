@@ -185,12 +185,12 @@ auto execute(cmd::Dispatcher& bus) {
 }  // namespace
 
 MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& bus,
-                         engine::EngineApp& app, UiState& state)
+                         engine::EngineApp& app, const views::Selection& selection)
     : panel_(panel),
       actions_(actions),
       bus_(bus),
       app_(app),
-      state_(state),
+      selection_(selection),
       scores_(std::make_unique<MusicScores>(*this)),
       transfer_(std::make_unique<MusicTransfer>(*this)),
       jobs_(bus.jobs(), execute(bus), [this] { return revision_; },
@@ -237,8 +237,8 @@ MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatc
     actions.addUiFor("ui.music.edit", "Item: edit music code", "item",
                      [this](const Value& v) -> Status {
                          if (v.isString()) return open(v.asString());
-                         for (const auto& id : state_.selectedItems)
-                             if (open(id)) return {};
+                         for (model::Id item : selection_.items())
+                             if (open(item.str())) return {};
                          if (draft_.dirty) return show();
                          return Error("gui.music", "select an item with music code to edit");
                      });
@@ -251,11 +251,10 @@ MusicEditor::~MusicEditor() {
 }
 
 std::optional<model::Id> MusicEditor::selectedTrack() const {
-    for (const auto& t : state_.selectedTracks)
-        if (auto id = model::Id::parse(t)) {
-            const auto* track = app_.head().tracks.find(*id);
-            if (track && track->type == model::StripType::Channel) return id;
-        }
+    for (model::Id id : selection_.tracks()) {
+        const auto* track = app_.head().tracks.find(id);
+        if (track && track->type == model::StripType::Channel) return id;
+    }
     return {};
 }
 

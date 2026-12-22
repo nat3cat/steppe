@@ -1045,12 +1045,12 @@ class StatusBar : public ui::Node {
 // --- the window ----------------------------------------------------------------------
 
 RackWindow::RackWindow(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& dispatcher,
-                       engine::EngineApp& app, UiState& ui)
+                       engine::EngineApp& app, const views::Selection& selection)
     : panel_(panel),
       actions_(actions),
       dispatcher_(dispatcher),
       app_(app),
-      ui_(ui),
+      selection_(selection),
       watchers_(app),
       pluginParams_(app) {
     actions_.addUi("ui.rack", "View: racks", [this] {
@@ -1064,10 +1064,10 @@ RackWindow::RackWindow(FloatingPanel& panel, AppActions& actions, cmd::Dispatche
     actions_.addUiFor("ui.rack.show", "Track: show rack", "track",
                       [this](const json::Value& v) -> Status {
                           // The first rack homed on the track (or the selected one).
-                          std::string text = v.isString() ? v.asString() : std::string();
-                          if (text.empty() && !ui_.selectedTracks.empty())
-                              text = ui_.selectedTracks.front();
-                          const auto track = model::Id::parse(text);
+                          const std::string text = v.isString() ? v.asString() : std::string();
+                          const auto track = text.empty() && !selection_.tracks().empty()
+                                                 ? std::optional(selection_.tracks().front())
+                                                 : model::Id::parse(text);
                           if (!track)
                               return Error("gui.rack", "no track given and nothing is selected",
                                            "/track", "select a channel first");
@@ -1723,11 +1723,10 @@ void RackWindow::loadLayout(const json::Value& layout) {
 
 Status RackWindow::addRack(std::optional<model::Id> track) {
     const model::Session& s = app_.head();
-    if (!track && !ui_.selectedTracks.empty())
-        if (auto id = model::Id::parse(ui_.selectedTracks.front()))
-            if (const model::Track* t = s.tracks.find(*id);
-                t && t->type == model::StripType::Channel)
-                track = id;
+    if (!track && !selection_.tracks().empty())
+        if (const model::Track* t = s.tracks.find(selection_.tracks().front());
+            t && t->type == model::StripType::Channel)
+            track = selection_.tracks().front();
     json::Value args = json::Value::object();
     if (track) args["track"] = track->str();
     auto r = exec("rack.add", std::move(args));

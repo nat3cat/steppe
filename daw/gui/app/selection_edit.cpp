@@ -37,11 +37,9 @@ Result<json::Value> SelectionEdit::set(json::Value args, const std::string& gest
     std::vector<std::string> seeds{track};
     const bool shared = std::any_of(std::begin(kShared), std::end(kShared),
                                     [&](const char* k) { return args.find(k) != nullptr; });
-    if (shared && ui_.selectedTracks.size() > 1 && trackSelected(ui_, track)) {
-        seeds = ui_.selectedTracks;
-        std::erase_if(seeds, [&](const auto& id) { return !trackOf(s, id) || id == track; });
-        seeds.insert(seeds.begin(), track);  // the touched member drives its component
-    }
+    if (const auto id = model::Id::parse(track); shared && id && selection_.hasTrack(*id))
+        for (model::Id other : selection_.tracksIn(s))  // the touched member drives its component
+            if (other != *id) seeds.push_back(other.str());
     std::map<std::string, json::Value> edits;
     std::map<std::string, std::string> relativeLevel;
     std::map<std::string, std::map<std::string, std::string>> relativePan;

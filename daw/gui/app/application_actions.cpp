@@ -54,8 +54,8 @@ void Application::addTrackActions() {
     // The first selected track, when no other is named.
     auto trackFrom = [this](const json::Value& v) {
         const std::string text = textFrom(v);
-        if (!text.empty() || uiState.selectedTracks.empty()) return model::Id::parse(text);
-        return model::Id::parse(uiState.selectedTracks.front());
+        if (!text.empty() || selection.tracks().empty()) return model::Id::parse(text);
+        return std::optional(selection.tracks().front());
     };
     actions.addUi("ui.track.channels", "Track: channels…", [this, trackFrom]() -> Status {
         const auto id = trackFrom({});
@@ -72,9 +72,9 @@ void Application::addTrackActions() {
                          return shell.openColorMenu(*id, {});
                      });
     actions.addUiFor("ui.fx.add", "FX: add plugin…", "track",
-                     [this](const json::Value& v) { return fx.openToAdd(uiState, v); });
+                     [this](const json::Value& v) { return fx.openToAdd(selection, v); });
     actions.addUiFor("ui.fx.chain", "FX: chain…", "track",
-                     [this](const json::Value& v) { return fx.openFor(uiState, v); });
+                     [this](const json::Value& v) { return fx.openFor(selection, v); });
     actions.addUi("ui.fx.move_up", "FX: move the selected plugin up the chain",
                   [this] { fx.moveSelected(-1); });
     actions.addUi("ui.fx.move_down", "FX: move the selected plugin down the chain",
@@ -112,11 +112,10 @@ void Application::addTrackActions() {
 Status Application::newMidiItem() {
     const model::Session& s = app->head();
     std::optional<model::Id> track;
-    for (const std::string& text : uiState.selectedTracks) {
-        const auto id = model::Id::parse(text);
-        const model::Track* t = id ? s.tracks.find(*id) : nullptr;
-        if (!track && t && t->type == model::StripType::Channel) track = id;
-    }
+    for (model::Id id : selection.tracks())
+        if (const model::Track* t = s.tracks.find(id);
+            !track && t && t->type == model::StripType::Channel)
+            track = id;
     for (const views::TrackRow& row : arrange().trackLayout().rows())
         if (!track && !row.lane() && row.type == model::StripType::Channel) track = row.track;
     if (!track) return Error("gui.track", "add a channel first", "/track");
@@ -134,19 +133,14 @@ Status Application::newMidiItem() {
 Status Application::pasteClips() {
     const auto& cell = arrange().selectedCell();
     if (!cell) return Error("clip.paste", "select an empty cell in the launcher");
-    std::vector<std::string> channels;
+    std::vector<model::Id> channels;
     for (const views::TrackRow& row : arrange().trackLayout().rows())
-        if (!row.lane() && row.type == model::StripType::Channel)
-            channels.push_back(row.track.str());
-    ClipClipboard& board = uiState.clipClipboard;
-    auto made = gui::pasteClips(commands, board.in(app->projectGeneration()), cell->track.str(),
-                                cell->scene.str(), channels, board.cut);
+        if (!row.lane() && row.type == model::StripType::Channel) channels.push_back(row.track);
+    auto made = gui::pasteClips(commands, clipboard.in(app->projectGeneration()), *cell, channels,
+                                clipboard.cut);
     if (!made) return std::move(made).error();
-    if (board.cut) board = {};  // the clips have moved
-    std::vector<model::Id> ids;
-    for (const std::string& text : *made)
-        if (const auto id = model::Id::parse(text)) ids.push_back(*id);
-    arrange().selectClips(std::move(ids));
+    if (clipboard.cut) clipboard = {};  // the clips have moved
+    arrange().selectClips(std::move(*made));
     return {};
 }
 
@@ -156,45 +150,45 @@ void Application::addItemActions() {
     // The clipboard keys take what was pressed last: the launcher's clips,
     // an automation lane's selected points (unless a marquee took items too),
     // else the items. A paste lands in the selected cell or at the playhead.
-    auto points = [this] { return uiState.envelopeFocused && !gestures().mixedSelection(); };
+    using Focus = views::Selection::Focus;
+    auto points = [this] {
+        return selection.focusOn(Focus::Envelope) && !gestures().mixedSelection();
+    };
     actions.addUi("ui.item.copy", "Item: copy selected (or automation points)", [this, points] {
-        if (uiState.clipsFocused) {
-            if (!uiState.selectedClips.empty())
-                uiState.clipClipboard.fill(uiState.selectedClips, false, app->projectGeneration());
+        if (selection.focusOn(Focus::Clips)) {
+            if (!selection.clips().empty())
+                clipboard.fill(selection.clips(), false, app->projectGeneration());
         } else if (points()) {
             gestures().copyPoints();
         } else {
             gestures().copySelection();
         }
     });
-    actions.addUi(
-        "ui.item.cut", "Item: cut selected (or automation points)", [this, points]() -> Status {
-            if (!uiState.clipsFocused)
-                return points() ? gestures().cutPoints() : gestures().cutSelection();
-            // A clip has no place to wait in, so a cut clip stays
-            // until the paste moves it.
-            const std::size_t n = uiState.selectedClips.size();
-            if (n == 0) return {};
-            uiState.clipClipboard.fill(uiState.selectedClips, true, app->projectGeneration());
-            notices.say(n == 1 ? "Cut 1 clip: paste moves it"
-                               : "Cut " + std::to_string(n) + " clips: paste moves them");
-            return {};
-        });
+    actions.addUi("ui.item.cut", "Item: cut selected (or automation points)",
+                  [this, points]() -> Status {
+                      if (!selection.focusOn(Focus::Clips))
+                          return points() ? gestures().cutPoints() : gestures().cutSelection();
+                      // A clip has no place to wait in, so a cut clip stays
+                      // until the paste moves it.
+                      const std::size_t n = selection.clips().size();
+                      if (n == 0) return {};
+                      clipboard.fill(selection.clips(), true, app->projectGeneration());
+                      notices.say(n == 1 ? "Cut 1 clip: paste moves it"
+                                         : "Cut " + std::to_string(n) + " clips: paste moves them");
+                      return {};
+                  });
     actions.addUi("ui.item.paste", "Item: paste at the playhead (or automation points)",
                   [this, points]() -> Status {
-                      if (uiState.clipsFocused) return pasteClips();
+                      if (selection.focusOn(Focus::Clips)) return pasteClips();
                       if (points()) return gestures().pastePoints(playheadBeat());
                       std::optional<model::Id> track;
-                      if (!uiState.selectedTracks.empty())
-                          track = model::Id::parse(uiState.selectedTracks.front());
+                      if (!selection.tracks().empty()) track = selection.tracks().front();
                       return gestures().paste(playheadBeat(), track);
                   });
     actions.addUi("ui.item.select_all", "Item: select all", [this] {
         std::vector<model::Id> all;
         for (const auto& item : app->head().items) all.push_back(item.id);
-        gestures().setSelection(all);
-        gestures().onSelection(all);
-        uiState.envelopeFocused = false;
+        gestures().select(std::move(all));
     });
 
     actions.addUi("ui.item.duplicate", "Item: duplicate selected after itself",
@@ -221,9 +215,8 @@ void Application::addItemActions() {
                   [this] { return gestures().splitSelection(true); });
     actions.addUi("ui.item.takes", "Item: show all takes (toggle)", [this] {
         views::TrackLayout& layout = arrange().trackLayout();
-        for (const std::string& text : uiState.selectedItems)
-            if (const auto id = model::Id::parse(text))
-                layout.setTakesExpanded(*id, !layout.takesExpanded(*id));
+        for (model::Id item : selection.items())
+            layout.setTakesExpanded(item, !layout.takesExpanded(item));
     });
 
     actions.addUi("ui.env.points.delete", "Envelope: delete the selected points", [this] {

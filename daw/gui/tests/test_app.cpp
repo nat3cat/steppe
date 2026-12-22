@@ -87,11 +87,13 @@ namespace {
 }  // namespace
 
 using namespace supple;
+using gui::test::ids;
+using gui::test::texts;
 
 TEST_CASE("the app's command groups, the engine's and its own, each have a line") {
     auto registry = engine::engineCommands();
-    gui::UiState ui;
-    gui::registerGuiCommands(registry, ui);
+    views::Selection selection;
+    gui::registerGuiCommands(registry, selection);
     std::set<std::string> prefixes;
     for (const auto& group : registry.groupInfos()) {
         INFO("group " << group.name << " has no line");
@@ -154,7 +156,7 @@ using Paths = gui::NativeDialogs::Paths;
 
 struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    gui::UiState ui;
+    views::Selection selection;
     std::unique_ptr<ui::Root> root;
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<gui::Chrome> chrome;
@@ -175,10 +177,10 @@ struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
         options.workdir = dir;
         if (!scratch.empty()) options.scratchDir = dir / scratch;
         startEngine(std::move(options), gui::test::Attach::Yes,
-                    [this](cmd::Registry& r) { gui::registerGuiCommands(r, ui); });
+                    [this](cmd::Registry& r) { gui::registerGuiCommands(r, selection); });
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
         actions->addUi("ui.actions", "View: actions list",
                        [this] { gui::openActionsList(*root, *actions); });
         root->onUnhandledKey = [this](const ui::KeyEvent& e) {
@@ -243,7 +245,7 @@ struct AppShell {
                 [runPeaks](std::function<void()> job) {
                     if (runPeaks) job();
                 }),
-          shell(*a.commands, a.ui, "", peaks, meters, std::move(inputs)),
+          shell(*a.commands, a.selection, "", peaks, meters, std::move(inputs)),
           app(a) {
         a.notices.onSay =
             a.notices.onError = [this](const std::string& text) { shell.setStatus(text); };
@@ -564,7 +566,7 @@ TEST_CASE("app actions: keys, the actions list, prompts, key binding and menus")
     CHECK(a.tracks() == all + 1);
 
     // Agents can read the selection.
-    a.ui.selectedTracks = {"tr_1"};
+    a.selection.selectTracks(ids({"tr_1"}));
     auto sel = requireValue(a.dispatcher->execute(
         {"gui.selection", json::Value::object(), {cmd::Origin::Type::Test, "t", {}}}));
     CHECK(sel["tracks"].asArray().size() == 1);
@@ -592,8 +594,8 @@ TEST_CASE("app actions: the context reads the playhead without servicing the eng
     auto created = requireValue(engine::EngineApp::create(options));
     auto& app = *created;
     auto registry = engine::engineCommands();
-    gui::UiState ui;
-    gui::registerGuiCommands(registry, ui);
+    views::Selection selection;
+    gui::registerGuiCommands(registry, selection);
     cmd::Dispatcher dispatcher(registry, app);
     auto exec = [&](const char* command, const char* args) {
         auto result =
@@ -604,7 +606,7 @@ TEST_CASE("app actions: the context reads the playhead without servicing the eng
     exec("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.edge"})");
     gui::Notices notices;
     gui::UiCommands commands(app, dispatcher, notices);
-    gui::AppActions actions(registry, commands, ui,
+    gui::AppActions actions(registry, commands, selection,
                             actions::Keymap::defaultFile(gui::test::slug()));
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     gui::test::EngineStop stop{app};
@@ -649,10 +651,10 @@ TEST_CASE("menu entries grey while their action does not apply") {
         REQUIRE(menu);
         return ui::menuItems(*menu).back().enabled;
     };
-    a.ui.selectedItems.clear();
+    a.selection.selectItems({});
     CHECK_FALSE(gated());
     a.snapshot("menu-greyed.png");
-    a.ui.selectedItems = {"it_1"};
+    a.selection.selectItems(ids({"it_1"}));
     CHECK(gated());
 }
 
@@ -2185,7 +2187,7 @@ TEST_CASE(
         REQUIRE(
             writeFileAtomic(a.dir / name, std::span<const std::uint8_t>(*audio::encodeWav(tone))));
     const std::string track = a.app->head().tracks.begin()[1].id.str();  // the channel Ctrl+T added
-    a.ui.selectedTracks = {track};
+    a.selection.selectTracks(ids({track}));
     REQUIRE(files.import({a.dir / "a.wav"}));
     std::size_t onTrack = 0;
     for (const auto& e : a.app->head().items) onTrack += e.value->track.str() == track;
@@ -2372,7 +2374,7 @@ TEST_CASE("file actions: track templates save the selected track, add it back an
     std::string error;
     a.actions->onError = [&](const std::string& message) { error = message; };
     // Nothing selected: nothing to save.
-    a.ui.selectedTracks.clear();
+    a.selection.selectTracks({});
     REQUIRE(a.actions->run("ui.track.template.save"));
     CHECK_FALSE(a.root->popupOpen());
     CHECK(error.find("select a channel or buss") != std::string::npos);
@@ -2380,7 +2382,7 @@ TEST_CASE("file actions: track templates save the selected track, add it back an
                                                      json::parse(R"({"name":"Bass"})").value(),
                                                      {cmd::Origin::Type::Ui, "test", {}}}));
     const std::string track = added["track"].asString();
-    a.ui.selectedTracks = {track};
+    a.selection.selectTracks(ids({track}));
     REQUIRE(a.actions->run("ui.track.template.save"));
     a.root->frame(false);
     CHECK(a.root->focused()->id() == "track.template.name");
@@ -2400,9 +2402,9 @@ TEST_CASE("file actions: track templates save the selected track, add it back an
     a.root->pointer({ui::PointerEvent::Type::Up, first, 1});
     a.root->frame(false);
     CHECK(a.tracks() == tracks + 1);
-    REQUIRE(a.ui.selectedTracks.size() == 1);
-    CHECK(a.ui.selectedTracks[0] != track);
-    CHECK(a.app->head().tracks.find(*model::Id::parse(a.ui.selectedTracks[0]))->name == "Bass");
+    REQUIRE(a.selection.tracks().size() == 1);
+    CHECK(a.selection.tracks()[0].str() != track);
+    CHECK(a.app->head().tracks.find(a.selection.tracks()[0])->name == "Bass");
     // A right click deletes it; the empty list closes.
     REQUIRE(a.actions->run("ui.track.template.load"));
     a.root->frame(false);
@@ -2508,7 +2510,7 @@ TEST_CASE("MIDI learn: the actions list binds a controller to an action, saved; 
     App a;
     if (!a.ok) return;
     const auto controlsFile = a.dir / "config" / "controls.json";
-    a.actions = std::make_unique<gui::AppActions>(a.registry, *a.commands, a.ui,
+    a.actions = std::make_unique<gui::AppActions>(a.registry, *a.commands, a.selection,
                                                   actions::Keymap::defaultFile(gui::test::slug()),
                                                   controlsFile);
     gui::openActionsList(*a.root, *a.actions);
@@ -2585,7 +2587,7 @@ TEST_CASE("MIDI learn: knobs drive the selected tracks' volume and pan, a step p
         REQUIRE(a.dispatcher->execute({"track.add",
                                        *json::parse(std::string(R"({"name":")") + name + R"("})"),
                                        cmd::Origin{cmd::Origin::Type::Test, "t", {}}}));
-    a.ui.selectedTracks = {"tr_1", "tr_2"};
+    a.selection.selectTracks(ids({"tr_1", "tr_2"}));
     a.actions->controls().bind(actionControl("control.track.volume", 7));
     a.actions->controls().bind(
         actionControl("control.track.pan", 10, model::ControlMode::Relative2));
@@ -2619,7 +2621,7 @@ TEST_CASE("MIDI learn: the actions list offers soft takeover for a knob's action
     App a;
     if (!a.ok) return;
     const auto controlsFile = a.dir / "config" / "controls.json";
-    a.actions = std::make_unique<gui::AppActions>(a.registry, *a.commands, a.ui,
+    a.actions = std::make_unique<gui::AppActions>(a.registry, *a.commands, a.selection,
                                                   actions::Keymap::defaultFile(gui::test::slug()),
                                                   controlsFile);
     // A press-only action has nothing to take over.
@@ -2694,7 +2696,7 @@ TEST_CASE(
         REQUIRE(a.dispatcher->execute({"track.add",
                                        *json::parse(std::string(R"({"name":")") + name + R"("})"),
                                        cmd::Origin{cmd::Origin::Type::Test, "t", {}}}));
-    a.ui.selectedTracks = {"tr_1", "tr_2"};
+    a.selection.selectTracks(ids({"tr_1", "tr_2"}));
     gui::ActionControl volume =
         actionControl("control.track.volume", 7, model::ControlMode::Absolute, true);
     a.actions->controls().bind(volume);
@@ -2806,7 +2808,7 @@ TEST_CASE("an action binds the selected tracks ($selection.track)") {
     auto added = requireValue(a.dispatcher->execute(
         {"track.add", std::move(add), cmd::Origin{cmd::Origin::Type::Ui, "gui", {}}}));
     const std::string track = added["track"].asString();
-    a.ui.selectedTracks = {track};  // the TCP puts the clicked strip here
+    a.selection.selectTracks(ids({track}));  // the TCP puts the clicked strip here
     // track.remove's required argument is named `track`, so the registry binds
     // it to $selection.track: running the action removes what is selected.
     auto run = a.actions->run("track.remove");
@@ -4375,7 +4377,7 @@ TEST_CASE("input menu: No input clears channels in a mixed strip selection") {
     a.exec("track.set", R"({"track":")" + midi + R"(","record_midi":"*"})", origin);
     const auto channelId = *model::Id::parse(channel), midiId = *model::Id::parse(midi);
     const auto input = a.app->head().tracks.find(channelId)->record.input;
-    a.ui.selectedTracks = {channel, midi, buss, "tr_0"};
+    a.selection.selectTracks(ids({channel, midi, buss, "tr_0"}));
     AppShell rig(a);
     gui::Shell& shell = rig.shell;
     std::string error;
@@ -4409,7 +4411,7 @@ TEST_CASE("shell: a refused edit from the track panel or the timeline reaches th
     const cmd::Origin origin{cmd::Origin::Type::Test, "refusals", {}};
     const auto midi = a.exec("track.add", R"({"name":"Keys"})", origin)["track"].asString();
     a.exec("track.set", R"({"track":")" + midi + R"(","record_midi":"*"})", origin);
-    a.ui.selectedTracks = {midi};
+    a.selection.selectTracks(ids({midi}));
     // The app sets no hook of its own: the shell's default is the status line.
     AppShell rig(a);
     gui::Shell& shell = rig.shell;
@@ -4447,7 +4449,7 @@ TEST_CASE("input menu: replacing selected rack Outs reports the affected channel
     const auto voice = a.exec("rack.add", R"({"name":"Voice"})", origin)["track"].asString();
     const auto pad = a.exec("rack.add", R"({"name":"Pad"})", origin)["track"].asString();
     const auto channel = a.exec("track.add", R"({"name":"Keys"})", origin)["track"].asString();
-    a.ui.selectedTracks = {channel, voice, pad};
+    a.selection.selectTracks(ids({channel, voice, pad}));
     auto inputs = [] {
         return *json::parse(
             R"({"running":true,"audio":[{"channel":1,"port":"Mic"}],"midi":["Keyboard"]})");
@@ -4495,7 +4497,7 @@ TEST_CASE("input menu: single-track changes preserve an earlier status note") {
     const auto out = *model::Id::parse(rack.find("out")->asString());
     const auto id = *model::Id::parse(channel);
     const auto outLabel = "Voice \u00bb " + model::moduleLabel(a.app->head(), out);
-    a.ui.selectedTracks = {channel};
+    a.selection.selectTracks(ids({channel}));
     auto inputs = [] {
         return *json::parse(
             R"({"running":true,"audio":[{"channel":1,"port":"Mic"}],"midi":["Keyboard"]})");
@@ -4794,7 +4796,7 @@ struct NoticeShell {
     // `withMenus`: the window as the app builds it, the menu row above the shell.
     explicit NoticeShell(App& a, bool withMenus = false)
         : peaks(a.dir / "cache", [](std::function<void()> f) { f(); }),
-          shell(*a.commands, a.ui, "", peaks, meters) {
+          shell(*a.commands, a.selection, "", peaks, meters) {
         if (!withMenus) {
             a.root->setContent(shell.build(*a.root, *a.actions));
         } else {
@@ -6911,25 +6913,21 @@ TEST_CASE("edit.delete removes the launcher's selected clips in one undo step") 
     a.exec("clip.add", R"({"track":"tr_1","scene":"sc_2","notation":"voice midi; 1: d4:q r:*"})",
            origin);
     // Tracks selected last: Delete would take them; a launcher click hands it the clips.
-    a.ui.selectedTracks = {"tr_1"};
-    a.ui.tracksFocused = true;
-    a.ui.selectedClips = {"cl_1", "cl_2"};
-    a.ui.clipsFocused = true;
-    a.ui.tracksFocused = false;
+    a.selection.selectTracks(ids({"tr_1"}));
+    a.selection.selectClips(ids({"cl_1", "cl_2"}));
     const std::size_t tracks = a.app->head().tracks.size();
     REQUIRE(a.actions->run("edit.delete"));
     CHECK(a.app->head().clips.size() == 0);
     CHECK(a.app->head().tracks.size() == tracks);  // the track stays
-    CHECK(a.ui.selectedClips.empty());
+    CHECK(a.selection.clips().empty());
     a.exec("history.undo", "{}", origin);
     CHECK(a.app->head().clips.size() == 2);  // both back in one step
     // A launcher click that left no clip selected (an empty cell): Delete
     // removes nothing, not the items selected before on the timeline.
     a.exec("item.add", R"({"track":"tr_1","position":0,"notation":"voice v; 1: c4:q r:*"})",
            origin);
-    a.ui.selectedItems = {"it_1"};
-    a.ui.selectedClips.clear();
-    a.ui.clipsFocused = true;
+    a.selection.selectItems(ids({"it_1"}));
+    a.selection.selectClips({}, true);
     (void)a.actions->run("edit.delete");
     CHECK(a.app->head().items.size() == 1);
     CHECK(a.app->head().clips.size() == 2);
@@ -7109,7 +7107,7 @@ TEST_CASE("input menu: a rack's Out that would loop a modulation is refused in t
     a.exec("module.add", R"({"rack":")" + rack["rack"].asString() + R"(","type":"notes"})", origin);
     a.exec("route.add", R"({"from":")" + tee + R"(","to":")" + home + R"(","midi":{}})", origin);
     const auto ceeId = *model::Id::parse(cee);
-    a.ui.selectedTracks = {cee};
+    a.selection.selectTracks(ids({cee}));
     AppShell rig(a);
     gui::Shell& shell = rig.shell;
     std::string error;
@@ -7163,19 +7161,16 @@ TEST_CASE("another project starts with nothing selected in the launcher") {
     };
     project();
     rig.shell.arrange()->selectClips({*model::Id::parse("cl_1")});
-    a.ui.selectedClips = {"cl_1"};
-    a.ui.clipsFocused = true;
-    a.ui.envelopeFocused = false;
+    a.selection.selectClips(ids({"cl_1"}));
     a.exec("project.new");
     project();
     REQUIRE(a.app->head().clips.size() == 1);  // cl_1 again, another clip
     CHECK(rig.shell.arrange()->selectedClips().empty());
-    CHECK(a.ui.selectedClips.empty());
+    CHECK(a.selection.clips().empty());
     (void)a.actions->run("edit.delete");
     CHECK(a.app->head().clips.size() == 1);
     // A refused delete keeps the selection.
-    a.ui.selectedClips = {"cl_99"};
-    a.ui.clipsFocused = true;
+    a.selection.selectClips(ids({"cl_99"}));
     CHECK_FALSE(a.actions->run("edit.delete"));
-    CHECK(a.ui.selectedClips == std::vector<std::string>{"cl_99"});
+    CHECK(texts(a.selection.clips()) == std::vector<std::string>{"cl_99"});
 }

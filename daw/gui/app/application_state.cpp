@@ -9,17 +9,18 @@
 namespace supple::gui {
 namespace {
 
-json::Value idList(const std::vector<std::string>& ids) {
+json::Value idList(const std::vector<model::Id>& ids) {
     json::Value list = json::Value::array();
-    for (const std::string& id : ids) list.push_back(id);
+    for (model::Id id : ids) list.push_back(id.str());
     return list;
 }
 
-std::vector<std::string> idsFrom(const json::Value* list) {
-    std::vector<std::string> out;
+std::vector<model::Id> idsFrom(const json::Value* list) {
+    std::vector<model::Id> out;
     if (list && list->isArray())
-        for (const json::Value& id : list->asArray())
-            if (id.isString()) out.push_back(id.asString());
+        for (const json::Value& text : list->asArray())
+            if (const auto id = text.isString() ? model::Id::parse(text.asString()) : std::nullopt)
+                out.push_back(*id);
     return out;
 }
 
@@ -84,12 +85,12 @@ void Application::addStateSections() {
     state.add(
         "selection",
         [this] {
-            return json::Value::object({{"tracks", idList(uiState.selectedTracks)},
-                                        {"items", idList(uiState.selectedItems)}});
+            return json::Value::object(
+                {{"tracks", idList(selection.tracks())}, {"items", idList(selection.items())}});
         },
         [this](const json::Value& v) {
-            uiState.selectedTracks = idsFrom(v.find("tracks"));
-            uiState.selectedItems = idsFrom(v.find("items"));
+            selection.restore(app->projectGeneration(), idsFrom(v.find("tracks")),
+                              idsFrom(v.find("items")));
         });
     state.add(
         "panels", [this] { return savePanels(); }, [this](const json::Value& v) { loadPanels(v); });

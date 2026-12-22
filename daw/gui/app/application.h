@@ -24,6 +24,7 @@
 #include "audio_edit.h"
 #include "bench.h"
 #include "chrome.h"
+#include "clip_clipboard.h"
 #include "file_actions.h"
 #include "floating_panel.h"
 #include "frame_loop.h"
@@ -58,6 +59,7 @@
 #include "supple/rpc/model_loop.h"
 #include "supple/rpc/protocol.h"
 #include "supple/ui/root.h"
+#include "supple/views/selection.h"
 #include "sync_dialog.h"
 #include "timecode_dialog.h"
 #include "ui_commands.h"
@@ -106,7 +108,8 @@ class Application {
         engine::EngineApp& app;
         ~ClearScratch() { app.clearScratch(); }
     } clearScratch{*app};
-    UiState uiState;
+    views::Selection selection;
+    ClipClipboard clipboard;  // the launcher's
     cmd::Registry registry;
     cmd::Dispatcher dispatcher{registry, *app};
     rpc::ModelLoop modelLoop;  // runs inside the frame loop
@@ -134,11 +137,11 @@ class Application {
         return {&fxPanel, &routingPanel, &rackPanel, &musicPanel};
     }
     AppActions actions;
-    RackWindow racks{rackPanel, actions, dispatcher, *app, uiState};
-    MusicEditor music{musicPanel, actions, dispatcher, *app, uiState};
+    RackWindow racks{rackPanel, actions, dispatcher, *app, selection};
+    MusicEditor music{musicPanel, actions, dispatcher, *app, selection};
     Chrome chrome;
     PluginWindows editors;
-    MidiEditor midi{root, actions, dispatcher, *app, uiState};
+    MidiEditor midi{root, actions, dispatcher, *app, selection};
     RoutingMatrix routing{routingPanel, actions, dispatcher, *app};
     Mixer mixer{root, actions, dispatcher, *app, meters};
     HistoryPanel history{root, actions};
@@ -151,7 +154,7 @@ class Application {
     const std::filesystem::path favouritesFile;
     FxWindow fx;
     PluginDrag pluginDrag{root, dispatcher};
-    SideBrowser browser{root, commands, uiState, fx, pluginDrag};
+    SideBrowser browser{root, commands, selection, fx, pluginDrag};
     RenderDialog render{root, commands, dialogs};
     AudioEdit audioEdit{commands};
     Workspace& workspace;  // buildWindow: from here on the panels are in the root's tree

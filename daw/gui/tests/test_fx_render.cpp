@@ -53,6 +53,7 @@
 #include "supple/views/object_name.h"
 
 using namespace supple;
+using gui::test::ids;
 
 namespace {
 
@@ -60,7 +61,7 @@ const cmd::Origin kTestOrigin{cmd::Origin::Type::Test, "fx-render-test", {}};
 
 struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir, configDir;
-    gui::UiState ui;
+    views::Selection selection;
     std::unique_ptr<ui::Root> root;
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<gui::FloatingPanel> panel;
@@ -90,10 +91,10 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         if (fixtures) options.pluginPath.push_back(FIXTURE_CLAP_PATH);
         options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
         startEngine(std::move(options), gui::test::Attach::Yes,
-                    [this](cmd::Registry& r) { gui::registerGuiCommands(r, ui); });
+                    [this](cmd::Registry& r) { gui::registerGuiCommands(r, selection); });
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
         panel = std::make_unique<gui::FloatingPanel>(
             *platform, *window, *root, SUPPLE_GUI_FONTS_DIR, "FX", 840, 560, 800, 360);
         panel->onUnhandledKey = [this](const ui::KeyEvent& e, ui::Root& source) {
@@ -112,8 +113,9 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         fx = std::make_unique<gui::FxWindow>(*app, *dispatcher, *root, *panel, std::move(hooks),
                                              gui::Favourites::defaultFile(gui::test::slug()));
         render = std::make_unique<gui::RenderDialog>(*root, *commands, dialogs);
-        actions->addUi("ui.fx.chain", "FX: chain…", "track",
-                       [this](const json::Value& v) -> Status { return fx->openFor(ui, v); });
+        actions->addUi(
+            "ui.fx.chain", "FX: chain…", "track",
+            [this](const json::Value& v) -> Status { return fx->openFor(selection, v); });
         actions->addUi("ui.render", "File: render…", [this] { render->open(); });
         actions->addUi("ui.fx.move_up", "FX: move up", [this] { fx->moveSelected(-1); });
         actions->addUi("ui.fx.move_down", "FX: move down", [this] { fx->moveSelected(1); });
@@ -305,12 +307,12 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
 // The engine and the app's commands without a window, for the tests of
 // words alone (they need the session and the registry, nothing drawn).
 struct Words : gui::test::ScratchDir, gui::test::TestEngine {
-    gui::UiState ui;
+    views::Selection selection;
     Words() : ScratchDir("fx-words") {
         engine::AppOptions options;
         options.workdir = path;
         startEngine(std::move(options), gui::test::Attach::Yes,
-                    [this](cmd::Registry& r) { gui::registerGuiCommands(r, ui); });
+                    [this](cmd::Registry& r) { gui::registerGuiCommands(r, selection); });
     }
 };
 
@@ -2272,8 +2274,8 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     f.click("ifx.remove." + inputFx.str());
     CHECK(f.fx->inputChain().empty());
     f.fx->close();
-    gui::UiState selection;
-    selection.selectedTracks = {track.str()};
+    views::Selection selection;
+    selection.selectTracks(ids({track.str()}));
     // The strips' "+": the browser alone (no chain window), with its own Close.
     REQUIRE(f.fx->openToAdd(selection, json::Value::object()));
     f.frame();
@@ -2997,8 +2999,8 @@ TEST_CASE("the plugin browser with no track given adds to every selected track")
     Fixture f;
     if (!f.ok) return;
     const model::Id one = f.addTrack("One"), two = f.addTrack("Two");
-    gui::UiState selection;
-    selection.selectedTracks = {one.str(), two.str()};
+    views::Selection selection;
+    selection.selectTracks(ids({one.str(), two.str()}));
     const auto before = f.historyCount();
     REQUIRE(f.fx->openToAdd(selection, json::Value()));
     f.frame();
@@ -3030,7 +3032,7 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     std::vector<Dragged> dragged;
     auto hear = [&](const std::string& plugin, const std::string& name, ui::DragPhase phase,
                     ui::Point) { dragged.push_back({plugin, name, phase}); };
-    side.addTab("browser", "Browser", ui::Icon::Browser, f.fx->buildSideBrowser(f.ui, hear),
+    side.addTab("browser", "Browser", ui::Icon::Browser, f.fx->buildSideBrowser(f.selection, hear),
                 [&](bool on) {
                     if (on) {
                         ++shown;
@@ -3077,7 +3079,7 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
         ui::Node* add = f.root->find("side.browser.plugins.add");
         CHECK_FALSE(list->selected());
         CHECK_FALSE(add->enabled);
-        f.ui.selectedTracks = {one.str(), two.str()};
+        f.selection.selectTracks(ids({one.str(), two.str()}));
         CHECK_FALSE(f.root->click("side.browser.plugins.add"));
         f.root->focus(search);
         f.root->key(SDLK_RETURN, 0);  // Enter in an empty search: nothing either
@@ -3089,7 +3091,7 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
         f.root->frame(false);
         CHECK(list->selected());
         CHECK(add->enabled);
-        f.ui.selectedTracks.clear();
+        f.selection.selectTracks({});
     }
 
     auto typed = [&](const std::string& text) {
@@ -3109,7 +3111,7 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     CHECK(f.historyCount() == before);
 
     // One track: Enter adds there; the browser and its search stay.
-    f.ui.selectedTracks = {one.str()};
+    f.selection.selectTracks(ids({one.str()}));
     f.root->key(SDLK_RETURN, 0);
     f.root->frame(false);
     CHECK(f.app->head().tracks.find(one)->chain.size() == 1);
@@ -3120,7 +3122,7 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     CHECK(f.historyCount() == before + 1);
 
     // Two tracks: the Add button puts it on both, as one undo step.
-    f.ui.selectedTracks = {one.str(), two.str()};
+    f.selection.selectTracks(ids({one.str(), two.str()}));
     REQUIRE(f.root->click("side.browser.plugins.add"));
     f.root->frame(false);
     CHECK(f.app->head().tracks.find(one)->chain.size() == 2);
@@ -3161,7 +3163,7 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     typed("Hickory");
 
     // The strip's popup browser opens beside it; each keeps its own search.
-    REQUIRE(f.fx->openToAdd(f.ui, json::Value(two.str())));
+    REQUIRE(f.fx->openToAdd(f.selection, json::Value(two.str())));
     f.root->frame(false);
     REQUIRE(f.root->find("browser.search"));
     CHECK(f.root->find("browser.title")->valueText() == "Add plugin to Two");
@@ -3193,7 +3195,7 @@ TEST_CASE("the short Browser sidebar preserves a full result in all four catalog
     Fixture f;
     if (!f.ok) return;
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
                 [&](bool on) { browser.setVisible(on); });
@@ -3242,7 +3244,7 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
         if (p.x >= 100) return std::nullopt;
         return gui::TrackTarget{two, {0, 0, 100, 400}};
     });
-    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
                 [&](bool on) { browser.setVisible(on); });
@@ -3300,7 +3302,7 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
     {
         ui::Node* add = f.root->find("side.browser.chains.add");
         CHECK_FALSE(add->enabled);
-        f.ui.selectedTracks = {one.str(), two.str()};
+        f.selection.selectTracks(ids({one.str(), two.str()}));
         const auto steps = f.historyCount();
         CHECK_FALSE(f.root->click("side.browser.chains.add"));
         browser.focusSearch();
@@ -3310,7 +3312,7 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
         f.root->key(SDLK_DOWN, 0);  // the arrow keys choose a row
         f.root->frame(false);
         CHECK(add->enabled);
-        f.ui.selectedTracks.clear();
+        f.selection.selectTracks({});
     }
 
     // The search narrows by name; nothing found says so.
@@ -3327,14 +3329,14 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
     CHECK(text("side.browser.chains.status") == "Select a track first");
     CHECK(f.historyCount() == before);
     // One track: Enter appends the chain there.
-    f.ui.selectedTracks = {one.str()};
+    f.selection.selectTracks(ids({one.str()}));
     f.root->key(SDLK_RETURN, 0);
     f.root->frame(false);
     CHECK(chain(one) == 2);
     CHECK(text("side.browser.chains.status") == "Loaded onto One");
     CHECK(f.historyCount() == before + 1);
     // Two tracks: Add loads it onto both as one undo step.
-    f.ui.selectedTracks = {one.str(), two.str()};
+    f.selection.selectTracks(ids({one.str(), two.str()}));
     REQUIRE(f.root->click("side.browser.chains.add"));
     f.root->frame(false);
     CHECK(chain(one) == 4);
@@ -3428,7 +3430,7 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
     touch(media / "Loops" / "x.mp3");
 
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     std::vector<std::pair<std::filesystem::path, ui::Point>> dropped;
     bool refuse = false;
@@ -3698,7 +3700,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     };
 
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     std::vector<std::pair<std::filesystem::path, ui::Point>> dropped;
     bool refuse = false;
@@ -3916,7 +3918,7 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
     REQUIRE(std::filesystem::path(stored).is_relative());  // the project's own copy
 
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     browser.files.add = [&](const std::filesystem::path& file) -> Status {
         added.push_back(file);
@@ -3997,7 +3999,7 @@ TEST_CASE("the side panel's browser lists the opened project's media, not the la
     REQUIRE(f.app->open(f.dir / "one.json"));
 
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
                 [&](bool on) { browser.setVisible(on); });
@@ -4069,7 +4071,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     std::ofstream(sounds / "tune.mid") << "MThd";
 
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     browser.files.add = [&](const std::filesystem::path& file) -> Status {
         added.push_back(file);
@@ -5192,8 +5194,8 @@ TEST_CASE("double clicking empty FX chain space adds to its main, input or take 
     CHECK(f.fx->chain().size() == 1);
     CHECK(f.app->head().tracks.find(track)->chain.size() == 1);
     CHECK(f.app->head().tracks.find(track)->inputChain.size() == 1);
-    gui::UiState ui;
-    REQUIRE(f.fx->openToAdd(ui, track.str()));
+    views::Selection selection;
+    REQUIRE(f.fx->openToAdd(selection, track.str()));
     CHECK(f.root->find("browser"));  // the strip's standalone browser stays on main
     CHECK_FALSE(f.panel->root().find("browser"));
 }
@@ -6469,7 +6471,7 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     (void)modulate(takeFx, key);  // stacked: a second route
     std::vector<std::string> notes;
     f.actions->onNotice = [&](const std::string& note) { notes.push_back(note); };
-    f.ui.selectedItems = {item};
+    f.selection.selectItems(ids({item}));
     REQUIRE(f.actions->run("item.remove:selected"));
     CHECK(f.app->head().modulations.size() == 0);
     REQUIRE_FALSE(notes.empty());
@@ -6484,7 +6486,7 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     std::string padNamed = views::objectName(f.app->head(), padRoute);
     padNamed[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(padNamed[0])));
     notes.clear();
-    f.ui.selectedTracks = {pad.str()};
+    f.selection.selectTracks(ids({pad.str()}));
     REQUIRE(f.actions->run("track.remove:selected"));
     CHECK_FALSE(f.app->head().tracks.find(pad));
     REQUIRE_FALSE(notes.empty());
@@ -6678,7 +6680,7 @@ TEST_CASE("modulation words: a bound action's refusal is worded by its command")
     std::vector<std::string> said;
     f.actions->onError = [&](const std::string& message) { said.push_back(message); };
     const std::string words = "Moving the item there would loop its modulation";
-    f.ui.selectedItems = {item};
+    f.selection.selectItems(ids({item}));
     const auto version = f.app->head().version;
     auto r = requireError(f.actions->tryRun("test.move_to_drums"));
     CHECK(r.code == "modulation.cycle");
@@ -6746,7 +6748,7 @@ TEST_CASE("modulation words: deleting a track a Notes module plays, when that wo
                   f.args({{"from", alpha.str()}, {"to", home}, {"midi", json::Value::object()}})));
     std::vector<std::string> said;
     f.actions->onError = [&](const std::string& message) { said.push_back(message); };
-    f.ui.selectedTracks = {bravo.str()};
+    f.selection.selectTracks(ids({bravo.str()}));
     const auto version = f.app->head().version;
     auto r = requireError(f.actions->tryRun("track.remove:selected"));
     CHECK(r.code == "modulation.cycle");

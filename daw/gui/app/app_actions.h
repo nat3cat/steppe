@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The app's actions: every command, the built-ins the default keymap names,
-// the user's keymap, and key routing (gui.md §6). UI state the actions read
-// (selection, playhead) comes from UiState.
+// the user's keymap, and key routing (gui.md §6).
 #pragma once
 
 #include <concepts>
@@ -18,6 +17,7 @@
 #include "control_map.h"
 #include "supple/actions/actions.h"
 #include "supple/engine/app.h"
+#include "supple/views/selection.h"
 #include "ui_commands.h"
 
 namespace supple::ui {
@@ -25,57 +25,6 @@ class Root;
 }  // namespace supple::ui
 
 namespace supple::gui {
-
-// The launcher's clipboard: the clips copied or cut (Ctrl+C, Ctrl+X with the
-// launcher's keys). Clip ids restart in each project, so it holds only for
-// the project it was filled in, as the timeline clipboard does.
-struct ClipClipboard {
-    std::vector<std::string> clips;
-    bool cut = false;              // Ctrl+X: the paste moves them
-    std::uint64_t generation = 0;  // EngineApp::projectGeneration() when filled
-    void fill(std::vector<std::string> ids, bool cutting, std::uint64_t projectGeneration);
-    // The clips, or none once another project has opened (it is then emptied).
-    const std::vector<std::string>& in(std::uint64_t projectGeneration);
-};
-
-// Per-project UI state (gui.md §1.2); persisted later to <project>.ui.json.
-struct UiState {
-    std::vector<std::string> selectedTracks, selectedItems;
-    std::optional<std::string> trackAnchor;  // Shift+click extends from here
-    bool tracksFocused = false;  // tracks were selected last (Delete removes them, not items)
-    // An automation lane was pressed last: Delete and the clipboard keys take
-    // its selected points.
-    bool envelopeFocused = false;
-    // The clip launcher's selected clips (gui.md §4.15); a launcher cell was
-    // clicked last, so Delete removes them.
-    std::vector<std::string> selectedClips;
-    bool clipsFocused = false;
-    ClipClipboard clipClipboard;
-};
-
-// Removes clips in one undo step (the launcher's Delete).
-Status removeClips(UiCommands& commands, const std::vector<std::string>& clips);
-
-// Pastes the launcher's clipboard from a cell (gui.md §4.15): each clip lands
-// as far from (track, scene) as it was from the copied clips' top-left cell,
-// in `channels` order (the view's) and the scenes' order, as copies
-// (clip.duplicate) in one undo step. A clip that is gone, a cell past the
-// last channel or scene, or an occupied one refuses the whole paste. With
-// `move` (after a cut) the clips themselves move there (clip.move), front
-// first, so new cells that overlap the old ones are free in time. The pasted
-// clips' ids, in the clipboard's order.
-Result<std::vector<std::string>> pasteClips(UiCommands& commands,
-                                            const std::vector<std::string>& clips,
-                                            const std::string& track, const std::string& scene,
-                                            const std::vector<std::string>& channels,
-                                            bool move = false);
-
-// A click on a track in a view that lists `order` (its row or strip order):
-// plain selects it alone, Ctrl toggles it, Shift extends from the anchor
-// (gui.md §4.2). The TCP and the mixer share the selection.
-void selectTrack(UiState& ui, const std::string& track, unsigned mods,
-                 const std::vector<std::string>& order);
-bool trackSelected(const UiState& ui, const std::string& track);
 
 // The keymap's sections for a key on `root`, innermost first: "text" in a
 // text field, the MIDI editor or the mixer when the pointer is over it (else
@@ -87,11 +36,11 @@ bool trackSelected(const UiState& ui, const std::string& track);
 std::vector<std::string> keySections(const ui::Root& root);
 
 // GUI-only commands: `gui.selection` (read-only selection for agents, §1.2).
-void registerGuiCommands(cmd::Registry& registry, const UiState& ui);
+void registerGuiCommands(cmd::Registry& registry, const views::Selection& selection);
 
 class AppActions {
   public:
-    AppActions(const cmd::Registry& registry, UiCommands& commands, UiState& ui,
+    AppActions(const cmd::Registry& registry, UiCommands& commands, views::Selection& selection,
                std::filesystem::path keymapFile, std::filesystem::path controlsFile = {});
     ~AppActions();
 
@@ -99,7 +48,7 @@ class AppActions {
     actions::Keymap& keymap() { return keymap_; }
     // Every binding back to the defaults; the keymap file then holds no changes.
     Status resetKeymap();
-    UiState& ui() { return ui_; }
+    views::Selection& selection() { return selection_; }
     UiCommands& commands() { return commands_; }
     engine::EngineApp& app() { return app_; }
     cmd::Dispatcher& dispatcher() { return commands_.dispatcher(); }
@@ -220,7 +169,7 @@ class AppActions {
     Status controlTracks(const actions::ControlValue& v, bool pan, bool master);
     UiCommands& commands_;
     engine::EngineApp& app_;
-    UiState& ui_;
+    views::Selection& selection_;
     actions::Runner runner_;
 };
 

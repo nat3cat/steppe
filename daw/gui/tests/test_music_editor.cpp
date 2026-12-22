@@ -35,12 +35,13 @@
 
 namespace {
 using namespace supple;
+using gui::test::ids;
 using Value = json::Value;
 const cmd::Origin kTest{cmd::Origin::Type::Ui, "test", {}};
 
 struct Studio : gui::test::OffscreenWindow, gui::test::TestEngine {
     using Clock = std::chrono::steady_clock;
-    gui::UiState state;
+    views::Selection selection;
     std::filesystem::path dir = gui::test::freshConfigDir("music-editor");
     std::unique_ptr<ui::Root> root;
     std::unique_ptr<gui::AppActions> actions;
@@ -73,11 +74,11 @@ struct Studio : gui::test::OffscreenWindow, gui::test::TestEngine {
                                           small ? ui::Theme::light() : ui::Theme::dark());
         root->setContent(std::make_unique<ui::Node>("window"));
         actions = std::make_unique<gui::AppActions>(
-            registry, *commands, state, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
         panel = std::make_unique<gui::FloatingPanel>(
             *platform, *window, *root, SUPPLE_GUI_FONTS_DIR, "Music code", small ? 820 : 1040,
             small ? 480 : 680, 820, 480);
-        music = std::make_unique<gui::MusicEditor>(*panel, *actions, *dispatcher, *app, state);
+        music = std::make_unique<gui::MusicEditor>(*panel, *actions, *dispatcher, *app, selection);
         music->range = [] { return std::pair{8., 4.}; };
     }
     ~Studio() {
@@ -343,14 +344,14 @@ TEST_CASE("music editor: changing selection leaves the pinned track alone") {
     Studio f;
     if (!f.music) return;
     auto tr = f.exec("track.add")["track"].asString();
-    f.state.selectedTracks = {tr};
+    f.selection.selectTracks(ids({tr}));
     f.create();
-    f.state.selectedTracks = {f.exec("track.add")["track"].asString()};
+    f.selection.selectTracks(ids({f.exec("track.add")["track"].asString()}));
     f.click("music.write");
     f.settle();
     CHECK(f.item()["track"].asString() == tr);
     f.panel->close();
-    f.state.selectedItems = {"it_1"};
+    f.selection.selectItems(ids({"it_1"}));
     f.actions->invoke("ui.music.edit");
     f.settle();
     REQUIRE(f.panel->isOpen());
@@ -570,7 +571,7 @@ TEST_CASE("music editor: inspect a recording without a score and keep the report
     auto made =
         f.exec("music.write",
                Value::object({{"new_track", true}, {"source", "play(sine(pitch),0,'A4',2,.3)"}}));
-    f.state.selectedItems = {made["item"].asString()};
+    f.selection.selectItems(ids({made["item"].asString()}));
     f.actions->invoke("ui.music.sample");
     f.settle();
     const auto version = f.app->head().version;
@@ -626,7 +627,7 @@ TEST_CASE("music editor: turn a recording into a new performance and keep the or
                                              {"name", "Strike"},
                                              {"source", "emit(sine(550)*decay(.25),0,2,.5)"}}));
     const auto recording = f.item()["recipe"]["output_hash"];
-    f.state.selectedItems = {input["item"].asString()};
+    f.selection.selectItems(ids({input["item"].asString()}));
     f.actions->invoke("ui.music.sample");
     REQUIRE(f.panel->isOpen());
     f.settle();
@@ -2043,7 +2044,7 @@ TEST_CASE("music editor: answer a played MIDI part, refresh it explicitly and ke
                           {"length", 6},
                           {"name", "Hands"},
                           {"source", "note(0,60,.25) note(.5,67,.5) note(4,72,1)"}}));
-    f.state.selectedItems = {"it_1"};
+    f.selection.selectItems(ids({"it_1"}));
     f.actions->invoke("ui.music.part");
     REQUIRE(f.panel->isOpen());
     f.settle();
@@ -2787,7 +2788,7 @@ TEST_CASE("music editor: a selected track instrument returns with the player's c
     auto before = f.read(fx);
     auto twin = f.read(other);
     auto version = f.app->head().version;
-    f.state.selectedTracks = {made["track"].asString()};
+    f.selection.selectTracks(ids({made["track"].asString()}));
     f.actions->invoke("ui.music.instrument");
     REQUIRE(f.panel->isOpen());
     f.settle();
@@ -3652,7 +3653,7 @@ struct Song : Studio {
         settle();
     }
     void showKick() {
-        state.selectedItems = {"it_1"};
+        selection.selectItems(ids({"it_1"}));
         actions->invoke("ui.music.update");
         settle();
     }
@@ -3666,7 +3667,7 @@ TEST_CASE("music scores: find the right overlapping score and keep an unwritten 
     if (!f.music) return;
     f.tines();
     auto start = f.app->head().version;
-    f.state.selectedTracks = {"tr_1"};
+    f.selection.selectTracks(ids({"tr_1"}));
     f.actions->invoke("ui.music.at_playhead");
     f.settle();
     REQUIRE(f.scores().count() == 2);
@@ -3837,13 +3838,13 @@ TEST_CASE("music scores: from the roll one update brings two ducks and a kick to
     Song f;
     if (!f.music) return;
     f.kick();
-    gui::MidiEditor roll(*f.root, *f.actions, *f.dispatcher, *f.app, f.state);
+    gui::MidiEditor roll(*f.root, *f.actions, *f.dispatcher, *f.app, f.selection);
     auto frame = std::make_unique<ui::Node>("window");
     frame->layout.dir = ui::Layout::Dir::Column;
     frame->emplace<ui::Node>("arrange").layout.height = ui::SizeRule::fraction();
     frame->add(roll.build());
     f.root->setContent(std::move(frame));
-    f.state.selectedItems = {"it_2"};  // the wrong item is selected outside the roll
+    f.selection.selectItems(ids({"it_2"}));  // the wrong item is selected outside the roll
     REQUIRE(roll.open("it_1"));
     f.root->frame(false);
     auto* button = f.root->find("midi.scores");

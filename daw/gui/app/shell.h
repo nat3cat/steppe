@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // The shell: the arrange view in the window with a transport bar above and a
 // status line below. It also owns the wiring between the views and the app:
-// selection (UiState), commands (the bus, Origin::Ui) and the meter feed.
+// selection, commands (the bus, Origin::Ui) and the meter feed.
 #pragma once
 
 #include <chrono>
@@ -28,6 +28,7 @@
 #include "supple/ui/geometry.h"
 #include "supple/ui/node.h"
 #include "supple/views/arrange.h"
+#include "supple/views/selection.h"
 #include "ui_commands.h"
 #include "workspace.h"
 
@@ -92,8 +93,8 @@ class Shell {
     // passes a stub. Empty: the shell asks the bus.
     using InputsSource = std::function<json::Value()>;
 
-    Shell(UiCommands& commands, UiState& ui, std::string status, peaks::PeakService& peaks,
-          MeterFeed& meters, InputsSource inputs = {});
+    Shell(UiCommands& commands, views::Selection& selection, std::string status,
+          peaks::PeakService& peaks, MeterFeed& meters, InputsSource inputs = {});
     ~Shell();
     // The tree to hand to ui::Root::setContent (the shell keeps pointers into
     // it). Needs the root (the transport bar's forms are popups) and the
@@ -122,7 +123,7 @@ class Shell {
     // The meters the TCP shows; the app sets the source (EngineApp::meters())
     // and polls once per frame. Shared with the mixer: one feed, one poll.
     MeterFeed& meters() { return meters_; }
-    UiState& selection() { return ui_; }
+    views::Selection& selection() { return selection_; }
     // The engine's record inputs, refreshed at most twice a second (force asks
     // now — the picker does, so it lists what the device has right now).
     const json::Value& inputs(bool force = false);
@@ -164,14 +165,13 @@ class Shell {
     void openEnvelopeMenu(const model::Id& track, const ui::Rect& anchor);
 
   private:
-    bool isSelected(const model::Id& track) const;
     void selectTrack(const model::Id& track, unsigned mods);
     void commit(std::string_view command, json::Value args, std::string gesture);
     // What the strip's input button says: the port names when the engine's list
     // is at hand, the channel numbers otherwise.
     std::string inputText(const model::Id& track, const std::string& channels) const;
 
-    std::vector<std::string> shownSelection_;  // the track selection the TCP shows
+    std::uint64_t shownSelection_ = 0;  // Selection::revision() the TCP shows
     UiCommands& commands_;
     engine::EngineApp& app_;
     LiveModulation liveModulation_;  // the live offsets, inert routes left out
@@ -180,7 +180,7 @@ class Shell {
     AppActions* actions_ = nullptr;         // from build()
     SelectionEdit selectionEdit_;           // a strip control on a selected track: all of them
     std::unique_ptr<TrackMenu> trackMenu_;  // made in build() (needs the root)
-    UiState& ui_;
+    views::Selection& selection_;
     std::string status_, editStatus_;
     RefusalWatch refusals_;  // the launcher's dimmed clips and scenes (step E)
     // The name and keys of the control the pointer rests on, which the

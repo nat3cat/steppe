@@ -24,6 +24,7 @@
 #include "rack_plugin_params.h"
 #include "rack_space.h"
 #include "supple/ui/root.h"
+#include "supple/views/selection.h"
 
 namespace supple::ui {
 class Label;
@@ -40,7 +41,7 @@ class PluginBrowser;
 class RackWindow {
   public:
     RackWindow(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& dispatcher,
-               engine::EngineApp& app, UiState& ui);
+               engine::EngineApp& app, const views::Selection& selection);
     ~RackWindow();
     // Opens on `rack` (else the last one shown, else the first).
     void open(std::optional<model::Id> rack = std::nullopt);
@@ -214,7 +215,7 @@ class RackWindow {
     AppActions& actions_;
     cmd::Dispatcher& dispatcher_;
     engine::EngineApp& app_;
-    UiState& ui_;
+    const views::Selection& selection_;
     std::shared_ptr<const rack::Catalog> catalog_;
     std::uint64_t version_ = ~std::uint64_t{0};
     FxAttention attention_{app_};  // disabled and failed plug-ins, as drawn

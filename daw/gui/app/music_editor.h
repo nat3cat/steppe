@@ -20,6 +20,7 @@
 #include "music_lanes.h"
 #include "music_voice_files.h"
 #include "music_words.h"
+#include "supple/views/selection.h"
 
 namespace supple::ui {
 class TextArea;
@@ -44,7 +45,7 @@ class MusicTransfer;
 class MusicEditor {
   public:
     MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& bus,
-                engine::EngineApp& app, UiState& state);
+                engine::EngineApp& app, const views::Selection& selection);
     ~MusicEditor();
     Status open(const std::string& item, std::optional<double> at = {});
     Status fromInstrument(model::Id fx);
@@ -287,7 +288,7 @@ class MusicEditor {
     AppActions& actions_;
     cmd::Dispatcher& bus_;
     engine::EngineApp& app_;
-    UiState& state_;
+    const views::Selection& selection_;
     std::unique_ptr<MusicScores> scores_;
     std::unique_ptr<MusicTransfer> transfer_;
     // Each view owns its widget pointers and clears them when the panel closes.

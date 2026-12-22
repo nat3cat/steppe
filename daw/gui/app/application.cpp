@@ -51,9 +51,9 @@ fs::path socketFor(const Options& options) {
     return options.socket.empty() ? rpc::socketPath(options.instance) : options.socket;
 }
 
-cmd::Registry guiCommands(const UiState& ui) {
+cmd::Registry guiCommands(const views::Selection& selection) {
     auto registry = engine::engineCommands();
-    registerGuiCommands(registry, ui);
+    registerGuiCommands(registry, selection);
     return registry;
 }
 
@@ -72,19 +72,19 @@ std::vector<StripReading> heard(engine::EngineApp& app) {
 
 // MIDI learn's "enable only when selected": the effect's track is selected
 // (its chain or input chain), or, for take FX, the take's item or its track.
-bool fxSelected(const model::Session& s, const UiState& ui, model::Id fx) {
+bool fxSelected(const model::Session& s, const views::Selection& selection, model::Id fx) {
     auto holds = [&](const std::vector<model::Id>& chain) {
         return std::ranges::find(chain, fx) != chain.end();
     };
     auto owner = model::trackOfFx(s, fx);
     for (const auto& t : s.tracks)
         if (!owner && holds(t.value->inputChain)) owner = t.id;
-    if (owner) return trackSelected(ui, owner->str());
+    if (owner) return selection.hasTrack(*owner);
     for (const auto& item : s.items)
         for (const model::Id& id : item.value->takes)
             if (const model::Take* take = s.takes.find(id); take && holds(take->chain))
-                return trackSelected(ui, item.value->track.str()) ||
-                       std::ranges::find(ui.selectedItems, item.id.str()) != ui.selectedItems.end();
+                return selection.hasTrack(item.value->track) ||
+                       std::ranges::find(selection.items(), item.id) != selection.items().end();
     return false;
 }
 
@@ -179,11 +179,11 @@ Application::Application(Options given, MainWindow window,
     : options(std::move(given)),
       mainWindow(std::move(window)),
       app(std::move(engine)),
-      registry(guiCommands(uiState)),
+      registry(guiCommands(selection)),
       peaks(peaks::defaultCacheDir(product::kSlug),
             [this](std::function<void()> f) { modelLoop.post(std::move(f)); }),
       meters([this] { return heard(*app); }),
-      shell(commands, uiState,
+      shell(commands, selection,
             options.serve ? "agents: " + socketFor(options).string() : std::string("offscreen"),
             peaks, meters),
       appearanceFile(Appearance::defaultFile(product::kSlug)),
@@ -198,7 +198,7 @@ Application::Application(Options given, MainWindow window,
                 1180, 720, 640, 400),
       musicPanel(*mainWindow.platform, *mainWindow.window, root, mainWindow.fontFolder,
                  "Music code", 1040, 680, 820, 480),
-      actions(registry, commands, uiState, actions::Keymap::defaultFile(product::kSlug),
+      actions(registry, commands, selection, actions::Keymap::defaultFile(product::kSlug),
               ControlMap::defaultFile(product::kSlug)),
       chrome(root, actions,
              notices.settings(ChromeLayout::load(ChromeLayout::defaultFile(product::kSlug))),
@@ -408,21 +408,8 @@ void Application::joinArrange() {
         // Without an engine there is nothing to move but the shown playhead.
         (void)commands.tryRun("transport.seek", json::Value::object({{"seconds", seconds}}));
     };
-    g.onSelection = [this](const std::vector<model::Id>& items) {
-        uiState.selectedItems.clear();
-        for (model::Id id : items) uiState.selectedItems.push_back(id.str());
-        if (!items.empty()) {  // Delete takes the items now
-            uiState.tracksFocused = false;
-            uiState.clipsFocused = false;
-        }
-    };
-    g.onEnvelopeFocus = [this](bool lane) {
-        uiState.envelopeFocused = lane;
-        if (lane) {
-            uiState.tracksFocused = false;
-            uiState.clipsFocused = false;
-        }
-    };
+    g.onSelection = [this](const std::vector<model::Id>& items) { selection.selectItems(items); };
+    g.onEnvelopeFocus = [this](bool lane) { selection.focusEnvelope(lane); };
     g.onAudioEdit = [this](const auto& items, const auto& operation, double grid) {
         audioEdit.run(items, operation, grid);
     };
@@ -458,19 +445,10 @@ void Application::joinArrange() {
             refused(midi.open(id.str()), clip->kind == model::ClipKind::Midi ? "MIDI" : "Audio");
     };
     launcher.onSelection = [this](const std::vector<model::Id>& clips) {
-        uiState.selectedClips.clear();
-        for (model::Id id : clips) uiState.selectedClips.push_back(id.str());
-        // A clip or a cell picked: the launcher has the keys now.
-        if (!clips.empty() || arrange().selectedCell()) {
-            uiState.clipsFocused = true;
-            uiState.tracksFocused = false;
-            uiState.envelopeFocused = false;
-        }
+        selection.selectClips(clips, arrange().selectedCell().has_value());
     };
     launcher.remove = [this, refused](const std::vector<model::Id>& clips) {
-        std::vector<std::string> ids;
-        for (model::Id id : clips) ids.push_back(id.str());
-        refused(removeClips(commands, ids), "Clip launcher");
+        refused(removeClips(commands, clips), "Clip launcher");
     };
     launcher.capture = [this, refused](bool on) { refused(shell.capture().set(on), "Capture"); };
     launcher.takeFx = [this, refused](model::Id take) { refused(fx.openTake(take), "Take FX"); };
@@ -627,7 +605,7 @@ void Application::joinLearn() {
         actions.control(events);
     };
     app->learnGate = [this](model::Id id, const model::ParamLearn& learn) {
-        if (learn.whenSelected && !fxSelected(app->head(), uiState, id)) return false;
+        if (learn.whenSelected && !fxSelected(app->head(), selection, id)) return false;
         if (learn.whenVisible && !fx.shows(id) && !editors.isOpen(id)) return false;
         return !learn.whenFocused || (fx.shows(id) && fx.hasFocus()) || editors.hasFocus(id);
     };

@@ -35,7 +35,7 @@ const cmd::Origin kTest{cmd::Origin::Type::Test, "sync-test", {}};
 struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
     std::unique_ptr<ui::Root> root;
-    gui::UiState ui;
+    views::Selection selection;
     std::unique_ptr<gui::AppActions> actions;
     bool ok = false;
 
@@ -47,7 +47,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
         frame->emplace<ui::Node>("arrange").layout.height = ui::SizeRule::fraction();

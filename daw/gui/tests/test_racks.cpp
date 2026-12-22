@@ -155,7 +155,7 @@ std::shared_ptr<const rack::ModuleType> compiled(const char* source) {
 
 struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    gui::UiState ui;
+    views::Selection selection;
     std::unique_ptr<ui::Root> root;
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<gui::FloatingPanel> panel;
@@ -176,7 +176,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         root = std::make_unique<ui::Root>(*window, fonts, std::move(theme));
         root->setContent(std::make_unique<ui::Node>("window"));
         actions = std::make_unique<gui::AppActions>(
-            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
         auto c = std::make_shared<rack::Catalog>(*gui::racks::catalog(*app));
         REQUIRE(c->add(compiled(kOsc)).empty());
         REQUIRE(c->add(compiled(kScope)).empty());
@@ -184,7 +184,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         panel = std::make_unique<gui::FloatingPanel>(
             *platform, *window, *root, SUPPLE_GUI_FONTS_DIR, "Racks", std::max(1180, width),
             std::max(720, height), 640, 400);
-        racks = std::make_unique<gui::RackWindow>(*panel, *actions, *dispatcher, *app, ui);
+        racks = std::make_unique<gui::RackWindow>(*panel, *actions, *dispatcher, *app, selection);
         ok = true;
     }
     ~Fixture() {

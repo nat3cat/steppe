@@ -28,6 +28,7 @@
 #include "supple/ui/text_area.h"
 #include "supple/views/envelope_edit.h"
 #include "supple/views/envelope_lane.h"
+#include "supple/views/selection.h"
 
 namespace supple::ui {
 class Button;
@@ -377,7 +378,7 @@ struct RollState {
 class MidiEditor {
   public:
     MidiEditor(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
-               engine::EngineApp& app, UiState& ui);
+               engine::EngineApp& app, const views::Selection& selection);
     ~MidiEditor();
 
     std::unique_ptr<ui::Node> build();  // the docked panel (hidden until opened)
@@ -576,7 +577,7 @@ class MidiEditor {
     AppActions& actions_;
     cmd::Dispatcher& dispatcher_;
     engine::EngineApp& app_;
-    UiState& ui_;
+    const views::Selection& selected_;
     RollState state_;
     std::string lastItem_;             // the item opened last (ui.midi.toggle reopens it)
     views::EnvClip envClip_;           // the clip-time lanes' copied points

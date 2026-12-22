@@ -53,6 +53,8 @@
 #include "supple/views/mouse_map.h"
 
 using namespace supple;
+using gui::test::ids;
+using gui::test::texts;
 
 namespace {
 
@@ -62,7 +64,7 @@ bool near(float a, float b) { return std::fabs(a - b) < 0.6f; }
 
 struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    gui::UiState ui;
+    views::Selection selection;
     std::unique_ptr<ui::Root> root;
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<gui::MeterFeed> feed;
@@ -81,7 +83,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
-            registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
+            registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
         actions->addUi("ui.fx.editor", "FX: open or close editor", "fx",
                        [this](const json::Value& v) -> Status {
                            editors.push_back(v.asString());
@@ -543,11 +545,11 @@ TEST_CASE("mixer: strips select like the TCP's rows, and the menu deletes the se
     };
     using V = std::vector<std::string>;
     press(a, 1, 0);
-    CHECK(f.ui.selectedTracks == V{a});
+    CHECK(texts(f.selection.tracks()) == V{a});
     press(c, 1, ui::kShift);  // a range, in strip order
-    CHECK(f.ui.selectedTracks == V{a, b, c});
+    CHECK(texts(f.selection.tracks()) == V{a, b, c});
     press(b, 1, ui::kCtrl);  // toggled out
-    CHECK(f.ui.selectedTracks == V{a, c});
+    CHECK(texts(f.selection.tracks()) == V{a, c});
     // Selected strips are highlighted.
     auto pixel = [&](const std::string& track) {
         f.root->damageAll();
@@ -564,7 +566,7 @@ TEST_CASE("mixer: strips select like the TCP's rows, and the menu deletes the se
     CHECK(pixel(a) != pixel(b));
     // A right-click on a selected strip keeps the selection; Delete removes it all.
     press(c, 3, 0);
-    CHECK(f.ui.selectedTracks == V{a, c});
+    CHECK(texts(f.selection.tracks()) == V{a, c});
     ui::Node* menu = f.root->find("track.menu." + c);
     REQUIRE(menu);
     const auto before = f.steps();
@@ -1019,7 +1021,7 @@ TEST_CASE("mixer: the track menu duplicates the selected strips, and selects the
     const auto c = f.addTrack("channel", "C");
     f.addFx(a, "Hickory");
     f.refresh();
-    f.ui.selectedTracks = {a, c};
+    f.selection.selectTracks(ids({a, c}));
     f.refresh();
     const ui::Point at = f.empty(c);
     f.rightClick(at);
@@ -1035,7 +1037,7 @@ TEST_CASE("mixer: the track menu duplicates the selected strips, and selects the
     CHECK(f.track(kids[1]).name == "A");
     CHECK(f.chain(kids[1]).size() == 1);
     CHECK(f.track(kids[4]).name == "C");
-    CHECK(f.ui.selectedTracks == std::vector<std::string>{kids[1], kids[4]});
+    CHECK(texts(f.selection.tracks()) == std::vector<std::string>{kids[1], kids[4]});
     CHECK(f.steps() == before + 1);
     CHECK(f.errors.empty());
 }
@@ -1087,7 +1089,7 @@ TEST_CASE(
                vox = f.addTrack("channel", "Vocal"), verb = f.addTrack("buss", "Reverb");
     f.exec("route.add", R"({"from":")" + snare + R"(","to":")" + verb + R"("})");
     f.mixer->trackNumber = [](model::Id) { return std::size_t{1}; };
-    f.ui.selectedTracks = {snare, kick};
+    f.selection.selectTracks(ids({snare, kick}));
     f.refresh();
     auto steps = f.steps();
     pickTrack(f, kick, "Group into new buss…");
@@ -1096,8 +1098,8 @@ TEST_CASE(
     f.refresh();
     REQUIRE(f.errors.empty());
     REQUIRE(f.steps() == steps + 1);
-    REQUIRE(f.ui.selectedTracks.size() == 1);
-    const auto bus = f.ui.selectedTracks.front();
+    REQUIRE(f.selection.tracks().size() == 1);
+    const auto bus = f.selection.tracks().front().str();
     CHECK(f.track(bus).name == "Drums");
     CHECK(f.children("tr_0") == std::vector<std::string>{bus, vox, verb});
     CHECK(f.children(bus) == std::vector<std::string>{kick, snare});
@@ -1143,7 +1145,7 @@ TEST_CASE("mixer: moving to a buss rolls back the whole selection on a duplicate
     const auto a = f.addTrack("channel", "A"), b = f.addTrack("channel", "B"),
                bus = f.addTrack("buss", "Sum");
     f.exec("route.add", R"({"from":")" + b + R"(","to":")" + bus + R"("})");
-    f.ui.selectedTracks = {a, b};
+    f.selection.selectTracks(ids({a, b}));
     f.refresh();
     const auto steps = f.steps();
     pickTrack(f, a, "Move to buss…");
@@ -1237,7 +1239,7 @@ TEST_CASE("mixer: dragging one of several selected strips moves them all, one un
     const auto b = f.addTrack("channel", "B");
     const auto c = f.addTrack("channel", "C");
     f.refresh();
-    f.ui.selectedTracks = {a, b};
+    f.selection.selectTracks(ids({a, b}));
     f.refresh();
     const auto before = f.steps();
     const ui::Rect last = f.strip(c).node->bounds();
@@ -1245,10 +1247,10 @@ TEST_CASE("mixer: dragging one of several selected strips moves them all, one un
     f.refresh();
     CHECK(f.children("tr_0") == std::vector<std::string>{c, a, b});
     CHECK(f.steps() == before + 1);
-    CHECK(f.ui.selectedTracks == std::vector<std::string>{a, b});
+    CHECK(texts(f.selection.tracks()) == std::vector<std::string>{a, b});
     // A click without a drag selects the strip alone.
     f.click(f.empty(b));
-    CHECK(f.ui.selectedTracks == std::vector<std::string>{b});
+    CHECK(texts(f.selection.tracks()) == std::vector<std::string>{b});
     CHECK(f.errors.empty());
 }
 
@@ -1708,7 +1710,7 @@ TEST_CASE("mixer: a selected strip's controls act on every selected track, one u
     const auto bus = f.addTrack("buss", "Bus");
     const auto c = f.addTrack("channel", "C");
     f.exec("track.set", R"({"track":")" + b + R"(","volume_db":-6,"pan":-20})");
-    f.ui.selectedTracks = {a, b, bus};
+    f.selection.selectTracks(ids({a, b, bus}));
     f.refresh();
     auto steps = [&] { return f.steps(); };
     // Mute: all three, one step.
@@ -2044,7 +2046,7 @@ TEST_CASE("mixer: the strips match their golden picture") {
     f.exec("track.set", R"({"track":")" + bass + R"(","mute":true})");
     f.exec("track.set", R"({"track":")" + vocal + R"(","solo":"on"})");
     f.exec("track.set", R"({"track":")" + vocal + R"(","armed":true})");
-    f.ui.selectedTracks = {bass};
+    f.selection.selectTracks(ids({bass}));
     f.refresh();
     CHECK(f.mixer->strips().size() == 5);
     f.snapshot("mixer-strips.png");
@@ -3429,7 +3431,7 @@ TEST_CASE("mixer: group faders deduplicate selected peers, Alt overrides and VCA
     f.exec("track.set", R"({"track":"tr_2","volume_db":-6})");
     f.exec("group.add", R"({"name":"Drums","color":"teal","members":["tr_1","tr_2"]})");
     f.exec("vca.add", R"({"group":"gr_1"})");
-    f.ui.selectedTracks = {a, b};
+    f.selection.selectTracks(ids({a, b}));
     f.refresh();
     REQUIRE(f.root->find("mixer.vca.gr_1"));
     REQUIRE(f.root->find("mixer.group.tr_1.gr_1"));
@@ -3469,13 +3471,13 @@ TEST_CASE("mixer: group faders deduplicate selected peers, Alt overrides and VCA
     CHECK(f.track(a).volumeDb == member);
     CHECK(f.app->head().groups.find({model::Kind::Group, 1})->vca->mute);
     f.exec("group.set", R"({"group":"gr_1","links":["volume","selection"]})");
-    f.ui.selectedTracks.clear();
+    f.selection.selectTracks({});
     f.refresh();
     const auto at = f.empty(a);
     f.click(at);
-    CHECK(f.ui.selectedTracks == std::vector<std::string>{a, b});
+    CHECK(texts(f.selection.tracks()) == std::vector<std::string>{a, b});
     f.click(at, 1, ui::kCtrl);
-    CHECK(f.ui.selectedTracks.empty());
+    CHECK(f.selection.tracks().empty());
     CHECK(f.errors.empty());
 }
 
@@ -3490,7 +3492,7 @@ TEST_CASE("mixer: a value reset preserves offsets in each selected group") {
     f.exec("track.set", R"({"track":"tr_4","volume_db":-15})");
     f.exec("group.add", R"({"name":"AB","members":["tr_1","tr_2"]})");
     f.exec("group.add", R"({"name":"CD","members":["tr_3","tr_4"]})");
-    f.ui.selectedTracks = {c, a};
+    f.selection.selectTracks(ids({c, a}));
     f.refresh();
     const auto before = f.steps();
     f.strip(a).fader->onChange(0, ui::Gesture::Set);
@@ -4298,17 +4300,17 @@ TEST_CASE("pan controls: selected width drags keep offsets and skip masters") {
     const auto a = f.addTrack("channel", "A");
     const auto b = f.addTrack("buss", "B");
     f.exec("track.set", R"({"track":")" + b + R"(","width":20})");
-    f.ui.selectedTracks = {a, b, "tr_0"};
-    gui::SelectionEdit selection(*f.commands, f.ui);
+    f.selection.selectTracks(ids({a, b, "tr_0"}));
+    gui::SelectionEdit edit(*f.commands, f.selection);
     for (double width : {80., 60., 40.}) {
         auto args = json::Value::object({{"track", a}, {"width", width}});
-        REQUIRE(selection.set(args, "width:1"));
+        REQUIRE(edit.set(args, "width:1"));
     }
     CHECK(f.track(a).width == 40);
     CHECK(f.track(b).width == -40);
     CHECK(f.track("tr_0").width == 100);
     auto args = json::Value::object({{"track", a}, {"pan_mode", "width"}});
-    REQUIRE(selection.set(args, {}));
+    REQUIRE(edit.set(args, {}));
     CHECK(f.track(b).panMode == model::PanMode::Width);
     CHECK(f.track("tr_0").panMode == model::PanMode::Pan);
 }

@@ -234,12 +234,12 @@ std::string portOf(const json::Value& inputs, int channel) {
 
 }  // namespace
 
-Shell::Shell(UiCommands& commands, UiState& ui, std::string status, peaks::PeakService& peaks,
-             MeterFeed& meters, InputsSource inputs)
+Shell::Shell(UiCommands& commands, views::Selection& selection, std::string status,
+             peaks::PeakService& peaks, MeterFeed& meters, InputsSource inputs)
     : commands_(commands),
       app_(commands.app()),
-      selectionEdit_(commands, ui),
-      ui_(ui),
+      selectionEdit_(commands, selection),
+      selection_(selection),
       status_(std::move(status)),
       peaks_(peaks),
       meters_(meters),
@@ -341,7 +341,7 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
     // The TCP talks to the app through these: selection state, commands (with
     // a drag's gesture) and the meters it pools with its rows.
     views::TcpCallbacks tcp;
-    tcp.selected = [this](const model::Id& track) { return isSelected(track); };
+    tcp.selected = [this](const model::Id& track) { return selection_.hasTrack(track); };
     tcp.select = [this](const model::Id& track, unsigned mods) { selectTrack(track, mods); };
     tcp.commit = [this](std::string_view command, json::Value args, std::string gesture) {
         commit(command, std::move(args), std::move(gesture));
@@ -369,12 +369,7 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
         openParamMenu(root, actions, track, param, anchor);
     };
     trackMenu_ = std::make_unique<TrackMenu>(
-        TrackMenu{root, commands_, [this] { return ui_.selectedTracks; },
-                  [this](std::vector<std::string> tracks) {
-                      if (!tracks.empty()) ui_.trackAnchor = tracks.front();
-                      ui_.selectedTracks = std::move(tracks);
-                  },
-                  [&actions](const char* id, const model::Id& track) {
+        TrackMenu{root, commands_, selection_, [&actions](const char* id, const model::Id& track) {
                       actions.run(id, json::Value::object({{"track", track.str()}}));
                   }});
     // The panel header's Mixer and Racks toggles: the actions (their windows
@@ -496,17 +491,8 @@ void Shell::sync(bool event) {
     if (replaced && transport_ && transport_->masterMeter()) transport_->masterMeter()->reset();
     // A load override or a failed plug-in changes "fx" without a new project version.
     if (attention_.poll() && arrange_) arrange_->tcpPanel().refresh();
-    if (ui_.selectedTracks != shownSelection_) {  // the mixer selects too
-        shownSelection_ = ui_.selectedTracks;
-        if (arrange_) arrange_->tcpPanel().invalidate();
-    }
-    if (replaced && arrange_) {
-        // Clip ids restart in each project: the last one's selection would
-        // name other clips here, and Delete would take them.
-        arrange_->clearLauncherSelection();
-        ui_.selectedClips.clear();
-        ui_.tracksFocused = ui_.envelopeFocused = ui_.clipsFocused = false;
-    }
+    if (replaced && arrange_) arrange_->clearLauncherSelection();
+    selection_.follow(app_.projectGeneration());
     if (moved) {
         // A folded track must not remain a target of Delete or a selection edit.
         auto hidden = [&](model::Id id) {
@@ -517,17 +503,10 @@ void Shell::sync(bool event) {
             }
             return !t;
         };
-        std::erase_if(ui_.selectedItems, [&](const std::string& text) {
-            const auto id = model::Id::parse(text);
-            const auto* item = id ? s.items.find(*id) : nullptr;
+        selection_.drop(hidden, [&](model::Id id) {
+            const auto* item = s.items.find(id);
             return !item || hidden(item->track);
         });
-        auto unavailable = [&](const std::string& text) {
-            const auto id = model::Id::parse(text);
-            return !id || hidden(*id);
-        };
-        std::erase_if(ui_.selectedTracks, unavailable);
-        if (ui_.trackAnchor && unavailable(*ui_.trackAnchor)) ui_.trackAnchor.reset();
         const std::vector<model::Change>* changes = nullptr;
         const auto* next = app_.versions().version(s.version);
         const auto* previous = app_.versions().version(shownVersion_);
@@ -547,6 +526,10 @@ void Shell::sync(bool event) {
             empty_->invalidate();
         }
     }
+    if (selection_.revision() != shownSelection_) {  // the mixer selects too
+        shownSelection_ = selection_.revision();
+        if (arrange_) arrange_->tcpPanel().invalidate();
+    }
     // A note is transient: it goes after kNoteLife, and with the project
     // it was said on (a note said while the next one opened stays).
     if (!editStatus_.empty() &&
@@ -564,11 +547,8 @@ void Shell::sync(bool event) {
                       : !app_.preparationError().empty() ? app_.preparationError()
                                                          : editStatus_;
     counts_->show(countsText(s), note);
-    std::vector<model::Id> selected;
-    for (const auto& text : ui_.selectedItems)
-        if (auto id = model::Id::parse(text); id && s.items.find(*id)) selected.push_back(*id);
-    if (arrange_->gestures().selection() != selected)
-        arrange_->gestures().setSelection(std::move(selected));
+    if (arrange_->gestures().selection() != selection_.items())
+        arrange_->gestures().setSelection(selection_.items());
     // Modulation telemetry (ADR-0096, M2): live values on the modulated
     // controls and lanes (nothing is redrawn while it holds still).
     arrange_->setModulationOffsets(liveModulation_.read(commands_.dispatcher(), app_));
@@ -861,12 +841,8 @@ void Shell::addStrip(std::string_view type) {
     auto args = json::Value::object({{"type", std::string(type)}});
     auto r = commands_.run("track.add", std::move(args));
     if (!r) return;
-    const std::string created = (*r)["track"].asString();
-    ui_.selectedTracks = {created};  // §4.2: the new strip is selected
-    ui_.trackAnchor = created;
-    ui_.tracksFocused = true;
-    ui_.envelopeFocused = false;
-    ui_.clipsFocused = false;
+    if (const auto created = model::Id::parse((*r)["track"].asString()))
+        selection_.selectTracks({*created});
 }
 
 Status Shell::openColorMenu(const model::Id& track, const ui::Rect& anchor) {
@@ -1119,28 +1095,12 @@ void Shell::openOutputMenu(const model::Id& track, const ui::Rect& anchor) {
         anchor);
 }
 
-bool Shell::isSelected(const model::Id& track) const { return trackSelected(ui_, track.str()); }
-
 void Shell::selectTrack(const model::Id& track, unsigned mods) {
-    std::vector<std::string> order;
+    std::vector<model::Id> order;
     for (const auto& row : arrange_->trackLayout().rows())
-        if (!row.lane()) order.push_back(row.track.str());
-    gui::selectTrack(ui_, track.str(), mods, order);
-    const bool selected = trackSelected(ui_, track.str());
-    for (auto peer : model::linkedTracks(app_.head(), track, "selection")) {
-        if (!selected)
-            std::erase(ui_.selectedTracks, peer.str());
-        else if (!trackSelected(ui_, peer.str()))
-            ui_.selectedTracks.push_back(peer.str());
-    }
-
-    // Shift/range selection can introduce several seeds at once.
-    const auto seeds = ui_.selectedTracks;
-    for (const auto& seed : seeds)
-        if (auto id = model::Id::parse(seed))
-            for (auto peer : model::linkedTracks(app_.head(), *id, "selection"))
-                if (!trackSelected(ui_, peer.str())) ui_.selectedTracks.push_back(peer.str());
-    shownSelection_ = ui_.selectedTracks;
+        if (!row.lane()) order.push_back(row.track);
+    selection_.clickTrack(app_.head(), track, mods, order);
+    shownSelection_ = selection_.revision();
     arrange_->tcpPanel().invalidate();  // the highlight is the panel's own
 }
 

@@ -14,26 +14,26 @@
 #include "supple/base/result.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
+#include "supple/views/selection.h"
 #include "ui_commands.h"
 
 namespace supple::gui {
 
 // Removes the tracks (a selection) as one undo step: the main master stays,
 // children go before their folders, and any refusal rolls the whole step back.
-Status removeTracks(UiCommands& commands, const std::vector<std::string>& tracks);
+Status removeTracks(UiCommands& commands, const std::vector<model::Id>& tracks);
 
 // Duplicates the tracks (a selection; masters are left out) as one undo step
 // (track.duplicate); the copies' ids, each right after its original.
-Result<std::vector<std::string>> duplicateTracks(UiCommands& commands,
-                                                 const std::vector<std::string>& tracks);
+Result<std::vector<model::Id>> duplicateTracks(UiCommands& commands,
+                                               const std::vector<model::Id>& tracks);
 
 struct TrackMenu {
     ui::Root& root;
     UiCommands& commands;
-    // The selected tracks: Delete on one of them removes them all, Duplicate
-    // duplicates them all, and the copies become the selection.
-    std::function<std::vector<std::string>()> selection;
-    std::function<void(std::vector<std::string>)> select;
+    // Delete on a selected track removes the whole selection, Duplicate
+    // duplicates it, and the copies become the selection.
+    views::Selection& selection;
     // Runs a UI action with {"track": id} (a channel's Show rack, Add rack).
     std::function<void(const char* action, const model::Id& track)> action;
 
@@ -44,8 +44,8 @@ struct TrackMenu {
     // centres the menu (the ui.track.color action). A pick colours the whole
     // selection when the track is part of it.
     Status openColors(const model::Id& track, const ui::Rect& anchor) const;
-    void openGroups(std::vector<std::string> tracks, const ui::Rect& anchor) const;
-    void openGroup(model::Id group, std::vector<std::string> tracks, const ui::Rect& anchor) const;
+    void openGroups(std::vector<model::Id> tracks, const ui::Rect& anchor) const;
+    void openGroup(model::Id group, std::vector<model::Id> tracks, const ui::Rect& anchor) const;
     void openRename(const model::Id& track, const ui::Rect& anchor) const;
     // What a channel's items follow when the tempo changes (track.set timebase).
     void openTimebase(const model::Id& track, const ui::Rect& anchor) const;
@@ -53,6 +53,9 @@ struct TrackMenu {
     void openChannels(const model::Id& track, const ui::Rect& anchor) const;
 
   private:
+    // What a pick on `track` acts on: the selection when it is part of it,
+    // else the track alone.
+    std::vector<model::Id> chosen(model::Id track) const;
     void bussItems(std::vector<ui::MenuItem>& items, model::Id track, ui::Rect anchor) const;
     void moveTracks(std::vector<model::Id> tracks, model::Id target,
                     std::optional<std::string> newName, std::optional<model::Id> after) const;

@@ -18,18 +18,17 @@
 
 namespace supple::gui {
 
-Status removeTracks(UiCommands& commands, const std::vector<std::string>& tracks) {
+Status removeTracks(UiCommands& commands, const std::vector<model::Id>& tracks) {
     const model::Session session = commands.app().head();
     // Deepest first: a folder can go once its children have.
     std::vector<std::pair<int, model::Id>> order;
-    for (const std::string& text : tracks) {
-        const auto id = model::Id::parse(text);
-        if (!id || *id == model::kMaster || !session.tracks.find(*id)) continue;
+    for (model::Id id : tracks) {
+        if (id == model::kMaster || !session.tracks.find(id)) continue;
         int depth = 0;
-        for (const model::Track* t = session.tracks.find(*id); t && t->parent;
+        for (const model::Track* t = session.tracks.find(id); t && t->parent;
              t = session.tracks.find(*t->parent))
             ++depth;
-        order.emplace_back(depth, *id);
+        order.emplace_back(depth, id);
     }
     if (order.empty()) return {};
     std::stable_sort(order.begin(), order.end(),
@@ -41,28 +40,26 @@ Status removeTracks(UiCommands& commands, const std::vector<std::string>& tracks
     });
 }
 
-Result<std::vector<std::string>> duplicateTracks(UiCommands& commands,
-                                                 const std::vector<std::string>& tracks) {
+Result<std::vector<model::Id>> duplicateTracks(UiCommands& commands,
+                                               const std::vector<model::Id>& tracks) {
     json::Value ids = json::Value::array();
-    for (const std::string& text : tracks) {
-        const auto id = model::Id::parse(text);
-        const model::Track* t = id ? commands.app().head().tracks.find(*id) : nullptr;
-        if (t && t->type != model::StripType::Master) ids.push_back(text);
+    for (model::Id id : tracks) {
+        const model::Track* t = commands.app().head().tracks.find(id);
+        if (t && t->type != model::StripType::Master) ids.push_back(id.str());
     }
-    std::vector<std::string> copies;
+    std::vector<model::Id> copies;
     if (ids.asArray().empty()) return copies;
     auto r = commands.tryRun("track.duplicate", json::Value::object({{"tracks", std::move(ids)}}));
     if (!r) return std::move(r).error();
-    for (const json::Value& id : (*r)["tracks"].asArray()) copies.push_back(id.asString());
+    for (const json::Value& text : (*r)["tracks"].asArray())
+        if (const auto id = model::Id::parse(text.asString())) copies.push_back(*id);
     return copies;
 }
 
 // Move the selected roots only. A selected buss already carries its descendants.
 static std::vector<model::Id> selectedRoots(const model::Session& s,
-                                            const std::vector<std::string>& selection) {
-    std::set<model::Id> ids;
-    for (const auto& text : selection)
-        if (auto id = model::Id::parse(text)) ids.insert(*id);
+                                            const std::vector<model::Id>& selection) {
+    const std::set<model::Id> ids(selection.begin(), selection.end());
     std::vector<model::Id> roots;
     for (auto id : views::stripOrder(s)) {
         if (!ids.contains(id)) continue;
@@ -74,6 +71,10 @@ static std::vector<model::Id> selectedRoots(const model::Session& s,
             roots.push_back(id);
     }
     return roots;
+}
+
+std::vector<model::Id> TrackMenu::chosen(model::Id track) const {
+    return selection.hasTrack(track) ? selection.tracks() : std::vector{track};
 }
 
 void TrackMenu::moveTracks(std::vector<model::Id> tracks, model::Id target,
@@ -141,15 +142,7 @@ void TrackMenu::moveTracks(std::vector<model::Id> tracks, model::Id target,
         }
         return {};
     });
-    if (!moved) return;
-    if (select) {
-        std::vector<std::string> ids;
-        if (newName)
-            ids.push_back(target.str());
-        else
-            for (auto id : tracks) ids.push_back(id.str());
-        select(std::move(ids));
-    }
+    if (moved) selection.selectTracks(newName ? std::vector{target} : std::move(tracks));
 }
 
 void TrackMenu::bussItems(std::vector<ui::MenuItem>& items, model::Id track,
@@ -157,10 +150,7 @@ void TrackMenu::bussItems(std::vector<ui::MenuItem>& items, model::Id track,
     const auto& s = head();
     const auto* t = s.tracks.find(track);
     if (!t->parent) return;
-    auto chosen = selection ? selection() : std::vector<std::string>{};
-    if (std::find(chosen.begin(), chosen.end(), track.str()) == chosen.end())
-        chosen = {track.str()};
-    auto tracks = selectedRoots(s, chosen);
+    auto tracks = selectedRoots(s, chosen(track));
     if (tracks.empty()) return;
     const auto parent = *s.tracks.find(tracks.front())->parent;
     const bool siblings = std::all_of(tracks.begin(), tracks.end(),
@@ -298,12 +288,7 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
     m = {};
     m.icon = ui::Icon::Group;
     m.label = "Groups…";
-    m.run = [this, track, anchor] {
-        auto selected = selection ? selection() : std::vector<std::string>{};
-        if (std::find(selected.begin(), selected.end(), track.str()) == selected.end())
-            selected = {track.str()};
-        openGroups(std::move(selected), anchor);
-    };
+    m.run = [this, track, anchor] { openGroups(chosen(track), anchor); };
     items.push_back(std::move(m));
     bussItems(items, track, anchor);
     // A channel's racks (ADR-0062): the window on its first, or a new one.
@@ -320,17 +305,9 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
         items.back().icon = ui::Icon::Plus;
     }
     items.push_back({"", "", {}, true, true});  // separator
-    // Duplicate and Delete: the whole selection when the track is part of it.
-    std::vector<std::string> doomed{track.str()};
-    if (selection) {
-        auto selected = selection();
-        if (std::find(selected.begin(), selected.end(), track.str()) != selected.end())
-            doomed = std::move(selected);
-    }
-    std::vector<std::string> copied = doomed;
-    std::erase_if(copied, [&](const std::string& text) {
-        const auto id = model::Id::parse(text);
-        const model::Track* t = id ? head().tracks.find(*id) : nullptr;
+    std::vector<model::Id> doomed = chosen(track), copied = doomed;
+    std::erase_if(copied, [&](model::Id id) {
+        const model::Track* t = head().tracks.find(id);
         return !t || t->type == model::StripType::Master;
     });
     m = {};
@@ -341,10 +318,10 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
     m.run = [this, copied] {
         auto r = duplicateTracks(commands, copied);
         if (!r) return commands.notices().error(r.error());
-        if (select) select(std::move(*r));
+        if (!r->empty()) selection.selectTracks(std::move(*r));
     };
     items.push_back(std::move(m));
-    std::erase(doomed, model::kMaster.str());
+    std::erase(doomed, model::kMaster);
     m = {};
     m.label = doomed.size() > 1 ? "Delete " + std::to_string(doomed.size()) + " tracks" : "Delete";
     m.icon = ui::Icon::Trash;
@@ -358,7 +335,7 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
         anchor);
 }
 
-void TrackMenu::openGroups(std::vector<std::string> tracks, const ui::Rect& anchor) const {
+void TrackMenu::openGroups(std::vector<model::Id> tracks, const ui::Rect& anchor) const {
     std::vector<ui::MenuItem> items;
     items.push_back({"Create group from selected tracks…", "", [this, tracks, anchor] {
                          auto field = std::make_unique<ui::TextField>("group.name", "Group");
@@ -367,7 +344,7 @@ void TrackMenu::openGroups(std::vector<std::string> tracks, const ui::Rect& anch
                          input->onSubmit = [this, tracks](const std::string& name) {
                              json::Value args = json::Value::object(),
                                          members = json::Value::array();
-                             for (const auto& id : tracks) members.push_back(id);
+                             for (model::Id id : tracks) members.push_back(id.str());
                              args["name"] = name;
                              args["color"] = "teal";
                              args["members"] = std::move(members);
@@ -388,7 +365,7 @@ void TrackMenu::openGroups(std::vector<std::string> tracks, const ui::Rect& anch
     root.openPopup(ui::makeMenu("track.groups", std::move(items), [this] { root.closePopup(); }),
                    anchor);
 }
-void TrackMenu::openGroup(model::Id id, std::vector<std::string> tracks,
+void TrackMenu::openGroup(model::Id id, std::vector<model::Id> tracks,
                           const ui::Rect& anchor) const {
     const auto* group = head().groups.find(id);
     if (!group) return;
@@ -405,13 +382,11 @@ void TrackMenu::openGroup(model::Id id, std::vector<std::string> tracks,
         items.push_back({add ? "Assign selected tracks" : "Remove selected tracks", "",
                          [this, ref, tracks, add, value] {
                              auto members = value.members;
-                             for (const auto& text : tracks)
-                                 if (auto track = model::Id::parse(text)) {
-                                     if (add)
-                                         members.push_back(*track);
-                                     else
-                                         std::erase(members, *track);
-                                 }
+                             for (model::Id track : tracks)
+                                 if (add)
+                                     members.push_back(track);
+                                 else
+                                     std::erase(members, track);
                              auto args = ref();
                              auto list = json::Value::array();
                              for (auto track : members) list.push_back(track.str());
@@ -485,20 +460,12 @@ void TrackMenu::openGroup(model::Id id, std::vector<std::string> tracks,
 Status TrackMenu::openColors(const model::Id& track, const ui::Rect& anchor) const {
     const model::Track* tr = head().tracks.find(track);
     if (!tr) return Error("track.unknown", "no track " + track.str(), "/track", "use track.list");
-    // The whole selection when the track is part of it, as one undo step.
-    std::vector<std::string> tracks{track.str()};
-    if (selection) {
-        auto selected = selection();
-        if (std::find(selected.begin(), selected.end(), track.str()) != selected.end())
-            tracks = std::move(selected);
-    }
     std::vector<ui::MenuItem> items;
-    auto pick = [this, tracks](std::string colour) {
-        commands.transact("Track color", [&]() -> Status {
-            for (const std::string& id : tracks) {
-                const auto parsed = model::Id::parse(id);
-                if (!parsed || !head().tracks.find(*parsed)) continue;  // gone meanwhile
-                auto args = json::Value::object({{"track", id}, {"color", colour}});
+    auto pick = [this, tracks = chosen(track)](std::string colour) {
+        commands.transact("Track color", [&]() -> Status {  // one undo step
+            for (model::Id id : tracks) {
+                if (!head().tracks.find(id)) continue;  // gone meanwhile
+                auto args = json::Value::object({{"track", id.str()}, {"color", colour}});
                 SUPPLE_TRY(commands.tryRun("track.set", std::move(args)));
             }
             return {};

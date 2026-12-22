@@ -28,7 +28,7 @@ using Pointer = ui::PointerEvent::Type;
 
 struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    gui::UiState state;
+    views::Selection selection;
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<peaks::PeakService> peaks;
     std::unique_ptr<ui::Root> root;
@@ -44,7 +44,8 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         engine::AppOptions options;
         options.workdir = dir;
         startEngine(std::move(options), gui::test::Attach::Yes);
-        actions = std::make_unique<gui::AppActions>(registry, *commands, state, dir / "keys.json");
+        actions =
+            std::make_unique<gui::AppActions>(registry, *commands, selection, dir / "keys.json");
         peaks = std::make_unique<peaks::PeakService>(dir / "cache", [](std::function<void()>) {});
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         auto arrange = std::make_unique<views::ArrangeView>(

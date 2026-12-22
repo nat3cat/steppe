@@ -27,6 +27,7 @@
 
 #include "app_actions.h"
 #include "audio_device.h"
+#include "clip_clipboard.h"
 #include "edit_runner.h"
 #include "launch_capture.h"
 #include "shell.h"
@@ -47,6 +48,8 @@
 #include "supple/views/arrange.h"
 
 using namespace supple;
+using gui::test::ids;
+using gui::test::texts;
 
 namespace {
 const cmd::Origin kLauncherUi{cmd::Origin::Type::Ui, "gui", {}};
@@ -785,10 +788,13 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
     CHECK(f.app->head().clips.size() == clips);  // both go with one undo
     // A taken cell refuses the whole drop with clip.add's message: Bass's
     // Verse cell holds Root, so the Keys' Verse cell stays empty too.
-    f.ran.clear();
+    auto tried = [&] {
+        return std::ranges::count(f.app->records(), "clip.add", &cmd::LogRecord::command);
+    };
+    const auto triedBefore = tried();
     CHECK(dragInto(bass, rowOf(bass), 1, false) == 2);
     REQUIRE(f.errors.size() == 1);
-    CHECK(f.ran == std::vector<std::string>{"clip.add"});  // the first refused: rolled back
+    CHECK(tried() == triedBefore + 1);  // the first refused: rolled back
     CHECK(f.errors[0].code == "clip.occupied");
     CHECK(f.errors[0].message == "Root is already in Bass's Verse");  // names, not ids
     CHECK_FALSE(views::clipIn(f.app->head(), keys, verse));
@@ -3081,23 +3087,26 @@ TEST_CASE("launcher: what write_context left unwritten reaches the status line")
                                     *json::parse(R"({"segments":[{"scene":"sc_1","items":[]}]})")));
 }
 
+static views::ArrangeView::Cell cell(const char* track, const char* scene) {
+    return {*model::Id::parse(track), *model::Id::parse(scene)};
+}
+
 TEST_CASE("launcher: copied clips paste from the selected cell, in their layout, one undo step") {
     LauncherFixture f;
     f.song();
     const model::Session* s = &f.app->head();
-    std::vector<std::string> channels;
+    std::vector<model::Id> channels;
     for (const views::TrackRow& row : f.view->trackLayout().rows())
-        if (!row.lane() && row.type == model::StripType::Channel)
-            channels.push_back(row.track.str());
-    REQUIRE(channels == std::vector<std::string>{"tr_1", "tr_2", "tr_3"});
+        if (!row.lane() && row.type == model::StripType::Channel) channels.push_back(row.track);
+    REQUIRE(texts(channels) == std::vector<std::string>{"tr_1", "tr_2", "tr_3"});
     // Kit B (Drums, Verse) and Root (Bass, Verse) pasted from Keys' Chorus... runs
     // past the last channel: refused, nothing changes.
-    const std::vector<std::string> both{"cl_2", "cl_3"};
-    auto refused = requireError(gui::pasteClips(*f.commands, both, "tr_3", "sc_3", channels));
+    const std::vector<model::Id> both = ids({"cl_2", "cl_3"});
+    auto refused = requireError(gui::pasteClips(*f.commands, both, cell("tr_3", "sc_3"), channels));
     CHECK(refused.code == "clip.paste");
     // From Drums' Chorus: Kit B there, Root under it.
     const std::uint64_t before = f.app->head().version;
-    auto made = requireValue(gui::pasteClips(*f.commands, both, "tr_1", "sc_3", channels));
+    auto made = requireValue(gui::pasteClips(*f.commands, both, cell("tr_1", "sc_3"), channels));
     REQUIRE(made.size() == 2);
     s = &f.app->head();
     CHECK(s->version == before + 1);
@@ -3105,17 +3114,17 @@ TEST_CASE("launcher: copied clips paste from the selected cell, in their layout,
     const auto root = views::clipIn(*s, *model::Id::parse("tr_2"), *model::Id::parse("sc_3"));
     REQUIRE(kit);
     REQUIRE(root);
-    CHECK(kit->str() == made[0]);
+    CHECK(*kit == made[0]);
     CHECK(s->clips.find(*kit)->name == "Kit B");
     CHECK(s->clips.find(*root)->name == "Root");
     // Onto an occupied cell: refused whole, one transaction rolled back.
-    auto onto = gui::pasteClips(*f.commands, both, "tr_1", "sc_3", channels);
+    auto onto = gui::pasteClips(*f.commands, both, cell("tr_1", "sc_3"), channels);
     REQUIRE_FALSE(onto);
     CHECK(f.app->head().version == before + 1);
     // After a cut the paste moves them: Kit A from Intro to Keys' Intro.
-    auto moved =
-        requireValue(gui::pasteClips(*f.commands, {"cl_1"}, "tr_3", "sc_1", channels, true));
-    CHECK(moved == std::vector<std::string>{"cl_1"});
+    auto moved = requireValue(
+        gui::pasteClips(*f.commands, ids({"cl_1"}), cell("tr_3", "sc_1"), channels, true));
+    CHECK(texts(moved) == std::vector<std::string>{"cl_1"});
     CHECK(f.app->head().clips.find(*model::Id::parse("cl_1"))->track == model::Id::parse("tr_3"));
 }
 
@@ -3125,9 +3134,10 @@ TEST_CASE("launcher: a cut pasted over its own cells moves front first") {
     // Kit A (Drums, Intro) and Root (Bass, Verse), cut and pasted from Bass'
     // Verse: Kit A lands where Root is, so Root has to move first.
     const std::uint64_t before = f.app->head().version;
-    auto moved = requireValue(gui::pasteClips(*f.commands, {"cl_1", "cl_3"}, "tr_2", "sc_2",
-                                              {"tr_1", "tr_2", "tr_3"}, true));
-    CHECK(moved == std::vector<std::string>{"cl_1", "cl_3"});  // the clipboard's order
+    auto moved =
+        requireValue(gui::pasteClips(*f.commands, ids({"cl_1", "cl_3"}), cell("tr_2", "sc_2"),
+                                     ids({"tr_1", "tr_2", "tr_3"}), true));
+    CHECK(texts(moved) == std::vector<std::string>{"cl_1", "cl_3"});  // the clipboard's order
     const model::Session& s = f.app->head();
     CHECK(s.version == before + 1);
     CHECK(views::clipIn(s, *model::Id::parse("tr_2"), *model::Id::parse("sc_2"))->str() == "cl_1");
@@ -3139,20 +3149,20 @@ TEST_CASE("launcher: the clip clipboard holds only for the project it was filled
     LauncherFixture f;
     f.song();
     gui::ClipClipboard board;
-    board.fill({"cl_1"}, true, f.app->projectGeneration());
-    CHECK(board.in(f.app->projectGeneration()) == std::vector<std::string>{"cl_1"});
+    board.fill(ids({"cl_1"}), true, f.app->projectGeneration());
+    CHECK(texts(board.in(f.app->projectGeneration())) == std::vector<std::string>{"cl_1"});
     CHECK(board.cut);
     // Another project with the same ids: cl_1 there is not the clip cut here,
     // so the clipboard empties and the paste refuses, moving nothing.
     f.exec("project.new", "{}");
     f.song();
     REQUIRE(f.app->head().clips.find(*model::Id::parse("cl_1")));
-    const std::vector<std::string> clips = board.in(f.app->projectGeneration());
+    const std::vector<model::Id> clips = board.in(f.app->projectGeneration());
     CHECK(clips.empty());
     CHECK_FALSE(board.cut);
     const std::uint64_t before = f.app->head().version;
-    auto pasted = requireError(
-        gui::pasteClips(*f.commands, clips, "tr_3", "sc_1", {"tr_1", "tr_2", "tr_3"}, board.cut));
+    auto pasted = requireError(gui::pasteClips(*f.commands, clips, cell("tr_3", "sc_1"),
+                                               ids({"tr_1", "tr_2", "tr_3"}), board.cut));
     CHECK(pasted.code == "clip.paste");
     CHECK(f.app->head().version == before);
     CHECK(f.app->head().clips.find(*model::Id::parse("cl_1"))->track == model::Id::parse("tr_1"));

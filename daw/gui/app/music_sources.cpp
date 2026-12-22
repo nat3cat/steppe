@@ -42,11 +42,9 @@ void MusicEditor::sourceActions() {
         if (v.isString()) {
             if (auto id = Id::parse(v.asString())) return fromItem(*id, kind);
         } else {
-            for (const auto& selected : state_.selectedItems) {
-                auto id = Id::parse(selected);
-                if (id && sourceItem(app_.head(), *id, kind == Material::Part))
-                    return fromItem(*id, kind);
-            }
+            for (Id item : selection_.items())
+                if (sourceItem(app_.head(), item, kind == Material::Part))
+                    return fromItem(item, kind);
         }
         return Error("gui.music", kind == Material::Part
                                       ? "select a MIDI item to answer"
@@ -190,8 +188,7 @@ void MusicEditor::material(Material kind) {
                            "    Bar " + std::to_string(bar);
         add(id.str(), caption(s, id, midi) + "   ·   " + id.str(), where);
     };
-    for (const auto& text : state_.selectedItems)
-        if (auto id = Id::parse(text)) option(*id);
+    for (Id item : selection_.items()) option(item);
     for (const auto& item : s.items) option(item.id);
     if (items.size() == 1) {
         auto& empty = items.emplace_back();

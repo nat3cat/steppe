@@ -91,9 +91,24 @@ struct OffscreenWindow {
 #include "supple/engine/app.h"
 #include "supple/engine/dummy_backend.h"
 #include "supple/host/clap_host.h"
+#include "supple/model/ids.h"
 #include "ui_commands.h"
 
 namespace supple::gui::test {
+
+// A selection written and read as the ids' text ("tr_1"); what is no id is left out.
+inline std::vector<model::Id> ids(const std::vector<std::string>& texts) {
+    std::vector<model::Id> out;
+    for (const std::string& text : texts)
+        if (const auto id = model::Id::parse(text)) out.push_back(*id);
+    return out;
+}
+
+inline std::vector<std::string> texts(const std::vector<model::Id>& ids) {
+    std::vector<std::string> out;
+    for (model::Id id : ids) out.push_back(id.str());
+    return out;
+}
 
 // Gives `app` the catalogue of `path`, scanned once per test process and
 // shared by every fixture that searches the same folders, as

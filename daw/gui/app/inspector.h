@@ -23,6 +23,7 @@
 #include "supple/ui/node.h"
 #include "supple/ui/root.h"
 #include "supple/ui/scroll_view.h"
+#include "supple/views/selection.h"
 
 namespace supple::ui {
 class Button;
@@ -46,11 +47,10 @@ struct InspectorSubject {
     std::optional<ui::Color> color;
     std::vector<model::Id> ids;  // the items (Item, Items), tracks (Track, Tracks) or clip
 };
-// Launcher clips win when a cell was clicked last (UiState::clipsFocused; one
-// clip has its fields, several only a count), then tracks when they were
-// selected last (UiState::tracksFocused), else items; ids the session no
-// longer holds are left out.
-InspectorSubject inspectorSubject(const model::Session& session, const UiState& selection,
+// Launcher clips win when they were selected last (one clip has its fields,
+// several only a count), then tracks when they were, else items; ids the
+// session no longer holds are left out.
+InspectorSubject inspectorSubject(const model::Session& session, const views::Selection& selection,
                                   const ui::Theme& theme);
 
 // A position as the inspector writes it, "3.1.000": bar, beat of the bar's
@@ -116,7 +116,7 @@ class Inspector {
     void readModulation(ModRow& mod, const std::vector<model::Id>& routes);
     ui::Root& root_;
     engine::EngineApp& app_;
-    const UiState& selection_;
+    const views::Selection& selection_;
     AppActions& actions_;
     UiCommands& commands_;
     ui::Node* itemBox_ = nullptr;    // the item fields; hidden otherwise
@@ -164,8 +164,7 @@ class Inspector {
     bool visible_ = false;
     // What the header was last built from.
     std::uint64_t version_ = ~std::uint64_t{0}, generation_ = ~std::uint64_t{0};
-    std::vector<std::string> tracks_, items_, clips_;
-    bool tracksFocused_ = false, clipsFocused_ = false;
+    std::uint64_t selected_ = ~std::uint64_t{0};  // Selection::revision()
 };
 
 }  // namespace supple::gui

@@ -607,8 +607,8 @@ void ItemGestures::selectPointsIn(const ui::Rect& m, PointSelection base) {
 void ItemGestures::finishMarquee() {
     // The keys act on the points it took (with items too: deleteAll).
     mixed_ = !selection_.empty() && !pointSel_.empty();
-    if (onEnvelopeFocus) onEnvelopeFocus(!pointSel_.empty());
     changed();
+    if (onEnvelopeFocus) onEnvelopeFocus(!pointSel_.empty());
 }
 
 }  // namespace supple::views

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "app_actions.h"
 
+#include "clip_clipboard.h"
 #include "playrate_range.h"
 #include "supple/ui/shortcut.h"
 #include "track_menu.h"
@@ -19,148 +20,9 @@
 #include "supple/ui/controls.h"
 #include "supple/ui/node.h"
 #include "supple/ui/root.h"
-#include "supple/views/launcher.h"
 #include "supple/views/track_layout.h"
 
 namespace supple::gui {
-
-Status removeClips(UiCommands& commands, const std::vector<std::string>& clips) {
-    if (clips.empty()) return {};
-    return commands.tryTransact(
-        clips.size() == 1 ? "Delete clip" : "Delete clips", [&]() -> Status {
-            for (const std::string& id : clips)
-                SUPPLE_TRY(commands.tryRun("clip.remove", json::Value::object({{"clip", id}})));
-            return {};
-        });
-}
-
-void ClipClipboard::fill(std::vector<std::string> ids, bool cutting,
-                         std::uint64_t projectGeneration) {
-    clips = std::move(ids);
-    cut = cutting;
-    generation = projectGeneration;
-}
-
-const std::vector<std::string>& ClipClipboard::in(std::uint64_t projectGeneration) {
-    if (projectGeneration != generation) *this = {};
-    return clips;
-}
-
-Result<std::vector<std::string>> pasteClips(UiCommands& commands,
-                                            const std::vector<std::string>& clips,
-                                            const std::string& track, const std::string& scene,
-                                            const std::vector<std::string>& channels, bool move) {
-    const model::Session s = commands.app().head();
-    if (clips.empty())
-        return Error("clip.paste", "no clips are copied", "", "select clips and copy them first");
-    std::vector<std::string> scenes;
-    for (model::Id id : views::launcherColumns(s).scenes) scenes.push_back(id.str());
-    auto indexIn = [](const std::vector<std::string>& list,
-                      const std::string& id) -> std::optional<std::size_t> {
-        const auto it = std::find(list.begin(), list.end(), id);
-        if (it == list.end()) return std::nullopt;
-        return static_cast<std::size_t>(it - list.begin());
-    };
-    struct Copy {
-        std::string clip;
-        std::size_t row, column;
-    };
-    std::vector<Copy> copies;
-    std::size_t top = SIZE_MAX, left = SIZE_MAX;
-    for (const std::string& id : clips) {
-        const auto parsed = model::Id::parse(id);
-        const model::Clip* clip = parsed ? s.clips.find(*parsed) : nullptr;
-        const auto row = clip ? indexIn(channels, clip->track.str()) : std::nullopt;
-        const auto column = clip ? indexIn(scenes, clip->scene.str()) : std::nullopt;
-        if (!row || !column)
-            return Error("clip.paste", id + " is gone", "", "copy the clips again");
-        copies.push_back({id, *row, *column});
-        top = std::min(top, *row);
-        left = std::min(left, *column);
-    }
-    const auto row0 = indexIn(channels, track);
-    const auto column0 = indexIn(scenes, scene);
-    if (!row0 || !column0)
-        return Error("clip.paste", "the cell is not a channel's cell of a scene", "",
-                     "select an empty cell in the launcher");
-    for (Copy& c : copies) {
-        c.row = c.row - top + *row0;
-        c.column = c.column - left + *column0;
-        if (c.row >= channels.size())
-            return Error("clip.paste", "the clips run past the last channel", "",
-                         "select a cell on a higher row");
-        if (c.column >= scenes.size())
-            return Error("clip.paste", "the clips run past the last scene", "",
-                         "select a cell further left, or add scenes");
-    }
-    // A move whose new cells overlap its old ones goes front first: the clip
-    // furthest along the offset moves before the one landing in its cell.
-    // The cells are the copied ones shifted by one offset, so that order
-    // always exists.
-    std::vector<std::size_t> order(copies.size());
-    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-    if (move) {
-        const auto dr = static_cast<std::int64_t>(*row0) - static_cast<std::int64_t>(top);
-        const auto dc = static_cast<std::int64_t>(*column0) - static_cast<std::int64_t>(left);
-        auto along = [&](std::size_t i) {
-            return dr * static_cast<std::int64_t>(copies[i].row) +
-                   dc * static_cast<std::int64_t>(copies[i].column);
-        };
-        std::stable_sort(order.begin(), order.end(),
-                         [&](std::size_t a, std::size_t b) { return along(a) > along(b); });
-    }
-    std::vector<std::string> made;
-    const char* label = move ? (copies.size() == 1 ? "Move clip" : "Move clips")
-                             : (copies.size() == 1 ? "Paste clip" : "Paste clips");
-    SUPPLE_TRY(commands.tryTransact(label, [&]() -> Status {
-        if (move)
-            for (const Copy& c : copies) made.push_back(c.clip);
-        for (std::size_t i : order) {
-            const Copy& c = copies[i];
-            auto args = json::Value::object(
-                {{"clip", c.clip}, {"track", channels[c.row]}, {"scene", scenes[c.column]}});
-            auto one = commands.tryRun(move ? "clip.move" : "clip.duplicate", std::move(args));
-            if (!one) return std::move(one).error();
-            if (move) continue;
-            if (const json::Value* id = one->find("id"); id && id->isString())
-                made.push_back(id->asString());
-        }
-        return {};
-    }));
-    return made;
-}
-
-void selectTrack(UiState& ui, const std::string& track, unsigned mods,
-                 const std::vector<std::string>& order) {
-    auto& sel = ui.selectedTracks;
-    ui.tracksFocused = true;
-    ui.envelopeFocused = false;
-    ui.clipsFocused = false;
-    if ((mods & views::kSelectKeep) && std::find(sel.begin(), sel.end(), track) != sel.end()) {
-        ui.trackAnchor = track;      // a press that may drag the selection: it stays
-    } else if (mods & ui::kShift) {  // extend from the anchor, in the view's order
-        const std::string from = ui.trackAnchor.value_or(track);
-        auto a = std::find(order.begin(), order.end(), from);
-        auto b = std::find(order.begin(), order.end(), track);
-        if (a != order.end() && b != order.end()) {
-            if (a > b) std::swap(a, b);
-            sel.assign(a, b + 1);
-        } else {
-            sel = {track};
-        }
-        ui.trackAnchor = from;
-    } else if (mods & ui::kCtrl) {  // toggle one
-        const auto it = std::find(sel.begin(), sel.end(), track);
-        if (it == sel.end())
-            sel.push_back(track);
-        else
-            sel.erase(it);
-        ui.trackAnchor = track;
-    } else {
-        sel = {track};
-        ui.trackAnchor = track;
-    }
-}
 
 std::vector<std::string> keySections(const ui::Root& root) {
     const bool typing = root.focused() && root.focused()->role() == ui::Role::TextField;
@@ -184,10 +46,6 @@ std::vector<std::string> keySections(const ui::Root& root) {
     return sections;
 }
 
-bool trackSelected(const UiState& ui, const std::string& track) {
-    return std::find(ui.selectedTracks.begin(), ui.selectedTracks.end(), track) !=
-           ui.selectedTracks.end();
-}
 namespace {
 
 actions::Action bound(std::string id, std::string name, std::string command, json::Value args) {
@@ -205,9 +63,16 @@ json::Value obj(std::initializer_list<std::pair<const char*, json::Value>> field
     return o;
 }
 
-struct Selection {
+// gui.selection's answer.
+struct Selected {
     std::vector<std::string> tracks, items;
 };
+
+std::vector<std::string> texts(const std::vector<model::Id>& ids) {
+    std::vector<std::string> out;
+    for (model::Id id : ids) out.push_back(id.str());
+    return out;
+}
 
 // A controller's edits are their own origin, one undo step per movement.
 cmd::Origin controlOrigin(const actions::ControlValue& v) {
@@ -221,36 +86,37 @@ std::optional<double> stepped(const actions::ControlValue& v, double current, do
 }
 }  // namespace
 
-void registerGuiCommands(cmd::Registry& registry, const UiState& ui) {
+void registerGuiCommands(cmd::Registry& registry, const views::Selection& selection) {
     registry.describeGroup("gui", "The running app's own state, such as the selection.");
-    cmd::Command<cmd::NoArgs, Selection> c("gui.selection", cmd::Kind::Query,
-                                           cmd::Exposure::McpTool);
+    cmd::Command<cmd::NoArgs, Selected> c("gui.selection", cmd::Kind::Query,
+                                          cmd::Exposure::McpTool);
     c.summary = "The GUI's selected tracks and items (context only).";
     c.description =
         "Useful context for requests like \"the selected items\"; never rely on it for "
         "correctness.";
     c.tags = {"gui"};
-    c.result = schema::object<Selection>("selection")
-                   .field("tracks", &Selection::tracks)
-                   .field("items", &Selection::items)
+    c.result = schema::object<Selected>("selection")
+                   .field("tracks", &Selected::tracks)
+                   .field("items", &Selected::items)
                    .build();
     c.examples = {{"Read the selection", json::Value::object(),
                    *json::parse(R"({"tracks": [], "items": []})"), "empty"}};
-    c.run = [&ui](const cmd::NoArgs&, cmd::Context&) -> Result<Selection> {
-        return Selection{ui.selectedTracks, ui.selectedItems};
+    c.run = [&selection](const cmd::NoArgs&, cmd::Context&) -> Result<Selected> {
+        return Selected{texts(selection.tracks()), texts(selection.items())};
     };
     registry.add(std::move(c));
 }
 
-AppActions::AppActions(const cmd::Registry& registry, UiCommands& commands, UiState& ui,
-                       std::filesystem::path keymapFile, std::filesystem::path controlsFile)
+AppActions::AppActions(const cmd::Registry& registry, UiCommands& commands,
+                       views::Selection& selection, std::filesystem::path keymapFile,
+                       std::filesystem::path controlsFile)
     : onError(commands.notices().onError),
       onNotice(commands.notices().onSay),
       keymapFile_(std::move(keymapFile)),
       controlsFile_(std::move(controlsFile)),
       commands_(commands),
       app_(commands.app()),
-      ui_(ui),
+      selection_(selection),
       runner_(registry_, {[this](const std::string& command, json::Value args) {
                               return commands_.tryRun(command, std::move(args));
                           },
@@ -346,15 +212,14 @@ AppActions::AppActions(const cmd::Registry& registry, UiCommands& commands, UiSt
         "Render each selected item through its FX in place, then delete the FX the renders went "
         "through (the takes' and the tracks' chains), one undo step.";
     dropFx.builtin = [this, exec](const actions::Context&) -> Result<json::Value> {
-        if (ui_.selectedItems.empty()) return Error("action.selection", "select items first");
+        if (selection_.items().empty()) return Error("action.selection", "select items first");
         SUPPLE_TRY(commands_.tryTransact("Render items", [&]() -> Status {
             const model::Session s = app_.head();
             std::vector<model::Id> tracks;
-            for (const std::string& text : ui_.selectedItems) {
-                const auto id = model::Id::parse(text);
-                const model::Item* it = id ? s.items.find(*id) : nullptr;
+            for (model::Id item : selection_.items()) {
+                const model::Item* it = s.items.find(item);
                 if (!it) continue;
-                SUPPLE_TRY(exec("item.apply-fx", obj({{"item", text}, {"mode", "replace"}})));
+                SUPPLE_TRY(exec("item.apply-fx", obj({{"item", item.str()}, {"mode", "replace"}})));
                 if (std::find(tracks.begin(), tracks.end(), it->track) == tracks.end())
                     tracks.push_back(it->track);
             }
@@ -372,12 +237,11 @@ AppActions::AppActions(const cmd::Registry& registry, UiCommands& commands, UiSt
     dropTake.name = "Item: delete the heard take";
     dropTake.description = "Delete each selected item's heard take (an item goes with its last).";
     dropTake.builtin = [this, exec](const actions::Context&) -> Result<json::Value> {
-        if (ui_.selectedItems.empty()) return Error("action.selection", "select items first");
+        if (selection_.items().empty()) return Error("action.selection", "select items first");
         SUPPLE_TRY(commands_.tryTransact("Delete take", [&]() -> Status {
             const model::Session s = app_.head();
-            for (const std::string& text : ui_.selectedItems) {
-                const auto id = model::Id::parse(text);
-                const model::Item* it = id ? s.items.find(*id) : nullptr;
+            for (model::Id item : selection_.items()) {
+                const model::Item* it = s.items.find(item);
                 if (!it || !it->activeTake) continue;
                 SUPPLE_TRY(exec("take.remove", obj({{"take", it->activeTake->str()}})));
             }
@@ -391,8 +255,8 @@ AppActions::AppActions(const cmd::Registry& registry, UiCommands& commands, UiSt
     removeTracks.name = "Track: delete selected";
     removeTracks.description = "Delete every selected track (not the main master), one undo step.";
     removeTracks.builtin = [this](const actions::Context&) -> Result<json::Value> {
-        if (ui_.selectedTracks.empty()) return Error("action.selection", "select tracks first");
-        SUPPLE_TRY(gui::removeTracks(commands_, ui_.selectedTracks));
+        if (selection_.tracks().empty()) return Error("action.selection", "select tracks first");
+        SUPPLE_TRY(gui::removeTracks(commands_, selection_.tracks()));
         return json::Value::object();
     };
     registry_.add(removeTracks);
@@ -403,10 +267,10 @@ AppActions::AppActions(const cmd::Registry& registry, UiCommands& commands, UiSt
         "Duplicate every selected channel and buss with its FX, items, sends and automation, "
         "one undo step; the copies become the selection.";
     duplicateTracks.builtin = [this](const actions::Context&) -> Result<json::Value> {
-        if (ui_.selectedTracks.empty()) return Error("action.selection", "select tracks first");
-        auto copies = gui::duplicateTracks(commands_, ui_.selectedTracks);
+        if (selection_.tracks().empty()) return Error("action.selection", "select tracks first");
+        auto copies = gui::duplicateTracks(commands_, selection_.tracks());
         if (!copies) return std::move(copies).error();
-        if (!copies->empty()) ui_.selectedTracks = std::move(*copies);
+        if (!copies->empty()) selection_.selectTracks(std::move(*copies));
         return json::Value::object();
     };
     registry_.add(duplicateTracks);
@@ -419,14 +283,21 @@ AppActions::AppActions(const cmd::Registry& registry, UiCommands& commands, UiSt
         "clicked last, the selected clips (or nothing) when a launcher cell was, "
         "the selected tracks when tracks were selected last, else the selected items.";
     remove.builtin = [this](const actions::Context&) -> Result<json::Value> {
-        if (ui_.envelopeFocused) return tryRun("ui.env.points.delete");
-        if (ui_.clipsFocused) {  // a launcher cell was clicked last: clips or nothing
-            SUPPLE_TRY(removeClips(commands_, ui_.selectedClips));
-            ui_.selectedClips.clear();
-            return json::Value::object();
+        using Focus = views::Selection::Focus;
+        switch (selection_.focus()) {
+            case Focus::Envelope:
+                return tryRun("ui.env.points.delete");
+            case Focus::Clips:  // clips or nothing
+                SUPPLE_TRY(removeClips(commands_, selection_.clips()));
+                selection_.selectClips({}, true);
+                return json::Value::object();
+            case Focus::Tracks:
+                if (!selection_.tracks().empty()) return tryRun("track.remove:selected");
+                break;
+            case Focus::Items:
+                break;
         }
-        const bool tracks = ui_.tracksFocused && !ui_.selectedTracks.empty();
-        return tryRun(tracks ? "track.remove:selected" : "item.remove:selected");
+        return tryRun("item.remove:selected");
     };
     registry_.add(remove);
     for (auto [name, label] : {std::pair{"beats", "Project: items follow the beat"},
@@ -688,8 +559,8 @@ void AppActions::addUiFor(std::string id, std::string name, std::string key,
 
 actions::Context AppActions::context(std::vector<std::string> sections) const {
     actions::Context c;
-    c.selectedTracks = ui_.selectedTracks;
-    c.selectedItems = ui_.selectedItems;
+    c.selectedTracks = texts(selection_.tracks());
+    c.selectedItems = texts(selection_.items());
     c.sections = std::move(sections);
     // The engine's published position, read without transport("get"): that
     // services the engine (plug-in timers, failures), and context() runs from
@@ -801,12 +672,8 @@ void AppActions::held(const actions::ControlValue& v, const std::string& key, do
 
 Status AppActions::controlTracks(const actions::ControlValue& v, bool pan, bool master) {
     const model::Session s = app_.head();
-    std::vector<model::Id> tracks;
-    if (master)
-        tracks.push_back(model::kMaster);
-    else
-        for (const std::string& text : ui_.selectedTracks)
-            if (auto id = model::Id::parse(text); id && s.tracks.find(*id)) tracks.push_back(*id);
+    const std::vector<model::Id> tracks =
+        master ? std::vector{model::kMaster} : selection_.tracksIn(s);
     if (tracks.empty()) return {};
     // A knob's position for each track's value now (0..1); soft takeover per track.
     const std::string action = pan      ? "control.track.pan"

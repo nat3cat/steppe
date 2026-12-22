@@ -23,6 +23,7 @@
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
 #include "supple/ui/root.h"
+#include "supple/views/selection.h"
 
 namespace supple::ui {
 class Button;
@@ -39,8 +40,8 @@ class FxWindow;
 class SideBrowser {
   public:
     // `ui` (the selection) and the others outlive the browser.
-    SideBrowser(ui::Root& root, UiCommands& commands, const UiState& ui, FxWindow& fx,
-                PluginDrag& drag);
+    SideBrowser(ui::Root& root, UiCommands& commands, const views::Selection& selection,
+                FxWindow& fx, PluginDrag& drag);
     // What the Files page does with a file; set before build(). The app
     // gives File > Import's own path and the arrange view's file drop.
     struct FileHooks {
@@ -169,7 +170,7 @@ class SideBrowser {
     ui::Root& root_;
     UiCommands& commands_;
     engine::EngineApp& app_;
-    const UiState& ui_;
+    const views::Selection& selection_;
     FxWindow& fx_;
     PluginDrag& drag_;
     std::string kind_ = "plugins";

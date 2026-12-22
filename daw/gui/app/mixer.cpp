@@ -1103,12 +1103,8 @@ Mixer::Mixer(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
       dispatcher_(dispatcher),
       app_(app),
       meters_(meters),
-      selectionEdit_(actions.commands(), actions.ui()),
-      trackMenu_{root, actions.commands(), [this] { return actions_.ui().selectedTracks; },
-                 [this](std::vector<std::string> tracks) {
-                     if (!tracks.empty()) actions_.ui().trackAnchor = tracks.front();
-                     actions_.ui().selectedTracks = std::move(tracks);
-                 },
+      selectionEdit_(actions.commands(), actions.selection()),
+      trackMenu_{root, actions.commands(), actions.selection(),
                  [this](const char* id, const model::Id& track) {
                      actions_.run(id, json::Value::object({{"track", track.str()}}));
                  }} {
@@ -1151,7 +1147,7 @@ void Mixer::applyHeight() {
 }
 
 void Mixer::showSelection() {
-    shownSelection_ = actions_.ui().selectedTracks;
+    shownSelection_ = actions_.selection().revision();
     for (const Strip& st : strips_) st.node->invalidate();
 }
 
@@ -1505,27 +1501,14 @@ void Mixer::rebuild(bool keepLists) {
         // One rule for the warning colour of "fx", here and in the track list: the chain holds a
         // plug-in that is disabled or failed.
         st.fx->setTextColor(attention_.chainNeeds(s, t) ? "meter-hot" : "");
-        frame->select = [this, tid](unsigned mods) {
-            std::vector<std::string> shown;
-            for (const Strip& x : strips_) shown.push_back(x.track);
-            selectTrack(actions_.ui(), tid, mods, shown);
-            const bool selected = trackSelected(actions_.ui(), tid);
-            for (auto peer :
-                 model::linkedTracks(app_.head(), *model::Id::parse(tid), "selection")) {
-                if (!selected)
-                    std::erase(actions_.ui().selectedTracks, peer.str());
-                else if (!trackSelected(actions_.ui(), peer.str()))
-                    actions_.ui().selectedTracks.push_back(peer.str());
-            }
-            const auto seeds = actions_.ui().selectedTracks;
-            for (const auto& seed : seeds)
-                if (auto selectedId = model::Id::parse(seed))
-                    for (auto peer : model::linkedTracks(app_.head(), *selectedId, "selection"))
-                        if (!trackSelected(actions_.ui(), peer.str()))
-                            actions_.ui().selectedTracks.push_back(peer.str());
+        frame->select = [this, id](unsigned mods) {
+            std::vector<model::Id> shown;
+            for (const Strip& x : strips_)
+                if (const auto strip = model::Id::parse(x.track)) shown.push_back(*strip);
+            actions_.selection().clickTrack(app_.head(), id, mods, shown);
             showSelection();
         };
-        frame->selected = [this, tid] { return trackSelected(actions_.ui(), tid); };
+        frame->selected = [this, id] { return actions_.selection().hasTrack(id); };
         // Everything but masters can be dragged (tr_0 stays first).
         if (id != model::kMaster)
             frame->drag.notify = [this, tid](DragPhase phase, ui::Point p) {
@@ -1546,8 +1529,8 @@ void Mixer::rebuild(bool keepLists) {
                     "mixer.group." + tid + "." + gid.str(),
                     (group.active ? "" : "· ") + views::objectName(s, gid));
                 // The group's menu opens at its tab.
-                tab.onClick = [this, gid, tid, b = &tab] {
-                    trackMenu_.openGroup(gid, {tid}, b->bounds());
+                tab.onClick = [this, gid, id, b = &tab] {
+                    trackMenu_.openGroup(gid, {id}, b->bounds());
                 };
                 // An unnamed group's tab too narrow for "Group N" says the
                 // number alone; a named one elides.
@@ -1805,7 +1788,7 @@ void Mixer::rebuild(bool keepLists) {
                                      std::to_string(e.value->members.size()) +
                                          (e.value->members.size() == 1 ? " member" : " members"));
         members.onClick = [this, gid, b = &members] {
-            trackMenu_.openGroup(gid, actions_.ui().selectedTracks, b->bounds());
+            trackMenu_.openGroup(gid, actions_.selection().tracks(), b->bounds());
         };
         auto& env = body.emplace<ui::Button>("mixer.vca.env." + tid, "env");
         env.onClick = [this, gid, b = &env] {
@@ -2031,7 +2014,7 @@ void Mixer::resolveStripDrop() {
         if (slot != at) index = slot;
     } else {
         // Snap the marker to a real sibling boundary, never inside a nested kit.
-        auto selected = [this](model::Id id) { return trackSelected(actions_.ui(), id.str()); };
+        auto selected = [this](model::Id id) { return actions_.selection().hasTrack(id); };
         const auto moving = views::reorderGroup(s, *dragged, selected);
         std::optional<model::Id> before;
         std::optional<std::size_t> end;
@@ -2496,7 +2479,7 @@ void Mixer::sync(std::chrono::steady_clock::time_point now) {
 void Mixer::follow() {
     if (!visible()) return;
     applyHeight();  // the window may have been resized
-    if (actions_.ui().selectedTracks != shownSelection_) showSelection();  // the TCP changed it
+    if (actions_.selection().revision() != shownSelection_) showSelection();  // the TCP changed it
     const bool replaced = app_.projectGeneration() != projectGeneration_;
     // A load override or a failed plug-in changes the strips without a new project version.
     const bool attention = attention_.poll();

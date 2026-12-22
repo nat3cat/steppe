@@ -54,8 +54,8 @@ MusicScores::MusicScores(MusicEditor& editor) : editor_(editor) {
         "ui.music.update", "Music: update scores from an audio or MIDI item", "item",
         [this](const Value& value) -> Status {
             auto id = value.isString() ? Id::parse(value.asString()) : std::nullopt;
-            if (!id && !value.isString() && !editor_.state_.selectedItems.empty())
-                id = Id::parse(*editor_.state_.selectedItems.begin());
+            if (!value.isString() && !editor_.selection_.items().empty())
+                id = editor_.selection_.items().front();
             const auto& song = editor_.app_.head();
             const auto* item = id ? song.items.find(*id) : nullptr;
             if (!item)

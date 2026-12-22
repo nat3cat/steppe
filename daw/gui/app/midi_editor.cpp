@@ -219,12 +219,12 @@ std::optional<MidiOwner> midiOwner(const model::Session& s, const std::string& t
 }
 
 MidiEditor::MidiEditor(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
-                       engine::EngineApp& app, UiState& ui)
+                       engine::EngineApp& app, const views::Selection& selection)
     : root_(root),
       actions_(actions),
       dispatcher_(dispatcher),
       app_(app),
-      ui_(ui),
+      selected_(selection),
       scales_(std::make_unique<PluginScales>(dispatcher, &app)) {
     // The notes take the colour their item has in the arrangement.
     state_.color = [this](const ui::Theme& theme) {
@@ -244,8 +244,8 @@ MidiEditor::MidiEditor(ui::Root& root, AppActions& actions, cmd::Dispatcher& dis
     actions_.addUiFor("ui.midi.edit", "MIDI: edit selected item", "item",
                       [this](const json::Value& v) -> Status {
                           if (v.isString()) return open(v.asString());
-                          for (const std::string& it : ui_.selectedItems)
-                              if (open(it)) return {};
+                          for (model::Id item : selected_.items())
+                              if (open(item.str())) return {};
                           return Error("gui.midi", "select a MIDI item to edit");
                       });
     actions_.addUi("ui.midi.close", "MIDI: close editor", [this] { close(); });
@@ -268,12 +268,12 @@ MidiEditor::MidiEditor(ui::Root& root, AppActions& actions, cmd::Dispatcher& dis
         };
         std::vector<std::string> candidates;
         if (!lastItem_.empty()) candidates.push_back(lastItem_);
-        if (ui_.clipsFocused)  // a launcher cell was clicked last
-            for (const std::string& c : ui_.selectedClips) {
-                candidates.push_back(c);
-                picked.insert(c);
+        if (selected_.focusOn(views::Selection::Focus::Clips))
+            for (model::Id clip : selected_.clips()) {
+                candidates.push_back(clip.str());
+                picked.insert(clip.str());
             }
-        for (const std::string& it : ui_.selectedItems) candidates.push_back(it);
+        for (model::Id item : selected_.items()) candidates.push_back(item.str());
         for (const auto& e : s.items) candidates.push_back(e.id.str());
         for (const auto& e : s.clips) candidates.push_back(e.id.str());  // none: a clip
         for (const std::string& it : candidates)

@@ -15,6 +15,7 @@
 #include "supple/model/versions.h"
 #include "supple/ui/design.h"
 #include "supple/ui/root.h"
+#include "supple/views/selection.h"
 
 namespace supple::gui {
 
@@ -147,7 +148,7 @@ class FileActions {
     AppActions& actions_;
     UiCommands& commands_;
     engine::EngineApp& app_;
-    UiState& ui_;
+    views::Selection& selection_;
     NativeDialogs& dialogs_;
     NativeDialogs::Post post_;
     model::VersionStore::Heads savedHeads_;  // the branch heads when last saved

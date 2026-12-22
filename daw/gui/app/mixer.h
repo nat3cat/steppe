@@ -186,9 +186,9 @@ class Mixer {
     cmd::Dispatcher& dispatcher_;
     engine::EngineApp& app_;
     MeterFeed& meters_;
-    SelectionEdit selectionEdit_;              // a strip control on a selected track: all of them
-    TrackMenu trackMenu_;                      // a strip's right-click menu
-    std::vector<std::string> shownSelection_;  // the track selection the strips show
+    SelectionEdit selectionEdit_;       // a strip control on a selected track: all of them
+    TrackMenu trackMenu_;               // a strip's right-click menu
+    std::uint64_t shownSelection_ = 0;  // Selection::revision() the strips show
     void showSelection();
     ui::Node* panel_ = nullptr;
     ui::Node* row_ = nullptr;                                           // the strips' container
