@@ -295,22 +295,30 @@ if(SUPPLE_BUILD_TESTS)
   # the slower CI runners.
   set(gui_app_sources
     tests/test_app.cpp
+    tests/test_app_help.cpp
     tests/test_application.cpp
+    tests/test_crash_viewer.cpp
+    tests/test_file_actions.cpp
     tests/test_fx_render.cpp
     tests/test_gestures.cpp
     tests/test_help.cpp
     tests/test_launcher.cpp
     tests/test_midi_editor.cpp
+    tests/test_midi_learn.cpp
     tests/test_mixer.cpp
     tests/test_music_editor.cpp
     tests/test_native_dialogs.cpp
     tests/test_plugin_windows.cpp
     tests/test_racks.cpp
     tests/test_ruler.cpp
+    tests/test_safe_load.cpp
+    tests/test_shell.cpp
     tests/test_side_panel.cpp
     tests/test_sync.cpp
     tests/test_tcp_sends.cpp
-    tests/test_ui_commands.cpp)
+    tests/test_transport_bar.cpp
+    tests/test_ui_commands.cpp
+    tests/test_workspace.cpp)
   supple_add_tests(gui-app SOURCES ${gui_app_sources} DEPS supple::script-compiler LABELS gui SPLIT)
   supple_precompile(gui-app.tests doctest/doctest.h supple/engine/app.h supple/ui/root.h)
   target_compile_definitions(gui-app.tests PRIVATE SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
@@ -334,7 +342,8 @@ if(SUPPLE_BUILD_TESTS)
     set_tests_properties(gui-app.tests.${stem} PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
   endforeach()
   # Run the long offscreen cases early, while other CTest workers have work.
-  set_tests_properties(gui-app.tests.test_gestures gui-app.tests.test_app
+  set_tests_properties(gui-app.tests.test_gestures gui-app.tests.test_file_actions
+                       gui-app.tests.test_safe_load gui-app.tests.test_shell
                        gui-app.tests.test_fx_render gui-app.tests.test_midi_editor
                        gui-app.tests.test_launcher PROPERTIES TIMEOUT 1200 COST 55)
   set_tests_properties(gui-app.tests.test_gestures PROPERTIES COST 80)
