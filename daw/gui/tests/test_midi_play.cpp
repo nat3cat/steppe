@@ -554,8 +554,8 @@ struct WordFixture : Fixture {
                 out.emplace(t.find("knob")->find("name")->asString(), t.find("amount")->asDouble());
         return out;
     }
-    void openWords(std::set<std::size_t> selection) {
-        editor->state().selected = std::move(selection);
+    void openWords(std::set<std::size_t> chosen) {
+        editor->state().selected = std::move(chosen);
         actions->invoke("ui.midi.words");
         frame();
         REQUIRE(root->find("midi.words"));
@@ -587,11 +587,11 @@ struct WordFixture : Fixture {
         go();
         frame();
     }
-    // `word` on `selection` changes nothing: no step, the same notes.
-    void refused(std::set<std::size_t> selection, const std::string& word) {
+    // `word` on the notes `chosen` changes nothing: no step, the same notes.
+    void refused(std::set<std::size_t> chosen, const std::string& word) {
         const auto before = steps();
         const auto written = notes();
-        openWords(std::move(selection));
+        openWords(std::move(chosen));
         choose(word);
         press("midi.words.apply");
         CHECK(steps() == before);

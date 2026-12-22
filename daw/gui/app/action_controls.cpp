@@ -208,7 +208,8 @@ Status ActionControls::moveTracks(const actions::ControlValue& v, bool pan, bool
                     p = std::clamp(v.relative ? p + v.steps / 128.0 : *to, 0.0, 1.0);
                     args["volume_db"] = std::clamp(ui::faderDb(p), model::kSilenceDb, 12.0);
                 }
-                SUPPLE_TRY(commands.tryRun("track.set", std::move(args), origin));
+                auto set = commands.tryRun("track.set", std::move(args), origin);
+                if (!set) return set.error();
                 moved.push_back(id);
             }
             return {};

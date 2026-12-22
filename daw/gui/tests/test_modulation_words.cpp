@@ -329,8 +329,8 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
             const std::string source((std::istreambuf_iterator<char>(in)),
                                      std::istreambuf_iterator<char>());
             ++scanned;
-            auto has = [&](std::string_view text) {
-                return source.find(text) != std::string::npos;
+            auto has = [&](std::string_view part) {
+                return source.find(part) != std::string::npos;
             };
             const bool own = has("dispatcher_.execute(") || has("dispatcher().execute(") ||
                              has("dispatcher.execute(");

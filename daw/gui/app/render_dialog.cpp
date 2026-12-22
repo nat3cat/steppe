@@ -226,8 +226,9 @@ json::Value RenderDialog::dryRunArguments() const {
 Status RenderDialog::writeSettings() {
     if (!settings_.changed()) return {};
     SUPPLE_TRY(commands_.tryTransact("Render settings", [&]() -> Status {
-        SUPPLE_TRY(commands_.tryRun("project.set",
-                                    json::Value::object({{"render", settings_.project()}})));
+        auto set =
+            commands_.tryRun("project.set", json::Value::object({{"render", settings_.project()}}));
+        if (!set) return set.error();
         return {};
     }));
     settings_.written();

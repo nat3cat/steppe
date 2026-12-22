@@ -61,7 +61,8 @@ struct Engine {
                 [this](const std::string& label, const std::function<Status()>& body) -> Status {
                     SUPPLE_TRY(dispatcher->transact(label, cmd::Origin::gui(),
                                                     [&]() -> Result<json::Value> {
-                                                        SUPPLE_TRY(body());
+                                                        auto done = body();
+                                                        if (!done) return done.error();
                                                         return json::Value();
                                                     }));
                     return {};

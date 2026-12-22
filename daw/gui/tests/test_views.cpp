@@ -874,9 +874,9 @@ TEST_CASE("unrelated FX edits in 200 tracks and 2000 items have bounded invalida
     }
     {
         model::EditTxn txn(current, version++);
-        txn.modify<model::TrackGroup>(group, [&](auto& g) {
-            g.members = {tracks[2], tracks[1]};
-            g.color = "violet";
+        txn.modify<model::TrackGroup>(group, [&](auto& changed) {
+            changed.members = {tracks[2], tracks[1]};
+            changed.color = "violet";
         });
         apply(txn, false, false, true);
     }

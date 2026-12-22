@@ -105,11 +105,11 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point p) {
     items.push_back(
         {.label = "Lay on timeline at playhead", .run = [this, clip] {
              const model::Session& now = view_.session();
-             const model::Clip* c = now.clips.find(clip);
-             if (!c) return;
+             const model::Clip* laid = now.clips.find(clip);
+             if (!laid) return;
              (void)view_.runLauncher(
                  "item.add",
-                 json::Value::object({{"track", c->track.str()},
+                 json::Value::object({{"track", laid->track.str()},
                                       {"clip", clip.str()},
                                       {"position", now.timeMap->beatAt(view_.playhead())}}));
          }});

@@ -310,8 +310,8 @@ struct RollState : RollModel {
     // copy and paste keys take its points.
     std::optional<model::Id> envLastLane;
     bool envSelected(model::Id env, const model::EnvPoint& p) const {
-        return env == envSelLane && std::ranges::any_of(envSel, [&](const auto& selected) {
-                   return views::samePoint(selected, p);
+        return env == envSelLane && std::ranges::any_of(envSel, [&](const auto& point) {
+                   return views::samePoint(point, p);
                });
     }
 

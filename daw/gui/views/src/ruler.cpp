@@ -788,9 +788,12 @@ void Ruler::drop(Drag held) {
     if (draftStart_ == originalStart_ && draftEnd_ == originalEnd_) return;
     switch (held) {
         case Drag::Chord:
-            execute("chord.set",
-                    copy_ ? json::Value::object({{"at", draftStart_}, {"symbol", copySymbol_}})
-                          : json::Value::object({{"at", originalStart_}, {"to", draftStart_}}));
+            if (copy_)
+                execute("chord.set",
+                        json::Value::object({{"at", draftStart_}, {"symbol", copySymbol_}}));
+            else
+                execute("chord.set",
+                        json::Value::object({{"at", originalStart_}, {"to", draftStart_}}));
             return;
         case Drag::Key:
             execute("key.set", json::Value::object({{"at", originalStart_}, {"to", draftStart_}}));

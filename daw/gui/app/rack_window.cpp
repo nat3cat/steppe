@@ -764,8 +764,9 @@ Status RackWindow::addWired(const std::string& type, ui::Point sp,
         const model::CableEnd port{*made, key};
         const auto& from = cable->output ? cable->from : port;
         const auto& to = cable->output ? port : cable->from;
-        SUPPLE_TRY(commands_.tryRun("cable.add",
-                                    json::Value::object({{"from", from.str()}, {"to", to.str()}})));
+        auto patched = commands_.tryRun(
+            "cable.add", json::Value::object({{"from", from.str()}, {"to", to.str()}}));
+        if (!patched) return patched.error();
         return {};
     }));
     sync();

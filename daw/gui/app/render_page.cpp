@@ -626,12 +626,12 @@ void RenderDialog::buildMp3(ui::Node& body) {
                               std::vector<Choice>{{"cbr", "Constant"}, {"vbr", "Variable"}},
                               vbr ? "vbr" : "cbr")
         .onChange = [this](const std::string& mode) {
-        auto mp3 = json::Value::object({{"mode", mode}});
+        auto chosen = json::Value::object({{"mode", mode}});
         if (mode == "vbr")
-            mp3["vbr_quality"] = std::int64_t{2};
+            chosen["vbr_quality"] = std::int64_t{2};
         else
-            mp3["bitrate_kbps"] = std::int64_t{320};
-        settings_.setOutput("mp3", std::move(mp3));
+            chosen["bitrate_kbps"] = std::int64_t{320};
+        settings_.setOutput("mp3", std::move(chosen));
         edited(true);
     };
     std::vector<Choice> values;
@@ -644,9 +644,9 @@ void RenderDialog::buildMp3(ui::Node& body) {
     row.emplace<ui::Dropdown>("render.mp3.value", values,
                               std::to_string(json::integer(mp3, key, usual)))
         .onChange = [this, key](const std::string& value) {
-        json::Value mp3 = member(settings_.output(), "mp3");
-        mp3[key] = static_cast<std::int64_t>(std::stoi(value));
-        settings_.setOutput("mp3", std::move(mp3));
+        json::Value chosen = member(settings_.output(), "mp3");
+        chosen[key] = static_cast<std::int64_t>(std::stoi(value));
+        settings_.setOutput("mp3", std::move(chosen));
         edited();
     };
 }
