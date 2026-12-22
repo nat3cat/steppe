@@ -11,7 +11,6 @@
 #include <utility>
 
 #include "mod_source.h"
-#include "rack_engine.h"
 #include "supple/ui/popup.h"
 #include "supple/views/envelope_lane.h"
 #include "typed_values.h"
@@ -316,7 +315,7 @@ void InspectorPage::readModulation(const std::vector<model::Id>& routes) {
     showRow(name_ + ".modulation", !routes.empty());
     if (routes.empty() && modulationShown_.empty()) return;
     if (!scales_) scales_ = std::make_unique<PluginScales>(commands_.dispatcher(), &app_);
-    const auto catalog = racks::catalog(app_);
+    const auto catalog = app_.modules();
     // Each route: its parameter as its lane names it, and its source.
     std::vector<std::tuple<model::Id, std::string, std::string>> shown;
     for (model::Id route : routes) {

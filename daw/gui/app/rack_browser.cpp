@@ -10,10 +10,11 @@
 #include <map>
 #include <utility>
 
-#include "rack_engine.h"
 #include "rack_search.h"
 #include "supple/base/ascii.h"
+#include "supple/engine/racks.h"
 #include "supple/json/get.h"
+#include "supple/model/session.h"
 #include "supple/ui/design.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/scroll_view.h"
@@ -680,7 +681,7 @@ std::vector<RackBrowser::Entry> entriesOf(const rack::Catalog& catalog,
         return out;
     };
     // Plug-ins are modules too: picked from the plug-in browser.
-    const auto& plugin = racks::pluginType()->info();
+    const auto& plugin = engine::pluginModuleType()->info();
     entries.push_back({plugin.id,
                        "Plugin\u2026",
                        "A CLAP or VST3 plug-in; a click opens its editor.",

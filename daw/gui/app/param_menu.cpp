@@ -12,7 +12,6 @@
 #include "mod_source.h"
 #include "modulation_status.h"
 #include "pan_menu.h"
-#include "rack_engine.h"
 #include "selection_edit.h"
 #include "strip_learn.h"
 #include "supple/ui/popup.h"
@@ -78,7 +77,7 @@ struct Builder {
             [a](const std::string& message) { a->commands().notices().error(message); }));
         if (auto idle = inertItem(actions.dispatcher(), s, {object, param}))
             items.push_back(std::move(*idle));
-        const auto catalog = racks::catalog(actions.app());
+        const auto catalog = actions.app().modules();
         for (auto& item : modRouteItems(actions, s, catalog.get(), {object, param}))
             items.push_back(std::move(item));
     }

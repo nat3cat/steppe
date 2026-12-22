@@ -28,7 +28,6 @@
 #include "mod_source.h"
 #include "plugin_scales.h"
 #include "rack_device.h"
-#include "rack_engine.h"
 #include "rack_labels.h"
 #include "rack_plugin_params.h"
 #include "rack_window.h"
@@ -177,10 +176,10 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         root->setContent(std::make_unique<ui::Node>("window"));
         actions = std::make_unique<gui::AppActions>(
             registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
-        auto c = std::make_shared<rack::Catalog>(*gui::racks::catalog(*app));
+        auto c = std::make_shared<rack::Catalog>(*app->modules());
         REQUIRE(c->add(compiled(kOsc)).empty());
         REQUIRE(c->add(compiled(kScope)).empty());
-        gui::racks::setCatalog(*app, c);
+        app->setModules(c);
         panel = std::make_unique<gui::FloatingPanel>(
             *platform, *window, *root, SUPPLE_GUI_FONTS_DIR, "Racks", std::max(1180, width),
             std::max(720, height), 640, 400);
@@ -883,7 +882,7 @@ TEST_CASE("rack window: a stock module's source forks into the library, which co
     // Make editable copy: com.library.vca, shown with Save.
     REQUIRE(f.r().click("rack.source.fork"));
     f.frame();
-    REQUIRE(gui::racks::catalog(*f.app)->find("com.library.vca"));
+    REQUIRE(f.app->modules()->find("com.library.vca"));
     REQUIRE(f.r().find("rack.source.save"));
     text = dynamic_cast<ui::TextArea*>(f.r().find("rack.source.text"));
     REQUIRE(text);
@@ -2436,7 +2435,7 @@ TEST_CASE("rack window: a cable glows with its source's signal, even from out of
     const model::Id lfoId = *model::Id::parse(lfo), vcaId = *model::Id::parse(vca);
     const model::Id farId = *model::Id::parse(far);
     auto watched = [&](model::Id id) {
-        const rack::Instance* in = gui::racks::instance(*f.app, id);
+        const rack::Instance* in = f.app->moduleInstance(id);
         REQUIRE(in);
         return in->watched();
     };
@@ -2944,7 +2943,7 @@ TEST_CASE("face labels keep to their own room on every stock and host module") {
         return i.w > 0.25f && i.h > 0.25f;
     };
     int types = 0, labels = 0;
-    for (const auto* e : gui::racks::catalog(*f.app)->list()) {
+    for (const auto* e : f.app->modules()->list()) {
         const rack::ModuleType& type = *e->type;
         if (type.origin() != rack::Origin::Stock && type.origin() != rack::Origin::Host) continue;
         ++types;
@@ -2993,7 +2992,7 @@ TEST_CASE("rack window: every stock module's face, at 100 %") {
     };
     std::vector<Row> rows(1);
     double x = 0;
-    for (const auto* e : gui::racks::catalog(*f.app)->list()) {
+    for (const auto* e : f.app->modules()->list()) {
         if (e->type->origin() != rack::Origin::Stock) continue;
         const auto& l = e->type->layout();
         if (x > 0 && x + l.width > 1060) {
@@ -3049,7 +3048,7 @@ TEST_CASE("modulation: a route's source is named, and shown picked in the rack w
                                      R"(","input":"in_3"},"target":{"track":")" + a +
                                      R"(","param":"volume"},"depth":3})")["modulation"]
             .asString());
-    const auto catalog = gui::racks::catalog(*f.app);
+    const auto catalog = f.app->modules();
     const model::Session s = f.app->head();
     CHECK(gui::modSourceName(s, catalog.get(), first) == "LFO");
     CHECK(gui::modSourceName(s, catalog.get(), second) == "Mod 3");
@@ -3128,7 +3127,7 @@ TEST_CASE("modulation: the GUI's signal range agrees with modulation.list on rea
     f.exec("modulation.add", R"({"source":{"module":")" + modOut +
                                  R"(","input":"in_3"},"target":{"track":")" + a +
                                  R"(","param":"pan"},"depth":10})");
-    const auto catalog = gui::racks::catalog(*f.app);
+    const auto catalog = f.app->modules();
     REQUIRE(catalog);
     const model::Session s = f.app->head();
     json::Value listed = f.exec("modulation.list", "{}");

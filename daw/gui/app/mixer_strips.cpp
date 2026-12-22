@@ -13,7 +13,6 @@
 #include "pan_menu.h"
 #include "param_menu.h"
 #include "rack_controls.h"
-#include "rack_engine.h"
 #include "strip_learn.h"
 #include "supple/model/groups.h"
 #include "supple/model/schemas.h"
@@ -569,7 +568,7 @@ const char* Mixer::learnableAt(const std::string& track, ui::Point p) const {
 
 std::optional<views::ControlModulation> Mixer::modulationOf(const model::Session& s,
                                                             const model::EnvTarget& target) {
-    const auto catalog = racks::catalog(app_);
+    const auto catalog = app_.modules();
     return views::controlModulation(
         s, target,
         [&catalog](const model::Session& at, const model::ModSource& source) {

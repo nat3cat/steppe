@@ -16,7 +16,6 @@
 #include "panel_height.h"
 #include "param_menu.h"
 #include "rack_controls.h"
-#include "rack_engine.h"
 #include "strip_learn.h"
 #include "supple/model/groups.h"
 #include "supple/model/schemas.h"

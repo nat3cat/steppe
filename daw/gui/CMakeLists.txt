@@ -227,7 +227,6 @@ add_library(gui-app STATIC
   app/rack_capture.cpp
   app/rack_controls.cpp
   app/rack_device.cpp
-  app/rack_engine.cpp
   app/rack_face.cpp
   app/rack_labels.cpp
   app/rack_menus.cpp

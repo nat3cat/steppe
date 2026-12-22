@@ -16,8 +16,9 @@
 #include <vector>
 
 #include "fx_attention.h"
-#include "rack_engine.h"
 #include "supple/model/session.h"
+#include "supple/rack/instance.h"
+#include "supple/rack/module_type.h"
 #include "supple/ui/geometry.h"
 #include "supple/ui/theme.h"
 

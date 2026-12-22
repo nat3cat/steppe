@@ -15,13 +15,14 @@
 #include <vector>
 
 #include "learn_dialog.h"
-#include "rack_engine.h"
 #include "supple/base/result.h"
 #include "supple/engine/app.h"
 #include "supple/rack/module_type.h"
 #include "supple/ui/popup.h"
 
 namespace supple::gui::racks {
+
+namespace sd = script::detail;
 
 // The Macro module (modules/stock/macro.cpp): eight knobs, each sent out of
 // its own output (macro_N out of out_N).

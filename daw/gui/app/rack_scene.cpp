@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "rack_scene.h"
 
+#include "supple/engine/racks.h"
 #include "supple/views/object_name.h"
 
 #include <algorithm>
@@ -171,7 +172,7 @@ RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack
         v.out = m.type == model::kOutModule;
         if (v.plugin) {
             const model::FxInstance* fx = m.fx ? s.fx.find(*m.fx) : nullptr;
-            v.type = racks::pluginType();
+            v.type = engine::pluginModuleType();
             v.title = moduleTitle(s, catalog, e.id);
             if (fx) {
                 v.instrument = instrument(fx->plugin);
@@ -197,7 +198,7 @@ RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack
             const auto& params = v.type->params();
             v.values.reserve(params.size());
             for (const auto& p : params)
-                v.values.push_back(racks::paramValue(p, m.params.find(p.key)));
+                v.values.push_back(engine::moduleParamValue(p, m.params.find(p.key)));
             v.face = v.plugin ? pluginFace(*v.type, v.instrument) : v.type->layout();
             v.w = v.face.width;
             v.h = v.face.height;

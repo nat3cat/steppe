@@ -13,7 +13,6 @@
 #include "help_support.h"
 #include "learn_dialog.h"
 #include "mod_source.h"
-#include "rack_engine.h"
 #include "supple/base/paths.h"
 #include "supple/diagnostics/reports.h"
 #include "supple/engine/music.h"
@@ -226,7 +225,7 @@ Application::Application(Options given, MainWindow window,
                  help.crashReports().open(incident);
              },
              [this](const model::EnvTarget& target) {
-                 return modRouteItems(actions, app->head(), racks::catalog(*app).get(), target);
+                 return modRouteItems(actions, app->head(), app->modules().get(), target);
              },
              [this](model::Id id) { return music.fromInstrument(id); }},
          favouritesFile),

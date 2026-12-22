@@ -7,6 +7,7 @@
 
 #include "rack_labels.h"
 #include "rack_scene.h"
+#include "supple/engine/racks.h"
 #include "supple/ui/canvas.h"
 
 namespace supple::gui {
@@ -47,7 +48,7 @@ RackDevice::RackDevice(engine::EngineApp& app, model::Id rack, Hooks hooks)
     interactive = true;  // a double-click opens the rack
     const model::Session& s = app_.head();
     title_ = model::rackLabel(s, rack_);
-    catalog_ = racks::catalog(app_);
+    catalog_ = app_.modules();
     open_ = &emplace<ui::Button>("fx.rack.open." + rack.str(), "Open", [this] {
         if (hooks_.open) hooks_.open(rack_);
     });
@@ -111,7 +112,8 @@ bool RackDevice::follow() {
             if (known && static_cast<std::size_t>(k.param) < telemetry_[g].params.size())
                 v = telemetry_[g].params[static_cast<std::size_t>(k.param)];
             else if (m)
-                v = racks::paramValue(*p, m->params.isObject() ? m->params.find(p->key) : nullptr);
+                v = engine::moduleParamValue(
+                    *p, m->params.isObject() ? m->params.find(p->key) : nullptr);
             if (v == k.physical && !k.value.empty()) continue;
             show(k, v);
             moved = true;
@@ -135,7 +137,7 @@ void RackDevice::turn(Knob& k, double position, ui::Gesture g) {
     k.value = paramText(*p, physical);
     invalidate();
     json::Value params = json::Value::object();
-    params[p->key] = racks::paramJson(*p, physical);
+    params[p->key] = engine::moduleParamJson(*p, physical);
     auto args = json::Value::object({{"module", k.module.str()}, {"params", std::move(params)}});
     if (hooks_.exec)
         hooks_.exec("module.set", std::move(args),

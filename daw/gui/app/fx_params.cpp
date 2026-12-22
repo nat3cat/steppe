@@ -10,7 +10,6 @@
 
 #include "param_menu.h"
 #include "rack_controls.h"
-#include "rack_engine.h"
 #include "supple/engine/midi_control.h"
 #include "supple/json/parse.h"
 #include "supple/model/schemas.h"
@@ -387,7 +386,7 @@ Status ParamPanel::automate(const std::string& key, double physical) {
 }
 
 std::optional<ui::ModulationView> ParamPanel::modulationView(const std::string& key) {
-    const auto catalog = racks::catalog(app_);
+    const auto catalog = app_.modules();
     const auto mod = views::controlModulation(
         app_.head(), {fx_, key},
         [&catalog](const model::Session& s, const model::ModSource& src) {
@@ -417,7 +416,7 @@ void ParamPanel::setDepth(const std::string& key, double depth, ui::Gesture g) {
         depthGesture_.clear();
         return;
     }
-    const auto catalog = racks::catalog(app_);
+    const auto catalog = app_.modules();
     const auto mod = views::controlModulation(
         app_.head(), {fx_, key}, [&catalog](const model::Session& s, const model::ModSource& src) {
             return catalog && racks::unipolarSource(s, *catalog, src);

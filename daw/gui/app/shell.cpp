@@ -123,7 +123,7 @@ void Shell::buildArrange(ui::Node& body, AppActions& actions) {
     // A modulated lane's band spans 0..1 sources one way (ADR-0096).
     arrange_->trackLayout().unipolarSource = [this](const model::Session& s,
                                                     const model::ModSource& source) {
-        const auto catalog = racks::catalog(app_);
+        const auto catalog = app_.modules();
         return catalog && racks::unipolarSource(s, *catalog, source);
     };
 }
@@ -191,7 +191,7 @@ void Shell::joinTrackPanel(AppActions& actions) {
     };
     tcp.modulationSource = [this, &actions](const model::EnvTarget& target,
                                             const ui::Rect& anchor) {
-        const auto catalog = racks::catalog(app_);
+        const auto catalog = app_.modules();
         openModSource(*root_, actions, app_.head(), catalog.get(), target, anchor);
     };
     tcp.menu = [this](const model::Id& track, const ui::Rect& anchor,

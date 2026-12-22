@@ -13,6 +13,7 @@
 #include "rack_pick_list.h"
 #include "rack_tabs.h"
 #include "rack_window_internal.h"
+#include "supple/engine/racks.h"
 #include "supple/json/get.h"
 #include "supple/rack/host_modules.h"
 #include "supple/ui/popup.h"
@@ -352,7 +353,7 @@ void RackWindow::open(std::optional<model::Id> rack) {
         for (const auto& e : edits)
             if (e.param >= 0 && static_cast<std::size_t>(e.param) < m->type->params().size()) {
                 const auto& p = m->type->params()[static_cast<std::size_t>(e.param)];
-                params[p.key] = racks::paramJson(p, e.value);
+                params[p.key] = engine::moduleParamJson(p, e.value);
             }
         auto args = json::Value::object({{"module", module.str()}, {"params", std::move(params)}});
         (void)exec("module.set", std::move(args), gesture);
@@ -437,7 +438,7 @@ void RackWindow::open(std::optional<model::Id> rack) {
 
 Status RackWindow::reload() {
     const model::Session& s = app_.head();
-    auto catalog = racks::catalog(app_);
+    auto catalog = app_.modules();
     browserStale_ = browserStale_ || catalog != catalog_;
     catalog_ = std::move(catalog);
     projectGeneration_ = app_.projectGeneration();
@@ -565,7 +566,7 @@ bool RackWindow::tick(std::chrono::steady_clock::time_point now) {
     std::vector<model::Id> watching;
     bool measuring = false;
     for (auto& m : space_->scene().modules) {
-        rack::Instance* in = racks::instance(app_, m.id);
+        rack::Instance* in = app_.moduleInstance(m.id);
         const bool visible = !seen.intersect(m.rect()).empty();
         const bool source = !visible && playing && in && m.type &&
                             std::find(sources.begin(), sources.end(), m.id) != sources.end();
@@ -745,7 +746,7 @@ void RackWindow::param(model::Id module, int index, double value, ui::Gesture g)
         return;
     const auto& p = m->type->params()[static_cast<std::size_t>(index)];
     json::Value params = json::Value::object();
-    params[p.key] = racks::paramJson(p, value);
+    params[p.key] = engine::moduleParamJson(p, value);
     auto args = json::Value::object({{"module", module.str()}, {"params", std::move(params)}});
     (void)exec("module.set", std::move(args),
                g == ui::Gesture::Move

@@ -15,6 +15,7 @@
 
 #include "learn_dialog.h"
 #include "rack_controls.h"
+#include "supple/rack/instance.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/widgets.h"
 

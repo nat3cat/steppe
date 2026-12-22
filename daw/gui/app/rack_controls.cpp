@@ -9,6 +9,7 @@
 
 #include "rack_scene.h"
 #include "supple/engine/midi_control.h"
+#include "supple/engine/racks.h"
 #include "supple/views/modulation_words.h"
 
 namespace supple::gui::racks {
@@ -151,7 +152,8 @@ std::vector<ui::MenuItem> knobMenu(const model::Session& s, model::Id module,
         if (!env) {
             items.push_back(
                 {"Show lane", "",
-                 [exec = hooks.exec, module, key = p.key, value = paramJson(p, current)] {
+                 [exec = hooks.exec, module, key = p.key,
+                  value = engine::moduleParamJson(p, current)] {
                      auto point = json::Value::object({{"beat", 0.0}, {"value", value}});
                      json::Value points = json::Value::array();
                      points.push_back(std::move(point));
