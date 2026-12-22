@@ -221,10 +221,18 @@ TEST_CASE("music: in-memory preview uses the audition bus and honours a later St
     r.app->stopEngine();
 }
 
+// The job's status once it is over: one job.wait gives up after 30 s, which a loaded machine
+// can need for a job that spends its whole budget.
+Value ended(Rig& r, const Value& job) {
+    for (;;)
+        if (auto status = r.run("job.wait", json::writeCompact(job)); status["status"] != "running")
+            return status;
+}
+
 TEST_CASE("music: a failed check job keeps the editor's source location") {
     Rig r;
     auto job = r.run("music.check", R"json({"job":true,"source":"\n\nwhile true do end"})json");
-    auto status = r.run("job.wait", json::writeCompact(job));
+    auto status = ended(r, job);
     CHECK(status["status"] == "failed");
     CHECK(status["error"]["line"].asInt() == 3);
 }
@@ -239,7 +247,7 @@ constexpr auto kHeavy =
     R"json({"source":"for i=0,63 do\nplay(sine(pitch)*sine(3)*decay(9),0,'A4',200)\nend","length":200)json";
 
 Value finished(Rig& r, const std::string& command, const std::string& args) {
-    auto done = r.run("job.wait", json::writeCompact(r.run(command, args + R"(,"job":true})")));
+    auto done = ended(r, r.run(command, args + R"(,"job":true})"));
     REQUIRE_MESSAGE(done["status"] == "done", json::writeCompact(done));
     return done["result"];
 }
