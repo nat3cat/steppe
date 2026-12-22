@@ -175,9 +175,7 @@ class Roll : public ui::Node {
     // Edge scroll, as in the arrange view (gui.md §4.3): a note drag or a
     // marquee held within the zone at the roll's left or right edge, or
     // past it, scrolls in time; a move and a marquee also scroll the
-    // pitches at the top and bottom. The press point goes with the content
-    // and the drag's last event is delivered again, so the notes in hand
-    // stay under the pointer.
+    // pitches at the top and bottom.
     bool autoScrolling() const { return edgeVx_ != 0 || edgeVy_ != 0; }
     std::optional<ui::StripRenderer> strips_;  // the waveform's, made on first use
     bool glFailed_ = false;
@@ -186,10 +184,13 @@ class Roll : public ui::Node {
 
   private:
     static constexpr double kLeftLimit = -0.5;  // beats before the item's start
-    bool scrollsAtEdge() const;
+    bool dragging() const;                      // notes or a marquee
     void noteDrag(const ui::PointerEvent& e);
+    // The view moved under a drag: the pointer is over other content now,
+    // which for the drag is a move.
+    void replayDrag();
     float edgeVx_ = 0, edgeVy_ = 0;  // design units per second
-    ui::PointerEvent last_;
+    ui::PointerEvent last_;          // where a drag's pointer is, as a move
 
   public:
     bool handle(const ui::PointerEvent& e);
@@ -205,7 +206,12 @@ class Roll : public ui::Node {
     void focusSelf();
     RollState& s_;
     MidiEditor& editor_;
-    ui::Point press_{};
+    // The press on the content, not the screen: the view can scroll and zoom
+    // under a drag. `pitch` is a row's place on the axis, with its fraction.
+    struct Press {
+        double beat = 0, pitch = 0;
+    } press_;
+    ui::Point pressPoint() const;  // where it is in the window now
     bool moved_ = false;
     std::size_t anchor_ = 0;
     std::set<std::size_t> marqueeBase_;

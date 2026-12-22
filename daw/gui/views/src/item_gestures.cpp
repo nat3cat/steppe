@@ -790,6 +790,26 @@ double ItemGestures::beatAtX(float x) const {
     return view_.session().timeMap->beatAt(std::max(0.0, view_.timeAt(x)));
 }
 
+void ItemGestures::pressAt(ui::Point p) {
+    press_ = {view_.timeAt(p.x), p.y - view_.lanesRect().y + view_.viewport().scrollY};
+}
+
+ui::Point ItemGestures::pressPoint() const {
+    return {view_.xAt(press_.seconds), press_.y + view_.lanesRect().y - view_.viewport().scrollY};
+}
+
+double ItemGestures::pressBeat() const {
+    return view_.session().timeMap->beatAt(std::max(0.0, press_.seconds));
+}
+
+float ItemGestures::movedX(const ui::PointerEvent& e) const {
+    return std::abs(e.pos.x - pressPoint().x);
+}
+
+float ItemGestures::movedY(const ui::PointerEvent& e) const {
+    return std::abs(e.pos.y - pressPoint().y);
+}
+
 double ItemGestures::snap(double beat, bool free) const {
     if (free) return beat;
     const double g = gridBeats();
@@ -939,7 +959,7 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
     }
     if (e.type == T::Down && (e.button == 1 || e.button == 3)) {
         if (!view_.lanesRect().contains(e.pos)) return false;
-        press_ = e.pos;
+        pressAt(e.pos);
         moved_ = false;
         free_ = (e.mods & ui::kShift) != 0;
         copy_ = false;
@@ -1139,11 +1159,11 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
     }
     if (e.type == T::Move &&
         (state_.drag == Drag::AutoItemMove || state_.drag == Drag::AutoItemLength)) {
-        moved_ = moved_ || std::abs(e.pos.x - press_.x) > 3;
+        moved_ = moved_ || movedX(e) > 3;
         const model::AutomationItem* ai =
             state_.autoItem ? s.autoItems.find(*state_.autoItem) : nullptr;
         if (ai) {
-            const double raw = beatAtX(e.pos.x) - beatAtX(press_.x);
+            const double raw = beatAtX(e.pos.x) - pressBeat();
             if (state_.drag == Drag::AutoItemMove)
                 state_.deltaBeats = std::max(0.0, snap(ai->position + raw, free_)) - ai->position;
             else
@@ -1155,14 +1175,14 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
         return true;
     }
     if (e.type == T::Move && state_.drag == Drag::EnvPoint) {
-        moved_ = moved_ || std::abs(e.pos.x - press_.x) + std::abs(e.pos.y - press_.y) > 3;
+        moved_ = moved_ || movedX(e) + movedY(e) > 3;
         envDrag(e);
         if (root_) root_->requestAnimationFrame();
         return true;
     }
     if (e.type == T::Move && state_.drag != Drag::None) {
-        moved_ = moved_ || std::abs(e.pos.x - press_.x) + std::abs(e.pos.y - press_.y) > 3;
-        const double raw = beatAtX(e.pos.x) - beatAtX(press_.x);
+        moved_ = moved_ || movedX(e) + movedY(e) > 3;
+        const double raw = beatAtX(e.pos.x) - pressBeat();
         const model::Item* anchor =
             state_.anchor.kind == model::Kind::Item ? itemOf(s, state_.anchor) : nullptr;
         switch (state_.drag) {
@@ -1257,8 +1277,9 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
                 }
                 break;
             case Drag::Marquee: {
-                state_.marquee = {std::min(press_.x, e.pos.x), std::min(press_.y, e.pos.y),
-                                  std::abs(e.pos.x - press_.x), std::abs(e.pos.y - press_.y)};
+                const ui::Point press = pressPoint();
+                state_.marquee = {std::min(press.x, e.pos.x), std::min(press.y, e.pos.y),
+                                  std::abs(e.pos.x - press.x), std::abs(e.pos.y - press.y)};
                 if (!moved_) break;  // a click: the selection stays (a right-click opens a menu)
                 marqueePoints();
                 selection_ = state_.marqueeBase;
@@ -1289,7 +1310,7 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
             case Drag::Comp:
                 if (anchor) {
                     const double start = state_.compLo, end = state_.compHi;
-                    const double a0 = std::clamp(snap(beatAtX(press_.x), free_), start, end);
+                    const double a0 = std::clamp(snap(pressBeat(), free_), start, end);
                     const double a1 = std::clamp(snap(beatAtX(e.pos.x), free_), start, end);
                     state_.compFrom = std::min(a0, a1);
                     state_.compTo = std::max(a0, a1);
@@ -1896,7 +1917,7 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
             if (const std::string w = resultWarnings(*r); !w.empty()) onNotice(w);
     };
     if (state_.drag == Drag::Marquee && state_.env && !moved_) {
-        if (e.button == 3) openEnvMenu(*state_.env, press_);  // a right-click on a lane
+        if (e.button == 3) openEnvMenu(*state_.env, pressPoint());  // a right-click on a lane
         return;
     }
     if (state_.drag == Drag::EnvPoint) {
@@ -2140,11 +2161,11 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
             if (e.button == 1 && !marqueeAdd_) {
                 selection_.clear();
                 changed();
-                if (onSeek) onSeek(std::max(0.0, view_.timeAt(press_.x)));
+                if (onSeek) onSeek(std::max(0.0, press_.seconds));
             }
             return;
         }
-        if (const auto h = hit(press_); h && h->takeBadge && anchor && anchor->activeTake) {
+        if (const auto h = hit(pressPoint()); h && h->takeBadge && anchor && anchor->activeTake) {
             const auto& takes = anchor->takes;
             auto at = std::find(takes.begin(), takes.end(), *anchor->activeTake);
             const model::Id next =
@@ -2582,12 +2603,11 @@ void ItemGestures::envDrag(const ui::PointerEvent& e) {
     if (!state_.envMoved.empty()) {  // the selected points move together
         const model::EnvPoint& anchor = state_.envBase[state_.envIndex];
         double beats = 0;
-        if (std::abs(e.pos.x - press_.x) >= 4) {
-            const double raw =
-                frame->offsetBeats + anchor.pos + beatAtX(e.pos.x) - beatAtX(press_.x);
+        if (movedX(e) >= 4) {
+            const double raw = frame->offsetBeats + anchor.pos + beatAtX(e.pos.x) - pressBeat();
             beats = snap(raw, free_) - frame->offsetBeats - anchor.pos;
         }
-        const double norm = static_cast<double>((press_.y - e.pos.y) / frame->area.h);
+        const double norm = static_cast<double>((pressPoint().y - e.pos.y) / frame->area.h);
         const EnvEdit moved =
             movePoints(state_.envBase, state_.envPicked, beats, norm, frame->scale);
         state_.envDraft = moved.points;
@@ -2606,13 +2626,12 @@ void ItemGestures::envDrag(const ui::PointerEvent& e) {
     auto& pts = state_.envDraft;
     model::EnvPoint& pt = pts[state_.envIndex];
     // A mostly vertical drag keeps the point's time (snapping would move it).
-    if (std::abs(e.pos.x - press_.x) >= 4) {
+    if (movedX(e) >= 4) {
         const double lo = state_.envIndex > 0 ? pts[state_.envIndex - 1].pos : 0.0;
         const double hi = state_.envIndex + 1 < pts.size() ? pts[state_.envIndex + 1].pos
                           : ai                             ? ai->sourceLength
                                                            : 1e12;
-        const double raw =
-            frame->offsetBeats + state_.envOrigPos + beatAtX(e.pos.x) - beatAtX(press_.x);
+        const double raw = frame->offsetBeats + state_.envOrigPos + beatAtX(e.pos.x) - pressBeat();
         pt.pos = std::clamp(snap(raw, free_) - frame->offsetBeats, lo, hi);
     } else {
         pt.pos = state_.envOrigPos;
@@ -2709,7 +2728,7 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
         e.type = ui::PointerEvent::Type::Down;
         e.pos = at;
         e.button = 1;
-        press_ = at;
+        pressAt(at);
         moved_ = false;
         envPress(env, e, std::nullopt);
         if (state_.drag == Drag::EnvPoint) commit(e);

@@ -270,6 +270,30 @@ TEST_CASE("ruler: a range drawn to the lanes' edge scrolls on, and ends where th
     CHECK(f.app->loop().end == doctest::Approx(under).epsilon(0.05));
 }
 
+TEST_CASE("ruler: a range keeps its first end when the view scrolls under the drag") {
+    RulerFixture f;
+    const ui::Point to = f.at(6);
+    f.pointer(Pointer::Down, f.at(2));
+    f.pointer(Pointer::Move, to);
+    views::Viewport on = f.view->viewport();
+    on.startSeconds += 1;  // two beats at 120
+    f.view->setViewport(on);
+    f.pointer(Pointer::Up, to);
+    f.sync();
+    CHECK(f.app->loop().start == doctest::Approx(1));
+    CHECK(f.app->loop().end == doctest::Approx(4));
+    // One moved as a whole goes as far as the pointer went over the content.
+    const ui::Point body = f.at(4), there = f.at(5);
+    f.pointer(Pointer::Down, body);
+    f.pointer(Pointer::Move, there);
+    on.startSeconds += 1;
+    f.view->setViewport(on);
+    f.pointer(Pointer::Up, there);
+    f.sync();
+    CHECK(f.app->loop().start == doctest::Approx(2.5));
+    CHECK(f.app->loop().end == doctest::Approx(5.5));
+}
+
 TEST_CASE("ruler: enabled reversed selection, tiny drag and grid at different zooms") {
     RulerFixture f;
     f.loop(2, 4, true);

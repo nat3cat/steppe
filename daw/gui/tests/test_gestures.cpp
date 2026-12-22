@@ -3282,6 +3282,83 @@ TEST_CASE("a drag held at the lanes' edge scrolls the view and takes the item wi
     f.root->capture(nullptr);
 }
 
+TEST_CASE("the view may scroll, zoom or play on under a drag: what is in hand stays put") {
+    Fixture f;
+    if (!f.ok) return;
+    using T = ui::PointerEvent::Type;
+    auto& g = f.view->gestures();
+    const model::Id a = f.itemOnRow(0);
+    const ui::Rect r = f.rectOf(a);
+    const ui::Point body{r.x + r.w / 2, r.y + r.h / 2};
+    const double position = f.item(a).position;
+    const auto beatAt = [&](float x) { return f.app->head().timeMap->beatAt(f.view->timeAt(x)); };
+    const double grab = beatAt(body.x) - position;
+    // How far (beats) the item in hand is from where the pointer holds it.
+    const ui::Point to{body.x + 60, body.y};
+    const auto pinned = [&] {
+        return std::abs(position + g.state().deltaBeats - (beatAt(to.x) - grab));
+    };
+    const auto wheel = [&](float y, unsigned mods) {
+        ui::PointerEvent e;
+        e.type = T::Wheel;
+        e.pos = to;
+        e.wheelY = y;
+        e.mods = mods;
+        f.root->pointer(e);
+    };
+    f.pointer(T::Down, body);
+    f.pointer(T::Move, to);
+    REQUIRE(pinned() <= g.gridBeats() / 2);
+    SUBCASE("a wheel scroll") {
+        const double before = g.state().deltaBeats, start = f.view->viewport().startSeconds;
+        wheel(-4, ui::kShift);
+        REQUIRE(f.view->viewport().startSeconds > start);
+        CHECK(g.state().deltaBeats > before + 1);
+        CHECK(pinned() <= g.gridBeats() / 2);
+    }
+    SUBCASE("a zoom") {
+        f.view->setPlayhead(0);
+        const double before = f.view->viewport().pixelsPerSecond;
+        wheel(-2, 0);  // out: the pointer's beat moves later, away from the start
+        REQUIRE(f.view->viewport().pixelsPerSecond < before);
+        CHECK(pinned() <= g.gridBeats() / 2);
+    }
+    SUBCASE("the song playing out of view, which waits for the drop to be followed") {
+        REQUIRE(f.view->follow() == views::Follow::Page);
+        const views::Viewport view = f.view->viewport();
+        const double before = g.state().deltaBeats;
+        const double far = f.view->timeAt(f.view->lanesRect().right()) + 5;
+        f.view->setPlayhead(far);
+        CHECK(f.view->viewport().startSeconds == view.startSeconds);
+        CHECK(g.state().deltaBeats == before);
+        f.pointer(T::Up, to);
+        f.sync();
+        CHECK(f.item(a).position == doctest::Approx(position + before));
+        f.view->setPlayhead(far + 0.01);
+        CHECK(f.view->viewport().startSeconds > view.startSeconds);
+        return;
+    }
+    const double delta = g.state().deltaBeats;
+    f.pointer(T::Up, to);
+    f.sync();
+    CHECK(f.item(a).position == doctest::Approx(position + delta));
+}
+
+TEST_CASE("a click on empty lane space seeks to the time that was pressed") {
+    Fixture f;
+    if (!f.ok) return;
+    using T = ui::PointerEvent::Type;
+    const ui::Rect lanes = f.view->lanesRect();
+    const ui::Point empty{lanes.right() - 200, f.view->rowRect(0).y + 10};
+    REQUIRE_FALSE(f.view->gestures().hit(empty));
+    const double pressed = f.view->timeAt(empty.x);
+    f.pointer(T::Down, empty);
+    f.view->setPlayhead(f.view->timeAt(lanes.right()) + 5);  // a page on, while playing
+    f.pointer(T::Up, empty);
+    REQUIRE(f.seeks.size() == 1);
+    CHECK(f.seeks[0] == doctest::Approx(pressed));
+}
+
 TEST_CASE("left trim moves every take offset at its own play rate in one undo step") {
     Fixture f;
     REQUIRE(f.ok);

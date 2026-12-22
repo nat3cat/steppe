@@ -443,6 +443,68 @@ TEST_CASE("rack window: the light theme") {
     f.snapshot("rack-patch-light-zoom.png");
 }
 
+TEST_CASE("rack window: the wheel under a drag leaves what is in hand under the pointer") {
+    Fixture f;
+    if (!f.ok) return;
+    Patch p(f);
+    f.open();
+    using T = ui::PointerEvent::Type;
+    gui::RackSpace& space = *f.racks->space();
+    const model::Id vca = *model::Id::parse(p.vca);
+    const auto shown = [&] {
+        for (const auto& m : space.scene().modules)
+            if (m.id == vca) return ui::Point{static_cast<float>(m.x), static_cast<float>(m.y)};
+        return ui::Point{};
+    };
+    const auto wheel = [&](ui::Point at, float y, unsigned mods) {
+        ui::PointerEvent e;
+        e.type = T::Wheel;
+        e.pos = at;
+        e.wheelY = y;
+        e.mods = mods;
+        f.root->pointer(e);
+    };
+    const ui::Point a = *space.bodyAt(vca), to{a.x + 12, a.y + 8};
+    const ui::Point origin = shown(), pressed = space.toSpace(a);
+    const ui::Point grab{pressed.x - origin.x, pressed.y - origin.y};
+    const auto pinned = [&] {
+        const ui::Point at = space.toSpace(to), m = shown();
+        return std::abs(at.x - m.x - grab.x) <= 1 && std::abs(at.y - m.y - grab.y) <= 1;
+    };
+    f.pointer(T::Down, a);
+    f.pointer(T::Move, to, 0);
+    REQUIRE(pinned());
+    wheel(to, -3, 0);
+    CHECK(shown().y > origin.y + 40);
+    CHECK(pinned());
+    wheel(to, 2, ui::kCtrl);  // a zoom holds the place under the pointer
+    CHECK(pinned());
+    SUBCASE("let go, the module lands there") {
+        const ui::Point lands = shown();
+        f.pointer(T::Up, to);
+        CHECK(f.app->head().modules.find(vca)->y == doctest::Approx(static_cast<double>(lands.y)));
+    }
+    SUBCASE("a right-click gives the drag up and the module goes back") {
+        const auto steps = f.steps();
+        f.pointer(T::Down, to, 3);
+        CHECK(shown().x == origin.x);
+        CHECK(shown().y == origin.y);
+        CHECK(f.steps() == steps);
+    }
+    // A pan holds the place it took, through a zoom too.
+    f.root->closePopups();
+    f.pointer(T::Up, to);
+    const ui::Rect b = space.bounds();
+    const ui::Point corner{b.right() - 30, b.bottom() - 30}, on{corner.x - 50, corner.y - 20};
+    const ui::Point held = space.toSpace(corner);
+    f.pointer(T::Down, corner, 2);
+    wheel(corner, 2, ui::kCtrl);
+    f.pointer(T::Move, on, 2);
+    CHECK(std::abs(space.toSpace(on).x - held.x) < 0.1f);
+    CHECK(std::abs(space.toSpace(on).y - held.y) < 0.1f);
+    f.pointer(T::Up, on, 2);
+}
+
 TEST_CASE("rack window: a module held at the space's edge pans the view and goes with it") {
     Fixture f;
     if (!f.ok) return;

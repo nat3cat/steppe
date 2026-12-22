@@ -312,7 +312,7 @@ void Roll::paintGl(const ui::GlFrame& frame) {
 
 bool Roll::autoScroll(double seconds) {
     if (!autoScrolling()) return false;
-    if (!scrollsAtEdge()) {
+    if (!dragging()) {
         edgeVx_ = edgeVy_ = 0;
         return false;
     }
@@ -323,32 +323,38 @@ bool Roll::autoScroll(double seconds) {
     s_.topPitch =
         std::clamp(top - static_cast<double>(edgeVy_) * seconds / static_cast<double>(s_.rowHeight),
                    12.0, 127.0);
-    const auto dx = static_cast<float>((s_.scrollBeat - beat) * s_.pixelsPerBeat);
-    const auto dy = static_cast<float>((top - s_.topPitch) * static_cast<double>(s_.rowHeight));
-    if (dx == 0 && dy == 0) return false;  // at an end of the view's range
-    press_.x -= dx;
-    press_.y -= dy;
-    handle(last_);
+    if (s_.scrollBeat == beat && s_.topPitch == top) return false;  // at an end of the range
+    replayDrag();
     repaintAll();
     return true;
 }
 
-bool Roll::scrollsAtEdge() const {
+void Roll::replayDrag() {
+    if (dragging()) handle(last_);
+}
+
+ui::Point Roll::pressPoint() const {
+    return {Geometry{s_, bounds()}.xOf(press_.beat),
+            bounds().y + static_cast<float>((s_.topPitch - press_.pitch) *
+                                            static_cast<double>(s_.rowHeight))};
+}
+
+bool Roll::dragging() const {
     return s_.drag == RollState::Drag::Move || s_.drag == RollState::Drag::ResizeEnd ||
            s_.drag == RollState::Drag::ResizeStart || s_.drag == RollState::Drag::Marquee;
 }
 
 void Roll::noteDrag(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
-    if (!scrollsAtEdge() || e.type != T::Move) {
-        if (!scrollsAtEdge() || e.type == T::Up || e.type == T::Cancel) edgeVx_ = edgeVy_ = 0;
-        return;
-    }
+    if (!dragging() || e.type == T::Up || e.type == T::Cancel) edgeVx_ = edgeVy_ = 0;
+    if (!dragging() || (e.type != T::Down && e.type != T::Move)) return;
+    last_ = e;
+    last_.type = T::Move;
+    if (e.type == T::Down) return;  // a press scrolls nothing until it moves
     const ui::Rect b = bounds();
     const bool rows = s_.drag == RollState::Drag::Move || s_.drag == RollState::Drag::Marquee;
     edgeVx_ = ui::edgeScrollSpeed(e.pos.x, b.x, b.right());
     edgeVy_ = rows ? ui::edgeScrollSpeed(e.pos.y, b.y, b.bottom()) : 0.0f;
-    last_ = e;
     if (autoScrolling() && root()) root()->requestAnimationFrame();  // sync advances it
 }
 
@@ -380,6 +386,7 @@ bool Roll::handle(const ui::PointerEvent& e) {
             editor_.scrollPitch(e.wheelY);
             s_.scrollBeat -= static_cast<double>(e.wheelX) * 60 / s_.pixelsPerBeat;
         }
+        replayDrag();
         repaintAll();
         return true;
     }
@@ -393,7 +400,8 @@ bool Roll::handle(const ui::PointerEvent& e) {
     }
     if (e.type == T::Down && e.button == 1) {
         focusSelf();
-        press_ = e.pos;
+        press_ = {g.beatOf(e.pos.x), s_.topPitch - static_cast<double>(e.pos.y - bounds().y) /
+                                                       static_cast<double>(s_.rowHeight)};
         moved_ = false;
         int edge = 0;
         const auto hit = noteAt(e.pos, &edge);
@@ -457,9 +465,10 @@ bool Roll::handle(const ui::PointerEvent& e) {
         return true;
     }
     if (e.type == T::Move && s_.drag != RollState::Drag::None) {
-        moved_ = moved_ || std::abs(e.pos.x - press_.x) + std::abs(e.pos.y - press_.y) > 3;
+        const ui::Point press = pressPoint();
+        moved_ = moved_ || std::abs(e.pos.x - press.x) + std::abs(e.pos.y - press.y) > 3;
         const bool free = (e.mods & ui::kAlt) || !s_.snap;
-        const double raw = static_cast<double>(e.pos.x - press_.x) / s_.pixelsPerBeat;
+        const double raw = g.beatOf(e.pos.x) - press_.beat;
         auto snapped = [&](double anchorBeat) {
             if (free) return raw;
             return s_.snapBeat(anchorBeat + raw) - anchorBeat;
@@ -467,7 +476,7 @@ bool Roll::handle(const ui::PointerEvent& e) {
         switch (s_.drag) {
             case RollState::Drag::Move: {
                 s_.dBeats = snapped(s_.notes[anchor_].start);
-                s_.dPitch = static_cast<int>(std::lround((press_.y - e.pos.y) / s_.rowHeight));
+                s_.dPitch = static_cast<int>(std::lround((press.y - e.pos.y) / s_.rowHeight));
                 // Degrees: the note in hand goes to the scale pitch nearest the
                 // pointer's row, in the key where it lands; the others move as
                 // many degrees.
@@ -501,8 +510,8 @@ bool Roll::handle(const ui::PointerEvent& e) {
                 s_.dStart = snapped(s_.notes[anchor_].start);
                 break;
             case RollState::Drag::Marquee: {
-                s_.marquee = {std::min(press_.x, e.pos.x), std::min(press_.y, e.pos.y),
-                              std::abs(e.pos.x - press_.x), std::abs(e.pos.y - press_.y)};
+                s_.marquee = {std::min(press.x, e.pos.x), std::min(press.y, e.pos.y),
+                              std::abs(e.pos.x - press.x), std::abs(e.pos.y - press.y)};
                 s_.selected = marqueeBase_;
                 for (std::size_t i = 0; i < s_.notes.size(); ++i) {
                     const ui::Rect r = g.rectOf(g.placed(i));

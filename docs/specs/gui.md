@@ -1199,10 +1199,11 @@ vertical track height per track and global.
 **Edge scroll.** A drag in the lanes or the ruler that is held within 24
 units of the lanes' left or right edge (`ui::kEdgeScrollZone`), or past
 it, scrolls the view in time that way: 120 units per second at the zone's
-start, 30 more for each unit further out, at most 2400. The thing in hand
-stays under the pointer, so it moves along the timeline as the view does
-(the press point goes with the content: `ItemGestures::scrolled`), and the
-drop lands where the pointer is. A move, a take dragged out of its item
+start, 30 more for each unit further out, at most 2400. However the view
+moves under a drag (this scroll, the wheel, a zoom, a scroll bar), the thing
+in hand stays under the pointer and the drop lands where the pointer is: a
+press is held as a time and a place in the rows, not as a point on the
+screen. The view does not follow the playhead until the drag ends. A move, a take dragged out of its item
 and a marquee also scroll the rows at the lanes' top and bottom; a trim,
 slip, fade or point drag stays on its row. It stops when the pointer
 returns inside, at the release, when the drag is cancelled, and at the

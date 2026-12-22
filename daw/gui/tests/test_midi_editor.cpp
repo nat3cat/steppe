@@ -838,6 +838,45 @@ TEST_CASE("MIDI editor: an empty roll can marquee without a note anchor") {
     CHECK(f.app->head().version == version);
 }
 
+TEST_CASE("MIDI editor: the wheel under a note drag leaves the note under the pointer") {
+    Fixture f;
+    if (!f.ok) return;
+    using T = ui::PointerEvent::Type;
+    f.exec("midi.edit",
+           R"({"item":")" + f.item + R"(","ops":[{"op":"remove","notes":[0,1,2,3]}]})");
+    f.exec("midi.edit",
+           R"({"item":")" + f.item + R"(","ops":[{"op":"add","pitch":60,"start":1,"length":1}]})");
+    REQUIRE(f.editor->open(f.item));
+    f.frame();
+    auto& state = f.editor->state();
+    const ui::Rect roll = f.editor->roll()->bounds();
+    const ui::Point body = f.at(1.5, 60), to{body.x + 40, body.y};
+    const auto beatAt = [&](float x) {
+        return state.scrollBeat + static_cast<double>(x - roll.x) / state.pixelsPerBeat;
+    };
+    const auto pinned = [&] { return std::abs(1.5 + state.dBeats - beatAt(to.x)); };
+    f.pointer(T::Down, body);
+    f.pointer(T::Move, to);
+    REQUIRE(pinned() <= state.grid / 2);
+    const double beats = state.dBeats, scroll = state.scrollBeat;
+    f.wheel(to, 0, 0, -4);  // in time
+    REQUIRE(state.scrollBeat > scroll);
+    CHECK(state.dBeats > beats);
+    CHECK(pinned() <= state.grid / 2);
+    const double top = state.topPitch;
+    f.wheel(to, -3, ui::kCtrl);  // over the pitches
+    REQUIRE(state.topPitch != top);
+    const auto rows = std::lround(state.topPitch - top);
+    CHECK(state.dPitch == rows);
+    f.wheel(to, 2, 0);  // a zoom
+    CHECK(pinned() <= state.grid / 2);
+    const double moved = state.dBeats;
+    f.pointer(T::Up, to);
+    REQUIRE(state.notes.size() == 1);
+    CHECK(state.notes[0].start == doctest::Approx(1 + moved));
+    CHECK(state.notes[0].pitch == 60 + rows);
+}
+
 TEST_CASE("MIDI editor: a note held at the roll's edge scrolls the roll and goes with it") {
     Fixture f;
     if (!f.ok) return;

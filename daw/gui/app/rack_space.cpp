@@ -203,6 +203,16 @@ void RackSpace::setView(View v) {
     view_ = v;
     invalidate();
     if (hooks_.viewChanged) hooks_.viewChanged(view_);
+    const bool onSpace = drag_.kind == Drag::Kind::Move || drag_.kind == Drag::Kind::Marquee ||
+                         drag_.kind == Drag::Kind::Cable;
+    if (!onSpace) return;
+    // The pointer is over another place now: for what is in hand that is a move.
+    drag_.moved = true;
+    ui::PointerEvent e;
+    e.type = ui::PointerEvent::Type::Move;
+    e.pos = drag_.last;
+    e.mods = drag_.mods;
+    onPointer(e);
 }
 
 void RackSpace::zoomAt(ui::Point p, double factor) {
@@ -1285,9 +1295,9 @@ void RackSpace::paint(ui::Canvas& c) {
     if (!words()) paintNames(c);
     paintHover(c);
     if (drag_.kind == Drag::Kind::Marquee && drag_.moved) {
-        const ui::Rect r{
-            std::min(drag_.start.x, drag_.last.x), std::min(drag_.start.y, drag_.last.y),
-            std::fabs(drag_.last.x - drag_.start.x), std::fabs(drag_.last.y - drag_.start.y)};
+        const ui::Point from = toWindow(drag_.at);
+        const ui::Rect r{std::min(from.x, drag_.last.x), std::min(from.y, drag_.last.y),
+                         std::fabs(drag_.last.x - from.x), std::fabs(drag_.last.y - from.y)};
         c.fillRect(r, t.color("selection").withAlpha(0.35f));
         c.strokeRect(r, t.color("focus").withAlpha(0.8f));
     }
@@ -1422,7 +1432,6 @@ void RackSpace::noteDragEdge(const ui::PointerEvent& e) {
     const ui::Rect b = bounds();
     edgeVx_ = ui::edgeScrollSpeed(e.pos.x, b.x, b.right());
     edgeVy_ = ui::edgeScrollSpeed(e.pos.y, b.y, b.bottom());
-    edgeLast_ = e;
     if (autoScrolling() && root()) root()->requestAnimationFrame();  // the window's tick steps it
 }
 
@@ -1438,18 +1447,7 @@ bool RackSpace::autoScroll(double seconds) {
     v.x += D(edgeVx_) * seconds / v.zoom;
     v.y += D(edgeVy_) * seconds / v.zoom;
     setView(v);
-    const auto dx = static_cast<float>((view_.x - before.x) * view_.zoom);
-    const auto dy = static_cast<float>((view_.y - before.y) * view_.zoom);
-    if (dx == 0 && dy == 0) return false;  // at the space's limit
-    // The press point goes with the content, so modules in hand keep their
-    // place under the pointer and a marquee keeps its first corner; a cable
-    // hangs from its socket and needs none.
-    if (drag_.kind != Drag::Kind::Cable) {
-        drag_.start.x -= dx;
-        drag_.start.y -= dy;
-    }
-    onPointer(edgeLast_);
-    return true;
+    return view_ != before;  // else at the space's limit
 }
 
 ui::Cursor RackSpace::cursorAt(ui::Point) const {
@@ -1548,17 +1546,17 @@ bool RackSpace::onPointer(const ui::PointerEvent& e) {
         drag_.last = e.pos;
         switch (drag_.kind) {
             case Drag::Kind::Pan: {
-                View v = drag_.view;
-                v.x -= D(d.x) / v.zoom;
-                v.y -= D(d.y) / v.zoom;
+                View v = view_;
+                v.x = D(drag_.at.x) - D(e.pos.x - bounds().x) / v.zoom;
+                v.y = D(drag_.at.y) - D(e.pos.y - bounds().y) / v.zoom;
                 setView(v);
                 break;
             }
             case Drag::Kind::Marquee: {
                 if (!drag_.moved) break;
-                const ui::Point a = toSpace(drag_.start), z = toSpace(e.pos);
-                const ui::Rect r{std::min(a.x, z.x), std::min(a.y, z.y), std::fabs(z.x - a.x),
-                                 std::fabs(z.y - a.y)};
+                const ui::Point a = drag_.at;
+                const ui::Rect r{std::min(a.x, sp.x), std::min(a.y, sp.y), std::fabs(sp.x - a.x),
+                                 std::fabs(sp.y - a.y)};
                 std::set<model::Id> next = drag_.before;
                 for (const auto& m : scene_.modules)
                     if (!r.intersect(m.rect()).empty()) next.insert(m.id);
@@ -1567,7 +1565,7 @@ bool RackSpace::onPointer(const ui::PointerEvent& e) {
             }
             case Drag::Kind::Move: {
                 if (!drag_.moved) break;
-                const double dx = D(d.x) / view_.zoom, dy = D(d.y) / view_.zoom;
+                const double dx = D(sp.x - drag_.at.x), dy = D(sp.y - drag_.at.y);
                 for (auto& [index, origin] : drag_.origins) {
                     auto& m = scene_.modules[index];
                     m.x = std::round(D(origin.x) + dx);
@@ -1627,12 +1625,14 @@ bool RackSpace::onPointer(const ui::PointerEvent& e) {
     if (e.type == T::Down) {
         if (root()) root()->focus(this);
         pointer_ = e.pos;
+        // Another button during a drag: what was in hand goes back.
+        if (drag_.kind != Drag::Kind::None) endDrag(false);
         drag_ = {};
         drag_.start = drag_.last = e.pos;
+        drag_.at = sp;
         drag_.mods = e.mods;
         if (e.button == 2 || (e.button == 1 && spaceHeld_)) {
             drag_.kind = Drag::Kind::Pan;
-            drag_.view = view_;
             spaceUsed_ = spaceHeld_;
             return true;
         }

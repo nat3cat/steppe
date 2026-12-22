@@ -116,7 +116,6 @@ class Ruler : public ui::Node {
     }
     bool handle(const ui::PointerEvent& e);
     bool dragging() const { return drag_ != Drag::None; }
-    void scrolled(float dx) { press_.x -= dx; }  // the press goes with the content
     // The ends of the loop range (bars row) and the punch range (time row)
     // are dragged; so is a range, a region or a marker once it moves.
     ui::Cursor cursorAt(ui::Point p) const override {
@@ -605,9 +604,10 @@ class Ruler : public ui::Node {
     bool isRegion() const {
         return drag_ == Drag::RegionMove || drag_ == Drag::RegionLeft || drag_ == Drag::RegionRight;
     }
-    double position(float x, bool free) const {
+    double position(float x, bool free) const { return positionAt(view_.timeAt(x), free); }
+    double positionAt(double seconds, bool free) const {
         const auto& tm = *view_.session().timeMap;
-        double beat = tm.beatAt(std::max(0.0, view_.timeAt(x)));
+        double beat = tm.beatAt(std::max(0.0, seconds));
         if (!free) {
             const double grid = view_.gestures().gridBeats();
             beat = std::round(beat / grid) * grid;
@@ -1070,7 +1070,7 @@ class Ruler : public ui::Node {
     Drag drag_ = Drag::None;
     model::Id id_{};
     model::Timebase timebase_ = model::Timebase::Beats;
-    ui::Point press_{};
+    double pressSeconds_ = 0;  // in time, not on screen: the view may move under the drag
     double originalStart_ = 0, originalEnd_ = 0, draftStart_ = 0, draftEnd_ = 0;
     bool moved_ = false, loopEnabled_ = false;
     bool punch_ = false;       // the range gesture edits the punch range (time row), not the loop
@@ -1096,7 +1096,7 @@ bool Ruler::handle(const ui::PointerEvent& e) {
         return contextMenu(e.pos);
     if (e.type == ui::PointerEvent::Type::Down) {
         if (e.button != 1 || !bounds().contains(e.pos)) return false;
-        press_ = e.pos;
+        pressSeconds_ = view_.timeAt(e.pos.x);
         moved_ = false;
         drag_ = Drag::None;
         timebase_ = model::Timebase::Beats;
@@ -1243,13 +1243,13 @@ bool Ruler::handle(const ui::PointerEvent& e) {
     }
     if (drag_ == Drag::None) return false;
     if (e.type == ui::PointerEvent::Type::Move || e.type == ui::PointerEvent::Type::Up) {
-        moved_ = moved_ || std::abs(e.pos.x - press_.x) >= 3;
+        moved_ = moved_ || std::abs(e.pos.x - view_.xAt(pressSeconds_)) >= 3;
         if (moved_) {
             const bool ranged = drag_ == Drag::LoopNew || drag_ == Drag::LoopLeft ||
                                 drag_ == Drag::LoopRight || drag_ == Drag::LoopMove;
             const bool free = ranged ? (e.mods & ui::kShift) != 0 : markerFree_;
             const double at = position(e.pos.x, free);
-            const double raw = position(e.pos.x, true) - position(press_.x, true);
+            const double raw = position(e.pos.x, true) - positionAt(pressSeconds_, true);
             draftStart_ = originalStart_;
             draftEnd_ = originalEnd_;
             if (drag_ == Drag::LoopNew) {
@@ -1287,7 +1287,7 @@ bool Ruler::handle(const ui::PointerEvent& e) {
         if (e.type == ui::PointerEvent::Type::Up && e.button == 1) {
             json::Value args = json::Value::object();
             if (!moved_ && isLoop()) {
-                args["seconds"] = std::max(0.0, view_.timeAt(e.pos.x));
+                args["seconds"] = std::max(0.0, pressSeconds_);
                 execute("transport.seek", std::move(args));
             } else if (moved_ && isLoop() && draftEnd_ > draftStart_) {
                 const auto& tm = *view_.session().timeMap;
@@ -1805,12 +1805,12 @@ bool ArrangeView::poll(bool force, std::chrono::steady_clock::time_point at) {
     // so a stalled frame is not a jump; nothing on the scroll's first pass).
     bool scrolled = false;
     if (autoScrolling()) {
-        const double seconds = edge_.clock.step(at);
+        const double seconds = edgeClock_.step(at);
         scrolled = autoScroll(seconds);
         if (scrolled || seconds == 0)
             if (ui::Root* r = root()) r->requestAnimationFrame();
     } else {
-        edge_.clock.reset();
+        edgeClock_.reset();
     }
     if (!transportSource_) return scrolled;
     if (!force && now - lastPollMs_ < 15.0) return scrolled;
@@ -1876,7 +1876,6 @@ void ArrangeView::setPunchRange(double start, double end, bool on) {
 }
 
 void ArrangeView::setViewport(const Viewport& v) {
-    const float scrolledFrom = view_.scrollY;
     const Viewport from = view_;
     view_ = v;
     view_.pixelsPerSecond = std::clamp(view_.pixelsPerSecond, 0.01, 200000.0);
@@ -1885,9 +1884,19 @@ void ArrangeView::setViewport(const Viewport& v) {
     // A move in time other than a zoom step's lets go of the zoom anchor (zoomBy).
     if (view_.startSeconds != from.startSeconds || view_.pixelsPerSecond != from.pixelsPerSecond)
         zoomHold_.reset();
-    if (tcp_ && view_.scrollY != scrolledFrom) tcp_->scrolled();  // the tracks follow the lanes
+    if (tcp_ && view_.scrollY != from.scrollY) tcp_->scrolled();  // the tracks follow the lanes
     syncScrollbars();
     damageViews();
+    const bool moved = view_.startSeconds != from.startSeconds ||
+                       view_.pixelsPerSecond != from.pixelsPerSecond ||
+                       view_.scrollY != from.scrollY;
+    if (!moved || !dragging()) return;
+    // The pointer is over other content now: for the drag that is a move.
+    const ui::PointerEvent e = held_->last;
+    if (held_->ruler)
+        ruler_->handle(e);
+    else
+        gestures_->pointer(e);
 }
 
 float ArrangeView::scrollHeight() const { return layout_.contentHeight(); }
@@ -1959,7 +1968,7 @@ void ArrangeView::damageViews() {
 }
 
 void ArrangeView::applyFollow() {
-    if (!lanes_ || follow_ == Follow::Off) return;
+    if (!lanes_ || follow_ == Follow::Off || dragging()) return;
     const ui::Rect a = lanes_->bounds();
     if (a.w <= 0) return;
     const float x = playheadX();
@@ -2271,55 +2280,40 @@ void ArrangeView::loadLayout(const json::Value& v) {
 
 ui::Cursor ArrangeView::cursorAt(ui::Point p) const { return gestures_->cursorAt(p); }
 
+bool ArrangeView::dragging() const {
+    if (!held_) return false;
+    return held_->ruler ? ruler_->dragging() : gestures_->state().drag != ItemGestures::Drag::None;
+}
+
 void ArrangeView::noteDrag(const ui::PointerEvent& e, bool ruler) {
-    const bool dragging =
-        ruler ? ruler_ && ruler_->dragging() : gestures_->state().drag != ItemGestures::Drag::None;
-    if (!dragging || e.type != ui::PointerEvent::Type::Move) {
-        // A wheel turn or another node's event leaves a drag's scroll alone.
-        if (!dragging || e.type == ui::PointerEvent::Type::Up ||
-            e.type == ui::PointerEvent::Type::Cancel)
-            edge_ = {};
-        return;
-    }
+    using T = ui::PointerEvent::Type;
+    // The drag's own node says when it ends; an event of the other one
+    // (a wheel turn over it) leaves it alone.
+    const bool ends =
+        !(ruler ? ruler_->dragging() : gestures_->state().drag != ItemGestures::Drag::None);
+    if (ends && held_ && held_->ruler == ruler) held_.reset();
+    if (ends || (e.type != T::Down && e.type != T::Move)) return;
+    held_ = HeldDrag{.ruler = ruler, .last = e};
+    held_->last.type = T::Move;
+    if (e.type == T::Down) return;  // a press scrolls nothing until it moves
     const ui::Rect lanes = lanesRect();
-    edge_.vx = ui::edgeScrollSpeed(e.pos.x, lanes.x, lanes.right());
-    edge_.vy = !ruler && gestures_->dragCrossesRows()
-                   ? ui::edgeScrollSpeed(e.pos.y, lanes.y, lanes.bottom())
-                   : 0;
-    edge_.last = e;
-    edge_.ruler = ruler;
+    held_->vx = ui::edgeScrollSpeed(e.pos.x, lanes.x, lanes.right());
+    if (!ruler && gestures_->dragCrossesRows())
+        held_->vy = ui::edgeScrollSpeed(e.pos.y, lanes.y, lanes.bottom());
     if (!autoScrolling()) return;
     if (ui::Root* r = root()) r->requestAnimationFrame();  // poll advances it
 }
 
 bool ArrangeView::autoScroll(double seconds) {
+    if (!dragging()) held_.reset();
     if (!autoScrolling()) return false;
-    const bool dragging = edge_.ruler ? ruler_ && ruler_->dragging()
-                                      : gestures_->state().drag != ItemGestures::Drag::None;
-    if (!dragging) {
-        edge_ = {};
-        return false;
-    }
     const Viewport before = view_;
     Viewport next = view_;
     next.startSeconds = std::max(
-        0.0, next.startSeconds + static_cast<double>(edge_.vx) * seconds / next.pixelsPerSecond);
-    next.scrollY += edge_.vy * static_cast<float>(seconds);
-    setViewport(next);  // clamps both
-    const auto dx =
-        static_cast<float>((view_.startSeconds - before.startSeconds) * view_.pixelsPerSecond);
-    const float dy = view_.scrollY - before.scrollY;
-    if (dx == 0 && dy == 0) return false;  // at the project's start, or the rows' end
-    // The press point goes with the content and the pointer stays where it
-    // is: the same event again is a move by what was scrolled.
-    if (edge_.ruler) {
-        ruler_->scrolled(dx);
-        ruler_->handle(edge_.last);
-    } else {
-        gestures_->scrolled(dx, dy);
-        gestures_->pointer(edge_.last);
-    }
-    return true;
+        0.0, next.startSeconds + static_cast<double>(held_->vx) * seconds / next.pixelsPerSecond);
+    next.scrollY += held_->vy * static_cast<float>(seconds);
+    setViewport(next);  // clamps both, and moves what is in hand along
+    return view_.startSeconds != before.startSeconds || view_.scrollY != before.scrollY;
 }
 
 bool ArrangeView::onPointer(const ui::PointerEvent& e) {

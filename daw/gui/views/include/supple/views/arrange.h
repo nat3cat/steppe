@@ -125,17 +125,20 @@ class ArrangeView : public ui::Node {
     // own); it also steps the edge scroll.
     bool poll(bool force, std::chrono::steady_clock::time_point now);
 
-    // Edge scroll: a drag in the lanes or the ruler held within the zone at
-    // an edge of the lanes, or past it, scrolls the view that way, faster
-    // the further out, and the thing in hand goes with the pointer. The
-    // lanes' moves and marquees also scroll the rows. noteDrag is told of
-    // each pointer event of a drag (by the view and its ruler); autoScroll
-    // advances the scroll by `seconds` and is true when the view moved
-    // (poll calls it with the time since the last pass, at most
-    // ui::EdgeScrollClock::kMaxStep of it).
+    // A drag in the lanes or the ruler keeps the thing in hand under the
+    // pointer while the view moves: any scroll or zoom counts as a move of
+    // the pointer over the content, and the view does not follow the
+    // playhead until the drag ends. noteDrag is told of each pointer event
+    // (by the view and its ruler).
+    //
+    // Edge scroll: held within the zone at an edge of the lanes, or past it,
+    // the drag scrolls the view that way, faster the further out. The lanes'
+    // moves and marquees also scroll the rows. autoScroll advances the scroll
+    // by `seconds` and is true when the view moved (poll calls it with the
+    // time since the last pass, at most ui::EdgeScrollClock::kMaxStep of it).
     void noteDrag(const ui::PointerEvent& e, bool ruler);
     bool autoScroll(double seconds);
-    bool autoScrolling() const { return edge_.vx != 0 || edge_.vy != 0; }
+    bool autoScrolling() const { return held_ && (held_->vx != 0 || held_->vy != 0); }
 
     const Viewport& viewport() const { return view_; }
     void setViewport(const Viewport& v);
@@ -344,12 +347,14 @@ class ArrangeView : public ui::Node {
     ui::ScrollBar* hbar_ = nullptr;
     ui::ScrollBar* vbar_ = nullptr;
     double lastPollMs_ = -1e9;
-    struct EdgeScroll {
-        float vx = 0, vy = 0;       // design units per second
-        ui::PointerEvent last;      // the drag's latest event, delivered again after a scroll
-        bool ruler = false;         // the drag is the ruler's, not the lanes'
-        ui::EdgeScrollClock clock;  // the time poll steps it by
-    } edge_;
+    struct HeldDrag {
+        bool ruler = false;     // the ruler's, not the lanes'
+        ui::PointerEvent last;  // where the pointer is, as a move
+        float vx = 0, vy = 0;   // the edge scroll, design units per second
+    };
+    std::optional<HeldDrag> held_;
+    ui::EdgeScrollClock edgeClock_;  // the time poll steps the edge scroll by
+    bool dragging() const;           // held_ is still in hand
     ui::Root::OverlayHandle overlay_;
     std::shared_ptr<ArrangeView*> alive_;
     bool overlayInstalled_ = false;

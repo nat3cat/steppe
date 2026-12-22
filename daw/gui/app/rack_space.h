@@ -239,7 +239,10 @@ class RackSpace : public ui::Node {
         } kind = Kind::None;
         ui::Point start;  // window
         ui::Point last;   // window
-        View view;        // at the start (Pan)
+        // The press in the space. Modules in hand, a marquee's corner and a
+        // pan measure from it, so they hold when the view scrolls or zooms
+        // under the drag.
+        ui::Point at;
         bool moved = false;
         std::size_t module = 0, item = 0;
         double value = 0;  // a control's at the start (a position 0..1)
@@ -279,7 +282,6 @@ class RackSpace : public ui::Node {
     void noteDragEdge(const ui::PointerEvent& e);
     bool edgeDrag() const;           // a drag that scrolls at the edges
     float edgeVx_ = 0, edgeVy_ = 0;  // window units per second
-    ui::PointerEvent edgeLast_;      // the drag's last event, delivered again after a step
     bool spaceHeld_ = false, spaceUsed_ = false, frameOnLayout_ = false;
     std::set<model::Id> revealOnLayout_;  // revealWhenLaidOut's, until then
     int gesture_ = 0;

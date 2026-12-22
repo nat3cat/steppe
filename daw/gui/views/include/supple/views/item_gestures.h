@@ -129,13 +129,6 @@ class ItemGestures {
     // press there would start (an item's edge or fade corner, an automation
     // item's end).
     ui::Cursor cursorAt(ui::Point p) const;
-    // The view scrolled by (dx, dy) units under a drag in hand: the press
-    // point goes with the content, so the drag still measures from the
-    // same time and row.
-    void scrolled(float dx, float dy) {
-        press_.x -= dx;
-        press_.y -= dy;
-    }
     // A drag that can cross rows (a move, a take leaving its item, a marquee).
     bool dragCrossesRows() const {
         return state_.drag == Drag::Move || state_.drag == Drag::TakeOut ||
@@ -396,7 +389,19 @@ class ItemGestures {
     std::optional<SceneGhost> sceneGhost_;
     std::vector<model::Id> selection_;
     State state_;
-    ui::Point press_{};
+    // The press, held in the content rather than on the screen: the view can
+    // scroll, zoom or follow the song under a drag, and what is in hand still
+    // measures from the time and row it was taken at.
+    struct Press {
+        double seconds = 0;
+        float y = 0;  // from the first row's top
+    } press_;
+    void pressAt(ui::Point p);
+    ui::Point pressPoint() const;  // where the press is in the window now
+    double pressBeat() const;
+    // How far the pointer is from the press on screen.
+    float movedX(const ui::PointerEvent& e) const;
+    float movedY(const ui::PointerEvent& e) const;
     bool moved_ = false, free_ = false, copy_ = false, cycleFade_ = false, marqueeAdd_ = false;
     // Alt at the press: a comp gesture comps this track alone (bypass_groups).
     bool alone_ = false;
