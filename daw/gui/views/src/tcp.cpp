@@ -160,6 +160,7 @@ class TcpPanel::Row : public ui::Node {
     bool channel_ = true;
     bool master_ = false;  // a master's lane (ADR-0057): name, arm and lane mute only
     bool renaming_ = false;
+    std::string renameFrom_;  // the text the field opened with: unchanged, nothing is sent
     ui::Rect nameRect_{}, numberRect_{};
     ui::Button* fold_ = nullptr;
     ui::Label* level_ = nullptr;
@@ -214,7 +215,7 @@ TcpPanel::Row::Row(TcpPanel& panel, std::size_t slot)
         // Keys go back to the shortcuts (Space plays again).
         if (ui::Root* r = root(); r && r->focused() == rename_) r->focus(nullptr);
         const auto target = std::exchange(renameTrack_, std::nullopt);
-        if (panel_.cb_.commit && target && target == track_) {
+        if (panel_.cb_.commit && target && target == track_ && text != renameFrom_) {
             json::Value args = trackArg(*target);
             args["name"] = text;
             panel_.cb_.commit("track.set", std::move(args), {});
@@ -785,9 +786,9 @@ void TcpPanel::Row::startRename() {
     renameTrack_ = track_;
     renaming_ = true;
     const auto* tr = panel_.session_.tracks.find(*track_);
-    rename_->setText(
-        tr ? (tr->name.empty() ? std::string(model::stripTypeName(tr->type)) : tr->name)
-           : name_->text());
+    renameFrom_ = tr ? (tr->name.empty() ? std::string(model::stripTypeName(tr->type)) : tr->name)
+                     : name_->text();
+    rename_->setText(renameFrom_);
     rename_->selectAll();
     rename_->visible = true;
     name_->visible = false;

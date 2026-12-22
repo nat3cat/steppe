@@ -1612,13 +1612,8 @@ struct TcpHarness {
         }
         anchor = key;
     }
-    // The number of versions on the branch (history.list), like the brief's
-    // "one undo step" check.
-    std::size_t versions() {
-        auto r = requireValue(session->dispatcher->execute(
-            {"history.list", json::Value::object(), {cmd::Origin::Type::Test, "gui-test", {}}}));
-        return r["versions"].asArray().size();
-    }
+    // Undo steps on the branch so far. (history.list stops at the last 20.)
+    std::size_t versions() const { return session->app->versions().history(10000).size(); }
     bool is(const char* track) const {
         return std::find(selected.begin(), selected.end(), std::string(track)) != selected.end();
     }
@@ -1688,6 +1683,18 @@ TEST_CASE("the TCP renames a strip in place through the bus") {
     CHECK(tcp.error.empty());
     CHECK(s.app->head().tracks.find(tr1)->name == "Bass");
     CHECK_FALSE(arrange->tcpPanel().controlNode(tr1, "rename")->visible);
+    // Opened and left as it was: no edit, and an unnamed track stays unnamed.
+    for (const char* title : {"Bass", ""}) {
+        auto args = json::Value::object({{"track", "tr_1"}, {"name", title}});
+        REQUIRE(s.dispatcher->execute({"track.set", std::move(args), {}}));
+        arrange->show(s.app->head());
+        root.frame(false);
+        const auto version = s.app->head().version;
+        REQUIRE(arrange->tcpPanel().rename(tr1));
+        root.key(SDLK_RETURN);
+        CHECK(s.app->head().version == version);
+        CHECK(s.app->head().tracks.find(tr1)->name == title);
+    }
 }
 
 TEST_CASE("the TCP toggles mute, solo, arm and monitor on the strip") {
@@ -3073,7 +3080,9 @@ TEST_CASE("an automation lane with no points draws the value its control is set 
     model::TrackGroup group;
     group.vca = model::Vca{.volumeDb = -3, .mute = true};
     const auto vca = txn.create(group);
-    txn.modifyProject([](model::Project& p) { p.playrate.rate = 1.25; });
+    model::Project project = txn.project();
+    project.playrate.rate = 1.25;
+    txn.setProject(project);
     const auto s = requireValue(txn.commit());
     const auto value = [&](model::Id object, const char* param) {
         model::Envelope env;
