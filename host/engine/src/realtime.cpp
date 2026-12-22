@@ -1003,20 +1003,7 @@ Status Engine::Impl::loadNow(const model::Session& session,
             std::any_of(callback.begin(), callback.end(),
                         [](const host::Instance* in) { return in->isolated(); });
     }
-    // Launches waiting in the epoch the recovery seek ends, placed again in
-    // the one it begins, from the plan it prepared (round 227).
-    if (recoverySeek)
-        launcher().placeForRelocation(shared_.xport.epoch_.load(std::memory_order_acquire) + 1,
-                                      time::samplesAt(*recoverySeek, start_.config_.sampleRate));
-    if (recoverySeek)
-        writeTransport([&] {
-            shared_.xport.seekSample_.store(
-                time::samplesAt(*recoverySeek, start_.config_.sampleRate),
-                std::memory_order_relaxed);
-            shared_.xport.seekSeq_.fetch_add(1, std::memory_order_relaxed);
-            shared_.xport.seekEpoch_.store(shared_.xport.epoch_.load(std::memory_order_relaxed) + 1,
-                                           std::memory_order_relaxed);
-        });
+    if (recoverySeek) relocateTo(*recoverySeek);
     wakeRenderer();
     notifyMain();
     control().plans_.push_back(std::move(plan));
@@ -1125,15 +1112,17 @@ Status Engine::Impl::prepareSeek(double seconds) {
         if (!status) return status;
         control().preparedSeekStale_ = false;
     }
-    // Launches waiting in the epoch the seek ends, placed again in the one
-    // it begins before any executor runs that (round 227).
-    launcher().placeForRelocation(
-        shared_.xport.epoch_.load(std::memory_order_acquire) + 1,
-        time::samplesAt(std::max(0., seconds), start_.config_.sampleRate));
+    relocateTo(seconds);
+    return {};
+}
+
+void Engine::Impl::relocateTo(double seconds) {
+    const std::int64_t sample = time::samplesAt(std::max(0., seconds), start_.config_.sampleRate);
+    // Launches waiting in the epoch this ends are placed in the one it begins
+    // before any executor runs that.
+    launcher().placeForRelocation(shared_.xport.epoch_.load(std::memory_order_acquire) + 1, sample);
     writeTransport([&] {
-        shared_.xport.seekSample_.store(
-            time::samplesAt(std::max(0., seconds), start_.config_.sampleRate),
-            std::memory_order_relaxed);
+        shared_.xport.seekSample_.store(sample, std::memory_order_relaxed);
         shared_.xport.seekSeq_.fetch_add(1, std::memory_order_relaxed);
         shared_.xport.seekEpoch_.store(shared_.xport.epoch_.load(std::memory_order_relaxed) + 1,
                                        std::memory_order_relaxed);
@@ -1144,7 +1133,6 @@ Status Engine::Impl::prepareSeek(double seconds) {
             shared_.xport.loopOn_.store(control().rateLoopTarget_->on, std::memory_order_relaxed);
         }
     });
-    return {};
 }
 
 void Engine::Impl::setLoop(double startSeconds, double endSeconds, bool on) {

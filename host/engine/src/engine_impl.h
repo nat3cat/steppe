@@ -98,6 +98,8 @@ struct Engine::Impl {
     void pause();
     void seek(double seconds);
     Status prepareSeek(double seconds);
+    // Begins a new epoch there, with the loop a playrate seek prepared.
+    void relocateTo(double seconds);
     void setLoop(double startSeconds, double endSeconds, bool on);
     LoopRange loop() const { return readLoop(); }
     void playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar);
