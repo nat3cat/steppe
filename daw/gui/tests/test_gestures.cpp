@@ -2306,12 +2306,12 @@ TEST_CASE("a grouped comp passes over a one-take member: the drums comp without 
     for (const auto& seam : f.view->lanes().compSeams(row)) CHECK_FALSE(seam.differs);
 }
 
-// Round 129 U1/U2: a group track that cannot follow (here a locked copy of the
-// item) refuses the group's take.comp before anything is written; the refusal
-// reaches the status line with a hint to hold Alt, and nothing changes. With
+// A group track that cannot follow (here a locked copy of the item) refuses the
+// group's take.comp before anything is written; the refusal in the status line
+// says to hold Alt, and nothing changes. With
 // Alt the gesture comps this track alone (bypass_groups), as Alt moves a fader
 // alone.
-TEST_CASE("a grouped comp a track cannot follow is refused with an Alt hint; Alt comps alone") {
+TEST_CASE("a grouped comp a track cannot follow is refused and names Alt; Alt comps alone") {
     Fixture f;
     if (!f.ok) return;
     wireCompQuery(f);
@@ -2330,9 +2330,9 @@ TEST_CASE("a grouped comp a track cannot follow is refused with an Alt hint; Alt
     CHECK_FALSE(sent[0][0].args.find("bypass_groups"));
     REQUIRE(errors.size() == 1);
     CHECK(errors[0].code == "item.locked");
-    // The engine names the member in the path, which is what the hint keys on.
+    // The engine names the member in the path, which is what the words key on.
     CHECK(errors[0].path == "/args/members/" + b.other.str() + "/items/" + b.otherItem.str());
-    CHECK(errors[0].hint == "unlock it, or hold Alt to comp this track alone");
+    CHECK(errors[0].message.ends_with(": unlock it, or hold Alt to comp this track alone"));
     // Nothing changed: the same version, one whole item, no seams.
     CHECK(f.app->head().version == version);
     CHECK(piecesOf(f, b.track).size() == 1);

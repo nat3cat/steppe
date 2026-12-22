@@ -99,11 +99,11 @@ json::Value compPieceArgs(const model::Session& s, const CompView& comp, model::
 // The take index piece `item` of `comp` plays.
 std::size_t compPieceIndex(const CompView& comp, model::Id item);
 
-// A take.comp refusal as the GUI shows it. One from a group track that cannot
-// follow (its path is /args/members/<track>[/items/<item>]: comp.group_takes,
-// comp.group_mismatch, item.locked) names the argument bypass_groups, or only
-// unlocking, in its hint; a GUI user sends it by holding Alt, which the hint
-// says. The comped track's own refusals are returned as they are.
+// A take.comp refusal as the GUI says it. For one from a group track that
+// cannot follow (its path is /args/members/<track>[/items/<item>]:
+// comp.group_takes, comp.group_mismatch, item.locked) the message ends with
+// the gesture that comps without the group, Alt. The comped track's own
+// refusals are returned as they are.
 Error compRefusal(Error error);
 
 // The warnings of a command's result, their messages joined for the status

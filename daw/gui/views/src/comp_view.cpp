@@ -148,17 +148,11 @@ json::Value compPieceArgs(const model::Session& s, const CompView& comp, model::
 Error compRefusal(Error error) {
     // The engine roots a group member's refusal at /args/members/<track>
     // (/items/<item> after it for one item); the comped track's own refusals
-    // point into the call's arguments and keep the engine's hint.
+    // point into the call's arguments, where Alt would not help.
     if (!error.path.starts_with("/args/members/")) return error;
-    constexpr std::string_view argument = "comp it alone with bypass_groups";
-    constexpr std::string_view gesture = "hold Alt to comp this track alone";
-    if (error.code == "item.locked") {
-        error.hint = "unlock it, or " + std::string(gesture);
-    } else if (const auto at = error.hint.find(argument); at != std::string::npos) {
-        error.hint.replace(at, argument.size(), gesture);
-    } else {
-        error.hint += error.hint.empty() ? std::string(gesture) : "; or " + std::string(gesture);
-    }
+    error.message += error.code == "item.locked"
+                         ? ": unlock it, or hold Alt to comp this track alone"
+                         : ": hold Alt to comp this track alone";
     return error;
 }
 
