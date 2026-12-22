@@ -223,14 +223,21 @@ add_library(gui-app STATIC
   app/preferences.cpp
   app/preferences_dialog.cpp
   app/question.cpp
+  app/rack_browser.cpp
+  app/rack_capture.cpp
   app/rack_controls.cpp
   app/rack_device.cpp
   app/rack_engine.cpp
   app/rack_face.cpp
   app/rack_labels.cpp
+  app/rack_menus.cpp
+  app/rack_pick_list.cpp
   app/rack_plugin_params.cpp
   app/rack_scene.cpp
+  app/rack_search.cpp
+  app/rack_source.cpp
   app/rack_space.cpp
+  app/rack_tabs.cpp
   app/rack_window.cpp
   app/recovery.cpp
   app/render_dialog.cpp

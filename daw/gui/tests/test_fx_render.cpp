@@ -6287,6 +6287,7 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
         {"render_dialog.cpp", "item.add of a rendered file, which copies no route"},
         {"tcp.cpp", "Shell::commit (a reorder) and the shell's addSend refusal"},
         {"rack_device.cpp", "its exec hook, which the FX window words (racks::knobRefusalWords)"},
+        {"rack_menus.cpp", "RackWindow::exec"},
         {"rack_controls.h", "racks::kKnobCommands, which racks::knobRefusalWords words (its .cpp)"},
     };
     // Where a command listed as not run may be named.
