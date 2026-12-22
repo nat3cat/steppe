@@ -18,6 +18,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app_actions.h"
@@ -181,6 +182,14 @@ TEST_CASE("side panel: closed until asked, one tab in view, the arrange view giv
     CHECK(f.inView("history"));
     CHECK_FALSE(f.inView("inspector"));
     CHECK(f.shown == std::vector<std::string>{"inspector+", "inspector-", "history+"});
+    // The tab has the focus now. Space still goes to the app, which plays.
+    REQUIRE(f.root->focused() == f.node("side.tab.history"));
+    bool heard = false;
+    const auto keys =
+        std::exchange(f.root->onUnhandledKey, [&](const ui::KeyEvent&) { return heard = true; });
+    f.root->key(SDLK_SPACE, 0);
+    CHECK(heard);
+    f.root->onUnhandledKey = keys;
 
     // Toggling the tab in view closes the panel; toggling another opens on it.
     f.side->toggle("history");

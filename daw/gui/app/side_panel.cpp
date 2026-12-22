@@ -41,7 +41,7 @@ class TabButton : public ui::Node {
         return e.type == ui::PointerEvent::Type::Up;
     }
     bool onKey(const ui::KeyEvent& e) override {
-        if (e.key != SDLK_RETURN && e.key != SDLK_SPACE && e.key != SDLK_KP_ENTER) return false;
+        if (e.key != SDLK_RETURN && e.key != SDLK_KP_ENTER) return false;  // Space plays
         if (pick_) pick_();
         return true;
     }
