@@ -33,6 +33,7 @@
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
 #include "supple/views/chord_field.h"
+#include "supple/views/follow_words.h"
 #include "supple/views/item_body.h"
 #include "supple/views/lanes.h"
 #include "supple/views/launcher.h"

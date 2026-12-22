@@ -26,6 +26,7 @@
 #include "gui_fixture.h"
 #include "image_checks.h"
 #include "supple/base/files.h"
+#include "supple/views/follow_words.h"
 #include "supple/views/item_body.h"
 #include "supple/views/launcher.h"
 #include "test_support.h"

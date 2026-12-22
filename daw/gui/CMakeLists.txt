@@ -88,17 +88,22 @@ supple_add_library(gui-views SOURCES
   views/src/drag_items.cpp
   views/src/envelope_edit.cpp
   views/src/envelope_lane.cpp
+  views/src/follow_words.cpp
   views/src/item_body.cpp
   views/src/item_edits.cpp
   views/src/item_gestures.cpp
   views/src/item_menus.cpp
   views/src/lanes.cpp
   views/src/launcher.cpp
+  views/src/launcher_header.cpp
+  views/src/launcher_menus.cpp
+  views/src/lay_out_dialog.cpp
   views/src/modulation_words.cpp
   views/src/mouse_map.cpp
   views/src/object_name.cpp
   views/src/ruler.cpp
   views/src/ruler_menu.cpp
+  views/src/scene_laying.cpp
   views/src/selection.cpp
   views/src/tcp.cpp
   views/src/track_layout.cpp

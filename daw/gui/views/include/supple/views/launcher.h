@@ -30,6 +30,7 @@
 #include "supple/ui/theme.h"
 #include "supple/views/item_gestures.h"
 #include "supple/views/object_name.h"
+#include "supple/views/scene_laying.h"
 
 namespace supple::views {
 
@@ -86,19 +87,6 @@ struct LauncherCallbacks {
     std::function<void(const std::string&)> onNotice;
 };
 
-// How a scene is laid on the timeline (gui.md §4.15): the scene menu's two
-// checks, which a scene dropped on the lanes and Lay out scenes… use too.
-// One state per project view, saved in the UI sidecar.
-struct SceneLaying {
-    // follow: chords, the song's key and chords under each item; unset, the
-    // command is not told, so each clip keeps its own Follow.
-    bool followSong = false;
-    // write_context: the clips' own key and chords onto the context track
-    // under each section that has none.
-    bool writeContext = false;
-    bool operator==(const SceneLaying&) const = default;
-};
-
 // The pane's geometry, shared by its body and its header cell: one column
 // per scene in `order`, then the Arr column, which stays at the pane's right
 // edge while the scene columns scroll under it.
@@ -127,63 +115,6 @@ bool scenePlaying(const model::Session& session, const LaunchViews& views, model
 
 // Whether a track has any clip (an empty cell's stop square shows only then).
 bool hasClips(const model::Session& session, model::Id track);
-
-// The whole bars a scene laid on the timeline from `bar` (1-based) lasts:
-// its longest clip's length rounded up to whole bars there, at least one
-// (scene.insert's bars).
-std::int64_t sceneBars(const model::Session& session, model::Id scene, int bar);
-// The first bar line at or after a beat, as a 1-based bar.
-int barAtOrAfter(const time::TimeMap& map, double beat);
-// The bar after the arrangement: the first bar line at or after the end of
-// its last item or section (bar 1 when it is empty).
-int barAfterArrangement(const model::Session& session);
-
-// What a command that laid clips on the timeline did with their keys, in a
-// few words for the status line (gui.md §4.15), read from the answer's
-// `followed` blocks. The notes are laid as written and sound as the place
-// says (ADR-0098, following is playback): "Riff follows: sounds in E minor,
-// by degree", "Stabs follows the chords: sounds in E minor", "Keys is laid as
-// written: its key C minor differs from D minor at bar 21", "Beat is laid as
-// written: drums don't follow"; for scene.insert the scene and its bar, then
-// each clip, or counts when they would not fit; for launch.commit
-// "Committed: " and each launched clip laid as written under another key
-// (`mismatches`). `command` and `args` are what ran (item.add {clip},
-// scene.insert or launch.commit); nothing when no clip sounds moved or was
-// laid as written in another key.
-std::optional<std::string> followNotice(const model::Session& session, const std::string& command,
-                                        const json::Value& args, const json::Value& answer);
-
-// What a context edit made in the GUI (key.set, key.remove, chord.set,
-// chord.remove) did to the items that follow, for the status line (gui.md
-// §4.15): the items whose notes now sound otherwise, found by comparing
-// model::soundingNotes before and after. "Riff follows the new chord at bar
-// 6", "Bass and Keys follow the new key at bar 9: G major", "3 items follow
-// the new chord at bar 6"; where a following note found no key to read,
-// "Riff sounds as written from bar 17: no key there". Nothing when no
-// following item sounds otherwise.
-std::optional<std::string> contextFollowNotice(const model::Session& before,
-                                               const model::Session& after,
-                                               const std::string& command);
-
-// What take.bake did, for the status line: "Riff baked: 6 notes written as
-// they sound", or, when the answer says `unrolled`, "Riff baked: its 4
-// passes written out, each as it sounds". `notes` and `passes` are the
-// item's heard notes and passes before the bake.
-std::string bakeNotice(const std::string& name, std::size_t notes, int passes, bool unrolled);
-
-// The mark before a following clip's key (gui.md §4.15): the one place it
-// is spelled. An arrow: "~" is the modulation mark.
-inline constexpr std::string_view kFollowMark = "\u2192";
-
-// A clip's key at its start, short, for its launcher cell (gui.md §4.15):
-// "Dm", "G", "D dor", "A hm"; with kFollowMark before it when the clip
-// follows the key or the chords. "" when the clip has no readable key.
-std::string clipKeyMark(const model::Clip& clip);
-// A following take's mark for its item's name bar (gui.md §4.3): kFollowMark
-// and the take's own key where its content starts, short, as a cell's ("→D");
-// the arrow alone when that key is unreadable. "" for a take that does not
-// follow.
-std::string takeFollowMark(const model::Take& take);
 
 // The clip in a channel's cell of a scene.
 std::optional<model::Id> clipIn(const model::Session& session, model::Id track, model::Id scene);

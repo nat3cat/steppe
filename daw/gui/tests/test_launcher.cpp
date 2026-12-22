@@ -46,6 +46,7 @@
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
 #include "supple/views/arrange.h"
+#include "supple/views/follow_words.h"
 
 using namespace supple;
 using gui::test::ids;

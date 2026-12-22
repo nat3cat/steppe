@@ -9,6 +9,7 @@
 
 #include "ruler.h"
 #include "supple/views/arrange.h"
+#include "supple/views/follow_words.h"
 #include "supple/views/launcher.h"
 #include "supple/views/modulation_words.h"
 #include "supple/views/object_name.h"

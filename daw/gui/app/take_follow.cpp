@@ -9,8 +9,8 @@
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
 #include "supple/time/timeline.h"
+#include "supple/views/follow_words.h"
 #include "supple/views/lanes.h"
-#include "supple/views/launcher.h"
 
 namespace supple::gui {
 

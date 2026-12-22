@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/views/lanes.h"
 #include "supple/model/audio_warp.h"
+#include "supple/views/follow_words.h"
 
 #include "supple/views/envelope_lane.h"
 #include "supple/views/item_body.h"
-#include "supple/views/launcher.h"
 
 #include <algorithm>
 #include <cmath>

@@ -22,6 +22,7 @@
 #include "supple/host/clap_host.h"
 #include "supple/json/parse.h"
 #include "supple/product.h"
+#include "supple/views/follow_words.h"
 #include "supple/views/launcher.h"
 #include "supple/views/modulation_words.h"
 #include "take_follow.h"
