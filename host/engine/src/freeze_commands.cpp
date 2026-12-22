@@ -5,7 +5,7 @@
 #include <set>
 
 #include "background_job.h"
-#include "command_validation.h"
+#include "command_helpers.h"
 #include "fx_presets.h"
 #include "new_media.h"
 #include "supple/base/files.h"
@@ -313,10 +313,9 @@ void registerFreezeCommands(cmd::Registry& registry) {
         c.run = [](const Args& a, cmd::Context& ctx) -> Result<json::Value> {
             auto& app = ctx.service<EngineApp>();
             const auto s = app.view();
-            const auto* t = s.tracks.find(a.track);
-            if (!t)
-                return Error("track.unknown", "track does not exist", "/track", "use track.list");
-            if (!t->freeze) return result(a.track, false);
+            auto t = dangling<model::Track>(s, a.track, "/track");
+            if (!t) return std::move(t).error();
+            if (!(*t)->freeze) return result(a.track, false);
             model::EditTxn restored(s, s.version);
             restored.modify<model::Track>(a.track, [](auto& track) { track.freeze.reset(); });
             auto snapshot = restored.commit();

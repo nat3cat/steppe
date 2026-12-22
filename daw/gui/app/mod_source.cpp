@@ -162,7 +162,7 @@ std::string removeRefusalWords(const model::Session& s, model::Id route, const E
         return (frozen ? model::trackLabel(s, *frozen) : std::string("Its track")) +
                " is frozen: unfreeze it to change its modulation";
     }
-    if (e.code == "mr.unknown" && e.path == "/args/modulation")
+    if (e.code == "modulation.unknown" && e.path == "/args/modulation")
         return "That modulation is already gone";
     return "The modulation could not be removed";
 }

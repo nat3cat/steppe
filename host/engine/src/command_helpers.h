@@ -38,6 +38,12 @@ inline std::vector<std::string> idStrings(const std::vector<Id>& ids) {
 
 schema::Schema<std::string> idArg(const char* kindPrefix, const char* what);
 
+// "track.unknown", "item.unknown"…: one code per kind of object.
+template <class T>
+std::string unknownCode() {
+    return std::string(model::kindWord(model::Traits<T>::kind)) + ".unknown";
+}
+
 // Existence check against the current view, with the candidates in the hint.
 template <class T>
 Result<Id> existing(const model::Session& s, const std::string& text, std::string path) {
@@ -53,13 +59,15 @@ Result<Id> existing(const model::Session& s, const std::string& text, std::strin
         }
         some += (some.empty() ? "" : ", ") + e.id.str();
     }
-    return Error(std::string(model::prefix(model::Traits<T>::kind)) + ".unknown", "no " + text,
-                 std::move(path), some.empty() ? "there are none yet" : "existing: " + some);
+    return Error(unknownCode<T>(), "no " + text, std::move(path),
+                 some.empty() ? "there are none yet" : "existing: " + some);
 }
 
+// A place given as beats, a bar or seconds; beat 0 without one.
 inline double beatsOf(const model::Session& s, std::optional<double> beats,
-                      std::optional<int> bar) {
-    if (bar) return s.timeMap->beatOfBar(*bar);
+                      std::optional<std::int64_t> bar, std::optional<double> seconds = {}) {
+    if (bar) return s.timeMap->beatOfBar(static_cast<int>(*bar));
+    if (seconds) return s.timeMap->beatAt(*seconds);
     return beats.value_or(0.0);
 }
 
@@ -99,8 +107,7 @@ template <class T>
 Result<const T*> dangling(const model::Session& s, Id id, std::string path) {
     const T* found = model::Traits<T>::map(s).find(id);
     if (found) return found;
-    return Error(std::string(model::prefix(model::Traits<T>::kind)) + ".unknown",
-                 id.str() + " is missing from the model", std::move(path),
+    return Error(unknownCode<T>(), id.str() + " is missing from the model", std::move(path),
                  "the session refers to it; reload the project or fix the file");
 }
 

@@ -677,7 +677,7 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
          {"/performance/launches/2/frame", "/performance/launches/2/clip"}},
         {"render.performance.no_clip", {"/performance/launches/2/clip"}},
         {"render.performance.clip_track", {"/performance/launches/2/clip"}},
-        {"cl.unknown", {"/performance/launches/1/clip"}},
+        {"clip.unknown", {"/performance/launches/1/clip"}},
         {"track.frozen", {"/performance/launches/1/clip"}},
         {"launch.memory", {"/performance/launches/1/clip"}},
         {"track.unknown", {""}},
@@ -855,7 +855,7 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
     CHECK(logged.empty());
     // A code that is not about the file reads the action's own sentence,
     // never the render table's (round 182 F2), and goes to the log.
-    for (const char* code : {"tr.unknown", "render.format", "notation.parse"}) {
+    for (const char* code : {"track.unknown", "render.format", "notation.parse"}) {
         INFO(code);
         CHECK(f.render->refusalWords(Error(code, text, "/args/track", hint),
                                      "The render could not be added to the project.",
@@ -5807,9 +5807,9 @@ TEST_CASE("every refusal a rack knob's commands declare or answer has the GUI's 
     // a lane gone, a type gone, a value, a binding or a lane changed by
     // another client, a frozen channel), beside what the registry declares.
     const std::set<std::string> answered{
-        "module.unknown",       "mo.unknown", "rack.unknown_module", "en.unknown",
-        "rack.unknown_type",    "rack.param", "params.out_of_range", "env.value",
-        "module.learn_unknown", "env.exists", "env.param",           "track.frozen"};
+        "module.unknown",       "module.unknown", "module.unknown",      "env.unknown",
+        "rack.unknown_type",    "rack.param",     "params.out_of_range", "env.value",
+        "module.learn_unknown", "env.exists",     "env.param",           "track.frozen"};
     std::size_t walked = 0, declared = 0;
     for (std::string_view name : gui::racks::kKnobCommands) {
         const cmd::CommandInfo* command = f.registry.find(name);

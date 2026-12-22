@@ -289,7 +289,7 @@ TEST_CASE("scene.insert refuses what it cannot place, and changes nothing") {
     }
     SUBCASE("a scene or a number of bars that is not there") {
         CHECK(l.fails("scene.insert", R"({"scene": "sc_9", "bar": 3, "bars": 1})").code ==
-              "sc.unknown");
+              "scene.unknown");
         (void)l.bus->execute(
             {"scene.insert", j(R"({"scene": "sc_1", "bar": 3, "bars": 0})"), kOrigin});
         CHECK(l.head().regions.empty());

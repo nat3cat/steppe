@@ -2840,7 +2840,7 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK(e.at(0).find("origin")->asString() == "ui:gui");
     CHECK(e.at(1).find("origin")->asString() == "agent:panel/claude-x");
     CHECK(e.at(2).find("ok")->asBool() == false);
-    CHECK(e.at(2).find("error")->asString() == "tr.unknown");
+    CHECK(e.at(2).find("error")->asString() == "track.unknown");
     // since, origin, queries.
     const auto seq = e.at(1).find("seq")->asInt();
     auto since = json::Value::object({{"since", seq}});

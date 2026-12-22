@@ -223,9 +223,8 @@ std::string knobAction(std::string_view command) {
 // nullopt for a code the GUI's arguments never meet (a schema or command
 // code, a take's or a clip's).
 std::optional<std::string> knobCause(std::string_view code, std::string_view path) {
-    if (code == "module.unknown" || code == "mo.unknown" || code == "rack.unknown_module")
-        return "its module is no longer in the rack";
-    if (code == "en.unknown") return "its lane is gone";
+    if (code == "module.unknown") return "its module is no longer in the rack";
+    if (code == "env.unknown") return "its lane is gone";
     if (code == "rack.unknown_type") return "its module's type is not installed";
     if (code == "rack.param") {
         if (path.starts_with("/args")) path.remove_prefix(5);

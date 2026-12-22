@@ -121,7 +121,7 @@ TEST_CASE("track.move permits non-root reorders and sibling folders but rejects 
         CAPTURE(parent);
         auto refused = requireError(f.call(
             "track.move", "{\"track\":\"tr_2\",\"parent\":\"tr_" + std::to_string(parent) + "\"}"));
-        CHECK(refused.code == "tr.cycle");
+        CHECK(refused.code == "track.cycle");
         CHECK(refused.path == "/args/parent");
         CHECK_FALSE(refused.hint.empty());
         CHECK(refused.message == (parent == 2
@@ -140,7 +140,8 @@ TEST_CASE("track.move permits non-root reorders and sibling folders but rejects 
 TEST_CASE("unknown track IDs list the existing tracks, including the empty project's master") {
     Fixture f(false);
     auto check = [&](std::string_view hint) {
-        f.checkUnknown("track.remove", R"({"track":"tr_999"})", "tr.unknown", "/args/track", hint);
+        f.checkUnknown("track.remove", R"({"track":"tr_999"})", "track.unknown", "/args/track",
+                       hint);
     };
     check("existing: tr_0");
     f.run("track.add");
@@ -154,7 +155,7 @@ TEST_CASE("unknown track IDs list the existing tracks, including the empty proje
 TEST_CASE("unknown item IDs list existing items or explain that there are none") {
     Fixture f(false);
     auto check = [&](std::string_view hint) {
-        f.checkUnknown("item.remove", R"({"item":"it_999"})", "it.unknown", "/args/item", hint);
+        f.checkUnknown("item.remove", R"({"item":"it_999"})", "item.unknown", "/args/item", hint);
     };
     check("there are none yet");
     f.run("track.add");

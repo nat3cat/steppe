@@ -18,7 +18,7 @@ becomes an instrument a score composes for. The rest of the write follows
   with several, is refused with `music.rack`; with several, the hint lists
   their ids to pass instead.
 
-An unknown id gives the usual `rk.unknown` or `mo.unknown` at `/rack`.
+An unknown id gives the usual `rack.unknown` or `module.unknown` at `/rack`.
 
 ## Where the notes go
 

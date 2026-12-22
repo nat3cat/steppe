@@ -613,6 +613,7 @@ void registerModulationCommands(cmd::Registry& registry) {
         c.examples = {{"Deepen", j(R"({"modulation": "mr_1", "depth": 0.5})"), j("{}"),
                        "song_with_modulation"}};
         c.errors = routeErrors(false);
+        c.errors.push_back({"modulation.unknown", "no such route", "use modulation.list"});
         c.run = [](const ModSetArgs& a, Context& ctx) -> Result<Empty> {
             EngineApp& app = engine::app(ctx);
             const model::Session s = app.view();
@@ -648,6 +649,7 @@ void registerModulationCommands(cmd::Registry& registry) {
         c.args = schema::object<ModRef>("modulation_ref")
                      .field("modulation", &ModRef::modulation, idArg("mr", "Modulation route"))
                      .build();
+        c.errors = {{"modulation.unknown", "no such route", "use modulation.list"}};
         c.examples = {{"Remove", j(R"({"modulation": "mr_1"})"), j("{}"), "song_with_modulation"}};
         c.run = [](const ModRef& a, Context& ctx) -> Result<Empty> {
             EngineApp& app = engine::app(ctx);

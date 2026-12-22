@@ -554,7 +554,7 @@ TEST_CASE("take.comp refusals carry a code, message, path and hint") {
                   R"({"item":"it_1","items":["it_1"],"spans":[{"from":1,"to":2,"index":0}]})",
                   "comp.item", "/item");
         f.refused("take.comp", R"({"item":"it_9","spans":[{"from":1,"to":2,"index":0}]})",
-                  "it.unknown", "/item");
+                  "item.unknown", "/item");
         f.refused("take.comp", R"({"item":"cl_1","spans":[{"from":1,"to":2,"index":0}]})",
                   "item.kind", "/item");
     }

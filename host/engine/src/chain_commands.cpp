@@ -97,14 +97,6 @@ Result<fs::path> namedPath(const EngineApp& app, const std::string& name) {
     return app.options().chainDir / (name + ".json");
 }
 
-Result<Id> trackOf(const model::Session& s, const std::string& name) {
-    auto id = Id::parse(name);
-    if (!id || id->kind != model::Kind::Track || !s.tracks.find(*id))
-        return Error("track.unknown", "no track " + name, "/track",
-                     "use a live id from track.list");
-    return *id;
-}
-
 Result<Document> readDocument(const fs::path& path) {
     auto text = readTextFile(path, kMaxFile);
     if (!text) return std::move(text).error();
@@ -427,7 +419,7 @@ void registerTemplateCommands(cmd::Registry& registry) {
             auto path = templatePath(app, a.name);
             if (!path) return std::move(path).error();
             const auto s = app.view();
-            auto track = trackOf(s, a.track);
+            auto track = existing<model::Track>(s, a.track, "/track");
             if (!track) return std::move(track).error();
             const model::Track& strip = *s.tracks.find(*track);
             if (strip.type == model::StripType::Master)
@@ -1335,7 +1327,7 @@ void registerChainCommands(cmd::Registry& registry) {
             auto path = namedPath(app, a.name);
             if (!path) return std::move(path).error();
             const auto s = app.view();
-            auto track = trackOf(s, a.track);
+            auto track = existing<model::Track>(s, a.track, "/track");
             if (!track) return std::move(track).error();
             const auto& strip = *s.tracks.find(*track);
             const auto& chain = a.chain == "input" ? strip.inputChain : strip.chain;
@@ -1397,7 +1389,7 @@ void registerChainCommands(cmd::Registry& registry) {
             auto doc = readDocument(*path);
             if (!doc) return std::move(doc).error();
             const auto s = app.view();
-            auto target = trackOf(s, a.track);
+            auto target = existing<model::Track>(s, a.track, "/track");
             if (!target) return std::move(target).error();
             auto ready = prepareEffects(app, doc->effects, "/effects");
             if (!ready) return std::move(ready).error();
@@ -1538,7 +1530,7 @@ void registerChainCommands(cmd::Registry& registry) {
             if (!original)
                 return Error("fx.unknown", "no plugin instance " + a.fx, "/fx",
                              "use an fx id returned by fx.add, fx.copy or fx.chain.load");
-            auto target = trackOf(s, a.track);
+            auto target = existing<model::Track>(s, a.track, "/track");
             if (!target) return std::move(target).error();
             Prepared copy{*original, {}};
             // The pins name channels of the source's own track.
@@ -1584,7 +1576,7 @@ void registerChainCommands(cmd::Registry& registry) {
             const auto s = app.view();
             std::vector<Id> sources;
             for (std::size_t i = 0; i < a.tracks.size(); ++i) {
-                auto id = trackOf(s, a.tracks[i]);
+                auto id = existing<model::Track>(s, a.tracks[i], "/track");
                 if (!id) return std::move(id).error().at("/tracks/" + std::to_string(i));
                 if (s.tracks.find(*id)->type == model::StripType::Master)
                     return Error("track.strip_type", "a master cannot be duplicated",

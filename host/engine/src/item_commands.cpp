@@ -557,7 +557,7 @@ void registerItemCommands(cmd::Registry& registry) {
             {"notation.*", "the notation does not compile", "line:col and a hint in the error"},
             {"item.follow", "follow with a source other than clip",
              "follow applies to a clip's copy: give clip, or leave follow out"},
-            {"tr.unknown", "no such track", "see track.list"}};
+            {"track.unknown", "no such track", "see track.list"}};
         c.examples = {
             {"A bass line at bar 1",
              j(R"({"track": "tr_1", "bar": 1, "notation": "voice bass; 1: C2:q r:q C2:q r:q"})"),

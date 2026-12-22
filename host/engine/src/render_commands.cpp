@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "render_commands.h"
+#include "command_helpers.h"
 #include "rack_runtime.h"
 #include "supple/model/numeric.h"
 
@@ -44,7 +45,6 @@ struct AbArgs {
 };
 using PatternData = RenderPatternContext;
 
-json::Value obj(std::string_view s) { return json::parse(s).value(); }
 std::string pad(std::int64_t n, int width) {
     std::ostringstream out;
     out << std::setw(width) << std::setfill('0') << n;
@@ -677,19 +677,6 @@ Status readCover(EngineApp& app, const std::string& cover, RenderPlan& out, bool
     return okStatus();
 }
 
-Result<model::Id> trackId(const model::Session& s, const std::string& text, std::string path) {
-    auto id = model::Id::parse(text);
-    if (!id || !s.tracks.contains(*id))
-        return Error("track.unknown", "no track " + text, std::move(path), "use track.list");
-    return *id;
-}
-Result<model::Id> regionId(const model::Session& s, const std::string& text) {
-    auto id = model::Id::parse(text);
-    if (!id || !s.regions.contains(*id))
-        return Error("region.unknown", "no region " + text, "/regions", "use region.list");
-    return *id;
-}
-
 double lastBeat(const model::Session& s) { return model::lastItemBeat(s); }
 
 std::uint64_t outputSeed(std::uint64_t seed, std::size_t index) {
@@ -903,12 +890,12 @@ Result<RenderPlan> plan(EngineApp& app, std::string_view command, const Args& a,
     std::vector<model::Id> mixMasters;
     if (operation == rs::Source::Mix) {
         if (a.sel.master) {
-            auto id = trackId(s, *a.sel.master, "/master");
+            auto id = existing<model::Track>(s, *a.sel.master, "/master");
             if (!id) return std::move(id).error();
             mixMasters.push_back(*id);
         } else if (e.masters) {
             for (const auto& text : *e.masters) {
-                auto id = trackId(s, text, "/masters");
+                auto id = existing<model::Track>(s, text, "/masters");
                 if (!id) return std::move(id).error();
                 if (s.tracks.find(*id)->type != model::StripType::Master)
                     return Error("render.masters", "not a master: " + text, "/masters",
@@ -991,7 +978,7 @@ Result<RenderPlan> plan(EngineApp& app, std::string_view command, const Args& a,
         if (out.performance) applyPerformance(*out.performance, task.settings);
         SUPPLE_TRY(checkRenderRange(s, task.settings, *e.sampleRate));
         if (!track && a.sel.master) {
-            auto id = trackId(s, *a.sel.master, "/master");
+            auto id = existing<model::Track>(s, *a.sel.master, "/master");
             if (!id) return std::move(id).error();
             if (s.tracks.find(*id)->type != model::StripType::Master)
                 return Error("track.strip_type", "mix output must be a master", "/master",
@@ -1198,7 +1185,8 @@ Result<RenderPlan> plan(EngineApp& app, std::string_view command, const Args& a,
         std::vector<json::Value> controlOnly;  // default selection only: channels with no audio
         if (e.stems->tracks)
             for (const auto& text : *e.stems->tracks) {
-                auto id = trackId(s, text, a.sel.tracks ? "/tracks" : "/stems/tracks");
+                auto id =
+                    existing<model::Track>(s, text, a.sel.tracks ? "/tracks" : "/stems/tracks");
                 if (!id) return std::move(id).error();
                 ids.push_back(*id);
             }
@@ -1239,7 +1227,7 @@ Result<RenderPlan> plan(EngineApp& app, std::string_view command, const Args& a,
         std::vector<model::Id> regions;
         if (a.sel.regions)
             for (const auto& text : *a.sel.regions) {
-                auto id = regionId(s, text);
+                auto id = existing<model::Region>(s, text, "/regions");
                 if (!id) return std::move(id).error();
                 regions.push_back(*id);
             }
@@ -1254,7 +1242,7 @@ Result<RenderPlan> plan(EngineApp& app, std::string_view command, const Args& a,
                          "add a region with region.add or select existing ids from region.list");
         if (projectRow && !a.sel.regions)
             for (const auto& cell : *projectRow) {
-                auto tr = trackId(s, cell, "/matrix");
+                auto tr = existing<model::Track>(s, cell, "/matrix");
                 if (!tr) return std::move(tr).error();
                 SUPPLE_TRY(add(*tr, {}, 0, 0));
             }
@@ -1266,7 +1254,7 @@ Result<RenderPlan> plan(EngineApp& app, std::string_view command, const Args& a,
                 if (auto it = matrix->find(id.str()); it != matrix->end()) row = &it->second;
             if (row) {
                 for (const auto& cell : *row) {
-                    auto tr = trackId(s, cell, "/matrix");
+                    auto tr = existing<model::Track>(s, cell, "/matrix");
                     if (!tr) return std::move(tr).error();
                     SUPPLE_TRY(add(*tr, id, 0, n));
                 }
@@ -1930,8 +1918,8 @@ void registerQueueCommands(cmd::Registry& registry) {
                      .build();
         c.errors = renderErrors("render.dry-run");  // it plans the render now
         c.examples = {{"Queue the mix as it is now",
-                       obj(R"({"command":"render.mix","args":{"end_beat":1,"name":"queued"}})"),
-                       obj(R"({"id":"q1","command":"render.mix","label":"<any>","version":"<any>",
+                       j(R"({"command":"render.mix","args":{"end_beat":1,"name":"queued"}})"),
+                       j(R"({"id":"q1","command":"render.mix","label":"<any>","version":"<any>",
                                "files":"<any>","args":"<any>"})"),
                        "song"}};
         c.run = [](const QueueAddArgs& a, Context& ctx) -> Result<json::Value> {
@@ -1993,7 +1981,7 @@ void registerQueueCommands(cmd::Registry& registry) {
         Command<cmd::NoArgs, json::Value> c("render.queue.list", Kind::Query);
         c.summary = "The queued renders, in the order render.queue.run runs them.";
         c.tags = {"render"};
-        c.examples = {{"Empty", obj("{}"), obj(R"({"queue":[]})"), "empty"}};
+        c.examples = {{"Empty", j("{}"), j(R"({"queue":[]})"), "empty"}};
         c.run = [](const cmd::NoArgs&, Context& ctx) -> Result<json::Value> {
             json::Value list = json::Value::array();
             for (const auto& q : ctx.service<EngineApp>().renderQueue())
@@ -2013,7 +2001,7 @@ void registerQueueCommands(cmd::Registry& registry) {
                      .build();
         c.errors = {{"render.queue_unknown", "no queued render with that id",
                      "render.queue.list shows them"}};
-        c.examples = {{"Clear", obj(R"({"all":true})"), obj(R"({"removed":0})"), "empty"}};
+        c.examples = {{"Clear", j(R"({"all":true})"), j(R"({"removed":0})"), "empty"}};
         c.run = [](const QueueRemoveArgs& a, Context& ctx) -> Result<json::Value> {
             auto& queue = ctx.service<EngineApp>().renderQueue();
             json::Value out = json::Value::object();
@@ -2049,8 +2037,7 @@ void registerQueueCommands(cmd::Registry& registry) {
         c.errors = renderErrors("render.mix");  // each queued render, planned and run
         c.errors.insert(c.errors.begin(),
                         {"render.queue_empty", "nothing is queued", "render.queue.add first"});
-        c.examples = {
-            {"Render the queue", obj("{}"), obj(R"({"renders":"<any>"})"), "render_queued"}};
+        c.examples = {{"Render the queue", j("{}"), j(R"({"renders":"<any>"})"), "render_queued"}};
         c.run = [](const QueueRunArgs& a, Context& ctx) -> Result<json::Value> {
             auto& app = ctx.service<EngineApp>();
             if (app.renderQueue().empty())
@@ -2189,8 +2176,8 @@ void registerSettingsCommands(cmd::Registry& registry) {
               "drop the argument the path names"},
              {"render.secondary", "secondary is neither {format, bit_depth} nor \"none\"",
               "e.g. {\"format\": \"flac\", \"bit_depth\": 16}"}});
-        c.examples = {{"What File → Mix would do", obj("{}"),
-                       obj(R"({"effective":"<any>","project":"<any>","default":null,
+        c.examples = {{"What File → Mix would do", j("{}"),
+                       j(R"({"effective":"<any>","project":"<any>","default":null,
                                "from":"<any>"})"),
                        "song"}};
         c.run = [](const Args& a, Context& ctx) -> Result<json::Value> {
@@ -2221,7 +2208,7 @@ void registerSettingsCommands(cmd::Registry& registry) {
         c.tags = {"render"};
         c.errors = presetErrors(true, false);  // the render default; a damaged preset is listed
         c.errors.erase(c.errors.begin());      // no name to give
-        c.examples = {{"List", obj("{}"), obj(R"({"presets":"<any>","default":null})"), "empty"}};
+        c.examples = {{"List", j("{}"), j(R"({"presets":"<any>","default":null})"), "empty"}};
         c.run = [](const cmd::NoArgs&, Context& ctx) -> Result<json::Value> {
             auto& app = ctx.service<EngineApp>();
             auto presets = listRenderPresets(app);
@@ -2254,8 +2241,8 @@ void registerSettingsCommands(cmd::Registry& registry) {
         c.errors.push_back(
             {"render.preset_factory", "a factory preset has that name", "save under another name"});
         c.examples = {{"A preset of FLAC files",
-                       obj(R"({"name":"Archive","settings":{"outputs":[{"format":"flac"}]}})"),
-                       obj(R"({"name":"Archive"})"), "empty"}};
+                       j(R"({"name":"Archive","settings":{"outputs":[{"format":"flac"}]}})"),
+                       j(R"({"name":"Archive"})"), "empty"}};
         c.run = [](const PresetSaveArgs& a, Context& ctx) -> Result<json::Value> {
             auto& app = ctx.service<EngineApp>();
             SUPPLE_TRY(presetTarget(a.name, a.isDefault));
@@ -2289,8 +2276,8 @@ void registerSettingsCommands(cmd::Registry& registry) {
         c.errors = presetErrors(true, false);
         c.errors.push_back(
             {"render.preset_unknown", "no preset with that name", "render.preset.list shows them"});
-        c.examples = {{"A factory preset", obj(R"({"name":"WAV 24-bit"})"),
-                       obj(R"({"render":"<any>"})"), "empty"}};
+        c.examples = {{"A factory preset", j(R"({"name":"WAV 24-bit"})"),
+                       j(R"({"render":"<any>"})"), "empty"}};
         c.run = [](const PresetNameArgs& a, Context& ctx) -> Result<json::Value> {
             auto& app = ctx.service<EngineApp>();
             SUPPLE_TRY(presetTarget(a.name, a.isDefault));
@@ -2334,7 +2321,7 @@ void registerSettingsCommands(cmd::Registry& registry) {
                             "check the user data folder"});
         c.errors.push_back({"render.preset_unknown", "no preset with that name, or no default",
                             "render.preset.list shows them"});
-        c.examples = {{"Delete a preset", obj(R"({"name":"Archive"})"), obj(R"({"deleted":true})"),
+        c.examples = {{"Delete a preset", j(R"({"name":"Archive"})"), j(R"({"deleted":true})"),
                        "render_preset"}};
         c.run = [](const PresetNameArgs& a, Context& ctx) -> Result<json::Value> {
             auto& app = ctx.service<EngineApp>();
@@ -2431,7 +2418,7 @@ std::vector<cmd::ErrorSpec> renderErrors(std::string_view which) {
         {"render.performance.no_clip", "a clip launch names no clip",
          "give the launch's clip, or action arrangement or stop"},
         {"render.performance.clip_track", "a clip on another track", "give the clip's own track"},
-        {"cl.unknown", "a launch's clip is not in the version", "render a version that has it"},
+        {"clip.unknown", "a launch's clip is not in the version", "render a version that has it"},
         {"track.frozen", "a launch's track is frozen", "track.unfreeze it"},
         {"render.not_as_heard", "as_heard: true for one not as heard",
          "act on the first reason, or leave as_heard out"},
@@ -2689,8 +2676,8 @@ void registerAuditionCommand(cmd::Registry& registry) {
         {"audio.encode", "the encoder failed", "preview: false"},
         {"file.write", "the file cannot be written", "check the disk"},
     };
-    c.examples = {{"The first bar", obj(R"({"bars":1})"),
-                   obj(R"({"render":"rd_1","path":"<any>","format":"mp3","sample_rate":48000,
+    c.examples = {{"The first bar", j(R"({"bars":1})"),
+                   j(R"({"render":"rd_1","path":"<any>","format":"mp3","sample_rate":48000,
                  "seconds":"<any>","branch":"main","version":"<any>","range":"<any>",
                  "bars":"<any>","markers":"<any>","inline_audio":"<any>"})"),
                    "song"}};
@@ -2929,16 +2916,16 @@ void registerRenderCommands(cmd::Registry& registry) {
         c.errors = renderErrors(which);
         if (which == "render.mix")
             c.examples = {
-                {"Render", obj(R"({"name": "mix-v1"})"),
-                 obj(R"({"render": "rd_1", "path": "<any>", "outputs": "<any>", "branch": "main",
+                {"Render", j(R"({"name": "mix-v1"})"),
+                 j(R"({"render": "rd_1", "path": "<any>", "outputs": "<any>", "branch": "main",
                          "version": "<any>", "start_beat": 0, "seconds": "<any>",
                          "bars": "<any>", "markers": "<any>",
                          "peak_dbfs": "<any>", "output_latency": 0})"),
                  "song_with_fx"}};
         else
             c.examples = {{"Render project",
-                           obj(R"({"end_beat":1,"pattern":"example-{counter:02}"})"),
-                           obj(R"({"files":"<any>"})"),
+                           j(R"({"end_beat":1,"pattern":"example-{counter:02}"})"),
+                           j(R"({"files":"<any>"})"),
                            which == "render.regions" ? "song_with_region" : "song"}};
         c.run = [name](const Args& a, Context& ctx) -> Result<json::Value> {
             auto& app = ctx.service<EngineApp>();
@@ -3021,8 +3008,8 @@ void registerRenderCommands(cmd::Registry& registry) {
                   .field("end_beat", &AbArgs::endBeat, schema::number().exclusiveMin(0))
                   .field("tail_s", &AbArgs::tailS, schema::number().range(0, 600))
                   .build();
-    ab.examples = {{"Compare main with itself", obj(R"({"a":"main","b":"main","end_beat":1})"),
-                    obj(R"({"a":"<any>","b":"<any>","comparison":"<any>"})"), "song"}};
+    ab.examples = {{"Compare main with itself", j(R"({"a":"main","b":"main","end_beat":1})"),
+                    j(R"({"a":"<any>","b":"<any>","comparison":"<any>"})"), "song"}};
     ab.run = [](const AbArgs& a, Context& ctx) -> Result<json::Value> {
         auto& app = ctx.service<EngineApp>();
         // Plain float WAVs of the two mixes: no delivery processing.

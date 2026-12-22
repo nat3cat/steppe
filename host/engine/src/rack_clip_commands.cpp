@@ -5,7 +5,7 @@
 #include <map>
 #include <set>
 
-#include "command_validation.h"
+#include "command_helpers.h"
 #include "fx_presets.h"
 #include "rack_clip.h"
 #include "rack_commands.h"
@@ -21,7 +21,6 @@ struct PasteArgs {
     std::string rack;
     std::optional<double> x, y;
 };
-json::Value j(std::string_view s) { return json::parse(s).value(); }
 auto idSchema(const char* prefix) {
     return schema::string().pattern(std::string("^") + prefix + "_[0-9]+$", "an object id");
 }
@@ -56,11 +55,9 @@ void registerRackClipCommands(cmd::Registry& registry) {
             double left = model::kMaxRackCoordinate, top = model::kMaxRackCoordinate;
             for (std::size_t i = 0; i < a.modules.size(); ++i) {
                 const std::string path = "/modules/" + std::to_string(i);
-                auto id = Id::parse(a.modules[i]);
-                const auto* m = id ? s.modules.find(*id) : nullptr;
-                if (!m)
-                    return Error("module.unknown", "no module " + a.modules[i], path,
-                                 "use module ids from rack.get");
+                auto id = existing<model::RackModule>(s, a.modules[i], path);
+                if (!id) return std::move(id).error();
+                const auto* m = s.modules.find(*id);
                 if (!selected.insert(*id).second)
                     return Error("module.copy", "module selected twice", path,
                                  "select each module once");
@@ -127,9 +124,8 @@ void registerRackClipCommands(cmd::Registry& registry) {
         c.run = [](const PasteArgs& a, cmd::Context& ctx) -> Result<json::Value> {
             auto& app = ctx.service<EngineApp>();
             const auto s = app.view();
-            auto rack = Id::parse(a.rack);
-            if (!rack || !s.racks.contains(*rack))
-                return Error("rack.unknown", "no rack " + a.rack, "/rack", "use a rack.list id");
+            auto rack = existing<model::Rack>(s, a.rack, "/rack");
+            if (!rack) return std::move(rack).error();
             const auto clip = app.rackClipboard();
             if (!clip || clip->modules.empty())
                 return Error("rack.clip_empty", "the module clipboard is empty", "/rack",

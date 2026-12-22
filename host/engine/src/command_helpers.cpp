@@ -87,8 +87,7 @@ Result<EnvDomain> envDomain(EngineApp& app, const model::Session& s, const model
     }
     if (t.object.kind == model::Kind::Module) {
         const model::RackModule* m = s.modules.find(t.object);
-        if (!m)
-            return Error("rack.unknown_module", "no module " + t.object.str(), path, "rack.get");
+        if (!m) return Error("module.unknown", "no module " + t.object.str(), path, "rack.get");
         if (m->fx)
             return Error("env.param", "a plugin module's knobs are its plug-in's", path,
                          "env.add {fx: \"" + m->fx->str() + "\", param}");

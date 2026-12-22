@@ -777,10 +777,10 @@ TEST_CASE_FIXTURE(Commands, "track.move re-parents, reorders, and refuses a cycl
             if (child == *model::Id::parse("tr_2")) ++listed;
     CHECK(listed == 1);
     // A track cannot move under its own child, under itself, or move the master.
-    CHECK(fails(bus, "track.move", R"({"track":"tr_1","parent":"tr_2"})") == "tr.cycle");
-    CHECK(fails(bus, "track.move", R"({"track":"tr_1","parent":"tr_1"})") == "tr.cycle");
+    CHECK(fails(bus, "track.move", R"({"track":"tr_1","parent":"tr_2"})") == "track.cycle");
+    CHECK(fails(bus, "track.move", R"({"track":"tr_1","parent":"tr_1"})") == "track.cycle");
     CHECK(fails(bus, "track.move", R"({"track":"tr_0"})") == "track.strip_type");
-    CHECK(fails(bus, "track.move", R"({"track":"tr_9"})") == "tr.unknown");
+    CHECK(fails(bus, "track.move", R"({"track":"tr_9"})") == "track.unknown");
     // Sorting an index past the end appends, like track.add.
     run(bus, "track.move", R"({"track":"tr_2","parent":"tr_0","index":99})");
     const auto back = childrenOf(app->view(), "tr_0");

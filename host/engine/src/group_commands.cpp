@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <algorithm>
 #include "clip_launcher.h"
-#include "command_validation.h"
+#include "command_helpers.h"
 #include "supple/model/groups.h"
 #include "supple/model/schemas.h"
 
@@ -84,9 +84,8 @@ auto entrySchema() {
         .build();
 }
 Result<Id> group(const model::Session& s, const std::string& text, bool vca = false) {
-    auto id = Id::parse(text);
-    if (!id || !s.groups.contains(*id))
-        return Error("group.unknown", "no group " + text, "/group", "use group.list or group.add");
+    auto id = existing<model::TrackGroup>(s, text, "/group");
+    if (!id) return id;
     if (vca && !s.groups.find(*id)->vca)
         return Error("vca.missing", "group has no VCA", "/group", "add one with vca.add");
     return *id;
@@ -104,7 +103,6 @@ void removeVca(EngineApp& app, const model::Session& s, Id id) {
                                                 [&](auto& g) { std::erase(g.vca->followers, id); });
     app.txn().modify<model::TrackGroup>(id, [](auto& g) { g.vca.reset(); });
 }
-json::Value j(std::string_view text) { return json::parse(text).value(); }
 template <class A, class R>
 void common(cmd::Command<A, R>& c, std::string name, std::string summary) {
     c.name = std::move(name);
@@ -396,7 +394,7 @@ void registerGroupCommands(cmd::Registry& registry) {
             const auto s = app.view();
             auto id = Id::parse(a.track);
             const auto* t = id ? s.tracks.find(*id) : nullptr;
-            if (!t) return Error("tr.unknown", "no such track", "/track", "use track.list");
+            if (!t) return Error("track.unknown", "no track " + a.track, "/track", "track.list");
             const double at = a.at.value_or(app.engine() ? app.engine()->transport().seconds : 0);
             auto level = model::effectiveTrackLevel(s, *id, at);
             return TrackResult{a.track,

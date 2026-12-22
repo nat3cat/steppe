@@ -303,18 +303,8 @@ schema::Schema<std::string> timelineItemArg() {
 Result<Id> existingOwner(const model::Session& s, const std::string& text,
                          const std::string& path) {
     const auto id = Id::parse(text);
-    if (id && id->kind == model::Kind::Clip) {
-        auto clip = existing<model::Clip>(s, text, path);
-        if (!clip) return std::move(clip).error();
-        return *clip;
-    }
-    auto item = existing<model::Item>(s, text, path);
-    if (!item) {
-        Error e = std::move(item).error();
-        e.code = "it.unknown";
-        return e;
-    }
-    return *item;
+    if (id && id->kind == model::Kind::Clip) return existing<model::Clip>(s, text, path);
+    return existing<model::Item>(s, text, path);
 }
 
 Status refuseClip(const std::string& text, const std::string& path, const std::string& instead) {
@@ -646,12 +636,10 @@ void renumber(model::EditTxn& t, const model::Session& s, const std::vector<Id>&
                                    [k](model::Scene& sc) { sc.order = static_cast<int>(k); });
 }
 
-Result<Id> sceneArg(const model::Session& s, const std::string& text, const std::string& path,
-                    const char* code = "sc.unknown") {
+Result<Id> sceneArg(const model::Session& s, const std::string& text, const std::string& path) {
     auto id = existing<model::Scene>(s, text, path);
     if (id) return *id;
     Error e = std::move(id).error();
-    e.code = code;
     if (s.scenes.empty()) e.hint = "there are no scenes; add one with scene.add";
     return e;
 }
@@ -1136,7 +1124,7 @@ void registerClipCommands(cmd::Registry& registry) {
                        .field("warnings", &ClipAddResult::warnings)
                        .build();
         c.errors = {{"clip.track", "the track is not a channel", "put clips on a channel"},
-                    {"clip.scene", "no such scene", "see scene.list, or add one with scene.add"},
+                    {"scene.unknown", "no such scene", "see scene.list, or add one with scene.add"},
                     {"clip.occupied", "the cell holds a clip", "choose an empty cell"},
                     {"clip.source", "more than one source",
                      "give one of notation, audio_file, "
@@ -1171,7 +1159,7 @@ void registerClipCommands(cmd::Registry& registry) {
             auto track = existing<model::Track>(s, a.track, "/track");
             if (!track) return std::move(track).error();
             SUPPLE_TRY(checkClipTrack(s, *track, "/track"));
-            auto scene = sceneArg(s, a.scene, "/scene", "clip.scene");
+            auto scene = sceneArg(s, a.scene, "/scene");
             if (!scene) return std::move(scene).error();
             SUPPLE_TRY(checkCellFree(s, *track, *scene, "/scene"));
             if (s.clips.size() >= model::kMaxClips)
@@ -1440,7 +1428,7 @@ void registerClipCommands(cmd::Registry& registry) {
                 track = *tr;
             }
             if (a.scene) {
-                auto sc = sceneArg(s, *a.scene, "/scene", "clip.scene");
+                auto sc = sceneArg(s, *a.scene, "/scene");
                 if (!sc) return std::move(sc).error();
                 scene = *sc;
             }
@@ -1485,7 +1473,7 @@ void registerClipCommands(cmd::Registry& registry) {
                 copy.track = *tr;
             }
             if (a.scene) {
-                auto sc = sceneArg(s, *a.scene, "/scene", "clip.scene");
+                auto sc = sceneArg(s, *a.scene, "/scene");
                 if (!sc) return std::move(sc).error();
                 copy.scene = *sc;
             }

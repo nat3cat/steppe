@@ -5,7 +5,7 @@
 
 #include "background_job.h"
 #include "clip_launcher.h"
-#include "command_validation.h"
+#include "command_helpers.h"
 #include "media_files.h"
 #include "supple/base/sha256.h"
 #include "supple/model/audio_warp.h"
@@ -33,15 +33,12 @@ void addAudio(cmd::Registry& registry, Command<Args, Output> command) {
         {"take.unknown", "the take no longer exists", "choose a current take from take.list"}};
     addChecked(registry, std::move(command));
 }
-EngineApp& app(Context& c) { return c.service<EngineApp>(); }
-json::Value j(std::string_view s) { return json::parse(s).value(); }
 auto idSchema(const char* prefix) {
     return schema::string().pattern(std::string("^") + prefix + "_[0-9]+$", "object id");
 }
 Result<Id> takeId(const model::Session& s, const std::string& text) {
-    auto id = Id::parse(text);
-    if (!id || !s.takes.contains(*id))
-        return Error("take.unknown", "take does not exist", "/take", "use take.list");
+    auto id = existing<model::Take>(s, text, "/take");
+    if (!id) return id;
     const auto* t = s.takes.find(*id);
     if (!t->source || !s.media.contains(*t->source))
         return Error("audio.source", "take has no audio source", "/take", "choose an audio take");
@@ -103,10 +100,8 @@ Result<std::vector<Id>> itemIds(const model::Session& s, const std::vector<std::
                               "lay the clip on the timeline first (item.add {clip}); clips do "
                               "not warp"));
     for (const auto& name : names) {
-        auto id = Id::parse(name);
-        if (!id || !s.items.contains(*id))
-            return Error("item.unknown", "item does not exist", "/items",
-                         "choose existing audio items");
+        auto id = existing<model::Item>(s, name, "/items");
+        if (!id) return std::move(id).error();
         SUPPLE_TRY(checkUnlocked(s, *id, "/items"));
         const auto& it = *s.items.find(*id);
         if (!it.activeTake)

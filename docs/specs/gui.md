@@ -358,7 +358,7 @@ only what the DAW needs, designed for virtualized, data-heavy views.
   the route, the engine's rule); a fader's route acts after the print and
   stays removable. A refusal shows in the status line in the GUI's own
   words, with no id (`gui::removeRefusalWords`): `track.frozen` reads
-  "Keys is frozen: unfreeze it to change its modulation", `mr.unknown` at
+  "Keys is frozen: unfreeze it to change its modulation", `modulation.unknown` at
   `/args/modulation` (the route went another way while the menu was open)
   "That modulation is already gone", anything else "The modulation could
   not be removed". Both menus take the rows from `gui::modRouteItems`, so

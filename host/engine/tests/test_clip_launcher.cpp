@@ -137,7 +137,7 @@ TEST_CASE("scene.set renames and scene.move reorders") {
     l.run("scene.move", R"({"scene": "sc_3", "to": 2})");
     CHECK(sceneNames(l.head()) == std::vector<std::string>{"Verse 1", "Chorus", "Bridge"});
     CHECK(l.fails("scene.move", R"({"scene": "sc_3", "to": 3})").code == "scene.index");
-    CHECK(l.fails("scene.set", R"({"scene": "sc_9", "name": "x"})").code == "sc.unknown");
+    CHECK(l.fails("scene.set", R"({"scene": "sc_9", "name": "x"})").code == "scene.unknown");
 }
 
 TEST_CASE("scene.remove removes its clips with their takes, and undo brings them back") {
@@ -257,7 +257,7 @@ TEST_CASE("clip.add refuses a buss, a master, an occupied cell, a missing scene,
     CHECK(l.fails("clip.add", R"({"track": "tr_2", "scene": "sc_1"})").code == "clip.track");
     CHECK(l.fails("clip.add", R"({"track": "tr_0", "scene": "sc_1"})").code == "clip.track");
     const Error scene = l.fails("clip.add", R"({"track": "tr_1", "scene": "sc_9"})");
-    CHECK(scene.code == "clip.scene");
+    CHECK(scene.code == "scene.unknown");
     CHECK(scene.path == "/args/scene");
     l.run("clip.add", R"({"track": "tr_1", "scene": "sc_1"})");
     const Error occupied = l.fails("clip.add", R"({"track": "tr_1", "scene": "sc_1"})");
@@ -685,7 +685,7 @@ TEST_CASE("midi.write, midi.get, midi.notes and midi.edit take a clip") {
     CHECK(l.run("midi.notes", R"({"item": "cl_1"})")["notes"].size() == 3);
     CHECK(l.run("midi.get", R"({"item": "cl_1"})")["text"].asString().find("D2") !=
           std::string::npos);
-    CHECK(l.fails("midi.get", R"({"item": "cl_9"})").code == "cl.unknown");
+    CHECK(l.fails("midi.get", R"({"item": "cl_9"})").code == "clip.unknown");
 }
 
 TEST_CASE("midi.write warns when the notation runs past the clip's or item's length") {

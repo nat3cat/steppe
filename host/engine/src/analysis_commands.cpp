@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "analysis_commands.h"
+#include "command_helpers.h"
 
 #include <algorithm>
 
@@ -15,9 +16,6 @@ using analysis_commands::Loaded;
 using cmd::Command;
 using cmd::Context;
 using cmd::Kind;
-
-json::Value obj(std::string_view text) { return json::parse(text).value(); }
-EngineApp& app(Context& ctx) { return ctx.service<EngineApp>(); }
 
 struct RenderArgs {
     std::string render;
@@ -43,10 +41,8 @@ Result<Loaded> trackAudio(Context& ctx, std::string_view track, std::optional<do
                           std::optional<double> end, model::Tap tap) {
     EngineApp& a = app(ctx);
     const auto s = a.view();
-    const auto id = model::Id::parse(track);
-    if (!id || !s.tracks.contains(*id))
-        return Error("track.unknown", "no track " + std::string(track), "/track",
-                     "use track.list for available track ids");
+    auto id = existing<model::Track>(s, std::string(track), "/track");
+    if (!id) return std::move(id).error();
     const double first = start.value_or(0.0);
     const double last = end.value_or(lastBeat(s));
     if (!(last > first))
@@ -118,7 +114,7 @@ void registerEngineAnalysisCommands(cmd::Registry& registry) {
                      .defaultValue(DetailArg::Summary)
                      .build();
         c.examples = {
-            {"Analyze a mix", obj(R"({"render":"rd_1"})"), obj(R"("<any>")"), "song_with_render"}};
+            {"Analyze a mix", j(R"({"render":"rd_1"})"), j(R"("<any>")"), "song_with_render"}};
         c.run = [](const RenderArgs& args, Context& ctx) -> Result<json::Value> {
             auto loaded = source(ctx, args.render, "/render");
             if (!loaded) return std::move(loaded).error();
@@ -142,7 +138,7 @@ void registerEngineAnalysisCommands(cmd::Registry& registry) {
                      .defaultValue(DetailArg::Summary)
                      .build();
         c.examples = {
-            {"Analyze a track", obj(R"({"track":"tr_1"})"), obj(R"("<any>")"), "song_with_item"}};
+            {"Analyze a track", j(R"({"track":"tr_1"})"), j(R"("<any>")"), "song_with_item"}};
         c.run = [](const TrackArgs& args, Context& ctx) -> Result<json::Value> {
             auto loaded = trackAudio(ctx, args.track, args.startBeat, args.endBeat, args.tap);
             if (!loaded) return std::move(loaded).error();
@@ -162,8 +158,8 @@ void registerEngineAnalysisCommands(cmd::Registry& registry) {
                      .field("test", &CompareArgs::test, schema::string().minLength(1))
                      .build();
         c.result = analysis_commands::compareSchema();
-        c.examples = {{"Compare a track with itself", obj(R"({"reference":"tr_1","test":"tr_1"})"),
-                       obj(R"({"notable":[],"ltas_rms_db":0.0,"summary":"<any>"})"),
+        c.examples = {{"Compare a track with itself", j(R"({"reference":"tr_1","test":"tr_1"})"),
+                       j(R"({"notable":[],"ltas_rms_db":0.0,"summary":"<any>"})"),
                        "song_with_item"}};
         c.run = [](const CompareArgs& args,
                    Context& ctx) -> Result<analysis_commands::CompareResult> {
@@ -191,7 +187,7 @@ void registerEngineAnalysisCommands(cmd::Registry& registry) {
                 .field("end_beat", &MaskingArgs::endBeat, schema::number().exclusiveMin(0))
                 .build();
         c.examples = {{"One track against itself",
-                       obj(R"({"masker_track":"tr_1","maskee_track":"tr_1"})"), obj(R"("<any>")"),
+                       j(R"({"masker_track":"tr_1","maskee_track":"tr_1"})"), j(R"("<any>")"),
                        "song_with_fx"}};
         c.run = [](const MaskingArgs& args, Context& ctx) -> Result<json::Value> {
             auto masker = trackAudio(ctx, args.maskerTrack, args.startBeat, args.endBeat,

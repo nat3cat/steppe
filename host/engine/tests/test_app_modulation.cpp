@@ -155,9 +155,9 @@ TEST_CASE_FIXTURE(ModulationRig,
         "modulation.duplicate", "/target");
     refused("modulation.set", R"({"modulation": "mr_1", "depth": -2})", "modulation.depth",
             "/depth");
-    refused("modulation.set", R"({"modulation": "mr_7", "depth": 0.1})", "mr.unknown",
+    refused("modulation.set", R"({"modulation": "mr_7", "depth": 0.1})", "modulation.unknown",
             "/modulation");
-    refused("modulation.remove", R"({"modulation": "mr_7"})", "mr.unknown", "/modulation");
+    refused("modulation.remove", R"({"modulation": "mr_7"})", "modulation.unknown", "/modulation");
     CHECK(app->view().modulations.size() == 1);
 }
 
@@ -756,7 +756,9 @@ TEST_CASE("each command declares the modulation codes it answers (ADR-0096 M5)")
                                 "modulation.limit"};
     CHECK(errorCodes(registry, "modulation.add") == codes);
     codes.erase("modulation.limit");  // editing keeps the existing route count
+    codes.insert("modulation.unknown");
     CHECK(errorCodes(registry, "modulation.set") == codes);
+    codes.erase("modulation.unknown");
     codes.insert("modulation.limit");
     codes.erase("modulation.envelope");  // modulate adds the envelope itself
     CHECK(errorCodes(registry, "modulate") == codes);

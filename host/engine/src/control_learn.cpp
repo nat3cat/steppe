@@ -10,7 +10,7 @@
 #include <cmath>
 #include <cstdint>
 
-#include "command_validation.h"
+#include "command_helpers.h"
 #include "learn_binding.h"
 #include "supple/base/fader.h"
 #include "supple/engine/app.h"
@@ -26,9 +26,6 @@ using cmd::Kind;
 using model::Id;
 
 constexpr std::uint64_t kGestureMs = 1000;  // a pause this long starts a new undo step (learn.cpp)
-
-EngineApp& app(Context& ctx) { return ctx.service<EngineApp>(); }
-json::Value j(std::string_view s) { return json::parse(s).value(); }
 
 // How a control moves: a level along the fader's travel, a pan, a switch
 // (on/off), the monitor (off, on, auto in turn) or one of a send's taps.
@@ -257,15 +254,11 @@ Result<Id> target(const model::Session& s, model::Kind kind, const std::string& 
     const auto id = Id::parse(text);
     const bool found = id && id->kind == kind && learnOf(s, *id);
     if (found) return *id;
-    if (kind == model::Kind::Track)
-        return Error("track.unknown", "no track " + text, "/track", "use an id from track.list");
-    if (kind == model::Kind::Group) {
-        if (id && id->kind == kind && s.groups.contains(*id))
-            return Error("vca.missing", "group " + text + " has no VCA", "/group",
-                         "add one with vca.add");
-        return Error("group.unknown", "no group " + text, "/group", "use an id from group.list");
-    }
-    return Error("route.unknown", "no send " + text, "/route", "use an id from route.list");
+    if (kind == model::Kind::Track) return existing<model::Track>(s, text, "/track");
+    if (kind == model::Kind::Route) return existing<model::Route>(s, text, "/route");
+    auto group = existing<model::TrackGroup>(s, text, "/group");
+    if (!group) return group;
+    return Error("vca.missing", "group " + text + " has no VCA", "/group", "add one with vca.add");
 }
 
 // A control the strip has: monitoring is a channel's, arming a channel's or

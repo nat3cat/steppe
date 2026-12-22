@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "clip_launcher.h"
+#include "command_helpers.h"
 #include "heard_midi.h"
 #include "media_files.h"
 #include "supple/audio/audio_file.h"
@@ -274,11 +275,9 @@ void registerExportCommands(cmd::Registry& registry) {
                 return exportMidi(app, s, shaped->item, *take, a.path);
             return exportAudio(app, s, shaped->item, *take, a.path);
         }
-        const model::Item* it = id && id->kind == model::Kind::Item ? s.items.find(*id) : nullptr;
-        if (!it)
-            return Error(
-                "item.unknown", "no " + a.item, "/item",
-                "use an item id from session.describe (items are listed under their tracks)");
+        if (auto item = existing<model::Item>(s, a.item, "/item"); !item)
+            return std::move(item).error();
+        const model::Item* it = s.items.find(*id);
         const model::Take* take = it->activeTake ? s.takes.find(*it->activeTake) : nullptr;
         if (!take || !take->source)
             return Error("item.export_empty", a.item + " has no material to export", "/item",

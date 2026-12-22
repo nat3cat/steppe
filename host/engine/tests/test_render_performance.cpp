@@ -903,7 +903,7 @@ TEST_CASE("each render.* command declares every code its sources answer (round 1
     // What one render answers and another does not (engine.md §3.1).
     const auto performance = [](const std::string& c) {  // not render.regions
         return c.rfind("render.performance.", 0) == 0 ||
-               std::set<std::string>{"launch.capture", "cl.unknown", "track.frozen",
+               std::set<std::string>{"launch.capture", "clip.unknown", "track.frozen",
                                      "render.not_as_heard", "launch.memory"}
                    .count(c);
     };

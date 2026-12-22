@@ -1202,7 +1202,7 @@ void registerRackCapture(cmd::Registry& registry) {
             return Error("rack.unknown", "no rack " + a.rack, "/rack", "rack.list");
         const auto track = Id::parse(a.track);
         const model::Track* to = track ? s.tracks.find(*track) : nullptr;
-        if (!to) return Error("tr.unknown", "no track " + a.track, "/track", "see track.list");
+        if (!to) return Error("track.unknown", "no track " + a.track, "/track", "see track.list");
         SUPPLE_TRY(checkItemTrack(s, *track, {}, "/track"));
         if (!a.port && (!a.pitch || !a.gate))
             return Error("rack.capture_ports", "give port, or pitch and gate",

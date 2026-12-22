@@ -157,7 +157,8 @@ Result<Target> midiTarget(const model::Session& s, const std::string& text) {
     const bool clip = id && id->kind == model::Kind::Clip && s.clips.contains(*id);
     const model::Item* it = id && id->kind == model::Kind::Item ? s.items.find(*id) : nullptr;
     if (!it && !clip)
-        return Error(id && id->kind == model::Kind::Clip ? "cl.unknown" : "it.unknown",
+        return Error(id && id->kind == model::Kind::Clip ? unknownCode<model::Clip>()
+                                                         : unknownCode<model::Item>(),
                      "no " + text, "/item",
                      "use an item id from track.list or item.add, or a clip id from "
                      "session.describe");
@@ -168,7 +169,7 @@ Result<Target> midiTarget(const model::Session& s, const std::string& text) {
                      "use item.add with notation to create a MIDI item");
     const model::MidiSource* midi = s.midi.find(*take->source);
     if (!midi)
-        return Error("mi.unknown", take->source->str() + " is missing from the model", "/item",
+        return Error("midi.unknown", take->source->str() + " is missing from the model", "/item",
                      "load a project containing the item's MIDI source, or recreate the item with "
                      "item.add notation");
     Target t{*id, *active, *take->source, midi, {}};

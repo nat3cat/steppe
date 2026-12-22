@@ -3233,7 +3233,7 @@ command callers. Every `render.*` command (`render.mix`, `render.stems`,
 `render.queue.*` and `render.preset.*` commands) declares every code it
 answers, the resolvers' it passes through included (source preparation's
 `media.budget`, `warp.*` and `engine.stretch`, the offline pass's, the
-file and audio writers', and `cl.unknown` for a performance's clip), in
+file and audio writers', and `clip.unknown` for a performance's clip), in
 its registry entry (`cmd::CommandInfo::errors`: code, when, hint;
 `skill/generated/engine/render.md` lists them), so a client's table of
 wordings can be checked against the registry alone. `render.queue.add`

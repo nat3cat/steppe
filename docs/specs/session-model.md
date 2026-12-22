@@ -1613,7 +1613,7 @@ and naming. All `edit` unless marked (q) query or (a) action.
   `track.move` defaults `parent` to the current parent and `index` to the
   end of its children. Reordering under the current parent (including a
   non-root buss) and moving to a sibling folder are allowed. A destination
-  equal to the moved track or inside its subtree is refused as `tr.cycle`
+  equal to the moved track or inside its subtree is refused as `track.cycle`
   before mutation; reparenting also preserves the acyclic send graph. Undo
   restores the original parents and sibling order.
 - **items/takes**: `item.add {track, position, length, source|midi|notation}`,
@@ -3010,7 +3010,7 @@ warning, since L1 stated that they followed the timeline.
 - `clip.add`'s length: the notation's or MIDI file's rounded up to whole
   bars, the audio file's played seconds, or one bar without a source (a bar
   of the first meter).
-- Errors: `clip.track`, `clip.scene`, `clip.occupied`, `clip.mixed`,
+- Errors: `clip.track`, `scene.unknown`, `clip.occupied`, `clip.mixed`,
   `clip.length`, `clip.memory`, `clip.unsupported`, `clip.limit`,
   `clip.source`, `scene.limit`, `scene.index`, `take.position` and
   `item.kind`, and `track.strip_type`. Each carries

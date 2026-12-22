@@ -6,6 +6,7 @@
 // and modules playing it are rebuilt with the new code.
 #include <algorithm>
 
+#include "command_helpers.h"
 #include "module_library.h"
 #include "rack_commands.h"
 #include "supple/base/files.h"
@@ -24,9 +25,6 @@ namespace fs = std::filesystem;
 using cmd::Context;
 using cmd::Kind;
 using dsp_commands::Replacement;
-
-json::Value j(std::string_view text) { return json::parse(text).value(); }
-EngineApp& app(Context& ctx) { return ctx.service<EngineApp>(); }
 
 struct WriteArgs {
     std::string name, source;

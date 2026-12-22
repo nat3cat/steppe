@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include "command_helpers.h"
 #include "supple/engine/app.h"
 #include "supple/rack/instance.h"
 
@@ -30,9 +31,8 @@ void registerRackLevelCommands(cmd::Registry& registry) {
     c.run = [](const Args& a, cmd::Context& ctx) -> Result<json::Value> {
         auto& app = ctx.service<EngineApp>();
         const auto s = app.view();
-        const auto id = model::Id::parse(a.rack);
-        if (!id || !s.racks.contains(*id))
-            return Error("rack.unknown", "no rack " + a.rack, "/rack", "use a rack.list id");
+        auto id = existing<model::Rack>(s, a.rack, "/rack");
+        if (!id) return std::move(id).error();
         auto result = json::Value::object({{"modules", json::Value::object()}});
         for (const auto& m : s.modules) {
             if (m.value->rack != *id) continue;

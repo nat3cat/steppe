@@ -14,7 +14,7 @@
 #include <random>
 #include <set>
 
-#include "command_validation.h"
+#include "command_helpers.h"
 #include "fx_presets.h"
 #include "learn_binding.h"
 #include "module_library.h"
@@ -46,8 +46,6 @@ using cmd::Kind;
 using model::Id;
 namespace sd = script::detail;
 
-json::Value j(std::string_view text) { return json::parse(text).value(); }
-EngineApp& app(Context& ctx) { return ctx.service<EngineApp>(); }
 auto idOf(const char* prefix, const char* what) {
     return schema::string().pattern(std::string("^") + prefix + "_[0-9]+$",
                                     std::string(what) + " id");
@@ -76,40 +74,6 @@ auto endSchema() {
 }
 
 // --- lookups -------------------------------------------------------------------------
-
-template <class T>
-std::string some(const model::IdMap<T>& map, const std::function<bool(const T&)>& keep = {}) {
-    std::string out;
-    int n = 0;
-    for (const auto& e : map) {
-        if (keep && !keep(*e.value)) continue;
-        if (n++ == 8) return out + ", …";
-        out += (out.empty() ? "" : ", ") + e.id.str();
-    }
-    return out.empty() ? "none" : out;
-}
-
-Result<Id> rackId(const model::Session& s, const std::string& text, const char* path = "/rack") {
-    auto id = Id::parse(text);
-    if (id && id->kind == model::Kind::Rack && s.racks.contains(*id)) return *id;
-    return Error("rack.unknown", "no rack " + text, path,
-                 "racks: " + some(s.racks) + " (rack.list; rack.add makes one)");
-}
-
-Result<Id> moduleId(const model::Session& s, const std::string& text,
-                    const char* path = "/module") {
-    auto id = Id::parse(text);
-    if (id && id->kind == model::Kind::Module && s.modules.contains(*id)) return *id;
-    return Error("module.unknown", "no module " + text, path,
-                 "modules: " + some(s.modules) + " (rack.get lists a rack's)");
-}
-
-Result<Id> cableId(const model::Session& s, const std::string& text, const char* path = "/cable") {
-    auto id = Id::parse(text);
-    if (id && id->kind == model::Kind::Cable && s.cables.contains(*id)) return *id;
-    return Error("cable.unknown", "no cable " + text, path,
-                 "cables: " + some(s.cables) + " (rack.get lists a rack's)");
-}
 
 const rack::Catalog& catalog(EngineApp& a) { return *a.instances().racks().catalog(); }
 
@@ -825,7 +789,7 @@ void registerRackRemoveCommand(cmd::Registry& registry) {
     c.examples = {{"Remove the rack", j(R"({"rack": "rk_1"})"), j("{}"), "song_with_rack"}};
     c.run = [](const RackRef& a, Context& ctx) -> Result<json::Value> {
         const model::Session s = app(ctx).view();
-        auto id = rackId(s, a.rack);
+        auto id = existing<model::Rack>(s, a.rack, "/rack");
         if (!id) return std::move(id).error();
         model::removeRack(app(ctx).txn(), *id);
         return json::Value::object();
@@ -851,7 +815,7 @@ void registerRackSetCommand(cmd::Registry& registry) {
         {"Name it", j(R"({"rack": "rk_1", "name": "Bells"})"), j("{}"), "song_with_rack"}};
     c.run = [](const RackSet& a, Context& ctx) -> Result<json::Value> {
         const model::Session s = app(ctx).view();
-        auto id = rackId(s, a.rack);
+        auto id = existing<model::Rack>(s, a.rack, "/rack");
         if (!id) return std::move(id).error();
         std::optional<Id> track;
         if (a.track) {
@@ -910,7 +874,7 @@ void registerRackListCommand(cmd::Registry& registry) {
 // ---------------------------------------------------------------- rack.get
 Result<RackGraph::Selection> traceRack(EngineApp& e, const model::Session& s, Id rack,
                                        const RackGraph& graph, const RackGet& a) {
-    auto start = moduleId(s, *a.module);
+    auto start = existing<model::RackModule>(s, *a.module, "/module");
     if (!start) return std::move(start).error();
     const auto& m = *s.modules.find(*start);
     if (m.rack != rack)
@@ -999,7 +963,7 @@ void registerRackGetCommand(cmd::Registry& registry) {
     c.run = [](const RackGet& a, Context& ctx) -> Result<json::Value> {
         EngineApp& e = app(ctx);
         const model::Session s = e.view();
-        auto id = rackId(s, a.rack);
+        auto id = existing<model::Rack>(s, a.rack, "/rack");
         if (!id) return std::move(id).error();
         const bool full = a.detail && *a.detail == "full";
         auto out = json::Value::object({{"rack", id->str()},
@@ -1195,7 +1159,7 @@ void registerModuleDescribeCommand(cmd::Registry& registry) {
         std::shared_ptr<const rack::ModuleType> type;
         if (a.module) {
             const model::Session s = e.view();
-            auto id = moduleId(s, *a.module);
+            auto id = existing<model::RackModule>(s, *a.module, "/module");
             if (!id) return std::move(id).error();
             type = typeOfModule(e, *s.modules.find(*id));
             if (!type)
@@ -1261,7 +1225,7 @@ void registerModuleAddCommand(cmd::Registry& registry) {
     c.run = [](const ModuleAdd& a, Context& ctx) -> Result<json::Value> {
         EngineApp& e = app(ctx);
         const model::Session s = e.view();
-        auto rack = rackId(s, a.rack);
+        auto rack = existing<model::Rack>(s, a.rack, "/rack");
         if (!rack) return std::move(rack).error();
         std::size_t count = 0, outs = 0, ins = 0;
         for (const auto& m : s.modules)
@@ -1371,7 +1335,7 @@ void registerModuleRemoveCommand(cmd::Registry& registry) {
     c.examples = {{"Remove the VCA", j(R"({"module": "mo_3"})"), j("{}"), "song_with_rack"}};
     c.run = [](const ModuleRef& a, Context& ctx) -> Result<json::Value> {
         const model::Session s = app(ctx).view();
-        auto id = moduleId(s, a.module);
+        auto id = existing<model::RackModule>(s, a.module, "/module");
         if (!id) return std::move(id).error();
         model::removeModule(app(ctx).txn(), *id);
         return json::Value::object();
@@ -1415,7 +1379,7 @@ void registerModuleSetCommand(cmd::Registry& registry) {
     c.run = [](const ModuleSet& a, Context& ctx) -> Result<json::Value> {
         EngineApp& e = app(ctx);
         const model::Session s = e.view();
-        auto id = moduleId(s, a.module);
+        auto id = existing<model::RackModule>(s, a.module, "/module");
         if (!id) return std::move(id).error();
         model::RackModule m = *s.modules.find(*id);
         if (m.fx && a.params && !a.preset) {
@@ -1450,19 +1414,17 @@ void registerModuleSetCommand(cmd::Registry& registry) {
                          "only Notes modules play a track's MIDI");
         if (a.sourceSends) m.sourceSends = *a.sourceSends;
         if (a.source) {
+            const std::optional<std::string>& source = *a.source;
             m.source.reset();
-            m.sourceOff = a.source->isString() && a.source->asString() == "none";
-            if (!a.source->isNull() && !m.sourceOff) {
-                auto src = Id::parse(a.source->asString());
-                if (!src || !s.tracks.contains(*src))
-                    return Error("track.unknown", "no track " + a.source->asString(), "/source",
-                                 "track.list");
-                m.source = *src;
+            m.sourceOff = source == "none";
+            if (source && !m.sourceOff) {
+                auto track = existing<model::Track>(s, *source, "/source");
+                if (!track) return std::move(track).error();
+                m.source = *track;
             }
         }
         if (a.device) {
-            m.device.reset();
-            if (!a.device->isNull()) m.device = a.device->asString();
+            m.device = *a.device;
         }
         if (a.label) m.label = *a.label;
         if (a.x) m.x = *a.x;
@@ -1496,7 +1458,7 @@ void registerModuleDuplicateCommand(cmd::Registry& registry) {
         std::vector<Id> ids;
         for (std::size_t k = 0; k < a.modules.size(); ++k) {
             const std::string path = "/modules/" + std::to_string(k);
-            auto id = moduleId(s, a.modules[k], path.c_str());
+            auto id = existing<model::RackModule>(s, a.modules[k], path);
             if (!id) return std::move(id).error();
             ids.push_back(*id);
         }
@@ -1568,7 +1530,7 @@ void registerModuleRandomizeCommand(cmd::Registry& registry) {
     c.run = [args = c.args](const ModuleRandomize& a, Context& ctx) -> Result<json::Value> {
         EngineApp& e = app(ctx);
         const model::Session s = e.view();
-        auto id = moduleId(s, a.module);
+        auto id = existing<model::RackModule>(s, a.module, "/module");
         if (!id) return std::move(id).error();
         const model::RackModule& m = *s.modules.find(*id);
         const auto type = typeOfModule(e, m);
@@ -1649,7 +1611,7 @@ void registerCableAddCommand(cmd::Registry& registry) {
         if (!to)
             return Error("rack.port", a.to + " is not a module's input or knob", "/to",
                          "e.g. \"mo_4.in\" or \"mo_4.cutoff\"");
-        auto fromId = moduleId(s, from->object.str(), "/from");
+        auto fromId = existing<model::RackModule>(s, from->object.str(), "/from");
         if (!fromId) return std::move(fromId).error();
         const model::RackModule& src = *s.modules.find(*fromId);
         const auto srcType = typeOfModule(e, src);
@@ -1670,7 +1632,7 @@ void registerCableAddCommand(cmd::Registry& registry) {
                                            nullptr, &cable.to.key));
             cable.amount = a.amount.value_or(0.5);
         } else {
-            auto toId = moduleId(s, to->object.str(), "/to");
+            auto toId = existing<model::RackModule>(s, to->object.str(), "/to");
             if (!toId) return std::move(toId).error();
             const auto dstType = typeOfModule(e, *s.modules.find(*toId));
             if (dstType) {
@@ -1734,7 +1696,7 @@ void registerCableRemoveCommand(cmd::Registry& registry) {
         const model::Session s = app(ctx).view();
         std::optional<Id> id;
         if (a.cable) {
-            auto found = cableId(s, *a.cable);
+            auto found = existing<model::Cable>(s, *a.cable, "/cable");
             if (!found) return std::move(found).error();
             id = *found;
         } else if (a.from && a.to) {
@@ -1766,7 +1728,7 @@ void registerCableSetCommand(cmd::Registry& registry) {
         {"Colour it", j(R"({"cable": "cb_1", "color": "violet"})"), j("{}"), "song_with_rack"}};
     c.run = [](const CableSet& a, Context& ctx) -> Result<json::Value> {
         const model::Session s = app(ctx).view();
-        auto id = cableId(s, a.cable);
+        auto id = existing<model::Cable>(s, a.cable, "/cable");
         if (!id) return std::move(id).error();
         SUPPLE_TRY(checkColor(a.color, "/color"));
         model::Cable cable = *s.cables.find(*id);
@@ -2090,13 +2052,13 @@ void registerRackPresetCommands(cmd::Registry& registry) {
             auto path = presetPath(e, a.name);
             if (!path) return std::move(path).error();
             const model::Session s = e.view();
-            auto rack = rackId(s, a.rack);
+            auto rack = existing<model::Rack>(s, a.rack, "/rack");
             if (!rack) return std::move(rack).error();
             std::vector<Id> ids;
             if (a.modules) {
                 for (std::size_t k = 0; k < a.modules->size(); ++k) {
                     const std::string at = "/modules/" + std::to_string(k);
-                    auto id = moduleId(s, (*a.modules)[k], at.c_str());
+                    auto id = existing<model::RackModule>(s, (*a.modules)[k], at);
                     if (!id) return std::move(id).error();
                     if (s.modules.find(*id)->rack != *rack)
                         return Error("rack.preset", (*a.modules)[k] + " is not in " + a.rack, at,
@@ -2197,7 +2159,7 @@ void registerRackPresetCommands(cmd::Registry& registry) {
             if (!read) return std::move(read).error();
             const json::Value& doc = *read;
             const model::Session s = e.view();
-            auto rack = rackId(s, a.rack);
+            auto rack = existing<model::Rack>(s, a.rack, "/rack");
             if (!rack) return std::move(rack).error();
             const bool join = a.io.value_or("join") == "join";
             json::Value warnings = json::Value::array(), installed = json::Value::array();
@@ -2659,7 +2621,7 @@ struct KnobLearnList {
 Result<std::pair<Id, std::string>> learnTarget(EngineApp& e, const model::Session& s,
                                                const std::string& module,
                                                const std::string& param) {
-    auto id = moduleId(s, module);
+    auto id = existing<model::RackModule>(s, module, "/module");
     if (!id) return std::move(id).error();
     const model::RackModule& m = *s.modules.find(*id);
     if (m.fx)
@@ -2742,7 +2704,7 @@ void registerModuleLearnCommands(cmd::Registry& registry) {
         c.run = [](const KnobLearnRef& a, Context& ctx) -> Result<json::Value> {
             EngineApp& e = app(ctx);
             const model::Session s = e.view();
-            auto id = moduleId(s, a.module);
+            auto id = existing<model::RackModule>(s, a.module, "/module");
             if (!id) return std::move(id).error();
             const auto& learn = s.modules.find(*id)->learn;
             if (std::none_of(learn.begin(), learn.end(),
@@ -2773,7 +2735,7 @@ void registerModuleLearnCommands(cmd::Registry& registry) {
             const model::Session s = app(ctx).view();
             json::Value learn = json::Value::array();
             if (a.module) {
-                auto id = moduleId(s, *a.module);
+                auto id = existing<model::RackModule>(s, *a.module, "/module");
                 if (!id) return std::move(id).error();
                 for (const auto& l : s.modules.find(*id)->learn)
                     learn.push_back(knobLearnJson(*id, l));
@@ -3084,7 +3046,7 @@ void registerRackArrangeCommand(cmd::Registry& registry) {
     c.run = [](const RackArrangeArgs& a, Context& ctx) -> Result<json::Value> {
         EngineApp& e = app(ctx);
         const model::Session s = e.view();
-        auto rack = rackId(s, a.rack);
+        auto rack = existing<model::Rack>(s, a.rack, "/rack");
         if (!rack) return std::move(rack).error();
         std::vector<Id> ids;
         if (a.modules) {
@@ -3181,7 +3143,7 @@ void registerRackPatchCommand(cmd::Registry& registry) {
     c.run = [](const RackPatchArgs& a, Context& ctx) -> Result<json::Value> {
         EngineApp& e = app(ctx);
         const model::Session s = e.view();
-        auto rack = rackId(s, a.rack);
+        auto rack = existing<model::Rack>(s, a.rack, "/rack");
         if (!rack) return std::move(rack).error();
         if (!a.modules.isObject())
             return Error("rack.patch", "modules is an object of modules by name", "/modules",
