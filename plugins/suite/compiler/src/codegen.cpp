@@ -315,6 +315,7 @@ class Codegen {
     Place channelElement(Expr* indexExpr, bool clearSpare);
     void initialize(MIR_reg_t address, const Type* t, Expr* init, int line);
     void statement(Stmt* s);
+    void discard(Expr* e);
     void budgetCheck(int line);
     void abortCheck();
     void function(FunctionDecl* f);
@@ -1083,6 +1084,46 @@ MIR_op_t Codegen::value(Expr* e) {
     return zero(kindOf(t));
 }
 
+// Runs an expression whose result nobody reads. It may be an object, which
+// value() has no register for.
+void Codegen::discard(Expr* e) {
+    if (e->constant) return;
+    switch (e->kind) {
+        case ExprKind::Call:
+            call(static_cast<CallExpr*>(e));
+            return;
+        case ExprKind::Assign:
+            assign(static_cast<AssignExpr*>(e));
+            return;
+        case ExprKind::Conditional: {
+            auto* c = static_cast<ConditionalExpr*>(e);
+            MIR_label_t otherwise = newLabel(), done = newLabel();
+            emit(MIR_BF, label(otherwise), value(c->cond));
+            discard(c->then);
+            emit(MIR_JMP, label(done));
+            place(otherwise);
+            discard(c->otherwise);
+            place(done);
+            return;
+        }
+        case ExprKind::Cast: {
+            // A conversion alone does nothing; braces hold expressions of their own.
+            Expr* operand = static_cast<CastExpr*>(e)->operand;
+            if (operand->kind != ExprKind::InitList) {
+                discard(operand);
+                return;
+            }
+            [[fallthrough]];
+        }
+        default:
+            if (e->type()->isScalar() || e->type()->kind == TypeKind::String)
+                value(e);
+            else
+                placeOf(e);
+            return;
+    }
+}
+
 // --- calls ------------------------------------------------------------------------------------
 
 MIR_op_t Codegen::intrinsic(CallExpr* c, Intrinsic which) {
@@ -1499,20 +1540,9 @@ void Codegen::statement(Stmt* s) {
             return;
         case StmtKind::Empty:
             return;
-        case StmtKind::Expr: {
-            Expr* e = static_cast<ExprStmt*>(s)->expr;
-            if (e->type() && e->type()->isScalar())
-                value(e);
-            else if (e->kind == ExprKind::Call)
-                call(static_cast<CallExpr*>(e));
-            else if (e->kind == ExprKind::Assign)
-                value(e);
-            else if (e->kind == ExprKind::Binary)
-                value(e);
-            else
-                value(e);
+        case StmtKind::Expr:
+            discard(static_cast<ExprStmt*>(s)->expr);
             return;
-        }
         case StmtKind::Decl:
             for (VarDecl* v : static_cast<DeclStmt*>(s)->vars) {
                 Local& l = locals_[v];
@@ -1599,7 +1629,7 @@ void Codegen::statement(Stmt* s) {
             breaks_.pop_back();
             loops_.pop_back();
             place(next);
-            if (f->step) value(f->step);
+            for (Expr* step : f->steps) discard(step);
             budgetCheck(f->loc.line);
             emit(MIR_JMP, label(top));
             place(done);

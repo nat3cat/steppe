@@ -5,6 +5,10 @@
 struct Lvalues : Effect {
     static constexpr Info info = {.name = "Lvalues", .id = "com.example.lvalues"};
 
+    struct Pair {
+        double a = 0.0, b = 0.0;
+    };
+
     double defaultValue(const double& value = 0.5) { return value; }
 
     void process(Block& io) {
@@ -40,5 +44,12 @@ struct Lvalues : Effect {
         int width = nested[row++].size() + 1;
         io[0][10] = row;
         io[0][11] = width;
+        // A step runs for its effects, a struct's copy included.
+        Pair from;
+        Pair to;
+        from.b = 5.0;
+        for (int k = 0; k < 2; to = from, ++k) from.a += 1.0;
+        io[0][12] = to.a;
+        io[0][13] = to.b;
     }
 };
