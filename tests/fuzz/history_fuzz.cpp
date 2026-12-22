@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "history_sequence.h"
 
+#include <dlfcn.h>
 #include <unistd.h>
 
 #include <cstddef>
@@ -18,6 +19,13 @@ struct Workdir {
     ~Workdir() { std::filesystem::remove_all(path); }
 };
 }  // namespace
+
+// libFuzzer reads the coverage counters of every library it has seen, so the fixture stays
+// loaded after the engine lets go of it.
+extern "C" int LLVMFuzzerInitialize(int*, char***) {
+    if (!::dlopen(FIXTURE_CLAP_PATH, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE)) std::abort();
+    return 0;
+}
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     if (size > 512) return 0;

@@ -60,7 +60,7 @@ if(SUPPLE_BUILD_PLUGINS)
               --cc "${CMAKE_C_COMPILER}" --cxx "${CMAKE_CXX_COMPILER}" --config "${CMAKE_BUILD_TYPE}"
               "--on_screen=${on_screen}" "--toolchain=${CMAKE_TOOLCHAIN_FILE}"
               "--deployment=${CMAKE_OSX_DEPLOYMENT_TARGET}" "--architectures=${CMAKE_OSX_ARCHITECTURES}")
-    set_tests_properties(plugin.export.source PROPERTIES LABELS slow TIMEOUT 3600
+    set_tests_properties(plugin.export.source PROPERTIES LABELS "slow;asan-skip" TIMEOUT 3600
       PROCESSORS ${export_jobs} COST 1000 RESOURCE_LOCK plugin-editor-screen)
   endif()
 

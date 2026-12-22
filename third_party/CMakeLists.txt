@@ -73,7 +73,6 @@ endif()
 target_link_libraries(tp-lua PUBLIC ${CMAKE_DL_LIBS})
 add_library(supple::lua ALIAS tp-lua)
 
-if(SUPPLE_PLUGIN_HOST)
 set(_vst3 ${CMAKE_CURRENT_SOURCE_DIR}/vst3sdk-v3.8.0_build_66)
 add_library(tp-vst3-host STATIC
   ${_vst3}/pluginterfaces/base/coreiids.cpp
@@ -118,7 +117,6 @@ if(_supple_sanitize_flags)
 endif()
 target_link_libraries(tp-vst3-host PUBLIC ${CMAKE_DL_LIBS})
 add_library(supple::vst3-host ALIAS tp-vst3-host)
-endif()
 
 # MIR 1.0.0 (MIT): the JIT and interpreter behind DSP scripts (ADR-0032).
 # Only the core, the interpreter (included by mir.c) and the generator are

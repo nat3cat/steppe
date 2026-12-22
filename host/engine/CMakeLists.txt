@@ -100,64 +100,64 @@ if(_engine_linux_tests)
     tests/test_jack.cpp tests/test_jack_placement.cpp tests/test_runtime_protection.cpp)
 endif()
 
-if(SUPPLE_BUILD_TESTS)
-  supple_add_tests(engine SOURCES ${_engine_test_sources} DEPS supple::product-info supple::music-code LABELS rt SPLIT)
-  # Helpers with no test case of their own (a SPLIT entry for them would match nothing).
-  target_sources(engine.tests PRIVATE ${PROJECT_SOURCE_DIR}/host/clap-host/tests/shared_page.cpp
-                                      tests/native_files.cpp tests/native_cpus.cpp
-                                      tests/native_threads.cpp tests/plan_dump.cpp)
-  # The longest engine file under ThreadSanitizer: it ran past the presets'
-  # 600 s on a busy machine and took 363 s alone.
-  set_tests_properties(engine.tests.test_realtime_playrate PROPERTIES TIMEOUT 1200)
-  # Seeded launch sequences on both executors: short sets by default (round
-  # 227, under 30 s each alone in dev); the full set (SUPPLE_TESTS_FULL=1) and
-  # the sanitizers' reduced sets take minutes.
-  set_tests_properties(engine.tests.test_launch_sequence engine.tests.test_launch_sequence_live
-                       engine.tests.test_launch_sequence_repeat PROPERTIES TIMEOUT 1200)
-  # About 5 min under ThreadSanitizer at -j 3 (the preset runs 6), a minute
-  # or so in dev: one case each, rate_stretch and presses a few shorter ones.
-  set_tests_properties(engine.tests.test_clip_player_rate_chain engine.tests.test_clip_player_rate_wrap
-                       engine.tests.test_clip_player_rate_fades engine.tests.test_clip_player_rate_stretch
-                       engine.tests.test_clip_player_rate_stretch_chain
-                       engine.tests.test_launch_capture_stretch
-                       engine.tests.test_clip_player_rate_presses PROPERTIES TIMEOUT 1200)
-  # S3 step D4's trajectory cases: 227 s and 206 s under ThreadSanitizer at
-  # -j 2 (before the cold-restart case moved in from rate_stretch, 573 s then);
-  # 290 s and 266 s on capture-kept, where the retry entry took 161 s at -j 2.
-  set_tests_properties(engine.tests.test_clip_player_rate_trajectory
-                       engine.tests.test_clip_player_rate_trajectory_queued
-                       engine.tests.test_clip_player_rate_retry PROPERTIES TIMEOUT 1200)
-  # 344 s under ThreadSanitizer at -j 3 (candidate batch-c's run-all timed it
-  # out at 600 s with the held-track cases, now in _held: 116 s, under the
-  # default limit); 564 s at -j 2 with them.
-  set_tests_properties(engine.tests.test_clip_player_rate PROPERTIES TIMEOUT 1200)
-  # About 100 s in dev on Linux, but 357-364 s on a Windows runner, and 600 s was
-  # passed there once the probe's master-playrate windows came in: a guard, the
-  # cases themselves are kept short.
-  set_tests_properties(engine.tests.test_module_library PROPERTIES TIMEOUT 1200)
-  target_include_directories(engine.tests PRIVATE src ${PROJECT_SOURCE_DIR}/tests/fuzz)
-  supple_precompile(engine.tests doctest/doctest.h supple/engine/app.h)
-  add_dependencies(engine.tests clap-host-fixtures clap-host-vst3-fixtures ${PRODUCT_SLUG}-scanner ${PRODUCT_SLUG}-bridge)
-  if(SUPPLE_BUILD_PLUGINS)
-    add_dependencies(engine.tests plugin-player plugin-marram plugin-drumlin script-export-kit)
-  endif()
-  target_compile_definitions(engine.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
-                             FIXTURE_VST3_PATH="${CMAKE_BINARY_DIR}/host/clap-host/test-vst3.vst3"
-                             BRIDGE_PATH="$<TARGET_FILE:${PRODUCT_SLUG}-bridge>"
-                             STOCK_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
-                             SUPPLE_SCRIPT_EXAMPLES="${PROJECT_SOURCE_DIR}/plugins/suite/examples"
-                             SUPPLE_RACK_RECIPES="${PROJECT_SOURCE_DIR}/docs/guides/rack-recipes.md"
-                             SAVED_MUSIC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/saved_music"
-                             SUPPLE_EDITORS=$<BOOL:${SUPPLE_BUILD_GUI}>)
-  # Only Linux builds locally: this catches a POSIX-only header or call, or the
-  # JACK fixtures, outside a conditional in the portable list before native CI.
-  find_package(Python3 COMPONENTS Interpreter REQUIRED)
-  add_test(NAME engine.portable-sources
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_sources.py ${CMAKE_CURRENT_SOURCE_DIR})
-  set_tests_properties(engine.portable-sources PROPERTIES LABELS engine)
-endif()
+# The headless DAW CLI: <slug>-engine (named from cmake/Product.cmake).
+add_executable(${PRODUCT_SLUG}-engine tools/engine_main.cpp)
+target_link_libraries(${PRODUCT_SLUG}-engine PRIVATE supple::engine supple::mcp supple::product-info
+                      supple::diagnostics)
+supple_target_defaults(${PRODUCT_SLUG}-engine)
 
-if(SUPPLE_BUILD_TESTS AND _engine_linux_tests)
+if(NOT SUPPLE_BUILD_TESTS)
+  return()
+endif()
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
+# --- engine.tests -------------------------------------------------------------
+supple_add_tests(engine SOURCES ${_engine_test_sources} DEPS supple::product-info supple::music-code LABELS rt SPLIT)
+# Helpers with no test case of their own (a SPLIT entry for them would match nothing).
+target_sources(engine.tests PRIVATE
+  ${PROJECT_SOURCE_DIR}/host/clap-host/tests/shared_page.cpp
+  tests/native_cpus.cpp
+  tests/native_files.cpp
+  tests/native_threads.cpp
+  tests/plan_dump.cpp)
+target_include_directories(engine.tests PRIVATE src ${PROJECT_SOURCE_DIR}/tests/fuzz)
+# The crash.* commands' tests write sample reports with the diagnostics library.
+target_link_libraries(engine.tests PRIVATE supple::diagnostics supple::image-identity)
+supple_precompile(engine.tests doctest/doctest.h supple/engine/app.h)
+add_dependencies(engine.tests clap-host-fixtures clap-host-vst3-fixtures ${PRODUCT_SLUG}-scanner ${PRODUCT_SLUG}-bridge)
+if(SUPPLE_BUILD_PLUGINS)
+  add_dependencies(engine.tests plugin-player plugin-marram plugin-drumlin script-export-kit)
+endif()
+target_compile_definitions(engine.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
+                           FIXTURE_VST3_PATH="${CMAKE_BINARY_DIR}/host/clap-host/test-vst3.vst3"
+                           BRIDGE_PATH="$<TARGET_FILE:${PRODUCT_SLUG}-bridge>"
+                           STOCK_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
+                           SUPPLE_SCRIPT_EXAMPLES="${PROJECT_SOURCE_DIR}/plugins/suite/examples"
+                           SUPPLE_RACK_RECIPES="${PROJECT_SOURCE_DIR}/docs/guides/rack-recipes.md"
+                           SAVED_MUSIC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/saved_music"
+                           SUPPLE_EDITORS=$<BOOL:${SUPPLE_BUILD_GUI}>)
+# These take minutes under TSan or on a Windows runner, past the presets' 600 s on a busy
+# machine. Clang's presets run them; the GCC preset need only compile them.
+foreach(_long clip_player_rate clip_player_rate_chain clip_player_rate_fades clip_player_rate_presses
+        clip_player_rate_retry clip_player_rate_stretch clip_player_rate_stretch_chain
+        clip_player_rate_trajectory clip_player_rate_trajectory_queued clip_player_rate_wrap
+        launch_capture_stretch launch_sequence launch_sequence_live launch_sequence_repeat
+        module_library realtime_playrate)
+  set_tests_properties(engine.tests.test_${_long} PROPERTIES TIMEOUT 1200 LABELS "engine;rt;gcc-skip")
+endforeach()
+# A fresh process fixes the media staging serial at zero for each collision.
+foreach(mode import folder import-case folder-case)
+  add_test(NAME engine.media-staging.${mode}
+    COMMAND engine.tests --no-skip "--test-case=media staging collision: ${mode}")
+  set_tests_properties(engine.media-staging.${mode} PROPERTIES LABELS "engine;rt" TIMEOUT 60)
+endforeach()
+# Only Linux builds locally: this catches a POSIX-only header or call, or the
+# JACK fixtures, outside a conditional in the portable list before native CI.
+add_test(NAME engine.portable-sources
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_sources.py ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(engine.portable-sources PROPERTIES LABELS engine)
+
+if(_engine_linux_tests)
   # A stand-in libjack: the JACK backend is tested without a server or device.
   add_library(engine-fake-jack MODULE tests/fake_jack.cpp)
   set_target_properties(engine-fake-jack PROPERTIES PREFIX "" OUTPUT_NAME "fake-libjack")
@@ -170,28 +170,68 @@ if(SUPPLE_BUILD_TESTS AND _engine_linux_tests)
   target_link_libraries(engine.tests PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
-if(SUPPLE_BUILD_TESTS)
-  # The crash.* commands' tests write sample reports with the diagnostics library.
-  target_link_libraries(engine.tests PRIVATE supple::diagnostics supple::image-identity)
-  # A fresh process fixes the media staging serial at zero for each collision.
-  foreach(mode import folder import-case folder-case)
-    add_test(NAME engine.media-staging.${mode}
-      COMMAND engine.tests --no-skip "--test-case=media staging collision: ${mode}")
-    set_tests_properties(engine.media-staging.${mode} PROPERTIES LABELS "engine;rt" TIMEOUT 60)
-  endforeach()
-endif()
+# --- Test programs of their own -------------------------------------------------
+# <name>.tests, linked to the engine unless DEPS says otherwise; FIXTURES adds the
+# hermetic CLAP plug-ins.
+function(engine_test_program name)
+  cmake_parse_arguments(ARG "FIXTURES" "" "SOURCES;DEPS" ${ARGN})
+  if(NOT ARG_DEPS)
+    set(ARG_DEPS supple::engine)
+  endif()
+  add_executable(${name}.tests ${ARG_SOURCES})
+  target_link_libraries(${name}.tests PRIVATE ${ARG_DEPS} supple::doctest-main)
+  target_include_directories(${name}.tests PRIVATE src)
+  if(ARG_FIXTURES)
+    target_compile_definitions(${name}.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>")
+    add_dependencies(${name}.tests clap-host-fixtures)
+  endif()
+  supple_target_defaults(${name}.tests)
+  add_test(NAME ${name}.tests COMMAND ${name}.tests)
+  set_tests_properties(${name}.tests PROPERTIES LABELS "engine;rt")
+endfunction()
 
-if(SUPPLE_PLATFORM_LINUX)
-# Capacity benchmark (engine.md §7 B1), with a command-built shared session.
-add_executable(engine-bench bench/engine_bench.cpp bench/session.cpp)
-target_link_libraries(engine-bench PRIVATE supple::engine supple::product-info)
-target_include_directories(engine-bench PRIVATE src)
-supple_target_defaults(engine-bench)
-target_compile_definitions(engine-bench PRIVATE
-  BENCH_DRIVER="${PROJECT_SOURCE_DIR}/tools/bench/run.py"
-  BENCH_RECIPE="${CMAKE_CURRENT_SOURCE_DIR}/bench/session.json"
-  BENCH_PLUGINS="${CMAKE_BINARY_DIR}/plugins/clap")
-if(SUPPLE_BUILD_TESTS AND _engine_linux_tests)
+engine_test_program(engine-command-inputs SOURCES tests/test_command_inputs.cpp
+                    DEPS supple::engine supple::control-protocol)
+engine_test_program(engine-dsp-link SOURCES tests/test_dsp_link.cpp DEPS supple::core-dsp supple::script-runtime)
+# No device or plug-in, so it runs whole under RTSan.
+engine_test_program(engine-playrate-dsp SOURCES tests/test_playrate_dsp.cpp)
+engine_test_program(engine-portaudio FIXTURES SOURCES
+  tests/test_hardware_midi.cpp
+  tests/test_midi_output.cpp
+  tests/test_portaudio.cpp)
+target_include_directories(engine-portaudio.tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/portaudio-19.7.0/include)
+
+# Long seeded runs, and one test per journal in the corpus (tests/fuzz/README.md).
+engine_test_program(engine-plan-soak FIXTURES SOURCES tests/test_plan_soak.cpp tests/plan_dump.cpp)
+set(_soak_environment "RTSAN_OPTIONS=halt_on_error=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
+set_tests_properties(engine-plan-soak.tests PROPERTIES LABELS "engine;rt;gcc-skip" TIMEOUT 1200 COST 90
+  ENVIRONMENT "${_soak_environment}")
+file(GLOB _soak_replays CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/fuzz/plan-soak-corpus/*.jsonl)
+foreach(_replay ${_soak_replays})
+  get_filename_component(_name ${_replay} NAME_WE)
+  add_test(NAME engine-plan-soak.replay.${_name} COMMAND engine-plan-soak.tests)
+  set_tests_properties(engine-plan-soak.replay.${_name} PROPERTIES LABELS "engine;rt"
+    ENVIRONMENT "SUPPLE_SOAK_REPLAY=${_replay};${_soak_environment}")
+endforeach()
+
+# --- Benches: built with the tests so that they keep compiling, run by hand ------
+foreach(_bench playrate playrate-project)
+  string(REPLACE "-" "_" _source ${_bench})
+  add_executable(engine-${_bench}-bench bench/${_source}_bench.cpp)
+  target_include_directories(engine-${_bench}-bench PRIVATE src)
+  target_link_libraries(engine-${_bench}-bench PRIVATE supple::engine)
+  supple_target_defaults(engine-${_bench}-bench)
+endforeach()
+if(_engine_linux_tests)
+  # The capacity benchmark (tools/bench/README.md), with a command-built shared session.
+  add_executable(engine-bench bench/engine_bench.cpp bench/session.cpp)
+  target_link_libraries(engine-bench PRIVATE supple::engine supple::product-info)
+  target_include_directories(engine-bench PRIVATE src)
+  supple_target_defaults(engine-bench)
+  target_compile_definitions(engine-bench PRIVATE
+    BENCH_DRIVER="${PROJECT_SOURCE_DIR}/tools/bench/run.py"
+    BENCH_RECIPE="${CMAKE_CURRENT_SOURCE_DIR}/bench/session.json"
+    BENCH_PLUGINS="${CMAKE_BINARY_DIR}/plugins/clap")
   target_sources(engine.tests PRIVATE tests/test_bench.cpp bench/session.cpp)
   target_include_directories(engine.tests PRIVATE bench)
   target_compile_definitions(engine.tests PRIVATE BENCH_RECIPE="${CMAKE_CURRENT_SOURCE_DIR}/bench/session.json")
@@ -202,171 +242,63 @@ if(SUPPLE_BUILD_TESTS AND _engine_linux_tests)
   target_link_libraries(engine-bench-lua-check PRIVATE supple::lua)
   supple_target_defaults(engine-bench-lua-check)
   add_dependencies(engine.tests engine-bench-lua-check)
-  find_package(Python3 COMPONENTS Interpreter REQUIRED)
   add_test(NAME engine.bench-tooling COMMAND ${Python3_EXECUTABLE} -m unittest discover
     -s ${PROJECT_SOURCE_DIR}/tools/bench -p "test_*.py")
   set_tests_properties(engine.bench-tooling PROPERTIES ENVIRONMENT
     "SUPPLE_BENCH_LUA_CHECK=$<TARGET_FILE:engine-bench-lua-check>")
 endif()
 
-endif()
+# --- The engine program over its CLI and MCP ---------------------------------------
+add_test(NAME engine.registry-drift
+  COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:${PRODUCT_SLUG}-engine>
+          -DGENERATED=${PROJECT_SOURCE_DIR}/skill/generated -DPREFIX=engine
+          -P ${PROJECT_SOURCE_DIR}/host/sandbox/tools/check_generated.cmake)
 
-# The headless DAW CLI: <slug>-engine (named from cmake/Product.cmake).
-add_executable(${PRODUCT_SLUG}-engine tools/engine_main.cpp)
-target_link_libraries(${PRODUCT_SLUG}-engine PRIVATE supple::engine supple::mcp supple::product-info)
-supple_target_defaults(${PRODUCT_SLUG}-engine)
-
-if(SUPPLE_BUILD_TESTS)
-  add_test(NAME engine.registry-drift
-    COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:${PRODUCT_SLUG}-engine>
-            -DGENERATED=${PROJECT_SOURCE_DIR}/skill/generated -DPREFIX=engine
-            -P ${PROJECT_SOURCE_DIR}/host/sandbox/tools/check_generated.cmake)
-endif()
-
-if(SUPPLE_BUILD_TESTS)
-  find_package(Python3 COMPONENTS Interpreter REQUIRED)
-  add_test(NAME engine.cli-numbers
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py
-            $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
-  add_test(NAME engine.mcp-stdio
-    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_client.py
-            $<TARGET_FILE:${PRODUCT_SLUG}-engine> session_describe)
-  add_test(NAME engine.mcp-music
-    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_music.py
-            $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
-  add_test(NAME engine.mcp-script
-    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_script.py
-            $<TARGET_FILE:${PRODUCT_SLUG}-engine> engine)
-  add_test(NAME engine.mcp-proxy
-    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_proxy.py
-            $<TARGET_FILE:${PRODUCT_SLUG}-engine> $<TARGET_FILE:${PRODUCT_SLUG}-mcp> --engine)
-  # Compose, reopen, play each instrument and render the portable music session.
-  if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
-    add_test(NAME engine.mcp-music-demo
-      COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/docs/demos/house-on-the-water/make_session.py
-              $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
-    add_test(NAME engine.mcp-music-porcelain
-      COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/docs/demos/porcelain/make_session.py
-              $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
-    set_tests_properties(engine.mcp-music-demo engine.mcp-music-porcelain PROPERTIES
-      LABELS "engine;slow" TIMEOUT 300)
-    if(SUPPLE_BUILD_PLUGINS)
-      add_test(NAME engine.mcp-music-ripple
-        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/docs/demos/ripple-loom/make_session.py
-                $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
-      set_tests_properties(engine.mcp-music-ripple PROPERTIES LABELS "engine;slow" TIMEOUT 300)
-      add_test(NAME engine.mcp-music-skater
-        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/docs/demos/house-on-the-water/make_skater.py
-                $<TARGET_FILE:${PRODUCT_SLUG}-engine>)
-      set_tests_properties(engine.mcp-music-skater PROPERTIES LABELS "engine;slow" TIMEOUT 300)
-    endif()
-  endif()
-  # Phase 4 acceptance: an arrangement built and rendered over MCP with the
-  # stock synth (dev and GCC debug presets only: a full synth render).
-  if(SUPPLE_BUILD_PLUGINS AND CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
-    add_test(NAME engine.mcp-arrangement
-      COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_arrangement.py
-              $<TARGET_FILE:${PRODUCT_SLUG}-engine> ${CMAKE_BINARY_DIR}/plugins/clap/Marram.clap)
+# engine.<name>: a Python script with the engine as its first argument.
+function(engine_script_test name script)
+  add_test(NAME engine.${name}
+    COMMAND ${Python3_EXECUTABLE} ${script} $<TARGET_FILE:${PRODUCT_SLUG}-engine> ${ARGN})
+  set_tests_properties(engine.${name} PROPERTIES LABELS engine)
+endfunction()
+set(_integration ${PROJECT_SOURCE_DIR}/tests/integration)
+engine_script_test(cli-numbers ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py)
+engine_script_test(mcp-stdio ${_integration}/mcp_client.py session_describe)
+engine_script_test(mcp-music ${_integration}/mcp_music.py)
+engine_script_test(mcp-script ${_integration}/mcp_script.py engine)
+engine_script_test(mcp-proxy ${_integration}/mcp_proxy.py $<TARGET_FILE:${PRODUCT_SLUG}-mcp> --engine)
+# Whole songs: composed, reopened, played and rendered.
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
+  set(_demos ${PROJECT_SOURCE_DIR}/docs/demos)
+  set(_songs mcp-music-demo mcp-music-porcelain)
+  engine_script_test(mcp-music-demo ${_demos}/house-on-the-water/make_session.py)
+  engine_script_test(mcp-music-porcelain ${_demos}/porcelain/make_session.py)
+  if(SUPPLE_BUILD_PLUGINS)
+    list(APPEND _songs mcp-music-ripple mcp-music-skater)
+    engine_script_test(mcp-music-ripple ${_demos}/ripple-loom/make_session.py)
+    engine_script_test(mcp-music-skater ${_demos}/house-on-the-water/make_skater.py)
+    engine_script_test(mcp-arrangement ${_integration}/mcp_arrangement.py ${CMAKE_BINARY_DIR}/plugins/clap/Marram.clap)
     set_tests_properties(engine.mcp-arrangement PROPERTIES LABELS "engine;slow")
-    # Let CTest start long renders early, before short checks run out.
-    function(engine_journey name)
-      string(REPLACE "-" "_" script "${name}")
-      add_test(NAME engine.${name}
-        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/${script}.py
-                $<TARGET_FILE:${PRODUCT_SLUG}-engine> ${CMAKE_BINARY_DIR}/plugins/clap ${ARGN})
-      set_tests_properties(engine.${name} PROPERTIES LABELS "engine;slow" TIMEOUT 1800 COST 60)
-    endfunction()
-    engine_journey(mcp-journey)
-    engine_journey(mcp-journey-launcher)
-    engine_journey(mcp-journey-song)
-    if(TARGET clap-host-fixtures)
-      engine_journey(mcp-journey-song-2 $<TARGET_FILE:clap-host-fixtures>)
-    endif()
+    set(_journeys mcp-journey mcp-journey-launcher mcp-journey-song mcp-journey-song-2)
+    foreach(_journey ${_journeys})
+      string(REPLACE "-" "_" _script ${_journey})
+      set(_fixtures)
+      if(_journey STREQUAL "mcp-journey-song-2")
+        set(_fixtures $<TARGET_FILE:clap-host-fixtures>)
+      endif()
+      engine_script_test(${_journey} ${_integration}/${_script}.py ${CMAKE_BINARY_DIR}/plugins/clap ${_fixtures})
+      # COST starts these long renders early, before short checks run out.
+      set_tests_properties(engine.${_journey} PROPERTIES LABELS "engine;slow" TIMEOUT 1800 COST 60)
+    endforeach()
   endif()
-endif()
-
-if(SUPPLE_BUILD_TESTS)
-  add_executable(engine-command-inputs.tests tests/test_command_inputs.cpp)
-  target_link_libraries(engine-command-inputs.tests PRIVATE supple::engine supple::control-protocol supple::doctest-main)
-  supple_target_defaults(engine-command-inputs.tests)
-  add_test(NAME engine-command-inputs.tests COMMAND engine-command-inputs.tests)
-  set_tests_properties(engine-command-inputs.tests PROPERTIES LABELS "engine;command;rt")
-endif()
-
-if(SUPPLE_BUILD_TESTS)
-  # Kept separate so long seeded runs build without unrelated test fixtures.
-  add_executable(engine-plan-soak.tests tests/test_plan_soak.cpp tests/plan_dump.cpp)
-  target_link_libraries(engine-plan-soak.tests PRIVATE supple::engine supple::doctest-main)
-  target_include_directories(engine-plan-soak.tests PRIVATE src)
-  target_compile_definitions(engine-plan-soak.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>")
-  add_dependencies(engine-plan-soak.tests clap-host-fixtures)
-  supple_target_defaults(engine-plan-soak.tests)
-  add_test(NAME engine-plan-soak.tests COMMAND engine-plan-soak.tests)
-  set_tests_properties(engine-plan-soak.tests PROPERTIES LABELS "engine;rt" TIMEOUT 1200 COST 90
-    ENVIRONMENT "RTSAN_OPTIONS=halt_on_error=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
-  # The regression corpus (tests/fuzz/README.md): each file, present or
-  # added later, replays as its own test.
-  file(GLOB _soak_replays CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/fuzz/plan-soak-corpus/*.jsonl)
-  foreach(_replay ${_soak_replays})
-    get_filename_component(_name ${_replay} NAME_WE)
-    add_test(NAME engine-plan-soak.replay.${_name} COMMAND engine-plan-soak.tests)
-    set_tests_properties(engine-plan-soak.replay.${_name} PROPERTIES LABELS "engine;rt"
-      ENVIRONMENT "SUPPLE_SOAK_REPLAY=${_replay};RTSAN_OPTIONS=halt_on_error=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
+  foreach(_song ${_songs})
+    set_tests_properties(engine.${_song} PROPERTIES LABELS "engine;slow" TIMEOUT 300)
   endforeach()
 endif()
 
-if(SUPPLE_BUILD_TESTS)
-  add_executable(engine-portaudio.tests tests/test_portaudio.cpp tests/test_midi_output.cpp tests/test_hardware_midi.cpp)
-  target_link_libraries(engine-portaudio.tests PRIVATE supple::engine supple::doctest-main)
-  target_include_directories(engine-portaudio.tests PRIVATE src)
-  target_include_directories(engine-portaudio.tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/portaudio-19.7.0/include)
-  target_compile_definitions(engine-portaudio.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>")
-  add_dependencies(engine-portaudio.tests clap-host-fixtures)
-  supple_target_defaults(engine-portaudio.tests)
-  add_test(NAME engine-portaudio.tests COMMAND engine-portaudio.tests)
-  set_tests_properties(engine-portaudio.tests PROPERTIES LABELS "engine;rt")
-endif()
-
-if(SUPPLE_BUILD_TESTS)
-  add_executable(engine-dsp-link.tests tests/test_dsp_link.cpp)
-  target_link_libraries(engine-dsp-link.tests PRIVATE supple::core-dsp supple::script-runtime supple::doctest-main)
-  supple_target_defaults(engine-dsp-link.tests)
-  add_test(NAME engine-dsp-link.tests COMMAND engine-dsp-link.tests)
-  set_tests_properties(engine-dsp-link.tests PROPERTIES LABELS "engine;rt")
-endif()
-
-if(SUPPLE_BUILD_TESTS)
-  # Portable DSP tests, including under RTSan, with no devices/plugins.
-  add_executable(engine-playrate-dsp.tests tests/test_playrate_dsp.cpp)
-  target_link_libraries(engine-playrate-dsp.tests PRIVATE supple::engine supple::doctest-main)
-  target_include_directories(engine-playrate-dsp.tests PRIVATE src)
-  supple_target_defaults(engine-playrate-dsp.tests)
-  add_test(NAME engine-playrate-dsp.tests COMMAND engine-playrate-dsp.tests)
-  set_tests_properties(engine-playrate-dsp.tests PROPERTIES LABELS "engine;rt")
-endif()
-
-# Pure in-memory source-conversion CPU probe, never opens an audio device.
-add_executable(engine-playrate-bench bench/playrate_bench.cpp)
-target_include_directories(engine-playrate-bench PRIVATE src)
-target_link_libraries(engine-playrate-bench PRIVATE supple::engine)
-supple_target_defaults(engine-playrate-bench)
-
-add_executable(engine-playrate-project-bench bench/playrate_project_bench.cpp)
-target_include_directories(engine-playrate-project-bench PRIVATE src)
-target_link_libraries(engine-playrate-project-bench PRIVATE supple::engine)
-supple_target_defaults(engine-playrate-project-bench)
-
-target_link_libraries(${PRODUCT_SLUG}-engine PRIVATE supple::diagnostics)
-
-if(SUPPLE_BUILD_TESTS)
-  # The engine waits for a device to act on a transport request (1 s, then
-  # engine.transport). On a starved runner a healthy dummy device took longer
-  # (Windows CI 45186989443), so every test here, and the engine binaries the
-  # Python ones start, waits as long as a test may (realtime.h,
-  # transportWaitSeconds); a test of the refusal sets its own short bound. The
-  # same switch lifts Engine::awaitRendered's and awaitPlan's 10 s (awaitSeconds).
-  get_property(engine_tests DIRECTORY PROPERTY TESTS)
-  foreach(test ${engine_tests})
-    set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT "SUPPLE_TEST_TRANSPORT_PATIENT=1")
-  endforeach()
-endif()
+# The engine refuses a transport request that no device acts on within a second. A starved
+# runner can take longer with a healthy dummy device, so every test here waits as long as a
+# test may (realtime.h, transportWaitSeconds); a test of the refusal sets its own bound.
+get_property(engine_tests DIRECTORY PROPERTY TESTS)
+foreach(test ${engine_tests})
+  set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT "SUPPLE_TEST_TRANSPORT_PATIENT=1")
+endforeach()

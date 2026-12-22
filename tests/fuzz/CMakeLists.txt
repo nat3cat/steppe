@@ -1,92 +1,38 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Supple Audio
-add_library(core-json-fuzzlib STATIC
-  ${PROJECT_SOURCE_DIR}/libs/core-json/src/value.cpp
-  ${PROJECT_SOURCE_DIR}/libs/core-json/src/parse.cpp
-  ${PROJECT_SOURCE_DIR}/libs/core-json/src/write.cpp
-  ${PROJECT_SOURCE_DIR}/libs/core-json/src/pointer.cpp
-  ${PROJECT_SOURCE_DIR}/libs/core-json/src/merge.cpp)
-target_include_directories(core-json-fuzzlib PUBLIC ${PROJECT_SOURCE_DIR}/libs/core-json/include)
-target_link_libraries(core-json-fuzzlib PUBLIC supple::core-base)
-target_compile_options(core-json-fuzzlib PRIVATE -fsanitize=fuzzer-no-link,address)
-supple_target_defaults(core-json-fuzzlib)
-add_executable(core-json.fuzz core_json_fuzz.cpp)
-target_link_libraries(core-json.fuzz PRIVATE core-json-fuzzlib)
-target_compile_options(core-json.fuzz PRIVATE -fsanitize=fuzzer,address)
-target_link_options(core-json.fuzz PRIVATE -fsanitize=fuzzer,address)
-supple_target_defaults(core-json.fuzz)
-file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/corpus DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME core-json.fuzz-smoke COMMAND core-json.fuzz -runs=100 ${CMAKE_CURRENT_BINARY_DIR}/corpus)
-set_tests_properties(core-json.fuzz-smoke PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
-
-add_library(command-bus-fuzzlib STATIC
-  ${PROJECT_SOURCE_DIR}/libs/command-bus/src/bus.cpp
-  ${PROJECT_SOURCE_DIR}/libs/command-bus/src/jobs.cpp)
-target_include_directories(command-bus-fuzzlib PUBLIC ${PROJECT_SOURCE_DIR}/libs/command-bus/include)
-target_link_libraries(command-bus-fuzzlib PUBLIC supple::core-schema supple::product-info)
-target_compile_options(command-bus-fuzzlib PRIVATE -fsanitize=fuzzer-no-link,address)
-supple_target_defaults(command-bus-fuzzlib)
-add_executable(command-bus.fuzz command_bus_fuzz.cpp)
-target_link_libraries(command-bus.fuzz PRIVATE command-bus-fuzzlib)
-target_compile_options(command-bus.fuzz PRIVATE -fsanitize=fuzzer,address)
-target_link_options(command-bus.fuzz PRIVATE -fsanitize=fuzzer,address)
-supple_target_defaults(command-bus.fuzz)
-file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/bus-corpus DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME command-bus.fuzz-smoke
-  COMMAND command-bus.fuzz -runs=100 ${CMAKE_CURRENT_BINARY_DIR}/bus-corpus)
-set_tests_properties(command-bus.fuzz-smoke PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
-
-add_library(notation-fuzzlib STATIC ${PROJECT_SOURCE_DIR}/libs/notation/src/vocabulary.cpp
-  ${PROJECT_SOURCE_DIR}/libs/notation/src/parse.cpp ${PROJECT_SOURCE_DIR}/libs/notation/src/compile.cpp)
-target_include_directories(notation-fuzzlib PUBLIC ${PROJECT_SOURCE_DIR}/libs/notation/include
-  PRIVATE ${PROJECT_SOURCE_DIR}/libs/notation/src)
-target_link_libraries(notation-fuzzlib PUBLIC supple::midi supple::core-base)
-target_compile_options(notation-fuzzlib PRIVATE -fsanitize=fuzzer-no-link,address)
-supple_target_defaults(notation-fuzzlib)
-add_executable(notation.fuzz notation_fuzz.cpp)
-target_link_libraries(notation.fuzz PRIVATE notation-fuzzlib)
-target_compile_options(notation.fuzz PRIVATE -fsanitize=fuzzer,address)
-target_link_options(notation.fuzz PRIVATE -fsanitize=fuzzer,address)
-supple_target_defaults(notation.fuzz)
-file(COPY ${PROJECT_SOURCE_DIR}/libs/notation/tests/corpus/valid/
-  DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/notation-corpus FILES_MATCHING PATTERN "*.note")
-add_test(NAME notation.fuzz-smoke COMMAND notation.fuzz -runs=100
-  ${CMAKE_CURRENT_BINARY_DIR}/notation-corpus)
-set_tests_properties(notation.fuzz-smoke PROPERTIES
-  ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:alloc_dealloc_mismatch=0")
-
-# Coverage instrumentation: the *-fuzzlib targets above compile their own
-# sources with -fsanitize=fuzzer-no-link, but every library they or the
-# project/history targets link from the ordinary tree (core-schema, engine,
-# model, ...) gets only SUPPLE_SANITIZE's flags, so libFuzzer sees no edges in
-# them. A campaign configures the whole fuzz tree with
-# -fsanitize=fuzzer-no-link in CMAKE_C_FLAGS/CMAKE_CXX_FLAGS (README.md).
+# libFuzzer targets (README.md), built by the `fuzz` preset, which instruments every
+# library for coverage. The smoke tests replay the seed corpora.
 if(NOT CMAKE_CXX_FLAGS MATCHES "fuzzer-no-link")
-  message(WARNING "Fuzz targets link libraries without coverage instrumentation; "
-    "configure with -DCMAKE_CXX_FLAGS=-fsanitize=fuzzer-no-link "
-    "-DCMAKE_C_FLAGS=-fsanitize=fuzzer-no-link for a coverage-guided campaign "
-    "(tests/fuzz/README.md). The smoke tests are unaffected.")
+  message(FATAL_ERROR "The fuzz targets need every library instrumented: use the fuzz preset "
+    "(cmake --preset fuzz)")
 endif()
 
-# The project target calls the exact parse/validate path used by project.open.
-# The history target calls the real EngineApp command catalogue and saves/opens
-# its final session. Both link the engine/model libraries built by this tree.
-foreach(name IN ITEMS project history)
-  add_executable(${name}.fuzz ${name}_fuzz.cpp)
-  target_link_libraries(${name}.fuzz PRIVATE supple::engine)
-  target_compile_options(${name}.fuzz PRIVATE -fsanitize=fuzzer,address)
-  target_link_options(${name}.fuzz PRIVATE -fsanitize=fuzzer,address)
+# <corpus> is a directory of seeds, copied so that a campaign never writes into the sources.
+function(supple_add_fuzzer name library corpus)
+  string(REPLACE "-" "_" source "${name}")
+  add_executable(${name}.fuzz ${source}_fuzz.cpp)
+  target_link_libraries(${name}.fuzz PRIVATE supple::${library})
+  target_compile_options(${name}.fuzz PRIVATE -fsanitize=fuzzer)
+  target_link_options(${name}.fuzz PRIVATE -fsanitize=fuzzer)
   supple_target_defaults(${name}.fuzz)
-endforeach()
+  file(COPY "${corpus}/" DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/${name}
+    PATTERN "*.events" EXCLUDE)
+  add_test(NAME ${name}.fuzz-smoke
+    COMMAND ${name}.fuzz -runs=100 -timeout=30 ${CMAKE_CURRENT_BINARY_DIR}/${name})
+  # libstdc++'s stable_sort temporary buffer uses get_temporary_buffer's operator new/free
+  # pair, which Clang's ASan flags.
+  set_tests_properties(${name}.fuzz-smoke PROPERTIES LABELS fuzz
+    ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:alloc_dealloc_mismatch=0")
+endfunction()
+
+supple_add_fuzzer(core-json core-json ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
+supple_add_fuzzer(command-bus command-bus ${CMAKE_CURRENT_SOURCE_DIR}/bus-corpus)
+supple_add_fuzzer(notation notation ${PROJECT_SOURCE_DIR}/libs/notation/tests/corpus/valid)
+# The parse and validate path of project.open.
+supple_add_fuzzer(project engine ${CMAKE_CURRENT_SOURCE_DIR}/project-corpus)
+# The real command catalogue, then a save and reopen of the final session.
+supple_add_fuzzer(history engine ${CMAKE_CURRENT_SOURCE_DIR}/history-corpus)
 target_compile_definitions(history.fuzz PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>")
 add_dependencies(history.fuzz clap-host-fixtures)
-file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/project-corpus DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
-file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/history-corpus DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME project.fuzz-smoke COMMAND project.fuzz -runs=100 -timeout=30
-  ${CMAKE_CURRENT_BINARY_DIR}/project-corpus)
-add_test(NAME history.fuzz-smoke COMMAND history.fuzz -runs=100
-  ${CMAKE_CURRENT_BINARY_DIR}/history-corpus)
-# libstdc++'s stable_sort temporary buffer uses get_temporary_buffer's
-# operator new/free pair; Clang ASan flags that library implementation.
-set_tests_properties(project.fuzz-smoke history.fuzz-smoke PROPERTIES
-  ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:alloc_dealloc_mismatch=0")
+
+add_custom_target(fuzzers DEPENDS core-json.fuzz command-bus.fuzz notation.fuzz project.fuzz history.fuzz)
