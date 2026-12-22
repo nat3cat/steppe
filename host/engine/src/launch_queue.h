@@ -66,6 +66,14 @@ struct LaunchSlot {
         return ((state >> 3) + 1) << 3 | s;
     }
     static constexpr std::uint64_t generation(std::uint64_t state) { return state >> 3; }
+    // Published and not switched yet: LaunchQueue::queued() counts it.
+    static constexpr bool undecided(std::uint64_t state) {
+        return status(state) == kPending || status(state) == kCommitted;
+    }
+    // Waiting to switch, or to be placed again.
+    static constexpr bool waiting(std::uint64_t state) {
+        return undecided(state) || status(state) == kMissed || status(state) == kVoided;
+    }
 
     std::atomic<std::uint64_t> state{0};
     std::atomic<std::uint64_t> track{0}, clip{0}, epoch{0};
@@ -110,6 +118,11 @@ struct LaunchSlot {
     // queued for (LaunchControl::placedLater).
     enum class Again : std::int8_t { None, Frame, NoFrame };
     Again againWhy = Again::None;
+    // Not to be placed again any more: nothing holds for it.
+    void cancelAgain() {
+        againEpoch.store(UINT64_MAX, std::memory_order_release);
+        againWhy = Again::None;
+    }
     std::int64_t queuedAnchor = 0;
     model::LaunchQuantize quantize = model::LaunchQuantize::Bar;
     // The order its launch was made in (placed again, it keeps it), against

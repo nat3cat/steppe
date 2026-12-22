@@ -71,10 +71,13 @@ supple_add_library(engine
     src/item_commands.cpp
     src/item_paste.cpp
     src/known_hashes.cpp
+    src/launch_capture.cpp
     src/launch_commands.cpp
     src/launch_commit.cpp
+    src/launch_control.cpp
+    src/launch_log.cpp
+    src/launch_place.cpp
     src/launch_queue.cpp
-    src/launch_runtime.cpp
     src/launcher_args.cpp
     src/lead_sheet.cpp
     src/learn.cpp
@@ -148,6 +151,7 @@ supple_add_library(engine
     src/plan_compile.cpp
     src/plan_prepare.cpp
     src/plan_process.cpp
+    src/playback_view.cpp
     src/playrate_dsp.cpp
     src/playrate_timeline.cpp
     src/plugin_commands.cpp

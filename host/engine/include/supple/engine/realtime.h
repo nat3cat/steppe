@@ -131,6 +131,8 @@ struct RackLatencyInfo {
 
 class Engine {
   public:
+    struct Impl;  // src/engine_impl.h
+
     Engine(InstancePool& plugins, MediaCache& media, EngineOptions options = {});
     ~Engine();
     // Main thread before start; wake outlives stop().
@@ -365,7 +367,7 @@ class Engine {
     // or one no plan binds yet, is absent.
     std::map<model::Id, double> modulationOffsets() const;
 
-    // --- The clip launcher (ADR-0097, engine.md §1.4.2; launch_runtime.cpp) ---
+    // --- The clip launcher (ADR-0097, engine.md §1.4.2) ---
     // Main thread: queues the requests at the next `quantize` boundary at or
     // after the latest of their tracks' floors (none: the floor; stopped: the
     // play position, applied at the play start). A newer request for a track
@@ -458,7 +460,6 @@ class Engine {
 
   private:
     friend struct EngineTestAccess;  // defined by the tests alone
-    struct Impl;                     // src/engine_impl.h
     std::unique_ptr<Impl> impl_;
 };
 

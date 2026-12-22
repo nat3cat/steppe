@@ -177,10 +177,8 @@ bool Engine::Impl::applyScalarRate(detail::Plan& plan, double saved) {
         publication.latest = placed;
         plan.scalarHistory.push_back({placed, value, 0, edit.rampFrames, smoothing});
         plan.requestedScalar = value;
-        // Launches placed on the old trajectory past the edit move with it
-        // (S3): service places them again.
-        voidRateLaunches(placed);
-        control().launchRateControls_.scalar = value;
+        // Launches placed on the old trajectory past the edit move with it.
+        launcher().scalarMoved(value, placed);
         // Stopped (the transport asked to stop: review round 81 E4), nothing
         // is heard, so there is nothing to glide from. A seek transport.stop
         // prepared holds the old rate, and the glide queued on it would play
@@ -198,8 +196,7 @@ void Engine::Impl::setSyncRate(double scale) {
     scale = std::isfinite(scale) ? std::clamp(scale, .25, 4.) : 1.;
     if (scale == control().syncScale_) return;
     control().syncScale_ = scale;
-    if (control().capture_.on && !control().capture_.pending)
-        control().capture_.facts.rateChanged = true;  // as_heard
+    launcher().capture().rateChanged();
     auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     // A plan compiled later takes the scale; this one gets a scalar control.
     if (!control().backend_ || !control().latest_ || !p || !p->syncRate) return;
@@ -273,8 +270,8 @@ Status Engine::Impl::prepareRatePlan(detail::Plan& p) {
     const auto spares = [&](bool changed) {
         // The executor can have applied a launch since the last service,
         // including while preparing a previous attempt at this transition.
-        if (changed) readLaunchAcks();
-        const auto& log = control().launchLog_;
+        if (changed) launcher().readAcks();
+        const auto& log = launcher().log().entries();
         std::map<model::Id, detail::Node*> pending;
         for (auto& node : p.nodes) {
             node.launchSpare.reset();

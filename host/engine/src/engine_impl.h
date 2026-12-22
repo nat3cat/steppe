@@ -23,7 +23,9 @@
 #include <vector>
 
 #include "executors.h"
+#include "launch_control.h"
 #include "launch_queue.h"
+#include "playback_view.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/handoff.h"
 #include "supple/base/main_thread_wake.h"
@@ -185,24 +187,14 @@ struct Engine::Impl {
     }
     std::uint64_t modulationDeferred() const { return shared_.outputs.modDeferred_.load(); }
     std::map<model::Id, double> modulationOffsets() const;
-    Result<LaunchPlaced> launch(std::span<const LaunchRequest> requests,
-                                model::LaunchQuantize quantize);
-    std::optional<Error> launchRefusal(const LaunchRequest& request) const;
-    const std::vector<LaunchLogEntry>& launchLog() const { return control().launchLog_; }
-    std::vector<LaunchPending> launchesPending() const;
-    std::vector<TrackLaunch> launchState() const;
-    std::optional<ClipFollowed> clipFollowed(model::Id track, model::Id clip) const;
-    std::vector<model::Id> clipsSkipped() const;
-    Status captureLaunches(bool on, std::optional<model::LaunchQuantize> quantize = std::nullopt);
-    std::optional<LaunchCapture> launchCapture();
-    bool launchCapturing() const { return control().capture_.on; }
-    bool launchesUnlogged() const {
-        return control().launchAcksLost_ || !control().launchAckDropsWaiting_.empty() ||
-               shared_.launch.faults.dropsUnknown.load(std::memory_order_relaxed) !=
-                   control().launchAckDropsUnknownSeen_;
+    detail::LaunchControl& launcher() noexcept {
+        checkOwner(Owner::Control);
+        return launcher_;
     }
-    void markCaptureCommitted(std::uint64_t version) { control().capture_.committedIn = version; }
-    bool launchCaptureEnding() const { return control().capture_.on && control().capture_.ending; }
+    const detail::LaunchControl& launcher() const noexcept {
+        checkOwner(Owner::Control);
+        return launcher_;
+    }
     std::uint32_t outputLatency() const;
     void setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs);
     std::uint64_t midiPortDropped(bool output, std::size_t port) const;
@@ -409,189 +401,6 @@ struct Engine::Impl {
         if (start_.mainWake_) start_.mainWake_->notify();
     }
     void wakeOutputConsumed() SUPPLE_RT;
-    // The clip launcher, main thread (launch_runtime.cpp); the executors' side
-    // is Shared::launch.
-    using LaunchSlot = detail::LaunchSlot;
-    using LaunchAck = detail::LaunchAck;
-    using AckDrop = detail::LaunchQueue::AckDrop;
-    // Main thread: judges the dropped acks it can (heard: the log misses a
-    // launch, launchAcksLost_), keeping those it cannot yet.
-    void judgeAckDrops();
-    // Main thread: what was applied in an ended epoch but not heard: its log
-    // entries go (a return moves to the epoch the transport went on in) and
-    // its slots are voided, to be placed again (placeLaunchesAgain).
-    void takeBackUnheard();
-    // Main thread: an applied slot of an ended epoch still to be taken back
-    // (unheard, or that epoch's end not known yet): never reused meanwhile.
-    bool unheardApplied(const LaunchSlot& s) const;
-    // Whether each entry (in the log's order) is a return to the
-    // arrangement an executor acked as it adopted a plan without the
-    // track's clip (carryLaunch): at a frame it shares with a launch it
-    // sorts first, since a launch there was applied after the adoption.
-    // Beside each entry, in the log's order: whether it is a return; its
-    // switch frame as heard (its ack's key; a return the main thread logs:
-    // its frame plus the channel's shift); whether it was judged heard (then
-    // never judged again: round 203 F1); and the slot and generation it
-    // applied (none: a return), whose verdict judges it.
-    struct LogMeta {
-        bool isReturn = false;
-        std::int64_t key = 0;
-        bool settled = false;
-        int slot = -1;
-        std::uint64_t generation = 0;
-    };
-    // Whether entry `i` was heard: nullopt while its verdict is not in.
-    std::optional<bool> entryHeard(std::size_t i) const;
-    // Drain the executors' acknowledgements into the ordered log.
-    void readLaunchAcks();
-    void serviceLaunchesRest();
-    bool slotReusable(const LaunchSlot& s, std::uint64_t st, std::uint64_t current,
-                      const detail::Plan* plan) const;
-    void readHeardEnds() const;
-    // `epoch`'s judged end: nullopt while not judged yet; an inner nullopt
-    // when it was lost (unheard).
-    std::optional<std::optional<std::int64_t>> judgedEnd(std::uint64_t epoch) const;
-    // Main thread: the returns logged, by track, epoch and plan generation:
-    // one acked twice is logged once.
-    struct ReturnKey {
-        model::Id track;
-        std::uint64_t epoch = 0, generation = 0;
-        bool operator==(const ReturnKey&) const = default;
-    };
-    // Main thread: under a playrate, a published plan without a track's
-    // clip, which its executor adopts at `stream` (its handAt) of `epoch`:
-    // the song frame of its return, placed when it is published, before
-    // the song passes it, on the launches' convention (the next whole song
-    // sample, placeRateLaunch with quantize none). The ack takes it only on
-    // the same epoch and stream (round 174, return-ack risk 2).
-    struct ReturnPlace {
-        model::Id track;
-        std::uint64_t generation = 0, epoch = 0;
-        std::int64_t stream = 0;
-        LaunchPlaced placed;
-    };
-    void noteReturnGuess(std::uint64_t epoch, std::int64_t song);
-    void logReturn(const LaunchAck& ack);
-    bool pluginFailedNow() const;  // a failed or refused instance of the version's fx
-    void sortLaunchLog(std::size_t sorted);
-    // Each track whose newest entry the latest plan cannot play any more
-    // (its clip, or all its players, gone), in track order.
-    std::vector<model::Id> tracksLosingLaunch(const detail::Plan* plan) const;
-    // Main thread, as `plan` is published: when its rate controls differ from
-    // the last plan's, the launches placed on the old trajectory that switch
-    // after its handover are voided, and service() places them again. Not
-    // later: a launch made since was placed on this plan's trajectory.
-    void voidOldTrajectory(const detail::Plan& plan);
-    // The rate controls of the newest plan.
-    struct LaunchRateControls {
-        bool enabled = false, sync = false;
-        double scalar = 1;
-        std::vector<double> points;  // sample, value pairs
-        bool operator==(const LaunchRateControls&) const = default;
-    };
-    // Main thread: whether every executor running one of `track`'s launch
-    // targets in `plan` has a horizon at or before `target` in `epoch`
-    // (read after the slot is published).
-    // A request's refusal against `plan` (launch(), launchRefusal()).
-    std::optional<Error> launchRefused(const detail::Plan& plan, const LaunchRequest& r) const;
-    bool launchHorizonsAllow(const detail::Plan& plan, const LaunchRequest& r, std::uint64_t epoch,
-                             std::int64_t target) const;
-    // Main thread (service): collects acks, re-places missed launches and
-    // those of an old epoch.
-    void serviceLaunches();
-    // Main thread: places again the missed launches and those of an ended
-    // epoch (from serviceLaunches, and from play()).
-    void placeLaunchesAgain();
-    void placeForRelocation(std::uint64_t epoch, std::int64_t pos);
-    // Main thread: launches taken back and placed again later than queued,
-    // by cause: the renderer gave its hold up (launchAgainOutlasted_), the
-    // frame worked out was no longer allowed when placed (an executor's
-    // horizon had passed it), or no frame could be worked out (a loop change
-    // on a plain plan: where its epoch begins is the callback's, unknown to
-    // the main thread; round 227).
-    enum { kLaterGivenUp, kLaterPassed, kLaterNoFrame };
-    void markNoFrame();
-    struct LaunchClock;
-    bool launchClock(LaunchClock& out) const;
-    // Main thread: the capture (captureLaunches). `pending`: its start is
-    // not placed yet (relocating, or a relocation before it ran).
-    struct CaptureState {
-        bool on = false, any = false, pending = false;
-        // An end it ends at once heard there (service): its own quantized
-        // end (captureLaunches). settleCaptureEnd() sets these three.
-        bool ending = false;
-        double endBeat = 0;
-        bool userEnding = false;
-        std::int64_t userEndSong = 0;
-        double userEndBeat = 0;
-        std::uint64_t epoch = 0;
-        // Its start and end on the song's running count (heardSong), and the
-        // song sample it began at.
-        std::int64_t startSong = 0, endSong = 0, startSample = 0;
-        std::int64_t startStream = 0;  // its epoch's stream frame where it began
-        LoopRange loop;
-        bool placed = false;  // LaunchCapture's
-        std::uint64_t version = 0, committedIn = 0;
-        // As heard (CaptureFacts): the counters as it began, and the facts,
-        // fixed once it ended (`closed`).
-        CaptureFacts facts;
-        std::uint64_t misses = 0, bridgeLate = 0, xruns = 0, errors = 0;
-        bool closed = false;
-        bool inNoteJudged = false;  // began_in_note decided (judgeCaptureInNote)
-    };
-    CaptureFacts captureFacts() const;  // the running capture's so far, or the ended one's
-    // began_in_note, judged once with the plan playing then: as it is placed,
-    // or once every launch due before its start is in the log (`now`: at
-    // its end, with what is known).
-    void judgeCaptureInNote(bool now);
-    bool captureBeganInNote() const;
-    void closeCapture();  // it ended: fixes its facts
-    // A load while a capture runs: what the edit changed (Engine::load).
-    void captureEdit(const model::Session& before, const model::Session& after);
-    void placeCapture();       // a pending start, once the clock reads
-    void settleCaptureEnd();   // ending/endSong/endBeat from the quantized end
-    void captureRelocating();  // writeTransport: a relocation is coming
-    // A quantized end heard: it ends there. Service runs it, and so do
-    // captureRelocating and captureLaunches first.
-    void captureEnding();
-    std::int64_t captureHeard() const;  // the capture epoch's song count heard
-    Result<LaunchPlaced> placeLaunch(std::span<const LaunchRequest> requests,
-                                     model::LaunchQuantize quantize,
-                                     const LaunchClock* batch = nullptr) const;
-    // A retried launch keeps its slot and order. One service pass works from
-    // one clock, even when publishing a slot lets the renderer advance.
-    Result<LaunchPlaced> queueLaunches(std::span<const LaunchRequest> requests,
-                                       model::LaunchQuantize quantize, LaunchSlot* into,
-                                       const LaunchClock* batch);
-    // False when every published slot missed its frame.
-    Result<bool> publishLaunch(std::span<const LaunchRequest> requests,
-                               model::LaunchQuantize quantize, const LaunchPlaced& placed,
-                               LaunchSlot* into);
-    // A waiting slot whose launch a newer one on its track replaced: freed.
-    void freeLaunchSlot(LaunchSlot& s, std::uint64_t st);
-    bool replaced(const LaunchSlot& s) const;
-    // placeLaunch on a playrate plan while playing (S3): the first stream
-    // frame at or after `floor` whose song position, on a copy of the
-    // running rate timeline, reaches the quantize boundary.
-    Result<LaunchPlaced> placeRateLaunch(const detail::Plan& plan, std::uint64_t epoch,
-                                         std::int64_t floor, model::LaunchQuantize quantize) const;
-    // Main thread: voids the pending launches of the current epoch whose
-    // target lies at or past device frame `device` of the running rate
-    // timeline (a control edit from there), for service to place again.
-    void voidRateLaunches(std::int64_t device);
-    // Main thread: the song's running count as the executors last published
-    // it in `epoch` (LaunchLogEntry::songFrame's unit), with the stream it
-    // was heard at and the loop it wraps by; none before the epoch played.
-    struct HeardSong {
-        double song = 0;
-        std::int64_t stream = 0, loopStart = 0, loopEnd = 0;
-        bool looping = false;
-    };
-    std::optional<HeardSong> heardSong(std::uint64_t epoch) const;
-    // Main thread, on a unity plan: the song count at stream 0 of `clock`'s
-    // epoch (it moves with the stream there).
-    std::int64_t unitySongBase(const LaunchClock& clock) const;
-
     // The capacity the executors' instance lists are preallocated with
     // (ExecutorState::processing_): they never grow on the audio path.
     static constexpr std::size_t kMaxInstances = 4096;
@@ -661,15 +470,6 @@ struct Engine::Impl {
         // old plans are collected, where an executor may adopt a newer plan.
         void (*afterCollectForTests_)(void*) = nullptr;
         void* afterCollectContext_ = nullptr;
-        // Tests only (EngineTestAccess): runs in launch() between publishing
-        // the slots and deciding them, as a main thread preempted there.
-        void (*launchCommitForTests_)(void*) = nullptr;
-        void* launchCommitContext_ = nullptr;
-        // Tests only (EngineTestAccess): runs in publishLaunch with each slot
-        // written and not yet pending (free, its new generation), as a main
-        // thread preempted there.
-        void (*launchWrittenForTests_)(void*) = nullptr;
-        void* launchWrittenContext_ = nullptr;
         // Tests only (EngineTestAccess): this many of the next prepareRatePlan
         // attempts are late, as if the renderer had passed their hand, so they
         // prepare again (the third fails, and a recovery seek follows).
@@ -680,54 +480,9 @@ struct Engine::Impl {
         // exists; rateDeferredFrom_ then holds the one it replaced, which load()
         // puts back if the deferred edit fails to compile (review 37 F1).
         std::shared_ptr<const model::Session> latest_;
-        std::uint64_t launchAcksDropSeen_ = 0;
-        // Sticky: a launch ack was lost, so the log may miss a launch any later
-        // capture's frame 0 depends on, for the engine's life.
-        bool launchAcksLost_ = false;
-        std::uint64_t launchUnsettledSeen_ = 0;
-        std::uint64_t launchUndoLostSeen_ = 0;
-        std::uint64_t launchAckDropsUnknownSeen_ = 0;
-        std::vector<AckDrop> launchAckDropsWaiting_;  // main thread: not yet judged
-        std::vector<LaunchLogEntry> launchLog_;
-        std::vector<LogMeta> launchMeta_;
-        bool launchAcksAdded_ = false;  // acks came since the last service
-        // Main thread: each ended epoch's hearing end, copied from the ring the
-        // first time a service reads it (absent: the ring entry was reused
-        // before any service read it, taken as unheard); epochs from
-        // `judgedUpTo_` on are not judged yet.
-        mutable std::map<std::uint64_t, std::optional<std::int64_t>> judgedEnds_;
-        mutable std::uint64_t judgedUpTo_ = 0;
-        std::vector<ReturnKey> returnKeys_;
-        std::uint64_t returnAcksDuplicated_ = 0;  // the guard fired: carries overlapped (risk 6)
-        std::vector<ReturnPlace> returnPlaces_;
-        std::uint64_t returnAcksDropSeen_ = 0;  // returnAcksDropped_ as last handled
-        // The latest song frame a return was guessed at (a lost ack's fallback,
-        // or an ack whose frame could not be placed), in its epoch: a capture
-        // placed before it is not as heard either (round 176 F4).
-        std::uint64_t returnGuessEpoch_ = UINT64_MAX;
-        std::int64_t returnGuessSong_ = INT64_MIN;
-        std::uint64_t launchCheckedGen_ = UINT64_MAX;  // the plan generation last checked
-        LaunchRateControls launchRateControls_;
-        // Main thread, inside play() only: the epoch its seek to the play
-        // position begins, and that position. While set, a stopped launch
-        // clock reads the start of that epoch, so a launch placed while
-        // stopped still starts at the play start (the builder's song journey
-        // 2, D1).
-        std::optional<std::pair<std::uint64_t, std::int64_t>> playStart_;
-        // Main thread: a seek while playing is beginning epoch `first` at song
-        // sample `second`: launches are placed in it before it is published
-        // (placeForRelocation; round 227).
-        std::optional<std::pair<std::uint64_t, std::int64_t>> relocating_;
-        std::array<std::uint64_t, 3> launchPlacedLater_{};
         // Main thread: a scalar playrate edit while stopped made the seek
         // transport.stop prepared stale (it holds the old rate: D2).
         bool preparedSeekStale_ = false;
-        CaptureState capture_;
-        // Main thread: each track's newest launch, by the order launches were
-        // made in; one taken back that a newer launch on its track replaced is
-        // dropped, not placed again (round 207 F1).
-        std::uint64_t launchOrderNext_ = 0;
-        std::map<std::uint32_t, std::uint64_t> launchNewest_;
         std::optional<std::shared_ptr<const model::Session>> rateDeferredFrom_;
         // Whether a refused playrate move was pending when the deferral began:
         // the restore puts it back with rateDeferredFrom_ (review 37c F1).
@@ -1039,6 +794,10 @@ struct Engine::Impl {
         TestHooks testHooks;
     };
     Shared shared_;
+
+    // The clip launcher's main-thread half (launcher()).
+    const detail::PlaybackView playback_{*this};
+    detail::LaunchControl launcher_{playback_, shared_.launch};
 
     // The device callback's (the audio thread), beyond its executors' own.
     struct CallbackState {

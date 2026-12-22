@@ -216,7 +216,7 @@ TEST_CASE("a modulated clip chain launched live plays as the replay of its log (
           doctest::description("rt")) {
     // An audio clip launched live on an off-grid bar and relaunched a bar
     // later: the executors deliver the chain's entry a grid interval before
-    // the switch (launch_runtime.cpp, preenter), and the replay of their own
+    // the switch (launch_queue.cpp, preenter), and the replay of their own
     // log has it at the same frame, so real time equals the offline render,
     // in both executors, at 128 and 512.
     Project p;

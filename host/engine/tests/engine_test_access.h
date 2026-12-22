@@ -68,14 +68,12 @@ struct EngineTestAccess {
         return e.impl_->shared_.launch.queued();
     }
     static void beforeLaunchCommit(Engine& e, void (*hook)(void*), void* context) {
-        e.impl_->control_.launchCommitForTests_ = hook;
-        e.impl_->control_.launchCommitContext_ = context;
+        e.impl_->launcher_.slotsPending = {hook, context};
     }
-    // Runs `hook` in publishLaunch with each slot written and not yet
+    // Runs `hook` in LaunchControl::publish with each slot written and not yet
     // pending (null: none).
     static void whileLaunchWritten(Engine& e, void (*hook)(void*), void* context) {
-        e.impl_->control_.launchWrittenForTests_ = hook;
-        e.impl_->control_.launchWrittenContext_ = context;
+        e.impl_->launcher_.slotWritten = {hook, context};
     }
     static void wakeRenderer(Engine& e) { e.impl_->wakeRenderer(); }
     // The next `attempts` prepareRatePlan attempts count as late: each
@@ -152,11 +150,10 @@ struct EngineTestAccess {
     // The launch slots a new launch could not take (round 205): waiting, or
     // applied and not yet known heard.
     static std::size_t slotsHeld(const Engine& e) {
-        const std::uint64_t current = e.impl_->shared_.xport.epoch_.load();
         const detail::Plan* plan = e.impl_->shared_.handoff.latestPlan_.load();
         std::size_t n = 0;
         for (const detail::LaunchSlot& s : e.impl_->shared_.launch.slots())
-            n += !e.impl_->slotReusable(s, s.state.load(), current, plan);
+            n += !e.impl_->launcher_.spent(s, s.state.load(), plan);
         return n;
     }
     // Whether a launch on track `track` (its id's number) is applied, and
@@ -195,7 +192,7 @@ struct EngineTestAccess {
                           std::to_string(e.playedStream(current)) + ":";
         for (const detail::LaunchSlot& s : e.impl_->shared_.launch.slots()) {
             const std::uint64_t st = s.state.load();
-            if (e.impl_->slotReusable(s, st, current, plan)) continue;
+            if (e.impl_->launcher_.spent(s, st, plan)) continue;
             out += " [status " + std::to_string(st & 7) + " gen " + std::to_string(st >> 3) +
                    " track " + std::to_string(s.track.load()) + " epoch " +
                    std::to_string(s.epoch.load()) + " verdict " +
@@ -386,7 +383,7 @@ struct EngineTestAccess {
         return e.impl_->shared_.launch.faults.returnsDropped.load();
     }
     static std::uint64_t returnAcksDuplicated(const Engine& e) {
-        return e.impl_->control_.returnAcksDuplicated_;
+        return e.impl_->launcher_.returnsDuplicated();
     }
     static std::uint64_t launchAcksDropped(const Engine& e) {
         return e.impl_->shared_.launch.faults.acksDropped.load();
@@ -425,7 +422,7 @@ struct EngineTestAccess {
     }
     // By cause: given up, passed, no frame (Engine::Impl::kLater*).
     static std::array<std::uint64_t, 3> launchPlacedLater(const Engine& e) {
-        return e.impl_->control_.launchPlacedLater_;
+        return e.impl_->launcher_.placedLater();
     }
     // What the listener has played of the current epoch.
     static std::int64_t playedStream(const Engine& e) {
@@ -469,9 +466,9 @@ struct EngineTestAccess {
     // lost one), in its order.
     static std::vector<LaunchLogEntry> launchReturns(const Engine& e) {
         std::vector<LaunchLogEntry> out;
-        for (std::size_t i = 0; i < e.impl_->control_.launchLog_.size(); ++i)
-            if (e.impl_->control_.launchMeta_[i].isReturn)
-                out.push_back(e.impl_->control_.launchLog_[i]);
+        const detail::LaunchLog& log = e.impl_->launcher_.log();
+        for (std::size_t i = 0; i < log.size(); ++i)
+            if (log.meta(i).isReturn) out.push_back(log[i]);
         return out;
     }
     // A full ring, as the in-callback executor would have met it: its

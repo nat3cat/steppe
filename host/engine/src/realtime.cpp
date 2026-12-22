@@ -673,7 +673,7 @@ Status (*detail::planCheckForTests)(std::unique_ptr<Plan>&, const Recompile&,
 Status Engine::Impl::load(const model::Session& session, const std::filesystem::path& projectDir) {
     const std::shared_ptr<const model::Session> before = control().latest_;
     auto loaded = loadNow(session, projectDir);
-    if (loaded && before) captureEdit(*before, session);  // a render's as_heard
+    if (loaded && before) launcher().capture().edited(*before, session);  // a render's as_heard
     // A deferred edit compiles in the first load() past its deferral, whoever
     // calls it. If that failed, the edit never played: latest_ goes back to
     // the session that did, so the prune, the mix and scalar shortcuts and
@@ -1002,7 +1002,7 @@ Status Engine::Impl::loadNow(const model::Session& session,
         control().ratePreparedTail_ = plan.get();
     }
     shared_.handoff.latestPlan_.store(plan.get(), std::memory_order_release);
-    voidOldTrajectory(*plan);
+    launcher().voidOldTrajectory(*plan);
     // The callback's instances: the live nodes', or all of them without the
     // renderer (ADR-0086).
     {
@@ -1014,8 +1014,8 @@ Status Engine::Impl::loadNow(const model::Session& session,
     // Launches waiting in the epoch the recovery seek ends, placed again in
     // the one it begins, from the plan it prepared (round 227).
     if (recoverySeek)
-        placeForRelocation(shared_.xport.epoch_.load(std::memory_order_acquire) + 1,
-                           time::samplesAt(*recoverySeek, start_.config_.sampleRate));
+        launcher().placeForRelocation(shared_.xport.epoch_.load(std::memory_order_acquire) + 1,
+                                      time::samplesAt(*recoverySeek, start_.config_.sampleRate));
     if (recoverySeek)
         writeTransport([&] {
             shared_.xport.seekSample_.store(
@@ -1046,7 +1046,7 @@ void Engine::Impl::publishTransport(F&& change) {
 
 template <class F>
 void Engine::Impl::writeTransport(F&& change) {
-    captureRelocating();  // ADR-0097 L4: a capture ends at a relocation
+    launcher().capture().relocating();
     publishTransport([&] {
         change();
         shared_.xport.epoch_.fetch_add(
@@ -1069,11 +1069,8 @@ Status Engine::Impl::preparePlay() {
     // while stopped, for the play start, are placed there again before the
     // transport runs (else service would place them once it runs, on the
     // next boundary).
-    control().playStart_.emplace(shared_.xport.seekEpoch_.load(std::memory_order_acquire),
-                                 shared_.xport.seekSample_.load(std::memory_order_acquire));
-    takeBackUnheard();  // what the stop left unheard is placed there too
-    placeLaunchesAgain();
-    control().playStart_.reset();
+    launcher().placeForPlay(shared_.xport.seekEpoch_.load(std::memory_order_acquire),
+                            shared_.xport.seekSample_.load(std::memory_order_acquire));
     return {};
 }
 
@@ -1085,7 +1082,7 @@ void Engine::Impl::startPlay(const CountRequest* count) {
         notifyMain();
         return;
     }
-    placeCapture();  // a capture armed while stopped begins at the play position
+    launcher().capture().place();  // one armed while stopped begins at the play position
     // The play request, with its count, as one transport write in the epoch
     // it plays: the executors take neither without the other.
     publishTransport([&] {
@@ -1131,8 +1128,9 @@ Status Engine::Impl::prepareSeek(double seconds) {
     }
     // Launches waiting in the epoch the seek ends, placed again in the one
     // it begins before any executor runs that (round 227).
-    placeForRelocation(shared_.xport.epoch_.load(std::memory_order_acquire) + 1,
-                       time::samplesAt(std::max(0., seconds), start_.config_.sampleRate));
+    launcher().placeForRelocation(
+        shared_.xport.epoch_.load(std::memory_order_acquire) + 1,
+        time::samplesAt(std::max(0., seconds), start_.config_.sampleRate));
     writeTransport([&] {
         shared_.xport.seekSample_.store(
             time::samplesAt(std::max(0., seconds), start_.config_.sampleRate),
@@ -1163,7 +1161,7 @@ void Engine::Impl::setLoop(double startSeconds, double endSeconds, bool on) {
         }
         return;
     }
-    markNoFrame();  // where the epoch begins is the callback's (round 227)
+    launcher().relocateUnplaced();
     writeTransport([&] {
         shared_.xport.loopStart_.store(
             time::samplesAt(std::max(0.0, startSeconds), start_.config_.sampleRate),
@@ -1593,8 +1591,7 @@ void Engine::Impl::service(const BackendStatus* device) {
         const auto dir = control().rateDeferredDir_;
         tryLiveEdit(*session, dir);
     }
-    serviceLaunches();  // the clip launcher's acks and misses (ADR-0097)
-    placeCapture();
+    launcher().service();
     // ADR-0096: modulation events that had to wait are reported, not lost.
     if (const auto deferred = shared_.outputs.modDeferred_.load();
         deferred != control().modDeferredWarned_) {

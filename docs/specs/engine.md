@@ -928,7 +928,7 @@ the same.*
   undone before any executor block) returns nothing and logs nothing,
   and a removal the executors took stays a return when it is undone. A
   return logged twice (by track, epoch and generation) is dropped and
-  counted (`returnAcksDuplicated_`, never expected: the carries are
+  counted (`LaunchControl::returnsDuplicated`, never expected: the carries are
   disjoint by class).
   The anticipative renderer carries a node into the live region only
   when it adopts a plan while playing (its continuable carry, recorded on
@@ -1093,14 +1093,14 @@ the same.*
       its targets (early halves included, and the unshifted target that
       placing checks the horizons against) while the slot waits to be
       placed again, as for a pending launch (round 209), until the
-      service's `placeLaunchesAgain` places it at that frame (when the
+      service's `LaunchControl::placeAgain` places it at that frame (when the
       horizons still allow it) and wakes the renderer once for the pass.
-      `placeLaunchesAgain` takes one transport snapshot (`LaunchClock`) at
+      `LaunchControl::placeAgain` takes one transport snapshot (`LaunchPlacer::Clock`) at
       the start of the pass and uses it for every requeued slot's first
       placement attempt (when no precomputed `again` frame applies), so
       resolving one held slot does not shift later slots if the renderer
       advances; if live horizons have already passed a placement,
-      `queueLaunches` retries with a fresh clock (up to two retries),
+      `LaunchControl::queue` retries with a fresh clock (up to two retries),
       reusing the slot. The hold ends with its reason:
       the slot placed (pending in the epoch; the frame cleared only after;
       a slot the main thread is still writing, free with its new generation
@@ -1118,7 +1118,7 @@ the same.*
       rendered block is given up so at once (nothing is rendered there
       for the callback to play while the renderer would hold).
     - A launch placed again later than queued is counted by cause
-      (`launchPlacedLater_`): a hold given up, a frame no longer allowed
+      (`LaunchControl::placedLater`): a hold given up, a frame no longer allowed
       when placed (an executor passed it: none since the hold), or no
       frame worked out. No frame is worked out at a loop change while
       playing on a plain plan (its epoch begins where the callback is when
@@ -1397,18 +1397,18 @@ the same.*
 - **Under a master playrate (ADR-0097, revision 2026-11-21).** Clips play
   on the playrate path (ADR-0045 §2), at the song positions the rate
   timeline gives:
-  - *Placement.* The target stays a stream frame. `placeLaunch` seeds a
+  - *Placement.* The target stays a stream frame. `LaunchPlacer::place` seeds a
     copy of the running rate timeline from the executor's published clock
     (with the scalar edits after it and the envelope), finds the quantize
     boundary from the floor's song position, and targets the first frame
-    whose unwrapped song position reaches it (`placeRateLaunch`). With
+    whose unwrapped song position reaches it (`placeOnRate`). With
     quantize none the boundary is the next whole song sample at or after
     the floor's position, so a launch switches at most 1/rate device
     frames after its floor, on the frame a render of its song frame
     switches on too (round 174 F1). A rate
     control still on its way to the executors answers `launch.later`. A
     scalar edit voids the pending launches past its frame
-    (`voidRateLaunches`), and a plan with other rate controls those after
+    (`LaunchControl::scalarMoved`), and a plan with other rate controls those after
     its handover; service places them again. A launch whose every slot was
     missed while it was placed is placed again at once (`launch()`, up to
     three tries).
@@ -1719,7 +1719,7 @@ the same.*
   (`wrapTo`), the take chains wrap early in that loop, and the running
   frames the switches are placed at count on. Not under a master playrate
   (`render.loop`).
-- **The queue (launch_runtime.cpp).** `Engine::launch` places a set of
+- **The queue (`LaunchQueue`, `LaunchControl`, `LaunchPlacer`).** `Engine::launch` places a set of
   requests (a scene's tracks) on one target. The floor is the latest of
   its tracks' floors: the published position's stream plus one device
   block for a node the callback runs, or the renderer's stream plus one
@@ -1735,7 +1735,7 @@ the same.*
   anticipative engine's live render sets that start when it takes the
   epoch, as consuming its first chunk does (F5: a capture placed between
   the two began at the previous epoch's count). The queue has
-  `kLaunchSlots` fixed slots, one per track; a newer request replaces the
+  `LaunchQueue::kSlots` fixed slots, one per track; a newer request replaces the
   track's pending one, and a full queue refuses with `launch.queue`.
   Each slot's state word carries a generation, so a slot the main thread
   rewrote meanwhile is never applied.
@@ -5893,7 +5893,7 @@ placement; the first resolver (control or either timeline) settles the slot
 once via strong CAS to `ceil64(max(proposal, other reservations))` (a reader
 skips its own reservation since its proposal is already `>= next_`). Both
 executors, `scalarHistory` (recorded with `sequence = 0`) and
-`voidRateLaunches(placed)` use that winner. Because reservations and commits
+`LaunchControl::scalarMoved` use that winner. Because reservations and commits
 are `seq_cst`, a main-thread stall between frontier read and commit moves the
 edit past already-played windows rather than arriving late; `scalarLate` and
 recovery seeks remain only for genuinely diverged historical trajectories.

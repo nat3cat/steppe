@@ -121,26 +121,30 @@ std::uint64_t Engine::modulationDeferred() const { return impl_->modulationDefer
 std::map<model::Id, double> Engine::modulationOffsets() const { return impl_->modulationOffsets(); }
 Result<LaunchPlaced> Engine::launch(std::span<const LaunchRequest> requests,
                                     model::LaunchQuantize quantize) {
-    return impl_->launch(requests, quantize);
+    return impl_->launcher().launch(requests, quantize);
 }
 std::optional<Error> Engine::launchRefusal(const LaunchRequest& request) const {
-    return impl_->launchRefusal(request);
+    return impl_->launcher().refusal(request);
 }
-const std::vector<LaunchLogEntry>& Engine::launchLog() const { return impl_->launchLog(); }
-std::vector<LaunchPending> Engine::launchesPending() const { return impl_->launchesPending(); }
-std::vector<TrackLaunch> Engine::launchState() const { return impl_->launchState(); }
+const std::vector<LaunchLogEntry>& Engine::launchLog() const {
+    return impl_->launcher().log().entries();
+}
+std::vector<LaunchPending> Engine::launchesPending() const { return impl_->launcher().pending(); }
+std::vector<TrackLaunch> Engine::launchState() const { return impl_->launcher().state(); }
 std::optional<ClipFollowed> Engine::clipFollowed(model::Id track, model::Id clip) const {
-    return impl_->clipFollowed(track, clip);
+    return impl_->launcher().followed(track, clip);
 }
-std::vector<model::Id> Engine::clipsSkipped() const { return impl_->clipsSkipped(); }
+std::vector<model::Id> Engine::clipsSkipped() const { return impl_->launcher().clipsSkipped(); }
 Status Engine::captureLaunches(bool on, std::optional<model::LaunchQuantize> quantize) {
-    return impl_->captureLaunches(on, quantize);
+    return impl_->launcher().capture().set(on, quantize);
 }
-std::optional<LaunchCapture> Engine::launchCapture() { return impl_->launchCapture(); }
-bool Engine::launchCapturing() const { return impl_->launchCapturing(); }
-bool Engine::launchesUnlogged() const { return impl_->launchesUnlogged(); }
-void Engine::markCaptureCommitted(std::uint64_t version) { impl_->markCaptureCommitted(version); }
-bool Engine::launchCaptureEnding() const { return impl_->launchCaptureEnding(); }
+std::optional<LaunchCapture> Engine::launchCapture() { return impl_->launcher().capture().read(); }
+bool Engine::launchCapturing() const { return impl_->launcher().capture().on(); }
+bool Engine::launchesUnlogged() const { return impl_->launcher().unlogged(); }
+void Engine::markCaptureCommitted(std::uint64_t version) {
+    impl_->launcher().capture().committed(version);
+}
+bool Engine::launchCaptureEnding() const { return impl_->launcher().capture().ending(); }
 std::uint32_t Engine::outputLatency() const { return impl_->outputLatency(); }
 void Engine::setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs) {
     impl_->setMidiPreferences(std::move(inputs), std::move(outputs));
