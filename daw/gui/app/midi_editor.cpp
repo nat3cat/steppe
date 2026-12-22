@@ -212,6 +212,7 @@ std::optional<MidiOwner> midiOwner(const model::Session& s, const std::string& t
     } else {
         return std::nullopt;
     }
+    o.takeId = take;
     o.take = take ? s.takes.find(*take) : nullptr;
     o.source = o.take && o.take->source ? s.midi.find(*o.take->source) : nullptr;
     // An audio clip opens too (its waveform and lanes); an audio item does
@@ -482,20 +483,6 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     envColumn_ = &lanes.emplace<ui::Node>("midi.envlanes");
     envColumn_->layout.dir = ui::Layout::Dir::Column;
     envColumn_->layout.height = ui::SizeRule::content();
-    auto repaint = [this] {
-        if (roll_) roll_->invalidate();
-        if (bars_) bars_->invalidate();
-        if (keys_) keys_->invalidate();
-        if (velocity_) velocity_->invalidate();
-        if (turnLane_) turnLane_->invalidate();
-        if (pressureLane_ && pressureLane_->visible) pressureLane_->invalidate();
-        if (ccLane_) ccLane_->invalidate();
-        if (envColumn_)
-            for (const auto& lane : envColumn_->children()) lane->invalidate();
-    };
-    roll.repaintAll = repaint;
-    vel.repaintAll = repaint;
-    turn.repaintAll = repaint;
     applyLanes();
 
     eventList_ = std::make_unique<MidiEventList>(root_, *this, app_);
@@ -1521,13 +1508,7 @@ Status MidiEditor::reload() {
         }
         refreshTitle();
     }
-    if (roll_) roll_->invalidate();
-    if (bars_) bars_->invalidate();
-    if (keys_) keys_->invalidate();
-    if (velocity_) velocity_->invalidate();
-    if (turnLane_) turnLane_->invalidate();
-    if (pressureLane_ && pressureLane_->visible) pressureLane_->invalidate();
-    if (ccLane_) ccLane_->invalidate();
+    repaint();
     return {};
 }
 
@@ -2125,6 +2106,13 @@ void MidiEditor::openEnvLaneMenu(model::Id env, ui::Point at, double pos, double
     root_.openMenu("midi.env.menu", std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
+void MidiEditor::repaint() {
+    for (ui::Node* node : {roll_, bars_, keys_, velocity_, turnLane_, ccLane_})
+        if (node) node->invalidate();
+    if (pressureLane_ && pressureLane_->visible) pressureLane_->invalidate();
+    repaintLanes();
+}
+
 void MidiEditor::repaintLanes() {
     if (envColumn_)
         for (const auto& lane : envColumn_->children()) lane->invalidate();
@@ -2412,18 +2400,12 @@ json::Value selectionOf(const RollState& s) {
 void MidiEditor::selectAll() {
     state_.selected.clear();
     for (std::size_t i = 0; i < state_.notes.size(); ++i) state_.selected.insert(i);
-    if (roll_) roll_->invalidate();
-    if (velocity_) velocity_->invalidate();
-    if (turnLane_) turnLane_->invalidate();
-    if (pressureLane_ && pressureLane_->visible) pressureLane_->invalidate();
+    repaint();
 }
 
 void MidiEditor::selectNone() {
     state_.selected.clear();
-    if (roll_) roll_->invalidate();
-    if (velocity_) velocity_->invalidate();
-    if (turnLane_) turnLane_->invalidate();
-    if (pressureLane_ && pressureLane_->visible) pressureLane_->invalidate();
+    repaint();
 }
 
 void MidiEditor::quantize() {
@@ -2620,12 +2602,7 @@ bool MidiEditor::autoScrolling() const {
 }
 
 bool MidiEditor::autoScroll(double seconds) {
-    if (!roll_ || !static_cast<Roll*>(roll_)->autoScroll(seconds)) return false;
-    if (keys_) keys_->invalidate();
-    if (velocity_) velocity_->invalidate();
-    if (turnLane_) turnLane_->invalidate();
-    if (pressureLane_ && pressureLane_->visible) pressureLane_->invalidate();
-    return true;
+    return roll_ && static_cast<Roll*>(roll_)->autoScroll(seconds);
 }
 
 void MidiEditor::sync(std::chrono::steady_clock::time_point now) {
@@ -2666,18 +2643,16 @@ void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pas
             close();
             return;
         }
-        // Keep the curve in view through controller changes, undo and
-        // redo. Only carry a note index across the same immutable take
-        // when every note is unchanged. A reload still cancels a stroke.
+        // The selected notes are indices: they hold as long as the take is the
+        // same one and its notes are as they were, whatever else changed.
         bool sameNotes = false;
-        if (pressureShown_ && !replaced && owner->source && state_.selected.size() == 1) {
+        if (!replaced && owner->source && !state_.selected.empty()) {
             const auto* previous = app_.versions().version(version_);
-            if (previous && previous->session) {
-                const auto was = midiOwner(*previous->session, state_.item);
-                sameNotes = was && was->take == owner->take && was->source &&
-                            was->source != owner->source &&
-                            was->source->sequence.notes == owner->source->sequence.notes;
-            }
+            const auto was = previous && previous->session
+                                 ? midiOwner(*previous->session, state_.item)
+                                 : std::nullopt;
+            sameNotes = was && was->source && was->takeId == owner->takeId &&
+                        was->source->sequence.notes == owner->source->sequence.notes;
         }
         if (!sameNotes) state_.selected.clear();
         if (!reload()) {

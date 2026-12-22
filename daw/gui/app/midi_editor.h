@@ -56,6 +56,7 @@ class PluginScales;
 // take, or a launcher clip's. A clip has no place in time: its beats count
 // from its own start.
 struct MidiOwner {
+    std::optional<model::Id> takeId;
     const model::Take* take = nullptr;
     const model::MidiSource* source = nullptr;
     const model::Item* item = nullptr;  // set for an item
@@ -495,6 +496,7 @@ class MidiEditor {
     void copyEnvSelection();
     bool pasteEnvPoints(model::Id env, std::optional<double> pos = {});
     bool canPasteEnv() const { return !envClip_.empty(); }
+    void repaint();       // every pane of the notes: roll, keys, bar strip and lanes
     void repaintLanes();  // the clip-time lanes, after their selection changed
     void shapeEnvSelection(model::PointShape shape);
     Status setClipContext(const std::vector<model::ContextPoint>& points);

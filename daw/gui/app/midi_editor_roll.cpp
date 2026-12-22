@@ -325,7 +325,7 @@ bool Roll::autoScroll(double seconds) {
                    12.0, 127.0);
     if (s_.scrollBeat == beat && s_.topPitch == top) return false;  // at an end of the range
     replayDrag();
-    repaintAll();
+    editor_.repaint();
     return true;
 }
 
@@ -387,14 +387,14 @@ bool Roll::handle(const ui::PointerEvent& e) {
             s_.scrollBeat -= static_cast<double>(e.wheelX) * 60 / s_.pixelsPerBeat;
         }
         replayDrag();
-        repaintAll();
+        editor_.repaint();
         return true;
     }
     if (e.type == T::Down && e.button == 3) {
         focusSelf();
         if (const auto hit = noteAt(e.pos, nullptr); hit && !s_.selected.contains(*hit))
             s_.selected = {*hit};
-        repaintAll();
+        editor_.repaint();
         editor_.openNoteMenu(e.pos, std::max(0.0, s_.snapBeat(g.beatOf(e.pos.x))));
         return true;
     }
@@ -461,7 +461,7 @@ bool Roll::handle(const ui::PointerEvent& e) {
         s_.dBeats = s_.dLength = s_.dStart = 0;
         s_.dPitch = 0;
         if (Root()) Root()->capture(this);
-        repaintAll();
+        editor_.repaint();
         return true;
     }
     if (e.type == T::Move && s_.drag != RollState::Drag::None) {
@@ -524,7 +524,7 @@ bool Roll::handle(const ui::PointerEvent& e) {
             default:
                 break;
         }
-        repaintAll();
+        editor_.repaint();
         return true;
     }
     if (e.type == T::Up && s_.drag != RollState::Drag::None) {
@@ -596,7 +596,7 @@ bool Roll::handle(const ui::PointerEvent& e) {
         s_.dPitch = s_.dDegrees = 0;
         if (ops.size() > 0 && editor_.edit(std::move(ops), s_.gestureVersion) && !merged.empty())
             editor_.notice(merged);
-        repaintAll();
+        editor_.repaint();
         return true;
     }
     return false;

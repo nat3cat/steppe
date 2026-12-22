@@ -483,7 +483,7 @@ bool TurnLane::onPointer(const ui::PointerEvent& e) {
         forgetClick();
         s_.cancelGesture();
         if (root() && e.type != T::Cancel) root()->capture(nullptr);
-        repaintAll();
+        editor_.repaint();
         return true;
     }
     if (e.type == T::Down) {
@@ -501,7 +501,7 @@ bool TurnLane::onPointer(const ui::PointerEvent& e) {
         if (!hit || (e.button != 1 && e.button != 3)) return true;
         anchor_ = *hit;
         if (!s_.selected.contains(*hit)) s_.selected = {*hit};
-        repaintAll();
+        editor_.repaint();
         if (e.button == 3) {
             editor_.enterTurn(e.pos, amount(*hit));
         } else {
@@ -530,7 +530,7 @@ bool TurnLane::onPointer(const ui::PointerEvent& e) {
         lastY_ = e.pos.y;
         const double initial = offsetFor(s_.notes[anchor_], knob);
         delta_ = std::clamp(delta_, -range - initial, range - initial);
-        repaintAll();
+        editor_.repaint();
         return true;
     }
     if (e.type == T::Up) {
@@ -545,7 +545,7 @@ bool TurnLane::onPointer(const ui::PointerEvent& e) {
             else
                 previous_ = anchor_;
         }
-        repaintAll();
+        editor_.repaint();
         return true;
     }
     return false;

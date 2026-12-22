@@ -977,7 +977,8 @@ right-click in those rows offers Loop on/off, Punch on/off, Punch range =
 loop range, Loop range = punch range, Delete loop, Delete punch and Delete
 loop and punch. On every version change, deleted track and item IDs are
 pruned from transient selection; undo restores objects, not old selection.
-MIDI editor selection clears on external version changes, and a gesture
+The MIDI editor keeps its selected notes through any edit that leaves the take
+and its notes as they were, and clears them otherwise. A gesture
 cannot commit against a different project generation or version from the
 one where it started. An automation point drag (on an envelope or an
 automation item) is dropped, with an `env.changed` message, when the points

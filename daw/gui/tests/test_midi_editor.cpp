@@ -2334,6 +2334,39 @@ TEST_CASE("MIDI external edits clear identity and reject a gesture before the ne
     CHECK(f.editor->state().selected.empty());
 }
 
+TEST_CASE("MIDI editor: another edit leaves the selected notes while the notes are the same") {
+    Fixture f;
+    REQUIRE(f.ok);
+    REQUIRE(f.editor->open(f.item));
+    showEventList(f);
+    auto& selected = f.editor->state().selected;
+    const model::Id track = f.app->head().items.find(*model::Id::parse(f.item))->track;
+    const auto mix = [&](const char* change) {
+        f.exec("track.set", R"({"track":")" + track.str() + R"(",)" + change + "}");
+        f.frame();
+    };
+    selected = {1, 2};
+    mix(R"("volume_db":-3)");
+    CHECK(selected == std::set<std::size_t>{1, 2});
+    f.exec("midi.edit",
+           R"({"item":")" + f.item +
+               R"(","ops":[{"op":"cc.set","number":1,"points":[{"beat":0,"value":9}]}]})");
+    f.frame();
+    CHECK(selected == std::set<std::size_t>{1, 2});
+    // A cell being typed in stays open too, and still writes its note.
+    f.click(eventCell(f, 0, gui::MidiEventList::Column::Value), 2);
+    f.root->text("120");
+    mix(R"("volume_db":-6)");
+    CHECK(f.root->find("midi.list.edit")->visible);
+    f.root->key(SDLK_RETURN);
+    CHECK(f.notes().asArray()[0]["velocity"].asInt() == 120);
+    // Other notes: the indices may name others now.
+    selected = {1, 2};
+    f.exec("midi.edit", R"({"item":")" + f.item + R"(","ops":[{"op":"remove","notes":[0]}]})");
+    f.frame();
+    CHECK(selected.empty());
+}
+
 TEST_CASE("MIDI notation follows project meters at the item's placement") {
     Fixture f;
     REQUIRE(f.ok);
@@ -3570,6 +3603,18 @@ TEST_CASE("MIDI editor: a clip's take envelopes and take FX parameters get lanes
     f.click({xAt(8), yAt(0.5)}, 1, ui::kAlt);
     f.frame();
     CHECK(points().size() == 1);
+    // A press in the lane deselects the notes, on the screen too.
+    s.selected = {0};
+    f.root->damageAll();
+    f.frame();
+    const ui::Point first{xAt(0), yAt(scale.toNorm(points()[0].value))};
+    f.pointer(ui::PointerEvent::Type::Down, first);
+    CHECK(s.selected.empty());
+    const auto partial = f.root->readBack();
+    f.root->damageAll();
+    f.root->frame(false);
+    CHECK(partial.rgba == f.root->readBack().rgba);
+    f.pointer(ui::PointerEvent::Type::Up, first);
     // With an instrument in the take FX, the take's volume has a lane: before
     // the effect's, at 0 dB.
     f.exec("fx.add",

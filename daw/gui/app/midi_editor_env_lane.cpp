@@ -199,7 +199,10 @@ bool EnvLane::onPointer(const ui::PointerEvent& e) {
     if (l->modOnly) return false;  // no envelope: no points to press (gui.md §4.3)
     if (e.type == T::Down && e.pos.x < a.x) return true;  // the header
     if (e.type == T::Down) {
-        s_.selected.clear();  // a lane's press leaves the notes
+        if (!s_.selected.empty()) {  // a lane's press leaves the notes
+            s_.selected.clear();
+            editor_.repaint();
+        }
         s_.envLastLane = env_;
     }
     // A marquee, as on the timeline's lanes: a right-drag (Shift or Ctrl

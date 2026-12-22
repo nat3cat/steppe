@@ -208,27 +208,37 @@ void MidiEventList::sync() {
     if (app_.projectGeneration() == projectGeneration_ && item_ == editor_.state().item &&
         version_ == s.version)
         return;
+    const auto owner = midiOwner(s, editor_.state().item);
+    std::shared_ptr<const model::Take> take;
+    std::shared_ptr<const model::MidiSource> source;
+    if (owner && owner->source) {
+        take = s.takes.entry(*owner->takeId)->value;
+        source = s.midi.entry(*take->source)->value;
+    }
+    // Rows sit on the roll's axis, so a looped item's events show where
+    // they play; writes take frameShift_ off for midi.edit's item beats.
+    const double shift = source ? rollFrameShift(*owner) : 0;
+    const bool same = app_.projectGeneration() == projectGeneration_ &&
+                      item_ == editor_.state().item && source && take == take_ &&
+                      source == source_ && shift == frameShift_;
+    version_ = s.version;
+    if (columns_) columns_->invalidate();  // "written" comes and goes with following
+    if (same) return;  // another edit leaves the rows, and a cell being typed in
     cancel();
     item_ = editor_.state().item;
-    if (columns_) columns_->invalidate();  // "written" comes and goes with following
     projectGeneration_ = app_.projectGeneration();
-    version_ = s.version;
+    take_ = std::move(take);
+    source_ = std::move(source);
+    frameShift_ = shift;
     rows_.clear();
-    frameShift_ = 0;
     selectedCc_.clear();
     anchor_.reset();
-    const auto owner = midiOwner(s, item_);
-    const model::Take* take = owner ? owner->take : nullptr;
-    const model::MidiSource* source = owner ? owner->source : nullptr;
-    if (source) {
-        const auto& seq = source->sequence;
-        const double rate = take->playrate > 0 ? take->playrate : 1;
+    if (source_) {
+        const auto& seq = source_->sequence;
+        const double rate = take_->playrate > 0 ? take_->playrate : 1;
         tickBeat_ = 1.0 / (seq.ppq * rate);
-        // Rows sit on the roll's axis, so a looped item's events show where
-        // they play; writes take frameShift_ off for midi.edit's item beats.
-        frameShift_ = rollFrameShift(*owner);
         auto beatOf = [&](std::int64_t tick) {
-            return (static_cast<double>(tick) / seq.ppq - take->startOffset) / rate + frameShift_;
+            return (static_cast<double>(tick) / seq.ppq - take_->startOffset) / rate + frameShift_;
         };
         for (std::size_t i = 0; i < seq.notes.size(); ++i) {
             const auto& n = seq.notes[i];
@@ -344,9 +354,8 @@ void MidiEventList::begin(std::size_t row, Column column) {
 
 void MidiEventList::submit(const std::string& text) {
     if (!editing_) return;
-    if (app_.projectGeneration() != projectGeneration_ || app_.head().version != version_ ||
-        editor_.state().item != item_) {
-        cancel();
+    sync();
+    if (!editing_) {
         status("Events changed; edit the cell again.");
         return;
     }

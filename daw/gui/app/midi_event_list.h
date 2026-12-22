@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "supple/model/session.h"
 #include "supple/ui/list.h"
 #include "supple/ui/text_field.h"
 
@@ -65,6 +66,9 @@ class MidiEventList {
     std::optional<std::pair<std::size_t, Column>> editing_;
     std::string item_;
     std::uint64_t version_ = 0;
+    // What the rows were read from.
+    std::shared_ptr<const model::Take> take_;
+    std::shared_ptr<const model::MidiSource> source_;
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     double tickBeat_ = 1.0 / 960;
     double frameShift_ = 0;  // the roll's frame shift (rollFrameShift) for item_

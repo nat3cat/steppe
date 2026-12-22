@@ -82,12 +82,12 @@ bool VelocityLane::onPointer(const ui::PointerEvent& e) {
         s_.drag = RollState::Drag::Velocity;
         s_.dVelocity = valueAt(e.pos.y) - s_.notes[*best].velocity;
         if (ui::Root* r = root()) r->capture(this);
-        repaintAll();
+        editor_.repaint();
         return true;
     }
     if (e.type == T::Move && s_.drag == RollState::Drag::Velocity && s_.velocityNote) {
         s_.dVelocity = valueAt(e.pos.y) - s_.notes[*s_.velocityNote].velocity;
-        repaintAll();
+        editor_.repaint();
         return true;
     }
     if (e.type == T::Up && s_.drag == RollState::Drag::Velocity) {
@@ -107,7 +107,7 @@ bool VelocityLane::onPointer(const ui::PointerEvent& e) {
         json::Value ops = json::Value::array();
         ops.push_back(std::move(op));
         (void)editor_.edit(std::move(ops), s_.gestureVersion);
-        repaintAll();
+        editor_.repaint();
         return true;
     }
     return false;

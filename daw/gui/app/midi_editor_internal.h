@@ -195,8 +195,6 @@ class Roll : public ui::Node {
   public:
     bool handle(const ui::PointerEvent& e);
 
-    std::function<void()> repaintAll = [] {};
-
   private:
     // The written pitch nearest `sounding` that sounds as it at roll beat
     // `at` (channel 1), within an octave either way; none when no written
@@ -311,7 +309,6 @@ class VelocityLane : public ui::Node {
     ui::Rect area() const;
     void paint(ui::Canvas& c) override;
     bool onPointer(const ui::PointerEvent& e) override;
-    std::function<void()> repaintAll = [] {};
 
   private:
     RollState& s_;
@@ -329,7 +326,6 @@ class TurnLane : public ui::Node {
     bool onPointer(const ui::PointerEvent& e) override;
     ui::Hint hintAt(ui::Point pos) const override;
     ui::Cursor cursorAt(ui::Point pos) const override;
-    std::function<void()> repaintAll = [] {};
 
   private:
     ui::Rect area() const;
