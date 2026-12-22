@@ -2,7 +2,9 @@
 # Copyright (c) 2026 Supple Audio
 supple_add_library(clap-host
   SOURCES
-    src/clap_host.cpp
+    src/app_paths.cpp
+    src/clap_library.cpp
+    src/instance.cpp
     src/platform.cpp
     src/scan.cpp
     src/vst3_host.cpp

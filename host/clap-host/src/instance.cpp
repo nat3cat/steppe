@@ -3,25 +3,20 @@
 #include "supple/host/clap_host.h"
 
 #include "bridge_client.h"
+#include "clap_library.h"
 #include "editor_platform.h"
 #include "main_thread_wake.h"
 #include "midi_output.h"
 #include "pending_edits.h"
 #include "plugin_log.h"
-#include "scan.h"
 #include "vst3_host.h"
-
-#include "platform.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <utility>
@@ -30,143 +25,8 @@
 #include "supple/diagctx/inventory.h"
 #include "supple/diagctx/scope.h"
 #include "supple/json/json.h"
-#include "supple/product.h"
 
 namespace supple::host {
-
-namespace fs = std::filesystem;
-
-// ---------------------------------------------------------------------------
-// Library: one dlopen'ed .clap binary, shared by every instance created from it.
-// ---------------------------------------------------------------------------
-
-// A library's cell in the execution table (supple/diagctx/table.h): claimed while the library is
-// opened, kept for as long as it stays loaded, given back after the library is gone.
-class LibraryCell {
-  public:
-    LibraryCell() : id_(diagctx::acquireCell()) {
-        diagctx::announce(id_, diagctx::InstanceKind::ClapLibrary, diagctx::InstanceOrigin::Foreign,
-                          diagctx::InstanceMode::InProcess, diagctx::InstanceState::Loading, 0, {});
-    }
-    LibraryCell(LibraryCell&& other) noexcept : id_(std::exchange(other.id_, diagctx::kNoCell)) {}
-    LibraryCell(const LibraryCell&) = delete;
-    LibraryCell& operator=(const LibraryCell&) = delete;
-    LibraryCell& operator=(LibraryCell&&) = delete;
-    ~LibraryCell() {
-        diagctx::announceRemove(id_);
-        diagctx::releaseCell(id_);
-    }
-    std::uint32_t id() const noexcept { return id_; }
-    // The library is open: `image` is an address inside its binary (inventory.h).
-    void opened(std::uint64_t image) const noexcept {
-        diagctx::announce(id_, diagctx::InstanceKind::ClapLibrary, diagctx::InstanceOrigin::Foreign,
-                          diagctx::InstanceMode::InProcess, diagctx::InstanceState::Active, image,
-                          {});
-    }
-
-  private:
-    std::uint32_t id_;
-};
-
-class Library {
-  public:
-    static Result<std::shared_ptr<Library>> open(const fs::path& path) {
-        Loaded& loaded = Loaded::get();
-        std::unique_lock lock(loaded.mutex);
-        std::error_code ec;
-        const auto canonical = fs::weakly_canonical(path, ec);
-        if (ec)
-            return Error("host.load", "cannot resolve " + path.string() + ": " + ec.message(), {},
-                         "check the plugin path and its symlinks");
-        const std::string key = platform::pathText(canonical);
-        // One whose last instance is going away on another thread is let finish:
-        // clap_entry.init never runs beside, or before, that deinit.
-        for (auto it = loaded.libraries.find(key); it != loaded.libraries.end();
-             it = loaded.libraries.find(key)) {
-            if (auto existing = it->second.lock()) return existing;
-            loaded.closed.wait(lock);
-        }
-
-        // Loading runs the plug-in's own code (static initializers, clap_entry.init).
-        LibraryCell cell;
-        diagctx::MainScope opening(cell.id(), diagctx::Entry::LibraryOpen);
-        auto opened = platform::openLibrary(canonical);
-        if (!opened) return opened.error();
-        void* handle = *opened;
-        auto* entry =
-            static_cast<const clap_plugin_entry_t*>(platform::symbol(handle, "clap_entry"));
-        if (!entry) {
-            platform::closeLibrary(handle);
-            return Error("host.load", key + " has no clap_entry symbol", {},
-                         "this is not a CLAP plugin");
-        }
-        if (!clap_version_is_compatible(entry->clap_version)) {
-            platform::closeLibrary(handle);
-            return Error("host.load", key + " uses an incompatible CLAP version");
-        }
-        if (!entry->init(key.c_str())) {
-            platform::closeLibrary(handle);
-            return Error("host.load", key + ": clap_entry.init failed");
-        }
-        auto* factory =
-            static_cast<const clap_plugin_factory_t*>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
-        if (!factory) {
-            entry->deinit();
-            platform::closeLibrary(handle);
-            return Error("host.load", key + " provides no plugin factory");
-        }
-        // An address in the plug-in's own code, so a crash record can say which module this is.
-        const auto image = reinterpret_cast<std::uintptr_t>(entry->init);
-        cell.opened(image);
-        auto lib = std::shared_ptr<Library>(
-            new Library(std::move(cell), handle, entry, factory, key, image));
-        loaded.libraries.emplace(key, lib);
-        return lib;
-    }
-
-    ~Library() {
-        diagctx::MainScope closing(cell_.id(), diagctx::Entry::LibraryClose);
-        entry_->deinit();
-        platform::closeLibrary(handle_);
-        Loaded& loaded = Loaded::get();
-        {
-            std::lock_guard lock(loaded.mutex);
-            loaded.libraries.erase(path_);
-        }
-        loaded.closed.notify_all();
-    }
-
-    const clap_plugin_factory_t* factory() const { return factory_; }
-    const std::string& path() const { return path_; }
-    std::uint64_t image() const { return image_; }
-
-  private:
-    // Every library from its opening until its unloading has finished, by path.
-    struct Loaded {
-        std::mutex mutex;
-        std::condition_variable closed;
-        std::map<std::string, std::weak_ptr<Library>> libraries;
-        static Loaded& get() {
-            // Never destroyed: an instance in static storage may be the last to go.
-            static Loaded& loaded = *new Loaded;
-            return loaded;
-        }
-    };
-    Library(LibraryCell cell, void* h, const clap_plugin_entry_t* e, const clap_plugin_factory_t* f,
-            std::string p, std::uint64_t image)
-        : cell_(std::move(cell)),
-          handle_(h),
-          entry_(e),
-          factory_(f),
-          path_(std::move(p)),
-          image_(image) {}
-    LibraryCell cell_;  // first: given back last
-    void* handle_;
-    const clap_plugin_entry_t* entry_;
-    const clap_plugin_factory_t* factory_;
-    std::string path_;
-    std::uint64_t image_;
-};
 
 // ---------------------------------------------------------------------------
 // Execution scopes (supple/diagctx/scope.h)
@@ -693,13 +553,6 @@ Error semanticErrors(const std::string& json, std::string_view what) {
     return e;
 }
 
-bool hasFeature(const clap_plugin_descriptor_t* d, const char* feature) {
-    if (!d->features) return false;
-    for (const char* const* f = d->features; *f; ++f)
-        if (std::strcmp(*f, feature) == 0) return true;
-    return false;
-}
-
 }  // namespace
 
 const void* CLAP_ABI HostCallbacks::getExtension(const clap_host_t*, const char* id) {
@@ -721,143 +574,11 @@ const void* CLAP_ABI HostCallbacks::getExtension(const clap_host_t*, const char*
     return nullptr;
 }
 
-// ---------------------------------------------------------------------------
-// Scanning
-// ---------------------------------------------------------------------------
-
-namespace {
-// The first of `installed` (relative to the executable's folder) or `built`
-// (relative to the build tree) that is a folder. Installed layouts come first:
-// an installed binary's build-tree guess lands outside the installation.
-std::optional<fs::path> resourceDir(const fs::path& installed, const fs::path& built) {
-    std::error_code ec;
-    const fs::path exe = platform::executablePath();
-    if (exe.empty()) return std::nullopt;
-    const fs::path dir = exe.parent_path();
-    for (const fs::path& candidate : {dir / installed, dir.parent_path().parent_path() / built})
-        if (fs::is_directory(candidate, ec)) return fs::weakly_canonical(candidate, ec);
-#if defined(__APPLE__)
-    // A CMake build-tree GUI lives three levels deeper inside its .app.
-    const fs::path build =
-        dir.parent_path().parent_path().parent_path().parent_path().parent_path();
-    if (fs::is_regular_file(build / "CMakeCache.txt", ec) && fs::is_directory(build / built, ec))
-        return fs::weakly_canonical(build / built, ec);
-#endif
-    return std::nullopt;
-}
-}  // namespace
-
-fs::path pluginImageFile(const PluginInfo& info) {
-    if (info.format == "vst3" || info.path.empty()) return {};
-    return platform::bundleExecutable(info.path);
-}
-
-std::optional<fs::path> stockPluginDir() {
-#if defined(_WIN32)
-    const fs::path installed = fs::path("plugins") / "clap";
-#elif defined(__APPLE__)
-    const fs::path installed = fs::path("..") / "PlugIns" / "CLAP";
-#else
-    const fs::path installed = fs::path("..") / "lib" / std::string(product::kSlug) / "plugins";
-#endif
-    return resourceDir(installed, fs::path("plugins") / "clap");
-}
-
-void appendAppPluginPaths(std::vector<fs::path>& paths) {
-    if (auto stock = stockPluginDir()) paths.push_back(*stock);
-    // The installed player runs scripts from the user's library. Keep it
-    // outside the stock trust boundary, and only look for this one module.
-    const auto exe = platform::executablePath();
-    if (!exe.empty()) {
-        const auto dir = exe.parent_path();
-#if defined(_WIN32)
-        const auto player = dir / "plugins" / "player" / "Script Player.clap";
-#elif defined(__APPLE__)
-        const auto player = dir / ".." / "PlugIns" / "Player" / "Script Player.clap";
-#else
-        const auto player =
-            dir / ".." / "lib" / std::string(product::kSlug) / "player" / "Script Player.clap";
-#endif
-        std::error_code ec;
-#if defined(__APPLE__)
-        if (fs::is_directory(player, ec)) paths.push_back(player.lexically_normal());
-#else
-        if (fs::is_regular_file(player, ec)) paths.push_back(player.lexically_normal());
-#endif
-    }
-    for (auto& path : defaultSearchPath()) paths.push_back(std::move(path));
-}
-
-namespace {
-// A folder of the app's data (its skill, its fonts), installed or staged in the build tree.
-std::optional<fs::path> dataDir(const char* name) {
-#if defined(_WIN32)
-    const fs::path installed = name;
-#elif defined(__APPLE__)
-    const fs::path installed = fs::path("..") / "Resources" / name;
-#else
-    const fs::path installed = fs::path("..") / "share" / std::string(product::kSlug) / name;
-#endif
-    return resourceDir(installed, name);
-}
-}  // namespace
-
-std::optional<fs::path> skillDir() { return dataDir("skill"); }
-std::optional<fs::path> fontsDir() { return dataDir("fonts"); }
-
-std::vector<fs::path> defaultSearchPath() {
-    auto out = platform::pluginPaths(false);
-    const auto vst3 = defaultVst3SearchPath();
-    out.insert(out.end(), vst3.begin(), vst3.end());
-    return out;
-}
-
 Error withPluginLog(Error error, std::span<const std::string> log) {
     constexpr std::size_t kLines = 20;
     for (const auto& line : log.last(std::min(log.size(), kLines)))
         error.details.emplace_back("plugin.log", line);
     return error;
-}
-
-void orderCatalogue(std::vector<PluginInfo>& list) {
-    // Stable: scan() returns plugins in search-path order, which is the priority.
-    std::stable_sort(list.begin(), list.end(),
-                     [](const PluginInfo& a, const PluginInfo& b) { return a.id < b.id; });
-}
-
-bool shadowed(std::span<const PluginInfo> catalogue, std::size_t index) {
-    return index > 0 && index < catalogue.size() && catalogue[index - 1].id == catalogue[index].id;
-}
-
-Result<std::vector<PluginInfo>> scanModuleInProcess(const fs::path& file) {
-    std::error_code ec;
-    if (file.extension() == ".vst3") return scanVst3Module(file);
-    std::vector<PluginInfo> out;
-    {
-        auto lib = Library::open(file);
-        if (!lib) return lib.error();
-        const auto* factory = (*lib)->factory();
-        const uint32_t n = factory->get_plugin_count(factory);
-        for (uint32_t i = 0; i < n; ++i) {
-            const auto* d = factory->get_plugin_descriptor(factory, i);
-            if (!d || !d->id) continue;
-            PluginInfo info;
-            info.id = d->id;
-            info.name = d->name ? d->name : "";
-            info.vendor = d->vendor ? d->vendor : "";
-            info.version = d->version ? d->version : "";
-            info.description = d->description ? d->description : "";
-            info.path = file;
-            if (d->features)
-                for (const char* const* f = d->features; *f; ++f) info.features.emplace_back(*f);
-            info.instrument = hasFeature(d, CLAP_PLUGIN_FEATURE_INSTRUMENT);
-            // Semantic support needs an instance to ask.
-            auto probe = Instance::create(info, HostIdentity{});
-            if (probe) info.semantic = (*probe)->info().semantic;
-            out.push_back(std::move(info));
-        }
-    }
-    return out;
 }
 
 // ---------------------------------------------------------------------------

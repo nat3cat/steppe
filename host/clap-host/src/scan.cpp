@@ -3,10 +3,12 @@
 #include "scan.h"
 
 #include "bridge_client.h"
+#include "clap_library.h"
 #include "supple/base/files.h"
 #include "supple/json/json.h"
 #include "supple/product.h"
 #include "supple/script_export.hpp"
+#include "vst3_host.h"
 
 #include "platform.h"
 #include "supple/base/paths.h"
@@ -466,4 +468,66 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
     }
     return result;
 }
+fs::path pluginImageFile(const PluginInfo& info) {
+    if (info.format == "vst3" || info.path.empty()) return {};
+    return platform::bundleExecutable(info.path);
+}
+
+std::vector<fs::path> defaultSearchPath() {
+    auto out = platform::pluginPaths(false);
+    const auto vst3 = defaultVst3SearchPath();
+    out.insert(out.end(), vst3.begin(), vst3.end());
+    return out;
+}
+
+void orderCatalogue(std::vector<PluginInfo>& list) {
+    // Stable: scan() returns plugins in search-path order, which is the priority.
+    std::stable_sort(list.begin(), list.end(),
+                     [](const PluginInfo& a, const PluginInfo& b) { return a.id < b.id; });
+}
+
+bool shadowed(std::span<const PluginInfo> catalogue, std::size_t index) {
+    return index > 0 && index < catalogue.size() && catalogue[index - 1].id == catalogue[index].id;
+}
+
+namespace {
+bool hasFeature(const clap_plugin_descriptor_t* d, const char* feature) {
+    if (!d->features) return false;
+    for (const char* const* f = d->features; *f; ++f)
+        if (std::strcmp(*f, feature) == 0) return true;
+    return false;
+}
+}  // namespace
+
+Result<std::vector<PluginInfo>> scanModuleInProcess(const fs::path& file) {
+    std::error_code ec;
+    if (file.extension() == ".vst3") return scanVst3Module(file);
+    std::vector<PluginInfo> out;
+    {
+        auto lib = Library::open(file);
+        if (!lib) return lib.error();
+        const auto* factory = (*lib)->factory();
+        const uint32_t n = factory->get_plugin_count(factory);
+        for (uint32_t i = 0; i < n; ++i) {
+            const auto* d = factory->get_plugin_descriptor(factory, i);
+            if (!d || !d->id) continue;
+            PluginInfo info;
+            info.id = d->id;
+            info.name = d->name ? d->name : "";
+            info.vendor = d->vendor ? d->vendor : "";
+            info.version = d->version ? d->version : "";
+            info.description = d->description ? d->description : "";
+            info.path = file;
+            if (d->features)
+                for (const char* const* f = d->features; *f; ++f) info.features.emplace_back(*f);
+            info.instrument = hasFeature(d, CLAP_PLUGIN_FEATURE_INSTRUMENT);
+            // Semantic support needs an instance to ask.
+            auto probe = Instance::create(info, HostIdentity{});
+            if (probe) info.semantic = (*probe)->info().semantic;
+            out.push_back(std::move(info));
+        }
+    }
+    return out;
+}
+
 }  // namespace supple::host

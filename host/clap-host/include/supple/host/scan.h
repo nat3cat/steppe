@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Finding plug-ins: what a scan reads, what it finds, and the order a catalogue has
+// (docs/specs/sandbox.md §1).
+#pragma once
+
+#include <cstddef>
+#include <filesystem>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "supple/base/result.h"
+
+namespace supple::host {
+
+struct PluginInfo {
+    std::string id, name, vendor, version, description;
+    // CLAP by default; VST3 class ids use vst3:<32 hex digits>.
+    std::string format = "clap";
+    std::filesystem::path path;
+    std::vector<std::string> features;
+    bool instrument = false;  // declares the "instrument" feature
+    bool semantic = false;    // implements com.suppleaudio.semantic-params/1
+};
+
+// Scans files or directories (recursively) for .clap binaries and .vst3 bundles.
+// Third-party modules run in one supervised bridge child per module (ADR-0013).
+// Its outcome is cached until the module changes; Rescan::Failed tries a failed one again.
+Result<std::vector<PluginInfo>> scan(std::span<const std::filesystem::path> dirsOrFiles);
+// What the owner of a catalogue wants read again: nothing it knows already, the
+// modules that changed since, or those and the ones whose last scan failed (what
+// a person asking for a rescan means; a slow first load is no reason to stay hidden).
+enum class Rescan { No, Changed, Failed };
+struct ScanOptions {
+    int timeoutMs = 20000;
+    std::size_t maxOutputBytes = 1u << 20;
+    // Empty uses XDG_CACHE_HOME (or HOME/.cache), with the product slug.
+    std::filesystem::path cacheDirectory;
+    // Empty discovers the configured/build/installed bridge.
+    std::filesystem::path bridgeExecutable;
+    bool retryFailed = false;  // scan again what the cache says failed
+    // Test-only: bypass supervision and the cache, like trusted stock modules.
+    bool forceInProcess = false;
+    // Supervise every module, stock ones too, and refuse when the bridge is
+    // missing: a scan off the main thread must not load a plug-in in process.
+    bool superviseAll = false;
+};
+struct ScanFailure {
+    std::filesystem::path module;
+    Error reason;
+    bool cached = false;
+};
+struct ScanReport {
+    std::vector<ScanFailure> failures;
+    std::vector<Error> warnings;
+    std::size_t cachedModules = 0;
+};
+Result<std::vector<PluginInfo>> scan(std::span<const std::filesystem::path> dirsOrFiles,
+                                     const ScanOptions& options, ScanReport* report = nullptr);
+// Report for the last scan on this thread, including the compatible one-argument API.
+// Catalogue owners should retain it alongside the returned available plugins.
+const ScanReport& lastScanReport();
+// CLAP and VST3 standard search paths, plus CLAP_PATH/VST3_PATH (existing only).
+std::vector<std::filesystem::path> defaultSearchPath();
+// The executable image file of a scanned CLAP: its path, or for a macOS bundle the
+// executable inside it. Empty for a VST3 (a folder bundle whose reports carry no build
+// id) and when a bundle names none. Read-only; for comparing a build id with a crash
+// report's.
+std::filesystem::path pluginImageFile(const PluginInfo& info);
+// Orders a scan result as a catalogue: by id, and within one id in search-path
+// order, so a lookup by id takes the first location that has it (an explicit
+// --plugin-path before ~/.clap). `shadowed` marks the later copies.
+void orderCatalogue(std::vector<PluginInfo>& list);
+bool shadowed(std::span<const PluginInfo> catalogue, std::size_t index);
+
+}  // namespace supple::host
