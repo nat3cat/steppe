@@ -182,7 +182,8 @@ inline Status historySequence(engine::EngineApp& app, cmd::Dispatcher& bus,
         }
     }
     const std::string selected = app.versions().branch();
-    const std::string final = model::serializeProject(app.head());
+    const std::string final = contentSnapshot(app.head());
+    const model::Counters counters = app.head().next;
     for (const auto& branch : app.versions().branches()) {
         if (auto st = app.history().switchBranch(branch); !st) return st;
         const std::string tip = model::serializeProject(app.head());
@@ -201,8 +202,12 @@ inline Status historySequence(engine::EngineApp& app, cmd::Dispatcher& bus,
     if (auto st = app.history().switchBranch(selected); !st) return st;
     if (auto st = app.save("history-fuzz.project"); !st) return st;
     if (auto st = app.open("history-fuzz.project"); !st) return st;
-    if (model::serializeProject(app.head()) != final)
+    if (contentSnapshot(app.head()) != final)
         return fail(bytes.size(), "save/open changed project text");
+    // Opening may raise them: a version that the branch shares with main's head carries main's.
+    for (std::size_t k = 0; k < model::kKindCount; ++k)
+        if (app.head().next.next[k] < counters.next[k])
+            return fail(bytes.size(), "save/open would give an id out again");
     return model::checkInvariants(app.head());
 }
 
