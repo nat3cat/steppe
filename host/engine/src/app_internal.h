@@ -25,12 +25,6 @@ constexpr std::uint64_t kRestartGiveUpMs = 30'000;
 // recovered) checks its saved steps with the same rule (ADR-0076).
 Status replayableStep(const model::Invocation& step);
 
-// autosave-<n>.json's n (defined with the autosave code, app_autosave.cpp).
-std::optional<std::uint64_t> autosaveIndex(std::string_view name);
-
-Status recordingBounds(const model::Session& s, const detail::RecordingInfo& side,
-                       std::uint64_t frames, double fileRate = 0);
-
 namespace detail {
 // One recording's hash worker and the file it reads. The worker opens the file and reads it a
 // chunk at a time under `mutex`; a first save that is about to remove the scratch file takes the

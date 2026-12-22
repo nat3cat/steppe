@@ -16,7 +16,10 @@
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include "app/autosaves.h"
+#include "app/left_sessions.h"
 #include "app/plan_media.h"
+#include "app/recording_check.h"
 #include "app_internal.h"
 #include "media_files.h"
 #include "rack_runtime.h"
@@ -130,256 +133,6 @@ void EngineApp::clearScratch() {
 
 // --- unsaved projects left behind (ADR-0078) --------------------------------------------------
 
-namespace {
-// The numbered autosaves in `folder`, newest first.
-std::vector<fs::path> autosavesIn(const fs::path& folder) {
-    std::vector<std::pair<std::uint64_t, fs::path>> found;
-    std::error_code ec;
-    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
-        if (const auto n = autosaveIndex(it->path().filename().string());
-            n && it->is_regular_file(ec))
-            found.push_back({*n, it->path()});
-    std::sort(found.begin(), found.end(),
-              [](const auto& a, const auto& b) { return a.first > b.first; });
-    std::vector<fs::path> out;
-    for (auto& f : found) out.push_back(std::move(f.second));
-    return out;
-}
-
-// Whether `folder` holds anything but its lock file (empty folders do not
-// count), and the size of its files.
-bool sessionContent(const fs::path& folder, std::int64_t* bytes = nullptr) {
-    bool content = false;
-    std::error_code ec;
-    for (fs::recursive_directory_iterator
-             it(folder, fs::directory_options::skip_permission_denied, ec),
-         end;
-         !ec && it != end; it.increment(ec)) {
-        const auto status = it->symlink_status(ec);
-        if (ec || fs::is_directory(status)) continue;
-        if (it.depth() == 0 && it->path().filename() == detail::kSessionLockName) continue;
-        content = true;
-        if (!bytes) return true;
-        if (fs::is_regular_file(status)) {
-            std::error_code sizeError;
-            const auto size = it->file_size(sizeError);
-            if (!sizeError) *bytes += static_cast<std::int64_t>(size);
-        }
-    }
-    return content;
-}
-
-// When the run that named the folder <YYYYmmdd-HHMMSS>-<pid> started, in Unix
-// milliseconds (the name is local time).
-std::optional<std::int64_t> sessionStartedMs(const std::string& name) {
-    std::tm t{};
-    int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
-    if (name.size() < 15 || name[8] != '-') return std::nullopt;
-    for (std::size_t i = 0; i < 15; ++i)
-        if (i != 8 && !std::isdigit(static_cast<unsigned char>(name[i]))) return std::nullopt;
-    auto number = [&](std::size_t at, std::size_t n) {
-        int v = 0;
-        std::from_chars(name.data() + at, name.data() + at + n, v);
-        return v;
-    };
-    year = number(0, 4), month = number(4, 2), day = number(6, 2);
-    hour = number(9, 2), minute = number(11, 2), second = number(13, 2);
-    t.tm_year = year - 1900, t.tm_mon = month - 1, t.tm_mday = day;
-    t.tm_hour = hour, t.tm_min = minute, t.tm_sec = second, t.tm_isdst = -1;
-    const std::time_t when = std::mktime(&t);
-    if (when == static_cast<std::time_t>(-1)) return std::nullopt;
-    return static_cast<std::int64_t>(when) * 1000;
-}
-
-std::optional<std::int64_t> fileTimeMs(const fs::path& file) {
-    std::error_code ec;
-    const auto written = fs::last_write_time(file, ec);
-    if (ec) return std::nullopt;
-    // The file clock's epoch is unspecified: measure from now on both clocks.
-    const auto age = fs::file_time_type::clock::now() - written;
-    const auto at = std::chrono::system_clock::now() -
-                    std::chrono::duration_cast<std::chrono::system_clock::duration>(age);
-    return std::chrono::duration_cast<std::chrono::milliseconds>(at.time_since_epoch()).count();
-}
-
-// Recordings with a sidecar in <folder>/<mediaDir>/rec that no path in
-// `used` (relative to the media folder) names.
-std::int64_t leftoverRecordings(const fs::path& folder, const fs::path& rec,
-                                const std::set<std::string>& used) {
-    std::int64_t n = 0;
-    std::error_code ec;
-    if (!detail::resolvedInside(folder, rec)) return 0;  // not the session's: never looked at
-    for (fs::directory_iterator it(rec, ec), end; !ec && it != end; it.increment(ec)) {
-        const fs::path& f = it->path();
-        if (detail::isMidiJournal(f)) {  // ADR-0080: no sidecar; the journal says it all
-            if (!fs::is_regular_file(fs::symlink_status(f, ec))) continue;
-            // Counted as recovery would place it: only with something played.
-            if (auto c = detail::readMidiJournal(f, rec); c && !c->events.empty()) ++n;
-            continue;
-        }
-        if (f.extension() != ".wav" || !it->is_regular_file(ec)) continue;
-        if (used.count(("rec" / f.filename()).generic_string())) continue;
-        const auto journal = detail::audioJournalPath(f);
-        if (fs::symlink_status(journal, ec).type() != fs::file_type::not_found) {
-            auto side = detail::readAudioJournal(f, rec);
-            auto wav = audio::inspectWavStream(f);
-            if (side && side->frames && *side->frames > 0 && wav && wav->fileFrames > 0) ++n;
-            continue;
-        }
-        std::error_code sideError;  // a sidecar recovery would read: regular, inside
-        if (detail::recoveryFileInside(rec, f) &&
-            detail::recoveryFileInside(rec, detail::sidecarPath(f)) &&
-            fs::is_regular_file(fs::status(detail::sidecarPath(f), sideError)))
-            ++n;
-    }
-    return n;
-}
-
-// What recover() can put back from one WAV in `rec` (ADR-0014): a regular
-// file directly in that real folder (recovery rewrites headers, so nothing
-// reached through a link), a sidecar that reads, frames, and a placement
-// inside the timeline of `s`. With `root` (an unsaved project's session
-// folder), the file must resolve inside it too: nothing reached through a
-// link out of the session is read or repaired. The listing, the recovery
-// itself and a session's preflight all ask this, so none accepts what
-// another refuses.
-// A MIDI journal (ADR-0080) is checked the same way: it reads (inside its
-// folder), it holds at least one event, and the take it places is inside
-// the timeline; `midi` is then that take, as stop would have committed it
-// up to the crash.
-struct RecordingCheck {
-    std::optional<detail::RecordingInfo> side;
-    std::optional<audio::WavStreamInfo> wav;  // set when it can be put back
-    std::optional<RecordedTake> midi;         // or this, for a MIDI journal
-    std::optional<Error> problem;             // why not, when it is worth saying
-    bool usable() const { return wav.has_value() || midi.has_value(); }
-};
-
-RecordingCheck checkRecording(const model::Session& s, const fs::path& rec, const fs::path& f,
-                              const fs::path& root) {
-    RecordingCheck out;
-    std::error_code ec;
-    if (!fs::is_directory(fs::symlink_status(rec, ec)) ||
-        !fs::is_regular_file(fs::symlink_status(f, ec)) ||
-        !fs::equivalent(f.parent_path(), rec, ec) || ec || !detail::recoveryFileInside(root, f))
-        return out;
-    if (detail::isMidiJournal(f)) {
-        auto capture = detail::readMidiJournal(f, rec);
-        if (!capture) {
-            Error e = std::move(capture).error();
-            e.code = "record.journal";
-            if (e.path.empty()) e.path = "/";
-            if (e.hint.empty()) e.hint = "skip this file; it is not a readable MIDI journal";
-            out.problem = std::move(e);
-            return out;
-        }
-        RecordedTake take = detail::placeMidi(*capture);
-        out.side = detail::RecordingInfo{take.track,    take.startSample, take.sampleRate,
-                                         take.segments, take.loop.start,  take.loop.end};
-        out.side->punch = take.punch;
-        if (take.midi.empty() || take.frames <= 0) return out;  // nothing was played
-        if (auto valid = recordingBounds(s, *out.side, static_cast<std::uint64_t>(take.frames));
-            !valid) {
-            out.problem = valid.error();
-            return out;
-        }
-        take.file = f;
-        out.midi = std::move(take);
-        return out;
-    }
-    // The sidecar is opened only inside the WAV's own folder (itself inside
-    // `root`): a link to placement metadata elsewhere is not followed.
-    const auto journal = detail::audioJournalPath(f);
-    const bool journalPresent = fs::symlink_status(journal, ec).type() != fs::file_type::not_found;
-    auto side = journalPresent ? detail::readAudioJournal(f, rec) : detail::readSidecar(f, rec);
-    // A journal is authoritative while present: never flatten an unreadable one.
-    if (!side) {
-        if (journalPresent || fs::exists(detail::sidecarPath(f), ec)) {
-            Error e = std::move(side).error();
-            e.code = journalPresent ? "record.journal" : "record.sidecar";
-            if (e.path.empty()) e.path = "/";
-            if (e.hint.empty()) e.hint = "restore a valid recording sidecar or skip this file";
-            out.problem = std::move(e);
-        }
-        return out;
-    }
-    out.side = *side;
-    auto wav = audio::inspectWavStream(f);
-    if (!wav) {
-        Error e = std::move(wav).error();
-        if (e.path.empty()) e.path = "/file";
-        if (e.hint.empty()) e.hint = "restore the recording audio or skip this file";
-        out.problem = std::move(e);
-        return out;
-    }
-    if (side->frames)
-        wav->fileFrames = std::min(wav->fileFrames, static_cast<std::uint64_t>(*side->frames));
-    if (wav->fileFrames == 0) return out;
-    if (auto valid = recordingBounds(s, *side, wav->fileFrames, wav->sampleRate); !valid) {
-        out.problem = valid.error();
-        return out;
-    }
-    out.wav = *wav;
-    return out;
-}
-
-// Recordings in `rec` that recover() could put back into `s`.
-std::int64_t usableRecordings(const model::Session& s, const fs::path& rec, const fs::path& root) {
-    std::int64_t n = 0;
-    std::error_code ec;
-    if (!detail::resolvedInside(root, rec)) return 0;
-    for (fs::directory_iterator it(rec, ec), end; !ec && it != end; it.increment(ec))
-        if ((it->path().extension() == ".wav" || detail::isMidiJournal(it->path())) &&
-            checkRecording(s, rec, it->path(), root).usable())
-            ++n;
-    return n;
-}
-
-// A recovered session's media live in its folder (ADR-0078): on each branch
-// whose media_dir does not resolve inside it (resolvedInside, as it is on
-// disk now: "a/../media" that does is kept), one more version puts it back
-// to the default. Only a file not written by this program names such a
-// folder. If the default does not resolve inside either (a link out), the
-// recordings there are not recovered: recover() asks the same test.
-Status confineMedia(model::VersionStore& store, const fs::path& folder,
-                    std::vector<RecordingWarning>& warnings) {
-    const std::string current = store.branch();
-    const std::string fallback = model::Project{}.mediaDir;
-    for (const std::string& name : store.branches()) {
-        SUPPLE_TRY(store.switchBranch(name));
-        const auto head = store.head();
-        const std::string was = head->project->mediaDir;
-        if (detail::resolvedInside(folder, folder / was)) continue;
-        // The default itself leads out (a link): nothing better to point at;
-        // recoverSession says its recordings are not recovered.
-        if (was == fallback) continue;
-        model::EditTxn t(*head, store.nextVersion());
-        model::Project project = t.project();
-        project.mediaDir = fallback;
-        t.setProject(std::move(project));
-        auto changes = t.changes();
-        auto created = t.created();
-        auto confined = t.commit();
-        if (!confined) return std::move(confined).error();
-        model::TxnRecord record;
-        record.label = "Keep media in the session folder";
-        record.origin = "engine";
-        auto committed = store.commit(std::move(*confined), std::move(record), std::move(changes),
-                                      std::move(created));
-        if (!committed) return std::move(committed).error();
-        warnings.push_back({"recover.media_dir",
-                            "the media folder " + was + " of branch " + name +
-                                " is outside the session folder; recovered, it uses " + fallback +
-                                " in the session folder, so media only in " + was + " are missing",
-                            "/project/media_dir",
-                            "copy the media into the session's " + fallback + " folder", "", ""});
-    }
-    return store.switchBranch(current);
-}
-
-constexpr std::chrono::hours kPruneAfter{1};
-}  // namespace
-
 void EngineApp::holdScratch() {
     const fs::path& scratch = options_.scratchDir;
     if (scratch.empty() || scratchLock_) return;
@@ -406,118 +159,17 @@ void EngineApp::releaseScratch() {
     fs::remove(scratch, ec);  // only when empty: media whose move failed stay
 }
 
-Result<fs::path> EngineApp::sessionFolder(const std::string& session) const {
-    const fs::path& own = options_.scratchDir;
-    auto unknown = [&](std::string why) {
-        return Error("recover.unknown_session", std::move(why), "/session",
-                     "use a session project.recoverable lists");
-    };
-    if (own.empty()) return unknown("this app keeps no unsaved projects in folders");
-    const fs::path name(session);
-    if (session.empty() || name.filename() != name || session == "." || session == ".." ||
-        session.find_first_of("/\\") != std::string::npos)
-        return unknown("\"" + session + "\" is not a session name");
-    const fs::path folder = own.parent_path() / name;
-    std::error_code ec;
-    if (name == own.filename() || !fs::is_directory(fs::symlink_status(folder, ec)))
-        return unknown("there is no unsaved project " + session + " left behind");
-    return folder;
-}
-
 std::vector<RecoverableSession> EngineApp::recoverableSessions(
     std::vector<RecordingWarning>* warnings) const {
-    std::vector<RecoverableSession> out;
-    const fs::path& own = options_.scratchDir;
-    if (own.empty()) return out;
-    std::vector<fs::path> folders;
-    std::error_code ec;
-    for (fs::directory_iterator it(own.parent_path(), ec), end; !ec && it != end; it.increment(ec))
-        if (it->path().filename() != own.filename() && fs::is_directory(it->symlink_status(ec)))
-            folders.push_back(it->path());
-    std::sort(folders.begin(), folders.end());
-    for (const fs::path& folder : folders) {
-        const auto lock = detail::SessionLock::tryAcquire(folder);
-        if (!lock) continue;  // a running app's
-        RecoverableSession s;
-        s.session = folder.filename().string();
-        if (!sessionContent(folder, &s.bytes)) continue;
-        s.startedMs = sessionStartedMs(s.session);
-        std::string media = model::Project{}.mediaDir;
-        std::set<std::string> used;
-        for (const fs::path& file : autosavesIn(folder)) {
-            auto text = detail::readRecoveryText(folder, file, std::size_t(1) << 30);
-            auto opened = text ? model::parseProjectFile(*text, nullptr, replayableStep)
-                               : Result<model::OpenedProject>(std::move(text).error());
-            if (!opened) {
-                if (warnings)
-                    warnings->push_back({"recover.autosave",
-                                         "an autosave of " + s.session +
-                                             " cannot be read: " + opened.error().message,
-                                         "/sessions", "an older autosave is used instead", "",
-                                         s.session + "/" + file.filename().string()});
-                continue;
-            }
-            const auto head = opened->store.head();
-            s.autosavedMs = fileTimeMs(file);
-            s.name = head->project->name;
-            for (const auto& t : head->tracks)
-                if (t.value->parent) ++s.tracks;  // masters are not counted
-            s.branches = opened->store.branches();
-            media = head->project->mediaDir;
-            opened->store.forEachVersion([&](const model::Version& v) {
-                for (const auto& e : v.session->media)
-                    if (const fs::path p = e.value->path; p.is_relative())
-                        used.insert(p.lexically_normal().generic_string());
-            });
-            break;
-        }
-        s.recordings = leftoverRecordings(folder, folder / media / "rec", used);
-        out.push_back(std::move(s));
-    }
-    return out;
+    return leftSessions(options_.scratchDir, warnings);
 }
 
 std::int64_t EngineApp::recoverableSessionCount() const {
-    const fs::path& own = options_.scratchDir;
-    if (own.empty()) return 0;
-    std::int64_t n = 0;
-    std::error_code ec;
-    for (fs::directory_iterator it(own.parent_path(), ec), end; !ec && it != end;
-         it.increment(ec)) {
-        if (it->path().filename() == own.filename() || !fs::is_directory(it->symlink_status(ec)))
-            continue;
-        if (detail::SessionLock::tryAcquire(it->path()) && sessionContent(it->path())) ++n;
-    }
-    return n;
+    return leftSessionCount(options_.scratchDir);
 }
 
-void EngineApp::pruneEmptySessions() {
-    const fs::path& own = options_.scratchDir;
-    if (own.empty()) return;
-    std::vector<fs::path> empty;
-    std::error_code ec;
-    for (fs::directory_iterator it(own.parent_path(), ec), end; !ec && it != end;
-         it.increment(ec)) {
-        const fs::path& folder = it->path();
-        if (folder.filename() == own.filename() || !fs::is_directory(it->symlink_status(ec)))
-            continue;
-        // A run starting now may not hold its new folder's lock yet: only
-        // folders untouched for a while go.
-        std::error_code timeError;
-        const auto written = fs::last_write_time(folder, timeError);
-        if (timeError || fs::file_time_type::clock::now() - written < kPruneAfter) continue;
-        auto lock = detail::SessionLock::tryAcquire(folder);
-        if (!lock || sessionContent(folder)) continue;
-        for (fs::directory_iterator child(folder, ec), last; !ec && child != last;
-             child.increment(ec))
-            if (child->path().filename() != detail::kSessionLockName) {
-                std::error_code ignored;
-                fs::remove_all(child->path(), ignored);
-            }
-        lock->releaseAndRemove();
-        empty.push_back(folder);
-    }
-    for (const fs::path& folder : empty) fs::remove(folder, ec);
+Status EngineApp::deleteSession(const std::string& session) {
+    return deleteLeftSession(options_.scratchDir, session);
 }
 
 Result<std::vector<EngineApp::RecoveryKeep>> EngineApp::keepForFirstSave(
@@ -719,7 +371,7 @@ Result<SessionRecovery> EngineApp::recoverAutosave(const std::string& name) {
 }
 
 Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
-    auto folder = sessionFolder(session);
+    auto folder = leftSessionFolder(options_.scratchDir, session);
     if (!folder) return std::move(folder).error();
     auto lock = detail::SessionLock::tryAcquire(*folder);
     if (!lock)
@@ -851,7 +503,7 @@ Result<EngineApp::ProjectPlugins> EngineApp::recoverPlugins(
     ProjectPlugins out;
     if (!session.empty()) {
         // What recoverSession reads: the folder's autosaves, newest first, the first that opens.
-        auto found = sessionFolder(session);
+        auto found = leftSessionFolder(options_.scratchDir, session);
         if (!found) return std::move(found).error();
         folder = *found;
         if (!sessionContent(folder))
@@ -899,30 +551,6 @@ Result<EngineApp::ProjectPlugins> EngineApp::recoverPlugins(
                      "/autosave", "open the project as saved; nothing was lost");
     }
     return out;
-}
-
-Status EngineApp::deleteSession(const std::string& session) {
-    auto folder = sessionFolder(session);
-    if (!folder) return std::move(folder).error();
-    auto lock = detail::SessionLock::tryAcquire(*folder);
-    if (!lock)
-        return Error("recover.busy", session + " belongs to an app that is running", "/session",
-                     "quit the app using it and retry");
-    std::error_code ec;
-    for (fs::directory_iterator child(*folder, ec), last; !ec && child != last; child.increment(ec))
-        if (child->path().filename() != detail::kSessionLockName) {
-            std::error_code removeError;
-            fs::remove_all(child->path(), removeError);
-            if (removeError)
-                return Error("recover.delete", removeError.message(), "/session",
-                             "make " + child->path().string() + " writable and retry");
-        }
-    lock->releaseAndRemove();
-    fs::remove(*folder, ec);
-    if (ec)
-        return Error("recover.delete", ec.message(), "/session",
-                     "make " + folder->string() + " writable and retry");
-    return okStatus();
 }
 
 // First save: stage and verify copies while the scratch originals remain.

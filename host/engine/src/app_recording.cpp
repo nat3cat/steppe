@@ -13,6 +13,7 @@
 #include <set>
 #include <string_view>
 #include <tuple>
+#include "app/recording_check.h"
 #include "app_internal.h"
 #include "music_midi.h"
 #include "rack_runtime.h"
@@ -119,53 +120,6 @@ void appendRecorded(midi::Sequence& seq, const RecordedTake& r, std::size_t run,
 }
 
 }  // namespace
-
-Status recordingBounds(const model::Session& s, const detail::RecordingInfo& side,
-                       std::uint64_t frames, double fileRate) {
-    auto invalid = [](std::string path) {
-        return Error("record.sidecar", "recording positions exceed the finite timeline range",
-                     std::move(path), "restore valid recording positions or skip this file");
-    };
-    if (side.punch) {
-        const auto& punch = *side.punch;
-        if (punch.start < 0 || punch.end < 0 || punch.start > detail::kRecordingClockLimit ||
-            punch.end > detail::kRecordingClockLimit || (punch.enabled && punch.end <= punch.start))
-            return invalid("/punch");
-    }
-    if (!std::isfinite(side.sampleRate) || side.sampleRate < 8000 || side.sampleRate > 384000 ||
-        (fileRate > 0 && side.sampleRate != fileRate) || frames > INT64_MAX)
-        return invalid("/sample_rate");
-    auto run = [&](std::int64_t start, std::uint64_t count, const std::string& path) -> Status {
-        const long double end = static_cast<long double>(start) + static_cast<long double>(count);
-        if (std::abs(end) > model::kSampleLimit ||
-            !model::checkedSamples(
-                static_cast<long double>(start) / static_cast<long double>(side.sampleRate),
-                side.sampleRate, path))
-            return invalid(path);
-        // A negative start is valid latency preroll; only its positive end enters the session.
-        if (end > 0 && !model::checkedSeconds(
-                           s, static_cast<double>(end / static_cast<long double>(side.sampleRate)),
-                           path, side.sampleRate))
-            return invalid(path);
-        return {};
-    };
-    if (side.segments.empty()) return run(side.startSample, frames, "/start_sample");
-    if (!model::checkedSeconds(s, static_cast<double>(side.loopStart) / side.sampleRate, "/loop/0",
-                               side.sampleRate) ||
-        !model::checkedSeconds(s, static_cast<double>(side.loopEnd) / side.sampleRate, "/loop/1",
-                               side.sampleRate))
-        return invalid("/loop");
-    for (std::size_t i = 0; i < side.segments.size(); ++i) {
-        const auto& seg = side.segments[i];
-        const auto from = static_cast<std::uint64_t>(seg.fileFrame);
-        const auto to =
-            i + 1 < side.segments.size()
-                ? std::min(frames, static_cast<std::uint64_t>(side.segments[i + 1].fileFrame))
-                : frames;
-        if (from < to) SUPPLE_TRY(run(seg.timeline, to - from, "/segments/" + std::to_string(i)));
-    }
-    return {};
-}
 
 namespace {
 

@@ -10,6 +10,7 @@
 #include <mutex>
 #include <set>
 #include <string_view>
+#include "app/autosaves.h"
 #include "app/midi_learn.h"
 #include "app_internal.h"
 #include "media_files.h"

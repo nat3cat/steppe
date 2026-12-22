@@ -944,9 +944,6 @@ class EngineApp : public cmd::Host,
     std::unique_ptr<detail::SessionLock> scratchLock_;
     void holdScratch();     // creates the scratch folder and takes its lock
     void releaseScratch();  // after the first save: autosaves, lock, empty folder go
-    // A sibling of the scratch folder named `session`, or an error.
-    Result<std::filesystem::path> sessionFolder(const std::string& session) const;
-    void pruneEmptySessions();  // at creation: left-behind folders with nothing in them
 };
 
 // Registers the engine's command catalogue (session-model §7): project.*,

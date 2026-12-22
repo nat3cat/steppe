@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // EngineApp's autosaves and recording journals.
 #include <algorithm>
-#include <charconv>
 #include <string_view>
+#include "app/autosaves.h"
 #include "app_internal.h"
 #include "rack_runtime.h"
 #include "recording_files.h"
@@ -22,20 +22,6 @@ using model::Id;
 fs::path EngineApp::autosaveDir() const {
     if (projectPath_.empty()) return options_.scratchDir;  // an unsaved project's (ADR-0078)
     return projectPath_.parent_path() / (projectPath_.filename().string() + "-data");
-}
-
-std::optional<std::uint64_t> autosaveIndex(std::string_view name) {
-    constexpr std::string_view prefix = "autosave-", suffix = ".json";
-    if (!name.starts_with(prefix) || !name.ends_with(suffix)) return std::nullopt;
-    name.remove_prefix(prefix.size());
-    name.remove_suffix(suffix.size());
-    std::uint64_t index = 0;
-    const auto parsed = std::from_chars(name.data(), name.data() + name.size(), index);
-    // Above the largest count a project file holds, it is not an autosave.
-    if (parsed.ec != std::errc{} || parsed.ptr != name.data() + name.size() || index == 0 ||
-        index > model::kAutosaveNumberMax)
-        return std::nullopt;
-    return index;
 }
 
 fs::path EngineApp::newerAutosave(const fs::path& project) const {

@@ -6,6 +6,7 @@
 #include <functional>
 #include <mutex>
 #include <string_view>
+#include "app/left_sessions.h"
 #include "app/midi_learn.h"
 #include "app/plan_media.h"
 #include "app_internal.h"
@@ -73,7 +74,7 @@ Result<std::unique_ptr<EngineApp>> EngineApp::create(AppOptions options, model::
     app->modules_ = detail::loadModuleLibrary(detail::builtinModuleCatalog(), app->moduleDir());
     app->pool_->racks().setCatalog(app->modules_);
     SUPPLE_TRY(app->newProject(std::move(project)));
-    app->pruneEmptySessions();
+    pruneEmptySessions(app->options_.scratchDir);
     return app;
 }
 
