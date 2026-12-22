@@ -30,12 +30,10 @@
 #include "gui/EditorBase.h"
 #include "gui/Fonts.h"
 #include "gui/Gui.h"
-#include "gui/Images.h"
 #include "gui/Layout.h"
 #include "gui/NativeFiles.h"
 #include "gui/Offscreen.h"
 #include "gui/Plot.h"
-#include "gui/Spectrum.h"
 #include "gui/Widgets.h"
 #include "gui/Window.h"
 #include "gui/Ui.h"
@@ -530,35 +528,35 @@ TEST(a_text_field_edits_its_property_as_utf8) {
 TEST(unavailable_controls_discard_their_owned_overlays) {
     Bench b;
     if (b.knob < 0) return;
-    for (bool pageChange : {false, true}) {
+    for (bool hidden : {false, true}) {
         for (bool property : {false, true}) {
             if (property && test::properties().count() == 0) continue;
             MockHost host;
             Ui ui(host, 800, 600);
-            ui.tabs({20, 20, 300, 30}, {"One", "Two"});
-            ui.onPage(0);
             bool allowed = true;
             if (property) ui.textField(test::properties().at(0).id, {20, 80, 300, 26});
             else ui.knob(b.knobParam, {20, 80, 100, 120});
-            ui.control(1).enabledWhen([&] { return allowed; });
+            Control& c = ui.control(0);
+            c.enabledWhen([&] { return allowed; });
+            const auto lose = [&] {
+                (hidden ? c.visible : allowed) = false;
+                ui.applyRules();
+            };
             const double before = host.value(b.knobParam);
             const std::string textBefore = property ? std::string(host.property(test::properties().at(0).id)) : "";
-            ui.openTextEdit(1);
+            ui.openTextEdit(0);
             CHECK(ui.textEdit().open);
             ui.text('7');
-            if (pageChange) ui.setPage(0, 1);
-            else { allowed = false; ui.applyRules(); }
+            lose();
             CHECK(!ui.textEdit().open);
             ui.key(key::kEnter, 0);
             CHECK(host.value(b.knobParam) == before && host.propertySets == 0);
             if (property) CHECK(host.property(test::properties().at(0).id) == textBefore);
-            allowed = true;
-            ui.setPage(0, 0);
+            allowed = c.visible = true;
             ui.applyRules();
-            ui.popup({20, 80, 100, 20}, {MenuItem::item("Action")}, [](int) {}, 160, 1);
+            ui.popup({20, 80, 100, 20}, {MenuItem::item("Action")}, [](int) {}, 160, 0);
             CHECK(ui.menu().open);
-            if (pageChange) ui.setPage(0, 1);
-            else { allowed = false; ui.applyRules(); }
+            lose();
             CHECK(!ui.menu().open && host.clean());
         }
     }
@@ -807,31 +805,6 @@ TEST(a_file_slot_chooses_takes_drops_clears_and_shows_its_state) {
     nvgDeleteInternal(vg);
 }
 
-TEST(a_preset_list_follows_every_change_to_the_library) {
-    MockHost host;
-    PresetLibrary& lib = *host.presets;
-    Ui ui(host, 800.0f, 600.0f);
-    ui.presetList({20, 20, 200, 300});
-    const ListSource& rows = *ui.control(0).source;
-    auto shows = [&](const char* name) {
-        for (int r = 0; r < rows.size(); ++r)
-            if (rows.item(r) == name && !rows.header(r)) return r;
-        return -1;
-    };
-    // Rows are kept between changes, and built again at each.
-    uint64_t revision = lib.revision();
-    CHECK(lib.save("Kept", false) == PresetLibrary::SaveResult::Ok);
-    CHECK(lib.revision() != revision);
-    CHECK(shows("Kept") >= 0 && rows.selected() == shows("Kept") && rows.header(shows("Kept") - 1));
-    revision = lib.revision();
-    CHECK(lib.rename(lib.current(), "Renamed"));
-    CHECK(lib.revision() != revision && shows("Kept") < 0 && shows("Renamed") >= 0);
-    CHECK(lib.remove(lib.current()));
-    bool userHeader = false;
-    for (int r = 0; r < rows.size(); ++r) userHeader = userHeader || (rows.header(r) && rows.item(r) == "User");
-    CHECK(shows("Renamed") < 0 && !userHeader);
-}
-
 TEST(the_preset_bar_steps_compares_saves_renames_and_deletes) {
     MockHost host;
     Ui ui{host, 800.0f, 600.0f};
@@ -1019,18 +992,6 @@ TEST(a_click_in_a_scrolled_text_field_lands_on_the_character_under_it) {
     nvgDeleteInternal(vg);
 }
 
-TEST(a_product_font_that_will_not_load_draws_in_inter) {
-    NVGcontext* vg = test::createHeadlessCanvas();
-    CHECK(loadFonts(vg));
-    static const unsigned char broken[] = "not a font at all";
-    CHECK(nvgFindFont(vg, "Broken") < 0);
-    CHECK(loadFace(vg, "Broken", broken, sizeof(broken)));
-    CHECK(nvgFindFont(vg, "Broken") >= 0);
-    const float inter = widgets::textWidth(vg, "Level 12 dB", 12.0f, font::kUi);
-    CHECK(inter > 0.0f && widgets::textWidth(vg, "Level 12 dB", 12.0f, "Broken") == inter);
-    nvgDeleteInternal(vg);
-}
-
 TEST(the_serif_faces_draw_in_fraunces_not_inter) {
     NVGcontext* vg = test::createHeadlessCanvas();
     CHECK(loadFonts(vg));
@@ -1122,20 +1083,21 @@ TEST(cutting_and_grids_lay_a_panel_out_without_arithmetic) {
     CHECK((Rect{0, 0, 100, 50}.centred(20, 10).x == 40));
     const Axis hz = Axis::logarithmic(20.0, 20000.0, 0.0f, 300.0f);
     CHECK_NEAR(hz.at(632.455), 150.0f, 0.01f);
-    CHECK_NEAR(hz.value(hz.at(1234.0)), 1234.0, 0.01);
 }
 
-// --- tooltips, rules, buttons, pages --------------------------------------------------------
+// --- tooltips and rules --------------------------------------------------------
 
 TEST(a_tooltip_shows_after_a_still_moment_and_goes_with_the_pointer) {
     MockHost host;
     Ui ui(host, 800.0f, 600.0f);
-    ui.button({20, 20, 100, 30}, "Load", [] {}).withTooltip("Load a file.");
+    const int knob = findParam(isContinuous);
+    if (knob < 0) return;
+    ui.knob(test::params().at(static_cast<size_t>(knob)).id, {20, 20, 100, 30}).tooltip = "Turn it.";
     ui.pointerMove(50, 30, 0);
     ui.idle(0.3);
     CHECK(!ui.tooltip().open);
     ui.idle(0.4);
-    CHECK(ui.tooltip().open && ui.tooltip().text == "Load a file.");
+    CHECK(ui.tooltip().open && ui.tooltip().text == "Turn it.");
     ui.pointerMove(400, 400, 0);  // off it
     CHECK(!ui.tooltip().open);
     ui.pointerMove(50, 30, 0);
@@ -1181,58 +1143,6 @@ TEST(enabled_when_follows_its_rule_and_a_disabled_control_lets_go) {
     CHECK(b.c(b.knob).enabled);
 }
 
-TEST(a_button_runs_its_action_and_a_momentary_control_is_on_while_held) {
-    MockHost host;
-    Ui ui(host, 800.0f, 600.0f);
-    int pressed = 0;
-    ui.button({20, 20, 100, 30}, "Go", [&] { ++pressed; });
-    ui.pointerDown(50, 30, 0, 0, false);
-    ui.pointerUp(50, 30, 0, 0);
-    CHECK(pressed == 1);
-    ui.key(key::kEnter, 0);  // focused by the click
-    CHECK(pressed == 2);
-    CHECK(host.begins == 0);
-    const int t = findParam(isToggle);
-    if (t < 0) return;
-    const size_t i = static_cast<size_t>(t);
-    ui.momentary(test::params().at(i).id, {200, 20, 100, 30});
-    host.values[i] = test::params().at(i).hostMin();  // off, whatever its default
-    ui.pointerDown(250, 30, 0, 0, false);
-    CHECK(host.values[i] == test::params().at(i).hostMax() && host.openCount == 1);
-    ui.pointerMove(600, 500, 0);  // still held, wherever the pointer goes
-    CHECK(host.values[i] == test::params().at(i).hostMax());
-    ui.pointerUp(600, 500, 0, 0);
-    CHECK(host.values[i] == test::params().at(i).hostMin() && host.openCount == 0 && host.clean());
-}
-
-TEST(a_momentary_control_releases_when_its_drag_is_cancelled) {
-    const int t = findParam(isToggle);
-    if (t < 0) return;
-    const ParamDef& p = test::params().at(static_cast<size_t>(t));
-    for (int reason = 0; reason < 4; ++reason) {
-        MockHost host;
-        host.values[static_cast<size_t>(t)] = p.hostMin();
-        {
-            Ui ui(host, 800.0f, 600.0f);
-            ui.tabs({20, 100, 300, 30}, {"One", "Two"});
-            ui.onPage(0);
-            bool allowed = true;
-            ui.momentary(p.id, {20, 20, 100, 30}).enabledWhen([&] { return allowed; });
-            ui.pointerDown(50, 30, 0, 0, false);
-            CHECK(host.value(p.id) == p.hostMax());
-            if (reason == 0) ui.focusLost();
-            if (reason == 1) { allowed = false; ui.idle(0.016); }
-            if (reason == 2) ui.setPage(0, 1);
-            if (reason != 3) {
-                CHECK(host.value(p.id) == p.hostMin());
-                CHECK(!ui.dragging());
-            }
-        }  // destruction is also a release, even without a Window
-        CHECK(host.value(p.id) == p.hostMin());
-        CHECK(host.begins == 1 && host.ends == 1 && host.openCount == 0 && host.clean());
-    }
-}
-
 TEST(destroying_ui_closes_an_open_parameter_gesture) {
     MockHost host;
     const int i = findParam(isContinuous);
@@ -1248,37 +1158,7 @@ TEST(destroying_ui_closes_an_open_parameter_gesture) {
     CHECK(host.openCount == 0 && host.begins == host.ends && host.clean());
 }
 
-TEST(tabs_show_one_page_and_what_is_hidden_takes_no_input) {
-    Bench none;
-    if (none.knob < 0) return;
-    MockHost host;
-    Ui ui(host, 800.0f, 600.0f);
-    ui.tabs({20, 20, 300, 30}, {"One", "Two"});
-    ui.onPage(0);
-    ui.knob(none.knobParam, {20, 60, 100, 120});
-    ui.onPage(1);
-    ui.button({20, 60, 100, 30}, "Two", [] {});
-    ui.onAllPages();
-    ui.button({400, 60, 100, 30}, "Both", [] {});
-    CHECK(ui.shown(1) && !ui.shown(2) && ui.shown(3));
-    ui.pointerDown(250, 35, 0, 0, false);  // the second tab
-    ui.pointerUp(250, 35, 0, 0);
-    CHECK(!ui.shown(1) && ui.shown(2));
-    CHECK(ui.page(0) == 1);
-    ui.pointerDown(30, 100, 0, 0, false);
-    CHECK(host.begins == 0);  // the knob under the button is not there
-    ui.setFocus(0);
-    ui.key(key::kLeft, 0);  // back with the keyboard
-    CHECK(ui.page(0) == 0 && ui.shown(1));
-    // Tab skips what is not on the page.
-    ui.setFocus(-1);
-    ui.key(key::kTab, 0);
-    ui.key(key::kTab, 0);
-    ui.key(key::kTab, 0);
-    CHECK(ui.focus() != 2);
-}
-
-// --- two parameters, an envelope, a list, a keyboard -------------------------------------
+// --- two parameters, an envelope, a keyboard -------------------------------------
 
 namespace {
 // The product's continuous parameters, as many as it has (up to n).
@@ -1294,25 +1174,13 @@ std::vector<uint32_t> continuousParams(size_t n) {
 TEST(a_two_slot_gesture_coalesces_duplicate_parameter_ids) {
     const auto ids = continuousParams(1);
     if (ids.empty()) return;
-    const auto& p = test::params().at(static_cast<size_t>(test::params().indexOf(ids[0])));
-    const double a = p.hostMin() + (p.hostMax() - p.hostMin()) * 0.25;
-    const double b = p.hostMin() + (p.hostMax() - p.hostMin()) * 0.75;
     MockHost host;
     Ui ui(host, 800, 600);
-    ui.knob(ids[0], {20, 20, 100, 120});
-    ui.knob(ids[0], {140, 20, 100, 120});
-    host.values[MockHost::slot(ids[0])] = b;
-    ui.dragEdit(0, a, 1, b);
-    CHECK(host.value(ids[0]) == b && host.begins == 1 && host.openCount == 1);
-    ui.dragEdit(0, b, 1, a);
-    CHECK(host.value(ids[0]) == a && host.begins == 1);
-    ui.endDragEdit();
-    CHECK(host.ends == 1 && host.clean());
     ui.xyPad(ids[0], ids[0], {300, 20, 200, 200});
     ui.pointerDown(400, 150, 0, 0, false);
     ui.pointerMove(420, 130, 0);
     ui.pointerUp(420, 130, 0, 0);
-    CHECK(host.begins == 2 && host.ends == 2 && host.clean());
+    CHECK(host.begins == 1 && host.ends == 1 && host.clean());
 }
 
 TEST(a_drawing_edits_any_number_of_parameters_in_one_gesture) {
@@ -1444,73 +1312,17 @@ TEST(an_envelopes_handles_edit_their_stages_and_the_corner_moves_two) {
     CHECK_NEAR(shape().x[4], e.x[4] + dx, 0.01f);
 }
 
-namespace {
-struct Rows : ListSource {
-    int chosen = -1;
-    int size() const override { return 30; }
-    std::string item(int row) const override { return "Row " + std::to_string(row); }
-    bool header(int row) const override { return row % 10 == 0; }
-    int selected() const override { return chosen; }
-    void choose(int row) override { chosen = row; }
-};
-}  // namespace
-
-TEST(a_list_scrolls_and_chooses_with_the_pointer_the_wheel_and_keys) {
-    MockHost host;
-    Ui ui(host, 800.0f, 600.0f);
-    Rows rows;
-    ui.list({20, 20, 200, 8 + Ui::kListRow * 6}, rows);
-    CHECK(Ui::listRows(ui.control(0)) == 6);
-    ui.pointerDown(100, 20 + 4 + Ui::kListRow * 2.5f, 0, 0, false);
-    CHECK(rows.chosen == 2);
-    ui.pointerDown(100, 20 + 4 + Ui::kListRow * 0.5f, 0, 0, false);
-    CHECK(rows.chosen == 2);  // a header is not chosen
-    ui.wheel(100, 60, 0, -3, 0);
-    CHECK(ui.control(0).scroll == 3);
-    ui.key(key::kEnd, 0);
-    CHECK(rows.chosen == 29 && ui.control(0).scroll == 24);  // and in view
-    ui.key(key::kHome, 0);
-    CHECK(rows.chosen == 1 && ui.control(0).scroll == 0);
-    for (int k = 0; k < 9; ++k) ui.key(key::kDown, 0);
-    CHECK(rows.chosen == 11);  // past the header at 10
-    CHECK(host.begins == 0);
-
-    // A row cut off by the bottom edge takes a click on the part drawn,
-    // and comes into view; below the list nothing does.
-    Rows cut;
-    Ui partial(host, 800.0f, 600.0f);
-    partial.list({20, 20, 200, 8 + Ui::kListRow * 6.5f}, cut);
-    CHECK(Ui::listRows(partial.control(0)) == 6);
-    const float bottom = partial.control(0).bounds.bottom();
-    partial.pointerDown(100, bottom + 1, 0, 0, false);
-    CHECK(cut.chosen == -1);
-    partial.pointerDown(100, bottom - 4, 0, 0, false);
-    CHECK(cut.chosen == 6 && partial.control(0).scroll == 1);
-
-    // A choice parameter's options, chosen in one edit each.
-    const int c = findParam([](const ParamDef& p) { return p.kind == ParamKind::Choice; });
-    if (c < 0) return;
-    const ParamDef& p = test::params().at(static_cast<size_t>(c));
-    Ui other(host, 800.0f, 600.0f);
-    other.list(p.id, {20, 20, 200, 200});
-    other.setFocus(0);
-    other.key(key::kEnd, 0);
-    CHECK(host.values[static_cast<size_t>(c)] == p.hostMax());
-    CHECK(host.begins == 1 && host.ends == 1 && host.clean());
-}
-
 TEST(widgets_clip_inside_an_enclosing_clip_and_leave_it_in_place) {
     MockHost host;
     Ui ui(host, 400.0f, 400.0f);
-    Rows rows;
-    ui.list({50, 50, 200, 200}, rows);
+    const int dial = findParam(isContinuous);
+    if (dial < 0) return;
+    ui.keyboard({50, 50, 200, 200});
     std::vector<test::Clip> clips;
     NVGcontext* vg = test::createClipRecorder(&clips);
     nvgBeginFrame(vg, 400, 400, 1.0f);
     nvgScissor(vg, 0, 0, 100, 100);
     const Rect r{50, 50, 200, 200};
-    widgets::plot(vg, r, Axis::linear(0, 1, r.x, r.right()), Axis::linear(0, 1, r.bottom(), r.y),
-                  [](double v) { return v; }, nvgRGB(255, 255, 255));
     widgets::control(vg, Theme{}, ui.control(0), ui.state(0));
     nvgBeginPath(vg);
     nvgRect(vg, 0, 0, 10, 10);
@@ -1547,130 +1359,7 @@ TEST(the_keyboard_plays_a_note_slides_to_the_next_and_always_ends_it) {
     CHECK(ui.state(0).keyHeld(67) && !ui.state(0).keyHeld(66));
 }
 
-// --- what the editor measures and draws ------------------------------------------------------
-
-TEST(the_fft_matches_a_direct_transform) {
-    dsp::Fft fft(16);
-    std::mt19937 rng(7);
-    std::uniform_real_distribution<double> u(-1.0, 1.0);
-    std::vector<std::complex<double>> x(16), y;
-    for (auto& v : x) v = {u(rng), u(rng)};
-    y = x;
-    fft.forward(y.data());
-    for (size_t k = 0; k < 16; ++k) {
-        std::complex<double> sum = 0.0;
-        for (size_t n = 0; n < 16; ++n) sum += x[n] * std::polar(1.0, -2.0 * 3.14159265358979323846 * static_cast<double>(k * n) / 16.0);
-        CHECK_NEAR(std::abs(sum - y[k]), 0.0, 1e-9);
-    }
-}
-
-TEST(the_spectrum_reads_a_full_scale_sine_at_0_dB_and_its_rms_at_minus_3) {
-    AudioHistory audio;
-    const double rate = 48000.0;
-    const double hz = 4096.0 / 4096.0 * rate / 4096.0 * 100.0;  // bin 100, exactly
-    std::vector<FeedFrame> frames(8192);
-    for (size_t n = 0; n < frames.size(); ++n) {
-        const float v = static_cast<float>(std::sin(2.0 * 3.14159265358979323846 * hz * static_cast<double>(n) / rate));
-        frames[n] = {{v, v}, {v, v}};
-    }
-    audio.push(frames.data(), frames.size());
-    Spectrum s(4096);
-    s.analyse(audio, Signal::output(0), rate, 0.016);
-    CHECK_NEAR(s.db(hz), 0.0, 0.05);
-    CHECK(s.db(hz * 3.0) < -90.0);  // nothing where there is nothing
-    CHECK_NEAR(s.peak(hz * 0.9, hz * 1.1), 0.0, 0.05);
-    // No new samples: elapsed time alone brings the trace to rest.
-    s.fall(-1.0);
-    CHECK_NEAR(s.db(hz), 0.0, 0.05);
-    s.fall(0.5);
-    CHECK_NEAR(s.db(hz), -18.0, 0.05);
-    CHECK(s.moving());
-    s.fall(10.0);
-    CHECK(s.db(hz) == Spectrum::kFloorDb && !s.moving());
-    // Between bins, Hann's scalloping: never more than 1.5 dB low.
-    frames.assign(8192, {});
-    const double between = hz + 0.5 * rate / 4096.0;
-    for (size_t n = 0; n < frames.size(); ++n) {
-        const float v = static_cast<float>(std::sin(2.0 * 3.14159265358979323846 * between * static_cast<double>(n) / rate));
-        frames[n] = {{v, v}, {v, v}};
-    }
-    audio.push(frames.data(), frames.size());
-    Spectrum t(4096);
-    t.analyse(audio, Signal::output(), rate, 0.016);
-    CHECK(t.peak(between * 0.95, between * 1.05) > -1.5);
-    // Silence falls at the stated rate, never at once.
-    const float before = t.peak(between * 0.95, between * 1.05);
-    frames.assign(8192, {});
-    audio.push(frames.data(), frames.size());
-    t.analyse(audio, Signal::output(), rate, 0.1);
-    CHECK_NEAR(t.peak(between * 0.95, between * 1.05), before - t.fallDbPerSecond * 0.1f, 1e-3);
-
-    RmsMeter rms;
-    std::vector<float> sine(144000);  // ten time constants: settled
-    for (size_t n = 0; n < sine.size(); ++n) sine[n] = static_cast<float>(std::sin(0.1 * static_cast<double>(n)));
-    rms.push(sine.data(), sine.size(), rate);
-    CHECK_NEAR(rms.levelDb(), -3.01, 0.05);
-    // With no samples, it falls as silence would: one time constant, -4.34 dB.
-    RmsMeter silent = rms;
-    std::vector<float> zeros(static_cast<size_t>(RmsMeter::kWindowSeconds * rate));
-    silent.push(zeros.data(), zeros.size(), rate);
-    rms.fall(RmsMeter::kWindowSeconds);
-    CHECK_NEAR(rms.levelDb(), silent.levelDb(), 1e-3);
-    CHECK_NEAR(rms.levelDb(), -3.01 - 4.34, 0.05);
-    rms.fall(-1.0);
-    CHECK_NEAR(rms.levelDb(), silent.levelDb(), 1e-3);
-    CHECK(rms.moving());
-    rms.fall(10.0);
-    CHECK(rms.levelDb() == RmsMeter::kFloorDb && !rms.moving());
-}
-
-TEST(svgs_parse_and_draw_and_every_asset_is_found) {
-    const char* source =
-        "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='12' viewBox='0 0 24 12'>"
-        "<path d='M0 0 H24 V12 H0 Z M6 3 V9 H18 V3 Z' fill='#E8944A' fill-rule='evenodd'/>"
-        "<circle cx='12' cy='6' r='2' fill='none' stroke='#FFFFFF' stroke-width='1'/></svg>";
-    Svg svg(source);
-    CHECK(svg.valid() && svg.width() == 24.0f && svg.height() == 12.0f);
-    CHECK(!Svg("not an svg").valid());
-    NVGcontext* vg = test::createHeadlessCanvas();
-    nvgBeginFrame(vg, 100, 100, 1.0f);
-    svg.draw(vg, {0, 0, 48, 48});
-    const NVGcolor tint = nvgRGB(255, 0, 0);
-    svg.draw(vg, {0, 0, 48, 48}, &tint);
-    nvgEndFrame(vg);
-    nvgDeleteInternal(vg);
-
-    // A hole drawn the same way round as its outline: the evenodd rule
-    // cuts it, the nonzero rule fills it, and an island inside the hole is
-    // solid again.
-    for (const char* rule : {"evenodd", "nonzero"}) {
-        const std::string nested = std::string("<svg xmlns='http://www.w3.org/2000/svg' width='30' height='30'>"
-                                               "<path d='M0 0 H30 V30 H0 Z M5 5 H25 V25 H5 Z M10 10 H20 V20 H10 Z' "
-                                               "fill-rule='") + rule + "'/></svg>";
-        std::vector<std::vector<int>> fills;
-        NVGcontext* recorder = test::createFillRecorder(&fills);
-        nvgBeginFrame(recorder, 100, 100, 1.0f);
-        nvgBeginPath(recorder);
-        nvgRect(recorder, 0, 0, 10, 10);  // solid, NanoVG's default
-        nvgFill(recorder);
-        Svg(nested).draw(recorder, {0, 0, 30, 30});
-        nvgEndFrame(recorder);
-        nvgDeleteInternal(recorder);
-        CHECK(fills.size() == 2 && fills[0] == std::vector<int>{1});
-        if (fills.size() != 2 || fills[1].size() != 3) continue;
-        fills.erase(fills.begin());
-        if (std::string(rule) == "evenodd") CHECK(fills[0][0] == 1 && fills[0][1] == -1 && fills[0][2] == 1);
-        else CHECK(fills[0][0] == fills[0][1] && fills[0][1] == fills[0][2]);
-    }
-    CHECK(!assets::find("no-such-asset.png"));
-    for (size_t i = 0; i < assets::count(); ++i) {
-        const assets::Asset a = assets::at(i);
-        CHECK(assets::find(a.name).data == a.data && a.size > 0);
-        if (assets::hasExtension(a.name, ".svg"))
-            CHECK_MSG(Svg(a.text()).valid(), "%.*s does not parse", static_cast<int>(a.name.size()), a.name.data());
-    }
-    std::printf("      %zu assets in this product\n", assets::count());
-}
+// --- what the editor draws ------------------------------------------------------
 
 TEST(dropped_uri_lists_become_paths_and_dialog_commands_are_built) {
     const std::vector<std::string> paths =
@@ -2050,8 +1739,6 @@ TEST(the_layout_is_inside_the_panel_and_controls_do_not_overlap) {
             CHECK_MSG(test::info().presets, "control %d is a preset bar, and presets are off", i);
         } else if (a.widget == Widget::Keyboard) {
             CHECK_MSG(test::info().takesNotes(), "control %d is a keyboard, and the product takes no notes", i);
-        } else if (a.widget == Widget::Tabs || a.widget == Widget::Button || (a.widget == Widget::List && a.param == kNoParam)) {
-            CHECK_MSG(a.widget != Widget::List || a.source, "list %d has nothing to list", i);
         } else {
             int bound = 0;
             for (int k = 0; k < Control::kSlots; ++k) {
@@ -2067,8 +1754,6 @@ TEST(the_layout_is_inside_the_panel_and_controls_do_not_overlap) {
                   "control %d lies outside the %gx%g panel", i, p.editor->width(), p.editor->height());
         for (int j = i + 1; j < ui.count(); ++j) {
             const Control& b = ui.control(j);
-            // Pages of one tab bar take turns in the same place.
-            if (a.tabs >= 0 && a.tabs == b.tabs && a.page != b.page) continue;
             CHECK_MSG(!a.bounds.overlaps(b.bounds), "controls %d and %d overlap: a click could reach the wrong one", i, j);
         }
     }
@@ -2245,58 +1930,6 @@ TEST(the_last_meter_frame_repaints_before_the_editor_idles) {
     nvgBeginFrame(vg, 100, 100, 1.0f);
     editor.render(vg);
     nvgEndFrame(vg);
-    editor.idle(0.05);
-    CHECK(!editor.needsRepaint());
-    editor.detach();
-    nvgDeleteInternal(vg);
-}
-
-TEST(rms_meters_fall_and_repaint_when_the_host_stops) {
-    if constexpr (!product::Processor::kAudioFeed) {
-        std::printf("      (no audio feed in this product)\n");
-        return;
-    }
-    struct FeedHost : MockHost {
-        size_t pending = 0;
-        size_t readAudio(FeedFrame* out, size_t max) override {
-            const size_t n = std::min(pending, max);
-            for (size_t k = 0; k < n; ++k) out[k] = {{0.5f, 0.5f}, {0.5f, 0.5f}};
-            pending -= n;
-            return n;
-        }
-    };
-    struct RmsEditor : EditorBase {
-        explicit RmsEditor(EditorHost& host) : EditorBase(host, Theme{}, 100, 100) {}
-        void paint(NVGcontext*) override {}
-        void onAudio(size_t) override {}  // only the meters ask to repaint
-        float level() const { return outputRms()[0].levelDb(); }
-    };
-    FeedHost host;
-    RmsEditor editor(host);
-    NVGcontext* vg = test::createHeadlessCanvas();
-    CHECK(editor.attach(vg));
-    auto draw = [&] {
-        nvgBeginFrame(vg, 100, 100, 1.0f);
-        editor.render(vg);
-        nvgEndFrame(vg);
-    };
-    host.pending = static_cast<size_t>(10 * host.sampleRate());
-    editor.idle(0.016);
-    CHECK_NEAR(editor.level(), -6.02, 0.05);  // 0.5 held: settled
-    draw();
-    editor.idle(0.1);  // a gap between blocks: nothing falls yet
-    CHECK_NEAR(editor.level(), -6.02, 0.05);
-    CHECK(!editor.needsRepaint());
-    editor.idle(0.2);
-    CHECK(editor.level() < -6.5);
-    int ticks = 0;
-    for (; ticks < 200 && editor.level() > RmsMeter::kFloorDb; ++ticks) {
-        CHECK(editor.needsRepaint());  // including the tick that reaches the floor
-        draw();
-        editor.idle(0.05);
-    }
-    CHECK(ticks < 200 && editor.needsRepaint());
-    draw();
     editor.idle(0.05);
     CHECK(!editor.needsRepaint());
     editor.detach();

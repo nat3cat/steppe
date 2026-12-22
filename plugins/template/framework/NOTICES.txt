@@ -25,9 +25,8 @@ Contents
   8. gulrak/filesystem (MIT)
   9. IBM Plex fonts (SIL OFL 1.1)
  10. Inter fonts (SIL OFL 1.1)
- 11. nanosvg (zlib)
- 12. dr_wav and dr_flac (MIT-0)
- 13. Fraunces fonts (SIL OFL 1.1)
+ 11. dr_wav and dr_flac (MIT-0)
+ 12. Fraunces fonts (SIL OFL 1.1)
 
 ==============================================================================
 0. Supple Audio plugin framework
@@ -693,35 +692,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ==============================================================================
-11. nanosvg
-==============================================================================
-License:  zlib
-Upstream: https://github.com/memononen/nanosvg
-
-The editor's SVG pictures, parsed into paths that NanoVG draws. Pinned at
-commit 239e102ec2c691f2902e20ace2ed36ee4a35cfe6.
-
-------------------------------------------------------------------------------
-Copyright (c) 2013-14 Mikko Mononen memon@inside.org
-
-This software is provided 'as-is', without any express or implied
-warranty.  In no event will the authors be held liable for any damages
-arising from the use of this software.
-
-Permission is granted to anyone to use this software for any purpose,
-including commercial applications, and to alter it and redistribute it
-freely, subject to the following restrictions:
-
-1. The origin of this software must not be misrepresented; you must not
-claim that you wrote the original software. If you use this software
-in a product, an acknowledgment in the product documentation would be
-appreciated but is not required.
-2. Altered source versions must be plainly marked as such, and must not be
-misrepresented as being the original software.
-3. This notice may not be removed or altered from any source distribution.
-
-==============================================================================
-12. dr_wav and dr_flac
+11. dr_wav and dr_flac
 ==============================================================================
 License:  MIT No Attribution (each is offered as public domain or MIT-0; this
           project uses them under MIT-0)
@@ -749,7 +720,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-13. Fraunces fonts
+12. Fraunces fonts
 ==============================================================================
 Fraunces — font software bundled with this plugin
 =================================================

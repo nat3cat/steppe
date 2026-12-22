@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 //
 // Which voice plays which note: allocation and stealing, the sustain pedal,
-// mono and legato modes with portamento, pitch bend, and MPE. The sound of a
+// mono and legato modes with portamento, and pitch bend. The sound of a
 // voice stays the product's -- its oscillators and envelopes live in the
 // product's own array, indexed the same way -- and this decides when each
 // starts, releases and stops, and keeps CLAP's note-end bookkeeping exact:
@@ -48,10 +48,6 @@ class Voices {
     static constexpr int kHeldKeys = 16;  // mono's memory of keys held under the sounding one
 
     enum class Mode { Poly, Mono, Legato };
-    // MPE (MIDI Polyphonic Expression): one zone, its master channel 1
-    // (Lower) or 16 (Upper), every other channel a member carrying one
-    // note's bend, pressure and timbre (CC 74).
-    enum class Mpe { Off, Lower, Upper };
 
     struct Voice {
         bool active = false;  // sounding, from voiceStart until it ends
@@ -60,7 +56,6 @@ class Voices {
         NoteEvent note{};     // the note it plays, as it arrived
         double velocity = 0.0;
         double key = 60.0;    // glided toward note.key
-        double pressure = 0.0, timbre = 0.0;  // MPE, 0..1
         uint64_t age = 0;
         // A glide's pitch is worked out from where it started, never summed
         // step by step, so it is the same in any blocks.
@@ -90,13 +85,8 @@ class Voices {
         glideMs_ = std::max(0.0, ms);
         glideSamples_ = static_cast<int>(std::lround(glideMs_ * 0.001 * sampleRate_));
     }
-    // Semitones at full pitch bend: every channel, or MPE's master channel.
+    // Semitones at full pitch bend.
     void setBendRange(double semitones) { bendRange_ = semitones; }
-    // MPE members' bend range is their own, 48 by the specification's default.
-    void setMpe(Mpe zone, double memberBendRange = 48.0) {
-        mpe_ = zone;
-        memberRange_ = memberBendRange;
-    }
     // Voices the current mode can use (CLAP voice-info).
     int voiceCount() const { return mode_ == Mode::Poly ? count_ : 1; }
     // Plays voices 0..n-1 only, n from 1 to N (N until this is called).
@@ -113,7 +103,6 @@ class Voices {
     const Voice& operator[](int v) const { return voices_[v]; }
     // The voice's pitch now, in semitones: the key, glided, and bent.
     double pitch(int v) const { return voices_[v].key + bend(voices_[v].note.channel); }
-    bool sustainPedal() const { return pedal_; }
 
     // Ends every note: stops each voice, then reports it over.
     template <class H>
@@ -140,14 +129,11 @@ class Voices {
         }
     }
 
-    // Sustain and CC120/123 are omni: they affect voices on all channels.
-    // MPE accepts sustain from the master only, then applies it to the whole
-    // zone. Outside MPE, sustain from any channel controls that same pedal.
+    // Sustain and CC120/123 are omni: any channel's affects every voice.
     template <class H>
     void midi(const MidiMessage& m, H& h) {
-        const int channel = m.channel();
-        if (m.isPitchBend()) bend_[channel] = m.pitchBend();
-        if (m.isController() && m.controller() == 64 && (mpe_ == Mpe::Off || channel == master())) {
+        if (m.isPitchBend()) bend_[m.channel()] = m.pitchBend();
+        if (m.isController() && m.controller() == 64) {
             const bool down = m.value() >= 64;
             if (pedal_ && !down) {
                 pedal_ = false;
@@ -163,13 +149,6 @@ class Voices {
                 if (!voices_[v].active) continue;
                 if (m.controller() == 120) stop(v, h);
                 else if (voices_[v].held) release(v, h);
-            }
-        }
-        if (mpe_ != Mpe::Off && channel != master()) {
-            for (Voice& v : voices_) {
-                if (!v.active || v.note.channel != channel) continue;
-                if (m.isChannelPressure()) v.pressure = m.pressure();
-                if (m.isController() && m.controller() == 74) v.timbre = m.value() / 127.0;
             }
         }
     }
@@ -215,13 +194,7 @@ class Voices {
     }
 
   private:
-    int master() const { return mpe_ == Mpe::Upper ? 15 : 0; }
-    double bend(int channel) const {
-        channel &= 15;
-        if (mpe_ == Mpe::Off) return bendRange_ * bend_[channel];
-        if (channel == master()) return bendRange_ * bend_[channel];
-        return memberRange_ * bend_[channel] + bendRange_ * bend_[master()];
-    }
+    double bend(int channel) const { return bendRange_ * bend_[channel & 15]; }
     // Mono's held keys, dropped; those not sounding are over now, and the
     // sounding one will be when its voice is.
     template <class H>
@@ -257,7 +230,6 @@ class Voices {
         v.active = v.held = true;
         v.pedal = false;
         v.age = ++clock_;
-        if (mpe_ != Mpe::Off) v.pressure = v.timbre = 0.0;
         glideTo(v, from);
         lastKey_ = e.key;
     }
@@ -373,10 +345,9 @@ class Voices {
     int stack_ = 0;
     int count_ = N;
     Mode mode_ = Mode::Poly;
-    Mpe mpe_ = Mpe::Off;
     double sampleRate_ = 48000.0, glideMs_ = 0.0;
     int glideSamples_ = 0;
-    double bendRange_ = 2.0, memberRange_ = 48.0;
+    double bendRange_ = 2.0;
     double bend_[16] = {};
     bool pedal_ = false;
     double lastKey_ = -1.0;

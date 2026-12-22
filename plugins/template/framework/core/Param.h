@@ -19,14 +19,7 @@
 //               automation lane and generic slider move the way the editor's
 //               knob does: a frequency lane drawn in Hz spends 99% of its
 //               height above 200 Hz.
-//   normalized  0..1, what a knob or slider displays. Linear in host space,
-//               except for a parameter marked plainHostValue() (below).
-//
-// plainHostValue() keeps a tapered parameter's host value in plain units: the
-// knob still follows the taper, but hosts store and automate Hz, not the
-// position. It exists for products that moved onto this framework with
-// sessions and automation already saved that way; a new parameter should not
-// use it.
+//   normalized  0..1, what a knob or slider displays. Linear in host space.
 //
 // Host text is ASCII (hosts draw it in their own fonts); the editor may
 // prettify it, e.g. with a true minus sign, a degree sign or an infinity.
@@ -39,7 +32,6 @@
 //   .offAtMinimum()   its minimum means off: "-inf dB" for a level, "Off"
 //                     otherwise. ParamValues::gain() is exactly 0 there.
 //   .smoothed(ms)     the framework glides it, per sample, for Block::smoothed.
-//   .formatted(f, p)  its own text, both ways, for what no Unit describes.
 #pragma once
 
 #include <cmath>
@@ -87,7 +79,6 @@ inline constexpr uint32_t kModulatable = 1u << 1;  // accepts CLAP non-destructi
 inline constexpr uint32_t kHidden = 1u << 2;       // retired: still loads from old sessions
 inline constexpr uint32_t kBypass = 1u << 3;       // the framework's latency-compensated bypass
 inline constexpr uint32_t kRestart = 1u << 4;      // changing it while active asks the host to restart
-inline constexpr uint32_t kPlainHost = 1u << 5;    // tapered, but the host value is the plain value
 inline constexpr uint32_t kOutput = 1u << 6;       // read-only, reported by the processor, never saved
 inline constexpr uint32_t kOffAtMin = 1u << 7;     // the minimum means off: "-inf dB", "Off"
 inline constexpr uint32_t kPolyMod = 1u << 8;      // accepts CLAP modulation per note, too
@@ -102,15 +93,6 @@ struct ValueText {
     char unit[16];
 };
 
-struct ParamDef;
-// A parameter's own text, for what no Unit describes (see .formatted()).
-// The formatter writes ASCII from a plain value; the parser reads back what
-// it wrote, plus whatever a person would type, and returns false otherwise.
-// The framework clamps and rounds what the parser returns, and handles an
-// offAtMinimum() parameter's "off" itself before either is called.
-using Formatter = void (*)(const ParamDef& p, double plain, ValueText& out);
-using Parser = bool (*)(const ParamDef& p, const char* text, double& plain);
-
 struct ParamDef {
     uint32_t id = 0;
     const char* name = "";
@@ -121,24 +103,16 @@ struct ParamDef {
     double max = 1.0;
     double def = 0.0;
     double curve = 1.0;            // exponent for Taper::Power
-    int precision = -1;            // decimals; -1 picks them from unit and magnitude
     const char* group = "";        // CLAP module path, e.g. "Filter" or "Band 3/Dynamics"
-    const char* label = nullptr;   // short editor label; the name when absent
-    const char* suffix = nullptr;  // replaces the unit text for non-scaling units ("dBTP", "x")
     const char* const* labels = nullptr;  // Choice and Toggle display text
     int labelCount = 0;
     uint32_t flags = pflag::kAutomatable;
     double smoothing = 0.0;          // ms the framework glides it over; 0 when it does not
-    Formatter formatter = nullptr;   // custom text, with parser; null for the unit's
-    Parser parser = nullptr;
     const char* description = nullptr;  // a sentence of help: the editor's tooltip
 
     // Modifiers. Each returns an adjusted copy, so a table reads as one
     // expression per parameter: frequency(...).in("Filter").modulatable().
     constexpr ParamDef in(const char* path) const { ParamDef p = *this; p.group = path; return p; }
-    constexpr ParamDef shortLabel(const char* text) const { ParamDef p = *this; p.label = text; return p; }
-    constexpr ParamDef decimals(int digits) const { ParamDef p = *this; p.precision = digits; return p; }
-    constexpr ParamDef unitText(const char* text) const { ParamDef p = *this; p.suffix = text; return p; }
     // What it does, in a sentence: the editor shows it as the control's
     // tooltip. Hosts have nowhere to show it.
     constexpr ParamDef help(const char* text) const { ParamDef p = *this; p.description = text; return p; }
@@ -149,8 +123,6 @@ struct ParamDef {
     constexpr ParamDef polyModulatable() const { return with(pflag::kModulatable | pflag::kPolyMod); }
     constexpr ParamDef bypass() const { return with(pflag::kBypass); }
     constexpr ParamDef restartOnChange() const { return with(pflag::kRestart); }
-    // See the top of this file: only for sessions saved before the move.
-    constexpr ParamDef plainHostValue() const { return with(pflag::kPlainHost); }
     // A continuous parameter's host value is its 0..1 position along the
     // taper even when the taper is linear: every continuous parameter then
     // reaches hosts the same way, as hosts that keep normalized values
@@ -169,25 +141,18 @@ struct ParamDef {
     // constant of `ms` (in log space for a log taper), per sample, and the
     // processor reads it from Block::smoothed(id). It settles exactly.
     constexpr ParamDef smoothed(double ms) const { ParamDef p = *this; p.smoothing = ms; return p; }
-    constexpr ParamDef formatted(Formatter format, Parser parse) const {
-        ParamDef p = *this;
-        p.formatter = format;
-        p.parser = parse;
-        return p;
-    }
 
     constexpr bool is(uint32_t flag) const { return (flags & flag) != 0; }
     constexpr bool stepped() const { return kind != ParamKind::Continuous; }
     constexpr bool tapered() const { return kind == ParamKind::Continuous && taper != Taper::Linear; }
     // The host value is the taper position (0..1) rather than the plain value.
     constexpr bool hostTapered() const {
-        return kind == ParamKind::Continuous && !is(pflag::kPlainHost) &&
+        return kind == ParamKind::Continuous &&
                (taper != Taper::Linear || is(pflag::kNormalHost));
     }
     constexpr bool bipolar() const { return min < 0.0 && max > 0.0; }
     constexpr double hostMin() const { return hostTapered() ? 0.0 : min; }
     constexpr double hostMax() const { return hostTapered() ? 1.0 : max; }
-    constexpr const char* displayLabel() const { return label ? label : name; }
     constexpr bool isOutput() const { return is(pflag::kOutput); }
     // Off, for a parameter marked offAtMinimum(): exactly its minimum.
     constexpr bool off(double plain) const { return is(pflag::kOffAtMin) && plain <= min; }
@@ -233,43 +198,8 @@ void formatValue(const ParamDef& p, double host, char* out, size_t size);
 // this parameter does not use. Clamps to the range. "-inf" is accepted only
 // by a level marked offAtMinimum(), and means its minimum.
 bool parseValue(const ParamDef& p, const char* text, double& host);
-// A MIDI key's name, as midiNote() parameters show it: 60 is "C4".
+// A MIDI key's name, as a Unit::Note parameter shows it: 60 is "C4".
 void keyName(int key, char* out, size_t size);
-
-// --- tempo --------------------------------------------------------------------
-
-// Every straight, triplet and dotted note from 1/64 to a whole note, then two
-// and four bars, shortest first: the options of a noteValue() parameter.
-inline constexpr const char* kNoteValueLabels[] = {
-    "1/64T", "1/64", "1/32T", "1/64.", "1/32", "1/16T", "1/32.", "1/16", "1/8T", "1/16.", "1/8", "1/4T",
-    "1/8.",  "1/4",  "1/2T",  "1/4.",  "1/2",  "1/1T",  "1/2.",  "1/1",  "1/1.", "2/1",   "4/1"};
-// Their lengths in quarter notes (beats), in the same order.
-inline constexpr double kNoteValueBeats[] = {
-    1.0 / 24.0, 1.0 / 16.0, 1.0 / 12.0, 3.0 / 32.0, 1.0 / 8.0, 1.0 / 6.0, 3.0 / 16.0, 1.0 / 4.0,
-    1.0 / 3.0,  3.0 / 8.0,  1.0 / 2.0,  2.0 / 3.0,  3.0 / 4.0, 1.0,       4.0 / 3.0,  3.0 / 2.0,
-    2.0,        8.0 / 3.0,  3.0,        4.0,        6.0,       8.0,       16.0};
-static_assert(std::size(kNoteValueLabels) == std::size(kNoteValueBeats));
-
-constexpr double noteValueBeats(int index) {
-    return kNoteValueBeats[index < 0 ? 0 : index >= static_cast<int>(std::size(kNoteValueBeats))
-                                               ? static_cast<int>(std::size(kNoteValueBeats)) - 1
-                                               : index];
-}
-
-namespace detail {
-constexpr bool sameLabel(const char* a, const char* b) {
-    while (*a && *a == *b) {
-        ++a;
-        ++b;
-    }
-    return *a == *b;
-}
-constexpr int noteValueIndex(const char* label) {
-    for (int i = 0; i < static_cast<int>(std::size(kNoteValueLabels)); ++i)
-        if (sameLabel(label, kNoteValueLabels[i])) return i;
-    return -1;  // the table's range check reports it
-}
-}  // namespace detail
 
 // --- factories ----------------------------------------------------------------
 
@@ -358,11 +288,6 @@ constexpr ParamDef samples(uint32_t id, const char* name, int min, int max, int 
     return integer(id, name, min, max, def, Unit::Samples);
 }
 
-// A MIDI note number, shown by name ("C4" is 60).
-constexpr ParamDef midiNote(uint32_t id, const char* name, int def = 60, int min = 0, int max = 127) {
-    return integer(id, name, min, max, def, Unit::Note);
-}
-
 template <size_t N>
 constexpr ParamDef choice(uint32_t id, const char* name, const char* const (&labels)[N], int def) {
     static_assert(N >= 2, "a choice needs at least two options");
@@ -381,15 +306,5 @@ constexpr ParamDef toggle(uint32_t id, const char* name, bool def,
     p.labelCount = 2;
     return p;
 }
-
-// A tempo-synced length, one of kNoteValueLabels, the default given by its
-// label: noteValue(kTime, "Time", "1/8."). ParamValues::beats() reads it.
-constexpr ParamDef noteValue(uint32_t id, const char* name, const char* def) {
-    return choice(id, name, kNoteValueLabels, detail::noteValueIndex(def));
-}
-
-// A noteValue() parameter's plain value for a label, for presets:
-// {kTime, noteValueOf("1/4")}. -1 (rejected by the preset checks) if none.
-constexpr double noteValueOf(const char* label) { return detail::noteValueIndex(label); }
 
 }  // namespace supple

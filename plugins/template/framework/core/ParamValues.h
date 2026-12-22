@@ -68,11 +68,6 @@ class ParamValues {
     }
     // At the minimum of a parameter marked offAtMinimum().
     bool off(uint32_t id) const { return table_->at(slot(id)).off(plain_[slot(id)]); }
-    // A noteValue() parameter's length in quarter notes.
-    double beats(uint32_t id) const {
-        assert(table_->at(slot(id)).labels == kNoteValueLabels && "beats() reads a noteValue() parameter");
-        return noteValueBeats(choice(id));
-    }
     // The plain value a per-note modulation amount (NoteModulation, host
     // units) makes of this parameter's current value, clamped to its range.
     double modulated(uint32_t id, double amount) const {

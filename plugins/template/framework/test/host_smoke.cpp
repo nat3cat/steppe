@@ -4,7 +4,7 @@
 // A minimal host that loads the built CLAP from disk and drives it the way a
 // DAW would: factory, create, ports, parameters, processing, the latency
 // protocol, state into a fresh instance, teardown. Product-independent: what
-// it needs to know arrives as compile definitions from product.cmake.
+// it needs to know arrives as compile definitions.
 //
 // The CLAP binary is what clap-wrapper turns into the VST3 and AU, so this
 // exercises the code all three formats share -- not the wrappers themselves,
@@ -169,7 +169,7 @@ void setParamEvent(clap_id id, double value) {
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash keeps every line before it
     if (argc < 2) {
-        std::fprintf(stderr, "usage: host-smoke <Product.clap or its binary> [--layout 2|1|5.1|7.1|7.1.4|ambi1..3|N|none]\n");
+        std::fprintf(stderr, "usage: host-smoke <Product.clap or its binary> [--channels N]   (0: no audio)\n");
         return 2;
     }
 
@@ -188,19 +188,13 @@ int main(int argc, char** argv) {
         path = bundle + "/Contents/MacOS/" + name;
     }
 
-    // Select the requested layout before activation; the host buffers alone
-    // must not be what changes width.
-    const char* layoutName = "2";
+    // The width is chosen before activation; the host buffers alone must not be
+    // what changes it.
+    uint32_t channels = 2;
     for (int i = 2; i + 1 < argc; ++i)
-        if (!std::strcmp(argv[i], "--layout") || !std::strcmp(argv[i], "--channels")) layoutName = argv[i + 1];
-    host_contract::LayoutSpec layout;
-    if (!host_contract::parseLayout(layoutName, layout)) {
-        std::fprintf(stderr, "host-smoke: '%s' is not a layout\n", layoutName);
-        return 2;
-    }
-    const uint32_t channels = layout.channels;
+        if (!std::strcmp(argv[i], "--channels")) channels = static_cast<uint32_t>(std::strtoul(argv[i + 1], nullptr, 10));
 
-    std::printf("clap host smoke test (layout %s, %u channels)\n", layoutName, channels);
+    std::printf("clap host smoke test (%u channels)\n", channels);
 
     LibHandle lib = libOpen(path.c_str());
     if (!lib) {
@@ -242,7 +236,7 @@ int main(int argc, char** argv) {
 
     check(plug->init(plug), "plugin init");
 
-    check(host_contract::selectLayout(plug, channels), "negotiate channel layout before activation");
+    check(host_contract::selectChannels(plug, channels), "the main bus takes the width asked for");
 
     auto* params = (const clap_plugin_params_t*)plug->get_extension(plug, CLAP_EXT_PARAMS);
     auto* ports = (const clap_plugin_audio_ports_t*)plug->get_extension(plug,
@@ -277,7 +271,7 @@ int main(int argc, char** argv) {
     check(namesOk, "every parameter reports info and a name");
     check(textOk, "every parameter formats its default value");
 
-    host_contract::ports(plug, layout, check);
+    host_contract::ports(plug, channels, check);
     host_contract::parameterText(plug, check);
     host_contract::processing(fac, desc->id, HOST_SMOKE_PLAIN_PARAM, channels,
                               48000.0, isEffect, takesNotes, check, HOST_SMOKE_TRANSPARENT != 0);
@@ -558,7 +552,7 @@ int main(int argc, char** argv) {
 
         const clap_plugin_t* fresh = fac->create_plugin(fac, &host, desc->id);
         fresh->init(fresh);
-        host_contract::selectLayout(fresh, channels);
+        host_contract::selectChannels(fresh, channels);
         auto* freshState = (const clap_plugin_state_t*)fresh->get_extension(fresh, CLAP_EXT_STATE);
         wanted.pos = 0;
         clap_istream_t iw2{&wanted, memRead};

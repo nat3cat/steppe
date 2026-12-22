@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// The preset library, for a product with PRODUCT_PRESETS ON: factory presets
-// (core/Preset.h), the user's own in a per-platform folder, which one is
+// The preset library, for a plugin that has presets: factory presets
+// (core/Definition.h), the user's own in a per-platform folder, which one is
 // loaded and whether it has been changed since, A/B comparison, and the whole
 // state as text for the clipboard. Main thread only; the editor's preset bar
 // drives it, and CLAP's preset-load extension and discovery factory read it.

@@ -22,10 +22,6 @@ int canvasLoad(void);
 void canvasViewport(int width, int height);
 void canvasClear(NVGcontext* ctx, float r, float g, float b);
 
-/* Offline preview only: the framebuffer size and contents. GL only. */
-void canvasViewportSize(int* width, int* height);
-void canvasReadPixels(int width, int height, unsigned char* rgb);
-
 /* Drawing without a visible window. The platform context must be current
  * under GL; Metal creates its own headless device and layer. A target owns
  * its NanoVG context, colour and stencil storage. All calls, including

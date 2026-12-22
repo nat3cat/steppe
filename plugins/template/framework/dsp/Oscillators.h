@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// Sources: a seeded random generator, noise, band-limited oscillators
-// (polyBLEP and mip-mapped wavetables) and LFOs.
+// Sources: a seeded random generator, noise, and band-limited oscillators.
 //
 // Phase is a fraction of a cycle, [0, 1). Everything here is deterministic:
 // the same seed, settings and calls give the same samples on every platform,
@@ -11,12 +10,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <complex>
 #include <cstdint>
-#include <vector>
 
 #include "dsp/Math.h"
-#include "core/Fft.h"
 
 namespace supple::dsp {
 
@@ -136,7 +132,7 @@ inline double polyBlamp(double t, double dt) {
 
 // The classic shapes, with their discontinuities smoothed by polyBLEP: far
 // less aliasing than the naive shapes for the cost of a few operations. Up
-// to about a quarter of the sample rate; beyond that, use a Wavetable.
+// to about a quarter of the sample rate.
 class Oscillator {
   public:
     enum class Shape { Sine, Saw, Square, Triangle };
@@ -179,153 +175,6 @@ class Oscillator {
     Phasor phasor_;
     Shape shape_ = Shape::Saw;
     double width_ = 0.5;
-};
-
-// One cycle of any shape, played at any pitch without aliasing: a table per
-// octave, each holding only the harmonics that stay below Nyquist for the
-// notes it plays. Built once (it allocates and runs FFTs: prepare() or a
-// worker thread), then shared by every voice, each with its own Phasor.
-class Wavetable {
-  public:
-    static constexpr int kSize = 2048;                // samples in each table's cycle
-    static constexpr int kLevels = 11;                // 1024 harmonics down to 1
-
-    // From one cycle of `length` samples (any length).
-    void build(const double* cycle, int length, double sampleRate) {
-        std::vector<std::complex<double>> harmonics(kSize / 2 + 1);
-        length = std::max(1, length);
-        const int count = std::min(kSize / 2, length / 2);
-        for (int h = 1; h <= count; ++h) {
-            std::complex<double> sum = 0.0;
-            for (int n = 0; n < length; ++n) sum += cycle[n] * std::polar(1.0, -2.0 * kPi * h * n / length);
-            harmonics[static_cast<size_t>(h)] = sum * (2.0 / length);
-        }
-        fromHarmonics(harmonics, sampleRate);
-    }
-    // From harmonic amplitudes, sines in phase: amplitudes[0] is the
-    // fundamental.
-    void buildAdditive(const double* amplitudes, int count, double sampleRate) {
-        std::vector<std::complex<double>> harmonics(kSize / 2 + 1);
-        for (int h = 1; h <= std::min(count, kSize / 2); ++h)
-            harmonics[static_cast<size_t>(h)] = std::complex<double>(0.0, -amplitudes[h - 1]);
-        fromHarmonics(harmonics, sampleRate);
-    }
-    bool empty() const { return tables_.empty(); }
-
-    // The sample at `phase` for a note at `hz`.
-    double sample(double phase, double hz) const {
-        if (tables_.empty()) return 0.0;
-        const double* table = tables_.data() + static_cast<size_t>(level(hz)) * (kSize + 1);
-        const double x = phase * kSize;
-        const int i = static_cast<int>(x);
-        const double f = x - i;
-        return table[i] + f * (table[i + 1] - table[i]);
-    }
-    double tick(Phasor& p, double hz) const { return sample(p.tick(), hz); }
-
-  private:
-    // The table with the most harmonics none of which pass Nyquist at hz.
-    int level(double hz) const {
-        const double highest = nyquist_ / std::max(hz, 1e-9);  // harmonics that fit
-        int l = 0;
-        while (l < kLevels - 1 && (kSize / 2 >> l) > highest) ++l;
-        return l;
-    }
-
-    void fromHarmonics(const std::vector<std::complex<double>>& harmonics, double sampleRate) {
-        nyquist_ = 0.5 * sampleRate;
-        tables_.assign(static_cast<size_t>(kLevels) * (kSize + 1), 0.0);
-        Fft fft(kSize);
-        std::vector<std::complex<double>> x(kSize);
-        for (int l = 0; l < kLevels; ++l) {
-            const int top = kSize / 2 >> l;
-            std::fill(x.begin(), x.end(), std::complex<double>{});
-            for (int h = 1; h <= top && h < kSize / 2; ++h) {
-                x[static_cast<size_t>(h)] = harmonics[static_cast<size_t>(h)] * 0.5;
-                x[static_cast<size_t>(kSize - h)] = std::conj(harmonics[static_cast<size_t>(h)]) * 0.5;
-            }
-            // The inverse, unscaled: a cycle with these harmonics.
-            for (auto& v : x) v = std::conj(v);
-            fft.forward(x.data());
-            double* table = tables_.data() + static_cast<size_t>(l) * (kSize + 1);
-            for (int n = 0; n < kSize; ++n) table[n] = x[static_cast<size_t>(n)].real();
-            table[kSize] = table[0];  // so interpolation never wraps
-        }
-    }
-
-    std::vector<double> tables_;
-    double nyquist_ = 24000.0;
-};
-
-// A low-frequency oscillator, bipolar ([-1, 1]), free-running or locked to
-// the host's song position.
-class Lfo {
-  public:
-    enum class Shape { Sine, Triangle, SawUp, SawDown, Square, SampleAndHold, SmoothRandom };
-
-    explicit Lfo(uint64_t seed = 7) : random_(seed) { pick(); }
-    void setShape(Shape s) { shape_ = s; }
-    void setRate(double hz, double sampleRate) { phasor_.setFrequency(hz, sampleRate); }
-    // Restarts the cycle (and the random shapes' sequence) at `phase`.
-    void reset(double phase = 0.0, uint64_t seed = 7) {
-        phasor_.phase = phase - std::floor(phase);
-        random_.reseed(seed);
-        pick();
-    }
-    // Locks the phase to the transport: one cycle every `beatsPerCycle`
-    // quarter notes, from the song's start. Call it at the start of a block
-    // while the host is playing, with Block::transport's beats.
-    void syncTo(double songBeats, double beatsPerCycle, double offset = 0.0) {
-        const double p = songBeats / std::max(beatsPerCycle, 1e-9) + offset;
-        const double phase = p - std::floor(p);
-        // A new cycle has begun: the random shapes take their next value.
-        if (phase < phasor_.phase - 0.5) advanceRandom();
-        phasor_.phase = phase;
-    }
-    double phase() const { return phasor_.phase; }
-
-    double tick() {
-        const double previous = phasor_.phase;
-        const double t = phasor_.tick();
-        const double held = current_;
-        const double from = previous_;
-        if (phasor_.phase < previous) advanceRandom();  // wrapped
-        switch (shape_) {
-            case Shape::Sine: return std::sin(2.0 * kPi * t);
-            case Shape::Triangle: return triangle(t);
-            case Shape::SawUp: return 2.0 * t - 1.0;
-            case Shape::SawDown: return 1.0 - 2.0 * t;
-            case Shape::Square: return t < 0.5 ? 1.0 : -1.0;
-            case Shape::SampleAndHold: return held;
-            case Shape::SmoothRandom: {
-                // Cosine-eased from the last value to the next over a cycle.
-                const double ease = 0.5 - 0.5 * std::cos(kPi * t);
-                return from + (held - from) * ease;
-            }
-        }
-        return 0.0;
-    }
-
-  private:
-    // From 0 up to 1 at a quarter, down to -1 at three quarters: in phase
-    // with the sine.
-    static double triangle(double t) {
-        const double u = t + 0.25;
-        return 1.0 - 4.0 * std::fabs(u - std::floor(u) - 0.5);
-    }
-    void advanceRandom() {
-        previous_ = current_;
-        current_ = random_.bipolar();
-    }
-    void pick() {
-        previous_ = 0.0;
-        current_ = random_.bipolar();
-    }
-
-    Phasor phasor_;
-    Shape shape_ = Shape::Sine;
-    Random random_;
-    double previous_ = 0.0, current_ = 0.0;
 };
 
 }  // namespace supple::dsp

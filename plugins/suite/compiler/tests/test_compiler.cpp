@@ -19,6 +19,7 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -31,6 +32,7 @@
 #include <thread>
 #include <vector>
 
+#include "dsp/Math.h"
 #include "runner.h"
 #include "supple/script_module.h"
 
@@ -2500,19 +2502,38 @@ TEST_CASE("module banks and gate helpers run in real-time native and generated h
     }
 }
 
-#include "dsp/Interpolation.h"
+// A delay line in the plainest form, whose clear() zeroes the whole ring.
+struct PlainDelay {
+    explicit PlainDelay(int longest) {
+        std::size_t size = 4;
+        while (size < static_cast<std::size_t>(longest) + 4) size <<= 1;
+        ring.assign(size, 0.0);
+    }
+    double at(std::size_t back) const { return ring[(newest - back) % ring.size()]; }
+    double capacity() const { return static_cast<double>(ring.size() - 4); }
+    void push(double x) { ring[++newest % ring.size()] = x; }
+    void clear() { std::fill(ring.begin(), ring.end(), 0.0); }
+    double read(double delay) const {
+        delay = std::clamp(delay, 0.0, capacity());
+        const auto whole = static_cast<std::size_t>(delay);
+        // Before the newest sample there is none yet: it stands for its neighbour.
+        const double newer = whole == 0 ? at(0) : at(whole - 1);
+        return dsp::hermite(newer, at(whole), at(whole + 1), at(whole + 2),
+                            delay - std::floor(delay));
+    }
+    std::vector<double> ring;
+    std::size_t newest = std::size_t{1} << 32;  // never wraps below zero
+};
 
-// The runtime's DelayLine is the framework's FractionalDelay ring for ring,
-// and its clear() is O(1): it reads what it held before as zero instead of
-// zeroing the ring. Every read, around the edge of what was pushed since,
-// must equal the framework's line whose ring clear() zeroed, to the bit.
-TEST_CASE("a cleared DelayLine reads exactly as the framework's zeroed line") {
+// DelayLine's clear() is O(1): it reads what it held before as zero instead
+// of zeroing the ring. Every read, around the edge of what was pushed since,
+// must equal a line whose ring was zeroed, to the bit.
+TEST_CASE("a cleared DelayLine reads exactly as a zeroed one") {
     for (const int longest : {0, 5, 100, 1000}) {
         CAPTURE(longest);
         script::DelayLine line;
-        dsp::FractionalDelay reference;
+        PlainDelay reference(longest);
         line.prepare(longest);
-        reference.prepare(longest);
         std::uint32_t seed = 12345;
         auto next = [&] {
             seed = seed * 1664525u + 1013904223u;

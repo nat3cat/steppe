@@ -10,8 +10,8 @@
 //   void process(Block&);                                    // in-place audio
 //
 // and may shadow any of the defaults below: note() and the other note hooks
-// for a product with note input, latency and tail, telemetry, voices. The framework guarantees the
-// order: prepare, then update with values.initial() true (snap smoothers to
+// for a plugin that takes notes, latency and tail, telemetry, voices. The
+// framework guarantees the order: prepare, then update with values.initial() true (snap smoothers to
 // the restored session, no ramp from constructor defaults), then any number
 // of process/update calls, each update carrying only what changed. reset()
 // is likewise followed by an initial update.
@@ -35,16 +35,14 @@
 // Parameters marked smoothed(ms) arrive per sample in Block::smoothed(id),
 // glided by the framework; output parameters are reported with setOutput().
 //
-// Buses a product switches on in product.cmake arrive in the same Block: a
-// sidechain (PRODUCT_SIDECHAIN) to read, aux outputs (PRODUCT_AUX_OUTPUTS) to
-// write. Notes and MIDI (PRODUCT_NOTE_INPUT, and every instrument and note
-// effect) arrive through note(), midi(), noteExpression() and
-// noteModulation(), each at its exact sample between splits; notes and MIDI
-// go out (PRODUCT_NOTE_OUTPUT) through sendNote() and sendMidi().
+// The buses its Definition declares arrive in the same Block: a sidechain to
+// read, aux outputs to write. An instrument's and a note effect's notes and
+// MIDI arrive through note(), midi(), noteExpression() and noteModulation(),
+// each at its exact sample between splits; a note effect's go out through
+// sendNote() and sendMidi().
 //
-// What the host says about the session reaches the processor too: whether it
-// is rendering offline (kOfflineMode), the names of its keys (noteNames), and
-// microtuning (PRODUCT_TUNING, retuning()).
+// Whether the host is rendering offline reaches the processor too
+// (kOfflineMode), and a processor may name its keys (noteNames).
 #pragma once
 
 #include <cassert>
@@ -58,10 +56,8 @@
 
 #include "core/Definition.h"
 #include "core/Files.h"
-#include "core/Layout.h"
 #include "core/Notes.h"
 #include "core/ParamValues.h"
-#include "core/Tuning.h"
 #include "dsp/AudioFile.h"
 
 namespace supple {
@@ -70,7 +66,6 @@ struct ProcessSetup {
     double sampleRate = 48000.0;
     int maxBlockSize = 512;  // no Block is longer than this
     int channels = 2;        // main bus width, fixed until the next prepare; 0 for a note effect
-    Layout layout = Layout::Stereo;  // which channel is which speaker (core/Layout.h)
     // The host renders without real-time pressure (a bounce), for a processor
     // that declares kOfflineMode. It may change while active: block.offline
     // says what holds now.
@@ -98,8 +93,7 @@ struct Block {
     double* const* data = nullptr;  // data[channel][frame]
     int channels = 0;
     int frames = 0;
-    // True while an editor is open. Accumulate whatever captureTelemetry()
-    // reports only when this is set; nobody is looking otherwise.
+    // True while an editor is open: what only it shows is worth computing.
     bool metering = false;
     const Transport* transport = nullptr;  // null when the host sent none
     // Rendering offline, for a processor that declares kOfflineMode: spend
@@ -108,12 +102,12 @@ struct Block {
 
     double* channel(int c) const { return data[c]; }
 
-    // PRODUCT_SIDECHAIN: the sidechain input, sidechain[channel][frame],
-    // `channels` wide. Silence when the host connected nothing to it, which
+    // The sidechain input, where the plugin declares one:
+    // sidechain[channel][frame], `channels` wide. Silence when the host connected nothing to it, which
     // sidechainConnected says.
     const double* const* sidechain = nullptr;
     bool sidechainConnected = false;
-    // PRODUCT_AUX_OUTPUTS: extra output bus `bus` (in product.cmake's order),
+    // Extra output bus `bus`, in the Definition's order:
     // aux(bus)[channel][frame], `channels` wide and zero on entry. What is
     // written leaves with the main output's latency; bypass silences it.
     double* const* aux(int bus) const { return auxData[bus]; }
@@ -146,8 +140,7 @@ struct Block {
     }
 };
 
-// Seconds in a number of beats (quarter notes) at a tempo.
-inline double beatsToSeconds(double beats, double bpm) { return beats * 60.0 / bpm; }
+
 
 // Per-note modulation of a parameter marked polyModulatable(): `amount` is
 // an offset in host units for the notes `address` names, on top of the
@@ -160,8 +153,8 @@ struct NoteModulation {
 };
 
 // What the processor sends the host during one host block, in time order:
-// note ends (CLAP NOTE_END) for notes it was given, and with
-// PRODUCT_NOTE_OUTPUT notes and MIDI of its own. Hosts use note ends for
+// note ends (CLAP NOTE_END) for notes it was given, and a note effect's own
+// notes and MIDI. Hosts use note ends for
 // their own voice bookkeeping: the VST3 wrapper keeps every note it ever
 // started until one arrives, growing a list on the audio thread. Bounded;
 // beyond kCapacity in one block the rest are counted, not sent.
@@ -235,51 +228,28 @@ class NoteNames {
 
 // Whether a processor names its keys (ProcessorBase: noteNames).
 template <class P>
-concept NamesNotes = requires(const ParamValues& v, NoteNames& n) { P::noteNames(v, n); };
+concept NamesNotes =
+    requires(const Definition& d, const ParamValues& v, NoteNames& n) { P::noteNames(d, v, n); };
 
 // P's note names, or none.
 template <class P>
-void noteNamesOf(const ParamValues& v, NoteNames& names) {
-    if constexpr (NamesNotes<P>) P::noteNames(v, names);
+void noteNamesOf(const Definition& d, const ParamValues& v, NoteNames& names) {
+    if constexpr (NamesNotes<P>) P::noteNames(d, v, names);
 }
-
-struct NoTelemetry {};
 
 template <class Derived>
 class ProcessorBase {
   public:
-    // Voices, for hosts that plan around them (CLAP voice-info): an
-    // instrument declares its pool's size, and voiceCount() how many of them
-    // the current settings can use (fewer in a mono mode). It is read after
-    // every update(). kOverlappingNotes: two notes on one key can sound at
-    // once, told apart by note ID.
-    static constexpr int kVoices = 0;
-    static constexpr bool kOverlappingNotes = false;
-    int voiceCount() const { return Derived::kVoices; }
-
-    // What the processor publishes to its editor at kTelemetryHz, beyond the
-    // input and output peak meters the framework measures itself. A product
-    // declares its own `struct Telemetry` to replace this.
-    using Telemetry = NoTelemetry;
-    // Frames per second sent to an open editor. Choose it from what the
-    // display needs: meters are fine at 60; a scrolling envelope of a fast
-    // transient may need several hundred.
-    static constexpr double kTelemetryHz = 120.0;
-    // log2 of the telemetry queue length. Lower it when Telemetry is large
-    // (spectra, waveforms): the queue holds this many whole frames.
-    static constexpr int kTelemetryQueueLog2 = 9;
+    // How many of its voices the current settings can use (fewer in a mono
+    // mode), for hosts that plan around them (CLAP voice-info). It is read
+    // after every update().
+    int voiceCount() const { return 0; }
 
     // A processor that renders differently offline -- a costlier, better
     // algorithm for bounces -- says so here. Hosts then tell it when they
     // render without real-time pressure (CLAP render; VST3's offline process
     // mode), which setup.offline and block.offline report. Others never ask.
     static constexpr bool kOfflineMode = false;
-
-    // An editor that draws the audio itself -- a scope, a spectrum -- says
-    // so here, and while it is open the framework copies the main input and
-    // output to it (core/AudioFeed.h, EditorBase::audio()). Others pay
-    // nothing.
-    static constexpr bool kAudioFeed = false;
 
     // Reported to the host at activation. If it changes while active the
     // framework asks the host to restart; until then the old value stands.
@@ -298,7 +268,7 @@ class ProcessorBase {
     void midi(const MidiMessage&) {}
     void noteExpression(const NoteExpression&) {}
     void noteModulation(const NoteModulation&) {}
-    // A property's value (product/Properties.h): every one after prepare(),
+    // A property's value: every one after prepare(),
     // then each as it changes, before the block that follows. The view stays
     // valid until that property's next delivery; copy or parse what is
     // needed, without allocating.
@@ -333,34 +303,6 @@ class ProcessorBase {
     // framework frees it, later, elsewhere.
     void file(uint32_t id, dsp::AudioData* contents) { (void)id, (void)contents; }
 
-    // Names for keys (CLAP note-name), for a product with note input: a drum
-    // map's "Kick" on 36. A processor that has them defines
-    //
-    //   static void noteNames(const supple::ParamValues& v, supple::NoteNames& names);
-    //
-    // called on the main thread with the current parameter values, whenever a
-    // host asks (NamesNotes says whether it does). Names that follow a
-    // parameter call noteNamesChanged() from update() as it changes.
-    //
-    // The names noteNames() gives have changed; hosts are told to read them
-    // again. From update() or process().
-    void noteNamesChanged() {
-        if (namesChanged_) *namesChanged_ = true;
-    }
-    // The engine's; a processor never calls it.
-    void bindNoteNamesChanged(bool* flag) { namesChanged_ = flag; }
-
-    // PRODUCT_TUNING: how far `key` on MIDI `channel` sits from equal
-    // temperament at A4 = 440 Hz, in semitones (core/Tuning.h), at `frame`
-    // of the current Block. 0 without a tuning. From process() or note().
-    double retuning(int key, int channel, int frame = 0) const {
-        if (!tuning_) return 0.0;
-        const uint32_t at = (noteOutput_ ? noteOutput_->offset() : 0) + static_cast<uint32_t>(frame < 0 ? 0 : frame);
-        return tuning_->retuning(key, channel, at);
-    }
-    // The engine's; a processor never calls it.
-    void bindTuning(TuningSource* source) { tuning_ = source; }
-
     // Reports an output parameter's value, in plain units, from update() or
     // process(). The framework passes it to the host (about 30 times a
     // second, when it changed) and to the editor.
@@ -375,19 +317,35 @@ class ProcessorBase {
         outputTable_ = table;
     }
 
-    // A product with note input calls this when it is done with a note it was
-    // given -- a voice released to silence, choked, stolen, reset; a note
+    // Names for keys (CLAP note-name), for a plugin that takes notes: a drum
+    // map's "Kick" on 36. A processor that has them defines
+    //
+    //   static void noteNames(const supple::Definition& d, const supple::ParamValues& v,
+    //                         supple::NoteNames& names);
+    //
+    // called on the main thread with the current parameter values, whenever a
+    // host asks. Names that follow a parameter call noteNamesChanged() from
+    // update() or process() as it changes, and hosts are told to read them
+    // again.
+    void noteNamesChanged() {
+        if (namesChanged_) *namesChanged_ = true;
+    }
+    // The engine's; a processor never calls it.
+    void bindNoteNamesChanged(bool* flag) { namesChanged_ = flag; }
+
+    // Called by the processor when it is done with a note it was given -- a
+    // voice released to silence, choked, stolen, reset; a note
     // effect when the note is released: `frame` is within the current Block
     // in process(), and 0 inside note(). See NoteOutput.
     void noteEnded(const NoteEvent& address, int frame = 0) { emit(NoteOutput::Kind::End, address, {}, frame); }
-    // PRODUCT_NOTE_OUTPUT: a note on, off or choke to the host's next plugin,
-    // and a MIDI message, at `frame` as above.
+    // A note effect's: a note on, off or choke to the host's next plugin, and
+    // a MIDI message, at `frame` as above.
     void sendNote(const NoteEvent& note, int frame = 0) {
-        assert(sendsNotes_ && "sendNote needs PRODUCT_NOTE_OUTPUT");
+        assert(sendsNotes_ && "only a plugin that declares note output sends notes");
         emit(NoteOutput::Kind::Note, note, {}, frame);
     }
     void sendMidi(const MidiMessage& message, int frame = 0) {
-        assert(sendsNotes_ && "sendMidi needs PRODUCT_NOTE_OUTPUT");
+        assert(sendsNotes_ && "only a plugin that declares note output sends MIDI");
         emit(NoteOutput::Kind::Midi, {}, message, frame);
     }
     // The engine's; a processor never calls it.
@@ -395,20 +353,9 @@ class ProcessorBase {
         noteOutput_ = sink;
         sendsNotes_ = sendsNotes;
     }
-    template <class T>
-    void captureTelemetry(T&) {}
-
-    // Called on the main thread when saved state did not come from this
-    // framework -- a session from before a product moved onto it. Read the
-    // old format and report values through `set(id, plainValue)`; return
-    // false to reject the data.
-    template <class Setter>
-    static bool loadLegacyState(const uint8_t* data, size_t size, Setter&& set) {
-        (void)data;
-        (void)size;
-        (void)set;
-        return false;
-    }
+    // As each telemetry frame is taken (core/Telemetry.h), while an editor is
+    // open.
+    void telemetryTaken() {}
 
   private:
     void emit(NoteOutput::Kind kind, const NoteEvent& note, const MidiMessage& midi, int frame) {
@@ -421,7 +368,6 @@ class ProcessorBase {
     double* outputs_ = nullptr;
     const ParamTable* outputTable_ = nullptr;
     bool* namesChanged_ = nullptr;
-    TuningSource* tuning_ = nullptr;
 };
 
 }  // namespace supple

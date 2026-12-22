@@ -126,7 +126,7 @@ macro(kit_files root dest)
 endmacro()
 kit_files("${CMAKE_SOURCE_DIR}/plugins/template" template framework CMakeLists.txt CMakePresets.json .gitignore)
 kit_files("${CMAKE_CURRENT_SOURCE_DIR}" suite runtime semantic/include semantic/src
-          glue tools suite.cmake LICENSE VERSION.txt)
+          glue suite.cmake LICENSE)
 kit_files("${CMAKE_CURRENT_SOURCE_DIR}/export" files .)
 kit_files("${CMAKE_SOURCE_DIR}/libs/core-base" suite/base
           include/supple/base/ascii.h include/supple/base/chars.h

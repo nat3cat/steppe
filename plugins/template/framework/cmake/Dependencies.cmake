@@ -219,9 +219,7 @@ endif()
 if (SUPPLE_BUILD_GUI)
     supple_declare(pugl)
     supple_declare(nanovg)
-    # SVG for the editor's pictures (gui/Images.h): parsed, never rasterized.
-    supple_declare(nanosvg HEADER_ONLY)
-    FetchContent_MakeAvailable(pugl nanovg nanosvg)
+    FetchContent_MakeAvailable(pugl nanovg)
     # Classes with the same product name may live in both CLAP and VST3
     # modules. NULL selects another module's class; keep creation and cleanup
     # tied to the DLL that registered it, so unloading one cannot strand a
@@ -344,10 +342,6 @@ if (SUPPLE_BUILD_GUI)
             PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     endif()
 
-    add_library(supple-nanosvg STATIC ${SUPPLE_FRAMEWORK}/gui/nanosvg.c)
-    target_include_directories(supple-nanosvg SYSTEM PUBLIC ${nanosvg_SOURCE_DIR}/src)
-    set_target_properties(supple-nanosvg PROPERTIES C_STANDARD 99)
-    supple_vendored(supple-nanosvg)
 
     # Fonts, compiled in: a plugin has nowhere reliable to load a file from.
     # One library, so no generated source belongs to two targets (which races

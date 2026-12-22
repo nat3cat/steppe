@@ -61,7 +61,7 @@ endfunction()
 # Use the template's dependency pins, wrapper patches, fonts and native backends.
 set(FETCHCONTENT_FULLY_DISCONNECTED ON)
 set(tp "${PROJECT_SOURCE_DIR}/third_party")
-foreach(dep clap clap-wrapper pugl nanovg nanovg_metal nanosvg)
+foreach(dep clap clap-wrapper pugl nanovg nanovg_metal)
   string(TOUPPER "${dep}" upper)
   set(FETCHCONTENT_SOURCE_DIR_${upper} "${tp}/${dep}")
 endforeach()
@@ -95,13 +95,12 @@ function(framework_gui target core)
     ${gui}/EditorBase.cpp
     ${gui}/Fonts.cpp
     ${gui}/Gui.cpp
-    ${gui}/Images.cpp
     ${gui}/NativeFiles.cpp
     ${gui}/Offscreen.cpp
     ${gui}/Ui.cpp
     ${gui}/Widgets.cpp
     ${gui}/Window.cpp)
-  target_link_libraries(${target} PUBLIC ${core} supple-fonts supple-nanosvg supple-nanovg ${CMAKE_DL_LIBS})
+  target_link_libraries(${target} PUBLIC ${core} supple-fonts supple-nanovg ${CMAKE_DL_LIBS})
   target_compile_definitions(${target} PUBLIC SUPPLE_METAL=$<BOOL:${SUPPLE_METAL}>)
   if(APPLE)
     target_sources(${target} PRIVATE ${gui}/NativeFilesMac.mm ${gui}/CanvasMetal.m)

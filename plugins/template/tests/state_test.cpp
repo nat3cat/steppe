@@ -110,7 +110,7 @@ struct Instance {
     void process() {
         FUZZ_CHECK(plugin->activate(plugin, 48000.0, 1, 256), "activation refused");
         plugin->start_processing(plugin);
-        const uint32_t channels = static_cast<uint32_t>(test::info().layouts[0].channels);
+        const uint32_t channels = static_cast<uint32_t>(test::info().channels[0]);
         std::vector<std::vector<float>> in(channels, std::vector<float>(256)), out(channels, std::vector<float>(256));
         std::vector<float*> inPtr(channels), outPtr(channels);
         for (uint32_t c = 0; c < channels; ++c) {

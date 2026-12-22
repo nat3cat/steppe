@@ -8,6 +8,7 @@
 #include "Check.h"
 #include "core/Catalog.h"
 #include "core/Engine.h"
+#include "dsp/Math.h"
 
 namespace supple::test {
 

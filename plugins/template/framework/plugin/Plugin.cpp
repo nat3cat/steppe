@@ -32,12 +32,7 @@
 #include <vector>
 
 #include <clap/clap.h>
-#include <clap/ext/draft/tuning.h>
 #include <clapwrapper/vst3.h>
-
-#if SUPPLE_TUNING_MTS
-#include <libMTSClient.h>
-#endif
 
 #include "core/Catalog.h"
 #include "core/Definition.h"
@@ -85,30 +80,17 @@ constexpr bool kRender = Processor::kOfflineMode;
 // to the processor's noteModulation() for a parameter marked
 // polyModulatable(), and is dropped for any other. Nor may a host set an
 // output parameter, which is read-only. Notes, MIDI and expressions reach a
-// product with note input; the rest drop them.
+// plugin that takes notes; the rest drop them.
 class ClapEvents {
   public:
-    // `tuningSpace`: where the host puts CLAP tuning events, for a product
-    // with PRODUCT_TUNING; UINT16_MAX for none. `notes`: the plugin takes
-    // notes and MIDI.
-    ClapEvents(const ParamTable& params, bool notes, const clap_input_events_t* in, uint16_t tuningSpace = UINT16_MAX)
-        : params_(params), notes_(notes), in_(in), count_(in ? in->size(in) : 0), tuningSpace_(tuningSpace) {}
+    // `notes`: the plugin takes notes and MIDI.
+    ClapEvents(const ParamTable& params, bool notes, const clap_input_events_t* in)
+        : params_(params), notes_(notes), in_(in), count_(in ? in->size(in) : 0) {}
 
     bool next(EngineEvent& e) {
         while (index_ < count_) {
             const clap_event_header_t* h = in_->get(in_, index_++);
             if (!h || h->size < sizeof(clap_event_header_t)) continue;
-            if (h->space_id == tuningSpace_ && h->space_id != CLAP_CORE_EVENT_SPACE_ID) {
-                if (h->size < sizeof(clap_event_tuning_t)) continue;
-                const auto* t = reinterpret_cast<const clap_event_tuning_t*>(h);
-                e = EngineEvent{};
-                e.time = h->time;
-                e.type = EngineEvent::Type::Tuning;
-                e.address.port = t->port_index;
-                e.address.channel = t->channel;
-                e.tuning = t->tunning_id;
-                return true;
-            }
             if (h->space_id != CLAP_CORE_EVENT_SPACE_ID) continue;
             e = EngineEvent{};
             e.time = h->time;
@@ -199,7 +181,6 @@ class ClapEvents {
     const clap_input_events_t* in_;
     uint32_t count_;
     uint32_t index_ = 0;
-    uint16_t tuningSpace_;
 };
 
 // --- diagnostics --------------------------------------------------------------------
@@ -210,7 +191,7 @@ enum class Site : uint8_t {
     ParamsCount, ParamsInfo, ParamsValue, ParamsToText, ParamsFromText, ParamsFlush,
     StateSave, StateLoad, PortsConfig, PortsActivation, Latency, PresetLoad,
     GuiCreate, GuiDestroy, GuiSize, GuiParent, GuiShow, GuiHide, Timer,
-    Render, TrackInfo, ContextMenu, NoteNames, Tuning, kCount
+    Render, ContextMenu, NoteNames, kCount
 };
 constexpr const char* kSiteNames[] = {
     "init", "destroy", "activate", "deactivate", "start_processing", "stop_processing", "reset", "process",
@@ -218,7 +199,7 @@ constexpr const char* kSiteNames[] = {
     "params.text_to_value", "params.flush", "state.save", "state.load", "audio-ports-config",
     "audio-ports-activation", "latency.get",
     "preset-load", "gui.create", "gui.destroy", "gui size", "gui.set_parent", "gui.show", "gui.hide",
-    "timer-support.on_timer", "render", "track-info.changed", "context-menu", "note-name", "tuning.changed"};
+    "timer-support.on_timer", "render", "context-menu", "note-name"};
 static_assert(std::size(kSiteNames) == static_cast<size_t>(Site::kCount));
 enum class Thread : uint8_t { Main, Audio, AudioWhileActive };
 
@@ -228,70 +209,6 @@ enum Report : uint32_t {
     kNonFinite = 1u << 0,     // the guard silenced a NaN or infinity
     kNotesDropped = 1u << 1,  // more notes in one block than NoteOutput holds
     kBadBuses = 1u << 2,      // process() without the buses the plugin declared
-};
-
-// --- tuning -------------------------------------------------------------------------
-
-// Where retuning() comes from (PRODUCT_TUNING): an MTS-ESP master while one
-// is running, else the tuning the host chose for the note's channel (CLAP
-// tuning), else none. Only the audio thread calls it; the host's tuning is
-// valid only during process(), which is the only time a processor asks.
-class PluginTuning final : public TuningSource {
-  public:
-    void attach(const clap_host_t* host, const clap_host_tuning_t* tuning) {
-        host_ = host;
-        tuning_ = tuning && tuning->get_relative && tuning->should_play ? tuning : nullptr;
-#if SUPPLE_TUNING_MTS
-        if (!mts_) mts_ = MTS_RegisterClient();
-#endif
-    }
-    void detach() {
-#if SUPPLE_TUNING_MTS
-        if (mts_) MTS_DeregisterClient(mts_);
-        mts_ = nullptr;
-#endif
-    }
-
-    double retuning(int key, int channel, uint32_t frame) override {
-        key = std::clamp(key, 0, 127);
-#if SUPPLE_TUNING_MTS
-        if (mts_ && MTS_HasMaster(mts_))
-            return MTS_RetuningInSemitones(mts_, static_cast<char>(key), static_cast<signed char>(channel));
-#endif
-        const clap_id id = chosen(channel);
-        return tuning_ && id != CLAP_INVALID_ID ? tuning_->get_relative(host_, id, channel, key, frame) : 0.0;
-    }
-    bool plays(int key, int channel) override {
-        key = std::clamp(key, 0, 127);
-#if SUPPLE_TUNING_MTS
-        if (mts_ && MTS_HasMaster(mts_))
-            return !MTS_ShouldFilterNote(mts_, static_cast<char>(key), static_cast<signed char>(channel));
-#endif
-        const clap_id id = chosen(channel);
-        return !tuning_ || id == CLAP_INVALID_ID || tuning_->should_play(host_, id, channel, key);
-    }
-    // The plugin has one note port, so a tuning for any other is not ours.
-    void select(int port, int channel, uint32_t id) override {
-        if (port > 0) return;
-        if (channel < 0 || channel > 15) {
-            for (clap_id& c : channels_) c = id;
-        } else {
-            channels_[channel] = id;
-        }
-    }
-
-  private:
-    clap_id chosen(int channel) const { return channels_[channel >= 0 && channel < 16 ? channel : 0]; }
-
-    const clap_host_t* host_ = nullptr;
-    const clap_host_tuning_t* tuning_ = nullptr;
-    clap_id channels_[16] = {CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID,
-                             CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID,
-                             CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID,
-                             CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID};
-#if SUPPLE_TUNING_MTS
-    MTSClient* mts_ = nullptr;
-#endif
 };
 
 // --- the plugin -------------------------------------------------------------------
@@ -314,11 +231,9 @@ struct Plugin final : StateAccess, Instance
     const clap_host_log_t* hostLog = nullptr;
     const clap_host_thread_check_t* hostThreadCheck = nullptr;
     const clap_host_context_menu_t* hostContextMenu = nullptr;
-    const clap_host_track_info_t* hostTrackInfo = nullptr;
     const clap_host_note_name_t* hostNoteName = nullptr;
     const clap_host_audio_ports_t* hostAudioPorts = nullptr;
     const clap_host_note_ports_t* hostNotePorts = nullptr;
-    uint16_t tuningSpace = UINT16_MAX;  // where the host's tuning events are, if anywhere
     // The host creates the plugin on its main thread; without thread-check,
     // that is how a debug build knows it.
     std::thread::id mainThread = std::this_thread::get_id();
@@ -343,9 +258,8 @@ struct Plugin final : StateAccess, Instance
     std::unique_ptr<std::atomic<double>[]> heardOutputs;  // by place in table().outputs()
     bool resendOutputs = true;  // audio thread: after activation, tell the host every value once
 
-    // The preset library (main thread), for a product with presets.
+    // The preset library (main thread), for a plugin with presets.
     std::unique_ptr<PresetLibrary> presets;
-    PluginTuning tuning;  // PRODUCT_TUNING
     NoteNames noteNameList;  // main thread: the note names as the host last read them
 
     // The product's layer (plugin/Layer.h), if it has one, and its timer.
@@ -362,7 +276,7 @@ struct Plugin final : StateAccess, Instance
           magic(state::fourcc(definition->info().stateTag.c_str())),
           engine(std::make_unique<Engine>(definition)),
           edits(std::make_unique<EditBridge>(definition->params().count())),
-          channels(definition->info().layouts.empty() ? 0 : definition->info().layouts[0].channels),
+          channels(definition->info().channels.empty() ? 0 : definition->info().channels.front()),
           heardOutputs(std::make_unique<std::atomic<double>[]>(std::max<size_t>(1, table().outputs().size()))) {
         for (size_t k = 0; k < table().outputs().size(); ++k)
             heardOutputs[k].store(hostDefault(table().at(table().outputs()[k])), std::memory_order_relaxed);
@@ -371,10 +285,6 @@ struct Plugin final : StateAccess, Instance
     const PluginInfo& info() const { return definition->info(); }
     const ParamTable& table() const { return definition->params(); }
     const PropertyList& propertyList() const { return definition->properties(); }
-    // Note names: a processor that has them, for notes the plugin takes.
-    bool namesNotes() const { return NamesNotes<Processor> && info().takesNotes(); }
-    // Voices, for hosts that plan around them (CLAP voice-info).
-    int voiceCapacity() const { return info().voices > 0 ? info().voices : Processor::kVoices; }
     // --- Instance: what the layer sees (main thread) --------------------------------
 
     const clap_plugin_t* clapPlugin() const override { return &clap; }
@@ -438,6 +348,9 @@ struct Plugin final : StateAccess, Instance
         engine->setMetering(watching);
 #endif
     }
+
+    // A processor that names keys (Processor::noteNames), playing notes.
+    bool namesNotes() const { return NamesNotes<Processor> && info().takesNotes(); }
 
     // The table index of a parameter the host and the editor may set: an
     // output is read-only. -1 otherwise.
@@ -534,7 +447,7 @@ struct Plugin final : StateAccess, Instance
             ParamValues values(table());
             for (size_t i = 0; i < table().count(); ++i)
                 values.setIndex(i, toPlain(table().at(i), engine->store().get(i)));
-            noteNamesOf<Processor>(values, names);
+            noteNamesOf<Processor>(*definition, values, names);
         }
         return names;
     }
@@ -574,21 +487,14 @@ struct Plugin final : StateAccess, Instance
             return false;
         }
         if (result == state::LoadResult::NotOurs) {
-            const bool legacy = Processor::loadLegacyState(data, size, [&](uint32_t id, double plainValue) {
-                const int i = table().indexOf(id);
-                if (i >= 0 && std::isfinite(plainValue))
-                    snapshot.host[static_cast<size_t>(i)] = toHost(table().at(static_cast<size_t>(i)), plainValue);
-            });
-            if (!legacy) {
-                log(CLAP_LOG_WARNING, "the state to load is not this plugin's; nothing was loaded");
-                return false;
-            }
+            log(CLAP_LOG_WARNING, "the state to load is not this plugin's; nothing was loaded");
+            return false;
         }
         // The layer's chunk may rewrite the snapshot, or refuse it, before
         // anything is applied.
         const uint8_t* chunk = nullptr;
         size_t chunkSize = 0;
-        if (result == state::LoadResult::Ok && layer && layer->chunkTag() != 0 &&
+        if (layer && layer->chunkTag() != 0 &&
             state::findChunk(data, size, layer->chunkTag(), chunk, chunkSize) &&
             !layer->loadChunk(chunk, chunkSize, snapshot, context)) {
             log(CLAP_LOG_WARNING, "the state to load has a chunk this plugin cannot read; nothing was loaded");
@@ -888,13 +794,12 @@ struct Plugin final : StateAccess, Instance
         definition = std::move(next);
         engine = std::make_unique<Engine>(definition);
         engine->setOffline(offline);
-        if (info().tuning) engine->setTuning(&tuning);
         edits = std::make_unique<EditBridge>(table().count());
         heardOutputs = std::make_unique<std::atomic<double>[]>(std::max<size_t>(1, table().outputs().size()));
         for (size_t k = 0; k < table().outputs().size(); ++k)
             heardOutputs[k].store(hostDefault(table().at(table().outputs()[k])), std::memory_order_relaxed);
         resendOutputs = true;
-        if (!info().offers(channels)) channels = info().layouts.empty() ? 0 : info().layouts[0].channels;
+        if (!info().offers(channels)) channels = info().channels.empty() ? 0 : info().channels.front();
         presets.reset();
         createPresets();
         if (!load(carried.data(), carried.size(), state::Context::Project))
@@ -902,7 +807,7 @@ struct Plugin final : StateAccess, Instance
         if (hostParams && hostParams->rescan) hostParams->rescan(host, CLAP_PARAM_RESCAN_ALL);
         const PluginInfo& after = info();
         const bool ports = before.kind != after.kind || before.sidechain != after.sidechain ||
-                           before.auxOutputs != after.auxOutputs || before.layouts != after.layouts ||
+                           before.auxOutputs != after.auxOutputs || before.channels != after.channels ||
                            channels != channelsBefore;
         if (ports) sidechainActive = true;  // the host sets it again after the rescan
         if (ports && hostAudioPorts && hostAudioPorts->rescan) {
@@ -994,30 +899,6 @@ struct Plugin final : StateAccess, Instance
     }
     PresetLibrary* presetLibrary() override { return presets.get(); }
 
-    gui::TrackInfo trackInfo;
-    uint64_t trackChanges = 0;
-    gui::TrackInfo track() const override { return trackInfo; }
-    uint64_t trackVersion() const override { return trackChanges; }
-    // Asks the host again, at start-up and whenever it says the track changed.
-    void refreshTrack() {
-        clap_track_info_t t{};
-        if (!hostTrackInfo || !hostTrackInfo->get || !hostTrackInfo->get(host, &t)) return;
-        gui::TrackInfo next;
-        if (t.flags & CLAP_TRACK_INFO_HAS_TRACK_NAME) next.name.assign(t.name, strnlen(t.name, sizeof(t.name)));
-        if (t.flags & CLAP_TRACK_INFO_HAS_TRACK_COLOR) {
-            next.hasColour = true;
-            next.red = t.color.red;
-            next.green = t.color.green;
-            next.blue = t.color.blue;
-            next.alpha = t.color.alpha;
-        }
-        next.returnTrack = (t.flags & CLAP_TRACK_INFO_IS_FOR_RETURN_TRACK) != 0;
-        next.bus = (t.flags & CLAP_TRACK_INFO_IS_FOR_BUS) != 0;
-        next.master = (t.flags & CLAP_TRACK_INFO_IS_FOR_MASTER) != 0;
-        trackInfo = std::move(next);
-        ++trackChanges;
-    }
-
     bool hostPopup(uint32_t param, float x, float y) override {
         if (!editor || !hostContextMenu || !hostContextMenu->can_popup || !hostContextMenu->popup ||
             !hostContextMenu->can_popup(host))
@@ -1094,10 +975,6 @@ struct Plugin final : StateAccess, Instance
         engine->playNote(key, velocity, on);  // played at the start of the next block
         if (info().takesNotes() && host && host->request_process) host->request_process(host);
     }
-    size_t readAudio(FeedFrame* out, size_t max) override {
-        AudioFeed* feed = engine->feed();
-        return feed ? feed->read(out, max) : 0;
-    }
     bool popTelemetry(TelemetryFrame& frame) override { return engine->telemetry().pop(frame); }
     int latencySamples() const override { return engine->latency(); }
     double sampleRate() const override { return engine->sampleRate(); }
@@ -1137,25 +1014,8 @@ uint32_t outputPorts(const PluginInfo& info) {
 }
 uint32_t sidechainPort(const PluginInfo& info) { return info.audioInput() ? 1u : 0u; }  // its input index
 
-// The declared layout this wide, or Generic.
-Layout layoutOf(const PluginInfo& info, int channels) {
-    for (const BusLayout& l : info.layouts)
-        if (l.channels == channels) return l.layout;
-    return Layout::Generic;
-}
-bool anyLayout(const PluginInfo& info, bool (*test)(Layout)) {
-    for (const BusLayout& l : info.layouts)
-        if (test(l.layout)) return true;
-    return false;
-}
-
-const char* portType(const PluginInfo& info, int channels) {
-    const Layout l = layoutOf(info, channels);
-    if (l == Layout::Mono) return CLAP_PORT_MONO;
-    if (l == Layout::Stereo) return CLAP_PORT_STEREO;
-    if (isSurround(l)) return CLAP_PORT_SURROUND;
-    if (isAmbisonic(l)) return CLAP_PORT_AMBISONIC;
-    return nullptr;
+const char* portType(int channels) {
+    return channels == 1 ? CLAP_PORT_MONO : channels == 2 ? CLAP_PORT_STEREO : nullptr;
 }
 
 bool portExists(const PluginInfo& info, bool isInput, uint32_t index) {
@@ -1182,7 +1042,7 @@ bool CLAP_ABI portsGet(const clap_plugin_t* p, uint32_t index, bool isInput, cla
     out->flags = CLAP_AUDIO_PORT_SUPPORTS_64BITS | CLAP_AUDIO_PORT_REQUIRES_COMMON_SAMPLE_SIZE;
     if (main) out->flags |= CLAP_AUDIO_PORT_IS_MAIN;
     out->channel_count = static_cast<uint32_t>(channels);
-    out->port_type = portType(info, channels);
+    out->port_type = portType(channels);
     // In-place pairing is reciprocal, and only between the main buses.
     out->in_place_pair = main && info.audioInput() ? 0 : CLAP_INVALID_ID;
     return true;
@@ -1191,31 +1051,28 @@ bool CLAP_ABI portsGet(const clap_plugin_t* p, uint32_t index, bool isInput, cla
 const clap_plugin_audio_ports_t kAudioPorts = {portsCount, portsGet};
 
 uint32_t CLAP_ABI configsCount(const clap_plugin_t* p) {
-    return static_cast<uint32_t>(self(p)->info().layouts.size());
+    return static_cast<uint32_t>(self(p)->info().channels.size());
 }
 
 // A configuration's ID is its channel count: stable, and meaningful in logs.
 bool CLAP_ABI configsGet(const clap_plugin_t* p, uint32_t index, clap_audio_ports_config_t* out) {
     const PluginInfo& info = self(p)->info();
-    if (index >= info.layouts.size()) return false;
-    const int channels = info.layouts[index].channels;
+    if (index >= info.channels.size()) return false;
+    const int channels = info.channels[index];
     std::memset(out, 0, sizeof(*out));
     out->id = static_cast<clap_id>(channels);
-    const char* names[] = {"", "Mono", "Stereo", "5.1", "7.1", "7.1.4", "Ambisonic 1st order", "Ambisonic 2nd order",
-                           "Ambisonic 3rd order"};
-    const Layout l = layoutOf(info, channels);
-    if (l == Layout::Generic)
+    if (channels > 2)
         std::snprintf(out->name, sizeof(out->name), "%d channels", channels);
     else
-        std::snprintf(out->name, sizeof(out->name), "%s", names[static_cast<int>(l)]);
+        std::snprintf(out->name, sizeof(out->name), "%s", channels == 1 ? "Mono" : "Stereo");
     out->input_port_count = inputPorts(info);
     out->output_port_count = outputPorts(info);
     out->has_main_input = info.audioInput();
     out->main_input_channel_count = info.audioInput() ? static_cast<uint32_t>(channels) : 0;
-    out->main_input_port_type = info.audioInput() ? portType(info, channels) : nullptr;
+    out->main_input_port_type = info.audioInput() ? portType(channels) : nullptr;
     out->has_main_output = true;
     out->main_output_channel_count = static_cast<uint32_t>(channels);
-    out->main_output_port_type = portType(info, channels);
+    out->main_output_port_type = portType(channels);
     return true;
 }
 
@@ -1223,12 +1080,11 @@ bool CLAP_ABI configsSelect(const clap_plugin_t* p, clap_id id) {
     Plugin* s = self(p);
     s->expect(Thread::Main, Site::PortsConfig);
     if (s->active) return false;
-    for (const BusLayout& l : s->info().layouts) {
-        if (static_cast<clap_id>(l.channels) == id) {
-            s->channels = l.channels;
-            s->sidechainActive = true;  // a selection resets the ports' activation
-            return true;
-        }
+    for (int channels : s->info().channels) {
+        if (static_cast<clap_id>(channels) != id) continue;
+        s->channels = channels;
+        s->sidechainActive = true;  // a selection resets the ports' activation
+        return true;
     }
     return false;
 }
@@ -1237,7 +1093,7 @@ const clap_plugin_audio_ports_config_t kAudioPortsConfig = {configsCount, config
 
 // A host asking for widths port by port (clap-wrapper does, for a VST3
 // host's speaker arrangements): every port takes the main bus's width, so
-// the requests must agree on one declared layout. Ports a request leaves out
+// the requests must agree on one declared width. Ports a request leaves out
 // follow it.
 bool layoutRequested(const PluginInfo& info, const clap_audio_port_configuration_request_t* requests, uint32_t count,
                      int& channels) {
@@ -1251,19 +1107,9 @@ bool layoutRequested(const PluginInfo& info, const clap_audio_port_configuration
         width = w;
     }
     if (!info.offers(width)) return false;
-    const Layout l = layoutOf(info, width);
-    for (uint32_t k = 0; k < count; ++k) {
-        const auto& r = requests[k];
-        const char* type = portType(info, width);
-        if (r.port_type && (!type || std::strcmp(r.port_type, type) != 0)) return false;
-        if (!r.port_type || !r.port_details) continue;
-        if (isSurround(l) && std::memcmp(r.port_details, speakers(l), static_cast<size_t>(width)) != 0) return false;
-        if (isAmbisonic(l)) {
-            const auto* a = static_cast<const clap_ambisonic_config_t*>(r.port_details);
-            if (a->ordering != CLAP_AMBISONIC_ORDERING_ACN || a->normalization != CLAP_AMBISONIC_NORMALIZATION_SN3D)
-                return false;
-        }
-    }
+    const char* type = portType(width);
+    for (uint32_t k = 0; k < count; ++k)
+        if (requests[k].port_type && (!type || std::strcmp(requests[k].port_type, type) != 0)) return false;
     channels = width;
     return true;
 }
@@ -1307,40 +1153,6 @@ bool CLAP_ABI portsSetActive(const clap_plugin_t* p, bool isInput, uint32_t inde
 
 const clap_plugin_audio_ports_activation_t kPortsActivation = {portsCanActivateWhileProcessing, portsSetActive};
 
-// Surround and ambisonic layouts say which channel is which.
-bool CLAP_ABI surroundMaskSupported(const clap_plugin_t* p, uint64_t mask) {
-    for (const BusLayout& l : self(p)->info().layouts)
-        if (isSurround(l.layout) && speakerMask(l.layout, l.channels) == mask) return true;
-    return false;
-}
-
-uint32_t CLAP_ABI surroundChannelMap(const clap_plugin_t* p, bool isInput, uint32_t port, uint8_t* map,
-                                     uint32_t capacity) {
-    const int channels = self(p)->channels;
-    const Layout l = layoutOf(self(p)->info(), channels);
-    if (!portExists(self(p)->info(), isInput, port) || !isSurround(l) || !map || capacity < static_cast<uint32_t>(channels))
-        return 0;
-    std::memcpy(map, speakers(l), static_cast<size_t>(channels));
-    return static_cast<uint32_t>(channels);
-}
-
-const clap_plugin_surround_t kSurround = {surroundMaskSupported, surroundChannelMap};
-
-bool CLAP_ABI ambisonicSupported(const clap_plugin_t*, const clap_ambisonic_config_t* config) {
-    return config && config->ordering == CLAP_AMBISONIC_ORDERING_ACN &&
-           config->normalization == CLAP_AMBISONIC_NORMALIZATION_SN3D;
-}
-
-bool CLAP_ABI ambisonicConfig(const clap_plugin_t* p, bool isInput, uint32_t port, clap_ambisonic_config_t* config) {
-    if (!portExists(self(p)->info(), isInput, port) || !config || !isAmbisonic(layoutOf(self(p)->info(), self(p)->channels)))
-        return false;
-    config->ordering = CLAP_AMBISONIC_ORDERING_ACN;
-    config->normalization = CLAP_AMBISONIC_NORMALIZATION_SN3D;
-    return true;
-}
-
-const clap_plugin_ambisonic_t kAmbisonic = {ambisonicSupported, ambisonicConfig};
-
 // --- notes --------------------------------------------------------------------------------
 
 uint32_t CLAP_ABI notePortsCount(const clap_plugin_t* p, bool isInput) {
@@ -1362,23 +1174,21 @@ bool CLAP_ABI notePortsGet(const clap_plugin_t* p, uint32_t index, bool isInput,
 const clap_plugin_note_ports_t kNotePorts = {notePortsCount, notePortsGet};
 
 // A plugin with a voice pool tells the host about its voices.
-bool voiceInfo(const Plugin& s) { return s.info().takesNotes() && s.voiceCapacity() > 0; }
+bool voiceInfo(const Plugin& s) { return s.info().takesNotes() && s.info().voices > 0; }
 
 bool CLAP_ABI voiceInfoGet(const clap_plugin_t* p, clap_voice_info_t* out) {
     if (!out) return false;
-    const int capacity = self(p)->voiceCapacity();
+    const int capacity = self(p)->info().voices;
     out->voice_capacity = static_cast<uint32_t>(capacity);
     out->voice_count = static_cast<uint32_t>(std::clamp(self(p)->engine->voices(), 0, capacity));
-    out->flags = Processor::kOverlappingNotes || self(p)->info().overlappingNotes
-                     ? CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES
-                     : 0;
+    out->flags = self(p)->info().overlappingNotes ? CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES : 0;
     return true;
 }
 
 const clap_plugin_voice_info_t kVoiceInfoExt = {voiceInfoGet};
 
 // clap-wrapper's VST3 extension: which note expressions a VST3 host may
-// offer (product.cmake's PRODUCT_NOTE_EXPRESSIONS), and every MIDI channel.
+// offer (PluginInfo::noteExpressions), and every MIDI channel.
 uint32_t CLAP_ABI vst3MidiChannels(const clap_plugin_t*, uint32_t) { return 16; }
 uint32_t CLAP_ABI vst3NoteExpressions(const clap_plugin_t* p) { return self(p)->info().noteExpressions; }
 const clap_plugin_as_vst3_t kAsVst3 = {vst3MidiChannels, vst3NoteExpressions};
@@ -1459,7 +1269,7 @@ void CLAP_ABI paramsFlush(const clap_plugin_t* p, const clap_input_events_t* in,
                           const clap_output_events_t* out) SUPPLE_REALTIME {
     Plugin* s = self(p);
     s->expect(Thread::AudioWhileActive, Site::ParamsFlush);
-    ClapEvents events(s->table(), s->info().takesNotes(), in, s->tuningSpace);
+    ClapEvents events(s->table(), s->info().takesNotes(), in);
     s->engine->flush(events);
     s->drainEdits(out);
     s->afterAudioWork(out, 0);
@@ -1585,16 +1395,6 @@ bool CLAP_ABI menuPerform(const clap_plugin_t* p, const clap_context_menu_target
 
 const clap_plugin_context_menu_t kContextMenu = {menuPopulate, menuPerform};
 
-#if SUPPLE_WITH_GUI
-void CLAP_ABI trackChanged(const clap_plugin_t* p) {
-    Plugin* s = self(p);
-    s->expect(Thread::Main, Site::TrackInfo);
-    s->refreshTrack();
-}
-
-const clap_plugin_track_info_t kTrackInfo = {trackChanged};
-#endif
-
 // Note names (Processor::noteNames), read fresh each time a host counts them.
 uint32_t CLAP_ABI noteNameCount(const clap_plugin_t* p) {
     Plugin* s = self(p);
@@ -1617,12 +1417,6 @@ bool CLAP_ABI noteNameGet(const clap_plugin_t* p, uint32_t index, clap_note_name
 }
 
 const clap_plugin_note_name_t kNoteName = {noteNameCount, noteNameGet};
-
-// The host's tunings are read as they are needed; nothing to do when the
-// pool changes.
-void CLAP_ABI tuningChanged(const clap_plugin_t* p) { self(p)->expect(Thread::Main, Site::Tuning); }
-
-const clap_plugin_tuning_t kTuningExt = {tuningChanged};
 
 const clap_plugin_state_t kState = {stateSave, stateLoad};
 
@@ -1806,21 +1600,9 @@ bool CLAP_ABI pluginInit(const clap_plugin_t* p) {
     s->hostContextMenu = s->hostExtension<const clap_host_context_menu_t>(CLAP_EXT_CONTEXT_MENU);
     if (!s->hostContextMenu)
         s->hostContextMenu = s->hostExtension<const clap_host_context_menu_t>(CLAP_EXT_CONTEXT_MENU_COMPAT);
-    s->hostTrackInfo = s->hostExtension<const clap_host_track_info_t>(CLAP_EXT_TRACK_INFO);
-    if (!s->hostTrackInfo) s->hostTrackInfo = s->hostExtension<const clap_host_track_info_t>(CLAP_EXT_TRACK_INFO_COMPAT);
     if (s->namesNotes()) s->hostNoteName = s->hostExtension<const clap_host_note_name_t>(CLAP_EXT_NOTE_NAME);
-    if (s->info().tuning) {
-        const auto* registry = s->hostExtension<const clap_host_event_registry_t>(CLAP_EXT_EVENT_REGISTRY);
-        uint16_t space = UINT16_MAX;
-        if (registry && registry->query && registry->query(s->host, CLAP_EXT_TUNING, &space)) s->tuningSpace = space;
-        s->tuning.attach(s->host, s->hostExtension<const clap_host_tuning_t>(CLAP_EXT_TUNING));
-        s->engine->setTuning(&s->tuning);
-    }
     s->hostAudioPorts = s->hostExtension<const clap_host_audio_ports_t>(CLAP_EXT_AUDIO_PORTS);
     s->hostNotePorts = s->hostExtension<const clap_host_note_ports_t>(CLAP_EXT_NOTE_PORTS);
-#if SUPPLE_WITH_GUI
-    s->refreshTrack();  // the host may never say it changed
-#endif
     s->createPresets();
     s->layer = product::makeLayer(*s);
     if (s->layer && s->hostTimer && s->hostTimer->register_timer) {
@@ -1837,7 +1619,6 @@ void CLAP_ABI pluginDestroy(const clap_plugin_t* p) {
         s->hostTimer->unregister_timer(s->host, s->layerTimerId);
     s->layerTimerId = CLAP_INVALID_ID;
     s->layer.reset();  // first: it may reach the rest until it goes
-    s->tuning.detach();
 #if SUPPLE_WITH_GUI
     // A host should destroy the editor first; not all do, and a timer left
     // pointing at freed memory is not survivable.
@@ -1937,7 +1718,7 @@ bool processAs(Plugin* s, const clap_process_t* process, Source& events, const T
 clap_process_status CLAP_ABI pluginProcess(const clap_plugin_t* p, const clap_process_t* process) SUPPLE_REALTIME {
     Plugin* s = self(p);
     s->expect(Thread::Audio, Site::Process);
-    ClapEvents events(s->table(), s->info().takesNotes(), process->in_events, s->tuningSpace);
+    ClapEvents events(s->table(), s->info().takesNotes(), process->in_events);
     // Edits first, so the host records them in the block that plays them.
     s->drainEdits(process->out_events);
 
@@ -2005,11 +1786,6 @@ const void* CLAP_ABI pluginExtension(const clap_plugin_t* p, const char* id) {
             !std::strcmp(id, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT))
             return &kConfigurablePorts;
     }
-    if (anyLayout(info, isSurround) && (!std::strcmp(id, CLAP_EXT_SURROUND) || !std::strcmp(id, CLAP_EXT_SURROUND_COMPAT)))
-        return &kSurround;
-    if (anyLayout(info, isAmbisonic) &&
-        (!std::strcmp(id, CLAP_EXT_AMBISONIC) || !std::strcmp(id, CLAP_EXT_AMBISONIC_COMPAT)))
-        return &kAmbisonic;
     if ((info.takesNotes() || info.sendsNotes()) && !std::strcmp(id, CLAP_EXT_NOTE_PORTS)) return &kNotePorts;
     if (voiceInfo(s) && !std::strcmp(id, CLAP_EXT_VOICE_INFO)) return &kVoiceInfoExt;
     if (info.takesNotes() && !std::strcmp(id, CLAP_PLUGIN_AS_VST3)) return &kAsVst3;
@@ -2023,10 +1799,8 @@ const void* CLAP_ABI pluginExtension(const clap_plugin_t* p, const char* id) {
     if (kRender && !std::strcmp(id, CLAP_EXT_RENDER)) return &kRenderExt;
     if (!std::strcmp(id, CLAP_EXT_CONTEXT_MENU) || !std::strcmp(id, CLAP_EXT_CONTEXT_MENU_COMPAT)) return &kContextMenu;
     if (s.namesNotes() && !std::strcmp(id, CLAP_EXT_NOTE_NAME)) return &kNoteName;
-    if (info.tuning && !std::strcmp(id, CLAP_EXT_TUNING)) return &kTuningExt;
 #if SUPPLE_WITH_GUI
     if (!std::strcmp(id, CLAP_EXT_GUI)) return &kGui;
-    if (!std::strcmp(id, CLAP_EXT_TRACK_INFO) || !std::strcmp(id, CLAP_EXT_TRACK_INFO_COMPAT)) return &kTrackInfo;
     if (!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT)) return &kTimer;
 #else
     if (s.layer && !std::strcmp(id, CLAP_EXT_TIMER_SUPPORT)) return &kTimer;
@@ -2040,8 +1814,8 @@ void CLAP_ABI pluginOnMainThread(const clap_plugin_t* p) {
     s->callbackRequested.store(false, std::memory_order_release);
     s->engine->properties().collect();
     s->logReports();
-    if (s->namesChanged.exchange(false, std::memory_order_acq_rel)) s->checkNoteNames();
     if (s->restartWanted.exchange(false, std::memory_order_acq_rel)) s->requestRestart();
+    if (s->namesChanged.exchange(false, std::memory_order_acq_rel)) s->checkNoteNames();
     if (s->voicesChanged.exchange(false, std::memory_order_acq_rel) && s->hostVoiceInfo && s->hostVoiceInfo->changed)
         s->hostVoiceInfo->changed(s->host);
     if (s->flushWanted.exchange(false, std::memory_order_acq_rel)) {
@@ -2178,10 +1952,6 @@ uint32_t supple_test_reports(const clap_plugin_t* plugin) {
 
 bool supple_test_offline(const clap_plugin_t* plugin) {
     return plugin && supple::plugin::self(plugin)->engine->offline();
-}
-
-double supple_test_retuning(const clap_plugin_t* plugin, int key, int channel) {
-    return plugin ? supple::plugin::self(plugin)->tuning.retuning(key, channel, 0) : 0.0;
 }
 
 bool supple_entry_init(const char*) { return true; }

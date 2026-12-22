@@ -29,12 +29,6 @@ class Processor : public supple::ProcessorBase<Processor> {
     static constexpr bool kOverlappingNotes = true;
     static constexpr bool kOfflineMode = true;
 
-    struct Telemetry {
-        float gain = 1.0f;  // the lowest ducking gain since the last frame
-        int sounding = 0;   // voices
-    };
-    static constexpr double kTelemetryHz = 60.0;
-
     explicit Processor(const supple::DefinitionPtr& definition)
         : instrument_(definition->info().instrument()), level_(definition->params().find(kLevel)) {}
 
@@ -42,14 +36,15 @@ class Processor : public supple::ProcessorBase<Processor> {
 
     void prepare(const supple::ProcessSetup& setup, const supple::ParamValues& v) {
         sampleRate_ = setup.sampleRate;
-        for (auto* s : {&input_, &output_, &gain_}) s->setTime(20.0, sampleRate_);
+        for (auto* s : {&input_, &output_, &mix_, &gain_}) s->setTime(20.0, sampleRate_);
         voices_.prepare(sampleRate_);
         latency_ = instrument_ ? 0 : lookahead(v);
         const auto channels = static_cast<std::size_t>(setup.channels);
         channels_.assign(channels, {});
-        for (Channel& c : channels_) c.delay.prepare(latency_);
-        dryWet_.prepare(setup, latency_);
-        dryWet_.setLatency(latency_);
+        for (Channel& c : channels_) {
+            c.delay.prepare(latency_);
+            c.dry.prepare(latency_);
+        }
     }
 
     int latencySamples() const { return latency_; }
@@ -61,12 +56,12 @@ class Processor : public supple::ProcessorBase<Processor> {
 
     void reset() {
         frame_ = 0;
-        duck_ = lowest_ = 1.0;
+        duck_ = 1.0;
         for (Channel& c : channels_) {
             c.first = c.second = {};
             c.delay.clear();
+            c.dry.clear();
         }
-        dryWet_.reset();
         voices_.reset(*this);
         sound_.fill(Voice{});
     }
@@ -82,17 +77,20 @@ class Processor : public supple::ProcessorBase<Processor> {
                 s.envelope.setTimes(v[kAttack], 1.0, 1.0, v[kDecay], sampleRate_);
                 s.level = levelOffset(s.modulation);
             }
-            voices_.setMode(static_cast<Voices::Mode>(v.choice(kMode)), *this);
+            if (const auto mode = static_cast<Voices::Mode>(v.choice(kMode)); mode != voices_.mode()) {
+                voices_.setMode(mode, *this);
+                noteNamesChanged();
+            }
             voices_.setGlide(v[kGlide]);
             return;
         }
         input_.set(v.gain(kInput), snap);
         output_.set(v.gain(kOutput), snap);
-        dryWet_.setMix(v[kMix], snap);
+        mix_.set(v[kMix], snap);
         cutOn_ = v.on(kCutOn);
         steep_ = v.choice(kSlope) == 1;
         passes_ = v.choice(kPasses);
-        cut_.setCoefficients(v[kCut], 0.7071, sampleRate_);
+        cut_ = supple::dsp::Biquad::highpass(v[kCut], 0.7071, sampleRate_);
         threshold_ = supple::dsp::dbToGain(v[kThreshold]);
         recover_ = 1.0 - std::exp(-1.0 / (0.001 * v[kRelease] * sampleRate_));
     }
@@ -129,11 +127,11 @@ class Processor : public supple::ProcessorBase<Processor> {
             shape(b);
     }
 
-    void captureTelemetry(Telemetry& t) {
-        t.gain = static_cast<float>(lowest_);
-        t.sounding = 0;
-        for (int k = 0; k < kVoices; ++k) t.sounding += voices_[k].active ? 1 : 0;
-        lowest_ = duck_;
+    // The mode names the lowest key, so that names follow a parameter.
+    static void noteNames(const supple::Definition& d, const supple::ParamValues& v, supple::NoteNames& names) {
+        if (!d.info().instrument()) return;
+        names.add(0, d.params().find(kMode)->labels[v.choice(kMode)]);
+        names.add(127, "Top");
     }
 
     // --- what the voice manager asks of the sound (dsp/Voices.h) ---------------
@@ -159,8 +157,8 @@ class Processor : public supple::ProcessorBase<Processor> {
         double phase = 0.0, tuning = 0.0, volume = 1.0, modulation = 0.0, level = 1.0;
     };
     struct Channel {
-        supple::dsp::Svf::State first, second;
-        supple::dsp::DelayLine delay;
+        supple::dsp::Biquad::State first, second;
+        supple::dsp::DelayLine delay, dry;
     };
 
     static std::size_t at(int k) { return static_cast<std::size_t>(k); }
@@ -178,30 +176,25 @@ class Processor : public supple::ProcessorBase<Processor> {
 
     void shape(supple::Block& b) {
         const double* tilt = b.smoothed(kTilt);
-        dryWet_.capture(b);
         for (int i = 0; i < b.frames; ++i) {
-            const double in = input_.next();
+            const double in = input_.next(), out = output_.next(), mix = mix_.next();
             double key = 0.0;
             if (b.sidechain)
                 for (int c = 0; c < b.channels; ++c) key = std::max(key, std::fabs(b.sidechain[c][i]));
             duck_ = key > threshold_ ? threshold_ / key : duck_ + (1.0 - duck_) * recover_;
             if (1.0 - duck_ < 1e-9) duck_ = 1.0;  // land exactly
-            lowest_ = std::min(lowest_, duck_);
             for (int c = 0; c < b.channels; ++c) {
                 Channel& ch = channels_[at(c)];
+                const double dry = ch.dry.process(b.channel(c)[i], latency_);
                 double x = b.channel(c)[i] * in;
-                const double once = cut_.tick(ch.first, x).high, twice = cut_.tick(ch.second, once).high;
+                const double once = cut_.tick(ch.first, x), twice = cut_.tick(ch.second, once);
                 if (cutOn_) x = steep_ ? twice : once;
                 for (int k = 0; k < passes_; ++k) x = std::tanh(x);
                 x *= 1.0 + tilt[i] * (c == 0 ? 0.5 : -0.5);
                 if (b.auxOutputs > 0) b.aux(0)[c][i] = x * (1.0 - duck_);
-                b.channel(c)[i] = ch.delay.process(x * duck_, latency_);
+                const double wet = ch.delay.process(x * duck_, latency_);
+                b.channel(c)[i] = (mix == 1.0 ? wet : dry + (wet - dry) * mix) * out;
             }
-        }
-        dryWet_.apply(b);
-        for (int i = 0; i < b.frames; ++i) {
-            const double out = output_.next();
-            for (int c = 0; c < b.channels; ++c) b.channel(c)[i] *= out;
         }
         setOutput(kReduction, std::max(-60.0, supple::dsp::gainToDb(duck_, -60.0)));
     }
@@ -235,13 +228,12 @@ class Processor : public supple::ProcessorBase<Processor> {
     double sampleRate_ = 48000.0;
     int frame_ = 0;  // the sample being rendered, for note ends
 
-    supple::dsp::Smoother input_, output_, gain_;
-    supple::dsp::Svf cut_;
-    supple::dsp::DryWet dryWet_;
+    supple::dsp::Smoother input_, output_, mix_, gain_;
+    supple::dsp::Biquad cut_;
     std::vector<Channel> channels_;
     bool cutOn_ = false, steep_ = false;
     int passes_ = 0, latency_ = 0;
-    double threshold_ = 1.0, recover_ = 1.0, duck_ = 1.0, lowest_ = 1.0;
+    double threshold_ = 1.0, recover_ = 1.0, duck_ = 1.0;
 
     Voices voices_;
     std::array<Voice, kVoices> sound_{};

@@ -21,12 +21,7 @@ EditorBase::EditorBase(EditorHost& host, const Theme& theme, float width, float 
       ui_(host, width, height),
       shownValue_(host.pluginDefinition().params().count(), 0.0),
       shownModulation_(host.pluginDefinition().params().count(), 0.0),
-      watched_(host.pluginDefinition().params().count(), false) {
-    if constexpr (product::Processor::kAudioFeed) {
-        audio_ = std::make_unique<AudioHistory>();
-        feedScratch_.resize(2048);
-    }
-}
+      watched_(host.pluginDefinition().params().count(), false) {}
 
 void EditorBase::watch(uint32_t id) {
     const int i = paramTable().indexOf(id);
@@ -44,8 +39,6 @@ bool EditorBase::attach(NVGcontext* vg) {
 void EditorBase::detach() {
     focusLost();
     ui_.setTextWidth(nullptr);
-    // The context frees its images itself as it goes.
-    images_.detach(nullptr);
     attached_ = false;
 }
 
@@ -54,15 +47,9 @@ double EditorBase::plain(uint32_t id) const {
     return p ? toPlain(*p, host_.value(id)) : 0.0;
 }
 
-double EditorBase::effective(uint32_t id) const {
-    const ParamDef* p = paramTable().find(id);
-    return p ? toPlain(*p, sanitizeHost(*p, host_.value(id) + host_.modulation(id))) : 0.0;
-}
-
 void EditorBase::idle(double seconds) {
     // Frames alone do not force a repaint: silence produces frames too. The
-    // meters say when they moved, and a product's onTelemetry() marks dirty
-    // when what it shows changed.
+    // meters say when they moved.
     TelemetryFrame frame;
     while (host_.popTelemetry(frame)) {
         meterChannels_ = frame.channels > 0 ? frame.channels : meterChannels_;
@@ -71,45 +58,6 @@ void EditorBase::idle(double seconds) {
             output_[c].push(frame.outputPeak[c]);
         }
         ui_.setKeysHeld(frame.keys);
-        onTelemetry(frame);
-    }
-    if (audio_) {
-        // Everything that arrived since the last tick, then the product's say.
-        size_t arrived = 0;
-        const double rate = host_.sampleRate() > 0.0 ? host_.sampleRate() : 48000.0;
-        for (size_t n; (n = host_.readAudio(feedScratch_.data(), feedScratch_.size())) > 0;) {
-            audio_->push(feedScratch_.data(), n);
-            arrived += n;
-            float loudest = 0.0f;
-            float left[2048], right[2048];
-            for (size_t k = 0; k < n; ++k) {
-                const FeedFrame& f = feedScratch_[k];
-                left[k] = f.in[0];
-                right[k] = f.in[1];
-                loudest = std::max({loudest, std::fabs(f.in[0]), std::fabs(f.in[1]), std::fabs(f.out[0]), std::fabs(f.out[1])});
-            }
-            inputRms_[0].push(left, n, rate);
-            inputRms_[1].push(right, n, rate);
-            for (size_t k = 0; k < n; ++k) {
-                left[k] = feedScratch_[k].out[0];
-                right[k] = feedScratch_[k].out[1];
-            }
-            outputRms_[0].push(left, n, rate);
-            outputRms_[1].push(right, n, rate);
-            silentFrames_ = loudest > 1e-6f ? 0.0 : silentFrames_ + static_cast<double>(n);
-        }
-        // Three seconds of silence scroll through and settle; then nothing moves.
-        if (arrived > 0 && silentFrames_ < 3.0 * rate) onAudio(arrived);
-        // The host stopped (longer than any block takes): the RMS meters fall
-        // as silence would make them.
-        if (arrived > 0) {
-            starved_ = 0.0;
-        } else if ((starved_ += seconds) > 0.25) {
-            for (RmsMeter* m : {&inputRms_[0], &inputRms_[1], &outputRms_[0], &outputRms_[1]}) {
-                if (m->moving()) dirty_ = true;
-                m->fall(seconds);
-            }
-        }
     }
     if (dropping_ && (dropAge_ += seconds) > 0.3) {  // the drag left, or was let go elsewhere
         dropping_ = false;
@@ -131,7 +79,6 @@ bool EditorBase::needsRepaint() {
     if (ui_.takeDirty()) dirty_ = true;
     if (dirty_) return true;
     if (host_.propertiesVersion() != shownProperties_) return dirty_ = true;
-    if (host_.trackVersion() != shownTrack_) return dirty_ = true;
     const ParamTable& params = paramTable();
     for (size_t i = 0; i < params.count(); ++i) {
         const uint32_t id = params.at(i).id;
@@ -155,7 +102,6 @@ void EditorBase::render(NVGcontext* vg) {
     if (!attached_) return;
     // Recorded before drawing, so a change that lands mid-frame repaints again.
     shownProperties_ = host_.propertiesVersion();
-    shownTrack_ = host_.trackVersion();
     const ParamTable& params = paramTable();
     for (size_t i = 0; i < params.count(); ++i) {
         const uint32_t id = params.at(i).id;
@@ -177,12 +123,8 @@ void EditorBase::render(NVGcontext* vg) {
 void EditorBase::drawControls(NVGcontext* vg) {
     for (int i = 0; i < ui_.count(); ++i) {
         const Control& c = ui_.control(i);
-        if (ui_.shown(i)) drawControl(vg, c, ui_.state(i));
+        if (ui_.shown(i)) widgets::control(vg, theme_, c, ui_.state(i));
     }
-}
-
-void EditorBase::drawControl(NVGcontext* vg, const Control& c, const ControlState& s) {
-    widgets::control(vg, theme_, c, s);
 }
 
 // --- input -------------------------------------------------------------------------
@@ -254,7 +196,7 @@ void EditorBase::focusLost() {
 // --- files dropped -------------------------------------------------------------------
 
 bool EditorBase::dropOver(float x, float y) {
-    const bool wanted = ui_.fileSlotAt(x, y, {}) >= 0 || acceptsDrop(x, y) || host_.presetLibrary() != nullptr;
+    const bool wanted = ui_.fileSlotAt(x, y, {}) >= 0 || host_.presetLibrary() != nullptr;
     if (wanted != dropping_ || x != dropX_ || y != dropY_) dirty_ = true;
     dropping_ = wanted;
     dropX_ = x;
@@ -274,29 +216,7 @@ void EditorBase::drop(float x, float y, const std::vector<std::string>& paths) {
         if (PresetLibrary* library = host_.presetLibrary()) library->loadFile(PresetLibrary::fromUtf8(paths.front()));
         return;
     }
-    if (ui_.dropFiles(x, y, paths)) return;
-    if (acceptsDrop(x, y)) onDrop(x, y, paths);
-}
-
-// --- pictures --------------------------------------------------------------------------
-
-bool EditorBase::drawSvg(NVGcontext* vg, const char* asset, Rect r, const NVGcolor* tint) {
-    const Svg* svg = images_.svg(asset);
-    if (!svg) return false;
-    svg->draw(vg, r, tint);
-    return true;
-}
-
-bool EditorBase::drawImage(NVGcontext* vg, const char* asset, Rect r, float alpha) {
-    const int image = images_.image(vg, asset);
-    if (image <= 0) return false;
-    nvgSave(vg);
-    nvgBeginPath(vg);
-    nvgRect(vg, r.x, r.y, r.w, r.h);
-    nvgFillPaint(vg, nvgImagePattern(vg, r.x, r.y, r.w, r.h, 0.0f, image, alpha));
-    nvgFill(vg);
-    nvgRestore(vg);
-    return true;
+    ui_.dropFiles(x, y, paths);
 }
 
 }  // namespace supple::gui

@@ -5,14 +5,9 @@ set(SUPPLE_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 set(SUPPLE_FRAMEWORK ${SUPPLE_ROOT}/framework)
 set(SUPPLE_PRODUCT ${SUPPLE_ROOT}/product)
 set(SUPPLE_GENERATED ${CMAKE_BINARY_DIR}/generated)
-# VERSION.txt, never VERSION: framework/ is an include root, and on a
-# case-insensitive filesystem (macOS, Windows) a file called VERSION is what
-# the standard library's own #include <version> finds.
-file(READ ${SUPPLE_FRAMEWORK}/VERSION.txt SUPPLE_FRAMEWORK_VERSION)
-string(STRIP "${SUPPLE_FRAMEWORK_VERSION}" SUPPLE_FRAMEWORK_VERSION)
 include(${SUPPLE_FRAMEWORK}/cmake/CheckIncludeRoots.cmake)
 supple_check_include_roots(${SUPPLE_FRAMEWORK} ${SUPPLE_FRAMEWORK}/test ${SUPPLE_PRODUCT})
-message(STATUS "${PRODUCT_NAME} ${PRODUCT_VERSION} on framework ${SUPPLE_FRAMEWORK_VERSION}")
+message(STATUS "${PRODUCT_NAME} ${PRODUCT_VERSION}")
 
 # Bundle staging, AU preparation, install rules and tests all name
 # plugins/<Name>.<ext>; a multi-config generator (Visual Studio, Xcode, Ninja
@@ -212,10 +207,10 @@ supple_defaults(product-core)
 if (SUPPLE_BUILD_GUI)
     set(gui ${SUPPLE_FRAMEWORK}/gui)
     add_library(product-gui STATIC ${gui}/AutoEditor.cpp ${gui}/EditorBase.cpp ${gui}/Fonts.cpp ${gui}/Gui.cpp
-        ${gui}/Images.cpp ${gui}/NativeFiles.cpp ${gui}/Offscreen.cpp ${gui}/Ui.cpp ${gui}/Widgets.cpp
+        ${gui}/NativeFiles.cpp ${gui}/Offscreen.cpp ${gui}/Ui.cpp ${gui}/Widgets.cpp
         ${gui}/Window.cpp)
     # dlopen, for EGL (gui/Offscreen.cpp).
-    target_link_libraries(product-gui PUBLIC product-core supple-fonts supple-nanosvg supple-pugl ${CMAKE_DL_LIBS})
+    target_link_libraries(product-gui PUBLIC product-core supple-fonts supple-pugl ${CMAKE_DL_LIBS})
     target_compile_definitions(product-gui PUBLIC SUPPLE_METAL=$<BOOL:${SUPPLE_METAL}>)
     if (APPLE)
         target_sources(product-gui PRIVATE ${gui}/NativeFilesMac.mm)

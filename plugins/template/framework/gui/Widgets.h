@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// Default drawing for every Ui control, plus the panel furniture and text
-// helpers products build their own drawing from. All colour comes from the
-// Theme. A product that wants a different knob overrides
-// EditorBase::drawControl for that variant and calls these for the rest.
-//
-// Every function leaves NanoVG's state as it found it.
+// How every Ui control looks, and the panels and text an editor draws around
+// them. All colour comes from the Theme. Every function leaves NanoVG's state
+// as it found it.
 #pragma once
 
-#include <functional>
 #include <string>
 
 #include <nanovg.h>
 
-#include "gui/AudioHistory.h"
 #include "gui/Meter.h"
 #include "gui/Plot.h"
-#include "gui/Spectrum.h"
 #include "gui/Theme.h"
 #include "gui/Ui.h"
 
@@ -70,15 +64,8 @@ void textField(NVGcontext* vg, const Theme& t, const Control& c, const ControlSt
 void fileSlot(NVGcontext* vg, const Theme& t, const Control& c, const ControlState& s);
 // Previous, preset name (with * when modified), next, and A/B.
 void presetBar(NVGcontext* vg, const Theme& t, const Control& c, const ControlState& s);
-// A raised face with its label; a momentary control is lit while held.
-void button(NVGcontext* vg, const Theme& t, const Control& c, const ControlState& s);
 // A well with a point at (across, up), each parameter's name and value.
 void xyPad(NVGcontext* vg, const Theme& t, const Control& c, const ControlState& s);
-// Labels in a row, the page showing underlined.
-void tabs(NVGcontext* vg, const Theme& t, const Control& c, const ControlState& s);
-// Rows in a well, the chosen one lit, headers as captions, a scroll bar
-// when they do not all fit.
-void list(NVGcontext* vg, const Theme& t, const Control& c, const ControlState& s);
 // White keys, black keys, the held ones lit; each C named.
 void keyboard(NVGcontext* vg, const Theme& t, const Control& c, const ControlState& s);
 // The envelope's shape with a handle per stage; the handle in use names
@@ -98,34 +85,11 @@ void dropTarget(NVGcontext* vg, const Theme& t, Rect r);
 void frequencyGrid(NVGcontext* vg, const Theme& t, Rect r, const Axis& hz, bool labels = true);
 // Lines every `step` dB, 0 dB brightest.
 void levelGrid(NVGcontext* vg, const Theme& t, Rect r, const Axis& db, double step, bool labels = true);
-// y = f(x), one point per two design units: a response, a transfer curve.
-// With fillTo, the area between the curve and that y value is shaded.
-void plot(NVGcontext* vg, Rect r, const Axis& x, const Axis& y, const std::function<double(double)>& f,
-          NVGcolor colour, float width = 2.0f, const double* fillTo = nullptr);
-// A ValueHistory across r, the newest at the right.
-void trace(NVGcontext* vg, Rect r, const ValueHistory& values, const Axis& y, NVGcolor colour, float width = 1.5f);
-// A Spectrum: each column the loudest bin it covers, filled beneath.
-void spectrum(NVGcontext* vg, Rect r, const Spectrum& s, const Axis& hz, const Axis& db, NVGcolor colour);
-// The last `seconds` of a signal scrolling right to left, as its envelope
-// (each column's lowest and highest sample), -1..+1 across r's height.
-void waveform(NVGcontext* vg, Rect r, const AudioHistory& audio, Signal signal, double seconds, double sampleRate,
-              NVGcolor colour);
-// `seconds` of a signal from its latest rising zero crossing, so a steady
-// tone stands still: an oscilloscope.
-void oscilloscope(NVGcontext* vg, Rect r, const AudioHistory& audio, Signal signal, double seconds,
-                  double sampleRate, NVGcolor colour, float width = 1.5f);
-
 // --- meters ------------------------------------------------------------------------
 
 // A vertical peak meter from PeakMeter::kFloorDb to +6 dBFS, one bar per
-// channel, with hold marks and a clip lamp. With RMS levels (a product with
-// kAudioFeed: EditorBase::outputRms()), each bar is the RMS, solid, with the
-// peak above it fainter.
-void meter(NVGcontext* vg, const Theme& t, Rect r, const PeakMeter* channels, int count,
-           const RmsMeter* rms = nullptr);
-// Gain reduction, a bar growing down from the top: 0 dB is none, `range`
-// fills it. db is the reduction as a negative (or positive) number.
-void reductionMeter(NVGcontext* vg, const Theme& t, Rect r, float db, float range = 24.0f);
+// channel, with hold marks and a clip lamp.
+void meter(NVGcontext* vg, const Theme& t, Rect r, const PeakMeter* channels, int count);
 // dBFS to a 0..1 meter position, matching meter().
 float meterPosition(float db);
 

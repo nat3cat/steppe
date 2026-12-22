@@ -209,7 +209,7 @@ TEST(each_unit_writes_and_reads_its_own_text) {
         CHECK_MSG(!ok, "pan accepted \"%s\"", bad);
     }
 
-    const ParamDef key = midiNote(7, "Key");
+    const ParamDef key = integer(7, "Key", 0, 127, 60, Unit::Note);
     CHECK(text(key, 60.0) == "C4" && text(key, 61.0) == "C#4" && text(key, 69.0) == "A4");
     CHECK(text(key, 0.0) == "C-1" && text(key, 127.0) == "G9");
     CHECK(parsed(key, "c#4") == 61.0 && parsed(key, "Db4") == 61.0 && parsed(key, " a4 ") == 69.0);
@@ -219,45 +219,6 @@ TEST(each_unit_writes_and_reads_its_own_text) {
         parsed(key, bad, &ok);
         CHECK_MSG(!ok, "note accepted \"%s\"", bad);
     }
-
-    const ParamDef division = noteValue(8, "Time", "1/8.");
-    CHECK(text(division, division.def) == "1/8.");
-    CHECK(noteValueBeats(static_cast<int>(division.def)) == 0.75);
-    CHECK(parsed(division, "1/4T") == static_cast<double>(detail::noteValueIndex("1/4T")));
-    CHECK(noteValueBeats(detail::noteValueIndex("1/4")) == 1.0 && noteValueBeats(detail::noteValueIndex("4/1")) == 16.0);
-    for (size_t i = 1; i < std::size(kNoteValueBeats); ++i) CHECK(kNoteValueBeats[i] > kNoteValueBeats[i - 1]);
-}
-
-namespace {
-// A width shown as "Mono", "Stereo" or a percentage between.
-void widthText(const ParamDef&, double plain, ValueText& out) {
-    if (plain <= 0.0) std::snprintf(out.number, sizeof(out.number), "Mono");
-    else if (plain == 1.0) std::snprintf(out.number, sizeof(out.number), "Stereo");
-    else std::snprintf(out.number, sizeof(out.number), "%.0f%%", plain * 100.0);
-    out.unit[0] = '\0';
-}
-bool widthParse(const ParamDef&, const char* text, double& plain) {
-    if (!std::strcmp(text, "Mono") || !std::strcmp(text, "mono")) return plain = 0.0, true;
-    if (!std::strcmp(text, "Stereo") || !std::strcmp(text, "stereo")) return plain = 1.0, true;
-    char* end = nullptr;
-    const double v = std::strtod(text, &end);
-    if (end == text || (*end && std::strcmp(end, "%"))) return false;
-    plain = v * 0.01;
-    return true;
-}
-}  // namespace
-
-TEST(a_custom_format_owns_the_text_both_ways) {
-    const ParamDef width = continuous(0, "Width", 0.0, 2.0, 1.0).formatted(widthText, widthParse);
-    CHECK(text(width, 0.0) == "Mono" && text(width, 1.0) == "Stereo" && text(width, 1.5) == "150%");
-    CHECK(parsed(width, "stereo") == 1.0 && parsed(width, "150%") == 1.5);
-    CHECK(parsed(width, "900") == 2.0);  // the framework clamps what the parser returns
-    bool ok = true;
-    parsed(width, "wide", &ok);
-    CHECK(!ok);
-    // Off at the minimum is the framework's, ahead of the format.
-    const ParamDef offWidth = width.offAtMinimum();
-    CHECK(text(offWidth, 0.0) == "Off" && parsed(offWidth, "off") == 0.0);
 }
 
 TEST(every_product_parameter_round_trips_its_own_text) {
@@ -295,34 +256,6 @@ TEST(tapers_are_monotonic_and_invert) {
     }
 }
 
-TEST(plain_host_value_keeps_the_knob_on_its_taper) {
-    // The same frequency parameter, with the host storing position or Hz.
-    const ParamDef position = frequency(0, "F", 20.0, 20000.0, 1000.0);
-    const ParamDef plainHost = position.plainHostValue();
-    CHECK(plainHost.hostMin() == 20.0 && plainHost.hostMax() == 20000.0);
-    CHECK(plainHost.hostTapered() == false && plainHost.tapered());
-    CHECK(hostDefault(plainHost) == 1000.0);
-    CHECK(toPlain(plainHost, 440.0) == 440.0 && toHost(plainHost, 440.0) == 440.0);
-    CHECK(sanitizeHost(plainHost, 1e9) == 20000.0);
-    // The knob is where it would be with a position-valued host.
-    for (int k = 0; k <= 10; ++k) {
-        const double n = k / 10.0;
-        CHECK_NEAR(toPlain(plainHost, fromNormalized(plainHost, n)), toPlain(position, fromNormalized(position, n)),
-                   1e-9 * 20000.0);
-        CHECK_NEAR(toNormalized(plainHost, fromNormalized(plainHost, n)), n, 1e-12);
-    }
-    CHECK_NEAR(toNormalized(plainHost, 632.455532), 0.5, 1e-6);  // the geometric middle
-    // Text is unchanged: it is formatted from the plain value either way.
-    CHECK(text(plainHost, 440.0) == text(position, toHost(position, 440.0)));
-    bool ok = false;
-    CHECK_NEAR(parsed(plainHost, "1.2k", &ok), 1200.0, 1e-9);
-    CHECK(ok);
-    // A power taper too.
-    const ParamDef square = continuous(1, "S", 0.0, 1.0, 0.02, Unit::None, Taper::Power, 2.0).plainHostValue();
-    CHECK_NEAR(toNormalized(square, 0.25), 0.5, 1e-12);
-    CHECK_NEAR(fromNormalized(square, 0.5), 0.25, 1e-12);
-}
-
 // --- DSP building blocks ------------------------------------------------------------
 
 TEST(normalized_host_value_reaches_hosts_as_a_position) {
@@ -343,13 +276,11 @@ TEST(normalized_host_value_reaches_hosts_as_a_position) {
     // A tapered parameter is a position already; the flag changes nothing.
     const ParamDef f = frequency(1, "F", 20.0, 20000.0, 1000.0);
     CHECK(toHost(f.normalizedHostValue(), 440.0) == toHost(f, 440.0));
-    // Not for stepped parameters, nor with plainHostValue().
+    // Not for stepped parameters.
     ParamTable::Builder b;
     b.add(integer(2, "Steps", 1, 8, 4).normalizedHostValue());
-    b.add(f.plainHostValue().normalizedHostValue());
     const Definition bad(test::plugin()->info(), b.build());
     CHECK(bad.problems().find("'Steps': normalizedHostValue()") != std::string::npos);
-    CHECK(bad.problems().find("'F': normalizedHostValue()") != std::string::npos);
 }
 
 TEST(smoother_settles_exactly) {
@@ -384,59 +315,6 @@ TEST(delay_line_delays_by_exactly_the_requested_samples) {
     for (int i = 0; i < 200; ++i) out.push_back(d.process(i + 1.0, 37));
     for (int i = 0; i < 37; ++i) CHECK(out[static_cast<size_t>(i)] == 0.0);
     for (int i = 37; i < 200; ++i) CHECK(out[static_cast<size_t>(i)] == i - 37 + 1.0);
-}
-
-TEST(dry_wet_aligns_the_dry_path_with_a_latent_wet_path) {
-    const ProcessSetup setup{48000.0, 64, 1};
-    dsp::DryWet mix;
-    mix.prepare(setup, 10);
-    mix.setLatency(10);
-    mix.setMix(0.5, true);
-    // A wet path that is the input delayed by the same 10 samples must blend
-    // with the delayed dry into exactly that delayed signal: no comb filter.
-    dsp::DelayLine wet;
-    wet.prepare(10);
-    std::vector<double> buffer(64);
-    double* data[] = {buffer.data()};
-    double worst = 0.0;
-    for (int block = 0, n = 0; block < 8; ++block) {
-        std::vector<double> input(64);
-        for (int i = 0; i < 64; ++i) input[static_cast<size_t>(i)] = std::sin(0.05 * (n + i));
-        buffer = input;
-        Block b;
-        b.data = data;
-        b.channels = 1;
-        b.frames = 64;
-        mix.capture(b);
-        for (int i = 0; i < 64; ++i) buffer[static_cast<size_t>(i)] = wet.process(input[static_cast<size_t>(i)], 10);
-        mix.apply(b);
-        for (int i = 0; i < 64; ++i) {
-            const int t = n + i - 10;
-            const double expected = t >= 0 ? std::sin(0.05 * t) : 0.0;
-            worst = std::max(worst, std::fabs(buffer[static_cast<size_t>(i)] - expected));
-        }
-        n += 64;
-    }
-    CHECK_NEAR(worst, 0.0, 1e-12);
-}
-
-TEST(svf_response_matches_what_it_does_to_a_sine) {
-    const double sr = 48000.0;
-    for (double fc : {100.0, 1000.0, 15000.0}) {
-        dsp::Svf f;
-        f.setCoefficients(fc, 0.7071, sr);
-        for (double hz : {50.0, 1000.0, 8000.0}) {
-            dsp::Svf::State s;
-            double sum = 0.0;
-            const int n = 48000;
-            for (int i = 0; i < n; ++i) {
-                const double y = f.tick(s, std::sin(2.0 * dsp::kPi * hz * i / sr)).low;
-                if (i >= n / 2) sum += y * y;
-            }
-            const double measured = std::sqrt(2.0 * sum / (n / 2));
-            CHECK_NEAR(measured, std::abs(f.lowpassResponse(hz, sr)), 2e-3);
-        }
-    }
 }
 
 // --- the engine -------------------------------------------------------------------------
@@ -618,7 +496,7 @@ TEST(the_latency_reported_is_the_latency_measured) {
         return;
     }
     auto engine = std::make_unique<Engine>(test::plugin());
-    const int channels = test::info().layouts[0].channels;
+    const int channels = test::info().channels[0];
     engine->activate(48000.0, 512, channels, channels);
     const int reported = static_cast<int>(engine->latency());
     test::RenderOptions o;
@@ -1208,13 +1086,6 @@ TEST(a_level_reads_as_an_exact_gain_and_off_is_silence) {
         CHECK_NEAR(v.gain(p.id), std::pow(10.0, p.max / 20.0), 1e-12);
         CHECK(!v.off(p.id));
     }
-    for (size_t i = 0; i < test::params().count(); ++i) {
-        const ParamDef& p = test::params().at(i);
-        if (p.labels != kNoteValueLabels) continue;
-        ParamValues v(test::params());
-        v.setIndex(i, detail::noteValueIndex("1/4."));
-        CHECK(v.beats(p.id) == 1.5);
-    }
     std::printf("      %d level parameters\n", levels);
 }
 
@@ -1448,8 +1319,8 @@ TEST(the_processor_hears_every_property_after_prepare_and_each_change_before_the
 
 namespace {
 
-// Records offline mode, retuning as a processor asks for it, and the notes
-// it is given; says its note names changed when told to.
+// Records offline mode and the notes it is given; says its note names changed
+// when told to.
 class SessionProbe : public ProcessorBase<SessionProbe> {
   public:
     void prepare(const ProcessSetup& setup, const ParamValues&) { preparedOffline = setup.offline; }
@@ -1459,49 +1330,10 @@ class SessionProbe : public ProcessorBase<SessionProbe> {
     }
     void note(const NoteEvent& e) {
         if (notes < 8) keys[notes++] = e.key;
-        atNote = retuning(e.key, e.channel);
     }
-    void process(Block& b) {
-        blockOffline = b.offline;
-        if (splits < 8) heard[splits++] = retuning(60, 0, 1);
-    }
+    void process(Block& b) { blockOffline = b.offline; }
     bool preparedOffline = false, blockOffline = false, renameNext = false;
-    int keys[8] = {}, notes = 0, splits = 0;
-    double atNote = 0.0, heard[8] = {};
-};
-
-// Retuning that says where it was asked: the key in hundredths, the frame in
-// millionths, plus the tuning the host chose. Key 61 is unmapped.
-struct ScriptedTuning : TuningSource {
-    uint32_t chosen = 0;
-    double retuning(int key, int, uint32_t frame) override { return key * 0.01 + frame * 1e-6 + chosen; }
-    bool plays(int key, int) override { return key != 61; }
-    void select(int, int, uint32_t id) override { chosen = id; }
-};
-
-struct SessionEvents {
-    std::vector<EngineEvent> list;
-    size_t k = 0;
-    bool next(EngineEvent& e) {
-        if (k == list.size()) return false;
-        e = list[k++];
-        return true;
-    }
-    void note(uint32_t time, int key) {
-        EngineEvent e;
-        e.type = EngineEvent::Type::Note;
-        e.time = time;
-        e.note.key = static_cast<int16_t>(key);
-        list.push_back(e);
-    }
-    void tuning(uint32_t time, uint32_t id) {
-        EngineEvent e;
-        e.type = EngineEvent::Type::Tuning;
-        e.time = time;
-        e.address.channel = -1;
-        e.tuning = id;
-        list.push_back(e);
-    }
+    int keys[8] = {}, notes = 0;
 };
 
 }  // namespace
@@ -1518,31 +1350,6 @@ TEST(offline_rendering_reaches_prepare_and_the_next_block) {
     e->setOffline(false);  // while active: heard from the next block
     e->process<double>(io, io, 64);
     CHECK(!e->processor().blockOffline);
-}
-
-TEST(a_tuning_is_read_where_asked_and_unmapped_keys_never_sound) {
-    auto e = std::make_unique<BasicEngine<SessionProbe>>(test::plugin());
-    ScriptedTuning tuning;
-    e->setTuning(&tuning);
-    e->activate(48000.0, 256, 2, 2);
-    SessionEvents events;
-    events.note(10, 60);
-    events.note(20, 61);       // unmapped: retired at once, never heard
-    events.tuning(30, 7);      // from frame 30 on
-    std::vector<double> l(100), r(100);
-    double* io[] = {l.data(), r.data()};
-    e->process<double>(io, io, 100, events, nullptr);
-    const SessionProbe& p = e->processor();
-    CHECK(p.notes == 1 && p.keys[0] == 60);
-    CHECK_NEAR(p.atNote, 0.60 + 10e-6, 1e-12);  // at the note's own frame
-    const NoteOutput& out = e->noteOutput();
-    CHECK(out.count() == 1 && out[0].kind == NoteOutput::Kind::End && out[0].note.key == 61 && out[0].time == 20);
-    // Splits at 0, 10, 20 and 30; each asks one frame in, and the last after
-    // the host chose tuning 7.
-    CHECK(p.splits == 4);
-    CHECK_NEAR(p.heard[0], 0.60 + 1e-6, 1e-12);
-    CHECK_NEAR(p.heard[2], 0.60 + 21e-6, 1e-12);
-    CHECK_NEAR(p.heard[3], 7.60 + 31e-6, 1e-12);
 }
 
 TEST(a_processor_says_when_its_note_names_change) {
@@ -1562,71 +1369,6 @@ TEST(a_processor_says_when_its_note_names_change) {
 }
 
 // --- what the editor plays and sees ----------------------------------------------------------
-
-namespace {
-// Halves its input, and asks for the audio feed.
-class FeedProbe : public ProcessorBase<FeedProbe> {
-  public:
-    static constexpr bool kAudioFeed = true;
-    void prepare(const ProcessSetup&, const ParamValues&) {}
-    void update(const ParamValues&) {}
-    void process(Block& b) {
-        for (int c = 0; c < b.channels; ++c)
-            for (int i = 0; i < b.frames; ++i) b.channel(c)[i] *= 0.5;
-    }
-};
-}  // namespace
-
-TEST(the_editor_gets_the_input_and_output_only_while_it_is_open) {
-    auto e = std::make_unique<BasicEngine<FeedProbe>>(test::plugin());
-    e->activate(48000.0, 64, 2, 2);
-    CHECK(e->feed() != nullptr);
-    std::vector<double> l(64), r(64);
-    auto fill = [&] {
-        for (size_t i = 0; i < 64; ++i) l[i] = r[i] = 0.01 * static_cast<double>(i);
-    };
-    double* io[] = {l.data(), r.data()};
-    fill();
-    e->process<double>(io, io, 64);
-    FeedFrame frames[256];
-    CHECK(e->feed()->read(frames, 256) == 0);  // nobody is looking
-    e->setMetering(true);
-    fill();
-    e->process<double>(io, io, 64);  // in place: the input is gone by the end
-    CHECK(e->feed()->read(frames, 256) == 64);
-    bool exact = true;
-    for (size_t i = 0; i < 64; ++i) {
-        const float in = static_cast<float>(0.01 * static_cast<double>(i));
-        exact = exact && frames[i].in[0] == in && frames[i].in[1] == in;
-        exact = exact && frames[i].out[0] == static_cast<float>(0.5 * 0.01 * static_cast<double>(i));
-    }
-    CHECK(exact);
-    // A processor that did not ask has none.
-    auto plain = std::make_unique<BasicEngine<SessionProbe>>(test::plugin());
-    plain->activate(48000.0, 64, 2, 2);
-    CHECK(plain->feed() == nullptr);
-}
-
-TEST(the_audio_feed_silences_a_disconnected_input_channel) {
-    auto e = std::make_unique<BasicEngine<FeedProbe>>(test::plugin());
-    e->activate(48000.0, 64, 2, 2);
-    e->setMetering(true);
-    double input[64], left[64]{}, right[64]{};
-    std::fill_n(input, 64, 0.25);
-    const double* in[] = {input, input};
-    double* out[] = {left, right};
-    FeedFrame frames[64];
-    e->process<double>(in, out, 64);
-    CHECK(e->feed()->read(frames, 64) == 64);
-    in[1] = nullptr;
-    e->process<double>(in, out, 64);
-    CHECK(e->feed()->read(frames, 64) == 64);
-    for (const auto& f : frames) CHECK(f.in[0] == 0.25f && f.in[1] == 0.0f);
-    in[0] = nullptr;
-    e->process<double>(in, out, 64);
-    CHECK(e->feed()->read(frames, 64) == 64);
-    for (const auto& f : frames) CHECK(f.in[0] == 0.0f && f.in[1] == 0.0f);
-}
 
 TEST(editor_note_off_survives_a_full_queue_and_reset_clears_keys) {
     if (!test::info().takesNotes()) return;

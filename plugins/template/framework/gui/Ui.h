@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 //
 // Controls: the interaction half of every knob, slider, toggle, segmented
-// switch, dropdown, button, XY pad, tab bar, list, keyboard and envelope.
+// switch, dropdown, XY pad, keyboard and envelope.
 // Drawing lives in Widgets.h; this file decides what a press, drag, wheel
 // turn or key does, and what the host is told. A readout only displays, and
 // so does any control bound to an output parameter.
@@ -43,11 +43,9 @@
 //     parameter's help() text, or the control's own.
 //
 // Some controls are not bound to a parameter: a text field edits a property
-// (core/Property.h) by its ID, the preset bar and preset list drive the
-// preset library (core/Presets.h), a button runs the product's code, a tab
-// bar switches pages, and a list can show the product's own items.
-// popup() and prompt() give a product's own drawing the same menu and text
-// field the controls use.
+// (core/Property.h) by its ID, and the preset bar drives the preset library
+// (core/PresetLibrary.h). popup() and prompt() give an editor's own drawing
+// the same menu and text field the controls use.
 //
 // Coordinates are design units throughout; Window converts.
 #pragma once
@@ -69,24 +67,11 @@
 namespace supple::gui {
 
 enum class Widget : uint8_t {
-    Knob, HSlider, VSlider, Toggle, Segmented, Dropdown, Readout, TextField, PresetBar,
-    Button, Momentary, XYPad, Tabs, List, Keyboard, Envelope, File,
+    Knob, HSlider, VSlider, Toggle, Segmented, Dropdown, Readout, TextField, PresetBar, XYPad, Keyboard, Envelope, File,
 };
 
 // An unused parameter slot.
 inline constexpr uint32_t kNoParam = 0xFFFFFFFFu;
-
-// The rows of a list the product fills (a file browser, a bank). Main thread.
-class ListSource {
-  public:
-    virtual ~ListSource() = default;
-    virtual int size() const = 0;
-    virtual std::string item(int row) const = 0;
-    // A header row is drawn as a caption and cannot be chosen.
-    virtual bool header(int row) const { (void)row; return false; }
-    virtual int selected() const = 0;  // -1 for none
-    virtual void choose(int row) = 0;
-};
 
 // What the editor can put on the system clipboard and read back. Window
 // provides it; tests and tools may not, and then copy and paste are off.
@@ -146,8 +131,7 @@ struct Control {
     uint32_t param = 0;  // a property's ID for a text field; kNoParam for controls without one
     Widget widget = Widget::Knob;
     Rect bounds;
-    const char* label = nullptr;  // the parameter's short label when absent
-    int variant = 0;              // free for a product's own drawing (e.g. a small knob)
+    const char* label = nullptr;  // the parameter's name when absent
     bool visible = true;
     bool enabled = true;
     // The parameters after the first, for a control with more than one: an
@@ -155,17 +139,8 @@ struct Control {
     uint32_t more[kSlots - 1] = {kNoParam, kNoParam, kNoParam};
     const char* tooltip = nullptr;   // replaces the parameter's help() text
     std::function<bool()> rule;      // enabledWhen()
-    int tabs = -1, page = 0;         // shown only on this page of that tab bar
-    std::function<void()> action;    // a button's
-    std::vector<std::string> pages;  // a tab bar's labels
-    int selected = 0;                // a tab bar's page
-    ListSource* source = nullptr;    // a list's rows
-    int scroll = 0;                  // a list's first row shown
     int lowKey = 48, highKey = 72;   // a keyboard's range, inclusive
 
-    Control& withLabel(const char* text) { label = text; return *this; }
-    Control& withVariant(int v) { variant = v; return *this; }
-    Control& withTooltip(const char* text) { tooltip = text; return *this; }
     // Enabled while rule() is true, checked every idle tick: a free rate
     // while synced, a setting another one makes moot. A disabled control is
     // dimmed and takes no input.
@@ -193,7 +168,7 @@ struct ControlState {
     bool focused = false;
     bool active = false;      // being dragged or edited right now
     bool editing = false;     // its text field is open
-    int hoverIndex = -1;      // segment, preset bar part, tab, list row, key or envelope handle under the pointer
+    int hoverIndex = -1;      // segment, preset bar part, key or envelope handle under the pointer
     int activeIndex = -1;     // the envelope handle, or the key, being held
     std::string_view text;    // a text field's value; a preset bar's preset name; a file slot's path
     bool modified = false;    // preset bar: changed since the preset loaded
@@ -203,7 +178,7 @@ struct ControlState {
     FileStatus::State file = FileStatus::State::Empty;  // file slot: what became of it
     std::string detail;       // file slot: the loaded file's summary, or why it failed
 
-    const char* label(const Control& c) const { return c.label ? c.label : def ? def->displayLabel() : ""; }
+    const char* label(const Control& c) const { return c.label ? c.label : def ? def->name : ""; }
     bool keyHeld(int key) const { return key >= 0 && key < 128 && (keys[key >> 6] >> (key & 63) & 1u); }
 };
 
@@ -211,7 +186,6 @@ class Ui {
   public:
     static constexpr double kGestureIdleSeconds = 0.25;
     static constexpr double kTooltipSeconds = 0.6;
-    static constexpr float kListRow = 22.0f;
 
     Ui(EditorHost& host, float designWidth, float designHeight);
     ~Ui();
@@ -234,30 +208,13 @@ class Ui {
     // taken, and the right-click menu clears it.
     Control& fileSlot(uint32_t property, Rect r) { return add(property, Widget::File, r); }
     // Previous, the preset's name (a menu of presets and what to do with
-    // them), next, and A/B. Needs PRODUCT_PRESETS ON.
+    // them), next, and A/B.
     Control& presetBar(Rect r) { return add(kNoParam, Widget::PresetBar, r); }
-    // Every preset, by category, as a list: choosing one loads it.
-    Control& presetList(Rect r);
-    // Runs action() when pressed (or Enter while focused). No parameter.
-    Control& button(Rect r, const char* text, std::function<void()> action);
-    // On while held: a toggle (or any stepped parameter) at its maximum
-    // from press to release, one gesture, back to its minimum after.
-    Control& momentary(uint32_t param, Rect r) { return add(param, Widget::Momentary, r); }
     // Two parameters, across and up, dragged together.
     Control& xyPad(uint32_t across, uint32_t up, Rect r);
-    // Pages: controls added after onPage(k) show only while this tab bar
-    // is on page k, until onAllPages(). page(control) is the one showing.
-    Control& tabs(Rect r, std::vector<std::string> labels);
-    void onPage(int page);
-    void onAllPages() { building_ = -1; }
-    int page(int control) const;
-    void setPage(int control, int page);
-    // A choice parameter's options as a scrolling list, or the product's rows.
-    Control& list(uint32_t param, Rect r) { return add(param, Widget::List, r); }
-    Control& list(Rect r, ListSource& rows);
     // Keys from lowKey to highKey: pressing one plays it through the
     // processor's note() (EditorHost::playNote), sliding plays the next;
-    // keys held anywhere (the host, MIDI) light up. A product with note input.
+    // keys held anywhere (the host, MIDI) light up.
     Control& keyboard(Rect r, int lowKey = 48, int highKey = 72);
     // Attack, decay, sustain and release, each dragged by a handle on the
     // curve; kNoParam leaves a stage out (an AR envelope).
@@ -272,7 +229,6 @@ class Ui {
     // field), or -1.
     int find(uint32_t param) const;
     ControlState state(int i) const;
-    // Visible, and on the page showing, if it is on a page.
     bool shown(int i) const;
 
     // --- input; each returns true when it used the event ---------------------
@@ -366,18 +322,14 @@ class Ui {
     // keeps the one-gesture rule: the drawing's edits until endDragEdit()
     // (at the release) are one gesture, which every parameter they change
     // joins with its first change, however many; any other gesture is
-    // closed first. The second form edits slot k of a multi-parameter
-    // control; the third, two controls' parameters at once (an EQ node's
-    // frequency and gain). For a parameter only the drawing edits, add a
-    // control for it with visible = false.
-    void dragEdit(int control, double host) { dragEdit(control, 0, host); }
-    void dragEdit(int control, int slot, double host) { drawingEdit(control, slot, host, false); }
-    void dragEdit(int controlX, double hostX, int controlY, double hostY);
+    // closed first. For a parameter only the drawing edits, add a control
+    // for it with visible = false.
+    void dragEdit(int control, double host) { drawingEdit(control, host, false); }
     void endDragEdit() { endGesture(); }
     // The same drawing's wheel (or keys): as the controls' own, one gesture
     // per burst, holding all the burst changes, closed after
     // kGestureIdleSeconds without another.
-    void wheelEdit(int control, double host) { drawingEdit(control, 0, host, true); }
+    void wheelEdit(int control, double host) { drawingEdit(control, host, true); }
 
     void setFocus(int control);
     void openMenu(int control);
@@ -412,11 +364,6 @@ class Ui {
     static Rect valueBox(const Control& c);
     // A preset bar's parts (presetbar::kPrevious ...), for drawing and input.
     static Rect presetPart(const Rect& bar, int part);
-    // A tab bar's tab k of n.
-    static Rect tab(const Rect& bar, int k, int n);
-    // A list's rows that fit, and row k's place (scrolled).
-    static int listRows(const Control& c);
-    static Rect listRow(const Control& c, int row);
     // A keyboard's key: where it is, and which key is at a point (-1: none).
     static bool blackKey(int key);
     static Rect keyRect(const Control& c, int key);
@@ -474,7 +421,7 @@ class Ui {
     void endGesture();
     void send(int entry, double host);
     void edit(int i, int slot, double host, bool timed);
-    void drawingEdit(int i, int slot, double host, bool timed);
+    void drawingEdit(int i, double host, bool timed);
     void oneShot(int i, double host) { oneShot(i, 0, host); }
     void oneShot(int i, int slot, double host);
     void resetAll(int i);
@@ -510,9 +457,6 @@ class Ui {
     void xyDrag(int i, float x, float y);
     int envelopeHandleAt(int i, float x, float y) const;
     void envelopeDrag(int i, float x, float y);
-    void listChoose(int i, int row);
-    void listReveal(int i);
-    void listStep(int i, int direction);
     void play(int key, float y);
     void release();
 
@@ -522,7 +466,6 @@ class Ui {
     EditorHost& host_;
     float designW_, designH_;
     std::deque<Control> controls_;  // stable references across add()
-    std::vector<std::unique_ptr<ListSource>> ownSources_;  // lists over a parameter or the presets
     Drag drag_;
     Gesture gesture_;
     Menu menu_;
@@ -537,8 +480,6 @@ class Ui {
     int hoverPart_ = -1;
     float pointerX_ = -1.0f, pointerY_ = -1.0f;
     bool dirty_ = true;
-    int building_ = -1;     // the tab bar onPage() applies to
-    int buildingPage_ = 0;
     int playing_ = -1;      // the key the keyboard is sounding
     uint64_t keysHeld_[2] = {};
     std::vector<uint8_t> fileStates_;  // each control's last FileStatus::State, to repaint when one moves

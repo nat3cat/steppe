@@ -29,17 +29,6 @@ extern const size_t supple_font_fraunces_italic_size;
 
 namespace supple::gui {
 
-bool loadFace(NVGcontext* vg, const char* name, const unsigned char* data, size_t size) {
-    if (nvgFindFont(vg, name) >= 0) return true;
-    // NanoVG reads the data in place and, with freeData 0, never frees it.
-    if (nvgCreateFontMem(vg, name, const_cast<unsigned char*>(data), static_cast<int>(size), 0) < 0 &&
-        nvgCreateFontMem(vg, name, const_cast<unsigned char*>(supple_font_inter_regular),
-                         static_cast<int>(supple_font_inter_regular_size), 0) < 0)
-        return false;
-    nvgAddFallbackFont(vg, name, font::kUi);
-    return true;
-}
-
 bool loadFonts(NVGcontext* vg) {
     struct Face {
         const char* name;
@@ -66,14 +55,6 @@ bool loadFonts(NVGcontext* vg) {
     nvgAddFallbackFont(vg, font::kDisplay, font::kUiBold);
     nvgAddFallbackFont(vg, font::kSerif, font::kUiBold);
     nvgAddFallbackFont(vg, font::kSerifItalic, font::kUi);
-    // The product's own faces (PRODUCT_ASSETS), by file stem: "Orbitron.ttf"
-    // is the face "Orbitron", falling back to Inter for what it lacks.
-    for (size_t i = 0; i < assets::count(); ++i) {
-        const assets::Asset a = assets::at(i);
-        if (!assets::hasExtension(a.name, ".ttf") && !assets::hasExtension(a.name, ".otf")) continue;
-        const std::string face(a.name.substr(0, a.name.size() - 4));
-        if (!loadFace(vg, face.c_str(), a.data, a.size)) return false;
-    }
     return true;
 }
 

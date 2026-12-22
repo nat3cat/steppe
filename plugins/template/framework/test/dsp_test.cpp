@@ -26,16 +26,12 @@
 #include "dsp/Dynamics.h"
 #include "dsp/Envelope.h"
 #include "dsp/Filters.h"
-#include "dsp/Interpolation.h"
-#include "dsp/Loudness.h"
 #include "dsp/Oscillators.h"
 #include "dsp/Oversampler.h"
-#include "dsp/Shapers.h"
 #include "dsp/Stft.h"
 #include "dsp/Voices.h"
 #include "dsp/Worker.h"
 #include "wav.h"
-#include "Timing.h"
 
 using namespace supple;
 using namespace supple::dsp;
@@ -107,19 +103,10 @@ TEST(prepared_primitives_run_inside_a_realtime_context) {
     const double impulse[65] = {1.0};
     const double* ir[] = {impulse};
     convolution.prepare(ir, 1, 65, 1, 16);
-    FractionalDelay delay;
-    delay.prepare(32);
-    AllpassDelay allpass;
-    allpass.prepare(32);
-    Loudness loudness;
-    loudness.prepare(kRate, 1);
-    TruePeak peak;
-    TruePeak::State peakState;
     Adsr envelope;
     envelope.setTimes(1, 10, 0.5, 10, kRate);
     Biquad filter = Biquad::lowpass(1000, 0.707, kRate);
     Biquad::State filterState;
-    Adaa<TanhShape>::State shaper;
     Handoff<int> handoff;
     handoff.publish(std::make_unique<int>(7));
     double checksum = 0.0;
@@ -133,13 +120,10 @@ TEST(prepared_primitives_run_inside_a_realtime_context) {
                 double audio[64];
                 for (double& x : audio) {
                     x = filter.tick(filterState, envelope.tick());
-                    x = delay.process(x, 4.5);
-                    x = allpass.process(x, 4.5);
-                    loudness.tick(&x);
-                    checksum += peak.tick(peakState, x);
+                    checksum += x;
                 }
                 double* high = over.up(0, audio, 64);
-                for (int n = 0; n < 256; ++n) high[n] = Adaa<TanhShape>::tick(shaper, high[n]);
+                for (int n = 0; n < 256; ++n) high[n] = std::tanh(high[n]);
                 over.down(0, audio, 64);
                 convolution.process(0, audio, 64);
                 stft.process(0, audio, 64, [](std::complex<double>*, int) {});
@@ -153,9 +137,6 @@ TEST(prepared_primitives_run_inside_a_realtime_context) {
             convolution.reset();
             stft.reset();
             looking.reset();
-            delay.clear();
-            allpass.clear();
-            loudness.reset();
         });
     }
     CHECK(std::isfinite(checksum) && checksum > 0.0);
@@ -168,7 +149,6 @@ TEST(biquads_do_what_their_responses_say) {
         Biquad::bandpass(1000.0, 2.0, kRate),         Biquad::notch(1000.0, 2.0, kRate),
         Biquad::allpass(1000.0, 0.7071, kRate),       Biquad::peak(1000.0, 1.0, 6.0, kRate),
         Biquad::lowShelf(1000.0, 0.7071, 6.0, kRate), Biquad::highShelf(1000.0, 0.7071, -6.0, kRate),
-        Biquad::lowpass1(1000.0, kRate),              Biquad::highpass1(1000.0, kRate),
     };
     for (const Biquad& f : designs) {
         for (double hz : {100.0, 1000.0, 5000.0}) {
@@ -188,44 +168,6 @@ TEST(biquads_do_what_their_responses_say) {
         CHECK_NEAR(std::abs(Biquad::allpass(1000.0, 0.7071, kRate).response(hz, kRate)), 1.0, 1e-12);
 }
 
-TEST(butterworth_is_the_analog_prototype_through_the_bilinear_transform) {
-    const double fc = 2000.0;
-    for (int order = 1; order <= 16; ++order) {
-        const Cascade lp = Butterworth::lowpass(order, fc, kRate), hp = Butterworth::highpass(order, fc, kRate);
-        CHECK(lp.sections == (order + 1) / 2);
-        for (double hz : {50.0, 1000.0, 2000.0, 4000.0, 15000.0}) {
-            const double w = std::tan(kPi * hz / kRate) / std::tan(kPi * fc / kRate);
-            CHECK_NEAR(std::abs(lp.response(hz, kRate)), 1.0 / std::sqrt(1.0 + std::pow(w, 2 * order)), 1e-9);
-            CHECK_NEAR(std::abs(hp.response(hz, kRate)), 1.0 / std::sqrt(1.0 + std::pow(1.0 / w, 2 * order)), 1e-9);
-        }
-    }
-    // And in time, a high order included.
-    const Cascade lp = Butterworth::lowpass(8, fc, kRate);
-    std::vector<double> x = sine(3000.0, 48000);
-    Cascade::State s;
-    lp.process(s, x.data(), static_cast<int>(x.size()));
-    CHECK_NEAR(amplitudeAt(x, 3000.0, 24000), std::abs(lp.response(3000.0, kRate)), 1e-6);
-}
-
-TEST(linkwitz_riley_halves_sum_to_an_allpass) {
-    for (int order : {4, 8}) {
-        const Cascade lp = LinkwitzRiley::lowpass(order, 800.0, kRate), hp = LinkwitzRiley::highpass(order, 800.0, kRate);
-        CHECK_NEAR(std::abs(lp.response(800.0, kRate)), 0.5, 1e-9);  // -6 dB at the split
-        for (double hz : {20.0, 200.0, 800.0, 3000.0, 18000.0})
-            CHECK_NEAR(std::abs(lp.response(hz, kRate) + hp.response(hz, kRate)), 1.0, 1e-9);
-    }
-    // The crossover's bands, summed in time, are the input through that all-pass.
-    Crossover x;
-    x.setCoefficients(800.0, kRate, 4);
-    Crossover::State s;
-    std::vector<double> in = sine(800.0, 48000), sum(in.size());
-    for (size_t n = 0; n < in.size(); ++n) {
-        const Crossover::Bands b = x.tick(s, in[n]);
-        sum[n] = b.low + b.high;
-    }
-    CHECK_NEAR(amplitudeAt(sum, 800.0, 24000), 1.0, 1e-6);
-}
-
 TEST(one_pole_outputs_follow_their_responses) {
     OnePole f;
     f.setCutoff(500.0, kRate);
@@ -243,17 +185,6 @@ TEST(one_pole_outputs_follow_their_responses) {
         CHECK_NEAR(amplitudeAt(all, hz, 24000), 1.0, 1e-6);
     }
     CHECK_NEAR(std::abs(f.lowpassResponse(500.0, kRate)), std::sqrt(0.5), 1e-12);
-}
-
-TEST(dc_blocker_removes_dc_and_keeps_the_rest) {
-    DcBlocker b;
-    b.setCutoff(10.0, kRate);
-    DcBlocker::State s;
-    double y = 0.0;
-    for (int n = 0; n < 48000; ++n) y = b.tick(s, 1.0);
-    CHECK(std::fabs(y) < 1e-6);
-    CHECK_NEAR(std::abs(b.response(1000.0, kRate)), 1.0, 1e-3);
-    CHECK_NEAR(std::abs(b.response(0.0, kRate)), 0.0, 1e-12);
 }
 
 // --- dynamics ----------------------------------------------------------------------
@@ -286,111 +217,6 @@ TEST(followers_reach_one_over_e_in_their_time) {
     CHECK_NEAR(e, 1.0 - std::exp(-1.0), 1e-9);
     for (int n = 0; n < 4800; ++n) e = f.tick(s, 0.0);
     CHECK_NEAR(e, (1.0 - std::exp(-1.0)) * std::exp(-1.0), 1e-9);
-
-    RmsFollower r;
-    r.setTime(50.0, kRate);
-    RmsFollower::State rs;
-    double rms = 0.0;
-    for (double v : sine(1000.0, 48000)) rms = r.tick(rs, v);
-    CHECK_NEAR(rms, std::sqrt(0.5), 0.01);
-}
-
-TEST(sliding_max_is_the_window_maximum) {
-    SlidingMax m;
-    m.prepare(100);
-    const std::vector<double> x = noise(5000);
-    for (int window : {1, 7, 100}) {
-        m.setWindow(window);
-        m.clear();
-        for (size_t n = 0; n < x.size(); ++n) {
-            const double got = m.push(x[n]);
-            double want = -1e300;
-            for (size_t k = n + 1 > static_cast<size_t>(window) ? n + 1 - static_cast<size_t>(window) : 0; k <= n; ++k)
-                want = std::max(want, x[k]);
-            CHECK(got == want);
-        }
-    }
-}
-
-TEST(lookahead_gain_is_never_above_what_the_delayed_audio_needs) {
-    Lookahead l;
-    l.prepare(256);
-    l.setLength(64);
-    Random r(11);
-    std::vector<double> needed(20000, 1.0);
-    for (size_t n = 0; n < needed.size(); ++n)
-        if (r.uniform() < 0.01) needed[n] = 0.2 + 0.7 * r.uniform();
-    double previous = 1.0;
-    for (size_t n = 0; n < needed.size(); ++n) {
-        const double g = l.tick(needed[n]);
-        if (n >= 64) CHECK(g <= needed[n - 64] + 1e-12);
-        CHECK(std::fabs(g - previous) <= 1.0 / 64.0 + 1e-12);  // no faster than a ramp over the lookahead
-        previous = g;
-    }
-}
-
-TEST(true_peak_finds_the_peak_between_samples) {
-    TruePeak meter;
-    TruePeak::State s;
-    // A quarter of the sample rate, 45 degrees off: every sample is 0.707.
-    double samplePeak = 0.0, truePeak = 0.0;
-    const std::vector<double> x = sine(kRate / 4.0, 9600, 1.0, kRate, kPi / 4.0);
-    for (size_t n = 0; n < x.size(); ++n) {
-        const double p = meter.tick(s, x[n]);
-        if (n > 100) {
-            samplePeak = std::max(samplePeak, std::fabs(x[n]));
-            truePeak = std::max(truePeak, p);
-        }
-    }
-    CHECK_NEAR(samplePeak, std::sqrt(0.5), 1e-9);
-    CHECK_MSG(std::fabs(db(truePeak)) < 0.3, "true peak %.3f dB", db(truePeak));
-    // An ordinary tone reads its own peak.
-    TruePeak::State t;
-    double p = 0.0;
-    for (double v : sine(997.0, 9600, 0.5)) p = std::max(p, meter.tick(t, v));
-    CHECK_NEAR(db(p), db(0.5), 0.1);
-}
-
-TEST(true_peak_keeps_sample_peaks_and_measures_the_high_band_at_every_phase) {
-    TruePeak meter;
-    double worst = 0.0;
-    for (int f = 1; f <= 91; ++f) {
-        const double frequency = 0.005 * f;
-        for (int phase = 0; phase < 32; ++phase) {
-            TruePeak::State state;
-            double peak = 0.0;
-            for (int n = 0; n < 1080; ++n) {
-                const double x = std::sin(2.0 * kPi * (frequency * n + phase / 32.0));
-                const double p = meter.tick(state, x);
-                CHECK(p >= std::fabs(x));
-                if (n >= 80) peak = std::max(peak, p);
-            }
-            worst = std::min(worst, db(peak));
-            CHECK_MSG(db(peak) >= -0.5, "f/fs %.3f phase %d: %.3f dB", frequency, phase, db(peak));
-        }
-    }
-    std::printf("      worst true peak under-read %.3f dB through 0.455 fs\n", worst);
-}
-
-namespace {
-struct TestClock {
-    using duration = std::chrono::duration<double>;
-    using time_point = std::chrono::time_point<TestClock>;
-    static inline double seconds = 0.0;
-    static time_point now() { return time_point(duration(seconds)); }
-};
-}
-
-TEST(benchmark_timing_excludes_every_trials_preparation) {
-    int trials = 0;
-    const double elapsed = tools::fastestPrepared<TestClock>(5, [&] {
-        TestClock::seconds += 100.0;
-        ++trials;
-    }, [&] {
-        TestClock::seconds += 2.0 + trials;
-    });
-    CHECK(trials == 5);
-    CHECK_NEAR(elapsed, 3.0, 1e-12);
 }
 
 // --- oversampling ---------------------------------------------------------------------
@@ -445,6 +271,20 @@ TEST(oversampling_keeps_images_and_aliases_out) {
 }
 
 // --- spectral ------------------------------------------------------------------------
+
+TEST(fft_matches_a_direct_transform) {
+    Fft fft(16);
+    std::vector<std::complex<double>> x(16);
+    Random random(7);
+    for (auto& v : x) v = {random.bipolar(), random.bipolar()};
+    std::vector<std::complex<double>> y = x;
+    fft.forward(y.data());
+    for (size_t k = 0; k < 16; ++k) {
+        std::complex<double> sum = 0.0;
+        for (size_t n = 0; n < 16; ++n) sum += x[n] * std::polar(1.0, -2.0 * kPi * static_cast<double>(k * n) / 16.0);
+        CHECK_NEAR(std::abs(sum - y[k]), 0.0, 1e-9);
+    }
+}
 
 TEST(fft_inverse_undoes_forward) {
     Fft fft(256);
@@ -578,79 +418,6 @@ TEST(polyblep_shapes_alias_far_less_than_naive_ones) {
     std::vector<double> x(n);
     for (double& v : x) v = saw.tick();
     CHECK_NEAR(amplitudeAt(x, hz), 2.0 / kPi, 0.01);
-}
-
-TEST(wavetable_plays_any_pitch_without_aliasing) {
-    std::vector<double> cycle(2048);
-    for (size_t k = 0; k < cycle.size(); ++k) cycle[k] = 2.0 * static_cast<double>(k) / 2048.0 - 1.0;  // a naive saw
-    Wavetable table;
-    table.build(cycle.data(), static_cast<int>(cycle.size()), kRate);
-    for (size_t bin : {16u, 160u, 1600u}) {
-        const size_t n = 16384;
-        const double hz = kRate * static_cast<double>(bin) / n;
-        Phasor p;
-        p.setFrequency(hz, kRate);
-        std::vector<double> x(n);
-        for (double& v : x) v = table.tick(p, hz);
-        CHECK_MSG(db(aliasRatio(x, bin)) < -70.0, "%.1f Hz: %.1f dB", hz, db(aliasRatio(x, bin)));
-        CHECK_NEAR(amplitudeAt(x, hz), 2.0 / kPi, 2e-3);
-    }
-    // Additive: one harmonic is a sine.
-    const double amplitudes[] = {1.0};
-    Wavetable s;
-    s.buildAdditive(amplitudes, 1, kRate);
-    CHECK_NEAR(s.sample(0.25, 100.0), 1.0, 1e-9);
-    CHECK_NEAR(s.sample(0.0, 100.0), 0.0, 1e-9);
-}
-
-TEST(lfo_shapes_phases_and_sync) {
-    Lfo l;
-    l.setRate(1.0, 1000.0);
-    double v = 0.0;
-    for (int n = 0; n <= 250; ++n) v = l.tick();
-    CHECK_NEAR(v, 1.0, 1e-9);  // a quarter of the way: the sine's top
-    l.setShape(Lfo::Shape::Triangle);
-    l.reset(0.25);
-    CHECK_NEAR(l.tick(), 1.0, 1e-9);
-    l.syncTo(3.0, 2.0);
-    CHECK_NEAR(l.phase(), 0.5, 1e-12);
-    // Sample and hold: one value a cycle, the same sequence from the same seed.
-    Lfo a, b;
-    a.setShape(Lfo::Shape::SampleAndHold);
-    b.setShape(Lfo::Shape::SampleAndHold);
-    a.setRate(10.0, 1000.0);
-    b.setRate(10.0, 1000.0);
-    int changes = 0;
-    double last = a.tick();
-    CHECK(last == b.tick());
-    for (int n = 1; n < 1000; ++n) {
-        const double x = a.tick();
-        CHECK(x == b.tick());
-        if (x != last) ++changes;
-        last = x;
-    }
-    CHECK(changes == 9 || changes == 10);
-}
-
-TEST(random_lfo_changes_at_the_start_of_the_next_cycle) {
-    Random random(7);
-    double previous = 0.0, current = random.bipolar();
-    Lfo held, smooth;
-    held.setShape(Lfo::Shape::SampleAndHold);
-    smooth.setShape(Lfo::Shape::SmoothRandom);
-    // An exactly representable increment puts the boundary on sample 8.
-    held.setRate(1.0, 8.0);
-    smooth.setRate(1.0, 8.0);
-    for (int n = 0; n < 32; ++n) {
-        if (n > 0 && n % 8 == 0) {
-            previous = current;
-            current = random.bipolar();
-        }
-        const double phase = (n % 8) / 8.0;
-        const double ease = 0.5 - 0.5 * std::cos(kPi * phase);
-        CHECK(held.tick() == current);
-        CHECK_NEAR(smooth.tick(), previous + (current - previous) * ease, 1e-12);
-    }
 }
 
 TEST(noise_colours_have_their_slopes) {
@@ -797,7 +564,7 @@ TEST(voices_steal_the_oldest_and_end_each_note_once) {
     CHECK(log.ended.size() == 4);
 }
 
-TEST(voice_controllers_are_omni_and_mpe_sustain_comes_from_the_master) {
+TEST(voice_controllers_are_omni) {
     Voices<4> v;
     VoiceLog log;
     v.note(on(60, 0), log);
@@ -814,12 +581,6 @@ TEST(voice_controllers_are_omni_and_mpe_sustain_comes_from_the_master) {
     v.note(on(64, 1), log);
     v.midi(cc(123, 0, 5), log);
     CHECK(!v[0].held && !v[1].held);
-    v.reset(log);
-    v.setMpe(Voices<4>::Mpe::Lower);
-    v.midi(cc(64, 127, 1), log);
-    CHECK(!v.sustainPedal());
-    v.midi(cc(64, 127, 0), log);
-    CHECK(v.sustainPedal());
 }
 
 TEST(changing_voice_mode_releases_tails_and_forgets_held_keys) {
@@ -945,7 +706,7 @@ TEST(voices_play_the_count_chosen_at_run_time) {
     CHECK(v.count() == 4);
 }
 
-TEST(bend_moves_its_channel_and_mpe_members_alone) {
+TEST(bend_moves_its_channel_alone) {
     Voices<4> v;
     v.prepare(kRate);
     v.setBendRange(2.0);
@@ -955,21 +716,6 @@ TEST(bend_moves_its_channel_and_mpe_members_alone) {
     v.midi(bend(1.0 * 8191.0 / 8192.0, 1), log);
     CHECK(v.pitch(0) == 60.0);
     CHECK_NEAR(v.pitch(1), 66.0, 1e-3);
-    // MPE: a member's bend is its note's, 48 semitones; the master's moves all.
-    Voices<4> m;
-    m.prepare(kRate);
-    m.setMpe(Voices<4>::Mpe::Lower);
-    m.note(on(60, 1), log);
-    m.note(on(60, 2), log);
-    m.midi(bend(0.5, 1), log);
-    m.midi(bend(-0.5, 0), log);  // master: -1 semitone
-    CHECK_NEAR(m.pitch(0), 60.0 + 24.0 - 1.0, 1e-9);
-    CHECK_NEAR(m.pitch(1), 60.0 - 1.0, 1e-9);
-    MidiMessage pressure;
-    pressure.data[0] = 0xD2;
-    pressure.data[1] = 127;
-    m.midi(pressure, log);
-    CHECK(m[1].pressure == 1.0 && m[0].pressure == 0.0);
 }
 
 TEST(every_note_ends_exactly_once_whatever_happens) {
@@ -1020,150 +766,9 @@ TEST(every_note_ends_exactly_once_whatever_happens) {
 
 // --- interpolation ----------------------------------------------------------------------
 
-TEST(fractional_delays_delay_by_the_fraction) {
-    for (Interpolation mode : {Interpolation::Linear, Interpolation::Hermite, Interpolation::Lagrange}) {
-        FractionalDelay d;
-        d.prepare(64);
-        // Whole delays are exact.
-        const std::vector<double> x = noise(200);
-        for (size_t n = 0; n < x.size(); ++n) {
-            const double y = d.process(x[n], 7.0, mode);
-            if (n >= 7) CHECK(y == x[n - 7]);
-        }
-        // A half sample, on a sine.
-        d.clear();
-        double worst = 0.0;
-        const double hz = 1000.0;
-        for (int n = 0; n < 2000; ++n) {
-            const double y = d.process(std::sin(2.0 * kPi * hz * n / kRate), 10.5, mode);
-            if (n > 20) worst = std::max(worst, std::fabs(y - std::sin(2.0 * kPi * hz * (n - 10.5) / kRate)));
-        }
-        CHECK_MSG(worst < (mode == Interpolation::Linear ? 3e-3 : 1e-4), "mode %d: %.3g", static_cast<int>(mode), worst);
-    }
-    AllpassDelay a;
-    a.prepare(64);
-    std::vector<double> y(48000);
-    for (size_t n = 0; n < y.size(); ++n) y[n] = a.process(std::sin(2.0 * kPi * 500.0 * static_cast<double>(n) / kRate), 10.3);
-    CHECK_NEAR(amplitudeAt(y, 500.0, 24000), 1.0, 1e-6);
-    // Its phase: the delay, at low frequency.
-    std::complex<double> s = 0.0;
-    for (size_t n = 24000; n < y.size(); ++n) s += y[n] * std::polar(1.0, -2.0 * kPi * 500.0 * static_cast<double>(n) / kRate);
-    const double phase = std::arg(s * std::complex<double>(0.0, 1.0));  // relative to sin
-    CHECK_NEAR(-phase / (2.0 * kPi * 500.0 / kRate), 10.3, 0.02);
-}
-
 // --- shapers ------------------------------------------------------------------------------
 
-TEST(adaa_antiderivatives_are_right_and_cut_aliasing) {
-    auto checkShape = [](auto shape) {
-        using S = decltype(shape);
-        for (double x = -3.0; x <= 3.0; x += 0.05)
-            CHECK_NEAR((S::F(x + 1e-6) - S::F(x - 1e-6)) / 2e-6, S::f(x), 1e-6);
-    };
-    checkShape(HardClipShape{});
-    checkShape(TanhShape{});
-    checkShape(CubicShape{});
-
-    const size_t n = 16384, bin = 1600;  // 4687.5 Hz
-    const double hz = kRate * bin / n;
-    std::vector<double> naive(n), adaa(n), soft(n), softAdaa(n);
-    Adaa<HardClipShape>::State hs;
-    Adaa<TanhShape>::State ts;
-    // Run a cycle first so the state is periodic too.
-    for (size_t k = 0; k < 2 * n; ++k) {
-        const double x = 4.0 * std::sin(2.0 * kPi * hz * static_cast<double>(k) / kRate);
-        const double a = Adaa<HardClipShape>::tick(hs, x), b = Adaa<TanhShape>::tick(ts, x);
-        if (k < n) continue;
-        naive[k - n] = HardClipShape::f(x);
-        adaa[k - n] = a;
-        soft[k - n] = TanhShape::f(x);
-        softAdaa[k - n] = b;
-    }
-    CHECK_MSG(db(aliasRatio(adaa, bin)) < db(aliasRatio(naive, bin)) - 6.0, "hard clip: %.1f vs %.1f dB",
-              db(aliasRatio(adaa, bin)), db(aliasRatio(naive, bin)));
-    CHECK_MSG(db(aliasRatio(softAdaa, bin)) < db(aliasRatio(soft, bin)) - 6.0, "tanh: %.1f vs %.1f dB",
-              db(aliasRatio(softAdaa, bin)), db(aliasRatio(soft, bin)));
-}
-
 // --- loudness -------------------------------------------------------------------------------
-
-TEST(k_weighting_is_bs1770s_table_at_48k) {
-    const KWeighting k = KWeighting::design(48000.0);
-    CHECK_NEAR(k.shelf.b0, 1.53512485958697, 1e-6);
-    CHECK_NEAR(k.shelf.b1, -2.69169618940638, 1e-6);
-    CHECK_NEAR(k.shelf.b2, 1.19839281085285, 1e-6);
-    CHECK_NEAR(k.shelf.a1, -1.69065929318241, 1e-6);
-    CHECK_NEAR(k.shelf.a2, 0.73248077421585, 1e-6);
-    CHECK_NEAR(k.highpass.a1, -1.99004745483398, 1e-6);
-    CHECK_NEAR(k.highpass.a2, 0.99007225036621, 1e-6);
-}
-
-TEST(loudness_reads_ebu_test_signals) {
-    auto play = [](Loudness& l, double dbfs, double seconds) {
-        const double a = dbToGain(dbfs);
-        const int frames = static_cast<int>(seconds * kRate);
-        static int phase = 0;
-        for (int n = 0; n < frames; ++n, ++phase) {
-            const double v = a * std::sin(2.0 * kPi * 1000.0 * phase / kRate);
-            const double frame[2] = {v, v};
-            l.tick(frame);
-        }
-    };
-    Loudness l;
-    l.prepare(kRate, 2);
-    CHECK(l.momentary() == Loudness::kFloor);
-    // EBU Tech 3341 case 1: a stereo 1 kHz sine at -23 dBFS reads -23 LUFS.
-    play(l, -23.0, 20.0);
-    CHECK_NEAR(l.momentary(), -23.0, 0.1);
-    CHECK_NEAR(l.shortTerm(), -23.0, 0.1);
-    CHECK_NEAR(l.integrated(), -23.0, 0.1);
-    // Case 3: -36, -23, -36 dBFS for 10, 60 and 10 seconds: the gate keeps
-    // the quiet parts out of the integrated reading.
-    l.reset();
-    play(l, -36.0, 10.0);
-    play(l, -23.0, 60.0);
-    play(l, -36.0, 10.0);
-    CHECK_NEAR(l.integrated(), -23.0, 0.1);
-    CHECK_NEAR(l.shortTerm(), -36.0, 0.1);
-}
-
-TEST(loudness_gates_quiet_content_below_loud_and_overflow_groups) {
-    // Steady blocks at +37 and +137 LUFS both used to read as silence once
-    // their relative gate exceeded the old histogram ceiling of +10.
-    for (double loud : {100.0, 1e7}) {
-        Loudness meter;
-        meter.prepare(kRate, 1);
-        for (int n = 0; n < 5 * static_cast<int>(kRate); ++n) {
-            double x = loud * std::sin(2.0 * kPi * 1000.0 * n / kRate);
-            meter.tick(&x);
-        }
-        const double onlyLoud = meter.integrated();
-        CHECK_NEAR(onlyLoud, 20.0 * std::log10(loud) - 3.0036, 0.02);
-        for (int n = 0; n < 5 * static_cast<int>(kRate); ++n) {
-            double x = 0.001 * std::sin(2.0 * kPi * 1000.0 * n / kRate);
-            meter.tick(&x);
-        }
-        // Only the three 400 ms transition windows alter the integrated
-        // mean; five seconds of the quiet tone must be gated away.
-        CHECK_NEAR(meter.integrated(), onlyLoud, 0.16);
-        meter.reset();
-        CHECK(meter.integrated() == Loudness::kFloor);
-    }
-}
-
-TEST(correlation_tells_mono_from_inverted_from_unrelated) {
-    Correlation c;
-    c.prepare(kRate);
-    const std::vector<double> a = noise(48000, 1), b = noise(48000, 2);
-    for (double v : a) c.tick(v, v);
-    CHECK_NEAR(c.value(), 1.0, 1e-9);
-    c.reset();
-    for (double v : a) c.tick(v, -v);
-    CHECK_NEAR(c.value(), -1.0, 1e-9);
-    c.reset();
-    for (size_t n = 0; n < a.size(); ++n) c.tick(a[n], b[n]);
-    CHECK(std::fabs(c.value()) < 0.15);
-}
 
 // --- convolution -------------------------------------------------------------------------------
 
@@ -1272,7 +877,7 @@ const unsigned char kRampFlac[] = {
 };
 }  // namespace
 
-TEST(float_file_non_finite_samples_become_zero_in_loads_and_streams) {
+TEST(non_finite_samples_in_a_file_load_as_zero) {
     const auto path = scratchFolder("nonfinite-file") / "float.wav";
     AudioData input;
     input.sampleRate = kRate;
@@ -1282,12 +887,6 @@ TEST(float_file_non_finite_samples_become_zero_in_loads_and_streams) {
     AudioData output;
     CHECK(loadAudioFile(path.string(), output));
     CHECK(output.channel[0] == std::vector<float>({0.25f, 0.0f, 0.0f, 0.0f, -0.5f}));
-    DiskStream stream;
-    CHECK(stream.open(path.string()));
-    double samples[5] = {};
-    double* channels[] = {samples};
-    CHECK(stream.read(channels, 1, 5) == 5);
-    for (size_t n = 0; n < 5; ++n) CHECK(samples[n] == output.channel[0][n]);
 }
 
 TEST(a_long_file_loads_only_as_far_as_asked) {
@@ -1313,23 +912,6 @@ TEST(a_long_file_loads_only_as_far_as_asked) {
     AudioData ramp;
     CHECK(loadAudioFile(flac.string(), ramp) && ramp.frames() == 100);
     CHECK(loadAudioFile(flac.string(), ramp, nullptr, 40.0 / ramp.sampleRate) && ramp.frames() == 40);
-}
-
-TEST(unknown_length_flac_loads_whole_but_is_refused_for_streaming) {
-    const auto path = scratchFolder("unknown-length") / "unknown.flac";
-    std::vector<unsigned char> bytes(std::begin(kRampFlac), std::end(kRampFlac));
-    bytes[21] &= 0xf0;
-    std::fill(bytes.begin() + 22, bytes.begin() + 26, 0);
-    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    AudioData audio;
-    std::string error;
-    CHECK(loadAudioFile(path.string(), audio, &error));
-    CHECK(audio.frames() == 100);
-    DiskStream stream;
-    CHECK(!stream.open(path.string(), 1.0, &error));
-    CHECK(!stream.isOpen());
-    CHECK(error.find("length") != std::string::npos);
-    CHECK(stream.frames() == 0 && stream.channels() == 0);
 }
 
 TEST(wav_aiff_and_flac_decode_and_wav_round_trips) {
@@ -1496,71 +1078,5 @@ TEST(wav_save_reports_a_full_disk) {
     CHECK(error.find("disk took only part") != std::string::npos);
 }
 #endif
-
-TEST(disk_stream_plays_the_file_from_disk_and_restarts) {
-    const std::filesystem::path dir = scratchFolder("stream");
-    AudioData a;
-    a.sampleRate = 48000.0;
-    a.channel = {std::vector<float>(100000), std::vector<float>(100000)};
-    for (size_t n = 0; n < 100000; ++n) {
-        a.channel[0][n] = static_cast<float>(n) / 100000.0f;
-        a.channel[1][n] = -a.channel[0][n];
-    }
-    const std::string path = (dir / "long.wav").string();
-    DiskStream s;
-    // Without the whole file (a full disk) the loops below would wait for
-    // frames that never come.
-    std::string error;
-    if (!saveWavFile(path, a, &error) || !s.open(path, 0.25) || s.frames() != 100000) {
-        CHECK_MSG(false, "cannot write and reopen %s: %s", path.c_str(), error.c_str());
-        std::filesystem::remove_all(dir.parent_path());
-        return;
-    }
-    CHECK(s.channels() == 2);
-    std::vector<double> left(512), right(512);
-    double* out[2] = {left.data(), right.data()};
-    auto playAll = [&](size_t upTo) {
-        size_t at = 0;
-        bool exact = true;
-        while (at < upTo) {
-            s.service();  // the worker, between blocks
-            const int n = s.read(out, 2, 512);
-            if (n == 0) break;
-            for (int i = 0; i < n; ++i)
-                exact = exact && left[static_cast<size_t>(i)] == a.channel[0][at + static_cast<size_t>(i)] &&
-                        right[static_cast<size_t>(i)] == a.channel[1][at + static_cast<size_t>(i)];
-            at += static_cast<size_t>(n);
-        }
-        return exact && at >= std::min<size_t>(upTo, 100000);
-    };
-    CHECK(playAll(100000));
-    CHECK(s.read(out, 2, 512) == 0);  // the end
-    // Part way, then from the top: the head plays while the disk catches up.
-    s.restart();
-    CHECK(playAll(30000));
-    s.restart();
-    CHECK(playAll(100000));
-    CHECK(s.underruns() == 0);
-    // On a real worker thread.
-    Worker w;
-    s.restart();
-    const int id = w.repeat([&s] { s.service(); }, 1.0);
-    size_t at = 0, idle = 0;
-    bool exact = true;
-    // An empty read waits for the worker to catch up; one that never does
-    // (about ten seconds without a frame) fails here instead of hanging.
-    while (at < 100000 && idle < 50000) {
-        const int n = s.read(out, 2, 256);
-        for (int i = 0; i < n; ++i) exact = exact && left[static_cast<size_t>(i)] == a.channel[0][at + static_cast<size_t>(i)];
-        at += static_cast<size_t>(n);
-        idle = n > 0 ? 0 : idle + 1;
-        std::this_thread::sleep_for(std::chrono::microseconds(200));
-    }
-    w.cancel(id);
-    CHECK_MSG(at == 100000, "the stream stopped at frame %zu of 100000", at);
-    CHECK(exact);
-    s.close();
-    std::filesystem::remove_all(dir.parent_path());
-}
 
 SUPPLE_TEST_MAIN

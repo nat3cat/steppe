@@ -14,7 +14,6 @@
 #include <string_view>
 #include <vector>
 
-#include "core/AudioFeed.h"
 #include "core/Definition.h"
 #include "core/Files.h"
 #include "core/Telemetry.h"
@@ -25,15 +24,6 @@ class PresetLibrary;
 }  // namespace supple
 
 namespace supple::gui {
-
-// The track the plugin sits on, as far as the host says (CLAP track-info;
-// VST3 channel context). Everything is optional.
-struct TrackInfo {
-    std::string name;  // empty when the host gave none
-    bool hasColour = false;
-    uint8_t red = 0, green = 0, blue = 0, alpha = 255;
-    bool returnTrack = false, bus = false, master = false;
-};
 
 // A host's own items for a parameter's context menu (automation, MIDI
 // learn...), flattened: a submenu becomes a header and its items. actions[i]
@@ -84,13 +74,8 @@ class EditorHost {
         return {};
     }
 
-    // The preset library, for a product with presets (core/PresetLibrary.h).
+    // The preset library, where the plugin has presets (core/PresetLibrary.h).
     virtual PresetLibrary* presetLibrary() { return nullptr; }
-
-    // The track, and a number that changes whenever it does, so an editor
-    // that shows it knows to repaint.
-    virtual TrackInfo track() const { return {}; }
-    virtual uint64_t trackVersion() const { return 0; }
 
     // The host's context menu for a parameter's control (CLAP
     // context-menu). hostPopup() asks the host to show its own, which also
@@ -118,12 +103,6 @@ class EditorHost {
     // it: on with a velocity (0..1), or off. Port 0, channel 0, no note ID.
     // The editor's keyboard. Ignored without note input.
     virtual void playNote(int key, double velocity, bool on) { (void)key, (void)velocity, (void)on; }
-    // Audio for a product that declared kAudioFeed: up to max frames, oldest
-    // first, since the last call. EditorBase drains it.
-    virtual size_t readAudio(FeedFrame* out, size_t max) {
-        (void)out, (void)max;
-        return 0;
-    }
 
     virtual bool popTelemetry(TelemetryFrame& frame) = 0;
     virtual int latencySamples() const = 0;

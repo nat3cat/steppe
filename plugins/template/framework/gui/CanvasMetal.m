@@ -120,27 +120,6 @@ void canvasClear(NVGcontext* ctx, float r, float g, float b)
     }
 }
 
-// Both of these exist only for the offline preview tool, which always builds
-// against the GL backend (see the gui-preview target in framework/cmake):
-// it reads the framebuffer back, and doing that under Metal means rendering
-// into an MNVGframebuffer rather than the layer's drawable -- a different draw
-// path for a tool whose whole job is to exercise the normal one. Left
-// deliberately unimplemented rather than half-implemented, and rather than
-// kept alive by a file-static layer pointer that would outlive its editor.
-// Nothing in the plugin calls either.
-void canvasViewportSize(int* w, int* h)
-{
-    *w = 0;
-    *h = 0;
-}
-
-void canvasReadPixels(int w, int h, unsigned char* rgb)
-{
-    (void)w;
-    (void)h;
-    (void)rgb;
-}
-
 // Headless drawing uses the same renderer and flags as an on-screen editor.
 // Each target keeps an autorelease pool for the entire worker-thread lifetime.
 #include <stdlib.h>

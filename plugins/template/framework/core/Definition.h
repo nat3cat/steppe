@@ -10,6 +10,7 @@
 // was made with, and nothing else.
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -21,7 +22,6 @@
 #include <utility>
 #include <vector>
 
-#include "core/Layout.h"
 #include "core/Param.h"
 #include "core/Property.h"
 
@@ -33,12 +33,6 @@ enum class PluginKind : uint8_t {
     NoteEffect,  // notes and MIDI in and out, no audio
 };
 
-struct BusLayout {
-    int channels = 2;
-    Layout layout = Layout::Stereo;
-    bool operator==(const BusLayout&) const = default;
-};
-
 // A plugin's identity and capabilities.
 struct PluginInfo {
     std::string id;  // reverse-DNS; permanent once shipped
@@ -46,16 +40,15 @@ struct PluginInfo {
     std::vector<std::string> features;  // CLAP features, the main category first
     std::string stateTag = "Plug";      // the first four bytes of every saved state
     PluginKind kind = PluginKind::Effect;
-    std::vector<BusLayout> layouts = {{2, Layout::Stereo}};  // the first is the default; none for a note effect
+    std::vector<int> channels = {2};  // the main bus's widths, 1 to 64, the default first; none for a note effect
     bool sidechain = false;
     std::vector<std::string> auxOutputs;  // names of extra outputs
     bool noteInput = false;               // implied by Instrument and NoteEffect
     bool noteOutput = false;              // implied by NoteEffect
     uint32_t noteExpressions = 0;         // bit n: CLAP note expression n
     bool presets = false;
-    bool tuning = false;
-    int voices = 0;  // a voice pool's size for hosts (CLAP voice-info); 0 leaves it to the processor's kVoices
-    bool overlappingNotes = false;
+    int voices = 0;                 // a voice pool's size, for hosts (CLAP voice-info); 0 for none
+    bool overlappingNotes = false;  // two notes on one key can sound at once, told apart by note ID
 
     bool audioInput() const { return kind == PluginKind::Effect; }
     bool audioOutput() const { return kind != PluginKind::NoteEffect; }
@@ -64,9 +57,7 @@ struct PluginInfo {
     bool takesNotes() const { return noteInput || kind != PluginKind::Effect; }
     bool sendsNotes() const { return noteOutput || kind == PluginKind::NoteEffect; }
     int auxCount() const { return static_cast<int>(auxOutputs.size()); }
-    // The layout a bus of this many channels has here; Generic when none is declared.
-    Layout layoutOf(int channels) const;
-    bool offers(int channels) const;
+    bool offers(int width) const { return std::find(channels.begin(), channels.end(), width) != channels.end(); }
 };
 
 // A parameter table. Lookups are constant time and allocation-free, for the

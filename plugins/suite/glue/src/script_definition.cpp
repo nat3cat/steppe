@@ -110,16 +110,12 @@ std::shared_ptr<const ScriptDefinition> makeScriptDefinition(
                      : info.noteEffect() ? "note-effect"
                                          : "audio-effect"};
     info.features.insert(info.features.end(), i.features.begin(), i.features.end());
-    info.layouts.clear();
-    if (!info.noteEffect()) {
-        std::vector<int> widths = i.channels;
-        if (widths.empty())
-            widths = info.instrument() ? std::vector<int>{2} : std::vector<int>{2, 1};
-        for (int w : widths)
-            info.layouts.push_back({w, w == 1   ? Layout::Mono
-                                       : w == 2 ? Layout::Stereo
-                                                : Layout::Generic});
-    }
+    if (info.noteEffect())
+        info.channels.clear();
+    else if (!i.channels.empty())
+        info.channels = i.channels;
+    else if (!info.instrument())
+        info.channels = {2, 1};
     info.sidechain = i.sidechain;
     info.auxOutputs = i.outputs;
     info.voices = i.voices;
@@ -288,10 +284,10 @@ bool sameShape(const Definition& a, const Definition& b) {
     const PluginInfo &x = a.info(), &y = b.info();
     if (x.id != y.id || x.name != y.name || x.vendor != y.vendor || x.url != y.url ||
         x.version != y.version || x.description != y.description || x.features != y.features ||
-        x.stateTag != y.stateTag || x.kind != y.kind || x.layouts != y.layouts ||
+        x.stateTag != y.stateTag || x.kind != y.kind || x.channels != y.channels ||
         x.sidechain != y.sidechain || x.auxOutputs != y.auxOutputs || x.noteInput != y.noteInput ||
         x.noteOutput != y.noteOutput || x.noteExpressions != y.noteExpressions ||
-        x.presets != y.presets || x.tuning != y.tuning || x.voices != y.voices ||
+        x.presets != y.presets || x.voices != y.voices ||
         x.overlappingNotes != y.overlappingNotes || a.params().count() != b.params().count() ||
         a.properties().count() != b.properties().count())
         return false;
@@ -306,11 +302,9 @@ bool sameShape(const Definition& a, const Definition& b) {
         const ParamDef &p = a.params().at(k), &q = b.params().at(k);
         if (p.id != q.id || p.kind != q.kind || p.unit != q.unit || p.taper != q.taper ||
             p.min != q.min || p.max != q.max || p.def != q.def || p.curve != q.curve ||
-            p.precision != q.precision || p.flags != q.flags || p.smoothing != q.smoothing ||
-            text(p.name) != text(q.name) || text(p.group) != text(q.group) ||
-            text(p.label) != text(q.label) || text(p.suffix) != text(q.suffix) ||
-            text(p.description) != text(q.description) || p.formatter != q.formatter ||
-            p.parser != q.parser || p.labelCount != q.labelCount)
+            p.flags != q.flags || p.smoothing != q.smoothing || text(p.name) != text(q.name) ||
+            text(p.group) != text(q.group) || text(p.description) != text(q.description) ||
+            p.labelCount != q.labelCount)
             return false;
         for (int c = 0; c < p.labelCount; ++c)
             if (text(p.labels[c]) != text(q.labels[c])) return false;

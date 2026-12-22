@@ -51,7 +51,6 @@ struct MidiMessage {
     bool isChannelPressure() const { return status() == 0xD0; }
     bool isPolyPressure() const { return status() == 0xA0; }  // key data[1], pressure data[2]
     double pressure() const { return (isPolyPressure() ? data[2] : data[1]) / 127.0; }
-    bool isProgramChange() const { return status() == 0xC0; }
 
     static MidiMessage make(int status, int channel, int a, int b = 0) {
         MidiMessage m;

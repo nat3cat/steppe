@@ -15,7 +15,7 @@
 # handed to it. Revalidate every format before moving any of these, and
 # regenerate NOTICES.txt when one moves.
 
-set(SUPPLE_PINS dr_libs clap-wrapper clap vst3sdk AudioUnitSDK pugl nanovg nanosvg nanovg_metal)
+set(SUPPLE_PINS dr_libs clap-wrapper clap vst3sdk AudioUnitSDK pugl nanovg nanovg_metal)
 
 set(SUPPLE_PIN_dr_libs https://github.com/mackron/dr_libs.git fa931f3285ced10ace628f7f1ac951e1951e7ea6)  # dr_wav 0.14.5, dr_flac 0.13.3
 set(SUPPLE_PIN_dr_libs_WHEN always)
@@ -34,8 +34,6 @@ set(SUPPLE_PIN_pugl https://github.com/lv2/pugl.git b7637149ebe53124e5be90559e02
 set(SUPPLE_PIN_pugl_WHEN gui)
 set(SUPPLE_PIN_nanovg https://github.com/memononen/nanovg.git ce3bf745eb2d2dbc14a50bf2446783f691ac4353)
 set(SUPPLE_PIN_nanovg_WHEN gui)
-set(SUPPLE_PIN_nanosvg https://github.com/memononen/nanosvg.git 239e102ec2c691f2902e20ace2ed36ee4a35cfe6)
-set(SUPPLE_PIN_nanosvg_WHEN gui)
 # wjakob's fork rather than ollix/MetalNanoVG (untouched since 2022): it adds
 # an explicit command queue and target texture, and sizes the stencil buffer
 # from the render target, which NVG_STENCIL_STROKES needs. Shaders ship

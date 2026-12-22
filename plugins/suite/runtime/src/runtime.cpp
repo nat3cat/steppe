@@ -30,7 +30,6 @@
 #include "dsp/Dynamics.h"
 #include "dsp/Envelope.h"
 #include "dsp/Filters.h"
-#include "dsp/Interpolation.h"
 #include "dsp/Math.h"
 #include "dsp/Oscillators.h"
 // core-dsp has a different Oversampler layout. Give this private template
@@ -789,11 +788,9 @@ void EnvelopeFollower::clear() { as<FollowerState>(storage_).state = {}; }
 // A resource: the line's buffer is allocated, so the object holds it by
 // pointer. Constructed with the plugin (main thread); prepare() sizes it.
 //
-// The framework's FractionalDelay, ring for ring and read for read (its
-// sizing, its Hermite taps, dsp::hermite itself), with one addition: the line
-// knows how many of its newest samples were pushed since it was last cleared
-// (`fresh`), and a tap older than that reads as zero. So clear(), and a
-// restart from a line prepare() left empty, are O(1): the ring keeps its
+// The line knows how many of its newest samples were pushed since it was last
+// cleared (`fresh`), and a tap older than that reads as zero. So clear(), and
+// a restart from a line prepare() left empty, are O(1): the ring keeps its
 // stale samples, which are never read, and the line plays exactly as one
 // whose ring was zeroed.
 namespace {
@@ -831,7 +828,7 @@ struct LineState {
         const double t = delay - whole;
         const auto w = static_cast<std::size_t>(whole);
         double x0, x1, xm1, x2;
-        if (fresh > mask) {  // nothing stale: the framework's taps exactly
+        if (fresh > mask) {  // nothing stale
             const std::size_t i = (write - w) & mask;
             x0 = ring[i];
             x1 = ring[(i - 1) & mask];

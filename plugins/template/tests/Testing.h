@@ -161,14 +161,13 @@ struct RenderOptions {
     std::vector<std::pair<uint32_t, std::string>> properties;  // property values before activation
     std::vector<Automation> automation;            // any order; applied at their frames
     bool metering = false;
-    Signal sidechain;                  // PRODUCT_SIDECHAIN: the key; empty leaves it unconnected
-    std::vector<Signal>* aux = nullptr;  // PRODUCT_AUX_OUTPUTS: receives each aux output
+    Signal sidechain;                  // the key; empty leaves it unconnected
+    std::vector<Signal>* aux = nullptr;  // receives each aux output
     std::vector<EventAt> events;       // notes, MIDI, expressions; any order
     std::vector<Sent>* sent = nullptr;   // receives what the processor sent
     int frames = 0;                    // a note effect's length (it has no input to measure)
     bool activate = true;              // false: carry on with an engine already active
     bool offline = false;              // render as a host does a bounce (Processor::kOfflineMode)
-    TuningSource* tuning = nullptr;    // PRODUCT_TUNING: where retuning() comes from
 };
 
 // Renders an effect's input (an instrument's or note effect's length)
@@ -193,7 +192,6 @@ inline Signal render(const Signal& input, const RenderOptions& o, Engine* engine
             const int i = test::properties().indexOf(id);
             if (i >= 0) engine->setProperty(static_cast<size_t>(i), value, true);  // a file loads, too
         }
-        engine->setTuning(o.tuning);
         engine->setOffline(o.offline);
         engine->activate(o.sampleRate, maxBlock, test::info().audioInput() ? channels : 0, channels);
     }
@@ -342,7 +340,7 @@ inline double gainDb(const RenderOptions& o, double hz, double amplitude = 0.25,
                      double settle = 0.25, double seconds = 0.5) {
     const int from = static_cast<int>(settle * o.sampleRate);
     const int frames = from + static_cast<int>(seconds * o.sampleRate);
-    const int channels = test::info().layouts[0].channels;
+    const int channels = test::info().channels[0];
     const Signal in = sine(channels, frames, hz, o.sampleRate, amplitude);
     const Signal out = render(in, o);
     const size_t c = static_cast<size_t>(channel);
@@ -355,7 +353,7 @@ inline double thdOf(const RenderOptions& o, double hz, double amplitude = 0.25, 
                     double settle = 0.25, double seconds = 0.5) {
     const int from = static_cast<int>(settle * o.sampleRate);
     const int frames = from + static_cast<int>(seconds * o.sampleRate);
-    const Signal out = render(sine(test::info().layouts[0].channels, frames, hz, o.sampleRate, amplitude), o);
+    const Signal out = render(sine(test::info().channels[0], frames, hz, o.sampleRate, amplitude), o);
     return thd(out[static_cast<size_t>(channel)], hz, o.sampleRate, from);
 }
 
@@ -364,14 +362,14 @@ inline double thdOf(const RenderOptions& o, double hz, double amplitude = 0.25, 
 // (see delayBetween; `strength` says how clearly).
 inline int measureLatency(const RenderOptions& o, int maxLag = 4096, double* strength = nullptr) {
     const int frames = 2 * maxLag + 8192;
-    const Signal in = noise(test::info().layouts[0].channels, frames, 11);
+    const Signal in = noise(test::info().channels[0], frames, 11);
     const Signal out = render(in, o);
     return delayBetween(in[0], out[0], maxLag, strength);
 }
 
 // The response to a unit impulse on every input channel, `frames` long.
 inline Signal impulseResponse(const RenderOptions& o, int frames) {
-    Signal in = silence(test::info().layouts[0].channels, frames);
+    Signal in = silence(test::info().channels[0], frames);
     for (auto& c : in) c[0] = 1.0;
     return render(in, o);
 }

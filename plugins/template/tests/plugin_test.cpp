@@ -50,8 +50,6 @@ constexpr bool kThreadChecks = false;
 constexpr bool kThreadChecks = true;
 #endif
 
-constexpr uint16_t kTuningSpace = 0x2345;  // where this host puts tuning events
-
 struct Host {
     clap_host_t clap{};
     std::atomic<int> processRequests{0}, callbacks{0}, restarts{0}, flushRequests{0}, latencyChanges{0}, rescans{0}, tailChanges{0};
@@ -65,11 +63,7 @@ struct Host {
     // What the plugin logged (main thread only, as it must).
     std::vector<std::pair<clap_log_severity, std::string>> logged;
     // Extensions a test switches on before init.
-    bool threadCheck = false, contextMenu = false, tuning = false;
-    // The track (track-info).
-    std::string trackName = "Lead";
-    bool trackColour = true;
-    clap_color_t colour{255, 30, 160, 90};
+    bool threadCheck = false, contextMenu = false;
     // Context menu: what perform() was asked.
     clap_id performedParam = CLAP_INVALID_ID, performedAction = CLAP_INVALID_ID;
     int noteNamesChanged = 0;
@@ -129,18 +123,6 @@ struct Host {
             [](const clap_host_t* h) { return std::this_thread::get_id() == self(h).mainThread.load() && !tAudioThread; },
             [](const clap_host_t* h) { return tAudioThread || std::this_thread::get_id() != self(h).mainThread.load(); }};
         if (!std::strcmp(id, CLAP_EXT_THREAD_CHECK)) return self(h).threadCheck ? &threads : nullptr;
-        static const clap_host_track_info_t track{[](const clap_host_t* h, clap_track_info_t* info) {
-            const Host& host = self(h);
-            *info = clap_track_info_t{};
-            info->flags = CLAP_TRACK_INFO_HAS_TRACK_NAME | CLAP_TRACK_INFO_IS_FOR_BUS;
-            std::snprintf(info->name, sizeof(info->name), "%s", host.trackName.c_str());
-            if (host.trackColour) {
-                info->flags |= CLAP_TRACK_INFO_HAS_TRACK_COLOR;
-                info->color = host.colour;
-            }
-            return true;
-        }};
-        if (!std::strcmp(id, CLAP_EXT_TRACK_INFO)) return &track;
         static const clap_host_context_menu_t menu{
             [](const clap_host_t*, const clap_context_menu_target_t* target, const clap_context_menu_builder_t* b) {
                 if (!target || target->kind != CLAP_CONTEXT_MENU_TARGET_KIND_PARAM) return false;
@@ -167,27 +149,6 @@ struct Host {
         if (!std::strcmp(id, CLAP_EXT_CONTEXT_MENU)) return self(h).contextMenu ? &menu : nullptr;
         static const clap_host_note_name_t names{[](const clap_host_t* h) { self(h).noteNamesChanged++; }};
         if (!std::strcmp(id, CLAP_EXT_NOTE_NAME)) return &names;
-        // Tuning 7 is a quarter tone sharp with key 61 unmapped; any other
-        // is equal temperament.
-        static const clap_host_event_registry_t registry{
-            [](const clap_host_t*, const char* space, uint16_t* out) {
-                if (std::strcmp(space, CLAP_EXT_TUNING) != 0) return false;
-                *out = kTuningSpace;
-                return true;
-            }};
-        static const clap_host_tuning_t tunings{
-            [](const clap_host_t*, clap_id tuning, int32_t, int32_t, uint32_t) { return tuning == 7 ? 0.5 : 0.0; },
-            [](const clap_host_t*, clap_id tuning, int32_t, int32_t key) { return !(tuning == 7 && key == 61); },
-            [](const clap_host_t*) -> uint32_t { return 1; },
-            [](const clap_host_t*, uint32_t index, clap_tuning_info_t* info) {
-                if (index != 0) return false;
-                info->tuning_id = 7;
-                std::snprintf(info->name, sizeof(info->name), "Quarter tone up");
-                info->is_dynamic = false;
-                return true;
-            }};
-        if (!std::strcmp(id, CLAP_EXT_EVENT_REGISTRY)) return self(h).tuning ? &registry : nullptr;
-        if (!std::strcmp(id, CLAP_EXT_TUNING)) return self(h).tuning ? &tunings : nullptr;
         return nullptr;
     }
 };
@@ -220,7 +181,7 @@ struct Instance {
         plugin->start_processing(plugin);
     }
     // The default configuration is the first declared layout.
-    int channels() const { return test::info().layouts[0].channels; }
+    int channels() const { return test::info().channels[0]; }
     void pumpMain() {
         if (host.callbackPending.exchange(false)) plugin->on_main_thread(plugin);
     }
@@ -876,8 +837,7 @@ TEST(preset_discovery_lists_the_factory_and_the_users_folder) {
 // --- ports ------------------------------------------------------------------------------
 
 TEST(every_declared_layout_activates_and_processes) {
-    for (const BusLayout& layout : test::info().layouts) {
-        const int channels = layout.channels;
+    for (const int channels : test::info().channels) {
         Instance i;
         auto* configs = static_cast<const clap_plugin_audio_ports_config_t*>(
             i.plugin->get_extension(i.plugin, CLAP_EXT_AUDIO_PORTS_CONFIG));
@@ -964,8 +924,7 @@ TEST(a_host_negotiates_layouts_port_by_port) {
                 r.push_back({dir == 0, k, r.empty() ? width : width + odd, nullptr, nullptr});
         return r;
     };
-    for (const BusLayout& layout : test::info().layouts) {
-        const int channels = layout.channels;
+    for (const int channels : test::info().channels) {
         const auto r = requests(static_cast<uint32_t>(channels));
         CHECK(configurable->can_apply_configuration(i.plugin, r.data(), static_cast<uint32_t>(r.size())));
         CHECK(configurable->apply_configuration(i.plugin, r.data(), static_cast<uint32_t>(r.size())));
@@ -979,7 +938,7 @@ TEST(a_host_negotiates_layouts_port_by_port) {
     const auto undeclared = requests(65);
     CHECK(!configurable->apply_configuration(i.plugin, undeclared.data(), static_cast<uint32_t>(undeclared.size())));
     i.activate();
-    const auto first = requests(static_cast<uint32_t>(test::info().layouts[0].channels));
+    const auto first = requests(static_cast<uint32_t>(test::info().channels[0]));
     CHECK(!configurable->apply_configuration(i.plugin, first.data(), static_cast<uint32_t>(first.size())));
 }
 
@@ -1626,27 +1585,6 @@ TEST(the_editor_gets_the_hosts_context_menu_flattened) {
     CHECK(!editor->hostPopup(id, 10.0f, 10.0f));  // no window, and this host cannot
 }
 
-TEST(the_editor_knows_the_track_and_hears_when_it_changes) {
-    Instance i;
-    gui::EditorHost* editor = supple_test_editor_host(i.plugin);
-    if (!editor) {
-        std::printf("      (no editor in this build)\n");
-        return;
-    }
-    gui::TrackInfo t = editor->track();
-    CHECK(t.name == "Lead" && t.hasColour && t.alpha == 255 && t.red == 30 && t.green == 160 && t.blue == 90);
-    CHECK(t.bus && !t.master && !t.returnTrack);
-    const uint64_t before = editor->trackVersion();
-    i.host.trackName = "Bass";
-    i.host.trackColour = false;
-    const auto* track = extension<clap_plugin_track_info_t>(i, CLAP_EXT_TRACK_INFO);
-    CHECK(track != nullptr);
-    if (!track) return;
-    track->changed(i.plugin);
-    t = editor->track();
-    CHECK(editor->trackVersion() != before && t.name == "Bass" && !t.hasColour);
-}
-
 TEST(note_names_are_the_processors_and_the_host_hears_each_change) {
     Instance i;
     const auto* names = extension<clap_plugin_note_name_t>(i, CLAP_EXT_NOTE_NAME);
@@ -1660,7 +1598,7 @@ TEST(note_names_are_the_processors_and_the_host_hears_each_change) {
         ParamValues v(test::params());
         for (size_t k = 0; k < test::params().count(); ++k) v.setIndex(k, toPlain(test::params().at(k), i.value(k)));
         NoteNames n;
-        noteNamesOf<product::Processor>(v, n);
+        product::Processor::noteNames(*test::plugin(), v, n);
         return n;
     };
     auto read = [&] {
@@ -1698,38 +1636,6 @@ TEST(note_names_are_the_processors_and_the_host_hears_each_change) {
             if (i.host.noteNamesChanged > told) seen = read();
         }
     }
-}
-
-TEST(the_hosts_tuning_retunes_and_its_unmapped_keys_end_at_once) {
-    Instance i([](Host& h) { h.tuning = true; });
-    const auto* ext = extension<clap_plugin_tuning_t>(i, CLAP_EXT_TUNING);
-    CHECK((ext != nullptr) == test::info().tuning);
-    if (!ext) {
-        std::printf("      (no tuning in this product)\n");
-        return;
-    }
-    i.activate();
-    CHECK(supple_test_retuning(i.plugin, 60, 0) == 0.0);  // nothing chosen yet
-    Audio a(i.channels());
-    OutEvents out;
-    MixedEvents m;
-    auto& choose = m.add<clap_event_tuning_t>(0, 0);
-    choose.header.space_id = kTuningSpace;
-    choose.port_index = -1;
-    choose.channel = -1;
-    choose.tunning_id = 7;
-    for (int16_t key : {int16_t{60}, int16_t{61}}) {
-        auto& on = m.add<clap_event_note_t>(CLAP_EVENT_NOTE_ON, static_cast<uint32_t>(key - 50));
-        on.note_id = key;
-        on.port_index = 0;
-        on.channel = 0;
-        on.key = key;
-        on.velocity = 0.8;
-    }
-    m.finish();
-    CHECK(a.run(i.plugin, &m.events, &out) == CLAP_PROCESS_CONTINUE);
-    CHECK(out.noteEnds.size() == 1 && out.noteEnds[0].key == 61 && out.noteEnds[0].header.time == 11);
-    CHECK(supple_test_retuning(i.plugin, 60, 0) == 0.5);
 }
 
 int main(int argc, char** argv) { return supple::test::runForEachPlugin(argc, argv); }

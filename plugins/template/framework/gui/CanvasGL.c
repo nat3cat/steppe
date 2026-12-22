@@ -225,24 +225,6 @@ void canvasClear(NVGcontext* ctx, float r, float g, float b)
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 }
 
-// Used only by the offline preview tool, which renders the real editor and
-// writes the framebuffer out so the panel can be checked without a host.
-// The size is asked of GL rather than derived from the view: whether the
-// framebuffer is scaled depends on the display the window happened to open on.
-void canvasViewportSize(int* w, int* h)
-{
-    GLint vp[4] = {0, 0, 0, 0};
-    glGetIntegerv(GL_VIEWPORT, vp);
-    *w = vp[2];
-    *h = vp[3];
-}
-
-void canvasReadPixels(int w, int h, unsigned char* rgb)
-{
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, rgb);
-}
-
 // A target owns its entry points and storage: simultaneous offscreen editors
 // must not delete one another's renderbuffers. Windows' calling convention
 // matters on 32-bit builds as well as on the 64-bit CI runners.

@@ -265,7 +265,7 @@ bool readPan(const char* text, double& plain) {
 void offText(const ParamDef& p, ValueText& t) {
     if (p.unit == Unit::Decibels) {
         copyText(t.number, sizeof(t.number), "-inf");
-        copyText(t.unit, sizeof(t.unit), p.suffix ? p.suffix : "dB");
+        copyText(t.unit, sizeof(t.unit), "dB");
     } else {
         copyText(t.number, sizeof(t.number), "Off");
         t.unit[0] = '\0';
@@ -280,8 +280,7 @@ bool readOff(const ParamDef& p, const char* text) {
     // "-inf", in ASCII or as the editor draws it, with or without the unit.
     for (const char* minus : {"-", "\xE2\x88\x92"})
         for (const char* inf : {"inf", "infinity", "\xE2\x88\x9E"})
-            for (const char* unit : {"", "db", p.suffix}) {
-                if (!unit) continue;
+            for (const char* unit : {"", "db"}) {
                 char want[48];
                 std::snprintf(want, sizeof(want), "%s%s%s", minus, inf, unit);
                 char wanted[48];
@@ -296,14 +295,14 @@ bool readOff(const ParamDef& p, const char* text) {
 void describeTime(const ParamDef& p, double ms, ValueText& t) {
     const bool plus = p.bipolar();
     int d = 0;
-    auto msRule = [&](double x) { return p.precision >= 0 ? p.precision : x < 10.0 ? 2 : x < 100.0 ? 1 : 0; };
+    auto msRule = [&](double x) { return x < 10.0 ? 2 : x < 100.0 ? 1 : 0; };
     const double r = settle(ms, msRule, d);
     if (std::fabs(r) < 1000.0) {
         writeFixed(r, d, plus, t.number, sizeof(t.number));
         copyText(t.unit, sizeof(t.unit), "ms");
         return;
     }
-    auto sRule = [&](double x) { return p.precision >= 0 ? p.precision : x < 10.0 ? 2 : x < 100.0 ? 1 : 0; };
+    auto sRule = [&](double x) { return x < 10.0 ? 2 : x < 100.0 ? 1 : 0; };
     const double rs = settle(ms * 0.001, sRule, d);
     writeFixed(rs, d, plus, t.number, sizeof(t.number));
     copyText(t.unit, sizeof(t.unit), "s");
@@ -378,13 +377,6 @@ ValueText describe(const ParamDef& p, double host) {
         offText(p, t);
         return t;
     }
-    if (p.formatter) {
-        p.formatter(p, v, t);
-        t.number[sizeof(t.number) - 1] = '\0';
-        t.unit[sizeof(t.unit) - 1] = '\0';
-        return t;
-    }
-
     if (p.kind == ParamKind::Choice || p.kind == ParamKind::Toggle) {
         const int i = static_cast<int>(std::lround(v - p.min));
         if (p.labels && i >= 0 && i < p.labelCount)
@@ -399,20 +391,20 @@ ValueText describe(const ParamDef& p, double host) {
             return t;
         }
         writeFixed(v, 0, plus, t.number, sizeof(t.number));
-        copyText(t.unit, sizeof(t.unit), p.suffix ? p.suffix : baseUnitText(p.unit));
+        copyText(t.unit, sizeof(t.unit), baseUnitText(p.unit));
         return t;
     }
 
     int d = 0;
     switch (p.unit) {
         case Unit::Hertz: {
-            auto hzRule = [&](double x) { return p.precision >= 0 ? p.precision : x < 100.0 ? 1 : 0; };
+            auto hzRule = [&](double x) { return x < 100.0 ? 1 : 0; };
             const double r = settle(v, hzRule, d);
             if (std::fabs(r) < 1000.0) {
                 writeFixed(r, d, plus, t.number, sizeof(t.number));
                 copyText(t.unit, sizeof(t.unit), "Hz");
             } else {
-                auto kRule = [&](double x) { return p.precision >= 0 ? p.precision : x < 10.0 ? 2 : 1; };
+                auto kRule = [&](double x) { return x < 10.0 ? 2 : 1; };
                 const double rounded = settle(v * 0.001, kRule, d);
                 writeFixed(rounded, d, plus, t.number, sizeof(t.number));
                 copyText(t.unit, sizeof(t.unit), "kHz");
@@ -422,17 +414,17 @@ ValueText describe(const ParamDef& p, double host) {
         case Unit::Milliseconds: describeTime(p, v, t); return t;
         case Unit::Seconds: describeTime(p, v * 1000.0, t); return t;
         case Unit::Percent: {
-            auto rule = [&](double) { return p.precision >= 0 ? p.precision : 0; };
+            auto rule = [&](double) { return 0; };
             const double rounded = settle(v * 100.0, rule, d);
             writeFixed(rounded, d, plus, t.number, sizeof(t.number));
-            copyText(t.unit, sizeof(t.unit), p.suffix ? p.suffix : "%");
+            copyText(t.unit, sizeof(t.unit), "%");
             return t;
         }
         case Unit::Ratio: {
-            auto rule = [&](double x) { return p.precision >= 0 ? p.precision : x < 10.0 ? 1 : 0; };
+            auto rule = [&](double x) { return x < 10.0 ? 1 : 0; };
             const double rounded = settle(v, rule, d);
             writeFixed(rounded, d, false, t.number, sizeof(t.number));
-            copyText(t.unit, sizeof(t.unit), p.suffix ? p.suffix : ":1");
+            copyText(t.unit, sizeof(t.unit), ":1");
             return t;
         }
         case Unit::Degrees:
@@ -441,25 +433,24 @@ ValueText describe(const ParamDef& p, double host) {
             // where they are a visible part of the value.
             const bool samples = p.unit == Unit::Samples;
             auto rule = [&](double x) {
-                if (p.precision >= 0) return p.precision;
                 if (x < 10.0) return samples ? 2 : 1;
                 return samples && x < 100.0 ? 1 : 0;
             };
             const double rounded = settle(v, rule, d);
             writeFixed(rounded, d, plus, t.number, sizeof(t.number));
-            copyText(t.unit, sizeof(t.unit), p.suffix ? p.suffix : baseUnitText(p.unit));
+            copyText(t.unit, sizeof(t.unit), baseUnitText(p.unit));
             return t;
         }
         case Unit::Meters: {
             // A tenth of a metre below a hundred: "2.4 m", "18.0 m", "120 m".
-            auto rule = [&](double x) { return p.precision >= 0 ? p.precision : x < 100.0 ? 1 : 0; };
+            auto rule = [&](double x) { return x < 100.0 ? 1 : 0; };
             const double rounded = settle(v, rule, d);
             writeFixed(rounded, d, plus, t.number, sizeof(t.number));
-            copyText(t.unit, sizeof(t.unit), p.suffix ? p.suffix : "m");
+            copyText(t.unit, sizeof(t.unit), "m");
             return t;
         }
         case Unit::Pan: {
-            auto rule = [&](double) { return p.precision >= 0 ? p.precision : 0; };
+            auto rule = [&](double) { return 0; };
             const double rounded = settle(std::fabs(v) * 100.0, rule, d);
             if (rounded == 0.0) {
                 copyText(t.number, sizeof(t.number), "C");
@@ -478,10 +469,10 @@ ValueText describe(const ParamDef& p, double host) {
         case Unit::Bpm:
         case Unit::None: {
             const int fallback = p.unit == Unit::None || p.unit == Unit::Octaves ? 2 : p.unit == Unit::Cents ? 0 : 1;
-            auto rule = [&](double) { return p.precision >= 0 ? p.precision : fallback; };
+            auto rule = [&](double) { return fallback; };
             const double rounded = settle(v, rule, d);
             writeFixed(rounded, d, plus, t.number, sizeof(t.number));
-            copyText(t.unit, sizeof(t.unit), p.suffix ? p.suffix : baseUnitText(p.unit));
+            copyText(t.unit, sizeof(t.unit), baseUnitText(p.unit));
             return t;
         }
     }
@@ -506,12 +497,6 @@ bool parseValue(const ParamDef& p, const char* text, double& host) {
 
     if (p.is(pflag::kOffAtMin) && readOff(p, text)) {
         host = toHost(p, p.min);
-        return true;
-    }
-    if (p.parser) {
-        double plain = 0.0;
-        if (!p.parser(p, text, plain) || !std::isfinite(plain)) return false;
-        host = toHost(p, plain);
         return true;
     }
     if (p.unit == Unit::Pan) {
@@ -573,42 +558,38 @@ bool parseValue(const ParamDef& p, const char* text, double& host) {
             else if (tokenIs(token, "ms")) { ok = true; scale = 0.001; }
             break;
         case Unit::Percent:
-            ok = bare || tokenIs(token, "%") || tokenIs(token, p.suffix);
+            ok = bare || tokenIs(token, "%");
             scale = 0.01;  // typed the way it is shown, with or without the sign
             break;
-        case Unit::Ratio: ok = bare || tokenIs(token, ":1") || tokenIs(token, p.suffix); break;
-        case Unit::Decibels: ok = bare || tokenIs(token, "db") || tokenIs(token, p.suffix); break;
+        case Unit::Ratio: ok = bare || tokenIs(token, ":1"); break;
+        case Unit::Decibels: ok = bare || tokenIs(token, "db"); break;
         case Unit::Semitones:
-            ok = bare || tokenIs(token, "st") || tokenIs(token, "semi") || tokenIs(token, "semitones") ||
-                 tokenIs(token, p.suffix);
+            ok = bare || tokenIs(token, "st") || tokenIs(token, "semi") || tokenIs(token, "semitones");
             break;
         case Unit::Cents:
-            ok = bare || tokenIs(token, "ct") || tokenIs(token, "c") || tokenIs(token, "cents") ||
-                 tokenIs(token, p.suffix);
+            ok = bare || tokenIs(token, "ct") || tokenIs(token, "c") || tokenIs(token, "cents");
             break;
         case Unit::Degrees:
-            ok = bare || tokenIs(token, "deg") || tokenIs(token, "degrees") || tokenIs(token, "\xC2\xB0") ||
-                 tokenIs(token, p.suffix);
+            ok = bare || tokenIs(token, "deg") || tokenIs(token, "degrees") || tokenIs(token, "\xC2\xB0");
             break;
         case Unit::Samples:
             ok = bare || tokenIs(token, "smp") || tokenIs(token, "spl") || tokenIs(token, "sample") ||
-                 tokenIs(token, "samples") || tokenIs(token, p.suffix);
+                 tokenIs(token, "samples");
             break;
         case Unit::Octaves:
-            ok = bare || tokenIs(token, "oct") || tokenIs(token, "octave") || tokenIs(token, "octaves") ||
-                 tokenIs(token, p.suffix);
+            ok = bare || tokenIs(token, "oct") || tokenIs(token, "octave") || tokenIs(token, "octaves");
             break;
-        case Unit::Bpm: ok = bare || tokenIs(token, "bpm") || tokenIs(token, p.suffix); break;
+        case Unit::Bpm: ok = bare || tokenIs(token, "bpm"); break;
         case Unit::Meters:
             if (bare || tokenIs(token, "m") || tokenIs(token, "meters") || tokenIs(token, "metres") ||
-                tokenIs(token, "meter") || tokenIs(token, "metre") || tokenIs(token, p.suffix))
+                tokenIs(token, "meter") || tokenIs(token, "metre"))
                 ok = true;
             else if (tokenIs(token, "cm")) { ok = true; scale = 0.01; }
             else if (tokenIs(token, "ft") || tokenIs(token, "feet")) { ok = true; scale = 0.3048; }
             break;
         case Unit::Pan:
         case Unit::Note:
-        case Unit::None: ok = bare || tokenIs(token, p.suffix); break;
+        case Unit::None: ok = bare; break;
     }
     if (!ok) return false;
     v *= scale;

@@ -1,6 +1,6 @@
 # What the build has to know about the plugin that its script says when it
 # runs (core/Definition.h): PRODUCT_KIND, for the Audio Unit's type, and
-# PRODUCT_CHANNELS, for the layouts host-smoke tests.
+# PRODUCT_CHANNELS, for the widths host-smoke tests.
 #
 #   PRODUCT_KIND      effect | instrument | note-effect
 #   PRODUCT_CHANNELS  the main bus's widths, 1 to 64; none for a note effect
@@ -17,9 +17,9 @@ if (PRODUCT_KIND STREQUAL "note-effect")
     if (NOT "${PRODUCT_CHANNELS}" STREQUAL "")
         message(FATAL_ERROR "A note effect has no audio: leave PRODUCT_CHANNELS unset")
     endif()
-    set(SUPPLE_LAYOUTS none)
+    set(SUPPLE_WIDTHS 0)
 else()
-    set(SUPPLE_LAYOUTS ${PRODUCT_CHANNELS})
+    set(SUPPLE_WIDTHS ${PRODUCT_CHANNELS})
 endif()
 foreach(channels ${PRODUCT_CHANNELS})
     if (NOT channels MATCHES "^[0-9]+$" OR channels LESS 1 OR channels GREATER 64)

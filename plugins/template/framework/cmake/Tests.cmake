@@ -44,22 +44,17 @@ if (SUPPLE_BUILD_PLUGIN)
         PASS_REGULAR_EXPRESSION "x64 only; windows-arm64 is not supported")
 
     supple_test(probe-audio-tests SOURCES ${SUPPLE_FRAMEWORK}/test/probe_audio_test.cpp LINK product-core clap)
-    # A host that loads the built .clap from disk, once per bus layout.
+    # A host that loads the built .clap from disk.
     add_executable(host-smoke ${SUPPLE_FRAMEWORK}/test/host_smoke.cpp)
     target_link_libraries(host-smoke PRIVATE clap ${CMAKE_DL_LIBS})
     target_compile_definitions(host-smoke PRIVATE
         HOST_SMOKE_PLUGIN_ID="${PRODUCT_ID}"
         HOST_SMOKE_PLAIN_PARAM="${PRODUCT_SMOKE_PLAIN_PARAM}")
     supple_defaults(host-smoke)
-    # Once per layout (cmake/Capabilities.cmake): host-smoke-2ch, or -notes for
-    # a note effect.
-    foreach(layout ${SUPPLE_LAYOUTS})
-        set(name ${layout}ch)
-        if (layout STREQUAL "none")
-            set(name notes)
-        endif()
-        add_test(NAME host-smoke-${name}
-            COMMAND host-smoke $<TARGET_FILE:product-plugin_clap> --layout ${layout})
+    # Once per width (cmake/Capabilities.cmake); 0 for a note effect.
+    foreach(width ${SUPPLE_WIDTHS})
+        add_test(NAME host-smoke-${width}ch
+            COMMAND host-smoke $<TARGET_FILE:product-plugin_clap> --channels ${width})
     endforeach()
 
     # Each wrapper patch, still applied to the pinned checkout.

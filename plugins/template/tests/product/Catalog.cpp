@@ -43,15 +43,15 @@ supple::DefinitionPtr effect() {
     PluginInfo p = identity("com.example.framework-effect", "Framework Effect");
     p.features = {"audio-effect", "utility"};
     p.stateTag = "FwEf";
-    p.layouts = {{2, Layout::Stereo}, {1, Layout::Mono}};
+    p.channels = {2, 1};
     p.sidechain = true;
     p.auxOutputs = {"Removed"};
 
     ParamTable::Builder b;
-    b.add(decibels(kInput, "Input Gain", -24.0, 24.0, 0.0).shortLabel("Input").modulatable()
+    b.add(decibels(kInput, "Input Gain", -24.0, 24.0, 0.0).modulatable()
               .help("Gain before the filter."))
         .add(frequency(kCut, "Low Cut", 20.0, 2000.0, 80.0).in("Filter").modulatable())
-        .add(toggle(kCutOn, "Low Cut Enabled", false).in("Filter").shortLabel("Low Cut"))
+        .add(toggle(kCutOn, "Low Cut Enabled", false).in("Filter"))
         .add(choice(kSlope, "Slope", kSlopes, 0).in("Filter"))
         .add(integer(kPasses, "Passes", 0, 4, 0).in("Filter").offAtMinimum())
         .add(decibels(kThreshold, "Threshold", -60.0, 0.0, -24.0).in("Ducking").modulatable())
@@ -60,7 +60,7 @@ supple::DefinitionPtr effect() {
         .add(choice(kLookahead, "Lookahead", kLookaheads, 0).restartOnChange())
         .add(continuous(kTilt, "Tilt", -1.0, 1.0, 0.0).smoothed(20.0).modulatable())
         .add(percent(kMix, "Mix", 100.0).modulatable())
-        .add(decibels(kOutput, "Output Gain", -60.0, 24.0, 0.0).shortLabel("Output").offAtMinimum()
+        .add(decibels(kOutput, "Output Gain", -60.0, 24.0, 0.0).offAtMinimum()
                  .modulatable())
         .add(decibels(kOldGain, "Old Gain", -24.0, 24.0, 0.0).retired())
         .add(toggle(kBypass, "Bypass", false).bypass());
@@ -82,7 +82,7 @@ supple::DefinitionPtr instrument() {
     p.features = {"instrument", "synthesizer"};
     p.stateTag = "FwIn";
     p.kind = PluginKind::Instrument;
-    p.layouts = {{2, Layout::Stereo}, {1, Layout::Mono}};
+    p.channels = {2, 1};
     p.noteInput = true;
     p.noteExpressions = 1u << 0 | 1u << 2;  // volume, tuning
     p.voices = 8;

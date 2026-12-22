@@ -18,49 +18,6 @@
 namespace host_contract {
 using Check = void (*)(bool, const char*);
 
-// A main bus layout as product.cmake spells it: 1 2 5.1 7.1 7.1.4 ambi1..3,
-// a channel count, or "none" for a plugin with no audio. What follows is
-// what each must look like to a host -- stated here independently of the
-// framework's own tables.
-struct LayoutSpec {
-    uint32_t channels = 2;
-    const char* portType = CLAP_PORT_STEREO;  // null: no type
-    std::vector<uint8_t> speakers;            // surround only
-    bool ambisonic = false;
-};
-
-inline bool parseLayout(const char* name, LayoutSpec& out) {
-    out = LayoutSpec{};
-    const std::string n = name ? name : "";
-    if (n == "none") { out.channels = 0; out.portType = nullptr; return true; }
-    if (n == "1") { out.channels = 1; out.portType = CLAP_PORT_MONO; return true; }
-    if (n == "2") return true;
-    if (n == "5.1" || n == "7.1" || n == "7.1.4") {
-        out.portType = CLAP_PORT_SURROUND;
-        out.speakers = {CLAP_SURROUND_FL, CLAP_SURROUND_FR, CLAP_SURROUND_FC, CLAP_SURROUND_LFE,
-                        CLAP_SURROUND_BL, CLAP_SURROUND_BR};
-        if (n != "5.1") out.speakers.insert(out.speakers.end(), {CLAP_SURROUND_SL, CLAP_SURROUND_SR});
-        if (n == "7.1.4")
-            out.speakers.insert(out.speakers.end(),
-                                {CLAP_SURROUND_TFL, CLAP_SURROUND_TFR, CLAP_SURROUND_TBL, CLAP_SURROUND_TBR});
-        out.channels = static_cast<uint32_t>(out.speakers.size());
-        return true;
-    }
-    if (n.size() == 5 && n.compare(0, 4, "ambi") == 0 && n[4] >= '1' && n[4] <= '3') {
-        const uint32_t order = static_cast<uint32_t>(n[4] - '0');
-        out.channels = (order + 1) * (order + 1);
-        out.portType = CLAP_PORT_AMBISONIC;
-        out.ambisonic = true;
-        return true;
-    }
-    char* end = nullptr;
-    const long count = std::strtol(n.c_str(), &end, 10);
-    if (n.empty() || *end || count < 3 || count > 64) return false;
-    out.channels = static_cast<uint32_t>(count);
-    out.portType = nullptr;
-    return true;
-}
-
 inline const clap_plugin_audio_ports_t* audioPorts(const clap_plugin_t* plug) {
     return static_cast<const clap_plugin_audio_ports_t*>(plug->get_extension(plug, CLAP_EXT_AUDIO_PORTS));
 }
@@ -76,10 +33,10 @@ inline bool hasMainInput(const clap_plugin_t* plug) {
     return false;
 }
 
-// Config IDs are opaque: this framework uses the channel count, other
-// plugins use anything. Search by layout, never by ID.
-// A plugin without the configuration extension can use its current layout.
-inline bool selectLayout(const clap_plugin_t* plug, uint32_t channels) {
+// Selects the configuration whose main bus is `channels` wide; 0: no audio.
+// Configuration IDs are opaque, so it searches by width. A plugin without
+// the configuration extension can use its current one.
+inline bool selectChannels(const clap_plugin_t* plug, uint32_t channels) {
     const auto* ports = audioPorts(plug);
     if (channels == 0) return !ports || ports->count(plug, false) == 0;
     const auto* configs = static_cast<const clap_plugin_audio_ports_config_t*>(
@@ -98,11 +55,13 @@ inline bool selectLayout(const clap_plugin_t* plug, uint32_t channels) {
     return ports && ports->get(plug, 0, false, &out) && out.channel_count == channels;
 }
 
-inline void ports(const clap_plugin_t* plug, const LayoutSpec& layout, Check check) {
+inline void ports(const clap_plugin_t* plug, uint32_t channels, Check check) {
     const auto* ext = audioPorts(plug);
     check(ext != nullptr, "audio port extension available");
     if (!ext) return;
-    if (layout.channels == 0) {
+    // Mono and stereo have a port type; any other width has none.
+    const char* const type = channels == 1 ? CLAP_PORT_MONO : channels == 2 ? CLAP_PORT_STEREO : nullptr;
+    if (channels == 0) {
         check(ext->count(plug, true) == 0 && ext->count(plug, false) == 0, "a note effect has no audio ports");
         return;
     }
@@ -122,10 +81,9 @@ inline void ports(const clap_plugin_t* plug, const LayoutSpec& layout, Check che
                 (input ? mainInId : mainOutId) = p.id;
                 if (i != 0) shapes = false;  // and it comes first
             }
-            // Every bus here is as wide as the layout: a sidechain, an aux output.
-            shapes = shapes && p.channel_count == layout.channels && p.name[0] != '\0';
-            types = types && ((!layout.portType && !p.port_type) ||
-                              (layout.portType && p.port_type && !std::strcmp(p.port_type, layout.portType)));
+            // Every bus here is as wide as the main one: a sidechain, an aux output.
+            shapes = shapes && p.channel_count == channels && p.name[0] != '\0';
+            types = types && ((!type && !p.port_type) || (type && p.port_type && !std::strcmp(p.port_type, type)));
             flags = flags && (p.flags & CLAP_AUDIO_PORT_SUPPORTS_64BITS) &&
                     (p.flags & CLAP_AUDIO_PORT_REQUIRES_COMMON_SAMPLE_SIZE);
             ids = ids && std::find(seen.begin(), seen.end(), p.id) == seen.end();
@@ -134,8 +92,8 @@ inline void ports(const clap_plugin_t* plug, const LayoutSpec& layout, Check che
         }
     }
     check(mainOut == 0, "the main output is the first output port");
-    check(shapes, "one main bus each way, every port as wide as the layout and named");
-    check(types, "every port declares the layout's port type");
+    check(shapes, "one main bus each way, every port as wide as the main one and named");
+    check(types, "every port declares its width's type");
     check(flags, "every port advertises 64-bit audio and one precision throughout");
     check(ids, "port IDs are unique in each direction");
     if (mainIn >= 0) {
@@ -149,36 +107,6 @@ inline void ports(const clap_plugin_t* plug, const LayoutSpec& layout, Check che
         pairing = pairing && out.in_place_pair == CLAP_INVALID_ID;
     }
     check(pairing, "only the main buses pair in place, reciprocally");
-
-    if (!layout.speakers.empty()) {
-        const auto* surround = static_cast<const clap_plugin_surround_t*>(plug->get_extension(plug, CLAP_EXT_SURROUND));
-        check(surround != nullptr, "surround extension available");
-        if (!surround) return;
-        uint64_t mask = 0;
-        for (uint8_t sp : layout.speakers) mask |= uint64_t{1} << sp;
-        check(surround->is_channel_mask_supported(plug, mask), "the layout's channel mask is supported");
-        bool maps = true;
-        for (int dir = 0; dir < 2; ++dir)
-            for (uint32_t i = 0; i < ext->count(plug, dir == 0); ++i) {
-                uint8_t map[64]{};
-                const uint32_t n = surround->get_channel_map(plug, dir == 0, i, map, 64);
-                maps = maps && n == layout.channels && std::equal(layout.speakers.begin(), layout.speakers.end(), map);
-            }
-        check(maps, "every port's channel map is the layout's speakers in order");
-    }
-    if (layout.ambisonic) {
-        const auto* ambi = static_cast<const clap_plugin_ambisonic_t*>(plug->get_extension(plug, CLAP_EXT_AMBISONIC));
-        check(ambi != nullptr, "ambisonic extension available");
-        if (!ambi) return;
-        bool configs = true;
-        for (int dir = 0; dir < 2; ++dir)
-            for (uint32_t i = 0; i < ext->count(plug, dir == 0); ++i) {
-                clap_ambisonic_config_t c{};
-                configs = configs && ambi->get_config(plug, dir == 0, i, &c) &&
-                          c.ordering == CLAP_AMBISONIC_ORDERING_ACN && c.normalization == CLAP_AMBISONIC_NORMALIZATION_SN3D;
-            }
-        check(configs, "every port is ACN/SN3D ambisonics");
-    }
 }
 
 // Buffers for every audio port the plugin reports, each its own storage; the
@@ -393,7 +321,7 @@ Render render(const clap_plugin_factory_t* factory, const char* id, const char* 
     Render result;
     RenderInstance instance(factory, id);
     const auto* plug = instance.plug;
-    if (!plug || !selectLayout(plug, channels)) return result;
+    if (!plug || !selectChannels(plug, channels)) return result;
     const auto* params = static_cast<const clap_plugin_params_t*>(
         plug->get_extension(plug, CLAP_EXT_PARAMS));
     if (!params) return result;

@@ -3,9 +3,8 @@
 //
 // The colour and geometry tokens every shared widget draws from.
 //
-// A product supplies one Theme (product/Theme.h) and the widgets take their
-// look from it. Add colours a product's own drawing needs there, not here;
-// never hard-code a colour in a shared widget to avoid adding a token.
+// A module supplies one Theme, product::kTheme in its Theme.h, and the widgets
+// take their look from it. Never hard-code a colour in a widget.
 #pragma once
 
 #include <cstdint>
@@ -50,11 +49,6 @@ inline NVGcolor rgb(uint32_t v) {
 
 inline NVGcolor rgba(uint32_t v, float alpha) {
     NVGcolor c = rgb(v);
-    c.a = alpha;
-    return c;
-}
-
-inline NVGcolor withAlpha(NVGcolor c, float alpha) {
     c.a = alpha;
     return c;
 }

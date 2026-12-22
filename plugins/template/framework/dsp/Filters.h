@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// Filters: the cookbook biquads, Butterworth and Linkwitz-Riley cascades, a
-// crossover, one-pole low-pass, high-pass and all-pass, and a DC blocker.
-// The state-variable filter (Svf) is in core/Dsp.h.
+// Filters: the cookbook biquads, and a one-pole low-pass, high-pass and
+// all-pass.
 //
-// Like Svf, each splits coefficients from state: design once, keep one State
-// per channel. Designing allocates nothing, so a processor may redesign on
-// the audio thread when a parameter moves; for a cutoff that sweeps every
-// sample, prefer Svf or OnePole, whose structures stay well-behaved under
-// fast modulation where a direct-form biquad's need not.
+// Each splits coefficients from state: design once, keep one State per
+// channel. Designing allocates nothing, so a processor may redesign on the
+// audio thread when a parameter moves; for a cutoff that sweeps every sample,
+// prefer OnePole, whose structure stays well-behaved under fast modulation
+// where a direct-form biquad's need not.
 //
-// Biquads and cascades answer response(hz, sampleRate); OnePole has a
-// response method per output, and Crossover exposes its low/high cascades.
-// These are the exact coefficient responses for drawing curves.
+// response(hz, sampleRate), and OnePole's per output, are the coefficients'
+// exact responses, for drawing curves.
 //
 //   dsp::Biquad eq = dsp::Biquad::peak(1000.0, 0.7, 6.0, sampleRate);
 //   dsp::Biquad::State left, right;
@@ -108,23 +106,6 @@ class Biquad {
                             2.0 * ((a - 1.0) - (a + 1.0) * w.cos), (a + 1.0) - (a - 1.0) * w.cos - r);
     }
 
-    // First order, by the bilinear transform, prewarped to hz.
-    static Biquad lowpass1(double hz, double sampleRate) {
-        const double k = std::tan(kPi * detail::clampHz(hz, sampleRate) / sampleRate);
-        Biquad f;
-        f.b0 = f.b1 = k / (1.0 + k);
-        f.a1 = (k - 1.0) / (k + 1.0);
-        return f;
-    }
-    static Biquad highpass1(double hz, double sampleRate) {
-        const double k = std::tan(kPi * detail::clampHz(hz, sampleRate) / sampleRate);
-        Biquad f;
-        f.b0 = 1.0 / (1.0 + k);
-        f.b1 = -f.b0;
-        f.a1 = (k - 1.0) / (k + 1.0);
-        return f;
-    }
-
   private:
     struct Prewarp {
         double cos, alpha;
@@ -143,104 +124,6 @@ class Biquad {
             return f;
         }
     };
-};
-
-// Up to eight sections in series: a Butterworth or Linkwitz-Riley filter of
-// order 1 to 16.
-class Cascade {
-  public:
-    static constexpr int kMaxSections = 8;
-    struct State {
-        Biquad::State s[kMaxSections];
-    };
-
-    Biquad section[kMaxSections];
-    int sections = 0;
-
-    double tick(State& s, double x) const {
-        for (int k = 0; k < sections; ++k) x = section[k].tick(s.s[k], x);
-        return x;
-    }
-    void process(State& s, double* x, int frames) const {
-        for (int k = 0; k < sections; ++k) section[k].process(s.s[k], x, frames);
-    }
-    std::complex<double> response(double hz, double sampleRate) const {
-        std::complex<double> h = 1.0;
-        for (int k = 0; k < sections; ++k) h *= section[k].response(hz, sampleRate);
-        return h;
-    }
-    void add(const Biquad& b) {
-        if (sections < kMaxSections) section[sections++] = b;
-    }
-};
-
-// Maximally flat; -3 dB at hz. order 1..16.
-struct Butterworth {
-    static Cascade lowpass(int order, double hz, double sampleRate) { return design(order, hz, sampleRate, false); }
-    static Cascade highpass(int order, double hz, double sampleRate) { return design(order, hz, sampleRate, true); }
-
-    // The Q of each second-order section, lowest first; a first-order section
-    // (odd orders) comes first and has none.
-    static double sectionQ(int order, int k) {
-        const double angle = order % 2 == 0 ? kPi * (2 * k + 1) / (2.0 * order) : kPi * (k + 1) / order;
-        return 1.0 / (2.0 * std::cos(angle));
-    }
-
-  private:
-    static Cascade design(int order, double hz, double sampleRate, bool high) {
-        order = std::clamp(order, 1, 2 * Cascade::kMaxSections);
-        Cascade c;
-        if (order % 2 == 1) c.add(high ? Biquad::highpass1(hz, sampleRate) : Biquad::lowpass1(hz, sampleRate));
-        for (int k = 0; k < order / 2; ++k) {
-            const double q = sectionQ(order, k);
-            c.add(high ? Biquad::highpass(hz, q, sampleRate) : Biquad::lowpass(hz, q, sampleRate));
-        }
-        return c;
-    }
-};
-
-// A Butterworth of half the order, twice: -6 dB at hz. For orders 4, 8, 12
-// and 16 the low and high halves sum to an all-pass, flat in level.
-// Even orders 2..16; orders 2, 6, 10 and 14 need the high half inverted.
-struct LinkwitzRiley {
-    static Cascade lowpass(int order, double hz, double sampleRate) { return squared(Butterworth::lowpass(half(order), hz, sampleRate)); }
-    static Cascade highpass(int order, double hz, double sampleRate) { return squared(Butterworth::highpass(half(order), hz, sampleRate)); }
-
-  private:
-    static int half(int order) { return std::clamp(order / 2, 1, Cascade::kMaxSections); }
-    static Cascade squared(const Cascade& c) {
-        Cascade out;
-        for (int k = 0; k < c.sections; ++k) {
-            out.add(c.section[k]);
-            out.add(c.section[k]);
-        }
-        return out;
-    }
-};
-
-// A two-band split (Linkwitz-Riley, order 4 or 8): low + high is the input
-// through an all-pass, so splitting, processing each band and summing
-// changes nothing when the processing does nothing.
-class Crossover {
-  public:
-    struct State {
-        Cascade::State low, high;
-    };
-    struct Bands {
-        double low, high;
-    };
-
-    void setCoefficients(double hz, double sampleRate, int order = 4) {
-        order = order >= 8 ? 8 : 4;
-        low_ = LinkwitzRiley::lowpass(order, hz, sampleRate);
-        high_ = LinkwitzRiley::highpass(order, hz, sampleRate);
-    }
-    Bands tick(State& s, double x) const { return {low_.tick(s.low, x), high_.tick(s.high, x)}; }
-    const Cascade& low() const { return low_; }
-    const Cascade& high() const { return high_; }
-
-  private:
-    Cascade low_, high_;
 };
 
 // One pole, topology-preserving (Zavalishin): smooth under modulation, so the
@@ -273,41 +156,14 @@ class OnePole {
         const std::complex<double> s = jw(hz, sampleRate);
         return s / (1.0 + s);
     }
-    std::complex<double> allpassResponse(double hz, double sampleRate) const {
-        const std::complex<double> s = jw(hz, sampleRate);
-        return (1.0 - s) / (1.0 + s);
-    }
 
   private:
-    // The analog prototype's s at this frequency, prewarped (exact; see Svf).
+    // The analog prototype's s at this frequency, prewarped: the filter
+    // is the bilinear transform of the prototype with this g, so this is exact.
     std::complex<double> jw(double hz, double sampleRate) const {
         return {0.0, std::tan(kPi * std::clamp(hz, 0.0, 0.4999 * sampleRate) / sampleRate) / g_};
     }
     double g_ = 1.0, gain_ = 0.5;
-};
-
-// Removes DC and the lowest rumble: y = x - x[-1] + r y[-1], about -3 dB at
-// hz (5 to 20 Hz is usual). Needed after anything asymmetric: a folder, a
-// rectifier, a biased tube stage.
-class DcBlocker {
-  public:
-    struct State {
-        double x1 = 0.0, y1 = 0.0;
-    };
-    void setCutoff(double hz, double sampleRate) { r_ = std::exp(-2.0 * kPi * detail::clampHz(hz, sampleRate) / sampleRate); }
-    double tick(State& s, double x) const {
-        const double y = x - s.x1 + r_ * s.y1;
-        s.x1 = x;
-        s.y1 = y;
-        return y;
-    }
-    std::complex<double> response(double hz, double sampleRate) const {
-        const std::complex<double> z1 = std::polar(1.0, -2.0 * kPi * hz / sampleRate);
-        return (1.0 - z1) / (1.0 - r_ * z1);
-    }
-
-  private:
-    double r_ = 0.999;
 };
 
 }  // namespace supple::dsp

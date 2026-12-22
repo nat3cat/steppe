@@ -108,22 +108,7 @@ size_t wholePrefix(std::string_view text, size_t limit) {
     return n;
 }
 
-// A list's rows from functions: a parameter's options, the presets.
-struct FunctionRows : ListSource {
-    std::function<int()> count;
-    std::function<std::string(int)> text;
-    std::function<bool(int)> isHeader;
-    std::function<int()> current;
-    std::function<void(int)> pick;
-
-    int size() const override { return count(); }
-    std::string item(int row) const override { return text(row); }
-    bool header(int row) const override { return isHeader && isHeader(row); }
-    int selected() const override { return current(); }
-    void choose(int row) override { pick(row); }
-};
-
-// The presets as list rows: each factory category's header and presets,
+// The presets as menu rows: each factory category's header and presets,
 // then the user's.
 struct PresetRow {
     std::string text;
@@ -151,22 +136,6 @@ std::vector<PresetRow> presetRows(const PresetLibrary& library) {
     return rows;
 }
 
-// Those rows, built again only when the library's list has changed: a list
-// asks for them for every row it draws.
-struct PresetRowCache {
-    const PresetLibrary* library = nullptr;
-    uint64_t revision = 0;
-    std::vector<PresetRow> rows;
-    const std::vector<PresetRow>& of(const PresetLibrary& l) {
-        if (library != &l || revision != l.revision()) {
-            rows = presetRows(l);
-            library = &l;
-            revision = l.revision();
-        }
-        return rows;
-    }
-};
-
 }  // namespace
 
 Ui::Ui(EditorHost& host, float designWidth, float designHeight)
@@ -181,132 +150,15 @@ Control& Ui::add(uint32_t param, Widget widget, Rect bounds) {
     c.param = param;
     c.widget = widget;
     c.bounds = bounds;
-    if (building_ >= 0) {
-        c.tabs = building_;
-        c.page = buildingPage_;
-    }
     controls_.push_back(std::move(c));
     dirty_ = true;
-    const int i = count() - 1;
     if (widget == Widget::PresetBar) syncPresets(true);
-    if (widget == Widget::List && param != kNoParam) {
-        auto rows = std::make_unique<FunctionRows>();
-        rows->count = [this, i] {
-            const ParamDef* p = def(i);
-            return p ? optionCount(*p) : 0;
-        };
-        rows->text = [this, i](int row) {
-            char scratch[32];
-            const ParamDef* p = def(i);
-            return p ? std::string(optionText(*p, row, scratch, sizeof(scratch))) : std::string();
-        };
-        rows->current = [this, i] {
-            const ParamDef* p = def(i);
-            return p ? static_cast<int>(std::lround(currentValue(i) - p->hostMin())) : -1;
-        };
-        rows->pick = [this, i](int row) {
-            if (const ParamDef* p = def(i)) oneShot(i, p->hostMin() + row);
-        };
-        controls_.back().source = rows.get();
-        ownSources_.push_back(std::move(rows));
-    }
     return controls_.back();
-}
-
-Control& Ui::presetList(Rect r) {
-    auto rows = std::make_unique<FunctionRows>();
-    auto cache = std::make_shared<PresetRowCache>();
-    // No library, no rows.
-    const auto rowsNow = [this, cache]() -> const std::vector<PresetRow>& {
-        static const std::vector<PresetRow> none;
-        const PresetLibrary* library = host_.presetLibrary();
-        return library ? cache->of(*library) : none;
-    };
-    rows->count = [rowsNow] { return static_cast<int>(rowsNow().size()); };
-    rows->text = [rowsNow](int row) {
-        const auto& all = rowsNow();
-        return row >= 0 && row < static_cast<int>(all.size()) ? all[static_cast<size_t>(row)].text : std::string();
-    };
-    rows->isHeader = [rowsNow](int row) {
-        const auto& all = rowsNow();
-        return row >= 0 && row < static_cast<int>(all.size()) && all[static_cast<size_t>(row)].entry < 0;
-    };
-    rows->current = [this, rowsNow] {
-        const PresetLibrary* library = host_.presetLibrary();
-        if (!library || library->current() < 0) return -1;
-        const auto& all = rowsNow();
-        for (size_t k = 0; k < all.size(); ++k)
-            if (all[k].entry == library->current()) return static_cast<int>(k);
-        return -1;
-    };
-    rows->pick = [this, rowsNow](int row) {
-        PresetLibrary* library = host_.presetLibrary();
-        if (!library) return;
-        const auto& all = rowsNow();
-        if (row >= 0 && row < static_cast<int>(all.size()) && all[static_cast<size_t>(row)].entry >= 0)
-            library->load(all[static_cast<size_t>(row)].entry);
-        syncPresets(true);
-    };
-    if (PresetLibrary* library = host_.presetLibrary()) library->refresh();
-    Control& c = add(kNoParam, Widget::List, r);
-    c.source = rows.get();
-    ownSources_.push_back(std::move(rows));
-    c.label = "Presets";
-    return c;
-}
-
-Control& Ui::button(Rect r, const char* text, std::function<void()> action) {
-    Control& c = add(kNoParam, Widget::Button, r);
-    c.label = text;
-    c.action = std::move(action);
-    return c;
 }
 
 Control& Ui::xyPad(uint32_t across, uint32_t up, Rect r) {
     Control& c = add(across, Widget::XYPad, r);
     c.more[0] = up;
-    return c;
-}
-
-Control& Ui::tabs(Rect r, std::vector<std::string> labels) {
-    Control& c = add(kNoParam, Widget::Tabs, r);
-    c.pages = std::move(labels);
-    return c;
-}
-
-void Ui::onPage(int page) {
-    for (int i = count() - 1; i >= 0; --i)
-        if (controls_[static_cast<size_t>(i)].widget == Widget::Tabs) {
-            building_ = i;
-            buildingPage_ = page;
-            return;
-        }
-}
-
-int Ui::page(int control) const {
-    return control >= 0 && control < count() ? controls_[static_cast<size_t>(control)].selected : 0;
-}
-
-void Ui::setPage(int control, int page) {
-    if (control < 0 || control >= count()) return;
-    Control& c = controls_[static_cast<size_t>(control)];
-    if (c.widget != Widget::Tabs || c.pages.empty()) return;
-    page = std::clamp(page, 0, static_cast<int>(c.pages.size()) - 1);
-    if (page == c.selected) return;
-    // Whatever was held on the page leaving the screen is let go.
-    pointerUp(0.0f, 0.0f, 0, 0);
-    endGesture();
-    release();
-    c.selected = page;
-    cancelInactiveOverlays();
-    if (focus_ >= 0 && focus_ != control && !shown(focus_)) focus_ = -1;
-    hideTooltip();
-    dirty_ = true;
-}
-
-Control& Ui::list(Rect r, ListSource& rows) {
-    Control& c = add(kNoParam, Widget::List, r);
-    c.source = &rows;
     return c;
 }
 
@@ -365,10 +217,7 @@ double Ui::currentValue(int i, int slot) const { return host_.value(paramOf(i, s
 
 bool Ui::shown(int i) const {
     if (i < 0 || i >= count()) return false;
-    const Control& c = controls_[static_cast<size_t>(i)];
-    if (!c.visible) return false;
-    if (c.tabs < 0 || c.tabs == i) return true;
-    return shown(c.tabs) && controls_[static_cast<size_t>(c.tabs)].selected == c.page;
+    return controls_[static_cast<size_t>(i)].visible;
 }
 
 ControlState Ui::state(int i) const {
@@ -414,7 +263,6 @@ ControlState Ui::state(int i) const {
             s.keys[1] = keysHeld_[1];
             if (playing_ >= 0 && drag_.control == i) s.keys[playing_ >> 6] |= uint64_t{1} << (playing_ & 63);
             break;
-        case Widget::List: s.available = c.source != nullptr; break;
         default: break;
     }
     return s;
@@ -441,21 +289,6 @@ int Ui::partAt(int i, float x, float y) const {
     switch (c.widget) {
         case Widget::Segmented: return segmentAt(i, x);
         case Widget::PresetBar: return presetPartAt(i, x);
-        case Widget::Tabs: {
-            const int n = static_cast<int>(c.pages.size());
-            for (int k = 0; k < n; ++k)
-                if (tab(c.bounds, k, n).contains(x, y)) return k;
-            return -1;
-        }
-        case Widget::List: {
-            // Whatever part of a row is drawn, including the last row cut
-            // off by the bottom edge, takes the click.
-            if (!c.source || !c.bounds.inset(2.0f, 2.0f).contains(x, y)) return -1;
-            const int rows = listRows(c);
-            for (int r = c.scroll; r < std::min(c.source->size(), c.scroll + rows + 1); ++r)
-                if (listRow(c, r).contains(x, y)) return c.source->header(r) ? -1 : r;
-            return -1;
-        }
         case Widget::Keyboard: return keyAt(c, x, y);
         case Widget::Envelope: return envelopeHandleAt(i, x, y);
         default: return -1;
@@ -470,13 +303,8 @@ bool Ui::interactive(int i) const {
         case Widget::TextField: return host_.pluginDefinition().properties().indexOf(c.param) >= 0;
         case Widget::File: return fileProperty(c.param) != nullptr;
         case Widget::PresetBar: return host_.presetLibrary() != nullptr;
-        case Widget::Button: return static_cast<bool>(c.action);
-        case Widget::Tabs: return !c.pages.empty();
         case Widget::Keyboard: return true;
         case Widget::Readout: return false;
-        case Widget::List:
-            if (c.param == kNoParam) return c.source != nullptr;
-            break;
         default: break;
     }
     for (int k = 0; k < Control::kSlots; ++k)
@@ -491,18 +319,6 @@ bool Ui::textEditable(int i) const {
 }
 
 // --- geometry ------------------------------------------------------------------------
-
-Rect Ui::tab(const Rect& bar, int k, int n) {
-    const float w = bar.w / static_cast<float>(std::max(1, n));
-    return {bar.x + w * static_cast<float>(k), bar.y, w, bar.h};
-}
-
-int Ui::listRows(const Control& c) { return std::max(1, static_cast<int>((c.bounds.h - 8.0f) / kListRow)); }
-
-Rect Ui::listRow(const Control& c, int row) {
-    return {c.bounds.x + 4.0f, c.bounds.y + 4.0f + kListRow * static_cast<float>(row - c.scroll), c.bounds.w - 8.0f,
-            kListRow};
-}
 
 bool Ui::blackKey(int key) {
     const int n = ((key % 12) + 12) % 12;
@@ -661,9 +477,9 @@ void Ui::resetAll(int i) {
 
 // The drawing's gesture, held (a press's) or timed (a wheel burst's), with
 // this parameter in it.
-void Ui::drawingEdit(int i, int slot, double host, bool timed) {
-    const ParamDef* p = def(i, slot);
-    if (!p || (!timed && drag_.control >= 0) || sanitizeHost(*p, host) == currentValue(i, slot)) return;
+void Ui::drawingEdit(int i, double host, bool timed) {
+    const ParamDef* p = def(i);
+    if (!p || (!timed && drag_.control >= 0) || sanitizeHost(*p, host) == currentValue(i)) return;
     Gesture& g = gesture_;
     if (!g.drawing || g.timed != timed) {
         endGesture();
@@ -672,14 +488,9 @@ void Ui::drawingEdit(int i, int slot, double host, bool timed) {
     }
     g.idle = 0.0;
     size_t k = 0;
-    while (k < g.entries.size() && !(g.entries[k].control == i && g.entries[k].slot == slot)) ++k;
-    if (k == g.entries.size()) g.entries.push_back({i, slot, false});
+    while (k < g.entries.size() && g.entries[k].control != i) ++k;
+    if (k == g.entries.size()) g.entries.push_back({i, 0, false});
     send(static_cast<int>(k), host);
-}
-
-void Ui::dragEdit(int controlX, double hostX, int controlY, double hostY) {
-    dragEdit(controlX, 0, hostX);
-    dragEdit(controlY, 0, hostY);
 }
 
 void Ui::step(int i, double normalDelta, int steps, int slot) {
@@ -759,7 +570,7 @@ bool Ui::pointerDown(float x, float y, int button, uint32_t mods, bool doubleCli
                   140.0f, i);
             return true;
         }
-        if (i < 0 || parameterless(i) || controls_[static_cast<size_t>(i)].widget == Widget::List) return false;
+        if (i < 0 || parameterless(i)) return false;
         endGesture();
         setFocus(i);
         openContextMenu(i, x, y);
@@ -784,34 +595,11 @@ bool Ui::pointerDown(float x, float y, int button, uint32_t mods, bool doubleCli
         case Widget::TextField: openTextEdit(i); return true;
         case Widget::File: chooseFile(i); return true;
         case Widget::PresetBar: presetAction(i, presetPartAt(i, x)); return true;
-        case Widget::Button: {
-            const std::function<void()> action = c.action;  // it may add controls
-            action();
-            return true;
-        }
-        case Widget::Tabs: {
-            const int k = partAt(i, x, y);
-            if (k >= 0) setPage(i, k);
-            return true;
-        }
-        case Widget::List: {
-            const int row = partAt(i, x, y);
-            if (row >= 0) listChoose(i, row);
-            return true;
-        }
         case Widget::Keyboard:
             drag_ = Drag{};
             drag_.control = i;
             play(keyAt(c, x, y), y);
             drag_.handle = playing_;
-            return true;
-        case Widget::Momentary:
-            if (const ParamDef* p = def(i)) {
-                drag_ = Drag{};
-                drag_.control = i;
-                beginGesture(i, 0, -1, 0, false);
-                send(0, p->hostMax());
-            }
             return true;
         default: break;
     }
@@ -953,7 +741,6 @@ bool Ui::pointerMove(float x, float y, uint32_t mods) {
                 }
                 return true;
             }
-            case Widget::Momentary: return true;
             case Widget::Envelope: envelopeDrag(i, x, y); return true;
             case Widget::XYPad:
                 if (fine != drag_.fine) {  // re-anchor: switching speed must not jump
@@ -1034,12 +821,6 @@ bool Ui::pointerUp(float, float, int button, uint32_t) {
     const Widget w = controls_[static_cast<size_t>(i)].widget;
     if (w == Widget::Keyboard) {
         release();
-    } else if (w == Widget::Momentary) {
-        if (const ParamDef* p = def(i)) {
-            beginGesture(i, 0, -1, 0, false);
-            send(0, p->hostMin());
-        }
-        endGesture();
     } else if (gesture_.involves(i)) {
         endGesture();
     }
@@ -1078,29 +859,10 @@ bool Ui::wheel(float x, float y, float dx, float dy, uint32_t mods) {
     const int i = controlAt(x, y);
     if (i < 0 || d == 0.0) return false;
     Control& c = controls_[static_cast<size_t>(i)];
-    if (c.widget == Widget::List) {
-        if (wheelControl_ != i) {
-            endGesture();
-            wheelControl_ = i;
-            wheelAccumulator_ = 0.0;
-        }
-        wheelAccumulator_ += d;
-        const double rows = std::trunc(wheelAccumulator_);
-        wheelAccumulator_ -= rows;
-        const int most = std::max(0, (c.source ? c.source->size() : 0) - listRows(c));
-        const int scroll = std::clamp(c.scroll - static_cast<int>(rows), 0, most);
-        if (scroll != c.scroll) {
-            c.scroll = scroll;
-            hoverPart_ = partAt(i, x, y);
-            dirty_ = true;
-        }
-        return true;
-    }
     // A pad's wheel moves it up and down.
     const int slot = c.widget == Widget::XYPad ? 1 : 0;
     const ParamDef* pp = def(i, slot);
-    if (!pp || c.widget == Widget::Toggle || c.widget == Widget::Momentary || c.widget == Widget::Envelope)
-        return false;
+    if (!pp || c.widget == Widget::Toggle || c.widget == Widget::Envelope) return false;
     const ParamDef& p = *pp;
     if (p.stepped()) {
         if (wheelControl_ != i) {
@@ -1161,36 +923,7 @@ bool Ui::key(uint32_t code, uint32_t mods) {
             else if (code == key::kRight || code == key::kDown) presetAction(i, presetbar::kNext);
             else return false;
             return true;
-        case Widget::Button:
-            if (enter) {
-                const std::function<void()> action = c.action;
-                action();
-            }
-            return enter;
-        case Widget::Tabs: {
-            const int n = static_cast<int>(c.pages.size());
-            if (code == key::kLeft || code == key::kUp) setPage(i, c.selected - 1);
-            else if (code == key::kRight || code == key::kDown) setPage(i, c.selected + 1);
-            else if (code == key::kHome) setPage(i, 0);
-            else if (code == key::kEnd) setPage(i, n - 1);
-            else return false;
-            return true;
-        }
-        case Widget::List:
-            if (code == key::kUp || code == key::kLeft) listStep(i, -1);
-            else if (code == key::kDown || code == key::kRight) listStep(i, 1);
-            else if (code == key::kHome || code == key::kEnd) {
-                const int n = c.source ? c.source->size() : 0;
-                const bool home = code == key::kHome;
-                for (int row = home ? 0 : n - 1; row >= 0 && row < n; row += home ? 1 : -1)
-                    if (!c.source->header(row)) {
-                        listChoose(i, row);
-                        break;
-                    }
-            } else return false;
-            return true;
-        case Widget::Keyboard:
-        case Widget::Momentary: return false;
+        case Widget::Keyboard: return false;
         case Widget::Envelope:
             if (code != key::kBackspace && code != key::kDelete) return false;
             resetAll(i);
@@ -1255,7 +988,6 @@ void Ui::moveFocus(int direction) {
 void Ui::setFocus(int control) {
     if (control != focus_) dirty_ = true;
     focus_ = control;
-    if (control >= 0 && controls_[static_cast<size_t>(control)].widget == Widget::List) listReveal(control);
 }
 
 bool Ui::text(uint32_t codepoint) {
@@ -1482,40 +1214,6 @@ void Ui::chooseMenu(int row) {
 }
 
 // --- lists and the keyboard -------------------------------------------------------------
-
-void Ui::listChoose(int i, int row) {
-    Control& c = controls_[static_cast<size_t>(i)];
-    if (!c.source || row < 0 || row >= c.source->size() || c.source->header(row)) return;
-    c.source->choose(row);
-    listReveal(i);
-    dirty_ = true;
-}
-
-void Ui::listReveal(int i) {
-    Control& c = controls_[static_cast<size_t>(i)];
-    if (!c.source) return;
-    const int rows = listRows(c), n = c.source->size(), selected = c.source->selected();
-    if (selected >= 0) {
-        if (selected < c.scroll) c.scroll = selected;
-        if (selected >= c.scroll + rows) c.scroll = selected - rows + 1;
-        // A header just above the first row shown comes into view with it.
-        if (c.scroll > 0 && c.scroll == selected && c.source->header(c.scroll - 1)) --c.scroll;
-    }
-    c.scroll = std::clamp(c.scroll, 0, std::max(0, n - rows));
-}
-
-void Ui::listStep(int i, int direction) {
-    Control& c = controls_[static_cast<size_t>(i)];
-    if (!c.source) return;
-    const int n = c.source->size();
-    int from = c.source->selected();
-    if (from < 0) from = direction > 0 ? -1 : n;
-    for (int row = from + direction; row >= 0 && row < n; row += direction)
-        if (!c.source->header(row)) {
-            listChoose(i, row);
-            return;
-        }
-}
 
 void Ui::play(int key, float y) {
     if (key == playing_) return;
@@ -1892,11 +1590,8 @@ void Ui::syncPresets(bool force) {
     PresetLibrary* library = host_.presetLibrary();
     if (!library) return;
     bool shown = false;
-    for (int i = 0; i < count(); ++i) {
-        const Control& c = controls_[static_cast<size_t>(i)];
-        shown = shown || ((c.widget == Widget::PresetBar || (c.widget == Widget::List && c.param == kNoParam)) &&
-                          this->shown(i));
-    }
+    for (int i = 0; i < count(); ++i)
+        shown = shown || (controls_[static_cast<size_t>(i)].widget == Widget::PresetBar && this->shown(i));
     if (!shown && !force) return;
     presetPoll_ = 0.0;
     const bool modified = library->modified();
@@ -1906,9 +1601,6 @@ void Ui::syncPresets(bool force) {
         presetModified_ = modified;
         presetSlot_ = library->slot();
         presetRevision_ = library->revision();
-        // A preset list follows the preset that loaded, wherever it came from.
-        for (int i = 0; i < count(); ++i)
-            if (controls_[static_cast<size_t>(i)].widget == Widget::List) listReveal(i);
         dirty_ = true;
     }
 }

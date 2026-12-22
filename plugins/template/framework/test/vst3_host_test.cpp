@@ -2,13 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 //
 // The VST3 a host sees, against the CLAP it was built from. clap-wrapper
-// turns the CLAP into the VST3, and it decides alone how buses, MIDI and
-// speaker layouts cross over; this loads both built modules and checks:
+// turns the CLAP into the VST3, and it decides alone how buses and MIDI cross
+// over; this loads both built modules and checks:
 //
 //   - the VST3 buses are the product's: the main bus, the sidechain as an
 //     aux input, every aux output, note input and output;
-//   - every declared layout can be chosen through setBusArrangements, with
-//     the right speaker arrangement for surround and ambisonics;
+//   - every declared width can be chosen through setBusArrangements;
 //   - with note input, MIDI controllers and pitch bend are mapped (VST3
 //     carries them as parameters) and reach the processor: the same notes,
 //     pitch bend, mod wheel, automation and audio rendered through both
@@ -154,11 +153,9 @@ struct ParameterChanges final : Vst::IParameterChanges {
 
 // --- what the plugin is, as its CLAP says: the VST3 must say the same -------------------
 
-using supple::BusLayout;
-
 struct Declared {
     std::string id, name;
-    std::vector<BusLayout> layouts;  // the first is the default; none without audio
+    std::vector<int> channels;  // the main bus's widths, its default first; none without audio
     bool audioInput = false, audioOutput = false, sidechain = false, noteInput = false, noteOutput = false;
     std::vector<std::string> aux;
     // The parameter both formats automate, by the name the build gives.
@@ -168,19 +165,6 @@ struct Declared {
     int auxCount() const { return static_cast<int>(aux.size()); }
 };
 Declared declared;
-
-BusLayout layoutOf(const clap_audio_port_info_t& port) {
-    using supple::Layout;
-    const int n = static_cast<int>(port.channel_count);
-    const std::string type = port.port_type ? port.port_type : "";
-    if (type == CLAP_PORT_MONO) return {n, Layout::Mono};
-    if (type == CLAP_PORT_STEREO) return {n, Layout::Stereo};
-    if (type == CLAP_PORT_SURROUND)
-        return {n, n == 6 ? Layout::Surround51 : n == 8 ? Layout::Surround71 : Layout::Surround714};
-    if (type == CLAP_PORT_AMBISONIC)
-        return {n, n == 4 ? Layout::Ambisonic1 : n == 9 ? Layout::Ambisonic2 : Layout::Ambisonic3};
-    return {n, Layout::Generic};
-}
 
 bool readDeclared(const clap_plugin_factory_t* factory) {
     const clap_plugin_descriptor_t* d = factory->get_plugin_descriptor(factory, 0);
@@ -211,41 +195,26 @@ bool readDeclared(const clap_plugin_factory_t* factory) {
             continue;
         }
         declared.audioOutput = true;
-        declared.layouts.push_back(layoutOf(port));
+        declared.channels.push_back(static_cast<int>(port.channel_count));
     }
-    // The other layouts, each selected and read back.
+    // The other widths, each selected and read back.
     const auto* configs = static_cast<const clap_plugin_audio_ports_config_t*>(extension(CLAP_EXT_AUDIO_PORTS_CONFIG));
     clap_audio_ports_config_t config{};
     for (uint32_t i = 0; configs && i < configs->count(plug); ++i) {
         if (!configs->get(plug, i, &config) || !configs->select(plug, config.id)) return false;
         if (!ports->get(plug, 0, false, &port)) return false;
-        const BusLayout layout = layoutOf(port);
-        if (std::find(declared.layouts.begin(), declared.layouts.end(), layout) == declared.layouts.end())
-            declared.layouts.push_back(layout);
+        const int channels = static_cast<int>(port.channel_count);
+        if (std::find(declared.channels.begin(), declared.channels.end(), channels) == declared.channels.end())
+            declared.channels.push_back(channels);
     }
     return true;
 }
 
-// --- what each layout must look like in VST3 ------------------------------------------
-
-Vst::SpeakerArrangement arrangement(const BusLayout& l) {
-    using namespace Vst::SpeakerArr;
-    switch (l.layout) {
-        case supple::Layout::Mono: return kMono;
-        case supple::Layout::Stereo: return kStereo;
-        case supple::Layout::Surround51: return k51;
-        case supple::Layout::Surround71: return k71Music;
-        case supple::Layout::Surround714: return k71_4;
-        case supple::Layout::Ambisonic1: return kAmbi1stOrderACN;
-        case supple::Layout::Ambisonic2: return kAmbi2cdOrderACN;
-        case supple::Layout::Ambisonic3: return kAmbi3rdOrderACN;
-        default: return l.channels >= 64 ? ~Vst::SpeakerArrangement{0} : (Vst::SpeakerArrangement{1} << l.channels) - 1;
-    }
-}
-
-const char* layoutName(const BusLayout& l) {
-    const char* names[] = {"generic", "mono", "stereo", "5.1", "7.1", "7.1.4", "ambi1", "ambi2", "ambi3"};
-    return names[static_cast<int>(l.layout)];
+// What a width looks like in VST3: a wide bus is its first speakers.
+Vst::SpeakerArrangement arrangement(int channels) {
+    if (channels == 1) return Vst::SpeakerArr::kMono;
+    if (channels == 2) return Vst::SpeakerArr::kStereo;
+    return channels >= 64 ? ~Vst::SpeakerArrangement{0} : (Vst::SpeakerArrangement{1} << channels) - 1;
 }
 
 // --- the scenario, played identically through both formats ------------------------------
@@ -396,11 +365,11 @@ tresult processRealtime(Vst::IAudioProcessor* processor, Vst::ProcessData& data)
     return processor->process(data);
 }
 
-Result renderVst3(Vst3Module& m, const BusLayout& layout, bool dense = false) {
+Result renderVst3(Vst3Module& m, int channels, bool dense = false) {
     Result r;
     Vst3Instance v(m);
     if (!v.processor) return Result(false);
-    if (declared.audioOutput && v.arrange(arrangement(layout)) != kResultTrue) return Result(false);
+    if (declared.audioOutput && v.arrange(arrangement(channels)) != kResultTrue) return Result(false);
     Vst::ProcessSetup setup{Vst::kRealtime, Vst::kSample32, kBlock, 48000.0};
     // Every bus is fed, so every bus is active, as a host that routes a
     // sidechain makes it; an inactive one is unconnected (audio-ports-activation).
@@ -412,7 +381,7 @@ Result renderVst3(Vst3Module& m, const BusLayout& layout, bool dense = false) {
 
     // Buses: one storage per channel.
     const int32 ins = v.buses(Vst::kAudio, Vst::kInput), outs = v.buses(Vst::kAudio, Vst::kOutput);
-    const size_t width = static_cast<size_t>(layout.channels);
+    const size_t width = static_cast<size_t>(channels);
     std::vector<std::vector<std::vector<float>>> in(static_cast<size_t>(ins), std::vector<std::vector<float>>(width, std::vector<float>(kBlock))),
         out(static_cast<size_t>(outs), std::vector<std::vector<float>>(width, std::vector<float>(kBlock)));
     std::vector<std::vector<float*>> inPtr(in.size()), outPtr(out.size());
@@ -515,11 +484,11 @@ Result renderVst3(Vst3Module& m, const BusLayout& layout, bool dense = false) {
 
 // --- CLAP --------------------------------------------------------------------------------
 
-Result renderClap(const clap_plugin_factory_t* factory, const BusLayout& layout, bool dense = false) {
+Result renderClap(const clap_plugin_factory_t* factory, int channels, bool dense = false) {
     Result r;
     host_contract::RenderInstance instance(factory, declared.id.c_str());
     const clap_plugin_t* plug = instance.plug;
-    if (!plug || !host_contract::selectLayout(plug, static_cast<uint32_t>(layout.channels))) return Result(false);
+    if (!plug || !host_contract::selectChannels(plug, static_cast<uint32_t>(channels))) return Result(false);
     if (!plug->activate(plug, 48000.0, 1, kBlock)) return Result(false);
     instance.active = true;
     plug->start_processing(plug);
@@ -646,13 +615,13 @@ int main(int argc, char** argv) {
     check(vst3.factory != nullptr, "the VST3 module loads and has an audio effect class");
     if (!vst3.factory) return 1;
     // A plugin without audio still runs once.
-    const std::vector<BusLayout> layouts = declared.layouts.empty() ? std::vector<BusLayout>{{0, supple::Layout::Generic}} : declared.layouts;
+    const std::vector<int> widths = declared.channels.empty() ? std::vector<int>{0} : declared.channels;
     if (keepLoaded) {
         // Only activation starts the Linux idle thread. Release the instance and factory as
         // usual, but leave the module mapped until process exit without calling ModuleExit.
         vst3.exitModule = nullptr;
         vst3.handle = nullptr;
-        return renderVst3(vst3, layouts[0]).ok ? 0 : 1;
+        return renderVst3(vst3, widths[0]).ok ? 0 : 1;
     }
 
     {
@@ -678,35 +647,31 @@ int main(int argc, char** argv) {
                   v.buses(Vst::kEvent, Vst::kOutput) == (declared.noteOutput ? 1 : 0),
               "event buses: notes in and out as declared");
 
-        // Layouts, through the host's own call for them.
-        bool chosen = true, speakers = true;
-        for (const auto& l : declared.layouts) {
-            if (!declared.audioOutput) break;
-            const Vst::SpeakerArrangement want = arrangement(l);
+        // Widths, through the host's own call for them.
+        bool chosen = true, wide = true;
+        for (const int channels : declared.channels) {
+            const Vst::SpeakerArrangement want = arrangement(channels);
             if (v.arrange(want) != kResultTrue) {
-                std::printf("     %s: setBusArrangements refused\n", layoutName(l));
+                std::printf("     %d channels: setBusArrangements refused\n", channels);
                 chosen = false;
                 continue;
             }
             Vst::SpeakerArrangement got = 0;
             v.processor->getBusArrangement(Vst::kOutput, 0, got);
-            const bool named = l.layout != supple::Layout::Generic;
-            if ((named && got != want) || Vst::SpeakerArr::getChannelCount(got) != l.channels) {
-                std::printf("     %s: arrangement %llx, wanted %llx\n", layoutName(l),
+            const bool named = channels <= 2;
+            if ((named && got != want) || Vst::SpeakerArr::getChannelCount(got) != channels) {
+                std::printf("     %d channels: arrangement %llx, wanted %llx\n", channels,
                             static_cast<unsigned long long>(got), static_cast<unsigned long long>(want));
-                speakers = false;
+                wide = false;
             }
             for (int32 b = 0; b < audioIns; ++b)
-                speakers = speakers && v.bus(Vst::kAudio, Vst::kInput, b).channelCount == l.channels;
+                wide = wide && v.bus(Vst::kAudio, Vst::kInput, b).channelCount == channels;
         }
-        check(chosen, "every declared layout can be chosen");
-        check(speakers, "each with its speaker arrangement on every bus");
-        if (declared.audioOutput) {
-            Vst::SpeakerArrangement odd = Vst::SpeakerArr::kStereo | Vst::kSpeakerC;  // 3 channels, undeclared
-            bool declared = false;
-            for (const auto& l : declared.layouts) declared |= l.channels == 3;
-            if (!declared) check(v.arrange(odd) != kResultTrue, "an undeclared layout is refused");
-        }
+        check(chosen, "every declared width can be chosen");
+        check(wide, "and every bus takes it");
+        if (declared.audioOutput &&
+            std::find(declared.channels.begin(), declared.channels.end(), 3) == declared.channels.end())
+            check(v.arrange(arrangement(3)) != kResultTrue, "an undeclared width is refused");
 
         if (declared.noteInput) {
             Vst::ParamID id = 0;
@@ -717,11 +682,11 @@ int main(int argc, char** argv) {
         }
     }
 
-    // The same performance through both formats, in every layout.
-    for (const auto& l : layouts) {
-        const Result a = renderVst3(vst3, l), b = renderClap(factory, l);
+    // The same performance through both formats, in every width.
+    for (const int channels : widths) {
+        const Result a = renderVst3(vst3, channels), b = renderClap(factory, channels);
         char what[96];
-        std::snprintf(what, sizeof(what), "%s: VST3 and CLAP render alike", declared.audioOutput ? layoutName(l) : "notes");
+        std::snprintf(what, sizeof(what), "%d channels: VST3 and CLAP render alike", channels);
         double worst = a.audio.size() == b.audio.size() ? 0.0 : INFINITY;
         for (size_t k = 0; k < a.audio.size() && k < b.audio.size(); ++k)
             worst = std::max(worst, supple::test::finiteDifference(a.audio[k], b.audio[k]));
@@ -740,8 +705,7 @@ int main(int argc, char** argv) {
 
     // Many notes at once, across a stop and start.
     if (declared.noteInput) {
-        const BusLayout& l = layouts[0];
-        const Result a = renderVst3(vst3, l, true), b = renderClap(factory, l, true);
+        const Result a = renderVst3(vst3, widths[0], true), b = renderClap(factory, widths[0], true);
         double worst = a.audio.size() == b.audio.size() ? 0.0 : INFINITY;
         for (size_t k = 0; k < a.audio.size() && k < b.audio.size(); ++k)
             worst = std::max(worst, supple::test::finiteDifference(a.audio[k], b.audio[k]));

@@ -80,11 +80,9 @@ foreach(entry ${entries})
     endif()
 endforeach()
 
-file(READ "${root}/framework/VERSION.txt" version)
-string(STRIP "${version}" version)
-file(WRITE "${dir}/.supple-vendor" "framework ${version}\n")
+file(WRITE "${dir}/.supple-vendor" "")
 file(WRITE "${dir}/README.txt" "Third-party sources for an offline build, at the pins in
-framework/cmake/Pins.cmake (framework ${version}). Made by
+framework/cmake/Pins.cmake. Made by
 framework/tools/vendor.cmake; each folder's .supple-pin names its repository
 and commit. Their licences are in each folder and summarised in
 framework/NOTICES.txt.

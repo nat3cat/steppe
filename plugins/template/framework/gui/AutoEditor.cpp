@@ -21,27 +21,12 @@
 #include "gui/EditorBase.h"
 #include "gui/Widgets.h"
 
-// The product's palette, if it has one: angle brackets, so the search is the
-// include path (where product/ is) and not this directory's own Theme.h.
-#if __has_include(<Theme.h>)
+// The module's palette: angle brackets, so the search is the include path and
+// not this directory's own Theme.h.
 #include <Theme.h>
-#define SUPPLE_PRODUCT_THEME 1
-#endif
 
 namespace supple::gui {
 namespace {
-
-#if SUPPLE_PRODUCT_THEME
-const Theme& autoTheme() { return product::kTheme; }
-#else
-// The template's palette, for a product without Theme.h.
-const Theme& autoTheme() {
-    static const Theme theme = {0x0B0D11, 0x161A21, 0x20252E, 0x07090C, 0x252C37, 0x343D4A, 0x5D6674, 0x8F98A5,
-                                0xE8E4DC, 0xE8944A, 0x6FB3A8, 0x9D8DF1, 0xE0584A, 0x0D1015, 0x3B4553, 0x181D25,
-                                0x48535F, 7.0f};
-    return theme;
-}
-#endif
 
 constexpr float kMargin = 24.0f, kGap = 16.0f, kHeader = 60.0f, kPad = 16.0f, kTitle = 28.0f;
 constexpr float kMaxInner = 436.0f;  // four knobs across, then the next row
@@ -210,7 +195,7 @@ Plan plan(const Definition& definition, const std::vector<std::unique_ptr<AutoPa
 class AutoEditor : public EditorBase {
   public:
     AutoEditor(EditorHost& host, Plan layout, std::vector<std::unique_ptr<AutoPanel>> panels)
-        : EditorBase(host, autoTheme(), layout.width, layout.height),
+        : EditorBase(host, product::kTheme, layout.width, layout.height),
           plan_(std::move(layout)),
           panels_(std::move(panels)) {
         float right = width() - kMargin;
@@ -287,7 +272,7 @@ class AutoEditor : public EditorBase {
                 const Rect r = c.at.offset(body.x, body.y);
                 const char* text = c.widget == Widget::TextField || c.widget == Widget::File
                                        ? propertyName(c.id)
-                                       : paramTable().find(c.id)->displayLabel();
+                                       : paramTable().find(c.id)->name;
                 widgets::caption(vg, r.x + 1.0f, r.y + 6.0f, text, rgb(t.textMuted), widgets::Align::Left, 9.5f);
             }
             if (g.own >= 0) {

@@ -11,18 +11,6 @@
 
 namespace supple {
 
-Layout PluginInfo::layoutOf(int channels) const {
-    for (const BusLayout& l : layouts)
-        if (l.channels == channels) return l.layout;
-    return channels == 1 ? Layout::Mono : channels == 2 ? Layout::Stereo : Layout::Generic;
-}
-
-bool PluginInfo::offers(int channels) const {
-    for (const BusLayout& l : layouts)
-        if (l.channels == channels) return true;
-    return false;
-}
-
 // --- parameters ------------------------------------------------------------------
 
 ParamTable::ParamTable(std::vector<ParamDef> defs, std::shared_ptr<const void> storage)
@@ -104,8 +92,8 @@ std::string ParamTable::problems() const {
         if (p.smoothing < 0.0 || (p.smoothing > 0.0 && p.kind != ParamKind::Continuous))
             add(which + ": only a continuous parameter is smoothed, for a time of 0 or more");
         if (p.unit == Unit::Note && p.kind == ParamKind::Choice) add(which + ": a note is an integer, not a choice");
-        if (p.is(pflag::kNormalHost) && (p.kind != ParamKind::Continuous || p.is(pflag::kPlainHost)))
-            add(which + ": normalizedHostValue() is for a continuous parameter without plainHostValue()");
+        if (p.is(pflag::kNormalHost) && p.kind != ParamKind::Continuous)
+            add(which + ": normalizedHostValue() is for a continuous parameter");
     }
     if (bypasses > 1) add("more than one bypass parameter");
     return out;
@@ -201,13 +189,12 @@ std::string Definition::problems() const {
     if (info_.id.empty()) add("the plugin has no ID");
     if (info_.name.empty()) add("the plugin has no name");
     if (info_.stateTag.size() != 4) add("the state tag is not four characters");
-    if (!info_.noteEffect() && info_.layouts.empty()) add("an effect or instrument needs a bus layout");
+    if (!info_.noteEffect() && info_.channels.empty()) add("an effect or instrument needs a main bus");
     std::set<int> widths;
-    for (const BusLayout& l : info_.layouts)
-        if (l.channels < 1 || l.channels > 64 || !widths.insert(l.channels).second)
-            add("a layout's width is outside 1..64 or declared twice");
+    for (int width : info_.channels)
+        if (width < 1 || width > 64 || !widths.insert(width).second)
+            add("a main bus's width is outside 1..64 or declared twice");
     if (params_.anyPolyMod() && !info_.takesNotes()) add("a polyModulatable() parameter needs note input");
-    if (info_.tuning && !info_.takesNotes()) add("tuning needs note input");
     if (!presets_.empty() && !info_.presets) add("factory presets need presets switched on");
     std::set<std::string> presetNames;
     for (const FactoryPreset& preset : presets_) {

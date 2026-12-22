@@ -23,23 +23,21 @@
 //     whether the processor made it, the host fed it in (bypass passes the
 //     input), or a finite double overflowed a float buffer. The block is
 //     silenced and the processor and dry history reset instead.
-//   - buses a product switches on: a sidechain in, aux outputs, each as wide
-//     as the main bus; a bus the host left unconnected is silence or
+//   - the buses the plugin declares: a sidechain in, aux outputs, each as
+//     wide as the main bus; a bus the host left unconnected is silence or
 //     discarded.
 //   - notes, MIDI, note expressions and per-note modulation in, each at its
-//     exact frame; note ends and (PRODUCT_NOTE_OUTPUT) notes and MIDI out
+//     exact frame; note ends, and a note effect's notes and MIDI, out
 //     (NoteOutput), for the host to collect.
 //   - smoothing for parameters marked smoothed(ms), per sample, retargeted
 //     at each change's exact frame.
 //   - output parameters: what the processor reports with setOutput() goes
 //     to the store after every block (the editor and get_value read it) and
 //     is due for the host about kOutputHz times a second.
-//   - what the host says about the session: offline rendering (setOffline),
-//     a tuning (setTuning: unmapped keys never reach the processor), and
-//     when the processor's note names changed.
-//   - what the editor plays and sees: notes from its keyboard (playNote),
-//     the keys held (in telemetry), and the audio itself for a processor
-//     that declared kAudioFeed (feed()), each only while an editor is open.
+//   - whether the host renders offline (setOffline), and when the
+//     processor's note names changed.
+//   - what the editor plays and sees: notes from its keyboard (playNote) and
+//     the keys held (in telemetry), only while an editor is open.
 //   - the files file() properties name (setProperty): relocated when they
 //     have moved, loaded on a worker thread with the processor's
 //     loadFile(), and handed to its file() hook at the start of a block.
@@ -54,7 +52,6 @@
 #include <type_traits>
 #include <vector>
 
-#include "core/AudioFeed.h"
 #include "core/Definition.h"
 #include "core/Denormals.h"
 #include "core/Dsp.h"
@@ -65,23 +62,21 @@
 #include "core/ProcessorBase.h"
 #include "core/Realtime.h"
 #include "core/Telemetry.h"
-#include "core/Tuning.h"
 #include "Processor.h"
 
 namespace supple {
 
 // One event for the engine, supplied in time order by whatever drives it.
 struct EngineEvent {
-    enum class Type : uint8_t { Value, Modulation, Note, Midi, Expression, NoteModulation, Tuning };
+    enum class Type : uint8_t { Value, Modulation, Note, Midi, Expression, NoteModulation };
     Type type = Type::Value;
     uint32_t time = 0;   // frame offset within the block
     int index = -1;      // parameter table index, for Value, Modulation and NoteModulation
     double value = 0.0;  // host value; a modulation offset in host units; an expression's value
     NoteEvent note{};    // Note
     MidiMessage midi{};  // Midi
-    NoteAddress address{};  // Expression and NoteModulation: the notes it applies to; Tuning: port and channel
+    NoteAddress address{};  // Expression and NoteModulation: the notes it applies to
     NoteExpression::Type expression = NoteExpression::Type::Volume;
-    uint32_t tuning = 0;    // Tuning: the tuning the host chose
 };
 
 // One host block's audio. Any pointer may be null where the host connected
@@ -90,8 +85,8 @@ template <class T>
 struct AudioBuses {
     const T* const* in = nullptr;         // main input; null for an instrument
     T* const* out = nullptr;              // main output; null for a note effect
-    const T* const* sidechain = nullptr;  // PRODUCT_SIDECHAIN, [channel]
-    T* const* const* aux = nullptr;       // PRODUCT_AUX_OUTPUTS, [bus][channel]
+    const T* const* sidechain = nullptr;  // [channel]
+    T* const* const* aux = nullptr;       // [bus][channel]
 };
 
 // Event sources implement `bool next(EngineEvent&)`.
@@ -251,13 +246,6 @@ class BasicEngine {
 
     // --- main thread, while inactive -----------------------------------------
 
-    // Where retuning() comes from, for PRODUCT_TUNING; null for none. It
-    // outlives the engine's use of it.
-    void setTuning(TuningSource* source) {
-        tuning_ = source;
-        processor_.bindTuning(source);
-    }
-
     // channelsIn is 0 for an instrument, and both are 0 for a note effect.
     // The sidechain and every aux output are channelsOut wide.
     bool activate(double sampleRate, int maxBlock, int channelsIn, int channelsOut) {
@@ -265,7 +253,6 @@ class BasicEngine {
         maxBlock_ = std::max(1, maxBlock);
         channelsIn_ = std::max(0, channelsIn);
         channelsOut_ = std::max(0, channelsOut);
-        layout_ = info_->layoutOf(channelsOut_);
 
         const size_t width = static_cast<size_t>(channelsOut_), frames = static_cast<size_t>(maxBlock_);
         scratch_.assign(width, std::vector<double>(frames, 0.0));
@@ -294,11 +281,6 @@ class BasicEngine {
         editorNotes_.clear();
         for (auto& off : editorOff_) off.store(0, std::memory_order_relaxed);
         for (auto& k : held_) k = 0;
-        if constexpr (P::kAudioFeed) {
-            if (!feed_) feed_ = std::make_unique<AudioFeed>();
-            feed_->clear();
-            feedIn_.assign(2, std::vector<float>(frames, 0.0f));
-        }
         // Outputs start from their defaults, for the host and the editor.
         for (uint16_t i : table_->outputs()) {
             outputs_[i] = table_->at(i).def;
@@ -318,7 +300,7 @@ class BasicEngine {
         values_.markAll();
         values_.setInitial(true);
         offlineNow_ = offline_.load(std::memory_order_relaxed);
-        processor_.prepare(ProcessSetup{sampleRate_, maxBlock_, channelsOut_, layout_, offlineNow_}, values_);
+        processor_.prepare(ProcessSetup{sampleRate_, maxBlock_, channelsOut_, offlineNow_}, values_);
         properties_.deliverAll(
             [this](size_t i, std::string_view value) { processor_.property(propertyList_->at(i).id, value); });
         if (files_) {
@@ -364,9 +346,6 @@ class BasicEngine {
     void setOffline(bool on) { offline_.store(on, std::memory_order_relaxed); }
     bool offline() const { return offline_.load(std::memory_order_relaxed); }
     TelemetryRing& telemetry() { return telemetry_; }
-    // The audio for an open editor, for a processor that declared
-    // kAudioFeed (after the first activation); null otherwise.
-    AudioFeed* feed() { return feed_.get(); }
     // Main thread (the editor's keyboard): a note for the processor, played
     // at the start of the next block on port 0, channel 0, with no note ID.
     // A full queue drops new note-ons; refused note-offs have a per-key mailbox.
@@ -384,7 +363,6 @@ class BasicEngine {
     uint32_t tail() const { return tail_.load(std::memory_order_relaxed); }
     double sampleRate() const { return sampleRate_; }
     int channels() const { return channelsOut_; }
-    Layout layout() const { return layout_; }
     // The processor's voiceCount() as of its last update.
     int voices() const { return voices_.load(std::memory_order_relaxed); }
     // Audio thread: true once after voiceCount() changed while active.
@@ -593,21 +571,11 @@ class BasicEngine {
 
     void apply(const EngineEvent& e) {
         using Type = EngineEvent::Type;
-        if (e.type == Type::Tuning) {
-            if (tuning_) tuning_->select(e.address.port, e.address.channel, e.tuning);
-            return;
-        }
         if (e.type == Type::Note || e.type == Type::Midi || e.type == Type::Expression) {
             if (!active_) return;
             commit();  // a note sees every parameter change stamped before it
             if (e.type == Type::Note) {
                 hold(e.note);
-                // A key the tuning leaves unmapped is not played, and the
-                // host hears at once that the note is over.
-                if (tuning_ && e.note.type == NoteEvent::Type::On && !tuning_->plays(e.note.key, e.note.channel)) {
-                    processor_.noteEnded(e.note);
-                    return;
-                }
                 processor_.note(e.note);
             } else if (e.type == Type::Midi) {
                 processor_.midi(e.midi);
@@ -786,13 +754,8 @@ class BasicEngine {
                 const T* src = in[c] + offset;
                 for (int i = 0; i < n; ++i) s[i] = static_cast<double>(src[i]);
                 if (metering && c < kMeterChannels) inputPeak_[c] = std::max(inputPeak_[c], peak(s, n));
-                // The input as the host gave it, before processing in place.
-                if (P::kAudioFeed && metering && c < 2)
-                    for (int i = 0; i < n; ++i) feedIn_[static_cast<size_t>(c)][static_cast<size_t>(i)] = static_cast<float>(src[i]);
             } else {
                 std::fill(s, s + n, 0.0);
-                if (P::kAudioFeed && metering && c < 2)
-                    std::fill_n(feedIn_[static_cast<size_t>(c)].data(), n, 0.0f);
             }
         }
 
@@ -873,23 +836,7 @@ class BasicEngine {
         if (metering) {
             for (int c = 0; c < std::min(channelsOut_, kMeterChannels); ++c)
                 if (out[c]) outputPeak_[c] = std::max(outputPeak_[c], peakOf(out[c] + offset, n));
-            if constexpr (P::kAudioFeed) feedOut(out, offset, n, inputs);
         }
-    }
-
-    // Input and output to the editor; a mono bus fills both channels.
-    template <class T>
-    void feedOut(T* const* out, int offset, int n, int inputs) {
-        if (!feed_ || channelsOut_ == 0) return;
-        const int ins = std::min(inputs, 2);
-        const T* o0 = out[0];
-        const T* o1 = channelsOut_ > 1 ? out[1] : out[0];
-        feed_->produce(static_cast<size_t>(n), [&](FeedFrame& f, size_t k) {
-            f.in[0] = ins > 0 ? feedIn_[0][k] : 0.0f;
-            f.in[1] = ins > 1 ? feedIn_[1][k] : f.in[0];
-            f.out[0] = o0 ? static_cast<float>(o0[offset + static_cast<int>(k)]) : 0.0f;
-            f.out[1] = o1 ? static_cast<float>(o1[offset + static_cast<int>(k)]) : 0.0f;
-        });
     }
 
     // Each connected aux output channel the host gave, with its scratch.
@@ -968,7 +915,7 @@ class BasicEngine {
         }
         for (int k = 0; k < 128; ++k)
             if (held_[k]) f.keys[k >> 6] |= uint64_t{1} << (k & 63);
-        processor_.captureTelemetry(f.product);
+        processor_.telemetryTaken();
         telemetry_.push(f);  // full: the editor stalled; this frame is dropped
         resetPeaks();
     }
@@ -998,7 +945,6 @@ class BasicEngine {
     int maxBlock_ = 512;
     int channelsIn_ = 2;
     int channelsOut_ = 2;
-    Layout layout_ = Layout::Stereo;
     bool active_ = false;
     bool unplayed_ = false;  // no audio since activation or reset()
     std::vector<std::vector<double>> scratch_;
@@ -1030,7 +976,6 @@ class BasicEngine {
     std::atomic<bool> offline_{false};
     bool offlineNow_ = false;  // audio thread: offline_ as this block began
     bool namesChanged_ = false;
-    TuningSource* tuning_ = nullptr;
     int period_ = 400;
     int countdown_ = 400;
     double inputPeak_[kMeterChannels]{};
@@ -1044,8 +989,6 @@ class BasicEngine {
     Ring<EditorNote, 6> editorNotes_;
     std::atomic<uint64_t> editorOff_[2]{};
     uint8_t held_[128]{};
-    std::unique_ptr<AudioFeed> feed_;
-    std::vector<std::vector<float>> feedIn_;  // [channel][frame]: this split's input
     // Last: its worker stops before anything a load might touch goes.
     std::unique_ptr<FileSlots<P>> files_;
 };

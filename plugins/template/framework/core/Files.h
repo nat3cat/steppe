@@ -20,7 +20,7 @@
 // remembers that folder and so finds the rest of a moved library too.
 //
 // A factory reference, "factory:<name>", names one of the product's own
-// files instead (PRODUCT_ASSETS, core/Assets.h): a sample or an impulse
+// files instead (core/Assets.h): a sample or an impulse
 // response that ships inside the binary, so every system and every host
 // finds it. A property holds one as it holds a path -- its default, a
 // factory preset or a session may set it -- and a session saves it as it

@@ -24,5 +24,3 @@ uint64_t supple_test_wrong_threads(const clap_plugin_t* plugin);
 uint32_t supple_test_reports(const clap_plugin_t* plugin);
 // Whether the host last said it renders offline (CLAP render).
 bool supple_test_offline(const clap_plugin_t* plugin);
-// PRODUCT_TUNING: what retuning() answers now, as if from the audio thread.
-double supple_test_retuning(const clap_plugin_t* plugin, int key, int channel);

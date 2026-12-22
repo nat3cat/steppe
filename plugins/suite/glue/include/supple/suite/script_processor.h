@@ -455,10 +455,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     }
 
     // Whenever telemetry is due: the Shared members to the editor.
-    template <class T>
-    void captureTelemetry(T&) {
-        current_->publish();
-    }
+    void telemetryTaken() { current_->publish(); }
 
     // setLatency()'s, from prepare(), or Info's.
     int latencySamples() const { return instance_.latency >= 0 ? instance_.latency : latency_; }
