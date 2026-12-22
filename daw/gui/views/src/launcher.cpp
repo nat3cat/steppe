@@ -109,14 +109,10 @@ void strokeDashed(ui::Canvas& c, const ui::Rect& r, ui::Color color) {
 namespace {
 
 // A cell's face: the cell less the gaps between it and its neighbours.
-ui::Rect faceOf(const ui::Rect& cell) {
-    return {cell.x + 2, cell.y + 2, cell.w - 4, cell.h - 5};
-}
+ui::Rect faceOf(const ui::Rect& cell) { return {cell.x + 2, cell.y + 2, cell.w - 4, cell.h - 5}; }
 
 // A row with cells: clips are on channels only.
-bool isChannel(const TrackRow& row) {
-    return !row.lane() && row.type == model::StripType::Channel;
-}
+bool isChannel(const TrackRow& row) { return !row.lane() && row.type == model::StripType::Channel; }
 
 }  // namespace
 
@@ -185,7 +181,7 @@ LauncherPane::Hit LauncherPane::hitAt(ui::Point p) const {
         hit.kind = playZone(cell).contains(p) ? Hit::Kind::Play : Hit::Kind::Body;
     else
         hit.kind = grid.hasClips(hit.track) && stopZone(cell).contains(p) ? Hit::Kind::Stop
-                                                                         : Hit::Kind::Cell;
+                                                                          : Hit::Kind::Cell;
     return hit;
 }
 
@@ -328,10 +324,10 @@ void LauncherPane::paintClip(ui::Canvas& c, const ui::Rect& cell, model::Id id,
     const ui::Rect body = bodyRect(cell);
     const float strip = keyStrip(body, keyMark);
     if (strip > 0)
-        c.text(
-            {body.x + 2, body.bottom() - strip, body.w - 4, strip}, keyMark, ui::Font::Ui, caption,
-            style.content.withAlpha(dim * (clip.follow != model::ClipFollow::None ? 1.f : 0.8f)),
-            ui::kRight | ui::kMiddle);
+        c.text({body.x + 2, body.bottom() - strip, body.w - 4, strip}, keyMark, ui::Font::Ui,
+               caption,
+               style.content.withAlpha(dim * (clip.follow != model::ClipFollow::None ? 1.f : 0.8f)),
+               ui::kRight | ui::kMiddle);
     stats.keys.push_back(strip > 0 ? keyMark : std::string());
     // An unnamed clip draws no name: its row and column say its track and
     // scene (a refusal calls it by objectName's words).
@@ -417,9 +413,8 @@ void LauncherPane::paintItemsDrop(ui::Canvas& c, const Hit& over) {
         }
         if (at.row == 0 && at.scene == 0) continue;  // drawn last, with the drop's verdict
         const TrackRow& target = tracks.rows()[static_cast<std::size_t>(row)];
-        const bool takes =
-            isChannel(target) &&
-            !grid.clip(target.track, grid.scenes()[static_cast<std::size_t>(scene)]);
+        const bool takes = isChannel(target) &&
+                           !grid.clip(target.track, grid.scenes()[static_cast<std::size_t>(scene)]);
         const ui::Rect cell =
             cellRect(static_cast<std::size_t>(row), static_cast<std::size_t>(scene));
         if (cell.intersect(shown).empty()) {
@@ -450,10 +445,11 @@ void LauncherPane::paintHidden(ui::Canvas& c, const Hidden& hidden, const ui::Re
     const float midY = std::clamp(under.y + under.h / 2, shown.y + h / 2, shown.bottom() - h / 2);
     const float midX = std::clamp(under.x + under.w / 2, shown.x + w / 2, shown.right() - w / 2);
     const std::size_t most = std::max({hidden.right, hidden.left, hidden.below, hidden.above});
-    const ui::Rect tag = most == hidden.right   ? ui::Rect{shown.right() - w - 2, midY - h / 2, w, h}
-                         : most == hidden.left  ? ui::Rect{shown.x + 2, midY - h / 2, w, h}
-                         : most == hidden.below ? ui::Rect{midX - w / 2, shown.bottom() - h - 2, w, h}
-                                                : ui::Rect{midX - w / 2, shown.y + 2, w, h};
+    const ui::Rect tag = most == hidden.right  ? ui::Rect{shown.right() - w - 2, midY - h / 2, w, h}
+                         : most == hidden.left ? ui::Rect{shown.x + 2, midY - h / 2, w, h}
+                         : most == hidden.below
+                             ? ui::Rect{midX - w / 2, shown.bottom() - h - 2, w, h}
+                             : ui::Rect{midX - w / 2, shown.y + 2, w, h};
     c.fillRect(tag, t.color("panel"));
     c.strokeRect(tag, t.color("focus"), 1.0f);
     c.text(tag, "+" + std::to_string(stats.dropHidden), ui::Font::UiBold, t.type("caption"),
@@ -680,10 +676,9 @@ void LauncherPane::drop(const ui::PointerEvent& e) {
     // Onto the timeline: a copy of the clip's takes as an item, snapped as an
     // item's drag is (Shift: free).
     if (const auto ghost = timelineGhost(held.clip, e.pos, (e.mods & ui::kShift) != 0)) {
-        (void)view_.runLauncher("item.add",
-                                json::Value::object({{"track", ghost->track.str()},
-                                                     {"clip", held.clip.str()},
-                                                     {"position", ghost->start}}));
+        (void)view_.runLauncher("item.add", json::Value::object({{"track", ghost->track.str()},
+                                                                 {"clip", held.clip.str()},
+                                                                 {"position", ghost->start}}));
         return;
     }
     const Hit over = hitAt(e.pos);

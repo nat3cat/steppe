@@ -311,9 +311,9 @@ void LauncherHeader::drop(const ui::PointerEvent& e) {
     const auto last = static_cast<float>(cols.count) - 1.0f;
     const auto to = static_cast<std::size_t>(std::clamp(along, 0.0f, std::max(0.0f, last)));
     if (view_.launcherGrid().columnOf(held.scene) == to) return;
-    (void)view_.runLauncher("scene.move",
-                            json::Value::object({{"scene", held.scene.str()},
-                                                 {"to", static_cast<std::int64_t>(to)}}));
+    (void)view_.runLauncher(
+        "scene.move",
+        json::Value::object({{"scene", held.scene.str()}, {"to", static_cast<std::int64_t>(to)}}));
 }
 
 std::optional<int> LauncherHeader::dropBar(ui::Point p) const {
