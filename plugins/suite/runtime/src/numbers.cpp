@@ -98,7 +98,13 @@ int wrap(int i, int n) {
     return r < 0 ? r + n : r;
 }
 
-double Transport::at(int i) const { return beats + (offset + i) * tempo / 60.0 / detail::rate(); }
+namespace {
+double position(const Transport& song, int i, double rate) {
+    return song.beats + (song.offset + i) * song.tempo / 60.0 / rate;
+}
+}  // namespace
+
+double Transport::at(int i) const { return position(*this, i, detail::rate()); }
 
 void StepClock::clear() { *this = {}; }
 
@@ -110,17 +116,24 @@ bool StepClock::starts(const Transport& song, int i, double beats) {
     // Positions are sums and products of rounded numbers: one that is
     // mathematically on a step can come out just before it.
     constexpr double kRounding = 1.0e-9;
-    const double at = song.at(i) / beats;
-    const double frame = song.tempo / 60.0 / detail::rate() / beats;
-    // The frame before, as it was asked for unless playback jumped since: a
-    // new tempo moves it, and a step could fall between the two or in both.
-    const bool follows = playing_ && at_ <= at && at - at_ < 2.0 * frame;
-    const double before = follows ? at_ : at - frame;
+    const double rate = detail::rate();
+    if (tempo_ != song.tempo || beats_ != beats || rate_ != rate) {
+        tempo_ = song.tempo;
+        beats_ = beats;
+        rate_ = rate;
+        frame_ = song.tempo / 60.0 / rate / beats;
+    }
+    const double at = position(song, i, rate) / beats;
+    // The step of the frame before, as it was asked for unless playback jumped
+    // since: a new tempo moves that frame, and a step could fall between the
+    // two or in both.
+    const bool follows = playing_ && at_ <= at && at - at_ < 2.0 * frame_;
+    const double before = follows ? step_ : floor(at - frame_ + kRounding);
     playing_ = true;
     at_ = at;
     step_ = floor(at + kRounding);
     phase_ = max(0.0, at - step_);
-    return floor(before + kRounding) != step_;
+    return before != step_;
 }
 
 void Pulse::fire() { fire(max(1, ceilToInt(detail::rate() * 0.001))); }

@@ -1357,11 +1357,11 @@ class Trigger {
 };
 
 // Finds where the steps of the song's grid start, for a module that follows
-// the song while its clock is unpatched. One per voice, asked for each frame
-// in order:
+// the song while its clock is unpatched. One for all voices, asked for each
+// frame in order before their loop:
 //   const Transport song = gridTransport();
-//   const bool step = clock.connected() ? v.edge.rose(clock[c][i])
-//                                       : v.steps.starts(song, i, 0.25);
+//   Array<bool, 32> starts;
+//   for (int i = 0; i < frames; ++i) starts[i] = steps.starts(song, i, 0.25);
 // A step starts once, on the first frame at or after its place in the song,
 // however host blocks split the grid and through a change of tempo. When
 // playback starts in or jumps to the middle of a step, the next one is first.
@@ -1378,6 +1378,8 @@ class StepClock {
 
   private:
     double at_ = 0.0, step_ = 0.0, phase_ = 0.0;
+    double tempo_ = 0.0, beats_ = 0.0, rate_ = 0.0;
+    double frame_ = 0.0;  // how far a frame goes at those three, in steps
     bool playing_ = false;
 };
 
