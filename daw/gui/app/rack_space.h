@@ -213,6 +213,9 @@ class RackSpace : public ui::Node {
     void paintItem(ui::Canvas& c, const RackScene::Module& m, const rack::PanelItem& item,
                    std::size_t index, bool hot) const;
     void paintCables(ui::Canvas& c) const;
+    void paintCable(ui::Canvas& c, const RackScene::Cable& cable, float alpha) const;
+    bool cableInFocus(std::size_t cable) const;
+    float cableGlow(const RackScene::Cable& cable) const;
     void paintSockets(ui::Canvas& c, const RackScene::Module& m) const;
     void paintHover(ui::Canvas& c) const;
     ui::Color cableColor(const ui::Theme& t, const RackScene::Cable& k) const;
@@ -306,6 +309,7 @@ class RackSpace : public ui::Node {
     void endDrag(bool commit);
     void clickModule(model::Id module, unsigned mods);
     void dropCable(const DrawCable& cable, ui::Point at);
+    void paintDrawnCable(ui::Canvas& c, const DrawCable& drawn) const;
 
     Host& host_;
     RackScene scene_;

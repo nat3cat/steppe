@@ -598,154 +598,155 @@ void RackSpace::paintHover(ui::Canvas& c) const {
     c.text(box, text, ui::Font::Ui, 10.5f, t.color("ink"), ui::kCenter | ui::kMiddle);
 }
 
-void RackSpace::paintCables(ui::Canvas& c) const {
+namespace {
+
+void cablePath(NVGcontext* vg, const Curve& k) {
+    nvgBeginPath(vg);
+    nvgMoveTo(vg, k.p0.x, k.p0.y);
+    nvgBezierTo(vg, k.c0.x, k.c0.y, k.c1.x, k.c1.y, k.p1.x, k.p1.y);
+    nvgLineCap(vg, NVG_ROUND);
+}
+
+void strokePath(NVGcontext* vg, float width, ui::Color col) {
+    nvgStrokeWidth(vg, width);
+    nvgStrokeColor(vg, nvg(col));
+    nvgStroke(vg);
+}
+
+void drawCord(ui::Canvas& c, const Curve& k, ui::Color col, float width, float alpha) {
     const ui::Theme& t = c.theme();
     NVGcontext* vg = c.vg();
-    const bool many = static_cast<int>(scene_.cables.size()) >= kManyCables;
-    const auto* drawn = inHand<DrawCable>();
-    // A feedback cable: dashes over a dim cord.
-    auto dashes = [&](const Curve& k, ui::Color col, float width, float alpha) {
-        constexpr int n = 40;
-        ui::Point prev = k.p0;
-        for (int i = 1; i <= n; ++i) {
-            const ui::Point q = at(k, static_cast<float>(i) / n);
-            if (i % 2 == 1) {
-                nvgBeginPath(vg);
-                nvgMoveTo(vg, prev.x, prev.y);
-                nvgLineTo(vg, q.x, q.y);
-                nvgLineCap(vg, NVG_ROUND);
-                nvgStrokeWidth(vg, width);
-                nvgStrokeColor(vg, nvg(col.withAlpha(alpha)));
-                nvgStroke(vg);
-            }
-            prev = q;
+    cablePath(vg, k);
+    strokePath(vg, width + 1.6f, col.toward({0, 0, 0, 1}, 0.55f).withAlpha(0.85f * alpha));
+    strokePath(vg, width, col.withAlpha(alpha));
+    if (t.design() == ui::Design::Slate || t.design() == ui::Design::Ochre)
+        strokePath(vg, std::max(0.8f, width * 0.32f),
+                   col.toward(t.color("white"), 0.4f).withAlpha(0.55f * alpha));
+    else if (t.design() == ui::Design::Ion)
+        strokePath(vg, width + 4, col.withAlpha(0.15f * alpha));
+}
+
+// A feedback cable: dashes over a dim cord.
+void drawDashes(ui::Canvas& c, const Curve& k, ui::Color col, float width, float alpha) {
+    constexpr int n = 40;
+    NVGcontext* vg = c.vg();
+    ui::Point prev = k.p0;
+    for (int i = 1; i <= n; ++i) {
+        const ui::Point q = at(k, static_cast<float>(i) / n);
+        if (i % 2 == 1) {
+            nvgBeginPath(vg);
+            nvgMoveTo(vg, prev.x, prev.y);
+            nvgLineTo(vg, q.x, q.y);
+            nvgLineCap(vg, NVG_ROUND);
+            strokePath(vg, width, col.withAlpha(alpha));
         }
-    };
-    auto stroke = [&](const Curve& k, ui::Color col, float width, float alpha) {
-        nvgBeginPath(vg);
-        nvgMoveTo(vg, k.p0.x, k.p0.y);
-        nvgBezierTo(vg, k.c0.x, k.c0.y, k.c1.x, k.c1.y, k.p1.x, k.p1.y);
-        nvgLineCap(vg, NVG_ROUND);
-        nvgStrokeWidth(vg, width + 1.6f);
-        nvgStrokeColor(vg, nvg(col.toward({0, 0, 0, 1}, 0.55f).withAlpha(0.85f * alpha)));
-        nvgStroke(vg);
-        nvgStrokeWidth(vg, width);
-        nvgStrokeColor(vg, nvg(col.withAlpha(alpha)));
-        nvgStroke(vg);
-        if (t.design() == ui::Design::Slate || t.design() == ui::Design::Ochre) {
-            nvgStrokeWidth(vg, std::max(0.8f, width * 0.32f));
-            nvgStrokeColor(vg, nvg(col.toward(t.color("white"), 0.4f).withAlpha(0.55f * alpha)));
-            nvgStroke(vg);
-        } else if (t.design() == ui::Design::Ion) {
-            nvgStrokeWidth(vg, width + 4);
-            nvgStrokeColor(vg, nvg(col.withAlpha(0.15f * alpha)));
-            nvgStroke(vg);
-        }
-    };
-    auto plug = [&](ui::Point p, ui::Color col, float alpha, bool small) {
-        const float r = small ? 3.5f : kJackR - 3.0f;
-        c.fillCircle(p, r + 1.2f, col.toward({0, 0, 0, 1}, 0.55f).withAlpha(alpha));
-        c.fillCircle(p, r, col.withAlpha(alpha));
-        c.fillCircle(p, r * 0.61f, col.toward(t.color("jack-hole"), 0.82f).withAlpha(alpha));
-        if (!small) {
-            if (t.design() == ui::Design::Ochre) {
-                c.strokeCircle(p, r * 0.68f, t.color("cap").withAlpha(0.83f * alpha), 1.15f);
-                c.strokeArc(p, r - 0.5f, 1.14f * kPi, 1.70f * kPi,
-                            t.color("white").withAlpha(alpha * 0.70f), 0.95f);
-            }
-            c.fillCircle(p, r * 0.27f, col.withAlpha(alpha));
-        }
-    };
-    // A cable carrying signal glows around its cord, as strong as its
-    // source's output (a pitch, always there, only faintly).
-    auto glow = [&](const Curve& k, ui::Color col, float width, float amount) {
-        nvgBeginPath(vg);
-        nvgMoveTo(vg, k.p0.x, k.p0.y);
-        nvgBezierTo(vg, k.c0.x, k.c0.y, k.c1.x, k.c1.y, k.p1.x, k.p1.y);
-        nvgLineCap(vg, NVG_ROUND);
-        nvgStrokeWidth(vg, width + 3 + 6 * amount);
-        nvgStrokeColor(vg, nvg(col.withAlpha(0.16f * amount)));
-        nvgStroke(vg);
-        nvgStrokeWidth(vg, width + 1.6f + 2.4f * amount);
-        nvgStrokeColor(vg, nvg(col.withAlpha(0.3f * amount)));
-        nvgStroke(vg);
-    };
-    auto glowOf = [&](const RackScene::Cable& k) -> float {
-        const auto* src = scene_.module(k.from.object);
-        if (!src || !src->type) return 0;
-        const int out = src->type->output(k.from.key);
-        if (out < 0) return 0;
-        const double level = outputLevel(*src, out);
-        if (src->type->output(out).signal == Signal::Pitch) return level > 0 ? 0.35f : 0.0f;
-        return static_cast<float>(level);
-    };
-    auto colorOf = [&](const RackScene::Cable& k) { return cableColor(t, k); };
-    // What the pointer or the selection is on keeps its cables bright and
-    // on top; the rest step back, far when many cross.
+        prev = q;
+    }
+}
+
+// Around the cord of a cable that carries signal, as strong as `amount`.
+void drawGlow(ui::Canvas& c, const Curve& k, ui::Color col, float width, float amount) {
+    cablePath(c.vg(), k);
+    strokePath(c.vg(), width + 3 + 6 * amount, col.withAlpha(0.16f * amount));
+    strokePath(c.vg(), width + 1.6f + 2.4f * amount, col.withAlpha(0.3f * amount));
+}
+
+void drawPlug(ui::Canvas& c, ui::Point p, ui::Color col, float alpha, bool small) {
+    const ui::Theme& t = c.theme();
+    const float r = small ? 3.5f : kJackR - 3.0f;
+    c.fillCircle(p, r + 1.2f, col.toward({0, 0, 0, 1}, 0.55f).withAlpha(alpha));
+    c.fillCircle(p, r, col.withAlpha(alpha));
+    c.fillCircle(p, r * 0.61f, col.toward(t.color("jack-hole"), 0.82f).withAlpha(alpha));
+    if (small) return;
+    if (t.design() == ui::Design::Ochre) {
+        c.strokeCircle(p, r * 0.68f, t.color("cap").withAlpha(0.83f * alpha), 1.15f);
+        c.strokeArc(p, r - 0.5f, 1.14f * kPi, 1.70f * kPi,
+                    t.color("white").withAlpha(alpha * 0.70f), 0.95f);
+    }
+    c.fillCircle(p, r * 0.27f, col.withAlpha(alpha));
+}
+
+}  // namespace
+
+// Whether the pointer or the selection is on the cable or at one of its ends.
+bool RackSpace::cableInFocus(std::size_t cable) const {
     auto owner = [&](const model::CableEnd& end) {
         if (end.object.kind != model::Kind::Fx) return end.object;
         const auto* m = scene_.moduleOfFx(end.object);
         return m ? m->id : end.object;
     };
-    auto focused = [&](std::size_t i) {
-        const auto& k = scene_.cables[i];
-        const model::Id from = owner(k.from), to = owner(k.to);
-        return hotCable_ == i || (hot_ && (from == *hot_ || to == *hot_)) ||
-               selection_.contains(from) || selection_.contains(to);
-    };
+    const model::Id from = owner(scene_.cables[cable].from), to = owner(scene_.cables[cable].to);
+    return hotCable_ == cable || (hot_ && (from == *hot_ || to == *hot_)) ||
+           selection_.contains(from) || selection_.contains(to);
+}
+
+// How strongly a cable glows: its source output's level. A pitch is always
+// there, so it glows faintly.
+float RackSpace::cableGlow(const RackScene::Cable& k) const {
+    const auto* src = scene_.module(k.from.object);
+    const int out = src && src->type ? src->type->output(k.from.key) : -1;
+    if (out < 0) return 0;
+    const double level = outputLevel(*src, out);
+    if (src->type->output(out).signal == Signal::Pitch) return level > 0 ? 0.35f : 0.0f;
+    return static_cast<float>(level);
+}
+
+void RackSpace::paintCable(ui::Canvas& c, const RackScene::Cable& k, float alpha) const {
+    const auto a = scene_.endPoint(k.from, true), b = scene_.endPoint(k.to, false);
+    if (!a || !b) return;
+    ui::Color col = cableColor(c.theme(), k);
+    const auto* src = scene_.module(k.from.object);
+    bool poly = false;
+    if (src && src->live && src->type) {
+        const int out = src->type->output(k.from.key);
+        poly = out >= 0 && static_cast<std::size_t>(out) < src->telemetry.channels.size() &&
+               src->telemetry.channels[static_cast<std::size_t>(out)] > 1;
+    }
+    const float width = poly ? 4.6f : 3.0f;
+    const Curve curve = curveOf(*a, *b);
+    if (const float g = cableGlow(k); g > 0.02f) {
+        drawGlow(c, curve, col, width, g * alpha);
+        col = col.toward({1, 1, 1, 1}, 0.3f * g);
+    }
+    drawCord(c, curve, col, width, k.feedback ? alpha * 0.35f : alpha);
+    if (k.feedback) drawDashes(c, curve, col, width, alpha);
+    drawPlug(c, *a, col, alpha, false);
+    if (k.to.object.kind != model::Kind::Fx)  // else it ends in a socket
+        drawPlug(c, *b, col, alpha, k.param);
+}
+
+// The cable in hand, from its end to the pointer.
+void RackSpace::paintDrawnCable(ui::Canvas& c, const DrawCable& drawn) const {
+    const auto start = scene_.endPoint(drawn.from, drawn.fromOutput);
+    if (!start || !pointer_) return;
+    const ui::Point end = toSpace(*pointer_);
+    const ui::Color col =
+        c.theme().color(signalToken(scene_.signalOf(drawn.from, drawn.fromOutput)));
+    drawCord(c, drawn.fromOutput ? curveOf(*start, end) : curveOf(end, *start), col, 3.0f, 1.0f);
+    drawPlug(c, *start, col, 1.0f, false);
+    drawPlug(c, end, col, 1.0f, false);
+}
+
+// What the pointer or the selection is on keeps its cables bright and on top;
+// the rest step back, far when many cross.
+void RackSpace::paintCables(ui::Canvas& c) const {
+    const bool many = static_cast<int>(scene_.cables.size()) >= kManyCables;
+    const auto* drawn = inHand<DrawCable>();
     const bool anyFocus = hotCable_ || hot_ || !selection_.empty();
-    std::vector<std::size_t> order;
-    for (std::size_t i = 0; i < scene_.cables.size(); ++i)
-        if (!anyFocus || !focused(i)) order.push_back(i);
-    if (anyFocus)
-        for (std::size_t i = 0; i < scene_.cables.size(); ++i)
-            if (focused(i)) order.push_back(i);
-    for (const std::size_t i : order) {
-        const auto& k = scene_.cables[i];
-        if (drawn && drawn->replace == k.id) continue;  // in the hand
-        const auto a = scene_.endPoint(k.from, true), b = scene_.endPoint(k.to, false);
-        if (!a || !b) continue;
-        const bool focus = anyFocus && focused(i);
+    auto paint = [&](bool focus) {
         const float alpha = drawn      ? (many ? 0.3f : 0.6f)
                             : focus    ? 1.0f
                             : anyFocus ? (many ? 0.12f : 0.45f)
                             : many     ? 0.7f
                                        : 1.0f;
-        ui::Color col = colorOf(k);
-        const auto* src = scene_.module(k.from.object);
-        bool poly = false;
-        if (src && src->live && src->type) {
-            const int out = src->type->output(k.from.key);
-            poly = out >= 0 && static_cast<std::size_t>(out) < src->telemetry.channels.size() &&
-                   src->telemetry.channels[static_cast<std::size_t>(out)] > 1;
+        for (std::size_t i = 0; i < scene_.cables.size(); ++i) {
+            if (drawn && drawn->replace == scene_.cables[i].id) continue;  // in the hand
+            if (cableInFocus(i) == focus) paintCable(c, scene_.cables[i], alpha);
         }
-        const float width = poly ? 4.6f : 3.0f;
-        const Curve curve = curveOf(*a, *b);
-        if (const float g = glowOf(k); g > 0.02f) {
-            glow(curve, col, width, g * alpha);
-            col = col.toward({1, 1, 1, 1}, 0.3f * g);
-        }
-        if (k.feedback) {
-            stroke(curve, col, width, alpha * 0.35f);
-            dashes(curve, col, width, alpha);
-        } else {
-            stroke(curve, col, width, alpha);
-        }
-        plug(*a, col, alpha, false);
-        if (k.to.object.kind != model::Kind::Fx) plug(*b, col, alpha, k.param);  // else a socket
-    }
-    if (drawn && pointer_) {
-        const auto start = scene_.endPoint(drawn->from, drawn->fromOutput);
-        if (start) {
-            const ui::Point end = toSpace(*pointer_);
-            const ui::Color col =
-                t.color(signalToken(scene_.signalOf(drawn->from, drawn->fromOutput)));
-            const Curve k = drawn->fromOutput ? curveOf(*start, end) : curveOf(end, *start);
-            stroke(k, col, 3.0f, 1.0f);
-            plug(*start, col, 1.0f, false);
-            plug(end, col, 1.0f, false);
-        }
-    }
+    };
+    paint(false);
+    if (anyFocus) paint(true);
+    if (drawn) paintDrawnCable(c, *drawn);
 }
 
 // Keep the grid in patch coordinates. At small zoom factors show just the
