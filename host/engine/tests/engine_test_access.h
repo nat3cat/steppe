@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <doctest/doctest.h>
 #include <supple/base/rt.h>
 #include <supple/engine/realtime.h>
 

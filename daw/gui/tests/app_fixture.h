@@ -11,6 +11,8 @@
 #include <string_view>
 #include <utility>
 
+#include <doctest/doctest.h>
+
 #include "application.h"
 #include "gui_fixture.h"
 #include "image_checks.h"

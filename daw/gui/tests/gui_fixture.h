@@ -6,11 +6,13 @@
 // members after them, so these are destroyed last (the engine before the
 // window), as when each fixture declared them first.
 #pragma once
+#include <doctest/doctest.h>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
+
 #include "offscreen.h"
 #include "supple/gui/window.h"
 #include "supple/json/config.h"

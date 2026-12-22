@@ -14,6 +14,8 @@
 #include <random>
 #include <set>
 
+#include <doctest/doctest.h>
+
 #include "clip_player_support.h"
 #include "engine_test_access.h"
 #include "test_sets.h"

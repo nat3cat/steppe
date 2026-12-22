@@ -5,6 +5,7 @@
 // that must not. A test opts in with TEST_CASE_FIXTURE(AppRig, ...).
 #pragma once
 
+#include <doctest/doctest.h>
 #include <supple/base/sha256.h>
 
 #include <cstdint>

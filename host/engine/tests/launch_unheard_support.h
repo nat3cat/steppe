@@ -6,6 +6,8 @@
 // CI runner.
 #pragma once
 
+#include <doctest/doctest.h>
+
 #include "clip_player_support.h"
 #include "engine_test_access.h"
 
