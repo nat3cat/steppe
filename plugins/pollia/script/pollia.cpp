@@ -200,16 +200,6 @@ struct Side {
     double octaves = 0.0;       // the centre's offset now, octaves
     bool turning = false;       // the pair has run since it was cleared
     Biquad split;
-
-    void clear() {
-        for (int k = 0; k < kStages; ++k) stage[k].s = 0.0;
-        fed = 0.0;
-        dryPath.clear();
-        wetI.clear();
-        wetQ.clear();
-        split.clear();
-        turning = false;
-    }
 };
 
 // --- the look ----------------------------------------------------------------------------
@@ -505,38 +495,15 @@ struct Pollia : Effect {
         const double uc = sqrt(tan(pi * 10.0 / sr) * tan(pi * min(20000.0, 0.45 * sr) / sr));
         for (int c = 0; c < 2; ++c) {
             Side& h = ch[c];
-            h.clear();
             h.dryPath.tune(0, uc);
             h.wetI.tune(0, uc);
             h.wetQ.tune(1, uc);
-            for (int k = 0; k < kStages; ++k) {
-                h.G[k] = 0.5;
-                h.step[k] = 0.0;
-                h.place[k] = 0.0;
-            }
-            h.cell = 1.0;
-            h.lamp = 1.0;
-            h.octaves = 0.0;
+            h.G.fill(0.5);
         }
-        unplayed = true;
-        lfoPhase = 0.0;
-        lfoCycle = 0;
-        turn = 0.0;
-        tick = 0;
         ran = stages.index();
         fromStages = ran;
         toStages = ran;
-        stageFade = 1.0;
         spin = motion.index() > 0 ? 1.0 : 0.0;
-        follow = 0.0;
-        peakRef = -60.0;
-        envNow = 0.0;
-        inPeak = 0.0;
-        outPeak = 0.0;
-        lastKeep = 0.0;
-        rowAt = 0;
-        head = 0;
-        rows = 0;
         tailNow();
     }
 

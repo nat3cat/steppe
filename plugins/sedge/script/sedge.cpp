@@ -207,12 +207,6 @@ struct Sedge : Effect {
         const int hopMost = ceilToInt(0.2 / 4.0 * rate) + roundToInt(0.015 * rate) + 2;
         ringSize = max((spanMost + tauHigh + 2) * down, fine.size()) + hopMost + 16;
         ring.resize(ringSize);
-        ring.fill(0.0);
-        coarse.fill(0.0);
-        energy.fill(0.0);
-        curve.fill(0.0);
-        fine.fill(0.0);
-        writeAt = 0;
         dc.highpass(20.0, 0.7071);
         // Eighth-order: C7 passes, and what folds down onto it is 28 dB down.
         const double cutoff = min(2400.0, 0.4 * low);
@@ -222,8 +216,6 @@ struct Sedge : Effect {
         guard[3].lowpass(cutoff, 2.5629);
         fall = dbToGain(-20.0 / rate);  // the input meter falls 20 dB a second
         rampStep = 1.0 / max(1.0, 0.01 * rate);
-        unplayed = true;
-        stage = 0;
         setWindow();
         hopLeft = hop;
         makeTable();

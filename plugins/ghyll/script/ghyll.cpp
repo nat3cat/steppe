@@ -616,13 +616,6 @@ struct Line {
     // a change glides, the shelves redesigned a little at a time.
     double lowAt = 0.0, highAt = 0.0, airAt = 0.0, gainAt = 1.0;
     double lowTo = 0.0, highTo = 0.0, airTo = 0.0, gainTo = 1.0;
-
-    void clearAll() {
-        ring.clear();
-        low.clear();
-        high.clear();
-        air.clear();
-    }
 };
 
 // The input split into the reflections' three bands, in a line of its own:
@@ -1192,7 +1185,6 @@ struct Ghyll : Effect {
         bands.highSplit.setCutoff(min(4000.0, 0.4 * rate));
         for (int i = 0; i < kLines; ++i) {
             lines[i].ring.prepare(ceilToInt(kLineLongest * rate) + 8);
-            lines[i].clearAll();
             // A slow wander each, 0.13 to 0.9 Hz.
             const double hz = 0.13 + 0.77 * imod(i * 5, 16) / 15.0;
             lines[i].turnC = cos(twoPi * hz / rate);
@@ -1202,23 +1194,10 @@ struct Ghyll : Effect {
         }
         for (int k = 0; k < 4; ++k) {
             into[k].prepare(ceilToInt(0.06 * rate));
-            into[k].clear();
         }
         for (int k = 0; k < 6; ++k) {
             blurs[k].prepare(ceilToInt(0.03 * rate));
-            blurs[k].clear();
         }
-        side.clear();
-        for (int c = 0; c < 2; ++c) {
-            lowCutF[c].clear();
-            highCutF[c].clear();
-            modeOut[c].clear();
-        }
-        modeIn.clear();
-        tailIn.clear();
-        modeY1.fill(0.0);
-        modeY2.fill(0.0);
-        atCrossover = -1.0;
         glide = 1.0 - exp(-1.0 / (0.05 * rate));
         lineGlide = 1.0 - exp(-1.0 / (0.15 * rate));
         freezeStep = 1.0 / (0.05 * rate);
@@ -1229,20 +1208,6 @@ struct Ghyll : Effect {
         slowUp = 1.0 - exp(-1.0 / (0.03 * rate));
         slowDown = 1.0 - exp(-1.0 / (0.3 * rate));
         hitHold = roundToInt(0.15 * rate);
-        fastEnv = 0.0;
-        slowEnv = 0.0;
-        sinceHit = 1000000000;
-        frozenW = 0.0;
-        peakIn0 = 0.0;
-        peakIn1 = 0.0;
-        peakOut0 = 0.0;
-        peakOut1 = 0.0;
-        peakRoom = 0.0;
-        peakRoom0 = 0.0;
-        peakRoom1 = 0.0;
-        atLow = -1.0;
-        atHigh = -1.0;
-        unplayed = true;
         rebuild(true);
         snap();
     }

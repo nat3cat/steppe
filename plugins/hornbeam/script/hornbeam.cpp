@@ -1725,35 +1725,17 @@ struct Hornbeam : Effect {
         hi = rate * factor;
         for (int c = 0; c < 2; ++c) {
             over[c].prepare(factor);
-            over[c].clear();
-            amp[c].clear();
             cab[c].line.resize(5 * kLine);
-            cab[c].clear();
             load[c].line.resize(4);
-            load[c].clear();
             dry[c].prepare(256);
-            dry[c].clear();
         }
         latency = over[0].latency();
         setLatency(latency);
         duckStep = 1.0 / (0.005 * rate);
-        duck = 1.0;
         fall = dbToGain(-20.0 / rate);
         momentKeep = exp(-1.0 / (0.3 * rate));
         leak = 1.0 - twoPi * 4.0 / rate;
         chargeStep = 1.0 / (0.001 * hi);
-        peakIn.fill(0.0);
-        peakOut.fill(0.0);
-        sx.fill(0.0);
-        sy.fill(0.0);
-        sxx.fill(0.0);
-        sxy.fill(0.0);
-        syy.fill(0.0);
-        sw = 0.0;
-        sinceMoments = 0;
-        sinceTune = 0;
-        sinceGeometry = 0;
-        unplayed = true;
         weightSum = 0.0;
         const double dz = 10.0 / kNodes;
         for (int j = 0; j < kNodes; ++j) {
@@ -1762,7 +1744,6 @@ struct Hornbeam : Effect {
             weights[j] = exp(-0.5 * z * z);
             weightSum += weights[j];
         }
-        voiceNow = -1;
         apply();
     }
 

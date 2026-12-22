@@ -490,19 +490,12 @@ struct Treeline : Effect {
         broad.prepare(broadSpan);
         sharp.prepare(sharpSpan);
         trail.resize(broadSpan + 1);
-        trail.fill(0.0);
-        trailAt = 0;
         for (int c = 0; c < 2; ++c) {
             delay[c].prepare(latency + 8);
             bassLow[c].lowpass(110.0, 0.707);
-            bassLow[c].clear();
-            detect[c].clear();
-            outDetect[c].clear();
             kOut[c].design(rate);
             kIn[c].design(rate);
             totalsWeight[c].design(rate);
-            kOut[c].clear();
-            kIn[c].clear();
         }
         kPlateauIn = stepFor(80.0, rate);
         kFast = stepFor(1.0, rate);
@@ -518,47 +511,13 @@ struct Treeline : Effect {
         overHold = roundToInt(5.0 * rate);
         peakHoldSamples = roundToInt(0.5 * rate);
         kLastPeak = stepFor(100.0, rate);
-        lastPeakGr = 0.0;
-        lastPeakAge = 0;
         accumulating = accumulate.on();
         setRelease(release);
-        // A restart prepares an instance that has played: start it afresh.
-        plateau = 0.0;
-        gainDb = 0.0;
-        fastPower = 0.0;
-        slowPower = 0.0;
-        sharpness = 0.0;
-        bassPower = 0.0;
-        allPower = 0.0;
-        period = 0.0;
-        guard = 0.0;
-        sinceCross = 0;
-        armed = false;
         restartLoudness();
-        matchDb = 0.0;
-        deltaMix = 0.0;
-        wasPlaying = false;
         colLength = rate * 0.01;
         fall = exp(-1.0 / (0.3 * rate));
         envFall = exp(-1.0 / (0.12 * rate));
-        envIn = 0.0;
-        envOut = 0.0;
-        colAt = 0.0;
-        colIn = 0.0;
-        colOut = 0.0;
-        colGr = 0.0;
-        colPlateau = 0.0;
-        colEnergy = 0.0;
-        colEnergies.fill(0.0);
-        colEnergyAt = 0;
-        colEnergyFilled = 0;
-        colBeat = 0;
-        peakIn0 = 0.0;
-        peakIn1 = 0.0;
-        peakOut0 = 0.0;
-        peakOut1 = 0.0;
         spanNow = baseHold;
-        unplayed = true;
     }
 
     void setRelease(double ms) {

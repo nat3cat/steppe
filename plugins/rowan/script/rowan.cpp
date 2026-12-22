@@ -705,16 +705,11 @@ struct Rowan : Instrument {
         ringV.resize(kVoices * ringSize);
         ringH.resize(kVoices * ringSize);
         ringP.resize(kVoices * ringSize);
-        ringV.fill(0.0);
-        ringH.fill(0.0);
-        ringP.fill(0.0);
-        for (int v = 0; v < kVoices; ++v) voice[v].active = false;
         const int frames = maxBlockSize();
         busN.resize(frames * osFactor);
         busB.resize(frames * osFactor);
         for (int c = 0; c < 2; ++c) {
             over[c].prepare(osFactor);
-            over[c].clear();
         }
         // Oversampled, the voices are made at twice the rate and only come
         // down: the down filter's delay, a sample. Off, nothing is delayed.
@@ -723,8 +718,6 @@ struct Rowan : Instrument {
         fftIm.resize(kFftMax);
         shapeV.resize(kVoices * kShapeStride);
         shapeH.resize(kVoices * kShapeStride);
-        shapeV.fill(0.0);
-        shapeH.fill(0.0);
         twCos.resize(kFftMax / 2);
         twSin.resize(kFftMax / 2);
         for (int k = 0; k < kFftMax / 2; ++k) {
@@ -742,20 +735,9 @@ struct Rowan : Instrument {
         restN.resize(restSize);
         restB.resize(restSize);
         restWin.resize(restLen);
-        histN.fill(0.0);
-        histB.fill(0.0);
-        restN.fill(0.0);
-        restB.fill(0.0);
         for (int j = 0; j < restLen; ++j)
             restWin[j] = 0.5 + 0.5 * cos(pi * (j + 1) / (restLen + 1.0));
-        restAt = 0;
-        restLeft = 0;
         chokeK = 1.0 - exp(-kTick / (kChokeSeconds * sampleRate()));
-        neckPeakLevel = 0.0;
-        bridgePeakLevel = 0.0;
-        quiet = 0;
-        cabNow = -1;
-        clearPost();
         if (!hashed) {
             Random dice;
             dice.seed(7919);

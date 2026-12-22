@@ -508,36 +508,15 @@ struct Withy : Effect {
 
     void prepare() {
         rate48 = sampleRate();
-        cutDesigned = -1.0;
-        keepDesigned = -1.0;
-        cutDirty = false;
-        keepDirty = false;
-        mixPosition = -1.0;
-        outputDb = -1000.0;
-        hissAge = -1.0;
         buildSinc();
         const int length = ceilToInt(kLine * rate48) + 2 * kTaps;
         for (int c = 0; c < 2; ++c) {
             line[c].prepare(length);
-            cutA[c].clear();
-            dcBlock[c].clear();
             dcBlock[c].setCutoff(4.0);
-            loopCut[c].clear();
             loopCut[c].setCutoff(20.0);
-            feedBack[c] = 0.0;
-            envelope[c] = 0.0;
-        }
-        for (int k = 0; k < 4; ++k) {
-            keepLow[k].clear();
-            keepHigh[k].clear();
         }
         for (int v = 0; v < kVoices; ++v) {
             Voice& s = voice[v];
-            s.bandL.clear();
-            s.bandR.clear();
-            s.bandHz = -1.0;
-            s.bandDesigned = -1.0;
-            s.bandDirty = false;
             s.hissL.seed(1009 + 17 * v);
             s.hissR.seed(2029 + 31 * v);
         }
@@ -556,38 +535,10 @@ struct Withy : Effect {
         lockPull = 1.0 - exp(-1.0 / (1.5 * rate48));
         fall = dbToGain(-20.0 / rate48);
         trailLength = max(1, roundToInt(3.0 * rate48 / kTrail));
-        // A restart prepares an instance that has played: start it afresh.
-        styleGain = 1.0;
-        tick = 0;
-        tempoNow = 120.0;
-        barNow = 4.0;
-        fastEnv = 0.0;
-        slowEnv = 0.0;
-        armed = true;
-        speed = 1.0;
-        dropFrom = 1.0;
-        sinceOnset = 1000000000;
-        peakIn0 = 0.0;
-        peakIn1 = 0.0;
-        peakOut0 = 0.0;
-        peakOut1 = 0.0;
-        powInL = 0.0;
-        powInR = 0.0;
-        powInM = 0.0;
-        powOutL = 0.0;
-        powOutR = 0.0;
-        powOutM = 0.0;
-        detuneNow = 0.0;
-        sweepNow = 0.0;
-        trailAt = 0;
-        trailCount = 0;
-        unplayed = true;
         arrange(style.index(), voices.index());
         for (int v = 0; v < kVoices; ++v) {
             voice[v].phase = voice[v].offset;
             voice[v].flutter = voice[v].offset;
-            voice[v].wander = 0.0;
-            voice[v].wanderCycle = 0;
             voice[v].wanderFrom = hashUnit(v * 131);
             voice[v].wanderTo = hashUnit(7 + v * 131);
         }

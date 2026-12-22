@@ -646,7 +646,6 @@ struct Pollard : Instrument {
         rate = sampleRate() * factor;
         for (int c = 0; c < 18; ++c) {
             over[c].prepare(factor);
-            over[c].clear();
         }
         // The voices are made at the oversampled rate and only come down, so the
         // delay is the down filters' alone, not latency()'s way up and down: 1.4
@@ -655,26 +654,12 @@ struct Pollard : Instrument {
         stride = maxBlockSize() * 4;
         mixL.resize(stride * kBuses);
         mixR.resize(stride * kBuses);
-        for (int v = 0; v < kVoices; ++v) {
-            silence(voice[v]);
-            padOf[v] = -1;
-            busOf[v] = 0;
-            choked[v] = false;
-        }
+        padOf.fill(-1);
         quiet.fill(4096);
-        restL.fill(0.0);
-        restR.fill(0.0);
         restFade = exp(-1.0 / (0.003 * rate));
-        peakL = 0.0;
-        peakR = 0.0;
         peakFall = pow(0.99985, 48000.0 / sampleRate());
-        newest = -1;
-        hits.fill(0);
-        tail = 0;
         reportTail(false);
-        // The files arrive after this, at the start of a block: measured then.
-        frames.fill(0);
-        channels.fill(0);
+        // The files arrive at the start of a block: measured and drawn then.
         mark.fill(-1.0);
         paneStart.fill(-1.0);
         readPads();

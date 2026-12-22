@@ -484,7 +484,6 @@ struct Alder : Instrument {
         const double invOs = 1.0 / osFactor;
         for (int c = 0; c < 2; ++c) {
             over[c].prepare(osFactor);
-            over[c].clear();
         }
         // Oversampled, the voices are made at twice the rate and only come
         // down, so the delay is the down filter's alone (as Marram's): a
@@ -506,24 +505,11 @@ struct Alder : Instrument {
         // designed for the voice rate (a biquad's design depends on hz /
         // rate, and the filters are designed for the session's rate).
         sideFilter.highpass(kSideHz * invOs, kSideQ);
-        sideFilter.clear();
         for (int c = 0; c < 2; ++c) {
             driveDc[c].setCutoff(8.0 * invOs);  // 8 Hz at the voice rate
-            driveDc[c].clear();
-            lowShelf[c].clear();
-            highShelf[c].clear();
         }
         prepareRoom();
-        restA = 0.0;
-        restB = 0.0;
-        restS = 0.0;
         restFade = exp(-1.0 / (0.003 * rate2));
-        casePhase = 0.0;
-        peak = 0.0;
-        quiet = 0;
-        roomQuiet = 0;
-        newest = -1;
-        for (Voice& s : voice) s.active = false;
         if (!hashed) {
             Random dice;
             dice.seed(7371);
@@ -547,19 +533,14 @@ struct Alder : Instrument {
             lineLength[j] = max(2.0, round(ms[j] * 0.001 * fs));
             lineGain[j] = pow(10.0, -3.0 * lineLength[j] / (rt60 * fs));
             line[j].prepare(toInt(lineLength[j]) + 4);
-            line[j].clear();
             diffLength[j] = max(2.0, round(diffMs[j] * 0.001 * fs));
             diffuser[j].prepare(toInt(diffLength[j]) + 4);
-            diffuser[j].clear();
             lineTone[j].setCutoff(min(4500.0, 0.4 * fs));
-            lineTone[j].clear();
         }
         preDelayLength = max(1.0, round(0.009 * fs));
         for (int c = 0; c < 2; ++c) {
             preDelay[c].prepare(toInt(preDelayLength) + 4);
-            preDelay[c].clear();
             roomCut[c].highpass(180.0, 0.6);
-            roomCut[c].clear();
         }
     }
 

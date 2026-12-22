@@ -718,22 +718,9 @@ struct Larch : Instrument {
         knockBusR.resize(frames);
         wobGlobalAt.resize(frames);
         undampedAt.resize(frames);
-        restL = 0.0;
-        restR = 0.0;
         restFade = exp(-1.0 / (0.003 * fs));
         smoothK = 1.0 - exp(-1.0 / (0.02 * fs));
         harpOpenK = 1.0 - exp(-1.0 / (0.05 * fs));
-        peak = 0.0;
-        roomEnergy = 0.0;
-        phasors = 0;
-        gwob = 0.0;
-        flutter = 0.0;
-        unplayed = true;
-        for (Voice& s : voice) {
-            s.active = false;
-            s.na = 0;
-            s.nb = 0;
-        }
         if (!dealt) {
             Random dice;
             dice.seed(1888);
@@ -762,7 +749,6 @@ struct Larch : Instrument {
             bodyEq[o + 6].peak(639.0, 4.2, 4.0);
             bodyEq[o + 7].peak(1128.0, 2.2, 8.4);
         }
-        for (Biquad& b : bodyEq) b.clear();
         // The harp: A1..G#2 at the measured tuning, about 1.8 s in the bass.
         for (int j = 0; j < kHarp; ++j) {
             const int k = 33 + j - kLowKey;
@@ -770,45 +756,24 @@ struct Larch : Instrument {
             harpLength[j] = fs / hz;
             harpGain[j] = pow(10.0, -3.0 * harpLength[j] / (1.8 * fs));
             harp[j].prepare(ceilToInt(harpLength[j]) + 4);
-            harp[j].clear();
             harpTone[j].setCutoff(min(3200.0, 0.4 * fs));
-            harpTone[j].clear();
         }
-        harpOpen = 0.0;
         // The room's delays, sized for the saloon (the parlor reads shorter).
         const int needEarly = ceilToInt(0.05 * fs) + 4;
         int eSize = 64;
         while (eSize < needEarly) eSize *= 2;
         earlyL.resize(eSize);
         earlyR.resize(eSize);
-        for (int i = 0; i < eSize; ++i) {
-            earlyL[i] = 0.0;
-            earlyR[i] = 0.0;
-        }
         earlyMask = eSize - 1;
-        earlyWrite = 0;
         const int needLine = ceilToInt(0.05 * fs) + 4;
         int lSize = 64;
         while (lSize < needLine) lSize *= 2;
         lineStride = lSize;
         lineMask = lSize - 1;
-        lineWrite = 0;
         lineBuf.resize(kLines * lineStride);
-        for (int i = 0; i < kLines * lineStride; ++i) lineBuf[i] = 0.0;
-        for (int j = 0; j < kLines; ++j) {
-            lineShelf[j].clear();
-            lineCut[j].clear();
-        }
         for (int c = 0; c < 2; ++c) {
             roomIn[c].highpass(90.0, 0.6);
-            roomIn[c].clear();
-            lowTilt[c].clear();
-            highTilt[c].clear();
         }
-        for (Biquad& b : knockBand) b.clear();
-        bodyQuiet = 1 << 20;
-        roomQuiet = 1 << 20;
-        harpQuiet = 1 << 20;
         spaceNow = space.index();
         setRoom();
         wetNow = wetGain;

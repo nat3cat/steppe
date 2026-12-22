@@ -553,37 +553,9 @@ struct Sundew : Effect {
         kDc = stepFor(1000.0 / (twoPi * 8.0), rate);
         listenLength = max(1, roundToInt(0.01 * rate));
         listenAt = listenLength;
-        listenKey = 0.0;
-        listenDelta = 0.0;
-        listenFromKey = 0.0;
-        listenFromDelta = 0.0;
         colLength = rate * 0.01;
         fall = exp(-1.0 / (0.3 * rate));
-        // A restart prepares an instance that has played: start it afresh.
-        for (int c = 0; c < 2; ++c) {
-            cell[c].settle(0.0);
-            keyFilter[c].clear();
-            meanSquare[c] = 0.0;
-            colourLow[c] = 0.0;
-            bridge[c] = 0.0;
-        }
         ch = character.index();
-        powerIn = 0.0;
-        powerOut = 0.0;
-        matchDb = 0.0;
-        matchNow = 0.0;
-        peakIn0 = 0.0;
-        peakIn1 = 0.0;
-        peakOut0 = 0.0;
-        peakOut1 = 0.0;
-        keyPeak = 0.0;
-        colAt = 0.0;
-        colIn = 0.0;
-        colOut = 0.0;
-        colGain = 0.0;
-        colBeat = 0;
-        wasPlaying = false;
-        unplayed = true;
     }
 
     void update() {

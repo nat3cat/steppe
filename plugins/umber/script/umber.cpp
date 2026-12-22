@@ -1080,73 +1080,18 @@ struct Umber : Effect {
         scopeLowM.lowpass(2000.0, 0.707);
         scopeStride = max(1, roundToInt(rate / 8000.0));
         trailStride = max(1, roundToInt(rate / 64.0));
-        for (Track& t : track) t.clear();
-        clearState();
+        // Where the transport's turning parts start against each other.
+        takeup.start(0.25);
+        idler.start(0.5);
+        readNow = center * factor;
+        readWas = readNow;
         settle();
         applyChoices();
         landAzimuth();
-        unplayed = true;
     }
 
     // Seconds of one turn of a 10.5-inch reel half wound, at a speed.
     double turnSeconds(double atIps) const { return 0.534 / (atIps * 0.0254); }
-
-    void clearState() {
-        reel.start(0.0);
-        takeup.start(0.25);
-        capstan.start(0.0);
-        idler.start(0.5);
-        for (int k = 0; k < 4; ++k) {
-            sway[k] = 1.0;
-            swayTarget[k] = 1.0;
-        }
-        swayTicks = 0;
-        drift1 = 0.0;
-        drift2 = 0.0;
-        driftTarget = 0.0;
-        jitter1 = 0.0;
-        jitterTarget = 0.0;
-        jitterLow = 0.0;
-        scrapeBand.clear();
-        travel = 0.0;
-        readNow = center * factor;
-        readWas = readNow;
-        movedNow = 0.0;
-        tick = 0;
-        switching = 0;
-        fade = 1.0;
-        dropDepthNow = 0.0;
-        dropAt = 1.0;
-        dropStep = 0.0;
-        dropOther = 1.0;
-        humBase.start(0.0);
-        humLow.clear();
-        peakField = 0.0;
-        rounding = 0.0;
-        roundRatio = 1.0;
-        driveCache.at = 1e100;
-        outputCache.at = 1e100;
-        printCache.at = 1e100;
-        crossCache.at = 1e100;
-        hissCache.at = 1e100;
-        humCache.at = 1e100;
-        modCache.at = 1e100;
-        tapeRun = 0.0;
-        rolling = false;
-        quiet = 0.0;
-        for (int i = 0; i < lagRing.size(); ++i) lagRing[i] = 0.0;
-        lagAt = 0;
-        scopeLowH.clear();
-        scopeLowM.clear();
-        scopePhase = 0;
-        scopeAt = 0;
-        trailPhase = 0;
-        trailAt = 0;
-        peakInL = 0.0;
-        peakInR = 0.0;
-        peakOutL = 0.0;
-        peakOutR = 0.0;
-    }
 
     // The gliding settings, landed where they are going.
     void settle() {

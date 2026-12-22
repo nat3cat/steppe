@@ -807,15 +807,6 @@ struct Spruce : Instrument {
         undampedAt.resize(frames);
         smoothK = 1.0 - exp(-1.0 / (0.02 * fs));
         harpOpenK = 1.0 - exp(-1.0 / (0.05 * fs));
-        peak = 0.0;
-        harpEnergy = 0.0;
-        phasors = 0;
-        unplayed = true;
-        for (Voice& s : voice) {
-            s.active = false;
-            s.na = 0;
-            s.nb = 0;
-        }
         // The stolen voices' tails: 3 ms of each voice's output, kept.
         histLen = max(2, roundToInt(0.003 * fs));
         histSize = 2;
@@ -823,20 +814,11 @@ struct Spruce : Instrument {
         histMask = histSize - 1;
         histL.resize(kVoices * histSize);
         histR.resize(kVoices * histSize);
-        for (int i = 0; i < kVoices * histSize; ++i) {
-            histL[i] = 0.0;
-            histR[i] = 0.0;
-        }
         int sSize = 2;
         while (sSize < 2 * histSize) sSize *= 2;
         stealMask = sSize - 1;
         stealL.resize(sSize);
         stealR.resize(sSize);
-        for (int i = 0; i < sSize; ++i) {
-            stealL[i] = 0.0;
-            stealR[i] = 0.0;
-        }
-        stealPos = 0;
         if (!dealt) {
             Random dice;
             dice.seed(1853);
@@ -898,9 +880,6 @@ struct Spruce : Instrument {
             bodyEq[o + 7].peak(1190.3, 1.04, 6.2);
             bodyEq[o + 8].peak(1661.3, 4.59, 3.6);
         }
-        for (Biquad& b : bodyEq) b.clear();
-        for (Biquad& b : knockBand) b.clear();
-        for (Biquad& b : thudBand) b.clear();
         // The open harp: C2..B2 at the measured stretch (a little flatter, as
         // the open strings ring), about 8 s in the bass.
         int hSize = 1;
@@ -917,8 +896,6 @@ struct Spruce : Instrument {
             harpGain[j] = pow(10.0, -3.0 * length / (8.0 * fs));
         }
         harpLowK = 1.0 - exp(-twoPi * min(2500.0, 0.4 * fs) / fs);
-        clearHarp();
-        harpOpen = 0.0;
         // The top strings: each a resonance decaying at 18..30 dB/s, the
         // higher left to the right microphone.
         for (int j = 0; j < kDuplex; ++j) {
@@ -927,8 +904,6 @@ struct Spruce : Instrument {
             const double r = exp(-rate * kLn10Over20 / fs);
             dupC[j] = r * cos(twoPi * hz / fs);
             dupS[j] = r * sin(twoPi * hz / fs);
-            dupRe[j] = 0.0;
-            dupIm[j] = 0.0;
             dupL[j] = j % 2 == 0 ? 0.85 : 0.55;
             dupR[j] = 1.0;
         }
@@ -938,34 +913,16 @@ struct Spruce : Instrument {
         while (eSize < needEarly) eSize *= 2;
         earlyL.resize(eSize);
         earlyR.resize(eSize);
-        for (int i = 0; i < eSize; ++i) {
-            earlyL[i] = 0.0;
-            earlyR[i] = 0.0;
-        }
         earlyMask = eSize - 1;
-        earlyWrite = 0;
         const int needLine = ceilToInt(0.1 * fs) + 4;
         int lSize = 64;
         while (lSize < needLine) lSize *= 2;
         lineStride = lSize;
         lineMask = lSize - 1;
-        lineWrite = 0;
         lineBuf.resize(kLines * lineStride);
-        for (int i = 0; i < kLines * lineStride; ++i) lineBuf[i] = 0.0;
-        for (int j = 0; j < kLines; ++j) {
-            lineShelf[j].clear();
-            lineCut[j].clear();
-        }
         for (int c = 0; c < 2; ++c) {
             roomIn[c].highpass(80.0, 0.6);
-            roomIn[c].clear();
-            lidShelf[c].clear();
-            lidDip[c].clear();
         }
-        bodyQuiet = 1 << 20;
-        roomQuiet = 1 << 20;
-        harpQuiet = 1 << 20;
-        dupQuiet = 1 << 20;
         spaceNow = space.index();
         setRoom();
         setLid();

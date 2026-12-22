@@ -766,7 +766,7 @@ struct Room {
     int lineStride = 0;
     int lineAt = 0;
     bool on = false;
-    int quiet = 0;
+    int quiet = 1 << 20;
     Array<Tap, kTaps> tap;
     Array<Line, kLines> line;
     double inK = 1.0;  // the low-pass before the room
@@ -8288,22 +8288,6 @@ void setRoom(Room& r, const Kit& k, int space, double decay, double fs) {
     r.wet = dbToGain(k.roomWet + (hall ? 4.0 : (live ? 3.0 : 0.0)));
 }
 
-void clearRoom(Room& r) {
-    for (int i = 0; i < r.early.size(); ++i) r.early[i] = 0.0;
-    for (int i = 0; i < r.lines.size(); ++i) r.lines[i] = 0.0;
-    for (Line& ln : r.line) {
-        ln.state = 0.0;
-        ln.out = 0.0;
-    }
-    r.inL = 0.0;
-    r.inR = 0.0;
-    r.lowL = 0.0;
-    r.lowR = 0.0;
-    r.earlyAt = 0;
-    r.lineAt = 0;
-    r.quiet = 1 << 20;
-}
-
 // n frames through the room, in place: what goes in comes back as what the
 // room adds to it. It rests once it has been silent for longer than its
 // rings.
@@ -8954,18 +8938,12 @@ struct Drumlin : Instrument {
         sizeSheets(eng, kit, sampleRate(), false);
         prepareEngine(eng, kit, ctl, sampleRate());
         sizeRoom(room, sampleRate());
-        clearRoom(room);
         spaceWas = space.index();
         decayWas = spaceDecay;
         setRoom(room, kit, spaceWas, decayWas, sampleRate());
-        for (int j = 0; j < 4; ++j) tilt[j].clear();
         setTilt();
         levelWas.fill(1.0);
         levelTo.fill(1.0);
-        punchFast = 0.0;
-        punchSlow = 0.0;
-        punchGain = 1.0;
-        glueLevel = 0.0;
         const double fs = sampleRate();
         punchFastK = 1.0 - exp(-1.0 / (0.001 * fs));
         punchSlowK = 1.0 - exp(-1.0 / (0.060 * fs));
@@ -8973,9 +8951,6 @@ struct Drumlin : Instrument {
         glueAttackK = 1.0 - exp(-1.0 / (0.005 * fs));
         glueReleaseK = 1.0 - exp(-1.0 / (0.120 * fs));
         peakKeep = exp(-eng.dt / 0.3);
-        peakL = 0.0;
-        peakR = 0.0;
-        unplayed = true;
         readOutputs();
         reportTail();
     }

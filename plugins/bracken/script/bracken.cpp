@@ -837,8 +837,6 @@ struct Bracken : Effect {
 
     void prepare() {
         rate = sampleRate();
-        tone.atAge = -1.0;
-        tone.atDrive = -1.0;
         const int length = ceilToInt((kLongest + kSliceLongest + 2.0 * kModReach + 0.05) * rate);
         diffuseSum = 0.0;
         for (int k = 0; k < 4; ++k) {
@@ -857,8 +855,6 @@ struct Bracken : Effect {
             s.time = 0.1 * rate;
             s.lag = s.time;
             s.target = s.time;
-            s.chain = 0.0;
-            s.clear();
         }
         mediumStep = 1.0 / (0.03 * rate);
         cutStep = 1.0 / (0.01 * rate);
@@ -878,44 +874,6 @@ struct Bracken : Effect {
         fall = dbToGain(-20.0 / rate);
         hitHold = roundToInt(0.12 * rate);
         trailLength = max(1, roundToInt(4.0 * rate / kTrail));
-        // A restart prepares an instance that has played: start it afresh.
-        routeNow = wantedRoute();
-        routeGain = 1.0;
-        frozenW = 0.0;
-        backW = 0.0;
-        modPhase = 0.0;
-        wowPhase = 0.0;
-        flutterPhase = 0.0;
-        modCycle = 0;
-        wowCycle = 0;
-        modNoise.cycle = -1;
-        wowNoise.cycle = -1;
-        duckEnv = 0.0;
-        duckDb = 0.0;
-        duckGain = 1.0;
-        fastEnv = 0.0;
-        slowEnv = 0.0;
-        sinceHit = 1000000000;
-        tempoNow = 120.0;
-        tailAt = -1.0;
-        peakIn0 = 0.0;
-        peakIn1 = 0.0;
-        peakOut0 = 0.0;
-        peakOut1 = 0.0;
-        peakEcho = 0.0;
-        trailIn = 0.0;
-        trailEcho = 0.0;
-        trailDuck = 0.0;
-        trailAt = 0;
-        trailCount = 0;
-        atLow = -1.0;
-        atHigh = -1.0;
-        atClean = -1.0;
-        for (int h = 0; h < 4; ++h) {
-            half[h].pass.bbdAt = -1.0;
-            half[h].passBack.bbdAt = -1.0;
-        }
-        unplayed = true;
         snapWeights();
         retune(lowCut.value(), highCut.value(), age.value());
     }

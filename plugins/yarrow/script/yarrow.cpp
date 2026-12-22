@@ -771,8 +771,6 @@ struct Yarrow : Effect {
         quick = 1.0 - exp(-16.0 / (0.004 * rate));
         slow = 1.0 - exp(-16.0 / (0.15 * rate));
         fall = exp(-1.0 / (0.3 * rate));
-        unplayed = true;
-        tick = 0;
     }
 
     void update() {

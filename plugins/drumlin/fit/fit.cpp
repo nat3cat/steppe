@@ -700,6 +700,23 @@ struct Context {
     }
 };
 
+// The room as a new one, but for its sizes.
+void clearRoom(E::Room& r) {
+    for (int i = 0; i < r.early.size(); ++i) r.early[i] = 0.0;
+    for (int i = 0; i < r.lines.size(); ++i) r.lines[i] = 0.0;
+    for (E::Line& ln : r.line) {
+        ln.state = 0.0;
+        ln.out = 0.0;
+    }
+    r.inL = 0.0;
+    r.inR = 0.0;
+    r.lowL = 0.0;
+    r.lowR = 0.0;
+    r.earlyAt = 0;
+    r.lineAt = 0;
+    r.quiet = 1 << 20;
+}
+
 // How much the drums answer each other in a render (--sympathetic): 0 for a
 // fit, as a recording's guests are fitted as its own.
 double gSympathetic = 0.0;
@@ -727,7 +744,7 @@ Sound render(Context& c, E::Kit& kit, int recipe, int layer, double open, int fr
     ctl.dynamics = 0.0;
     E::Engine& e = *c.engine;
     E::prepareEngine(e, kit, ctl, kRate);
-    E::clearRoom(c.room);
+    clearRoom(c.room);
     E::setRoom(c.room, kit, 0, 1.0, kRate);
     e.obj[o].open = open;
     e.obj[o].openTo = open;
@@ -2973,7 +2990,7 @@ void bench(E::Kit& kit, double rate, int block, double seconds) {
     for (int scene = 0; scene < 4; ++scene) {
         E::Engine& e = *engine;
         E::prepareEngine(e, kit, ctl, rate);
-        E::clearRoom(room);
+        clearRoom(room);
         E::setRoom(room, kit, 0, 1.0, rate);
         const int blocks = static_cast<int>(seconds * rate / block);
         const int every =

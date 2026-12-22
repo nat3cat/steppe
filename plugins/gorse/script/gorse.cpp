@@ -321,7 +321,7 @@ struct Gorse : Effect {
     Array<double, 256> capIn, capOut, capPart;
     Array<double, 256> avgIn, avgOut, avgPart, avgSeen;
     int hits = 0;
-    bool hitsChanged = false;
+    bool hitsChanged = true;
     double onsetNow = 0.0, tailNow = 0.0;
 
     // The history and the header's meters.
@@ -352,21 +352,10 @@ struct Gorse : Effect {
         peaks.prepare(maxHold + 2);
         lowA.lowpass(200.0, 0.707);
         lowB.lowpass(200.0, 0.707);
-        lowA.clear();
-        lowB.clear();
         kPower = 1.0 - exp(-1.0 / (0.02 * rate));
-        lowPower = 0.0;
-        allPower = 0.0;
-        lowPeriod = 0.0;
-        sinceCross = 0;
-        lowHold = 0;
-        lowArmed = false;
         for (int c = 0; c < 2; ++c) {
             over[c].prepare(4);
-            over[c].clear();
             delay[c].prepare(look);
-            keyA[c].clear();
-            keyB[c].clear();
         }
         overDelay = over[0].latency();
         for (int c = 0; c < 2; ++c) {
@@ -377,66 +366,17 @@ struct Gorse : Effect {
         setFocus(focus.index());
         clipStep = 1.0 / (0.01 * rate);
         clipMix = clip.on() ? 1.0 : 0.0;
-        // A restart prepares an instance that has played: start it afresh.
-        previous = 0.0;
-        previous2 = 0.0;
-        sinceMax = 0;
-        haveMax = false;
-        cycleTop = 0.0;
-        lowSince = 0.0;
-        started = false;
-        reference = 0.0;
-        fast = 0.0;
-        slow = 0.0;
-        detectorPeak = 0.0;
         detectorLevel = gainToDb(0.0);
-        shapeGain.clear();
-        outputGain.clear();
-        lengthNow = 0.0;
         setLength(length);
         for (int k = 0; k <= kBins; ++k) {
             const double t = binTime(k);
             edge[k] = k <= kPre ? idiv(look * k, kPre) : look + roundToInt(t * 0.001 * rate);
         }
         minGap = roundToInt(0.02 * rate);
-        armed = true;
-        capturing = false;
         sinceHit = minGap;
-        capAt = 0;
-        capBin = 0;
-        binCount = 0;
-        binIn = 0.0;
-        binOut = 0.0;
-        binPart = 0.0;
-        capIn.fill(0.0);
-        capOut.fill(0.0);
-        capPart.fill(0.0);
-        avgIn.fill(0.0);
-        avgOut.fill(0.0);
-        avgPart.fill(0.0);
-        avgSeen.fill(0.0);
-        hits = 0;
-        hitsChanged = true;
-        onsetNow = 0.0;
-        tailNow = 0.0;
         colLength = 0.005 * rate;
-        colAt = 0.0;
-        colIn = 0.0;
-        colOut = 0.0;
-        colGain = 0.0;
-        colPart = 0.0;
-        colHit = 0;
-        colBeat = 0;
-        wasPlaying = false;
         fall = exp(-1.0 / (0.3 * rate));
         envFall = exp(-1.0 / (0.03 * rate));
-        envIn = 0.0;
-        envOut = 0.0;
-        peakIn0 = 0.0;
-        peakIn1 = 0.0;
-        peakOut0 = 0.0;
-        peakOut1 = 0.0;
-        unplayed = true;
     }
 
     void setLength(double ms) {

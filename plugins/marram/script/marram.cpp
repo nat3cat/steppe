@@ -1280,38 +1280,20 @@ struct Marram : Instrument {
         limit = min(0.5, 20000.0 / rate);
         for (int c = 0; c < 2; ++c) {
             over[c].prepare(factor);
-            over[c].clear();
         }
         // The voices are made at the oversampled rate and only come down, so the
         // delay is the down filters' alone, not latency()'s way up and down: 1.4
         // samples at 2x and 1.8 at 4x (the suite's Oversampler test measures it).
         setLatency(factor == 1 ? 0 : factor == 2 ? 1 : 2);
-        newest = -1;
-        peakL = 0.0;
-        peakR = 0.0;
         peakFall = pow(0.99985, 48000.0 / sampleRate());
         mixL.resize(maxBlockSize() * 4);
         mixR.resize(maxBlockSize() * 4);
         const int longest = ceilToInt(rate / 25.0) + 4;
         for (Voice& s : voice) {
             for (int f = 0; f < 4; ++f) s.filter[f].comb.prepare(longest);
-            silence(s);
         }
-        restL = 0.0;
-        restR = 0.0;
         restFade = exp(-1.0 / (0.003 * rate));
-        notes = 0;
-        quiet = 0;
-        tail = 0;
         reportTail(false);
-        freePhase.fill(0.0);
-        freeCycle.fill(0);
-        freeFrames.fill(0.0);
-        freeRate.fill(0.0);
-        syncActive.fill(false);
-        syncBeats.fill(0.0);
-        syncPhase.fill(0.0);
-        syncFrames.fill(0.0);
         syncTempo.fill(120.0);
         syncDivision.fill(1.0);
         if (!tablesMade) makeTables();

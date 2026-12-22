@@ -787,12 +787,9 @@ struct Teasel : Effect {
             phase.index() == 1 ? Oversampler::Phase::Linear : Oversampler::Phase::Minimum;
         for (int c = 0; c < 2; ++c) {
             over[c].prepare(factor, filters);
-            over[c].clear();
-            lane[c].clear();
             lane[c].now.prepare(hi);
             lane[c].was.prepare(hi);
             loop[c].prepare(loopMax);
-            loop[c].clear();
         }
         latency = over[0].latency();
         setLatency(latency);
@@ -806,10 +803,7 @@ struct Teasel : Effect {
         listenMode = listen.index();
         snapListen();
         duckStep = 1.0 / (0.003 * rate);
-        duck = 1.0;
-        loopOpen = 1.0;
         loopStep = 1.0 / (0.2 * rate);
-        quiet = 0;
         quietLimit = roundToInt(rate);
         modeNow = channelMode.index();
         fastUp = 1.0 - exp(-1.0 / (0.0003 * rate));
@@ -818,41 +812,6 @@ struct Teasel : Effect {
         slowDown = 1.0 - exp(-1.0 / (0.25 * rate));
         momentKeep = exp(-1.0 / (0.3 * rate));
         fall = dbToGain(-20.0 / rate);
-        // A restart prepares an instance that has played: start it afresh.
-        fastEnv = 0.0;
-        slowEnv = 0.0;
-        lfoPhase = 0.0;
-        lfoCycle = 0;
-        lfoNow = 0.0;
-        randomFresh = true;
-        probePhase = 0.0;
-        probeCos = 1.0;
-        probeSin = 0.0;
-        clearProbe();
-        sx = 0.0;
-        sy = 0.0;
-        sxx = 0.0;
-        sxy = 0.0;
-        syy = 0.0;
-        sw = 0.0;
-        sinceMoments = 0;
-        peakIn0 = 0.0;
-        peakIn1 = 0.0;
-        peakOut0 = 0.0;
-        peakOut1 = 0.0;
-        ringAt = 0;
-        ringCount = 0;
-        levelHist.fill(0.0);
-        levelCount.fill(0.0);
-        traceAt = 0;
-        fade = 1.0;
-        atLow = -1.0;
-        atHigh = -1.0;
-        atEmph = -100.0;
-        atLowCut = -1.0;
-        atHighCut = -1.0;
-        sinceTune = 0;
-        unplayed = true;
         styleNow = style.index();
         styleWas = styleNow;
         // The quadrature and drive grid are independent of the curve.
@@ -869,8 +828,6 @@ struct Teasel : Effect {
         buildComp(compNow, styleNow);
         buildComp(compWas, styleNow);
         loopScale = 1.0 / max(1.0, steepest(styleNow));
-        compGain = 1.0;
-        compWasGain = 1.0;
         tune(true);
     }
 

@@ -232,7 +232,6 @@ struct Hickory : Effect {
             bandL[k].bandpass(hz, 1.414);
             bandR[k].bandpass(hz, 1.414);
         }
-        unplayed = true;
         delayWant = clamp(roundToInt(delay * 0.001 * rate), 0, roundToInt(0.05 * rate));
         reportTail();
     }

@@ -585,8 +585,6 @@ struct Lichen : Effect {
         for (int c = 0; c < 2; ++c) {
             stft[c].prepareAnalysis(size, 4);
             kw[c].design(rate);
-            kw[c].clear();
-            detect[c].clear();
         }
         // The centroid's frames are the offline analysis's: about 43 ms
         // (2048 at 48 kHz), a quarter of one apart.
@@ -604,13 +602,6 @@ struct Lichen : Effect {
         cX.resize(bins + 1);
         pcOf.resize(bins);
         pcW.resize(bins);
-        pM.fill(0.0);
-        pS.fill(0.0);
-        cM.fill(0.0);
-        cS.fill(0.0);
-        cL.fill(0.0);
-        cR.fill(0.0);
-        cX.fill(0.0);
         for (int k = 0; k < bins; ++k) {
             const double hz = k * binHz;
             pcOf[k] = -1;
@@ -650,43 +641,11 @@ struct Lichen : Effect {
         fall = exp(-1.0 / (0.3 * rate));
         blockLength = max(1, roundToInt(0.1 * rate));
         secondLength = max(1, roundToInt(rate));
-        // A restart prepares an instance that has played: start it afresh.
-        wasPlaying = false;
-        holding = false;
-        unplayed = true;
         accumulating = accumulate.on();
         restartAll();
-        blockE.fill(0.0);
-        blockMono.fill(0.0);
-        blockAt = 0;
-        blocksFilled = 0;
-        blockCount = 0;
-        sumE = 0.0;
-        sumMono = 0.0;
-        blockPeak = 0.0;
-        momentaryNow = -120.0;
-        shortNow = -120.0;
-        nowM.fill(0.0);
-        nowS.fill(0.0);
-        thirdNowL.fill(0.0);
-        thirdNowR.fill(0.0);
-        thirdNowX.fill(0.0);
-        chromaNow.fill(0.0);
-        chromaFrame.fill(0.0);
-        needleLL = 0.0;
-        needleRR = 0.0;
-        needleLR = 0.0;
-        peakL = 0.0;
-        peakR = 0.0;
-        scopeAt = 0;
-        historyAt = 0;
-        historyFilled = 0;
         histShort.fill(-120.0f);
         histMomentary.fill(-120.0f);
         histPeak.fill(-120.0f);
-        scopeL.fill(0.0f);
-        scopeR.fill(0.0f);
-        specValid.set(false);
     }
 
     double pointHz(int i) const { return 20.0 * pow(1000.0, i / (kPoints - 1.0)); }
