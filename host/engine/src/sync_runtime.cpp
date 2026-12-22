@@ -196,65 +196,6 @@ void SyncRuntime::remember(const SyncCycle& c) SUPPLE_RT {
     push({c.device + before, c.frames - before, c.loopStart, k, true});
 }
 
-void SyncRuntime::writeLtc(const SyncCycle& c) SUPPLE_RT {
-    if (!ltcOut_ || config_.ltcOutput < 0 ||
-        static_cast<std::uint32_t>(config_.ltcOutput) >= c.outputs || !c.out ||
-        !c.out[config_.ltcOutput]) {
-        status_.ltcOutput = false;
-        return;
-    }
-    float* out = c.out[config_.ltcOutput];
-    status_.ltcOutput = true;
-    if (!c.playing) {  // stopped: silent at once
-        if (ltcOut_->running()) ltcOut_->stop();
-        std::fill_n(out, c.frames, 0.0f);
-        return;
-    }
-    // Output frame d carries the timeline processed at d - latency: the audio
-    // leaving with it. Walk the spans that cover [d0 - L, d0 - L + n). The
-    // hardware MIDI lead's history then delays this channel with the rest of
-    // the audio, so it is not counted here (ADR-0073 §10).
-    const std::int64_t latency = std::max<std::int64_t>(c.planLatency - c.audioLead, 0);
-    const std::int64_t from = c.device - latency, to = from + c.frames;
-    const double frameSeconds = sync::toSeconds(1.0, config_.timecode.rate);
-    std::int64_t at = from;
-    auto silence = [&](std::int64_t until) {
-        if (until <= at) return;
-        if (ltcOut_->running()) ltcOut_->stop();
-        std::fill(out + (at - from), out + (until - from), 0.0f);
-        at = until;
-    };
-    auto span = [&](std::size_t i) -> const Span& {  // i: 0 the oldest kept
-        return spans_[(spanHead_ + spans_.size() - spanCount_ + i) % spans_.size()];
-    };
-    // The newest span starting at or before `from`: a few steps back.
-    std::size_t first = spanCount_;
-    while (first > 0 && span(first - 1).device > from) --first;
-    if (first > 0) --first;
-    for (std::size_t i = first; i < spanCount_ && at < to; ++i) {
-        const Span& s = span(i);
-        const std::int64_t end = s.device + s.frames;
-        if (end <= at) continue;
-        if (s.device >= to) break;
-        silence(std::min(s.device, to));  // before the oldest span kept, or a gap
-        const std::int64_t until = std::min(end, to);
-        if (!s.playing) {
-            silence(until);
-            continue;
-        }
-        const double label = s.start + s.slope * static_cast<double>(at - s.device);
-        // A start, locate or loop wrap: LTC begins at the next frame boundary.
-        if (!ltcOut_->running() || std::abs(label - ltcEnd_) > frameSeconds) ltcOut_->start(label);
-        const sync::LinearMap map(static_cast<double>(at + latency), label, s.slope);
-        ltcOut_->render(static_cast<double>(at + latency),
-                        std::span<float>(out + (at - from), static_cast<std::size_t>(until - at)),
-                        map);
-        ltcEnd_ = label + s.slope * static_cast<double>(until - at);
-        at = until;
-    }
-    silence(to);
-}
-
 template <typename Visit>
 void SyncRuntime::pieces(std::int64_t from, std::int64_t to, Visit&& visit) const SUPPLE_RT {
     auto span = [&](std::size_t i) -> const Span& {  // i: 0 the oldest kept
@@ -308,6 +249,44 @@ void SyncRuntime::pieces(std::int64_t from, std::int64_t to, Visit&& visit) cons
         at = end;
     }
     if (at < to) visit(Piece{at, to - at, position, last.slope, true, true});
+}
+
+void SyncRuntime::writeLtc(const SyncCycle& c) SUPPLE_RT {
+    if (!ltcOut_ || config_.ltcOutput < 0 ||
+        static_cast<std::uint32_t>(config_.ltcOutput) >= c.outputs || !c.out ||
+        !c.out[config_.ltcOutput]) {
+        status_.ltcOutput = false;
+        return;
+    }
+    float* out = c.out[config_.ltcOutput];
+    status_.ltcOutput = true;
+    if (!c.playing) {  // stopped: silent at once
+        if (ltcOut_->running()) ltcOut_->stop();
+        std::fill_n(out, c.frames, 0.0f);
+        return;
+    }
+    // Output frame d carries the timeline processed at d - latency: the audio
+    // leaving with it: [d0 - L, d0 - L + n) of what was processed. The
+    // hardware MIDI lead's history then delays this channel with the rest of
+    // the audio, so it is not counted here (ADR-0073 §10).
+    const std::int64_t latency = std::max<std::int64_t>(c.planLatency - c.audioLead, 0);
+    const std::int64_t from = c.device - latency, to = from + c.frames;
+    const double frameSeconds = sync::toSeconds(1.0, config_.timecode.rate);
+    pieces(from, to, [&](const Piece& piece) {
+        const std::span<float> samples(out + (piece.device - from),
+                                       static_cast<std::size_t>(piece.frames));
+        if (!piece.playing) {
+            if (ltcOut_->running()) ltcOut_->stop();
+            std::fill(samples.begin(), samples.end(), 0.0f);
+            return;
+        }
+        // A start, locate or loop wrap: LTC begins at the next frame boundary.
+        if (!ltcOut_->running() || std::abs(piece.start - ltcEnd_) > frameSeconds)
+            ltcOut_->start(piece.start);
+        const auto heard = static_cast<double>(piece.device + latency);
+        ltcOut_->render(heard, samples, sync::LinearMap(heard, piece.start, piece.slope));
+        ltcEnd_ = piece.start + piece.slope * static_cast<double>(piece.frames);
+    });
 }
 
 namespace {
