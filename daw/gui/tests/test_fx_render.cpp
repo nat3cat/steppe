@@ -59,6 +59,12 @@ namespace {
 
 const cmd::Origin kTestOrigin{cmd::Origin::Type::Test, "fx-render-test", {}};
 
+// What the render dialog says for an engine refusal.
+constexpr const char* kNoWords = "(no words)";
+std::string wordsFor(const Error& refusal, gui::RenderAction action = gui::RenderAction::Render) {
+    return gui::refusalWords(refusal, {.action = action}).value_or(kNoWords);
+}
+
 struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir, configDir;
     views::Selection selection;
@@ -66,6 +72,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<gui::FloatingPanel> panel;
     std::unique_ptr<gui::FxWindow> fx;
+    std::unique_ptr<gui::PreferencesStore> preferences;
     std::unique_ptr<gui::RenderDialog> render;
     bool ok = false;
     std::optional<model::Id> editVoice;
@@ -112,7 +119,8 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         };
         fx = std::make_unique<gui::FxWindow>(*app, *dispatcher, *root, *panel, std::move(hooks),
                                              gui::Favourites::defaultFile(gui::test::slug()));
-        render = std::make_unique<gui::RenderDialog>(*root, *commands, dialogs);
+        preferences = std::make_unique<gui::PreferencesStore>(*app);
+        render = std::make_unique<gui::RenderDialog>(*root, *commands, dialogs, *preferences);
         actions->addUi(
             "ui.fx.chain", "FX: chain…", "track",
             [this](const json::Value& v) -> Status { return fx->openFor(selection, v); });
@@ -401,16 +409,17 @@ TEST_CASE("the render dialog says renders leave out the clips playing now") {
     gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
                                {.anticipative = false}));
+    auto noted = [&] { return f.uiRoot().find("render.clips.note")->visibleInTree(); };
     f.render->open();
     f.frame();
-    CHECK_FALSE(f.uiRoot().find("render.clips.note"));  // every track on the arrangement
+    CHECK_FALSE(noted());  // every track on the arrangement
     f.render->close();
     f.exec("launch.clip", R"({"clip": "cl_1"})");
     backend.run(4);
     f.app->tick();
     f.render->open();
     f.frame();
-    CHECK(f.uiRoot().find("render.clips.note"));
+    CHECK(noted());
     f.snapshot("render-clips-note.png");
     // While it stays open, the line follows the launches.
     CHECK(f.app->launchState().size() == 1);
@@ -420,13 +429,13 @@ TEST_CASE("the render dialog says renders leave out the clips playing now") {
     f.render->tick();  // the app's frame pass
     f.frame();
     CHECK(f.app->launchState().at(0).plays == engine::TrackLaunch::Plays::Arrangement);
-    CHECK_FALSE(f.uiRoot().find("render.clips.note"));
+    CHECK_FALSE(noted());
     f.exec("launch.clip", R"({"clip": "cl_1"})");
     backend.run(96000 / 256 + 4);
     f.app->tick();
     f.render->tick();  // the app's frame pass
     f.frame();
-    CHECK(f.uiRoot().find("render.clips.note"));
+    CHECK(noted());
     f.render->close();
 }
 
@@ -573,7 +582,7 @@ TEST_CASE("the render dialog: the launcher's Start and End are checked as one ra
     // Refused by the dialog's own check: the preview names the field.
     const auto refused = [&] {
         f.render->refreshPreview();
-        return f.render->refusal().find("end after the start") != std::string::npos;
+        return f.render->refusal() == "End is not after Start.";
     };
     SUBCASE("End typed after a Start past it") {
         f.render->setField("render.perf.start", "9");
@@ -636,21 +645,21 @@ TEST_CASE("the render dialog: every not-as-heard reason has the dialog's words")
         INFO(reason);
         std::string asCode = reason;
         std::replace(asCode.begin(), asCode.end(), '_', ' ');
-        const std::string words = gui::RenderDialog::reasonWords(reason, End::None);
+        const std::string words = gui::notHeardWords(reason, End::None);
         CHECK_FALSE(words.empty());
         CHECK(words != asCode);
     }
     // True for a capture kept across Restart audio too (round 179 F3): the
     // restart is for a new capture.
-    CHECK(gui::RenderDialog::reasonWords("launch_unlogged", End::None) ==
+    CHECK(gui::notHeardWords("launch_unlogged", End::None) ==
           "a launch was lost from the log before or during it (a new capture after Restart audio "
           "in Edit > Audio device starts clean)");
     // Always listed after began_mid_run, so the line reads on from it.
-    CHECK(gui::RenderDialog::reasonWords("began_in_note", End::None) ==
+    CHECK(gui::notHeardWords("began_in_note", End::None) ==
           "a note was already sounding where it began (the render leaves that note out)");
-    CHECK(gui::RenderDialog::reasonWords("given", End::None).empty());
-    CHECK(gui::RenderDialog::reasonWords("from_launcher", End::None).empty());
-    CHECK(gui::RenderDialog::reasonWords("something_new", End::None) == "something new");
+    CHECK(gui::notHeardWords("given", End::None).empty());
+    CHECK(gui::notHeardWords("from_launcher", End::None).empty());
+    CHECK(gui::notHeardWords("something_new", End::None) == "something new");
 }
 
 TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
@@ -662,8 +671,6 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
     // plain sentence, and the full error goes to the log.
     Fixture f;
     if (!f.ok) return;
-    std::vector<std::string> logged;
-    f.render->onLog = [&](const std::string& line) { logged.push_back(line); };
     const char* text = "engine text";
     const char* hint = "a hint for command callers";
     // The paths a code is answered at, where its words go by path (one code,
@@ -686,14 +693,13 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
         {"launch.capture", {"/performance"}},
         {"render.loop", {"/performance/loop"}},
     };
-    using Action = gui::RenderDialog::Action;
+    using Action = gui::RenderAction;
     // A sentence must be true for the action that was refused: the same
     // reader or writer code names the renders folder for a render and your
     // presets for a preset (round 181 F2/F3).
     const auto check = [&](Action action, const std::string& code, const std::string& path) {
         INFO(code << " at " << path << " (action " << int(action) << ")");
-        const std::string words = f.render->refusalWords(Error(code, text, "/args" + path, hint),
-                                                         "The render could not be made.", action);
+        const std::string words = wordsFor(Error(code, text, "/args" + path, hint), action);
         CHECK_FALSE(words.empty());
         CHECK(words.find(text) == std::string::npos);
         CHECK(words.find(hint) == std::string::npos);
@@ -703,7 +709,7 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
             CHECK(words.find(command) == std::string::npos);  // no command name
         CHECK(words.find("/args") == std::string::npos);
         if (!path.empty()) CHECK(words.find(path) == std::string::npos);
-        CHECK(words != "The render could not be made.");  // each one known
+        CHECK(words != kNoWords);
         if (action == Action::Preset) CHECK(words.find("renders folder") == std::string::npos);
         if (action == Action::Render) CHECK(words.find("preset file") == std::string::npos);
     };
@@ -766,27 +772,21 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
         return code == "file.open" || code == "file.read" || code == "file.too_large" ||
                code.starts_with("json.parse.") || code.starts_with("schema.");
     };
-    CHECK(logged.empty());  // every code above has words
     for (const auto& [action, codes] : under)
         for (const std::string& family : codes)
             for (const std::string& code : members(family)) {
                 INFO(code << " at the default (action " << int(action) << ")");
-                const std::string file = f.render->refusalWords(
-                    Error(code, text, "/args/default", hint), "fallback", action);
+                const std::string file = wordsFor(Error(code, text, "/args/default", hint), action);
                 if (readOfFile(code))
                     CHECK(file == defaultRead);
                 else
                     CHECK(file.find("render default") == std::string::npos);
-                const std::string member = f.render->refusalWords(
-                    Error(code, text, "/args/default/settings/outputs/0/format", hint), "fallback",
-                    action);
+                const std::string member = wordsFor(
+                    Error(code, text, "/args/default/settings/outputs/0/format", hint), action);
                 CHECK(member ==
                       "Your saved render default has a setting that cannot be used. Save your "
                       "settings as the default again.");
             }
-    // A code worded by its path only (cl.unknown at a clip) has no words at
-    // /default, which never answers it: logged, as any unknown.
-    logged.clear();
     // The schema's codes for a default file that is not a preset (not an
     // object, no settings, another schema) are its read; delete {default}'s
     // preset_write and load or delete {default}'s preset_unknown are not.
@@ -795,14 +795,12 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
           std::pair{"schema.invalid", "/args/default/schema"}}) {
         INFO(code << " at " << path);
         for (Action action : {Action::Preset, Action::Render})
-            CHECK(f.render->refusalWords(Error(code, text, path, hint), "fallback", action) ==
-                  defaultRead);
+            CHECK(wordsFor(Error(code, text, path, hint), action) == defaultRead);
     }
-    CHECK(f.render->refusalWords(Error("render.preset_write", text, "/args/default", hint),
-                                 "fallback",
-                                 Action::Preset) == "Your presets folder cannot be written to.");
-    CHECK(f.render->refusalWords(Error("render.preset_unknown", text, "/args/default", hint),
-                                 "fallback", Action::Preset) == "That preset is not found.");
+    CHECK(wordsFor(Error("render.preset_write", text, "/args/default", hint), Action::Preset) ==
+          "Your presets folder cannot be written to.");
+    CHECK(wordsFor(Error("render.preset_unknown", text, "/args/default", hint), Action::Preset) ==
+          "That preset is not found.");
     // A named preset read (render.preset.load {name}, 7024d3b3, and a
     // damaged preset render.preset.list reports): its file's own codes at
     // /args/name (the schema's for a file that is not a preset too) and any
@@ -814,12 +812,10 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
     for (const std::string& family : under[Action::Preset])
         for (const std::string& code : members(family)) {
             INFO(code << " at the preset's name");
-            CHECK(f.render->refusalWords(Error(code, text, "/args/name/settings/tail_s", hint),
-                                         "fallback", Action::Preset) ==
+            CHECK(wordsFor(Error(code, text, "/args/name/settings/tail_s", hint), Action::Preset) ==
                   "That preset has a setting that cannot be used. Delete it, or save a preset "
                   "under its name to replace it.");
-            const std::string at = f.render->refusalWords(Error(code, text, "/args/name", hint),
-                                                          "fallback", Action::Preset);
+            const std::string at = wordsFor(Error(code, text, "/args/name", hint), Action::Preset);
             if (readOfFile(code))
                 CHECK(at == presetRead);
             else
@@ -829,13 +825,12 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
          {std::pair{"schema.type", "/args/name"}, std::pair{"schema.required", "/args/name"},
           std::pair{"schema.invalid", "/args/name/schema"}}) {
         INFO(code << " at " << path);
-        CHECK(f.render->refusalWords(Error(code, text, path, hint), "fallback", Action::Preset) ==
-              presetRead);
+        CHECK(wordsFor(Error(code, text, path, hint), Action::Preset) == presetRead);
     }
-    CHECK(f.render->refusalWords(Error("render.preset_unknown", text, "/args/name", hint),
-                                 "fallback", Action::Preset) == "That preset is not found.");
-    CHECK(f.render->refusalWords(Error("render.preset_name", text, "/args/name", hint), "fallback",
-                                 Action::Preset) == "That preset name cannot be used.");
+    CHECK(wordsFor(Error("render.preset_unknown", text, "/args/name", hint), Action::Preset) ==
+          "That preset is not found.");
+    CHECK(wordsFor(Error("render.preset_name", text, "/args/name", hint), Action::Preset) ==
+          "That preset name cannot be used.");
     // The path table names declared codes only, so it cannot go stale.
     for (const auto& [code, unused] : paths) {
         INFO(code);
@@ -847,34 +842,27 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
     for (const char* code : {"audio.open", "audio.read", "audio.decode", "audio.format",
                              "file.read", "file.write", "file.open"}) {
         INFO(code);
-        const std::string words = f.render->refusalWords(
-            Error(code, text, "/args/audio_file", hint),
-            "The render could not be added to the project.", Action::AddToProject);
+        const std::string words =
+            wordsFor(Error(code, text, "/args/audio_file", hint), Action::AddToProject);
         CHECK(words.find("rendered file") != std::string::npos);
         CHECK(words.find("the render plays") == std::string::npos);
         CHECK(words.find("renders folder") == std::string::npos);
     }
-    CHECK(logged.empty());
-    // A code that is not about the file reads the action's own sentence,
-    // never the render table's (round 182 F2), and goes to the log.
+    // A code that is not about the file has none, never the render's: the
+    // dialog says the action's own sentence.
     for (const char* code : {"track.unknown", "render.format", "notation.parse"}) {
         INFO(code);
-        CHECK(f.render->refusalWords(Error(code, text, "/args/track", hint),
-                                     "The render could not be added to the project.",
-                                     Action::AddToProject) ==
-              "The render could not be added to the project.");
+        CHECK(wordsFor(Error(code, text, "/args/track", hint), Action::AddToProject) == kNoWords);
     }
-    CHECK(logged.size() == 3);
-    logged.clear();
     // A clip of another track is not "out of order", and the words say what
     // plays.
-    CHECK(f.render->refusalWords(Error("render.performance.clip_track", text,
-                                       "/args/performance/launches/0/clip", hint)) ==
+    CHECK(wordsFor(Error("render.performance.clip_track", text, "/args/performance/launches/0/clip",
+                         hint)) ==
           "A clip the launcher plays is not on its track in this version.");
     // One code, several causes: the words go by code and path together
     // (round 177 F3). "End is not after Start." only for the launcher's End.
     const auto said = [&](const char* code, const char* path) {
-        return f.render->refusalWords(Error(code, text, path, hint));
+        return wordsFor(Error(code, text, path, hint));
     };
     CHECK(said("render.empty", "/args/performance/end_beat") == "End is not after Start.");
     CHECK(said("render.empty", "/args/end_beat") == "There is nothing to render in this range.");
@@ -885,12 +873,12 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
     CHECK(said("engine.process_error", "") == "A plug-in failed during the render.");
     CHECK(said("file.write", "").find("could not be written") != std::string::npos);
     // Regions: nothing to render is said of the regions.
-    f.render->setSource(gui::RenderDialog::Source::Regions);
-    CHECK(f.render->refusalWords(Error("render.empty", text, "/args", hint)) ==
+    CHECK(gui::refusalWords(Error("render.empty", text, "/args", hint), {.regions = true}) ==
           "No checked region has anything to render.");
-    f.render->setSource(gui::RenderDialog::Source::Master);
     // Unknown: one plain sentence; the whole error in the log.
-    CHECK(f.render->refusalWords(Error("engine.something_new", text, "/args/x", hint)) ==
+    std::vector<std::string> logged;
+    f.notices.onLog = [&](const std::string& line) { logged.push_back(line); };
+    CHECK(f.render->words(Error("engine.something_new", text, "/args/x", hint)) ==
           "The render could not be made.");
     REQUIRE(logged.size() == 1);
     CHECK(logged[0].find("engine.something_new") != std::string::npos);
@@ -917,7 +905,7 @@ TEST_CASE("the render dialog: Render and the queue say a refusal in the dialog's
     backend.run(4);
     f.app->tick();
     std::vector<std::string> logged;
-    f.render->onLog = [&](const std::string& line) { logged.push_back(line); };
+    f.notices.onLog = [&](const std::string& line) { logged.push_back(line); };
     f.render->open();
     f.render->setDebounceMs(0);
     f.render->setPlays(gui::RenderDialog::Plays::Launcher);
@@ -949,6 +937,34 @@ TEST_CASE("the render dialog: Render and the queue say a refusal in the dialog's
     CHECK(f.render->statusText().empty());
     clean(f.render->refusal());
     CHECK(logged.empty());  // every refusal here has words
+    f.render->close();
+}
+
+TEST_CASE(
+    "the render dialog: a clip that starts shows its note and leaves the field being typed in") {
+    Fixture f;
+    if (!f.ok) return;
+    f.exec("track.add", R"({"name": "Bass"})");
+    f.exec("scene.add", R"({"name": "A"})");
+    f.exec("clip.add",
+           R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+    gui::test::EngineStop stop{*f.app};
+    REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                               {.anticipative = false}));
+    f.render->open();
+    f.frame();
+    auto* name = f.uiRoot().find("render.pattern");
+    REQUIRE(name);
+    f.uiRoot().focus(name);
+    CHECK_FALSE(f.uiRoot().find("render.clips.note")->visibleInTree());
+    f.exec("launch.clip", R"({"clip": "cl_1"})");
+    backend.run(4);
+    f.app->tick();
+    f.render->tick();
+    f.frame();
+    CHECK(f.uiRoot().find("render.clips.note")->visibleInTree());
+    CHECK(f.uiRoot().focused() == name);
     f.render->close();
 }
 
@@ -1211,8 +1227,7 @@ TEST_CASE("the render dialog: a file's refusal names the action's file and folde
                                      {"audio_file", (f.dir / "renders" / "gone.wav").string()}});
     auto added = requireError(f.dispatcher->execute({"item.add", item, kTestOrigin}));
     INFO(added.code << " at " << added.path);
-    CHECK(f.render->refusalWords(added, "The render could not be added to the project.",
-                                 gui::RenderDialog::Action::AddToProject) ==
+    CHECK(wordsFor(added, gui::RenderAction::AddToProject) ==
           "The rendered file cannot be read: it may have been moved, deleted or damaged.");
 
     f.render->open();
@@ -1238,8 +1253,7 @@ TEST_CASE("the render dialog: a file's refusal names the action's file and folde
     }
     // The Save preset panel words it as a preset (its handler's Action).
     INFO(saved.error().code);
-    CHECK(f.render->refusalWords(saved.error(), "The preset could not be saved.",
-                                 gui::RenderDialog::Action::Preset) ==
+    CHECK(wordsFor(saved.error(), gui::RenderAction::Preset) ==
           "The preset file could not be written. Check that your presets folder can be written "
           "to.");
     // A delete in the same folder answers render.preset_write (c04ce61f);
@@ -1251,10 +1265,8 @@ TEST_CASE("the render dialog: a file's refusal names the action's file and folde
     auto missing = f.render->deletePreset("never-saved");
     REQUIRE_FALSE(missing);
     CHECK(missing.error().code == "render.preset_unknown");
-    CHECK(f.render->refusalWords(missing.error(), "The preset could not be deleted.",
-                                 gui::RenderDialog::Action::Preset) == "That preset is not found.");
-    CHECK(f.render->refusalWords(deleted.error(), "The preset could not be deleted.",
-                                 gui::RenderDialog::Action::Preset) ==
+    CHECK(wordsFor(missing.error(), gui::RenderAction::Preset) == "That preset is not found.");
+    CHECK(wordsFor(deleted.error(), gui::RenderAction::Preset) ==
           "Your presets folder cannot be written to.");
     f.render->close();
 }
@@ -1583,8 +1595,7 @@ TEST_CASE("the render dialog: a preset that cannot be read says so, as a read") 
     auto damaged = requireError(load());
     INFO(damaged.code << " at " << damaged.path);
     CHECK(damaged.path == "/args/name");
-    CHECK(f.render->refusalWords(damaged, "The preset could not be loaded.",
-                                 gui::RenderDialog::Action::Preset) == words);
+    CHECK(wordsFor(damaged, gui::RenderAction::Preset) == words);
     std::filesystem::permissions(file, std::filesystem::perms::none);
     struct Unlock {
         std::filesystem::path p;
@@ -1599,8 +1610,7 @@ TEST_CASE("the render dialog: a preset that cannot be read says so, as a read") 
     }
     auto unreadable = requireError(load());
     INFO(unreadable.code << " at " << unreadable.path);
-    CHECK(f.render->refusalWords(unreadable, "The preset could not be loaded.",
-                                 gui::RenderDialog::Action::Preset) == words);
+    CHECK(wordsFor(unreadable, gui::RenderAction::Preset) == words);
 }
 
 TEST_CASE("the render dialog: Add to the project of a damaged render reads as unreadable") {
@@ -1621,8 +1631,7 @@ TEST_CASE("the render dialog: Add to the project of a damaged render reads as un
         {{"track", t["track"]}, {"position", 0.0}, {"audio_file", file.string()}});
     auto added = requireError(f.dispatcher->execute({"item.add", item, kTestOrigin}));
     INFO(added.code << " at " << added.path);
-    CHECK(f.render->refusalWords(added, "The render could not be added to the project.",
-                                 gui::RenderDialog::Action::AddToProject) ==
+    CHECK(wordsFor(added, gui::RenderAction::AddToProject) ==
           "The rendered file cannot be read: it may have been moved, deleted or damaged.");
 }
 
@@ -2036,17 +2045,17 @@ TEST_CASE("render numeric fields reject non-finite values and overflowing intege
     if (!f.ok) return;
     f.render->open();
     f.render->setField("render.end", "2");  // bar 2: beat 4
-    for (const auto& [field, value] : {std::pair{"render.start", "nan"},
-                                       {"render.tail", "inf"},
-                                       {"render.sample_rate", "1e100"},
-                                       {"render.channels", "nan"},
-                                       {"render.bit_depth", "17"}}) {
+    for (const auto& [field, label, value] : {std::tuple{"render.start", "Start: ", "nan"},
+                                              {"render.tail", "Tail: ", "inf"},
+                                              {"render.sample_rate", "Sample rate: ", "1e100"},
+                                              {"render.channels", "Channels: ", "nan"},
+                                              {"render.bit_depth", "Bit depth: ", "17"}}) {
         f.render->setField(field, value);
         f.render->addToQueue();
         CHECK(f.app->renderQueue().empty());
-        CHECK(f.render->refusal().find(field) != std::string::npos);
+        CHECK(f.render->refusal().starts_with(label));
         f.render->refreshPreview();
-        CHECK(f.render->refusal().find(field) != std::string::npos);
+        CHECK(f.render->refusal().starts_with(label));
         f.render->run();
         CHECK(f.render->job().empty());
         f.render->setField(field, "");
@@ -2099,7 +2108,7 @@ TEST_CASE("render Start and End are bars and beats as the ruler writes them, typ
     CHECK(f.render->settings().find("start_beat")->asDouble() == doctest::Approx(9.5));
     f.render->addToQueue();
     CHECK(f.app->renderQueue().empty());
-    CHECK(f.render->refusal().find("render.start") != std::string::npos);
+    CHECK(f.render->refusal().starts_with("Start: "));
 }
 
 TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, favourites") {
@@ -4724,7 +4733,16 @@ TEST_CASE("the render dialog: FLAC, a second file, and the render queue") {
     f.render->setField("render.pattern", "q-{counter:02}");
     f.render->setField("render.format", "flac");
     f.render->setField("render.bit_depth", "24");
-    f.render->setField("render.secondary", "wav 16");
+    // Below the fold of the dialog's page: pressed as a scroll to it would allow.
+    auto press = [&](const char* id) {
+        auto* button = dynamic_cast<ui::Button*>(f.uiRoot().find(id));
+        REQUIRE_MESSAGE(button, id);
+        button->onClick();
+        f.frame();
+    };
+    press("render.tab.add");  // and a WAV beside it
+    f.render->setField("render.format", "wav");
+    f.render->setField("render.bit_depth", "16");
     f.render->refreshPreview();
     CHECK(f.render->preview().find("q-01.flac") != std::string::npos);  // the extension follows
     // Queue it, change the pattern, queue again: two pinned renders.
@@ -4732,7 +4750,7 @@ TEST_CASE("the render dialog: FLAC, a second file, and the render queue") {
     CHECK(f.app->renderQueue().size() == 1);
     CHECK(f.uiRoot().find("render.queue")->valueText() == "Queue (1)");
     f.render->setField("render.pattern", "r-{counter:02}");
-    f.render->setField("render.secondary", "");
+    press("render.tab.remove.1");
     f.click("render.queue.add");
     REQUIRE(f.app->renderQueue().size() == 2);
     // The queue panel lists both; Render all runs them as one job.
@@ -5421,7 +5439,7 @@ TEST_CASE("render dialog settings: written once when changed; presets; File → 
     f.render->close();
     // File → Mix runs as a job and reports the file it wrote.
     std::string reported;
-    f.render->onStatus = [&](const std::string& message) { reported = message; };
+    f.notices.onSay = [&](const std::string& message) { reported = message; };
     f.render->mixJob();
     REQUIRE_FALSE(f.render->job().empty());
     CHECK(f.render->nextDeadline());  // polled while closed

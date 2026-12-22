@@ -133,6 +133,7 @@ class Application {
     Shell shell;
     const std::filesystem::path appearanceFile;
     Appearance look;  // as saved: --theme changes the running theme alone
+    PreferencesStore preferences;
     ui::Root root;
     FloatingPanel fxPanel, routingPanel, rackPanel, musicPanel;
     std::array<FloatingPanel*, 4> panels() {
@@ -157,14 +158,13 @@ class Application {
     FxWindow fx;
     PluginDrag pluginDrag{root, dispatcher};
     SideBrowser browser{root, commands, selection, fx, pluginDrag};
-    RenderDialog render{root, commands, dialogs};
+    RenderDialog render{root, commands, dialogs, preferences};
     AudioEdit audioEdit{commands};
     Workspace& workspace;  // buildWindow: from here on the panels are in the root's tree
 
     // --- settings and their dialogs ---
     const std::filesystem::path mouseFile;
     MouseDialog mouseDialog{root, gestures().mouse, notices, saved(mouseFile)};
-    PreferencesStore preferences;
     PreferencesDialog preferencesDialog{root, preferences, mouseDialog, notices};
     SafeLoad safeLoad;
     AudioDeviceDialog audioDevice;

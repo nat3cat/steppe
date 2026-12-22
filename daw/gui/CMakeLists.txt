@@ -207,7 +207,14 @@ add_library(gui-app STATIC
   app/rack_space.cpp
   app/rack_window.cpp
   app/render_dialog.cpp
+  app/render_job.cpp
   app/render_matrix.cpp
+  app/render_nodes.cpp
+  app/render_page.cpp
+  app/render_performance.cpp
+  app/render_replies.cpp
+  app/render_settings.cpp
+  app/render_words.cpp
   app/routing_matrix.cpp
   app/safe_load.cpp
   app/screensets.cpp
@@ -310,6 +317,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_native_dialogs.cpp
     tests/test_plugin_windows.cpp
     tests/test_racks.cpp
+    tests/test_render_settings.cpp
     tests/test_ruler.cpp
     tests/test_safe_load.cpp
     tests/test_shell.cpp

@@ -3280,7 +3280,7 @@ to be written. The body scrolls, keeping the bottom actions in reach.
   **Save preset…** (asks for a name), **Delete preset**, Close.
 - **Source:** a segmented control: Master mix | Stems | Regions.
   - **Plays** (engine.md §3.1, ADR-0097): Arrangement | Last capture |
-    Launcher (`RenderDialog::Plays`), for Master mix and Stems. It is a
+    Launcher (`RenderPerformance::Plays`), for Master mix and Stems. It is a
     one-off selector: never written to the project's settings or a preset,
     kept while the app runs, and back on Arrangement when the capture it
     chose is gone, also while the dialog is open. Under Regions,
@@ -3381,7 +3381,7 @@ to be written. The body scrolls, keeping the bottom actions in reach.
       setting that cannot be used", while a preset name refused or not
       found keeps its own words), never the engine's
       message, its hint, a path or a command name
-      (`RenderDialog::refusalWords`, the audio device dialog's rule), and
+      (`gui::refusalWords`, the audio device dialog's rule), and
       says what plays ("A clip the launcher plays …", "A clip the capture
       played …"). For a performance: no capture; another sample rate; a
       looped capture under a master playback rate; more than 100,000
@@ -3417,7 +3417,7 @@ to be written. The body scrolls, keeping the bottom actions in reach.
       refused asks again.
       One it does not know reads "The render could not be made." (or the
       action's own sentence: the preset, the settings, the queue), and the
-      whole error goes to the log (`onLog`, stderr).
+      whole error goes to the log (stderr).
     - Add to queue labels the entry "mix · last capture as played (v3),
       bars 1–2" or "mix · launcher, bars 3–4", from the capture the call
       pins (read as it is added); the engine stores the resolved

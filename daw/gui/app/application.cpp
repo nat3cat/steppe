@@ -188,6 +188,11 @@ Application::Application(Options given, MainWindow window,
             peaks, meters),
       appearanceFile(Appearance::defaultFile(product::kSlug)),
       look(notices.settings(Appearance::load(appearanceFile))),
+      // Offscreen runs neither read nor save the user's preferences.
+      preferences(
+          *app,
+          notices.settings(Preferences::load(saved(Preferences::defaultFile(product::kSlug)))),
+          saved(Preferences::defaultFile(product::kSlug))),
       root(*mainWindow.window, mainWindow.fonts,
            ui::Theme::builtIn(options.design.value_or(look.design))),
       fxPanel(*mainWindow.platform, *mainWindow.window, root, mainWindow.fontFolder, "FX", 840, 560,
@@ -226,11 +231,6 @@ Application::Application(Options given, MainWindow window,
          favouritesFile),
       workspace(buildWindow()),
       mouseFile(views::MouseMap::defaultFile(product::kSlug)),
-      // Offscreen runs neither read nor save the user's preferences.
-      preferences(
-          *app,
-          notices.settings(Preferences::load(saved(Preferences::defaultFile(product::kSlug)))),
-          saved(Preferences::defaultFile(product::kSlug))),
       safeLoad(root, commands, app->diagnosticsDir()),
       audioDevice(root, dispatcher, *app, preferences.values().audio,
                   [this](const AudioDeviceSettings& audio) {
@@ -570,13 +570,6 @@ void Application::joinSettings() {
         notices.error(applied.error(), "Sync");
     sync.onTimecode = [this] { timecode.open(); };
 
-    render.onStatus = [this](const std::string& message) { notices.say(message); };
-    render.onLog = [this](const std::string& detail) { notices.onLog(detail); };
-    render.openFolderWhenDone = [this] { return preferences.values().renderOpenFolder; };
-    render.setOpenFolderWhenDone = [this](bool on) {
-        if (auto set = preferences.change([on](Preferences& p) { p.renderOpenFolder = on; }); !set)
-            notices.error(set.error(), "Preferences");
-    };
     render.onChooseFolder = [this] {
         files.chooseFolder(app->rendersDir(), [this](const fs::path& dir) {
             if (auto set = preferences.change([&](Preferences& p) { p.renderDirectory = dir; });

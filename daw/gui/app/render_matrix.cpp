@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "supple/json/get.h"
 #include "supple/ui/dialog.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/root.h"
@@ -286,21 +287,15 @@ void RenderDialog::openMatrix() {
         bar.emplace<ui::Label>("render.matrix.status", "", ui::Font::Ui, "small", "ink-quiet");
     status.layout.width = ui::SizeRule::fraction();
     auto& grid = panel->body().emplace<OutputGrid>(std::move(rows), std::move(tracks),
-                                                   settings_.find("matrix"), status);
+                                                   settings().find("matrix"), status);
     grid.onChange = [this](const std::string& region, const std::string& track, bool checked) {
-        json::Value next = settings_.find("matrix") && settings_["matrix"].isObject()
-                               ? settings_["matrix"]
-                               : json::Value::object();
         auto kept = json::Value::array();
-        if (auto* old = next.find(region); old && old->isArray())
-            for (const auto& value : old->asArray())
+        if (const json::Value* matrix = settings().find("matrix"))
+            for (const auto& value : json::items(*matrix, region))
                 if (value.isString() && value.asString() != track) kept.push_back(value);
         if (checked) kept.push_back(track);
-        if (kept.size())
-            next[region] = std::move(kept);
-        else
-            next.asObject().erase(region);
-        set("matrix", next.size() ? std::move(next) : json::Value());
+        settings_.set("matrix", region, kept.size() ? std::move(kept) : json::Value());
+        edited();
     };
     auto& done =
         bar.emplace<ui::Button>("render.matrix.close", "Done", [this] { root_.closePopup(); });
