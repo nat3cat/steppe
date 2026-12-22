@@ -59,6 +59,17 @@ as of one moment, about 120 times a second while the editor is open. Editor
 code never changes them, and changes a parameter only as a user would:
 through a control, or by `edit()` in `pointer()`.
 
+A restart (a new sample rate, a parameter that `.restarts()`) starts them
+again with everything else. So that a display that scrolls goes on instead,
+ask for them back first in `prepare()`, and take its position from them:
+
+```cpp
+void prepare() {
+    restoreShared();  // as the editor last saw them; nothing on a new plugin
+    at = head.get();  // where process() writes scope[at] next, then head.set(at)
+}
+```
+
 Controls, `e.knob(p, x, y, w, h)` and the like, are the framework's own,
 bound to a parameter and labelled with its name, in design units (the
 window scales everything): `knob`, `slider` (along its longer side),

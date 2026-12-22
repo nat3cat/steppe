@@ -583,6 +583,32 @@ TEST(voice_controllers_are_omni) {
     CHECK(!v[0].held && !v[1].held);
 }
 
+// A host that stops and starts the plugin says nothing about a pedal it lifted
+// or a wheel it let go of in between.
+TEST(preparing_voices_again_forgets_the_pedal_the_bend_and_the_last_key) {
+    Voices<4> v;
+    v.setGlide(100.0);
+    v.setBendRange(12.0);
+    v.prepare(kRate);
+    VoiceLog log;
+    v.note(on(72), log);
+    v.midi(cc(64, 127), log);
+    v.midi(bend(0.5, 0), log);
+    CHECK(v.pitch(0) == 78.0);
+    v.note(off(72), log);
+    CHECK(v[0].pedal);
+    v.prepare(kRate / 2.0);
+    v.finished(0, log);
+    v.note(on(60), log);
+    CHECK(v.pitch(0) == 60.0);  // neither glided from 72 nor bent
+    v.note(off(60), log);
+    CHECK(!v[0].held && log.released.size() == 1);
+    // What the product set stays: the glide and the bend's range.
+    v.note(on(67), log);
+    v.midi(bend(0.5, 0), log);
+    CHECK(v.pitch(1) == 66.0);
+}
+
 TEST(changing_voice_mode_releases_tails_and_forgets_held_keys) {
     using Mode = Voices<4>::Mode;
     for (Mode from : {Mode::Poly, Mode::Mono, Mode::Legato}) {

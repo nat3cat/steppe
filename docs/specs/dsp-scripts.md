@@ -157,12 +157,27 @@ main thread keeps a copy of the struct after `prepare()`; a reset copies it back
   everything.
 - A `Buffer` that is all zero, or a `DelayLine` that is empty, is kept as its size
   alone. A reset clears the real one in place. A negative zero counts as data.
-- A second `prepare()` starts from a new struct for the members audio code
-  changes. What only `prepare()` writes stays, so a script can guard an expensive
-  table with a key.
 - `ScratchBuffer`, which generated music voices use, is the exception: a reset
   leaves its contents. Code that uses it never reads what it has not written since
   ([why](music-components.md#delay-memory)).
+
+**Starting again gives what a new plug-in has.** A host stops and starts a plug-in
+when the sample rate, the block size or a parameter that `.restarts()` changes.
+
+- `prepare()` then runs on a new struct. A script need not know that it ran before,
+  and needs no flag to guard an expensive table.
+- When everything `prepare()` can read is as it was, it does not run: starting is a
+  reset, and as quick. The compiler works out which parameters `prepare()` reads. A
+  source project, whose author may edit the script, counts them all. Files are never
+  among them, since they arrive after `prepare()`.
+- Notes, the pedal, pitch bend and the last key glided from are gone too.
+- A readout (`.meter()`) has its default until the script sets it.
+- What the editor shows is not sound, so it may stay. `restoreShared()` in
+  `prepare()` gives back the `Shared` members as they were, and a display that scrolls
+  goes on when the user changes the lookahead. The script asks, because only it knows
+  whether the old picture still belongs to what follows. The stock plug-ins whose
+  displays scroll ask, but for Lichen, whose measurement starts again, and Pollia,
+  whose sweep does. A script that asks has its `prepare()` run at each start.
 
 **New code takes over while playing.** Script Player looks at the file twice a
 second. When the parameters are the same, the new code is prepared on the main
@@ -237,9 +252,11 @@ not come along; exporting an export replaces its script.
   (`dsp.notices`).
 
 **A source project** holds the plug-in template, the suite without its compiler,
-and the script. It builds without a network and without the rest of Steppe, so
+and the script. It builds without the rest of Steppe, so
 everything it carries is MIT or permissive: `libs/core-json`, part of
-`libs/core-base` and `fast_float`, with their licences.
+`libs/core-base` and `fast_float`, with their licences. Configuring it fetches the
+sources the template pins. `cmake -P framework/tools/vendor.cmake` copies them into
+the project, which then builds without a network.
 
 Exporting changes no search path and installs nothing. A plug-in works from any
 folder its host looks in.

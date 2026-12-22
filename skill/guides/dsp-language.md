@@ -91,10 +91,11 @@ specify the allowed operations, temporary storage, bounds and conversions.
 
 There is no `reset()` to write: the runtime returns every member to what
 `prepare()` left, by itself, including the tail set there. `prepare()` need
-not clear anything either: each time audio starts, the members that audio
-code changes have their initial values again. A hot reload also keeps the new
-code's prepared tail until `update()` or `process()` changes it. The script
-never calls a hook. Values that
+not clear anything either, nor remember that it ran: it always starts from a
+new plugin's members, so a table needs no "already made" flag. (A display that
+scrolls can [go on over a restart](dsp-editors.md).) A hot reload also keeps
+the new code's prepared tail until `update()` or `process()` changes it. The
+only hook the script may call itself is `update()`. Values that
 glide or fade of the script's own should jump to where they are going until
 the first block plays (a member `bool unplayed = true;`, cleared at the top
 of `process()`): a host sets a fresh instance's values

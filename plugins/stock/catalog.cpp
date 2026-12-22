@@ -111,9 +111,9 @@ int main(int argc, char** argv) {
 
     auto fields = supple::scriptc::catalogFields(*result.program, script.filename().string());
     fields.insert({{"LICENSE", "MIT"}, {"HOLDER", info.vendor}, {"YEAR", "2026"}});
-    // Stock scripts change only with a rebuild, so reset() copies back just
-    // the members audio code can change.
-    fields["AUDIO_STATE"] = supple::scriptc::audioStateCopy(*result.program);
+    // A stock script changes only with a rebuild, so what the compiler found
+    // in it holds.
+    fields["STOCK"] = supple::scriptc::stockArguments(*result.program);
     auto source = read(fs::path(argv[2]));
     if (source.empty()) return 1;
     source = supple::scriptc::substitute(std::move(source), fields) + R"(

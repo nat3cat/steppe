@@ -19,10 +19,11 @@
 // at block 64, and so must the read-only values each reports at its end (its
 // meters and readouts, which a reset must clear of the render before).
 //
-// An activation starts afresh too: at block 256, A then goes back to S1,
-// plays a second activated at another sample rate, and activated again at the
-// first rate in S2 must once more match B. Every stock plugin registers this
-// as plugin.<id>.reset.
+// An activation starts afresh too: at block 256, A is activated again as it
+// is, then goes back to S1, plays a second activated at another sample rate,
+// and activated again at the first rate in S2 must once more match B. Each
+// render leaves the sustain pedal down and the pitch wheel up as it ends.
+// Every stock plugin registers this as plugin.<id>.reset.
 //
 // --stepped also moves every writable stepped parameter (switches, choices)
 // off its default, the same way in S1 and S2, for a plugin whose default
@@ -33,6 +34,7 @@
 #include <clap/clap.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -56,6 +58,14 @@ std::vector<Timed> makeNotes() {
         {24000, tool::note(true, 67, -1)}, {47998, tool::note(false, 67, -1)},
         {0, tool::note(true, 38, -1)},     {24000, tool::note(false, 38, -1)},
         {24000, tool::note(true, 36, -1)}, {47998, tool::note(false, 36, -1)}};
+    for (const auto& [status, one, two] : {std::array<int, 3>{0xB0, 64, 127}, {0xE0, 0, 112}}) {
+        host::Event e;
+        e.kind = host::Event::Kind::Midi;
+        e.midi[0] = static_cast<std::uint8_t>(status);
+        e.midi[1] = static_cast<std::uint8_t>(one);
+        e.midi[2] = static_cast<std::uint8_t>(two);
+        events.push_back({47999, e});
+    }
     tool::sortEvents(events);
     return events;
 }
@@ -66,10 +76,12 @@ struct Capture : tool::Capture {
 
 // One "render" in the sandbox's sense: reset, deliver the queued parameter
 // changes, start, process a second, stop. The output is the block stream the
-// plugin produced, latency included (identical for both instances).
+// plugin produced, latency included (identical for both instances). Without
+// `reset`, just after an activation: a host need not reset what it has only
+// just activated.
 Capture renderSecond(host::Instance& in, const tool::Stimulus& stimulus, std::uint32_t block,
-                     const std::vector<Timed>& events) {
-    in.reset();
+                     const std::vector<Timed>& events, bool reset = true) {
+    if (reset) in.reset();
     in.flushParams();
     Capture out{tool::render(in, stimulus, events, {block}), {}};
     for (const auto& p : in.params())
@@ -264,10 +276,15 @@ bool compareAtBlock(const host::PluginInfo& info, std::uint32_t block, int pass,
     if (!matches(afterReset, fresh, "after reset", detail)) return false;
     if (pass > 0) return true;
 
+    if (!activateWith(**a, kSampleRate, s2)) return false;
+    if (!matches(renderSecond(**a, stimulus, block, notes, false), fresh, "activated as it was",
+                 detail))
+        return false;
     if (!activateWith(**a, kOtherRate, s1)) return false;
     renderSecond(**a, stimulus, block, notes);
     if (!activateWith(**a, kSampleRate, s2)) return false;
-    return matches(renderSecond(**a, stimulus, block, notes), fresh, "activated again", detail);
+    return matches(renderSecond(**a, stimulus, block, notes, false), fresh, "activated again",
+                   detail);
 }
 
 void testPlugin(const host::PluginInfo& info) {

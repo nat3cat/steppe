@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -378,8 +379,12 @@ class NativeCode final : public Code {
     // compiler's Program::audioStateMembers(); without it, the whole struct.
     using AudioState = void (*)(T& dst, const T& src);
     using Names = NamedMembers (*)(const T&);
+    // The ids of the parameters prepare() may read (Program::prepareReads()),
+    // as a stock build generates them; without it, any of them.
+    using PrepareReads = std::optional<std::vector<uint32_t>>;
 
-    explicit NativeCode(Names names = nullptr, AudioState audioState = nullptr)
+    explicit NativeCode(Names names = nullptr, AudioState audioState = nullptr,
+                        const PrepareReads& prepareReads = std::nullopt)
         : audioState_(audioState) {
         static_assert(std::is_base_of_v<Plugin, T> || std::is_base_of_v<Module, T>,
                       "a script's struct derives from Effect, Instrument or Module");
@@ -401,6 +406,12 @@ class NativeCode final : public Code {
         native::bindMembers(*probe, named, collector.sources, about_.sources);
         native::bindMembers(*probe, named, collector.ports, about_.ports);
         about_.shared = native::sharedMembers(probe.get(), collector);
+        if (prepareReads) {
+            prepareReads_.emplace();
+            for (const ParamModel& p : about_.params)
+                prepareReads_->push_back(std::find(prepareReads->begin(), prepareReads->end(),
+                                                   p.id) != prepareReads->end());
+        }
         if constexpr (requires(T& t, Patches& p) { t.factoryPatches(p); }) {
             native::FactoryCollector builder(about_.params, collector.params,
                                              about_.factoryPatches);

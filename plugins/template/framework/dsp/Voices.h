@@ -63,7 +63,12 @@ class Voices {
         int glideLeft = 0, glided = 0;
     };
 
+    // Playing starts anew: whatever pedal, bend or last key came before the
+    // host stopped it is over, and may have changed since.
     void prepare(double sampleRate) {
+        for (double& b : bend_) b = 0.0;
+        pedal_ = false;
+        lastKey_ = -1.0;
         sampleRate_ = sampleRate;
         setGlide(glideMs_);
     }

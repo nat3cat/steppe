@@ -355,9 +355,16 @@ class Code {
     // Allocates no more than copy() does.
     virtual void copyAudioState(void* dst, const void* src) const { copy(dst, src); }
 
+    // Whether prepare() may read parameter `index` (of params()). Another
+    // value of one it cannot read leaves what it made as it is.
+    bool prepareReads(size_t index) const {
+        return !prepareReads_ || (index < prepareReads_->size() && (*prepareReads_)[index]);
+    }
+
   protected:
     Description about_;
     Hooks hooks_;
+    std::optional<std::vector<bool>> prepareReads_;  // none: it may read any
 };
 
 }  // namespace supple::script::detail

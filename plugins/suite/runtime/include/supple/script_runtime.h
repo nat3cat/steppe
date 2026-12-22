@@ -91,6 +91,16 @@ class VoiceBank {
     ~VoiceBank() = default;
 };
 
+// The plugin's Shared members as they were before a restart, while prepare()
+// runs: restoreShared() asks for them.
+class SharedStore {
+  public:
+    virtual void restore(Plugin& plugin) = 0;
+
+  protected:
+    ~SharedStore() = default;
+};
+
 // The patch's routes as the glue keeps them: what Param::routed() and, for
 // an instrument, forVoice() add to a parameter.
 class RouteHost {
@@ -257,10 +267,11 @@ struct Instance {
     std::int64_t memory = -1;
     std::vector<void*>* outgrown = nullptr;  // Preparing's
     Status status;
-    VoiceBank* voices = nullptr;  // an instrument's
-    RouteHost* routes = nullptr;  // a plugin with routes'
-    int latency = -1;             // setLatency()'s, or -1: Info's
-    int tail = kInfoTail;         // setTail()'s: samples, -1 forever
+    VoiceBank* voices = nullptr;    // an instrument's
+    RouteHost* routes = nullptr;    // a plugin with routes'
+    SharedStore* shared = nullptr;  // while prepare() runs
+    int latency = -1;               // setLatency()'s, or -1: Info's
+    int tail = kInfoTail;           // setTail()'s: samples, -1 forever
     static constexpr int kInfoTail = -2;
     EditorServices* editor = nullptr;  // the editor's copy of the plugin: text, names
     // While a host traces the plugin, where trace() records.
@@ -430,6 +441,7 @@ struct ParamBinding {
         p.offAtMinimum_ = offAtMinimum;
     }
     static double reported(const Param& p) { return p.reported_; }
+    static void setReported(Param& p, double value) { p.reported_ = value; }
     static int slot(const Param& p) { return p.slot_; }
     static void setSlot(Param& p, int slot) { p.slot_ = slot; }
     // A module's cable modulation: channel k's moved values at mod +

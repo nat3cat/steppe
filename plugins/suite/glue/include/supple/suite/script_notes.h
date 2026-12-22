@@ -29,7 +29,6 @@ class NoteValues {
                 slot_[i] = static_cast<int>(amounts_.size());
                 amounts_.emplace_back();
             }
-        for (int v = 0; v < kMaxVoices; ++v) begin(v);
         rest();
     }
 
@@ -46,8 +45,10 @@ class NoteValues {
         const uint32_t word = (bits >> turn) | (bits << ((32u - turn) & 31u));
         drawn_[at] = word / 2147483648.0 - 1.0;
     }
-    // The controllers at rest, and the notes' random values from the start.
+    // As before any note: every voice neutral, the controllers at rest, and the
+    // random values from the start.
     void rest() {
+        for (int v = 0; v < kMaxVoices; ++v) begin(v);
         controllers_.fill(0.0);
         aftertouch_ = pitchBend_ = 0.0;
         random_ = 0x853c49e6748fea9bULL;

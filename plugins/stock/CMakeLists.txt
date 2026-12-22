@@ -210,6 +210,7 @@ const char* const kVendor = "@PRODUCT_VENDOR@";
     add_custom_command(OUTPUT "${catalog}" "${whole}"
       COMMAND stock-catalog "${script}" "${input}" "${catalog}" "${artifact}" "${PRODUCT_ID}" "${version}"
       DEPENDS stock-catalog "${input}" "${script}" DEPFILE "${catalog}.d" VERBATIM)
+    set_property(DIRECTORY APPEND PROPERTY SUPPLE_STOCK_SCRIPTS "${whole}")
     add_library(${target} OBJECT "${catalog}")
     target_include_directories(${target} PRIVATE "${folder}")
     # Every consumer of the catalog needs its layer, including processor
@@ -319,3 +320,7 @@ stock_plugin(Rowan "Drive" INSTRUMENT LATENCY "Oversampling")
 stock_plugin(Larch "Volume" INSTRUMENT)
 stock_plugin(Spruce "Volume" INSTRUMENT)
 stock_plugin(Player "Gain")
+
+if(SUPPLE_BUILD_TESTS)
+  stock_restart_tests()
+endif()

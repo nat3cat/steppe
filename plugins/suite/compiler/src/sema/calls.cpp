@@ -301,8 +301,11 @@ void Sema::callPluginMethod(CallExpr* c, const std::string& name) {
     if (method->module && self_ && kind != PluginKind::Module)
         error(c->loc, "script.plugin.module", name + "() belongs to modules",
               "a plugin reads transport from io.transport and seeds its own Random");
-    if (kind == PluginKind::Module &&
-        (method->instrument || name == "setLatency" || name == "setTail"))
+    if (kind == PluginKind::Module && name == "restoreShared")
+        error(c->loc, "script.module.restart", "restoreShared() is not a module method",
+              "a rack makes its modules anew, so there is nothing to restore: drop the call");
+    else if (kind == PluginKind::Module &&
+             (method->instrument || name == "setLatency" || name == "setTail"))
         error(c->loc,
               method->instrument     ? "script.module.voice"
               : name == "setLatency" ? "script.module.latency"

@@ -9,9 +9,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -32,6 +34,7 @@
 #include "core/Engine.h"
 #include "dsp/AudioFile.h"
 #include "runner.h"
+#include "supple/base/rt.h"
 #include "supple/script_catalog.h"
 #include "supple/script_export.h"
 #include "supple/script_native.h"
@@ -47,6 +50,11 @@ namespace supple::script::native_sampler {
 namespace supple::script::native_reverb {
 #include "reverb.cpp"
 }  // namespace supple::script::native_reverb
+namespace supple::script::native_restarts {
+#include "once_table.h"
+#include "scroll.h"
+#include "sum_table.h"
+}  // namespace supple::script::native_restarts
 #ifdef SUPPLE_MARRAM_SCRIPT
 namespace supple::script::native_marram {
 #include SUPPLE_MARRAM_SCRIPT
@@ -84,7 +92,7 @@ struct Held : Effect {
             }
     }
 };
-// What a stock build generates for it (scriptc::audioStateCopy): all but `table`.
+// What a stock build generates for it (scriptc::stockArguments): all but `table`.
 void heldAudioState(Held& dst, const Held& src) {
     dst.gain = src.gain;
     dst.history = src.history;
@@ -387,21 +395,25 @@ TEST(an_audio_state_copy_is_the_whole_struct_unless_members_are_named) {
     }
 }
 
-// What a stock build passes NativeCode, from what the compiler found; an
-// export (catalogFields alone) passes nothing, and copies the whole struct.
-TEST(only_a_stock_catalog_names_the_audio_state_it_copies) {
+// What a stock build passes NativeCode; an export (catalogFields alone) passes
+// nothing, and so copies the whole struct and prepares again for any change.
+TEST(only_a_stock_catalog_carries_what_the_compiler_found) {
     const auto d = compileText(libraryScript("tilt"));
     const auto* program = dynamic_cast<const scriptc::Program*>(d->code().get());
     CHECK(program != nullptr);
     if (!program) return;
     const auto fields = scriptc::catalogFields(*program, "tilt.cpp");
-    CHECK(fields.count("AUDIO_STATE") == 1 && fields.at("AUDIO_STATE").empty());
-    const std::string copy = scriptc::audioStateCopy(*program);
-    CHECK(copy.empty() == program->audioStateMembers().empty());
+    CHECK(fields.count("STOCK") == 1 && fields.at("STOCK").empty());
+    const std::string found = scriptc::stockArguments(*program);
+    CHECK((found.find("nullptr") != std::string::npos) == program->audioStateMembers().empty());
     for (const auto& member : program->audioStateMembers())
-        CHECK_MSG(copy.find("dst." + member + " = src." + member + ";") != std::string::npos, "%s",
+        CHECK_MSG(found.find("dst." + member + " = src." + member + ";") != std::string::npos, "%s",
                   member.c_str());
-    const std::string text = scriptc::substitute("Code({@NAMES@}@AUDIO_STATE@);", fields);
+    for (size_t i = 0; i < program->params().size(); ++i) {
+        const std::string id = " " + std::to_string(program->params()[i].id) + "u,";
+        CHECK((found.find(id) != std::string::npos) == program->prepareReads(i));
+    }
+    const std::string text = scriptc::substitute("Code({@NAMES@}@STOCK@);", fields);
     CHECK(text.find('@') == std::string::npos);
 }
 
@@ -418,22 +430,19 @@ TEST(a_reset_returns_to_the_last_prepare_from_a_copy_kept_without_empty_storage)
         CHECK(d != nullptr);
         if (!d) continue;
         script::detail::Instance record;
-        record.sampleRate = 48000.0;
-        record.maxBlockSize = 64;
-        record.channels = 2;
         Generation g(d->code(), d->params(), d->properties(), &record);
-        Native& held = *static_cast<Native*>(g.self());
+        const ParamValues values(d->params());
         const size_t before = script::detail::bufferAllocations();
-        g.prepare(&record);
+        g.prepare({48000.0, 64, 2, false}, values, 0);
         // The struct's table and history; the copy's history is its size
         // alone, and its table (all but zero) is held only when it is copied.
         CHECK(script::detail::bufferAllocations() - before == (typed ? 2u : 3u));
         for (double rate : {48000.0, 96000.0, 96000.0, 44100.0}) {
-            record.sampleRate = rate;
-            g.prepare(&record);
+            g.prepare({rate, 64, 2, false}, values, 0);
+            Native& held = *static_cast<Native*>(g.self());
             const int n = static_cast<int>(rate / 1000.0);
             CHECK(held.history.size() == n && held.table.size() == n);
-            const int prepares = held.prepares;
+            CHECK(held.prepares == 1);
             held.level = 7.0;
             held.history[n - 1] = 1.0;
             for (int i = 0; i < 20; ++i) held.line.push(1.0);
@@ -441,7 +450,7 @@ TEST(a_reset_returns_to_the_last_prepare_from_a_copy_kept_without_empty_storage)
             const size_t kept = script::detail::bufferAllocations();
             g.reset();
             CHECK(script::detail::bufferAllocations() == kept);
-            CHECK(held.level == 0.0 && held.prepares == prepares);
+            CHECK(held.level == 0.0 && held.prepares == 1);
             CHECK(held.history.size() == n && held.history[n - 1] == 0.0);
             CHECK(held.line.read(0.0) == 0.0 && held.line.read(10.0) == 0.0);
             // A typed copy leaves a member it does not name as it is.
@@ -453,10 +462,294 @@ TEST(a_reset_returns_to_the_last_prepare_from_a_copy_kept_without_empty_storage)
         // The kept copy's flag lasts only as long as prepare(): a copy now
         // holds its storage, zeros or not.
         const size_t after = script::detail::bufferAllocations();
+        const Native& held = *static_cast<const Native*>(g.self());
         script::Buffer<double> copy;
         copy = held.history;
         CHECK(copy.size() == held.history.size());
         CHECK(script::detail::bufferAllocations() == after + 1);
+    }
+}
+
+// A script's text beside this file.
+std::string restartScript(const char* file) {
+    std::ifstream in(std::filesystem::path(__FILE__).parent_path() / file);
+    std::stringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+constexpr const char* kInterpreter = "interpreter";
+// The interpreter is a diagnostic, and allocates in process().
+struct InterpreterAllocates {
+    explicit InterpreterAllocates(const char* way) {
+        if (way == kInterpreter) disabled.emplace();
+    }
+    std::optional<rt::ScopedRtsanDisabler> disabled;
+};
+
+// `file`'s script three ways: machine code, the interpreter and C++.
+template <class Native>
+std::vector<std::pair<const char*, DefinitionPtr>> threeWays(
+    const char* file, script::detail::NamedMembers (*names)(const Native&)) {
+    std::vector<std::pair<const char*, DefinitionPtr>> all;
+    for (bool interpret : {false, true}) {
+        auto result = scriptc::compile(restartScript(file), {.interpret = interpret});
+        CHECK_MSG(result.program != nullptr, "%s", scriptc::toText(result.diagnostics).c_str());
+        if (result.program)
+            all.emplace_back(interpret ? kInterpreter : "machine code",
+                             makeScriptDefinition(std::move(result.program)));
+    }
+    all.emplace_back("C++", makeScriptDefinition(
+                                std::make_shared<const script::detail::NativeCode<Native>>(names)));
+    return all;
+}
+
+// A script's author need not know that a host stops and starts a plugin.
+TEST(an_activation_is_a_new_instances_whatever_prepare_takes_for_granted) {
+    namespace N = script::native_restarts;
+    const auto none = [](const auto&) { return script::detail::NamedMembers{}; };
+    auto all = threeWays<N::OnceTable>("once_table.h", none);
+    for (auto& way : threeWays<N::SumTable>("sum_table.h", none)) all.push_back(std::move(way));
+    for (const auto& [way, d] : all) {
+        CHECK(d != nullptr);
+        if (!d) continue;
+        const InterpreterAllocates allowed(way);
+        Engine again(d);
+        for (double rate : {48000.0, 48000.0, 48000.0, 44100.0, 96000.0, 48000.0}) {
+            again.activate(rate, 64, 2, 2);
+            Engine fresh(d);
+            fresh.activate(rate, 64, 2, 2);
+            const auto want = render(fresh, 256);
+            CHECK(std::any_of(want.begin(), want.end(), [](double x) { return x != 0.0; }));
+            CHECK_MSG(render(again, 256) == want, "%s as %s at %g Hz", d->info().id.c_str(), way,
+                      rate);
+            again.deactivate();
+        }
+    }
+}
+
+namespace supple::script::native_restarts {
+int prepared = 0;
+struct Counted : Effect {
+    static constexpr Info info = {.name = "C", .id = "com.example.counted"};
+    Param size = integer("Size", 1, 9, 4);
+    Param gain = percent("Gain", 50);
+    int n = 0;
+    void prepare() {
+        ++prepared;
+        n = size.index();
+    }
+    void process(Block& io) {
+        for (int i = 0; i < io.frames; ++i) io[0][i] *= gain * n;
+    }
+};
+}  // namespace supple::script::native_restarts
+
+// A second activation runs prepare() only for something it can have read.
+TEST(prepare_runs_again_only_when_what_it_reads_has_changed) {
+    namespace N = script::native_restarts;
+    using Code = script::detail::NativeCode<N::Counted>;
+    const auto names = [](const N::Counted& m) {
+        return script::detail::NamedMembers{{&m.size, "size"}, {&m.gain, "gain"}};
+    };
+    const std::uint32_t size = Code(names).params()[0].id;
+    for (bool told : {false, true}) {
+        const auto d = makeScriptDefinition(
+            told ? std::make_shared<const Code>(names, nullptr, std::vector<std::uint32_t>{size})
+                 : std::make_shared<const Code>(names));
+        CHECK(d != nullptr);
+        if (!d) return;
+        Engine engine(d);
+        const auto prepares = [&](double rate = 48000.0, int block = 64, int channels = 2) {
+            N::prepared = 0;
+            engine.activate(rate, block, channels, channels);
+            render(engine, 64);
+            engine.deactivate();
+            return N::prepared;
+        };
+        CHECK(prepares() == 1);
+        CHECK(prepares() == 0);
+        CHECK(prepares(44100.0) == 1);
+        CHECK(prepares(44100.0) == 0);
+        CHECK(prepares(44100.0, 128) == 1);
+        engine.setOffline(true);
+        CHECK(prepares(44100.0, 128) == 1);
+        CHECK(prepares(44100.0, 128) == 0);
+        setPlain(engine, size, 7.0);
+        CHECK(prepares(44100.0, 128) == 1);
+        setPlain(engine, d->params().at(1).id, 80.0);
+        CHECK(prepares(44100.0, 128) == (told ? 0 : 1));
+        CHECK(prepares(44100.0, 128) == 0);
+    }
+}
+
+TEST(the_compiler_finds_the_parameters_prepare_can_read) {
+    const auto d = compileText(R"(#include <supple/script.h>
+struct Knobs { Param depth = percent("Depth", 5); Param rate = percent("Rate", 5); };
+struct T : Effect {
+    static constexpr Info info = {.name = "T", .id = "com.example.reads"};
+    Param here = percent("Here", 5);
+    Param called = percent("Called", 5);
+    Param played = percent("Played", 5);
+    Param reached = percent("Reached", 5);
+    Group<Knobs, 2> knobs = group("Knobs");
+    double a = 0.0;
+    void prepare() { a = here + helper() + of(reached) + knobs[1].depth; }
+    double helper() { return called; }
+    double of(const Param& p) { return p; }
+    void process(Block& io) { io[0][0] = a * played * knobs[0].rate; }
+};
+)");
+    if (!d) return;
+    std::string found;
+    for (size_t i = 0; i < d->code()->params().size(); ++i)
+        if (d->code()->prepareReads(i)) found += d->code()->params()[i].key + " ";
+    // A Group counts whole.
+    CHECK_MSG(found == "here called reached knobs1.depth knobs1.rate knobs2.depth knobs2.rate ",
+              "%s", found.c_str());
+}
+
+// restoreShared() gives a restart what the editor last saw, and nothing else:
+// the sound, and a reset, are a new instance's.
+TEST(a_display_scrolls_on_over_a_restart_when_its_script_asks) {
+    using Native = script::native_restarts::Scroll;
+    const auto ways = threeWays<Native>("scroll.h", [](const Native& m) {
+        return script::detail::NamedMembers{
+            {&m.ahead, "ahead"}, {&m.carry, "carry"}, {&m.level, "level"}};
+    });
+    for (const auto& [way, d] : ways) {
+        CHECK(d != nullptr);
+        if (!d) continue;
+        const InterpreterAllocates allowed(way);
+        const uint32_t ahead = d->params().at(0).id, carry = d->params().at(1).id;
+        // The trail (its spare place left out) and the head, as an editor gets them.
+        const auto shown = [](Engine& e) {
+            std::vector<unsigned char> bytes;
+            e.processor().telemetryTaken();
+            CHECK(e.processor().editorChannel()->take(bytes));
+            std::vector<float> trail(4);
+            std::memcpy(trail.data(), bytes.data(), 4 * sizeof(float));
+            int head = 0;
+            std::memcpy(&head, bytes.data() + bytes.size() - sizeof head, sizeof head);
+            trail.push_back(static_cast<float>(head));
+            return trail;
+        };
+        // Blocks of one value each, and what comes out.
+        const auto play = [](Engine& e, std::initializer_list<double> values) {
+            std::vector<double> out;
+            for (double x : values) {
+                std::vector<double> l(8, x), r(8, 0.0);
+                double* io[] = {l.data(), r.data()};
+                e.process(io, io, 8);
+                out.insert(out.end(), l.begin(), l.end());
+                out.insert(out.end(), r.begin(), r.end());
+            }
+            return out;
+        };
+        Engine fresh(d);
+        fresh.activate(48000.0, 8, 2, 2);
+        CHECK((shown(fresh) == std::vector<float>{-1, -1, -1, -1, 0}));
+        const auto first = play(fresh, {0.5, 0.25});
+
+        Engine engine(d);
+        engine.activate(48000.0, 8, 2, 2);
+        play(engine, {1, 2, 3, 4, 5});
+        CHECK((shown(engine) == std::vector<float>{5, 2, 3, 4, 1}));
+        float head = 1;
+        for (bool changed : {false, true}) {  // the setup as it was, and a knob that restarts
+            engine.deactivate();
+            if (changed) setPlain(engine, ahead, 1.0);
+            engine.activate(48000.0, 8, 2, 2);
+            CHECK(engine.latency() == (changed ? 8 : 0));
+            CHECK_MSG(shown(engine)[4] == head, "%s", way);
+            CHECK(play(engine, {0.5, 0.25}) == first);
+            head = head == 1 ? 3 : 1;
+            CHECK(shown(engine)[4] == head);
+        }
+        CHECK((shown(engine) == std::vector<float>{0.25f, 0.5f, 0.25f, 0.5f, 1}));
+        engine.reset();
+        CHECK((shown(engine) == std::vector<float>{-1, -1, -1, -1, 0}));
+        CHECK(play(engine, {0.5, 0.25}) == first);
+        // A script that does not ask starts its display again.
+        engine.deactivate();
+        setPlain(engine, carry, 0.0);
+        engine.activate(48000.0, 8, 2, 2);
+        CHECK((shown(engine) == std::vector<float>{-1, -1, -1, -1, 0}));
+        play(engine, {1, 2});
+        engine.deactivate();
+        engine.activate(48000.0, 8, 2, 2);
+        CHECK((shown(engine) == std::vector<float>{-1, -1, -1, -1, 0}));
+    }
+}
+
+// What a script has not measured yet reads as its default, never as 0 dB.
+TEST(a_readout_starts_at_its_default_and_keeps_its_value_over_an_edit) {
+    const std::string text = R"(#include <supple/script.h>
+struct M : Effect {
+    static constexpr Info info = {.name = "M", .id = "com.example.measured"};
+    Param level = decibels("Level", -90, 0, -60).meter();
+    int heard = 0;
+    void process(Block& io) {
+        heard += io.frames;
+        if (heard > 24000) level.set(-12.0);
+    }
+};
+)";
+    std::string deaf = text;
+    deaf.replace(deaf.find("heard > 24000"), 13, "heard < 0");
+    const auto d = compileText(text), next = compileText(deaf);
+    if (!d || !next) return;
+    Engine engine(d);
+    const auto after = [&](int frames) {
+        render(engine, frames);
+        return toPlain(d->params().at(0), engine.store().get(0));
+    };
+    for (int k = 0; k < 2; ++k) {
+        engine.activate(48000.0, 64, 2, 2);
+        CHECK_NEAR(after(16000), -60.0, 1e-9);
+        CHECK_NEAR(after(24000), -12.0, 1e-9);
+        engine.reset();
+        CHECK_NEAR(after(16000), -60.0, 1e-9);
+        CHECK_NEAR(after(24000), -12.0, 1e-9);
+        engine.deactivate();
+    }
+    engine.activate(48000.0, 64, 2, 2);
+    CHECK_NEAR(after(40000), -12.0, 1e-9);
+    CHECK(engine.processor().swap(next->code(), ParamValues(d->params())));
+    CHECK_NEAR(after(16000), -12.0, 1e-9);
+    engine.processor().collect();
+}
+
+// The routes read each build's Source members where that build has them: an
+// edit may move one, or take away a large array before it.
+TEST(an_edit_that_moves_a_source_keeps_its_routes) {
+    const auto script = [](const char* before) {
+        return std::string(R"(#include <supple/script.h>
+struct T : Effect {
+    static constexpr Info info = {.name = "T", .id = "com.example.moved"};
+)") + before + R"(
+    Source lfo = source("LFO");
+    Param level = percent("Level", 0).modulated();
+    void process(Block& io) {
+        lfo.set(0.5);
+        for (int i = 0; i < io.frames; ++i) io[0][i] = level.routed(i);
+    }
+};
+)";
+    };
+    const auto plain = compileText(script(""));
+    const auto small = compileText(script("    Array<double, 100> before = {0.9};\n"));
+    const auto large = compileText(script("    Array<double, 1000000> before;\n"));
+    if (!plain || !small || !large) return;
+    for (const auto& [from, to] : {std::pair{plain, small}, {small, plain}, {large, plain}}) {
+        CHECK(sameShape(*to, *from));
+        Engine engine(from);
+        engine.activate(48000.0, 64, 2, 2);
+        engine.setProperty(static_cast<size_t>(from->meaning().routes), "lfo>level 100.0\n", true);
+        CHECK_NEAR(render(engine, 512).back(), 0.5, 1e-12);
+        CHECK(engine.processor().swap(to->code(), ParamValues(from->params())));
+        CHECK_NEAR(render(engine, 4096).back(), 0.5, 1e-12);
+        engine.processor().collect();
     }
 }
 
@@ -1023,8 +1316,11 @@ TEST(a_convolution_reverb_plays_its_room_the_same_compiled_either_way) {
         if (withRoom) engine.setProperty(0, room, true);
         setPlain(engine, d->params().at(2).id, 100.0);  // all reverb
         std::vector<double> first = render(engine, 4096);
-        // A reset clears the room's tail too.
+        // A reset clears the room's tail too, and so does a restart.
         engine.reset();
+        CHECK(render(engine, 4096) == first);
+        engine.deactivate();
+        engine.activate(48000.0, 64, 2, 2);
         CHECK(render(engine, 4096) == first);
         return first;
     };

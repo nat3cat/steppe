@@ -15,8 +15,11 @@
 //     stock build's audio-state members), and keeps a Buffer still all zero
 //     or a DelayLine still empty as its size alone (detail::PristineCopy),
 //     which a reset clears in place.
-//     A later prepare() starts from a new struct's: what playing left is
-//     gone, and a script's prepare() need not clear it.
+//   - Activated again, the script is as a new instance's prepare() leaves it,
+//     so its author need not think of restarts. Where all prepare() can read
+//     is as it was -- the setup and the parameters it reads
+//     (Code::prepareReads) -- that is a reset. Otherwise prepare() runs on a
+//     new struct. Files are not among it: they arrive after prepare().
 //   - Each hook runs with a budget of loop iterations (code the player
 //     compiled counts them; C++ does not). A script that spends it is
 //     stopped where it was, and stays silent until its next prepare or
@@ -120,32 +123,24 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     // --- the framework's ---------------------------------------------------------
 
     void prepare(const ProcessSetup& setup, const ParamValues& v) {
-        instance_.status.clear();
-        budgetSeen_ = 0;
         instance_.sampleRate = setup.sampleRate;
         instance_.maxBlockSize = setup.maxBlockSize;
         instance_.channels = setup.channels;
         instance_.offline = setup.offline;
-        // Info's again, unless this prepare() says otherwise.
-        instance_.latency = -1;
-        instance_.tail = D::Instance::kInfoTail;
         offlineNow_.store(setup.offline, std::memory_order_relaxed);
-        // A replacement offered before this prepare is prepared again for it.
+        // A replacement offered before this prepare plays from here on.
         if (Generation* waiting = incoming_.exchange(nullptr, std::memory_order_acq_rel))
             current_.reset(waiting);
         fading_.reset();
-        if (instrument_) {
-            voices_.prepare(setup.sampleRate);
-            voices_.setCount(voiceCount_, *this);
-        }
-        current_->renew(*table_, definition_->properties(), &instance_);
-        load(*current_, v, true);
-        bindFiles(*current_);
-        notes_.rest();
         running_ = current_.get();
-        current_->prepare(&instance_);
-        applyVoiceLimit();
-        stopped_ = refusedMemory();
+        // Lent again after this. One loaded already keeps nothing it played.
+        for (D::FileContents*& f : files_) {
+            if (f) f->reset();
+            f = nullptr;
+        }
+        current_->prepare(setup, v, instrument_ ? voiceCount_ : 0,
+                          instance_.trace.load(std::memory_order_acquire));
+        asPrepared();
         crossfade_.prepare(setup, definition_->info().auxOutputs.size());
     }
 
@@ -158,17 +153,13 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     }
 
     void reset() {
-        instance_.status.clear();
-        budgetSeen_ = 0;
-        if (instrument_) voices_.reset(*this);
-        notes_.rest();
-        current_->reset();  // which restores the files prepare() saw
-        instance_.tail = current_->preparedTail;
+        if (instrument_) voices_.reset(*this);  // ends the notes, by the script's hooks
+        current_->reset();                      // with no files, as prepare() had none
         bindFiles(*current_);
         for (D::FileContents* f : files_)
             if (f) f->reset();
         if (fading_) retire(std::move(fading_));
-        stopped_ = refusedMemory();
+        asPrepared();
     }
 
     // Files: what loadFile() made of a file property's file, at the start of
@@ -331,27 +322,17 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         swapRefusedMemory_ = false;
         auto next =
             std::make_unique<Generation>(code, *table_, definition_->properties(), &instance_);
-        load(*next, values, true);
-        // Prepared here while the audio thread runs the current code, so
-        // against a record of its own -- the same rate and sizes, and voices
-        // that only count -- that its hooks' budget and setLatency() write;
-        // the real one from the swap on. What it asks of the voices waits
-        // for the swap.
-        D::Instance own;
-        own.sampleRate = instance_.sampleRate;
-        own.maxBlockSize = instance_.maxBlockSize;
-        own.channels = instance_.channels;
-        own.offline = offlineNow_.load(std::memory_order_relaxed);
-        PreparingBank preparing(voiceCount_, next->preparedVoices);
-        if (instrument_) own.voices = &preparing;
-        next->bindInstance(&own);
-        next->prepare(&own);
-        next->bindInstance(&instance_);
-        if (own.status.memoryRefused.load(std::memory_order_relaxed)) {
+        // Prepared here while the audio thread runs the current code. What it
+        // asks for beside its struct waits for the swap.
+        next->prepare({instance_.sampleRate, instance_.maxBlockSize, instance_.channels,
+                       offlineNow_.load(std::memory_order_relaxed)},
+                      values, instrument_ ? voiceCount_ : 0);
+        const Prepared& left = next->prepared();
+        if (left.memoryRefused) {
             swapRefusedMemory_ = true;
             return false;
         }
-        const int latency = own.latency >= 0 ? own.latency : std::max(0, code->info().latency);
+        const int latency = left.latency >= 0 ? left.latency : std::max(0, code->info().latency);
         if (latency != latencySamples()) return false;
         editorCode_ = code;
         editorChannel_ = next->channel();
@@ -393,21 +374,31 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     void voiceEnded(const NoteEvent& n) { noteEnded(n, endFrame_); }
 
   private:
-    // Every value into a generation's Param members.
-    void load(Generation& g, const ParamValues& v, bool all) {
-        const bool initial = all || v.initial();
-        for (size_t i = 0; i < g.paramCount(); ++i) {
-            S::Param* p = g.param(i);
-            if (!p) continue;
-            const auto& def = table_->at(i);
-            if (def.isOutput()) continue;
-            // Generation members already use ParamValues table order.
-            D::ParamBinding::setValue(*p, v.atIndex(i), initial || v.changed(def.id));
-        }
+    // The runtime record, the notes and the voices as prepare() leaves them:
+    // the counterpart, beside the struct, of the copy a reset returns to.
+    void asPrepared() {
+        const Prepared& left = current_->prepared();
+        instance_.latency = left.latency;
+        instance_.tail = left.tail;
+        instance_.status.clear();
+        left.status.restore(instance_.status);
+        instance_.status.memoryRefused.store(left.memoryRefused, std::memory_order_relaxed);
+        budgetSeen_ = 0;
+        stopped_ = refusedMemory();
+        notes_.rest();
+        if (!instrument_) return;
+        voices_ = Voices();
+        voices_.prepare(instance_.sampleRate);
+        voices_.setCount(std::clamp(left.voices.limit.value_or(voiceCount_), 1, voiceCount_),
+                         *this);
+        if (left.voices.mode) voices_.setMode(static_cast<Voices::Mode>(*left.voices.mode), *this);
+        if (left.voices.glideMs) voices_.setGlide(*left.voices.glideMs);
+        if (left.voices.bendRange) voices_.setBendRange(*left.voices.bendRange);
+        pendingMode_ = pendingLimit_ = -1;
     }
 
     void run(Generation& g, const ParamValues& v) {
-        load(g, v, false);
+        g.load(v, false);
         running_ = &g;
         D::CurrentScope scope(&instance_);
         instance_.budget = kBudgetPerHook;
@@ -457,20 +448,13 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     // stops it for the rest of the fade, not the plugin.
     template <class Hook>
     void runFading(Hook&& hook) {
-        D::Status& s = instance_.status;
-        constexpr auto relaxed = std::memory_order_relaxed;
-        const uint32_t range = s.outOfRange.load(relaxed),
-                       rangeLine = s.outOfRangeLine.load(relaxed),
-                       budget = s.budgetExceeded.load(relaxed),
-                       budgetLine = s.budgetLine.load(relaxed);
+        const Observations seen = Observations::of(instance_.status);
         const int tail = instance_.tail;  // nor is the tail it would set
         hook();
         instance_.tail = tail;
-        if (s.budgetExceeded.load(relaxed) != budget) fadingStopped_ = true;
-        s.outOfRange.store(range, relaxed);
-        s.outOfRangeLine.store(rangeLine, relaxed);
-        s.budgetExceeded.store(budget, relaxed);
-        s.budgetLine.store(budgetLine, relaxed);
+        if (Observations::of(instance_.status).budgetExceeded != seen.budgetExceeded)
+            fadingStopped_ = true;
+        seen.restore(instance_.status);
     }
 
     void adopt(Generation* next) {
@@ -480,11 +464,13 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         instance_.status.memoryRefused.store(false, std::memory_order_relaxed);
         budgetSeen_ = 0;
         // Preserve what the replacement set while preparing on its own record.
-        instance_.tail = next->preparedTail;
+        instance_.tail = next->prepared().tail;
         // Its values are the running one's; it starts from them, snapped.
         for (size_t i = 0; i < next->paramCount() && i < current_->paramCount(); ++i)
-            if (S::Param* p = next->param(i); p && current_->param(i))
+            if (S::Param* p = next->param(i); p && current_->param(i)) {
                 D::ParamBinding::setValue(*p, current_->param(i)->value(), true);
+                D::ParamBinding::setReported(*p, D::ParamBinding::reported(*current_->param(i)));
+            }
         {
             running_ = next;
             D::CurrentScope scope(&instance_);
@@ -496,11 +482,11 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         fadingStopped_ = stopped;
         current_.reset(next);
         if (instrument_) {
-            const Generation::VoiceSettings& v = current_->preparedVoices;
-            if (v.mode >= 0) pendingMode_ = v.mode;
-            if (!std::isnan(v.glideMs)) voices_.setGlide(v.glideMs);
-            if (!std::isnan(v.bendRange)) voices_.setBendRange(v.bendRange);
-            if (v.limit > 0) pendingLimit_ = v.limit;
+            const VoiceSettings& v = current_->prepared().voices;
+            if (v.mode) pendingMode_ = static_cast<int>(*v.mode);
+            if (v.glideMs) voices_.setGlide(*v.glideMs);
+            if (v.bendRange) voices_.setBendRange(*v.bendRange);
+            if (v.limit) pendingLimit_ = *v.limit;
         }
         // The files are the new code's now; the old lets go of them.
         bindFiles(*current_);
@@ -603,9 +589,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         if (meaning.routes < 0) return;
         routeTable_.setUp(*table_, meaning);
         instance_.routes = &routes_;
-        const auto& own = definition_->code()->sources();
-        scriptSources_ = static_cast<int>(own.size());
-        for (const D::SourceModel& s : own) sourceOffsets_.push_back(s.offset);
+        scriptSources_ = static_cast<int>(definition_->code()->sources().size());
     }
 
     // Source `k` (the meaning's order: the script's, then an instrument's
@@ -614,13 +598,11 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     double sourceValue(int k, int v) const {
         if (k < scriptSources_) {
             const Generation* g = running_ ? running_ : current_.get();
-            const auto* s =
-                reinterpret_cast<const S::Source*>(static_cast<const unsigned char*>(g->self()) +
-                                                   sourceOffsets_[static_cast<size_t>(k)]);
+            const S::Source& s = g->source(static_cast<size_t>(k));
             if (v < 0)
                 return definition_->meaning().sources[static_cast<size_t>(k)].perVoice ? 0.0
-                                                                                       : s->get(0);
-            return s->get(v);
+                                                                                       : s.get(0);
+            return s.get(v);
         }
         const bool voice = v >= 0 && v < voiceCount_;
         return notes_.source(k - scriptSources_, voice ? &voices_[v] : nullptr, voice ? v : 0);
@@ -699,13 +681,12 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     int pendingMode_ = -1, pendingLimit_ = -1;
     int endFrame_ = 0;
     NoteValues notes_;
-    // Routes, and what their sources read: which generation's hook is
-    // running, and where its Source members are.
+    // Routes, and the generation whose hook is running: its Source members
+    // are what they read.
     RouteTable routeTable_;
     Routes routes_{*this};
     const Generation* running_ = nullptr;
     int scriptSources_ = 0;
-    std::vector<int> sourceOffsets_;
     bool fadingNow_ = false;
     // block.offline as the audio thread last saw it, for swap()'s prepare.
     std::atomic<bool> offlineNow_{false};

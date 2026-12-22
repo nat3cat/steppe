@@ -70,6 +70,8 @@ struct ProcessSetup {
     // that declares kOfflineMode. It may change while active: block.offline
     // says what holds now.
     bool offline = false;
+
+    bool operator==(const ProcessSetup&) const = default;
 };
 
 // Host transport at the start of the current Block, when the host sent one.

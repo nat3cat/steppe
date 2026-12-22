@@ -161,6 +161,7 @@ std::shared_ptr<const Program> Codegen::run() {
     auto program = std::shared_ptr<Program>(new Program());
     program_ = program->d_.get();
     program->about_ = an_.plugin;
+    program->prepareReads_ = an_.plugin.prepareReads;
     const bool ok = generateProgram(program->hooks_);
     tImports = nullptr;
     tMirJump = nullptr;

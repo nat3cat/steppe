@@ -140,6 +140,9 @@ void Plugin::setLatency(int samples) {
 void Plugin::setTail(int samples) {
     if (instance_) instance_->tail = samples < 0 ? -1 : samples;
 }
+void Plugin::restoreShared() {
+    if (instance_ && instance_->shared) instance_->shared->restore(*this);
+}
 void Plugin::trace(const char* name, double value) const { trace(name, value, 0); }
 void Plugin::trace(const char* name, double value, int i) const {
     if (!instance_ || !name) return;

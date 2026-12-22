@@ -544,6 +544,7 @@ void Builtins::addClasses() {
     plugin->methods.back().instrument = true;
     // Every plugin's, in prepare().
     r.method<&S::Plugin::setLatency>(plugin, "void setLatency(int samples)", kInit);
+    r.method<&S::Plugin::restoreShared>(plugin, "void restoreShared()", kInit);
     // And in the audio hooks too: a tail may follow the tempo.
     r.method<&S::Plugin::setTail>(plugin, "void setTail(int samples)", kInit | kAudio);
     // Debugging, for a host that traces the plugin; the audio code's.

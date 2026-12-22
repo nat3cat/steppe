@@ -79,6 +79,7 @@ struct PluginModel : script::detail::Description {
     // rest in declaration order. Both empty: the whole struct.
     std::vector<const FieldDecl*> audioSkipped;
     std::vector<std::string> audioStateMembers;
+    std::vector<bool> prepareReads;  // Code::prepareReads(), by parameter
 };
 
 // The result of semantic analysis.

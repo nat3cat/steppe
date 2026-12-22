@@ -30,6 +30,12 @@ class SharedChannel {
     SharedChannel& operator=(const SharedChannel&) = delete;
 
     size_t bytes() const { return bytes_; }
+    // The members of `self` as they are, bytes() long.
+    std::vector<unsigned char> copy(const void* self) const {
+        std::vector<unsigned char> out(bytes_);
+        gather(self, out.data());
+        return out;
+    }
 
     // Audio thread: the members of `self` (the plugin struct) as they are.
     void publish(const void* self) noexcept {

@@ -85,6 +85,7 @@ class MemberRules {
         for (FunctionDecl* f : sema_.out_.functions)
             if (f->contexts) readFunction(f);
         audioState(plugin_, named_, changed_);
+        prepareReads();
         for (FieldDecl* field : plugin_.decl->fields) checkSharing(field);
     }
 
@@ -129,6 +130,7 @@ class MemberRules {
                     if (fn_->contexts & (kInit | kAudio) && !uses.audio.f)
                         uses.audio = {fn_, e->loc};
                     if (audio_) named_.insert(field);
+                    if (fn_->contexts & kInit) preparing_.insert(field);
                 }
                 return true;
             case ExprKind::Index:
@@ -263,6 +265,17 @@ class MemberRules {
                             field->name + ", x, y, w, h)");
     }
 
+    // The parameters prepare() may read: each in a member it, or a function it
+    // calls, names. A script reaches one no other way.
+    void prepareReads() {
+        plugin_.prepareReads.assign(plugin_.params.size(), false);
+        for (const FieldDecl* field : preparing_)
+            for (std::size_t i = 0; field->qt.type && i < plugin_.params.size(); ++i) {
+                const int at = plugin_.params[i].offset - field->offset;
+                if (at >= 0 && at < field->qt.type->size) plugin_.prepareReads[i] = true;
+            }
+    }
+
     void checkSharing(const FieldDecl* field) {
         const auto it = uses_.find(field);
         const Type* t = field->qt.type;
@@ -292,6 +305,7 @@ class MemberRules {
     std::set<const FunctionDecl*> drawing_;
     std::map<const FieldDecl*, Uses> uses_;
     std::set<const FieldDecl*> named_, changed_;  // by audio code
+    std::set<const FieldDecl*> preparing_;        // named by prepare()'s
     // The function being read, and the sides it runs on.
     const FunctionDecl* fn_ = nullptr;
     bool ui_ = false, audio_ = false;
