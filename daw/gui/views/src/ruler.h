@@ -105,6 +105,13 @@ class Ruler : public ui::Node {
     void chordField(double beat, ui::Point at);
 
   private:
+    void paintLoop(ui::Canvas& c);
+    void paintPunch(ui::Canvas& c, const ui::Rect& row);
+    void paintBars(ui::Canvas& c, const ui::Rect& row);
+    void paintTime(ui::Canvas& c, const ui::Rect& row);
+    void paintTempo(ui::Canvas& c, const ui::Rect& row);
+    void paintRegions(ui::Canvas& c, const ui::Rect& row);
+    void paintMarkers(ui::Canvas& c, const ui::Rect& row);
     enum class Drag {
         None,
         LoopNew,

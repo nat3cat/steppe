@@ -162,6 +162,7 @@ class Lanes : public ui::Node {
     mutable std::map<std::size_t, std::vector<CompSeam>> seams_;
     void drawFades(const ui::Rect& r, const model::Item& item, std::uint32_t rgba,
                    std::uint32_t shade);
+    class EnvelopePainter;
     void drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r);
 
     peaks::PeakService& peaks_;

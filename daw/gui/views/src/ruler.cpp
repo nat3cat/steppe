@@ -104,10 +104,7 @@ bool Ruler::onKey(const ui::KeyEvent& e) {
 void Ruler::paint(ui::Canvas& c) {
     stats = {};
     const ui::Theme& t = c.theme();
-    const model::Session& s = view_.session();
-    const time::TimeMap& tm = *s.timeMap;
-    const double pps = view_.viewport().pixelsPerSecond;
-    const float x0 = bounds().x, x1 = bounds().right();
+    const float x0 = bounds().x;
     const RulerRows& rows = view_.rulerRows();
     const ui::Rect beatRow{x0, bounds().y, bounds().w, rows.beat};
     const ui::Rect timeRow{x0, bounds().y + rows.beat, bounds().w, rows.time};
@@ -127,48 +124,72 @@ void Ruler::paint(ui::Canvas& c) {
     c.save();
     c.clip(bounds());
 
-    const ui::Color ink = t.color("ink");
-    const ui::Color quiet = t.color("ink-quiet");
-    const ui::Color faint = t.color("ink-faint");
-    const double t0 = view_.timeAt(x0), t1 = view_.timeAt(x1);
+    paintLoop(c);
+    paintPunch(c, timeRow);
+    paintBars(c, beatRow);
+    paintTime(c, timeRow);
+    paintTempo(c, tempoRow);
+    paintKeys(c, tempoRow);
+    paintKeyGhost(c, tempoRow);
+    paintRegions(c, regionRow);
+    if (rows.chord > 0) paintChords(c, chordRow);
+    paintMarkers(c, markRow);
+    c.restore();
+}
 
-    // The loop range shades the whole ruler, with a bar along the top.
-    const bool loopDrag = isLoop(drag_);
-    const bool loopGhost = loopDrag && !punch_ && moved_;
-    const double loopStart = loopGhost ? tm.secondsAt(draftStart_) : view_.loopStart();
-    const double loopEnd = loopGhost ? tm.secondsAt(draftEnd_) : view_.loopEnd();
-    if (loopEnd > loopStart) {
-        const float lx0 = std::max(x0, view_.xAt(loopStart));
-        const float lx1 = std::min(x1, view_.xAt(loopEnd));
-        if (lx1 > lx0) {
-            c.fillRect({lx0, bounds().y, lx1 - lx0, bounds().h},
+// The loop range shades the whole ruler, with a bar along the top.
+void Ruler::paintLoop(ui::Canvas& c) {
+    const ui::Theme& t = c.theme();
+    const time::TimeMap& tm = *view_.session().timeMap;
+    const float x0 = bounds().x, x1 = bounds().right();
+    const bool ghost = isLoop(drag_) && !punch_ && moved_;
+    const double start = ghost ? tm.secondsAt(draftStart_) : view_.loopStart();
+    const double end = ghost ? tm.secondsAt(draftEnd_) : view_.loopEnd();
+    if (end > start) {
+        const float left = std::max(x0, view_.xAt(start));
+        const float right = std::min(x1, view_.xAt(end));
+        if (right > left) {
+            c.fillRect({left, bounds().y, right - left, bounds().h},
                        t.color("accent").withAlpha(view_.loopEnabled() ? 0.12f : 0.06f));
-            c.fillRect({lx0, bounds().y, lx1 - lx0, 3}, t.color("accent"));
+            c.fillRect({left, bounds().y, right - left, 3}, t.color("accent"));
         }
     }
+}
 
-    // The punch range: a record-coloured band in the time row, with a bar
-    // along its foot (drag in the time row to set it).
-    const bool punchDrag = loopDrag && punch_;
-    const double punchStart = punchDrag && moved_ ? tm.secondsAt(draftStart_) : view_.punchStart();
-    const double punchEnd = punchDrag && moved_ ? tm.secondsAt(draftEnd_) : view_.punchEnd();
-    if (punchEnd > punchStart) {
-        const float px0 = std::max(x0, view_.xAt(punchStart));
-        const float px1 = std::min(x1, view_.xAt(punchEnd));
-        if (px1 > px0) {
+// The punch range: a record-coloured band in the time row, with a bar
+// along its foot (drag in the time row to set it).
+void Ruler::paintPunch(ui::Canvas& c, const ui::Rect& row) {
+    const ui::Theme& t = c.theme();
+    const time::TimeMap& tm = *view_.session().timeMap;
+    const float x0 = bounds().x, x1 = bounds().right();
+    const bool ghost = isLoop(drag_) && punch_ && moved_;
+    const double start = ghost ? tm.secondsAt(draftStart_) : view_.punchStart();
+    const double end = ghost ? tm.secondsAt(draftEnd_) : view_.punchEnd();
+    if (end > start) {
+        const float left = std::max(x0, view_.xAt(start));
+        const float right = std::min(x1, view_.xAt(end));
+        if (right > left) {
             const ui::Color rec = t.color("armed");
-            c.fillRect({px0, timeRow.y, px1 - px0, timeRow.h - 1},
+            c.fillRect({left, row.y, right - left, row.h - 1},
                        rec.withAlpha(view_.punchEnabled() ? 0.22f : 0.08f));
-            c.fillRect({px0, timeRow.bottom() - 3, px1 - px0, 2},
+            c.fillRect({left, row.bottom() - 3, right - left, 2},
                        rec.withAlpha(view_.punchEnabled() ? 1.0f : 0.45f));
         }
     }
+}
 
-    // Bars and beats. Bar and beat labels share one row, so they share one
-    // "last label" tracker: a label is placed only when the previous one's
-    // width plus the gap has passed (never two labels touching).
+// Bars and beats. Bar and beat labels share one row, so they share one
+// "last label" tracker: a label is placed only when the previous one's
+// width plus the gap has passed (never two labels touching).
+void Ruler::paintBars(ui::Canvas& c, const ui::Rect& row) {
+    const ui::Theme& t = c.theme();
+    const time::TimeMap& tm = *view_.session().timeMap;
+    const float x0 = bounds().x, x1 = bounds().right();
+    const ui::Color ink = t.color("ink"), quiet = t.color("ink-quiet"),
+                    faint = t.color("ink-faint");
     const float captionSize = t.type("caption");
-    const double pxPerBeat = 60.0 / tm.bpmAt(tm.beatAt(t0)) * pps;
+    const double pxPerBeat =
+        60.0 / tm.bpmAt(tm.beatAt(view_.timeAt(x0))) * view_.viewport().pixelsPerSecond;
     const bool beatLabels = pxPerBeat >= static_cast<double>(kMinBeatLabelPx);
     const bool digital = t.design() == ui::Design::Ion;
     const auto numberFont = digital ? ui::Font::MonoBold : ui::Font::UiBold;
@@ -190,7 +211,7 @@ void Ruler::paint(ui::Canvas& c) {
         const bool bar = tick.beat == 1 && !tick.sub;
         const bool phrase = bar && (tick.bar - 1) % 4 == 0;
         const float height = tick.sub ? 4 : bar ? 10 : 6;
-        c.fillRect({x, beatRow.bottom() - height, 1, height},
+        c.fillRect({x, row.bottom() - height, 1, height},
                    phrase ? ink
                    : bar  ? quiet
                           : faint.withAlpha(tick.sub ? 0.5f : 0.76f));
@@ -205,7 +226,7 @@ void Ruler::paint(ui::Canvas& c) {
         const float size = bar ? numberSize : captionSize;
         const auto w = c.textWidth(label, font, size);
         if (x - lastLabelX < lastLabelW + kLabelGap) continue;
-        c.text({x + 5, beatRow.y, w + 2, beatRow.h - 4}, label, font, size, bar ? ink : quiet);
+        c.text({x + 5, row.y, w + 2, row.h - 4}, label, font, size, bar ? ink : quiet);
         if (lastLabelX > -1e8f) {
             const auto gap = x - lastLabelX;
             stats.minBarLabelGap = std::min(stats.minBarLabelGap, gap);
@@ -216,22 +237,28 @@ void Ruler::paint(ui::Canvas& c) {
         lastLabelX = x;
         lastLabelW = w;
     }
+}
 
-    // Time. The step coarsens as the zoom goes out and the format follows
-    // it (m:ss from 1 s up, m:ss.s below), so no two labels can touch.
+// Time. The step coarsens as the zoom goes out and the format follows
+// it (m:ss from 1 s up, m:ss.s below), so no two labels can touch.
+void Ruler::paintTime(ui::Canvas& c, const ui::Rect& row) {
+    const ui::Theme& t = c.theme();
+    const float x0 = bounds().x, x1 = bounds().right();
     const float timeSize = t.type("micro");
-    const double step = timeStepFor(c, pps, timeSize);
+    const double step = timeStepFor(c, view_.viewport().pixelsPerSecond, timeSize);
     const int decimals = step >= 1.0 ? 0 : 1;
+    const double last = view_.timeAt(x1);
+    const ui::Color quiet = t.color("ink-quiet");
     float lastTimeX = -1e9f, lastTimeW = 0;
-    for (double ts = std::floor(t0 / step) * step; ts <= t1; ts += step) {
+    for (double ts = std::floor(view_.timeAt(x0) / step) * step; ts <= last; ts += step) {
         const float x = view_.xAt(ts);
         if (x < x0 - 1) continue;
         if (x > x1) break;
         const std::string label = formatTime(ts, decimals);
         const float w = c.textWidth(label, ui::Font::Mono, timeSize);
         if (lastTimeX > -1e8f && x - lastTimeX < lastTimeW + kLabelGap) continue;
-        c.fillRect({x, timeRow.bottom() - 5, 1, 5}, quiet);
-        c.text({x + 5, timeRow.y, w + 4, timeRow.h}, label, ui::Font::Mono, timeSize, quiet,
+        c.fillRect({x, row.bottom() - 5, 1, 5}, quiet);
+        c.text({x + 5, row.y, w + 4, row.h}, label, ui::Font::Mono, timeSize, quiet,
                ui::kLeft | ui::kMiddle);
         ++stats.timeLabels;
         if (lastTimeX > -1e8f) {
@@ -242,17 +269,22 @@ void Ruler::paint(ui::Canvas& c) {
         lastTimeX = x;
         lastTimeW = w;
     }
+}
 
-    // Tempo points and meter changes as flags; one being dragged is drawn
-    // in the focus colour where it would land.
+// Tempo points and meter changes as flags; one being dragged is drawn
+// in the focus colour where it would land.
+void Ruler::paintTempo(ui::Canvas& c, const ui::Rect& row) {
+    const ui::Theme& t = c.theme();
+    const time::TimeMap& tm = *view_.session().timeMap;
+    const float x0 = bounds().x, x1 = bounds().right();
     const bool tempoGhost = drag_ == Drag::Tempo && moved_;
     for (const time::TempoPoint& p : tm.tempo()) {
         const bool ghost = tempoGhost && p.beat == originalStart_;
         const float x = view_.xAt(tm.secondsAt(ghost ? draftStart_ : p.beat));
         if (x < x0 - 1 || x > x1) continue;
         const ui::Color col = t.color(ghost ? "focus" : "buss");
-        c.fillRect({std::round(x), tempoRow.y + 1, 2, tempoRow.h / 2 - 1}, col);
-        c.text({x + 5, tempoRow.y, 54, tempoRow.h / 2}, formatBpm(p.bpm), ui::Font::MonoBold,
+        c.fillRect({std::round(x), row.y + 1, 2, row.h / 2 - 1}, col);
+        c.text({x + 5, row.y, 54, row.h / 2}, formatBpm(p.bpm), ui::Font::MonoBold,
                t.type("caption"), col);
     }
     const bool meterGhost = drag_ == Drag::Meter && moved_;
@@ -262,16 +294,19 @@ void Ruler::paint(ui::Canvas& c) {
             ghost ? meterRest().beatOfBar(static_cast<int>(draftStart_)) : tm.beatOfBar(m.bar);
         const float x = view_.xAt(tm.secondsAt(beat));
         if (x < x0 - 1 || x > x1) continue;
-        const float y = tempoRow.y + tempoRow.h / 2.0f;
+        const float y = row.y + row.h / 2.0f;
         const ui::Color col = t.color(ghost ? "focus" : "master");
-        c.fillRect({std::round(x), y, 2, tempoRow.h / 2 - 1}, col);
-        c.text({x + 5, y, 54, tempoRow.h / 2.0f}, meterText(m), ui::Font::Mono, t.type("caption"),
-               col, ui::kLeft | ui::kMiddle);
+        c.fillRect({std::round(x), y, 2, row.h / 2 - 1}, col);
+        c.text({x + 5, y, 54, row.h / 2.0f}, meterText(m), ui::Font::Mono, t.type("caption"), col,
+               ui::kLeft | ui::kMiddle);
     }
-    paintKeys(c, tempoRow);
-    paintKeyGhost(c, tempoRow);
+}
 
-    // Regions on their own row, markers below it.
+void Ruler::paintRegions(ui::Canvas& c, const ui::Rect& row) {
+    const ui::Theme& t = c.theme();
+    const model::Session& s = view_.session();
+    const time::TimeMap& tm = *view_.session().timeMap;
+    const float x0 = bounds().x, x1 = bounds().right();
     for (const auto& e : s.regions) {
         const model::Region& rg = *e.value;
         const bool ghost = isRegion(drag_) && moved_ && id_ == e.id;
@@ -281,7 +316,7 @@ void Ruler::paint(ui::Canvas& c) {
         if (rx1 <= rx0) continue;
         const auto col = parseColor(rg.color, t.color("accent"));
         const auto strip = t.color("panel").toward(col, ghost ? 0.24f : 0.45f);
-        const ui::Rect band{rx0, regionRow.y, rx1 - rx0, regionRow.h};
+        const ui::Rect band{rx0, row.y, rx1 - rx0, row.h};
         c.fillRound(band, 2, strip);
         c.fillRect({rx0, band.y, std::min(3.f, band.w), band.h}, col);
         c.fillRect({rx0, band.bottom() - 1, band.w, 1}, col);
@@ -289,7 +324,13 @@ void Ruler::paint(ui::Canvas& c) {
             c.text({rx0 + 7, band.y, band.w - 10, band.h}, rg.name, ui::Font::UiBold,
                    t.type("caption"), t.on(strip));
     }
-    if (rows.chord > 0) paintChords(c, chordRow);
+}
+
+void Ruler::paintMarkers(ui::Canvas& c, const ui::Rect& row) {
+    const ui::Theme& t = c.theme();
+    const model::Session& s = view_.session();
+    const time::TimeMap& tm = *view_.session().timeMap;
+    const float x0 = bounds().x, x1 = bounds().right();
     for (const auto& e : s.markers) {
         const model::Marker& mk = *e.value;
         const bool ghost = drag_ == Drag::Marker && moved_ && id_ == e.id;
@@ -297,13 +338,12 @@ void Ruler::paint(ui::Canvas& c) {
         if (x < x0 - 1 || x > x1) continue;
         const ui::Color col =
             parseColor(mk.color, t.color("accent")).withAlpha(ghost ? 0.6f : 1.0f);
-        const float y = markRow.y + 3;
-        c.fillRect({std::round(x), y, 1, markRow.h - 3}, col);
+        const float y = row.y + 3;
+        c.fillRect({std::round(x), y, 1, row.h - 3}, col);
         c.fillPath({{x, y}, {x + 9, y}, {x + 6, y + 3}, {x + 9, y + 6}, {x, y + 6}}, col);
-        c.text({x + 12, markRow.y, 105, markRow.h}, mk.name, ui::Font::UiBold, t.type("caption"),
-               quiet);
+        c.text({x + 12, row.y, 105, row.h}, mk.name, ui::Font::UiBold, t.type("caption"),
+               t.color("ink-quiet"));
     }
-    c.restore();
 }
 
 void Ruler::paintKeys(ui::Canvas& c, const ui::Rect& tempoRow) {

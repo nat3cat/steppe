@@ -451,190 +451,232 @@ void Lanes::paint(ui::Canvas& c) {
     c.restore();
 }
 
-// An automation lane: the envelope's curve sampled every few pixels (so the
-// segment shapes show as the engine plays them) and its points.
-void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
-    const ui::Theme& t = c.theme();
-    const model::Session& s = layout_.session();
-    c.fillRect(r, t.color("ground").withAlpha(0.28f));
-    c.fillRect({r.x, r.bottom() - 1, r.w, 1}, t.color("rule").withAlpha(0.4f));
-    const TrackRow& lane = layout_.rows()[row];
-    const model::Envelope* env = lane.env ? s.envelopes.find(*lane.env) : nullptr;
-    const auto scale = env           ? layout_.scaleOf(*env)
-                       : lane.target ? layout_.scaleOf(*lane.target)
-                                     : std::nullopt;
-    if (!scale) return;
-    // Modulation (ADR-0096): the band its routes can add around the base,
-    // faint signal-cv under the curve, as a modulated control's span.
-    const auto band = lane.target ? modulationBand(s, *lane.target, *scale, layout_.unipolarSource)
-                                  : std::nullopt;
-    const ui::Rect area = envArea(r);
-    const float bx0 = std::max(area.x, bounds().x), bx1 = std::min(area.right(), bounds().right());
-    // The written curve in its track's colour, as the track's items and notes
-    // are (its strip type's when it has none), a group's lanes in the group's;
-    // the modulation band and live value keep signal-cv.
-    ui::Color trackInk = trackColor(t, s.tracks.find(lane.track), lane.type);
-    if (const model::TrackGroup* g = s.groups.find(lane.track))
-        if (const auto own = t.trackColor(g->color)) trackInk = *own;
-    // An item's take effect plays only over the item, while its take is the
-    // active one (session-model): elsewhere the lane is washed with ground
-    // as a held track's items are (0.45 of the ink shows); edits there work
-    // as anywhere. The title, drawn after, stays clear.
-    auto dimSilent = [&] {
-        const model::EnvTarget* target = env ? &env->target : lane.target ? &*lane.target : nullptr;
-        if (!target || target->object.kind != model::Kind::Fx) return;
-        const auto owner = layout_.takeFxOwner(target->object);
-        if (!owner) return;
-        const model::Item* item = s.items.find(owner->first);
-        float x0 = r.x, x1 = r.x;  // played nowhere: all of it
-        if (item && item->activeTake == owner->second) {
-            const model::ItemSpan span = model::itemSpan(s, *item);
-            x0 = xAt(span.startSec);
-            x1 = xAt(span.endSec);
-        }
-        const ui::Color wash = t.color("ground").withAlpha(0.55f);
-        auto dim = [&](float from, float to) {
-            from = std::max(from, std::max(r.x, bounds().x));
-            to = std::min(to, std::min(r.right(), bounds().right()));
-            if (to - from < 0.5f) return;
-            const ui::Rect d{from, r.y, to - from, r.h - 1};
-            c.fillRect(d, wash);
-            dimmedLaneSpans_.push_back(d);
-        };
-        dim(r.x, x0);
-        dim(x1, r.right());
-    };
-    auto drawBand = [&](const std::function<double(float)>& baseAt) {
-        if (!band) return;
-        const ui::Color cv = t.color("signal-cv").withAlpha(0.35f);
-        auto y = [&](double value) {
-            return area.bottom() -
-                   static_cast<float>(std::clamp(scale->toNorm(value), 0.0, 1.0)) * area.h;
-        };
-        for (float x = bx0; x < bx1; x += 3) {
-            const double base = baseAt(x);
-            // In the CLAP domain for a plug-in parameter (ADR-0096), so a
-            // log cutoff's band follows its curve.
-            const float top = y(modulatedValue(*scale, base, band->high)),
-                        bottom = y(modulatedValue(*scale, base, band->low));
-            c.fillRect({x, top, std::min(3.0f, bx1 - x), std::max(1.0f, bottom - top)}, cv);
-        }
-        // The live value (telemetry) at the playhead: bright, from the
-        // base to a dot, as on a modulated control.
-        const auto live = liveOffset(s, *lane.target, layout_.liveOffsets);
-        const float px = xAt(livePlayhead);
-        if (!live || px < bx0 || px >= bx1) return;
-        const double base = baseAt(px);
-        const float from = y(base), to = y(modulatedValue(*scale, base, *live));
-        const ui::Color bright = t.color("signal-cv");
-        c.fillRect({px - 1, std::min(from, to), 2, std::max(1.0f, std::abs(to - from))}, bright);
-        c.fillRect({px - 2.5f, to - 2.5f, 5, 5}, bright);
-    };
-    if (!env) {
-        // A modulated parameter without automation: its value, and the band.
-        const double base = lane.target ? targetValue(s, *lane.target, *scale) : 0.0;
-        drawBand([base](float) { return base; });
-        const float y = area.bottom() - static_cast<float>(scale->toNorm(base)) * area.h;
-        c.fillRect({bx0, y, std::max(0.0f, bx1 - bx0), 1}, trackInk);
-        dimSilent();
-        model::Envelope probe;  // named as an envelope on the target would be
-        if (lane.target) probe.target = *lane.target;
-        c.text({r.x + 6, r.y, 200, 14}, envTitle(probe, s, &*scale), ui::Font::Ui,
-               t.type("caption"), t.color("ink-quiet"));
-        return;
+// Paints one automation lane: its modulation band, its automation items, the
+// curve as it plays and its points.
+class Lanes::EnvelopePainter {
+  public:
+    EnvelopePainter(Lanes& lanes, ui::Canvas& c, const TrackRow& lane, const ui::Rect& row)
+        : lanes_(lanes), c_(c), t_(c.theme()), s_(lanes.layout_.session()), lane_(lane), row_(row) {
+        env_ = lane.env ? s_.envelopes.find(*lane.env) : nullptr;
+        scale_ = env_          ? lanes_.layout_.scaleOf(*env_)
+                 : lane.target ? lanes_.layout_.scaleOf(*lane.target)
+                               : std::nullopt;
+        // The written curve in its track's colour, as the track's items and
+        // notes are (its strip type's when it has none), a group's lanes in
+        // the group's; the modulation band and live value keep signal-cv.
+        ink_ = trackColor(t_, s_.tracks.find(lane.track), lane.type);
+        if (const model::TrackGroup* g = s_.groups.find(lane.track))
+            if (const auto own = t_.trackColor(g->color)) ink_ = *own;
+        if (env_) ink_ = ink_.withAlpha(env_->active ? 1.0f : 0.35f);
     }
-    const model::Id envId = *lane.env;
-    const double fallback = targetValue(s, env->target, *scale);
-    const ui::Rect a = envArea(r);
-    auto yOf = [&](double value) {
-        return a.bottom() - static_cast<float>(scale->toNorm(value)) * a.h;
-    };
-    const ui::Color ink = trackInk.withAlpha(env->active ? 1.0f : 0.35f);
+    void paint() {
+        if (!scale_) return;
+        if (env_)
+            paintEnvelope();
+        else
+            paintValue();
+    }
+
+  private:
+    float yOf(double value) const {
+        return area_.bottom() - static_cast<float>(scale_->toNorm(value)) * area_.h;
+    }
+    float xOfBeat(double beat) const { return lanes_.xAt(s_.timeMap->secondsAt(beat)); }
+    double beatOfX(float x) const { return s_.timeMap->beatAt(std::max(0.0, lanes_.timeAt(x))); }
+    void paintTitle(const std::string& title, float room) {
+        c_.text({row_.x + 6, row_.y, room, 14}, title, ui::Font::Ui, t_.type("caption"),
+                t_.color("ink-quiet"));
+    }
+    void paintValue();
+    void paintEnvelope();
+    void paintBand(const std::function<double(float)>& baseAt);
+    float paintItems();
+    void paintCurve(const EnvelopeCurve& played, double fallback);
+    void paintPoints();
+    void dimSilent();
+
+    Lanes& lanes_;
+    ui::Canvas& c_;
+    const ui::Theme& t_;
+    const model::Session& s_;
+    const TrackRow& lane_;
+    const ui::Rect row_, area_ = envArea(row_);
+    // The part of the lane in view.
+    const float x0_ = std::max(area_.x, lanes_.bounds().x),
+                x1_ = std::min(area_.right(), lanes_.bounds().right());
+    const model::Envelope* env_ = nullptr;
+    std::optional<EnvScale> scale_;
+    ui::Color ink_;
+};
+
+// A modulated parameter without automation: its value, and the band.
+void Lanes::EnvelopePainter::paintValue() {
+    const double base = lane_.target ? targetValue(s_, *lane_.target, *scale_) : 0.0;
+    paintBand([base](float) { return base; });
+    c_.fillRect({x0_, yOf(base), std::max(0.0f, x1_ - x0_), 1}, ink_);
+    dimSilent();
+    model::Envelope probe;  // named as an envelope on the target would be
+    if (lane_.target) probe.target = *lane_.target;
+    paintTitle(envTitle(probe, s_, &*scale_), 200);
+}
+
+void Lanes::EnvelopePainter::paintEnvelope() {
     // The unity / centre line for orientation.
-    c.fillRect({a.x, yOf(scale->reference()), a.w, 1}, t.color("rule").withAlpha(0.35f));
-    // Automation items replace the envelope where they sit: their boxes under
-    // the curve, a header band (name or pool), a tick at each loop pass.
-    const double visibleFrom = s.timeMap->beatAt(std::max(0.0, timeAt(bounds().x)));
-    const double visibleTo = s.timeMap->beatAt(std::max(0.0, timeAt(bounds().right())));
-    const EnvelopeCurve played(s, envId, *scale);
-    drawBand([&](float x) {
-        return played.valueAt(s.timeMap->beatAt(std::max(0.0, timeAt(x))), fallback);
-    });
+    c_.fillRect({area_.x, yOf(scale_->reference()), area_.w, 1}, t_.color("rule").withAlpha(0.35f));
+    const double fallback = targetValue(s_, env_->target, *scale_);
+    const EnvelopeCurve played(s_, *lane_.env, *scale_);
+    paintBand([&](float x) { return played.valueAt(beatOfX(x), fallback); });
+    const float titleRoom = paintItems();
+    paintCurve(played, fallback);
+    paintPoints();
+    dimSilent();
+    if (titleRoom > 0)
+        paintTitle(envTitle(*env_, s_, &*scale_) + (env_->active ? "" : " (off)"), titleRoom);
+}
+
+// Modulation (ADR-0096): the band its routes can add around the base, faint
+// signal-cv under the curve, as a modulated control's span.
+void Lanes::EnvelopePainter::paintBand(const std::function<double(float)>& baseAt) {
+    const auto band =
+        lane_.target ? modulationBand(s_, *lane_.target, *scale_, lanes_.layout_.unipolarSource)
+                     : std::nullopt;
+    if (!band) return;
+    const ui::Color bright = t_.color("signal-cv"), faint = bright.withAlpha(0.35f);
+    // In the CLAP domain for a plug-in parameter, so a log cutoff's band
+    // follows its curve.
+    const auto y = [&](double value) {
+        return area_.bottom() -
+               static_cast<float>(std::clamp(scale_->toNorm(value), 0.0, 1.0)) * area_.h;
+    };
+    for (float x = x0_; x < x1_; x += 3) {
+        const double base = baseAt(x);
+        const float top = y(modulatedValue(*scale_, base, band->high)),
+                    bottom = y(modulatedValue(*scale_, base, band->low));
+        c_.fillRect({x, top, std::min(3.0f, x1_ - x), std::max(1.0f, bottom - top)}, faint);
+    }
+    // The live value (telemetry) at the playhead: bright, from the base to a
+    // dot, as on a modulated control.
+    const auto live = liveOffset(s_, *lane_.target, lanes_.layout_.liveOffsets);
+    const float px = lanes_.xAt(lanes_.livePlayhead);
+    if (!live || px < x0_ || px >= x1_) return;
+    const double base = baseAt(px);
+    const float from = y(base), to = y(modulatedValue(*scale_, base, *live));
+    c_.fillRect({px - 1, std::min(from, to), 2, std::max(1.0f, std::abs(to - from))}, bright);
+    c_.fillRect({px - 2.5f, to - 2.5f, 5, 5}, bright);
+}
+
+// Automation items replace the envelope where they sit: their boxes under the
+// curve, a header band (name or pool), a tick at each loop pass. Returns the
+// room they leave the lane's title.
+float Lanes::EnvelopePainter::paintItems() {
+    const ui::Rect& view = lanes_.bounds();
+    const double from = beatOfX(view.x), to = beatOfX(view.right());
     float titleRoom = 200;
-    std::vector<std::pair<double, double>> covered;
-    for (const auto& e : s.autoItems) {
+    for (const auto& e : s_.autoItems) {
         const model::AutomationItem& ai = *e.value;
-        if (ai.envelope != envId) continue;
-        covered.emplace_back(ai.position, ai.position + ai.length);
-        const float ix0 = xAt(s.timeMap->secondsAt(ai.position)),
-                    ix1 = xAt(s.timeMap->secondsAt(ai.position + ai.length));
-        if (ix1 < bounds().x || ix0 > bounds().right()) continue;
-        const ui::Rect box{ix0, r.y + 1, std::max(2.0f, ix1 - ix0), r.h - 2};
-        c.fillRect(box, ink.withAlpha(0.10f));
-        c.strokeRect(box, ink.withAlpha(0.5f));
-        c.fillRect({box.x, box.y, box.w, kAutoHeader}, ink.withAlpha(0.28f));
+        if (ai.envelope != *lane_.env) continue;
+        const float left = xOfBeat(ai.position), right = xOfBeat(ai.position + ai.length);
+        if (right < view.x || left > view.right()) continue;
+        const ui::Rect box{left, row_.y + 1, std::max(2.0f, right - left), row_.h - 2};
+        c_.fillRect(box, ink_.withAlpha(0.10f));
+        c_.strokeRect(box, ink_.withAlpha(0.5f));
+        c_.fillRect({box.x, box.y, box.w, kAutoHeader}, ink_.withAlpha(0.28f));
         std::string label = ai.name.empty() ? "item" : ai.name;
         if (ai.music) label = "</>  " + label;
         if (ai.pool > 0) label += "  pool " + std::to_string(ai.pool);
         // Keep the item's header readable after scrolling into a long curve.
         // The strip already names the lane if the item takes the whole row.
-        const float left = std::max(box.x, bounds().x);
-        titleRoom = std::min(titleRoom, left - r.x - 10);
-        const float w = box.right() - left - 6;
-        if (w > 0)
-            c.text({left + 4, box.y - 1, w, kAutoHeader}, label, ui::Font::Ui, t.type("caption"),
-                   t.color("ink"));
+        const float shown = std::max(box.x, view.x), room = box.right() - shown - 6;
+        titleRoom = std::min(titleRoom, shown - row_.x - 10);
+        if (room > 0)
+            c_.text({shown + 4, box.y - 1, room, kAutoHeader}, label, ui::Font::Ui,
+                    t_.type("caption"), t_.color("ink"));
         std::size_t glyphs = 0;
-        for (const double base : model::visibleLoopPasses(ai.position, ai.length, ai.sourceLength,
-                                                          ai.loop, visibleFrom, visibleTo)) {
-            if (ai.loop && base > ai.position) {
-                const float x = xAt(s.timeMap->secondsAt(base));
-                c.fillRect({x, box.y + kAutoHeader, 1, box.h - kAutoHeader}, ink.withAlpha(0.4f));
-            }
+        for (const double base :
+             model::visibleLoopPasses(ai.position, ai.length, ai.sourceLength, ai.loop, from, to)) {
+            if (ai.loop && base > ai.position)
+                c_.fillRect({xOfBeat(base), box.y + kAutoHeader, 1, box.h - kAutoHeader},
+                            ink_.withAlpha(0.4f));
             for (const auto& point : ai.points) {
                 if (++glyphs > 8192) break;
                 const double at = base + point.pos;
-                if (point.pos > ai.sourceLength || at >= ai.position + ai.length ||
-                    at < visibleFrom || at > visibleTo)
+                if (point.pos > ai.sourceLength || at >= ai.position + ai.length || at < from ||
+                    at > to)
                     continue;
-                const float x = xAt(s.timeMap->secondsAt(at));
-                c.strokeRect({x - 3, yOf(autoItemValue(ai, point.value)) - 3, 6, 6}, ink);
+                c_.strokeRect({xOfBeat(at) - 3, yOf(autoItemValue(ai, point.value)) - 3, 6, 6},
+                              ink_);
             }
             if (glyphs > 8192) break;
         }
     }
-    const float x0 = std::max(a.x, bounds().x), x1 = std::min(a.right(), bounds().right());
-    // Use one connected path. Independent strokes leave seams on sharp
-    // changes of direction and cost a draw call for every sample.
+    return titleRoom;
+}
+
+// One connected path: independent strokes leave seams on sharp changes of
+// direction and cost a draw call for every sample.
+void Lanes::EnvelopePainter::paintCurve(const EnvelopeCurve& played, double fallback) {
     std::vector<ui::Point> curve;
-    curve.reserve(static_cast<std::size_t>(std::max(0.f, x1 - x0) / 3) + 4);
-    for (float x = x0; x <= x1 + 3; x += 3) {
-        const float px = std::min(x, x1);
-        const double beat = s.timeMap->beatAt(std::max(0.0, timeAt(px)));
-        curve.push_back({px, yOf(played.valueAt(beat, fallback))});
-        if (px >= x1) break;
+    curve.reserve(static_cast<std::size_t>(std::max(0.f, x1_ - x0_) / 3) + 4);
+    for (float x = x0_; x <= x1_ + 3; x += 3) {
+        const float px = std::min(x, x1_);
+        curve.push_back({px, yOf(played.valueAt(beatOfX(px), fallback))});
+        if (px >= x1_) break;
     }
-    if (curve.size() > 1) {
-        curve.push_back({x1, r.bottom() - 1});
-        curve.push_back({x0, r.bottom() - 1});
-        c.fillPath(curve, ink.withAlpha(env->active ? 0.11f : 0.04f));
-        curve.resize(curve.size() - 2);
-        c.strokePath(curve, ink, 1.6f, false);
+    if (curve.size() < 2) return;
+    curve.push_back({x1_, row_.bottom() - 1});
+    curve.push_back({x0_, row_.bottom() - 1});
+    c_.fillPath(curve, ink_.withAlpha(env_->active ? 0.11f : 0.04f));
+    curve.resize(curve.size() - 2);
+    c_.strokePath(curve, ink_, 1.6f, false);
+}
+
+// The envelope's own points; those under an automation item are not what plays.
+void Lanes::EnvelopePainter::paintPoints() {
+    const auto covered = [&](double pos) {
+        return std::ranges::any_of(s_.autoItems, [&](const auto& e) {
+            return e.value->envelope == *lane_.env && pos > e.value->position &&
+                   pos < e.value->position + e.value->length;
+        });
+    };
+    for (const model::EnvPoint& point : env_->points) {
+        const float x = xOfBeat(point.pos);
+        if (x < x0_ - 4 || x > x1_ + 4 || covered(point.pos)) continue;
+        drawEnvPoint(c_, {x, yOf(point.value)}, ink_);
     }
-    for (const model::EnvPoint& pt : env->points) {
-        const float x = xAt(s.timeMap->secondsAt(pt.pos));
-        if (x < x0 - 4 || x > x1 + 4) continue;
-        if (std::any_of(covered.begin(), covered.end(), [&](const auto& span) {
-                return pt.pos > span.first && pt.pos < span.second;
-            }))
-            continue;  // under an item: not what plays
-        drawEnvPoint(c, {x, yOf(pt.value)}, ink);
+}
+
+// An item's take effect plays only over the item, while its take is the active
+// one (session-model): elsewhere the lane is washed with ground as a held
+// track's items are (0.45 of the ink shows); edits there work as anywhere. The
+// title, drawn after, stays clear.
+void Lanes::EnvelopePainter::dimSilent() {
+    const model::EnvTarget* target = env_ ? &env_->target : lane_.target ? &*lane_.target : nullptr;
+    if (!target || target->object.kind != model::Kind::Fx) return;
+    const auto owner = lanes_.layout_.takeFxOwner(target->object);
+    if (!owner) return;
+    const model::Item* item = s_.items.find(owner->first);
+    float x0 = row_.x, x1 = row_.x;  // played nowhere: all of it
+    if (item && item->activeTake == owner->second) {
+        const model::ItemSpan span = model::itemSpan(s_, *item);
+        x0 = lanes_.xAt(span.startSec);
+        x1 = lanes_.xAt(span.endSec);
     }
-    dimSilent();
-    if (titleRoom > 0)
-        c.text({r.x + 6, r.y, titleRoom, 14},
-               envTitle(*env, s, &*scale) + (env->active ? "" : " (off)"), ui::Font::Ui,
-               t.type("caption"), t.color("ink-quiet"));
+    const auto dim = [&](float from, float to) {
+        from = std::max(from, std::max(row_.x, lanes_.bounds().x));
+        to = std::min(to, std::min(row_.right(), lanes_.bounds().right()));
+        if (to - from < 0.5f) return;
+        const ui::Rect d{from, row_.y, to - from, row_.h - 1};
+        c_.fillRect(d, t_.color("ground").withAlpha(0.55f));
+        lanes_.dimmedLaneSpans_.push_back(d);
+    };
+    dim(row_.x, x0);
+    dim(x1, row_.right());
+}
+
+void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
+    c.fillRect(r, c.theme().color("ground").withAlpha(0.28f));
+    c.fillRect({r.x, r.bottom() - 1, r.w, 1}, c.theme().color("rule").withAlpha(0.4f));
+    EnvelopePainter(*this, c, layout_.rows()[row], r).paint();
 }
 
 bool Lanes::showsTakeLanes(const ui::Rect& item, std::size_t takes) {

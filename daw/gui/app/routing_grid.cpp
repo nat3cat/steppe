@@ -67,13 +67,23 @@ std::optional<std::size_t> RoutingGrid::columnAt(float px) const {
 void RoutingGrid::paint(ui::Canvas& c) {
     const ui::Theme& t = c.theme();
     const ui::Rect b = bounds();
-    c.fillRect(b, t.color("panel"));
-    const float gx = b.x + kLabelW - scrollX_, gy = b.y + kHeaderH - scrollY_;
     const ui::Rect cells{b.x + kLabelW, b.y + kHeaderH, b.w - kLabelW, b.h - kHeaderH};
-    const auto signal = t.color(m_.midi() ? "midi-send" : "accent");
+    c.fillRect(b, t.color("panel"));
     c.fillRect(cells, t.color("ground"));
     c.fillRect({b.x, b.y, kLabelW, kHeaderH}, t.color("deck"));
-    // The frozen corner labels the axes and doubles as the key.
+    paintCorner(c);
+    paintColumns(c, cells);
+    paintRows(c, cells);
+    paintCells(c, cells);
+    c.fillRect({cells.x - 1, b.y, 1, b.h}, t.color("rule"));
+    c.fillRect({b.x, cells.y - 1, b.w, 1}, t.color("rule"));
+}
+
+// The frozen corner labels the axes and doubles as the key.
+void RoutingGrid::paintCorner(ui::Canvas& c) {
+    const ui::Theme& t = c.theme();
+    const ui::Rect b = bounds();
+    const auto signal = t.color(m_.midi() ? "midi-send" : "accent");
     const auto x0 = b.x + 16, y0 = b.y + 13;
     ui::drawIcon(c, ui::Icon::Next, {x0, y0, 15, 18}, signal, 14);
     c.text({x0 + 21, y0, 160, 18}, std::to_string(m_.destinations.size()) + " destinations",
@@ -92,16 +102,24 @@ void RoutingGrid::paint(ui::Canvas& c) {
         c.line({x0 + 81, y0 + 79}, {x0 + 93, y0 + 67}, t.color("ink-quiet"));
     c.text({x0 + 101, y0 + 62, 76, 22}, parents ? "Parent" : "Unavailable", ui::Font::Ui,
            t.type("caption"), t.color("ink-quiet"));
-    auto typeColor = [&](const std::string& type, const std::string& id) {
-        if (type == "channel" || type == "master" || type == "buss")
-            if (auto colour = hooks_.tint(t, id)) return *colour;
-        // A rack's Out and Note Out rows are teal (ADR-0075, gui.md §4.6).
-        return t.color(type == "note_out" || type == "rack_out" ? "track-teal"
-                       : type == "master"                       ? "master"
-                       : type == "buss"                         ? "buss"
-                                                                : "channel");
-    };
-    // Column headers: rotated names.
+}
+
+ui::Color RoutingGrid::typeColor(const ui::Theme& t, const std::string& type,
+                                 const std::string& id) const {
+    if (type == "channel" || type == "master" || type == "buss")
+        if (auto colour = hooks_.tint(t, id)) return *colour;
+    // A rack's Out and Note Out rows are teal (ADR-0075, gui.md §4.6).
+    return t.color(type == "note_out" || type == "rack_out" ? "track-teal"
+                   : type == "master"                       ? "master"
+                   : type == "buss"                         ? "buss"
+                                                            : "channel");
+}
+
+// Column headers: rotated names.
+void RoutingGrid::paintColumns(ui::Canvas& c, const ui::Rect& cells) {
+    const ui::Theme& t = c.theme();
+    const ui::Rect b = bounds();
+    const float gx = cells.x - scrollX_;
     c.save();
     c.clip({cells.x, b.y, cells.w, kHeaderH});
     NVGcontext* vg = c.vg();
@@ -125,7 +143,7 @@ void RoutingGrid::paint(ui::Canvas& c) {
             c.fillRect({x + 4, b.y + kHeaderH - 3 - mark, cellSize_ - 8, mark},
                        d.kind == "key"      ? t.color("agent")
                        : d.kind == "module" ? t.color("track-teal")
-                                            : typeColor(d.type, d.id));
+                                            : typeColor(t, d.type, d.id));
         nvgSave(vg);
         nvgTranslate(vg, x + cellSize_ / 2, b.y + kHeaderH - 13);
         nvgRotate(vg, -std::numbers::pi_v<float> / 2);
@@ -140,7 +158,13 @@ void RoutingGrid::paint(ui::Canvas& c) {
         nvgRestore(vg);
     }
     c.restore();
-    // Row labels: indented by depth, type colour bar.
+}
+
+// Row labels: indented by depth, type colour bar.
+void RoutingGrid::paintRows(ui::Canvas& c, const ui::Rect& cells) {
+    const ui::Theme& t = c.theme();
+    const ui::Rect b = bounds();
+    const float gy = cells.y - scrollY_;
     c.save();
     c.clip({b.x, cells.y, kLabelW, cells.h});
     for (std::size_t row = 0; row < m_.sources.size(); ++row) {
@@ -165,13 +189,17 @@ void RoutingGrid::paint(ui::Canvas& c) {
                    t.color(m_.hardwareAudio() ? "signal-audio" : "midi-send"));
         } else
             c.fillRound({b.x + indent - 6 - mark, y + 5, mark, cellSize_ - 10}, 1,
-                        typeColor(s.type, s.id));
+                        typeColor(t, s.type, s.id));
         c.text({b.x + indent + ((s.type == "midi_input" || s.type == "audio_input") ? 4 : 0), y,
                 kLabelW - indent - 10, cellSize_},
                s.name.empty() ? s.id : s.name, ui::Font::UiBold, t.type("small"), t.color("ink"));
     }
     c.restore();
-    // Cells.
+}
+
+void RoutingGrid::paintCells(ui::Canvas& c, const ui::Rect& cells) {
+    const float gx = cells.x - scrollX_;
+    const float gy = cells.y - scrollY_;
     c.save();
     c.clip(cells);
     // Quiet registration dots outside the active patch bay.
@@ -184,7 +212,7 @@ void RoutingGrid::paint(ui::Canvas& c) {
         for (float x = std::max(startX,
                                 gx + cellSize_ / 2 + std::floor(scrollX_ / cellSize_) * cellSize_);
              x < cells.right(); x += cellSize_)
-            c.fillCircle({x, y}, 1, t.color("grid"));
+            c.fillCircle({x, y}, 1, c.theme().color("grid"));
     }
     for (std::size_t row = 0; row < m_.sources.size(); ++row) {
         const float y = gy + static_cast<float>(row) * cellSize_;
@@ -192,57 +220,58 @@ void RoutingGrid::paint(ui::Canvas& c) {
         for (std::size_t col = 0; col < m_.destinations.size(); ++col) {
             const float x = gx + static_cast<float>(col) * cellSize_;
             if (x + cellSize_ < cells.x || x > cells.right()) continue;
-            const ui::Rect r{x + 1, y + 1, cellSize_ - 2, cellSize_ - 2};
-            const auto sends = m_.sendsAt(row, col);
-            const bool blocked = sends.empty() && !m_.blocked(row, col).empty();
-            const bool hovered = hovered_ && hovered_->row == row && hovered_->col == col;
-            const bool sel = hooks_.selected(row, col);
-            const bool crossed = hovered_ && (hovered_->row == row || hovered_->col == col);
-            const auto tile = t.color(blocked ? "lane" : "key");
-            const auto radius = t.radius("s");
-            c.fillRound(r, radius,
-                        tile.toward(signal, sel       ? 0.24f
-                                            : hovered ? 0.21f
-                                            : crossed ? 0.09f
-                                                      : 0.f));
-            if (blocked)
-                c.line({r.x + 6, r.bottom() - 6}, {r.right() - 6, r.y + 6}, t.color("rule"), 1.2f);
-            else if (hovered && sends.empty())
-                ui::drawIcon(c, ui::Icon::Plus, r, signal, 14);
-            if (!sends.empty()) {
-                const auto dot = r.inset(std::max(4.f, (r.w - 15) / 2));
-                const auto colour = sends.front()->mute
-                                        ? t.color("ink-faint")
-                                        : t.color(m_.midi() ? "midi-send" : "accent");
-                if (m_.hardwareAudio() && sends.front()->mono) {
-                    c.strokeRound(dot, 3, colour);
-                    c.text(dot, "M", ui::Font::UiBold, t.type("caption"), colour,
-                           ui::kCenter | ui::kMiddle);
-                } else if (sends.front()->allInputs) {
-                    c.strokeRound(dot, 3, colour);
-                    c.text(dot, "*", ui::Font::UiBold, t.type("small"), colour,
-                           ui::kCenter | ui::kMiddle);
-                } else
-                    c.fillCircle({dot.x + dot.w / 2, dot.y + dot.h / 2}, dot.w / 2, colour);
-            }
-            if (!sends.empty() && !sends.front()->warning.empty()) {
-                c.strokeRound(r, 3, t.color("track-orange"), 2);
-                c.text(r, "!", ui::Font::UiBold, t.type("small"), t.color("track-orange"),
-                       ui::kCenter | ui::kMiddle);
-            }
-            if (sel) c.strokeRound({r.x + 1, r.y + 1, r.w - 2, r.h - 2}, 3, t.color("focus"), 2);
-            // The implicit parent send: outlined when on, a faint corner mark when off.
-            if (m_.parentAt(row, col)) {
-                if (m_.sources[row].parentSend)
-                    c.strokeRound(r.inset(3), 3, t.color("ink-quiet"), 1.4f);
-                else
-                    c.fillRect({r.x + 2, r.y + 2, 4, 4}, t.color("ink-faint"));
-            }
+            paintCell(c, row, col, {x + 1, y + 1, cellSize_ - 2, cellSize_ - 2});
         }
     }
     c.restore();
-    c.fillRect({cells.x - 1, b.y, 1, b.h}, t.color("rule"));
-    c.fillRect({b.x, cells.y - 1, b.w, 1}, t.color("rule"));
+}
+
+void RoutingGrid::paintCell(ui::Canvas& c, std::size_t row, std::size_t col, const ui::Rect& r) {
+    const ui::Theme& t = c.theme();
+    const auto signal = t.color(m_.midi() ? "midi-send" : "accent");
+    const auto sends = m_.sendsAt(row, col);
+    const bool blocked = sends.empty() && !m_.blocked(row, col).empty();
+    const bool hovered = hovered_ && hovered_->row == row && hovered_->col == col;
+    const bool sel = hooks_.selected(row, col);
+    const bool crossed = hovered_ && (hovered_->row == row || hovered_->col == col);
+    const auto tile = t.color(blocked ? "lane" : "key");
+    const auto radius = t.radius("s");
+    c.fillRound(r, radius,
+                tile.toward(signal, sel       ? 0.24f
+                                    : hovered ? 0.21f
+                                    : crossed ? 0.09f
+                                              : 0.f));
+    if (blocked)
+        c.line({r.x + 6, r.bottom() - 6}, {r.right() - 6, r.y + 6}, t.color("rule"), 1.2f);
+    else if (hovered && sends.empty())
+        ui::drawIcon(c, ui::Icon::Plus, r, signal, 14);
+    if (!sends.empty()) {
+        const auto dot = r.inset(std::max(4.f, (r.w - 15) / 2));
+        const auto colour = sends.front()->mute ? t.color("ink-faint")
+                                                : t.color(m_.midi() ? "midi-send" : "accent");
+        if (m_.hardwareAudio() && sends.front()->mono) {
+            c.strokeRound(dot, 3, colour);
+            c.text(dot, "M", ui::Font::UiBold, t.type("caption"), colour,
+                   ui::kCenter | ui::kMiddle);
+        } else if (sends.front()->allInputs) {
+            c.strokeRound(dot, 3, colour);
+            c.text(dot, "*", ui::Font::UiBold, t.type("small"), colour, ui::kCenter | ui::kMiddle);
+        } else
+            c.fillCircle({dot.x + dot.w / 2, dot.y + dot.h / 2}, dot.w / 2, colour);
+    }
+    if (!sends.empty() && !sends.front()->warning.empty()) {
+        c.strokeRound(r, 3, t.color("track-orange"), 2);
+        c.text(r, "!", ui::Font::UiBold, t.type("small"), t.color("track-orange"),
+               ui::kCenter | ui::kMiddle);
+    }
+    if (sel) c.strokeRound({r.x + 1, r.y + 1, r.w - 2, r.h - 2}, 3, t.color("focus"), 2);
+    // The implicit parent send: outlined when on, a faint corner mark when off.
+    if (m_.parentAt(row, col)) {
+        if (m_.sources[row].parentSend)
+            c.strokeRound(r.inset(3), 3, t.color("ink-quiet"), 1.4f);
+        else
+            c.fillRect({r.x + 2, r.y + 2, 4, 4}, t.color("ink-faint"));
+    }
 }
 
 ui::Cursor RoutingGrid::cursorAt(ui::Point p) const {

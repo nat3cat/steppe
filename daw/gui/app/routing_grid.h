@@ -56,6 +56,12 @@ class RoutingGrid : public ui::Node {
     ui::Point centre(std::size_t row, std::size_t col) const;
 
   private:
+    void paintCorner(ui::Canvas& c);
+    void paintColumns(ui::Canvas& c, const ui::Rect& cells);
+    void paintRows(ui::Canvas& c, const ui::Rect& cells);
+    void paintCells(ui::Canvas& c, const ui::Rect& cells);
+    void paintCell(ui::Canvas& c, std::size_t row, std::size_t col, const ui::Rect& r);
+    ui::Color typeColor(const ui::Theme& t, const std::string& type, const std::string& id) const;
     const MatrixModel& m_;
     GridHooks hooks_;
     std::optional<MatrixModel::At> hovered_;
