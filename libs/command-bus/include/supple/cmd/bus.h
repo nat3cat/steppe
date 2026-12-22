@@ -55,6 +55,11 @@ struct Origin {
     // the same origin with the same non-empty gesture replace the head instead
     // of stacking — one undo step per gesture (session-model §6.2).
     std::string gesture = {};
+
+    // The app's own window, or the part of it `client` names ("midi", "music").
+    static Origin gui(std::string client = "gui", std::string gesture = {}) {
+        return {Type::Ui, std::move(client), {}, std::move(gesture)};
+    }
 };
 using Warning = schema::Warning;
 
