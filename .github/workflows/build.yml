@@ -1,19 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Supple Audio
-# Build and test on demand, never on ordinary branch pushes.
-# Once on the default branch: gh workflow run build.yml --ref <branch> -f platforms=macos
-# Before integration: git tag -a ci/<branch>-<n> -m 'platforms=macos'
-#                    git push origin <branch> refs/tags/ci/<branch>-<n>
-# Omit the annotation (or use platforms=all) to run all three platforms.
-# Delete the remote tag after the run: git push origin :refs/tags/ci/<branch>-<n>
-# An iteration run may narrow itself: -f targets='engine.tests ...' -f tests='^engine'
-# (the tests' executables must be among the targets), and chase an intermittent
-# failure with -f repeat=<n> -f scribble=true. Merges need a run without them.
-# Linux runs the full dev preset; macOS arm64 and Windows clang-cl run all
-# currently portable targets/tests. Port gates are listed in CONTRIBUTING.md.
+# Builds and tests on request, never on an ordinary push: docs/guides/building.md#native-ci.
 name: Build and test
-# A narrowed iteration run says so in its title, so it never reads as a full
-# run in `gh run list` or on the branch page (review round 111, E2).
+# A narrowed run says so in its title, so it never reads as a full run in a list.
 run-name: >-
   ${{ github.event_name == 'push' && format('{0} {1}', github.workflow, github.ref_name)
   || format('{0} ({1}){2}', github.workflow, inputs.platforms,
@@ -30,7 +19,6 @@ on:
         type: choice
         options: [linux, macos, windows, all]
         default: all
-      # Iteration runs only; a run that gates a merge leaves both empty.
       targets:
         description: Build only these targets (space-separated; empty builds everything)
         type: string
@@ -39,27 +27,20 @@ on:
         description: Run only the CTest entries matching this regex (empty runs all)
         type: string
         default: ''
-      # Chasing an intermittent failure: rerun the selected tests until one
-      # fails, with junk in fresh and freed heap memory if asked.
       repeat:
         description: Rerun each selected test until it fails, at most this many times (empty runs once)
         type: string
         default: ''
       scribble:
-        description: Junk-fill heap memory (macOS MallocPreScribble and MallocScribble, Linux MALLOC_PERTURB_)
+        description: Junk-fill heap memory (macOS and Linux)
         type: boolean
         default: false
-      # Reading what passing tests print (a number a test reports with MESSAGE, a timing the
-      # log should show): ctest -V for the run. Narrowed runs only, the full suite's output
-      # is far too long to read; it changes what is logged, not what runs.
       verbose:
-        description: Print passing tests' output too (ctest -V; for a narrowed run, not the full suite)
+        description: Print passing tests' output too (for a narrowed run, not the full suite)
         type: boolean
         default: false
-      # The 10 GB cache store cannot hold every branch run's compiler caches
-      # (CONTRIBUTING.md): main always saves, tags never do, a branch only when asked.
       save_caches:
-        description: Save this run's compiler caches (a candidate's first run; main always saves, tags never)
+        description: Save this run's compiler caches (main always saves, tags never)
         type: boolean
         default: false
   push:
@@ -68,20 +49,18 @@ on:
 permissions:
   contents: read
 
-# Dispatches for different platforms on one branch run side by side; a new
-# one for the same platforms supersedes the old (the jobs' own groups too).
+# Runs for different platforms of one branch go side by side; a new one for the same
+# platforms replaces the old.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.platforms || 'all' }}
   cancel-in-progress: true
 
 env:
   CTEST_OUTPUT_ON_FAILURE: '1'
-  CMAKE_BUILD_PARALLEL_LEVEL: '6'
+  # These turn a skip into a failure: offscreen rendering, the on-screen editor probes
+  # (under Xvfb on Linux) and the comma-decimal locale.
   SUPPLE_REQUIRE_OFFSCREEN: '1'
-  # The on-screen plug-in editor probes (plugins/editor_probes.py) run here,
-  # under Xvfb on Linux; on a developer's desktop they are opt-in.
   SUPPLE_EDITOR_PROBE_TEST: '1'
-  # The script compiler's comma-decimal locale test fails instead of skipping.
   SUPPLE_REQUIRE_COMMA_LOCALE: '1'
 
 jobs:
@@ -97,6 +76,7 @@ jobs:
       - id: plan
         env:
           INPUT_PLATFORMS: ${{ inputs.platforms }}
+          NARROWED: ${{ inputs.targets }}${{ inputs.tests }}
         run: |
           platforms=${INPUT_PLATFORMS:-all}
           branch=$GITHUB_REF_NAME
@@ -109,45 +89,50 @@ jobs:
             if [[ $choice == platforms=* ]]; then platforms=${choice#platforms=}; fi
           fi
           case "$platforms" in linux|macos|windows|all) ;; *) echo "Invalid platforms: $platforms"; exit 1 ;; esac
-          matrix=$(jq -cn --arg choice "$platforms" '{include: [
-            {platform:"linux", runner:"ubuntu-24.04", preset:"dev"},
-            {platform:"macos", runner:"macos-15", preset:"macos"},
-            {platform:"windows", runner:"windows-2022", preset:"windows"}
-          ] | map(select($choice == "all" or .platform == $choice))}')
+          # Linux: two links at a time, because the largest executables take gigabytes each
+          # to link, and line tables only, as the macOS preset has. Windows: debug information
+          # inside the objects, which ccache can store. macOS: two jobs for the runner's memory.
+          matrix=$(jq -cn --arg choice "$platforms" --arg narrowed "$NARROWED" '{include: [
+            {name:"linux", platform:"linux", runner:"ubuntu-24.04", preset:"dev", jobs:6, timeout:120,
+             cache:"clang22", cache_size:"2.5G",
+             flags:"-DCMAKE_JOB_POOLS=link=2 -DCMAKE_JOB_POOL_LINK=link -DCMAKE_CXX_FLAGS_DEBUG=-gline-tables-only -DSUPPLE_CCACHE_PCH=ON"},
+            {name:"fuzz", platform:"linux", runner:"ubuntu-24.04", preset:"fuzz", jobs:6, timeout:60,
+             cache:"clang22-fuzz", cache_size:"500M", flags:""},
+            {name:"macos", platform:"macos", runner:"macos-15", preset:"macos", jobs:2, timeout:150,
+             cache:"appleclang", cache_size:"2.5G", flags:"-DSUPPLE_CCACHE_PCH=ON"},
+            {name:"windows", platform:"windows", runner:"windows-2022", preset:"windows", jobs:6, timeout:150,
+             cache:"clangcl", cache_size:"1G", flags:"-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"}
+          ] | map(select($choice == "all" or .platform == $choice)
+                  | select(.name != "fuzz" or $narrowed == ""))}')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
-    name: ${{ matrix.platform }} (${{ matrix.preset }})
+    name: ${{ matrix.name }} (${{ matrix.preset }})
     runs-on: ${{ matrix.runner }}
-    # Allow for cold builds and the standalone export checks on slow runners.
-    timeout-minutes: ${{ matrix.platform == 'linux' && 120 || 150 }}
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    env:
-      # Whether this run saves its compiler caches: main always, a branch when
-      # dispatched with save_caches, a tag never (a tag's caches are readable by
-      # no other ref). The dependency cache keeps its own rule.
-      SAVE_COMPILER_CACHE: ${{ (github.ref == 'refs/heads/main' || (github.ref_type == 'branch' && inputs.save_caches)) && 'true' || 'false' }}
-    # Different ci/<branch>-<n> tags still cancel superseded platform builds.
+    # Different ci/<branch>-<n> tags still cancel superseded builds.
     concurrency:
-      group: build-${{ needs.plan.outputs.branch }}-${{ matrix.platform }}
+      group: build-${{ needs.plan.outputs.branch }}-${{ matrix.name }}
       cancel-in-progress: true
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      PRESET: ${{ matrix.preset }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Cache dependencies
-        id: cache
+      - name: Restore dependencies
+        id: dependencies
         uses: actions/cache/restore@v4
         with:
           path: .deps
           key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/scripts/*', 'tools/validator/build.sh', 'vcpkg.json') }}
-
-      # System packages below belong to disposable runners, never the workstation.
       - name: Linux tools and libraries
         if: matrix.platform == 'linux'
         run: |
@@ -160,14 +145,11 @@ jobs:
           sudo bash "$RUNNER_TEMP/llvm.sh" 22
           echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
           .github/scripts/sdl3.sh
-          echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/.deps/install" >> "$GITHUB_ENV"
-          # Match local dev coverage, including the optional external validator.
-          export XDG_CACHE_HOME="$GITHUB_WORKSPACE/.deps/cache"
-          validator=$(tools/validator/build.sh)
-          echo "CLAP_VALIDATOR_BIN=$validator" >> "$GITHUB_ENV"
-
-      # AppleClang/system libc++; shared MIT fast_float supplies float parsing.
-      # SDK zlib, arm64, macOS 14.4. No bundled C++ runtime is required.
+          {
+            echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/.deps/install"
+            echo "LIBGL_ALWAYS_SOFTWARE=1"
+            echo "TMPDIR=/tmp"
+          } >> "$GITHUB_ENV"
       - name: macOS tools and libraries
         if: matrix.platform == 'macos'
         run: |
@@ -176,380 +158,129 @@ jobs:
           # Link backups belong to the previous runner, unlike bottle downloads.
           rm -rf "$HOMEBREW_CACHE/Backup"
           brew install ninja sdl3 ccache
-          test "$(uname -m)" = arm64
           xcrun clang --version
-          # The pinned clap-validator, as on Linux (the runner has cargo).
-          export XDG_CACHE_HOME="$GITHUB_WORKSPACE/.deps/cache"
-          validator=$(tools/validator/build.sh)
-          echo "CLAP_VALIDATOR_BIN=$validator" >> "$GITHUB_ENV"
-
-      # Ninja/clang-cl still need the Windows SDK and link.exe environment.
+      # Ninja and clang-cl need the Windows SDK and link.exe environment.
       - uses: ilammy/msvc-dev-cmd@v1
         if: matrix.platform == 'windows'
-      # Real-time scanning sees every process start and every file the build writes. The runner
-      # is disposable, so its workspace and temp folders are excluded; the state is printed before
-      # and after, to read what the runner had (round: test-time study, section 12). A refusal
-      # (tamper protection, no rights) leaves the run unchanged.
-      # Printed, not changed: on the Windows image real-time protection was already off and C:\
-      # and D:\ already excluded in every run measured (45516882921, 45542564419), so no
-      # exclusion is added; a change of image shows up on this line.
-      - name: Windows Defender state
-        if: matrix.platform == 'windows'
-        continue-on-error: true
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $s = Get-MpComputerStatus
-          "Defender: RealTimeProtection=$($s.RealTimeProtectionEnabled) BehaviorMonitor=$($s.BehaviorMonitorEnabled) IoavProtection=$($s.IoavProtectionEnabled)"
-      - name: Windows dependencies (vcpkg binary cache)
+      - name: Windows dependencies
         if: matrix.platform == 'windows'
         run: |
           mkdir -p .deps/vcpkg-binaries
           echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
           echo "VCPKG_BINARY_SOURCES=clear;files,$(cygpath -m "$GITHUB_WORKSPACE/.deps/vcpkg-binaries"),readwrite" >> "$GITHUB_ENV"
           clang-cl --version
-          # The pinned clap-validator, as on Linux (the runner has cargo).
+          # Without ccache the build is slower, not broken; the install can stall.
+          /usr/bin/timeout 300 choco install ccache -y --no-progress --limit-output || true
+      - name: The pinned CLAP validator
+        run: |
           export XDG_CACHE_HOME="$GITHUB_WORKSPACE/.deps/cache"
           validator=$(tools/validator/build.sh)
           echo "CLAP_VALIDATOR_BIN=$validator" >> "$GITHUB_ENV"
-
-      # ccache for clang-cl, from Chocolatey (preinstalled on the runner image). A failed
-      # or stalled install (continue-on-error covers a failure, the timeout a hang) leaves
-      # the build uncached, not broken: Configure checks that ccache runs.
-      - name: Windows ccache
-        if: matrix.platform == 'windows'
-        continue-on-error: true
-        timeout-minutes: 5
-        run: |
-          choco install ccache -y --no-progress --limit-output
-          ccache --version
-      - name: Restore Windows compiler cache
-        if: matrix.platform == 'windows'
-        id: windows-compiler-cache
-        uses: actions/cache/restore@v4
+      # Saved before the build, so that a failed build keeps them.
+      - name: Save dependencies
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
-          path: .compiler-cache
-          key: clangcl-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: clangcl-${{ runner.arch }}-
-      # Shared core libraries are compiled in several isolated plugin builds.
-      - name: Restore Linux compiler cache
-        if: matrix.platform == 'linux'
+          path: .deps
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
+      - name: Restore compiler cache
         id: compiler-cache
         uses: actions/cache/restore@v4
         with:
           path: .compiler-cache
-          key: clang22-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: clang22-${{ runner.arch }}-
-      - name: Restore macOS compiler cache
-        if: matrix.platform == 'macos'
-        id: macos-compiler-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: .compiler-cache
-          key: appleclang-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: appleclang-${{ runner.arch }}-
+          key: ${{ matrix.cache }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: ${{ matrix.cache }}-${{ runner.arch }}-
       - name: Configure
         run: |
-          if [[ '${{ matrix.platform }}' == linux ]]; then
-            echo "CCACHE_DIR=$GITHUB_WORKSPACE/.compiler-cache" >> "$GITHUB_ENV"
-            echo "CCACHE_NOHASHDIR=true" >> "$GITHUB_ENV"
-            # Export tests configure fresh child projects; CMake reads these
-            # defaults even when the exported project's command has no flags.
-            echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
-            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
-            # 500M was full (the saved cache was 483 to 544 MB) and a restored cache
-            # saved almost no build time; 1.5G was 91% full with a 71% hit rate
-            # (run 47495298133).
-            echo "CCACHE_MAXSIZE=2.5G" >> "$GITHUB_ENV"
-            # At most two links at a time (compiles stay at the build's own width): the
-            # last dozen executables are about 600 MB each with debug info, and six
-            # GNU ld links at once are the likely cause of the runner lost mid-build
-            # (runs 45285459726, 45314588844). The nested plugin projects do not read
-            # these and build with one job already.
-            # Line tables only, as the macOS preset has it: the outputs are much
-            # smaller (links, disk, and the ccache limit), assertions and unoptimized code
-            # stay on and backtraces keep file and line. CI only; the dev preset is unchanged,
-            # and the isolated plugin projects keep their own Debug flags.
-            cmake --preset dev -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-              -DCMAKE_JOB_POOLS=link=2 -DCMAKE_JOB_POOL_LINK=link \
-              -DCMAKE_CXX_FLAGS_DEBUG=-gline-tables-only -DSUPPLE_CCACHE_PCH=ON
-          elif [[ '${{ matrix.platform }}' == macos ]]; then
-            echo "CCACHE_DIR=$GITHUB_WORKSPACE/.compiler-cache" >> "$GITHUB_ENV"
-            echo "CCACHE_NOHASHDIR=true" >> "$GITHUB_ENV"
-            # Export tests configure fresh child projects; CMake reads these
-            # defaults even when the exported project's command has no flags.
-            echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
-            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
-            # 1G was full with a 66% hit rate (run 47495298133).
-            echo "CCACHE_MAXSIZE=2.5G" >> "$GITHUB_ENV"
-            cmake --preset macos -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-              -DSUPPLE_CCACHE_PCH=ON
-          elif [[ '${{ matrix.platform }}' == windows ]] && ccache --version > /dev/null 2>&1; then
-            echo "CCACHE_DIR=$(cygpath -m "$GITHUB_WORKSPACE/.compiler-cache")" >> "$GITHUB_ENV"
-            echo "CCACHE_NOHASHDIR=true" >> "$GITHUB_ENV"
-            echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
-            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
-            echo "CCACHE_MAXSIZE=1G" >> "$GITHUB_ENV"
-            # The log names the options ccache rejects (run 45438146452: 796 of 2190 compiles,
-            # all /clang: options, the project's own warning and codegen flags); the stats
-            # step summarises it.
-            echo "CCACHE_LOGFILE=$(cygpath -m "$RUNNER_TEMP")/ccache.log" >> "$GITHUB_ENV"
-            # The sources built with the project's /clang: flags stay uncached on purpose:
-            # ccache 4.14.1+ refuses them as unsafe to cache (CONTRIBUTING.md).
-            # ccache cannot cache an object whose debug information goes to a PDB at
-            # compile time (/Zi); /Z7 embeds it, and clang-cl treats /Zi as /Z7 already, so
-            # the objects are the same. CI only: the windows preset is unchanged.
-            cmake --preset windows -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-              -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+          launcher=()
+          if ccache --version > /dev/null 2>&1; then
+            cache="$GITHUB_WORKSPACE/.compiler-cache"
+            if [[ $PLATFORM == windows ]]; then cache=$(cygpath -m "$cache"); fi
+            {
+              echo "CCACHE_DIR=$cache"
+              echo "CCACHE_NOHASHDIR=true"
+              echo "CCACHE_MAXSIZE=${{ matrix.cache_size }}"
+              # The source-export tests configure projects of their own, which read these.
+              echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+              echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+            } >> "$GITHUB_ENV"
+            CCACHE_DIR=$cache ccache --zero-stats
+            launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
           else
-            echo "::warning title=No ccache::ccache is missing or does not run; this Windows build is uncached"
-            cmake --preset ${{ matrix.preset }}
+            echo "::warning title=No ccache::ccache is missing or does not run; this build is uncached"
           fi
-      # Preserve expensive dependencies even when the compiler/test stage fails.
-      - name: Save dependencies
-        if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: .deps
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-      # Memory and disk around the Linux build and tests, printed into the job
-      # log. A run whose runner is lost keeps none of this: the two lost runs'
-      # logs were gone entirely. The readings help when the runner survives to
-      # the next logging step, and a green run shows its peak. They only report,
-      # so none of them may fail a run (continue-on-error).
-      - name: Linux memory and disk before Build
-        if: matrix.platform == 'linux'
-        continue-on-error: true
-        run: |
-          free -m
-          df -h / "$GITHUB_WORKSPACE"
-          nproc
-          du -sh .deps .compiler-cache 2>/dev/null || true
-          # A sampler for the Build step: available memory and free root disk every
-          # 15 s, started detached here, stopped and summarised after Build. The
-          # summary shows the peak of a green run, and of a Build that fails with
-          # the runner still alive; a lost runner prints nothing.
-          cat > "$RUNNER_TEMP/memsampler.sh" <<'SAMPLER'
-          #!/bin/bash
-          # usage: memsampler.sh <log> <pidfile>: "HH:MM:SS MemAvailable_MB RootAvail_MB" every 15 s
-          echo $$ > "$2"
-          while :; do
-            printf '%s %s %s\n' "$(date +%H:%M:%S)" \
-              "$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)" \
-              "$(df --output=avail -m / | tail -n 1 | tr -d ' ')" >> "$1"
-            sleep 15
-          done
-          SAMPLER
-          : > "$RUNNER_TEMP/memavail.log"
-          nohup setsid bash "$RUNNER_TEMP/memsampler.sh" "$RUNNER_TEMP/memavail.log" "$RUNNER_TEMP/memsampler.pid" > /dev/null 2>&1 &
-      # CPU use every 15 s through Build and the tests: "HH:MM:SS cpu% availableMB". It shows how much of
-      # the step the CPU idles in (sleeping or waiting tests, a serial tail); ctest reports no CPU time.
-      # Started detached here, summarised after Build and after the tests, stopped by its pid.
-      - name: Windows CPU sampler
-        if: matrix.platform == 'windows'
-        continue-on-error: true
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $script = Join-Path $env:RUNNER_TEMP 'cpusampler.ps1'
-          $log = Join-Path $env:RUNNER_TEMP 'cpu.log'
-          $pidfile = Join-Path $env:RUNNER_TEMP 'cpusampler.pid'
-          Set-Content -Encoding ascii -Path $log -Value $null
-          @'
-          param($log, $pidfile)
-          $PID | Out-File -Encoding ascii $pidfile
-          while ($true) {
-            # Reset each time round: a Get-Counter that throws leaves the assignment undone, and
-            # the last loop's value would be written again as this one's.
-            $c = $null
-            $m = $null
-            $c = (Get-Counter '\Processor(_Total)\% Processor Time' -ErrorAction SilentlyContinue).CounterSamples[0].CookedValue
-            $m = (Get-Counter '\Memory\Available MBytes' -ErrorAction SilentlyContinue).CounterSamples[0].CookedValue
-            # F0, not N0: N0 writes 12,345 and awk would read 12. A counter that returns nothing
-            # writes NA, so the other column never shifts into its place (memory read as CPU %).
-            $cs = if ($null -ne $c) { '{0:F0}' -f $c } else { 'NA' }
-            $ms = if ($null -ne $m) { '{0:F0}' -f $m } else { 'NA' }
-            "$(Get-Date -Format 'HH:mm:ss') $cs $ms" | Out-File -Append -Encoding ascii $log
-            Start-Sleep -Seconds 15
-          }
-          '@ | Set-Content -Encoding ascii -Path $script
-          Start-Process -FilePath pwsh -ArgumentList '-NoProfile', '-File', $script, $log, $pidfile -WindowStyle Hidden
-      # ccache keeps its counters in the cache directory, so a restored cache
-      # carries the last run's: zero them to read this run's hit rate.
-      - name: Compiler cache statistics reset
-        continue-on-error: true
-        run: ccache --zero-stats
+          cmake --preset "$PRESET" "${launcher[@]}" ${{ matrix.flags }}
       - name: Build
-        # Align the environment and explicit CLI limit for predictable
-        # compiler concurrency on every runner.
         env:
-          CMAKE_BUILD_PARALLEL_LEVEL: ${{ matrix.platform == 'macos' && '2' || '6' }}
-          SUPPLE_CI_TARGETS: ${{ inputs.targets }}
-          SUPPLE_CI_TESTS: ${{ inputs.tests }}
-          SUPPLE_CI_REPEAT: ${{ inputs.repeat }}
-          SUPPLE_CI_SCRIBBLE: ${{ inputs.scribble }}
+          TARGETS: ${{ inputs.targets }}
+          NARROWED: ${{ (inputs.targets != '' || inputs.tests != '' || inputs.repeat != '' || inputs.scribble) && 'true' || '' }}
         run: |
-          if [[ -n "$SUPPLE_CI_TARGETS$SUPPLE_CI_TESTS$SUPPLE_CI_REPEAT" || "$SUPPLE_CI_SCRIBBLE" == true ]]; then
-            narrowed="targets '$SUPPLE_CI_TARGETS', tests '$SUPPLE_CI_TESTS', repeat '$SUPPLE_CI_REPEAT', scribble ${SUPPLE_CI_SCRIBBLE:-false}"
-            narrowed="${narrowed//[$'\r\n%']/ }"
-            echo "::warning title=Iteration run::not a merge gate: $narrowed"
-            printf '**Iteration run, not a merge gate:** %s\n' "$narrowed" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n $NARROWED ]]; then
+            echo "::warning title=Iteration run::not a merge gate"
+            echo '**Iteration run, not a merge gate**' >> "$GITHUB_STEP_SUMMARY"
           fi
-          build_log="$RUNNER_TEMP/native-build.log"
-          target_args=()
-          for target in $SUPPLE_CI_TARGETS; do target_args+=(--target "$target"); done
-          if cmake --build --preset ${{ matrix.preset }} "${target_args[@]}" --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" -- -k 0 2>&1 | tee "$build_log"; then
-            :
-          elif [[ '${{ matrix.platform }}' == windows ]] && tr -d '\000' < "$build_log" | grep -F 'The process cannot access the file because it is being used by another process.' > /dev/null; then
-            # Temporary scanner/file locks can race manifest embedding. Ninja
-            # has finished the other targets; retry only its unfinished work.
-            sleep 1
-            cmake --build --preset ${{ matrix.preset }} "${target_args[@]}" --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" -- -k 0
-          else
-            exit 1
+          build=(cmake --build --preset "$PRESET" --parallel ${{ matrix.jobs }})
+          for target in $TARGETS; do build+=(--target "$target"); done
+          log="$RUNNER_TEMP/native-build.log"
+          if ! "${build[@]}" -- -k 0 2>&1 | tee "$log"; then
+            # A scanner can hold a file while Windows embeds its manifest. Ninja finished
+            # the other targets, so build the rest once more.
+            if [[ $PLATFORM == windows ]] && tr -d '\000' < "$log" | grep -F 'being used by another process.'; then
+              "${build[@]}" -- -k 0
+            else
+              exit 1
+            fi
           fi
-      - name: Linux memory and disk after Build
-        if: always() && matrix.platform == 'linux'
-        continue-on-error: true
-        run: |
-          if [[ -f "$RUNNER_TEMP/memsampler.pid" ]]; then
-            kill "$(cat "$RUNNER_TEMP/memsampler.pid")" 2>/dev/null || true
-          fi
-          free -m
-          df -h / "$GITHUB_WORKSPACE"
-          du -sh build/${{ matrix.preset }} .deps .compiler-cache 2>/dev/null || true
-          if [[ -s "$RUNNER_TEMP/memavail.log" ]]; then
-            echo "Build step samples (time, MemAvailable MB, root free MB): $(wc -l < "$RUNNER_TEMP/memavail.log")"
-            echo "lowest MemAvailable:"; sort -k2,2n "$RUNNER_TEMP/memavail.log" | sed -n 1p
-            echo "lowest root free:"; sort -k3,3n "$RUNNER_TEMP/memavail.log" | sed -n 1p
-            echo "last ten:"; tail -n 10 "$RUNNER_TEMP/memavail.log"
-          fi
-      - name: Compiler cache statistics after Build
+      - name: Compiler cache statistics
         if: always()
         continue-on-error: true
-        run: |
-          ccache --show-stats --verbose
-          ccache --show-config | grep -E '^\(.*\) (cache_dir|max_size) ' || true
-          if [[ -n "${CCACHE_LOGFILE:-}" && -f "$CCACHE_LOGFILE" ]]; then
-            echo "ccache log: $(wc -l < "$CCACHE_LOGFILE") lines; rejected compiles by reason:"
-            grep -i 'unsupported' "$CCACHE_LOGFILE" | sed -E 's/^\[[^]]*\] *//' | sort | uniq -c | sort -rn | sed -n 1,20p || true
-          fi
-      - name: Windows CPU use after Build
-        if: always() && matrix.platform == 'windows'
-        continue-on-error: true
-        run: |
-          log="$RUNNER_TEMP/cpu.log"
-          wc -l < "$log" > "$RUNNER_TEMP/cpu-build-lines"
-          echo "Build: samples, mean CPU busy, samples under 50% busy, mean available MB"
-          awk '{ sub(/\r$/, "") } NF >= 3 { if ($2 != "NA") { n++; s += $2; if ($2 < 50) low++ } if ($3 != "NA") { k++; m += $3 } } END { if (n) printf "%d samples, mean %.0f%%, %d under 50%% (%.0f%%), ", n, s / n, low, 100 * low / n; else printf "no CPU samples, "; if (k) printf "%.0f MB available\n", m / k; else print "no memory samples" }' "$log"
-      - name: Test Linux (software OpenGL under Xvfb)
-        if: matrix.platform == 'linux'
-        env:
-          LIBGL_ALWAYS_SOFTWARE: '1'
-          TMPDIR: /tmp
-          SUPPLE_PICTURE_OUTPUT_DIR: ${{ github.workspace }}/build/${{ matrix.preset }}/pictures
-          SUPPLE_CI_TESTS: ${{ inputs.tests }}
-          SUPPLE_CI_REPEAT: ${{ inputs.repeat }}
-          SUPPLE_CI_SCRIBBLE: ${{ inputs.scribble }}
-          SUPPLE_CI_VERBOSE: ${{ inputs.verbose }}
-        run: |
-          if [[ "$SUPPLE_CI_SCRIBBLE" == true ]]; then export MALLOC_PERTURB_=165; fi
-          verbose=()
-          if [[ "$SUPPLE_CI_VERBOSE" == true ]]; then verbose=(-V); fi
-          xvfb-run -a -s '-screen 0 1920x1080x24' ctest --preset dev ${verbose[@]+"${verbose[@]}"} ${SUPPLE_CI_TESTS:+-R "$SUPPLE_CI_TESTS"} ${SUPPLE_CI_REPEAT:+--repeat "until-fail:$SUPPLE_CI_REPEAT"}
-      # The runner's desktop is 1024x768, smaller than the stock editors and
-      # the 1320x840 the probes resize them to; win32-embedding can only see
-      # what is on screen.
-      - name: Windows display resolution
+        run: ccache --show-stats --verbose
+      - name: Windows display and software OpenGL
         if: matrix.platform == 'windows'
-        continue-on-error: true
-        shell: pwsh
-        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: Windows software OpenGL for GUI tests
-        if: matrix.platform == 'windows'
-        run: bash .github/scripts/gui-mesa-windows.sh
-      - name: Test portable targets
-        if: matrix.platform != 'linux'
+        run: |
+          # The runner's 1024x768 desktop is smaller than the editors the probes look at.
+          pwsh -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force' || true
+          bash .github/scripts/gui-mesa-windows.sh
+      - name: Test
         env:
           SUPPLE_PICTURE_OUTPUT_DIR: ${{ github.workspace }}/build/${{ matrix.preset }}/pictures
-          SUPPLE_CI_TESTS: ${{ inputs.tests }}
-          SUPPLE_CI_REPEAT: ${{ inputs.repeat }}
-          SUPPLE_CI_SCRIBBLE: ${{ inputs.scribble }}
-          SUPPLE_CI_VERBOSE: ${{ inputs.verbose }}
-        # The macOS runner has three cores: six tests at once there pushed the
-        # instruments' reset, state and validator checks past their timeouts.
-        # libmalloc reads MallocScribble when it is set at all, even empty, so
-        # it is exported only when asked. Windows has no counterpart here.
+          TESTS: ${{ inputs.tests }}
+          REPEAT: ${{ inputs.repeat }}
+          SCRIBBLE: ${{ inputs.scribble }}
+          VERBOSE: ${{ inputs.verbose }}
         run: |
-          if [[ "$SUPPLE_CI_SCRIBBLE" == true && '${{ matrix.platform }}' == macos ]]; then
-            export MallocPreScribble=1 MallocScribble=1
-          fi
-          verbose=()
-          if [[ "$SUPPLE_CI_VERBOSE" == true ]]; then verbose=(-V); fi
-          ctest --preset ${{ matrix.preset }} ${{ matrix.platform == 'macos' && '--parallel 3' || '' }} ${verbose[@]+"${verbose[@]}"} ${SUPPLE_CI_TESTS:+-R "$SUPPLE_CI_TESTS"} ${SUPPLE_CI_REPEAT:+--repeat "until-fail:$SUPPLE_CI_REPEAT"}
-      - name: Windows CPU use after tests
-        if: always() && matrix.platform == 'windows'
-        continue-on-error: true
-        shell: bash
-        run: |
-          log="$RUNNER_TEMP/cpu.log"
-          if [[ -f "$RUNNER_TEMP/cpusampler.pid" ]]; then
-            taskkill //PID "$(tr -d '\r\n ' < "$RUNNER_TEMP/cpusampler.pid")" //F > /dev/null 2>&1 || true
-          fi
-          from=$(( $(cat "$RUNNER_TEMP/cpu-build-lines" 2> /dev/null || echo 0) + 1 ))
-          echo "Tests: samples, mean CPU busy, samples under 50% busy, mean available MB"
-          tail -n +"$from" "$log" | awk '{ sub(/\r$/, "") } NF >= 3 { if ($2 != "NA") { n++; s += $2; if ($2 < 50) low++ } if ($3 != "NA") { k++; m += $3 } } END { if (n) printf "%d samples, mean %.0f%%, %d under 50%% (%.0f%%), ", n, s / n, low, 100 * low / n; else printf "no CPU samples, "; if (k) printf "%.0f MB available\n", m / k; else print "no memory samples" }'
-          echo "busy % over the test step, one value per 15 s:"
-          tail -n +"$from" "$log" | awk '{ sub(/\r$/, "") } NF >= 2 { printf "%s ", $2 } END { print "" }'
-      - name: Linux memory and disk after tests
-        if: always() && matrix.platform == 'linux'
-        continue-on-error: true
-        run: |
-          free -m
-          df -h / "$GITHUB_WORKSPACE"
-      # The compiler caches are saved whatever Build and the tests did (always()),
-      # so a seed run on main (CONTRIBUTING.md) saves even when its test entry
-      # fails; only an exact hit on the commit's own key, or a run that is not
-      # to save (SAVE_COMPILER_CACHE above), skips the save. The
-      # dependency cache is saved earlier and only after its steps passed, so a
-      # failed install never leaves a half-filled .deps under the exact key.
-      - name: Save Linux compiler cache
-        if: always() && env.SAVE_COMPILER_CACHE == 'true' && matrix.platform == 'linux' && steps.compiler-cache.outputs.cache-hit != 'true'
+          run=(ctest --preset "$PRESET")
+          if [[ -n $TESTS ]]; then run+=(-R "$TESTS"); fi
+          if [[ -n $REPEAT ]]; then run+=(--repeat "until-fail:$REPEAT"); fi
+          if [[ $VERBOSE == true ]]; then run+=(-V); fi
+          case $PLATFORM in
+            linux)
+              run=(xvfb-run -a -s '-screen 0 1920x1080x24' "${run[@]}")
+              if [[ $SCRIBBLE == true ]]; then export MALLOC_PERTURB_=165; fi ;;
+            macos)
+              # Three cores: more tests at once push the slow checks past their timeouts.
+              run+=(--parallel 3)
+              # libmalloc reads these when they are set at all, even empty.
+              if [[ $SCRIBBLE == true ]]; then export MallocPreScribble=1 MallocScribble=1; fi ;;
+          esac
+          "${run[@]}"
+      # Saved whatever the tests said, so that a seed run on main always seeds.
+      - name: Save compiler cache
+        if: >-
+          always() && steps.compiler-cache.outputs.cache-primary-key != ''
+          && steps.compiler-cache.outputs.cache-hit != 'true'
+          && (github.ref == 'refs/heads/main' || (github.ref_type == 'branch' && inputs.save_caches))
         uses: actions/cache/save@v4
         with:
           path: .compiler-cache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
-      - name: Save Windows compiler cache
-        if: always() && env.SAVE_COMPILER_CACHE == 'true' && matrix.platform == 'windows' && steps.windows-compiler-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: .compiler-cache
-          key: ${{ steps.windows-compiler-cache.outputs.cache-primary-key }}
-      - name: Save macOS compiler cache
-        if: always() && env.SAVE_COMPILER_CACHE == 'true' && matrix.platform == 'macos' && steps.macos-compiler-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: .compiler-cache
-          key: ${{ steps.macos-compiler-cache.outputs.cache-primary-key }}
-      - name: Test logs
+      - name: Test logs and pictures
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-logs-${{ matrix.platform }}
-          path: build/${{ matrix.preset }}/Testing/Temporary/
-          if-no-files-found: ignore
-      - name: GUI smoke images
-        if: always() && matrix.platform != 'linux'
-        uses: actions/upload-artifact@v4
-        with:
-          name: gui-smoke-${{ matrix.platform }}
-          path: build/${{ matrix.preset }}/daw/gui/*.png
-          if-no-files-found: ignore
-
-      - name: DSP editor pictures
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: dsp-pictures-${{ matrix.platform }}
-          path: build/${{ matrix.preset }}/pictures/*.png
+          name: results-${{ matrix.name }}
+          path: |
+            build/${{ matrix.preset }}/Testing/Temporary/
+            build/${{ matrix.preset }}/daw/gui/*.png
+            build/${{ matrix.preset }}/pictures/*.png
           if-no-files-found: ignore
