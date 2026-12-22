@@ -8,10 +8,8 @@
 
 namespace supple::gui {
 
-Gui::Gui(EditorHost& host, const char* className, bool standalone, EditorFactory make)
-    : make_(make ? std::move(make) : EditorFactory(product::createEditor)),
-      editor_(make_(host)),
-      window_(*editor_, className, standalone) {}
+Gui::Gui(EditorHost& host, const char* className, EditorFactory make)
+    : make_(std::move(make)), editor_(make_(host)), window_(*editor_, className) {}
 
 Gui::~Gui() {
     editor_->focusLost();  // closes any open gesture before the host loses us

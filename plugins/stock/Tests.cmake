@@ -15,30 +15,27 @@ foreach(test dsp probe_audio)
   add_test(NAME plugin.framework.${test} COMMAND ${target})
 endforeach()
 
-# The framework's own tests, against two plugins made for them (its
-# test/product/). Which processor the engine runs is fixed when it compiles,
-# so this is a second build of the framework.
+# The framework's own tests, against two plugins made for them
+# (template/tests/product/). Which processor the engine runs is fixed when it
+# compiles, so this is a second build of the framework.
 if(SUPPLE_BUILD_GUI)
+  set(own "${SUPPLE_ROOT}/tests")
   add_library(framework-fixture STATIC
     ${fw}/core/Catalog.cpp ${fw}/core/Definition.cpp ${fw}/core/Files.cpp ${fw}/core/Param.cpp
     ${fw}/core/PresetLibrary.cpp ${fw}/dsp/AudioFile.cpp ${fw}/plugin/Plugin.cpp
-    ${fw}/plugin/PresetDiscovery.cpp ${fw}/test/product/Catalog.cpp)
+    ${fw}/plugin/PresetDiscovery.cpp ${own}/product/Catalog.cpp)
   target_include_directories(framework-fixture
-    PUBLIC ${fw}/test/product ${fw} ${fw}/test
+    PUBLIC ${own}/product ${own} ${fw} ${fw}/test
     PRIVATE ${clap-wrapper_SOURCE_DIR}/include)
   target_compile_definitions(framework-fixture
-    PUBLIC SUPPLE_PRODUCT_RUNTIME=1 SUPPLE_WITH_GUI=1 SUPPLE_AUTO_EDITOR=1)
+    PUBLIC SUPPLE_WITH_GUI=1)
   target_link_libraries(framework-fixture PUBLIC supple-drlibs clap Threads::Threads)
   framework_gui(framework-fixture-gui framework-fixture)
   target_link_libraries(framework-fixture PUBLIC framework-fixture-gui)
   set(framework_targets framework-fixture framework-fixture-gui)
-  foreach(test core ui plugin state_fuzz)
+  foreach(test core ui plugin state)
     set(target framework-${test}-tests)
-    set(source ${fw}/test/${test}_test.cpp)
-    if(test STREQUAL "state_fuzz")
-      set(source ${fw}/test/state_fuzz.cpp)
-    endif()
-    add_executable(${target} ${source})
+    add_executable(${target} ${own}/${test}_test.cpp)
     target_link_libraries(${target} PRIVATE framework-fixture)
     list(APPEND framework_targets ${target})
     add_test(NAME plugin.framework.${test} COMMAND ${target})
@@ -54,14 +51,11 @@ if(SUPPLE_BUILD_GUI)
   endforeach()
 endif()
 
-# The standalone source builds exercise framework packaging, patches and
-# tooling. These two checks require the template repository's own CI files.
+# What the macOS editor probe's script makes of a probe's report.
 if(UNIX)
-  add_test(NAME plugin.framework.ci-product-names COMMAND ${CMAKE_COMMAND}
-    "-DWORKFLOW=${SUPPLE_ROOT}/.github/workflows/build.yml"
-    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/ci-names-test" -P ${fw}/cmake/test/CiNames.cmake)
-  add_test(NAME plugin.framework.ci-probe-checker COMMAND bash ${fw}/test/ci_probe_test.sh
-    ${SUPPLE_ROOT}/.github/scripts/clap-probe-mac.sh)
+  set(common "${CMAKE_CURRENT_SOURCE_DIR}/../common")
+  add_test(NAME plugin.framework.probe-script COMMAND bash "${common}/tests/clap_probe_mac_test.sh"
+    "${common}/tools/clap_probe_mac.sh")
 endif()
 
 if(SUPPLE_BUILD_VST3)
@@ -78,8 +72,10 @@ endif()
 
 if(SUPPLE_BUILD_GUI AND UNIX)
   if(APPLE)
-    add_executable(stock-probe ${fw}/tools/clap_probe.cpp)
-    set_source_files_properties(${fw}/tools/clap_probe.cpp PROPERTIES LANGUAGE OBJCXX)
+    set(source "${CMAKE_CURRENT_SOURCE_DIR}/../common/tools/clap_probe.cpp")
+    add_executable(stock-probe "${source}")
+    set_source_files_properties("${source}" PROPERTIES LANGUAGE OBJCXX)
+    target_include_directories(stock-probe PRIVATE ${fw}/tools)
     target_compile_options(stock-probe PRIVATE -fno-objc-arc)
     target_link_libraries(stock-probe PRIVATE clap "-framework Cocoa")
   else()

@@ -5,14 +5,9 @@
 // buses (PluginInfo), its parameters (ParamTable) and its properties
 // (PropertyList), together a Definition.
 //
-// A product written in C++ describes itself at compile time -- product.cmake,
-// product/Params.h, product/Properties.h -- and keeps every compile-time
-// check on those tables; productDefinition() is that description, made once.
-// A run-time product (PRODUCT_RUNTIME ON) has no tables of its own: it
-// learns what it is when it runs (a script it loads, say) and builds
-// Definitions then, one per plugin its module offers (product/Catalog.h).
-// Either way the engine, the CLAP plugin, state, the editor and the tools
-// read the Definition an instance was made with, and nothing else.
+// A module makes a Definition for each plugin it offers (core/Catalog.h), and
+// the engine, the CLAP plugin, state and the editor read the one an instance
+// was made with, and nothing else.
 #pragma once
 
 #include <cstddef>
@@ -44,8 +39,7 @@ struct BusLayout {
     bool operator==(const BusLayout&) const = default;
 };
 
-// A plugin's identity and capabilities: what product.cmake says of a C++
-// product.
+// A plugin's identity and capabilities.
 struct PluginInfo {
     std::string id;  // reverse-DNS; permanent once shipped
     std::string name, vendor, url, version, description;
@@ -75,23 +69,20 @@ struct PluginInfo {
     bool offers(int channels) const;
 };
 
-// A parameter table: product/Params.h's, or one built at run time. Lookups
-// are constant time and allocation-free, for the audio thread; building one
-// allocates. Moved, never copied: an owned table's definitions stay where
-// they are.
+// A parameter table. Lookups are constant time and allocation-free, for the
+// audio thread; building one allocates. Moved, never copied: its definitions
+// stay where they are.
 class ParamTable {
   public:
     ParamTable() = default;
-    // Over a table in static storage (a C++ product's kParams): not copied.
-    ParamTable(const ParamDef* defs, size_t count);
-    // Owning its definitions and every string they point to: see Builder.
+    // `storage` holds the strings the definitions point to: see Builder.
     explicit ParamTable(std::vector<ParamDef> defs, std::shared_ptr<const void> storage = {});
     ParamTable(ParamTable&&) = default;
     ParamTable& operator=(ParamTable&&) = default;
     ParamTable(const ParamTable&) = delete;
     ParamTable& operator=(const ParamTable&) = delete;
 
-    size_t count() const { return count_; }
+    size_t count() const { return defs_.size(); }
     const ParamDef& at(size_t index) const { return defs_[index]; }
     // Table index of the parameter with this ID, or -1.
     int indexOf(uint32_t id) const;
@@ -110,12 +101,11 @@ class ParamTable {
     const std::vector<uint16_t>& smoothed() const { return smoothed_; }
     int smoothedSlot(size_t index) const { return smoothedSlot_[index]; }
 
-    // What is wrong with the table by the rules a C++ product's table is
-    // checked against when it compiles; empty when nothing is.
+    // What is wrong with the table, or empty.
     std::string problems() const;
 
-    // Builds a table at run time: definitions made with the factories in
-    // core/Param.h, their text kept here.
+    // Builds a table: definitions made with the factories in core/Param.h,
+    // their text kept here.
     class Builder {
       public:
         // A copy of `text` that lives as long as the table.
@@ -135,11 +125,7 @@ class ParamTable {
     };
 
   private:
-    void index();
-
-    const ParamDef* defs_ = nullptr;
-    size_t count_ = 0;
-    std::vector<ParamDef> owned_;
+    std::vector<ParamDef> defs_;
     std::shared_ptr<const void> storage_;
     // ID -> index: dense for IDs below kDense, sorted pairs above.
     static constexpr uint32_t kDense = 4096;
@@ -159,14 +145,13 @@ class PropertyList {
     static constexpr uint32_t kMaxBytes = 1u << 20;
 
     PropertyList() = default;
-    PropertyList(const PropertyDef* defs, size_t count);
     explicit PropertyList(std::vector<PropertyDef> defs, std::shared_ptr<const void> storage = {});
     PropertyList(PropertyList&&) = default;
     PropertyList& operator=(PropertyList&&) = default;
     PropertyList(const PropertyList&) = delete;
     PropertyList& operator=(const PropertyList&) = delete;
 
-    size_t count() const { return count_; }
+    size_t count() const { return defs_.size(); }
     const PropertyDef& at(size_t index) const { return defs_[index]; }
     int indexOf(uint32_t id) const;
     bool accepts(size_t index, std::string_view value) const { return value.size() <= defs_[index].limit; }
@@ -186,14 +171,12 @@ class PropertyList {
     };
 
   private:
-    const PropertyDef* defs_ = nullptr;
-    size_t count_ = 0;
-    std::vector<PropertyDef> owned_;
+    std::vector<PropertyDef> defs_;
     std::shared_ptr<const void> storage_;
     size_t files_ = 0;
 };
 
-// A factory preset (product/Presets.h): parameter values in plain units, as
+// A factory preset: parameter values in plain units, as
 // update() reads them, and property values. What it leaves out takes its
 // default. Its name is how hosts remember it.
 struct FactoryPreset {
@@ -204,8 +187,8 @@ struct FactoryPreset {
 };
 
 // One plugin: what it is, its parameters, its properties and its factory
-// presets. Immutable once made; instances share it. A run-time product
-// derives from it to carry its own (the script a plugin runs).
+// presets. Immutable once made; instances share it. Derive from it to carry
+// more (the script a plugin runs).
 class Definition {
   public:
     Definition(PluginInfo info, ParamTable params, PropertyList properties = {},
@@ -221,15 +204,14 @@ class Definition {
     // Index of the factory preset with this name, or -1.
     int findPreset(std::string_view name) const;
 
-    // What is wrong with it, or empty: by the rules a C++ product's tables
-    // are checked against when it compiles, and the identity's.
+    // What is wrong with it, or empty: its tables and its identity.
     std::string problems() const;
 
     // Whether parameter `index` matters with these values (`host(i)`: each
     // parameter's host value, by index): not when another setting makes it
     // moot, as a band's controls while the band is off. The automatic
-    // editor dims what does not apply. Always, unless a run-time product
-    // says otherwise. Main thread.
+    // editor dims what does not apply. Always, unless overridden. Main
+    // thread.
     virtual bool applies(size_t index, const std::function<double(size_t)>& host) const {
         (void)index, (void)host;
         return true;
@@ -243,10 +225,5 @@ class Definition {
 };
 
 using DefinitionPtr = std::shared_ptr<const Definition>;
-
-// A product with tables (not PRODUCT_RUNTIME): the one Definition they make,
-// built on first use and kept for the life of the process. A run-time
-// product has none; calling it fails to link.
-const DefinitionPtr& productDefinition();
 
 }  // namespace supple

@@ -230,8 +230,3 @@ class EditorBase {
 };
 
 }  // namespace supple::gui
-
-namespace product {
-// Defined by the product, in product/Editor.cpp.
-std::unique_ptr<supple::gui::EditorBase> createEditor(supple::gui::EditorHost& host);
-}  // namespace product

@@ -38,8 +38,6 @@ class ParamValues {
             changed_[i] = true;
         }
     }
-    // A product with tables: its own.
-    ParamValues() : ParamValues(productDefinition()->params()) {}
     ParamValues(const ParamValues& o) : ParamValues(*o.table_) { *this = o; }
     ParamValues& operator=(const ParamValues& o) {
         if (this == &o) return *this;

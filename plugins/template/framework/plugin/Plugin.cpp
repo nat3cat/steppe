@@ -50,12 +50,9 @@
 #include "plugin/Layer.h"
 #include "plugin/PresetDiscovery.h"
 #include "plugin/TestHooks.h"
-#if !SUPPLE_PRODUCT_RUNTIME
-#include "ProductInfo.h"
-#include "core/ParamTable.h"
-#endif
 
 #if SUPPLE_WITH_GUI
+#include "gui/AutoEditor.h"
 #include "gui/EditorHost.h"
 #include "gui/Gui.h"
 #include "gui/Offscreen.h"
@@ -69,9 +66,7 @@ using Processor = product::Processor;
 #if SUPPLE_WITH_GUI
 constexpr uint32_t kTimerMs = 16;  // ~60 Hz editor ticks
 #endif
-#if SUPPLE_PRODUCT_LAYER
 constexpr uint32_t kLayerTimerMs = 33;  // ~30 Hz layer ticks
-#endif
 
 #ifdef NDEBUG
 constexpr bool kDebugBuild = false;
@@ -81,16 +76,6 @@ constexpr bool kDebugBuild = true;
 
 // What the processor asked for beyond the basics.
 constexpr bool kRender = Processor::kOfflineMode;
-
-#if !SUPPLE_PRODUCT_RUNTIME
-// A product with tables is checked as it compiles; a run-time product's
-// definitions by Definition::problems() as they are made.
-static_assert(product::info::kNoteInput || !NamesNotes<Processor>,
-              "noteNames() names keys for notes the plugin takes: it needs note input");
-static_assert(!product::info::kTuning || product::info::kNoteInput, "PRODUCT_TUNING needs note input");
-static_assert(!params::kAnyPolyMod || product::info::kNoteInput,
-              "polyModulatable() needs note input: an instrument, a note effect, or PRODUCT_NOTE_INPUT ON");
-#endif
 
 // --- events ---------------------------------------------------------------------
 
@@ -944,11 +929,11 @@ struct Plugin final : StateAccess, Instance
     clap_id timerId = CLAP_INVALID_ID;
     double platformScale = 1.0;
 
-    // The layer's editor, if it makes one; the product's otherwise.
+    // The layer's editor, if it makes one; the automatic one otherwise.
     std::unique_ptr<gui::EditorBase> makeEditor(gui::EditorHost& h) {
         if (layer)
             if (std::unique_ptr<gui::EditorBase> e = layer->createEditor(h)) return e;
-        return product::createEditor(h);
+        return gui::automaticEditor(h);
     }
 
     // --- gui::EditorHost (main thread) ---------------------------------------
@@ -1668,7 +1653,7 @@ bool CLAP_ABI guiCreate(const clap_plugin_t* p, const char* api, bool isFloating
     s->expect(Thread::Main, Site::GuiCreate);
     if (!guiIsApiSupported(p, api, isFloating)) return false;
     if (!s->editor) {
-        s->editor = std::make_unique<gui::Gui>(*s, s->info().name.c_str(), false,
+        s->editor = std::make_unique<gui::Gui>(*s, s->info().name.c_str(),
                                                [s](gui::EditorHost& h) { return s->makeEditor(h); });
         s->editor->setPlatformScale(s->platformScale);
         s->editor->setUserScale(s->editorScale);
@@ -1837,13 +1822,11 @@ bool CLAP_ABI pluginInit(const clap_plugin_t* p) {
     s->refreshTrack();  // the host may never say it changed
 #endif
     s->createPresets();
-#if SUPPLE_PRODUCT_LAYER
     s->layer = product::makeLayer(*s);
     if (s->layer && s->hostTimer && s->hostTimer->register_timer) {
         clap_id id = CLAP_INVALID_ID;
         if (s->hostTimer->register_timer(s->host, kLayerTimerMs, &id)) s->layerTimerId = id;
     }
-#endif
     return true;
 }
 

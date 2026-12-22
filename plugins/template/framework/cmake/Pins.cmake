@@ -6,7 +6,7 @@
 #                              clap-wrapper pins itself)
 #   SUPPLE_PIN_<name>_MODULES  git submodules a checkout needs
 #   SUPPLE_PIN_<name>_WHEN     when it is needed: always, plugin, gui, metal
-#                              (macOS), tuning (PRODUCT_TUNING), auv2 (macOS)
+#                              (macOS), auv2 (macOS)
 #
 # vst3sdk and AudioUnitSDK are clap-wrapper's own pins, repeated here so a
 # vendored copy can supply them; Dependencies.cmake stops the configure if
@@ -15,7 +15,7 @@
 # handed to it. Revalidate every format before moving any of these, and
 # regenerate NOTICES.txt when one moves.
 
-set(SUPPLE_PINS dr_libs clap-wrapper clap vst3sdk AudioUnitSDK mts-esp pugl nanovg nanosvg nanovg_metal)
+set(SUPPLE_PINS dr_libs clap-wrapper clap vst3sdk AudioUnitSDK pugl nanovg nanosvg nanovg_metal)
 
 set(SUPPLE_PIN_dr_libs https://github.com/mackron/dr_libs.git fa931f3285ced10ace628f7f1ac951e1951e7ea6)  # dr_wav 0.14.5, dr_flac 0.13.3
 set(SUPPLE_PIN_dr_libs_WHEN always)
@@ -29,9 +29,6 @@ set(SUPPLE_PIN_vst3sdk_MODULES base public.sdk pluginterfaces cmake)
 set(SUPPLE_PIN_vst3sdk_WHEN plugin)
 set(SUPPLE_PIN_AudioUnitSDK https://github.com/apple/AudioUnitSDK.git AudioUnitSDK-1.1.0)
 set(SUPPLE_PIN_AudioUnitSDK_WHEN auv2)
-
-set(SUPPLE_PIN_mts-esp https://github.com/ODDSound/MTS-ESP.git f214739b8832e7f297cb9970d0c0efbf783f1462)
-set(SUPPLE_PIN_mts-esp_WHEN tuning)
 
 set(SUPPLE_PIN_pugl https://github.com/lv2/pugl.git b7637149ebe53124e5be90559e02a0185bbcbd73)
 set(SUPPLE_PIN_pugl_WHEN gui)

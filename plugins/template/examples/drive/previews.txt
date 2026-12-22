@@ -1,8 +1,0 @@
-# Named editor previews: a name, then gui-preview's options (see
-# framework/tools/gui_preview.cpp). "default", the editor as it opens, is
-# always rendered too. `gui-preview --all <folder>` renders every one, and
-# ctest's `previews` renders them into build/<preset>/previews.
-hard-8x        --set "Shape=Hard" --set "Quality=8x" --set "Drive=24 dB"
-shape-context  --context "Shape"
-tooltip        --tooltip "Quality"
-presets        --menu Presets

@@ -4,9 +4,7 @@
 // The automatic editor (AutoEditor.cpp), with panels of a layer's own after
 // the parameters' panels: state that is not a parameter, which the layer
 // knows how to show and edit -- a script's modulation routes, say. A
-// layer's createEditor() (plugin/Layer.h) makes it with automaticEditor();
-// product::createEditor() is the same editor with none. It exists only in
-// a product with no editor code of its own.
+// layer's createEditor() (plugin/Layer.h) makes it with automaticEditor().
 //
 // A panel draws its body and takes the pointer there itself, with the
 // rules EditorBase's own hooks have: a press it takes holds the pointer

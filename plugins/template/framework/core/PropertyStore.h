@@ -41,8 +41,6 @@ class PropertyStore {
             pending_[i].store(nullptr, std::memory_order_relaxed);
         }
     }
-    // A product with tables: its own.
-    PropertyStore() : PropertyStore(productDefinition()->properties()) {}
     ~PropertyStore() {
         collect();
         for (size_t i = 0; i < count_; ++i) {

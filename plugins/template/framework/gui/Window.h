@@ -36,10 +36,7 @@ class EditorBase;
 // it (pugl's text/uri-list, every platform).
 class Window : public Clipboard {
   public:
-    // standalone selects pugl's world type. Inside a host this must stay
-    // false: the host owns the application and pumps the native event loop,
-    // and on macOS a PUGL_PROGRAM world would try to pump it from under it.
-    Window(EditorBase& editor, const char* className, bool standalone = false);
+    Window(EditorBase& editor, const char* className);
     ~Window() override;
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
@@ -109,7 +106,6 @@ class Window : public Clipboard {
     EditorBase* editor_;
     EditorBase* next_ = nullptr;  // waiting for a draw to take over
     const char* className_;
-    bool standalone_;
     PuglWorldImpl* world_ = nullptr;
     PuglViewImpl* view_ = nullptr;
     NVGcontext* vg_ = nullptr;

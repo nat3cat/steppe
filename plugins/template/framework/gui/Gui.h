@@ -21,8 +21,7 @@
 
 namespace supple::gui {
 
-// Makes the editor for a host: product::createEditor, unless a layer
-// supplies its own (plugin/Layer.h).
+// Makes the editor for a host.
 using EditorFactory = std::function<std::unique_ptr<EditorBase>(EditorHost& host)>;
 
 class Gui {
@@ -30,7 +29,7 @@ class Gui {
     static constexpr double kMinScale = 0.5;
     static constexpr double kMaxScale = 2.5;
 
-    Gui(EditorHost& host, const char* className, bool standalone = false, EditorFactory make = {});
+    Gui(EditorHost& host, const char* className, EditorFactory make);
     ~Gui();
     Gui(const Gui&) = delete;
     Gui& operator=(const Gui&) = delete;

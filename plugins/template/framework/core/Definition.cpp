@@ -25,26 +25,14 @@ bool PluginInfo::offers(int channels) const {
 
 // --- parameters ------------------------------------------------------------------
 
-ParamTable::ParamTable(const ParamDef* defs, size_t count) : defs_(defs), count_(count) { index(); }
-
 ParamTable::ParamTable(std::vector<ParamDef> defs, std::shared_ptr<const void> storage)
-    : owned_(std::move(defs)), storage_(std::move(storage)) {
-    defs_ = owned_.data();
-    count_ = owned_.size();
-    index();
-}
-
-void ParamTable::index() {
-    dense_.clear();
-    sparse_.clear();
-    outputs_.clear();
-    smoothed_.clear();
-    smoothedSlot_.assign(count_, int16_t{-1});
+    : defs_(std::move(defs)), storage_(std::move(storage)) {
+    smoothedSlot_.assign(defs_.size(), int16_t{-1});
     uint32_t limit = 0;
-    for (size_t i = 0; i < count_; ++i)
+    for (size_t i = 0; i < defs_.size(); ++i)
         if (defs_[i].id < kDense) limit = std::max(limit, defs_[i].id + 1);
     dense_.assign(limit, -1);
-    for (size_t i = 0; i < count_; ++i) {
+    for (size_t i = 0; i < defs_.size(); ++i) {
         const ParamDef& p = defs_[i];
         if (p.id < kDense) {
             if (dense_[p.id] < 0) dense_[p.id] = static_cast<int32_t>(i);
@@ -76,11 +64,11 @@ std::string ParamTable::problems() const {
         if (!out.empty()) out += "; ";
         out += what;
     };
-    if (count_ > 65535) add("more than 65535 parameters");
+    if (defs_.size() > 65535) add("more than 65535 parameters");
     std::set<uint32_t> ids;
     std::set<std::string> names;
     int bypasses = 0;
-    for (size_t i = 0; i < count_; ++i) {
+    for (size_t i = 0; i < defs_.size(); ++i) {
         const ParamDef& p = defs_[i];
         const std::string name = p.name ? p.name : "";
         const std::string which = name.empty() ? "parameter " + std::to_string(i) : "'" + name + "'";
@@ -144,19 +132,13 @@ ParamTable ParamTable::Builder::build() { return ParamTable(std::move(defs_), st
 
 // --- properties -------------------------------------------------------------------
 
-PropertyList::PropertyList(const PropertyDef* defs, size_t count) : defs_(defs), count_(count) {
-    for (size_t i = 0; i < count_; ++i) files_ += defs_[i].isFile() ? 1 : 0;
-}
-
 PropertyList::PropertyList(std::vector<PropertyDef> defs, std::shared_ptr<const void> storage)
-    : owned_(std::move(defs)), storage_(std::move(storage)) {
-    defs_ = owned_.data();
-    count_ = owned_.size();
-    for (size_t i = 0; i < count_; ++i) files_ += defs_[i].isFile() ? 1 : 0;
+    : defs_(std::move(defs)), storage_(std::move(storage)) {
+    for (const PropertyDef& p : defs_) files_ += p.isFile() ? 1 : 0;
 }
 
 int PropertyList::indexOf(uint32_t id) const {
-    for (size_t i = 0; i < count_; ++i)
+    for (size_t i = 0; i < defs_.size(); ++i)
         if (defs_[i].id == id) return static_cast<int>(i);
     return -1;
 }
@@ -169,7 +151,7 @@ std::string PropertyList::problems() const {
     };
     std::set<uint32_t> ids;
     std::set<std::string> names;
-    for (size_t i = 0; i < count_; ++i) {
+    for (size_t i = 0; i < defs_.size(); ++i) {
         const PropertyDef& p = defs_[i];
         const std::string name = p.name ? p.name : "";
         if (!ids.insert(p.id).second) add("property '" + name + "' shares its ID");

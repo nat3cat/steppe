@@ -3,11 +3,11 @@
 //
 // Parameter descriptions, and the conversions and text that follow from them.
 //
-// A product describes each parameter exactly once, in product/Params.h, using
-// the factories at the bottom of this file. The CLAP parameter list (and so
-// VST3 and AU through the wrapper), the editor, saved state, the offline
-// renderer and the tests all take names, ranges, tapers, units and display
-// text from that one description. Nothing else may restate them.
+// Each parameter is described exactly once, in its plugin's table
+// (core/Definition.h), with the factories at the bottom of this file. The CLAP
+// parameter list (and so VST3 and AU through the wrapper), the editor and saved
+// state all take names, ranges, tapers, units and display text from that one
+// description. Nothing else may restate them.
 //
 // Three value spaces, kept strictly apart:
 //

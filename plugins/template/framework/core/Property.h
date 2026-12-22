@@ -3,18 +3,14 @@
 //
 // Properties: state that is not a parameter. A custom chord typed as text, an
 // instance's label, a drawn curve: anything a host should not automate but a
-// session must keep. A product declares them in product/Properties.h, the
-// same way as parameters:
+// session must keep. They are declared like parameters:
 //
-//   enum PropertyId : uint32_t { kIntervals = 0, kLabel = 1 };
-//   inline constexpr supple::PropertyDef kProperties[] = {
-//       supple::property(kIntervals, "Intervals", "0 4 7"),
-//       supple::property(kLabel, "Label").perProject().maxBytes(64),
-//   };
+//   PropertyList::Builder b;
+//   b.add(property(kIntervals, "Intervals", "0 4 7"))
+//       .add(property(kLabel, "Label").perProject().maxBytes(64));
 //
-// A value is a byte string, normally UTF-8 text; a product that keeps
-// something else in one versions its own encoding. IDs are session ABI, like
-// parameter IDs. A product without the file has none, and pays nothing.
+// A value is a byte string, normally UTF-8 text; whoever keeps something else
+// in one versions its own encoding. IDs are session ABI, like parameter IDs.
 //
 // The editor reads and writes them (EditorHost::property, Ui::textField);
 // the processor hears each value on the audio thread through property(),

@@ -27,7 +27,6 @@ add_library(supple::script-compiler ALIAS script-compiler)
 add_library(suite-framework-core STATIC ${SUPPLE_TEMPLATE_FRAMEWORK}/core/Param.cpp
                                         ${SUPPLE_TEMPLATE_FRAMEWORK}/core/Definition.cpp)
 target_include_directories(suite-framework-core SYSTEM PUBLIC ${SUPPLE_TEMPLATE_FRAMEWORK})
-target_compile_definitions(suite-framework-core PUBLIC SUPPLE_PRODUCT_RUNTIME=1)
 target_compile_features(suite-framework-core PUBLIC cxx_std_20)
 target_compile_options(suite-framework-core PRIVATE -w ${_supple_sanitize_flags})
 supple_hot_sources(${SUPPLE_TEMPLATE_FRAMEWORK}/core/Definition.cpp)

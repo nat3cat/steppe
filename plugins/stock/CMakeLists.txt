@@ -77,7 +77,6 @@ add_library(product-core STATIC
   ${fw}/core/PresetLibrary.cpp
   ${fw}/dsp/AudioFile.cpp)
 target_include_directories(product-core PUBLIC ${fw} ${CMAKE_CURRENT_SOURCE_DIR} ${product_files})
-target_compile_definitions(product-core PUBLIC SUPPLE_PRODUCT_RUNTIME=1)
 target_link_libraries(product-core PUBLIC supple-drlibs Threads::Threads)
 supple_defaults(product-core)
 supple_hot_sources(${fw}/core/Definition.cpp
@@ -85,7 +84,7 @@ supple_hot_sources(${fw}/core/Definition.cpp
 add_library(product-impl STATIC ${fw}/plugin/Plugin.cpp ${fw}/plugin/PresetDiscovery.cpp)
 target_link_libraries(product-impl PUBLIC product-core clap)
 target_include_directories(product-impl PRIVATE ${clap-wrapper_SOURCE_DIR}/include)
-target_compile_definitions(product-impl PUBLIC SUPPLE_PRODUCT_LAYER=1 SUPPLE_WITH_GUI=$<BOOL:${SUPPLE_BUILD_GUI}>)
+target_compile_definitions(product-impl PUBLIC SUPPLE_WITH_GUI=$<BOOL:${SUPPLE_BUILD_GUI}>)
 supple_defaults(product-impl)
 
 # The framework's editor code on top of `core`, which chooses the product.
@@ -111,7 +110,7 @@ function(framework_gui target core)
       ${nanovg_metal_SOURCE_DIR}/src)
     target_compile_definitions(${target} PRIVATE PUGL_STATIC)
     # Objective-C classes must have a different prefix in every module.
-    set_target_properties(supple-pugl supple-pugl-gl supple-nanovg-mtl PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    set_target_properties(supple-pugl supple-nanovg-mtl PROPERTIES EXCLUDE_FROM_ALL TRUE)
   else()
     target_sources(${target} PRIVATE ${gui}/CanvasGL.c)
     target_link_libraries(${target} PUBLIC supple-pugl)

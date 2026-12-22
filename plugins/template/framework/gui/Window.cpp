@@ -54,10 +54,9 @@ PuglStatus eventThunk(PuglView* view, const PuglEvent* event) {
 
 }  // namespace
 
-Window::Window(EditorBase& editor, const char* className, bool standalone)
+Window::Window(EditorBase& editor, const char* className)
     : editor_(&editor),
       className_(className),
-      standalone_(standalone),
       hostW_(static_cast<uint32_t>(std::lround(editor.width()))),
       hostH_(static_cast<uint32_t>(std::lround(editor.height()))),
       width_(hostW_),
@@ -67,7 +66,9 @@ Window::~Window() { destroy(); }
 
 bool Window::create() {
     if (view_) return true;
-    world_ = puglNewWorld(standalone_ ? PUGL_PROGRAM : PUGL_MODULE, 0);
+    // A module's world: the host owns the application and pumps the native
+    // event loop.
+    world_ = puglNewWorld(PUGL_MODULE, 0);
     if (!world_) return false;
     puglSetWorldString(world_, PUGL_CLASS_NAME, className_);
     view_ = puglNewView(world_);
@@ -99,9 +100,7 @@ bool Window::create() {
     puglSetViewHint(view_, PUGL_DOUBLE_BUFFER, PUGL_TRUE);
     puglSetViewHint(view_, PUGL_SWAP_INTERVAL, 1);
 #endif
-    // Embedded, the host sizes us. A standalone window (the preview tool) is
-    // fixed, so a tiling window manager cannot reshape it.
-    puglSetViewHint(view_, PUGL_RESIZABLE, standalone_ ? PUGL_FALSE : PUGL_TRUE);
+    puglSetViewHint(view_, PUGL_RESIZABLE, PUGL_TRUE);  // the host sizes us
     // Repeat is wanted: holding an arrow key is one gesture, which Ui closes
     // a quarter second after the last repeat.
     puglSetViewHint(view_, PUGL_IGNORE_KEY_REPEAT, PUGL_FALSE);

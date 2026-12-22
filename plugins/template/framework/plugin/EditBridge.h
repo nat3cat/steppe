@@ -46,8 +46,6 @@ class EditBridge {
             dirty_[i].store(false, std::memory_order_relaxed);
         }
     }
-    // A product with tables: its own.
-    EditBridge() : EditBridge(productDefinition()->params().count()) {}
 
     // --- main thread --------------------------------------------------------
     void begin(size_t i) {

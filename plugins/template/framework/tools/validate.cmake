@@ -103,11 +103,8 @@ if (NOT clap_validator OR NOT EXISTS "${clap_validator}")
     find_program(clap_validator clap-validator)
 endif()
 if (clap_validator)
-    set(options --only-failed)
-    if (BUILD_PRESETS)
-        # As Tests.cmake explains: 0.4.1 deadlocks on a second factory preset.
-        list(APPEND options --exclude "^preset-discovery-(crawl|load)$")
-    endif()
+    # As Tests.cmake explains: 0.4.1 deadlocks on a second factory preset.
+    set(options --only-failed --exclude "^preset-discovery-(crawl|load)$")
     step("clap-validator" "${clap_validator}" validate ${options} "${BUILD_CLAP}")
 else()
     message(STATUS "clap-validator not found (cargo install --git https://github.com/free-audio/clap-validator)")

@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-template = Path(__file__).resolve().parent / "template"
+tools = Path(__file__).resolve().parent / "common" / "tools"
 
 
 def run(args):
@@ -21,7 +21,7 @@ def run(args):
 
 def mac_editor(probe, plugin, name, full):
     if full:
-        run(["bash", template / ".github/scripts/clap-probe-mac.sh", name, plugin, probe])
+        run(["bash", tools / "clap_probe_mac.sh", name, plugin, probe])
         return
 
     # Reopen on a fresh parent, then resize it. The Cocoa host independently

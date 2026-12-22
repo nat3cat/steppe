@@ -2,8 +2,8 @@
 # from it, and sets the variables that must exist before languages are
 # enabled.
 
-foreach(var PRODUCT_NAME PRODUCT_ID PRODUCT_VERSION PRODUCT_DESCRIPTION PRODUCT_VENDOR PRODUCT_KIND
-        PRODUCT_AU_MANUFACTURER PRODUCT_AU_SUBTYPE PRODUCT_STATE_TAG)
+foreach(var PRODUCT_NAME PRODUCT_ID PRODUCT_VERSION PRODUCT_VENDOR PRODUCT_KIND PRODUCT_AU_MANUFACTURER
+        PRODUCT_AU_SUBTYPE)
     if (NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
         message(FATAL_ERROR "product/product.cmake must set ${var}")
     endif()
@@ -21,14 +21,13 @@ endif()
 if (NOT PRODUCT_ID MATCHES "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$")
     message(FATAL_ERROR "PRODUCT_ID must be reverse-DNS, e.g. com.suppleaudio.product")
 endif()
-foreach(code PRODUCT_AU_MANUFACTURER PRODUCT_AU_SUBTYPE PRODUCT_STATE_TAG)
+foreach(code PRODUCT_AU_MANUFACTURER PRODUCT_AU_SUBTYPE)
     string(LENGTH "${${code}}" length)
     if (NOT length EQUAL 4 OR NOT "${${code}}" MATCHES "^[!-~]+$")
         message(FATAL_ERROR "${code} must be exactly four printable ASCII characters, not '${${code}}'")
     endif()
 endforeach()
-# PRODUCT_CHANNELS and the capability switches are checked by
-# cmake/Capabilities.cmake.
+# cmake/Capabilities.cmake checks PRODUCT_CHANNELS.
 
 # The lowercase identifier form of the name: CMake project, Objective-C class
 # prefix, install paths. Derived unless the product sets it.

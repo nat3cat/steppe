@@ -2,50 +2,10 @@
 // Do not edit: change product/product.cmake and reconfigure.
 #pragma once
 
-#include <cstdint>
-
-#include "core/Layout.h"
-
 namespace product::info {
 
+// Whose settings folder the module uses (core/Files.h).
 inline constexpr const char* kName = "@PRODUCT_NAME_C@";
-inline constexpr const char* kCode = "@PRODUCT_CODE@";
-inline constexpr const char* kId = "@PRODUCT_ID@";
-inline constexpr const char* kVersion = "@PRODUCT_VERSION@";
-inline constexpr const char* kDescription = "@PRODUCT_DESCRIPTION_C@";
 inline constexpr const char* kVendor = "@PRODUCT_VENDOR_C@";
-inline constexpr const char* kUrl = "@PRODUCT_URL_C@";
-inline constexpr const char* const kFeatures[] = {@PRODUCT_FEATURES_C@, nullptr};
-// First four bytes of every saved state.
-inline constexpr char kStateTag[] = "@PRODUCT_STATE_TAG@";
-
-// What the product is, and what it switched on (framework/cmake/Capabilities.cmake).
-enum class Kind { Effect, Instrument, NoteEffect };
-inline constexpr Kind kKind = Kind::@PRODUCT_KIND_C@;
-inline constexpr bool kInstrument = kKind == Kind::Instrument;
-inline constexpr bool kNoteEffect = kKind == Kind::NoteEffect;
-inline constexpr bool kAudioInput = kKind == Kind::Effect;       // a main audio input
-inline constexpr bool kAudioOutput = kKind != Kind::NoteEffect;  // a main audio output
-inline constexpr bool kSidechain = @PRODUCT_SIDECHAIN_C@;
-inline constexpr int kAuxOutputs = @PRODUCT_AUX_COUNT@;
-inline constexpr const char* const kAuxOutputNames[] = {@PRODUCT_AUX_NAMES_C@};
-inline constexpr bool kNoteInput = @PRODUCT_NOTE_INPUT_C@;
-inline constexpr bool kNoteOutput = @PRODUCT_NOTE_OUTPUT_C@;
-// Bit n set: the product uses CLAP note expression n (CLAP_NOTE_EXPRESSION_*).
-inline constexpr uint32_t kNoteExpressions = @PRODUCT_NOTE_EXPRESSIONS_C@;
-// Presets: factory (product/Presets.h), user, CLAP discovery, the preset bar.
-inline constexpr bool kPresets = @PRODUCT_PRESETS_C@;
-// Microtuning: MTS-ESP and the host's CLAP tuning, through retuning().
-inline constexpr bool kTuning = @PRODUCT_TUNING_C@;
-
-// Main bus layouts offered to the host; the first is the default. A note
-// effect has one, of no channels.
-struct LayoutInfo {
-    int channels;
-    supple::Layout layout;
-};
-inline constexpr LayoutInfo kLayouts[] = {@PRODUCT_LAYOUTS_C@};
-// The same layouts' channel counts, which also identify them.
-inline constexpr int kChannelLayouts[] = {@PRODUCT_CHANNELS_C@};
 
 }  // namespace product::info

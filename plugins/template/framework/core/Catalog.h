@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// The plugins a module offers. A product with tables offers one, its own
-// Definition. A run-time product (PRODUCT_RUNTIME ON) offers whatever it
-// finds when a host asks -- a plugin for each script in a folder, say -- by
-// defining, in one of its sources:
+// The plugins a module offers: one, or whatever it finds when a host asks (a
+// plugin for each script in a folder, say). The product defines, in one of
+// its sources:
 //
 //   std::unique_ptr<supple::Catalog> product::makeCatalog() { ... }
 //
 // Hosts list the catalog through the CLAP plugin factory (and the VST3
 // wrapper through it), and make each instance from the Definition its ID
-// finds. An ID is permanent once shipped, as a product's is. CLAP lets a
+// finds. An ID is permanent once shipped. CLAP lets a
 // host call the factory from any thread, so the module calls the catalog
 // with catalogMutex() held: one call at a time, from whichever thread.
 #pragma once
@@ -44,9 +43,7 @@ std::mutex& catalogMutex();
 
 }  // namespace supple
 
-#if SUPPLE_PRODUCT_RUNTIME
 namespace product {
-// A run-time product's catalog, made once.
+// The product's catalog, made once.
 std::unique_ptr<supple::Catalog> makeCatalog();
 }  // namespace product
-#endif

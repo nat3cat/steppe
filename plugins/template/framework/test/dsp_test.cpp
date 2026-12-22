@@ -34,8 +34,8 @@
 #include "dsp/Stft.h"
 #include "dsp/Voices.h"
 #include "dsp/Worker.h"
-#include "tools/wav.h"
-#include "tools/Timing.h"
+#include "wav.h"
+#include "Timing.h"
 
 using namespace supple;
 using namespace supple::dsp;

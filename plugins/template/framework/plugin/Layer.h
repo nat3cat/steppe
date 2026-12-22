@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// A layer between the framework and a family of products: what a suite of
-// plugins shares beyond the framework -- a CLAP extension of its own, state
-// it keeps beside the framework's, work on the main thread -- without a line
-// of it in framework/.
-//
-// A product with PRODUCT_LAYER ON in product.cmake defines, in one of its
-// sources (or a library it links),
+// What the plugins of a module share beyond the framework -- a CLAP extension
+// of their own, state kept beside the framework's, work on the main thread --
+// without a line of it in framework/. The product defines, in one of its
+// sources,
 //
 //   std::unique_ptr<supple::plugin::Layer> product::makeLayer(supple::plugin::Instance& instance);
 //
-// and every plugin instance gets one, made after the host's init and gone
-// before destroy. A layer and its Instance live on the main thread only.
+// and every plugin instance gets one (or none, where it returns null), made
+// after the host's init and gone before destroy. A layer and its Instance live
+// on the main thread only.
 //
 //   - CLAP extensions: extension(id) is asked before the framework's own,
 //     and Layer::of(plugin) finds the layer from a callback's clap_plugin_t.
@@ -31,10 +29,9 @@
 //     loadChunk returns false) is logged, and the plugin starts from its
 //     defaults.
 //   - The editor: createEditor() may make every editor the instance opens,
-//     in place of product::createEditor (a family's editors, made from what
-//     only the layer knows); null leaves it to the product. In a product
-//     with the automatic editor, gui::automaticEditor() makes that one with
-//     panels of the layer's own (gui/AutoEditor.h).
+//     from what only the layer knows; null leaves it to the automatic one.
+//     gui::automaticEditor() makes that one with panels of the layer's own
+//     (gui/AutoEditor.h).
 //     Instance::rebuildEditor() makes an open one again, and
 //     Instance::drawEditor() draws one without a window (gui/Offscreen.h),
 //     after Instance::watch(true) and some audio has filled its meters.
@@ -95,8 +92,8 @@ class Instance {
     // nothing, for a definition with problems, another ID or state tag.
     virtual bool redefine(DefinitionPtr next) = 0;
 
-    // An open editor made again, by the layer's createEditor() or the
-    // product's, as after a redefinition: at the same scale, if the host
+    // An open editor made again, by the layer's createEditor() or
+    // the automatic one, as after a redefinition: at the same scale, if the host
     // agrees to its size. Nothing when none is open.
     virtual void rebuildEditor() = 0;
     // Telemetry (and the audio feed) as an open editor gets them, while on,
@@ -151,7 +148,7 @@ class Layer {
     virtual void redefined() {}
 
 #if SUPPLE_WITH_GUI
-    // The editor for `host` (the plugin), or null for product::createEditor.
+    // The editor for `host` (the plugin), or null for the automatic one.
     // Main thread, whenever one opens or is rebuilt. Only in a build with an
     // editor: override it inside #if SUPPLE_WITH_GUI.
     virtual std::unique_ptr<gui::EditorBase> createEditor(gui::EditorHost& host);
@@ -163,8 +160,6 @@ class Layer {
 
 }  // namespace supple::plugin
 
-#if SUPPLE_PRODUCT_LAYER
 namespace product {
 std::unique_ptr<supple::plugin::Layer> makeLayer(supple::plugin::Instance& instance);
 }  // namespace product
-#endif

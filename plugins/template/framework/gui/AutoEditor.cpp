@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// The automatic editor: what a product with no editor code gets
-// (PRODUCT_EDITOR_SOURCES left empty in product.cmake). Every parameter,
-// laid out by group: a panel per group (.in("Filter")), in table order,
+// The automatic editor: what a plugin whose layer makes none gets. Every
+// parameter, laid out by group: a panel per group (.in("Filter")), in table order,
 // each control chosen from the parameter -- a knob for a value, a toggle, a
 // segmented switch for up to four choices and a dropdown for more, a
 // readout for an output -- and the bypass, the presets and the meters in
 // the header. Properties get text fields, file properties file slots, but
 // for hidden() ones. Help text is each tooltip. A layer's panels
 // (gui/AutoEditor.h) follow the parameters' panels.
-//
-// It is a start, not a design: a product past its first sketch writes its
-// own Editor.cpp and lists it in product.cmake, which drops this file.
 #include <algorithm>
 #include <cstdio>
 #include <memory>
@@ -386,9 +382,3 @@ std::unique_ptr<EditorBase> automaticEditor(EditorHost& host, std::vector<std::u
     return std::make_unique<AutoEditor>(host, std::move(layout), std::move(panels));
 }
 }  // namespace supple::gui
-
-namespace product {
-std::unique_ptr<supple::gui::EditorBase> createEditor(supple::gui::EditorHost& host) {
-    return supple::gui::automaticEditor(host);
-}
-}  // namespace product

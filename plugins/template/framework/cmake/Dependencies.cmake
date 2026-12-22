@@ -214,20 +214,6 @@ if (SUPPLE_BUILD_PLUGIN)
     supple_apply_patches(clap-wrapper)
 endif()
 
-# --- MTS-ESP: the microtuning client, for PRODUCT_TUNING -----------------------------------
-
-# The client half only (0BSD). It finds the shared library an MTS-ESP master
-# installs -- if there is one -- when the plugin loads, and reads the master's
-# tuning tables from it; without one it answers equal temperament.
-if (SUPPLE_BUILD_PLUGIN AND PRODUCT_TUNING)
-    supple_declare(mts-esp)
-    FetchContent_MakeAvailable(mts-esp)
-    add_library(supple-mts STATIC ${mts-esp_SOURCE_DIR}/Client/libMTSClient.cpp)
-    target_include_directories(supple-mts SYSTEM PUBLIC ${mts-esp_SOURCE_DIR}/Client)
-    target_link_libraries(supple-mts PRIVATE ${CMAKE_DL_LIBS})
-    supple_vendored(supple-mts)
-endif()
-
 # --- pugl, NanoVG, nanovg_metal ------------------------------------------------------------
 
 if (SUPPLE_BUILD_GUI)
@@ -336,9 +322,6 @@ if (SUPPLE_BUILD_GUI)
     endfunction()
 
     supple_pugl(supple-pugl ${SUPPLE_METAL})
-    if (SUPPLE_METAL)
-        supple_pugl(supple-pugl-gl OFF)  # the offline preview reads GL framebuffers
-    endif()
 
     add_library(supple-nanovg STATIC ${nanovg_SOURCE_DIR}/src/nanovg.c)
     target_include_directories(supple-nanovg SYSTEM PUBLIC ${nanovg_SOURCE_DIR}/src)

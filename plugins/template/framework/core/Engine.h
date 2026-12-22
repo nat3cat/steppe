@@ -112,8 +112,6 @@ class ParamStore {
           dirty_(std::make_unique<std::atomic<bool>[]>(count_ > 0 ? count_ : 1)) {
         resetToDefaults();
     }
-    // A product with tables: its own.
-    ParamStore() : ParamStore(productDefinition()->params()) {}
     ParamStore(const ParamStore&) = delete;
     ParamStore& operator=(const ParamStore&) = delete;
 
@@ -149,9 +147,8 @@ class ParamStore {
     std::atomic<bool> any_{false};
 };
 
-// The processor an engine runs: made from the Definition when it takes one
-// (a run-time product's processor learns what it is from it), by default
-// otherwise.
+// The processor an engine runs: made from the Definition when it takes one,
+// by default otherwise (the tests' probes).
 template <class P>
 P makeProcessor(const DefinitionPtr& definition) {
     if constexpr (std::is_constructible_v<P, const DefinitionPtr&>) {
@@ -196,8 +193,6 @@ class BasicEngine {
         processor_.bindNoteNamesChanged(&namesChanged_);
         if (propertyList_->fileCount() > 0) files_ = std::make_unique<FileSlots<P>>(*propertyList_);
     }
-    // A product with tables: its own.
-    BasicEngine() : BasicEngine(productDefinition()) {}
     BasicEngine(const BasicEngine&) = delete;
     BasicEngine& operator=(const BasicEngine&) = delete;
 

@@ -168,8 +168,6 @@ struct Snapshot {
         host.resize(params.count());
         for (size_t i = 0; i < params.count(); ++i) host[i] = hostDefault(params.at(i));
     }
-    // A product with tables: its own.
-    Snapshot() : Snapshot(*productDefinition()) {}
 
     // Every property its default, as a fresh instance has them.
     void defaultProperties() {
@@ -225,8 +223,7 @@ inline std::vector<uint8_t> save(uint32_t magic, const Snapshot& s, Context cont
 
 // The longest blob save() can write for these tables, every property at its
 // limit: no more than kMaxBytes, or a session could save what no reader
-// would load back (Definition::problems() says so; a product with tables
-// fails to build).
+// would load back (Definition::problems() says so).
 constexpr size_t maxSavedBytes(size_t savedParams, size_t properties, uint64_t propertyLimits) {
     size_t n = 4 + 4;                         // magic, version
     n += 8 + 4 + (4 + 8) * savedParams;       // PARM

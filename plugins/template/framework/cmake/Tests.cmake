@@ -23,36 +23,12 @@ add_test(NAME sanitizer-config
     COMMAND ${CMAKE_COMMAND} -DFRAMEWORK=${SUPPLE_FRAMEWORK}
         -P ${SUPPLE_FRAMEWORK}/cmake/test/Sanitizer.cmake)
 
-add_test(NAME new-product
-    COMMAND ${CMAKE_COMMAND} -DFRAMEWORK=${SUPPLE_FRAMEWORK}
-        -DWORK=${CMAKE_BINARY_DIR}/new-product-test
-        -P ${SUPPLE_FRAMEWORK}/cmake/test/NewProduct.cmake)
-
 add_test(NAME patched-source
     COMMAND ${CMAKE_COMMAND} -DFRAMEWORK=${SUPPLE_FRAMEWORK}
         -DWORK=${CMAKE_BINARY_DIR}/patched-source-test
         -P ${SUPPLE_FRAMEWORK}/cmake/test/PatchedSource.cmake)
 
-add_test(NAME framework-update
-    COMMAND ${CMAKE_COMMAND} -DFRAMEWORK=${SUPPLE_FRAMEWORK}
-        -DWORK=${CMAKE_BINARY_DIR}/framework-update-test
-        -P ${SUPPLE_FRAMEWORK}/test/update_framework_test.cmake)
-if (UNIX AND EXISTS "${SUPPLE_ROOT}/.github/workflows/build.yml")
-    add_test(NAME ci-product-names COMMAND ${CMAKE_COMMAND}
-        -DWORKFLOW=${SUPPLE_ROOT}/.github/workflows/build.yml
-        -DWORK=${CMAKE_BINARY_DIR}/ci-names-test
-        -P ${SUPPLE_FRAMEWORK}/cmake/test/CiNames.cmake)
-endif()
-if (UNIX AND EXISTS "${SUPPLE_ROOT}/.github/scripts/clap-probe-mac.sh")
-    add_test(NAME ci-probe-checker COMMAND bash ${SUPPLE_FRAMEWORK}/test/ci_probe_test.sh
-        ${SUPPLE_ROOT}/.github/scripts/clap-probe-mac.sh)
-endif()
-
 supple_test(dsp-tests SOURCES ${SUPPLE_FRAMEWORK}/test/dsp_test.cpp LINK product-core)
-if (product_test_sources)
-    supple_test(processor-tests SOURCES ${product_test_sources} LINK product-core)
-endif()
-
 # --- plugin -------------------------------------------------------------------------------
 
 if (SUPPLE_BUILD_PLUGIN)
@@ -74,22 +50,13 @@ if (SUPPLE_BUILD_PLUGIN)
     target_compile_definitions(host-smoke PRIVATE
         HOST_SMOKE_PLUGIN_ID="${PRODUCT_ID}"
         HOST_SMOKE_PLAIN_PARAM="${PRODUCT_SMOKE_PLAIN_PARAM}")
-    if (PRODUCT_SMOKE_LATENCY_PARAM)
-        target_compile_definitions(host-smoke PRIVATE HOST_SMOKE_LATENCY_PARAM="${PRODUCT_SMOKE_LATENCY_PARAM}")
-    endif()
-    if (PRODUCT_TRANSPARENT)
-        target_compile_definitions(host-smoke PRIVATE HOST_SMOKE_TRANSPARENT=1)
-    endif()
     supple_defaults(host-smoke)
-    # Once per layout (cmake/Capabilities.cmake): host-smoke-2ch, -5.1, -ambi1,
-    # or -notes for a note effect.
+    # Once per layout (cmake/Capabilities.cmake): host-smoke-2ch, or -notes for
+    # a note effect.
     foreach(layout ${SUPPLE_LAYOUTS})
-        if (layout MATCHES "^[0-9]+$")
-            set(name ${layout}ch)
-        elseif (layout STREQUAL "none")
+        set(name ${layout}ch)
+        if (layout STREQUAL "none")
             set(name notes)
-        else()
-            set(name ${layout})
         endif()
         add_test(NAME host-smoke-${name}
             COMMAND host-smoke $<TARGET_FILE:product-plugin_clap> --layout ${layout})
@@ -104,16 +71,6 @@ if (SUPPLE_BUILD_PLUGIN)
         list(GET parts 2 file)
         add_test(NAME patch-${name} COMMAND ${GIT_EXECUTABLE} -C "${dir}" apply --reverse --check "${file}")
     endforeach()
-
-    # A minimal GUI host: macOS window embedding, timers, resize, teardown.
-    add_executable(clap-probe ${SUPPLE_FRAMEWORK}/tools/clap_probe.cpp)
-    target_link_libraries(clap-probe PRIVATE clap ${CMAKE_DL_LIBS})
-    supple_defaults(clap-probe)
-    if (APPLE)
-        set_source_files_properties(${SUPPLE_FRAMEWORK}/tools/clap_probe.cpp PROPERTIES LANGUAGE OBJCXX)
-        target_compile_options(clap-probe PRIVATE -fno-objc-arc)
-        target_link_libraries(clap-probe PRIVATE "-framework Cocoa")
-    endif()
 
     if (UNIX AND NOT APPLE)
         foreach(spec "clap:clap_entry" "vst3:GetPluginFactory,ModuleEntry,ModuleExit,clap_entry")
@@ -182,20 +139,6 @@ if (SUPPLE_BUILD_PLUGIN)
         endif()
     endif()
 
-    if (APPLE AND SUPPLE_BUILD_GUI AND EXISTS "${SUPPLE_ROOT}/.github/scripts/clap-probe-mac.sh")
-        # A real Cocoa host window, in each host scenario the CI wrapper
-        # names and checks: open, resize, size before parenting, reopen, no
-        # host timer, teardown while hot, a parent dropped, mono. Each
-        # scenario's report and picture land in mac-probe/probe.
-        set(mac_probe "${CMAKE_BINARY_DIR}/mac-probe")
-        file(MAKE_DIRECTORY "${mac_probe}")
-        add_test(NAME mac-embedding
-            COMMAND bash ${SUPPLE_ROOT}/.github/scripts/clap-probe-mac.sh "${PRODUCT_NAME}"
-                    $<TARGET_FILE:product-plugin_clap> $<TARGET_FILE:clap-probe>
-            WORKING_DIRECTORY "${mac_probe}")
-        set_tests_properties(mac-embedding PROPERTIES RUN_SERIAL TRUE TIMEOUT 1200)
-    endif()
-
     if (WIN32 AND SUPPLE_BUILD_GUI)
         # A real Win32 parent: embedding, pixels, resize, set_scale(2),
         # hide/show, three create/destroy cycles while audio runs. Needs an
@@ -249,27 +192,14 @@ if (SUPPLE_BUILD_PLUGIN)
         else()
             set(validated "$<TARGET_FILE:product-plugin_clap>")
         endif()
-        set(validator_options --only-failed)
-        if (PRODUCT_PRESETS)
-            # clap-validator 0.4.1 deadlocks on the second preset of any
-            # container -- a plugin location listing two factory presets, as
-            # CLAP has them -- in its own metadata receiver (begin_preset holds
-            # the lock flush_preset takes). plugin-tests crawls and loads them
-            # instead. Drop this when a release fixes it.
-            list(APPEND validator_options --exclude "^preset-discovery-(crawl|load)$")
-        endif()
-        add_test(NAME clap-validator COMMAND ${SUPPLE_CLAP_VALIDATOR} validate ${validator_options} "${validated}")
+        # clap-validator 0.4.1 deadlocks on the second preset of any container
+        # -- a plugin location listing two factory presets, as CLAP has them --
+        # in its own metadata receiver (begin_preset holds the lock
+        # flush_preset takes). Drop this when a release fixes it.
+        add_test(NAME clap-validator COMMAND ${SUPPLE_CLAP_VALIDATOR} validate --only-failed
+            --exclude "^preset-discovery-(crawl|load)$" "${validated}")
         set_tests_properties(clap-validator PROPERTIES TIMEOUT 300)
     else()
         message(STATUS "clap-validator not found; its test is not registered")
     endif()
 endif()
-
-# What the fuzz preset builds: the state fuzzers above, or nothing when the
-# product has none (a run-time product, whose state no tables describe).
-add_custom_target(fuzz-tests)
-foreach(fuzzer state-fuzz state-fuzzer)
-    if (TARGET ${fuzzer})
-        add_dependencies(fuzz-tests ${fuzzer})
-    endif()
-endforeach()
