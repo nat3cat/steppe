@@ -2,8 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-double finiteSample(double x) { return isFinite(x) ? x : 0.0; }
-
 // Two strings of all-pass sections, with alternating corner frequencies.
 // Their phase difference stays close to a quarter cycle. Rotating this
 // pair translates frequencies in Hz rather than multiplying their ratios.
@@ -86,14 +84,14 @@ struct Sideband : Module {
         for (int c = 0; c < channels(); ++c) {
             Analytic& v = voices[c];
             for (int i = 0; i < frames; ++i) {
-                double a = finiteSample(in[c][i]), b = a;
+                double a = in[c][i], b = a;
                 for (int j = 0; j < 24; j += 2) {
                     b = v.rotate(j, b, poles[j]);
                     a = v.rotate(j + 1, a, poles[j + 1]);
                 }
                 if (v.reset.rose(reset[c][i])) v.phase = 0.0;
                 if (external) {
-                    const double p = finiteSample(phase[c][i]);
+                    const double p = phase[c][i];
                     v.phase = p - floor(p);
                 }
                 const double turns = v.phase + angle.at(i, c) / 360.0;
@@ -106,7 +104,7 @@ struct Sideband : Module {
                 quad[c][i] = b;
                 cycle[c][i] = p;
                 if (!external) {
-                    v.phase += clamp(shift.at(i, c) * finiteSample(speed[c][i]) / sr, -0.45, 0.45);
+                    v.phase += clamp(shift.at(i, c) * speed[c][i] / sr, -0.45, 0.45);
                     v.phase -= floor(v.phase);
                 }
             }

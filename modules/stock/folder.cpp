@@ -58,8 +58,7 @@ struct Folder : Module {
     void process(int frames) {
         for (int c = 0; c < channels(); ++c)
             for (int i = 0; i < frames; ++i) {
-                const double raw = in[c][i];
-                const double x = isFinite(raw) ? clamp(raw, -64.0, 64.0) * folds.at(i, c) : 0.0;
+                const double x = clamp(in[c][i], -64.0, 64.0) * folds.at(i, c);
                 const double previous = started[c] ? last[c] : x;
                 last[c] = x;
                 started[c] = true;

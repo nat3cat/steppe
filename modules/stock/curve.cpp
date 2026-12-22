@@ -93,8 +93,7 @@ struct DrawCurve : Module {
     void process(int frames) {
         for (int c = 0; c < channels(); ++c)
             for (int i = 0; i < frames; ++i) {
-                const double raw = in[c][i];
-                const double x = isFinite(raw) ? raw * dbToGain(drive.at(i, c)) : 0.0;
+                const double x = in[c][i] * dbToGain(drive.at(i, c));
                 const double pos = 3.0 * (clamp(x, -1.0, 1.0) + 1.0);
                 const int j = min(floorToInt(pos), 5);
                 const double left = node(j).at(i, c);

@@ -60,8 +60,7 @@ struct Bits : Module {
                         v.elapsed = 0.0;
                     else
                         v.elapsed -= sr;
-                    const double raw = in[c][i];
-                    v.dry = isFinite(raw) ? clamp(raw, -1.0, 1.0) : 0.0;
+                    v.dry = clamp(in[c][i], -1.0, 1.0);
                     const double amount = dither.at(i, c);
                     // A half-step remainder at full feedback can otherwise
                     // alternate forever after the input falls silent.

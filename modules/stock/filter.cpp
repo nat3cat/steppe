@@ -2,8 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-double finiteSample(double x) { return isFinite(x) ? x : 0.0; }
-
 // Rotate the two stored coordinates around the input. A half-angle
 // projection gives the band signal at the centre of the sample. With zero
 // loss this is a rigid rotation even when the angle changes every frame.
@@ -73,8 +71,7 @@ struct Filter : Module {
             Rotor& a = main[c];
             Rotor& b = steep[c];
             for (int i = 0; i < frames; ++i) {
-                const double shift =
-                    finiteSample(pitch[c][i]) + finiteSample(fm[c][i]) * fmDepth.at(i, c);
+                const double shift = pitch[c][i] + fm[c][i] * fmDepth.at(i, c);
                 const double hz = cutoff.at(i, c) * exp2(clamp(shift, -16.0, 16.0));
                 const double angle = pi * clamp(hz / sr, 8.0 / sr, 0.45);
                 const double s = sin(angle), co = cos(angle);
@@ -82,7 +79,7 @@ struct Filter : Module {
                 const double loss = 2.0 * max(0.0, 1.0 - r / 0.97);
                 const double d = drive.at(i, c);
                 const double k = 18.0 * d * d;
-                const double dry = finiteSample(in[c][i]);
+                const double dry = in[c][i];
                 const double x = dry * sqrt((1.0 + k * k) / (1.0 + k * k * dry * dry));
                 if (r > 0.97) {
                     // A radial gain keeps a free-running sine in tune. Seed only

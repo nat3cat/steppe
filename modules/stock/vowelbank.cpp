@@ -2,8 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-double finiteSample(double x) { return isFinite(x) ? x : 0.0; }
-
 struct Formant {
     double priorLoss = 0.0;
     double a = 0.0, b = 0.0;
@@ -72,14 +70,13 @@ struct VowelBank : Module {
                 const double f1 = lerp(300.0 - 25.0 * u, 780.0 + 50.0 * u, v);
                 const double f2 = lerp(820.0 + 320.0 * v, 2300.0 - 620.0 * v, u);
                 const double f3 = lerp(2260.0 + 180.0 * v, 3080.0 - 140.0 * v, u);
-                const double oct = finiteSample(pitch[c][i]) + shift.at(i, c) / 12.0;
+                const double oct = pitch[c][i] + shift.at(i, c) / 12.0;
                 const double scale = exp2(clamp(oct, -5.0, 5.0)) / sr;
                 const double loss = 1.0 / focus.at(i, c);
-                const double x = finiteSample(in[c][i]);
+                const double x = in[c][i];
                 const double a = low[c].run(x, f1 * scale, loss);
                 const double b = middle[c].run(x, f2 * scale, loss / 1.6);
-                const double d =
-                    high[c].run(air ? finiteSample(breath[c][i]) : x, f3 * scale, loss / 2.2);
+                const double d = high[c].run(air ? breath[c][i] : x, f3 * scale, loss / 2.2);
                 first[c][i] = a;
                 second[c][i] = b;
                 third[c][i] = d;

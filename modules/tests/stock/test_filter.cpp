@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-#include <limits>
 
 #include "stock_test.h"
 
@@ -87,17 +86,4 @@ TEST_CASE("Filter bounds its state under rapid octave jumps and hot excitation")
         CHECK(std::isfinite(rms(y)));
         CHECK(peak(y) < 8);
     }
-}
-
-TEST_CASE("Filter recovers when one bad upstream sample reaches the resonator") {
-    ModuleHarness h(stock("filter"));
-    h.input("in", 1, [](int, std::int64_t n) {
-        return n == 5 ? std::numeric_limits<double>::quiet_NaN() : sine(n, 110, 0.5);
-    });
-    h.input("pitch", 1, [](int, std::int64_t n) {
-        return n == 7 ? std::numeric_limits<double>::infinity() : 0.0;
-    });
-    h.run(4800);
-    CHECK(std::isfinite(rms(h.output("low24"))));
-    CHECK(peak(slice(h.output("low24"), 1000)) > 0.45);
 }

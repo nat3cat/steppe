@@ -52,8 +52,7 @@ struct Tilt : Module {
                 const double width = exp2(0.5 * span.at(i, c));
                 const double lift = dbToGain(0.5 * tilt.at(i, c));
                 const double level = dbToGain(trim.at(i, c));
-                const double sample = in[c][i];
-                const double x = isFinite(sample) ? sample : 0.0;
+                const double x = in[c][i];
                 out[c][i] = level * forward[c].run(x, g, width, lift);
                 mirror[c][i] = level * reverse[c].run(x, g, width, 1.0 / lift);
             }

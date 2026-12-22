@@ -87,7 +87,7 @@ struct BiquadSection : Module {
                 const double g1 = sqrt(1.0 - s.k1 * s.k1);
                 const double g2 = sqrt(1.0 - s.k2 * s.k2);
                 const double v = in[c][i];
-                const double x = isFinite(v) ? clamp(v, -64.0, 64.0) : 0.0;
+                const double x = clamp(v, -64.0, 64.0);
                 const double direct = b0.at(i, c);
                 const double end = b2.at(i, c);
                 const double left = (b1.at(i, c) - s.k1 * (direct + end)) / (g1 * g2);

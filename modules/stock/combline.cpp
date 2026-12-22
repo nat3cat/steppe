@@ -2,8 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-double finiteSample(double x) { return isFinite(x) ? x : 0.0; }
-
 struct CombLine : Module {
     static constexpr ModuleInfo info = {
         .name = "Tuned Comb",
@@ -50,17 +48,16 @@ struct CombLine : Module {
             DelayLine& line = lines[c];
             for (int i = 0; i < frames; ++i) {
                 if (reset[c].rose(clear[c][i])) line.clear();
-                const double hz =
-                    tune.at(i, c) * exp2(clamp(finiteSample(pitch[c][i]), -16.0, 16.0));
+                const double hz = tune.at(i, c) * exp2(clamp(pitch[c][i], -16.0, 16.0));
                 // Read before writing. Age zero is the previous sample. Centre
                 // the loss filter around the tap for zero extra group delay.
                 const double age = sr / clamp(hz, 16.0, 0.25 * sr) - 1.0;
                 const double y = line.read(age);
                 const double sides = line.read(age - 1.0) + line.read(age + 1.0);
                 const double delayed = y + 0.25 * damp.at(i, c) * (sides - 2.0 * y);
-                const double x = finiteSample(in[c][i]);
+                const double x = in[c][i];
                 const double f = feedback.at(i, c);
-                const double loop = external ? finiteSample(insert[c][i]) : delayed;
+                const double loop = external ? insert[c][i] : delayed;
                 // At unity input a resonant peak need not get louder. Bound
                 // the return as a guard against gain in an external insert.
                 line.push((1.0 - abs(f)) * x + f * clamp(loop, -4.0, 4.0));

@@ -2,8 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-double finiteSample(double x) { return isFinite(x) ? x : 0.0; }
-
 // Two cascaded Butterworth sections make a fourth-order Linkwitz-Riley
 // low pass. Its matching high pass is the difference between that and
 // the first section's all-pass, so the two always sum to the same phase.
@@ -74,13 +72,12 @@ struct Crossover : Module {
                 const double h = tan(pi * min(max(a, b) / sr, 0.45));
                 const double ig = 1.0 / (1.0 + g * (g + 1.4142135623730951));
                 const double ih = 1.0 / (1.0 + h * (h + 1.4142135623730951));
-                const double x = finiteSample(in[c][i]);
+                const double x = in[c][i];
                 const double rest = v.lower.run(x, g, ig);
                 low[c][i] = v.bassPhase.run(v.lower.low, h, ih);
                 high[c][i] = v.upper.run(rest, h, ih);
                 mid[c][i] = v.upper.low;
-                const double parallel =
-                    v.refLower.run(external ? finiteSample(ref[c][i]) : x, g, ig);
+                const double parallel = v.refLower.run(external ? ref[c][i] : x, g, ig);
                 aligned[c][i] = v.refUpper.run(parallel, h, ih);
             }
         }

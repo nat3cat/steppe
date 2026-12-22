@@ -62,8 +62,7 @@ struct Dynamics : Module {
     void process(int frames) {
         for (int c = 0; c < channels(); ++c)
             for (int i = 0; i < frames; ++i) {
-                const double raw = level[c][i];
-                const double x = isFinite(raw) ? max(0.0, raw) : 0.0;
+                const double x = max(0.0, level[c][i]);
                 if (c == 0 && i == frames - 1) lastIn.set(x);
                 const double db = gainToDb(x);
                 const double width = knee.at(i, c), limit = range.at(i, c);

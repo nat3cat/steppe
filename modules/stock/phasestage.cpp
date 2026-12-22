@@ -2,8 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-double finiteSample(double x) { return isFinite(x) ? x : 0.0; }
-
 // A normalised first-order all-pass is an orthogonal map of the arriving
 // sample and a stored value. Even fast sweeps conserve their combined energy.
 struct Chain {
@@ -52,11 +50,10 @@ struct PhaseStage : Module {
         for (int c = 0; c < channels(); ++c) {
             Chain& chain = chains[c];
             for (int i = 0; i < frames; ++i) {
-                const double hz =
-                    center.at(i, c) * exp2(clamp(finiteSample(pitch[c][i]), -16.0, 16.0));
+                const double hz = center.at(i, c) * exp2(clamp(pitch[c][i], -16.0, 16.0));
                 const double g = tan(pi * clamp(hz / sr, 8.0 / sr, 0.45));
                 const double step = exp2(spread.at(i, c) / 8.0);
-                const double x = finiteSample(in[c][i]);
+                const double x = in[c][i];
                 double y = x, distance = 1.0;
                 double two = 0.0, middle = 0.0;
                 for (int j = 0; j < 4; ++j) {

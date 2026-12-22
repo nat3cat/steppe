@@ -59,8 +59,7 @@ struct Follower : Module {
         for (int c = 0; c < channels(); ++c) {
             Detector& d = analyser[c];
             for (int i = 0; i < frames; ++i) {
-                const double input = in[c][i];
-                const double x = isFinite(input) ? min(abs(input), 1000000.0) : 0.0;
+                const double x = min(abs(in[c][i]), 1000000.0);
                 d.mean += memory * (x * x - d.mean);
                 const double target = detector.at(i, c) < 0.5 ? x : sqrt(max(0.0, d.mean));
                 const double time = target > d.amplitude ? attack.at(i, c) : release.at(i, c);

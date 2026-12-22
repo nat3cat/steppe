@@ -2,8 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-double finiteSample(double x) { return isFinite(x) ? x : 0.0; }
-
 // A lane occupies a unit interval. Measure the overlap with a sliding
 // window so a single-band scan also crossfades on fractional positions.
 double overlap(int lane, double position, double width) {
@@ -79,8 +77,7 @@ struct BandBank : Module {
             double sum = 0.0, count = 0.0;
             for (int c = 0; c < 16; ++c) {
                 Resonance& v = filters[c];
-                const double oct =
-                    clamp(step.at(i, c) * c / 12.0 + finiteSample(pitch[c][i]), -20.0, 20.0);
+                const double oct = clamp(step.at(i, c) * c / 12.0 + pitch[c][i], -20.0, 20.0);
                 const double root = base.at(i, c);
                 const double hz = root * exp2(oct);
                 // Fade bands beyond the useful range instead of piling
@@ -88,7 +85,7 @@ struct BandBank : Module {
                 const double audible =
                     clamp((0.48 - hz / sr) / 0.06, 0.0, 1.0) * clamp((hz - 4.0) / 4.0, 0.0, 1.0);
                 const double g = tan(pi * clamp(hz / sr, 4.0 / sr, 0.48));
-                const double y = audible * v.run(finiteSample(in[c][i]), g, 1.0 / q.at(i, c));
+                const double y = audible * v.run(in[c][i], g, 1.0 / q.at(i, c));
                 const double w = overlap(c, scan.at(i, c), width.at(i, c));
                 v.meter = max(abs(y), v.meter * decay);
                 bands[c][i] = y;

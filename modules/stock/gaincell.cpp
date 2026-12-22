@@ -2,8 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-double readGain(double x) { return isFinite(x) ? clamp(x, 0.0, 1.0) : 0.0; }
-
 struct Attenuator {
     double db = 0.0;
     int left = 0;
@@ -40,10 +38,10 @@ struct GainCell : Module {
         const int targets = max(1, target.channels());
         for (int i = 0; i < frames; ++i) {
             double lowest = 1.0;
-            for (int c = 0; c < targets; ++c) lowest = min(lowest, readGain(target[c][i]));
+            for (int c = 0; c < targets; ++c) lowest = min(lowest, clamp(target[c][i], 0.0, 1.0));
             for (int c = 0; c < channels(); ++c) {
                 Attenuator& state = cells[c];
-                const double local = readGain(target[c][i]);
+                const double local = clamp(target[c][i], 0.0, 1.0);
                 // At full link use the exact same value for every lane,
                 // including the samples that decide when to start a hold.
                 const double amount = link.at(i, c);

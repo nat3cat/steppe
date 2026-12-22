@@ -2,8 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-double finiteSample(double x) { return isFinite(x) ? x : 0.0; }
-
 struct Band {
     double priorLoss = 0.0;
     double a = 0.0, b = 0.0;
@@ -61,14 +59,13 @@ struct Peak : Module {
         const double sr = sampleRate();
         for (int c = 0; c < channels(); ++c)
             for (int i = 0; i < frames; ++i) {
-                const double hz =
-                    center.at(i, c) * exp2(clamp(finiteSample(pitch[c][i]), -16.0, 16.0));
+                const double hz = center.at(i, c) * exp2(clamp(pitch[c][i], -16.0, 16.0));
                 const double g = tan(pi * clamp(hz / sr, 8.0 / sr, 0.45));
-                const double db = gain.at(i, c) * clamp(finiteSample(depth[c][i]), -1.0, 1.0);
+                const double db = gain.at(i, c) * clamp(depth[c][i], -1.0, 1.0);
                 // Symmetric in dB. Reversing Gain exchanges the numerator
                 // and denominator of the bell at every frequency.
                 const double a = dbToGain(0.5 * db);
-                const double x = finiteSample(in[c][i]);
+                const double x = in[c][i];
                 const double y = bands[c].isolate(x, g, 1.0 / (a * q.at(i, c)));
                 band[c][i] = y;
                 rest[c][i] = x - y;

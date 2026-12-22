@@ -2,8 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-double finiteSample(double x) { return isFinite(x) ? x : 0.0; }
-
 // Move a numerator's zeros independently of a resonant denominator.
 // Reversing the middle term reflects the zeros across the unit circle,
 // changing the phase while leaving the magnitude response intact.
@@ -77,10 +75,10 @@ struct Poles : Module {
         for (int c = 0; c < channels(); ++c) {
             Pair& v = pairs[c];
             for (int i = 0; i < frames; ++i) {
-                const double scale = exp2(clamp(finiteSample(pitch[c][i]), -16.0, 16.0)) / sr;
+                const double scale = exp2(clamp(pitch[c][i], -16.0, 16.0)) / sr;
                 const double g = tan(pi * clamp(pole.at(i, c) * scale, 8.0 / sr, 0.45));
                 const double z = tan(pi * clamp(zero.at(i, c) * scale, 8.0 / sr, 0.45));
-                v.tick(finiteSample(in[c][i]), g, z, 1.0 / q.at(i, c));
+                v.tick(in[c][i], g, z, 1.0 / q.at(i, c));
                 const double volume = dbToGain(trim.at(i, c));
                 const double a = volume * v.notch;
                 const double b = volume * v.center * fill.at(i, c);
