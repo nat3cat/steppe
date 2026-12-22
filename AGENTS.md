@@ -40,10 +40,14 @@ same change, and say so in your report.
 
 ## How things are done here
 
-- **Commands** are defined once, in C++ (`host/engine/src/*/*commands.cpp`,
-  `host/sandbox/src/`): a summary of at most 80 characters, tested examples, errors
-  with `code`, `message`, `path` and `hint`. Run `tools/gen/update-generated.sh`
-  afterwards and commit `skill/generated/`; never edit it by hand.
+- **Folders.** `host/engine/src`, `host/engine/tests` and `daw/gui/app` have one
+  for each subject ([the list](ARCHITECTURE.md#where-things-are)), and an include
+  names it: `"launcher/launch_place.h"`.
+- **Commands** are defined once, in C++ (`host/engine/src/*/*command*.cpp`,
+  `host/commands/src/`, `host/sandbox/src/`): a summary of at most 80 characters,
+  tested examples, errors with `code`, `message`, `path` and `hint`. Run
+  `tools/gen/update-generated.sh` afterwards and commit `skill/generated/`; never
+  edit it by hand.
 - **Library APIs** return `supple::Result<T>`. Public headers live in
   `<library>/include/supple/<name>/`. C++20, no warnings on Clang or GCC.
 - **Tests** are doctest, next to the code, on the existing fixtures
@@ -56,8 +60,10 @@ same change, and say so in your report.
   `gui-app.tests` directly from `build/dev/daw/gui/`; `ctest` renders in software
   and shifts the reference pictures. Update those with a whole
   `SUPPLE_UPDATE_GOLDEN=1` run and look at every one that changed.
-- **The plug-in framework** (`plugins/template/framework/`) is also shipped inside
-  every source export. Keep it MIT, self-contained and free of Steppe.
+- **Plug-ins and modules** have rules of their own ([plugins](plugins/AGENTS.md),
+  [modules](modules/AGENTS.md)). The framework (`plugins/template/framework/`) is
+  also shipped inside every source export. Keep it MIT, self-contained and free of
+  Steppe.
 - **Comments** say why. No dates, review rounds, task names or history.
 - **Documentation** follows [these rules](docs/README.md#how-we-write-docs). Change
   the sentence that is no longer true; don't append.

@@ -8,9 +8,10 @@ delete its line.
 - Recording needs the master playrate at 1. Following an external clock turns
   off rendering ahead and stops on reverse playback, and takes drift by however
   far the clock is from 1.
-- Recording a track's output (`record.mode` `output`) is refused at record start.
+- Of all outputs only a master's can be recorded (`record.mode` `output`).
 - A crash can lose up to the last 5 s of a take.
-- Changing the loop range while loop recording is not handled.
+- Changing the loop while recording doesn't change how the takes are cut. They
+  follow the loop as it was at the start.
 - Plug-ins see stereo at most on their main ports. A wider plug-in, or an effect
   with no main output, passes audio through; only `engine.status` says so.
 - An unmonitored output is smoothed when playback cuts. A channel that carries
@@ -18,12 +19,17 @@ delete its line.
 - A MIDI port slower than the audio device delays all audio, up to 1 s.
 - On Windows, two identical MIDI devices cannot be told apart.
 - There is no PipeWire or ALSA backend; Linux uses JACK, which PipeWire provides.
+- The autosave, once a minute while there are changes, is written on the
+  interface's thread. A big project can hold the interface for a moment. The
+  sound goes on.
 
 ## Launcher and stretch
 
 - A stretched clip launched without warning (a relaunch, a new loop, a switch
   just before the bar) prepares its stretcher in the audio callback, which can
   overrun a small block.
+- A launch right after a change of the master playrate can be refused with
+  `launch.later`. Launch again.
 - `launch.commit` under a pitch-keeping playrate lays items whose stretch phase
   differs from what you heard, and warns. Render the performance with `as_heard`
   for the exact sound. A capture during which a plug-in failed cannot promise
@@ -36,20 +42,26 @@ delete its line.
 - `fx.copy` leaves envelopes and sidechain routes behind. Take FX have no
   sidechain. There are no FX containers.
 - Pan automation does nothing in dual pan mode.
+- A take's `pitch` envelope, which only a file can bring, is not played.
 - Projects saved before pan laws could be chosen play louder. Nothing corrects it.
 - AIFF and Ogg Vorbis can be rendered but not imported.
 - Merging a branch that pasted items needs the clipboard it pasted from. If
   Steppe says it is gone, undo the paste on the branch and copy again.
 - The undo history of the main branch is saved only when a save asks for it.
+- `project.media.collect` without `job` holds up everything else until the files
+  are copied. The interface collects instruments, not recordings.
 
 ## Racks and modulation
 
-- Rack clocks don't follow a track's playrate envelope.
-- Cables reach CLAP plug-ins only, the first voice, 16 parameters per plug-in.
+- Cables reach the parameters of CLAP plug-ins only, 16 per plug-in. A parameter
+  the plug-in cannot modulate per note follows the first voice.
+- The piano roll offers no words for a voice inside a rack.
 - Parallel paths inside a rack are not aligned for latency.
 
 ## Plug-ins
 
+- Where one plug-in runs can be chosen only by command (`fx.set` with
+  `isolation`). The preference covers all that don't say.
 - Third-party preset lists (CLAP preset discovery, VST3 programs) are not shown.
 - Plug-ins are not told when they render offline. One with a separate quality
   setting for exports uses the one for playing.
@@ -63,6 +75,7 @@ delete its line.
 - A project with the first Drumlin (the drum machine) opens with it silent.
   Remove it and add Drumlin again.
 - Yarrow has no linear-phase mode.
+- The displays of Lichen and Pollia start empty when the audio restarts.
 
 ## Music code and scripts
 

@@ -207,6 +207,8 @@ of joining lines is before its name. A **master** plays to the outputs. `Ctrl+T`
 Right-click a fader, a pan or a button for **MIDI learn**, **Modulate** and **Show lane**. Double-click a fader
 or pan to reset it. Drag a row's lower edge to change its height; low rows hide their lower lines.
 
+**Track > Save as template…** keeps the selected track with its plug-ins, and **Add from template…** makes another.
+
 New tracks get the colour the fewest others have. Right-click a track and choose **Color…** to change it.
 
 **Meters.** Read a level where the bar crosses a line: 0 is full scale. The number under the fader is the
@@ -226,13 +228,13 @@ its fader and effects act on all of them. Other sends stay as they were.
 ### Moving faders together
 
 Select tracks and choose **Groups… > Create group from selected tracks…**. Members now share volume, mute and
-solo; the group's menu adds pan and other links. Differences in level are kept. Hold Alt when you start a
-drag to move one member alone.
+solo; **Linked attributes…** in the group's menu adds pan and others. Differences in level are kept. Hold Alt when
+you start a drag to move one member alone.
 
-**Edit** in the same menu links their items: a cut or a move applies to the matching item on every member,
+**edit** among those attributes links their items: a cut or a move applies to the matching item on every member,
 which keeps the microphones of a drum kit together.
 
-**Add VCA** gives the group a fader of its own in the mixer. It turns the members up and down without moving
+**Add VCA fader** gives the group a fader of its own in the mixer. It turns the members up and down without moving
 their faders, and has mute, solo and automation.
 
 ## Recording
@@ -614,14 +616,14 @@ bypassed one is dimmed and struck through.
   notes replace the ones it heard or join them.
 - A mono plug-in hears both sides mixed and plays on both.
 
-**If a plug-in crashes.** Choose where each runs in the FX window, or for new ones in **Edit > Preferences… >
-Third-party plug-ins run**:
+**If a plug-in crashes.** The FX window shows where each one runs. **Edit > Preferences… > Third-party plug-ins run**
+chooses it, from the next time they are loaded:
 
 | | |
 |---|---|
-| **In-process** (default) | Inside Steppe. Fastest. A crash can close the app |
-| **Shared bridge** | Several in one helper process. A crash stops those, and the song plays on |
-| **Isolated** | One helper process each |
+| **In the app** (default) | Fastest. A crash can close Steppe |
+| **In a shared bridge process** | All in one helper process. A crash stops those, and the song plays on |
+| **Each in its own process** | A crash stops only that one |
 
 A plug-in that fails is marked red. A failed effect lets the sound through, a failed instrument is silent. **Restart**
 tries again. If it fails during a render, the render stops, so you never get a file with something missing.
