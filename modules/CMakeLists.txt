@@ -6,6 +6,7 @@
 
 # --- the rack runtime ---------------------------------------------------------------------
 add_library(rack STATIC
+  rack/src/components.cpp
   rack/src/host_modules.cpp
   rack/src/instance.cpp
   rack/src/module_type.cpp

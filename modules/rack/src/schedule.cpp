@@ -8,6 +8,8 @@
 #include <limits>
 #include <queue>
 
+#include "supple/rack/components.h"
+
 namespace supple::rack {
 
 namespace {
@@ -87,47 +89,18 @@ std::unique_ptr<Schedule> Schedule::build(Patch patch, std::string* error) {
     }
     patch.cables = std::move(kept);
 
-    // Strongly connected components (Tarjan), each in id (index) order.
-    std::vector<int> index(patch.modules.size(), -1), low(patch.modules.size(), 0),
-        component(patch.modules.size(), -1);
-    std::vector<char> onStack(patch.modules.size(), 0);
-    std::vector<int> stack;
-    std::vector<std::vector<int>> components;
-    int counter = 0;
-    std::function<void(int)> visit = [&](int v) {
-        index[static_cast<std::size_t>(v)] = low[static_cast<std::size_t>(v)] = counter++;
-        stack.push_back(v);
-        onStack[static_cast<std::size_t>(v)] = 1;
-        for (int w : next[static_cast<std::size_t>(v)]) {
-            if (index[static_cast<std::size_t>(w)] < 0) {
-                visit(w);
-                low[static_cast<std::size_t>(v)] =
-                    std::min(low[static_cast<std::size_t>(v)], low[static_cast<std::size_t>(w)]);
-            } else if (onStack[static_cast<std::size_t>(w)]) {
-                low[static_cast<std::size_t>(v)] =
-                    std::min(low[static_cast<std::size_t>(v)], index[static_cast<std::size_t>(w)]);
-            }
-        }
-        if (low[static_cast<std::size_t>(v)] == index[static_cast<std::size_t>(v)]) {
-            std::vector<int> c;
-            int w = -1;
-            do {
-                w = stack.back();
-                stack.pop_back();
-                onStack[static_cast<std::size_t>(w)] = 0;
-                component[static_cast<std::size_t>(w)] = static_cast<int>(components.size());
-                c.push_back(w);
-            } while (w != v);
-            std::sort(c.begin(), c.end());
-            components.push_back(std::move(c));
-        }
-    };
-    for (int v = 0; v < count; ++v)
-        if (index[static_cast<std::size_t>(v)] < 0) visit(v);
+    // The modules that feed each other, each group in id (index) order.
+    const std::vector<int> component = components(next);
+    std::vector<std::vector<int>> groups;
+    for (int v = 0; v < count; ++v) {
+        const auto c = static_cast<std::size_t>(component[static_cast<std::size_t>(v)]);
+        if (c >= groups.size()) groups.resize(c + 1);
+        groups[c].push_back(v);
+    }
 
-    // The components in topological order, the lowest id first among those
+    // The groups in topological order, the lowest id first among those
     // ready (Kahn's algorithm with a heap).
-    const std::size_t nc = components.size();
+    const std::size_t nc = groups.size();
     std::vector<std::vector<int>> cnext(nc);
     std::vector<int> indegree(nc, 0);
     std::vector<char> self(nc, 0);
@@ -144,17 +117,17 @@ std::unique_ptr<Schedule> Schedule::build(Patch patch, std::string* error) {
     using Ready = std::pair<int, int>;  // (lowest module index, component)
     std::priority_queue<Ready, std::vector<Ready>, std::greater<>> ready;
     for (std::size_t c = 0; c < nc; ++c)
-        if (indegree[c] == 0) ready.push({components[c].front(), static_cast<int>(c)});
+        if (indegree[c] == 0) ready.push({groups[c].front(), static_cast<int>(c)});
     while (!ready.empty()) {
         const int c = ready.top().second;
         ready.pop();
         Step step;
-        step.modules = components[static_cast<std::size_t>(c)];
+        step.modules = groups[static_cast<std::size_t>(c)];
         step.group = step.modules.size() > 1 || self[static_cast<std::size_t>(c)];
         s->steps_.push_back(std::move(step));
         for (int d : cnext[static_cast<std::size_t>(c)])
             if (--indegree[static_cast<std::size_t>(d)] == 0)
-                ready.push({components[static_cast<std::size_t>(d)].front(), d});
+                ready.push({groups[static_cast<std::size_t>(d)].front(), d});
     }
 
     // Each cable's source; a cable inside a group that does not run forward

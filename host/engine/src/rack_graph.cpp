@@ -3,8 +3,9 @@
 #include "rack_graph.h"
 
 #include <algorithm>
-#include <functional>
 #include <vector>
+
+#include "supple/rack/components.h"
 
 namespace supple::engine {
 using model::Id;
@@ -33,39 +34,7 @@ RackGraph::RackGraph(const model::Session& s, Id rack) {
         next[static_cast<std::size_t>(a->second)].push_back(b->second);
         edges.emplace(e.id, Edge{a->first, b->first, false});
     }
-    // Tarjan, recursion bounded by the module count.
-    const int n = static_cast<int>(nodes.size());
-    std::vector<int> order(nodes.size(), -1), low(nodes.size(), 0), comp(nodes.size(), -1);
-    std::vector<char> on(nodes.size(), 0);
-    std::vector<int> stack;
-    int counter = 0, comps = 0;
-    std::function<void(int)> visit = [&](int v) {
-        order[static_cast<std::size_t>(v)] = low[static_cast<std::size_t>(v)] = counter++;
-        stack.push_back(v);
-        on[static_cast<std::size_t>(v)] = 1;
-        for (int w : next[static_cast<std::size_t>(v)]) {
-            if (order[static_cast<std::size_t>(w)] < 0) {
-                visit(w);
-                low[static_cast<std::size_t>(v)] =
-                    std::min(low[static_cast<std::size_t>(v)], low[static_cast<std::size_t>(w)]);
-            } else if (on[static_cast<std::size_t>(w)]) {
-                low[static_cast<std::size_t>(v)] =
-                    std::min(low[static_cast<std::size_t>(v)], order[static_cast<std::size_t>(w)]);
-            }
-        }
-        if (low[static_cast<std::size_t>(v)] == order[static_cast<std::size_t>(v)]) {
-            int w = -1;
-            do {
-                w = stack.back();
-                stack.pop_back();
-                on[static_cast<std::size_t>(w)] = 0;
-                comp[static_cast<std::size_t>(w)] = comps;
-            } while (w != v);
-            ++comps;
-        }
-    };
-    for (int v = 0; v < n; ++v)
-        if (order[static_cast<std::size_t>(v)] < 0) visit(v);
+    const auto comp = rack::components(next);
     for (std::size_t i = 0; i < nodes.size(); ++i) component.emplace(nodes[i], comp[i]);
     // The runtime visits each feedback group in module ID order (rack.md §4.3).
     for (auto& [id, edge] : edges)
