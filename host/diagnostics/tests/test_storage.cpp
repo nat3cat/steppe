@@ -342,7 +342,8 @@ TEST_CASE("private files are published on a disk without hard links") {
     const auto written = fs::file_time_type::clock::now() - std::chrono::hours(5);
     REQUIRE(privatePublish(path, "{}", written));
     CHECK(requireValue(privateRead(path)) == "{}");  // whole, and still the user's alone
-    CHECK(std::chrono::abs(fs::last_write_time(path) - written) < std::chrono::seconds(3));
+    const std::chrono::duration<double> apart = fs::last_write_time(path) - written;
+    CHECK(std::abs(apart.count()) < 3.0);
     CHECK_FALSE(privatePublish(path, "[]"));  // never replaces
     CHECK(requireValue(privateRead(path)) == "{}");
     CHECK(std::distance(fs::directory_iterator(root.path), fs::directory_iterator()) == 1);
