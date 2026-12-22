@@ -1,20 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Supple Audio
 #
-# The permissive part of the tree (plugins/, modules/ and the MIT libraries) must not link
-# a GPL-only library (ADR-0033, ADR-0062, ADR-0083). tools/license-check/check.py rejects
-# an include of such a library's headers or a mention of its target in those files;
-# this is the other half: at configure time it walks the link graph of every target built
-# from those directories and fails when one reaches a GPL-only library, directly or through
-# another target. Executables are not checked: a program that links the GPL host (the test
-# tools under plugins/common do) is a GPL combined work, not an MIT library.
-#
-# SUPPLE_MIT_LIBRARIES is the same list as MIT_LIBRARIES in tools/license-check/check.py
-# (a test there keeps them equal). Add a GPL-only library's target name to
-# SUPPLE_GPL_ONLY_TARGETS when it is created.
+# plugins/, modules/ and the libraries below are MIT and must not link anything else of
+# ours, nor a DAW-only dependency (ADR-0003, ADR-0062). At the end of configuration this
+# walks the link graph of every library built there and fails when it reaches a target
+# that is not on this side of the boundary. tools/license-check/check.py reads the same
+# list and checks the includes.
 set(SUPPLE_MIT_LIBRARIES core-base core-json core-schema core-params core-patch core-dsp
                          core-analysis harmony)
-set(SUPPLE_GPL_ONLY_TARGETS diagnostics-context diagnostics-capture image-identity music-code lua-source)
 
 # Every target created in `directory` and below.
 function(supple_directory_targets directory result)
@@ -27,17 +20,62 @@ function(supple_directory_targets directory result)
   set(${result} "${found}" PARENT_SCOPE)
 endfunction()
 
-# The GPL-only target `start` reaches through its link libraries, or empty.
-function(supple_reaches_gpl start result)
-  set(result_value "")
+# The third_party/ directories the manifest restricts to the DAW.
+function(supple_daw_only_directories result)
+  file(READ "${PROJECT_SOURCE_DIR}/third_party/manifest.json" manifest)
+  string(JSON count LENGTH "${manifest}" dependencies)
+  set(found "")
+  if(count GREATER 0)
+    math(EXPR last "${count} - 1")
+    foreach(index RANGE ${last})
+      string(JSON scope ERROR_VARIABLE missing GET "${manifest}" dependencies ${index} scope)
+      string(JSON directory ERROR_VARIABLE missing_directory GET "${manifest}" dependencies ${index} dir)
+      if(scope STREQUAL "daw-only" AND NOT missing_directory)
+        list(APPEND found "${directory}")
+      endif()
+    endforeach()
+  endif()
+  set(${result} "${found}" PARENT_SCOPE)
+endfunction()
+
+# TRUE when `target` may be linked by MIT code.
+function(supple_is_permissive target daw_only result)
+  set(${result} FALSE PARENT_SCOPE)
+  get_target_property(imported "${target}" IMPORTED)
+  if(imported OR target STREQUAL "product-info")  # system libraries; the generated identity header
+    set(${result} TRUE PARENT_SCOPE)
+    return()
+  endif()
+  get_target_property(directory "${target}" SOURCE_DIR)
+  set(roots plugins modules third_party)
+  foreach(library IN LISTS SUPPLE_MIT_LIBRARIES)
+    list(APPEND roots "libs/${library}")
+  endforeach()
+  foreach(root IN LISTS roots)
+    string(FIND "${directory}/" "${PROJECT_SOURCE_DIR}/${root}/" at)
+    if(at EQUAL 0)
+      foreach(property SOURCES INTERFACE_INCLUDE_DIRECTORIES)
+        get_target_property(paths "${target}" ${property})
+        foreach(restricted IN LISTS daw_only)
+          string(FIND "${paths}" "third_party/${restricted}/" named)
+          if(NOT named EQUAL -1)
+            return()
+          endif()
+        endforeach()
+      endforeach()
+      set(${result} TRUE PARENT_SCOPE)
+      return()
+    endif()
+  endforeach()
+endfunction()
+
+# The first target `start` reaches through its link libraries that MIT code may not link.
+function(supple_reaches_restricted start daw_only result)
+  set(${result} "" PARENT_SCOPE)
   set(todo "${start}")
   set(seen "")
   while(todo)
     list(POP_FRONT todo item)
-    if(item IN_LIST seen)
-      continue()
-    endif()
-    list(APPEND seen "${item}")
     if(NOT TARGET "${item}")
       continue()
     endif()
@@ -45,9 +83,14 @@ function(supple_reaches_gpl start result)
     if(real)
       set(item "${real}")
     endif()
-    if(item IN_LIST SUPPLE_GPL_ONLY_TARGETS)
-      set(result_value "${item}")
-      break()
+    if(item IN_LIST seen)
+      continue()
+    endif()
+    list(APPEND seen "${item}")
+    supple_is_permissive("${item}" "${daw_only}" permissive)
+    if(NOT permissive)
+      set(${result} "${item}" PARENT_SCOPE)
+      return()
     endif()
     foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
       get_target_property(libraries "${item}" ${property})
@@ -61,41 +104,32 @@ function(supple_reaches_gpl start result)
       endif()
     endforeach()
   endwhile()
-  set(${result} "${result_value}" PARENT_SCOPE)
 endfunction()
 
 function(supple_check_license_isolation)
+  supple_daw_only_directories(daw_only)
   supple_directory_targets("${PROJECT_SOURCE_DIR}" all_targets)
-  set(permissive "${PROJECT_SOURCE_DIR}/plugins" "${PROJECT_SOURCE_DIR}/modules")
-  foreach(library IN LISTS SUPPLE_MIT_LIBRARIES)
-    list(APPEND permissive "${PROJECT_SOURCE_DIR}/libs/${library}")
-  endforeach()
   foreach(target IN LISTS all_targets)
+    # A program is not checked: the test tools in plugins/common link the GPL plug-in host
+    # and are GPL combined works, which their MIT sources allow.
     get_target_property(type "${target}" TYPE)
-    # Executables are built programs, not libraries or plug-ins that something else links:
-    # the test tools under plugins/ already link the GPL host (clap-host) and so are
-    # GPL combined works, which MIT sources allow. A plug-in is a module or shared
-    # library; a library any plug-in links is a static or shared one: both are checked.
     if(type STREQUAL "UTILITY" OR type STREQUAL "EXECUTABLE")
       continue()
     endif()
-    get_target_property(source_dir "${target}" SOURCE_DIR)
-    set(is_permissive FALSE)
-    foreach(root IN LISTS permissive)
-      string(FIND "${source_dir}/" "${root}/" at)
-      if(at EQUAL 0)
-        set(is_permissive TRUE)
-      endif()
-    endforeach()
-    if(NOT is_permissive)
+    get_target_property(directory "${target}" SOURCE_DIR)
+    file(RELATIVE_PATH directory "${PROJECT_SOURCE_DIR}" "${directory}")
+    if(NOT directory MATCHES "^(plugins|modules|libs)(/|$)")
       continue()
     endif()
-    supple_reaches_gpl("${target}" reached)
+    if(directory MATCHES "^libs/([^/]+)" AND NOT CMAKE_MATCH_1 IN_LIST SUPPLE_MIT_LIBRARIES)
+      continue()
+    endif()
+    supple_reaches_restricted("${target}" "${daw_only}" reached)
     if(reached)
       message(FATAL_ERROR
-        "license isolation: '${target}' (${source_dir}) links the GPL-only library "
-        "'${reached}', directly or through another target. Plug-ins, modules and the MIT "
-        "libraries stay MIT (AGENTS.md rule 1).")
+        "license isolation: '${target}' (${directory}) links '${reached}', directly or through "
+        "another target. Plug-ins, modules and the MIT libraries may link only each other and "
+        "dependencies that third_party/manifest.json does not restrict to the DAW (AGENTS.md rule 1).")
     endif()
   endforeach()
 endfunction()

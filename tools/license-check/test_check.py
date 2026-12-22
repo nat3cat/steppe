@@ -5,8 +5,9 @@ import contextlib
 import importlib.util
 import io
 import json
-import re
+import os
 from pathlib import Path, PureWindowsPath
+import subprocess
 import tempfile
 import unittest
 
@@ -93,41 +94,68 @@ class BuildFiles(unittest.TestCase):
                 result, errors = self.check_fixture(filename, "// SPDX-License-" + "Identifier: " + identifier + "\n")
                 self.assertEqual(result, expected, errors)
 
-    def test_gpl_only_dependencies(self):
-        for library, header in (
-            ("diagnostics-context", "diagctx/table.h"),
-            ("diagnostics-capture", "diagcap/trace.h"),
-            ("image-identity", "imageid/image.h"),
-        ):
-            include = f'#include "supple/{header}"\n'
-            for name, text in (
-                ("libs/core-base/src/thread.cpp", include),
-                ("plugins/common/example.cpp", f"#include <supple/{header}>\n"),
-                ("modules/rack/example.cpp", include),
-                ("libs/core-json/CMakeLists.txt", f"supple_add_library(core-json DEPS supple::{library})\n"),
-            ):
-                with self.subTest(library=library, path=name):
-                    result, errors = self.check_fixture(name, text)
+    def test_mit_code_includes_only_mit_headers(self):
+        for include in ('#include "supple/diagctx/table.h"\n', "#include <supple/engine/app.h>\n",
+                        "#include <supple/midi/event.h>\n"):
+            for name in ("libs/core-base/src/thread.cpp", "plugins/common/example.cpp", "modules/rack/example.cpp"):
+                with self.subTest(include=include, path=name):
+                    result, errors = self.check_fixture(name, include)
                     self.assertEqual(result, 1, errors)
-                    self.assertIn(f"GPL-only library {library}", errors)
-            for name in ("host/engine/src/realtime.cpp", "host/diagnostics/resolver/src/image.cpp",
-                         "libs/command-bus/src/bus.cpp", f"libs/{library}/src/impl.cpp", "daw/example.cpp"):
-                with self.subTest(library=library, path=name):
+                    self.assertIn("no MIT component provides", errors)
+            for name in ("host/engine/src/realtime.cpp", "libs/command-bus/src/bus.cpp", "daw/example.cpp",
+                         "plugins/common/tools/clap_bench.cpp"):
+                with self.subTest(include=include, path=name):
                     result, errors = self.check_fixture(name, include)
                     self.assertEqual(result, 0, errors)
-            result, errors = self.check_fixture("plugins/CMakeLists.txt", f"set(names my_{library} {library}2)\n")
-            self.assertEqual(result, 0, errors)
+        own = "#include <supple/core/example.h>\n#include <supple/product.h>\n"
+        result, errors = self.check_fixture("libs/core-base/include/supple/core/example.h", own)
+        self.assertEqual(result, 0, errors)
 
-        result, errors = self.check_fixture("libs/core-base/src/thread.cpp", "supple::diagctx::registerThread(x);\n")
-        self.assertEqual(result, 1, errors)
-        self.assertIn("GPL-only library diagnostics-context", errors)
 
-    def test_the_configure_time_check_names_the_same_libraries(self):
-        cmake = (Path(__file__).resolve().parents[2] / "cmake" / "LicenseIsolation.cmake").read_text()
-        listed = re.search(r"set\(SUPPLE_MIT_LIBRARIES([^)]*)\)", cmake).group(1).split()
-        self.assertEqual(set(listed), gate.MIT_LIBRARIES)
-        gpl = re.search(r"set\(SUPPLE_GPL_ONLY_TARGETS([^)]*)\)", cmake).group(1).split()
-        self.assertEqual(set(gpl), set(gate.GPL_ONLY_LIBRARIES))
+class LinkBoundary(unittest.TestCase):
+    """cmake/LicenseIsolation.cmake over a small project."""
+
+    def configure(self, links):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for name in ("plugins", "libs/core-base", "libs/midi", "host", "third_party/open", "third_party/closed"):
+                (root / name).mkdir(parents=True)
+            (root / "third_party/manifest.json").write_text(json.dumps({"dependencies": [
+                {"name": "open", "dir": "open"}, {"name": "closed", "dir": "closed", "scope": "daw-only"}]}))
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.25)\nproject(fixture LANGUAGES NONE)\n"
+                "add_subdirectory(third_party)\nadd_subdirectory(libs/core-base)\nadd_subdirectory(libs/midi)\n"
+                "add_subdirectory(host)\nadd_subdirectory(plugins)\n"
+                f"include({gate.ISOLATION.as_posix()})\nsupple_check_license_isolation()\n")
+            (root / "third_party/CMakeLists.txt").write_text(
+                "foreach(name open closed)\n  add_library(tp-${name} INTERFACE)\n"
+                "  target_include_directories(tp-${name} INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/${name}/include)\n"
+                "endforeach()\n")
+            (root / "libs/core-base/CMakeLists.txt").write_text(
+                "add_library(core-base INTERFACE)\nadd_library(supple::core-base ALIAS core-base)\n")
+            (root / "libs/midi/CMakeLists.txt").write_text(
+                "add_library(midi INTERFACE)\ntarget_link_libraries(midi INTERFACE core-base)\n"
+                "add_library(supple::midi ALIAS midi)\n")
+            (root / "host/CMakeLists.txt").write_text(
+                "add_library(new-library INTERFACE)\ntarget_link_libraries(new-library INTERFACE supple::midi)\n")
+            (root / "plugins/CMakeLists.txt").write_text(
+                "add_library(between INTERFACE)\nadd_library(plugin INTERFACE)\n"
+                "target_link_libraries(plugin INTERFACE between)\n"
+                f"target_link_libraries(between INTERFACE {links})\n")
+            return subprocess.run([os.environ.get("CMAKE_COMMAND", "cmake"), "-G", "Ninja", "-S", str(root),
+                                   "-B", str(root / "build")], capture_output=True, text=True, check=False)
+
+    def test_permissive_links_pass(self):
+        result = self.configure("supple::core-base tp-open")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_any_other_link_fails(self):
+        for links, reached in (("supple::midi", "midi"), ("new-library", "new-library"), ("tp-closed", "tp-closed"),
+                               ("$<BUILD_INTERFACE:supple::midi>", "midi")):
+            with self.subTest(links=links):
+                result = self.configure(links)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"links '{reached}'", " ".join(result.stderr.split()))
 
 
 class ComponentPaths(unittest.TestCase):

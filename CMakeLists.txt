@@ -76,8 +76,7 @@ if(WIN32)
   supple_windows_utf8_manifests("${PROJECT_SOURCE_DIR}")
 endif()
 
-# The permissive part of the tree must not reach a GPL-only library; checked here, at the
-# end of configuration, over the finished link graph.
+# MIT code must not link GPL code; checked over the finished link graph.
 include(cmake/LicenseIsolation.cmake)
 supple_check_license_isolation()
 

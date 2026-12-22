@@ -12,8 +12,8 @@ Fails (exit 1) when:
     is not in the manifest;
   * GPL dependencies are not declared DAW-only, or plugin code carries GPL;
   * first-party source carries an incompatible SPDX identifier;
-  * MIT-licensed code (plugins/, modules/, the MIT libraries) names or includes a GPL-only
-    library (GPL_ONLY_LIBRARIES).
+  * MIT-licensed code (plugins/, modules/, the MIT libraries) includes a first-party
+    header that no MIT component provides.
 
 Run: tools/license-check/check.py --root <repo>
 """
@@ -34,19 +34,15 @@ GPL_LICENSES = {"GPL-3.0-only", "GPL-3.0-or-later"}
 # (ADR-0055 §8) and libltc (ADR-0070). Any other LGPL dependency still needs
 # the maintainer's approval.
 APPROVED_LGPL = {"lame": "LGPL-2.0-or-later", "libltc": "LGPL-3.0-or-later"}
-MIT_LIBRARIES = {"core-base", "core-json", "core-schema", "core-params",
-                 "core-patch", "core-dsp", "core-analysis", "harmony"}
-# GPL-only first-party libraries (ADR-0083): nothing in the permissive part of the tree
-# (mit_component) may include their headers or name them. cmake/LicenseIsolation.cmake
-# checks the link graph of the targets it can see; this checks the files, which also covers
-# a plug-in built in isolation. Keep the target names there equal to these.
-GPL_ONLY_LIBRARIES = {
-    "lua-source": ("supple/lua/source.h",),
-    "music-code": ("supple/music/",),
-    "diagnostics-context": ("supple/diagctx/", "diagctx::"),
-    "diagnostics-capture": ("supple/diagcap/",),
-    "image-identity": ("supple/imageid/",),
-}
+ISOLATION = pathlib.Path(__file__).resolve().parents[2] / "cmake" / "LicenseIsolation.cmake"
+# The one list of MIT libraries. cmake/LicenseIsolation.cmake checks what they, the
+# plug-ins and the modules link; this script checks what their files include, which also
+# covers a plug-in built in isolation.
+MIT_LIBRARIES = set(re.search(r"set\(SUPPLE_MIT_LIBRARIES([^)]*)\)", ISOLATION.read_text()).group(1).split())
+# Programs that load plug-ins through the GPL host: their sources are MIT, the programs
+# are GPL combined works.
+HOST_PROGRAMS = pathlib.PurePosixPath("plugins/common/tools")
+INCLUDE_RE = re.compile(r"^[ \t]*#[ \t]*include[ \t]*[<\"](supple/[^>\"]+)[>\"]", re.MULTILINE)
 SPDX_RE = re.compile("SPDX-License-" + r"Identifier:[ \t]*([^\n]+)")
 
 
@@ -56,6 +52,20 @@ def mit_component(rel):
     return (parts[0] in ("plugins", "modules") or  # modules/: ADR-0062 §9
             (len(parts) > 1 and parts[0] == "libs" and parts[1] in MIT_LIBRARIES) or
             str(rel) == "cmake/product.h.in")
+
+
+def mit_headers(root):
+    """Every supple/... header MIT code may include: its own and the generated identity."""
+    headers = {"supple/product.h"}
+    components = [root / "libs" / name for name in sorted(MIT_LIBRARIES)] + [root / "plugins", root / "modules"]
+    for component in components:
+        for base, dirs, files in os.walk(component):
+            dirs[:] = [name for name in dirs if name not in SKIP_PARTS]
+            path = pathlib.Path(base)
+            if "include" in path.parts:
+                top = len(path.parts) - path.parts[::-1].index("include")
+                headers.update("/".join((*path.parts[top:], name)) for name in files)
+    return headers
 
 
 def dependency_license_ok(dependency, allowed):
@@ -200,6 +210,7 @@ def main(argv=None) -> int:
         if tag.lower() not in third_party_md.lower():
             errors.append(f"{tag}: not described in THIRD_PARTY.md")
 
+    permitted_headers = mit_headers(root)
     for p in first_party_files(root):
         rel = p.relative_to(root)
         suffix = p.with_suffix("").suffix if p.suffix == ".in" else p.suffix
@@ -219,15 +230,11 @@ def main(argv=None) -> int:
                             or not license_ok(identifier, permitted)):
                         errors.append(f"{rel}: incompatible SPDX identifier '{identifier}'")
             if mit:
-                for library, symbols in GPL_ONLY_LIBRARIES.items():
-                    # Most files mention none of these. Only pay for a word
-                    # boundary check when a target name actually appears.
-                    match = next((s for s in symbols if s in text), None)
-                    if not match and library in text and re.search(rf"\b{re.escape(library)}\b", text):
-                        match = library
-                    if match:
-                        errors.append(f"{rel}: uses the GPL-only library {library} ('{match}'); "
-                                      f"plug-ins, modules and the MIT libraries stay MIT")
+                if HOST_PROGRAMS not in pathlib.PurePosixPath(rel).parents:
+                    for header in INCLUDE_RE.findall(text):
+                        if header not in permitted_headers:
+                            errors.append(f"{rel}: includes <{header}>, which no MIT component provides; "
+                                          f"plug-ins, modules and the MIT libraries stay MIT")
             if p.name == "CMakeLists.txt" or p.suffix == ".cmake":
                 for m in FETCH_RE.finditer(text):
                     dep = m.group(1).lower()
