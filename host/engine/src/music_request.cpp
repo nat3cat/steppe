@@ -378,6 +378,7 @@ Result<Request> request(EngineApp& host, const ScoreSpec& a, Operation op) {
     }
     work.projectDir = host.projectDir();
     work.mediaDir = host.mediaDir();
+    if (op == Operation::Write) work.files.emplace(host);
     work.scriptDir = host.scriptDir();
     work.previews = host.rendersDir() / "auditions";
     work.newTrack = newTrack;

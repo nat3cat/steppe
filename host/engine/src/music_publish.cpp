@@ -112,7 +112,7 @@ Status checkAudio(EngineApp& host, const model::MediaSource& media, const std::s
         info->sampleRate != media.sampleRate || info->channels != media.channels ||
         info->frames != media.frames)
         return invalid();
-    auto verified = sha256File(file);
+    auto verified = host.knownHashes().of(file);
     if (!verified) return verified.error();
     if (*verified != media.hash) return invalid();
     return {};
@@ -175,7 +175,20 @@ void Request::rememberControls(model::MusicRecipe& result, const music::Score& s
     }
 }
 
-Result<Performance> stageTake(const Request& work, const music::Program& program,
+namespace {
+// Writes one file of a take, synced and checked, where it waits for its name.
+Status stageFile(Request& work, const model::MediaSource& media,
+                 std::span<const std::uint8_t> bytes) {
+    if (!work.projectDir.empty() && !detail::resolvedInside(work.projectDir, work.mediaDir))
+        return Error(
+            "history.media_outside",
+            "the media folder " + work.mediaDir.string() + " is outside the project folder",
+            "/project/media_dir", "set media_dir to a folder inside the project");
+    return work.files->addNamed(bytes, media);
+}
+}  // namespace
+
+Result<Performance> stageTake(Request& work, const music::Program& program,
                               const std::function<bool()>& cancelled) {
     Performance output;
     auto& edit = output.edit;
@@ -200,6 +213,8 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
     edit.position = work.position;
     edit.recipe = work.recipe;
     work.rememberControls(edit.recipe, score);
+    if (work.files && work.recording)
+        SUPPLE_TRY(stageFile(work, work.recording->media, work.recording->wav));
     if (score.midi) {
         edit.midi = model::MidiSource{*score.midi, false};
         edit.recipe.outputHash = midiHash(*edit.midi);
@@ -218,9 +233,10 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
             for (const auto& m : work.playback->stretchMarkers) anchors.push_back(m.sourcePos);
         }
     }
-    // A long render keeps its pool share through encoding and publication,
-    // sized for the encoding peak.
-    auto sound = music::render(program, cancelled, publicationMemory(score.frames), output.hold);
+    // A long render keeps its pool share until it is encoded, sized for the
+    // peak of that.
+    music::PoolHold hold;
+    auto sound = music::render(program, cancelled, publicationMemory(score.frames), hold);
     if (!sound) return sound.error();
     const auto stop = [&]() -> Status {
         if (cancelled && cancelled())
@@ -233,20 +249,20 @@ Result<Performance> stageTake(const Request& work, const music::Program& program
     SUPPLE_TRY(stop());
     edit.recipe.outputHash = sha256Text(*encoded);
     SUPPLE_TRY(stop());
-    // Free what is not kept before narrowing the share to what is, so the
-    // pool never counts less than the memory still in use.
-    if (work.mix) {
-        encoded->clear();
-        encoded->shrink_to_fit();
-        output.hold.keep(sound->frames() * sound->channels.size() * sizeof(float));
-        output.samples = std::make_shared<const audio::AudioData>(std::move(*sound));
-    } else {
-        *sound = {};
-        output.wav = std::make_shared<const std::vector<std::uint8_t>>(std::move(*encoded));
-        output.hold.keep(output.bytes().size());
-    }
     edit.audio = model::MediaSource{
         filename(edit.recipe), edit.recipe.outputHash, "wav", score.sampleRate, 2, score.frames};
+    if (work.files) {
+        *sound = {};
+        SUPPLE_TRY(stageFile(work, *edit.audio, *encoded));
+        return output;
+    }
+    // Free what is not kept before narrowing the share to what is, so the
+    // pool never counts less than the memory still in use.
+    encoded->clear();
+    encoded->shrink_to_fit();
+    hold.keep(sound->frames() * sound->channels.size() * sizeof(float));
+    output.hold = std::move(hold);
+    output.samples = std::make_shared<const audio::AudioData>(std::move(*sound));
     return output;
 }
 
@@ -426,14 +442,8 @@ Result<std::vector<TakeState>> takeStates(EngineApp& host, const model::Session&
     return states;
 }
 
-PendingMedia::~PendingMedia() {
-    std::error_code ignored;
-    for (const auto& file : files) fs::remove(file, ignored);
-}
-
 Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
-                            const Request& work, Commit result, std::span<const std::uint8_t> bytes,
-                            PendingMedia* group) {
+                            Request& work, Commit result) {
     SUPPLE_TRY(current(host, work));
     SUPPLE_TRY(rackCurrent(host.view(), work));
     if (!work.newTrack)
@@ -441,23 +451,13 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
     const bool sampling = work.recording != nullptr;
     if ((result.audio || sampling) && !work.projectDir.empty())
         SUPPLE_TRY(host.mediaInsideProject());
-    PendingMedia local;
-    auto& created = group ? group->files : local.files;
-    auto store = [&](model::MediaSource& media, std::span<const std::uint8_t> payload) -> Status {
-        const auto file = work.mediaDir / media.path;
-        if (work.projectDir.empty()) media.path = file.string();
-        auto written = writeFileNew(file, payload);
-        if (written)
-            created.push_back(file);
-        else if (written.error().code != "file.exists")
-            return written.error();
-        return {};
-    };
-    auto record = [&]() -> Result<json::Value> {
-        if (result.audio) SUPPLE_TRY(store(*result.audio, bytes));
+    // `files`: the sampled recording and then the take's audio, those it has.
+    auto add = [&](std::vector<model::MediaSource> files) -> Result<json::Value> {
+        if (files.size() != static_cast<std::size_t>(sampling) + (result.audio ? 1 : 0))
+            return invalid();
+        if (result.audio) result.audio = files.back();
         if (sampling) {
-            auto material = work.recording->media;
-            SUPPLE_TRY(store(material, work.recording->wav));
+            auto& material = files.front();
             // Reuse an already imported copy when available. A recording
             // with the same hash outside the project may disappear later.
             bool known = result.audio && result.audio->hash == material.hash;
@@ -495,6 +495,7 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
             return made;
         });
     };
+    auto record = [&] { return work.files->attach(host, add); };
     std::optional<Id> route;
     auto create = [&]() -> Result<json::Value> {
         auto track =
@@ -514,7 +515,6 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
                          ? bus.transact(work.rack ? "Write notes for rack" : "Create music track",
                                         origin, create)
                          : record();
-    if (published) local.files.clear();
     if (published && work.rack) {
         (*published)["track"] = result.track.str();
         (*published)["rack"] = describeRack(*work.rack, route);

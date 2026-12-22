@@ -5,6 +5,7 @@
 #include "command_helpers.h"
 #include "music_midi.h"
 #include "music_voice_file.h"
+#include "new_media.h"
 #include "render_host.h"
 
 namespace supple::engine::music_code {
@@ -31,6 +32,9 @@ struct Request {
     model::Session snapshot;
     RenderTarget target;
     fs::path projectDir, mediaDir, previews, scriptDir;
+    // Where a write puts the audio of its take. Unset for anything that
+    // leaves no take behind.
+    std::optional<NewMedia> files;
     std::optional<Id> track, item, previous;
     std::optional<Lane> lane;
     std::optional<Id> inputRef, inputMedia, partRef;
@@ -122,25 +126,18 @@ struct Commit {
 };
 
 // A prospective take is identical for publication and for mix preview.
-// Only the backing storage differs: encoded bytes for the project or a
-// decoded buffer for a private offline render.
+// Only its audio differs: files that wait in work.files for the project, or
+// a decoded buffer for a private offline render.
 struct Performance {
     Commit edit;
-    // The reservation outlives the shared WAV, including copies handed to
-    // the main thread.
-    music::PoolHold hold;
-    std::shared_ptr<const std::vector<std::uint8_t>> wav;
+    music::PoolHold hold;  // the pool's share of `samples`
     std::shared_ptr<const audio::AudioData> samples;
-    std::span<const std::uint8_t> bytes() const {
-        if (!wav) return {};
-        return *wav;
-    }
 };
 // The most a staged audio take of `frames` stereo frames holds while it is
 // encoded: the float output, the WAV encoder's interleaved payload and
 // writer buffer, and the returned file.
 std::size_t publicationMemory(std::int64_t frames);
-Result<Performance> stageTake(const Request& work, const music::Program& program,
+Result<Performance> stageTake(Request& work, const music::Program& program,
                               const std::function<bool()>& cancelled);
 Result<Id> putTake(const model::Session& session, model::EditTxn& txn, const Commit& result);
 
@@ -187,18 +184,9 @@ Status rememberTempo(model::MusicRecipe& recipe, const time::TimeMap& map, doubl
 Status current(EngineApp& host, const Request& work);
 Status destination(const model::Session& s, Id track, std::optional<Id> item,
                    std::optional<Id> previous);
-// Tracks only files this publication created. A group owns them until
-// the enclosing dispatcher transaction has committed.
-struct PendingMedia {
-    PendingMedia() = default;
-    PendingMedia(const PendingMedia&) = delete;
-    PendingMedia& operator=(const PendingMedia&) = delete;
-    ~PendingMedia();
-    std::vector<fs::path> files;
-};
+// Puts a staged take into the song, and work.files into its media folder.
 Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
-                            const Request& work, Commit result, std::span<const std::uint8_t> bytes,
-                            PendingMedia* group = nullptr);
+                            Request& work, Commit result);
 void registerExamples(cmd::Registry& registry);
 void registerCommit(cmd::Registry& registry);
 }  // namespace supple::engine::music_code

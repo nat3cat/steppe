@@ -15,6 +15,6 @@ struct Mix {
     double position = 0, length = 0;
 };
 Status prepareMix(EngineApp& app, Request& work);
-Result<audio::AudioData> mixPreview(const Request& work, const music::Program& program,
+Result<audio::AudioData> mixPreview(Request& work, const music::Program& program,
                                     json::Value& report, const std::function<bool()>& cancelled);
 }  // namespace supple::engine::music_code

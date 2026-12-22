@@ -63,7 +63,7 @@ Status prepareMix(EngineApp& app, Request& work) {
     return {};
 }
 
-Result<audio::AudioData> mixPreview(const Request& work, const music::Program& program,
+Result<audio::AudioData> mixPreview(Request& work, const music::Program& program,
                                     json::Value& report, const std::function<bool()>& cancelled) {
     const auto& mix = *work.mix;
     model::EditTxn preview(work.snapshot, work.snapshot.version);

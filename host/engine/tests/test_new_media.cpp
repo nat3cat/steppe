@@ -4,6 +4,7 @@
 #include "new_media.h"
 
 #include <supple/base/files.h>
+#include <supple/base/sha256.h>
 
 #include <supple/test/result.h>
 
@@ -114,4 +115,24 @@ TEST_CASE("a file named by its content is used as it is when it is there") {
         CHECK(bool(done) == (round == 0));
         CHECK(f.files() == Names{"music-abc.wav"});
     }
+}
+
+TEST_CASE("a file that is there already is read by the worker, not when it is published") {
+    Rig f;
+    const std::vector<std::uint8_t> bytes{1, 2, 3}, other{1, 2, 4};
+    const auto file = f.app->mediaDir() / "music-abc.wav";
+    REQUIRE(writeFileAtomic(file, bytes));
+    model::MediaSource source;
+    source.path = "music-abc.wav";
+    source.hash = requireValue(sha256File(file));
+    NewMedia media(*f.app);
+    REQUIRE(media.addNamed(bytes, source));
+    CHECK(f.files() == Names{"music-abc.wav"});  // nothing written a second time
+    // Other content under the same size and time: only a read would tell.
+    const auto time = fs::last_write_time(file);
+    REQUIRE(writeFileAtomic(file, other));
+    fs::last_write_time(file, time);
+    CHECK(media.attach(*f.app, [&](Sources) { return Status{}; }));
+    CHECK(requireValue(f.app->knownHashes().of(file)) == source.hash);
+    CHECK(fs::exists(file));
 }

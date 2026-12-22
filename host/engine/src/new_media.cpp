@@ -17,7 +17,7 @@ namespace fs = std::filesystem;
 // Shared with the rollback of the edit that took them.
 struct NewMedia::Files {
     struct File {
-        fs::path pending;    // written, not yet in place
+        fs::path pending;    // written, not yet in place; empty: it was there
         fs::path published;  // in place, and ours to remove
         std::string name;    // without its extension, unless it is `fixed`
         bool fixed = false;
@@ -92,7 +92,19 @@ Status NewMedia::add(const audio::AudioData& audio, const std::string& name) {
 }
 
 Status NewMedia::addNamed(std::span<const std::uint8_t> bytes, model::MediaSource source) {
-    auto file = files_->write([&](const fs::path& to) { return writeFileAtomic(to, bytes); });
+    const auto there = [&]() -> std::optional<Files::File> {
+        const fs::path target = files_->mediaDir / source.path;
+        const auto stamp = FileStamp::of(target);
+        if (!stamp || stamp->size != bytes.size()) return {};
+        const auto hash = sha256File(target);
+        if (!hash || *hash != source.hash) return {};
+        Files::File found;
+        found.stamp = *stamp;
+        return found;
+    }();
+    auto file = there
+                    ? Result<Files::File>(*there)
+                    : files_->write([&](const fs::path& to) { return writeFileAtomic(to, bytes); });
     if (!file) return std::move(file).error();
     file->name = source.path;
     file->fixed = true;
@@ -107,7 +119,8 @@ Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
                      "run the command again");
     std::vector<model::MediaSource> sources;
     for (Files::File& file : files_->files) {
-        fs::path target;
+        fs::path target = files_->mediaDir / file.name;
+        if (file.pending.empty()) app.knownHashes().remember(target, file.stamp, file.source.hash);
         for (int n = 1; !file.pending.empty(); ++n) {
             const std::string name = file.fixed ? file.name
                                      : n == 1   ? file.name + ".wav"

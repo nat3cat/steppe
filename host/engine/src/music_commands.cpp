@@ -356,7 +356,7 @@ Result<Output> run(Request& work, const mc::PreviewArgs& args, const ScoreSpec& 
 
 // Only an audition changes the result of a typed operation.
 Result<Value> applyOutput(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
-                          const Request& work, Output& output) {
+                          Request& work, Output& output) {
     if (output.curve)
         return music_code::publishCurve(host, dispatcher, origin, work, *output.curve);
     if (output.live)
@@ -378,8 +378,7 @@ Result<Value> applyOutput(EngineApp& host, cmd::Dispatcher& dispatcher, const cm
         report.truncated = info->truncated;
     }
     if (!output.performance) return Value();
-    return music_code::publish(host, dispatcher, origin, work, std::move(output.performance->edit),
-                               output.performance->bytes());
+    return music_code::publish(host, dispatcher, origin, work, std::move(output.performance->edit));
 }
 
 // Members every score operation adds. A typed result has a place for each.
@@ -407,7 +406,7 @@ void merge(mr::Common& into, mr::Common&& extra) {
 }
 
 Result<Value> finish(EngineApp& host, cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
-                     const Request& work, Output&& output) {
+                     Request& work, Output&& output) {
     auto described = provenance(work, std::move(output.common));
     if (!described) return described.error();
     auto& common = *described;

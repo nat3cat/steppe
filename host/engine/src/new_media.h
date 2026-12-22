@@ -36,6 +36,7 @@ class NewMedia {
     Status add(const audio::AudioData& audio, const std::string& name);
     // Any thread. A file whose name says what is in it (it holds a hash): one
     // already there under source.path is the same file, and is used as it is.
+    // It is read here, so that the model thread knows its hash without that.
     Status addNamed(std::span<const std::uint8_t> bytes, model::MediaSource source);
 
     // Model thread. Puts the files into the media folder and runs `edit` with

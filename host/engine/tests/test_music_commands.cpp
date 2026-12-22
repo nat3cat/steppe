@@ -328,7 +328,7 @@ TEST_CASE("music: a job previews and writes past a direct call's limits") {
           std::string::npos);
 }
 
-TEST_CASE("music: a take past the call budget holds pool memory for its WAV until published") {
+TEST_CASE("music: a take's audio waits in a file, and a mix preview's in the shared pool") {
     Rig r;
     engine::music_code::Request work;
     work.snapshot = r.app->view();
@@ -340,18 +340,29 @@ TEST_CASE("music: a take past the call budget holds pool memory for its WAV unti
         std::optional<music::Program> program =
             requireValue(music::compile("play(sine(pitch)*decay(.2),0,'A4',1)\n", context));
         const auto frames = program->score().frames;
-        auto staged = requireValue(engine::music_code::stageTake(work, *program, {}));
+        auto mixed = requireValue(engine::music_code::stageTake(work, *program, {}));
+        REQUIRE(mixed.samples);
+        CHECK(mixed.samples->frames() == static_cast<std::size_t>(frames));
+        CHECK(mixed.hold.bytes() == (beats == 4 ? 0 : static_cast<std::size_t>(frames) * 8));
+
+        work.files.emplace(*r.app);
+        const auto staged = requireValue(engine::music_code::stageTake(work, *program, {}));
         REQUIRE(staged.edit.audio);
-        REQUIRE(staged.bytes().size() > static_cast<std::size_t>(frames) * 8);
-        CHECK(staged.bytes().size() < engine::music_code::publicationMemory(frames));
         CHECK_FALSE(staged.samples);
-        // The program's evaluation is gone; the WAV stays charged until the
-        // take is published, and a copy shares the one hold.
-        program.reset();
-        CHECK(staged.hold.bytes() == (beats == 4 ? 0 : staged.bytes().size()));
-        const auto copy = staged;
-        CHECK(copy.bytes().data() == staged.bytes().data());
-        CHECK(copy.hold.bytes() == staged.hold.bytes());
+        CHECK(staged.hold.bytes() == 0);
+        CHECK(staged.edit.recipe.outputHash == mixed.edit.recipe.outputHash);
+        const auto file = r.app->mediaDir() / staged.edit.audio->path;
+        CHECK_FALSE(fs::exists(file));
+        const auto attached = work.files->attach(*r.app, [&](auto sources) -> Status {
+            REQUIRE(sources.size() == 1);
+            CHECK(requireValue(sha256File(file)) == sources[0].hash);
+            return {};
+        });
+        CHECK(attached);
+        CHECK(fs::file_size(file) > static_cast<std::uintmax_t>(frames) * 8);
+        CHECK(fs::file_size(file) * 4 <= engine::music_code::publicationMemory(frames));
+        work.files.reset();
+        CHECK(fs::exists(file));
     }
     // Float output, interleaved payload, writer buffer and returned file.
     CHECK(engine::music_code::publicationMemory(57600000) ==

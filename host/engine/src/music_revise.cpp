@@ -98,8 +98,8 @@ struct Entry {
         return *s.takes.find(*work->previous)->music;
     }
 };
-// The transaction holds all of its new audio until commit. 32 million
-// stereo float frames leave room for the WAV headers under 256 MiB.
+// The new audio of one revision: 256 MB of stereo floats. A call waits for
+// all of it, and an undo step keeps it beside what it replaces.
 constexpr std::int64_t kGroupFrames = 32000000;
 struct Revision {
     bool dry = true;
@@ -228,6 +228,7 @@ Result<Revision> plan(EngineApp& host, const Change& change,
             e.row["automation_item"] = *ref.automation;
         auto resolved = resolve(host, change, inputs, ids, e);
         if (!resolved) e.error = e.locate(resolved.error());
+        if (resolved && change.dry) e.work->files.reset();  // a check leaves no take
     }
     // A saved part stays frozen even when the same operation revises
     // its source. The check must describe its status after that change.
@@ -395,7 +396,6 @@ Result<Value> apply(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& or
         auto valid = current(host, *e.work);
         if (!valid) return e.locate(valid.error());
     }
-    PendingMedia created;
     auto installed = bus.transact("Revise scores", origin, [&]() -> Result<Value> {
         for (auto& e : group.entries) {
             auto& w = *e.work;
@@ -407,8 +407,7 @@ Result<Value> apply(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& or
                 auto& take = *e.performance;
                 e.row["recipe_hash"] = recipeHash(take.edit.recipe);
                 if (take.edit.midi) e.row["midi_hash"] = midiHash(*take.edit.midi);
-                auto made =
-                    publish(host, bus, origin, w, std::move(take.edit), take.bytes(), &created);
+                auto made = publish(host, bus, origin, w, std::move(take.edit));
                 if (!made) return e.locate(made.error());
                 e.row["take"] = (*made)["take"];
             }
@@ -425,7 +424,6 @@ Result<Value> apply(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& or
         return result;
     });
     if (installed) {
-        created.files.clear();
         // A client may see the result only after another edit. Identify
         // precisely which step an "Undo update" action should act on.
         (*installed)["version"] = host.head().version;
