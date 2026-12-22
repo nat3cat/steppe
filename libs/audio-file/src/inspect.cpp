@@ -12,6 +12,7 @@
 #include <optional>
 #include <vector>
 
+#include "bytes.h"
 #include "supple/audio/audio_file.h"
 
 namespace supple::audio {
@@ -26,13 +27,7 @@ std::uint32_t be32(const std::uint8_t* p) {
     return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) |
            std::uint32_t(p[3]);
 }
-std::uint32_t le32(const std::uint8_t* p) {
-    return std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8) | (std::uint32_t(p[2]) << 16) |
-           (std::uint32_t(p[3]) << 24);
-}
-std::uint16_t le16(const std::uint8_t* p) {
-    return static_cast<std::uint16_t>(std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8));
-}
+using detail::get16, detail::get32, detail::get64;
 
 std::vector<std::uint8_t> readHead(std::ifstream& in, std::uint64_t fileBytes, std::size_t want) {
     std::vector<std::uint8_t> head(
@@ -67,19 +62,19 @@ Riff parseRiff(std::span<const std::uint8_t> head) {
     std::uint64_t at = 12;
     while (at + 8 <= head.size()) {
         const std::uint8_t* p = head.data() + at;
-        const std::uint32_t size = le32(p + 4);
+        const std::uint32_t size = get32(p + 4);
         if (std::memcmp(p, "ds64", 4) == 0 && size >= 28 && at + 8 + 28 <= head.size()) {
-            out.dataBytes = le32(p + 8 + 8) | (std::uint64_t(le32(p + 8 + 12)) << 32);
-            out.rf64Frames = le32(p + 8 + 16) | (std::uint64_t(le32(p + 8 + 20)) << 32);
+            out.dataBytes = get64(p + 8 + 8);
+            out.rf64Frames = get64(p + 8 + 16);
         } else if (std::memcmp(p, "fmt ", 4) == 0 && size >= 16 && at + 8 + 16 <= head.size()) {
-            out.formatTag = le16(p + 8);
-            out.channels = le16(p + 10);
-            out.sampleRate = le32(p + 12);
-            out.blockAlign = le16(p + 20);
-            out.bitsPerSample = le16(p + 22);
+            out.formatTag = get16(p + 8);
+            out.channels = get16(p + 10);
+            out.sampleRate = get32(p + 12);
+            out.blockAlign = get16(p + 20);
+            out.bitsPerSample = get16(p + 22);
             if (out.formatTag == 0xfffe && size >= 40 &&
                 at + 8 + 40 <= head.size())  // WAVE_FORMAT_EXTENSIBLE
-                out.formatTag = le16(p + 8 + 24);
+                out.formatTag = get16(p + 8 + 24);
             out.haveFmt = true;
         } else if (std::memcmp(p, "data", 4) == 0) {
             out.dataOffset = at + 8;

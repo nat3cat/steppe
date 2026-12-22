@@ -14,6 +14,7 @@
 #include <cstring>
 #include <limits>
 
+#include "bytes.h"
 #include "supple/base/files.h"
 
 namespace supple::audio {
@@ -43,29 +44,8 @@ std::int64_t sizeOf(std::FILE* file) {
     return ::fstat(::fileno(file), &info) == 0 ? info.st_size : -1;
 #endif
 }
-void put16(std::uint8_t* p, std::uint16_t v) {
-    p[0] = static_cast<std::uint8_t>(v);
-    p[1] = static_cast<std::uint8_t>(v >> 8);
-}
-void put32(std::uint8_t* p, std::uint32_t v) {
-    for (int i = 0; i < 4; ++i) p[i] = static_cast<std::uint8_t>(v >> (8 * i));
-}
-void put64(std::uint8_t* p, std::uint64_t v) {
-    for (int i = 0; i < 8; ++i) p[i] = static_cast<std::uint8_t>(v >> (8 * i));
-}
-std::uint16_t get16(const std::uint8_t* p) {
-    return static_cast<std::uint16_t>(p[0] | (p[1] << 8));
-}
-std::uint32_t get32(const std::uint8_t* p) {
-    std::uint32_t v = 0;
-    for (int i = 3; i >= 0; --i) v = (v << 8) | p[i];
-    return v;
-}
-std::uint64_t get64(const std::uint8_t* p) {
-    std::uint64_t v = 0;
-    for (int i = 7; i >= 0; --i) v = (v << 8) | p[i];
-    return v;
-}
+using detail::get16, detail::get32, detail::get64, detail::put16, detail::put32, detail::put64;
+
 constexpr std::int64_t kHeaderBytes = 80;
 constexpr std::int64_t kLegacyHeaderBytes = 44;
 constexpr std::uint64_t kMaxLegacyData = UINT32_MAX - (kLegacyHeaderBytes - 8);

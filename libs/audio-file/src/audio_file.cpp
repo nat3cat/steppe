@@ -12,6 +12,8 @@
 #include <fstream>
 #include <limits>
 #include <system_error>
+
+#include "bytes.h"
 #include "metadata.h"
 #include "quantize.h"
 
@@ -349,13 +351,65 @@ Result<AudioData> readAudioHead(const fs::path& path, const HeadOptions& options
     return out;
 }
 
+namespace {
+
+std::uint32_t bytesPerSample(SampleFormat format) {
+    return format == SampleFormat::Pcm16 ? 2 : format == SampleFormat::Pcm24 ? 3 : 4;
+}
+
+// Audio as a WAV data chunk holds it, a run of frames at a time in order (the
+// dither is one stream).
+class SampleWriter {
+  public:
+    SampleWriter(const AudioData& data, const WavOptions& options, const EncodeExtras& extras)
+        : data_(data),
+          format_(options.format),
+          bytes_(bytesPerSample(options.format)),
+          quantize_(format_ == SampleFormat::Pcm16 ? 16 : 24, options.dither, extras.shaped,
+                    options.ditherSeed, data.channelCount()) {}
+
+    std::size_t frameBytes() const { return data_.channelCount() * bytes_; }
+    void write(std::size_t start, std::size_t frames, std::uint8_t* out) {
+        for (std::size_t i = start; i < start + frames; ++i)
+            for (std::size_t c = 0; c < data_.channelCount(); ++c, out += bytes_) {
+                const float sample = data_.channels[c][i];
+                if (format_ == SampleFormat::Float32) {
+                    std::memcpy(out, &sample, sizeof sample);
+                    continue;
+                }
+                const auto q = quantize_(sample, c);
+                for (std::size_t b = 0; b < bytes_; ++b)
+                    out[b] = static_cast<std::uint8_t>(q >> (8 * b));
+            }
+    }
+
+  private:
+    const AudioData& data_;
+    SampleFormat format_;
+    std::size_t bytes_;
+    detail::Quantizer quantize_;
+};
+
+Status checkEncodable(const AudioData& data) {
+    const std::size_t channels = data.channelCount();
+    if (channels == 0 || channels > 64)
+        return Error("audio.encode", "WAV needs 1..64 channels", {},
+                     "got " + std::to_string(channels));
+    for (const auto& c : data.channels)
+        if (c.size() != data.frames())
+            return Error("audio.encode", "channels have different lengths");
+    if (!std::isfinite(data.sampleRate) || data.sampleRate < 1 || data.sampleRate > 768000)
+        return Error("audio.encode", "invalid sample rate", {}, "use 1 .. 768000 Hz");
+    return okStatus();
+}
+
+}  // namespace
+
 Result<std::vector<std::uint8_t>> wavHeader(std::uint64_t frames, std::uint32_t channels,
                                             std::uint32_t sampleRate, SampleFormat sampleFormat) {
     if (channels == 0 || channels > 64 || sampleRate == 0 || sampleRate > 768000)
         return Error("audio.encode", "invalid WAV channel count or sample rate");
-    const std::uint32_t bytesPer = sampleFormat == SampleFormat::Pcm16   ? 2
-                                   : sampleFormat == SampleFormat::Pcm24 ? 3
-                                                                         : 4;
+    const std::uint32_t bytesPer = bytesPerSample(sampleFormat);
     const std::uint64_t frameBytes = std::uint64_t(channels) * bytesPer;
     if (frames > (UINT64_MAX - 80) / frameBytes)
         return Error("audio.encode", "WAV size overflows 64 bits");
@@ -363,15 +417,9 @@ Result<std::vector<std::uint8_t>> wavHeader(std::uint64_t frames, std::uint32_t 
     const bool rf64 = dataBytes > UINT32_MAX - 72;
     std::vector<std::uint8_t> h(rf64 ? 80 : 44);
     auto tag = [&](std::size_t at, const char* s) { std::memcpy(h.data() + at, s, 4); };
-    auto put16 = [&](std::size_t at, std::uint16_t x) {
-        for (int i = 0; i < 2; ++i) h[at + i] = static_cast<std::uint8_t>(x >> (8 * i));
-    };
-    auto put32 = [&](std::size_t at, std::uint32_t x) {
-        for (int i = 0; i < 4; ++i) h[at + i] = static_cast<std::uint8_t>(x >> (8 * i));
-    };
-    auto put64 = [&](std::size_t at, std::uint64_t x) {
-        for (int i = 0; i < 8; ++i) h[at + i] = static_cast<std::uint8_t>(x >> (8 * i));
-    };
+    auto put16 = [&](std::size_t at, std::uint16_t x) { detail::put16(h.data() + at, x); };
+    auto put32 = [&](std::size_t at, std::uint32_t x) { detail::put32(h.data() + at, x); };
+    auto put64 = [&](std::size_t at, std::uint64_t x) { detail::put64(h.data() + at, x); };
     tag(0, rf64 ? "RF64" : "RIFF");
     put32(4, rf64 ? UINT32_MAX : static_cast<std::uint32_t>(dataBytes + 36));
     tag(8, "WAVE");
@@ -400,51 +448,17 @@ Result<std::vector<std::uint8_t>> wavHeader(std::uint64_t frames, std::uint32_t 
 
 Result<std::vector<std::uint8_t>> encodeWav(const AudioData& data, const WavOptions& options,
                                             const EncodeExtras& extras) {
-    const std::size_t channels = data.channelCount();
-    const std::size_t frames = data.frames();
-    if (channels == 0 || channels > 64)
-        return Error("audio.encode", "WAV needs 1..64 channels", {},
-                     "got " + std::to_string(channels));
-    for (const auto& c : data.channels)
-        if (c.size() != frames) return Error("audio.encode", "channels have different lengths");
-    if (!std::isfinite(data.sampleRate) || data.sampleRate < 1 || data.sampleRate > 768000)
-        return Error("audio.encode", "invalid sample rate", {}, "use 1 .. 768000 Hz");
-
+    SUPPLE_TRY(checkEncodable(data));
+    const bool isFloat = options.format == SampleFormat::Float32;
     drwav_data_format format{};
     format.container = drwav_container_riff;
-    format.channels = static_cast<drwav_uint32>(channels);
+    format.format = isFloat ? DR_WAVE_FORMAT_IEEE_FLOAT : DR_WAVE_FORMAT_PCM;
+    format.channels = static_cast<drwav_uint32>(data.channelCount());
     format.sampleRate = static_cast<drwav_uint32>(std::lround(data.sampleRate));
-    std::vector<std::uint8_t> payload;
-    switch (options.format) {
-        case SampleFormat::Float32: {
-            format.format = DR_WAVE_FORMAT_IEEE_FLOAT;
-            format.bitsPerSample = 32;
-            payload.resize(frames * channels * 4);
-            auto* out = reinterpret_cast<float*>(payload.data());
-            for (std::size_t i = 0; i < frames; ++i)
-                for (std::size_t c = 0; c < channels; ++c)
-                    out[i * channels + c] = data.channels[c][i];
-            break;
-        }
-        case SampleFormat::Pcm16:
-        case SampleFormat::Pcm24: {
-            const bool is16 = options.format == SampleFormat::Pcm16;
-            format.format = DR_WAVE_FORMAT_PCM;
-            format.bitsPerSample = is16 ? 16 : 24;
-            const std::size_t bytesPer = is16 ? 2 : 3;
-            payload.resize(frames * channels * bytesPer);
-            detail::Quantizer quantize(is16 ? 16 : 24, options.dither, extras.shaped,
-                                       options.ditherSeed, channels);
-            std::size_t w = 0;
-            for (std::size_t i = 0; i < frames; ++i)
-                for (std::size_t c = 0; c < channels; ++c) {
-                    const auto q = quantize(data.channels[c][i], c);
-                    for (std::size_t b = 0; b < bytesPer; ++b)
-                        payload[w++] = static_cast<std::uint8_t>(q >> (8 * b));
-                }
-            break;
-        }
-    }
+    format.bitsPerSample = 8 * bytesPerSample(options.format);
+    SampleWriter samples(data, options, extras);
+    std::vector<std::uint8_t> payload(data.frames() * samples.frameBytes());
+    samples.write(0, data.frames(), payload.data());
     drwav wav;
     void* mem = nullptr;
     size_t size = 0;
@@ -470,63 +484,51 @@ Status asWritten(Status status) {
     e.code = "audio.write";
     return e;
 }
+
+// A file past the 4 GiB a RIFF header can give, written in blocks: RF64,
+// without metadata.
+Status writeLargeWav(const fs::path& path, const AudioData& data, const WavOptions& options,
+                     const EncodeExtras& extras) {
+    SUPPLE_TRY(checkEncodable(data));
+    auto header =
+        wavHeader(data.frames(), static_cast<std::uint32_t>(data.channelCount()),
+                  static_cast<std::uint32_t>(std::lround(data.sampleRate)), options.format);
+    if (!header) return std::move(header).error();
+    std::error_code ec;
+    fs::create_directories(path.has_parent_path() ? path.parent_path() : fs::path("."), ec);
+    if (ec) return Error("audio.write", "cannot create render directory");
+    fs::path temporary = path;
+    temporary += "." + uniqueFileTag() + ".tmp";
+    std::FILE* file = openRegular(temporary, FileOpen::Create, ec);
+    if (!file)
+        return Error("audio.write", "cannot create temporary WAV file", {},
+                     "check that the directory is writable and has free space");
+    bool good = std::fwrite(header->data(), 1, header->size(), file) == header->size();
+    constexpr std::size_t kBlock = 4096;
+    SampleWriter samples(data, options, extras);
+    std::vector<std::uint8_t> block(kBlock * samples.frameBytes());
+    for (std::size_t start = 0; good && start < data.frames(); start += kBlock) {
+        const std::size_t count = std::min(kBlock, data.frames() - start);
+        samples.write(start, count, block.data());
+        const std::size_t bytes = count * samples.frameBytes();
+        good = std::fwrite(block.data(), 1, bytes, file) == bytes;
+    }
+    good = syncFileStream(file) && good;
+    good = std::fclose(file) == 0 && good;
+    const Status written = good
+                               ? publishFile(temporary, path)
+                               : Status(Error("file.write", "cannot write " + pathToUtf8(temporary),
+                                              {}, "check free disk space and permissions"));
+    if (!written) fs::remove(temporary, ec);
+    return asWritten(written);
+}
 }  // namespace
 
 Status writeWav(const fs::path& path, const AudioData& data, const WavOptions& options,
                 const EncodeExtras& extras) {
     const std::size_t channels = data.channelCount();
-    const std::uint64_t bytesPer = options.format == SampleFormat::Pcm16   ? 2
-                                   : options.format == SampleFormat::Pcm24 ? 3
-                                                                           : 4;
-    if (channels && data.frames() > (UINT32_MAX - 72) / (channels * bytesPer)) {
-        if (!std::isfinite(data.sampleRate) || data.sampleRate < 1 || data.sampleRate > 768000)
-            return Error("audio.encode", "invalid sample rate", {}, "use 1 .. 768000 Hz");
-        for (const auto& channel : data.channels)
-            if (channel.size() != data.frames())
-                return Error("audio.encode", "channels have different lengths");
-        auto header =
-            wavHeader(data.frames(), static_cast<std::uint32_t>(channels),
-                      static_cast<std::uint32_t>(std::lround(data.sampleRate)), options.format);
-        if (!header) return std::move(header).error();
-        std::error_code ec;
-        fs::create_directories(path.has_parent_path() ? path.parent_path() : fs::path("."), ec);
-        if (ec) return Error("audio.write", "cannot create render directory");
-        fs::path temporary = path;
-        temporary += "." + uniqueFileTag() + ".tmp";
-        std::FILE* file = openRegular(temporary, FileOpen::Create, ec);
-        if (!file)
-            return Error("audio.write", "cannot create temporary WAV file", {},
-                         "check that the directory is writable and has free space");
-        bool good = std::fwrite(header->data(), 1, header->size(), file) == header->size();
-        detail::Quantizer quantize(options.format == SampleFormat::Pcm16 ? 16 : 24, options.dither,
-                                   extras.shaped, options.ditherSeed, channels);
-        std::vector<std::uint8_t> block(4096 * channels * bytesPer);
-        for (std::size_t start = 0; good && start < data.frames(); start += 4096) {
-            const std::size_t count = std::min<std::size_t>(4096, data.frames() - start);
-            std::size_t w = 0;
-            for (std::size_t i = 0; i < count; ++i)
-                for (std::size_t c = 0; c < channels; ++c) {
-                    const float sample = data.channels[c][start + i];
-                    if (options.format == SampleFormat::Float32) {
-                        std::memcpy(block.data() + w, &sample, 4);
-                        w += 4;
-                    } else {
-                        const auto q = quantize(sample, c);
-                        for (std::size_t b = 0; b < bytesPer; ++b)
-                            block[w++] = static_cast<std::uint8_t>(q >> (8 * b));
-                    }
-                }
-            good = std::fwrite(block.data(), 1, w, file) == w;
-        }
-        good = syncFileStream(file) && good;
-        good = std::fclose(file) == 0 && good;
-        const Status written =
-            good ? publishFile(temporary, path)
-                 : Status(Error("file.write", "cannot write " + pathToUtf8(temporary), {},
-                                "check free disk space and permissions"));
-        if (!written) fs::remove(temporary, ec);
-        return asWritten(written);
-    }
+    if (channels && data.frames() > (UINT32_MAX - 72) / (channels * bytesPerSample(options.format)))
+        return writeLargeWav(path, data, options, extras);
     auto bytes = encodeWav(data, options, extras);
     if (!bytes) return std::move(bytes).error();
     return asWritten(writeFileAtomic(path, *bytes));
