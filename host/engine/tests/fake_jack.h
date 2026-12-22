@@ -58,9 +58,12 @@ struct FakeJack {
     unsigned (*midiWritten)() = fn<unsigned (*)()>("fakejack_midi_written");
     unsigned (*midiClears)() = fn<unsigned (*)()>("fakejack_midi_clears");
     void (*midiRead)(unsigned, void*) = fn<void (*)(unsigned, void*)>("fakejack_midi_read");
-    void (*topology)() = fn<void (*)()>("fakejack_topology");
+    // Another program's port came (1) or went (0).
+    void (*topology)(int) = fn<void (*)(int)>("fakejack_topology");
     // A third MIDI capture port of a device: plugged in, or gone again.
     void (*midiDevice)(int) = fn<void (*)(int)>("fakejack_midi_device");
+    // Every MIDI connection is taken by hand; the ports stay.
+    void (*midiDisconnect)() = fn<void (*)()>("fakejack_midi_disconnect");
     void (*failMidiInput)(int) = fn<void (*)(int)>("fakejack_fail_midi_input");
     void (*midiFail)(int, int, int) = fn<void (*)(int, int, int)>("fakejack_midi_fail");
 

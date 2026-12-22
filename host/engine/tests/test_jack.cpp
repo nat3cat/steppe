@@ -764,7 +764,7 @@ TEST_CASE("JACK reports MIDI devices that came or went, not the ports of other p
     REQUIRE(backend.start({.blockSize = 64, .midiInputs = true}, [](auto, auto, auto) {}));
     while (wake.drain()) {
     }
-    fake.topology();  // a program opened an audio stream
+    fake.topology(1);  // a program opened an audio stream
     CHECK(waitFor([&] { return wake.drain(); }));
     CHECK_FALSE(backend.status().midiDevicesChanged);
     fake.midiDevice(1);
@@ -776,6 +776,40 @@ TEST_CASE("JACK reports MIDI devices that came or went, not the ports of other p
     CHECK(backend.status().midiDevicesChanged);
     backend.stop();
     REQUIRE(backend.start({.blockSize = 64, .midiInputs = true}, [](auto, auto, auto) {}));
+    CHECK_FALSE(backend.status().midiDevicesChanged);
+    backend.stop();
+    fake.reset();
+}
+
+TEST_CASE("JACK reports a MIDI device that left and was back before anyone looked") {
+    auto& fake = fakeJack();
+    fake.reset(64);
+    fake.midiDevice(1);
+    JackBackend backend(fakeOptions());
+    REQUIRE(backend.start({.blockSize = 64, .midiInputs = true}, [](auto, auto, auto) {}));
+    REQUIRE(backend.midi().inputs().names.size() == 3);
+    CHECK_FALSE(backend.status().midiDevicesChanged);
+    fake.midiDevice(0);
+    fake.midiDevice(1);  // the same name, no longer connected to us
+    CHECK(backend.status().midiDevicesChanged);
+    backend.stop();
+    REQUIRE(backend.start({.blockSize = 64, .midiInputs = true}, [](auto, auto, auto) {}));
+    CHECK_FALSE(backend.status().midiDevicesChanged);
+    backend.stop();
+    fake.reset();
+}
+
+TEST_CASE("JACK: a MIDI connection taken by hand is not a device that left") {
+    auto& fake = fakeJack();
+    fake.reset(64);
+    JackBackend backend(fakeOptions());
+    REQUIRE(backend.start({.blockSize = 64, .midiInputs = true, .midiOutputs = true},
+                          [](auto, auto, auto) {}));
+    fake.topology(0);  // a program closed its audio stream
+    CHECK_FALSE(backend.status().midiDevicesChanged);
+    fake.midiDisconnect();
+    CHECK_FALSE(backend.status().midiDevicesChanged);
+    fake.topology(0);
     CHECK_FALSE(backend.status().midiDevicesChanged);
     backend.stop();
     fake.reset();

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -94,6 +95,7 @@ struct Api {
     int (*setBufferSize)(JackClient*, Frames) = nullptr;
     const char** (*getPorts)(JackClient*, const char*, const char*, unsigned long) = nullptr;
     int (*connect)(JackClient*, const char*, const char*) = nullptr;
+    int (*portConnectedTo)(const JackPort*, const char*) = nullptr;  // optional
     void (*free)(void*) = nullptr;
     std::uint32_t (*midiGetEventCount)(void*) = nullptr;  // optional: MIDI (ADR-0068)
     int (*midiEventGet)(MidiEvent*, void*, std::uint32_t) = nullptr;
@@ -150,6 +152,7 @@ Result<const Api*> loadApi(const std::string& library) {
     bind(h, "jack_midi_event_get", api.midiEventGet, optional);
     bind(h, "jack_set_port_registration_callback", api.setPortRegistrationCallback, optional);
     bind(h, "jack_set_graph_order_callback", api.setGraphOrderCallback, optional);
+    bind(h, "jack_port_connected_to", api.portConnectedTo, optional);
     bind(h, "jack_midi_clear_buffer", api.midiClearBuffer, optional);
     bind(h, "jack_midi_event_write", api.midiEventWrite, optional);
     if (!missing.empty()) {
@@ -229,10 +232,15 @@ struct JackBackend::Impl {
     // One of our ports for each device's, by BackendMidi index. The process callback serves them
     // from BackendMidi::publish.
     std::array<JackPort*, kMaxMidiPorts> midiInPorts{}, midiOutPorts{};
-    // The devices' MIDI ports as we started, and whether they were others since. The server only
-    // says that some port came or went, and most of them are other programs'.
+    // The devices' MIDI ports as we started, and whether one came or went since. The server only
+    // says that some port did, and most of them are other programs'. A device can be back under its
+    // name by the time we look, but it has lost its connection to us: `midiLinks` are those there
+    // were at the last look, by BackendMidi index, the inputs' first.
+    using MidiLinks = std::bitset<2 * kMaxMidiPorts>;
     std::vector<std::string> midiDevices;
-    mutable std::atomic<bool> portsChanged{false}, midiDevicesChanged{false};
+    mutable MidiLinks midiLinks;
+    mutable std::atomic<bool> portsChanged{false}, portGone{false}, graphChanged{false};
+    mutable std::atomic<bool> midiDevicesChanged{false};
 
     // The rate the client runs at (read once it processes) and the latest one
     // the server reported. PipeWire reports a stale rate until the client's
@@ -340,14 +348,17 @@ struct JackBackend::Impl {
         self.notify();
     }
     // A port came or went. Asking which is not allowed here: status() does.
-    static void onPorts(std::uint32_t, int, void* context) {
+    static void onPorts(std::uint32_t, int registered, void* context) {
         auto& self = *static_cast<Impl*>(context);
+        if (!registered) self.portGone.store(true, std::memory_order_release);
         if (!self.portsChanged.exchange(true, std::memory_order_acq_rel)) self.notify();
     }
     // A connection was made or broken, or a device's latency set again: the
     // engine reads the latencies again (Engine::service).
     static int onGraph(void* context) {
-        static_cast<Impl*>(context)->notify();
+        auto& self = *static_cast<Impl*>(context);
+        self.graphChanged.store(true, std::memory_order_release);
+        self.notify();
         return 0;
     }
 
@@ -367,6 +378,7 @@ struct JackBackend::Impl {
     void connectAudio();
     void connectMidi(MidiPorts& ports, bool input);
     std::vector<std::string> midiDeviceNames() const;
+    MidiLinks connectedMidi() const;
     bool checkMidiDevices() const;
     Frames latency(JackPort* port, int mode) const;
     void close() {
@@ -485,6 +497,7 @@ void JackBackend::Impl::connectMidi(MidiPorts& ports, bool input) {
                                             : "could not connect JACK MIDI output"});
             continue;
         }
+        midiLinks.set((input ? 0 : kMaxMidiPorts) + open);
         ours[open] = ours[p];
         std::swap(ports.names[open++], ports.names[p]);
     }
@@ -501,10 +514,32 @@ std::vector<std::string> JackBackend::Impl::midiDeviceNames() const {
     return names;
 }
 
+JackBackend::Impl::MidiLinks JackBackend::Impl::connectedMidi() const {
+    if (!api->portConnectedTo) return midiLinks;
+    MidiLinks links;
+    const auto look = [&](const MidiPorts& ports, const auto& ours, std::size_t first) {
+        for (std::size_t p = 0; p < ports.names.size(); ++p)
+            links[first + p] = api->portConnectedTo(ours[p], ports.names[p].c_str()) != 0;
+    };
+    look(midi.inputs(), midiInPorts, 0);
+    look(midi.outputs(), midiOutPorts, kMaxMidiPorts);
+    return links;
+}
+
 bool JackBackend::Impl::checkMidiDevices() const {
-    if (!serverGone.load(std::memory_order_acquire) &&
-        portsChanged.exchange(false, std::memory_order_acq_rel) && midiDeviceNames() != midiDevices)
-        midiDevicesChanged.store(true, std::memory_order_release);
+    if (!serverGone.load(std::memory_order_acquire)) {
+        const bool ports = portsChanged.exchange(false, std::memory_order_acq_rel);
+        const bool gone = portGone.exchange(false, std::memory_order_acq_rel);
+        const bool graph = graphChanged.exchange(false, std::memory_order_acq_rel);
+        if (ports || gone || graph) {
+            // A connection taken in a patchbay is the user's doing: no port went with it.
+            const MidiLinks links = connectedMidi();
+            const bool lost = gone && (midiLinks & ~links).any();
+            midiLinks = links;
+            if (lost || (ports && midiDeviceNames() != midiDevices))
+                midiDevicesChanged.store(true, std::memory_order_release);
+        }
+    }
     return midiDevicesChanged.load(std::memory_order_acquire);
 }
 

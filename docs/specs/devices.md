@@ -86,7 +86,8 @@ The code says why, so that nobody has to read the driver's text; the message kee
 arrived in a period, and what the engine writes in it. A driver opens ports and moves bytes.
 
 **Ports are fixed while the engine runs.** A device plugged in or out sets `midi_devices_changed`, and is used after the
-next start. On JACK only ports of devices count, not those of other programs. A removed input is silent.
+next start. On JACK only ports of devices count, not those of other programs. A device that is back at once counts too,
+since it has lost its connection to us. A removed input is silent.
 
 **Input.** A message gets the frame at which it arrived. Drivers that deliver from a thread of their own (CoreMIDI and
 WinMM) stamp it with the system's clock, one queue per port carries it, and it is placed one period later at the same

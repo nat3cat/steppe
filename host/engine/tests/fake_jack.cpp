@@ -102,6 +102,8 @@ std::atomic<bool> g_midiInputFail{false}, g_midiDevice{false};
 std::string g_latencyEnv, g_rateEnv, g_propsEnv;
 std::mutex g_midiMutex;  // (not g_mutex: fakejack_stall holds that while the loop idles)
 std::vector<std::pair<int, MidiMessage>> g_midiQueue;  // (our MIDI port index, message)
+constexpr const char* kDrumPad = "Drum Pad:midi_out";
+std::vector<std::pair<std::string, const Port*>> g_midiLinks;  // (device's port, ours); g_mutex
 
 void run(Client* c) {
     while (c->active.load()) {
@@ -186,6 +188,7 @@ Client* jack_client_open(const char* name, int, int* status, ...) {
     g_cycles = 0;
     g_started = false;
     g_connections = 0;
+    g_midiLinks.clear();
     g_bufferSizeRequest = 0;
     g_writtenCount = 0;
     g_clearCount = 0;
@@ -258,14 +261,32 @@ int jack_set_graph_order_callback(Client* c, int (*callback)(void*), void* conte
     return 0;
 }
 
-void fakejack_topology() {
+// Another program's port came (1) or went (0).
+void fakejack_topology(int registered) {
     std::lock_guard lock(g_mutex);
     if (g_client && g_client->portRegistration)
-        g_client->portRegistration(1, 1, g_client->portRegistrationArg);
+        g_client->portRegistration(1, registered, g_client->portRegistrationArg);
 }
 
+// A port that goes takes its connections with it.
 void fakejack_midi_device(int connected) {
-    if (g_midiDevice.exchange(connected != 0) != (connected != 0)) fakejack_topology();
+    if (g_midiDevice.exchange(connected != 0) == (connected != 0)) return;
+    if (!connected) {
+        std::lock_guard lock(g_mutex);
+        std::erase_if(g_midiLinks, [](const auto& link) { return link.first == kDrumPad; });
+    }
+    fakejack_topology(connected != 0);
+}
+// Someone takes every MIDI connection in a patchbay: the ports stay.
+void fakejack_midi_disconnect() {
+    std::lock_guard lock(g_mutex);
+    g_midiLinks.clear();
+    if (g_client && g_client->graphOrder) g_client->graphOrder(g_client->graphOrderArg);
+}
+int jack_port_connected_to(const Port* port, const char* name) {
+    std::lock_guard lock(g_mutex);
+    return std::count(g_midiLinks.begin(), g_midiLinks.end(),
+                      std::pair<std::string, const Port*>(name, port)) != 0;
 }
 void fakejack_fail_midi_input(int fail) { g_midiInputFail = fail != 0; }
 
@@ -364,7 +385,7 @@ const char** jack_get_ports(Client*, const char*, const char* type, unsigned lon
         auto** out = static_cast<const char**>(std::malloc(4 * sizeof(const char*)));
         out[0] = (capture ? kCapture : kPlayback)[0];
         out[1] = (capture ? kCapture : kPlayback)[1];
-        out[2] = capture && g_midiDevice.load() ? "Drum Pad:midi_out" : nullptr;
+        out[2] = capture && g_midiDevice.load() ? kDrumPad : nullptr;
         out[3] = nullptr;
         return out;
     }
@@ -389,6 +410,8 @@ int jack_connect(Client*, const char* from, const char* to) {
     if (Port* p = findPort(from); p && p->midi && p->output) {
         if (g_midiConnectFail.load()) return 5;
         g_connections.fetch_add(1);
+        std::lock_guard lock(g_mutex);
+        g_midiLinks.emplace_back(to, p);
         return 0;
     }
     if (Port* p = findPort(to); p && !p->midi && !p->output) {
@@ -399,6 +422,8 @@ int jack_connect(Client*, const char* from, const char* to) {
     if (Port* p = findPort(to); p && p->midi) {  // a MIDI device into our input
         if (g_midiInputFail.load() && std::strcmp(from, "system:midi_capture_1") == 0) return 5;
         g_connections.fetch_add(1);
+        std::lock_guard lock(g_mutex);
+        g_midiLinks.emplace_back(from, p);
         return 0;
     }
     if (!findPort(from) || std::strncmp(to, "system:playback_", 16) != 0) return 1;
