@@ -357,10 +357,13 @@ class CcLane : public ui::Node {
     bool onPointer(const ui::PointerEvent& e) override;
 
   private:
+    Stroke::Place placeAt(float x) const;    // the stroke's place under the pointer
+    double beatOf(Stroke::Place at) const;   // where it is drawn, in item beats
+    std::pair<double, double> span() const;  // the beats the stroke replaces
+    void commit();
     RollState& s_;
     MidiEditor& editor_;
     ui::Node*& roll_;
-    double pressBeat_ = 0;
 };
 
 // A note picks one key and channel. Pressure messages address all
@@ -382,7 +385,6 @@ class PressureLane : public ui::Node {
     double beat(Tick tick) const;
     std::pair<Tick, int> point(ui::Point p) const;
     bool inside(ui::Point p) const;
-    void draw(Tick tick, int value);
     void finish();
     void cancel();
 
@@ -394,11 +396,10 @@ class PressureLane : public ui::Node {
     int pitch_ = 0, channel_ = 1;
     double attack_ = 0, ticksPerBeat_ = 960;
     Tick length_ = 0;
-    Curve points_, draft_;
+    Curve points_;
     std::uint64_t version_ = 0;
-    bool drawing_ = false, erasing_ = false;
-    Tick first_ = 0, last_ = 0, previous_ = 0;
-    int value_ = 0;
+    std::optional<Stroke> stroke_;  // in ticks from the attack
+    bool erasing_ = false;
 };
 
 // ----------------------------------------------------------------- clip-time lanes

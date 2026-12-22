@@ -117,6 +117,31 @@ struct CcPoint {
     int value = 0;    // 0..127
 };
 
+// A value drawn over time by dragging. A place is a whole number (of ticks or
+// grid steps, as the lane says), so a place drawn again is the same one. What
+// the pointer skipped between two events is filled in along a line, and a
+// stretch drawn again takes the new values.
+class Stroke {
+  public:
+    using Place = std::int64_t;
+    Stroke(Place at, int value)
+        : first_(at), last_(at), at_(at), value_(value), points_{{at, value}} {}
+    // Places between are filled in `stride` apart.
+    void to(Place at, int value, Place stride = 1);
+    // The places the stroke went over, wherever it went last.
+    Place first() const { return first_; }
+    Place last() const { return last_; }
+    // Where it is now.
+    Place at() const { return at_; }
+    int value() const { return value_; }
+    const std::map<Place, int>& points() const { return points_; }
+
+  private:
+    Place first_, last_, at_;
+    int value_;
+    std::map<Place, int> points_;
+};
+
 struct RollState {
     std::uint64_t gestureVersion = 0;
     std::string item;         // "it_3", or a launcher clip "cl_2"; empty: closed
@@ -189,9 +214,12 @@ struct RollState {
     std::size_t waveColumns = 0;  // the last paint's waveform columns
     bool wavePending = false;     // its peaks were not ready
     std::vector<CcPoint> cc;
-    std::vector<CcPoint> ccDraft;  // a drag in progress (drawn, not yet committed)
-    bool ccErasing = false;
-    double ccFrom = 0, ccTo = 0;  // the drag's span (beats)
+    struct CcStroke {
+        Stroke stroke;  // on the project's grid lines, or in 1/960 beats off the grid
+        bool erasing = false, snapped = true;
+        double step = 0.25;  // beats between the grid lines
+    };
+    std::optional<CcStroke> ccStroke;  // in hand, not yet committed
     // View: beats from the item start at the left edge, the pitch at the top
     // edge, zoom.
     double scrollBeat = -0.5, pixelsPerBeat = 80;
@@ -339,8 +367,7 @@ struct RollState {
         dPitch = dVelocity = 0;
         dDegrees = 0;
         velocityNote.reset();
-        ccDraft.clear();
-        ccErasing = false;
+        ccStroke.reset();
     }
     double snapBeat(double itemBeat) const;  // to the project grid when snapping
     // An audio clip's snap grid in seconds: the finest of 0.01, 0.02, 0.05,

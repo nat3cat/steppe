@@ -196,6 +196,20 @@ double rollFrameShift(const MidiOwner& owner) {
     return (owner.take->startOffset - mapping.sourceOffset(true)) / rate;
 }
 
+void Stroke::to(Place at, int value, Place stride) {
+    const Place lo = std::min(at_, at), hi = std::max(at_, at);
+    if (hi > lo) points_.erase(points_.upper_bound(lo), points_.lower_bound(hi));
+    for (Place p = lo + stride; p < hi; p += stride) {
+        const double f = static_cast<double>(p - at_) / static_cast<double>(at - at_);
+        points_[p] = static_cast<int>(std::lround(value_ + f * (value - value_)));
+    }
+    points_[at] = value;
+    first_ = std::min(first_, at);
+    last_ = std::max(last_, at);
+    at_ = at;
+    value_ = value;
+}
+
 std::optional<MidiOwner> midiOwner(const model::Session& s, const std::string& text) {
     const auto id = model::Id::parse(text);
     if (!id) return std::nullopt;
@@ -580,8 +594,7 @@ void MidiEditor::close() {
     state_.selected.clear();
     state_.drag = RollState::Drag::None;
     state_.velocityNote.reset();
-    state_.ccDraft.clear();
-    state_.ccErasing = false;
+    state_.ccStroke.reset();
     state_.envLanes.clear();
     refreshEnvLanes();
     if (eventList_) eventList_->sync();

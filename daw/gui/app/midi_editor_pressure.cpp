@@ -104,7 +104,7 @@ bool PressureLane::inside(ui::Point p) const {
 
 ui::Hint PressureLane::hintAt(ui::Point p) const {
     if (!note_ || length_ < 2) return {caption_, {}};
-    if (!drawing_ && !inside(p))
+    if (!stroke_ && !inside(p))
         return {"Draw under the selected note. Moving the note leaves the pressure on its key.",
                 {}};
     return {key_ + "    Channel " + std::to_string(channel_) + "    Pressure " +
@@ -128,9 +128,9 @@ void PressureLane::paint(ui::Canvas& c) {
     ui::drawIcon(c, ui::Icon::Automation, {b.x + 6, b.y + 1, 16, kHeading}, accent, 15);
     c.text({b.x + 26, b.y + 1, 96, kHeading}, "Finger pressure", ui::Font::UiBold, size, ink);
     const auto message =
-        drawing_ ? (erasing_ ? std::string("Erase") : std::to_string(value_) + " / 127") + "    " +
-                       caption_
-                 : caption_;
+        stroke_ ? (erasing_ ? std::string("Erase") : std::to_string(stroke_->value()) + " / 127") +
+                      "    " + caption_
+                : caption_;
     c.text({b.x + 128, b.y + 1, std::max(0.f, b.w - 186), kHeading}, message, ui::Font::Ui, size,
            faint);
     if (!note_) return;
@@ -163,15 +163,17 @@ void PressureLane::paint(ui::Canvas& c) {
     auto drawRange = [&](auto i, auto stop) {
         for (; i != stop; ++i) step(x(i->first), y(i->second));
     };
-    if (drawing_) {
-        drawRange(points_.begin(), points_.lower_bound(first_));
-        drawRange(draft_.begin(), draft_.end());
-        drawRange(points_.upper_bound(last_), points_.end());
+    if (stroke_) {
+        const Tick first = stroke_->first(), last = stroke_->last();
+        drawRange(points_.begin(), points_.lower_bound(first));
+        if (!erasing_) drawRange(stroke_->points().begin(), stroke_->points().end());
+        drawRange(points_.upper_bound(last), points_.end());
         if (erasing_)
-            c.fillRect({x(first_), a.y, std::max(1.f, x(last_) - x(first_)), a.h},
+            c.fillRect({x(first), a.y, std::max(1.f, x(last) - x(first)), a.h},
                        theme.color("meter-clip").withAlpha(.22f));
         else
-            c.fillRound({x(previous_) - 3, y(value_) - 3, 6, 6}, 3, theme.color("focus"));
+            c.fillRound({x(stroke_->at()) - 3, y(stroke_->value()) - 3, 6, 6}, 3,
+                        theme.color("focus"));
     } else
         drawRange(points_.begin(), points_.end());
     step(end, level);
@@ -179,37 +181,17 @@ void PressureLane::paint(ui::Canvas& c) {
     Geometry{s_, a}.paintPassage(c);
 }
 
-void PressureLane::draw(Tick tick, int value) {
-    first_ = std::min(first_, tick);
-    last_ = std::max(last_, tick);
-    if (!erasing_) {
-        // A quick sweep may arrive as a single motion event. Interpolate
-        // from the last touch, overwriting the retraced segment on reversal.
-        const auto lo = std::min(previous_, tick), hi = std::max(previous_, tick);
-        if (hi > lo) draft_.erase(draft_.upper_bound(lo), draft_.lower_bound(hi));
-        const auto stride = std::max<Tick>({1, std::llround(ticksPerBeat_ / 48), (hi - lo) / 2048});
-        for (auto t = lo + stride; t < hi; t += stride) {
-            const double f =
-                static_cast<double>(t - previous_) / static_cast<double>(tick - previous_);
-            draft_[t] = static_cast<int>(std::lround(value_ + f * (value - value_)));
-        }
-        draft_[tick] = value;
-    }
-    previous_ = tick;
-    value_ = value;
-    invalidate();
-}
-
 void PressureLane::cancel() {
-    if (drawing_ && root()) root()->capture(nullptr);
-    drawing_ = false;
-    draft_.clear();
+    if (stroke_ && root()) root()->capture(nullptr);
+    stroke_.reset();
     invalidate();
 }
 
 void PressureLane::finish() {
-    if (std::equal(points_.lower_bound(first_), points_.upper_bound(last_), draft_.begin(),
-                   draft_.end()))
+    const Tick first = stroke_->first(), last = stroke_->last();
+    const Curve drawn = erasing_ ? Curve{} : stroke_->points();
+    if (std::equal(points_.lower_bound(first), points_.upper_bound(last), drawn.begin(),
+                   drawn.end()))
         return cancel();
     const auto selection = s_.selected;
     auto message = [&](Tick t) { return beat(t) - s_.frameShift; };
@@ -217,11 +199,11 @@ void PressureLane::finish() {
     ops.push_back(Value::object({{"op", "poly_pressure.clear"},
                                  {"pitch", pitch_},
                                  {"channel", channel_},
-                                 {"from", message(first_)},
-                                 {"to", message(last_ + 1)}}));
+                                 {"from", message(first)},
+                                 {"to", message(last + 1)}}));
     if (!erasing_) {
         Value points = Value::array();
-        for (const auto& [t, v] : draft_)
+        for (const auto& [t, v] : drawn)
             points.push_back(Value::object({{"beat", message(t)}, {"value", v}}));
         ops.push_back(Value::object({{"op", "poly_pressure.set"},
                                      {"pitch", pitch_},
@@ -245,28 +227,28 @@ bool PressureLane::onPointer(const ui::PointerEvent& e) {
         refresh();
         if (!inside(e.pos)) return true;
         const auto [t, v] = point(e.pos);
-        first_ = last_ = previous_ = t;
-        value_ = v;
         erasing_ = e.button == 3 || (e.mods & ui::kAlt);
-        drawing_ = true;
-        draft_.clear();
-        draw(t, v);
+        stroke_.emplace(t, v);
+        invalidate();
         if (root()) root()->capture(this);
         return true;
     }
-    if (!drawing_) return false;
+    if (!stroke_) return false;
     refresh();
-    if (!drawing_) return true;
+    if (!stroke_) return true;
     if (e.type == T::Move || e.type == T::Up) {
         const auto [t, v] = point(e.pos);
-        draw(t, v);
+        stroke_->to(t, v,
+                    std::max<Tick>(
+                        {1, std::llround(ticksPerBeat_ / 48), std::abs(t - stroke_->at()) / 2048}));
+        invalidate();
         if (e.type == T::Up) finish();
     }
     return true;
 }
 
 bool PressureLane::onKey(const ui::KeyEvent& e) {
-    if (!drawing_) return false;
+    if (!stroke_) return false;
     if (e.key == SDLK_ESCAPE) cancel();
     return true;
 }

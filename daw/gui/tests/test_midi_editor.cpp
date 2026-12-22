@@ -1044,14 +1044,14 @@ TEST_CASE("MIDI editor: closing cancels velocity and CC previews before reopenin
     SUBCASE("CC") {
         const ui::Rect lane = f.root->find("midi.cc")->bounds();
         f.pointer(ui::PointerEvent::Type::Down, {f.at(1, 60).x, lane.y + 10});
-        REQUIRE_FALSE(f.editor->state().ccDraft.empty());
+        REQUIRE(f.editor->state().ccStroke);
     }
     f.editor->close();
     REQUIRE(f.editor->open(f.item));
     f.frame();
     CHECK(f.editor->state().drag == gui::RollState::Drag::None);
     CHECK_FALSE(f.editor->state().velocityNote);
-    CHECK(f.editor->state().ccDraft.empty());
+    CHECK_FALSE(f.editor->state().ccStroke);
     const auto version = f.app->head().version;
     f.pointer(ui::PointerEvent::Type::Move, f.at(2, 60));
     f.pointer(ui::PointerEvent::Type::Up, f.at(2, 60));
@@ -1238,12 +1238,25 @@ TEST_CASE("MIDI editor: the CC lane draws a ramp in one step, erases, and switch
     f.pointer(ui::PointerEvent::Type::Move, {xAt(2.0), lane.y + 6});
     f.pointer(ui::PointerEvent::Type::Up, {xAt(2.0), lane.y + 6});
     auto drawn = cc(1);
-    REQUIRE(drawn.size() == 3);  // one per grid step the pointer visited
+    // One per grid step the pointer passed, the skipped ones on the line.
+    REQUIRE(drawn.size() == 5);
     CHECK(drawn.front().first == doctest::Approx(0.0));
+    CHECK(drawn[1].first == doctest::Approx(0.5));
+    CHECK(drawn[1].second ==
+          doctest::Approx((drawn[0].second + drawn[2].second) / 2.0).epsilon(0.03));
     CHECK(drawn.back().first == doctest::Approx(2.0));
     CHECK(drawn.front().second < 30);
     CHECK(drawn.back().second > 100);
     CHECK(f.steps() == s0 + 1);
+    // Out to beat 2 and back to 1: the whole stretch gone over is redrawn,
+    // so nothing of the ramp shows through where the pointer came back.
+    f.pointer(ui::PointerEvent::Type::Down, {xAt(0.5), lane.bottom() - 8});
+    f.pointer(ui::PointerEvent::Type::Move, {xAt(2.0), lane.bottom() - 8});
+    f.pointer(ui::PointerEvent::Type::Move, {xAt(1.0), lane.bottom() - 8});
+    f.pointer(ui::PointerEvent::Type::Up, {xAt(1.0), lane.bottom() - 8});
+    drawn = cc(1);
+    REQUIRE(drawn.size() == 5);
+    for (const auto& [beat, value] : drawn) CHECK(value < 30);
     // Right-drag erases the span.
     ui::PointerEvent down{ui::PointerEvent::Type::Down, {xAt(0.9), lane.y + 10}, 3};
     f.root->pointer(down);
