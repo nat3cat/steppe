@@ -44,6 +44,7 @@ supple_add_library(engine
     src/app_recording.cpp
     src/app_recovery.cpp
     src/audio_args.cpp
+    src/audio_lead.cpp
     src/audio_quantize_command.cpp
     src/audition_commands.cpp
     src/automation_item_commands.cpp

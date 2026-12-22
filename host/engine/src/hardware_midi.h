@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+// MIDI sent to devices from tracks and racks, and each port's settings applied to what comes in
+// and goes out (ADR-0069, ADR-0072).
 #pragma once
+#include "audio_lead.h"
 #include "plan.h"
+#include "supple/engine/backend_midi.h"
+#include "timed_queue.h"
 namespace supple::engine::detail {
+
 inline constexpr std::size_t kHardwareMidiRoutes = 256, kHardwareMidiQueue = 65536;
-inline constexpr double kHardwareMidiLeadSeconds = 1.0;
+
+// A route of the plan to a device's MIDI input.
 struct HardwareRoute {
     Id id, sourceId, noteOutId;
     std::size_t source = 0;
@@ -16,100 +23,130 @@ struct HardwareRoute {
     Automation muteCurve, sourceMute;
     VcaControls vcas;
 };
+// Before the plan is published: finds the routes' ports, applies the ports' settings and works out
+// each route's delay and the lead they all need.
+Status prepareHardwareMidi(Plan& plan, const Backend& backend, const MidiPortPreferences& inputs,
+                           const MidiPortPreferences& outputs);
+// The lead (frames) the plan needs, or would need with output `port`'s offset at `offsetMs` (a port
+// of 16 or more: the plan's offsets).
+std::int64_t hardwareMidiLead(const Plan& plan, std::size_t port = BackendMidi::kMaxPorts,
+                              double offsetMs = 0);
+
 class HardwareMidiRuntime {
   public:
     HardwareMidiRuntime();
-    void prepare(double rate, std::uint32_t channels);
-    void ensureHistory();  // control thread, before publishing a non-zero-lead plan
-    // Control thread, only after every retained plan has zero lead, or after
-    // the backend stopped. Audio acknowledges completion of the final fade.
-    bool releaseHistory(bool stopped = false);
-    std::size_t historySamples() const;  // control-thread allocation diagnostic
-    void begin(BackendMidi&, std::uint32_t frames) SUPPLE_RT;
-    void collect(Plan&, std::int64_t pos, std::uint32_t frames, std::uint32_t offset, bool playing,
-                 std::uint64_t epoch) SUPPLE_RT;
+
+    // --- control thread: the audio's lead (AudioLead) ---
+    void prepare(double rate, std::uint32_t channels) { lead_.prepare(rate, channels); }
+    void ensureHistory() { lead_.allocate(); }
+    bool releaseHistory(bool stopped = false) { return lead_.free(stopped); }
+    std::size_t historySamples() const { return lead_.samples(); }
+
+    // --- any thread ---
+    std::uint32_t lead() const { return lead_.frames(); }
+    // Messages one port lost here, that is, not in the backend.
+    std::uint64_t dropped(bool output, std::size_t port) const;
+
+    // --- audio thread: a callback is begin(), input(), collect() for each piece of it, finish()
+    // ---
+    void begin(BackendMidi& device, std::uint32_t frames) SUPPLE_RT;
+    // The callback's input with each port's offset and switch applied, `raw` being the device's.
+    std::span<const MidiInputEvent> input(std::span<const MidiInputEvent> raw,
+                                          const Plan* plan) SUPPLE_RT;
+    // What the plan's routes heard in `frames` from `pos`, `offset` into the callback.
+    void collect(Plan& plan, std::int64_t pos, std::uint32_t frames, std::uint32_t offset,
+                 bool playing, std::uint64_t epoch) SUPPLE_RT;
+    // Sends what is due and delays the audio. `closing`: the last callback, which ends every note.
     void finish(float* const* out, std::uint32_t channels, std::uint32_t frames,
                 bool closing) SUPPLE_RT;
-    std::span<const MidiInputEvent> input(std::span<const MidiInputEvent>, const Plan*) SUPPLE_RT;
-    std::uint64_t dropped(bool output, std::size_t port) const;
-    std::uint32_t lead() const { return leadReported_.load(std::memory_order_relaxed); }
 
   private:
-    struct RouteState {
-        std::uint32_t id = 0, generation = 0;
+    static constexpr std::size_t kKeys = 16 * 128;  // channel, then key
+    // What makes a route the same one in another plan: its notes go on.
+    struct RouteKey {
+        std::uint32_t id = 0;
         Id sourceId, noteOutId;
-        bool active = false, reset = true, muted = false, started = false, release = false;
-        int port = -1;
+        int port = -1, from = 0, to = 0;
         std::int64_t delay = 0;
         model::Tap tap = model::Tap::PostFader;
-        int from = 0, to = 0;
-        std::uint16_t channels = 0;
+        bool operator==(const RouteKey&) const = default;
+    };
+    // A route that plays, or still has to end what it played.
+    struct RouteState {
+        RouteKey key;
+        std::uint32_t generation = 0;  // what waits for the route goes with an older one
+        bool active = false, ending = false;
+        bool reset = true;  // its port's resetOnStop
+        bool started = false, muted = false;
+        // Notes on the port that this route has not ended yet, and the channels it used.
+        std::array<std::uint16_t, kKeys> held{};
         std::uint32_t heldCount = 0;
-        std::array<std::uint16_t, 2048> held{}, logical{}, logicalTimeline{};
-        std::array<std::uint8_t, 2048> velocity{};
+        std::uint16_t channels = 0;
+        // Notes that sound in what it taps, muted or not, and how many of them the timeline plays.
+        std::array<std::uint16_t, kKeys> sounding{}, soundingTimeline{};
+        std::array<std::uint8_t, kKeys> velocity{};
     };
-    static constexpr std::uint16_t kInvalidSlot = 0xffff;
     struct ActiveRoute {
-        std::uint16_t routeIndex = 0;
-        std::uint16_t slot = 0;
+        std::uint16_t planIndex = 0, slot = 0;
     };
-    struct Pending {
-        std::int64_t at = 0;
-        std::uint64_t order = 0;
+    struct Scheduled {
+        MidiOutputEvent event;  // no bytes: the route is muted from here
         std::uint32_t generation = 0;
         std::uint16_t slot = 0;
-        MidiOutputEvent event;
         bool timeline = false;
     };
-    struct InputPending {
-        std::int64_t at = 0;
-        std::uint64_t order = 0;
-        MidiInputEvent event;
-    };
+    using Channels = std::array<std::uint16_t, BackendMidi::kMaxPorts>;  // a bit each, by port
+
+    static RouteKey keyOf(const HardwareRoute& route) SUPPLE_RT;
+    bool enabled(int port) const SUPPLE_RT;
+    void dropOutput(int port) SUPPLE_RT;
+
+    void adopt(Plan& plan, std::uint64_t epoch, bool playing) SUPPLE_RT;
+    void endRoutesNotIn(const Plan& plan) SUPPLE_RT;
+    bool endRoutes(bool boundary) SUPPLE_RT;
+    bool placeRoutes(const Plan& plan, bool boundary) SUPPLE_RT;
+    void end(RouteState& state) SUPPLE_RT;
+    void freeSlotAt(std::size_t index) SUPPLE_RT;
+    void resetChannels(const Channels& channels) SUPPLE_RT;
+
+    void collectRoute(HardwareRoute& route, const Node& source, std::size_t slot, std::int64_t pos,
+                      std::uint32_t frames, std::uint32_t offset, bool playing) SUPPLE_RT;
+    void startSounding(RouteState& state, const HardwareRoute& route, const Node& source,
+                       bool playing) SUPPLE_RT;
+    void sound(RouteState& state, const MidiOutputEvent& event, bool timeline) SUPPLE_RT;
+    void schedule(std::size_t slot, const MidiOutputEvent& event, std::int64_t delay,
+                  std::uint32_t offset, bool timeline = false) SUPPLE_RT;
+
+    void send(const Scheduled& scheduled, std::uint32_t frame) SUPPLE_RT;
+    bool release(RouteState& state, std::uint32_t at = 0) SUPPLE_RT;
+    bool write(RouteState& state, MidiOutputEvent event) SUPPLE_RT;
+    void close() SUPPLE_RT;
+
+    BackendMidi* device_ = nullptr;
+    std::uint32_t frames_ = 0;
+    std::int64_t frame_ = 0;  // the callback's first, since the start
+    AudioLead lead_;
+
     std::array<RouteState, kHardwareMidiRoutes> routes_{};
-    // Partitioned permutation of 0..kHardwareMidiRoutes-1:
-    // [0..activeCount_) are active slots, [activeCount_..kHardwareMidiRoutes) are free.
+    // Every slot of routes_: the active ones first, activeCount_ of them.
     std::array<std::uint16_t, kHardwareMidiRoutes> slots_{};
     std::size_t activeCount_ = 0;
-    std::array<ActiveRoute, kHardwareMidiRoutes> activeRoutes_{};
-    std::size_t activeRouteCount_ = 0;
-    bool routesDirty_ = true;
-    std::array<MidiPortSettings, 16>
-        outputControls_{};  // newest publication; disable bypasses render horizon
-    std::array<Pending, kHardwareMidiQueue> queue_{};
-    std::size_t count_ = 0;
-    std::array<InputPending, kHardwareMidiQueue> inputQueue_{};
-    std::size_t inputCount_ = 0;
-    std::array<MidiInputEvent, kMaxMidiInputEvents> inputBlock_{};
-    std::array<std::atomic<std::uint64_t>, 16> outputDrops_{}, inputDrops_{};
-    std::vector<std::vector<float>> audioDelay_;
-    std::atomic<bool> historyReady_{false}, historyBusy_{false};
-    double historyRate_ = 0;
-    std::uint32_t historyChannels_ = 0;
-    std::uint32_t readLead_ = 0, fadeTarget_ = 0;
-    std::uint32_t fadeFrames_ = 1, fadeLeft_ = 0;
-    std::size_t audioCursor_ = 0;
-    std::uint32_t audioFilled_ = 0;
-    std::uint32_t lead_ = 0, frames_ = 0;
-    std::atomic<std::uint32_t> leadReported_{0};
-    std::int64_t frame_ = 0;
-    std::uint64_t order_ = 0, epoch_ = 0;
+    std::array<ActiveRoute, kHardwareMidiRoutes> placed_{};  // the plan's routes that play
+    std::size_t placedCount_ = 0;
+    bool routesDirty_ = true;  // place them again
+    // The newest plan's, ahead of the plan that plays: a port switched off is silent at once.
+    std::array<MidiPortSettings, BackendMidi::kMaxPorts> outputs_{};
+    TimedQueue<Scheduled, kHardwareMidiQueue> scheduled_;
+
+    // Identity only: a block that failed may outlive its plan.
+    const Plan* plan_ = nullptr;
+    std::uint64_t planGeneration_ = 0, epoch_ = 0;
     bool playing_ = false;
-    BackendMidi* device_ = nullptr;
-    Plan* plan_ = nullptr;  // identity only; a failed block may outlive this plan
-    std::uint64_t planGeneration_ = 0;
-    void deactivateSlotAt(std::size_t index) SUPPLE_RT;
-    void writeChannelResets(const std::array<std::uint16_t, 16>& channels) SUPPLE_RT;
-    void adopt(Plan&, std::uint64_t epoch, bool playing) SUPPLE_RT;
-    void schedule(std::size_t slot, MidiOutputEvent event, std::int64_t delay, std::uint32_t offset,
-                  bool timeline = false) SUPPLE_RT;
-    bool release(RouteState&, std::uint32_t at = 0) SUPPLE_RT;
-    bool write(RouteState&, const MidiOutputEvent&) SUPPLE_RT;
+
+    TimedQueue<MidiInputEvent, kHardwareMidiQueue> heard_;
+    std::array<MidiInputEvent, kMaxMidiInputEvents> inputBlock_{};
+
+    std::array<std::atomic<std::uint64_t>, BackendMidi::kMaxPorts> outputDrops_{}, inputDrops_{};
 };
-Status prepareHardwareMidi(Plan&, const Backend&, const MidiPortPreferences&,
-                           const MidiPortPreferences&);
-// The shared lead (frames) a prepared plan needs, or would need with output
-// `port`'s offset at `offsetMs` (a port of 16 or more: the plan's offsets).
-// The one calculation for preparation, `lead_ms` and the offset preview.
-std::int64_t hardwareMidiLead(const Plan&, std::size_t port = 16, double offsetMs = 0);
+
 }  // namespace supple::engine::detail
