@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include "supple/host/clap_host.h"
+#include "supple/host/scan.h"
 #include "supple/schema/schema.h"
 
 namespace supple::plugin_commands {
@@ -44,7 +44,8 @@ struct PluginList {
 // scan can include a job ID.
 enum class Listing { Engine, Scan, Sandbox };
 schema::Schema<PluginList> listSchema(Listing);
-PluginList pluginList(Listing, std::span<const host::PluginInfo>, const host::ScanReport&,
+// `filter`: part of an id, a name or a vendor, in any case.
+PluginList pluginList(std::span<const host::PluginInfo>, const host::ScanReport&,
                       std::string_view filter = {});
 
 }  // namespace supple::plugin_commands

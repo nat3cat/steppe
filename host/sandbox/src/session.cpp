@@ -3,7 +3,6 @@
 #include "supple/sandbox/session.h"
 
 #include <algorithm>
-#include <cctype>
 #include <optional>
 #include <utility>
 
@@ -14,15 +13,6 @@
 namespace supple::sandbox {
 
 namespace fs = std::filesystem;
-
-namespace {
-bool iequals(std::string_view a, std::string_view b) {
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-               return std::tolower(static_cast<unsigned char>(x)) ==
-                      std::tolower(static_cast<unsigned char>(y));
-           });
-}
-}  // namespace
 
 // --- settings ----------------------------------------------------------------------
 
@@ -56,7 +46,8 @@ json::Value toJson(const SessionSettings& s) {
 
 // --- session -------------------------------------------------------------------------
 
-Session::Session(SessionOptions options) : options_(std::move(options)) {}
+Session::Session(SessionOptions options)
+    : options_(std::move(options)), catalogue_(options_.pluginPath) {}
 
 Session::~Session() {
     stopJobs();
@@ -83,17 +74,7 @@ Result<std::unique_ptr<Session>> Session::open(SessionOptions options) {
 // --- plugins -------------------------------------------------------------------------
 
 Result<std::span<const host::PluginInfo>> Session::plugins(host::Rescan rescan) {
-    if (!catalogue_ || rescan != host::Rescan::No) {
-        const auto path =
-            options_.pluginPath.empty() ? host::defaultSearchPath() : options_.pluginPath;
-        host::ScanOptions options;
-        options.retryFailed = rescan == host::Rescan::Failed;
-        auto list = host::scan(path, options, &scanReport_);
-        if (!list) return std::move(list).error();
-        host::orderCatalogue(*list);  // the first location on the path wins an id
-        catalogue_ = std::move(*list);
-    }
-    return std::span<const host::PluginInfo>(*catalogue_);
+    return catalogue_.plugins(rescan);
 }
 
 Result<host::PluginInfo> Session::findPlugin(std::string_view idOrPath) {
@@ -118,14 +99,7 @@ Result<host::PluginInfo> Session::findPlugin(std::string_view idOrPath) {
     }
     auto all = plugins();
     if (!all) return std::move(all).error();
-    for (const auto& p : *all)
-        if (p.id == idOrPath) return p;
-    for (const auto& p : *all)
-        if (iequals(p.id, idOrPath)) return p;
-    std::vector<std::string> ids;
-    for (const auto& p : *all) ids.push_back(p.id);
-    return Error("sandbox.unknown_plugin", "no plugin with id '" + std::string(idOrPath) + "'", {},
-                 closestHint(idOrPath, ids, "plugin.list"));
+    return host::requirePlugin(*all, idOrPath, "sandbox.unknown_plugin");
 }
 
 // --- instances and chain -------------------------------------------------------------

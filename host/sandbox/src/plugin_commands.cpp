@@ -189,12 +189,11 @@ void registerPluginCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         c.summary = "List the CLAP and VST3 plugins the sandbox can load.";
         c.description =
             "Scans the plugin path once. rescan: true reads new and changed plugins, and tries "
-            "those that failed again. filter matches the id or name, case-insensitively. Load "
-            "one with plugin.load.";
+            "those that failed again. Load one with plugin.load.";
         c.tags = {"plugin"};
         c.args = schema::object<PluginListArgs>("plugin_list_args")
                      .field("filter", &PluginListArgs::filter,
-                            schema::string().doc("Text to match in the id or name."))
+                            schema::string().doc("Part of an id, name or vendor, in any case."))
                      .field("rescan", &PluginListArgs::rescan)
                      .defaultValue(false)
                      .build();
@@ -204,8 +203,8 @@ void registerPluginCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         c.run = [](const PluginListArgs& a, Context& ctx) -> Result<PluginList> {
             auto list = S(ctx).plugins(a.rescan ? host::Rescan::Failed : host::Rescan::No);
             if (!list) return std::move(list).error();
-            return pluginList(Listing::Sandbox, *list, S(ctx).pluginScanReport(),
-                              a.filter.value_or(""));
+            return plugin_commands::pluginList(*list, S(ctx).pluginScanReport(),
+                                               a.filter.value_or(""));
         };
         registry.add(std::move(c));
     }

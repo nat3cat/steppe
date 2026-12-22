@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/commands/scan.h"
 #include <supple/cmd/bus.h>
-#include <algorithm>
-#include <cctype>
+#include "supple/base/ascii.h"
 
 namespace supple::plugin_commands {
 namespace {
@@ -45,30 +44,20 @@ schema::Schema<ScanReport> scanReportSchema() {
         .build();
 }
 
-bool matches(Listing view, const host::PluginInfo& p, std::string_view filter) {
-    if (filter.empty()) return true;
-    if (view != Listing::Sandbox)
-        return p.id.find(filter) != std::string::npos || p.name.find(filter) != std::string::npos ||
-               p.vendor.find(filter) != std::string::npos;
-    // The sandbox searches ID and name case-insensitively.
-    auto contains = [filter](const std::string& text) {
-        return std::search(text.begin(), text.end(), filter.begin(), filter.end(),
-                           [](unsigned char a, unsigned char b) {
-                               return std::tolower(a) == std::tolower(b);
-                           }) != text.end();
-    };
-    return contains(p.id) || contains(p.name);
+bool matches(const host::PluginInfo& p, std::string_view filter) {
+    return ascii::containsIgnoreCase(p.id, filter) || ascii::containsIgnoreCase(p.name, filter) ||
+           ascii::containsIgnoreCase(p.vendor, filter);
 }
 }  // namespace
 
-PluginList pluginList(Listing view, std::span<const host::PluginInfo> plugins,
-                      const host::ScanReport& report, std::string_view filter) {
+PluginList pluginList(std::span<const host::PluginInfo> plugins, const host::ScanReport& report,
+                      std::string_view filter) {
     PluginList out;
     out.scan = scanReport(report);
     if (filter.empty()) out.plugins.reserve(plugins.size());
     for (std::size_t i = 0; i < plugins.size(); ++i) {
         const auto& p = plugins[i];
-        if (!matches(view, p, filter)) continue;
+        if (!matches(p, filter)) continue;
         out.plugins.push_back({p.id,
                                p.name,
                                p.vendor,

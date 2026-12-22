@@ -24,7 +24,8 @@
 #include "supple/base/stop.h"
 
 #include "supple/base/result.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/catalogue.h"
+#include "supple/host/instance.h"
 #include "supple/json/json.h"
 #include "supple/midi/midi.h"
 #include "supple/sandbox/render.h"
@@ -115,9 +116,8 @@ class Session {
     // --- plugins ---------------------------------------------------------------
     // The scanned catalogue (scanned on first use).
     Result<std::span<const host::PluginInfo>> plugins(host::Rescan rescan = host::Rescan::No);
-    const host::ScanReport& pluginScanReport() const { return scanReport_; }
-    // Resolves a plugin id (exact, then case-insensitive) or the path of a CLAP
-    // or VST3.
+    const host::ScanReport& pluginScanReport() const { return catalogue_.report(); }
+    // Resolves a plug-in's id, its id or name in any case, or the path of a CLAP or VST3.
     // Error "sandbox.unknown_plugin" with the closest ids in the hint.
     Result<host::PluginInfo> findPlugin(std::string_view idOrPath);
 
@@ -244,8 +244,7 @@ class Session {
 
     SessionOptions options_;
     SessionSettings settings_;
-    std::optional<std::vector<host::PluginInfo>> catalogue_;
-    host::ScanReport scanReport_;
+    host::Catalogue catalogue_;
     std::map<std::string, std::unique_ptr<Loaded>> instances_;
     std::vector<std::string> chain_;
     std::map<std::string, RenderRecord> renders_;

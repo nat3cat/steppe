@@ -19,6 +19,8 @@
 #include <supple/base/files.h>
 #include <supple/cmd/describe.h>
 #include <supple/cmd/examples.h>
+#include <supple/host/app_paths.h>
+#include <supple/host/bridge.h>
 #include <supple/sandbox/commands.h>
 
 using namespace supple;

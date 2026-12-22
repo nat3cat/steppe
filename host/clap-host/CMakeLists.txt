@@ -3,6 +3,7 @@
 supple_add_library(clap-host
   SOURCES
     src/app_paths.cpp
+    src/catalogue.cpp
     src/clap_backend.cpp
     src/clap_callbacks.cpp
     src/clap_library.cpp

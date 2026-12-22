@@ -12,7 +12,7 @@
 
 #include "supple/audio/audio_file.h"
 #include "supple/base/result.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/instance.h"
 
 namespace supple::sandbox {
 

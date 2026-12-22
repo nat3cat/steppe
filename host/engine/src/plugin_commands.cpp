@@ -95,7 +95,7 @@ void registerPluginCommands(cmd::Registry& registry) {
         c.args =
             schema::object<PluginArgs>("plugin_list_args")
                 .field("filter", &PluginArgs::filter,
-                       schema::string().doc("Text in id, name or vendor."))
+                       schema::string().doc("Part of an id, name or vendor, in any case."))
                 .field("feature", &PluginArgs::feature,
                        schema::string().minLength(1).doc(
                            "Whole feature, ignoring ASCII case. Try instrument, reverb or delay. "
@@ -108,8 +108,8 @@ void registerPluginCommands(cmd::Registry& registry) {
         c.run = [](const PluginArgs& a, Context& ctx) -> Result<PluginList> {
             auto found = app(ctx).plugins();
             if (!found) return std::move(found).error();
-            auto out = pluginList(Listing::Engine, *found, app(ctx).pluginScanReport(),
-                                  a.filter.value_or(""));
+            auto out = plugin_commands::pluginList(*found, app(ctx).pluginScanReport(),
+                                                   a.filter.value_or(""));
             if (a.feature)
                 std::erase_if(out.plugins,
                               [&](const auto& p) { return !matchesFeature(p, *a.feature); });
@@ -175,7 +175,8 @@ void registerPluginCommands(cmd::Registry& registry) {
             if (wait)
                 if (auto scanned = engine.plugins(host::Rescan::Failed); !scanned)
                     return std::move(scanned).error();
-            auto out = pluginList(Listing::Scan, engine.knownPlugins(), engine.pluginScanReport());
+            auto out =
+                plugin_commands::pluginList(engine.knownPlugins(), engine.pluginScanReport());
             out.job = std::move(job);
             return out;
         };

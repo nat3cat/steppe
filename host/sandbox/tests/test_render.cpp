@@ -8,6 +8,7 @@
 #include <limits>
 
 #include <supple/clap/semantic_params.h>
+#include <supple/host/bridge.h>
 #include <supple/params/params.h>
 #include <supple/sandbox/render.h>
 
