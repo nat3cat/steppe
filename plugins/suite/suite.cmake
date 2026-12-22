@@ -9,11 +9,18 @@
 include(${CMAKE_CURRENT_LIST_DIR}/Sources.cmake)
 
 # In-tree builds can reuse the runtime, compiler and semantic layer. Standalone
-# products carry their own MIT sources and link no libraries from the host.
+# products carry their own MIT sources and link no libraries from the host; so do
+# in-tree builds whose plug-ins compile otherwise than the host (the static CRT on
+# Windows, ASan and UBSan), from where the host keeps the same sources.
 if (NOT TARGET suite-runtime)
     set(suite_base ${SUPPLE_SUITE}/base)
     set(suite_json ${SUPPLE_SUITE}/json)
     set(suite_fast_float ${SUPPLE_SUITE}/third_party/fast_float)
+    if (NOT EXISTS "${suite_base}/src/chars.cpp")
+        set(suite_base ${SUPPLE_SUITE}/../../libs/core-base)
+        set(suite_json ${SUPPLE_SUITE}/../../libs/core-json)
+        set(suite_fast_float ${SUPPLE_SUITE}/../../third_party/fast_float)
+    endif()
 
     add_library(suite-runtime STATIC ${SUPPLE_SUITE_RUNTIME_SOURCES})
     target_include_directories(suite-runtime PUBLIC ${SUPPLE_SUITE}/runtime/include ${suite_base}/include)
