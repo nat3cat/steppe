@@ -223,6 +223,39 @@ struct Engine::Impl {
     // `midiBase` is where the part starts in the cycle's device MIDI.
     void cycleBody(const float* const* in, float* const* out, std::uint32_t frames,
                    std::uint32_t midiBase) SUPPLE_RT;
+    struct ExecutorState;
+    // The backend's last callback, without frames, once it stops.
+    void finalCallback() SUPPLE_RT;
+    // Stops what `x` processes and gives up its instances and `modules`.
+    void letGo(ExecutorState& x, const std::vector<rack::Instance*>* modules) SUPPLE_RT;
+
+    // In-callback: every node runs here.
+    void callbackCycle(const float* const* in, float* const* out, std::uint32_t frames,
+                       std::uint32_t midiBase) SUPPLE_RT;
+    // The plan to run now. `first` > 0: the queued next one takes over after so
+    // many of the cycle's `frames`.
+    detail::Plan* nextPlan(std::uint32_t frames, std::uint32_t& first) SUPPLE_RT;
+    void enterEpoch(ExecutorState& cx) SUPPLE_RT;
+    void runStopped(ExecutorState& cx, float* const* out, std::uint32_t frames,
+                    std::uint32_t midiBase) SUPPLE_RT;
+    // False when a block failed: the whole cycle is to be silent.
+    bool playBlocks(ExecutorState& cx, const float* const* in, float* const* out,
+                    std::uint32_t frames, std::uint32_t midiBase) SUPPLE_RT;
+
+    // Either executor on the callback, for `k` frames of `plan` from `pos`:
+    // what it hears of the device, what the recorder takes, where it goes on,
+    // and the word of it for the other threads.
+    void giveDeviceInput(detail::Plan& plan, const float* const* in,
+                         std::uint32_t midiBase) SUPPLE_RT;
+    void record(const detail::Plan& plan, const float* const* in, std::uint32_t midiAt,
+                std::uint32_t k, std::int64_t pos, bool live) SUPPLE_RT;
+    std::int64_t advance(detail::Plan& plan, std::int64_t pos, std::uint32_t k,
+                         NodeClass cls) SUPPLE_RT;
+    double playedRate(const detail::Plan& plan, std::int64_t pos, bool live) const SUPPLE_RT;
+    void publishPlayed(detail::Plan& plan, std::int64_t pos, std::int64_t stream,
+                       bool live) SUPPLE_RT;
+    void publishPosition(std::int64_t pos, std::int64_t stream, double timeline,
+                         double rate) SUPPLE_RT;
     // Anticipative: the callback's work — the master ring, or the live nodes.
     void anticipativeCycle(const float* const* in, float* const* out, std::uint32_t frames,
                            std::uint32_t midiBase) SUPPLE_RT;
@@ -246,8 +279,19 @@ struct Engine::Impl {
     // `out` advanced by `by` frames, every device channel.
     std::array<float*, 64> advanced(float* const* out, std::uint32_t by) const SUPPLE_RT;
     bool wantNow() const SUPPLE_RT { return callback().xport_.want && !callback().countHold_; }
+    // Adopts the plans the renderer handed over that are due; the frames until
+    // the next one's turn (at most `k`).
+    std::uint32_t takeHandoffs(std::uint32_t k) SUPPLE_RT;
+    // Without live nodes: plays what is rendered. Both return the frames done.
+    std::uint32_t playRendered(const float* const* in, float* const* out, std::uint32_t k,
+                               std::uint32_t midiAt) SUPPLE_RT;
     std::uint32_t liveRender(const float* const* in, float* const* out, std::uint32_t frames,
                              std::uint32_t offset) SUPPLE_RT;
+    // False while the renderer has yet to place the epoch the callback is in.
+    bool placeLive(detail::Plan& p) SUPPLE_RT;
+    // What the renderer made for this position; the frames of it that are heard.
+    // `playing` becomes false while that is not enough to start on.
+    std::uint32_t pullFrontier(detail::Plan& p, std::uint32_t k, bool& playing) SUPPLE_RT;
     // What a pull played: the timeline sample of its first frame (or
     // kNothingPlayed) and how many frames, from the start of the buffer, came
     // from rendered chunks (the rest is silence: the renderer fell behind).

@@ -73,48 +73,120 @@ void captureRoutedMidi(detail::Recorder& recorder, const detail::Plan& plan,
 
 }  // namespace
 
+namespace {
+
+// What a cycle changed, told to the main thread as it ends; and the cycle's end
+// for the hardware MIDI and the recorder.
+struct InCycle {
+    Engine::Impl& engine;
+    std::uint64_t errors, misses, generation, stopped, epoch;
+    bool playing;
+    float* const* out;
+    std::uint32_t frames;
+    InCycle(Engine::Impl& e, float* const* output, std::uint32_t count)
+        : engine(e),
+          errors(e.shared_.counters.processErrors_.load()),
+          misses(e.shared_.counters.misses_.load()),
+          generation(e.shared_.handoff.callbackGen_.load()),
+          stopped(e.shared_.handoff.stoppedGen_.load()),
+          epoch(e.shared_.played.rtPosEpoch_.load()),
+          playing(e.shared_.played.reportedPlaying_.load()),
+          out(output),
+          frames(count) {
+        e.shared_.recording.cycleSeq_.fetch_add(1);
+    }
+    ~InCycle() {
+        auto& e = engine;
+        if (e.start_.hardwareMidi_)
+            e.start_.hardwareMidi_->finish(
+                out, e.start_.deviceOutputs_, frames,
+                frames == 0 ||
+                    e.shared_.shutdown.shutdownRequested_.load(std::memory_order_relaxed));
+        e.shared_.recording.cycleSeq_.fetch_add(1, std::memory_order_release);
+        if (e.outputAlarm_.reached(e.callback().rtEpoch_, e.shared_.played.rtStream_.load()))
+            e.notifyMain();
+        if (errors != e.shared_.counters.processErrors_.load() ||
+            misses != e.shared_.counters.misses_.load() ||
+            generation != e.shared_.handoff.callbackGen_.load() ||
+            stopped != e.shared_.handoff.stoppedGen_.load() ||
+            epoch != e.shared_.played.rtPosEpoch_.load() ||
+            playing != e.shared_.played.reportedPlaying_.load())
+            e.notifyMain();
+    }
+};
+
+// ADR-0081: bridged calls on this thread, and on the live helpers serving
+// this cycle, wait no later than the cycle's start plus its period or
+// 2 ms, whichever is larger. A cycle with a late call ran past its period.
+// The period is fixed here, before any bridged call (the final callback
+// below stops plug-ins), so before the cycle acquires its plan: in the
+// one cycle that first adopts a plan, a callback preempted between here
+// and that acquire for longer than the rest of start() and a whole load()
+// may still read the requested rate, and that cycle's deadline is off by
+// the requested-to-granted ratio. Later cycles read the granted rate.
+struct BridgeCycle {
+    Engine::Impl& engine;
+    std::uint64_t late = host::bridgeLateCalls();
+    host::BridgeWaits waits = host::bridgeLiveWaits();
+    std::int64_t start = host::steadyNanoseconds();
+    std::int64_t period;
+    host::LiveBridgeDeadline deadline;
+    BridgeCycle(Engine::Impl& e, std::uint32_t count)
+        : engine(e),
+          period(static_cast<std::int64_t>(count * 1e9 /
+                                           e.start_.deviceRate_.load(std::memory_order_relaxed))),
+          deadline(start + std::max<std::int64_t>(static_cast<std::int64_t>(
+                                                      e.start_.options_.liveBridgeDeadlineMs * 1e6),
+                                                  period)) {}
+    ~BridgeCycle() {
+        const bool lateCall = host::bridgeLateCalls() != late;
+        if (lateCall) {
+            engine.shared_.counters.bridgeLate_.fetch_add(1, std::memory_order_relaxed);
+            engine.notifyMain();
+        }
+        // Why a cycle with bridged calls ran past its period (ADR-0081
+        // diagnostics). The waits are summed over this cycle's threads.
+        const host::BridgeWaits now = host::bridgeLiveWaits();
+        const bool bridged = now.calls != waits.calls;
+        if (!bridged && period == 0) return;  // the final callback is no quantum
+        const std::int64_t took = host::steadyNanoseconds() - start;
+        // Every quantum against its budget, its frames over the rate.
+        if (period > 0) {
+            engine.shared_.counters.deadlines_->record(took, period);
+            // Auto's evidence (LiveDemand), from the pool this cycle's jobs
+            // acquired: published before any callback could use it, and
+            // cleared only after the backend stopped every callback.
+            if (detail::LiveWorkers* live =
+                    engine.shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire))
+                live->endCallback(took, period);
+        }
+        if (!bridged) return;
+        std::int64_t longest =
+            engine.shared_.counters.longestBridgedCycle_.load(std::memory_order_relaxed);
+        while (took > longest &&
+               !engine.shared_.counters.longestBridgedCycle_.compare_exchange_weak(
+                   longest, took, std::memory_order_relaxed)) {
+        }
+        if (took <= period) return;
+        // The bridge is to blame only when its waits cover the overrun:
+        // a call posted after the deadline had passed is late, but the
+        // time went before it.
+        if (now.waitNs - waits.waitNs < took - period)
+            engine.shared_.counters.overrunNotWaiting_.fetch_add(1, std::memory_order_relaxed);
+        else if (lateCall)
+            engine.shared_.counters.overrunLateWait_.fetch_add(1, std::memory_order_relaxed);
+        else
+            engine.shared_.counters.overrunSlowBridge_.fetch_add(1, std::memory_order_relaxed);
+    }
+};
+
+}  // namespace
+
 void Engine::Impl::cycle(const float* const* in, float* const* out,
                          std::uint32_t frames) SUPPLE_RT {
 #if SUPPLE_ENGINE_OWNER_CHECKS
     const CycleOwner owner(owners_);  // first, so that it ends last
 #endif
-    struct InCycle {
-        Impl& engine;
-        std::uint64_t errors, misses, generation, stopped, epoch;
-        bool playing;
-        float* const* out;
-        std::uint32_t frames;
-        explicit InCycle(Impl& e, float* const* output, std::uint32_t count)
-            : engine(e),
-              errors(e.shared_.counters.processErrors_.load()),
-              misses(e.shared_.counters.misses_.load()),
-              generation(e.shared_.handoff.callbackGen_.load()),
-              stopped(e.shared_.handoff.stoppedGen_.load()),
-              epoch(e.shared_.played.rtPosEpoch_.load()),
-              playing(e.shared_.played.reportedPlaying_.load()),
-              out(output),
-              frames(count) {
-            e.shared_.recording.cycleSeq_.fetch_add(1);
-        }
-        ~InCycle() {
-            auto& e = engine;
-            if (e.start_.hardwareMidi_)
-                e.start_.hardwareMidi_->finish(
-                    out, e.start_.deviceOutputs_, frames,
-                    frames == 0 ||
-                        e.shared_.shutdown.shutdownRequested_.load(std::memory_order_relaxed));
-            e.shared_.recording.cycleSeq_.fetch_add(1, std::memory_order_release);
-            if (e.outputAlarm_.reached(e.callback().rtEpoch_, e.shared_.played.rtStream_.load()))
-                e.notifyMain();
-            if (errors != e.shared_.counters.processErrors_.load() ||
-                misses != e.shared_.counters.misses_.load() ||
-                generation != e.shared_.handoff.callbackGen_.load() ||
-                stopped != e.shared_.handoff.stoppedGen_.load() ||
-                epoch != e.shared_.played.rtPosEpoch_.load() ||
-                playing != e.shared_.played.reportedPlaying_.load())
-                e.notifyMain();
-        }
-    };
 #if defined(__linux__)
     // Record the device thread for CPU placement and page fault accounting
     // (deadlineThreads()). pthread_self() only reads thread-local storage.
@@ -122,110 +194,13 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
         shared_.played.callbackThread_.load(std::memory_order_relaxed) != self)
         shared_.played.callbackThread_.store(self, std::memory_order_relaxed);
 #endif
-    // ADR-0081: bridged calls on this thread, and on the live helpers serving
-    // this cycle, wait no later than the cycle's start plus its period or
-    // 2 ms, whichever is larger. A cycle with a late call ran past its period.
-    // The period is fixed here, before any bridged call (the final callback
-    // below stops plug-ins), so before the cycle acquires its plan: in the
-    // one cycle that first adopts a plan, a callback preempted between here
-    // and that acquire for longer than the rest of start() and a whole load()
-    // may still read the requested rate, and that cycle's deadline is off by
-    // the requested-to-granted ratio. Later cycles read the granted rate.
-    struct BridgeCycle {
-        Impl& engine;
-        std::uint64_t late = host::bridgeLateCalls();
-        host::BridgeWaits waits = host::bridgeLiveWaits();
-        std::int64_t start = host::steadyNanoseconds();
-        std::int64_t period;
-        host::LiveBridgeDeadline deadline;
-        BridgeCycle(Impl& e, std::uint32_t count)
-            : engine(e),
-              period(static_cast<std::int64_t>(
-                  count * 1e9 / e.start_.deviceRate_.load(std::memory_order_relaxed))),
-              deadline(start +
-                       std::max<std::int64_t>(
-                           static_cast<std::int64_t>(e.start_.options_.liveBridgeDeadlineMs * 1e6),
-                           period)) {}
-        ~BridgeCycle() {
-            const bool lateCall = host::bridgeLateCalls() != late;
-            if (lateCall) {
-                engine.shared_.counters.bridgeLate_.fetch_add(1, std::memory_order_relaxed);
-                engine.notifyMain();
-            }
-            // Why a cycle with bridged calls ran past its period (ADR-0081
-            // diagnostics). The waits are summed over this cycle's threads.
-            const host::BridgeWaits now = host::bridgeLiveWaits();
-            const bool bridged = now.calls != waits.calls;
-            if (!bridged && period == 0) return;  // the final callback is no quantum
-            const std::int64_t took = host::steadyNanoseconds() - start;
-            // Every quantum against its budget, its frames over the rate.
-            if (period > 0) {
-                engine.shared_.counters.deadlines_->record(took, period);
-                // Auto's evidence (LiveDemand), from the pool this cycle's jobs
-                // acquired: published before any callback could use it, and
-                // cleared only after the backend stopped every callback.
-                if (detail::LiveWorkers* live =
-                        engine.shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire))
-                    live->endCallback(took, period);
-            }
-            if (!bridged) return;
-            std::int64_t longest =
-                engine.shared_.counters.longestBridgedCycle_.load(std::memory_order_relaxed);
-            while (took > longest &&
-                   !engine.shared_.counters.longestBridgedCycle_.compare_exchange_weak(
-                       longest, took, std::memory_order_relaxed)) {
-            }
-            if (took <= period) return;
-            // The bridge is to blame only when its waits cover the overrun:
-            // a call posted after the deadline had passed is late, but the
-            // time went before it.
-            if (now.waitNs - waits.waitNs < took - period)
-                engine.shared_.counters.overrunNotWaiting_.fetch_add(1, std::memory_order_relaxed);
-            else if (lateCall)
-                engine.shared_.counters.overrunLateWait_.fetch_add(1, std::memory_order_relaxed);
-            else
-                engine.shared_.counters.overrunSlowBridge_.fetch_add(1, std::memory_order_relaxed);
-        }
-    } bridgeCycle(*this, frames);
+    BridgeCycle bridgeCycle(*this, frames);
     // After bridgeCycle, so that the quantum's time includes the hardware
     // MIDI lead's delay and the wakes (~InCycle).
     InCycle inCycle(*this, out, frames);
     start_.hardwareMidi_->begin(*start_.midiSource_, frames);
-    if (frames == 0) {  // the backend's final callback: stop every plugin here
-        ExecutorState& lx = exec(Executor::Live);
-        detail::adoptRackModules(lx.plan_ ? &lx.plan_->liveModules : nullptr, nullptr,
-                                 &lx.processing_);
-        if (!start_.options_.anticipative) {
-            ExecutorState& cx = exec(Executor::Callback);
-            detail::adoptRackModules(cx.plan_ ? &cx.plan_->modules : nullptr, nullptr,
-                                     &cx.processing_);
-        }
-        sayFarewell();  // if no running cycle sent it
-        shared_.sync.syncFarewell_.store(false, std::memory_order_relaxed);
-        // Anticipative: the renderer stopped its share as it ended; the live
-        // share is this thread's.
-        for (host::Instance* inst : lx.processing_) {
-            inst->stopProcessing();
-            inst->setOwner(nullptr);
-        }
-        lx.processing_.clear();
-        // The executor of every node or the rendered ones: in-callback, the
-        // callback's, whatever it still holds, shut down or not. Anticipative,
-        // the renderer's, which stopped it as it ended (shutDown_), so only a
-        // renderer that never ran leaves any; it has joined by now (stop()).
-        ExecutorState& whole =
-            exec(start_.options_.anticipative ? Executor::Renderer : Executor::Callback);
-        if (!start_.options_.anticipative || !shared_.shutdown.shutDown_.load()) {
-            for (host::Instance* inst : whole.processing_) {
-                inst->stopProcessing();
-                inst->setOwner(nullptr);
-            }
-            whole.processing_.clear();
-        }
-        if (!shared_.shutdown.shutDown_.load()) {
-            whole.playing_ = false;
-            shared_.shutdown.shutDown_.store(true);
-        }
+    if (frames == 0) {
+        finalCallback();
         return;
     }
     callback().deviceMidi_ =
@@ -261,6 +236,38 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
     // nor that delay's history.
     if (const auto n = detail::scrubNonFinite(out, start_.deviceOutputs_, frames))
         shared_.counters.deadlines_->scrubbed(n);
+}
+
+void Engine::Impl::letGo(ExecutorState& x, const std::vector<rack::Instance*>* modules) SUPPLE_RT {
+    detail::adoptRackModules(modules, nullptr, &x.processing_);
+    for (host::Instance* inst : x.processing_) {
+        inst->stopProcessing();
+        inst->setOwner(nullptr);
+    }
+    x.processing_.clear();
+}
+
+void Engine::Impl::finalCallback() SUPPLE_RT {
+    // Stops every plug-in still held. Anticipative, the renderer stopped its
+    // share as it ended; the live share is this thread's.
+    ExecutorState& lx = exec(Executor::Live);
+    letGo(lx, lx.plan_ ? &lx.plan_->liveModules : nullptr);
+    sayFarewell();  // if no running cycle sent it
+    shared_.sync.syncFarewell_.store(false, std::memory_order_relaxed);
+    // The executor of every node or the rendered ones: in-callback, the
+    // callback's, whatever it still holds, shut down or not. Anticipative, the
+    // renderer's, which stopped it as it ended (shutDown_), so only a renderer
+    // that never ran leaves any; it has joined by now (stop()).
+    const bool shutDown = shared_.shutdown.shutDown_.load();
+    ExecutorState& whole =
+        exec(start_.options_.anticipative ? Executor::Renderer : Executor::Callback);
+    if (!start_.options_.anticipative)
+        letGo(whole, whole.plan_ ? &whole.plan_->modules : nullptr);
+    else if (!shutDown)
+        letGo(whole, nullptr);
+    if (shutDown) return;
+    whole.playing_ = false;
+    shared_.shutdown.shutDown_.store(true);
 }
 
 void Engine::Impl::cycleTransport(const float* const* in, float* const* out,
@@ -328,98 +335,48 @@ void Engine::Impl::cycleBody(const float* const* in, float* const* out, std::uin
     if (start_.ring_) {  // anticipative: the renderer has done most of the work
         anticipativeCycle(in, out, frames, midiBase);
         wakeRendererConsumed();
-        shared_.played.cycles_.fetch_add(1, std::memory_order_release);
-        return;
+    } else {
+        callbackCycle(in, out, frames, midiBase);
     }
-    ExecutorState& cx = exec(Executor::Callback);  // in-callback: every node
+    shared_.played.cycles_.fetch_add(1, std::memory_order_release);
+}
+
+void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std::uint32_t frames,
+                                 std::uint32_t midiBase) SUPPLE_RT {
+    ExecutorState& cx = exec(Executor::Callback);  // every node
     if (shared_.shutdown.shutdownRequested_.load(std::memory_order_acquire)) {
         // Stopping: this executor starts no plug-in again, neither a refused
         // one's retry nor a newer plan's, which the final callback and stop()
-        // would then leave processing with no owner, so that an engine
-        // restarted on this pool could never claim it.
+        // would then leave processing with no owner, so that the pool's next
+        // engine could never claim it.
         if (!shared_.shutdown.shutDown_.load()) {
-            detail::adoptRackModules(cx.plan_ ? &cx.plan_->modules : nullptr, nullptr,
-                                     &cx.processing_);
-            for (host::Instance* inst : cx.processing_) {
-                inst->stopProcessing();
-                inst->setOwner(nullptr);
-            }
-            cx.processing_.clear();
+            letGo(cx, cx.plan_ ? &cx.plan_->modules : nullptr);
             cx.playing_ = false;
             shared_.shutdown.shutDown_.store(true);
         }
         silence(out, 0, frames);
         shared_.played.reportedPlaying_.store(false);
-        shared_.played.cycles_.fetch_add(1, std::memory_order_release);
         return;
     }
-    const TransportSnapshot& xport = callback().xport_;
-    const auto handEpoch = xport.epoch;
-    detail::Plan* plan = cx.plan_;
-    if (shared_.rate.rateScheduling_.load(std::memory_order_acquire)) {
-        for (detail::Plan* candidate = nullptr; shared_.handoff.planHandoffs_.peek(candidate);) {
-            if (candidate->handEpoch < handEpoch) {
-                shared_.handoff.planHandoffs_.consume();
-                continue;
-            }
-            if (candidate->handEpoch > handEpoch) break;
-            const auto stream = shared_.played.rtStream_.load(std::memory_order_relaxed);
-            const bool immediate = !wantNow() || candidate->rateSeekSequence != 0;
-            if (!immediate && candidate->handAt > stream) {
-                if (candidate->handAt - stream < frames) {
-                    const auto first = static_cast<std::uint32_t>(candidate->handAt - stream);
-                    cycleBody(in, out, first, midiBase);
-                    std::array<const float*, 64> input{};
-                    for (std::uint32_t c = 0; c < start_.deviceInputs_ && c < input.size(); ++c)
-                        input[c] = in && in[c] ? in[c] + first : nullptr;
-                    const auto rest = advanced(out, first);
-                    cycleBody(in ? input.data() : nullptr, rest.data(), frames - first,
-                              midiBase + first);
-                    return;
-                }
-                break;
-            }
-            plan = candidate;
-            shared_.handoff.planHandoffs_.consume();
-            // Each trajectory is prepared against the preceding queued plan;
-            // never skip a ready plan and its source transition.
-            break;
-        }
-    } else
-        plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
+    std::uint32_t first = 0;
+    detail::Plan* plan = nextPlan(frames, first);
+    if (first > 0) {  // a queued plan takes over inside this cycle
+        callbackCycle(in, out, first, midiBase);
+        std::array<const float*, 64> input{};
+        for (std::uint32_t c = 0; c < start_.deviceInputs_ && c < input.size(); ++c)
+            input[c] = in && in[c] ? in[c] + first : nullptr;
+        const auto rest = advanced(out, first);
+        callbackCycle(in ? input.data() : nullptr, rest.data(), frames - first, midiBase + first);
+        return;
+    }
     if (plan != cx.plan_)
         adopt(cx, plan,
               {.executor = Executor::Callback,
                .epoch = callback().rtEpoch_,
                .stream = shared_.played.rtStream_.load(std::memory_order_relaxed)});
-    const bool newEpoch = xport.epoch != callback().rtEpoch_;
-    callback().loopC_ = xport.loop;
-    if (newEpoch) {
-        // A new epoch (a seek always is one: writeTransport moves the epoch
-        // with every seek sequence). A seek goes to its sample; one without
-        // (a pause, a loop change) starts afresh where it is, as the
-        // anticipative engine's executors start every epoch (the renderer's
-        // relocate, liveRender) and as its replay does: the racks restart
-        // their modules and the modulation its run, held voices end, a live
-        // Notes feed's gate starts over (review round 215 F-B1: the
-        // in-callback executor once kept them across a loop change while
-        // playing, and across a pause and play with no block between,
-        // classes C, G and H of the launch sequence test).
-        if (xport.seekSeq != cx.seekSeen_) metronome_.silence();
-        smoothCut();  // what it plays next does not continue what it played
-        // (a) Where the epoch it leaves stopped being heard (ADR-0097, dated
-        // 2026-11-26): everything it processed there was handed to the
-        // device. It runs every node, so it leaves for both classes.
-        const std::int64_t heard =
-            shared_.played.rtPosEpoch_.load(std::memory_order_relaxed) == callback().rtEpoch_
-                ? shared_.played.rtStream_.load()
-                : 0;
-        leaveEpoch(cx, xport,
-                   {.executor = Executor::Callback,
-                    .left = callback().rtEpoch_,
-                    .heard = heard,
-                    .heardAt = cx.pos_});
-    }
+    const bool newEpoch = callback().xport_.epoch != callback().rtEpoch_;
+    callback().loopC_ = callback().xport_.loop;
+    if (newEpoch) enterEpoch(cx);
     if (const bool want = wantNow(); want != cx.playing_) {
         // A pause always resets at the epoch boundary. Only starting a
         // count-in during playback can stop this executor without one.
@@ -428,122 +385,195 @@ void Engine::Impl::cycleBody(const float* const* in, float* const* out, std::uin
     }
     if (plan) {
         startFree(cx.processing_, &plan->instances, &cx.processing_);  // any refused, retried
-        // For monitored inputs (audio and MIDI).
-        plan->deviceIn = in;
-        plan->deviceInChannels = start_.deviceInputs_;
-        plan->deviceRecording = shared_.recording.recorder_.load() != nullptr;
-        plan->deviceMidi = callback().deviceMidi_;
-        plan->deviceMidiOffset = midiBase;
+        giveDeviceInput(*plan, in, midiBase);
     }
     // A callback longer than the plan's block does not fit its buffers: it
     // plays silent, counted apart from process errors.
     const bool fits = !plan || frames <= plan->block;
     if (!fits) shared_.counters.deadlines_->oversize();
-    if (plan && !cx.playing_ && !shared_.shutdown.shutDown_.load() && fits) {
-        // Stopped: plugins keep running (monitored input is heard, editors
-        // answer, a sampler loads what its editor picked: it does so only in
-        // process()), nothing plays.
-        const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
-        if (detail::processCallbackBlock(
-                shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire), *plan, cx.pos_,
-                frames, false, false, &cx.processing_)) {
-            start_.hardwareMidi_->collect(*plan, cx.pos_, frames, midiBase, false,
-                                          callback().rtEpoch_);
-            publishPluginOutputs(
-                *plan, Side::Callback,
-                {callback().rtEpoch_, cx.pos_, shared_.played.rtStream_.load(), patchSequence});
-            writeDevice(*plan, out, 0, frames);
-            smoothDevice(plan, out, 0, frames, 0);  // stopped: no program plays
-            // Metering (P5.3c): monitored input is heard as it is produced —
-            // there is no play position ahead of it to wait for.
-            if (shared_.outputs.meters_)
-                pushMeters(*shared_.outputs.meters_, *plan, plan->meterNodes, callback().rtEpoch_,
-                           shared_.played.rtStream_.load(std::memory_order_relaxed), frames, false);
-        } else {
-            shared_.counters.processErrors_.fetch_add(1);
-            silence(out, 0, frames);
-            smoothDrop();
-        }
-        releaseQuarantined(cx);
-        shared_.played.reportedPos_.store(cx.pos_);
-        shared_.played.reportedPlaying_.store(false);
-        shared_.played.cycles_.fetch_add(1, std::memory_order_release);
-        return;
+    if (plan && fits && !cx.playing_)
+        runStopped(cx, out, frames, midiBase);
+    else if (!plan || !fits || !playBlocks(cx, in, out, frames, midiBase)) {
+        silence(out, 0, frames);
+        smoothDrop();
     }
-    const bool run = plan && cx.playing_ && !shared_.shutdown.shutDown_.load() && fits;
-    bool ok = run;
+    shared_.played.reportedPos_.store(cx.pos_);
+    shared_.played.reportedPlaying_.store(cx.playing_);
+}
+
+detail::Plan* Engine::Impl::nextPlan(std::uint32_t frames, std::uint32_t& first) SUPPLE_RT {
+    if (!shared_.rate.rateScheduling_.load(std::memory_order_acquire))
+        return shared_.handoff.latestPlan_.load(std::memory_order_acquire);
+    detail::Plan* plan = exec(Executor::Callback).plan_;
+    const auto epoch = callback().xport_.epoch;
+    for (detail::Plan* candidate = nullptr; shared_.handoff.planHandoffs_.peek(candidate);) {
+        if (candidate->handEpoch < epoch) {
+            shared_.handoff.planHandoffs_.consume();
+            continue;
+        }
+        if (candidate->handEpoch > epoch) break;
+        const auto stream = shared_.played.rtStream_.load(std::memory_order_relaxed);
+        const bool immediate = !wantNow() || candidate->rateSeekSequence != 0;
+        if (!immediate && candidate->handAt > stream) {
+            if (candidate->handAt - stream < frames)
+                first = static_cast<std::uint32_t>(candidate->handAt - stream);
+            break;
+        }
+        // Each trajectory is prepared against the preceding queued plan; never
+        // skip a ready plan and its source transition.
+        shared_.handoff.planHandoffs_.consume();
+        return candidate;
+    }
+    return plan;
+}
+
+void Engine::Impl::enterEpoch(ExecutorState& cx) SUPPLE_RT {
+    // A seek goes to its sample; an epoch without one (a pause, a loop change)
+    // starts afresh where it is, as the anticipative engine's executors start
+    // every epoch (the renderer's relocate, liveRender) and as its replay does:
+    // the racks restart their modules and the modulation its run, held voices
+    // end, a live Notes feed's gate starts over.
+    const TransportSnapshot& xport = callback().xport_;
+    if (xport.seekSeq != cx.seekSeen_) metronome_.silence();
+    smoothCut();  // what it plays next does not continue what it played
+    // Where the epoch it leaves stopped being heard: everything it processed
+    // there was handed to the device. It runs every node, so it leaves for both
+    // classes.
+    leaveEpoch(cx, xport,
+               {.executor = Executor::Callback,
+                .left = callback().rtEpoch_,
+                .heard = playedStream(callback().rtEpoch_),
+                .heardAt = cx.pos_});
+}
+
+void Engine::Impl::giveDeviceInput(detail::Plan& plan, const float* const* in,
+                                   std::uint32_t midiBase) SUPPLE_RT {
+    plan.deviceIn = in;
+    plan.deviceInChannels = start_.deviceInputs_;
+    plan.deviceRecording = shared_.recording.recorder_.load() != nullptr;
+    plan.deviceMidi = callback().deviceMidi_;
+    plan.deviceMidiOffset = midiBase;
+}
+
+void Engine::Impl::runStopped(ExecutorState& cx, float* const* out, std::uint32_t frames,
+                              std::uint32_t midiBase) SUPPLE_RT {
+    // Plug-ins keep running (monitored input is heard, editors answer, a
+    // sampler loads what its editor picked: it does so only in process()),
+    // nothing plays.
+    detail::Plan& plan = *cx.plan_;
+    const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
+    if (detail::processCallbackBlock(
+            shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire), plan, cx.pos_,
+            frames, false, false, &cx.processing_)) {
+        const auto stream = shared_.played.rtStream_.load(std::memory_order_relaxed);
+        start_.hardwareMidi_->collect(plan, cx.pos_, frames, midiBase, false, callback().rtEpoch_);
+        publishPluginOutputs(plan, Side::Callback,
+                             {callback().rtEpoch_, cx.pos_, stream, patchSequence});
+        writeDevice(plan, out, 0, frames);
+        smoothDevice(&plan, out, 0, frames, 0);  // no program plays
+        // Monitored input is heard as it is produced: there is no play position
+        // ahead of it to wait for.
+        if (shared_.outputs.meters_)
+            pushMeters(*shared_.outputs.meters_, plan, plan.meterNodes, callback().rtEpoch_, stream,
+                       frames, false);
+    } else {
+        shared_.counters.processErrors_.fetch_add(1);
+        silence(out, 0, frames);
+        smoothDrop();
+    }
+    releaseQuarantined(cx);
+}
+
+bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* const* out,
+                              std::uint32_t frames, std::uint32_t midiBase) SUPPLE_RT {
+    detail::Plan& plan = *cx.plan_;
+    LoopRange& loop = callback().loopC_;
     std::array<const float*, 64> inAt{};
-    // The callback's meter stream (P5.3c): the frames it has played in
-    // rtEpoch_. It is the only writer here, so a plain local then one store.
-    std::int64_t meterStream = shared_.played.rtStream_.load(std::memory_order_relaxed);
-    for (std::uint32_t done = 0; ok && done < frames;) {
-        std::uint32_t k = detail::rateUntil(*plan, cx.pos_, frames - done, callback().loopC_,
+    // The frames it has played in rtEpoch_. It is the only writer here, so a
+    // plain local then one store.
+    std::int64_t stream = shared_.played.rtStream_.load(std::memory_order_relaxed);
+    bool ok = true;
+    for (std::uint32_t done = 0; done < frames;) {
+        std::uint32_t k = detail::rateUntil(plan, cx.pos_, frames - done, loop,
                                             NodeClass::All);  // split at a loop wrap
-        k = shared_.launch.switchesAt(*plan, NodeClass::All, callback().rtEpoch_, meterStream, k,
+        k = shared_.launch.switchesAt(plan, NodeClass::All, callback().rtEpoch_, stream, k,
                                       Side::Callback);  // and at a launch
         for (std::uint32_t c = 0; c < start_.deviceInputs_ && c < inAt.size(); ++c)
             inAt[c] = in && in[c] ? in[c] + done : nullptr;
         const float* const* ins = in ? inAt.data() : nullptr;
-        plan->deviceIn = ins;  // monitored input for this part of the cycle
-        plan->deviceMidiOffset = midiBase + done;
+        plan.deviceIn = ins;  // monitored input for this part of the cycle
+        plan.deviceMidiOffset = midiBase + done;
         const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
-        if (!detail::processCallbackBlock(
-                shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire), *plan, cx.pos_,
-                k, true, false, &cx.processing_, &callback().loopC_)) {
-            ok = false;
-            break;
-        }
-        start_.hardwareMidi_->collect(*plan, cx.pos_, k, midiBase + done, true,
-                                      callback().rtEpoch_);
-        publishPluginOutputs(*plan, Side::Callback,
-                             {callback().rtEpoch_, cx.pos_, meterStream, patchSequence});
-        writeDevice(*plan, out, done, k);
-        smoothDevice(plan, out, done, k, k);  // before the clicks
-        metronome_.play(*plan, start_.options_.anticipative, out, done, cx.pos_, k);
-        if (detail::Recorder* r = shared_.recording.recorder_.load()) {
-            const auto timeline =
-                static_cast<std::int64_t>(std::llround(plan->rateSample(cx.pos_)));
-            r->capture(ins, start_.deviceInputs_, k, timeline, plan->processedInputs);
-            r->captureMidi(plan->deviceMidi, midiBase + done, k, timeline);
-            captureRoutedMidi(*r, *plan, k);
-        }
-        // Metering (P5.3c): no anticipation here, so the callback renders and
-        // plays in step; its own stream is the position a reader aligns to.
+        ok = detail::processCallbackBlock(
+            shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire), plan, cx.pos_, k,
+            true, false, &cx.processing_, &loop);
+        if (!ok) break;
+        start_.hardwareMidi_->collect(plan, cx.pos_, k, midiBase + done, true, callback().rtEpoch_);
+        publishPluginOutputs(plan, Side::Callback,
+                             {callback().rtEpoch_, cx.pos_, stream, patchSequence});
+        writeDevice(plan, out, done, k);
+        smoothDevice(&plan, out, done, k, k);  // before the clicks
+        metronome_.play(plan, false, out, done, cx.pos_, k);
+        record(plan, ins, midiBase + done, k, cx.pos_, false);
+        // No anticipation here, so the callback renders and plays in step; its
+        // own stream is the position a reader aligns to.
         if (shared_.outputs.meters_)
-            pushMeters(*shared_.outputs.meters_, *plan, plan->meterNodes, callback().rtEpoch_,
-                       meterStream, k, false);
-        meterStream += k;
-        const auto next =
-            plan->rateEnabled ? cx.pos_ + k : callback().loopC_.next(cx.pos_, cx.pos_ + k);
-        if (detail::rateWrapped(*plan, cx.pos_, cx.pos_ + k, callback().loopC_, false))
-            detail::wrapTo(*plan, next, NodeClass::All);
-        cx.pos_ = next;
+            pushMeters(*shared_.outputs.meters_, plan, plan.meterNodes, callback().rtEpoch_, stream,
+                       k, false);
+        stream += k;
+        cx.pos_ = advance(plan, cx.pos_, k, NodeClass::All);
         done += k;
     }
-    if (!ok) {
-        if (run) shared_.counters.processErrors_.fetch_add(1);
-        silence(out, 0, frames);
-        smoothDrop();  // the parts it shaped before the failure are silent too
-    }
-    if (run) releaseQuarantined(cx);
-    if (ok && run) {
-        shared_.played.rtPos_.store(cx.pos_, std::memory_order_relaxed);
-        shared_.played.rtStream_.store(meterStream);
-        shared_.played.rtPosEpoch_.store(callback().rtEpoch_, std::memory_order_release);
-    }
-    if (plan && ok && run) {
-        shared_.played.rtTimeline_.store(plan->rateSample(cx.pos_), std::memory_order_relaxed);
-        shared_.played.effectivePlayrate_.store(
-            plan->rateEnabled ? plan->timelines[0]->rate(cx.pos_ - 1 - plan->outputLatency -
-                                                         plan->rateBackendLatency)
-                              : 1.,
-            std::memory_order_relaxed);
-        shared_.played.timelineEpoch_.store(callback().rtEpoch_, std::memory_order_release);
-        publishRateClock(*plan, cx.pos_, meterStream, callback().rtEpoch_, false);
-    }
-    shared_.played.reportedPos_.store(cx.pos_);
-    shared_.played.reportedPlaying_.store(cx.playing_);
-    shared_.played.cycles_.fetch_add(1, std::memory_order_release);
+    if (!ok) shared_.counters.processErrors_.fetch_add(1);
+    releaseQuarantined(cx);
+    if (!ok) return false;
+    publishPlayed(plan, cx.pos_, stream, false);
+    return true;
+}
+
+void Engine::Impl::record(const detail::Plan& plan, const float* const* in, std::uint32_t midiAt,
+                          std::uint32_t k, std::int64_t pos, bool live) SUPPLE_RT {
+    detail::Recorder* recorder = shared_.recording.recorder_.load();
+    if (!recorder) return;
+    const auto timeline = static_cast<std::int64_t>(std::llround(plan.rateSample(pos, live)));
+    recorder->capture(in, start_.deviceInputs_, k, timeline, plan.processedInputs);
+    recorder->captureMidi(plan.deviceMidi, midiAt, k, timeline);
+    captureRoutedMidi(*recorder, plan, k);
+}
+
+std::int64_t Engine::Impl::advance(detail::Plan& plan, std::int64_t pos, std::uint32_t k,
+                                   NodeClass cls) SUPPLE_RT {
+    const LoopRange& loop = callback().loopC_;
+    const auto next = plan.rateEnabled ? pos + k : loop.next(pos, pos + k);
+    if (detail::rateWrapped(plan, pos, pos + k, loop, cls == NodeClass::Live))
+        detail::wrapTo(plan, next, cls);
+    return next;
+}
+
+double Engine::Impl::playedRate(const detail::Plan& plan, std::int64_t pos,
+                                bool live) const SUPPLE_RT {
+    if (!plan.rateEnabled) return 1.;
+    return plan.timelines[live ? 1 : 0]->rate(pos - 1 - plan.outputLatency -
+                                              plan.rateBackendLatency);
+}
+
+void Engine::Impl::publishPlayed(detail::Plan& plan, std::int64_t pos, std::int64_t stream,
+                                 bool live) SUPPLE_RT {
+    publishRateClock(plan, pos, stream, callback().rtEpoch_, live);
+    publishPosition(pos, stream, plan.rateSample(pos, live), playedRate(plan, pos, live));
+}
+
+void Engine::Impl::publishPosition(std::int64_t pos, std::int64_t stream, double timeline,
+                                   double rate) SUPPLE_RT {
+    const std::uint64_t epoch = callback().rtEpoch_;
+    shared_.played.rtPos_.store(pos, std::memory_order_relaxed);
+    shared_.played.rtTimeline_.store(timeline, std::memory_order_relaxed);
+    shared_.played.effectivePlayrate_.store(rate, std::memory_order_relaxed);
+    shared_.played.timelineEpoch_.store(epoch, std::memory_order_release);
+    // Sequentially consistent, for the renderer's and the main thread's wakes
+    // at a played frame.
+    shared_.played.rtStream_.store(stream);
+    shared_.played.rtPosEpoch_.store(epoch);
 }
 
 // --- anticipation (ADR-0012) -----------------------------------------------------------------
@@ -623,8 +653,7 @@ Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t fr
                        clock.cycle(clock.phase(first));
         }
         if (done > 0 && wrapped) {
-            // Primed: the cycle's rest after the wrap is not pre-roll again
-            // (review round 96, S1).
+            // Primed: the cycle's rest after the wrap is not pre-roll again.
             callback().rtPrimed_ = true;
             return {first, done, firstStream, true};
         }
@@ -649,8 +678,7 @@ Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t fr
         if (c->stream == 0) callback().rateEpochStart_ = double(c->start);
         if (lx.plan_ && lx.plan_->rateEnabled) {
             detail::prepareRateWindow(*lx.plan_, pos, 1, NodeClass::Live, &callback().loopC_);
-            rate = lx.plan_->timelines[1]->rate(pos - 1 - lx.plan_->outputLatency -
-                                                lx.plan_->rateBackendLatency);
+            rate = playedRate(*lx.plan_, pos, true);
         }
         if (lx.plan_) publishRateClock(*lx.plan_, pos, stream, e, true);
         if (callback().rtOffset_ == c->frames) {
@@ -659,12 +687,7 @@ Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t fr
         }
         // Publish freed slots before consumption, for the renderer arm/recheck
         // handshake. The chunk may be reused as soon as pop returns.
-        shared_.played.rtPos_.store(pos, std::memory_order_relaxed);
-        shared_.played.rtTimeline_.store(timeline, std::memory_order_relaxed);
-        shared_.played.effectivePlayrate_.store(rate, std::memory_order_relaxed);
-        shared_.played.timelineEpoch_.store(e, std::memory_order_release);
-        shared_.played.rtStream_.store(stream);
-        shared_.played.rtPosEpoch_.store(e);
+        publishPosition(pos, stream, timeline, rate);
     }
     // Primed first: a cycle that played audio and then ran short is a gap,
     // also the cycle that started the epoch.
@@ -726,63 +749,20 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
             callback().clickSeekSeen_ = xport.seekSeq;
         }
         smoothCut();  // what it plays next does not continue what it played
-        // (a) Where the epoch it leaves stopped being heard: what it
-        // consumed of it (ADR-0097, dated 2026-11-26), before it plays
-        // anything newer. The live region has no start/stop of its own: it
-        // plays on through a start, and a pause's new epoch resets it once,
-        // where liveRender relocates it.
+        // Where the epoch it leaves stopped being heard: what it consumed of
+        // it, before it plays anything newer. The live region has no start/stop
+        // of its own: it plays on through a start, and a pause's new epoch
+        // resets it once, where liveRender relocates it.
         leaveEpoch(lx, xport,
                    {.executor = Executor::Live,
                     .left = callback().rtEpoch_,
                     .heard = playedStream(callback().rtEpoch_)});
     }
-    const std::uint64_t e = callback().rtEpoch_;
-    const bool playing = wantNow();
     std::array<const float*, 64> inAt{};
-    const std::uint32_t inputs = start_.deviceInputs_;
     for (std::uint32_t done = 0; done < frames;) {
-        std::uint32_t k = frames - done;
-        // Adopt every rendered trajectory at its stream boundary. Replacing
-        // this queue with a latest pointer would skip an intermediate rate on
-        // live sources while its frontier audio was already audible.
-        for (detail::Plan* hand = nullptr; shared_.handoff.planHandoffs_.peek(hand);) {
-            const bool oldEpoch = hand->handEpoch < e;
-            // Unity plans have no epoch-specific prepared source state. A
-            // seek/loop between renderer adoption and the first callback must
-            // not discard the only graph for live monitoring. Rate plans keep
-            // the strict epoch check: their converter state belongs to a seek.
-            if (oldEpoch && hand->rateEnabled) {
-                // Skipped, never adopted: a node it took into the live region
-                // is lost there (round 178 F2, round 180 F1).
-                shared_.launch.ackSkipped(exec(Executor::Live).plan_, callback().classBase_, *hand);
-                callback().classBase_ = hand;
-                shared_.handoff.planHandoffs_.consume();
-                continue;
-            }
-            if (hand->handEpoch > e) break;
-            const auto here =
-                lx.plan_ && lx.plan_->split && lx.ready_ ? lx.stream_ : playedStream(e);
-            if (oldEpoch || !playing || here >= hand->handAt) {
-                // Exactly at the handoff, playing, in its epoch: the renderer's
-                // carried state is the callback's here (adopt()).
-                const AdoptArgs args{
-                    .executor = Executor::Live,
-                    .epoch = e,
-                    .stream = here,
-                    .skipped = callback().classBase_,
-                    .continuous =
-                        !oldEpoch && playing && hand->handContinuable && here == hand->handAt,
-                };
-                callback().classBase_ = nullptr;
-                adopt(lx, hand, args);
-                shared_.handoff.planHandoffs_.consume();
-                wakeRenderer();
-                continue;
-            }
-            if (hand->handAt - here < k) k = static_cast<std::uint32_t>(hand->handAt - here);
-            break;
-        }
-        for (std::uint32_t c = 0; c < inputs; ++c) inAt[c] = in && in[c] ? in[c] + done : nullptr;
+        std::uint32_t k = takeHandoffs(frames - done);
+        for (std::uint32_t c = 0; c < start_.deviceInputs_; ++c)
+            inAt[c] = in && in[c] ? in[c] + done : nullptr;
         const auto outAt = advanced(out, done);
         const float* const* ins = in ? inAt.data() : nullptr;
         if (lx.plan_ && lx.plan_->split) {
@@ -791,142 +771,127 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
             silence(outAt.data(), 0, k);
             smoothDevice(lx.plan_, outAt.data(), 0, k, 0);
         } else {
-            // Nothing runs here, but the launch queue still hears from the
-            // callback: its horizon, and that it has nothing of an applied
-            // launch (else the slot would never be free again).
-            if (playing && lx.plan_)
-                (void)shared_.launch.switchesAt(*lx.plan_, NodeClass::Live, e, playedStream(e), k,
-                                                Side::Callback);
-            const Pulled played = pullAhead(outAt.data(), k);
-            if (played.wrapped) k = played.frames;  // the rest continues at the loop start
-            // What it played is program audio, the rest pre-roll or a gap.
-            smoothDevice(lx.plan_, outAt.data(), 0, k, played.frames);
-            if (played.first != kNothingPlayed && lx.plan_)
-                metronome_.play(*lx.plan_, true, outAt.data(), 0, played.first, played.frames);
-            if (lx.plan_ && played.first != kNothingPlayed)
-                pullRecordTaps(*lx.plan_, e, played.stream, played.frames);
-            // Only input that went with played audio is recorded; what came
-            // during a dropout had no timeline position and counts as lost.
-            if (detail::Recorder* r = shared_.recording.recorder_.load()) {
-                if (played.first != kNothingPlayed) {
-                    const auto timeline = lx.plan_ ? static_cast<std::int64_t>(std::llround(
-                                                         lx.plan_->rateSample(played.first, true)))
-                                                   : played.first;
-                    r->capture(ins, inputs, played.frames, timeline,
-                               lx.plan_ ? std::span<const detail::ProcessedInput>(
-                                              lx.plan_->processedInputs)
-                                        : std::span<const detail::ProcessedInput>());
-                    r->captureMidi(callback().deviceMidi_, midiBase + done, played.frames,
-                                   timeline);
-                    r->lose(k - played.frames);
-                } else if (playing) {
-                    r->lose(k);
-                }
-            }
+            k = playRendered(ins, outAt.data(), k, midiBase + done);
         }
         done += k;
     }
+}
+
+std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
+    // Adopts every rendered trajectory at its stream boundary. Replacing this
+    // queue with a latest pointer would skip an intermediate rate on live
+    // sources while its frontier audio was already audible.
+    ExecutorState& lx = exec(Executor::Live);
+    const std::uint64_t e = callback().rtEpoch_;
+    const bool playing = wantNow();
+    for (detail::Plan* hand = nullptr; shared_.handoff.planHandoffs_.peek(hand);) {
+        const bool oldEpoch = hand->handEpoch < e;
+        // Unity plans have no epoch-specific prepared source state. A seek/loop
+        // between renderer adoption and the first callback must not discard the
+        // only graph for live monitoring. Rate plans keep the strict epoch
+        // check: their converter state belongs to a seek.
+        if (oldEpoch && hand->rateEnabled) {
+            // Skipped, never adopted: a node it took into the live region is
+            // lost there.
+            shared_.launch.ackSkipped(lx.plan_, callback().classBase_, *hand);
+            callback().classBase_ = hand;
+            shared_.handoff.planHandoffs_.consume();
+            continue;
+        }
+        if (hand->handEpoch > e) break;
+        const auto here = lx.plan_ && lx.plan_->split && lx.ready_ ? lx.stream_ : playedStream(e);
+        if (!oldEpoch && playing && here < hand->handAt)
+            return static_cast<std::uint32_t>(std::min<std::int64_t>(k, hand->handAt - here));
+        // Exactly at the handoff, playing, in its epoch: the renderer's carried
+        // state is the callback's here (adopt()).
+        const AdoptArgs args{
+            .executor = Executor::Live,
+            .epoch = e,
+            .stream = here,
+            .skipped = callback().classBase_,
+            .continuous = !oldEpoch && playing && hand->handContinuable && here == hand->handAt,
+        };
+        callback().classBase_ = nullptr;
+        adopt(lx, hand, args);
+        shared_.handoff.planHandoffs_.consume();
+        wakeRenderer();
+    }
+    return k;
+}
+
+std::uint32_t Engine::Impl::playRendered(const float* const* in, float* const* out, std::uint32_t k,
+                                         std::uint32_t midiAt) SUPPLE_RT {
+    detail::Plan* plan = exec(Executor::Live).plan_;
+    const std::uint64_t e = callback().rtEpoch_;
+    const bool playing = wantNow();
+    // Nothing runs here, but the launch queue still hears from the callback:
+    // its horizon, and that it has nothing of an applied launch (else the slot
+    // would never be free again).
+    if (playing && plan)
+        (void)shared_.launch.switchesAt(*plan, NodeClass::Live, e, playedStream(e), k,
+                                        Side::Callback);
+    const Pulled played = pullAhead(out, k);
+    if (played.wrapped) k = played.frames;  // the rest continues at the loop start
+    // What it played is program audio, the rest pre-roll or a gap.
+    smoothDevice(plan, out, 0, k, played.frames);
+    const bool heard = played.first != kNothingPlayed;
+    if (heard && plan) {
+        metronome_.play(*plan, true, out, 0, played.first, played.frames);
+        pullRecordTaps(*plan, e, played.stream, played.frames);
+    }
+    // Only input that went with played audio is recorded; what came during a
+    // dropout had no timeline position and counts as lost.
+    if (detail::Recorder* r = shared_.recording.recorder_.load(); r && heard) {
+        const auto timeline =
+            plan ? static_cast<std::int64_t>(std::llround(plan->rateSample(played.first, true)))
+                 : played.first;
+        const std::span<const detail::ProcessedInput> processed =
+            plan ? std::span<const detail::ProcessedInput>(plan->processedInputs)
+                 : std::span<const detail::ProcessedInput>();
+        r->capture(in, start_.deviceInputs_, played.frames, timeline, processed);
+        r->captureMidi(callback().deviceMidi_, midiAt, played.frames, timeline);
+        r->lose(k - played.frames);
+    } else if (r && playing) {
+        r->lose(k);
+    }
+    return k;
 }
 
 std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out, std::uint32_t k,
                                        std::uint32_t offset) SUPPLE_RT {
     ExecutorState& lx = exec(Executor::Live);
     detail::Plan& p = *lx.plan_;
-    if (k > p.block) {  // as in the in-callback executor (cycleBody): silent, time holds
+    if (k > p.block) {  // as in the in-callback executor: silent, time holds
         shared_.counters.deadlines_->oversize();
         silence(out, 0, k);
         smoothDrop();
         return k;
     }
     callback().rtReprime_ = 0;  // pullAhead's alone: the split clock never holds for it
-    const void* self = &lx.processing_;
     // While the renderer places a seek or pause, process monitored input
     // as on a stopped transport. Hold position and leave playback, capture
     // and clicks idle. An exact handoff must preserve the renderer's state.
-    bool placing = false;
-    if (!lx.ready_ &&
-        shared_.rendered.epochDone_.load(std::memory_order_acquire) < callback().rtEpoch_) {
-        if (lx.entered_) {
-            silence(out, 0, k);
-            smoothDevice(&p, out, 0, k, 0);
-            return k;
-        }
-        placing = true;
-        lx.stream_ = playedStream(callback().rtEpoch_);  // none of it played yet
-    } else if (!lx.ready_) {
-        lx.pos_ = playedPosition(callback().rtEpoch_, shared_.rendered.epochStart_.load());
-        lx.stream_ = playedStream(callback().rtEpoch_);
-        // The heard clock's count from the epoch's start (publishRateClock,
-        // unity): set here too, as the consumed first chunk sets it, which
-        // may come after this cycle's publish (F5, round 209: a capture
-        // placed meanwhile began at the previous epoch's count).
-        if (lx.stream_ == 0) callback().rateEpochStart_ = double(lx.pos_);
-        // The first plan, or a new epoch, starts afresh; a plan taking over
-        // from the renderer mid-epoch continues (adopt()).
-        detail::locateClass(p, lx.pos_, true, !lx.entered_);
-        if (!lx.entered_) resetOwned(lx);
-        lx.ready_ = true;
-        lx.entered_ = false;
+    const bool placing = !lx.ready_ && !placeLive(p);
+    if (placing && lx.entered_) {
+        silence(out, 0, k);
+        smoothDevice(&p, out, 0, k, 0);
+        return k;
     }
+    const void* self = &lx.processing_;
     detail::claimRackModules(p.liveModules, self);
     startFree(lx.processing_, &p.liveInstances, self);  // let go by the renderer
-    // The frontier: what the renderer made for this position. Before its
-    // first chunk (pre-roll) time holds still; the monitored input is heard.
     bool playing = wantNow() && !placing;
     if (start_.options_.benchProbe && playing && callback().rtPrimed_ && p.feedsCallback() &&
         shared_.rendered.epochDone_.load(std::memory_order_acquire) == callback().rtEpoch_)
         start_.options_.benchProbe->observeAhead(
             shared_.rendered.renderedStream_.load(std::memory_order_acquire) - lx.stream_);
-    if (playing)
-        k = detail::rateUntil(p, lx.pos_, k, callback().loopC_,
-                              NodeClass::Live);  // stop at a loop wrap
-    if (playing)
+    if (playing) {  // stop at a loop wrap, or a launch
+        k = detail::rateUntil(p, lx.pos_, k, callback().loopC_, NodeClass::Live);
         k = shared_.launch.switchesAt(p, NodeClass::Live, callback().rtEpoch_, lx.stream_, k,
-                                      Side::Callback);  // or a launch
-    // Pre-roll until a whole render block of the epoch is rendered (ADR-0012).
-    // Its rings let go of older epochs' chunks meanwhile: the renderer may
-    // be waiting for that room.
-    if (playing && p.feedsCallback() && !callback().rtPrimed_) {
-        for (const auto& ring : p.frontierRings) ring->dropBefore(callback().rtEpoch_);
-        for (const auto& ring : p.recordRings) ring->dropBefore(callback().rtEpoch_);
-        if (!primeReady(callback().rtEpoch_, k)) playing = false;
+                                      Side::Callback);
     }
-    std::uint32_t found = k;
-    std::uint32_t heard = k;  // the frontier's alone: a record ring's gap is never heard
-    for (std::size_t j = 0; j < p.frontier.size(); ++j) {
-        detail::Edge& e = p.edges[p.frontier[j]];
-        const std::uint32_t got =
-            playing ? p.frontierRings[j]->pullAt(callback().rtEpoch_, lx.stream_,
-                                                 e.frontierBuf.l.data(), e.frontierBuf.r.data(), k)
-                    : 0;
-        if (!playing) e.frontierBuf.clear(k);
-        found = std::min(found, got);
-        heard = std::min(heard, got);
-    }
-    for (detail::RecordTap& tap : p.recordTaps) {  // recorded masters (ADR-0057)
-        if (tap.ring < 0) continue;
-        const std::uint32_t got =
-            playing
-                ? p.recordRings[static_cast<std::size_t>(tap.ring)]->pullAt(
-                      callback().rtEpoch_, lx.stream_, tap.pulled.l.data(), tap.pulled.r.data(), k)
-                : 0;
-        if (!playing) tap.pulled.clear(k);
-        found = std::min(found, got);
-    }
-    if (playing && p.feedsCallback()) {
-        if (found > 0) {
-            callback().rtPrimed_ = true;
-        } else if (!callback().rtPrimed_) {
-            playing = false;  // pre-roll
-        }
-        if (callback().rtPrimed_ && found < k)
-            shared_.counters.misses_.fetch_add(1, std::memory_order_relaxed);
-    }
-    p.deviceIn = in;
-    p.deviceInChannels = start_.deviceInputs_;
-    p.deviceRecording = shared_.recording.recorder_.load() != nullptr;
-    p.deviceMidi = callback().deviceMidi_;
-    p.deviceMidiOffset = offset;
+    const std::uint32_t heard = pullFrontier(p, k, playing);
+    giveDeviceInput(p, in, offset);
     const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
     const bool ok = detail::processCallbackBlock(
         shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire), p, lx.pos_, k, playing,
@@ -939,9 +904,9 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     if (ok) start_.hardwareMidi_->collect(p, lx.pos_, k, offset, playing, callback().rtEpoch_);
     publishPluginOutputs(p, Side::Callback,
                          {callback().rtEpoch_, lx.pos_, lx.stream_, patchSequence});
-    // Metering (P5.3c): the callback measures the live nodes it just played, at
-    // the position it played them from. While the transport is stopped nothing
-    // is rendered ahead, so a monitored input is heard as it is produced.
+    // The callback measures the live nodes it just played, at the position it
+    // played them from. While the transport is stopped nothing is rendered
+    // ahead, so a monitored input is heard as it is produced.
     if (ok && shared_.outputs.meters_ && (playing || !wantNow()))
         pushMeters(*shared_.outputs.meters_, p, p.liveMeterNodes, callback().rtEpoch_, lx.stream_,
                    k, false);
@@ -954,34 +919,71 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
         silence(out, 0, k);
         smoothDrop();
     }
-    if (playing) metronome_.play(p, true, out, 0, lx.pos_, k);
     if (playing) {
-        if (detail::Recorder* r = shared_.recording.recorder_.load()) {
-            const auto timeline =
-                static_cast<std::int64_t>(std::llround(p.rateSample(lx.pos_, true)));
-            r->capture(in, start_.deviceInputs_, k, timeline, p.processedInputs);
-            r->captureMidi(p.deviceMidi, offset, k, timeline);
-            captureRoutedMidi(*r, p, k);
-        }
-        const auto next =
-            p.rateEnabled ? lx.pos_ + k : callback().loopC_.next(lx.pos_, lx.pos_ + k);
-        if (detail::rateWrapped(p, lx.pos_, lx.pos_ + k, callback().loopC_, true))
-            detail::wrapTo(p, next, NodeClass::Live);
-        lx.pos_ = next;
+        metronome_.play(p, true, out, 0, lx.pos_, k);
+        record(p, in, offset, k, lx.pos_, true);
+        lx.pos_ = advance(p, lx.pos_, k, NodeClass::Live);
         lx.stream_ += k;
-        shared_.played.rtPos_.store(lx.pos_, std::memory_order_relaxed);
-        shared_.played.rtTimeline_.store(p.rateSample(lx.pos_, true), std::memory_order_relaxed);
-        shared_.played.effectivePlayrate_.store(
-            p.rateEnabled
-                ? p.timelines[1]->rate(lx.pos_ - 1 - p.outputLatency - p.rateBackendLatency)
-                : 1.,
-            std::memory_order_relaxed);
-        shared_.played.timelineEpoch_.store(callback().rtEpoch_, std::memory_order_release);
-        publishRateClock(p, lx.pos_, lx.stream_, callback().rtEpoch_, true);
-        shared_.played.rtStream_.store(lx.stream_);
-        shared_.played.rtPosEpoch_.store(callback().rtEpoch_);
+        publishPlayed(p, lx.pos_, lx.stream_, true);
     }
     return k;
+}
+
+bool Engine::Impl::placeLive(detail::Plan& p) SUPPLE_RT {
+    ExecutorState& lx = exec(Executor::Live);
+    if (shared_.rendered.epochDone_.load(std::memory_order_acquire) < callback().rtEpoch_) {
+        if (!lx.entered_) lx.stream_ = playedStream(callback().rtEpoch_);  // none of it played yet
+        return false;
+    }
+    lx.pos_ = playedPosition(callback().rtEpoch_, shared_.rendered.epochStart_.load());
+    lx.stream_ = playedStream(callback().rtEpoch_);
+    // The heard clock's count from the epoch's start (publishRateClock, without
+    // a playrate): the consumed first chunk sets it too, but may come after
+    // this cycle's publish.
+    if (lx.stream_ == 0) callback().rateEpochStart_ = double(lx.pos_);
+    // The first plan, or a new epoch, starts afresh; a plan taking over
+    // from the renderer mid-epoch continues (adopt()).
+    detail::locateClass(p, lx.pos_, true, !lx.entered_);
+    if (!lx.entered_) resetOwned(lx);
+    lx.ready_ = true;
+    lx.entered_ = false;
+    return true;
+}
+
+std::uint32_t Engine::Impl::pullFrontier(detail::Plan& p, std::uint32_t k,
+                                         bool& playing) SUPPLE_RT {
+    const ExecutorState& lx = exec(Executor::Live);
+    const std::uint64_t epoch = callback().rtEpoch_;
+    // Pre-roll until a whole render block of the epoch is rendered (ADR-0012):
+    // time holds still, the monitored input is heard. Its rings let go of older
+    // epochs' chunks meanwhile: the renderer may be waiting for that room.
+    if (playing && p.feedsCallback() && !callback().rtPrimed_) {
+        for (const auto& ring : p.frontierRings) ring->dropBefore(epoch);
+        for (const auto& ring : p.recordRings) ring->dropBefore(epoch);
+        if (!primeReady(epoch, k)) playing = false;
+    }
+    const auto pull = [&](detail::ChunkRing& ring, detail::Stereo& into) SUPPLE_RT {
+        if (playing) return ring.pullAt(epoch, lx.stream_, into.l.data(), into.r.data(), k);
+        into.clear(k);
+        return std::uint32_t{0};
+    };
+    std::uint32_t heard = k;  // the frontier's alone: a record ring's gap is never heard
+    for (std::size_t j = 0; j < p.frontier.size(); ++j)
+        heard = std::min(heard, pull(*p.frontierRings[j], p.edges[p.frontier[j]].frontierBuf));
+    std::uint32_t found = heard;
+    for (detail::RecordTap& tap : p.recordTaps)  // recorded masters (ADR-0057)
+        if (tap.ring >= 0)
+            found = std::min(found,
+                             pull(*p.recordRings[static_cast<std::size_t>(tap.ring)], tap.pulled));
+    if (playing && p.feedsCallback()) {
+        if (found > 0)
+            callback().rtPrimed_ = true;
+        else if (!callback().rtPrimed_)
+            playing = false;
+        if (callback().rtPrimed_ && found < k)
+            shared_.counters.misses_.fetch_add(1, std::memory_order_relaxed);
+    }
+    return heard;
 }
 
 }  // namespace supple::engine
