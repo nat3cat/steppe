@@ -15,8 +15,7 @@
 | `pi`, `tau` | number | Circle constants (`tau = 2 * pi`) |
 | `t`, `pitch`, `velocity`, `offset`, `pressure` | signal | The note's own inputs. See [note inputs](../generated/music-signals.md#note-inputs) |
 | `control(name, init, min, max)` | number | Declares a score-time control and returns its finite value |
-| `inlet(name, min, max, init)` | signal | A rack control. Cable to the player's parameter, e.g. `fx_3.light` for `inlet("Light", 0, 1, .45)`. The initial value comes last here. Extracted voices use the equivalent knob. |
-| `knob(name, init, min, max)` | signal | Declares a signal-time control and returns a signal node |
+| `knob(name, init, min, max)` | signal | Declares a signal-time control and returns a signal node. On a rack, cable to the player's parameter, e.g. `fx_3.light` for `knob("Light", .45, 0, 1)` |
 
 Declare each control name once outside loops (`min < max` and `min <= init <= max`). `control()` and `knob()` share one 64-entry control table.
 

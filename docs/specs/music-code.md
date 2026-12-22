@@ -15,8 +15,6 @@ ADR-0150), [music capture](music-capture.md) (`buffer.render`, one note
 rendered into buffers) and [music components](music-components.md) (small
 C++ processors, ADR-0152).
 
-[Music inlets](music-inlets.md) describe the control spelling shared by
-[rack voices](music-rack-instrument.md) and ordinary instruments.
 [Module exports](music-module-export.md) turn a checked processor into a
 rack module. An export is a declaration. Only `music.module` installs it.
 
@@ -375,9 +373,8 @@ position can be a mono signal and is clamped to −1 through 1. An event's
 own pan applies a second balance after the instrument. Only placement
 inside the instrument travels to Script Player.
 
-An [inlet](music-inlets.md) declares a named signal control for a rack cable.
-`inlet("Light", 0, 1, .45)` and `knob("Light", .45, 0, 1)` yield the same
-voice, parameter and initial sound. Extracting the voice uses the knob spelling.
+A rack cables a knob by its parameter. Saved scores may spell
+`knob("Light", .45, 0, 1)` as `inlet("Light", 0, 1, .45)`.
 
 `instrument(name, signal [, settings])` sets how the voice responds to
 the keyboard. `gain` ranges from 0 to 1 and defaults to 0.25. `voices`

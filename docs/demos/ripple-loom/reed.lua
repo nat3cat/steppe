@@ -8,7 +8,7 @@ struct Bend : Processor {
 module("Bend", bend, {inputs={x="cv"}, output="cv"})
 
 -- A glass reed. The wheel opens the filter over five beats.
-local light = inlet("Light", 0, 1, .45)
+local light = knob("Light", .45, 0, 1)
 local breath = sine(pitch * 2.01) * decay(.17)
 local reed = sine(pitch) + .48 * bend(saw(pitch * 2)) + .17 * breath
 local tone = lowpass(reed, 340 + light * light * 6100)

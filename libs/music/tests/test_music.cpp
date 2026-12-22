@@ -1430,9 +1430,7 @@ TEST_CASE("music: forced helper threads honour cancellation, even with every not
 }
 }  // namespace
 
-// inlet(name, min, max, default) lowers to knob(name, default, min, max)
-// (docs/specs/music-inlets.md).
-TEST_CASE("music: an inlet is exactly the knob it lowers to") {
+TEST_CASE("music: inlet(name, min, max, initial) is another spelling of knob") {
     Rig r;
     const auto voice = [](const char* declaration) {
         return std::string("local ring=") + declaration + R"(
@@ -1440,72 +1438,17 @@ local v=instrument("Droplet",sine(pitch)*decay(ring))
 play(v,0,62,1) play(v,.5,69,1)
 )";
     };
+    r.context.controls["Ring"] = .6;
     const auto knob = r.program(voice("knob('Ring',.28,.05,.8)"));
     const auto inlet = r.program(voice("inlet('Ring',.05,.8,.28)"));
     CHECK(inlet.score().controls == knob.score().controls);
-    REQUIRE(inlet.score().controls.size() == 1);
-    CHECK(inlet.score().controls[0].signal);
-    const auto a = requireValue(music::instrument(knob));
-    const auto b = requireValue(music::instrument(inlet));
-    CHECK(b.id == a.id);
-    CHECK(b.script == a.script);
-    CHECK(b.source == a.source);
-    CHECK(b.fingerprint == a.fingerprint);
-    CHECK(b.parameters == a.parameters);
-    // The portable voice source is spelled with knob, so any reader of
-    // voice.lua sees the same declaration whichever spelling the score used.
-    const auto portable = requireValue(music::voiceSource(inlet));
-    CHECK(portable == requireValue(music::voiceSource(knob)));
-    CHECK(portable.find("inlet") == std::string::npos);
-    const auto heard = requireValue(music::render(inlet));
-    CHECK(heard.channels == requireValue(music::render(knob)).channels);
-    // A rack value overrides the default just as it does for the knob.
-    r.context.controls["Ring"] = .6;
-    const auto moved = requireValue(music::compile(voice("inlet('Ring',.05,.8,.28)"), r.context));
-    CHECK(moved.score().controls[0].value == .6);
-    CHECK(
-        moved.score().controls ==
-        requireValue(music::compile(voice("knob('Ring',.28,.05,.8)"), r.context)).score().controls);
-    r.context.controls["Ring"] = .9;
-    const auto outside = requireError(music::compile(voice("inlet('Ring',.05,.8,.28)"), r.context));
-    CHECK(outside.code == "music.control");
-    CHECK(outside.path == "/controls/Ring");
-}
-
-TEST_CASE("music: an inlet checks its declaration in its own argument order") {
-    Rig r;
-    const auto refuse = [&](const char* declaration, const char* code, const char* says) {
-        CAPTURE(declaration);
-        const auto error =
-            requireError(music::compile(std::string("-- inlet\nlocal x=") + declaration +
-                                            "\nplay(instrument('V',sine(pitch)*x),0,60,1)",
-                                        r.context));
-        CHECK(error.code == code);
-        CHECK(error.path == "/source");
-        CHECK_FALSE(error.hint.empty());
-        CHECK(error.message.find(says) != std::string::npos);
-        REQUIRE(error.loc);
-        CHECK(error.loc->line == 2);
-    };
-    refuse("inlet('X',0,1)", "music.arguments", "inlet(name, min, max, default)");
-    refuse("inlet('X',0,1,.5,2)", "music.arguments", "inlet(name, min, max, default)");
-    refuse("inlet(1,0,1,.5)", "music.arguments", "expected a name");
-    refuse("inlet('',0,1,.5)", "music.arguments", "1 to 64");
-    refuse("inlet('X','0',1,.5)", "music.arguments", "finite number");
-    refuse("inlet('X',0,1/0,.5)", "music.arguments", "finite number");
-    refuse("inlet('X',0,1,0/0)", "music.arguments", "finite number");
-    refuse("inlet('X',1,1,1)", "music.control", "min < max");
-    refuse("inlet('X',1,0,.5)", "music.control", "min < max");
-    refuse("inlet('X',0,1,2)", "music.control", "[min, max]");
-    // The knob order is not silently accepted: default .5 below min 1.
-    refuse("inlet('X',.5,0,1)", "music.control", "min < max");
-    refuse("inlet('X',0,2,-1)", "music.control", "[min, max]");
-    // One namespace with knob and control: declare each name once.
-    refuse("knob('X',.5,0,1) local y=inlet('X',0,1,.5)", "music.control",
-           "declare each control once");
-    refuse("inlet('X',0,1,.5) local y=control('X',.5,0,1)", "music.control",
-           "declare each control once");
-    // Like a knob it is a signal for a voice, not a score value.
-    CHECK(requireError(music::compile("note(0,60,1) inlet('x',0,1,.1)", r.context)).code ==
-          "music.output");
+    CHECK(requireValue(music::instrument(inlet)).source ==
+          requireValue(music::instrument(knob)).source);
+    CHECK(requireValue(music::voiceSource(inlet)) == requireValue(music::voiceSource(knob)));
+    CHECK(requireValue(music::render(inlet)).channels ==
+          requireValue(music::render(knob)).channels);
+    CHECK(requireError(music::compile(voice("inlet('Ring',.05,.8)"), r.context)).code ==
+          "music.arguments");
+    CHECK(requireError(music::compile(voice("inlet('Ring',.8,.05,.28)"), r.context)).code ==
+          "music.control");
 }

@@ -41,7 +41,6 @@ voice plays. The graph can multiply by it, but Lua can't branch on its
 sample value. `pitch` is a signal in Hz supplied by the event.
 
 - `control` and `knob` take name, initial value, minimum and maximum.
-  `inlet` takes name, minimum, maximum and **then** initial value.
 - Each distinct root signal compiles once. Reusing it for multiple notes
   shares the graph definition. Each strike has its own state and time `t`.
   Within a strike, two uses of the same node share its output. For

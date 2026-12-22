@@ -5,7 +5,7 @@ program sees. It covers the standard functions the sandbox provides, how
 they differ from stock Lua 5.4, and the diagnostics for missing names and
 options tables. Music functions (`play`, `sine`, `buffer`, `component`, ...)
 are specified in [music code](music-code.md),
-[music buffers](music-buffers.md), [inlets](music-inlets.md) and [music components](music-components.md).
+[music buffers](music-buffers.md) and [music components](music-components.md).
 The implementation is `libs/music/src/standard.cpp` and the sandbox setup in
 `libs/music/src/compile.cpp`.
 

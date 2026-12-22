@@ -17,7 +17,7 @@ two IDs and the cable endpoints.
 | `fx` | The player instance that holds the voice |
 | `ports.inputs` | Pitch, gate, velocity and pressure addresses |
 | `ports.outputs` | Audio outputs `out_l` and `out_r` |
-| `knobs` | Cable targets by control name. `inlet("Light", 0, 1, .45)` and `knob("Light", .45, 0, 1)` produce the same control. |
+| `knobs` | Cable targets by control name, e.g. for `knob("Light", .45, 0, 1)`. |
 
 `music.check` with `fx` and `include_source:true` returns the voice and
 `fx_hash`. A revision uses the same `fx` and hash with `target:"fx"`.

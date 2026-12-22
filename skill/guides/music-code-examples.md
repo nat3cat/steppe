@@ -201,7 +201,7 @@ The task guides refer to these complete scores and instruments.
 - [Afterimage](../../docs/demos/afterimage/afterimage.lua) layers 336 strikes from captured buffers. Use 96 beats at 96 BPM and 44.1 or 48 kHz.
 - [Threadwood](../../docs/demos/threadwood/threadwood.lua) uses five delay lines for a playable plucked string with sympathetic resonance. Use 32 beats at 72 BPM.
 - [Rainbell](../../docs/demos/rainbell/rainbell.lua): a bell written as one `component`.
-- Ripple Loom connects a [rack sequencer](../../docs/demos/ripple-loom/wheel.cpp) to a [reed with a Light inlet](../../docs/demos/ripple-loom/reed.lua). Its [answer](../../docs/demos/ripple-loom/answer.lua) needs the captured MIDI item as `part` and the muted Light recording as `input`. Use 16 beats at 108 BPM.
+- Ripple Loom connects a [rack sequencer](../../docs/demos/ripple-loom/wheel.cpp) to a [reed with a Light knob](../../docs/demos/ripple-loom/reed.lua). Its [answer](../../docs/demos/ripple-loom/answer.lua) needs the captured MIDI item as `part` and the muted Light recording as `input`. Use 16 beats at 108 BPM.
 
 ## Walk through Rainbell
 

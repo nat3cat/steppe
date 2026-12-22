@@ -262,8 +262,7 @@ void budget(lua_State* L, lua_Debug*) {
     stopScore(L, stopped, 0);
 }
 
-// Declares a control from (name, initial, min, max) on the stack. knob and
-// inlet both end here, so an inlet is exactly the knob it lowers to.
+// Declares a control from (name, initial, min, max) on the stack.
 int declare(lua_State* L, bool isSignal) {
     const auto label = name(L, 1);
     const auto initial = number(L, 2), low = number(L, 3), high = number(L, 4);
@@ -299,25 +298,10 @@ int control(lua_State* L) {
     arity(L, 4, 4, "use knob(name, initial, min, max) or control(name, initial, min, max)");
     return declare(L, lua_toboolean(L, lua_upvalueindex(1)));
 }
-// inlet(name, min, max, default) is a checked spelling of
-// knob(name, default, min, max) (docs/specs/music-inlets.md): the same
-// rack-control-rate signal, control entry, voice and portable source. It is
-// checked in its own argument order, then lowered by reordering the stack.
+// Another spelling of knob, kept so that scores saved with it still run.
 int inlet(lua_State* L) {
-    arity(L, 4, 4, "use inlet(name, min, max, default)");
-    (void)name(L, 1);
-    const auto low = number(L, 2), high = number(L, 3), initial = number(L, 4);
-    if (!(low < high && initial >= low && initial <= high))
-        builder(L).errorHint =
-            "use inlet(name, min, max, default), e.g. inlet('Cutoff', 200, 8000, 1200)";
-    if (!(low < high))
-        return fail(L, "music.control",
-                    "an inlet needs min < max: use inlet(name, min, max, default)");
-    if (initial < low || initial > high)
-        return fail(L, "music.control",
-                    "an inlet default must lie in [min, max]: use inlet(name, min, max, default)");
-    lua_settop(L, 4);
-    lua_rotate(L, 2, 1);  // name, min, max, default -> name, default, min, max
+    arity(L, 4, 4, "use knob(name, initial, min, max)");
+    lua_rotate(L, 2, 1);  // name, min, max, initial -> name, initial, min, max
     return declare(L, true);
 }
 

@@ -20,7 +20,7 @@ empty studio and checks that the rendered WAV is byte-identical.
    touch play the [Reed](reed.lua). The same Bend processor that rounds
    off the reed’s sawtooth also shapes Light in the rack. The builder
    installs it with `music.module`. Its output sweeps the cutoff via a cable
-   to the instrument's named inlet.
+   to the instrument's named knob.
 2. Two calls to `rack.capture` print the 34 notes and the continuous
    Light signal separately. Both stay linked to the rack. After a patch
    edit, open **Linked captures…** to see which takes need a refresh.

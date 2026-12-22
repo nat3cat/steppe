@@ -267,12 +267,12 @@ TEST_CASE("music rack instruments: refuse an unclear or missing rack before inst
     CHECK_FALSE(fs::exists(k.app->scriptDir()));
     if (!fs::exists(kPlayer)) refuse(k.install(), "music.player", "/target");
 }
-TEST_CASE("music rack instruments: pressure and a per-note inlet reach Script Player together") {
+TEST_CASE("music rack instruments: pressure and a per-note knob reach Script Player together") {
     if (!hasPlayer()) return;
     Studio k;
     k.rack();
     auto made = k.run("music.instrument", k.install(R"lua(
-local level = inlet("Level", 0, 1, 0)
+local level = knob("Level", 0, 0, 1)
 instrument("Bell", sine(pitch) * pressure * level * decay(.1))
 )lua"));
     REQUIRE(made["ports"]["inputs"]["pressure"] == "mo_2.pressure");
