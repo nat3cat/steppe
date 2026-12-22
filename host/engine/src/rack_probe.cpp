@@ -13,7 +13,7 @@
 #include <functional>
 #include <set>
 
-#include "command_validation.h"
+#include "command_helpers.h"
 #include "rack_capture.h"
 #include "rack_runtime.h"
 #include "song_clock.h"
@@ -29,18 +29,9 @@
 
 namespace supple::engine {
 
-Result<std::pair<model::MidiSource, double>> notationSource(const model::Session& s,
-                                                            const std::string& text, double atBeat);
-
 namespace {
 
-using cmd::Command;
-using cmd::Context;
-using cmd::Kind;
-using model::Id;
 namespace sd = script::detail;
-
-json::Value j(std::string_view text) { return json::parse(text).value(); }
 
 struct CaptureArgs {
     std::string rack, track;
@@ -448,7 +439,7 @@ Result<std::pair<model::CableEnd, const sd::PortModel*>> outputEnd(EngineApp& e,
 // (notation) from `fromBeat`: what rack.probe and rack.capture play.
 Status addNotes(model::EditTxn& t, const model::Session& s, Id rack, const std::string& notes,
                 double fromBeat) {
-    auto midi = notationSource(s, notes, fromBeat);
+    auto midi = compileNotation(s, notes, fromBeat);
     if (!midi) {
         Error err = std::move(midi).error();
         err.path = "/notes";

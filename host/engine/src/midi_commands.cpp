@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-#include "clip_launcher.h"
 #include "command_helpers.h"
 #include "heard_midi.h"
 #include "midi_context.h"
@@ -8,6 +7,7 @@
 #include "midi_ticks.h"
 #include "midi_words.h"
 #include "music_midi.h"
+#include "owner_args.h"
 // Note-level MIDI editing (the piano roll's commands, and an agent's when
 // notation is the wrong tool): midi.notes reads an item's notes and CCs in
 // beats from the item's start, midi.edit applies ordered operations to them.

@@ -4,9 +4,9 @@
 // launch.scene, launch.stop, launch.arrangement and launch.state. What a
 // track plays is transport state, not an edit: these are actions and a
 // query, outside history.
-#include "clip_launcher.h"
 #include "command_helpers.h"
 #include "launch_commit.h"
+#include "scene_launch.h"
 #include "supple/json/write.h"
 #include "supple/model/launcher.h"
 #include "supple/model/schemas.h"

@@ -8,10 +8,12 @@
 #include <cmath>
 #include <set>
 
+#include "clip_checks.h"
 #include "clip_context.h"
+#include "clip_conversion.h"
 #include "clip_follow.h"
-#include "clip_launcher.h"
 #include "command_helpers.h"
+#include "scene_launch.h"
 #include "supple/model/context.h"
 #include "supple/model/freeze.h"
 #include "supple/model/launcher.h"

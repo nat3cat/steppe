@@ -8,10 +8,11 @@
 #include <cctype>
 #include <cmath>
 
-#include "clip_launcher.h"
+#include "clip_conversion.h"
 #include "command_helpers.h"
 #include "heard_midi.h"
 #include "media_files.h"
+#include "owner_args.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"

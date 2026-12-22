@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Track commands: track.add, track.remove, track.set, track.list and track.move.
-#include "clip_launcher.h"
+#include "clip_checks.h"
 #include "command_helpers.h"
 #include "supple/model/groups.h"
 #include "supple/model/schemas.h"

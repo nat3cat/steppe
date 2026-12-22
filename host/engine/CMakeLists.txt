@@ -20,9 +20,11 @@ supple_add_library(engine
     src/audition_commands.cpp
     src/buffer_pool.cpp
     src/cable_commands.cpp
+    src/clip_checks.cpp
+    src/clip_commands.cpp
     src/clip_context.cpp
+    src/clip_conversion.cpp
     src/clip_follow.cpp
-    src/clip_launcher_commands.cpp
     src/clip_player.cpp
     src/command_helpers.cpp
     src/command_validation.cpp
@@ -33,6 +35,7 @@ supple_add_library(engine
     src/control_learn.cpp
     src/crash_report_commands.cpp
     src/cycle_refusals.cpp
+    src/describe_session.cpp
     src/device_commands.cpp
     src/envelope_capture.cpp
     src/envelope_commands.cpp
@@ -54,12 +57,14 @@ supple_add_library(engine
     src/launch_commands.cpp
     src/launch_commit.cpp
     src/launch_runtime.cpp
+    src/launcher_args.cpp
     src/lead_sheet.cpp
     src/learn.cpp
     src/live_workers.cpp
     src/log_commands.cpp
     src/media_collect_commands.cpp
     src/media_files.cpp
+    src/media_import.cpp
     src/meters.cpp
     src/midi_bus.cpp
     src/midi_clock_outputs.cpp
@@ -71,6 +76,7 @@ supple_add_library(engine
     src/midi_port_commands.cpp
     src/midi_ports.cpp
     src/midi_preview.cpp
+    src/midi_text_commands.cpp
     src/midi_turns.cpp
     src/midi_words.cpp
     src/mix_commands.cpp
@@ -109,6 +115,7 @@ supple_add_library(engine
     src/music_voice_file.cpp
     src/new_media.cpp
     src/offline.cpp
+    src/owner_args.cpp
     src/param_ref.cpp
     src/plan.cpp
     src/plan_compile.cpp
@@ -163,6 +170,8 @@ supple_add_library(engine
     src/route_commands.cpp
     src/ruler_commands.cpp
     src/runtime_protection.cpp
+    src/scene_commands.cpp
+    src/scene_launch.cpp
     src/scene_section_commands.cpp
     src/session_lock.cpp
     src/stretch.cpp
@@ -178,6 +187,7 @@ supple_add_library(engine
     src/transients.cpp
     src/transport_commands.cpp
     src/workers.cpp
+    src/zero_crossing.cpp
   DEPS supple::model supple::clap-host supple::diagnostics-context supple::audio-file supple::timeline supple::semantic-params-abi
        supple::command-bus supple::lua-bus supple::notation supple::core-params supple::core-analysis
        supple::core-dsp supple::signalsmith-stretch supple::console9 supple::everyconsole supple::rack

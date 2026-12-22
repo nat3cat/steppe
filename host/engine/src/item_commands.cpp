@@ -1,35 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Item commands: item.add/remove/move/set/duplicate/paste/split, midi.write and midi.get.
-#include <algorithm>
-#include <cmath>
-#include <cstdio>
-#include "clip_context.h"
+// item.add, remove, move, set, duplicate and split.
+#include <limits>
+
+#include "clip_conversion.h"
 #include "clip_follow.h"
-#include "clip_launcher.h"
 #include "command_helpers.h"
-#include "heard_midi.h"
-#include "media_files.h"
-#include "midi_context.h"
-#include "music_midi.h"
-#include "supple/audio/audio_file.h"
-#include "supple/base/files.h"
-#include "supple/base/sha256.h"
-#include "supple/midi/midi.h"
-#include "supple/model/audio_warp.h"
-#include "supple/model/context.h"
-#include "supple/model/follow.h"
-#include "supple/model/launcher.h"
+#include "media_import.h"
+#include "owner_args.h"
 #include "supple/model/numeric.h"
 #include "supple/model/schemas.h"
 #include "supple/model/take_copy.h"
-#include "supple/time/timeline.h"
+#include "zero_crossing.h"
 
 namespace supple::engine {
 
 namespace {
-
-// --- items / MIDI ------------------------------------------------------------------------
 
 struct ItemAddArgs {
     std::string track;
@@ -62,274 +48,6 @@ struct ItemMoveArgs {
     std::optional<std::int64_t> bar;
     std::optional<std::string> track;
 };
-
-struct MidiWriteArgs {
-    std::string item;
-    std::string notation;
-    bool discardTurns = false;
-};
-
-struct MidiWriteResult {
-    std::optional<std::string> follows;  // key | chords, when the written take follows
-};
-
-struct MidiGetArgs {
-    std::string item;
-    bool sounding = false;  // what sounds, not what is written (ADR-0098, following is playback)
-    std::optional<double> from, to;  // song beats, with sounding: the heard notes of that range
-};
-
-// The key and the chords heard over a MIDI item's span, each from the bar of the item
-// where it starts (item bars are the notation's; project bars are the arrange view's).
-// A run of the key or the chords. On an item: the bar of the item and of the project where
-// it starts. On a clip, which has no place in time: the clip's bar and its beat from the
-// clip's start (ADR-0098).
-struct ContextRun {
-    std::int64_t itemBar = 1;
-    std::optional<std::int64_t> projectBar;
-    std::optional<double> beat;
-    std::string what;
-};
-struct MidiContext {
-    std::vector<ContextRun> keys, chords;
-    std::optional<std::string> text;  // a clip's lead sheet in clip bars
-};
-struct MidiGetResult {
-    std::string text;
-    std::optional<std::int64_t> ignoredTurns;
-    std::optional<MidiContext> context;
-    std::optional<std::string> follow;       // a clip's or a following take's: none, key or chords
-    std::optional<std::string> takeContext;  // a take's lead sheet, in the take's bars
-    std::optional<std::int64_t> soundingDiffers;  // heard notes whose key differs from written
-    std::optional<bool> differsByPass;  // sounding on a looped item: only its first pass answered
-};
-
-// The 1-based bar of the item that holds `itemBeat` (beats from the item's start).
-std::int64_t itemBarOf(const std::function<midi::Meter(int)>& meterAt, double itemBeat) {
-    double beat = 0;
-    for (int bar = 1; bar < 1000000; ++bar) {
-        const auto meter = meterAt(bar);
-        beat += meter.numerator * 4.0 / meter.denominator;
-        if (itemBeat < beat - 1e-9) return bar;
-    }
-    return 1000000;
-}
-
-std::optional<MidiContext> midiContext(const model::Session& s, const model::Item& item) {
-    const double start = model::itemSpan(s, item).startBeat;
-    const double end = start + model::itemLengthBeats(s, item);
-    const auto meterAt = meterContext(s, start);
-    auto run = [&](double from, bool holding, std::string what) {
-        const double at = holding ? start : from;
-        return ContextRun{itemBarOf(meterAt, at - start), s.timeMap->barBeat(at).bar, std::nullopt,
-                          std::move(what)};
-    };
-    MidiContext out;
-    // By beat; the one holding at the item's start leads, later ones fall inside.
-    auto collect = [&](model::ContextType type, std::vector<ContextRun>& runs) {
-        std::vector<std::pair<double, Id>> inside;
-        for (const auto& e : s.context)
-            if (e.value->type == type && e.value->beat > start && e.value->beat < end)
-                inside.push_back({e.value->beat, e.id});
-        std::sort(inside.begin(), inside.end());
-        auto words = [&](const model::ContextPoint& p) {
-            if (type == model::ContextType::Key) return model::keyWords(p);
-            if (p.symbol.empty()) return std::string("(no chord)");
-            return p.symbol + (model::parseChordPoint(p) ? "" : "?");
-        };
-        const auto holding = type == model::ContextType::Key ? model::keyPointAt(s, start)
-                                                             : model::chordPointAt(s, start);
-        if (holding)
-            if (const auto* p = s.context.find(*holding))
-                runs.push_back(run(start, true, words(*p)));
-        for (const auto& [beat, id] : inside)
-            runs.push_back(run(beat, false, words(*s.context.find(id))));
-    };
-    collect(model::ContextType::Key, out.keys);
-    collect(model::ContextType::Chord, out.chords);
-    if (out.keys.empty() && out.chords.empty()) return std::nullopt;
-    return out;
-}
-
-// A clip's context as midi.get answers it (ADR-0098): the runs by clip bar and beat, and
-// the lead sheet text. Nothing for a clip with no context.
-std::optional<MidiContext> midiContext(const model::Session& s, const model::Clip& clip) {
-    if (clip.context.empty()) return std::nullopt;
-    const auto meterAt = meterContext(s, 0);
-    MidiContext out;
-    for (const model::ContextPoint& p : clip.context) {
-        ContextRun run;
-        run.itemBar = itemBarOf(meterAt, p.beat);
-        run.beat = std::round(p.beat * 960.0) / 960.0;
-        if (p.type == model::ContextType::Key) {
-            run.what = model::keyWords(p);
-            out.keys.push_back(std::move(run));
-        } else {
-            run.what =
-                p.symbol.empty() ? "(no chord)" : p.symbol + (model::parseChordPoint(p) ? "" : "?");
-            out.chords.push_back(std::move(run));
-        }
-    }
-    out.text = detail::clipContextText(s, clip);
-    return out;
-}
-
-// The model's name for a container ("wav"/"flac"/"mp3"): the detected one, not
-// the file's extension.
-const char* formatName(audio::Container container) {
-    switch (container) {
-        case audio::Container::Wav:
-            return "wav";
-        case audio::Container::Flac:
-            return "flac";
-        case audio::Container::Mp3:
-            return "mp3";
-        case audio::Container::Unknown:
-            return "";
-    }
-    return "";
-}
-
-// A media source added before hashes existed: there is no hash to match, so the
-// path (resolved the way the loader resolves it) and the header it was added
-// from decide whether the file is still the one it came from. Reusing it lets a
-// pre-hash project converge on one source per file instead of duplicating it.
-std::optional<model::Id> legacyMediaSourceFor(const model::Session& s, const fs::path& file,
-                                              const audio::FileInfo& info, const fs::path& media) {
-    const auto same = [](const fs::path& a, const fs::path& b) {
-        std::error_code ea, eb;
-        const fs::path ca = fs::weakly_canonical(a, ea);
-        const fs::path cb = fs::weakly_canonical(b, eb);
-        return (ea ? a.lexically_normal() : ca) == (eb ? b.lexically_normal() : cb);
-    };
-    for (const auto& e : s.media) {
-        const model::MediaSource& md = *e.value;
-        if (!md.hash.empty()) continue;  // a hashed source is matched by its bytes
-        if (md.sampleRate != info.sampleRate || md.channels != info.channels ||
-            md.frames != info.frames)
-            continue;  // not the recording the source was added from
-        std::filesystem::path path = md.path;
-        if (path.is_relative()) {
-            const fs::path inMedia = media / path;
-            path = fs::exists(inMedia) ? inMedia : media.parent_path() / path;
-        }
-        if (same(path, file)) return e.id;
-    }
-    return std::nullopt;
-}
-
-// Search the same immutable source samples that playback reads. No decode,
-// stretching or cache mutation belongs in this edit handler.
-Result<double> priorZeroCrossing(EngineApp& owner, const model::Session& s, const model::Item& item,
-                                 double cursor) {
-    const auto* take = item.activeTake ? s.takes.find(*item.activeTake) : nullptr;
-    if (!take || !take->source || take->source->kind != model::Kind::Media)
-        return Error("item.split_not_audio", "zero-crossing split needs an active audio take",
-                     "/item", "use snap none to split MIDI or empty items at the cursor");
-    const auto span = model::itemSpan(s, item);
-    if (!(cursor > span.startSec && cursor < span.endSec))
-        return Error("item.split_range", "split must be inside the item", "/at",
-                     "choose a beat strictly after the start and before the end");
-    const auto& prepared = owner.media().sources();
-    const Error pending("item.split_source_pending", "current source audio is not prepared",
-                        "/item",
-                        "start the engine (engine.start with backend dummy is sufficient), "
-                        "wait for source preparation and retry");
-    if (!prepared || prepared->session.project->mediaDir != s.project->mediaDir ||
-        (owner.engine() && prepared->sampleRate != owner.engine()->config().sampleRate))
-        return pending;
-    const auto found = prepared->takes.find(*item.activeTake);
-    if (found == prepared->takes.end()) return pending;
-    const auto& source = found->second;
-    // Per-take provenance lets a batch split several items from one snapshot.
-    // Scalar variants do not depend on item placement or source offset.
-    auto matches = [&](Id id) {
-        const auto* now = s.takes.find(id);
-        const auto* was = prepared->session.takes.find(id);
-        if (!now || !was || now->source != was->source || now->playrate != was->playrate ||
-            now->pitch != was->pitch || now->preservePitch != was->preservePitch ||
-            now->pitchMode != was->pitchMode || now->stretchMarkers != was->stretchMarkers ||
-            now->warpPeers != was->warpPeers)
-            return false;
-        const auto* media = now->source ? s.media.find(*now->source) : nullptr;
-        const auto* oldMedia = was->source ? prepared->session.media.find(*was->source) : nullptr;
-        return media && oldMedia && model::toJson(*media) == model::toJson(*oldMedia) &&
-               (!source.itemLocal || now->startOffset == was->startOffset);
-    };
-    if (!matches(*item.activeTake)) return pending;
-    if (source.itemLocal) {
-        const model::Item* original = nullptr;
-        for (const auto& entry : prepared->session.items)
-            if (entry.value->activeTake == item.activeTake) original = entry.value.get();
-        if (!original || item.loop != original->loop) return pending;
-        const auto previous = model::itemSpan(prepared->session, *original);
-        if (span.endSec - span.startSec != previous.endSec - previous.startSec) return pending;
-        for (auto peer : take->warpPeers)
-            if (!matches(peer)) return pending;
-    } else if (model::activeWarp(*take) && !item.loop) {
-        return pending;
-    }
-    if (source.error)
-        return Error("item.split_source", source.error->message, "/item",
-                     "relink or repair the audio source, then retry after source preparation");
-    if (!source.data || !(prepared->sampleRate > 0)) return pending;
-    const auto& audio = *source.data;
-    const double rate = prepared->sampleRate;
-    const auto frames = static_cast<std::int64_t>(audio.frames());
-    if (audio.channels.empty() || frames == 0) return cursor;
-    const MediaVariant variant{take->playrate, take->pitch, take->preservePitch, take->pitchMode};
-    const auto offset =
-        source.itemLocal ? 0 : time::samplesAt(take->startOffset, rate / variant.speed());
-    const auto start = time::samplesAt(span.startSec, rate);
-    const auto end = time::samplesAt(span.endSec, rate);
-    const auto first =
-        std::max(start + 1, static_cast<std::int64_t>(std::ceil((cursor - .1) * rate)));
-    const auto last = std::min(end - 1, static_cast<std::int64_t>(std::floor(cursor * rate)));
-    auto sample = [&](std::int64_t frame, std::size_t channel) {
-        auto at = offset + frame - start;
-        if (item.loop) at = ((at % frames) + frames) % frames;
-        if (at < 0 || at >= frames) return 0.f;
-        const auto n = static_cast<std::size_t>(at);
-        float l = audio.channels[0][n];
-        float r = audio.channels[audio.channelCount() > 1 ? 1 : 0][n];
-        switch (take->channelMode) {
-            case model::ChannelMode::Normal:
-                break;
-            case model::ChannelMode::ReverseStereo:
-                std::swap(l, r);
-                break;
-            case model::ChannelMode::MonoMix:
-                l = r = .5f * (l + r);
-                break;
-            case model::ChannelMode::Left:
-                r = l;
-                break;
-            case model::ChannelMode::Right:
-                l = r;
-                break;
-        }
-        return channel == 0 ? l : r;
-    };
-    double energy[2]{};
-    for (auto n = first; n <= last; ++n)
-        for (std::size_t ch = 0; ch < 2; ++ch) {
-            const double x = static_cast<double>(sample(n, ch));
-            if (std::isfinite(x)) energy[ch] += x * x;
-        }
-    const std::size_t channel = energy[1] > energy[0] ? 1 : 0;
-    // A fractional cursor in silence is already at zero; keep it exact.
-    if (first <= last && sample(last, channel) == 0 && sample(last + 1, channel) == 0)
-        return cursor;
-    for (auto n = last; n >= first; --n) {
-        const float x = sample(n, channel), previous = sample(n - 1, channel);
-        const double at = static_cast<double>(n) / rate;
-        if (at > span.startSec && at < span.endSec && at <= cursor && std::isfinite(x) &&
-            std::isfinite(previous) &&
-            (x == 0 || (previous < 0 && x > 0) || (previous > 0 && x < 0)))
-            return at;
-    }
-    return cursor;
-}
 
 struct ItemSetArgs {
     bool bypassGroups = false;
@@ -413,861 +131,437 @@ Result<ItemAddResult> addItemFromClip(Context& ctx, const model::Session& s, mod
     return r;
 }
 
+Result<ItemAddResult> itemAdd(const ItemAddArgs& a, Context& ctx) {
+    EngineApp& app = engine::app(ctx);
+    const model::Session s = app.view();
+    auto track = existing<model::Track>(s, a.track, "/track");
+    if (!track) return std::move(track).error();
+    SUPPLE_TRY(checkItemTrack(s, *track, {}, "/track"));
+    if ((a.notation || a.midiFile) && s.tracks.find(*track)->type == model::StripType::Master)
+        return Error("track.strip_type", "a master holds audio items only",
+                     a.notation ? "/notation" : "/midi_file",
+                     "give audio_file for a master, or put the MIDI on a channel "
+                     "with an instrument");
+    if ((a.notation ? 1 : 0) + (a.audioFile ? 1 : 0) + (a.midiFile ? 1 : 0) + (a.clip ? 1 : 0) > 1)
+        return Error("item.source", "give one of notation, audio_file, midi_file or clip", {},
+                     "provide exactly one source for the item");
+    if (a.follow && !a.clip)
+        return Error("item.follow", "follow applies to a clip's copy", "/follow",
+                     "give clip, or leave follow out");
+    if (a.clip && a.length)
+        return Error("item.source", "an item from a clip is as long as the clip", "/length",
+                     "leave length out, or set it after with item.set");
+    const double pos = beatsOf(s, a.position, a.bar);
+    SUPPLE_TRY(model::checkedBeat(s, pos, a.bar ? "/bar" : "/position"));
+    if (a.length) SUPPLE_TRY(model::checkedBeat(s, pos + *a.length, "/length"));
+    model::EditTxn& t = app.txn();
+    model::Take take;
+    take.name = a.name.value_or("");
+    double length = a.length.value_or(4.0);
+    ItemAddResult r;
+    if (a.clip) return addItemFromClip(ctx, s, t, *track, pos, *a.clip, a.follow);
+    if (a.notation) {
+        auto compiled = compileNotation(s, *a.notation, pos);
+        if (!compiled) return std::move(compiled).error();
+        if (!a.length) length = compiled->second;
+        const Id mi = t.create(std::move(compiled->first));
+        take.source = mi;
+        r.source = mi.str();
+    } else if (a.midiFile) {
+        auto file = readMidiFile(app, s, *a.midiFile, pos);
+        if (!file) return std::move(file).error().at("/midi_file");
+        for (auto& w : file->warnings) {
+            if (!r.warnings) r.warnings.emplace();
+            r.warnings->push_back(std::move(w));
+        }
+        if (!a.length && file->beats > 0) length = file->beats;
+        const Id mi = t.create(std::move(file->source));
+        take.source = mi;
+        r.source = mi.str();
+    } else if (a.audioFile) {
+        auto imported = importAudioFile(app, t, s, *a.audioFile);
+        if (!imported) return std::move(imported).error().at("/audio_file");
+        if (!a.length && imported->seconds > 0)
+            length = s.timeMap->beatAt(s.timeMap->secondsAt(pos) + imported->seconds) - pos;
+        take.source = imported->source;
+        r.source = imported->source.str();
+    }
+    const Id tk = t.create(std::move(take));
+    model::Item item;
+    item.track = *track;
+    model::placeItem(s, item, pos, length);  // in the track's timebase
+    item.takes = {tk};
+    item.activeTake = tk;
+    const Id it = t.create(std::move(item));
+    r.item = it.str();
+    r.take = tk.str();
+    r.position = pos;
+    r.length = length;
+    return r;
+}
+
+void addItemAdd(cmd::Registry& registry) {
+    Command<ItemAddArgs, ItemAddResult> c("item.add", Kind::Edit, cmd::Exposure::McpTool);
+    c.summary = "Add an item on a track: notation, a MIDI or audio file, or a clip's copy.";
+    c.mcpHint =
+        "Position and length use quarter beats. Bars start at 1. Fill each bar of notation, "
+        "e.g. in 4/4 \"voice bass; 1: C2:q r:q C2:q r:q\".";
+    c.description =
+        "position in beats (quarter notes from the start) or bar (1-based). notation: e.g. "
+        "\"voice bass; 1: C2:q r:q C2:q r:q | F2:h G2:h\" — every bar must add up; the item "
+        "is as long as the written bars unless length (beats) is given. audio_file: a path at "
+        "the project's sample rate; with the app's copy-imports setting on, the project "
+        "keeps its own copy in its media folder. midi_file: a Standard MIDI File (type 0 or 1, "
+        "every track merged, channels kept); its notes keep their beats and follow the "
+        "project's tempo (the file's tempo and meter are not applied; a warning says when they "
+        "differ), and the item is as long as the file unless length is given. clip: a copy of "
+        "that clip's takes, as long as the clip, its loop and take envelopes converted at "
+        "the tempo where the item lands (ADR-0097); the item is named as the clip is (its "
+        "active take's name) when the clip has a name. follow (none, key or chords; default: "
+        "the clip's own) is set on the laid MIDI takes with the clip's context, so the notes "
+        "sound as the key or chords under the item say, mapped from those they were written "
+        "against (ADR-0098, following is playback): the notes stay as written, a context edit "
+        "moves them, take.bake writes the sounding pitches, and notes on channel 10 and clips "
+        "that cannot follow sound as written. The answer's followed says how they sound, by "
+        "bar. With none context.mismatch warns when the clip's key, or in the same key its "
+        "chord, is not the project's under the item. A master holds "
+        "audio items only (prints, played after its fader); busses hold none.";
+    c.tags = {"item", "midi"};
+    c.args =
+        schema::object<ItemAddArgs>("item_add_args")
+            .field("track", &ItemAddArgs::track, idArg("tr", "Track"))
+            .field("position", &ItemAddArgs::position, schema::number().min(0).doc("Beats."))
+            .field("bar", &ItemAddArgs::bar,
+                   schema::integer()
+                       .range(1, std::numeric_limits<int>::max())
+                       .doc("Start at this bar (1-based)."))
+            .field("length", &ItemAddArgs::length, schema::number().exclusiveMin(0).doc("Beats."))
+            .field("notation", &ItemAddArgs::notation)
+            .field("audio_file", &ItemAddArgs::audioFile)
+            .field("midi_file", &ItemAddArgs::midiFile)
+            .field("clip", &ItemAddArgs::clip,
+                   schema::string()
+                       .pattern("^cl_[0-9]+$", "clip id")
+                       .doc("Lay a copy of this clip's takes here."))
+            .field("follow", &ItemAddArgs::follow, detail::followArgSchema())
+            .field("name", &ItemAddArgs::name)
+            .build();
+    c.result = schema::object<ItemAddResult>("item_add")
+                   .field("item", &ItemAddResult::item)
+                   .field("take", &ItemAddResult::take)
+                   .field("source", &ItemAddResult::source)
+                   .field("position", &ItemAddResult::position)
+                   .field("length", &ItemAddResult::length)
+                   .field("warnings", &ItemAddResult::warnings)
+                   .field("followed", &ItemAddResult::followed, detail::followedSchema())
+                   .build();
+    c.errors = {{"notation.*", "the notation does not compile", "line:col and a hint in the error"},
+                {"item.follow", "follow with a source other than clip",
+                 "follow applies to a clip's copy: give clip, or leave follow out"},
+                {"track.unknown", "no such track", "see track.list"}};
+    c.examples = {
+        {"A bass line at bar 1",
+         j(R"({"track": "tr_1", "bar": 1, "notation": "voice bass; 1: C2:q r:q C2:q r:q"})"),
+         j(R"({"item": "it_1", "take": "tk_1", "source": "mi_1", "position": 0.0, "length": 4.0})"),
+         "song"}};
+    c.run = itemAdd;
+    addChecked(registry, std::move(c), {.copies = "clip"});
+}
+
+Result<Empty> itemRemove(const ItemRef& a, Context& ctx) {
+    SUPPLE_TRY(refuseClip(a.item, "/item", "remove a clip with clip.remove"));
+    EngineApp& app = engine::app(ctx);
+    const model::Session s = app.view();
+    auto id = existing<model::Item>(s, a.item, "/item");
+    if (!id) return std::move(id).error();
+    SUPPLE_TRY(checkUnlocked(s, *id));
+    model::EditTxn& t = app.txn();
+    SUPPLE_TRY(checkTakesLeave(s, s.items.find(*id)->takes, "/item"));
+    model::removeItem(t, *id);
+    return Empty{};
+}
+
+void addItemRemove(cmd::Registry& registry) {
+    Command<ItemRef, Empty> c("item.remove", Kind::Edit, cmd::Exposure::McpTool);
+    c.summary = "Remove an item with its takes (unpooled sources go too).";
+    c.tags = {"item"};
+    c.args = schema::object<ItemRef>("item_ref")
+                 .field("bypass_groups", &ItemRef::bypassGroups)
+                 .defaultValue(false)
+                 .field("item", &ItemRef::item, timelineItemArg())
+                 .build();
+    c.examples = {{"Remove", j(R"({"item": "it_1"})"), j("{}"), "song_with_item"}};
+    c.run = itemRemove;
+    addChecked(registry, std::move(c), {.linked = EditPolicy::Linked{}});
+}
+
+Result<Empty> itemMove(const ItemMoveArgs& a, Context& ctx) {
+    SUPPLE_TRY(refuseClip(a.item, "/item", "move a clip to another cell with clip.move"));
+    EngineApp& app = engine::app(ctx);
+    const model::Session s = app.view();
+    auto id = existing<model::Item>(s, a.item, "/item");
+    if (!id) return std::move(id).error();
+    SUPPLE_TRY(checkUnlocked(s, *id));
+    std::optional<Id> track;
+    if (a.track) {
+        auto tr = existing<model::Track>(s, *a.track, "/track");
+        if (!tr) return std::move(tr).error();
+        SUPPLE_TRY(checkItemTrack(s, *tr, s.items.find(*id)->takes, "/track"));
+        track = *tr;
+    }
+    app.txn().modify<model::Item>(*id, [&](model::Item& it) {
+        const double start =
+            a.position || a.bar ? beatsOf(s, a.position, a.bar) : model::itemSpan(s, it).startBeat;
+        model::moveItem(s, it, track.value_or(it.track), start);
+    });
+    return Empty{};
+}
+
+void addItemMove(cmd::Registry& registry) {
+    Command<ItemMoveArgs, Empty> c("item.move", Kind::Edit);
+    c.summary = "Move an item in time (position in beats or bar) and/or to another track.";
+    c.tags = {"item"};
+    c.args = schema::object<ItemMoveArgs>("item_move_args")
+                 .field("bypass_groups", &ItemMoveArgs::bypassGroups)
+                 .defaultValue(false)
+                 .field("item", &ItemMoveArgs::item, timelineItemArg())
+                 .field("position", &ItemMoveArgs::position, schema::number().min(0))
+                 .field("bar", &ItemMoveArgs::bar,
+                        schema::integer().range(1, std::numeric_limits<int>::max()))
+                 .field("track", &ItemMoveArgs::track, idArg("tr", "Track"))
+                 .build();
+    c.examples = {
+        {"Two bars later", j(R"({"item": "it_1", "bar": 3})"), j("{}"), "song_with_item"}};
+    c.run = itemMove;
+    addChecked(registry, std::move(c), {.linked = EditPolicy::Linked{.own = {"track"}}});
+}
+
+Result<Empty> itemSet(const ItemSetArgs& a, Context& ctx) {
+    SUPPLE_TRY(refuseClip(a.item, "/item", "set a clip's fields with clip.set"));
+    const auto s = app(ctx).view();
+    auto id = existing<model::Item>(s, a.item, "/item");
+    if (!id) return std::move(id).error();
+    const auto& original = *s.items.find(*id);
+    // A locked item refuses edits; unlocking it is the one exception.
+    const bool unlocking = a.locked && !*a.locked;
+    if (!unlocking) SUPPLE_TRY(checkUnlocked(s, *id));
+    if (a.position && a.bar)
+        return Error("item.position", "give position or bar, not both", "/position",
+                     "remove one of them");
+    if (a.length && !(*a.length > 0))
+        return Error("item.length", "length must be greater than 0", "/length",
+                     "give a positive length, or remove the item");
+    model::Item it = original;
+    if (a.timebase) {  // first: the rest is placed in the new domain
+        const model::Timebase from = model::itemTimebase(s, it);
+        it.timebase = *a.timebase;
+        model::retimeItem(s, it, from, model::itemTimebase(s, it));
+    }
+    if (a.position || a.bar || a.length) {
+        const double start =
+            a.position || a.bar ? beatsOf(s, a.position, a.bar) : model::itemSpan(s, it).startBeat;
+        if (a.length)
+            model::placeItem(s, it, start, *a.length);
+        else
+            model::moveItem(s, it, it.track, start);
+    }
+    if (a.mute) it.mute = *a.mute;
+    if (a.loop) it.loop = *a.loop;
+    if (a.locked) it.locked = *a.locked;
+    if (a.gainDb) it.gainDb = *a.gainDb;
+    if (a.fadeIn) it.fadeIn.length = *a.fadeIn;
+    if (a.fadeOut) it.fadeOut.length = *a.fadeOut;
+    if (a.fadeInShape) it.fadeIn.shape = *a.fadeInShape;
+    if (a.fadeOutShape) it.fadeOut.shape = *a.fadeOutShape;
+    if (a.color) it.color = *a.color;
+    if (a.name && !it.activeTake)
+        return Error("item.no_take", "item has no active take to name", "/name",
+                     "select an existing take with take.activate before setting name, or "
+                     "add a take to the item");
+    auto& t = app(ctx).txn();
+    if (a.name) t.modify<model::Take>(*it.activeTake, [&](model::Take& tk) { tk.name = *a.name; });
+    t.put<model::Item>(*id, std::move(it));
+    return Empty{};
+}
+
+void addItemSet(cmd::Registry& registry) {
+    Command<ItemSetArgs, Empty> c("item.set", Kind::Edit, cmd::Exposure::McpTool);
+    c.summary = "Set an item's position, length, playback, fades, name, color, or lock.";
+    c.mcpHint = "Positions and lengths are in beats. Fades are in seconds.";
+    c.description =
+        "Positions and lengths are in beats; fades are in seconds. Name is the active take's "
+        "name. A locked item refuses every edit except {\"locked\": false}. timebase: what "
+        "the item follows when the tempo changes — beats (moves and stretches with it), "
+        "time (stays at its seconds), beats_position (its start follows the beat, its "
+        "length stays in seconds) or track (inherit); the item keeps its place now.";
+    c.tags = {"item"};
+    c.args =
+        schema::object<ItemSetArgs>("item_set_args")
+            .field("bypass_groups", &ItemSetArgs::bypassGroups)
+            .defaultValue(false)
+            .field("item", &ItemSetArgs::item, timelineItemArg())
+            .field("position", &ItemSetArgs::position, schema::number().min(0))
+            .field("bar", &ItemSetArgs::bar,
+                   schema::integer().range(1, std::numeric_limits<int>::max()))
+            .field("length", &ItemSetArgs::length, schema::number().min(0))
+            .field("mute", &ItemSetArgs::mute)
+            .field("loop", &ItemSetArgs::loop)
+            .field("locked", &ItemSetArgs::locked,
+                   schema::boolean().doc("The arrange view marks locked items."))
+            .field("gain_db", &ItemSetArgs::gainDb,
+                   schema::number().range(model::kSilenceDb, 24).unit(units::Unit::dB))
+            .field("fade_in", &ItemSetArgs::fadeIn, schema::number().min(0))
+            .field("fade_in_shape", &ItemSetArgs::fadeInShape, model::schemaOf<model::FadeShape>())
+            .field("fade_out_shape", &ItemSetArgs::fadeOutShape,
+                   model::schemaOf<model::FadeShape>())
+            .field("fade_out", &ItemSetArgs::fadeOut, schema::number().min(0))
+            .field("name", &ItemSetArgs::name)
+            .field("color", &ItemSetArgs::color)
+            .field("timebase", &ItemSetArgs::timebase, model::itemTimebaseSchema())
+            .build();
+    c.examples = {
+        {"Lower an item", j(R"({"item":"it_1","gain_db":"-3 dB"})"), j("{}"), "song_with_item"},
+        {"Keep an item at its time when the tempo changes",
+         j(R"({"item":"it_1","timebase":"time"})"), j("{}"), "song_with_item"}};
+    c.run = itemSet;
+    addChecked(registry, std::move(c),
+               {.linked = EditPolicy::Linked{
+                    .when = {"position", "bar", "length", "mute", "fade_in", "fade_out",
+                             "fade_in_shape", "fade_out_shape"},
+                    .own = {"name", "color", "locked", "gain_db", "loop", "timebase"}}});
+}
+
+Result<ItemDuplicateResult> itemDuplicate(const ItemDuplicateArgs& a, Context& ctx) {
+    SUPPLE_TRY(refuseClip(
+        a.item, "/item",
+        "copy a clip with clip.duplicate, or lay it on the timeline with item.add {clip}"));
+    const auto s = app(ctx).view();
+    auto id = existing<model::Item>(s, a.item, "/item");
+    if (!id) return std::move(id).error();
+    model::Item copy = *s.items.find(*id);
+    const double end = model::itemSpan(s, copy).startBeat + model::itemLengthBeats(s, copy);
+    model::moveItem(s, copy, copy.track, a.to.value_or(end));
+    copy.takes.clear();
+    auto& txn = app(ctx).txn();
+    for (Id oldId : s.items.find(*id)->takes) {
+        auto old = dangling<model::Take>(s, oldId, "/item");
+        if (!old) return std::move(old).error();
+        model::Take tk = **old;
+        unpoolCopiedSource(tk, s, txn);
+        auto cloned = copyTake(s, txn, oldId, std::move(tk));
+        if (!cloned) return std::move(cloned).error();
+        const Id fresh = *cloned;
+        copy.takes.push_back(fresh);
+        if (s.items.find(*id)->activeTake == oldId) copy.activeTake = fresh;
+    }
+    return ItemDuplicateResult{txn.create(std::move(copy)).str(), {}};
+}
+
+void addItemDuplicate(cmd::Registry& registry) {
+    Command<ItemDuplicateArgs, ItemDuplicateResult> c("item.duplicate", Kind::Edit);
+    c.summary = "Copy an item and its takes to a new position (default: right after).";
+    c.tags = {"item"};
+    c.args = schema::object<ItemDuplicateArgs>("item_duplicate_args")
+                 .field("bypass_groups", &ItemDuplicateArgs::bypassGroups)
+                 .defaultValue(false)
+                 .field("item", &ItemDuplicateArgs::item, timelineItemArg())
+                 .field("to", &ItemDuplicateArgs::to, schema::number().min(0))
+                 .build();
+    c.result = schema::object<ItemDuplicateResult>("item_duplicate_result")
+                   .field("id", &ItemDuplicateResult::id)
+                   .field("linked", &ItemDuplicateResult::linked)
+                   .defaultValue(std::vector<std::string>{})
+                   .omitIfDefault()
+                   .build();
+    c.examples = {{"Repeat", j(R"({"item":"it_1"})"), j(R"({"id":"it_2"})"), "song_with_item"}};
+    c.run = itemDuplicate;
+    addChecked(registry, std::move(c),
+               {.copies = "item", .linked = EditPolicy::Linked{.changes = false}});
+}
+
+Result<SplitResult> itemSplit(const ItemSplitArgs& a, Context& ctx) {
+    SUPPLE_TRY(refuseClip(a.item, "/item",
+                          "a clip does not split; lay it on the timeline first (item.add {clip})"));
+    const auto s = app(ctx).view();
+    auto id = existing<model::Item>(s, a.item, "/item");
+    if (!id) return std::move(id).error();
+    SUPPLE_TRY(checkUnlocked(s, *id));
+    auto parts = model::splitItem(app(ctx).txn(), *id, a.at);
+    if (!parts) return std::move(parts).error();
+    return SplitResult{parts->first.str(), parts->second.str(), {}, {}};
+}
+
+void addItemSplit(cmd::Registry& registry) {
+    Command<ItemSplitArgs, SplitResult> c("item.split", Kind::Edit);
+    c.summary = "Split an item at a beat, optionally at the prior audio zero crossing.";
+    c.description =
+        "snap defaults to none. zero_crossing searches the active take's prepared playback "
+        "source up to 100 ms before at, before FX/fades/gain. After channel mode, use the "
+        "louder stereo channel by window energy (left on ties), never a stereo sum unless "
+        "MonoMix is selected. Choose the latest exact zero or sign-change sample boundary; "
+        "never search forward or outside the item. Without a crossing, split at at. MIDI "
+        "and empty takes refuse zero_crossing; the GUI skips them. Current prepared audio "
+        "must be available; start the engine and retry after preparation. Linked items use "
+        "the initiating item's resolved split time. History records that time for replay.";
+    c.tags = {"item"};
+    c.args = schema::object<ItemSplitArgs>("item_split_args")
+                 .field("bypass_groups", &ItemSplitArgs::bypassGroups)
+                 .defaultValue(false)
+                 .field("item", &ItemSplitArgs::item, timelineItemArg())
+                 .field("at", &ItemSplitArgs::at, schema::number().min(0))
+                 .field("snap", &ItemSplitArgs::snap,
+                        schema::enumeration<std::string>(
+                            {{"none", "none"}, {"zero_crossing", "zero_crossing"}}))
+                 .defaultValue(std::string("none"))
+                 .build();
+    c.result = schema::object<SplitResult>("item_split_result")
+                   .field("left", &SplitResult::left)
+                   .field("right", &SplitResult::right)
+                   .field("linked_left", &SplitResult::linkedLeft)
+                   .defaultValue(std::vector<std::string>{})
+                   .omitIfDefault()
+                   .field("linked_right", &SplitResult::linkedRight)
+                   .defaultValue(std::vector<std::string>{})
+                   .omitIfDefault()
+                   .build();
+    c.errors = {{"item.split_range", "the cursor is outside the item's interior",
+                 "choose a beat strictly after the start and before the end"},
+                {"item.split_not_audio", "zero_crossing needs an active audio take",
+                 "use snap none to split MIDI or empty items at the cursor"},
+                {"item.split_source_pending", "current source audio is not prepared",
+                 "start the engine, wait for source preparation and retry"},
+                {"item.split_source", "the audio source could not be prepared",
+                 "relink or repair the audio source and retry"}};
+    c.examples = {{"Split halfway", j(R"({"item":"it_1","at":2})"),
+                   j(R"({"left":"it_1","right":"it_2"})"), "song_with_item"},
+                  {"Split at a prior audio zero crossing",
+                   j(R"({"item":"it_1","at":2,"snap":"zero_crossing"})"),
+                   j(R"({"left":"it_1","right":"it_2"})"), "song_with_prepared_audio"}};
+    c.resolve = [](ItemSplitArgs& a, Context& ctx) -> Status {
+        if (a.snap != "zero_crossing") return {};
+        const auto s = app(ctx).view();
+        auto id = existing<model::Item>(s, a.item, "/item");
+        if (!id) return id.error();
+        SUPPLE_TRY(checkUnlocked(s, *id));
+        auto at = priorZeroCrossing(app(ctx), s, *s.items.find(*id), s.timeMap->secondsAt(a.at));
+        if (!at) return at.error();
+        a.at = s.timeMap->beatAt(*at);
+        a.snap = "none";  // the bus logs the resolved beat for linked edits and replay
+        return {};
+    };
+    c.run = itemSplit;
+    addChecked(registry, std::move(c), {.copies = "item", .linked = EditPolicy::Linked{}});
+}
+
 }  // namespace
 
-Result<AudioImport> importAudioFile(EngineApp& app, model::EditTxn& t, const model::Session& s,
-                                    const std::string& file) {
-    const std::string path = app.resolve(file).string();
-    // The header, not a decode: the media model needs only the rate, the
-    // channel count and the length, and adding one file to many items must
-    // not decode it many times. The hash is the source's identity, so a
-    // second add of the same bytes reuses the md_*.
-    auto info = audio::inspect(path);
-    if (!info) return std::move(info).error();
-    auto hash = sha256File(path);
-    if (!hash) return std::move(hash).error();
-    AudioImport out;
-    if (info->sampleRate > 0) out.seconds = static_cast<double>(info->frames) / info->sampleRate;
-    // The same bytes are one media source: a second add of the same file
-    // reuses the source it already has. A project saved before hashes
-    // existed has a source with none, so the file's path and header decide,
-    // and the source's hash is filled in with the bytes on disk now — an old
-    // project converges rather than growing a second source for the same
-    // file.
-    std::optional<model::Id> known = model::mediaSourceWithHash(s, *hash);
-    if (!known) {
-        if (const auto legacy = legacyMediaSourceFor(s, path, *info, app.mediaDir()))
-            known = *legacy;
-        if (known)
-            t.modify<model::MediaSource>(*known, [&](model::MediaSource& md) { md.hash = *hash; });
-    }
-    if (known) {
-        out.source = *known;
-        return out;
-    }
-    model::MediaSource md;
-    md.path = fs::absolute(path).string();
-    if (app.copyImportedMedia() && !app.projectDir().empty()) {
-        // The project's own copy, so it never depends on the original staying
-        // where it is (a replay finds the same bytes under the same name and
-        // reuses them).
-        bool created = false;
-        auto name = detail::copyIntoFolder(path, app.mediaDir(), &created);
-        if (!name) return std::move(name).error();
-        if (created) app.noteCreatedFile(app.mediaDir() / *name);
-        md.path = *name;
-    }
-    md.hash = *hash;
-    md.format = formatName(info->container);
-    md.sampleRate = info->sampleRate;
-    md.channels = info->channels;
-    md.frames = info->frames;
-    out.source = t.create(std::move(md));
-    return out;
-}
-
-Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
-                                    const std::string& path, double atBeat) {
-    auto bytes = readFile(app.resolve(path), midi::kMaxSmfBytes);
-    if (!bytes) return std::move(bytes).error();
-    midi::SmfInfo info;
-    auto seq = midi::readSmf(*bytes, &info);
-    if (!seq) return std::move(seq).error();
-    MidiFileImport out;
-    // The file's own end, else where its last event ends.
-    std::int64_t end = seq->length;
-    for (const auto& n : seq->notes) end = std::max(end, n.start + n.length);
-    for (const auto& cc : seq->controls) end = std::max(end, cc.tick);
-    seq->length = end;
-    seq->canonicalize();
-    if (end > 0) out.beats = static_cast<double>(end) / seq->ppq;
-    const double bpm = s.timeMap->bpmAt(atBeat);
-    for (const auto& [tick, tempo] : info.tempos)
-        if (std::abs(tempo - bpm) > 1e-6) {
-            out.warnings.push_back("the file's tempo (" + json::formatDouble(tempo) +
-                                   " BPM) is not applied: its notes follow the project's tempo");
-            break;
-        }
-    if (info.skippedEvents > 0)
-        out.warnings.push_back(std::to_string(info.skippedEvents) +
-                               " unsupported events in the file were skipped");
-    out.source.sequence = std::move(*seq);
-    return out;
-}
-
 void registerItemCommands(cmd::Registry& registry) {
-    // ---------------------------------------------------------------- item.add
-    [&] {
-        Command<ItemAddArgs, ItemAddResult> c("item.add", Kind::Edit, cmd::Exposure::McpTool);
-        c.summary = "Add an item on a track: notation, a MIDI or audio file, or a clip's copy.";
-        c.mcpHint =
-            "Position and length use quarter beats. Bars start at 1. Fill each bar of notation, "
-            "e.g. in 4/4 \"voice bass; 1: C2:q r:q C2:q r:q\".";
-        c.description =
-            "position in beats (quarter notes from the start) or bar (1-based). notation: e.g. "
-            "\"voice bass; 1: C2:q r:q C2:q r:q | F2:h G2:h\" — every bar must add up; the item "
-            "is as long as the written bars unless length (beats) is given. audio_file: a path at "
-            "the project's sample rate; with the app's copy-imports setting on, the project "
-            "keeps its own copy in its media folder. midi_file: a Standard MIDI File (type 0 or 1, "
-            "every track merged, channels kept); its notes keep their beats and follow the "
-            "project's tempo (the file's tempo and meter are not applied; a warning says when they "
-            "differ), and the item is as long as the file unless length is given. clip: a copy of "
-            "that clip's takes, as long as the clip, its loop and take envelopes converted at "
-            "the tempo where the item lands (ADR-0097); the item is named as the clip is (its "
-            "active take's name) when the clip has a name. follow (none, key or chords; default: "
-            "the clip's own) is set on the laid MIDI takes with the clip's context, so the notes "
-            "sound as the key or chords under the item say, mapped from those they were written "
-            "against (ADR-0098, following is playback): the notes stay as written, a context edit "
-            "moves them, take.bake writes the sounding pitches, and notes on channel 10 and clips "
-            "that cannot follow sound as written. The answer's followed says how they sound, by "
-            "bar. With none context.mismatch warns when the clip's key, or in the same key its "
-            "chord, is not the project's under the item. A master holds "
-            "audio items only (prints, played after its fader); busses hold none.";
-        c.tags = {"item", "midi"};
-        c.args =
-            schema::object<ItemAddArgs>("item_add_args")
-                .field("track", &ItemAddArgs::track, idArg("tr", "Track"))
-                .field("position", &ItemAddArgs::position, schema::number().min(0).doc("Beats."))
-                .field("bar", &ItemAddArgs::bar,
-                       schema::integer()
-                           .range(1, std::numeric_limits<int>::max())
-                           .doc("Start at this bar (1-based)."))
-                .field("length", &ItemAddArgs::length,
-                       schema::number().exclusiveMin(0).doc("Beats."))
-                .field("notation", &ItemAddArgs::notation)
-                .field("audio_file", &ItemAddArgs::audioFile)
-                .field("midi_file", &ItemAddArgs::midiFile)
-                .field("clip", &ItemAddArgs::clip,
-                       schema::string()
-                           .pattern("^cl_[0-9]+$", "clip id")
-                           .doc("Lay a copy of this clip's takes here."))
-                .field("follow", &ItemAddArgs::follow, detail::followArgSchema())
-                .field("name", &ItemAddArgs::name)
-                .build();
-        c.result = schema::object<ItemAddResult>("item_add")
-                       .field("item", &ItemAddResult::item)
-                       .field("take", &ItemAddResult::take)
-                       .field("source", &ItemAddResult::source)
-                       .field("position", &ItemAddResult::position)
-                       .field("length", &ItemAddResult::length)
-                       .field("warnings", &ItemAddResult::warnings)
-                       .field("followed", &ItemAddResult::followed, detail::followedSchema())
-                       .build();
-        c.errors = {
-            {"notation.*", "the notation does not compile", "line:col and a hint in the error"},
-            {"item.follow", "follow with a source other than clip",
-             "follow applies to a clip's copy: give clip, or leave follow out"},
-            {"track.unknown", "no such track", "see track.list"}};
-        c.examples = {
-            {"A bass line at bar 1",
-             j(R"({"track": "tr_1", "bar": 1, "notation": "voice bass; 1: C2:q r:q C2:q r:q"})"),
-             j(R"({"item": "it_1", "take": "tk_1", "source": "mi_1", "position": 0.0, "length": 4.0})"),
-             "song"}};
-        c.run = [](const ItemAddArgs& a, Context& ctx) -> Result<ItemAddResult> {
-            EngineApp& app = engine::app(ctx);
-            const model::Session s = app.view();
-            auto track = existing<model::Track>(s, a.track, "/track");
-            if (!track) return std::move(track).error();
-            SUPPLE_TRY(checkItemTrack(s, *track, {}, "/track"));
-            if ((a.notation || a.midiFile) &&
-                s.tracks.find(*track)->type == model::StripType::Master)
-                return Error("track.strip_type", "a master holds audio items only",
-                             a.notation ? "/notation" : "/midi_file",
-                             "give audio_file for a master, or put the MIDI on a channel "
-                             "with an instrument");
-            if ((a.notation ? 1 : 0) + (a.audioFile ? 1 : 0) + (a.midiFile ? 1 : 0) +
-                    (a.clip ? 1 : 0) >
-                1)
-                return Error("item.source", "give one of notation, audio_file, midi_file or clip",
-                             {}, "provide exactly one source for the item");
-            if (a.follow && !a.clip)
-                return Error("item.follow", "follow applies to a clip's copy", "/follow",
-                             "give clip, or leave follow out");
-            if (a.clip && a.length)
-                return Error("item.source", "an item from a clip is as long as the clip", "/length",
-                             "leave length out, or set it after with item.set");
-            const double pos = beatsOf(s, a.position, a.bar);
-            SUPPLE_TRY(model::checkedBeat(s, pos, a.bar ? "/bar" : "/position"));
-            if (a.length) SUPPLE_TRY(model::checkedBeat(s, pos + *a.length, "/length"));
-            model::EditTxn& t = app.txn();
-            model::Take take;
-            take.name = a.name.value_or("");
-            double length = a.length.value_or(4.0);
-            ItemAddResult r;
-            if (a.clip) return addItemFromClip(ctx, s, t, *track, pos, *a.clip, a.follow);
-            if (a.notation) {
-                auto compiled = compileNotation(s, *a.notation, pos);
-                if (!compiled) return std::move(compiled).error();
-                if (!a.length) length = compiled->second;
-                const Id mi = t.create(std::move(compiled->first));
-                take.source = mi;
-                r.source = mi.str();
-            } else if (a.midiFile) {
-                auto file = readMidiFile(app, s, *a.midiFile, pos);
-                if (!file) return std::move(file).error().at("/midi_file");
-                for (auto& w : file->warnings) {
-                    if (!r.warnings) r.warnings.emplace();
-                    r.warnings->push_back(std::move(w));
-                }
-                if (!a.length && file->beats > 0) length = file->beats;
-                const Id mi = t.create(std::move(file->source));
-                take.source = mi;
-                r.source = mi.str();
-            } else if (a.audioFile) {
-                auto imported = importAudioFile(app, t, s, *a.audioFile);
-                if (!imported) return std::move(imported).error().at("/audio_file");
-                if (!a.length && imported->seconds > 0)
-                    length = s.timeMap->beatAt(s.timeMap->secondsAt(pos) + imported->seconds) - pos;
-                take.source = imported->source;
-                r.source = imported->source.str();
-            }
-            const Id tk = t.create(std::move(take));
-            model::Item item;
-            item.track = *track;
-            model::placeItem(s, item, pos, length);  // in the track's timebase
-            item.takes = {tk};
-            item.activeTake = tk;
-            const Id it = t.create(std::move(item));
-            r.item = it.str();
-            r.take = tk.str();
-            r.position = pos;
-            r.length = length;
-            return r;
-        };
-        addChecked(registry, std::move(c), {.copies = "clip"});
-    }();
-    // ---------------------------------------------------------------- item.remove / item.move
-    [&] {
-        Command<ItemRef, Empty> c("item.remove", Kind::Edit, cmd::Exposure::McpTool);
-        c.summary = "Remove an item with its takes (unpooled sources go too).";
-        c.tags = {"item"};
-        c.args = schema::object<ItemRef>("item_ref")
-                     .field("bypass_groups", &ItemRef::bypassGroups)
-                     .defaultValue(false)
-                     .field("item", &ItemRef::item, timelineItemArg())
-                     .build();
-        c.examples = {{"Remove", j(R"({"item": "it_1"})"), j("{}"), "song_with_item"}};
-        c.run = [](const ItemRef& a, Context& ctx) -> Result<Empty> {
-            SUPPLE_TRY(refuseClip(a.item, "/item", "remove a clip with clip.remove"));
-            EngineApp& app = engine::app(ctx);
-            const model::Session s = app.view();
-            auto id = existing<model::Item>(s, a.item, "/item");
-            if (!id) return std::move(id).error();
-            SUPPLE_TRY(checkUnlocked(s, *id));
-            model::EditTxn& t = app.txn();
-            SUPPLE_TRY(checkTakesLeave(s, s.items.find(*id)->takes, "/item"));
-            model::removeItem(t, *id);
-            return Empty{};
-        };
-        addChecked(registry, std::move(c), {.linked = EditPolicy::Linked{}});
-    }();
-    [&] {
-        Command<ItemMoveArgs, Empty> c("item.move", Kind::Edit);
-        c.summary = "Move an item in time (position in beats or bar) and/or to another track.";
-        c.tags = {"item"};
-        c.args = schema::object<ItemMoveArgs>("item_move_args")
-                     .field("bypass_groups", &ItemMoveArgs::bypassGroups)
-                     .defaultValue(false)
-                     .field("item", &ItemMoveArgs::item, timelineItemArg())
-                     .field("position", &ItemMoveArgs::position, schema::number().min(0))
-                     .field("bar", &ItemMoveArgs::bar,
-                            schema::integer().range(1, std::numeric_limits<int>::max()))
-                     .field("track", &ItemMoveArgs::track, idArg("tr", "Track"))
-                     .build();
-        c.examples = {
-            {"Two bars later", j(R"({"item": "it_1", "bar": 3})"), j("{}"), "song_with_item"}};
-        c.run = [](const ItemMoveArgs& a, Context& ctx) -> Result<Empty> {
-            SUPPLE_TRY(refuseClip(a.item, "/item", "move a clip to another cell with clip.move"));
-            EngineApp& app = engine::app(ctx);
-            const model::Session s = app.view();
-            auto id = existing<model::Item>(s, a.item, "/item");
-            if (!id) return std::move(id).error();
-            SUPPLE_TRY(checkUnlocked(s, *id));
-            std::optional<Id> track;
-            if (a.track) {
-                auto tr = existing<model::Track>(s, *a.track, "/track");
-                if (!tr) return std::move(tr).error();
-                SUPPLE_TRY(checkItemTrack(s, *tr, s.items.find(*id)->takes, "/track"));
-                track = *tr;
-            }
-            app.txn().modify<model::Item>(*id, [&](model::Item& it) {
-                const double start = a.position || a.bar ? beatsOf(s, a.position, a.bar)
-                                                         : model::itemSpan(s, it).startBeat;
-                model::moveItem(s, it, track.value_or(it.track), start);
-            });
-            return Empty{};
-        };
-        addChecked(registry, std::move(c), {.linked = EditPolicy::Linked{.own = {"track"}}});
-    }();
-    // ---------------------------------------------------------------- midi.write / midi.get
-    [&] {
-        Command<MidiWriteArgs, MidiWriteResult> c("midi.write", Kind::Edit, cmd::Exposure::McpTool);
-        c.summary =
-            "Replace an item's or clip's MIDI with notation (keeping its place and length).";
-        c.mcpHint = "Notation beyond the existing length is stored but will not play past the end.";
-        c.description =
-            "The item or clip keeps its length: notation longer than it is stored but does not "
-            "play past its end, and midi.beyond_length warns. Lengthen it first (item.set "
-            "length, clip.set length), or write the notation to fit. The notes are stored as "
-            "written: on a take that follows (take.set {follow}) its context and follow stay, "
-            "so the new notes sound as the context says, and the answer's follows says key or "
-            "chords. Chord symbols in the text do not change a take's context (take.set does). "
-            "Notation has no knob turns. Use midi.edit on turned notes. Replacing them with "
-            "notation requires discard_turns:true.";
-        c.tags = {"midi"};
-        c.errors = {{"midi.turn", "the original performance contains knob turns",
-                     "use midi.edit to preserve them, or discard_turns:true to remove them"}};
-        c.args = schema::object<MidiWriteArgs>("midi_write_args")
-                     .field("item", &MidiWriteArgs::item, ownerIdArg())
-                     .field("notation", &MidiWriteArgs::notation)
-                     .field("discard_turns", &MidiWriteArgs::discardTurns,
-                            schema::boolean().doc("Allow replacing notes that carry knob turns."))
-                     .defaultValue(false)
-                     .build();
-        c.result = schema::object<MidiWriteResult>("midi_write_result")
-                       .field("follows", &MidiWriteResult::follows)
-                       .build();
-        c.examples = {{"Rewrite the bass line",
-                       j(R"({"item": "it_1", "notation": "voice bass; 1: C2:e C2:e r:q G1:h"})"),
-                       j("{}"), "song_with_item"}};
-        c.run = [](const MidiWriteArgs& a, Context& ctx) -> Result<MidiWriteResult> {
-            EngineApp& app = engine::app(ctx);
-            const model::Session s = app.view();
-            auto id = existingOwner(s, a.item, "/item");
-            if (!id) return std::move(id).error();
-            SUPPLE_TRY(checkUnlocked(s, *id));
-            const auto active = ownerActiveTake(s, *id);
-            const model::Take* take = active ? s.takes.find(*active) : nullptr;
-            if (!take || !take->source || take->source->kind != model::Kind::Midi)
-                return Error("midi.not_midi", a.item + " has no MIDI take", "/item",
-                             "use item.add or clip.add with notation");
-            auto compiled = compileNotationFull(s, a.notation, ownerStartBeat(s, *id));
-            if (!compiled) return std::move(compiled).error();
-            const model::MidiSource* old = s.midi.find(*take->source);
-            if (old && !a.discardTurns && old->sequence.turnedNotes())
-                return Error("midi.turn",
-                             "This performance has knob turns. Use the piano roll to keep them.",
-                             "/notation",
-                             "use midi.edit or explicitly replace them with discard_turns:true");
-            compiled->source.pooled = old && old->pooled;
-            if (old && (old->pooled || take->startOffset == 0))
-                music_code::preserveMidi(s, *take, *old, compiled->source);
-            model::EditTxn& txn = app.txn();
-            const auto symbols = std::move(compiled->chords);
-            const int ppq = compiled->source.sequence.ppq;
-            txn.put<model::MidiSource>(*take->source, std::move(compiled->source));
-            if (!old || !old->pooled)
-                txn.modify<model::Take>(*active, [](model::Take& tk) {
-                    // The new notes start at the item's start: its context beat stays what it
-                    // was there (ADR-0098, the context is anchored to the source).
-                    if (!tk.context.empty()) tk.contextPhase += tk.startOffset;
-                    tk.startOffset = 0;
-                });
-            // A clip records the chord symbols the text holds as its chords (ADR-0098): they
-            // replace the chords it had when they differ, and a text without symbols leaves
-            // its context alone.
-            if (const model::Clip* held = s.clips.find(*id); held && !symbols.empty()) {
-                const double offset = old && old->pooled ? take->startOffset : 0.0;
-                const double rate = take->playrate > 0 ? take->playrate : 1.0;
-                auto made = detail::chordsFromSymbols(s, symbols, ppq, offset, rate, held->length);
-                for (const auto& n : made.notes) ctx.warn(n.code, n.message, n.path);
-                std::vector<model::ContextPoint> chords;
-                for (const auto& p : held->context)
-                    if (p.type == model::ContextType::Chord) chords.push_back(p);
-                const auto grid = [](double beat) { return std::llround(beat * 960.0); };
-                bool same = chords.size() == made.points.size();
-                for (std::size_t k = 0; same && k < chords.size(); ++k)
-                    same = grid(chords[k].beat) == grid(made.points[k].beat) &&
-                           chords[k].symbol == made.points[k].symbol;
-                if (!same && !made.points.empty()) {
-                    model::Clip next = *held;
-                    next.context.erase(std::remove_if(next.context.begin(), next.context.end(),
-                                                      [](const model::ContextPoint& p) {
-                                                          return p.type ==
-                                                                 model::ContextType::Chord;
-                                                      }),
-                                       next.context.end());
-                    for (auto& p : made.points) next.context.push_back(std::move(p));
-                    model::fitClipContext(next);
-                    txn.modify<model::Clip>(*id, [&](model::Clip& c2) { c2 = next; });
-                    ctx.warn("clip.chords_set",
-                             "the clip's chords are now the notation's " +
-                                 std::to_string(made.points.size()) + " chord symbol" +
-                                 (made.points.size() == 1 ? "" : "s") +
-                                 (chords.empty()
-                                      ? ""
-                                      : " (replacing its " + std::to_string(chords.size()) + ")") +
-                                 "; its keys are kept",
-                             "/notation");
-                }
-            }
-            // The owner keeps its length, so notation that runs past it is stored and
-            // never plays: say so rather than let the caller think it did.
-            const model::Clip* clip = s.clips.find(*id);
-            const model::Item* item = clip ? nullptr : s.items.find(*id);
-            const double room = clip ? clip->length : item ? model::itemLengthBeats(s, *item) : 0;
-            const double rate = take->playrate > 0 ? take->playrate : 1.0;
-            const auto& seq = txn.preview().midi.find(*take->source)->sequence;
-            const double written = seq.ppq > 0 ? double(seq.length) / seq.ppq / rate : 0;
-            if (room > 0 && written > room + 1e-6) {
-                char buf[240];
-                std::snprintf(buf, sizeof buf,
-                              "the notation runs %.4g beats and %s is %.4g beats long: what lies "
-                              "past its end is kept but does not play",
-                              written, a.item.c_str(), room);
-                ctx.warn("midi.beyond_length", buf, "/notation");
-            }
-            MidiWriteResult result;
-            if (take->follow != model::ClipFollow::None)
-                result.follows = take->follow == model::ClipFollow::Chords ? "chords" : "key";
-            return result;
-        };
-        addChecked(registry, std::move(c));
-    }();
-    [&] {
-        Command<MidiGetArgs, MidiGetResult> c("midi.get", Kind::Query, cmd::Exposure::McpTool);
-        c.summary = "Read an item's or clip's MIDI as notation, with its key and chords.";
-        c.mcpHint = "For a following take, sounding:true gives the notes as played.";
-        c.description =
-            "Pitch names follow the key and chord that hold at each note's start (a chord tone "
-            "by its degree: G# over E, never Ab; none: the default spelling). context lists the "
-            "key and the chords over the item's span, each from "
-            "the bar of the item (item_bar, the notation's) and of the project (project_bar) "
-            "where it starts; the first of each is the one already holding at the item's "
-            "start. Omitted when the project has no key or chords there. A clip has no place "
-            "in time: its pitch names follow its own key and chords, and its context is the "
-            "key and chords it was written against: runs by clip bar (item_bar, no "
-            "project_bar) and beat from its start, and text, its lead sheet in clip bars "
-            "(clip.set {context} takes it back). follow (none, key, chords) is a clip's.";
-        c.tags = {"midi"};
-        c.args =
-            schema::object<MidiGetArgs>("midi_get_args")
-                .field("item", &MidiGetArgs::item, ownerIdArg())
-                .field("sounding", &MidiGetArgs::sounding,
-                       schema::boolean().doc("Answer what sounds (a following take's notes "
-                                             "as they play), in item time, not what is "
-                                             "written. A clip is refused: midi.sounding_clip."))
-                .defaultValue(false)
-                .field("from", &MidiGetArgs::from,
-                       schema::number().doc("With sounding: the first song beat; the heard "
-                                            "notes of from..to answer, passes as they fall."))
-                .field("to", &MidiGetArgs::to,
-                       schema::number().doc("With sounding: the end song beat."))
-                .build();
-        auto runSchema = schema::object<ContextRun>("context_run")
-                             .field("item_bar", &ContextRun::itemBar)
-                             .field("project_bar", &ContextRun::projectBar)
-                             .field("beat", &ContextRun::beat)
-                             .field("what", &ContextRun::what)
-                             .build();
-        c.result =
-            schema::object<MidiGetResult>("midi_get")
-                .field("text", &MidiGetResult::text)
-                .field("ignored_turns", &MidiGetResult::ignoredTurns,
-                       schema::integer().doc(
-                           "Notes whose knob turns the notation omits. Read them with midi.notes."))
-                .field("context", &MidiGetResult::context,
-                       schema::object<MidiContext>("midi_context")
-                           .field("keys", &MidiContext::keys, schema::arrayOf(runSchema))
-                           .field("chords", &MidiContext::chords, schema::arrayOf(runSchema))
-                           .field("text", &MidiContext::text)
-                           .build())
-                .field("follow", &MidiGetResult::follow)
-                .field("take_context", &MidiGetResult::takeContext)
-                .field("sounding_differs", &MidiGetResult::soundingDiffers)
-                .field("differs_by_pass", &MidiGetResult::differsByPass)
-                .build();
-        c.errors = {{"midi.sounding_clip",
-                     "a clip has no place in time, so what it sounds as is not defined",
-                     "ask launch.state how it follows, or lay it on the timeline first"},
-                    {"midi.range_args", "from and to go with sounding",
-                     "give sounding: true, or leave from and to out"}};
-        c.examples = {
-            {"Read the bass line", j(R"({"item": "it_1"})"), j(R"({"text": "<any>"})"),
-             "song_with_item"},
-            {"Read what a following take sounds as", j(R"({"item": "it_1", "sounding": true})"),
-             j(R"({"text": "<any>", "context": "<any>", "follow": "key",
-                             "take_context": "1: key C major ~:w\n", "sounding_differs": 2})"),
-             "song_following"}};
-        c.run = [](const MidiGetArgs& a, Context& ctx) -> Result<MidiGetResult> {
-            const model::Session s = app(ctx).view();
-            auto id = existingOwner(s, a.item, "/item");
-            if (!id) return std::move(id).error();
-            const auto active = ownerActiveTake(s, *id);
-            const model::Take* take = active ? s.takes.find(*active) : nullptr;
-            if (!take || !take->source || take->source->kind != model::Kind::Midi)
-                return Error("midi.not_midi", a.item + " has no MIDI take", "/item",
-                             "choose an item with a MIDI take from track.list or create one with "
-                             "item.add notation");
-            notation::DecompileOptions options;
-            const double start = ownerStartBeat(s, *id);
-            options.meterAt = meterContext(s, start);
-            const model::Clip* clip = s.clips.find(*id);
-            if ((a.from || a.to) && !a.sounding)
-                return Error("midi.range_args", "from and to go with sounding", "/from",
-                             "give sounding: true, or leave from and to out");
-            if (a.sounding && clip)
-                return Error("midi.sounding_clip",
-                             a.item +
-                                 " is a clip: what it sounds as depends on where it is "
-                                 "launched",
-                             "/sounding",
-                             "launch.state says how a launched clip follows; lay it on the "
-                             "timeline (item.add {clip}) to read what sounds");
-            // Names follow the key and chord that hold at each note's start (ADR-0100), as the
-            // roll's do: a clip's own, never the project's; a following take's own when its
-            // written notes are shown; otherwise the song's at the note's beat. Set below, once
-            // the answer's notes are known.
-            const midi::Sequence* shown = &s.midi.find(*take->source)->sequence;
-            midi::Sequence heardSeq;  // what sounds, when asked (a following take only)
-            MidiGetResult extra;      // the following-take fields
-            // What was answered, in item time: the heard notes of a range, else (sounding) the
-            // first pass of a looped item, else the item. `heardSeq` carries the controls placed
-            // as the item plays them and each answered note at its place.
-            const model::Item* itemObj = clip ? nullptr : s.items.find(*id);
-            const auto answer = [&](const std::vector<model::SoundingNote>& notes, bool following,
-                                    bool firstPass = false) {
-                const midi::Sequence& written = *shown;
-                const double itemStart = model::itemSpan(s, *itemObj).startBeat;
-                heardSeq.ppq = written.ppq;
-                heardSeq.length = std::llround(model::itemLengthBeats(s, *itemObj) * written.ppq);
-                detail::heardMidi(s, *itemObj, *take, written, 0.0, heardSeq);
-                heardSeq.notes.clear();
-                // The first pass of a looped item: its controls and its length too, not every
-                // pass's against one pass of notes.
-                const double cycle = written.ppq > 0 ? static_cast<double>(written.length) /
-                                                           static_cast<double>(written.ppq)
-                                                     : 0.0;
-                if (firstPass && itemObj->loop && cycle > 0) {
-                    const double rate = take->playrate > 0 ? take->playrate : 1.0;
-                    const double offset = std::fmod(take->startOffset, cycle);
-                    const std::int64_t end =
-                        std::llround((cycle - offset) / rate * static_cast<double>(written.ppq));
-                    std::erase_if(heardSeq.controls,
-                                  [&](const midi::Control& ctl) { return ctl.tick >= end; });
-                    std::erase_if(heardSeq.sysex,
-                                  [&](const midi::Sysex& x) { return x.tick >= end; });
-                    heardSeq.length = std::min(heardSeq.length, end);
-                }
-                for (const auto& h : notes) {
-                    midi::Note note = written.notes[h.note];
-                    if (following && note.channel != 9)
-                        note.pitch = static_cast<std::uint8_t>(h.sounds.pitch);
-                    const double on = std::max(h.songBeat, itemStart) - itemStart;
-                    note.start = std::llround(on * written.ppq);
-                    note.length = std::max<std::int64_t>(
-                        0, std::llround((h.endBeat - itemStart) * written.ppq) - note.start);
-                    heardSeq.notes.push_back(note);
-                }
-                heardSeq.canonicalize();
-                shown = &heardSeq;
-            };
-            const auto firstPass = [](std::vector<model::SoundingNote> notes) {
-                notes.erase(std::remove_if(notes.begin(), notes.end(),
-                                           [](const model::SoundingNote& h) { return h.pass > 0; }),
-                            notes.end());
-                return notes;
-            };
-            const auto differing = [](const std::vector<model::SoundingNote>& notes) {
-                std::int64_t n = 0;
-                for (const auto& h : notes)
-                    if (h.channel != 9 && h.sounds.pitch != h.written) ++n;
-                return n;
-            };
-            if (!clip && take->follow != model::ClipFollow::None) {
-                const auto heard = model::soundingNotes(s, *id, -1e18, 1e18);
-                const double itemStart = model::itemSpan(s, *itemObj).startBeat;
-                extra.follow = take->follow == model::ClipFollow::Chords ? "chords" : "key";
-                extra.takeContext =
-                    detail::takeContextText(detail::takeBarMap(s, itemStart), *take);
-                extra.soundingDiffers = differing(heard);
-                if (a.sounding) {
-                    if (a.from || a.to) {
-                        // The heard notes of the range, each at its place in item time; the
-                        // count is of those.
-                        const auto range = model::soundingNotes(s, *id, a.from.value_or(-1e18),
-                                                                a.to.value_or(1e18));
-                        extra.soundingDiffers = differing(range);
-                        answer(range, true);
-                    } else {
-                        // The first pass, in item time, as the item plays it; later passes that
-                        // sound otherwise are said (`differs_by_pass`).
-                        std::vector<std::int64_t> sounded;
-                        for (const auto& h : heard)
-                            sounded.push_back(h.channel == 9 ? h.written : h.sounds.pitch);
-                        const model::LeadPitches lead =
-                            model::leadPitches(heard, sounded, itemStart, shown->notes.size());
-                        const auto first = firstPass(heard);
-                        extra.soundingDiffers = differing(first);
-                        answer(first, true, true);
-                        if (!lead.alike) extra.differsByPass = true;
-                    }
-                }
-            } else if (a.sounding && !clip) {
-                // A take that does not follow sounds as written, in item time like the rest: the
-                // heard notes of the range, or of the first pass.
-                answer((a.from || a.to) ? model::soundingNotes(s, *id, a.from.value_or(-1e18),
-                                                               a.to.value_or(1e18))
-                                        : firstPass(model::soundingNotes(s, *id, -1e18, 1e18)),
-                       false, !(a.from || a.to));
-            }
-            {
-                const bool heard = shown == &heardSeq;
-                const double ppq = shown->ppq > 0 ? static_cast<double>(shown->ppq) : 960.0;
-                // A source note sounds where `model::notePlace` puts it (the take's start offset
-                // and playrate), and a following take's reads its own context at its context beat
-                // (phase and period). A heard note is already in item time. A clip's note reads
-                // the clip beat it first sounds at, through the loop window, else where its
-                // content sits kept inside the clip, as midi.edit reads it (clipNoteContext). A
-                // place before beat 0 reads beat 0's context. The roll's labels read the same
-                // functions (model::writtenNamePlace and the others).
-                options.placeAt = [&s, clip, heard, take, start, ppq](std::int64_t tick) {
-                    const double beat = static_cast<double>(tick) / ppq;
-                    if (heard) return model::songNamePlace(s, start + beat);
-                    if (clip) {
-                        const auto sounds =
-                            detail::clipSoundingBeats(*clip, *take, static_cast<int>(ppq), tick);
-                        const double content = model::notePlace(*take, 0.0, beat).songBeat;
-                        return model::clipNamePlace(
-                            *clip, sounds.empty()
-                                       ? std::clamp(content, 0.0,
-                                                    std::max(0.0, clip->length - 1.0 / 960.0))
-                                       : sounds.front());
-                    }
-                    return model::writtenNamePlace(s, *take, start, beat);
-                };
-            }
-            if (auto count = shown->turnedNotes())
-                extra.ignoredTurns = static_cast<std::int64_t>(count);
-            auto text = notation::decompile(*shown, options);
-            if (!text) return std::move(text).error();
-            if (clip) {
-                const auto follow = clip->follow == model::ClipFollow::Key      ? "key"
-                                    : clip->follow == model::ClipFollow::Chords ? "chords"
-                                                                                : "none";
-                extra.text = std::move(*text);
-                extra.context = midiContext(s, *clip);
-                extra.follow = follow;
-                return extra;
-            }
-            const model::Item* item = s.items.find(*id);
-            extra.text = std::move(*text);
-            if (item) extra.context = midiContext(s, *item);
-            return extra;
-        };
-        addChecked(registry, std::move(c));
-    }();
-    [&] {
-        Command<ItemSetArgs, Empty> c("item.set", Kind::Edit, cmd::Exposure::McpTool);
-        c.summary = "Set an item's position, length, playback, fades, name, color, or lock.";
-        c.mcpHint = "Positions and lengths are in beats. Fades are in seconds.";
-        c.description =
-            "Positions and lengths are in beats; fades are in seconds. Name is the active take's "
-            "name. A locked item refuses every edit except {\"locked\": false}. timebase: what "
-            "the item follows when the tempo changes — beats (moves and stretches with it), "
-            "time (stays at its seconds), beats_position (its start follows the beat, its "
-            "length stays in seconds) or track (inherit); the item keeps its place now.";
-        c.tags = {"item"};
-        c.args = schema::object<ItemSetArgs>("item_set_args")
-                     .field("bypass_groups", &ItemSetArgs::bypassGroups)
-                     .defaultValue(false)
-                     .field("item", &ItemSetArgs::item, timelineItemArg())
-                     .field("position", &ItemSetArgs::position, schema::number().min(0))
-                     .field("bar", &ItemSetArgs::bar,
-                            schema::integer().range(1, std::numeric_limits<int>::max()))
-                     .field("length", &ItemSetArgs::length, schema::number().min(0))
-                     .field("mute", &ItemSetArgs::mute)
-                     .field("loop", &ItemSetArgs::loop)
-                     .field("locked", &ItemSetArgs::locked,
-                            schema::boolean().doc("The arrange view marks locked items."))
-                     .field("gain_db", &ItemSetArgs::gainDb,
-                            schema::number().range(model::kSilenceDb, 24).unit(units::Unit::dB))
-                     .field("fade_in", &ItemSetArgs::fadeIn, schema::number().min(0))
-                     .field("fade_in_shape", &ItemSetArgs::fadeInShape,
-                            model::schemaOf<model::FadeShape>())
-                     .field("fade_out_shape", &ItemSetArgs::fadeOutShape,
-                            model::schemaOf<model::FadeShape>())
-                     .field("fade_out", &ItemSetArgs::fadeOut, schema::number().min(0))
-                     .field("name", &ItemSetArgs::name)
-                     .field("color", &ItemSetArgs::color)
-                     .field("timebase", &ItemSetArgs::timebase, model::itemTimebaseSchema())
-                     .build();
-        c.examples = {
-            {"Lower an item", j(R"({"item":"it_1","gain_db":"-3 dB"})"), j("{}"), "song_with_item"},
-            {"Keep an item at its time when the tempo changes",
-             j(R"({"item":"it_1","timebase":"time"})"), j("{}"), "song_with_item"}};
-        c.run = [](const ItemSetArgs& a, Context& ctx) -> Result<Empty> {
-            SUPPLE_TRY(refuseClip(a.item, "/item", "set a clip's fields with clip.set"));
-            const auto s = app(ctx).view();
-            auto id = existing<model::Item>(s, a.item, "/item");
-            if (!id) return std::move(id).error();
-            const auto& original = *s.items.find(*id);
-            // A locked item refuses edits; unlocking it is the one exception.
-            const bool unlocking = a.locked && !*a.locked;
-            if (!unlocking) SUPPLE_TRY(checkUnlocked(s, *id));
-            if (a.position && a.bar)
-                return Error("item.position", "give position or bar, not both", "/position",
-                             "remove one of them");
-            if (a.length && !(*a.length > 0))
-                return Error("item.length", "length must be greater than 0", "/length",
-                             "give a positive length, or remove the item");
-            model::Item it = original;
-            if (a.timebase) {  // first: the rest is placed in the new domain
-                const model::Timebase from = model::itemTimebase(s, it);
-                it.timebase = *a.timebase;
-                model::retimeItem(s, it, from, model::itemTimebase(s, it));
-            }
-            if (a.position || a.bar || a.length) {
-                const double start = a.position || a.bar ? beatsOf(s, a.position, a.bar)
-                                                         : model::itemSpan(s, it).startBeat;
-                if (a.length)
-                    model::placeItem(s, it, start, *a.length);
-                else
-                    model::moveItem(s, it, it.track, start);
-            }
-            if (a.mute) it.mute = *a.mute;
-            if (a.loop) it.loop = *a.loop;
-            if (a.locked) it.locked = *a.locked;
-            if (a.gainDb) it.gainDb = *a.gainDb;
-            if (a.fadeIn) it.fadeIn.length = *a.fadeIn;
-            if (a.fadeOut) it.fadeOut.length = *a.fadeOut;
-            if (a.fadeInShape) it.fadeIn.shape = *a.fadeInShape;
-            if (a.fadeOutShape) it.fadeOut.shape = *a.fadeOutShape;
-            if (a.color) it.color = *a.color;
-            if (a.name && !it.activeTake)
-                return Error("item.no_take", "item has no active take to name", "/name",
-                             "select an existing take with take.activate before setting name, or "
-                             "add a take to the item");
-            auto& t = app(ctx).txn();
-            if (a.name)
-                t.modify<model::Take>(*it.activeTake, [&](model::Take& tk) { tk.name = *a.name; });
-            t.put<model::Item>(*id, std::move(it));
-            return Empty{};
-        };
-        addChecked(registry, std::move(c),
-                   {.linked = EditPolicy::Linked{
-                        .when = {"position", "bar", "length", "mute", "fade_in", "fade_out",
-                                 "fade_in_shape", "fade_out_shape"},
-                        .own = {"name", "color", "locked", "gain_db", "loop", "timebase"}}});
-    }();
-    [&] {
-        Command<ItemDuplicateArgs, ItemDuplicateResult> c("item.duplicate", Kind::Edit);
-        c.summary = "Copy an item and its takes to a new position (default: right after).";
-        c.tags = {"item"};
-        c.args = schema::object<ItemDuplicateArgs>("item_duplicate_args")
-                     .field("bypass_groups", &ItemDuplicateArgs::bypassGroups)
-                     .defaultValue(false)
-                     .field("item", &ItemDuplicateArgs::item, timelineItemArg())
-                     .field("to", &ItemDuplicateArgs::to, schema::number().min(0))
-                     .build();
-        c.result = schema::object<ItemDuplicateResult>("item_duplicate_result")
-                       .field("id", &ItemDuplicateResult::id)
-                       .field("linked", &ItemDuplicateResult::linked)
-                       .defaultValue(std::vector<std::string>{})
-                       .omitIfDefault()
-                       .build();
-        c.examples = {{"Repeat", j(R"({"item":"it_1"})"), j(R"({"id":"it_2"})"), "song_with_item"}};
-        c.run = [](const ItemDuplicateArgs& a, Context& ctx) -> Result<ItemDuplicateResult> {
-            SUPPLE_TRY(refuseClip(
-                a.item, "/item",
-                "copy a clip with clip.duplicate, or lay it on the timeline with item.add {clip}"));
-            const auto s = app(ctx).view();
-            auto id = existing<model::Item>(s, a.item, "/item");
-            if (!id) return std::move(id).error();
-            model::Item copy = *s.items.find(*id);
-            const double end = model::itemSpan(s, copy).startBeat + model::itemLengthBeats(s, copy);
-            model::moveItem(s, copy, copy.track, a.to.value_or(end));
-            copy.takes.clear();
-            auto& txn = app(ctx).txn();
-            for (Id oldId : s.items.find(*id)->takes) {
-                auto old = dangling<model::Take>(s, oldId, "/item");
-                if (!old) return std::move(old).error();
-                model::Take tk = **old;
-                unpoolCopiedSource(tk, s, txn);
-                auto cloned = copyTake(s, txn, oldId, std::move(tk));
-                if (!cloned) return std::move(cloned).error();
-                const Id fresh = *cloned;
-                copy.takes.push_back(fresh);
-                if (s.items.find(*id)->activeTake == oldId) copy.activeTake = fresh;
-            }
-            return ItemDuplicateResult{txn.create(std::move(copy)).str(), {}};
-        };
-        addChecked(registry, std::move(c),
-                   {.copies = "item", .linked = EditPolicy::Linked{.changes = false}});
-    }();
-    [&] {
-        Command<ItemSplitArgs, SplitResult> c("item.split", Kind::Edit);
-        c.summary = "Split an item at a beat, optionally at the prior audio zero crossing.";
-        c.description =
-            "snap defaults to none. zero_crossing searches the active take's prepared playback "
-            "source up to 100 ms before at, before FX/fades/gain. After channel mode, use the "
-            "louder stereo channel by window energy (left on ties), never a stereo sum unless "
-            "MonoMix is selected. Choose the latest exact zero or sign-change sample boundary; "
-            "never search forward or outside the item. Without a crossing, split at at. MIDI "
-            "and empty takes refuse zero_crossing; the GUI skips them. Current prepared audio "
-            "must be available; start the engine and retry after preparation. Linked items use "
-            "the initiating item's resolved split time. History records that time for replay.";
-        c.tags = {"item"};
-        c.args = schema::object<ItemSplitArgs>("item_split_args")
-                     .field("bypass_groups", &ItemSplitArgs::bypassGroups)
-                     .defaultValue(false)
-                     .field("item", &ItemSplitArgs::item, timelineItemArg())
-                     .field("at", &ItemSplitArgs::at, schema::number().min(0))
-                     .field("snap", &ItemSplitArgs::snap,
-                            schema::enumeration<std::string>(
-                                {{"none", "none"}, {"zero_crossing", "zero_crossing"}}))
-                     .defaultValue(std::string("none"))
-                     .build();
-        c.result = schema::object<SplitResult>("item_split_result")
-                       .field("left", &SplitResult::left)
-                       .field("right", &SplitResult::right)
-                       .field("linked_left", &SplitResult::linkedLeft)
-                       .defaultValue(std::vector<std::string>{})
-                       .omitIfDefault()
-                       .field("linked_right", &SplitResult::linkedRight)
-                       .defaultValue(std::vector<std::string>{})
-                       .omitIfDefault()
-                       .build();
-        c.errors = {{"item.split_range", "the cursor is outside the item's interior",
-                     "choose a beat strictly after the start and before the end"},
-                    {"item.split_not_audio", "zero_crossing needs an active audio take",
-                     "use snap none to split MIDI or empty items at the cursor"},
-                    {"item.split_source_pending", "current source audio is not prepared",
-                     "start the engine, wait for source preparation and retry"},
-                    {"item.split_source", "the audio source could not be prepared",
-                     "relink or repair the audio source and retry"}};
-        c.examples = {{"Split halfway", j(R"({"item":"it_1","at":2})"),
-                       j(R"({"left":"it_1","right":"it_2"})"), "song_with_item"},
-                      {"Split at a prior audio zero crossing",
-                       j(R"({"item":"it_1","at":2,"snap":"zero_crossing"})"),
-                       j(R"({"left":"it_1","right":"it_2"})"), "song_with_prepared_audio"}};
-        c.resolve = [](ItemSplitArgs& a, Context& ctx) -> Status {
-            if (a.snap != "zero_crossing") return {};
-            const auto s = app(ctx).view();
-            auto id = existing<model::Item>(s, a.item, "/item");
-            if (!id) return id.error();
-            SUPPLE_TRY(checkUnlocked(s, *id));
-            auto at =
-                priorZeroCrossing(app(ctx), s, *s.items.find(*id), s.timeMap->secondsAt(a.at));
-            if (!at) return at.error();
-            a.at = s.timeMap->beatAt(*at);
-            a.snap = "none";  // the bus logs the resolved beat for linked edits and replay
-            return {};
-        };
-        c.run = [](const ItemSplitArgs& a, Context& ctx) -> Result<SplitResult> {
-            SUPPLE_TRY(refuseClip(
-                a.item, "/item",
-                "a clip does not split; lay it on the timeline first (item.add {clip})"));
-            const auto s = app(ctx).view();
-            auto id = existing<model::Item>(s, a.item, "/item");
-            if (!id) return std::move(id).error();
-            SUPPLE_TRY(checkUnlocked(s, *id));
-            auto parts = model::splitItem(app(ctx).txn(), *id, a.at);
-            if (!parts) return std::move(parts).error();
-            return SplitResult{parts->first.str(), parts->second.str(), {}, {}};
-        };
-        addChecked(registry, std::move(c), {.copies = "item", .linked = EditPolicy::Linked{}});
-    }();
+    addItemAdd(registry);
+    addItemRemove(registry);
+    addItemMove(registry);
+    addItemSet(registry);
+    addItemDuplicate(registry);
+    addItemSplit(registry);
 }
 
 }  // namespace supple::engine

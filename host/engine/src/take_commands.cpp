@@ -10,15 +10,17 @@
 #include <map>
 #include <set>
 
+#include "clip_checks.h"
 #include "clip_context.h"
+#include "clip_conversion.h"
 #include "clip_follow.h"
-#include "clip_launcher.h"
 #include "command_helpers.h"
 #include "command_validation.h"
 #include "heard_midi.h"
 #include "media_files.h"
 #include "music_midi.h"
 #include "new_media.h"
+#include "owner_args.h"
 #include "recording.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"

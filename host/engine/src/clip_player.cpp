@@ -11,8 +11,8 @@
 #include <cassert>
 #include <cmath>
 
+#include "clip_conversion.h"
 #include "clip_launch.h"
-#include "clip_launcher.h"
 #include "pan.h"
 #include "plan.h"
 #include "rack_runtime.h"
