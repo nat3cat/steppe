@@ -18,19 +18,9 @@
 //
 // The ceiling is +1 dBFS on an input peaking at -0.9: room for a little
 // filter ringing or saturation, none for a gain that is simply too high.
-#include <doctest/doctest.h>
-
-#include <algorithm>
-#include <cmath>
 #include <cstdint>
-#include <string>
-#include <vector>
 
-#include "measure_sound.h"
-#include "module_harness.h"
-#include "stock_lookup.h"
-
-using namespace supple::rack::test;
+#include "stock_test.h"
 
 namespace {
 namespace sd = supple::script::detail;

@@ -1,15 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-#include <doctest/doctest.h>
-
-#include <algorithm>
-#include <cmath>
-
-#include "module_harness.h"
-#include "signals.h"
-#include "stock_lookup.h"
-
-using namespace supple::rack::test;
+#include "stock_test.h"
 
 TEST_CASE("pendulum: a full pull trades sides each second at half coupling and conserves energy") {
     ModuleHarness h(stock("pendulum"), 8000);

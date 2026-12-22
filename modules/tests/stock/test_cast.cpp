@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-#include <doctest/doctest.h>
-
-#include "module_harness.h"
-#include "signals.h"
-#include "stock_lookup.h"
-
-using namespace supple::rack::test;
+#include "stock_test.h"
 
 TEST_CASE("cast: changing the section admits only new attacks and lets the old section finish") {
     ModuleHarness h(stock("cast"));

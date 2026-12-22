@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-#include <doctest/doctest.h>
-
 #include <ostream>  // doctest prints string_view through it (MSVC STL)
 #include <string_view>
 
-#include "measure_sound.h"
-#include "module_harness.h"
-#include "signals.h"
-#include "stock_lookup.h"
-
-using namespace supple::rack::test;
+#include "stock_test.h"
 
 TEST_CASE("VCO keeps concert tuning, duty, sub division and a phase-aligned sine") {
     for (const double rate : {8000.0, 48000.0, 384000.0}) {

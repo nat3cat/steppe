@@ -1,14 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-#include <doctest/doctest.h>
-
-#include <cmath>
-
-#include "module_harness.h"
-#include "signals.h"
-#include "stock_lookup.h"
-
-using namespace supple::rack::test;
+#include "stock_test.h"
 
 TEST_CASE("Ratios plays seven against five and meets twice a beat, including a moving crossing") {
     ModuleHarness h(stock("ratios"));

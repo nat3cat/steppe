@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-#include <doctest/doctest.h>
-
-#include "module_harness.h"
-#include "signals.h"
-#include "stock_lookup.h"
-
-using namespace supple::rack::test;
+#include "stock_test.h"
 
 TEST_CASE("Vowel Plane moves the three peaks independently through Oo, Ee, Ah and Ae") {
     const double hz[] = {300, 820, 2260, 275, 2300, 3080, 780, 1140, 2440, 830, 1680, 2940};

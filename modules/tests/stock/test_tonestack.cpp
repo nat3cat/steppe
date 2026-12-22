@@ -1,16 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-#include <doctest/doctest.h>
-
-#include <array>
-#include <cmath>
 #include <complex>
 
-#include "module_harness.h"
-#include "signals.h"
-#include "stock_lookup.h"
-
-using namespace supple::rack::test;
+#include "stock_test.h"
 
 TEST_CASE("tonestack: the wiper reconstructs from the two loaded end voltages") {
     ModuleHarness h(stock("tonestack"));

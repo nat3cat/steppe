@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-#include <doctest/doctest.h>
-
-#include "module_harness.h"
-#include "signals.h"
-#include "stock_lookup.h"
+#include "stock_test.h"
 #include "supple/rack/module_type.h"
-
-using namespace supple::rack::test;
 
 TEST_CASE("Wave Sketch morphs continuously and removes each drawing's DC") {
     ModuleHarness h(stock("table"));
