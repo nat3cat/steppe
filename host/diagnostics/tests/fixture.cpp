@@ -49,7 +49,10 @@ namespace {
 namespace dc = supple::diagctx;
 
 std::atomic<std::uintptr_t> badAddress{0};
-void actualFault() SUPPLE_RT { *reinterpret_cast<volatile int*>(badAddress.load()) = 1; }
+// A function of its own in optimized builds too: the reports are read for its name.
+[[gnu::noinline]] void actualFault() SUPPLE_RT {
+    *reinterpret_cast<volatile int*>(badAddress.load()) = 1;
+}
 
 std::atomic<unsigned> depth{0};
 #if defined(__clang__)
