@@ -52,7 +52,7 @@ Status copyFolder(const std::filesystem::path& from, const std::filesystem::path
                   std::vector<std::filesystem::path>* created = nullptr);
 
 // The one test of where a path the engine reads or writes on a file's say
-// leads (ADR-0076, ADR-0078): inside `root` when the deepest part of `path`
+// leads (ADR-0008, ADR-0078): inside `root` when the deepest part of `path`
 // that exists resolves, every link on the way followed (canonical, so its
 // ancestors too), inside the resolved `root`, and the part that does not
 // exist yet names no ".." (where that leads is unknown until it is made).

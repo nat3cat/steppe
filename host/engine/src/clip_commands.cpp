@@ -79,7 +79,7 @@ struct ClipDuplicateArgs {
 
 schema::Schema<model::ClipFollow> clipFollowArgSchema() {
     return model::schemaOf<model::ClipFollow>().doc(
-        "How the clip's notes are mapped when it is laid on the timeline (ADR-0098): "
+        "How the clip's notes are mapped when it is laid on the timeline: "
         "none (default), key or chords. Needs a MIDI clip with a key at its start.");
 }
 
@@ -437,7 +437,7 @@ void addClipAdd(cmd::Registry& registry) {
         "MIDI clip of one bar. A MIDI clip is measured in beats, as long as its notes "
         "rounded up to whole bars; an audio clip in seconds of take time, as long as the "
         "file. From an item, the length, loop and take envelopes convert at the tempo where "
-        "the item sits (ADR-0097); the clip is named as the item is (its active take's name) "
+        "the item sits; the clip is named as the item is (its active take's name) "
         "unless name is given. Clips live on channels, one per (track, scene). A clip keeps "
         "the key and chords it was written against (context): as a lead sheet in clip bars "
         "(\"1: key D minor {Dm}:w\"), read from the project at a place (context_at), under "
@@ -448,7 +448,7 @@ void addClipAdd(cmd::Registry& registry) {
         "the clip (item.add {clip}, scene.insert, arrangement.build) lays its notes as "
         "written, the take carrying the clip's context and the follow (their follow "
         "argument), so they sound as the key or chords under them say; a launched clip "
-        "follows them live (ADR-0098).";
+        "follows them live.";
     c.tags = {"clip launcher", "clip"};
     c.args = clipAddArgsSchema();
     c.result = schema::object<ClipAddResult>("clip_add")

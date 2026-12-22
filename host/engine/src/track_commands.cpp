@@ -38,7 +38,7 @@ struct TrackEntry {
     std::vector<std::string> fx, items;
     std::vector<Id> groups, vcas;
     std::optional<std::vector<std::int64_t>> hwOutput;  // masters
-    std::optional<bool> armed, laneMute;                // masters (ADR-0057)
+    std::optional<bool> armed, laneMute;                // masters (ADR-0056)
     double requestedEffective = 0, effective = 0, at = 0;
     bool effectiveMute = false, soloSilenced = false;
 };
@@ -168,7 +168,7 @@ Result<Empty> trackRemove(const TrackRef& a, Context& ctx) {
         }
     SUPPLE_TRY(checkTakesLeave(s, takes, "/track"));
     warnClipsRemoved(ctx, clips, "/track");
-    // Each rack it takes or moves is reported, with its sends (ADR-0075).
+    // Each rack it takes or moves is reported, with its sends (ADR-0062).
     for (const auto& w : removeRacksOn(t, s, id)) ctx.warn(w.code, w.message, w.path);
     model::removeTrack(t, id);
     return Empty{};

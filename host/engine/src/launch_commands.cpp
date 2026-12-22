@@ -98,12 +98,12 @@ void warnFollowBudget(EngineApp& app, model::Id track, model::Id clip, Context& 
     const Engine* engine = app.engine();
     const auto followed = engine ? engine->clipFollowed(track, clip) : std::nullopt;
     if (!followed || !followed->budget) return;
-    ctx.warn("launch.follow_budget",
-             clip.str() + "'s context and the project's make too many pairs of places to follow " +
-                 (followed->followed == TrackLaunch::Followed::Key
-                      ? "the chords; it follows the key"
-                      : "live; it plays as written"),
-             path);
+    ctx.warn(
+        "launch.follow_budget",
+        clip.str() + "'s context and the project's make too many pairs of places to follow " +
+            (followed->followed == TrackLaunch::Followed::Key ? "the chords; it follows the key"
+                                                              : "live; it plays as written"),
+        path);
 }
 
 // Places the requests on one target and, for a clip launched while
@@ -376,7 +376,7 @@ void addLaunchState(cmd::Registry& registry) {
         "as heard. position is the playing clip's place in its period, in beats for a MIDI "
         "clip and seconds for an audio clip. queued is a launch not heard yet, with the "
         "song position it applies at. followed (none, key or chords) is what the clip it "
-        "plays, else the one it has queued, follows by in the running plan (ADR-0098); "
+        "plays, else the one it has queued, follows by in the running plan; "
         "follow_budget: true when the follow budget forced that (a chords clip by its key, "
         "or any as written). Tracks without clips always follow the arrangement and are not "
         "listed. capturing: launch.capture is on; capture_ends: the beat a quantized "

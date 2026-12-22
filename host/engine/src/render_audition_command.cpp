@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// render.audition (ADR-0105): a short listening render for an agent. A bar or
+// render.audition: a short listening render for an agent. A bar or
 // beat range of the mix, optionally with a temporary solo, as a preview by
 // default, and optionally after a "before" (another version, branch or render)
 // with silence between them. Never an edit: the solo lives in the render's copy

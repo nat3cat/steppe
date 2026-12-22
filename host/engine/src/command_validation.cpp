@@ -36,7 +36,7 @@ Status checkTakesLeave(const model::Session& s, std::span<const model::Id> takes
     return {};
 }
 
-// Whether `track` may hold an item with these takes (ADR-0057): a channel any
+// Whether `track` may hold an item with these takes (ADR-0056): a channel any
 // item, a master audio items only (its prints), a buss none. The takes are
 // looked up in `from` (a copied version) when given.
 Status checkItemTrack(const model::Session& s, model::Id track, const std::vector<model::Id>& takes,

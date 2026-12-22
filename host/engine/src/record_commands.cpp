@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // record.*: how recordings are laid, and a recording's commit, which history
-// records so that another branch can replay it (ADR-0076).
+// records so that another branch can replay it (ADR-0008).
 #include <cmath>
 #include <cstdint>
 
@@ -38,7 +38,7 @@ struct RecPunchArg {
 struct RecordCommitArgs {
     std::vector<RecTakeArg> takes;
     RecPunchArg punch;
-    bool stack = false;  // ADR-0103; absent in older histories: laid as items
+    bool stack = false;  // ADR-0014; absent in older histories: laid as items
 };
 
 struct RecordSettings {
@@ -54,7 +54,7 @@ schema::Schema<RecordSettings> recordSettingsSchema() {
 }
 
 schema::Schema<RecordCommitArgs> recordCommitSchema() {
-    // The bounds of a MIDI journal (ADR-0080): a replayed record.commit is
+    // The bounds of a MIDI journal (ADR-0014): a replayed record.commit is
     // read from a project's history, the same file boundary.
     constexpr double limit = static_cast<double>(detail::kRecordingClockLimit);
     const auto clock = schema::integer().range(-limit, limit);
@@ -95,7 +95,7 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
                    .field("end", &RecPunchArg::end)
                    .build())
         .field("stack", &RecordCommitArgs::stack,
-               schema::boolean().doc("A pass over an item becomes a take of it (ADR-0103)"))
+               schema::boolean().doc("A pass over an item becomes a take of it"))
         .defaultValue(false)
         .build();
 }
@@ -146,7 +146,7 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
         for (std::size_t k = 0; k < t.events.size(); ++k) {
             const RecMidiArg& e = t.events[k];
             const std::string event = at + "/events/" + std::to_string(k);
-            // A channel message as captured (ADR-0080): a status
+            // A channel message as captured (ADR-0014): a status
             // 0x80..0xEF, then two 7-bit data bytes.
             if (e.bytes.size() != 3 || e.bytes[0] < 0x80 || e.bytes[0] > 0xef ||
                 e.bytes[1] > 0x7f || e.bytes[2] > 0x7f)
@@ -257,7 +257,7 @@ json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const Trans
         t.track = r.track.str();
         std::error_code ec;
         const fs::path rel = media.empty() ? fs::path() : fs::relative(r.file, media, ec);
-        // A MIDI take's file is its crash-recovery journal (ADR-0080): not
+        // A MIDI take's file is its crash-recovery journal (ADR-0014): not
         // part of what a merge replays.
         if (!r.isMidi)
             t.file = !ec && !rel.empty() && *rel.begin() != ".." ? rel.generic_string()

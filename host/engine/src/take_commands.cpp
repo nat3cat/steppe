@@ -101,7 +101,7 @@ Status checkOwnerMemory(EngineApp& app, Id owner, const std::string& path) {
     return checkClipMemory(app, app.view(), path);
 }
 
-// A track that may hold an item with `takes` (ADR-0057: channels, or masters for audio).
+// A track that may hold an item with `takes` (ADR-0056: channels, or masters for audio).
 Result<Id> itemTrack(const model::Session& s, const std::string& text, const std::string& path,
                      const std::vector<Id>& takes) {
     auto track = existing<model::Track>(s, text, path);
@@ -373,8 +373,8 @@ void addTakeSet(cmd::Registry& registry) {
                        "past the context's period is take.context_range."))
             .field("follow", &TakeSetArgs::follow,
                    model::schemaOf<model::ClipFollow>().doc(
-                       "How the take's notes sound against the project's context (ADR-0098, "
-                       "following is playback): none plays them as written, key or chords "
+                       "How the take's notes sound against the project's context: "
+                       "none plays them as written, key or chords "
                        "maps them as they play. Needs a MIDI take with a readable key in "
                        "its context. The notes stay as written; take.bake writes them."))
             .build();
@@ -576,7 +576,7 @@ void addTakeExtract(cmd::Registry& registry) {
         "envelopes. The only take of an item moves the item itself. From a clip, position "
         "is required (a clip has no place in time), track defaults to the clip's, the item "
         "is as long as the clip, and its loop and take envelopes convert at the tempo where "
-        "it lands (ADR-0097); the clip goes with its last take.";
+        "it lands; the clip goes with its last take.";
     c.tags = {"take", "item"};
     c.args =
         schema::object<TakeExtractArgs>("take_extract_args")

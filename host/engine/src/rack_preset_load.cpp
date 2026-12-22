@@ -95,7 +95,7 @@ class Loader {
                          at);
                 continue;
             }
-            // A replayed step changes the project only (ADR-0076).
+            // A replayed step changes the project only (ADR-0008).
             if (app_.history().replaying())
                 return Error("rack.preset_module",
                              "a replayed step does not install " + id + " into the module library",

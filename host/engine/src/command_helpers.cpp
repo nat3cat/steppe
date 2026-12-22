@@ -50,7 +50,7 @@ schema::Schema<RecordedInfo> recordedSchema() {
             .field("lost_frames", &RecordedInfo::lostFrames)
             .field("takes", &RecordedInfo::takes)
             .field("stacked", &RecordedInfo::stacked,
-                   schema::boolean().doc("The takes went into an existing item (ADR-0103)."))
+                   schema::boolean().doc("The takes went into an existing item."))
             .field("warnings", &RecordedInfo::warnings, schema::arrayOf(recordingWarningSchema()))
             .build();
 

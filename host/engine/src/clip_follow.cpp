@@ -69,7 +69,7 @@ schema::Schema<FollowedInfo> followedSchema() {
 
 schema::Schema<model::ClipFollow> followArgSchema() {
     return model::schemaOf<model::ClipFollow>().doc(
-        "How the clip's notes are mapped to the key (or chords) under the item (ADR-0098): "
+        "How the clip's notes are mapped to the key (or chords) under the item: "
         "none, key or chords. Default: the clip's own follow.");
 }
 

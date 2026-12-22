@@ -224,7 +224,7 @@ Status checkRenderSettings(const rs::Settings& e, rs::Source operation, const Re
 }
 
 namespace {
-// The listening copy (ADR-0105): MP3, 160 kbps constant bit rate, at the
+// The listening copy: MP3, 160 kbps constant bit rate, at the
 // chain rate when MP3 has it (else the nearest MPEG rate, outputSampleRate).
 rs::Output previewOutput() {
     rs::Output o;

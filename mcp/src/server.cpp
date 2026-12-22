@@ -75,9 +75,8 @@ json::Value tool(std::string name, std::string title, std::string description, j
     if (stringField(output, "type") == "object") value["outputSchema"] = std::move(output);
     return value;
 }
-// The commands whose results may name files to attach as audio content
-// (ADR-0105): only these, so no other result (a script's, say) can make the
-// adapter read a file.
+// The commands whose results may name files to attach as audio content: only these, so no other
+// result (a script's, say) can make the adapter read a file.
 bool inlineAudioCommand(std::string_view command) {
     command = command.substr(0, command.find('@'));
     return command == "render" || command == "render.mix" || command == "render.stems" ||
@@ -472,7 +471,7 @@ json::Value Server::toolReply(const json::Value& id, const json::Value& args) {
     text["type"] = "text";
     json::Value audio = json::Value::array();
     if (result) {
-        // Audio content (ADR-0105) from the files the result names; the
+        // Audio content from the files the result names; the
         // text and structured copies carry the descriptors, not the audio.
         if (result->isObject() &&
             inlineAudioCommand(commandOf(toolName, arguments ? *arguments : json::Value())))

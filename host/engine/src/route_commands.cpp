@@ -212,7 +212,7 @@ class RouteBuilder {
         return {};
     }
 
-    // A plug-in's sidechain input (ADR-0018).
+    // A plug-in's sidechain input (ADR-0020).
     Status setKey(const std::string& text) {
         if (route_.midi)
             return Error("route.endpoint", "a plug-in key is an audio-only destination", "/fx",
@@ -273,7 +273,7 @@ class RouteBuilder {
     }
 
     // A rack's Out into a buss or master, after its decode, at the route's level and
-    // mute (ADR-0075).
+    // mute (ADR-0062).
     Status rackSend(model::SignalPaths& paths, std::optional<Id> self) {
         const Id source = *route_.from.module;
         if (self)
@@ -433,7 +433,7 @@ void addRouteAdd(cmd::Registry& registry) {
         "instead of to. Missing outputs warn while audio keeps playing. A rack's Out module "
         "(from: mo_N) sends audio to a buss or master: a rack send, added after the "
         "destination's console decode, never encoded, with level and mute only; it "
-        "follows the mute and solo of the rack's home channel (ADR-0075).";
+        "follows the mute and solo of the rack's home channel.";
     c.tags = {"route", "mix"};
     c.args = routeArgsSchema<RouteAddArgs>("route_add_args");
     c.result = idResultSchema();

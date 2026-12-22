@@ -84,7 +84,7 @@ class SessionText {
         out_ += "\n";
     }
 
-    // Console summing (ADR-0106), when it is not Console 9 both ways.
+    // Console summing (ADR-0019), when it is not Console 9 both ways.
     void console() {
         const auto encode = s_.project->consoleEncode, decode = s_.project->consoleDecode;
         if (encode == model::ConsoleAlgorithm::Console9 &&

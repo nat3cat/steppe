@@ -23,7 +23,7 @@ void registerModuleLearnCommands(cmd::Registry& registry);
 // a rack that another channel hears (its Out as the channel's input, else a
 // Note Out's MIDI). That rack moves home to the first such channel, keeping
 // the name it showed. Returns a warning per rack, naming its rack sends
-// (ADR-0075): removed with it, or now following the new home.
+// (ADR-0062): removed with it, or now following the new home.
 std::vector<schema::Warning> removeRacksOn(model::EditTxn& t, const model::Session& s, Id track) {
     std::vector<schema::Warning> warnings;
     for (const auto& r : s.racks) {
@@ -110,7 +110,7 @@ json::Value outsOf(const model::Session& s, Id rack,
         json::Value feeds = json::Value::array(), sends = json::Value::array();
         for (const auto& r : s.routes)
             if (r.value->from.module == e.id && r.value->to.track) {
-                if (model::rackSendHome(s, *r.value)) {  // ADR-0075
+                if (model::rackSendHome(s, *r.value)) {  // ADR-0062
                     auto send = json::Value::object(
                         {{"route", r.id.str()}, {"to", r.value->to.track->str()}});
                     sends.push_back(std::move(send));
@@ -238,7 +238,7 @@ void addRackSet(cmd::Registry& registry) {
         "name \"\" shows the home channel's name. track moves its home (its Out modules "
         "keep feeding the channels they feed; Notes modules without a source follow the "
         "new home's MIDI; its rack sends to busses and masters follow the new home's mute "
-        "and solo, ADR-0075). A frozen home's rack cannot move (track.frozen).";
+        "and solo). A frozen home's rack cannot move (track.frozen).";
     c.args = schema::object<RackSet>("rack_set_args")
                  .field("rack", &RackSet::rack, idOf("rk", "Rack"))
                  .field("name", &RackSet::name)
@@ -277,7 +277,7 @@ void addRackList(cmd::Registry& registry) {
         "Use rack.get for a compact graph or to trace a signal path. rack.add creates a rack.";
     c.description =
         "Each Out lists the channels it is the input of (channels) and, when it has any, "
-        "its rack sends to busses and masters (sends: {route, to}, ADR-0075).";
+        "its rack sends to busses and masters (sends: {route, to}).";
     c.examples = {{"One rack", j("{}"),
                    j(R"({"racks": [{"rack": "rk_1", "name": "Bass", "track": "tr_1",
                          "modules": 3, "cables": 1, "outs": [{"module": "mo_1",

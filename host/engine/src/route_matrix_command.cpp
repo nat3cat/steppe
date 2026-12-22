@@ -109,7 +109,7 @@ class RouteMatrix {
     }
 
     // The auxiliary channels that multi-out plug-ins write, by their ports' names
-    // (ADR-0021); the first plug-in to name one wins.
+    // (ADR-0020); the first plug-in to name one wins.
     json::Value channelNames(const model::Track& t) const {
         json::Value names = json::Value::object();
         for (Id fx : t.chain) {
@@ -224,7 +224,7 @@ class RouteMatrix {
         const auto ports = app_.midiPortsState(true);
         for (const auto& port : ports.asArray()) {
             const std::string& name = port.find("name")->asString();
-            // Whether it sends clock now (ADR-0073).
+            // Whether it sends clock now (ADR-0070).
             bool clock = false;
             if (const auto* sent = port.find("sends"))
                 for (const auto& kind : sent->asArray()) clock |= kind.asString() == "clock";
@@ -337,14 +337,14 @@ void registerRouteMatrixCommand(cmd::Registry& registry) {
         "track), each track's keys and In modules after it. Each channel's rack Out "
         "modules follow it among sources (type rack_out, named \"<rack> \u00bb <Out>\", "
         "with rack and home track): they send only to busses and masters (their rule), "
-        "added after the decode, never encoded (ADR-0075). A pair is blocked when the "
+        "added after the decode, never encoded. A pair is blocked when the "
         "source's rule applies (masters feed only keys), the destination's rule applies "
         "(channels take only hardware audio), it is the same track, or it is listed in "
         "cycles (the destination already feeds the source; for an In module, its rack's Outs "
         "reach the source; path names its ids, names the same by name). sends: existing routes "
         "per pair (to: a track, an fx or an In "
         "module). Otherwise route.add accepts the pair (an In module: route.add {from, to: "
-        "mo_N}). A source's channels past 2 are auxiliary (ADR-0020); "
+        "mo_N}). A source's channels past 2 are auxiliary; "
         "channel_names names those a multi-out plug-in writes ({\"3\": \"Kick\"}), and "
         "route.add {channels: {from: [3, 4], to: [1, 2]}} sends that pair.";
     c.tags = {"route"};

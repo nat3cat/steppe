@@ -104,7 +104,7 @@ Result<model::FxChain> chainOf(const model::Session& s, const FxAddArgs& a) {
     return model::FxChain{*take, false};
 }
 
-// The output pins of a multi-out instrument (ADR-0021): its main pair on 1/2, each auxiliary
+// The output pins of a multi-out instrument (ADR-0020): its main pair on 1/2, each auxiliary
 // output on a new channel after the track's own as far as the track can grow, 0 past that. Empty
 // when it has no auxiliary output or none fits.
 std::vector<int> auxiliaryPins(EngineApp& app, const model::FxInstance& fx, int channels) {
@@ -220,7 +220,7 @@ void addFxRemove(cmd::Registry& registry) {
 }
 
 // Pins name channels the track has. `out` may go on past its pair with a channel for each
-// auxiliary output (ADR-0021), 0 leaving one unconnected.
+// auxiliary output (ADR-0020), 0 leaving one unconnected.
 Status checkPins(const model::PinMap& pins, int channels) {
     const auto check = [&](const std::vector<int>& list, const std::string& name,
                            std::size_t most) -> Status {

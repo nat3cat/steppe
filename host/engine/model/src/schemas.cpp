@@ -437,13 +437,13 @@ const Schema<Project>& schemaOf<Project>() {
         dflt(b, d.timebase);
         b.field("media_dir", &Project::mediaDir, str());
         dflt(b, d.mediaDir);
-        b.field("console_encode", &Project::consoleEncode,
-                consoleAlgorithmSchema().doc(
-                    "Every strip's console encode (ADR-0106); none is linear summing"));
+        b.field(
+            "console_encode", &Project::consoleEncode,
+            consoleAlgorithmSchema().doc("Every strip's console encode; none is linear summing"));
         dflt(b, d.consoleEncode);
         b.field("console_decode", &Project::consoleDecode,
                 consoleAlgorithmSchema().doc(
-                    "Every buss's and master's console decode (ADR-0106); none is linear"));
+                    "Every buss's and master's console decode; none is linear"));
         dflt(b, d.consoleDecode);
         b.field("pan_law", &Project::panLaw, panLawSchema());
         dflt(b, d.panLaw);
