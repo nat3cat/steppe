@@ -5,12 +5,10 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
-#include <iterator>
 #include <tuple>
 #include <utility>
 
 #include "supple/views/envelope_lane.h"
-#include "supple/views/session_changes.h"
 
 namespace supple::views {
 namespace {
@@ -36,13 +34,14 @@ std::vector<model::Id> stripOrder(const model::Session& session, bool visibleOnl
 }
 
 std::set<model::Id> masterLanes(const model::Session& session) {
-    std::set<model::Id> out;
-    for (model::Id m : session.project->masters)
-        if (const model::Track* t = session.tracks.find(m); t && t->record.armed) out.insert(m);
+    std::set<model::Id> masters, out;
+    for (const auto& e : session.tracks)
+        if (e.value->type == model::StripType::Master) {
+            masters.insert(e.id);
+            if (e.value->record.armed) out.insert(e.id);
+        }
     for (const auto& e : session.items)
-        if (const model::Track* t = session.tracks.find(e.value->track);
-            t && t->type == model::StripType::Master)
-            out.insert(e.value->track);
+        if (masters.contains(e.value->track)) out.insert(e.value->track);
     return out;
 }
 
@@ -100,138 +99,89 @@ std::vector<TrackMove> reorderMoves(const model::Session& session, model::Id tra
     return moves;
 }
 
-bool TrackLayout::show(const model::Session& session, const std::vector<model::Change>* changes,
-                       std::uint64_t generation) {
+bool TrackLayout::show(const model::Session& session, std::uint64_t generation) {
     const bool replaced = generation != generation_;
     if (!replaced && session.version == indexed_) return false;
-    if (replaced) changes = nullptr;
-    generation_ = generation;
-    bool geometry = replaced || indexed_ == ~std::uint64_t{0} ||
-                    session.project->masters != session_.project->masters ||
-                    !session.groups.sameStorage(session_.groups);
-    for (auto id : changedObjects(session_.tracks, session.tracks, changes)) {
-        const auto* before = session_.tracks.find(id);
-        const auto* after = session.tracks.find(id);
-        geometry |= !before || !after || before->type != after->type ||
-                    before->parent != after->parent || before->children != after->children ||
-                    before->hiddenTcp != after->hiddenTcp ||
-                    before->folderCompact != after->folderCompact ||
-                    before->chain != after->chain || before->inputChain != after->inputChain ||
-                    (after->type == model::StripType::Master &&
-                     before->record.armed != after->record.armed);
-    }
-    // A master's lane comes and goes with its items (ADR-0057).
-    const auto changedItems = changedObjects(session_.items, session.items, changes);
-    if (!geometry) {
-        auto onMaster = [](const model::Session& in, const model::Item* it) {
-            const model::Track* t = it ? in.tracks.find(it->track) : nullptr;
-            return t && t->type == model::StripType::Master;
-        };
-        for (auto id : changedItems)
-            if (onMaster(session_, session_.items.find(id)) ||
-                onMaster(session, session.items.find(id))) {
-                geometry |= masterLanes(session) != masterLanes_;
-                break;
-            }
-    }
-    for (auto id : changedObjects(session_.envelopes, session.envelopes, changes)) {
-        const auto* before = session_.envelopes.find(id);
-        const auto* after = session.envelopes.find(id);
-        auto lane = [](const model::Envelope* env) {
-            return env && env->visible &&
-                   (env->target.object.kind == model::Kind::Track ||
-                    env->target.object.kind == model::Kind::Group ||
-                    env->target.object.kind == model::Kind::Fx ||
-                    env->target.object.kind == model::Kind::Route ||
-                    env->target.object.kind == model::Kind::Module);
-        };
-        geometry |= (lane(after) && scaleOf(*after).has_value()) != scaledEnvs_.contains(id);
-        // A modulated target's lane holds its envelope, hidden or not.
-        if (!before != !after) {
-            const model::EnvTarget& target = (after ? after : before)->target;
-            geometry |= modLanes_.contains({target.object, target.param});
-        }
-        geometry |=
-            lane(before) != lane(after) || (lane(before) && lane(after) &&
-                                            (before->target.object != after->target.object ||
-                                             before->target.param != after->target.param));
-    }
-    // A modulated target's lane comes and goes with its routes' `lane`.
-    if (!session.modulations.sameStorage(session_.modulations)) {
-        std::set<std::pair<model::Id, std::string>> wanted;
-        for (const auto& m : session.modulations)
-            if (m.value->lane) wanted.emplace(m.value->target.object, m.value->target.param);
-        geometry |= wanted != modLanes_;
-    }
-    // Changing the plug-in can change whether its parameter lanes have scales.
-    for (auto id : changedObjects(session_.fx, session.fx, changes)) {
-        const auto* before = session_.fx.find(id);
-        const auto* after = session.fx.find(id);
-        geometry |= !before || !after || before->plugin.id != after->plugin.id ||
-                    before->plugin.format != after->plugin.format ||
-                    before->plugin.version != after->plugin.version;
-    }
-    // A send that leaves another strip now takes its lanes there.
-    for (auto id : changedObjects(session_.routes, session.routes, changes)) {
-        const auto* before = session_.routes.find(id);
-        const auto* after = session.routes.find(id);
-        geometry |= !before || !after || before->from.track != after->from.track;
-    }
-    // An item with take FX that moved to another track, came or went takes
-    // their lanes with it.
-    auto chained = [](const model::Session& in, const model::Item* item) {
-        if (!item) return false;
-        for (model::Id take : item->takes)
-            if (const model::Take* tk = in.takes.find(take); tk && !tk->chain.empty()) return true;
-        return false;
+    // Everything planRows and the row heights read.
+    auto same = [&](const auto&... collections) {
+        return ((session.*collections).sameStorage(session_.*collections) && ...);
     };
-    for (auto id : changedItems) {
-        const auto* before = session_.items.find(id);
-        const auto* after = session.items.find(id);
-        if (before && after && before->track == after->track && before->takes == after->takes)
-            continue;
-        geometry |= chained(session_, before) || chained(session, after);
-    }
-    // An expanded item that changed may hold another number of takes now.
-    bool heights = false;
-    if (!expanded_.empty())
-        for (auto id : changedItems) heights |= expanded_.contains(id);
+    const bool planned =
+        !replaced && indexed_ != kNever && session.project->masters == session_.project->masters &&
+        same(&model::Session::tracks, &model::Session::groups, &model::Session::items,
+             &model::Session::takes, &model::Session::envelopes, &model::Session::modulations,
+             &model::Session::fx, &model::Session::routes, &model::Session::racks,
+             &model::Session::modules);
     if (!session_.items.sameStorage(session.items) || !session_.clips.sameStorage(session.clips))
         takeOwners_.reset();
-    session_ = session;
+    if (!session_.items.sameStorage(session.items) || !session_.takes.sameStorage(session.takes))
+        takeFx_.reset();
+    generation_ = generation;
     indexed_ = session.version;
-    if (!geometry) {
-        if (!heights) return false;
-        pruneExpanded();
-        rebuildGeometry();
-        return true;
+    session_ = session;
+    if (planned) return false;
+
+    bool changed = replaced;
+    if (auto rows = planRows(); replaced || rows != rows_) {
+        changed = true;
+        rows_ = std::move(rows);
+        trackRows_.clear();
+        envRows_.clear();
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            if (!rows_[i].lane()) trackRows_[rows_[i].track] = i;
+            if (rows_[i].env) envRows_[*rows_[i].env] = i;
+        }
     }
+    // Drop overrides for tracks that are gone (they would never be read again).
+    std::erase_if(heights_,
+                  [&](const auto& entry) { return !session_.tracks.contains(entry.first); });
+    pruneExpanded();
+    if (!placeRows() && !changed) return false;
     ++rebuilds_;
-    rows_.clear();
-    trackRows_.clear();
-    envRows_.clear();
-    scaledEnvs_.clear();
-    std::map<model::Id, model::Id> owners;
-    for (const auto& track : session_.tracks) {
-        for (auto fx : track.value->chain) owners[fx] = track.id;
-        for (auto fx : track.value->inputChain) owners[fx] = track.id;
-    }
-    // A send's lanes are under the strip it leaves (hardware inputs have none).
-    for (const auto& route : session_.routes)
-        if (route.value->from.track) owners[route.id] = *route.value->from.track;
-    // A rack module's knobs automate on its rack's home channel (ADR-0062).
-    for (const auto& m : session_.modules)
-        if (const model::Rack* rk = session_.racks.find(m.value->rack)) owners[m.id] = rk->track;
-    // An item's take FX automate on the item's track, in timeline position
-    // (session-model). A clip's take FX are in clip time: no lane here.
-    takeFx_.clear();
-    for (const auto& item : session_.items)
-        for (model::Id take : item.value->takes)
-            if (const model::Take* tk = session_.takes.find(take))
-                for (auto fx : tk->chain) {
-                    owners[fx] = item.value->track;
-                    takeFx_[fx] = {item.id, take};
-                }
+    if (onChanged) onChanged();
+    return true;
+}
+
+std::vector<TrackRow> TrackLayout::planRows() const {
+    // The strip that holds each effect, made for the first effect asked about.
+    std::optional<std::map<model::Id, model::Id>> chains;
+    auto stripOf = [&](model::Id fx) -> std::optional<model::Id> {
+        if (!chains) {
+            chains.emplace();
+            for (const auto& track : session_.tracks)
+                for (const auto* chain : {&track.value->chain, &track.value->inputChain})
+                    for (model::Id effect : *chain) chains->insert({effect, track.id});
+        }
+        const auto found = chains->find(fx);
+        return found == chains->end() ? std::nullopt : std::optional(found->second);
+    };
+    // The strip or group whose row a target's lane goes under.
+    auto ownerOf = [&](model::Id object) -> std::optional<model::Id> {
+        switch (object.kind) {
+            case model::Kind::Track:
+            case model::Kind::Group:
+                return object;
+            case model::Kind::Fx: {
+                if (const auto strip = stripOf(object)) return strip;
+                // An item's take FX automate on the item's track, in timeline
+                // position. A clip's take FX are in clip time: no lane here.
+                const auto owner = takeFxOwner(object);
+                const model::Item* item = owner ? session_.items.find(owner->first) : nullptr;
+                return item ? std::optional(item->track) : std::nullopt;
+            }
+            case model::Kind::Route: {  // the strip it leaves; hardware inputs have none
+                const model::Route* route = session_.routes.find(object);
+                return route ? route->from.track : std::nullopt;
+            }
+            case model::Kind::Module: {  // its rack's home channel (ADR-0062)
+                const model::RackModule* m = session_.modules.find(object);
+                const model::Rack* rack = m ? session_.racks.find(m->rack) : nullptr;
+                return rack ? std::optional(rack->track) : std::nullopt;
+            }
+            default:
+                return std::nullopt;
+        }
+    };
     // A lane per target: a visible envelope's, or a modulated parameter's
     // whose routes ask for one (ADR-0096 `lane`), with its envelope if any.
     // Envelopes' lanes come first in their order, then modulated ones'.
@@ -245,109 +195,78 @@ bool TrackLayout::show(const model::Session& session, const std::vector<model::C
         bool operator<(const Lane& o) const { return key() < o.key(); }
     };
     std::map<model::Id, std::vector<Lane>> lanes;
-    std::set<std::pair<model::Id, std::string>> laned;  // targets with a lane
-    modLanes_.clear();
-    for (const auto& m : session_.modulations)
-        if (m.value->lane) modLanes_.emplace(m.value->target.object, m.value->target.param);
-    auto ownerOf = [&](model::Id object) -> std::optional<model::Id> {
-        if (object.kind == model::Kind::Fx || object.kind == model::Kind::Route ||
-            object.kind == model::Kind::Module) {
-            const auto found = owners.find(object);
-            if (found == owners.end()) return std::nullopt;
-            object = found->second;
-        }
-        if (object.kind == model::Kind::Track || object.kind == model::Kind::Group) return object;
-        return std::nullopt;
-    };
+    std::set<std::pair<model::Id, std::string>> laned, modulated;
     for (const auto& envelope : session_.envelopes) {
-        if (!envelope.value->visible || !scaleOf(*envelope.value)) continue;
-        if (envelope.value->target.object.kind == model::Kind::Track ||
-            envelope.value->target.object.kind == model::Kind::Group ||
-            envelope.value->target.object.kind == model::Kind::Fx ||
-            envelope.value->target.object.kind == model::Kind::Route ||
-            envelope.value->target.object.kind == model::Kind::Module)
-            scaledEnvs_.insert(envelope.id);
+        if (!envelope.value->visible) continue;
         const model::EnvTarget& target = envelope.value->target;
-        if (const auto owner = ownerOf(target.object)) {
-            lanes[*owner].push_back({envOrder(*envelope.value), envelope.id, target});
-            laned.emplace(target.object, target.param);
-        }
+        const auto owner = ownerOf(target.object);
+        if (!owner || !scaleOf(*envelope.value)) continue;
+        lanes[*owner].push_back({envOrder(*envelope.value), envelope.id, target});
+        laned.emplace(target.object, target.param);
     }
-    for (const auto& [object, param] : modLanes_) {
+    for (const auto& m : session_.modulations)
+        if (m.value->lane) modulated.emplace(m.value->target.object, m.value->target.param);
+    for (const auto& [object, param] : modulated) {
         if (laned.contains({object, param})) continue;
-        const model::EnvTarget target{object, param};
+        model::Envelope probe;
+        probe.target = {object, param};
         const auto owner = ownerOf(object);
-        if (!owner || !scaleOf(target)) continue;
+        if (!owner || !scaleOf(probe)) continue;
         // A hidden envelope on the target still gives its lane the curve.
         std::optional<model::Id> env;
         for (const auto& e : session_.envelopes)
-            if (e.value->target == target) env = e.id;
-        model::Envelope probe;
-        probe.target = target;
-        lanes[*owner].push_back({envOrder(probe), env, target});
-        laned.emplace(object, param);
+            if (e.value->target == probe.target) env = e.id;
+        lanes[*owner].push_back({envOrder(probe), env, probe.target});
     }
     for (auto& [track, entries] : lanes) std::sort(entries.begin(), entries.end());
-    masterLanes_ = masterLanes(session_);
+
+    std::vector<TrackRow> rows;
+    auto addLanes = [&](model::Id id, model::StripType type, int depth) {
+        if (const auto found = lanes.find(id); found != lanes.end())
+            for (const Lane& lane : found->second)
+                rows.push_back({id, type, depth, lane.target, lane.env});
+    };
+    const std::set<model::Id> shownMasters = masterLanes(session_);
     std::size_t number = 0;
     std::function<void(model::Id, int)> visit = [&](model::Id id, int depth) {
         const model::Track* t = session_.tracks.find(id);
         if (!t) return;
         const bool master = t->type == model::StripType::Master;
         // A master has a row only as its lane: armed or holding items (ADR-0057).
-        const bool row = (!master || masterLanes_.contains(id)) && !t->hiddenTcp;
-        if (row) {
-            trackRows_[id] = rows_.size();
-            rows_.push_back(
-                {id, t->type, depth, std::nullopt, std::nullopt, master ? 0 : ++number});
-        }
+        const bool row = (!master || shownMasters.contains(id)) && !t->hiddenTcp;
+        if (row)
+            rows.push_back({id, t->type, depth, std::nullopt, std::nullopt, master ? 0 : ++number});
         // Master strip rows are otherwise hidden, but their visible automation
         // lanes precede the master's children, including the global playrate lane.
-        if (row || master)
-            if (const auto found = lanes.find(id); found != lanes.end())
-                for (const auto& lane : found->second) {
-                    if (lane.env) envRows_[*lane.env] = rows_.size();
-                    rows_.push_back({id, t->type, depth, lane.target, lane.env});
-                }
+        if (row || master) addLanes(id, t->type, depth);
         if (t->folderCompact == 2) return;  // a collapsed folder hides its children
         // A master's children stay at its depth, lane or not.
         for (model::Id c : t->children) visit(c, row && !master ? depth + 1 : depth);
     };
     for (const auto& g : session_.groups)
-        if (g.value->vca)
-            for (const auto& lane : lanes[g.id]) {
-                if (lane.env) envRows_[*lane.env] = rows_.size();
-                rows_.push_back({g.id, model::StripType::Buss, 0, lane.target, lane.env});
-            }
+        if (g.value->vca) addLanes(g.id, model::StripType::Buss, 0);
     for (model::Id master : session_.project->masters) visit(master, 0);
-    // Drop overrides for tracks that are gone (they would never be read again).
-    for (auto it = heights_.begin(); it != heights_.end();)
-        it = session_.tracks.contains(it->first) ? std::next(it) : heights_.erase(it);
-    pruneExpanded();
-    rebuildGeometry();
-    return true;
+    return rows;
 }
 
 void TrackLayout::setTakesExpanded(model::Id item, bool on) {
     const model::Item* it = session_.items.find(item);
     if (on && (!it || it->takes.size() < 2)) return;
     if (on ? !expanded_.insert(item).second : expanded_.erase(item) == 0) return;
-    rebuildGeometry();
+    heightsChanged();
 }
 
 void TrackLayout::clearTakesExpanded() {
     if (expanded_.empty()) return;
     expanded_.clear();
-    rebuildGeometry();
+    heightsChanged();
 }
 
-bool TrackLayout::pruneExpanded() {
-    const auto before = expanded_.size();
+void TrackLayout::pruneExpanded() {
     std::erase_if(expanded_, [&](model::Id id) {
         const model::Item* it = session_.items.find(id);
         return !it || it->takes.size() < 2;
     });
-    return expanded_.size() != before;
 }
 
 std::optional<std::size_t> TrackLayout::indexOf(model::Id track) const {
@@ -356,9 +275,15 @@ std::optional<std::size_t> TrackLayout::indexOf(model::Id track) const {
 }
 
 std::optional<std::pair<model::Id, model::Id>> TrackLayout::takeFxOwner(model::Id fx) const {
-    const auto found = takeFx_.find(fx);
-    if (found == takeFx_.end()) return std::nullopt;
-    return found->second;
+    if (!takeFx_) {
+        takeFx_.emplace();
+        for (const auto& item : session_.items)
+            for (model::Id take : item.value->takes)
+                if (const model::Take* tk = session_.takes.find(take))
+                    for (model::Id effect : tk->chain) takeFx_->insert({effect, {item.id, take}});
+    }
+    const auto found = takeFx_->find(fx);
+    return found == takeFx_->end() ? std::nullopt : std::optional(found->second);
 }
 
 const model::Item* TrackLayout::activeItem(model::Id take) const {
@@ -400,7 +325,7 @@ void TrackLayout::setGlobalHeight(float h) {
     const float clamped = clampHeight(h);
     if (clamped == globalHeight_) return;
     globalHeight_ = clamped;
-    rebuildGeometry();
+    heightsChanged();
 }
 
 void TrackLayout::adjustAllTrackHeights(float delta) {
@@ -423,7 +348,7 @@ void TrackLayout::adjustAllTrackHeights(float delta) {
     if (global == globalHeight_ && heights == heights_) return;
     globalHeight_ = global;
     heights_ = std::move(heights);
-    rebuildGeometry();
+    heightsChanged();
 }
 
 void TrackLayout::setTrackHeight(model::Id track, float h) {
@@ -431,12 +356,12 @@ void TrackLayout::setTrackHeight(model::Id track, float h) {
         heights_.erase(track);
     else
         heights_[track] = clampHeight(h);
-    rebuildGeometry();
+    heightsChanged();
 }
 
 void TrackLayout::clearTrackHeights() {
     heights_.clear();
-    rebuildGeometry();
+    heightsChanged();
 }
 
 float TrackLayout::baseHeight(model::Id track) const {
@@ -454,11 +379,15 @@ std::map<model::Id, std::size_t> TrackLayout::expandedTakeCounts() const {
     return counts;
 }
 
-void TrackLayout::rebuildGeometry() {
-    rowHeights_.clear();
-    yOffsets_.clear();
-    rowHeights_.reserve(rows_.size());
-    yOffsets_.reserve(rows_.size());
+void TrackLayout::heightsChanged() {
+    placeRows();
+    if (onChanged) onChanged();
+}
+
+bool TrackLayout::placeRows() {
+    std::vector<float> heights, offsets;
+    heights.reserve(rows_.size());
+    offsets.reserve(rows_.size());
     // Rows holding an expanded item: a lane per take, each as tall as the row.
     const auto spread = expandedTakeCounts();
     float y = 0;
@@ -467,12 +396,15 @@ void TrackLayout::rebuildGeometry() {
         if (!r.lane())
             if (const auto found = spread.find(r.track); found != spread.end())
                 h = std::max(h, kTakeBar + static_cast<float>(found->second) * h);
-        yOffsets_.push_back(y);
-        rowHeights_.push_back(h);
+        offsets.push_back(y);
+        heights.push_back(h);
         y += h;
     }
+    const bool changed = heights != rowHeights_;
+    rowHeights_ = std::move(heights);
+    yOffsets_ = std::move(offsets);
     contentHeight_ = y;
-    if (onChanged) onChanged();
+    return changed;
 }
 
 std::size_t countTracks(const model::Session& session) {

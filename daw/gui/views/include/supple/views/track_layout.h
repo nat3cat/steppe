@@ -36,6 +36,7 @@ struct TrackRow {
     std::optional<model::Id> env;            // the target's envelope, when it has one
     std::size_t number = 0;  // one-based visible channel/buss order, zero for masters and lanes
     bool lane() const { return target.has_value(); }
+    bool operator==(const TrackRow&) const = default;
 };
 
 // The masters that have an arrange row (ADR-0057): their lane, for a master
@@ -96,13 +97,13 @@ class TrackLayout {
     static constexpr float kMinHeight = TcpRowGeometry::kMinHeight;
     static constexpr float kMaxHeight = 400;
 
-    // Updates the snapshot; returns true only when row geometry changed. A track
-    // whose ancestor is a collapsed folder (Track::folderCompact == 2) is
-    // hidden; a "small" folder (== 1) gets half the global height.
-    bool show(const model::Session& session, const std::vector<model::Change>* changes = nullptr,
-              std::uint64_t generation = 0);
+    // Updates the snapshot; returns true only when a row or its height
+    // changed, and always for another generation (a project of its own). A
+    // track whose ancestor is a collapsed folder (Track::folderCompact == 2)
+    // is hidden; a "small" folder (== 1) gets half the global height.
+    bool show(const model::Session& session, std::uint64_t generation = 0);
 
-    std::uint64_t rebuilds() const { return rebuilds_; }
+    std::uint64_t rebuilds() const { return rebuilds_; }  // how often show() returned true
     const model::Session& session() const { return session_; }
     const std::vector<TrackRow>& rows() const { return rows_; }
     std::size_t rowCount() const { return rows_.size(); }
@@ -164,23 +165,23 @@ class TrackLayout {
   private:
     float baseHeight(model::Id track) const;
     std::map<model::Id, std::size_t> expandedTakeCounts() const;
-    void rebuildGeometry();
+    std::vector<TrackRow> planRows() const;  // the rows session_ asks for
+    bool placeRows();                        // heights and offsets; true when a height changed
+    void heightsChanged();
+    void pruneExpanded();
 
+    static constexpr std::uint64_t kNever = ~std::uint64_t{0};
     std::uint64_t rebuilds_ = 0;
     model::Session session_;
-    std::uint64_t generation_ = ~std::uint64_t{0};
-    std::uint64_t indexed_ = ~std::uint64_t{0};
+    std::uint64_t generation_ = kNever;
+    std::uint64_t indexed_ = kNever;
     std::vector<TrackRow> rows_;
     std::map<model::Id, std::size_t> trackRows_, envRows_;
-    std::map<model::Id, std::pair<model::Id, model::Id>> takeFx_;  // fx: item, take
+    // Made when first asked for, and dropped when the items or takes change.
+    mutable std::optional<std::map<model::Id, std::pair<model::Id, model::Id>>> takeFx_;
     mutable std::optional<model::TakeOwners> takeOwners_;
-    std::set<model::Id> scaledEnvs_;
-    // The targets a modulation route asks a lane for (compared on a change).
-    std::set<std::pair<model::Id, std::string>> modLanes_;
     std::map<model::Id, float> heights_;
     std::set<model::Id> expanded_;
-    std::set<model::Id> masterLanes_;  // the masters with a row (ADR-0057)
-    bool pruneExpanded();              // true when one went
     float globalHeight_ = kDefaultHeight;
     std::vector<float> rowHeights_;
     std::vector<float> yOffsets_;

@@ -1673,7 +1673,7 @@ void ArrangeView::show(const model::Session& session, const std::vector<model::C
         landing_.clear();
     }
     generation_ = generation;
-    const bool rebuilt = layout_.show(session, changes, generation);
+    const bool rebuilt = layout_.show(session, generation);
     syncChordRow();
     syncLauncher();
     if (!landing_.empty()) {
@@ -1708,7 +1708,12 @@ void ArrangeView::show(const model::Session& session, const std::vector<model::C
         const auto* old = before.tracks.find(id);
         const auto* now = session.tracks.find(id);
         if (old && now && old->timebase != now->timebase) timebaseTracks.insert(id);
-        if (old && now && old->laneMute != now->laneMute) laneTracks.insert(id);  // ADR-0057
+        // What the items of the row wear: their track's colour, its frozen
+        // mark and a master's lane mute.
+        if (old && now &&
+            (old->laneMute != now->laneMute || old->color != now->color ||
+             old->freeze.has_value() != now->freeze.has_value()))
+            laneTracks.insert(id);
     }
     // FX patch/parameter edits do not affect the TCP's chain badge.
     for (auto id : changedObjects(before.fx, session.fx, changes)) {
@@ -1727,21 +1732,28 @@ void ArrangeView::show(const model::Session& session, const std::vector<model::C
                 if (auto track = model::trackOfFx(*at, m->target.object)) tracks.insert(*track);
                 if (m->target.object.kind == model::Kind::Track) tracks.insert(m->target.object);
             }
+    // A group's colour and state are tabs on its members' rows.
+    const auto groups = changedObjects(before.groups, session.groups, changes);
+    for (auto id : groups)
+        for (const model::Session* at : {&before, &session})
+            if (const model::TrackGroup* g = at->groups.find(id))
+                tracks.insert(g->members.begin(), g->members.end());
     tcp_->updateSession(session, tracks, envelopes, routes, !modulations.empty());
     for (auto id : changedObjects(before.autoItems, session.autoItems, changes)) {
         if (const auto* old = before.autoItems.find(id)) dirtyEnvelopes.insert(old->envelope);
         if (const auto* now = session.autoItems.find(id)) dirtyEnvelopes.insert(now->envelope);
     }
-    // A lane with no points draws its control's own value.
+    // A lane with no points draws its control's own value, and every lane its
+    // track's colour.
     std::set<model::Id> controls = tracks;
     controls.insert(routes.begin(), routes.end());
-    controls.merge(changedObjects(before.groups, session.groups, changes));
+    controls.insert(groups.begin(), groups.end());
     controls.merge(changedObjects(before.fx, session.fx, changes));
     if (before.project->playrate.rate != session.project->playrate.rate)
         controls.insert(model::kMaster);
     for (std::size_t i = 0; i < layout_.rowCount(); ++i) {
-        const auto& target = layout_.rows()[i].target;
-        if (target && controls.contains(target->object))
+        const TrackRow& row = layout_.rows()[i];
+        if (row.lane() && (controls.contains(row.target->object) || laneTracks.contains(row.track)))
             lanes_->invalidate(lanes_->rowRect(i).intersect(lanes_->bounds()));
     }
     for (auto id : dirtyEnvelopes) {

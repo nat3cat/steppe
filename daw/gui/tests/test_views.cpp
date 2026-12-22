@@ -685,7 +685,7 @@ TEST_CASE("track heights clamp to a complete TCP top line and resize all rows ad
     item.track = tracks[2];
     item.takes = {model::Id{model::Kind::Take, 1}, model::Id{model::Kind::Take, 2}};
     const auto id = txn.create(item);
-    layout.show(txn.preview(), nullptr, 1);
+    layout.show(txn.preview(), 1);
     layout.setTrackHeight(tracks[2], 72);
     layout.setTakesExpanded(id, true);
     const float expanded = layout.heightOf(*layout.indexOf(tracks[2]));
@@ -2663,6 +2663,28 @@ TEST_CASE("unrelated FX edits in 200 tracks and 2000 items have bounded invalida
         txn.modify<model::Track>(tracks[0], [](auto& track) { track.mute = true; });
         apply(txn, false, false, true);
     }
+    {  // the items wear their track's colour
+        model::EditTxn txn(current, version++);
+        txn.modify<model::Track>(tracks[0], [](auto& track) { track.color = "violet"; });
+        apply(txn, false, false, true);
+    }
+    model::Id group;
+    {  // a group is a tab on its members' rows
+        model::EditTxn txn(current, version++);
+        model::TrackGroup made;
+        made.members = {tracks[0], tracks[2]};
+        made.color = "green";
+        group = txn.create(made);
+        apply(txn, false, false, true);
+    }
+    {
+        model::EditTxn txn(current, version++);
+        txn.modify<model::TrackGroup>(group, [&](auto& g) {
+            g.members = {tracks[2], tracks[1]};
+            g.color = "violet";
+        });
+        apply(txn, false, false, true);
+    }
     {
         model::EditTxn txn(current, version++);
         txn.modify<model::Item>(items.back(), [](auto& item) { item.mute = true; });
@@ -2890,8 +2912,8 @@ TEST_CASE("audit3: arrange and layout ignore version deltas across generations")
     view->show(after, &emptyDelta, 2);
     CHECK(view->trackLayout().rebuilds() == rebuilds + 1);
     CHECK(view->session().tracks.find(track)->name == "replacement");
-    CHECK_FALSE(view->trackLayout().show(after, nullptr, 2));
-    CHECK(view->trackLayout().show(after, &emptyDelta, 3));
+    CHECK_FALSE(view->trackLayout().show(after, 2));
+    CHECK(view->trackLayout().show(after, 3));
 }
 
 TEST_CASE("a plug-in parameter's lane is titled with its effect and the parameter's name") {
@@ -2984,7 +3006,7 @@ TEST_CASE("a master's lane: armed or holding items, above its automation lanes (
     arm.modify<model::Track>(model::kMaster, [](auto& m) { m.record.armed = true; });
     auto armed = arm.commit().value();
     const auto armChanges = arm.changes();
-    REQUIRE(layout.show(armed, &armChanges));
+    REQUIRE(layout.show(armed));
     CHECK(layout.indexOf(model::kMaster) == 0);
     checkNumbers();
     CHECK(layout.indexOfEnv(masterEnv) == 1);
@@ -3003,7 +3025,7 @@ TEST_CASE("a master's lane: armed or holding items, above its automation lanes (
     const auto it = print.create(item);
     auto printed = print.commit().value();
     const auto printChanges = print.changes();
-    layout.show(printed, &printChanges);
+    layout.show(printed);
     CHECK(layout.indexOf(model::kMaster) == 0);
     checkNumbers();
     model::EditTxn gone(printed, 4);
@@ -3011,9 +3033,97 @@ TEST_CASE("a master's lane: armed or holding items, above its automation lanes (
     gone.remove<model::Take>(tk);
     auto plain = gone.commit().value();
     const auto goneChanges = gone.changes();
-    REQUIRE(layout.show(plain, &goneChanges));
+    REQUIRE(layout.show(plain));
     CHECK_FALSE(layout.indexOf(model::kMaster));
     checkNumbers();
+}
+
+TEST_CASE("an automation lane follows its rack, its take's item and its send to another track") {
+    model::EditTxn build(model::Session::create(), 1);
+    model::Track track;
+    track.parent = model::kMaster;
+    const auto first = build.create(track), second = build.create(track);
+    build.modify<model::Track>(model::kMaster,
+                               [&](auto& master) { master.children = {first, second}; });
+    model::Rack rack;
+    rack.track = first;
+    const auto rackId = build.create(rack);
+    model::RackModule module;
+    module.rack = rackId;
+    module.type = "vca";
+    const auto knob = build.create(module);
+    model::FxInstance effect;
+    effect.plugin.id = "test.delay";
+    const auto fx = build.create(effect);
+    model::Take take;
+    take.chain = {fx};
+    const auto takeId = build.create(take);
+    model::Item item;
+    item.track = first;
+    item.length = 1;
+    item.takes = {takeId};
+    item.activeTake = takeId;
+    const auto itemId = build.create(item);
+    model::Route send;
+    send.from.track = first;
+    send.to.track = model::kMaster;
+    const auto route = build.create(send);
+    std::vector<model::Id> lanes;
+    for (const model::EnvTarget& target :
+         {model::EnvTarget{knob, "level"}, {fx, "time"}, {route, "volume"}}) {
+        model::Envelope env;
+        env.target = target;
+        env.points = {{0, 0}};
+        lanes.push_back(build.create(env));
+    }
+    views::TrackLayout layout;
+    layout.pluginScales = [](const model::Envelope&) { return std::optional(views::EnvScale{}); };
+    model::Session now = build.preview();
+    std::uint64_t version = now.version;
+    REQUIRE(layout.show(now));
+    auto trackOf = [&](std::size_t lane) {
+        const auto row = layout.indexOfEnv(lanes[lane]);
+        return row ? layout.rows()[*row].track : model::Id{};
+    };
+    for (std::size_t i = 0; i < lanes.size(); ++i) CHECK(trackOf(i) == first);
+    auto edit = [&](auto&& change) {
+        model::EditTxn txn(now, ++version);
+        change(txn);
+        now = txn.preview();
+        return layout.show(now);
+    };
+    CHECK(edit([&](auto& txn) {
+        txn.template modify<model::Rack>(rackId, [&](auto& r) { r.track = second; });
+    }));
+    CHECK(trackOf(0) == second);
+    CHECK(edit([&](auto& txn) {
+        txn.template modify<model::Item>(itemId, [&](auto& it) { it.track = second; });
+    }));
+    CHECK(trackOf(1) == second);
+    CHECK(edit([&](auto& txn) {
+        txn.template modify<model::Route>(route, [&](auto& r) { r.from.track = second; });
+    }));
+    CHECK(trackOf(2) == second);
+    // The effect goes to another take, on an item of the first track.
+    CHECK(edit([&](auto& txn) {
+        model::Take other;
+        other.chain = {fx};
+        model::Item holder;
+        holder.track = first;
+        holder.length = 1;
+        holder.takes = {txn.create(other)};
+        txn.create(holder);
+        txn.template modify<model::Take>(takeId, [](auto& tk) { tk.chain.clear(); });
+    }));
+    CHECK(trackOf(1) == first);
+    // Edits that move no row lay nothing out again.
+    const auto rebuilds = layout.rebuilds();
+    CHECK_FALSE(edit([&](auto& txn) {
+        txn.template modify<model::Track>(first, [](auto& tr) { tr.volumeDb = -6; });
+        txn.template modify<model::FxInstance>(fx, [](auto& f) { f.params[1] = 0.5; });
+        txn.template modify<model::Rack>(rackId, [](auto& r) { r.name = "Bass"; });
+    }));
+    CHECK(layout.rebuilds() == rebuilds);
 }
 
 TEST_CASE(
