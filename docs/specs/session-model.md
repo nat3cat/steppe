@@ -416,7 +416,7 @@ configuration folder, not in the project. Loading one is an edit; saving or dele
 An FX's presets are in a folder named after the plug-in's id, made safe and followed by a hash, so that two ids never
 share one.
 A project template holds copies of its audio, and a project made from it copies them again, so neither depends on the
-other.
+other. Replacing one that is interrupted leaves the old one, which the next use of the templates puts back.
 
 ## Autosaves and unsaved projects
 

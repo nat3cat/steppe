@@ -1377,6 +1377,52 @@ TEST_CASE("project templates save the whole project and start new unsaved projec
     CHECK(gone.code == "template.unknown");
 }
 
+TEST_CASE("a project template whose replacement was cut short comes back") {
+    ChainFixture f;
+    const fs::path templates = f.dir / "templates", staging = templates / ".staging";
+    f.run("project.set", R"({"name":"Old"})");
+    f.run("project.template.save", R"({"name":"Band"})");
+    const auto names = [&] {
+        std::vector<std::string> out;
+        const auto listed = f.run("project.template.list");
+        for (const auto& t : listed.find("templates")->asArray())
+            out.push_back(t.find("name")->asString());
+        return out;
+    };
+    const auto cut = [&](const fs::path& waiting) {  // a kill between the two renames
+        fs::create_directories(waiting.parent_path());
+        fs::rename(templates / "Band", waiting);
+        fs::create_directories(staging / "new-7-1");
+        REQUIRE(fs::copy_file(waiting / "project.json", staging / "new-7-1" / "project.json"));
+    };
+    std::string name = "Band";
+    SUBCASE("it is listed again") { cut(staging / "old-7-1" / "Band"); }
+    SUBCASE("it is there to load") {
+        cut(staging / "old-7-1" / "Band");
+        CHECK(f.run("project.template.load", R"({"name":"Band"})")["name"].asString() == "Old");
+    }
+    SUBCASE("a save under its name asks before it replaces it") {
+        cut(staging / "old-7-1" / "Band");
+        auto exists = requireError(
+            f.bus->execute({"project.template.save", j(R"({"name":"Band"})"), kOrigin}));
+        CHECK(exists.code == "template.exists");
+    }
+    SUBCASE("the new one stays when it was in place") {
+        fs::copy(templates / "Band", f.dir / "replaced", fs::copy_options::recursive);
+        f.run("project.set", R"({"name":"New"})");
+        f.run("project.template.save", R"({"name":"Band","replace":true})");
+        fs::create_directories(staging / "old-7-1");
+        fs::rename(f.dir / "replaced", staging / "old-7-1" / "Band");
+        CHECK(f.run("project.template.load", R"({"name":"Band"})")["name"].asString() == "New");
+    }
+    SUBCASE("one left without its name gets another") {
+        cut(staging / "old-7-1");
+        name = "Restored template";
+    }
+    CHECK(names() == std::vector<std::string>{name});
+    CHECK_FALSE(fs::exists(staging));
+}
+
 TEST_CASE("project templates carry copies of their audio, and a new project gets its own") {
     for (bool scratch : {false, true}) {
         CAPTURE(scratch);

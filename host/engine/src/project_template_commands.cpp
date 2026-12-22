@@ -31,12 +31,49 @@ PresetStore legacyTemplates(const EngineApp& app) {
              "project.template.list"}};
 }
 
+// A template being replaced waits as .staging/old-<tag>/<name> until the new one,
+// .staging/new-<tag>, has its place. A run that ended in between left both: the old one goes back,
+// as if the save had not been asked for.
+void restoreReplacedTemplates(const fs::path& templates) {
+    const fs::path staging = templates / ".staging";
+    std::error_code ec;
+    for (const auto& entry : listFolder(staging, ec)) {
+        const fs::path& old = entry.path();
+        const std::string name = old.filename().string();
+        if (!name.starts_with("old-")) continue;
+        const auto restore = [&](const fs::path& folder, const fs::path& to) {
+            std::error_code failed;
+            fs::rename(folder, to, failed);
+            if (!failed) fs::remove_all(staging / ("new-" + name.substr(4)), failed);
+        };
+        std::error_code kind;
+        if (fs::is_regular_file(old / "project.json", kind)) {
+            // An earlier version left it, without its name.
+            fs::path to = templates / "Restored template";
+            for (int n = 2; fs::exists(to, kind); ++n)
+                to = templates / ("Restored template " + std::to_string(n));
+            restore(old, to);
+            continue;
+        }
+        for (const auto& replaced : listFolder(old, kind)) {
+            const fs::path to = templates / replaced.path().filename();
+            if (fs::is_regular_file(to / "project.json", kind))
+                fs::remove_all(replaced.path(), kind);  // the new one is there
+            else
+                restore(replaced.path(), to);
+        }
+        fs::remove(old, kind);
+    }
+    fs::remove(staging, ec);  // only when empty
+}
+
 Result<TemplateLocation> projectTemplateAt(const EngineApp& app, const std::string& name) {
     auto legacy = legacyTemplates(app).path(name);
     if (!legacy) return std::move(legacy).error();
     if (name.front() == '.')
         return Error("template.name", "a template name cannot start with a dot", "/name",
                      "use a name that starts with a letter or digit");
+    restoreReplacedTemplates(app.options().projectTemplateDir);
     return TemplateLocation{app.options().projectTemplateDir / name, std::move(*legacy)};
 }
 
@@ -50,7 +87,8 @@ Status publishProjectTemplate(EngineApp& app, const TemplateLocation& at, bool r
                      "/name", "choose another name or set replace: true");
     const std::string tag = uniqueFileTag();
     const fs::path staging = at.folder.parent_path() / ".staging";
-    const fs::path fresh = staging / ("new-" + tag), old = staging / ("old-" + tag);
+    const fs::path fresh = staging / ("new-" + tag), old = staging / ("old-" + tag),
+                   replaced = old / at.folder.filename();
     std::error_code ec;
     fs::create_directories(staging, ec);
     if (auto written = app.writeTemplate(fresh, warnings); !written) {
@@ -58,12 +96,14 @@ Status publishProjectTemplate(EngineApp& app, const TemplateLocation& at, bool r
         return written;
     }
     const bool moved = fs::exists(at.folder, ec);
-    if (moved) fs::rename(at.folder, old, ec);
+    if (moved) fs::create_directories(old, ec);
+    if (moved && !ec) fs::rename(at.folder, replaced, ec);
     if (!ec) fs::rename(fresh, at.folder, ec);
     if (ec) {
         const std::string why = ec.message();
         std::error_code ignored;
-        if (moved && !fs::exists(at.folder, ignored)) fs::rename(old, at.folder, ignored);
+        if (moved && !fs::exists(at.folder, ignored)) fs::rename(replaced, at.folder, ignored);
+        fs::remove(old, ignored);  // only when empty
         fs::remove_all(fresh, ignored);
         return Error("template.write", "cannot save " + at.folder.string() + ": " + why, "/name",
                      "check the templates folder's permissions and free space");
@@ -185,6 +225,7 @@ void addProjectTemplateLoad(cmd::Registry& registry) {
 
 Result<ProjectTemplateListResult> projectTemplateList(const NoArgs&, cmd::Context& ctx) {
     const fs::path& dir = ctx.service<EngineApp>().options().projectTemplateDir;
+    restoreReplacedTemplates(dir);
     ProjectTemplateListResult result;
     std::error_code ec;
     const auto entries = listFolder(dir, ec);
