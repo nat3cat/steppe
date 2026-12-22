@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "../../../tests/file_platform.h"
+#include "app_rig.h"
 #include "command_fixtures.h"
 #include "engine_fixture.h"
 #include "recording_files.h"
@@ -2389,4 +2390,54 @@ TEST_CASE("an unsaved audio journal recovers loops without a sidecar or autosave
     REQUIRE(app->open(u.root / "saved" / "song.json"));
     CHECK(app->head().media.begin()->value->frames == 128);
     CHECK(app->head().takes.size() == 2);
+}
+
+TEST_CASE_FIXTURE(app_test::AppRig,
+                  "the tick autosaves the project, rotates five, and open reports a newer one") {
+    app->setFixedClock(1'000'000);
+    run("project.set", R"({"name": "Autosaved"})");
+    const fs::path project =
+        run("project.save", R"({"path": "autosave-project.json"})")["path"].asString();
+    REQUIRE(fs::exists(project));
+    // The project file is older than the autosaves written below (mtime
+    // granularity must not decide the report).
+    const auto now = fs::file_time_type::clock::now();
+    fs::last_write_time(project, now - std::chrono::seconds(60));
+
+    CHECK_FALSE(app->nextServiceDelayMs());
+    // 60 s with no change: nothing is written.
+    app->setFixedClock(1'060'000);
+    app->tick();
+    CHECK_FALSE(fs::exists(app->autosaveDir()));
+
+    CHECK_FALSE(app->nextServiceDelayMs());
+    // A change plus an interval: one autosave, then six more (rotating to five).
+    for (int i = 0; i < 6; ++i) {
+        run("project.set", std::string(R"({"name": "Take )") + std::to_string(i) + "\"}");
+        if (i == 0)
+            CHECK(app->nextServiceDelayMs() == 0);
+        else
+            CHECK(app->nextServiceDelayMs() == 60'000);
+        app->setFixedClock(1'120'000 + static_cast<std::uint64_t>(i) * 60'000);
+        app->tick();
+    }
+    std::vector<std::string> names;
+    for (const auto& entry : fs::directory_iterator(app->autosaveDir()))
+        names.push_back(entry.path().filename().string());
+    std::sort(names.begin(), names.end());
+    CHECK(names == std::vector<std::string>{"autosave-2.json", "autosave-3.json", "autosave-4.json",
+                                            "autosave-5.json", "autosave-6.json"});
+    // The newest autosave is a valid project file with the last name.
+    auto text = requireValue(readTextFile(app->autosaveDir() / "autosave-6.json"));
+    auto parsed = requireValue(model::parseProject(text));
+    CHECK(parsed.project->name == "Take 5");
+
+    // A fresh app opening the file is told a newer autosave exists, and does
+    // not load it: the head is still what was saved.
+    auto other = app_test::makeApp(root.path / "fresh");
+    cmd::Dispatcher d2(registry, *other);
+    auto openArgs = json::Value::object({{"path", project.string()}});
+    auto opened = requireValue(d2.execute({"project.open", std::move(openArgs), app_test::kTest}));
+    CHECK(opened["autosave_available"].asBool());
+    CHECK(other->head().project->name == "Autosaved");
 }

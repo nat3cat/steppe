@@ -58,4 +58,11 @@ inline void setEdgeMode(EngineApp& app, model::Id fx, std::uint8_t mode) {
     REQUIRE(app.commitTransaction(*txn));
 }
 
+// The engine on a backend the test steps by hand: 48 kHz, blocks of 64, every
+// node in the callback.
+inline void startInCallback(EngineApp& app, DummyBackend& backend) {
+    REQUIRE(
+        app.startEngine(backend, {.sampleRate = 48000, .blockSize = 64}, {.anticipative = false}));
+}
+
 }  // namespace app_test

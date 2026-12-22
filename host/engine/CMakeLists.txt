@@ -322,6 +322,7 @@ set(_engine_test_sources
   tests/test_app_plugin_edits.cpp
   tests/test_audio_warp.cpp
   tests/test_audition.cpp
+  tests/test_automation_passes.cpp
   tests/test_automation_write.cpp
   tests/test_autosave.cpp
   tests/test_bridge_engine.cpp
@@ -354,7 +355,9 @@ set(_engine_test_sources
   tests/test_dsp.cpp
   tests/test_edit_history.cpp
   tests/test_engine_host.cpp
+  tests/test_first_save.cpp
   tests/test_freeze.cpp
+  tests/test_fx_commands.cpp
   tests/test_groups.cpp
   tests/test_idle_hold.cpp
   tests/test_instance_pool.cpp
@@ -418,6 +421,8 @@ set(_engine_test_sources
   tests/test_plan_dump.cpp
   tests/test_playrate.cpp
   tests/test_plugin_describe.cpp
+  tests/test_plugin_failures.cpp
+  tests/test_plugin_outputs.cpp
   tests/test_preset_store.cpp
   tests/test_project_collect.cpp
   tests/test_project_media_collect.cpp
@@ -448,8 +453,11 @@ set(_engine_test_sources
   tests/test_record_targets.cpp
   tests/test_recording_commit.cpp
   tests/test_recording_shutdown.cpp
+  tests/test_recording_takes.cpp
+  tests/test_recovery.cpp
   tests/test_render.cpp
   tests/test_render_audition.cpp
+  tests/test_render_commands.cpp
   tests/test_render_performance.cpp
   tests/test_render_registry.cpp
   tests/test_scene_section.cpp
@@ -462,6 +470,7 @@ set(_engine_test_sources
   tests/test_take_comp.cpp
   tests/test_take_copy.cpp
   tests/test_take_stack.cpp
+  tests/test_track_commands.cpp
   tests/test_turn_playback.cpp
   tests/test_turn_routes.cpp
   tests/test_workers.cpp)
