@@ -274,7 +274,7 @@ void SafeLoad::check(json::Value args, std::function<bool(const json::Value&)> p
     run->proceed = std::move(proceed);
     // Without an engine answer (a bad file, the check unavailable) the load goes on and reports
     // its own error: asking is never what stops an open.
-    auto found = plugins ? plugins(args) : Result<json::Value>(Error("safeload.none", "no check"));
+    auto found = plugins(args);
     if (!found) {
         (void)run->proceed(json::Value::object());
         return;
@@ -285,8 +285,7 @@ void SafeLoad::check(json::Value args, std::function<bool(const json::Value&)> p
         (void)run->proceed(run->found);
         return;
     }
-    const std::vector<diagnostics::Suspect> known =
-        reported ? reported() : std::vector<diagnostics::Suspect>();
+    const std::vector<diagnostics::Suspect> known = reported();
     if (remembered) run->rules = remembered();
     for (const auto& p : list->asArray()) {
         const json::Value* suspect = p.find("suspect");
@@ -347,13 +346,11 @@ void SafeLoad::ask(std::shared_ptr<Run> run) {
 }
 
 Status SafeLoad::enable(const std::string& pluginId, const std::string& format) {
-    if (!override_) return {};
     if (auto set = override_(pluginId, "normal"); !set) return set.error();
     // The person's own word that it loads: what a report suspected of it is resolved.
-    if (reported && settle)
-        for (const auto& suspect : reported())
-            if (suspect.pluginId == pluginId && (format.empty() || suspect.format == format))
-                for (const auto& incident : suspect.incidents) (void)settle(incident);
+    for (const auto& suspect : reported())
+        if (suspect.pluginId == pluginId && (format.empty() || suspect.format == format))
+            for (const auto& incident : suspect.incidents) (void)settle(incident);
     status(pluginId + ": loaded normally again.");
     return {};
 }
@@ -379,11 +376,11 @@ void SafeLoad::finish(std::shared_ptr<Run> run) {
     std::vector<const Pending*> applied;
     auto undo = [&] {
         for (auto at = applied.rbegin(); at != applied.rend(); ++at)
-            if (override_) (void)override_((*at)->id, "normal");
+            (void)override_((*at)->id, "normal");
         applied.clear();
     };
     for (const auto& o : overrides) {
-        Result<bool> done = override_ ? override_(o.id, o.mode) : Result<bool>(false);
+        const Result<bool> done = override_(o.id, o.mode);
         if (!done) {
             undo();
             status(o.name + ": " + done.error().message);
@@ -395,8 +392,7 @@ void SafeLoad::finish(std::shared_ptr<Run> run) {
         if (a.choice == LoadChoice::Normal) {
             // The person's own word that it loads: the suspicion is resolved (the reports stay).
             // Before the open, so the open does not warn of a plug-in they just cleared.
-            for (const auto& incident : a.question.incidents)
-                if (settle) (void)settle(incident);
+            for (const auto& incident : a.question.incidents) (void)settle(incident);
         }
     // The open: when it does not happen the overrides are set back (the choices the person made
     // are not kept for a load that did not take place).
@@ -424,7 +420,7 @@ void SafeLoad::finish(std::shared_ptr<Run> run) {
         rule.name = a.question.name;
         rule.vendor = a.question.vendor;
         rule.version = a.question.version;
-        rule.rememberedMs = now ? now() : 0;
+        rule.rememberedMs = now();
         std::erase_if(run->rules, [&](const auto& r) {
             return r.format == rule.format && r.id == rule.id && r.buildId == rule.buildId;
         });

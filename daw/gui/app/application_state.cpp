@@ -32,8 +32,7 @@ json::Value memberOf(const json::Value& v, const char* key) {
 }  // namespace
 
 json::Value Application::savePanels() {
-    auto v = json::Value::object(
-        {{"mixer", mixer.visible()}, {"history", history.visible()}, {"side", side.save()}});
+    auto v = json::Value::object({{"mixer", mixer.visible()}, {"side", side.save()}});
     v["side"]["browser"] = browser.kind();
     return v;
 }
@@ -46,7 +45,7 @@ void Application::loadPanels(const json::Value& saved) {
             browser.show(kind.asString());
         side.load(*panel);
     } else if (const json::Value* h = saved.find("history"); h && h->isBool()) {
-        // A file from before the side panel: the history dock was its own.
+        // Saved by v0.6 or older: the history was a dock of its own.
         if (h->asBool())
             side.show("history");
         else
