@@ -97,7 +97,6 @@ class Schedule {
     // channel c's frames at outputs(m, o) + c * kGrid.
     const double* output(int module, int output) const;
     int outputChannels(int module, int output) const;
-    int lastFrames() const { return lastFrames_; }
 
   private:
     Schedule() = default;
