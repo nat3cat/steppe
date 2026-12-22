@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Form controls for dialogs (gui.md §2, §4.8): a dropdown, an editable
+// Form controls for dialogs (gui.md §2, §4.8): rows, a dropdown, an editable
 // dropdown (a text field with suggestions), a checkbox, a foldable section
 // and a checklist. Values set by the owner (set…) never call back; user
 // edits do. Each exposes its value for tests (valueText).
@@ -17,6 +17,17 @@ namespace supple::ui {
 class TextField;
 class Label;
 class Button;
+
+// A row of a form: its children side by side, centred on one line.
+Node& addRow(Node& form, const std::string& id, float height = 26, float gap = 8);
+
+struct FormRowStyle {
+    float labelWidth = 150, height = 26;
+    const char* labelInk = "ink-quiet";
+};
+// A row that starts with its label ("<id>.label"), in a column as wide as the
+// form's other labels. The caller adds the control.
+Node& formRow(Node& form, const std::string& id, const std::string& label, FormRowStyle style = {});
 
 struct Choice {
     std::string value, label;

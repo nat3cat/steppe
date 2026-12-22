@@ -232,6 +232,7 @@ void Root::layoutNow(const Canvas& canvas) {
     if (captured_ && !captured_->visibleInTree()) releaseWithin(captured_);
     if (hovered_ && !hovered_->visibleInTree()) releaseWithin(hovered_);
     if (focused_ && !focused_->visibleInTree()) releaseWithin(focused_);
+    closeOrphanedPopups();
     damageAll();  // positions may have moved anywhere
 }
 
@@ -421,6 +422,7 @@ void Root::flushMotion() {
 
 void Root::pointer(PointerEvent e) {
     Dispatch dispatch(*this);
+    closeOrphanedPopups();
     if (e.type != PointerEvent::Type::Cancel) lastPointer_ = e.pos;
     // A new press begins a new gesture: a drag cursor whose owner went away
     // without ending its drag does not outlive it.
@@ -515,6 +517,7 @@ void Root::keyUp(int keycode, unsigned mods) {
 
 void Root::key(int keycode, unsigned mods, bool repeat) {
     Dispatch dispatch(*this);
+    closeOrphanedPopups();
     const KeyEvent e{keycode, mods, repeat};
     if (auto callback = onShortcut; popups_.empty() && callback && callback(e)) return;
     for (Node* n = focused_; attached(n); n = attached(n) ? n->parent() : nullptr)

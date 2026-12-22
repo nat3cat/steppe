@@ -31,6 +31,18 @@ class ChevronButton : public Button {
     }
 };
 
+// The menu of a dropdown's choices, the current one checked.
+std::vector<MenuItem> choiceRows(const std::vector<Choice>& choices, const std::string& current,
+                                 const std::function<void(const std::string&)>& pick) {
+    std::vector<MenuItem> rows;
+    for (const Choice& c : choices)
+        rows.push_back({.label = c.label,
+                        .run = [pick, value = c.value] { pick(value); },
+                        .enabled = c.enabled,
+                        .checked = c.value == current});
+    return rows;
+}
+
 // A fold section's header: a triangle (right when folded, down when open)
 // and the title.
 class FoldHeader : public Button {
@@ -55,6 +67,22 @@ class FoldHeader : public Button {
     }
 };
 }  // namespace
+
+Node& addRow(Node& form, const std::string& id, float height, float gap) {
+    auto& row = form.emplace<Node>(id);
+    row.layout.dir = Layout::Dir::Row;
+    row.layout.height = SizeRule::fixed(height);
+    row.layout.gap = gap;
+    row.layout.align = Layout::Align::Center;
+    return row;
+}
+
+Node& formRow(Node& form, const std::string& id, const std::string& label, FormRowStyle style) {
+    auto& row = addRow(form, id, style.height);
+    row.emplace<Label>(id + ".label", label, Font::Ui, "small", style.labelInk).layout.width =
+        SizeRule::fixed(style.labelWidth);
+    return row;
+}
 
 // ------------------------------------------------------------------ Dropdown
 
@@ -113,18 +141,10 @@ void Dropdown::paint(Canvas& canvas) {
 }
 
 void Dropdown::open() {
-    Root* r = root();
-    if (!r || !enabled) return;
-    std::vector<MenuItem> items;
-    for (const auto& c : choices_) {
-        MenuItem item;
-        item.label = c.label;
-        item.enabled = c.enabled;
-        item.checked = c.value == value_;
-        item.run = [this, value = c.value] { choose(value); };
-        items.push_back(std::move(item));
-    }
-    r->openPopup(makeMenu(id() + ".menu", std::move(items), [r] { r->closePopup(); }), bounds());
+    if (!enabled) return;
+    openMenu(*this, id() + ".menu",
+             choiceRows(choices_, value_, [this](const std::string& value) { choose(value); }),
+             bounds());
 }
 
 bool Dropdown::onPointer(const PointerEvent& e) {
@@ -173,19 +193,11 @@ EditableDropdown::EditableDropdown(std::string id, std::vector<Choice> suggestio
         if (auto callback = onChange) callback(t);
     };
     button_ = &emplace<ChevronButton>(id + ".pick", [this] {
-        Root* r = root();
-        if (!r || suggestions_.empty()) return;
-        std::vector<MenuItem> items;
-        for (const auto& s : suggestions_) {
-            MenuItem item;
-            item.label = s.label;
-            item.enabled = s.enabled;
-            item.checked = s.value == field_->text();
-            item.run = [this, value = s.value] { pick(value); };
-            items.push_back(std::move(item));
-        }
-        r->openPopup(makeMenu(this->id() + ".menu", std::move(items), [r] { r->closePopup(); }),
-                     bounds());
+        if (suggestions_.empty()) return;
+        openMenu(*this, this->id() + ".menu",
+                 choiceRows(suggestions_, field_->text(),
+                            [this](const std::string& value) { pick(value); }),
+                 bounds());
     });
     button_->layout.width = SizeRule::fixed(24);
     button_->layout.height = SizeRule::fixed(26);

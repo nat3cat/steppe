@@ -85,7 +85,7 @@ struct Hint {
     bool operator==(const Hint&) const = default;
 };
 
-class Node {
+class Node : public std::enable_shared_from_this<Node> {
   public:
     explicit Node(std::string id = {}, Role role = Role::Group) : id_(std::move(id)), role_(role) {}
     virtual ~Node();

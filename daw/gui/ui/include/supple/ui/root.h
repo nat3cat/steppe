@@ -117,9 +117,13 @@ class Root {
     void releaseWithin(const Node* subtree);
     void forget(Node* node);  // a node is going away
 
-    // --- popups (popup.h): returns the content node, now owned by the overlay
+    // --- popups (popup.h): returns the content node, now owned by the overlay.
+    // With an `owner` the popup closes when that node leaves the tree or is hidden.
     Node& openPopup(std::unique_ptr<Node> content, const Rect& anchor,
-                    Placement placement = Placement::Below, std::function<void()> onClose = {});
+                    Placement placement = Placement::Below, std::function<void()> onClose = {},
+                    Node* owner = nullptr);
+    void openMenu(std::string id, std::vector<MenuItem> items, const Rect& anchor,
+                  Placement placement = Placement::Below, std::function<void()> onClose = {});
     void closePopup();  // the topmost
     void closePopups();
     bool popupOpen() const { return !popups_.empty(); }
@@ -163,6 +167,7 @@ class Root {
         Root& root_;
     };
     void retire(std::shared_ptr<Node> node);
+    void closeOrphanedPopups();  // a popup whose owner is gone, and all above it
     bool attached(const Node* node) const;
     Node* pointerTarget(Point point);
     void layoutNow(const Canvas& canvas);

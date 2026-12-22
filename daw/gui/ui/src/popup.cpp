@@ -11,6 +11,7 @@
 
 #include "supple/ui/list.h"
 #include "supple/ui/root.h"
+#include "supple/ui/text_field.h"
 
 namespace supple::ui {
 namespace {
@@ -77,8 +78,10 @@ class MenuList : public PopupRows {
             const MenuItem& item = items_[i];
             if (item.separator || !item.enabled) return;
             auto run = item.run;  // the menu is destroyed by close
-            auto closeMenu = close_;
-            if (closeMenu) closeMenu();
+            if (auto close = close_)
+                close();
+            else if (Root* r = root())
+                r->closePopup();
             if (run) run();
         };
     }
@@ -206,17 +209,44 @@ std::unique_ptr<Node> makeMenu(std::string id, std::vector<MenuItem> items,
     return std::make_unique<MenuList>(std::move(id), std::move(items), std::move(close));
 }
 
+void Root::openMenu(std::string id, std::vector<MenuItem> items, const Rect& anchor,
+                    Placement placement, std::function<void()> onClose) {
+    openPopup(makeMenu(std::move(id), std::move(items)), anchor, placement, std::move(onClose));
+}
+
+void openMenu(Node& owner, std::string id, std::vector<MenuItem> items, const Rect& anchor,
+              Placement placement, std::function<void()> onClose) {
+    if (Root* root = owner.root())
+        root->openPopup(makeMenu(std::move(id), std::move(items)), anchor, placement,
+                        std::move(onClose), &owner);
+}
+
+TextField& openTextPrompt(Root& root, TextPrompt prompt) {
+    auto field = std::make_unique<TextField>(std::move(prompt.id), std::move(prompt.text));
+    TextField& edit = *field;
+    edit.layout.width = SizeRule::fixed(prompt.width);
+    if (prompt.height) edit.layout.height = SizeRule::fixed(*prompt.height);
+    edit.onSubmit = [&root, submit = std::move(prompt.submit)](const std::string& text) {
+        if (!submit || submit(text)) root.closePopup();
+    };
+    edit.selectAll();
+    root.openPopup(std::move(field), prompt.anchor);
+    return edit;
+}
+
 // --- Root's popup stack
 
 class PopupFrame : public Node {
   public:
     PopupFrame(std::unique_ptr<Node> content, Rect anchor, Placement placement,
-               std::function<void()> closed, Node* focusAfter)
+               std::function<void()> closed, Node* focusAfter, Node* owner)
         : Node("popup", Role::Menu),
+          onClose(std::move(closed)),
           anchor_(anchor),
           placement_(placement),
-          onClose(std::move(closed)),
-          restoreFocus(focusAfter) {
+          owned_(owner != nullptr) {
+        if (focusAfter) restoreFocus = focusAfter->weak_from_this();
+        if (owner) owner_ = owner->weak_from_this();
         interactive = true;  // swallow clicks on the frame's padding
         content_ = &add(std::move(content));
     }
@@ -259,18 +289,29 @@ class PopupFrame : public Node {
         c.fillRound(b, r, t.color(menu ? "raised" : "panel"));
         c.strokeRound(b, r, t.color("key-edge"));
     }
+    // Its owner left the tree or was hidden: nobody is there to answer it.
+    bool orphaned(const Root& root) const {
+        if (!owned_) return false;
+        const auto owner = owner_.lock();
+        return !owner || owner->root() != &root || !owner->visibleInTree();
+    }
+    Node& content() { return *content_; }
+    std::function<void()> onClose;
+    std::weak_ptr<Node> restoreFocus;
+
+  private:
     Node* content_ = nullptr;
     Rect anchor_;
     Placement placement_;
-    std::function<void()> onClose;
-    Node* restoreFocus;
+    bool owned_;
+    std::weak_ptr<Node> owner_;
 };
 
 Node& Root::openPopup(std::unique_ptr<Node> content, const Rect& anchor, Placement placement,
-                      std::function<void()> onClose) {
+                      std::function<void()> onClose, Node* owner) {
     Dispatch dispatch(*this);
     auto frame = std::make_unique<PopupFrame>(std::move(content), anchor, placement,
-                                              std::move(onClose), focused_);
+                                              std::move(onClose), focused_, owner);
     PopupFrame& f = static_cast<PopupFrame&>(overlay_->add(std::move(frame)));
     popups_.push_back(&f);
     relayout();
@@ -283,9 +324,9 @@ Node& Root::openPopup(std::unique_ptr<Node> content, const Rect& anchor, Placeme
             if (Node* hit = first(*c)) return hit;
         return nullptr;
     };
-    focus(first(*f.content_));
+    focus(first(f.content()));
     window_.activate();
-    return *f.content_;
+    return f.content();
 }
 
 void Root::closePopup() {
@@ -294,25 +335,26 @@ void Root::closePopup() {
     auto* f = static_cast<PopupFrame*>(popups_.back());
     popups_.pop_back();
     auto onClose = std::move(f->onClose);
-    Node* restore = f->restoreFocus;
+    const auto restore = f->restoreFocus.lock();
     releaseWithin(f);
     focus(nullptr);
     overlay_->remove(f);  // destroys it
     requestAnimationFrame();
-    // Restore focus only if that node still exists in the tree.
-    std::function<bool(Node&)> alive = [&](Node& n) {
-        if (&n == restore) return true;
-        for (const auto& c : n.children())
-            if (alive(*c)) return true;
-        return false;
-    };
-    if (restore && ((content_ && alive(*content_)) || alive(*overlay_)) &&
-        restore->visibleInTree()) {
+    // Focus returns only to a node still in the tree, shown and enabled.
+    if (attached(restore.get()) && restore->visibleInTree()) {
         bool enabled = true;
-        for (Node* n = restore; n; n = n->parent()) enabled &= n->enabled;
-        if (enabled) focus(restore);
+        for (const Node* n = restore.get(); n; n = n->parent()) enabled &= n->enabled;
+        if (enabled) focus(restore.get());
     }
     if (onClose) onClose();
+}
+
+void Root::closeOrphanedPopups() {
+    for (std::size_t i = 0; i < popups_.size(); ++i)
+        if (static_cast<const PopupFrame*>(popups_[i])->orphaned(*this)) {
+            while (popups_.size() > i) closePopup();
+            return;
+        }
 }
 
 std::span<const MenuItem> menuItems(const Node& menu) {

@@ -501,7 +501,7 @@ class ModLine : public ui::Button {
     }
 };
 
-ui::Node& formRow(ui::Node& parent, const std::string& key, const std::string& label) {
+ui::Node& inspectorRow(ui::Node& parent, const std::string& key, const std::string& label) {
     auto& row = parent.emplace<ui::Node>("inspector.row." + key);
     row.layout.dir = ui::Layout::Dir::Row;
     row.layout.height = ui::SizeRule::fixed(29);
@@ -517,7 +517,7 @@ ui::Node& formRow(ui::Node& parent, const std::string& key, const std::string& l
 
 ui::TextField& Inspector::field(ui::Node& parent, const std::string& key,
                                 const std::string& label) {
-    ui::Node& row = formRow(parent, key, label);
+    ui::Node& row = inspectorRow(parent, key, label);
     rows_[key] = &row;
     auto& f = row.emplace<ui::TextField>("inspector." + key);
     f.layout.width = ui::SizeRule::fraction();
@@ -585,7 +585,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
     field(box, "start", "Start");
     field(box, "length", "Length");
     // Timebase: "Follows" read as Follow's neighbour once a take follows a key.
-    auto& follows = formRow(box, "timebase", "Timebase");
+    auto& follows = inspectorRow(box, "timebase", "Timebase");
     rows_["timebase"] = &follows;
     timebase_ = &follows.emplace<ui::Dropdown>(
         "inspector.timebase", std::vector<ui::Choice>{{"track", "Its track's setting"},
@@ -613,19 +613,19 @@ std::unique_ptr<ui::Node> Inspector::build() {
     // A comp piece on an edit-grouped track whose comp the engine reads as
     // differing from its group's (take.comp.get, differing_members): the
     // track it differs from. A swipe or a Crossfade edit comps the group again.
-    auto& groupRow = formRow(box, "group", "Group");
+    auto& groupRow = inspectorRow(box, "group", "Group");
     rows_["group"] = &groupRow;
     group_ = &groupRow.emplace<ui::TextBlock>("inspector.group", "", ui::Font::Ui, "small", "ink");
     group_->layout.width = ui::SizeRule::fraction();
     group_->layout.height = ui::SizeRule::content();
-    auto& states = formRow(box, "state", "State");
+    auto& states = inspectorRow(box, "state", "State");
     state(states, "mute", "Mute", "mute");
     state(states, "loop", "Loop", "accent");
     state(states, "locked", "Lock", "accent");
     // How the heard MIDI take sounds (ADR-0098 amended, gui.md §4.14): as
     // written, or following the song's key or chords; Bake writes what it
     // sounds as into its notes.
-    auto& followRow = formRow(box, "follow", "Follow");
+    auto& followRow = inspectorRow(box, "follow", "Follow");
     rows_["follow"] = &followRow;
     follow_ = &followRow.emplace<ui::Dropdown>(
         "inspector.follow",
@@ -639,7 +639,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
     followRow.visible = false;
     // The heard MIDI take's own key (ADR-0098 amended, gui.md §4.14): what its
     // notes were written in, while it has a context; read-only.
-    auto& writtenIn = formRow(box, "written_in", "Written in");
+    auto& writtenIn = inspectorRow(box, "written_in", "Written in");
     rows_["written_in"] = &writtenIn;
     writtenIn_ = &writtenIn.emplace<ui::Label>("inspector.written_in", "", ui::Font::Ui, "small");
     writtenIn_->layout.width = ui::SizeRule::fraction();
@@ -653,7 +653,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
     take.layout.gap = 4;
     field(take, "playrate", "Speed");
     field(take, "pitch", "Pitch");
-    auto& stretch = formRow(take, "stretch", "Stretch");
+    auto& stretch = inspectorRow(take, "stretch", "Stretch");
     keepPitch_ = &stretch.emplace<ui::Toggle>("inspector.preserve_pitch", "Keep pitch", "accent",
                                               [this](bool on) { setTake("preserve_pitch", on); });
     keepPitch_->cell = true;
@@ -720,7 +720,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
     clipBox.visible = false;
     clipBox.emplace<Section>("inspector.clip.section", "Clip");
     field(clipBox, "clip.name", "Name");
-    auto& clipColour = formRow(clipBox, "clip.color", "Colour");
+    auto& clipColour = inspectorRow(clipBox, "clip.color", "Colour");
     auto& clipSwatches = clipColour.emplace<ColorRow>("inspector.clip.color");
     clipSwatches.layout.width = ui::SizeRule::fraction();
     clipSwatches.pick = [this](const std::string& name) { set("color", name); };
@@ -744,7 +744,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
     }
     auto dropdown = [&](const std::string& key, const std::string& label,
                         std::vector<ui::Choice> choices) {
-        auto& row = formRow(clipBox, key, label);
+        auto& row = inspectorRow(clipBox, key, label);
         rows_[key] = &row;
         auto& d = row.emplace<ui::Dropdown>("inspector." + key, std::move(choices));
         d.layout.width = ui::SizeRule::fraction();
@@ -772,7 +772,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
     clipFollow_ =
         dropdown("clip.follow", "Follow", {{"none", "None"}, {"key", "Key"}, {"chords", "Chords"}});
     clipFollow_->onChange = [this](const std::string& value) { set("follow", value); };
-    auto& clipStates = formRow(clipBox, "clip.state", "State");
+    auto& clipStates = inspectorRow(clipBox, "clip.state", "State");
     state(clipStates, "clip.mute", "Mute", "mute");
     buildModulation(clipBox, clipMod_);  // the active take's, as an item's
 
@@ -785,7 +785,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
     tracks.visible = false;
     tracks.emplace<Section>("inspector.track.section", "Track");
     field(tracks, "track.name", "Name");
-    auto& colour = formRow(tracks, "track.color", "Colour");
+    auto& colour = inspectorRow(tracks, "track.color", "Colour");
     auto& swatches = colour.emplace<ColorRow>("inspector.track.color");
     swatches.layout.width = ui::SizeRule::fraction();
     swatches.pick = [this](const std::string& name) { set("color", name); };

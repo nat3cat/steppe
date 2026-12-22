@@ -864,11 +864,11 @@ TEST_CASE("popups: menus run items, outside clicks and Escape close them, focus 
     CHECK(root.focused() == &button);
     int ran = 0;
     std::vector<MenuItem> items = {{"First", "Ctrl+1", [&] { ran = 1; }},
-                                   {"", "", {}, true, true},
+                                   MenuItem::divider(),
                                    {"Disabled", "", [&] { ran = 2; }, false},
                                    {"Third", "", [&] { ran = 3; }}};
-    Node& menu =
-        root.openPopup(makeMenu("menu", items, [&] { root.closePopup(); }), button.bounds());
+    root.openMenu("menu", items, button.bounds());
+    Node& menu = *root.find("menu");
     root.frame(false);
     CHECK(root.popupOpen());
     CHECK(root.focused() == &menu);
@@ -900,14 +900,14 @@ TEST_CASE("popups: menus run items, outside clicks and Escape close them, focus 
     CHECK_FALSE(root.popupOpen());
     CHECK(root.focused() == &button);  // focus came back
     // Outside click closes without reaching what is under it.
-    root.openPopup(makeMenu("menu2", items, [&] { root.closePopup(); }), button.bounds());
+    root.openMenu("menu2", items, button.bounds());
     root.frame(false);
     int clicked = 0;
     button.onClick = [&] { ++clicked; };
     root.click("open");
     CHECK_FALSE(root.popupOpen());
     CHECK(clicked == 0);
-    root.openPopup(makeMenu("menu3", items, [&] { root.closePopup(); }), button.bounds());
+    root.openMenu("menu3", items, button.bounds());
     root.key(SDLK_ESCAPE);
     CHECK_FALSE(root.popupOpen());
     // In a dialog, a press outside its menu closes only the menu, and the
@@ -920,8 +920,7 @@ TEST_CASE("popups: menus run items, outside clicks and Escape close them, focus 
     for (const char* id : {"a", "b"})
         dialog->emplace<Button>(id, id, [&, id] {
             ++menus;
-            root.openPopup(makeMenu(std::string(id) + ".menu", items, [&] { root.closePopup(); }),
-                           root.find(id)->bounds());
+            root.openMenu(std::string(id) + ".menu", items, root.find(id)->bounds());
         });
     root.openPopup(std::move(dialog), {}, Placement::Center);
     root.frame(false);
@@ -941,6 +940,122 @@ TEST_CASE("popups: menus run items, outside clicks and Escape close them, focus 
     CHECK_FALSE(root.find("b.menu"));
     CHECK(root.find("dialog"));
     root.closePopups();
+}
+
+TEST_CASE("a menu closes with the widget it belongs to, before a row can call back into it") {
+    REQUIRE_GL();
+    Root root(*fixture().window, fixture().fonts, Theme::dark());
+    auto content = std::make_unique<Node>("root");
+    content->layout.dir = Layout::Dir::Column;
+    auto& page = content->emplace<Node>("page");
+    page.layout.dir = Layout::Dir::Row;
+    page.layout.height = SizeRule::fixed(40);
+    root.setContent(std::move(content));
+    std::string chosen;
+    auto pick = [&] {
+        auto& choice = page.emplace<Dropdown>(
+            "format", std::vector<Choice>{{"wav", "WAV"}, {"flac", "FLAC"}}, "wav");
+        choice.onChange = [&](const std::string& value) { chosen = value; };
+        root.frame(false);
+        root.click("format");
+        root.frame(false);
+        REQUIRE(root.find("format.menu"));
+    };
+
+    SUBCASE("a row runs while the widget is there") {
+        pick();
+        root.key(SDLK_END);
+        root.key(SDLK_RETURN);
+        CHECK(chosen == "flac");
+        CHECK_FALSE(root.popupOpen());
+    }
+    SUBCASE("rebuilding the page under the menu closes it at the next frame") {
+        pick();
+        page.clear();
+        root.frame(false);
+        CHECK_FALSE(root.popupOpen());
+    }
+    SUBCASE("a key before that frame reaches no row") {
+        pick();
+        page.clear();
+        root.key(SDLK_END);
+        root.key(SDLK_RETURN);
+        CHECK(chosen.empty());
+        CHECK_FALSE(root.popupOpen());
+    }
+    SUBCASE("nor does a click") {
+        pick();
+        const Point row = menuRowCentre(*root.find("format.menu"), 1);
+        page.clear();
+        root.pointer({PointerEvent::Type::Down, row, 1});
+        root.pointer({PointerEvent::Type::Up, row, 1});
+        CHECK(chosen.empty());
+    }
+    SUBCASE("hiding the page closes it, with a menu opened over it") {
+        bool closed = false;
+        pick();
+        root.openMenu("over", {{.label = "Over"}}, {10, 10, 1, 1}, Placement::Below,
+                      [&] { closed = true; });
+        page.visible = false;
+        root.relayout();
+        root.frame(false);
+        CHECK_FALSE(root.popupOpen());
+        CHECK(closed);
+    }
+}
+
+TEST_CASE("a text prompt submits on Enter, stays while refused, and Escape drops the edit") {
+    REQUIRE_GL();
+    Root root(*fixture().window, fixture().fonts, Theme::dark());
+    auto content = std::make_unique<Node>("root");
+    content->layout.dir = Layout::Dir::Row;
+    auto& button = content->emplace<Button>("rename", "Rename");
+    root.setContent(std::move(content));
+    root.frame(false);
+    root.focus(&button);
+    std::vector<std::string> sent;
+    auto prompt = [&]() -> TextField& {
+        return openTextPrompt(root, {.id = "name",
+                                     .text = "Bass",
+                                     .anchor = button.bounds(),
+                                     .submit = [&](const std::string& text) {
+                                         sent.push_back(text);
+                                         return text != "Bass";
+                                     }});
+    };
+    TextField& field = prompt();
+    root.frame(false);
+    CHECK(root.focused() == &field);
+    CHECK(field.selection() == std::pair<std::size_t, std::size_t>{0, 4});  // typing replaces it
+    root.key(SDLK_RETURN);
+    CHECK(root.popupOpen());
+    root.text("Keys");
+    root.key(SDLK_RETURN);
+    CHECK_FALSE(root.popupOpen());
+    CHECK(root.focused() == &button);
+    CHECK(sent == std::vector<std::string>{"Bass", "Keys"});
+    prompt();
+    root.text("Pad");
+    root.key(SDLK_ESCAPE);
+    CHECK_FALSE(root.popupOpen());
+    CHECK(sent.size() == 2);
+}
+
+TEST_CASE("form rows line their controls up after a label column") {
+    REQUIRE_GL();
+    Root root(*fixture().window, fixture().fonts, Theme::dark());
+    auto content = std::make_unique<Node>("form");
+    content->layout.dir = Layout::Dir::Column;
+    auto& a =
+        formRow(*content, "rate", "Rate", {.labelWidth = 90}).emplace<Button>("rate.set", "48k");
+    auto& b = formRow(*content, "size", "Block size", {.labelWidth = 90, .height = 30})
+                  .emplace<Button>("size.set", "256");
+    root.setContent(std::move(content));
+    root.frame(false);
+    CHECK(a.bounds().x == b.bounds().x);
+    CHECK(a.bounds().x == 98);  // the column and the gap
+    CHECK(root.find("size")->bounds().h == 30);
+    CHECK(dynamic_cast<Label*>(root.find("rate.label"))->text() == "Rate");
 }
 
 TEST_CASE("a scroll bar pages on track clicks and reports drags") {
