@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "media_files.h"
+#include "pending_folder.h"
 #include "supple/base/files.h"
 #include "supple/base/paths.h"
 #include "supple/base/sha256.h"
@@ -24,7 +25,9 @@ struct NewMedia::Files {
         FileStamp stamp;
         model::MediaSource source;
     };
-    fs::path mediaDir, folder;
+    explicit Files(fs::path media) : mediaDir(std::move(media)), waiting(mediaDir) {}
+    fs::path mediaDir;
+    PendingFolder waiting;
     bool relative = false;  // the project is saved: sources are relative to its media folder
     std::vector<File> files;
     bool kept = false;
@@ -35,26 +38,15 @@ struct NewMedia::Files {
             if (!file.published.empty()) fs::remove(file.published, ec);
         kept = true;
     }
-    void clearPending() {
-        std::error_code ec;
-        for (const File& file : files)
-            if (!file.pending.empty()) fs::remove(file.pending, ec);
-        fs::remove(folder, ec);
-        fs::remove(folder.parent_path(), ec);  // when no other command's files wait there
-    }
     ~Files() {
         if (!kept) drop();
-        clearPending();
     }
 
     Result<File> write(const std::function<Status(const fs::path&)>& to) {
-        std::error_code ec;
-        fs::create_directories(folder, ec);
-        if (ec)
-            return Error("media.write", "cannot make " + folder.string() + ": " + ec.message(), {},
-                         "make the project's media folder writable");
+        auto place = waiting.add();
+        if (!place) return std::move(place).error();
         File file;
-        file.pending = folder / std::to_string(files.size() + 1);
+        file.pending = std::move(*place);
         SUPPLE_TRY(to(file.pending));
         const auto stamp = FileStamp::of(file.pending);
         if (!stamp)
@@ -89,10 +81,8 @@ struct NewMedia::Files {
     }
 };
 
-NewMedia::NewMedia(const EngineApp& app) : files_(std::make_shared<Files>()) {
-    files_->mediaDir = app.mediaDir();
+NewMedia::NewMedia(const EngineApp& app) : files_(std::make_shared<Files>(app.mediaDir())) {
     files_->relative = !app.projectDir().empty();
-    files_->folder = files_->mediaDir / detail::kPendingFolder / uniqueFileTag();
 }
 
 Status NewMedia::add(const audio::AudioData& audio, const std::string& name) {
@@ -192,7 +182,7 @@ Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
         file.source.path = files_->relative ? target.filename().string() : target.string();
         sources.push_back(file.source);
     }
-    files_->clearPending();
+    files_->waiting.clear();
     return sources;
 }
 

@@ -9,9 +9,14 @@
 #include <supple/test/result.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <limits>
+#include <thread>
 
 #include "app_test_support.h"
+#include "pending_folder.h"
+#include "session_lock.h"
 
 using namespace app_test;
 
@@ -201,4 +206,82 @@ TEST_CASE("a file that is there already is read by the worker, not when it is pu
     CHECK(media.attach(*f.app, [&](Sources) { return Status{}; }));
     CHECK(requireValue(f.app->knownHashes().of(file)) == source.hash);
     CHECK(fs::exists(file));
+}
+
+TEST_CASE("jobs that write at the same time do not take each other's folder away") {
+    Rig f;
+    std::vector<std::vector<NewMedia>> work(4);
+    for (auto& mine : work)
+        for (int i = 0; i < 3000; ++i) mine.emplace_back(*f.app);
+    std::atomic<int> failed{0};
+    std::vector<std::thread> threads;
+    for (auto& mine : work)
+        threads.emplace_back([&] {
+            const std::vector<std::uint8_t> bytes{1, 2, 3};
+            model::MediaSource source;
+            source.path = "music-abc.wav";
+            source.hash = "sha256:abc";
+            for (; !mine.empty(); mine.pop_back())
+                if (!mine.back().addNamed(bytes, source)) ++failed;
+        });
+    for (auto& thread : threads) thread.join();
+    CHECK(failed == 0);
+    CHECK(f.files().empty());
+}
+
+TEST_CASE("a command that writes no file leaves the pending folder alone") {
+    Rig f;
+    const auto pending = f.app->mediaDir() / ".pending";
+    fs::create_directories(pending);
+    {
+        NewMedia media(*f.app);
+        REQUIRE(media.attach(*f.app, [](Sources) -> Status { return {}; }));
+    }
+    CHECK(fs::is_empty(pending));
+}
+
+TEST_CASE("opening a project removes what a crash left, and not what a running copy writes") {
+    Rig f, other;
+    const auto song = f.root.path / "song" / "song.json";
+    for (Rig* app : {&f, &other}) {
+        if (app == &f)
+            REQUIRE(app->app->save(song));
+        else
+            REQUIRE(app->app->open(song));
+    }
+    const auto pending = f.app->mediaDir() / ".pending";
+    const auto leave = [&](const char* name, bool locked, bool file, std::chrono::hours age) {
+        const auto folder = pending / name;
+        fs::create_directories(folder);
+        const auto put = [&](const fs::path& at) {
+            REQUIRE(writeFileAtomic(at, "unfinished"));
+            fs::last_write_time(at, fs::file_time_type::clock::now() - age);
+        };
+        if (locked) put(folder / engine::detail::kSessionLockName);
+        if (file) put(folder / "1");
+        fs::last_write_time(folder, fs::file_time_type::clock::now() - age);
+        return folder;
+    };
+    using std::chrono::hours;
+    const auto crashed = leave("1-1", true, true, hours(0));
+    // Another copy may be about to take the lock, or can have been unable to.
+    const auto starting = leave("1-2", false, false, hours(0));
+    const auto unlocked = leave("1-3", false, true, hours(20));
+    const auto forgotten = leave("1-4", false, true, hours(30));
+    NewMedia media(*other.app);
+    REQUIRE(media.add(sound(0.1f), "still rendering"));
+
+    REQUIRE(f.app->open(song));
+    CHECK_FALSE(fs::exists(crashed));
+    CHECK(fs::exists(starting));
+    CHECK(fs::exists(unlocked));
+    CHECK_FALSE(fs::exists(forgotten));
+    CHECK(media.attach(*other.app, [](Sources) -> Status { return {}; }));
+    CHECK(fs::exists(f.app->mediaDir() / "still rendering.wav"));
+
+    fs::remove_all(starting);
+    fs::remove_all(unlocked);
+    leave("1-5", true, true, hours(0));
+    REQUIRE(f.app->open(song));
+    CHECK_FALSE(fs::exists(pending));
 }

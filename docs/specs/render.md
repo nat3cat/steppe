@@ -168,3 +168,7 @@ its own, can sound different when it runs again.
 **New media** made by freezing, consolidating, mixing down or applying effects is written, synced and hashed
 in the media folder's `.pending` folder, and the edit only renames it. The main thread never waits for a long
 file. A job that is cancelled, and a script that is rolled back, remove theirs.
+
+Each job has a folder of its own in there, with a lock it holds while files wait. Opening a project removes the folders
+that a crash left: those with files and a free lock. A folder that cannot be judged by its lock goes when it is a day
+old. So a second copy of the app with the same project open keeps what it is writing.

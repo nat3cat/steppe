@@ -23,8 +23,8 @@
 namespace supple::engine {
 class EngineApp;
 
-// The files of one command. A worker writes, syncs and hashes them in the
-// pending folder; the model thread only renames them into place, so publishing
+// The files of one command. A worker writes, syncs and hashes them in a
+// PendingFolder; the model thread only renames them into place, so publishing
 // costs no more for a long file. A file goes away with this object unless the
 // project took it: a job that fails, is cancelled or comes too late leaves
 // nothing behind.

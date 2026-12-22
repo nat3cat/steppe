@@ -16,6 +16,7 @@
 #include "media_files.h"
 #include "module_library.h"
 #include "param_ref.h"
+#include "pending_folder.h"
 #include "rack_pool.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -104,6 +105,9 @@ Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
     *file_ = ProjectFile{std::move(file), versions().heads(), {}};
     written_ = {file_->heads, serviceClockMs()};
     const Status prepared = prepare ? prepare() : Status{};
+    // Only below the project's own folder: the media folder its file names could be any other.
+    if (detail::resolvedInside(projectDir().empty() ? options_.workdir : projectDir(), mediaDir()))
+        removeLeftPending(mediaDir());
     if (file_->path.empty()) scratchSession_->hold();  // an unsaved project's folder is this run's
     const Status playing = host_.resume();
     if (first)
