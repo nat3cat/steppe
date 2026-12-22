@@ -18,7 +18,7 @@
 #include <utility>
 
 #include "engine_fixture.h"
-#include "media_files.h"
+#include "supple/audio/audio_file.h"
 
 namespace {
 using namespace supple;
@@ -285,7 +285,8 @@ TEST_CASE("project media collect: a job reads and copies away from the project")
 
     const auto approved = s.startJob(approve(plan));
     const fs::path copy = s.app->mediaDir() / "vocal.wav";
-    CHECK(fs::exists(copy));
+    CHECK_FALSE(fs::exists(copy));  // where nobody finds it before the project has it
+    CHECK(fs::exists(s.app->mediaDir() / ".pending"));
     CHECK(pathOf(s.app->head(), id) == vocal);
     SUBCASE("the model thread relinks what the worker copied") {
         auto done = s.endJob(approved);
@@ -316,6 +317,48 @@ TEST_CASE("project media collect: a job reads and copies away from the project")
         s.app->tick();
         CHECK_FALSE(fs::exists(copy));
     }
+    CHECK_FALSE(fs::exists(s.app->mediaDir() / ".pending"));
+}
+
+TEST_CASE("project media collect: a job never takes a file that another edit uses") {
+    Studio s;
+    Folder outside;
+    audio::AudioData wave;
+    wave.sampleRate = 48000;
+    wave.channels = {{.25f, -.25f}};
+    REQUIRE(audio::writeWav(outside.path / "vocal.wav", wave));
+    s.run("track.add", Value::object({{"name", "Vocal"}}));
+    const auto import = Value::object({{"track", "tr_1"},
+                                       {"position", 0},
+                                       {"audio_file", (outside.path / "vocal.wav").string()}});
+    s.run("project.save",
+          Value::object({{"path", (s.root.path / "project" / "song.json").string()}}));
+    const auto before = s.version();
+    s.run("item.add", import);
+    s.app->setCopyImportedMedia(true);
+    const auto approved = s.startJob(approve(s.run("project.media.collect")));
+    // The import is undone, or not on this branch, and made again: now it copies the file. Without
+    // the command bus up to there, for the job would end with the first command.
+    bool cancelled = false;
+    SUBCASE("undone, and the job goes on") { REQUIRE(s.app->history().undo()); }
+    SUBCASE("undone, and the job is cancelled") {
+        REQUIRE(s.app->history().undo());
+        REQUIRE(s.bus->jobs().cancel(approved));
+        cancelled = true;
+    }
+    SUBCASE("on another branch") {
+        REQUIRE(s.app->history().store().createBranchAt("other", before));
+        REQUIRE(s.app->history().switchBranch("other"));
+    }
+    s.run("item.add", import);
+    const auto media = s.app->head().media;
+    REQUIRE(media.size() == 1);
+    CHECK(media.begin()->value->path == "vocal.wav");
+    auto ended = s.endJob(approved);
+    INFO(json::writeCompact(ended));
+    CHECK(ended["status"] == (cancelled ? "cancelled" : "failed"));
+    s.app->tick();
+    CHECK(requireValue(sha256File(s.app->mediaDir() / "vocal.wav")) == media.begin()->value->hash);
 }
 
 TEST_CASE("project media collect: unsafe destinations and stale relinks are refused") {
@@ -476,26 +519,4 @@ TEST_CASE("project media collect: copy names are portable and unique ignoring ca
     CHECK(requireValue(readTextFile(media / "VOCAL.wav", 64)) == "older vocal");
     auto again = check(s, folder, outside.path);
     CHECK(again["create"]["relinks"] == 0);
-}
-
-TEST_CASE("project media collect: a copy goes to exactly its approved name") {
-    Folder dir, outside;
-    REQUIRE(writeFileAtomic(outside.path / "take.wav", "take bytes"));
-    const auto take = outside.path / "take.wav";
-    bool created = false;
-    REQUIRE(detail::copyIntoFolderAs(take, dir.path, "take-3.wav", &created));
-    CHECK(created);
-    CHECK(requireValue(readTextFile(dir.path / "take-3.wav", 64)) == "take bytes");
-    // The same bytes there already, or the file itself: reused, nothing written.
-    REQUIRE(detail::copyIntoFolderAs(take, dir.path, "take-3.wav", &created));
-    CHECK(!created);
-    REQUIRE(detail::copyIntoFolderAs(dir.path / "take-3.wav", dir.path, "take-3.wav", &created));
-    CHECK(!created);
-    // Other bytes at the name: refused, never replaced.
-    REQUIRE(writeFileAtomic(dir.path / "other.wav", "other bytes"));
-    auto refused = detail::copyIntoFolderAs(take, dir.path, "other.wav", &created);
-    REQUIRE(!refused);
-    CHECK(refused.error().code == "media.conflict");
-    CHECK(!created);
-    CHECK(requireValue(readTextFile(dir.path / "other.wav", 64)) == "other bytes");
 }

@@ -4,6 +4,7 @@
 // effects, captures.
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -38,11 +39,18 @@ class NewMedia {
     // already there under source.path is the same file, and is used as it is.
     // It is read here, so that the model thread knows its hash without that.
     Status addNamed(std::span<const std::uint8_t> bytes, model::MediaSource source);
+    // Any thread. A copy of `from`, to be called exactly source.path and to hold
+    // source.hash: "media.changed" when `from` no longer does. A file that is
+    // there already with both is used as it is.
+    Status addCopy(const std::filesystem::path& from, model::MediaSource source,
+                   const std::function<bool()>& cancelled = {});
 
     // Model thread. Puts the files into the media folder and runs `edit` with
     // their sources, in the order they were added. When it succeeds the files
     // stay, unless the batch or script the edit is part of rolls back.
-    // "media.moved" when the media folder is no longer the one they were made for.
+    // "media.moved" when the media folder is no longer the one they were made for,
+    // "media.changed" when a file that was to be used as it is went meanwhile, or
+    // when another file has a name that must be exact.
     template <class Edit>
     auto attach(EngineApp& app, Edit edit)
         -> std::invoke_result_t<Edit, std::vector<model::MediaSource>> {
@@ -52,6 +60,8 @@ class NewMedia {
         if (done) keep(app);
         return done;
     }
+    // How many of the attached files are new; the others were there.
+    std::int64_t created() const;
 
   private:
     struct Files;

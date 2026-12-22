@@ -117,6 +117,72 @@ TEST_CASE("a file named by its content is used as it is when it is there") {
     }
 }
 
+TEST_CASE("a copy gets exactly its name, or the file that has it with the same bytes") {
+    Rig f;
+    const auto from = f.root.path / "take.wav", media = f.app->mediaDir();
+    REQUIRE(writeFileAtomic(from, "take bytes"));
+    model::MediaSource source;
+    source.path = "take-3.wav";
+    source.hash = requireValue(sha256File(from));
+    NewMedia copies(*f.app);
+    const auto attach = [&] { return copies.attach(*f.app, [](Sources) { return Status{}; }); };
+    const auto text = [&] { return requireValue(readTextFile(media / "take-3.wav", 64)); };
+
+    SUBCASE("a new file") {
+        REQUIRE(copies.addCopy(from, source));
+        CHECK(f.files() == Names{".pending"});
+        REQUIRE(attach());
+        CHECK(copies.created() == 1);
+        CHECK(text() == "take bytes");
+    }
+    SUBCASE("the same bytes there already") {
+        REQUIRE(writeFileAtomic(media / "take-3.wav", "take bytes"));
+        REQUIRE(copies.addCopy(from, source));
+        CHECK(f.files() == Names{"take-3.wav"});
+        REQUIRE(attach());
+        CHECK(copies.created() == 0);
+    }
+    SUBCASE("the same bytes there since") {
+        REQUIRE(copies.addCopy(from, source));
+        REQUIRE(writeFileAtomic(media / "take-3.wav", "take bytes"));
+        REQUIRE(attach());
+        CHECK(copies.created() == 0);
+    }
+    SUBCASE("other bytes there: never replaced") {
+        REQUIRE(writeFileAtomic(media / "take-3.wav", "other bytes"));
+        REQUIRE(copies.addCopy(from, source));
+        CHECK(requireError(attach()).code == "media.changed");
+        CHECK(text() == "other bytes");
+    }
+    SUBCASE("the original changed") {
+        REQUIRE(writeFileAtomic(from, "new bytes"));
+        CHECK(requireError(copies.addCopy(from, source)).code == "media.changed");
+    }
+    copies = NewMedia(*f.app);
+    CHECK_FALSE(fs::exists(media / ".pending"));
+}
+
+TEST_CASE("a file a rolled-back edit took away again is not attached") {
+    Rig f;
+    const std::vector<std::uint8_t> bytes{1, 2, 3};
+    const auto from = f.root.path / "abc";
+    REQUIRE(writeFileAtomic(from, bytes));
+    model::MediaSource source;
+    source.path = "music-abc.wav";
+    source.hash = requireValue(sha256File(from));
+    NewMedia first(*f.app), second(*f.app);
+    REQUIRE(first.addNamed(bytes, source));
+    const auto refused = first.attach(*f.app, [&](Sources) -> Status {
+        REQUIRE(second.addNamed(bytes, source));  // another job's worker finds it
+        return Error("test.refused", "no");
+    });
+    CHECK_FALSE(refused);
+    first = NewMedia(*f.app);
+    REQUIRE(f.files().empty());
+    CHECK(requireError(second.attach(*f.app, [](Sources) { return Status{}; })).code ==
+          "media.changed");
+}
+
 TEST_CASE("a file that is there already is read by the worker, not when it is published") {
     Rig f;
     const std::vector<std::uint8_t> bytes{1, 2, 3}, other{1, 2, 4};

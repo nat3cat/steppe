@@ -63,6 +63,30 @@ struct NewMedia::Files {
         file.stamp = *stamp;
         return file;
     }
+
+    // The file that is there already under source.path with source.hash. Whoever
+    // put it there may not have waited for the disk.
+    Result<std::optional<File>> there(const model::MediaSource& source, std::uintmax_t size,
+                                      const std::function<bool()>& cancelled = {}) const {
+        const fs::path target = mediaDir / source.path;
+        const auto stamp = FileStamp::of(target);
+        if (!stamp || stamp->size != size || !detail::hasEntryNamed(mediaDir, source.path))
+            return std::optional<File>{};
+        const auto hash = sha256File(target, cancelled);
+        if (!hash || *hash != source.hash) return std::optional<File>{};
+        SUPPLE_TRY(syncFile(target));
+        SUPPLE_TRY(syncParentDirectories(target));
+        File found;
+        found.stamp = *stamp;
+        return std::optional(std::move(found));
+    }
+
+    void addExact(File file, model::MediaSource source) {
+        file.name = source.path;
+        file.fixed = true;
+        file.source = std::move(source);
+        files.push_back(std::move(file));
+    }
 };
 
 NewMedia::NewMedia(const EngineApp& app) : files_(std::make_shared<Files>()) {
@@ -92,24 +116,38 @@ Status NewMedia::add(const audio::AudioData& audio, const std::string& name) {
 }
 
 Status NewMedia::addNamed(std::span<const std::uint8_t> bytes, model::MediaSource source) {
-    const auto there = [&]() -> std::optional<Files::File> {
-        const fs::path target = files_->mediaDir / source.path;
-        const auto stamp = FileStamp::of(target);
-        if (!stamp || stamp->size != bytes.size()) return {};
-        const auto hash = sha256File(target);
-        if (!hash || *hash != source.hash) return {};
-        Files::File found;
-        found.stamp = *stamp;
-        return found;
-    }();
-    auto file = there
-                    ? Result<Files::File>(*there)
+    auto there = files_->there(source, bytes.size());
+    if (!there) return std::move(there).error();
+    auto file = *there
+                    ? Result<Files::File>(std::move(**there))
                     : files_->write([&](const fs::path& to) { return writeFileAtomic(to, bytes); });
     if (!file) return std::move(file).error();
-    file->name = source.path;
-    file->fixed = true;
-    file->source = std::move(source);
-    files_->files.push_back(std::move(*file));
+    files_->addExact(std::move(*file), std::move(source));
+    return {};
+}
+
+Status NewMedia::addCopy(const fs::path& from, model::MediaSource source,
+                         const std::function<bool()>& cancelled) {
+    std::error_code ec;
+    const auto size = fs::file_size(from, ec);
+    if (ec)
+        return Error("media.missing", from.string() + " cannot be read: " + ec.message(), {},
+                     "restore the file, or remove the items that use it");
+    auto there = files_->there(source, size, cancelled);
+    if (!there) return std::move(there).error();
+    if (*there) {
+        files_->addExact(std::move(**there), std::move(source));
+        return {};
+    }
+    auto file = files_->write([&](const fs::path& to) { return detail::copyAsNew(from, to); });
+    if (!file) return std::move(file).error();
+    const auto hash = sha256File(file->pending, cancelled);
+    const bool same = hash && *hash == source.hash;
+    files_->addExact(std::move(*file), std::move(source));  // removed with the others
+    if (!hash) return hash.error();
+    if (!same)
+        return Error("media.changed", from.string() + " no longer has the bytes it had", {},
+                     "run the command again");
     return {};
 }
 
@@ -120,7 +158,15 @@ Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
     std::vector<model::MediaSource> sources;
     for (Files::File& file : files_->files) {
         fs::path target = files_->mediaDir / file.name;
-        if (file.pending.empty()) app.knownHashes().remember(target, file.stamp, file.source.hash);
+        const auto changed = [&] {
+            return Error("media.changed", target.string() + " was changed or removed meanwhile", {},
+                         "run the command again");
+        };
+        if (file.pending.empty()) {
+            // An edit that was rolled back since may have taken away what the worker found.
+            if (FileStamp::of(target) != file.stamp) return changed();
+            app.knownHashes().remember(target, file.stamp, file.source.hash);
+        }
         for (int n = 1; !file.pending.empty(); ++n) {
             const std::string name = file.fixed ? file.name
                                      : n == 1   ? file.name + ".wav"
@@ -135,6 +181,11 @@ Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
             } else if (moved.error().code != "file.exists") {
                 return std::move(moved).error();
             } else if (file.fixed) {
+                // Another edit put a file there since the worker looked.
+                const auto hash = app.knownHashes().of(target);
+                if (!hash || *hash != file.source.hash ||
+                    !detail::hasEntryNamed(files_->mediaDir, name))
+                    return changed();
                 break;
             }
         }
@@ -143,6 +194,11 @@ Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
     }
     files_->clearPending();
     return sources;
+}
+
+std::int64_t NewMedia::created() const {
+    return std::count_if(files_->files.begin(), files_->files.end(),
+                         [](const Files::File& file) { return !file.published.empty(); });
 }
 
 void NewMedia::keep(EngineApp& app) {

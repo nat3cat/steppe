@@ -166,14 +166,16 @@ for one, the write notices, reports `project.stale` and leaves nothing behind.
 ### Writing
 
 1. The check runs again and its hash is compared.
-2. Each file is copied to its approved name (`copyIntoFolderAs`) and read back.
-3. The internal edit `project.media.collect.commit` points the sources at the
-   copies. It checks that each source still names the original and that the copy
-   holds the bytes.
+2. Each file is copied into `.pending` in the media folder and read back
+   (`NewMedia`, as for every file a command makes).
+3. Each copy gets its approved name, and the internal edit
+   `project.media.collect.commit` points the sources at the copies. It checks that
+   each source still names the original and that the copy holds the bytes.
 
 With `job`, a worker does the first two on the song as it was, and the third
 follows on the main thread. If any step fails or the job is cancelled, the copies
-made so far are removed and the song is as it was.
+are removed and the song is as it was. No other edit can have used one, because it
+gets its name only together with the edit that needs it.
 
 The edit reads only the project's own media folder and writes no file, so a merge
 may [replay it](session-model.md#merging). Undo restores the old
