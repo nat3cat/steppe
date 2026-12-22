@@ -27,6 +27,7 @@
 
 #include "app_actions.h"
 #include "audio_device.h"
+#include "edit_runner.h"
 #include "launch_capture.h"
 #include "shell.h"
 #include "supple/audio/audio_file.h"
@@ -722,16 +723,8 @@ TEST_CASE("launcher: selected items dragged into a cell make a clip each, in one
     // The gestures run their steps as the app does: one transaction.
     f.view->gestures().run = [&f](const std::string& label,
                                   const std::vector<views::EditStep>& steps) {
-        return f.dispatcher->transact(label, kLauncherUi, [&]() -> Result<json::Value> {
-            json::Value last = json::Value::object();
-            for (const views::EditStep& step : steps) {
-                f.ran.push_back(step.command);
-                auto r = f.dispatcher->execute({step.command, step.args, kLauncherUi});
-                if (!r) return r;
-                last = std::move(*r);
-            }
-            return last;
-        });
+        for (const views::EditStep& step : steps) f.ran.push_back(step.command);
+        return gui::runEditSteps(*f.commands, label, steps);
     };
     auto itemOn = [&](const char* track) {
         const json::Value made =
@@ -838,16 +831,8 @@ TEST_CASE("launcher: items on one track dropped into cells take the scenes after
     f.song();  // Intro, Verse, Chorus; Bass's Verse holds Root
     f.view->gestures().run = [&f](const std::string& label,
                                   const std::vector<views::EditStep>& steps) {
-        return f.dispatcher->transact(label, kLauncherUi, [&]() -> Result<json::Value> {
-            json::Value last = json::Value::object();
-            for (const views::EditStep& step : steps) {
-                f.ran.push_back(step.command);
-                auto r = f.dispatcher->execute({step.command, step.args, kLauncherUi});
-                if (!r) return r;
-                last = std::move(*r);
-            }
-            return last;
-        });
+        for (const views::EditStep& step : steps) f.ran.push_back(step.command);
+        return gui::runEditSteps(*f.commands, label, steps);
     };
     // Items told apart by length: 2, 4 and 6 beats.
     auto itemAt = [&](const char* track, double position, double length) {

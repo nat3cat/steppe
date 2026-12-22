@@ -121,17 +121,23 @@ add_library(gui-app STATIC
   app/actions_list.cpp
   app/app_actions.cpp
   app/appearance.cpp
+  app/application.cpp
+  app/application_actions.cpp
+  app/application_state.cpp
   app/audio_device.cpp
   app/audio_edit.cpp
+  app/bench.cpp
   app/chrome.cpp
   app/clip_context_edit.cpp
   app/control_map.cpp
   app/crash_banner.cpp
   app/crash_report_text.cpp
   app/crash_viewer.cpp
+  app/edit_runner.cpp
   app/empty_arrangement.cpp
   app/file_actions.cpp
   app/floating_panel.cpp
+  app/frame_loop.cpp
   app/fx_attention.cpp
   app/fx_params.cpp
   app/fx_window.cpp
@@ -180,6 +186,7 @@ add_library(gui-app STATIC
   app/music_wires.cpp
   app/music_words.cpp
   app/native_dialogs.cpp
+  app/options.cpp
   app/pan_menu.cpp
   app/param_menu.cpp
   app/plugin_browser.cpp
@@ -286,6 +293,7 @@ if(SUPPLE_BUILD_TESTS)
   # the slower CI runners.
   set(gui_app_sources
     tests/test_app.cpp
+    tests/test_application.cpp
     tests/test_fx_render.cpp
     tests/test_gestures.cpp
     tests/test_help.cpp

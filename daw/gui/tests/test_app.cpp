@@ -32,6 +32,7 @@
 #include "chrome.h"
 #include "crash_banner.h"
 #include "crash_report_text.h"
+#include "edit_runner.h"
 #include "file_actions.h"
 #include "floating_panel.h"
 #include "help_actions.h"
@@ -156,6 +157,7 @@ struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
     gui::UiState ui;
     std::unique_ptr<ui::Root> root;
     std::unique_ptr<gui::AppActions> actions;
+    std::unique_ptr<gui::Chrome> chrome;
     bool ok = false;
 
     // `scratch`: the unsaved project's folder, relative to `dir` (as the
@@ -185,13 +187,16 @@ struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
         };
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
-        frame->add(gui::makeChrome(*root, *actions, gui::ChromeLayout::defaults()));
+        chrome = std::make_unique<gui::Chrome>(*root, *actions, gui::ChromeLayout::defaults(),
+                                               std::filesystem::path());
+        frame->add(chrome->build());
         frame->emplace<ui::Node>("body");
         root->setContent(std::move(frame));
         root->frame(false);
         ok = true;
     }
     ~App() {
+        chrome.reset();
         actions.reset();
         root.reset();
         dispatcher.reset();
@@ -340,7 +345,7 @@ TEST_CASE("the status line names the control under the pointer and its keys") {
     gui::Shell& shell = rig.shell;
     auto frame = std::make_unique<ui::Node>("window");
     frame->layout.dir = ui::Layout::Dir::Column;
-    frame->add(gui::makeChrome(*a.root, *a.actions, gui::ChromeLayout::defaults()));
+    frame->add(a.chrome->build());
     frame->add(shell.build(*a.root, *a.actions));
     a.root->setContent(std::move(frame));
     a.actions->addUi("ui.mixer", "View: mixer", [] {});  // the mixer's, which is not built here
@@ -3353,16 +3358,7 @@ TEST_CASE("playrate envelope: main-master menu creates, edits and hides its rati
     shell.installOverlay(*a.root);
     shell.arrange()->gestures().run = [&](const std::string& label,
                                           const std::vector<views::EditStep>& steps) {
-        const cmd::Origin origin{cmd::Origin::Type::Ui, "test", {}};
-        return a.dispatcher->transact(label, origin, [&]() -> Result<json::Value> {
-            json::Value result = json::Value::object();
-            for (const auto& step : steps) {
-                auto r = a.dispatcher->execute({step.command, step.args, origin});
-                if (!r) return r;
-                result = *r;
-            }
-            return result;
-        });
+        return gui::runEditSteps(*a.commands, label, steps);
     };
     shell.arrange()->gestures().onError = [](const Error& error) { FAIL_CHECK(error.toString()); };
     auto sync = [&] {
@@ -3716,7 +3712,8 @@ TEST_CASE("toolbar, menu and key actions that need typed arguments ask for them"
     gui::ChromeLayout layout;
     layout.toolbar = {"probe.prompt"};
     auto frame = std::make_unique<ui::Node>("window");
-    frame->add(gui::makeChrome(*a.root, *a.actions, layout));
+    gui::Chrome chrome(*a.root, *a.actions, layout, {});
+    frame->add(chrome.build());
     a.root->setContent(std::move(frame));
     a.root->frame(false);
     auto* button = dynamic_cast<ui::Button*>(a.root->find("tool.probe.prompt"));
@@ -4803,7 +4800,7 @@ struct NoticeShell {
         } else {
             auto frame = std::make_unique<ui::Node>("window");
             frame->layout.dir = ui::Layout::Dir::Column;
-            frame->add(gui::makeChrome(*a.root, *a.actions, gui::ChromeLayout::defaults()));
+            frame->add(a.chrome->build());
             frame->add(shell.build(*a.root, *a.actions));
             a.root->setContent(std::move(frame));
         }

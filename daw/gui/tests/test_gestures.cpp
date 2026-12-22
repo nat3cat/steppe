@@ -15,6 +15,7 @@
 #include <cmath>
 #include <condition_variable>
 #include "audio_edit.h"
+#include "edit_runner.h"
 #include "generate.h"
 #include "generated_media.h"
 #include "plugin_scales.h"
@@ -80,23 +81,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         auto& g = view->gestures();
         g.pinVersion = [this](std::uint64_t version) { return app->versions().pin(version); };
         g.run = [this](const std::string& label, const std::vector<views::EditStep>& steps) {
-            return dispatcher->transact(label, kUi, [&]() -> Result<json::Value> {
-                std::vector<json::Value> results;
-                for (views::EditStep step : steps) {
-                    for (auto& [key, value] : step.args.asObject())
-                        if (value.isString() && value.asString().rfind("$step", 0) == 0) {
-                            const std::string ref = value.asString().substr(5);
-                            const auto dot = ref.find('.');
-                            value =
-                                *results[std::stoul(ref.substr(0, dot))].find(ref.substr(dot + 1));
-                        }
-                    auto r = dispatcher->execute({step.command, step.args, kUi});
-                    if (!r) return r;
-                    results.push_back(*r);
-                }
-                return results.empty() ? json::Value::object()
-                                       : results.back();  // the last step's result
-            });
+            return gui::runEditSteps(*commands, label, steps);
         };
         g.onOpenMidi = [this](model::Id id) { opened.push_back(id); };
         g.onSeek = [this](double s) { seeks.push_back(s); };

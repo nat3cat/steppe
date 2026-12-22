@@ -62,6 +62,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::unique_ptr<gui::HistoryPanel> history;
     std::unique_ptr<gui::Inspector> inspector;
     std::unique_ptr<gui::SidePanel> side;
+    std::unique_ptr<gui::Chrome> chrome;
     std::vector<std::string> shown;  // "history+", "history-", … in order
     bool ok = false;
 
@@ -84,7 +85,9 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         frame->layout.dir = ui::Layout::Dir::Row;
         if (withChrome) {
             frame->layout.dir = ui::Layout::Dir::Column;
-            frame->add(gui::makeChrome(*root, *actions, gui::ChromeLayout::defaults()));
+            chrome = std::make_unique<gui::Chrome>(*root, *actions, gui::ChromeLayout::defaults(),
+                                                   std::filesystem::path());
+            frame->add(chrome->build());
         }
         auto& body = withChrome ? frame->emplace<ui::Node>("main") : *frame;
         body.layout.dir = ui::Layout::Dir::Row;
@@ -104,6 +107,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         ok = true;
     }
     ~Fixture() {
+        chrome.reset();
         actions.reset();
         root.reset();
         dispatcher.reset();

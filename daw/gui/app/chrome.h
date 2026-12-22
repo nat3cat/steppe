@@ -54,16 +54,13 @@ struct ChromeLayout {
 using MenuSource = std::function<std::vector<ui::MenuItem>()>;
 using MenuSources = std::map<std::string, MenuSource, std::less<>>;
 
-// The menu bar and toolbar as one row node.
-std::unique_ptr<ui::Node> makeChrome(ui::Root& root, AppActions& actions, ChromeLayout layout,
-                                     MenuSources sources = {});
-
-// The chrome, editable from the GUI: edits rebuild the bar in place and are
-// saved to `file` (empty: kept in memory only).
+// The menu bar and toolbar in one row. Edits from the GUI rebuild it in place
+// and are saved to `file` (empty: kept in memory only).
 class Chrome {
   public:
     Chrome(ui::Root& root, AppActions& actions, ChromeLayout layout, std::filesystem::path file);
     // The bar to put in the window (the chrome keeps a pointer to refill it).
+    // It shows a button for each toolbar action there is when it is filled.
     std::unique_ptr<ui::Node> build();
     const ChromeLayout& layout() const { return layout_; }
     bool inToolbar(const std::string& id) const;
@@ -89,6 +86,7 @@ class Chrome {
   private:
     void changed();
     void fill();
+    void openMenu(const ChromeLayout::Menu& menu, const ui::Rect& anchor);
     void showReadout();
     ui::Root& root_;
     AppActions& actions_;

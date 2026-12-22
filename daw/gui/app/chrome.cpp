@@ -467,127 +467,85 @@ Status ChromeLayout::save(const std::filesystem::path& file) const {
     return json::saveConfig(file, toJson());
 }
 
-namespace {
-
-// The engine readout's labels in the bar, which the Chrome keeps pointers to.
-struct ReadoutNodes {
-    ui::Label* problems = nullptr;
-    ui::Node* gap = nullptr;
-    ui::Label* format = nullptr;
-};
-
-void fillChrome(ui::Node& bar, ui::Root& root, AppActions& actions, const ChromeLayout& layout,
-                const MenuSources& sources,
-                std::function<void(const std::string&, const ui::Rect&)> toolMenu,
-                ReadoutNodes* readout = nullptr) {
-    for (const ChromeLayout::Menu& menu : layout.menus) {
-        auto items = menu.items;
-        const auto found = sources.find(menu.title);
-        MenuSource source = found == sources.end() ? MenuSource{} : found->second;
-        bar.emplace<MenuTitle>(menu.title, [&root, &actions, items, source,
-                                            title = menu.title](const ui::Rect& anchor) {
-            std::vector<ui::MenuItem> entries;
-            if (source) entries = source();
-            if (!entries.empty() && !items.empty() && items.front() != "-")
-                entries.push_back({"", "", {}, true, true});
-            for (const std::string& id : items) {
-                if (id == "-") {
-                    entries.push_back({"", "", {}, true, true});
-                    continue;
-                }
-                const actions::Action* a = actions.registry().find(id);
-                if (!a) continue;  // unknown ids in a user file are skipped
-                const std::string name = shortName(*a) + (a->prompts.empty() ? "" : "…");
-                entries.push_back(
-                    {name, actions.keysFor(id), [&actions, id] { actions.invoke(id); }});
-                entries.back().icon = ui::actionIcon(id);
-                if (a->enabled) entries.back().enabled = a->enabled(actions.context());
-                if (a->checked) entries.back().checked = a->checked(actions.context());
-            }
-            root.openPopup(ui::makeMenu("menu." + title + ".items", std::move(entries),
-                                        [&root] { root.closePopup(); }),
-                           anchor);
-        });
-    }
-    // A rule sets the toolbar off from the menus; its buttons are quiet at
-    // rest (§7), so the row reads as menus first, shortcuts second.
-    auto& gap = bar.emplace<ToolbarRule>("chrome.gap");
-    gap.layout.width = ui::SizeRule::fixed(17);
-    gap.layout.height = ui::SizeRule::fixed(16);
-    for (const std::string& id : layout.toolbar) {
-        const actions::Action* a = actions.registry().find(id);
-        if (!a) continue;
-        std::function<void(const ui::Rect&)> context;
-        if (toolMenu) context = [toolMenu, id](const ui::Rect& r) { toolMenu(id, r); };
-        auto& b = bar.emplace<ToolButton>(
-            "tool." + id, shortName(*a), [&actions, id] { actions.invoke(id); }, context);
-        b.icon = ui::actionIcon(id);
-        b.quiet = true;
-        b.hint = {{}, id};  // the status line says the action's whole name and its keys
-    }
-    auto& overflow = bar.emplace<ui::Button>(
-        "chrome.more", "More", [&bar, &root] { static_cast<ChromeBar&>(bar).showOverflow(root); });
-    overflow.symbol(ui::Icon::More).hint.name = "More menus and actions";
-    const bool sidebar = actions.registry().find("ui.sidebar") != nullptr;
-    // The engine readout, right-aligned before the Sidebar button: warnings
-    // first, in the warning colour and only while there are any; then what
-    // the device runs at, quiet.
-    if (readout) {
-        readout->problems = &bar.emplace<AudioReadout>("chrome.engine.problems", actions, true);
-        readout->gap = &bar.emplace<ui::Node>("chrome.engine.gap");
-        readout->gap->layout.width = ui::SizeRule::fixed(8);
-        readout->format = &bar.emplace<AudioReadout>("chrome.engine", actions, false);
-    }
-    // The side panel's toggle, at the bar's far right whatever the toolbar holds.
-    if (sidebar) {
-        auto& b = bar.emplace<SidebarButton>(
-            "chrome.sidebar", [&actions] { actions.invoke("ui.sidebar"); },
-            [&actions] {
-                const actions::Action* a = actions.registry().find("ui.sidebar");
-                return a && a->checked && a->checked(actions.context());
-            });
-        b.hint = {{}, "ui.sidebar"};
-    }
-}
-
-std::unique_ptr<ui::Node> makeBar() {
-    auto bar = std::make_unique<ChromeBar>("chrome");
-    bar->layout.height = ui::SizeRule::fixed(40);
-    bar->clipsChildren = true;
-    return bar;
-}
-
-}  // namespace
-
-std::unique_ptr<ui::Node> makeChrome(ui::Root& root, AppActions& actions, ChromeLayout layout,
-                                     MenuSources sources) {
-    auto bar = makeBar();
-    fillChrome(*bar, root, actions, layout, sources, {});
-    return bar;
-}
-
 Chrome::Chrome(ui::Root& root, AppActions& actions, ChromeLayout layout, std::filesystem::path file)
     : root_(root), actions_(actions), layout_(std::move(layout)), file_(std::move(file)) {}
 
 std::unique_ptr<ui::Node> Chrome::build() {
-    auto bar = makeBar();
+    auto bar = std::make_unique<ChromeBar>("chrome");
+    bar->layout.height = ui::SizeRule::fixed(40);
+    bar->clipsChildren = true;
     bar_ = bar.get();
     fill();
     return bar;
 }
 
+void Chrome::openMenu(const ChromeLayout::Menu& menu, const ui::Rect& anchor) {
+    const ui::MenuItem rule{"", "", {}, true, true};
+    std::vector<ui::MenuItem> entries;
+    if (const auto source = sources_.find(menu.title); source != sources_.end())
+        entries = source->second();
+    if (!entries.empty() && !menu.items.empty() && menu.items.front() != "-")
+        entries.push_back(rule);
+    for (const std::string& id : menu.items) {
+        const actions::Action* a = id == "-" ? nullptr : actions_.registry().find(id);
+        if (id == "-") entries.push_back(rule);
+        if (!a) continue;  // unknown ids in a user file are skipped
+        ui::MenuItem entry{shortName(*a) + (a->prompts.empty() ? "" : "…"), actions_.keysFor(id),
+                           [this, id] { actions_.invoke(id); }};
+        entry.icon = ui::actionIcon(id);
+        if (a->enabled) entry.enabled = a->enabled(actions_.context());
+        if (a->checked) entry.checked = a->checked(actions_.context());
+        entries.push_back(std::move(entry));
+    }
+    root_.openPopup(ui::makeMenu("menu." + menu.title + ".items", std::move(entries),
+                                 [this] { root_.closePopup(); }),
+                    anchor);
+}
+
 void Chrome::fill() {
     if (!bar_) return;
-    bar_->clear();
-    ReadoutNodes readout;
-    fillChrome(
-        *bar_, root_, actions_, layout_, sources_,
-        [this](const std::string& id, const ui::Rect& r) { openToolMenu(id, r); }, &readout);
-    problemsLabel_ = readout.problems;
-    readoutGap_ = readout.gap;
-    formatLabel_ = readout.format;
+    ui::Node& bar = *bar_;
+    bar.clear();
+    for (const ChromeLayout::Menu& menu : layout_.menus)
+        bar.emplace<MenuTitle>(menu.title,
+                               [this, menu](const ui::Rect& anchor) { openMenu(menu, anchor); });
+    // A rule sets the toolbar off from the menus; its buttons are quiet at
+    // rest (§7), so the row reads as menus first, shortcuts second.
+    auto& gap = bar.emplace<ToolbarRule>("chrome.gap");
+    gap.layout.width = ui::SizeRule::fixed(17);
+    gap.layout.height = ui::SizeRule::fixed(16);
+    for (const std::string& id : layout_.toolbar) {
+        const actions::Action* a = actions_.registry().find(id);
+        if (!a) continue;
+        auto& b = bar.emplace<ToolButton>(
+            "tool." + id, shortName(*a), [this, id] { actions_.invoke(id); },
+            [this, id](const ui::Rect& r) { openToolMenu(id, r); });
+        b.icon = ui::actionIcon(id);
+        b.quiet = true;
+        b.hint = {{}, id};  // the status line says the action's whole name and its keys
+    }
+    auto& overflow = bar.emplace<ui::Button>(
+        "chrome.more", "More", [this] { static_cast<ChromeBar&>(*bar_).showOverflow(root_); });
+    overflow.symbol(ui::Icon::More).hint.name = "More menus and actions";
+    // The engine readout, right-aligned before the Sidebar button: warnings
+    // first, in the warning colour and only while there are any; then what
+    // the device runs at, quiet.
+    problemsLabel_ = &bar.emplace<AudioReadout>("chrome.engine.problems", actions_, true);
+    readoutGap_ = &bar.emplace<ui::Node>("chrome.engine.gap");
+    readoutGap_->layout.width = ui::SizeRule::fixed(8);
+    formatLabel_ = &bar.emplace<AudioReadout>("chrome.engine", actions_, false);
     showReadout();
-    bar_->relayout();
+    // The side panel's toggle, at the bar's far right whatever the toolbar holds.
+    if (actions_.registry().find("ui.sidebar")) {
+        auto& b = bar.emplace<SidebarButton>(
+            "chrome.sidebar", [this] { actions_.invoke("ui.sidebar"); },
+            [this] {
+                const actions::Action* a = actions_.registry().find("ui.sidebar");
+                return a && a->checked && a->checked(actions_.context());
+            });
+        b.hint = {{}, "ui.sidebar"};
+    }
+    bar.relayout();
 }
 
 void Chrome::setEngineReadout(std::string format, std::string problems) {

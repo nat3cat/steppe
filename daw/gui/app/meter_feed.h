@@ -6,8 +6,11 @@
 // TCP's and the mixer's), then lets every visible meter decay.
 #pragma once
 
+#include <chrono>
+#include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,6 +63,24 @@ class MeterFeed {
             for (ui::Meter* m : list)
                 if (shown_[m]) m->tick(now);
     }
+    // Once per pass of the app: reads the source on an event, and 30 times a
+    // second while a visible meter moves. At rest `arm` asks for a wake when
+    // there is something new to hear (EngineApp::armMeterActivity), unless it
+    // came since `activity` was asked.
+    void sync(bool event, std::chrono::steady_clock::time_point now) {
+        const std::uint64_t seen = activity ? activity() : 0;
+        if (!event && next_ && now < *next_) return;
+        poll(now);
+        next_.reset();
+        if (moving())
+            next_ = now + std::chrono::milliseconds(33);
+        else if (visible() && arm)
+            arm(seen);
+    }
+    std::optional<std::chrono::steady_clock::time_point> nextDeadline() const { return next_; }
+    std::function<std::uint64_t()> activity;
+    std::function<void(std::uint64_t seen)> arm;
+
     bool moving() const {
         for (const auto& [meter, shown] : shown_)
             if (shown && meter->moving()) return true;
@@ -73,6 +94,7 @@ class MeterFeed {
 
   private:
     std::map<ui::Meter*, bool> shown_;
+    std::optional<std::chrono::steady_clock::time_point> next_;
     Source source_;
     std::map<std::string, std::vector<ui::Meter*>> meters_;
 };
