@@ -70,12 +70,12 @@ such as opening dialogs are not all engine commands.
 | sandbox | `host/sandbox`, `host/commands` | headless plugin sandbox (`supple::sandbox`, `supple::sandbox-render`, CLI, MCP); compiled `host-commands` library sharing DSP commands, scan reports and analysis helpers with the engine | `docs/specs/sandbox.md` |
 | engine | `host/engine` | session model (`host/engine/model/`), commands, render plans, real-time engine, clip launcher, modulation, warp/playrate, JACK and native PortAudio backends, renders | `docs/specs/session-model.md`, `docs/specs/engine.md` |
 | racks | `modules/` | modular rack runtime and stock DSP/MIDI/utility modules (MIT) | ADR-0062, `docs/specs/rack.md` |
-| plugins | `plugins/*` | 24 stock plugins (`plugins/<name>` built together in `plugins/stock`), `Script Player`, shared extension code, the script suite and `plugins/template` | ADR-0011, ADR-0032, ADR-0047, ADR-0109 |
+| plugins | `plugins/*` | 24 stock plugins (`plugins/<name>` built together in `plugins/stock`), `Script Player`, shared extension code, the script suite and the plug-in framework (`plugins/template`) | ADR-0011, ADR-0032, ADR-0047, ADR-0109 |
 | app | `daw/gui` | the GUI application | ADR-0005, `docs/specs/gui.md` |
 | agents | `skill/` | bundled LLM skill: generated reference + guides | — |
 
 Runtime libraries under `libs/` do not depend on host, daw or plugin products.
-Stock plugins share the MIT libraries and template infrastructure; hosting
+Stock plugins share the MIT libraries and the plug-in framework; hosting
 probes and conformance tests also link host libraries.
 
 ## 3. Threads and real-time safety
@@ -352,8 +352,8 @@ separate native DAW GUI port supplies its shell and shared service watcher.
 The 24 stock scripts and Script Player share one [build](plugins/README.md).
 Each product links a self-contained module with its own identity, assets and
 editor layer. The script compiler generates native catalogs and audio reset
-routines. The MIT framework in `plugins/template/` also builds standalone
-for source exports (ADR-0109, ADR-0113).
+routines. The MIT framework in `plugins/template/` is also what a source
+export builds from (ADR-0109, ADR-0113).
 
 Each stock plugin exposes a core-params parameter table (physical units, curves and tags), a core-patch JSON patch format, the `com.suppleaudio.semantic-params` extension alongside standard CLAP parameters and state, seeded randomness, real-time and denormal safety, a patch-driven GUI and a compact prose `describe()` summary.
 

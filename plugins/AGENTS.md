@@ -1,7 +1,7 @@
 # Working on plugins
 
 Root `AGENTS.md` rules apply here too. This file covers `plugins/` (MIT-licensed
-stock plugins, DSP scripting suite and shared template).
+stock plugins, DSP scripting suite and plug-in framework).
 
 ## Layout
 
@@ -11,7 +11,8 @@ stock plugins, DSP scripting suite and shared template).
   through `common/script/*.h`. See [the plugin guide](README.md)
   for catalogs, shared libraries, processor tests and response measurements.
   Built CLAPs land in `build/<preset>/plugins/clap/`.
-- `template/` holds the standalone framework. `suite/` contains the compiler,
+- `template/` holds [the framework](template/framework/README.md) and the root
+  files of a source export; `template/tests/` tests it. `suite/` contains the compiler,
   runtime (including `<supple/sampler.h>`), semantic layer, shared CLAP
   extension headers (`suite/semantic/include/supple/clap/`), and Script Player.
 - `common/` exports `supple::semantic-params-abi` from
@@ -22,13 +23,9 @@ stock plugins, DSP scripting suite and shared template).
 
 ## Rules
 
-- **Maintaining `template/` safely.** `template/` may be edited directly in
-  Steppe, with upstream synchronization deferred. Keep changes MIT-licensed,
-  self-contained and cross-platform with no Steppe-only dependencies, preserve
-  the framework's real-time and ABI contracts (`template/framework/AGENTS.md`),
-  and verify direct framework checks (`plugin.framework.*`, including
-  `plugin.framework.dsp` and `plugin.framework.probe_audio` in sanitizer
-  builds) plus standalone source exports (`plugin.export.source`).
+- **The framework** (`template/framework/`) goes into every source export: no
+  Steppe-only dependency, no name of ours. Run `plugin.framework.*` after changing
+  it, and `plugin.export.source` before merging.
 - **Permanent identifiers and factory assets.** Never change or reuse a shipped
   CLAP id (`com.suppleaudio.<name>`), state tag or parameter key—only add new
   keys. Factory sample names (`factory:<name>` from `samples/*.flac`) and their

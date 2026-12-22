@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include <supple/product.h>
+
 #include "supple/base/files.h"
 #include "supple/host/app_paths.h"
 #include "supple/script_catalog.hpp"
@@ -131,19 +133,9 @@ Status writeSource(const fs::path& kit, const fs::path& dest, const std::string&
     std::string code;
     for (const char c : name)
         if (std::isalnum(static_cast<unsigned char>(c))) code += c;
-    auto version = readTextFile(kit / "template" / "framework" / "VERSION.txt", 64);
-    if (!version) return std::move(version).error();
-    while (!version->empty() && std::isspace(static_cast<unsigned char>(version->back())))
-        version->pop_back();
     const auto today = std::chrono::year_month_day(
         std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now()));
     const std::string year = std::to_string(static_cast<int>(today.year()));
-    std::string features;  // a CMake list
-    for (const auto& f : info.features) features += (features.empty() ? "" : ";") + f;
-    std::string outputs;  // CMake arguments, one quoted name each
-    for (const auto& o : info.outputs)
-        outputs += (outputs.empty() ? "\"" : " \"") + cmakeText(o) + "\"";
-    if (outputs.empty()) outputs = "\"\"";
     const bool gpl = license == License::Gpl3;
     const std::string holder = cmakeText(vendor);
     auto values = scriptc::catalogFields(program, name + ".cpp");
@@ -153,17 +145,13 @@ Status writeSource(const fs::path& kit, const fs::path& dest, const std::string&
          {"DESCRIPTION",
           cmakeText(info.description.empty() ? info.name + ", a DSP script." : info.description)},
          {"VENDOR", holder},
-         {"URL", cmakeText(info.url)},
          {"YEAR", year},
          {"HOLDER", holder},
-         {"COPYRIGHT", "Copyright (c) " + year + " " + holder},
          {"CODE", code},
          {"KIND", instrument   ? "instrument"
                   : noteEffect ? "note-effect"
                                : "effect"},
          {"CHANNELS", channels},
-         {"FEATURES", features},
-         {"AUX_OUTPUTS", outputs},
          {"MANUFACTURER", manufacturerCode(vendor)},
          {"TAG", script::detail::stateTag(info.id)},
          {"SMOKE_PARAM", smoke},
@@ -173,7 +161,7 @@ Status writeSource(const fs::path& kit, const fs::path& dest, const std::string&
                                     "License version 3 or (at your option) any later version; see "
                                     "[LICENSE](LICENSE)."
                               : info.name + " is MIT licensed; see [LICENSE](LICENSE)."},
-         {"FRAMEWORK_VERSION", *version}});
+         {"APP", std::string(product::kName) + " " + std::string(product::kVersion)}});
 
     std::error_code ec;
     const auto copyTree = [&](const fs::path& from, const fs::path& to) -> Status {

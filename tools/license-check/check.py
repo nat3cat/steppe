@@ -88,10 +88,6 @@ def dependency_license_ok(dependency, allowed):
 
 FETCH_RE = re.compile(r"(?:FetchContent_Declare|ExternalProject_Add)\s*\(\s*([A-Za-z0-9_.+-]+)", re.IGNORECASE)
 SKIP_PARTS = {"build", "_deps", ".git", "third_party", "node_modules"}
-# Files that name a GPL licence without being under it. The plugin template's
-# product generator offers GPL-3.0-or-later as a licence for the product it
-# writes, and rewrites the SPDX tags of the copies it makes.
-SPDX_NAMES_ONLY = {pathlib.PurePosixPath("plugins/template/framework/tools/new_product.cmake")}
 
 
 def license_ok(expr: str, allowed: set) -> bool:
@@ -220,15 +216,14 @@ def main(argv=None) -> int:
             except OSError:
                 continue
             mit = mit_component(rel)
-            if pathlib.PurePosixPath(rel) not in SPDX_NAMES_ONLY:
-                for match in SPDX_RE.finditer(text):
-                    identifier = match.group(1).split("*/", 1)[0].strip()
-                    if identifier == "@LICENSE@" and rel.parts[:3] == ("plugins", "suite", "export"):
-                        continue
-                    permitted = set(allowed) - GPL_LICENSES if mit else {"GPL-3.0-or-later"}
-                    if (mit and re.search(r"\b(?:A?GPL|LGPL)-", identifier)
-                            or not license_ok(identifier, permitted)):
-                        errors.append(f"{rel}: incompatible SPDX identifier '{identifier}'")
+            for match in SPDX_RE.finditer(text):
+                identifier = match.group(1).split("*/", 1)[0].strip()
+                if identifier == "@LICENSE@" and rel.parts[:3] == ("plugins", "suite", "export"):
+                    continue
+                permitted = set(allowed) - GPL_LICENSES if mit else {"GPL-3.0-or-later"}
+                if (mit and re.search(r"\b(?:A?GPL|LGPL)-", identifier)
+                        or not license_ok(identifier, permitted)):
+                    errors.append(f"{rel}: incompatible SPDX identifier '{identifier}'")
             if mit:
                 if HOST_PROGRAMS not in pathlib.PurePosixPath(rel).parents:
                     for header in INCLUDE_RE.findall(text):

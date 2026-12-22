@@ -26,10 +26,6 @@ def run(*cmd, env=None):
 
 def build_project(args, root, case, name):
     export = root / "project"
-    output = run(args.cmake, f"-DFROM={args.kit.as_posix()}", "-P", export / "suite/tools/update_suite.cmake")
-    if "suite " not in output or " -> " not in output:
-        raise ValueError(f"suite not updated: {output}")
-
     # Reconfigure the same temporary build for each complete export. Preserve
     # timestamps only for identical files so Ninja can reuse framework objects.
     # Force a fresh module even when two examples export the same name.
@@ -51,7 +47,7 @@ def build_project(args, root, case, name):
                    CMAKE_TOOLCHAIN_FILE=args.toolchain, CMAKE_OSX_DEPLOYMENT_TARGET=args.deployment,
                    CMAKE_OSX_ARCHITECTURES=args.architectures, SUPPLE_BUILD_VST3="OFF",
                    FETCHCONTENT_FULLY_DISCONNECTED="ON", AUDIOUNIT_SDK_ROOT=THIRD_PARTY / "AudioUnitSDK-1.1.0")
-    for dep in ("clap", "clap-wrapper", "pugl", "nanovg", "nanosvg", "nanovg_metal", "dr_libs"):
+    for dep in ("clap", "clap-wrapper", "pugl", "nanovg", "nanovg_metal", "dr_libs"):
         options["FETCHCONTENT_SOURCE_DIR_" + dep.upper()] = THIRD_PARTY / dep / ("include" if dep == "dr_libs" else "")
     if os.name == "nt":
         options["CMAKE_LIBRARY_OUTPUT_DIRECTORY_" + args.config.upper()] = build / "plugins"

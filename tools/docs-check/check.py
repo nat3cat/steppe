@@ -36,8 +36,8 @@ DOC_PATH = re.compile(r"\bdocs/[\w./-]+\.\w+")
 REPO_PATH = re.compile(rf"^{TOP}(?:/[\w.@+-]+)*/?$")
 DOTTED = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 MCP_METHODS = {"tools/list", "tools/call"}
-# Documents and files of the plug-in framework, which name paths in the products made with it.
-FRAMEWORK = ("plugins/template/", "plugins/suite/export/")
+# The files of an exported script, which name paths in it.
+EXPORT = "plugins/suite/export/"
 # The music decisions still name files and commands of their time.
 UNCHECKED = tuple(f"docs/decisions/{number:04d}-" for number in range(121, 158))
 
@@ -108,7 +108,7 @@ def check_links(tree, errors):
 
 def check_paths(tree, errors):
     for doc in tree.docs:
-        if doc.startswith((*FRAMEWORK, *UNCHECKED)):
+        if doc.startswith((EXPORT, *UNCHECKED)):
             continue
         text = tree.text[doc]
         for match in SPAN.finditer(FENCE.sub(blank, text)):
@@ -130,7 +130,7 @@ def check_code_references(tree, errors):
             targets = [t for t in tree.by_name.get(match.group(1), []) if tree.numbered(t)]
             if not any(match.group(2) in tree.numbered(t) for t in targets):
                 errors.append(f"{name}:{line_of(text, match.start())}: {match.group(1)} has no §{match.group(2)}")
-        if not name.endswith(".md") and not name.startswith(FRAMEWORK):
+        if not name.endswith(".md") and not name.startswith(EXPORT):
             for match in DOC_PATH.finditer(text):
                 if not tree.exists(match.group(0)):
                     errors.append(f"{name}:{line_of(text, match.start())}: {match.group(0)} does not exist")
@@ -170,7 +170,7 @@ def check_commands(tree, errors):
         if not name.endswith(".md"):
             in_code.update(re.findall(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*", text))
     for doc in tree.docs:
-        if doc.startswith(("skill/generated/", *FRAMEWORK, *UNCHECKED)):
+        if doc.startswith(("skill/generated/", EXPORT, *UNCHECKED)):
             continue
         text = tree.text[doc]
         for match in SPAN.finditer(FENCE.sub(blank, text)):

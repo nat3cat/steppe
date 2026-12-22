@@ -74,9 +74,9 @@ tape reader convolves short fixed tables directly.
 | Partitioned convolution | `framework/dsp/Convolution.h` | uniform overlap-save, zero-latency direct head |
 | FIR design: Kaiser, `kaiserBeta`, `kaiserTaps`, `lowpassKernel` | `framework/dsp/Fir.h` | the plug-in counterpart of `core-dsp`'s windows (Kaiser by attenuation, not by fixed beta) |
 | Oversampling | `framework/dsp/Oversampler.h` | FIR linear or minimum phase plus IIR stages |
-| Interpolation and fractional delay | `framework/dsp/Interpolation.h` | `lerp`, `hermite` (Catmull-Rom, Horner order), `lagrange`, `FractionalDelay`, `AllpassDelay` |
+| Interpolation | `framework/dsp/Math.h` | `hermite` (Catmull-Rom, Horner order), which the runtime's `DelayLine` reads with |
 | File resampling | `framework/dsp/AudioFile.cpp`, `suite/glue/src/script_files.cpp` | tabulated Kaiser at 100 dB |
-| Smoothing, ramps, delay, SVF, biquad | `framework/core/Dsp.h`, `framework/dsp/Filters.h` | |
+| Smoothing, ramps, delay; biquad | `framework/core/Dsp.h`; `framework/dsp/Filters.h` | |
 | Script-visible wrappers | `suite/runtime/include/supple/script.h` | `script::Oversampler`, `script::Stft`, etc., over the framework |
 | Script scalar formulas: `abs`, `min`, `max`, `clamp`, `lerp`, `sign`, `isFinite`, `mtof`, `ftom` | `suite/runtime/include/supple/script_scalar.h` (namespace `supple::scalar`) | one copy, used by `script.h`, `runtime.cpp` and the music component interpreter (section 2.3) |
 | Private Bessel/Kaiser true-peak interpolators | `plugins/lichen`, `treeline`, `withy` scripts | each script must stay self-contained |

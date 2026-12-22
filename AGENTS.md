@@ -56,8 +56,8 @@ same change, and say so in your report.
   `gui-app.tests` directly from `build/dev/daw/gui/`; `ctest` renders in software
   and shifts the reference pictures. Update those with a whole
   `SUPPLE_UPDATE_GOLDEN=1` run and look at every one that changed.
-- **The plug-in template** (`plugins/template/`) is also shipped inside every
-  source export. Keep it MIT, self-contained and free of Steppe.
+- **The plug-in framework** (`plugins/template/framework/`) is also shipped inside
+  every source export. Keep it MIT, self-contained and free of Steppe.
 - **Comments** say why. No dates, review rounds, task names or history.
 - **Documentation** follows [these rules](docs/README.md#how-we-write-docs). Change
   the sentence that is no longer true; don't append.

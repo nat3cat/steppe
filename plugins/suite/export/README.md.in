@@ -2,11 +2,8 @@
 
 @DESCRIPTION@
 
-A DSP script, `product/script/@FILE@`, as a plugin of its own: the script
-compiled as C++ and run by the same glue as the script player, on the
-Supple Audio plugin framework @FRAMEWORK_VERSION@. It is the plugin the
-player plays, with the same ID, parameters and state, so sessions and
-presets made with one load in the other.
+A plug-in made from the DSP script `product/script/@FILE@` by @APP@. It is the plug-in that plays there, with the same
+ID, parameters and state, so a session or a preset saved with one loads in the other.
 
 ## Building
 
@@ -16,28 +13,22 @@ cmake --build --preset release
 ctest --preset release
 ```
 
-The built plugins are in `build/release/plugins/`. See
-[framework/docs/BUILDING.md](framework/docs/BUILDING.md) for platforms,
-sanitizers, validators and installing.
+The plug-ins are in `build/release/plugins/`. [framework/BUILDING.md](framework/BUILDING.md) lists what each system
+needs, and says how to check, install, package and sign them.
 
 ## Layout
 
-- `product/script/@FILE@`: the script as it was written. It is ordinary
-  C++ against `suite/runtime/include/supple/script.h`; change it there.
-  The script compiler does not check it here, so what the player refuses
-  (allocating in `process()`, an integer divided by a variable, ...) is
-  yours to avoid.
-- `product/Catalog.cpp`: makes the plugin from the script and lists each
-  parameter's patch key, since C++ cannot see member names. List a `Param`
-  you add there.
-- `suite/`: the script runtime, the semantic-params layer and the glue;
-  update it from a newer export with `suite/tools/update_suite.cmake`.
-- `framework/`: the plugin framework, unchanged from the template; update
-  it with `framework/tools/update_framework.cmake`.
+| Path | What it is |
+| --- | --- |
+| `product/script/@FILE@` | the script, as ordinary C++ against `suite/runtime/include/supple/script.h` |
+| `product/Catalog.cpp` | makes the plug-in from the script and lists each parameter's name in it, since C++ cannot see member names. Add a line for a `Param` you add |
+| `product/product.cmake` | the name, the ID and the codes that the build needs before the script runs |
+| `suite/`, `framework/` | what runs the script and what makes it a plug-in. They are the same in every export: to update them, export again and replace both folders |
+
+The script compiler does not check the script here. What it refuses, such as allocating memory in `process()` or
+dividing by an integer variable, is yours to avoid.
 
 ## License
 
-@LICENSE_TEXT@ The framework in `framework/` and the suite in `suite/` are
-MIT licensed (their `LICENSE` files). Third-party notices are in
-`framework/NOTICES.txt` and `product/NOTICES.txt`, and ship inside every
-built plugin.
+@LICENSE_TEXT@ `framework/` and `suite/` are MIT licensed; see the `LICENSE` in each. The notices of the libraries they
+use are in `framework/NOTICES.txt` and `product/NOTICES.txt`, and ship inside every plug-in.
