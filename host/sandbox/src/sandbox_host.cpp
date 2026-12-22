@@ -33,7 +33,7 @@ cmd::Context SandboxHost::makeContext(const cmd::Origin& origin) {
     return ctx;
 }
 
-void SandboxHost::stopJobs() { session_->stopJobs(); }
+void SandboxHost::stopJobs() { session_->jobThreads().stop(); }
 
 Result<std::uint64_t> SandboxHost::beginTransaction(const cmd::Origin&, std::string_view) {
     SUPPLE_TRY(session_->begin());

@@ -565,13 +565,13 @@ TEST_CASE("finished job threads are reaped before another starts") {
     Harness h;
     std::atomic<int> completed{0};
     for (int i = 0; i < 120; ++i) {
-        h.host->session().startJob([&](supple::StopToken) { completed.fetch_add(1); });
+        h.host->session().jobThreads().start([&](supple::StopToken) { completed.fetch_add(1); });
         while (completed.load() <= i) std::this_thread::yield();
-        while (h.host->session().activeJobThreadCountForTests() != 0) std::this_thread::yield();
-        CHECK(h.host->session().jobThreadCountForTests() <= 2);
+        while (h.host->session().jobThreads().running() != 0) std::this_thread::yield();
+        CHECK(h.host->session().jobThreads().size() <= 2);
     }
-    h.host->session().startJob([](supple::StopToken) {});
-    CHECK(h.host->session().jobThreadCountForTests() <= 2);
+    h.host->session().jobThreads().start([](supple::StopToken) {});
+    CHECK(h.host->session().jobThreads().size() <= 2);
 }
 
 TEST_CASE("job.cancel stops a generation after the current candidate") {
@@ -593,8 +593,8 @@ TEST_CASE("job.cancel stops a generation after the current candidate") {
     waitStarted(before);
     REQUIRE(starts() > before);
     h.call("job.cancel", R"({"job": ")" + started["job"].asString() + R"("})");
-    h.host->session().stopJobs();
-    CHECK(h.host->session().activeJobThreadCountForTests() == 0);
+    h.host->session().jobThreads().stop();
+    CHECK(h.host->session().jobThreads().running() == 0);
     CHECK_FALSE(fs::exists(h.root.path / "renders" / (started["render"].asString() + ".wav")));
     supple::plugin::test::close(library);
 }
@@ -651,9 +651,9 @@ TEST_CASE("reset and worker stop tokens leave optimizer jobs terminal cancelled"
         if (reset)
             h.host->session().reset();
         else
-            h.host->session().stopJobs();
+            h.host->session().jobThreads().stop();
         auto status = h.call("job.status", R"({"job": ")" + started["job"].asString() + R"("})");
         CHECK(status["status"].asString() == "cancelled");
-        CHECK(h.host->session().activeJobThreadCountForTests() == 0);
+        CHECK(h.host->session().jobThreads().running() == 0);
     }
 }

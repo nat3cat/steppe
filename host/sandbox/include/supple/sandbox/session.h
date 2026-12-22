@@ -9,7 +9,6 @@
 // (not even on rollback), so an ID is never reused within a session.
 #pragma once
 
-#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -19,9 +18,8 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <thread>
 #include <vector>
-#include "supple/base/stop.h"
+#include "supple/base/job_threads.h"
 
 #include "supple/base/result.h"
 #include "supple/host/catalogue.h"
@@ -203,19 +201,10 @@ class Session {
     void reset();                                  // unload everything, delete renders
 
     // --- background jobs ----------------------------------------------------------
-    // Runs `work` on its own thread; stopJobs() requests stop and joins all.
-    void startJob(std::function<void(supple::StopToken)> work);
-    void stopJobs();
+    JobThreads& jobThreads() { return jobs_; }
     // The model thread's periodic service: adopts finished background renders
     // and drops finished job threads.
     void tick();
-    std::size_t jobThreadCountForTests() const { return jobs_.size(); }
-    std::size_t activeJobThreadCountForTests() const {
-        std::size_t active = 0;
-        for (const auto& job : jobs_)
-            if (!job.finished->load(std::memory_order_acquire)) ++active;
-        return active;
-    }
 
     // --- transactions ----------------------------------------------------------
     // One level (the bus wraps each edit or batch in one). Rollback restores
@@ -252,11 +241,7 @@ class Session {
     std::unique_ptr<Txn> txn_;
     std::mutex backgroundMutex_;
     std::vector<RenderRecord> backgroundRenders_;
-    struct JobThread {
-        supple::JoiningThread thread;
-        std::shared_ptr<std::atomic<bool>> finished;
-    };
-    std::vector<JobThread> jobs_;
+    JobThreads jobs_;
 };
 
 // Tick → sample at a constant tempo: round(tick · 60 · rate / (tempo · ppq)).

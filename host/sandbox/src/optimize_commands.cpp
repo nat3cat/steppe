@@ -126,7 +126,7 @@ Result<JobStarted> start(const OptimizeArgs& a, Context& ctx) {
                                                    .job = job,
                                                    .jobs = &jobs,
                                                    .session = &s});
-    s.startJob([work](supple::StopToken stop) { work->run(stop); });
+    s.jobThreads().start([work](supple::StopToken stop) { work->run(stop); });
     return out;
 }
 }  // namespace

@@ -130,29 +130,15 @@ Result<fs::path> EngineApp::renderPath(std::string_view reference) const {
 }
 
 void EngineApp::startJob(std::function<void(supple::StopToken)> work) {
-    for (auto it = jobs_.begin(); it != jobs_.end();) {
-        if (it->finished->load(std::memory_order_acquire))
-            it = jobs_.erase(it);
-        else
-            ++it;
-    }
-    auto finished = std::make_shared<std::atomic<bool>>(false);
-    jobs_.push_back(
-        {supple::JoiningThread([hook = options_.jobStartedHook, done = options_.jobFinishedHook,
-                                work = std::move(work), finished, this](supple::StopToken stop) {
-             if (hook) hook();
-             work(stop);
-             if (done) done();
-             finished->store(true, std::memory_order_release);
-             mainWake_.notify();
-         }),
-         finished});
+    jobs_.start([started = options_.jobStartedHook, finished = options_.jobFinishedHook,
+                 work = std::move(work)](supple::StopToken stop) {
+        if (started) started();
+        work(stop);
+        if (finished) finished();
+    });
 }
 
-void EngineApp::stopJobs() {
-    for (auto& job : jobs_) job.thread.request_stop();
-    jobs_.clear();  // jthread joins before the command bus destroys JobManager
-}
+void EngineApp::stopJobs() { jobs_.stop(); }
 
 rack::Instance* EngineApp::moduleInstance(model::Id module) const {
     return pool_->racks().find(module);

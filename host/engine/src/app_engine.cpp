@@ -82,8 +82,7 @@ void EngineApp::engineStopped(Result<std::vector<RecordedTake>> takes) {
 void EngineApp::tick() {
     mainWake_.drain();  // re-arm before inspecting producer queues
     audition_.service();
-    std::erase_if(jobs_,
-                  [](const auto& job) { return job.finished->load(std::memory_order_acquire); });
+    jobs_.reap();
     if (planMedia_->service()) headChanged();
     if (clearScripts_ && !scripts_->active()) {
         scripts_->clear();

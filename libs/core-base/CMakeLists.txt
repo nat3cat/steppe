@@ -5,6 +5,7 @@ supple_add_library(core-base
     src/chars.cpp
     src/closest.cpp
     src/files.cpp
+    src/job_threads.cpp
     src/main_thread_wake.cpp
     src/md5.cpp
     src/paths.cpp
@@ -22,7 +23,7 @@ if(WIN32)
   target_link_libraries(core-base PRIVATE Synchronization psapi)
 endif()
 
-supple_add_tests(core-base SOURCES tests/test_text.cpp tests/test_paths.cpp tests/test_waitable.cpp tests/test_result.cpp tests/test_chars.cpp tests/test_rt_primitives.cpp tests/test_main_thread_wake.cpp tests/test_thread.cpp tests/test_files.cpp tests/test_environment.cpp tests/test_sha256.cpp tests/test_md5.cpp tests/test_sleep.cpp LABELS rt)
+supple_add_tests(core-base SOURCES tests/test_text.cpp tests/test_paths.cpp tests/test_waitable.cpp tests/test_result.cpp tests/test_chars.cpp tests/test_rt_primitives.cpp tests/test_main_thread_wake.cpp tests/test_thread.cpp tests/test_files.cpp tests/test_job_threads.cpp tests/test_environment.cpp tests/test_sha256.cpp tests/test_md5.cpp tests/test_sleep.cpp LABELS rt)
 
 if(SUPPLE_BUILD_TESTS)
   add_executable(core-base-stop.tests tests/test_stop.cpp)

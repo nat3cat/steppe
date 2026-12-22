@@ -50,7 +50,7 @@ Session::Session(SessionOptions options)
     : options_(std::move(options)), catalogue_(options_.pluginPath) {}
 
 Session::~Session() {
-    stopJobs();
+    jobs_.stop();
     // Instances deactivate and unload in their destructors; renders stay on disk.
     txn_.reset();
     instances_.clear();
@@ -301,7 +301,7 @@ json::Value Session::summary() const {
 }
 
 void Session::reset() {
-    stopJobs();
+    jobs_.stop();
     adoptBackgroundRenders();
     txn_.reset();
     chain_.clear();
@@ -322,42 +322,9 @@ Result<Session::CloneState> Session::snapshotInstance(std::string_view id) {
     return CloneState{l.info, options_.identity, std::move(*state)};
 }
 
-void Session::startJob(std::function<void(supple::StopToken)> work) {
-    for (auto it = jobs_.begin(); it != jobs_.end();) {
-        if (it->finished->load(std::memory_order_acquire)) {
-            if (it->thread.joinable()) it->thread.join();
-            it = jobs_.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    auto finished = std::make_shared<std::atomic<bool>>(false);
-    jobs_.push_back(
-        JobThread{supple::JoiningThread([w = std::move(work), finished](supple::StopToken st) {
-                      w(st);
-                      finished->store(true, std::memory_order_release);
-                  }),
-                  std::move(finished)});
-}
-
-void Session::stopJobs() {
-    for (auto& t : jobs_) t.thread.request_stop();
-    for (auto& t : jobs_)
-        if (t.thread.joinable()) t.thread.join();
-    jobs_.clear();
-}
-
 void Session::tick() {
     adoptBackgroundRenders();
-    // Finished job threads are joined and dropped (startJob also prunes).
-    for (auto it = jobs_.begin(); it != jobs_.end();) {
-        if (it->finished->load(std::memory_order_acquire)) {
-            if (it->thread.joinable()) it->thread.join();
-            it = jobs_.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    jobs_.reap();
 }
 
 }  // namespace supple::sandbox

@@ -462,7 +462,7 @@ TEST_CASE("the session tick adopts background work and drops finished job thread
     std::mutex mutex;
     std::condition_variable cv;
     bool running = false, finish = false;
-    s->startJob([&](supple::StopToken) {
+    s->jobThreads().start([&](supple::StopToken) {
         {
             std::lock_guard lock(mutex);
             running = true;
@@ -475,25 +475,25 @@ TEST_CASE("the session tick adopts background work and drops finished job thread
         std::unique_lock lock(mutex);
         cv.wait(lock, [&] { return running; });
     }
-    CHECK(s->jobThreadCountForTests() == 1);
+    CHECK(s->jobThreads().size() == 1);
     s->tick();  // still running: it stays
-    CHECK(s->jobThreadCountForTests() == 1);
+    CHECK(s->jobThreads().size() == 1);
     {
         std::lock_guard lock(mutex);
         finish = true;
     }
     cv.notify_all();
-    while (s->activeJobThreadCountForTests() != 0) std::this_thread::yield();
-    REQUIRE(s->activeJobThreadCountForTests() == 0);
+    while (s->jobThreads().running() != 0) std::this_thread::yield();
+    REQUIRE(s->jobThreads().running() == 0);
     s->tick();
-    CHECK(s->jobThreadCountForTests() == 0);
+    CHECK(s->jobThreads().size() == 0);
 }
 
 TEST_CASE("reset joins jobs and discards late background render records") {
     TempDir dir("reset-jobs");
     auto session = openSession(dir);
     auto record = session->reserveRender("late");
-    session->startJob([&](supple::StopToken stop) {
+    session->jobThreads().start([&](supple::StopToken stop) {
         while (!stop.stop_requested()) std::this_thread::yield();
         session->submitRender(std::move(record));
     });

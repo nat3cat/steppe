@@ -26,12 +26,10 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
-#include "supple/base/stop.h"
-#include "supple/base/thread.h"
+#include "supple/base/job_threads.h"
 
 #include "supple/cmd/bus.h"
 #include "supple/engine/app_env.h"
@@ -336,6 +334,7 @@ class EngineApp : public cmd::Host,
     KnownHashes& knownHashes() { return knownHashes_; }
     // A render id's file, else a path (resolve()).
     Result<std::filesystem::path> renderPath(std::string_view reference) const;
+    // Runs `work` on a thread of its own; stopJobs() asks for its end and waits.
     void startJob(std::function<void(supple::StopToken)> work);
     void stopJobs() override;
     void dispatcherAttached(cmd::Dispatcher* dispatcher) override { commands_ = dispatcher; }
@@ -626,11 +625,7 @@ class EngineApp : public cmd::Host,
     MediaCache media_;
     RenderRegistry renders_;
     KnownHashes knownHashes_;
-    struct JobThread {
-        supple::JoiningThread thread;
-        std::shared_ptr<std::atomic<bool>> finished;
-    };
-    std::vector<JobThread> jobs_;
+    JobThreads jobs_{[this] { mainWake_.notify(); }};
     Status moveScratchMedia(const std::filesystem::path& to, const std::function<Status()>& publish,
                             std::vector<schema::Warning>* warnings);
     void saveUsedModules(const std::filesystem::path& project,

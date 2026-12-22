@@ -10,7 +10,7 @@ It depends on nothing of ours. Each header says how to use it; this page has wha
 | `handoff.h`, `spsc.h` | giving objects and messages to the audio thread, and getting the old ones back | yes |
 | `main_thread_wake.h`, `waitable.h` | waking the main thread from audio, waiting for several sources | `notify()` only |
 | `thread.h` | names, priorities, usable CPUs, page-fault counts | no |
-| `sleep.h`, `stop.h` | precise sleeping; cancelling and joining workers | no |
+| `sleep.h`, `stop.h`, `job_threads.h` | precise sleeping; cancelling and joining workers; background jobs, a thread each | no |
 | `files.h`, `paths.h` | durable files, where they go | no |
 | `sha256.h`, `md5.h`, `hash.h` | identity; the MD5 a FLAC file carries; a small hash for lookups, never for identity | no |
 | `units.h`, `closest.h` | units, "did you mean" | conversions only |
