@@ -10,6 +10,7 @@
 
 #include "clip_launcher.h"
 #include "heard_midi.h"
+#include "media_files.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
@@ -35,16 +36,6 @@ struct ExportResult {
 
 // The in-memory sample budget the renderer and source preparation use.
 constexpr std::int64_t kMaxSamples = std::int64_t(1) << 28;
-
-fs::path mediaPath(const EngineApp& app, const model::MediaSource& md) {
-    fs::path path = md.path;
-    if (path.is_relative()) {
-        const auto inMedia = app.mediaDir() / path;
-        std::error_code ec;
-        path = fs::exists(inMedia, ec) ? inMedia : app.projectDir() / path;
-    }
-    return path;
-}
 
 std::string lower(std::string text) {
     for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -74,7 +65,7 @@ Result<fs::path> target(const EngineApp& app, const model::Session& s, const std
     std::error_code ec;
     if (fs::exists(path, ec))
         for (const auto& e : s.media)
-            if (fs::equivalent(path, mediaPath(app, *e.value), ec))
+            if (fs::equivalent(path, detail::mediaFile(s, *e.value, app.projectDir()), ec))
                 return Error("item.export_path", "the file is the project's media " + e.id.str(),
                              "/path", "choose another file name");
     if (path.has_parent_path()) fs::create_directories(path.parent_path(), ec);
@@ -90,7 +81,7 @@ Result<ExportResult> exportAudio(const EngineApp& app, const model::Session& s,
                      "relink the item's source or choose another take");
     auto path = target(app, s, file, false);
     if (!path) return path.error();
-    const fs::path source = mediaPath(app, *md);
+    const fs::path source = detail::mediaFile(s, *md, app.projectDir());
     auto info = audio::inspect(source);
     auto data = audio::readAudio(source);
     if (!info || !data) {

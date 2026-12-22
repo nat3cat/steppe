@@ -46,6 +46,7 @@ supple_add_library(engine
     src/instance_pool.cpp
     src/item_commands.cpp
     src/item_paste.cpp
+    src/known_hashes.cpp
     src/launch_commands.cpp
     src/launch_commit.cpp
     src/launch_runtime.cpp
@@ -98,6 +99,7 @@ supple_add_library(engine
     src/music_trace.cpp
     src/music_transfer.cpp
     src/music_voice_file.cpp
+    src/new_media.cpp
     src/offline.cpp
     src/param_ref.cpp
     src/plan.cpp
@@ -284,6 +286,7 @@ set(_engine_test_sources
   tests/test_music_voice_file.cpp
   tests/test_music_word_edit.cpp
   tests/test_native_engine.cpp
+  tests/test_new_media.cpp
   tests/test_offline.cpp
   tests/test_offline_bridge.cpp
   tests/test_page_faults.cpp

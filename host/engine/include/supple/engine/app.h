@@ -34,6 +34,7 @@
 #include "supple/base/thread.h"
 
 #include "supple/cmd/bus.h"
+#include "supple/engine/known_hashes.h"
 #include "supple/engine/midi_control.h"
 #include "supple/engine/midi_ports.h"
 #include "supple/engine/offline.h"
@@ -737,6 +738,8 @@ class EngineApp : public cmd::Host {
     void noteCreatedFile(const std::filesystem::path& file) {
         if (mergeCreated_) mergeCreated_->push_back(file);
     }
+    // Files whose bytes need no reading again (model thread).
+    KnownHashes& knownHashes() { return knownHashes_; }
     // Where a replayed edit may create files: the project's media folder,
     // which must resolve (symlinks followed) inside the project's own folder.
     // "history.media_outside" otherwise, also for a media_dir naming "..".
@@ -1224,6 +1227,7 @@ class EngineApp : public cmd::Host {
         bool kept = false;  // on keptCapture_, else on the engine's
     };
     std::optional<CommitMark> pendingCommit_;
+    KnownHashes knownHashes_;
     std::vector<std::function<void()>> rollbackWork_;  // onRollback's, for the open transaction
     static void runRollback(std::vector<std::function<void()>>& work, std::size_t keep);
     std::map<std::uint64_t, std::shared_ptr<const model::Session>> commitPins_;

@@ -16,6 +16,19 @@
 namespace supple::engine {
 class EngineApp;
 
+// What such a render needs of the app, copied on the model thread.
+struct RenderHost {
+    std::vector<host::PluginInfo> catalogue;
+    host::HostIdentity identity;
+    LoadOverrides overrides;
+    std::shared_ptr<const rack::Catalog> modules;
+    std::filesystem::path projectDir;
+
+    static Result<RenderHost> of(EngineApp& app);
+    // renderSnapshot(), with the modules and the media of this project.
+    Result<OfflineResult> render(const model::Session& session, OfflineSettings settings) const;
+};
+
 // Renders with plug-in instances of its own, after checkRenderRange().
 Result<OfflineResult> renderSnapshot(const model::Session& session, OfflineSettings settings,
                                      const std::vector<host::PluginInfo>& catalogue,

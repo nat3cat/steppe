@@ -12,8 +12,18 @@
 #include <vector>
 
 #include "supple/base/result.h"
+#include "supple/model/session.h"
 
 namespace supple::engine::detail {
+
+// Where a command's unfinished files wait, inside the media folder. Copies of
+// that folder leave it out.
+inline constexpr const char* kPendingFolder = ".pending";
+
+// A source's file: in the media folder of the project at `projectDir`, or
+// beside the project where older ones kept it.
+std::filesystem::path mediaFile(const model::Session& s, const model::MediaSource& source,
+                                const std::filesystem::path& projectDir);
 
 // Copies `file` into `dir` under its own name and returns the name used. A
 // file of that name with the same bytes is reused; one with other bytes

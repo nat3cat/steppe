@@ -2,8 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 #include <cmath>
 #include <set>
+
+#include "background_job.h"
 #include "clip_launcher.h"
 #include "command_validation.h"
+#include "media_files.h"
 #include "supple/base/sha256.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
@@ -211,49 +214,24 @@ void registerAudioCommands(cmd::Registry& registry) {
                 if (!id) return id.error();
                 takes.push_back(*id);
             }
-            auto& jobs = ctx.service<cmd::JobManager>();
-            auto& dispatcher = ctx.service<cmd::Dispatcher>();
-            const auto id = jobs.create();
-            const auto generation = host.projectGeneration();
-            const auto branch = host.versions().branch();
-            const auto directory = host.projectDir();
-            const auto origin = ctx.origin();
-            host.startJob([&host, &jobs, &dispatcher, s, takes, id, generation, branch, directory,
-                           origin, sensitivity = a.sensitivity](StopToken stop) {
-                auto results = json::Value::array();
-                for (auto take : takes) {
-                    if (stop.stop_requested() || jobs.cancelled(id)) return;
+            using Hits = std::vector<json::Value>;  // take.hits.set's arguments, one per take
+            auto work = [s, takes, directory = host.projectDir(),
+                         sensitivity = a.sensitivity](const JobRun& run) -> Result<Hits> {
+                const auto cancelled = [&run] { return run.cancelled(); };
+                Hits results;
+                for (const Id take : takes) {
                     const auto& md = *s.media.find(*s.takes.find(take)->source);
-                    std::filesystem::path path = md.path;
-                    if (path.is_relative()) {
-                        const auto media = directory / s.project->mediaDir / path;
-                        std::error_code error;
-                        path = std::filesystem::exists(media, error) ? media : directory / path;
-                    }
-                    auto hash = sha256File(path);
-                    if (!hash) {
-                        (void)jobs.fail(id, hash.error());
-                        return;
-                    }
+                    const auto path = detail::mediaFile(s, md, directory);
+                    const auto before = FileStamp::of(path);
+                    auto hash = sha256File(path, cancelled);
+                    if (!hash) return hash.error();
                     auto audio = audio::readAudio(path);
-                    if (!audio) {
-                        (void)jobs.fail(id, audio.error());
-                        return;
-                    }
-                    auto hits = detectTransients(*audio, sensitivity, [&] {
-                        return stop.stop_requested() || jobs.cancelled(id);
-                    });
-                    if (!hits) {
-                        if (!jobs.cancelled(id)) (void)jobs.fail(id, hits.error());
-                        return;
-                    }
-                    auto after = sha256File(path);
-                    if (!after || *after != *hash) {
-                        (void)jobs.fail(
-                            id, Error("audio.changed", "source changed during detection", {},
-                                      "finish editing the file, then detect again"));
-                        return;
-                    }
+                    if (!audio) return audio.error();
+                    auto hits = detectTransients(*audio, sensitivity, cancelled);
+                    if (!hits) return hits.error();
+                    if (!before || FileStamp::of(path) != before)
+                        return Error("audio.changed", "source changed during detection", {},
+                                     "finish editing the file, then detect again");
                     auto args = json::Value::object({{"take", take.str()},
                                                      {"source_hash", *hash},
                                                      {"algorithm", "flux-v1"},
@@ -262,46 +240,34 @@ void registerAudioCommands(cmd::Registry& registry) {
                     for (double hit : *hits) args["positions"].push_back(hit);
                     results.push_back(std::move(args));
                 }
-                dispatcher.post(
-                    "audio.detect.commit",
-                    [&host, &jobs, &dispatcher, s, takes, id, generation, branch, origin,
-                     results = std::move(results)]() -> Status {
-                        if (jobs.cancelled(id)) return {};
-                        auto stale = [&]() {
-                            return jobs.fail(id, Error("audio.stale", "detection target changed",
-                                                       {}, "detect the current takes again"));
-                        };
-                        if (host.projectGeneration() != generation ||
-                            host.versions().branch() != branch)
-                            return stale();
-                        const auto current = host.view();
-                        for (auto take : takes) {
-                            const auto* now = current.takes.find(take);
-                            const auto* before = s.takes.find(take);
-                            if (!now || now->source != before->source ||
-                                now->transients != before->transients)
-                                return stale();
-                            const auto* md = current.media.find(*now->source);
-                            if (!md ||
-                                model::toJson(*md) != model::toJson(*s.media.find(*before->source)))
-                                return stale();
-                        }
-                        auto result = dispatcher.transact(
-                            "Detect hits", origin, [&]() -> Result<json::Value> {
-                                for (const auto& args : results.asArray()) {
-                                    auto set = dispatcher.execute({"take.hits.set", args, origin});
-                                    if (!set) return set.error();
-                                }
-                                auto out = json::Value::object({{"takes", json::Value::array()}});
-                                for (auto take : takes) out["takes"].push_back(take.str());
-                                return out;
-                            });
-                        if (!result) return jobs.fail(id, result.error());
-                        return jobs.complete(id, *result);
-                    },
-                    cmd::Dispatcher::PostKind::Edit);
-            });
-            return Job{id};
+                return results;
+            };
+            const Error stale("audio.stale", "detection target changed", {},
+                              "detect the current takes again");
+            auto publish = [&host, &dispatcher = ctx.service<cmd::Dispatcher>(), s, takes, stale,
+                            origin = ctx.origin()](Hits results) -> Result<json::Value> {
+                const auto current = host.view();
+                for (const Id take : takes) {
+                    const auto* now = current.takes.find(take);
+                    const auto* before = s.takes.find(take);
+                    if (!now || now->source != before->source ||
+                        now->transients != before->transients)
+                        return stale;
+                    const auto* md = current.media.find(*now->source);
+                    if (!md || model::toJson(*md) != model::toJson(*s.media.find(*before->source)))
+                        return stale;
+                }
+                return dispatcher.transact("Detect hits", origin, [&]() -> Result<json::Value> {
+                    auto out = json::Value::object({{"takes", json::Value::array()}});
+                    for (auto& args : results) {
+                        out["takes"].push_back(args["take"]);
+                        auto set = dispatcher.execute({"take.hits.set", std::move(args), origin});
+                        if (!set) return set.error();
+                    }
+                    return out;
+                });
+            };
+            return Job{startJob(ctx, std::move(work), std::move(publish), stale)};
         };
         addAudio(registry, std::move(c));
     }

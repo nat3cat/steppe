@@ -5,11 +5,8 @@
 // render an item through its FX as a new audio take (MIDI through the track's
 // instrument). Every command is one undo step.
 #include <algorithm>
-#include <atomic>
-#include <cerrno>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <map>
 #include <set>
 
@@ -18,13 +15,12 @@
 #include "clip_launcher.h"
 #include "command_helpers.h"
 #include "command_validation.h"
-#include "file_platform.h"
 #include "heard_midi.h"
 #include "media_files.h"
 #include "music_midi.h"
+#include "new_media.h"
 #include "recording.h"
 #include "supple/audio/audio_file.h"
-#include "supple/base/sha256.h"
 #include "supple/engine/app.h"
 #include "supple/midi/midi.h"
 #include "supple/model/audio_warp.h"
@@ -123,18 +119,6 @@ struct ApplyFxArgs {
 struct ApplyFxResult {
     std::string take, source, path;
 };
-
-// The rendered file: <media>/<name>.wav, or <name>-2.wav… when taken.
-fs::path freshFile(const fs::path& dir, std::string name) {
-    std::replace_if(name.begin(), name.end(), [](char c) { return c == '/' || c == '\\'; }, '-');
-    if (name.empty()) name = "render";
-    std::error_code ec;
-    for (int n = 1;; ++n) {
-        const fs::path p = dir / (n == 1 ? name + ".wav" : name + "-" + std::to_string(n) + ".wav");
-        // Not even a dangling link: writing through it would land elsewhere.
-        if (!fs::exists(fs::symlink_status(p, ec))) return p;
-    }
-}
 
 struct TakeActivateArgs {
     std::string item;
@@ -1170,63 +1154,34 @@ void registerTakeCommands(cmd::Registry& registry) {
             if (peak == 0)
                 ctx.warn("render.silent",
                          "the render is silent: a MIDI take needs an instrument on its track");
-            // Into the project's media folder (a headless unsaved project has
-            // none of its own: <workdir>/media, named absolutely).
-            const bool named = !engine.projectDir().empty();
-            const fs::path dir = engine.mediaDir();
-            std::error_code ec;
-            fs::create_directories(dir, ec);
-            // Written under a temporary name, then published only under a
-            // free one: another writer may take the fresh name meanwhile.
-            static std::atomic<unsigned> serial{0};
-            const std::string stem =
-                (heard->name.empty() ? std::string("item") : heard->name) + " fx";
-            fs::path temp = dir / ("." + stem + "." + std::to_string(detail::files::processId()) +
-                                   "." + std::to_string(serial.fetch_add(1)) + ".tmp");
-            if (auto written = audio::writeWav(temp, rendered->audio); !written) {
-                fs::remove(temp, ec);
-                return std::move(written).error();
-            }
-            fs::path file;
-            for (int attempt = 0;; ++attempt) {
-                file = freshFile(dir, stem);
-                if (detail::files::publishNew(temp, file) == 0) break;
-                if (errno != EEXIST || attempt >= 100) {
-                    const std::string reason = std::strerror(errno);
-                    fs::remove(temp, ec);
-                    return Error("item.apply_fx_write",
-                                 "cannot publish the render as " + file.string() + ": " + reason,
-                                 "/item", "check media-folder permissions and free space");
-                }
-            }
-            fs::remove(temp, ec);  // the published name keeps the file
-            engine.noteCreatedFile(file);
-            auto hash = sha256File(file);
-            if (!hash) return std::move(hash).error();
-            model::MediaSource md;
-            md.path = named ? file.filename().string() : file.string();
-            md.hash = *hash;
-            md.format = "wav";
-            md.sampleRate = rendered->audio.sampleRate;
-            md.channels = static_cast<int>(rendered->audio.channels.size());
-            md.frames = static_cast<std::int64_t>(rendered->audio.frames());
-            model::EditTxn& t = engine.txn();
-            const Id source = t.create(std::move(md));
-            model::Take take;
-            take.source = source;
-            take.name = (heard->name.empty() ? std::string("Take") : heard->name) + " (FX)";
-            const Id made = t.create(std::move(take));
-            const Id old = *it.activeTake;
-            if (a.mode == "replace") SUPPLE_TRY(removeTakeObjects(t, s, old));
-            t.modify<model::Item>(*item, [&](model::Item& x) {
-                auto at = std::find(x.takes.begin(), x.takes.end(), old);
-                if (a.mode == "replace" && at != x.takes.end())
-                    *at = made;
-                else
-                    x.takes.push_back(made);
-                x.activeTake = made;
-            });
-            return ApplyFxResult{made.str(), source.str(), file.string()};
+            NewMedia media(engine);
+            SUPPLE_TRY(
+                media.add(rendered->audio, (heard->name.empty() ? "item" : heard->name) + " fx"));
+            return media.attach(
+                engine, [&](std::vector<model::MediaSource> files) -> Result<ApplyFxResult> {
+                    model::EditTxn& t = engine.txn();
+                    const std::string file =
+                        detail::mediaFile(s, files[0], engine.projectDir()).string();
+                    const Id source = t.create(std::move(files[0]));
+                    model::Take take;
+                    take.source = source;
+                    take.name = (heard->name.empty() ? "Take" : heard->name) + " (FX)";
+                    const Id made = t.create(std::move(take));
+                    const Id old = *it.activeTake;
+                    if (a.mode == "replace") {
+                        SUPPLE_TRY(checkTakesLeave(s, {&old, 1}, "/item"));
+                        model::removeTakes(t, {&old, 1});
+                    }
+                    t.modify<model::Item>(*item, [&](model::Item& x) {
+                        auto at = std::find(x.takes.begin(), x.takes.end(), old);
+                        if (a.mode == "replace" && at != x.takes.end())
+                            *at = made;
+                        else
+                            x.takes.push_back(made);
+                        x.activeTake = made;
+                    });
+                    return ApplyFxResult{made.str(), source.str(), file};
+                });
         };
         addChecked(registry, std::move(c));
     }

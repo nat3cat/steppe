@@ -2,10 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include "freeze_commands.h"
 #include <algorithm>
-#include <chrono>
+#include <set>
+
+#include "background_job.h"
 #include "command_validation.h"
 #include "fx_presets.h"
-#include "render_commands.h"
+#include "new_media.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/model/freeze.h"
@@ -46,60 +48,22 @@ auto commitSchema() {
         .field("states", &Commit::states, schema::arrayOf(stateSchema()))
         .build();
 }
+Error stale() {
+    return Error("freeze.stale_target", "the track's sound dependencies changed during rendering",
+                 "/track", "retry track.freeze with the current track state");
+}
 json::Value result(Id track, bool frozen) {
     return json::Value::object({{"track", track.str()}, {"frozen", frozen}});
 }
-// Pending artifacts have one owner; published media is retained for history and saves.
-struct Artifact {
-    std::filesystem::path path;
-    bool published = false;
-    ~Artifact() {
-        if (!published) {
-            std::error_code ec;
-            std::filesystem::remove(path, ec);
-            if (path.parent_path().filename() == ".freeze-pending")
-                std::filesystem::remove(path.parent_path(), ec);
-        }
-    }
-};
 struct Work {
     model::Session snapshot;
     Commit commit;
     OfflineSettings settings;
-    RenderTarget target;
-    std::filesystem::path directory, output;
-    std::shared_ptr<Artifact> artifact;
-    bool relativeMedia = false;
+    std::set<Id> takes;  // the track's
     std::int64_t shift = 0;
-    std::map<std::filesystem::path, std::string> inputs;
+    NewMedia media;
+    InputFiles inputs;
 };
-
-Result<std::map<std::filesystem::path, std::string>> inputHashes(
-    const model::Session& s, Id track, const std::filesystem::path& projectDir) {
-    std::map<std::filesystem::path, std::string> hashes;
-    for (const auto& item : s.items) {
-        if (item.value->track != track) continue;
-        for (Id takeId : item.value->takes) {
-            const auto* take = s.takes.find(takeId);
-            if (!take || !take->source) continue;
-            const auto* source = s.media.find(*take->source);
-            if (!source) continue;
-            std::filesystem::path path = source->path;
-            if (path.is_relative()) {
-                const auto inMedia = projectDir / s.project->mediaDir / path;
-                path = std::filesystem::exists(inMedia) ? inMedia : projectDir / path;
-            }
-            if (hashes.contains(path)) continue;
-            auto hash = sha256File(path);
-            if (!hash) return hash.error();
-            if (!source->hash.empty() && source->hash != *hash)
-                return Error("freeze.stale_target", "input media content changed: " + path.string(),
-                             "/track", "reimport the changed audio before freezing");
-            hashes[path] = *hash;
-        }
-    }
-    return hashes;
-}
 
 Result<Work> prepare(EngineApp& app, Id track) {
     const auto s = app.view();
@@ -107,25 +71,19 @@ Result<Work> prepare(EngineApp& app, Id track) {
     if (app.engine() && app.engine()->recording())
         return Error("freeze.recording", "stop recording before freezing", "/track",
                      "use transport.stop");
-    Work work;
+    Work work{{}, {}, {}, {}, 0, NewMedia(app), {}};
     work.commit.track = track;
-    auto inputs = inputHashes(s, track, app.projectDir());
-    if (!inputs) return inputs.error();
-    work.inputs = std::move(*inputs);
     work.commit.expected = model::freezeDependencyHash(s, track);
-    work.target = renderTarget(app);
-    work.directory = app.mediaDir();
-    // The first save moves scratch media and removes the old folder.
-    work.relativeMedia = !app.projectDir().empty();
-    work.settings.projectDir = app.projectDir();
-    work.settings.modules = app.modules();
     work.settings.freezeTrack = track;
     work.settings.tap = model::Tap::PreFader;
     work.settings.freezeTail = true;
     work.settings.threads = 1;
     double end = 0;
-    for (const auto& e : s.items)
-        if (e.value->track == track) end = std::max(end, model::itemSpan(s, *e.value).endSec);
+    for (const auto& e : s.items) {
+        if (e.value->track != track) continue;
+        end = std::max(end, model::itemSpan(s, *e.value).endSec);
+        work.takes.insert(e.value->takes.begin(), e.value->takes.end());
+    }
     if (end <= 0)
         return Error("freeze.empty", "track has no items", "/track",
                      "add an audio or MIDI item first");
@@ -145,72 +103,47 @@ Result<Work> prepare(EngineApp& app, Id track) {
     auto snapshot = capture.commit();
     if (!snapshot) return snapshot.error();
     work.snapshot = std::move(*snapshot);
-    work.artifact = std::make_shared<Artifact>();
-    static std::atomic<std::uint64_t> serial{0};
-    work.output =
-        work.directory /
-        ("freeze-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
-         "-" + std::to_string(serial.fetch_add(1)) + ".wav");
-    work.artifact->path = work.directory / ".freeze-pending" / work.output.filename();
     return work;
 }
 
-Status render(Work& work, const std::vector<host::PluginInfo>& catalogue,
-              const host::HostIdentity& identity, const LoadOverrides& overrides) {
-    auto rendered = renderSnapshot(work.snapshot, work.settings, catalogue, identity, overrides);
+Result<Work> render(const RenderHost& host, Work work, const JobRun& run) {
+    run.follow(work.settings, "Freezing track");
+    auto inputs = InputFiles::read(work.snapshot, work.takes, host.projectDir,
+                                   [&run] { return run.cancelled(); });
+    if (!inputs) return inputs.error();
+    work.inputs = std::move(*inputs);
+    auto rendered = host.render(work.snapshot, work.settings);
     while (!rendered && rendered.error().code == "freeze.tail_pending" &&
            work.settings.freezeTailLimitSeconds < 600.) {
         work.settings.freezeTailLimitSeconds =
             std::min(600., work.settings.freezeTailLimitSeconds * 2.);
-        rendered = renderSnapshot(work.snapshot, work.settings, catalogue, identity, overrides);
+        rendered = host.render(work.snapshot, work.settings);
     }
     if (!rendered) return rendered.error();
     if (!rendered->warnings.empty())
         return Error("freeze.render", rendered->warnings.front(), "/track",
                      "resolve render warnings before freezing");
-    for (const auto& channel : rendered->audio.channels)
-        for (float sample : channel)
-            if (!std::isfinite(sample))
-                return Error("freeze.render", "non-finite plugin output", "/track",
-                             "repair or replace the affected plugin");
-    std::error_code ec;
-    std::filesystem::create_directories(work.artifact->path.parent_path(), ec);
-    if (ec)
-        return Error("freeze.media", ec.message(), work.directory.string(),
-                     "choose a writable project folder");
-    SUPPLE_TRY(audio::writeWav(work.artifact->path, rendered->audio));
-    auto hash = sha256File(work.artifact->path);
-    if (!hash) return hash.error();
+    SUPPLE_TRY(work.media.add(rendered->audio,
+                              model::trackLabel(work.snapshot, work.commit.track) + " frozen"));
     auto& c = work.commit;
-    c.media = {work.relativeMedia ? work.output.filename().string() : work.output.string(),
-               *hash,
-               "wav",
-               rendered->audio.sampleRate,
-               static_cast<int>(rendered->audio.channelCount()),
-               static_cast<std::int64_t>(rendered->audio.frames())};
     c.freeze.source = Id{model::Kind::Media, 0};  // assigned atomically by commit
     c.freeze.tailFrames = rendered->freezeTailFrames;
-    c.freeze.contentFrames = c.media.frames - c.freeze.tailFrames;
+    c.freeze.contentFrames =
+        static_cast<std::int64_t>(rendered->audio.frames()) - c.freeze.tailFrames;
     c.freeze.latencyFrames = rendered->freezeLatency;
     c.freeze.dependencyHash = model::freezeDependencyHash(work.snapshot, c.track);
     work.shift = rendered->freezeShift;
-    return {};
+    return std::move(work);
 }
 
 Result<json::Value> publish(EngineApp& app, cmd::Dispatcher& dispatcher, Work& work,
                             const cmd::Origin& origin) {
-    if (auto valid = checkRenderTarget(app, work.target); !valid) return valid.error();
     const auto head = app.view();
-    if (app.mediaDir() != work.directory || !head.tracks.contains(work.commit.track) ||
-        head.tracks.find(work.commit.track)->freeze ||
+    if (!head.tracks.contains(work.commit.track) || head.tracks.find(work.commit.track)->freeze ||
         model::freezeDependencyHash(head, work.commit.track) != work.commit.expected)
-        return Error("freeze.stale_target",
-                     "the track's sound dependencies changed during rendering", "/track",
-                     "retry track.freeze with the current track state");
+        return stale();
     SUPPLE_TRY(model::validateFreezeInput(head, work.commit.track));
-    auto inputs = inputHashes(head, work.commit.track, app.projectDir());
-    if (!inputs) return inputs.error();
-    if (*inputs != work.inputs)
+    if (!work.inputs.unchanged())
         return Error("freeze.stale_target", "input media changed during rendering", "/track",
                      "reimport the changed audio and retry track.freeze");
     // Downstream latency can change this target's transport/automation grid even
@@ -236,22 +169,11 @@ Result<json::Value> publish(EngineApp& app, cmd::Dispatcher& dispatcher, Work& w
         probe->freezeLatency != work.commit.freeze.latencyFrames)
         return Error("freeze.stale_target", "the track's latency schedule changed during rendering",
                      "/track", "retry track.freeze after latency or routing changes");
-    // Keep pending renders out of Save As copies until the model can attach them.
-    std::error_code ec;
-    if (std::filesystem::exists(work.output, ec))
-        return Error("freeze.media", "freeze filename already exists", work.output.string(),
-                     "retry track.freeze to choose a new filename");
-    const auto staging = work.artifact->path.parent_path();
-    std::filesystem::rename(work.artifact->path, work.output, ec);
-    if (ec)
-        return Error("freeze.media", ec.message(), work.output.string(),
-                     "check project-folder permissions and free space");
-    work.artifact->path = work.output;
-    std::filesystem::remove(staging, ec);  // succeeds only when no other render is pending
-    auto committed =
-        dispatcher.execute({"track.freeze.commit", commitSchema().encode(work.commit), origin});
-    if (committed) work.artifact->published = true;
-    return committed;
+    return work.media.attach(app, [&](std::vector<model::MediaSource> made) {
+        work.commit.media = std::move(made.front());
+        return dispatcher.execute(
+            {"track.freeze.commit", commitSchema().encode(work.commit), origin});
+    });
 }
 }  // namespace
 
@@ -273,19 +195,8 @@ void registerFreezeCommands(cmd::Registry& registry) {
             if (a.states.size() != owned.size())
                 return Error("freeze.state", "incomplete saved FX states", "/states",
                              "use track.freeze to capture the whole chain");
-            auto path = std::filesystem::path(a.media.path);
-            if (path.is_relative()) path = app.mediaDir() / path;
-            auto hash = sha256File(path);
-            if (!hash) return hash.error();
-            if (*hash != a.media.hash)
-                return Error("freeze.media_missing", "frozen file content changed", "/media",
-                             "restore the original freeze file");
-            auto info = audio::inspect(path);
-            if (!info) return info.error();
-            if (info->truncated || info->frames != a.media.frames ||
-                info->channels != a.media.channels || info->sampleRate != a.media.sampleRate)
-                return Error("freeze.media", "frozen file metadata does not match", "/media",
-                             "use track.freeze to render new media");
+            auto path = checkedMedia(app, a.media);
+            if (!path) return path.error();
             for (std::size_t i = 0; i < owned.size(); ++i) {
                 const auto& state = a.states[i];
                 if (state.fx != owned[i])
@@ -310,7 +221,7 @@ void registerFreezeCommands(cmd::Registry& registry) {
             app.txn().modify<model::Track>(a.track, [&](auto& t) { t.freeze = freeze; });
             auto out = result(a.track, true);
             out["source"] = freeze.source.str();
-            out["path"] = path.string();
+            out["path"] = path->string();
             out["frames"] = a.media.frames;
             out["tail_frames"] = freeze.tailFrames;
             return out;
@@ -367,43 +278,23 @@ void registerFreezeCommands(cmd::Registry& registry) {
                         break;
                     }
             }
-            auto plugins = app.plugins();
-            if (!plugins) return plugins.error();
-            std::vector<host::PluginInfo> catalogue(plugins->begin(), plugins->end());
-            const auto identity = app.options().identity;
-            const auto overrides = app.loadOverrides();
+            auto host = RenderHost::of(app);
+            if (!host) return host.error();
             auto& dispatcher = ctx.service<cmd::Dispatcher>();
             if (!a.job) {
-                SUPPLE_TRY(render(*work, catalogue, identity, overrides));
-                return publish(app, dispatcher, *work, ctx.origin());
+                auto made = render(*host, std::move(*work), {});
+                if (!made) return made.error();
+                return publish(app, dispatcher, *made, ctx.origin());
             }
-            auto& jobs = ctx.service<cmd::JobManager>();
-            const auto job = jobs.create();
-            work->settings.cancelFlag = jobs.cancellationFlag(job);
-            work->settings.progressFlag = jobs.progressFlag(job);
-            work->settings.progress = [&jobs, job](double p) {
-                (void)jobs.progress(job, p, "Freezing track");
-            };
-            app.startJob([&app, &dispatcher, &jobs, job, work = std::move(*work),
-                          catalogue = std::move(catalogue), identity, overrides,
-                          origin = ctx.origin()](supple::StopToken stop) mutable {
-                work.settings.stopToken = stop;
-                auto rendered = render(work, catalogue, identity, overrides);
-                if (!rendered) {
-                    if (!jobs.cancelled(job)) (void)jobs.fail(job, rendered.error());
-                    return;
-                }
-                dispatcher.post(
-                    "freeze.complete",
-                    [&app, &dispatcher, &jobs, job, work = std::move(work),
-                     origin]() mutable -> Status {
-                        if (jobs.cancelled(job)) return {};
-                        auto done = publish(app, dispatcher, work, origin);
-                        if (!done) return jobs.fail(job, done.error());
-                        return jobs.complete(job, *done);
-                    },
-                    cmd::Dispatcher::PostKind::Edit);
-            });
+            const auto job = startJob(
+                ctx,
+                [host = std::move(*host), work = std::move(*work)](const JobRun& run) mutable {
+                    return render(host, std::move(work), run);
+                },
+                [&app, &dispatcher, origin = ctx.origin()](Work made) {
+                    return publish(app, dispatcher, made, origin);
+                },
+                stale());
             return json::Value::object({{"job", job}, {"status", "running"}});
         };
         // Its own completion changes the head; it is deliberately not an Edit.

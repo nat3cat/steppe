@@ -401,7 +401,7 @@ TEST_CASE("freeze: cancellation and a branch switch cannot publish a finished jo
         auto state = requireValue(f.bus->jobs().status(job.find("job")->asString()));
         CHECK(state["status"].asString() == (cancel ? "cancelled" : "failed"));
         for (const auto& entry : std::filesystem::directory_iterator(f.app->mediaDir()))
-            CHECK_FALSE(entry.path().filename().string().starts_with("freeze-"));
+            CHECK(entry.path().filename().string().find("frozen") == std::string::npos);
     }
 }
 
@@ -487,7 +487,7 @@ TEST_CASE("freeze: Save As excludes a completed but unpublished artifact") {
         std::unique_lock lock(mutex);
         cv.wait(lock, [&] { return finished; });
     }
-    REQUIRE(std::filesystem::exists(originalMedia / ".freeze-pending"));
+    REQUIRE(std::filesystem::exists(originalMedia / ".pending"));
     REQUIRE(f.app->save(f.dir / "copy" / "song.project"));
     f.bus->flushJobEvents();
     CHECK_FALSE(f.app->head().tracks.find(track)->freeze);
@@ -496,8 +496,8 @@ TEST_CASE("freeze: Save As excludes a completed but unpublished artifact") {
     for (const auto& directory : {originalMedia, f.app->mediaDir()}) {
         if (!std::filesystem::exists(directory)) continue;
         for (const auto& entry : std::filesystem::recursive_directory_iterator(directory)) {
-            CHECK(entry.path().filename() != ".freeze-pending");
-            CHECK_FALSE(entry.path().filename().string().starts_with("freeze-"));
+            CHECK(entry.path().filename() != ".pending");
+            CHECK(entry.path().filename().string().find("frozen") == std::string::npos);
         }
     }
 }

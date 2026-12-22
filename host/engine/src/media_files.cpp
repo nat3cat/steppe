@@ -122,14 +122,10 @@ Status copyNew(const fs::path& from, const fs::path& to, bool* raced = nullptr,
         fs::remove(temp, ec);
         return copyError(from, to, reason);
     }
-    const int linked = files::publishNew(temp, to);
-    const int error = errno;
-    fs::remove(temp, ec);
-    if (linked != 0) {
-        if (raced && error == EEXIST) *raced = true;
-        return copyError(from, to,
-                         error == EBUSY ? "another program has the file open; close it and retry"
-                                        : std::strerror(error));
+    if (auto moved = moveFileNew(temp, to); !moved) {
+        fs::remove(temp, ec);
+        if (raced && moved.error().code == "file.exists") *raced = true;
+        return copyError(from, to, moved.error().message);
     }
     if (created) *created = true;
     if (auto synced = syncParentDirectories(to); !synced)
@@ -138,6 +134,15 @@ Status copyNew(const fs::path& from, const fs::path& to, bool* raced = nullptr,
 }
 
 }  // namespace
+
+fs::path mediaFile(const model::Session& s, const model::MediaSource& source,
+                   const fs::path& projectDir) {
+    const fs::path path = source.path;
+    if (path.is_absolute()) return path;
+    const auto inMedia = projectDir / s.project->mediaDir / path;
+    std::error_code ec;
+    return fs::exists(inMedia, ec) ? inMedia : projectDir / path;
+}
 
 Result<std::string> copyIntoFolder(const fs::path& file, const fs::path& dir, bool* created) {
     std::error_code ec;
@@ -243,10 +248,8 @@ Status copyFolder(const fs::path& from, const fs::path& to, std::vector<fs::path
                 continue;
             }
         }
-        // A freeze, consolidate or mix job has not published these files into history yet.
-        if (it->is_directory(ec) && (it->path().filename() == ".freeze-pending" ||
-                                     it->path().filename() == ".consolidate-pending" ||
-                                     it->path().filename() == ".mix-pending")) {
+        // What a running job has written and the project does not have yet.
+        if (it->is_directory(ec) && it->path().filename() == kPendingFolder) {
             it.disable_recursion_pending();
             continue;
         }

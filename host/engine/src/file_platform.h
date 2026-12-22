@@ -38,49 +38,6 @@ inline int processId() {
     return static_cast<int>(::getpid());
 #endif
 }
-// Publish a complete temporary file without replacing an existing target.
-// The caller removes any remaining temp name afterwards (Windows consumes it).
-// On Windows a temporary file that another program briefly holds open is
-// retried for about a second; a lasting hold reports EBUSY.
-inline int publishNew(const std::filesystem::path& temp, const std::filesystem::path& target) {
-#if defined(_WIN32)
-    unsigned long error = 0;
-    if (supple::retryWhileFileBusy(
-            target,
-            [&] { return MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH) != 0; },
-            error))
-        return 0;
-    switch (error) {
-        case ERROR_SHARING_VIOLATION:
-        case ERROR_LOCK_VIOLATION:
-            errno = EBUSY;
-            break;
-        case ERROR_ALREADY_EXISTS:
-        case ERROR_FILE_EXISTS:
-            errno = EEXIST;
-            break;
-        case ERROR_FILE_NOT_FOUND:
-        case ERROR_PATH_NOT_FOUND:
-            errno = ENOENT;
-            break;
-        case ERROR_DISK_FULL:
-            errno = ENOSPC;
-            break;
-        case ERROR_NOT_SAME_DEVICE:
-            errno = EXDEV;
-            break;
-        case ERROR_ACCESS_DENIED:
-            errno = EACCES;
-            break;
-        default:
-            errno = EIO;
-            break;
-    }
-    return -1;
-#else
-    return ::link(temp.c_str(), target.c_str());
-#endif
-}
 // A new file to append to (a recording's MIDI journal, ADR-0080): never
 // over an existing file and never through a link. Null on failure, with the
 // reason in `error` (GetLastError for CreateFileW, errno otherwise).

@@ -10,6 +10,25 @@
 
 namespace supple::engine {
 
+Result<RenderHost> RenderHost::of(EngineApp& app) {
+    auto plugins = app.plugins();
+    if (!plugins) return std::move(plugins).error();
+    RenderHost host;
+    host.catalogue.assign(plugins->begin(), plugins->end());
+    host.identity = app.options().identity;
+    host.overrides = app.loadOverrides();
+    host.modules = app.modules();
+    host.projectDir = app.projectDir();
+    return host;
+}
+
+Result<OfflineResult> RenderHost::render(const model::Session& session,
+                                         OfflineSettings settings) const {
+    settings.modules = modules;
+    settings.projectDir = projectDir;
+    return renderSnapshot(session, std::move(settings), catalogue, identity, overrides);
+}
+
 Status checkRenderRange(const model::Session& s, const OfflineSettings& settings,
                         std::optional<std::int64_t> sampleRate) {
     SUPPLE_TRY(model::checkedSeconds(s, settings.startSeconds, "/start_beat"));

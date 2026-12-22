@@ -1049,10 +1049,9 @@ Status EngineApp::moveScratchMedia(const fs::path& dest, const std::function<Sta
     for (const auto& rel : files) {
         const auto target = dest / rel;
         fs::create_directories(target.parent_path(), ec);
-        if (!ec && detail::files::publishNew(stage / rel, target) != 0)
-            ec = std::error_code(errno, std::generic_category());
-        if (ec)
-            return Error("project.media_move", ec.message(), target.string(),
+        const auto moved = moveFileNew(stage / rel, target);
+        if (!moved)
+            return Error("project.media_move", moved.error().message, target.string(),
                          "save to a writable project directory with sufficient space and keep all "
                          "scratch media readable during the save");
         placed.push_back(target);

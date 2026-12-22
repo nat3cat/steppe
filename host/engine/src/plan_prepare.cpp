@@ -12,6 +12,7 @@
 #include <map>
 #include <set>
 
+#include "media_files.h"
 #include "midi_turns.h"
 #include "rack_runtime.h"
 #include "supple/clap/semantic_params.h"
@@ -861,11 +862,7 @@ Status prepareItemAudio(Plan& p, const Session& s) {
             if (!source)
                 return Error("freeze.media_missing", "frozen source is missing", "/track",
                              "restore the frozen media or use track.unfreeze");
-            std::filesystem::path path = source->path;
-            if (path.is_relative()) {
-                const auto inMedia = p.projectDir / s.project->mediaDir / path;
-                path = std::filesystem::exists(inMedia) ? inMedia : p.projectDir / path;
-            }
+            const auto path = mediaFile(s, *source, p.projectDir);
             auto data = p.media->get(path, p.rate, {}, source->hash);
             if (!data) return data.error();
             if ((*data)->truncated || (*data)->channelCount() != std::size_t(2 + n.auxCount))

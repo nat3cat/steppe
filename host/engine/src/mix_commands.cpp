@@ -3,21 +3,19 @@
 // item.mix-to-track: the selected items through their channels' full strips,
 // summed and decoded as a fresh neutral buss would hear them, rendered in a
 // background job onto a new muted channel (one undo step).
-#include <chrono>
 #include <functional>
 #include <set>
 
+#include "background_job.h"
 #include "clip_launcher.h"
 #include "command_validation.h"
-#include "render_commands.h"
-#include "supple/base/sha256.h"
+#include "new_media.h"
 #include "supple/model/item_edits.h"
 #include "supple/model/schemas.h"
 
 namespace supple::engine {
 namespace {
 using model::Id;
-namespace fs = std::filesystem;
 
 struct Args {
     std::vector<Id> items;
@@ -88,6 +86,11 @@ Result<Plan> planMix(const model::Session& s, const std::vector<Id>& items) {
     return plan;
 }
 
+// One source channel names the result after itself; several make "Mix".
+std::string mixName(const model::Session& s, const Plan& plan) {
+    return plan.tracks.size() == 1 ? model::trackLabel(s, *plan.tracks.begin()) + " mix" : "Mix";
+}
+
 // The session as the mix hears it: a fresh neutral buss under the main master
 // is every source channel's parent; no mute switch or solo anywhere (VCA ones
 // included); only the selected items exist. Its pre-FX tap is the decoded sum.
@@ -147,94 +150,6 @@ std::string bakeFingerprint(const model::Session& s, const std::vector<Id>& item
     return out + ";" + upstreamFingerprint(view->first, view->second, &s);
 }
 
-struct Artifact {
-    fs::path directory, file;
-    bool published = false;
-    ~Artifact() {
-        std::error_code ec;
-        if (!published && !file.empty()) fs::remove(file, ec);
-        fs::remove(directory, ec);
-        fs::remove(directory.parent_path(), ec);  // only removes an empty pending directory
-    }
-};
-struct Work {
-    model::Session snapshot;
-    Id buss;
-    Commit commit;
-    RenderTarget target;
-    fs::path projectDir, mediaDir;
-    std::shared_ptr<const rack::Catalog> modules;  // racks' module types
-    std::shared_ptr<Artifact> artifact;
-    bool relativeMedia = false;
-};
-
-Status render(Work& work, const std::vector<host::PluginInfo>& catalogue,
-              const host::HostIdentity& identity, const LoadOverrides& overrides,
-              cmd::JobManager& jobs, const std::string& job, StopToken stop) {
-    OfflineSettings settings;
-    settings.applyMasterPlayrate = false;  // the result plays under the master rate itself
-    settings.projectDir = work.projectDir;
-    settings.modules = work.modules;
-    settings.track = work.buss;
-    settings.tap = model::Tap::PreFx;
-    settings.startSeconds = work.commit.start;
-    settings.endSeconds = work.commit.end;
-    settings.stopToken = stop;
-    settings.cancelFlag = jobs.cancellationFlag(job);
-    settings.progress = [&jobs, &job](double progress) {
-        (void)jobs.progress(job, progress, "Mixing items");
-    };
-    auto audio = renderSnapshot(work.snapshot, settings, catalogue, identity, overrides);
-    if (!audio) return audio.error();
-    if (!audio->warnings.empty())
-        return Error("item.mix_render", audio->warnings.front(), "/items",
-                     "repair missing media or plug-ins on the source channels, then retry");
-    for (const auto& channel : audio->audio.channels)
-        for (float value : channel)
-            if (!std::isfinite(value))
-                return Error("item.mix_render", "nonfinite audio output", "/items",
-                             "repair the plug-in or source producing it, then retry");
-    std::error_code ec;
-    fs::create_directories(work.artifact->directory, ec);
-    if (ec)
-        return Error("item.mix_media", ec.message(), "/items",
-                     "choose a writable project media folder");
-    const auto name = work.artifact->directory.filename().string() + ".wav";
-    work.artifact->file = work.artifact->directory / name;
-    SUPPLE_TRY(audio::writeWav(work.artifact->file, audio->audio));
-    auto hash = sha256File(work.artifact->file);
-    if (!hash) return hash.error();
-    work.commit.media = {work.relativeMedia ? name : (work.mediaDir / name).string(),
-                         *hash,
-                         "wav",
-                         audio->audio.sampleRate,
-                         static_cast<int>(audio->audio.channelCount()),
-                         static_cast<std::int64_t>(audio->audio.frames())};
-    return {};
-}
-
-Result<json::Value> publish(EngineApp& app, cmd::Dispatcher& dispatcher, Work& work,
-                            const cmd::Origin& origin) {
-    SUPPLE_TRY(checkRenderTarget(app, work.target));
-    if (app.mediaDir() != work.mediaDir ||
-        bakeFingerprint(app.view(), work.commit.items) != work.commit.expected)
-        return stale();
-    std::error_code ec;
-    const auto output = work.mediaDir / work.artifact->file.filename();
-    if (fs::exists(output, ec))
-        return Error("item.mix_media", "output filename is already in use", "/items",
-                     "run item.mix-to-track again to reserve a new name");
-    fs::rename(work.artifact->file, output, ec);
-    if (ec)
-        return Error("item.mix_media", ec.message(), "/items",
-                     "check media-folder permissions and free space");
-    work.artifact->file = output;
-    auto committed = dispatcher.execute(
-        {"item.mix-to-track.commit", commitSchema().encode(work.commit), origin});
-    if (committed) work.artifact->published = true;
-    return committed;
-}
-
 // Where the new channel goes: after the last source in arrange order, under
 // their common parent, else under the main master after the top-level strip
 // holding the last source (at its end when that is under another master).
@@ -287,16 +202,9 @@ void registerMixCommands(cmd::Registry& registry) {
             media.frames != frames)
             return Error("item.mix_media", "media does not cover the selected span", "/media",
                          "run item.mix-to-track again");
-        auto path = fs::path(media.path);
-        if (path.is_relative()) path = app.mediaDir() / path;
-        auto hash = sha256File(path);
-        if (!hash) return hash.error();
-        if (*hash != media.hash)
-            return Error("item.mix_media", "the mixed file changed", "/media",
-                         "restore the mixed file or run item.mix-to-track again");
-        // One source channel names the result after itself; several make "Mix".
-        std::string name = "Mix";
-        if (plan->tracks.size() == 1) name = model::trackLabel(s, *plan->tracks.begin()) + " mix";
+        auto path = checkedMedia(app, media);
+        if (!path) return path.error();
+        const std::string name = mixName(s, *plan);
         const auto [parent, index] = placement(s, plan->tracks);
         auto add = json::Value::object({{"type", "channel"},
                                         {"name", name},
@@ -318,7 +226,7 @@ void registerMixCommands(cmd::Registry& registry) {
         model::placeItemSeconds(now, item, a.start, a.end);
         const Id made = app.txn().create(std::move(item));
         return json::Value::object(
-            {{"track", track.str()}, {"item", made.str()}, {"file", path.string()}});
+            {{"track", track.str()}, {"item", made.str()}, {"file", path->string()}});
     };
     addChecked(registry, std::move(commit));
 
@@ -353,54 +261,40 @@ void registerMixCommands(cmd::Registry& registry) {
         const auto s = app.view();
         auto plan = planMix(s, a.items);
         if (!plan) return plan.error();
-        auto plugins = app.plugins();
-        if (!plugins) return plugins.error();
         auto view = mixView(s, *plan, std::set<Id>(a.items.begin(), a.items.end()));
         if (!view) return view.error();
-        Work work;
-        work.snapshot = std::move(view->first);
-        work.buss = view->second;
-        work.commit.items = a.items;
-        work.commit.expected = bakeFingerprint(s, a.items);
-        work.commit.start = plan->start;
-        work.commit.end = plan->end;
-        work.target = renderTarget(app);
-        work.projectDir = app.projectDir();
-        work.modules = app.modules();
-        work.mediaDir = app.mediaDir();
-        // The first save moves scratch media and removes the old folder.
-        work.relativeMedia = !app.projectDir().empty();
-        static std::atomic<std::uint64_t> serial{0};
-        const auto name =
-            "mix-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
-            "-" + std::to_string(serial.fetch_add(1));
-        work.artifact = std::make_shared<Artifact>();
-        work.artifact->directory = work.mediaDir / ".mix-pending" / name;
-        auto& dispatcher = ctx.service<cmd::Dispatcher>();
-        auto& jobs = ctx.service<cmd::JobManager>();
-        const auto job = jobs.create();
-        std::vector<host::PluginInfo> catalogue(plugins->begin(), plugins->end());
-        app.startJob([&app, &dispatcher, &jobs, job, work = std::move(work),
-                      catalogue = std::move(catalogue), identity = app.options().identity,
-                      overrides = app.loadOverrides(),
-                      origin = ctx.origin()](StopToken stop) mutable {
-            auto rendered = render(work, catalogue, identity, overrides, jobs, job, stop);
-            if (!rendered) {
-                if (!jobs.cancelled(job)) (void)jobs.fail(job, rendered.error());
-                return;
-            }
-            dispatcher.post(
-                "mix-to-track.complete",
-                [&app, &dispatcher, &jobs, job, work = std::move(work),
-                 origin]() mutable -> Status {
-                    if (jobs.cancelled(job)) return {};
-                    auto done = publish(app, dispatcher, work, origin);
-                    if (!done) return jobs.fail(job, done.error());
-                    return jobs.complete(job, *done);
-                },
-                cmd::Dispatcher::PostKind::Edit);
-        });
-        return json::Value::object({{"job", job}});
+        auto host = RenderHost::of(app);
+        if (!host) return host.error();
+        OfflineSettings settings;
+        settings.applyMasterPlayrate = false;  // the result plays under the master rate itself
+        settings.track = view->second;
+        settings.tap = model::Tap::PreFx;
+        settings.startSeconds = plan->start;
+        settings.endSeconds = plan->end;
+        Commit commit{a.items, bakeFingerprint(s, a.items), plan->start, plan->end, {}};
+        auto work = [host = std::move(*host), snapshot = std::move(view->first), settings,
+                     name = mixName(s, *plan),
+                     media = NewMedia(app)](const JobRun& run) mutable -> Result<NewMedia> {
+            run.follow(settings, "Mixing items");
+            auto audio = host.render(snapshot, settings);
+            if (!audio) return audio.error();
+            if (!audio->warnings.empty())
+                return Error("item.mix_render", audio->warnings.front(), "/items",
+                             "repair missing media or plug-ins on the source channels, then retry");
+            SUPPLE_TRY(media.add(audio->audio, name));
+            return std::move(media);
+        };
+        auto publish = [&app, &dispatcher = ctx.service<cmd::Dispatcher>(), origin = ctx.origin(),
+                        commit = std::move(commit)](NewMedia media) mutable -> Result<json::Value> {
+            if (bakeFingerprint(app.view(), commit.items) != commit.expected) return stale();
+            return media.attach(app, [&](std::vector<model::MediaSource> made) {
+                commit.media = std::move(made.front());
+                return dispatcher.execute(
+                    {"item.mix-to-track.commit", commitSchema().encode(commit), origin});
+            });
+        };
+        return json::Value::object(
+            {{"job", startJob(ctx, std::move(work), std::move(publish), stale())}});
     };
     registry.add(std::move(command));
 }

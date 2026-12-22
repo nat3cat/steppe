@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include "media_files.h"
 #include "stretch.h"
 #include "supple/dsp/dsp.h"
 #include "supple/engine/offline.h"
@@ -12,16 +13,6 @@
 
 namespace supple::engine {
 namespace {
-std::filesystem::path sourcePath(const model::Session& s, const model::MediaSource& m,
-                                 const std::filesystem::path& dir) {
-    std::filesystem::path path = m.path;
-    if (path.is_relative()) {
-        const auto media = dir / s.project->mediaDir / path;
-        std::error_code error;
-        path = std::filesystem::exists(media, error) ? media : dir / path;
-    }
-    return path;
-}
 // The item holding a take, through each take's owner found once
 // (model::TakeOwners) rather than by a search per take.
 const model::Item* ownerOf(const model::Session& s, const model::TakeOwners& owners, model::Id id) {
@@ -60,7 +51,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         key.push_back(span.endSec - span.startSec);
         key.push_back(it->loop);
         if (md->hash.empty()) {
-            const auto path = sourcePath(s, *md, dir);
+            const auto path = detail::mediaFile(s, *md, dir);
             std::error_code ec;
             const auto size = std::filesystem::file_size(path, ec);
             key.push_back(ec ? "missing" : std::to_string(size));
@@ -93,7 +84,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         entry.push_back(model::toJson(*md));
         if (md->hash.empty()) {
             std::error_code ec;
-            const auto path = sourcePath(s, *md, dir);
+            const auto path = detail::mediaFile(s, *md, dir);
             const auto size = std::filesystem::file_size(path, ec);
             entry.push_back(ec ? "missing" : std::to_string(size));
             const auto stamp = std::filesystem::last_write_time(path, ec);
@@ -154,7 +145,8 @@ ResidentSamples residentSamples(const model::Session& s, const std::filesystem::
                    double& total, bool commit = true) {
         double share = 0;
         const MediaVariant variant{take.playrate, take.pitch, take.preservePitch, take.pitchMode};
-        const auto identity = md.hash.empty() ? sourcePath(s, md, dir).generic_string() : md.hash;
+        const auto identity =
+            md.hash.empty() ? detail::mediaFile(s, md, dir).generic_string() : md.hash;
         const bool newSource = !decoded.contains(identity);
         if (newSource) share += static_cast<double>(md.frames) * md.channels;
         std::string variantKey;
@@ -238,7 +230,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         if (!t || !md || !it) continue;
         if (!model::activeWarp(*t) || it->loop) {
             MediaVariant variant{t->playrate, t->pitch, t->preservePitch, t->pitchMode};
-            auto data = get(sourcePath(s, *md, dir), rate, variant, md->hash);
+            auto data = get(detail::mediaFile(s, *md, dir), rate, variant, md->hash);
             if (data)
                 out->takes[id].data = *data;
             else
@@ -259,7 +251,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             if (!media)
                 return Error("warp.peers", "warp peer has no audio source", {},
                              "choose audio takes");
-            auto data = get(sourcePath(s, *media, dir), rate, {}, media->hash);
+            auto data = get(detail::mediaFile(s, *media, dir), rate, {}, media->hash);
             if (!data) return data.error();
             channels += (*data)->channelCount();
             inputs.push_back(*data);
@@ -318,7 +310,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
         if (!md || out->takes.contains(*clip.activeTake)) continue;
         MediaVariant variant{t->playrate, t->pitch, t->preservePitch, t->pitchMode};
-        auto data = get(sourcePath(s, *md, dir), rate, variant, md->hash);
+        auto data = get(detail::mediaFile(s, *md, dir), rate, variant, md->hash);
         if (data)
             out->takes[*clip.activeTake].data = *data;
         else

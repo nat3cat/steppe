@@ -258,6 +258,10 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
             branchesBackupFor_.clear();
         }
         SUPPLE_TRY(publishRecoveryKeeps(path, warnings));
+        // A job only renames its file into the media folder: the name reaches
+        // the disk here, before the project that uses it.
+        const fs::path media = path.parent_path() / head().project->mediaDir;
+        if (fs::is_directory(media, ec)) SUPPLE_TRY(syncParentDirectories(media / "any"));
         auto written =
             writeFileAtomic(path, model::serializeProjectFile(*versions_, history, through));
         if (!written && written.error().code != "file.sync_published") return written;

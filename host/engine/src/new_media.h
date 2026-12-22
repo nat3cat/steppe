@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Audio files a command makes for the project: freezes, mixes, printed
+// effects, captures.
+#pragma once
+
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+#include "supple/audio/audio_file.h"
+#include "supple/engine/known_hashes.h"
+#include "supple/model/session.h"
+
+namespace supple::engine {
+class EngineApp;
+
+// The files of one command. A worker writes, syncs and hashes them in the
+// pending folder; the model thread only renames them into place, so publishing
+// costs no more for a long file. A file goes away with this object unless the
+// project took it: a job that fails, is cancelled or comes too late leaves
+// nothing behind.
+class NewMedia {
+  public:
+    explicit NewMedia(const EngineApp& app);
+
+    // Any thread. Audio as a float WAV, to be called "<name>.wav", or
+    // "<name>-2.wav"… where that is taken. Refuses a non-finite sample.
+    Status add(const audio::AudioData& audio, const std::string& name);
+    // Any thread. A file whose name says what is in it (it holds a hash): one
+    // already there under source.path is the same file, and is used as it is.
+    Status addNamed(std::span<const std::uint8_t> bytes, model::MediaSource source);
+
+    // Model thread. Puts the files into the media folder and runs `edit` with
+    // their sources, in the order they were added. When it succeeds the files
+    // stay, unless the batch or script the edit is part of rolls back.
+    // "media.moved" when the media folder is no longer the one they were made for.
+    template <class Edit>
+    auto attach(EngineApp& app, Edit edit)
+        -> std::invoke_result_t<Edit, std::vector<model::MediaSource>> {
+        auto sources = publish(app);
+        if (!sources) return std::move(sources).error();
+        auto done = edit(std::move(*sources));
+        if (done) keep(app);
+        return done;
+    }
+
+  private:
+    struct Files;
+    Result<std::vector<model::MediaSource>> publish(EngineApp& app);
+    void keep(EngineApp& app);
+    std::shared_ptr<Files> files_;
+};
+
+// The file of a source that a recorded edit names, if it is there and still
+// the audio the edit was made with. "media.missing", "media.changed".
+Result<std::filesystem::path> checkedMedia(EngineApp& app, const model::MediaSource& source);
+
+// The audio files a job reads, hashed on its worker. The model thread then
+// tells by size and time whether they are still the same.
+class InputFiles {
+  public:
+    // The files `takes` play in `s`. "media.changed" when one is not what the
+    // project says it is.
+    static Result<InputFiles> read(const model::Session& s, const std::set<model::Id>& takes,
+                                   const std::filesystem::path& projectDir,
+                                   const std::function<bool()>& cancelled = {});
+    bool unchanged() const;
+
+  private:
+    std::map<std::filesystem::path, FileStamp> files_;
+};
+
+}  // namespace supple::engine

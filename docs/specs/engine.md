@@ -6090,14 +6090,19 @@ keeps its process for unrelated instances and later reuse. A frozen FX descripti
 
 Publication is one private typed `track.freeze.commit` edit, not a head-version
 compare. It checks project generation, branch and media directory, recomputes the
-sound-dependency hash at the current head, verifies input file hashes, and probes
+sound-dependency hash at the current head, checks that the input files are the ones
+the worker hashed (size and time), and probes
 the full head graph for unchanged target scheduling quantities. Unrelated edits
 can therefore complete while rendering. The replay record contains the captured
-states and verified cache metadata; redo/merge reuse that file. Unpublished job
-artifacts live in the reserved `.freeze-pending` media subdirectory, excluded
-from Save As copies. Publication renames into media before committing the
-reference; cancellation/failure removes the pending artifact. Published files remain as ordinary
-media for undo, branches, autosaves and Save As.
+states and verified cache metadata; redo/merge reuse that file.
+
+Every command that makes audio for the project (freeze, `item.consolidate`,
+`item.mix-to-track`, `item.apply-fx`) keeps its files through `NewMedia`: the
+worker writes, syncs and hashes them in the media folder's `.pending`
+subfolder, which Save As copies leave out, and publication only renames them, so
+the model thread never waits for a long file. A cancelled, failed or stale job
+removes its files, and so does a batch or script that rolls the edit back.
+Published files remain as ordinary media for undo, branches, autosaves and Save As.
 
 V1 accepts disarmed channel strips at unity master rate with no active master-rate
 envelope or external audio/key/aux/MIDI input. A monitor setting on a disarmed
@@ -6251,8 +6256,7 @@ silence. The master rate is not applied (the result plays under it).
 The span runs from the earliest selected item's start to the latest one's end,
 with no tail, as `item.consolidate` and `item.apply-fx` do; effects ringing past
 the last item's end are cut. The result is a project-rate stereo 32-bit float
-WAV in the project's media folder (pending under `.mix-pending`, excluded from
-Save As copies, removed on failure or cancellation). The commit adds a new
+WAV in the project's media folder. The commit adds a new
 channel, muted, named "<source> mix" for one source channel and "Mix" for
 several; it goes after the last source track in arrange order, under their
 common parent, else under the main master after the top-level strip holding
@@ -6308,8 +6312,6 @@ whose channels influence bundle phase), are checked on the worker, and file stam
 again before publication. Project/branch/destination changes or changed selected
 material refuse the completion with `item.consolidate_stale`.
 
-Owned pending WAVs live under `.consolidate-pending`, excluded from Save As copies.
-Cancellation or failure publishes no model change and removes owned artifacts.
 One internal `item.consolidate.commit` edit verifies saved media, attaches all
 audio results and merges MIDI atomically. Replay reuses those files rather than
 rerendering FX. Published files remain available to history, undo and project
