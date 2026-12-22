@@ -1160,7 +1160,7 @@ std::unique_ptr<ui::Node> Mixer::build() {
     panel->layout.minHeight = panelHeight(kMinSlots);
     panel->visible = false;
     auto& grip = panel->emplace<PanelGrip>("mixer.grip", kGripH);
-    grip.height = [this] { return panel_->bounds().h; };
+    grip.size = [this] { return panel_->bounds().h; };
     grip.resize = [this](float h) { setHeight(std::min(h, maxHeight())); };
     grip.reset = [this] { setHeight(defaultHeight()); };
     auto& header = panel->emplace<ui::PanelBar>("mixer.header", kHeaderH);

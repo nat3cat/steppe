@@ -6,63 +6,12 @@
 #include <algorithm>
 #include <utility>
 
+#include "panel_grip.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/widgets.h"
 
 namespace supple::gui {
 namespace {
-
-// The panel's left edge: drag to set the width (left is wider), double-click
-// for the default. It lights up under the pointer and while dragged, as the
-// docks' grips do.
-class SideGrip : public ui::Node {
-  public:
-    explicit SideGrip(std::string id) : Node(std::move(id)) {
-        interactive = true;
-        layout.width = ui::SizeRule::fixed(5);
-    }
-    std::function<float()> width;
-    std::function<void(float)> resize;
-    std::function<void()> reset;
-    void paint(ui::Canvas& c) override {
-        const ui::Theme& t = c.theme();
-        const bool live = hovered() || dragging_;
-        const ui::Rect r = bounds();
-        c.fillRect(r, live ? t.color("selection") : t.color("panel"));
-        c.fillRect({r.x, r.y, 1, r.h}, t.color("rule"));
-        if (live) c.fillRect({r.x + 1, r.y + r.h / 2 - 16, 2, 32}, t.color("focus"));
-    }
-    void onHover(bool) override { invalidate(); }
-    ui::Cursor cursorAt(ui::Point) const override { return ui::Cursor::ResizeHorizontal; }
-    bool onPointer(const ui::PointerEvent& e) override {
-        if (e.type == ui::PointerEvent::Type::Down && e.button == 1) {
-            if (e.clicks >= 2) {
-                if (reset) reset();
-                return true;
-            }
-            dragging_ = true;
-            pressX_ = e.pos.x;
-            start_ = width ? width() : 0;
-            invalidate();
-            return true;
-        }
-        if (e.type == ui::PointerEvent::Type::Move && dragging_) {
-            if (resize) resize(start_ + (pressX_ - e.pos.x));
-            return true;
-        }
-        if ((e.type == ui::PointerEvent::Type::Up || e.type == ui::PointerEvent::Type::Cancel) &&
-            dragging_) {
-            dragging_ = false;
-            invalidate();
-            return true;
-        }
-        return false;
-    }
-
-  private:
-    bool dragging_ = false;
-    float pressX_ = 0, start_ = 0;
-};
 
 // Equal-width targets keep their order as the sidebar is dragged. At
 // minimum width the symbol gives way before the accessible name.
@@ -141,8 +90,8 @@ std::unique_ptr<ui::Node> SidePanel::build() {
     panel->layout.dir = ui::Layout::Dir::Row;
     panel->layout.width = ui::SizeRule::fixed(width_);
     panel->visible = false;
-    auto& grip = panel->emplace<SideGrip>("side.grip");
-    grip.width = [this] { return panel_->bounds().w; };
+    auto& grip = panel->emplace<PanelGrip>("side.grip", 5.0f, PanelGrip::Edge::Left);
+    grip.size = [this] { return panel_->bounds().w; };
     grip.resize = [this](float w) {
         const float shown = std::clamp(w, kMinWidth, std::min(kMaxWidth, panel_->layout.maxWidth));
         if (shown != panel_->bounds().w) setWidth(shown);

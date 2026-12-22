@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The top edge of a resizable dock (the mixer, the MIDI editor): drag to set
-// the panel's height, double-click to restore its default. It lights up under
-// the pointer and while dragged.
+// The edge of a panel that is dragged to resize it: the top of a dock (the
+// mixer, the MIDI editor), the left of the side panel. A double-click restores
+// the default. It lights up under the pointer and while dragged.
 #pragma once
 
 #include <functional>
@@ -15,37 +15,46 @@ namespace supple::gui {
 
 class PanelGrip : public ui::Node {
   public:
-    PanelGrip(std::string id, float thickness) : Node(std::move(id)) {
+    enum class Edge { Top, Left };
+    PanelGrip(std::string id, float thickness, Edge edge = Edge::Top)
+        : Node(std::move(id)), edge_(edge) {
         interactive = true;
-        layout.height = ui::SizeRule::fixed(thickness);
+        (edge == Edge::Top ? layout.height : layout.width) = ui::SizeRule::fixed(thickness);
     }
-    std::function<float()> height;      // the panel's height now
-    std::function<void(float)> resize;  // a new height
+    std::function<float()> size;        // the panel's height or width now
+    std::function<void(float)> resize;  // a new one
     std::function<void()> reset;        // the default
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
         const bool live = hovered() || dragging_;
-        c.fillRect(bounds(), live ? t.color("selection") : t.color("panel"));
-        c.fillRect({bounds().x, bounds().y, bounds().w, 1}, t.color("rule"));
+        const ui::Rect r = bounds();
+        const bool top = edge_ == Edge::Top;
+        c.fillRect(r, live ? t.color("selection") : t.color("panel"));
+        c.fillRect(top ? ui::Rect{r.x, r.y, r.w, 1} : ui::Rect{r.x, r.y, 1, r.h}, t.color("rule"));
         if (live)
-            c.fillRect({bounds().x + bounds().w / 2 - 16, bounds().y + 1, 32, 2}, t.color("focus"));
+            c.fillRect(top ? ui::Rect{r.x + r.w / 2 - 16, r.y + 1, 32, 2}
+                           : ui::Rect{r.x + 1, r.y + r.h / 2 - 16, 2, 32},
+                       t.color("focus"));
     }
     void onHover(bool) override { invalidate(); }
-    ui::Cursor cursorAt(ui::Point) const override { return ui::Cursor::ResizeVertical; }
+    ui::Cursor cursorAt(ui::Point) const override {
+        return edge_ == Edge::Top ? ui::Cursor::ResizeVertical : ui::Cursor::ResizeHorizontal;
+    }
     bool onPointer(const ui::PointerEvent& e) override {
+        const float at = edge_ == Edge::Top ? e.pos.y : e.pos.x;
         if (e.type == ui::PointerEvent::Type::Down && e.button == 1) {
             if (e.clicks >= 2) {
                 if (reset) reset();
                 return true;
             }
             dragging_ = true;
-            pressY_ = e.pos.y;
-            start_ = height ? height() : 0;
+            press_ = at;
+            start_ = size ? size() : 0;
             invalidate();
             return true;
         }
         if (e.type == ui::PointerEvent::Type::Move && dragging_) {
-            if (resize) resize(start_ + (pressY_ - e.pos.y));  // up makes it taller
+            if (resize) resize(start_ + (press_ - at));  // up or left makes it larger
             return true;
         }
         if ((e.type == ui::PointerEvent::Type::Up || e.type == ui::PointerEvent::Type::Cancel) &&
@@ -58,8 +67,9 @@ class PanelGrip : public ui::Node {
     }
 
   private:
+    Edge edge_;
     bool dragging_ = false;
-    float pressY_ = 0, start_ = 0;
+    float press_ = 0, start_ = 0;
 };
 
 }  // namespace supple::gui

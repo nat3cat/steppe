@@ -329,7 +329,7 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     panel->layout.minHeight = kMinHeight;
     panel->visible = false;
     auto& grip = panel->emplace<PanelGrip>("midi.grip", kGripHeight);
-    grip.height = [this] { return panel_->bounds().h; };
+    grip.size = [this] { return panel_->bounds().h; };
     grip.resize = [this](float h) { setHeight(h); };
     grip.reset = [this] { setHeight(kDefaultHeight); };
     auto& header = panel->emplace<EditorCommands>();
