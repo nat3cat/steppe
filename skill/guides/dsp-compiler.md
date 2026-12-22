@@ -18,6 +18,11 @@
   independent storage; restoring buffers of the same size does not allocate
   or free. (`ScratchBuffer` is an internal name for generated music voices,
   which a reset does not clear; use `Buffer`.)
+- Declare structs, enums, constants and free functions above the code that uses
+  them (`script.name.order` says which to move). Inside a struct, function
+  bodies and members' starting values may also name members declared further
+  down. A local cannot take the name of a parameter, or of the variable of the
+  loop whose body it opens (`script.name.duplicate`).
 - Locals have a value when declared: `double y = 0.0;`, `auto& v = voices[i];`.
   References bind to the selected variable or member; a `const` reference
   to a converted number holds a temporary value. Assignments evaluate the

@@ -417,12 +417,20 @@ Expr* Sema::condition(Expr* e) {
     return convert(e, QualType{b_.boolType(), false, false}, e->loc, "the condition");
 }
 
-void Sema::declaredBefore(Loc declared, Loc use, const std::string& name) {
-    if (use.line == 0 || declared.line < use.line ||
-        (declared.line == use.line && declared.column < use.column))
+// C++ finds a name only below its declaration, except the members of the
+// struct around a body or initializer it reads last (InStruct's `whole`).
+void Sema::declaredBefore(const Decl* d, Loc use) {
+    const StructDecl* owner = d->kind == DeclKind::Struct ? static_cast<const StructDecl*>(d)->outer
+                              : d->kind == DeclKind::Enum ? static_cast<const EnumDecl*>(d)->outer
+                              : d->kind == DeclKind::Field ? static_cast<const FieldDecl*>(d)->owner
+                                                           : nullptr;
+    for (const StructDecl* s = whole_ && owner ? self_ : nullptr; s; s = s->outer)
+        if (s == owner) return;
+    if (use.line == 0 || d->loc.line < use.line ||
+        (d->loc.line == use.line && d->loc.column <= use.column))
         return;
-    error(use, "script.name.order", "'" + name + "' is used above its declaration",
-          "move " + name + " above the code that uses it, as C++ needs");
+    error(use, "script.name.order", "'" + d->name + "' is used above its declaration",
+          "move " + d->name + " above the code that uses it, as C++ needs");
 }
 
 void Sema::markAddressTaken(Expr* e) {
@@ -506,6 +514,7 @@ bool Sema::ownMember(NameExpr* n, const std::string& name) {
     if (FieldDecl* f = findField(self_, name)) {
         n->field = f;
         if (f->isStatic) {
+            declaredBefore(f, n->loc);
             n->ref = RefKind::StaticConst;
             setConstant(n, f);
             return true;
@@ -561,6 +570,7 @@ Expr* Sema::checkName(NameExpr* n) {
         for (StructDecl* s = self_ ? self_->outer : nullptr; s; s = s->outer) {
             FieldDecl* f = findField(s, first);
             if (f && f->isStatic) {
+                declaredBefore(f, n->loc);
                 n->ref = RefKind::StaticConst;
                 n->field = f;
                 setConstant(n, f);
@@ -576,14 +586,14 @@ Expr* Sema::checkName(NameExpr* n) {
         }
         if (auto g = globals_.find(first); g != globals_.end()) {
             VarDecl* v = g->second;
-            declaredBefore(v->loc, n->loc, first);
+            declaredBefore(v, n->loc);
             n->ref = RefKind::Global;
             n->var = v;
             setConstant(n, v);
             return n;
         }
         if (auto f = functions_.find(first); f != functions_.end()) {
-            declaredBefore(f->second->loc, n->loc, first);
+            declaredBefore(f->second, n->loc);
             n->ref = RefKind::Function;
             n->function = f->second;
             return n;
@@ -649,8 +659,14 @@ Expr* Sema::checkName(NameExpr* n) {
         const std::string& part = n->path[i];
         if (i == 0) {
             if ((scopeConstants = b_.constants(part)) && n->path.size() == 2) continue;
-            if ((scopeStruct = findStruct(part))) continue;
-            if ((scopeEnum = findEnum(part))) continue;
+            if ((scopeStruct = findStruct(part))) {
+                declaredBefore(scopeStruct, n->loc);
+                continue;
+            }
+            if ((scopeEnum = findEnum(part))) {
+                declaredBefore(scopeEnum, n->loc);
+                continue;
+            }
             if ((scopeClass = b_.cls(part))) continue;
             if ((scopeBuiltinEnum = b_.enumNamed(part))) continue;
             if (part == "supple" || part == "script") continue;
@@ -751,6 +767,7 @@ Expr* Sema::checkName(NameExpr* n) {
     }
     if (scopeStruct) {
         if (FieldDecl* f = findField(scopeStruct, last); f && f->isStatic) {
+            declaredBefore(f, n->loc);
             n->ref = RefKind::StaticConst;
             n->field = f;
             setConstant(n, f);

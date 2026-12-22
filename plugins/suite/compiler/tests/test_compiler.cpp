@@ -1500,6 +1500,35 @@ TEST_CASE("what a C++ compiler would refuse is refused, so a source export build
     CHECK(firstError(head + plugin +
                      "void process(Block& io) { io[0][0] = kTwo; }\n};\n"
                      "constexpr double kTwo = 2.0;\n") == "script.name.order");
+    // Types and constants alike. A struct's own members are visible to its
+    // bodies and initializers wherever they stand, and to nothing above them
+    // otherwise.
+    CHECK(firstError(head + plugin + "Voice v;\nvoid process(Block& io) {}\n};\n" +
+                     "struct Voice { double x = 0; };\n") == "script.name.order");
+    CHECK(firstError(head + plugin + "void process(Block& io) { Voice v; io[0][0] = v.x; }\n};\n" +
+                     "struct Voice { double x = 0; };\n") == "script.name.order");
+    CHECK(firstError(head + plugin + "Mode m = Mode::A;\nvoid process(Block& io) {}\n};\n" +
+                     "enum class Mode { A };\n") == "script.name.order");
+    CHECK(firstError(head + plugin + "Voice v;\nstruct Voice { double x = 0; };\n" +
+                     "void process(Block& io) {}\n};\n") == "script.name.order");
+    CHECK(firstError(head + plugin + "Array<int, kSize> a;\nstatic constexpr int kSize = 4;\n" +
+                     "void process(Block& io) {}\n};\n") == "script.name.order");
+    CHECK(firstError(head + plugin +
+                     "int n = kSize;\nvoid process(Block& io) { Voice v; io[0][0] = " +
+                     "v.x + kSize; }\nstatic constexpr int kSize = 4;\n" +
+                     "struct Voice { double x = 0; };\n};\n")
+              .empty());
+    // A parameter or a loop's variable shares its scope with the braces.
+    CHECK(firstError(head + plugin +
+                     "void f(int n) { int n = 1; }\nvoid process(Block& io) {}\n};\n") ==
+          "script.name.duplicate");
+    CHECK(firstError(head + plugin + "void f(int n) { { int n = 1; } }\n" +
+                     "void process(Block& io) {}\n};\n")
+              .empty());
+    for (const char* loop : {"for (int i = 0; i < 3; ++i) { double i = 1; }",
+                             "Array<int, 3> a; for (auto i : a) { double i = 1; }"})
+        CHECK(firstError(head + plugin + "void process(Block& io) { " + loop + " }\n};\n") ==
+              "script.name.duplicate");
     CHECK(firstError(head + "constexpr int bad = 2147483647 + kOne;\n" + plugin +
                      "void process(Block& io) {}\n};\n") == "script.constant.overflow");
     CHECK(firstError(head + "constexpr int fine = 2147483646 + kOne;\n" + plugin +

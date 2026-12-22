@@ -169,8 +169,7 @@ class Sema {
     bool requireModifiable(Expr* e, Loc loc, const std::string& what);
     VarDecl* lookupLocal(const std::string& name) const;
     void markAddressTaken(Expr* e);
-    // C++ finds a free function or a constant only below its declaration.
-    void declaredBefore(Loc declared, Loc use, const std::string& name);
+    void declaredBefore(const Decl* d, Loc use);
     std::vector<Expr*> callArguments(CallExpr* c, const std::vector<QualType>& params,
                                      const std::vector<Expr*>& defaults, const std::string& what);
 
@@ -187,6 +186,7 @@ class Sema {
     void declareLocal(VarDecl* v);
     void checkLocal(VarDecl* v);
     void checkLocalDecl(VarDecl* v);
+    void checkBody(Stmt* s);
     void checkFunction(FunctionDecl* f);
     void signature(FunctionDecl* f);
 

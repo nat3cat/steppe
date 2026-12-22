@@ -445,9 +445,11 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
                                              : bufferType(element);
             }
         } else if (StructDecl* s = findStruct(first)) {
+            declaredBefore(s, spec->loc);
             layout(s);
             t = s->type;
         } else if (EnumDecl* e = findEnum(first)) {
+            declaredBefore(e, spec->loc);
             t = e->type;
         } else if (const BuiltinClass* c = b_.cls(first)) {
             t = c->type;
@@ -460,6 +462,7 @@ const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
             auto it = c->nestedTypes.find(path[1]);
             if (it != c->nestedTypes.end()) t = it->second;
         } else if (StructDecl* s = findStruct(first)) {
+            declaredBefore(s, spec->loc);
             StructDecl* cur = s;
             for (size_t i = 1; i < path.size() && cur; ++i) {
                 StructDecl* inner = nullptr;
@@ -985,6 +988,8 @@ void Sema::checkLocal(VarDecl* v) {
     declaring_ = v;
     checkLocalDecl(v);
     declaring_ = outer;
+    // One mistake here is one error: later uses of the name are not unknown.
+    if (scopes_.empty() || !scopes_.back().count(v->name)) declareLocal(v);
 }
 
 void Sema::checkLocalDecl(VarDecl* v) {
@@ -1186,6 +1191,15 @@ void Sema::checkBlock(CompoundStmt* c, bool newScope) {
     if (newScope) scopes_.pop_back();
 }
 
+// The statement a loop repeats. Its braces share the scope of the loop's own
+// variables, so C++ does not let it declare one of their names again.
+void Sema::checkBody(Stmt* s) {
+    if (s && s->kind == StmtKind::Compound)
+        checkBlock(static_cast<CompoundStmt*>(s), false);
+    else
+        checkStmt(s);
+}
+
 void Sema::checkStmt(Stmt* s) {
     if (!s) return;
     switch (s->kind) {
@@ -1223,9 +1237,7 @@ void Sema::checkStmt(Stmt* s) {
             if (f->cond) f->cond = condition(f->cond);
             for (Expr*& step : f->steps) step = check(step);
             ++loopDepth_;
-            scopes_.emplace_back();
-            checkStmt(f->body);
-            scopes_.pop_back();
+            checkBody(f->body);
             --loopDepth_;
             scopes_.pop_back();
             return;
@@ -1284,9 +1296,7 @@ void Sema::checkStmt(Stmt* s) {
                           : "loop with an index: for (int i = 0; i < n; ++i)");
             }
             ++loopDepth_;
-            scopes_.emplace_back();
-            checkStmt(r->body);
-            scopes_.pop_back();
+            checkBody(r->body);
             --loopDepth_;
             scopes_.pop_back();
             return;
@@ -1539,7 +1549,8 @@ void Sema::checkFunction(FunctionDecl* f) {
         if (p->name.empty()) continue;
         declareLocal(p);
     }
-    if (f->body) checkBlock(f->body, true);
+    // The parameters are in the scope of the body's braces.
+    if (f->body) checkBlock(f->body, false);
     if (f->resultType.type && !f->resultType.type->isVoid() && exits(f->body).end)
         error(
             f->loc, "script.return.missing_path",
