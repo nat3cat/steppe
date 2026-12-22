@@ -8,7 +8,9 @@
 //   <diagnostics folder> shared         a healthy plug-in and a crashing one in one bridge
 //   <diagnostics folder> killed         a bridge the host is running is ended with the host
 #include <supple/diagnostics/frontend.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/bridge.h>
+#include <supple/host/instance.h>
+#include <supple/host/scan.h>
 
 #include <array>
 #include <chrono>

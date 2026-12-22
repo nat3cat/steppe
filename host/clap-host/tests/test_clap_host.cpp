@@ -40,7 +40,10 @@
 #include "supple/diagctx/table.h"
 
 #include <supple/clap/semantic_params.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/bridge.h>
+#include <supple/host/bridge_live.h>
+#include <supple/host/instance.h>
+#include <supple/host/scan.h>
 #include <supple/json/json.h>
 
 extern char** environ;

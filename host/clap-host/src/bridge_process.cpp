@@ -21,6 +21,8 @@
 #include "remote_instance.h"
 #include "supple/base/rt.h"
 #include "supple/base/sleep.h"
+#include "supple/host/bridge.h"
+#include "supple/host/bridge_live.h"
 
 namespace supple::host {
 

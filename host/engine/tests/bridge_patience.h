@@ -5,7 +5,7 @@
 #pragma once
 
 #include "supple/engine/realtime.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/bridge.h"
 
 namespace supple::engine::test {
 // The engine tests' deadline for bridged calls off the callback (set for

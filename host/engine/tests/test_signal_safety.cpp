@@ -19,7 +19,7 @@
 #include <vector>
 
 #include <supple/engine/realtime.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/instance.h>
 
 #include "realtime_common.h"
 #include "sample_safety.h"

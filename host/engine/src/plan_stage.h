@@ -14,7 +14,7 @@
 #include "plan_notes.h"
 #include "plan_signal.h"
 #include "supple/dsp/oversampler.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/instance.h"
 
 namespace supple::engine::detail {
 

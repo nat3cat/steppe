@@ -9,6 +9,8 @@
 #include "supple/base/sha256.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/engine/music.h"
+#include "supple/host/app_paths.h"
+#include "supple/host/bridge.h"
 #include "supple/model/freeze.h"
 
 namespace supple::engine {

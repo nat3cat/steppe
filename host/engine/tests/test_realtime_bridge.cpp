@@ -15,7 +15,9 @@
 
 #include <supple/base/main_thread_wake.h>
 #include <supple/engine/realtime.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/bridge.h>
+#include <supple/host/bridge_live.h>
+#include <supple/host/instance.h>
 #include <supple/test/result.h>
 
 #include "../../clap-host/tests/lifecycle_gate.h"

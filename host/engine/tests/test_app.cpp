@@ -33,7 +33,8 @@
 #if defined(SUPPLE_TEST_JACK)
 #include <supple/engine/jack.h>
 #endif
-#include <supple/host/clap_host.h>
+#include <supple/host/bridge.h>
+#include <supple/host/instance.h>
 #include <supple/model/project_file.h>
 #include <supple/model/schemas.h>
 #include <supple/params/params.h>

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "live_workers.h"
 
-#include "supple/host/clap_host.h"
+#include "supple/host/bridge_live.h"
 
 #include <algorithm>
 #include <bit>

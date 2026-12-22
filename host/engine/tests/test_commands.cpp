@@ -17,6 +17,7 @@
 #include <supple/base/paths.h>
 #include <supple/base/sha256.h>
 #include <supple/engine/app.h>
+#include <supple/host/app_paths.h>
 #include <supple/model/schemas.h>
 
 #include "engine_fixture.h"

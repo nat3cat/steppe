@@ -18,7 +18,7 @@
 
 #include "supple/base/result.h"
 #include "supple/engine/load_overrides.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/instance.h"
 #include "supple/model/session.h"
 
 namespace supple::engine {

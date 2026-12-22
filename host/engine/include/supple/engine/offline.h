@@ -31,7 +31,8 @@
 #include "supple/base/result.h"
 #include "supple/engine/instance_pool.h"
 #include "supple/engine/launch.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/bridge.h"
+#include "supple/host/instance.h"
 #include "supple/model/session.h"
 
 namespace supple::rack {

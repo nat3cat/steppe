@@ -8,7 +8,10 @@
 #include "../src/bridge_messages.h"
 #include "../src/bridge_notifications.h"
 #include "../src/editor_platform.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/app_paths.h"
+#include "supple/host/bridge.h"
+#include "supple/host/instance.h"
+#include "supple/host/scan.h"
 using namespace supple;
 using namespace supple::host;
 namespace {

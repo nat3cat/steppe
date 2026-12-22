@@ -91,7 +91,7 @@ struct OffscreenWindow {
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
 #include "supple/engine/dummy_backend.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/scan.h"
 #include "supple/json/parse.h"
 #include "supple/model/ids.h"
 #include "ui_commands.h"

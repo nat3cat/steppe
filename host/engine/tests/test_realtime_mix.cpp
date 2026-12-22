@@ -25,7 +25,8 @@
 #include <supple/base/thread.h>
 #include <supple/engine/bench_probe.h>
 #include <supple/engine/realtime.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/bridge.h>
+#include <supple/host/scan.h>
 #include <supple/test/result.h>
 
 #include "../../../tests/file_platform.h"

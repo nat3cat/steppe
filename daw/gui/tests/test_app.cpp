@@ -30,7 +30,7 @@
 #include "supple/base/paths.h"
 #include "supple/engine/app.h"
 #include "supple/gui/process.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/app_paths.h"
 #include "supple/json/parse.h"
 #include "supple/json/write.h"
 #include "supple/ui/controls.h"

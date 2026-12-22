@@ -13,7 +13,9 @@
 #include <vector>
 
 #include "../src/midi_output.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/bridge.h"
+#include "supple/host/instance.h"
+#include "supple/host/scan.h"
 
 using namespace supple;
 using namespace supple::host;

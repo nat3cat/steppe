@@ -18,7 +18,8 @@
 #include "lifecycle_gate.h"
 #include "scope_probe.h"
 #include "supple/clap/semantic_params.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/instance.h"
+#include "supple/host/scan.h"
 #include "supple/json/json.h"
 using namespace supple;
 using namespace supple::host;
@@ -432,7 +433,7 @@ TEST_CASE("scan finds the fixtures with their capabilities") {
     CHECK_FALSE(sine.semantic);
     // music-rack-voices.md: note expressions and a per-note parameter.
     CHECK(find("com.suppleaudio.test.voice-sine").instrument);
-    // ADR-0096 step M4: automatable gain, not modulatable, no semantic keys.
+    // ADR-0096: automatable gain, not modulatable, no semantic keys.
     const auto fixed = find("com.suppleaudio.test.fixed-gain");
     CHECK_FALSE(fixed.semantic);
     auto bad = requireError(Instance::create(PluginInfo{.id = "nope", .path = kFixture}, {}));

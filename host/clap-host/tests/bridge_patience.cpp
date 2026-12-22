@@ -12,7 +12,7 @@
 // the call that must hang, or puts the process-wide one back and restores it.
 #include <doctest/doctest.h>
 
-#include <supple/host/clap_host.h>
+#include <supple/host/bridge.h>
 
 namespace {
 // The engine tests' value: far past any stall a healthy bridge has had.

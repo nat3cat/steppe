@@ -12,7 +12,7 @@
 #include <string_view>
 
 #include "supple/base/result.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/instance.h"
 #include "supple/json/value.h"
 
 namespace supple::engine::detail {

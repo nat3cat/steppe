@@ -6,7 +6,10 @@
 #include <optional>
 #include <string_view>
 #include "../src/editor_platform.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/app_paths.h"
+#include "supple/host/bridge.h"
+#include "supple/host/instance.h"
+#include "supple/host/scan.h"
 #if defined(__APPLE__)
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>

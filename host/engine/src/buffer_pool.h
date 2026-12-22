@@ -14,7 +14,7 @@
 #include <map>
 #include <vector>
 
-#include "supple/host/clap_host.h"
+#include "supple/host/process.h"
 
 namespace supple::engine::detail {
 struct Plan;

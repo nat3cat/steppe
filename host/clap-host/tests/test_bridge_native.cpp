@@ -4,7 +4,11 @@
 #include <supple/base/main_thread_wake.h>
 #include <supple/base/rt.h>
 #include <supple/base/waitable.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/app_paths.h>
+#include <supple/host/bridge.h>
+#include <supple/host/bridge_live.h>
+#include <supple/host/instance.h>
+#include <supple/host/scan.h>
 #include <supple/test/result.h>
 #if !defined(_WIN32)
 #include <dirent.h>

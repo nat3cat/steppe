@@ -10,7 +10,7 @@
 #include <span>
 
 #include "supple/base/rt.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/process.h"
 #include "supple/host/time_sort.h"
 
 namespace supple::host::midiout {

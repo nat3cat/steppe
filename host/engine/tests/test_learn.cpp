@@ -16,7 +16,7 @@
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
 #include "supple/engine/midi_control.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/instance.h"
 #include "supple/json/parse.h"
 #include "supple/model/schemas.h"
 

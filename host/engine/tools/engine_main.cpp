@@ -45,7 +45,8 @@
 
 #include "supple/engine/app.h"
 #include "supple/engine/racks.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/app_paths.h"
+#include "supple/host/bridge.h"
 
 using namespace supple;
 namespace fs = std::filesystem;

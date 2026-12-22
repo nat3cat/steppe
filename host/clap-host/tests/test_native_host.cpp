@@ -5,7 +5,8 @@
 #include <array>
 #include <filesystem>
 #include <vector>
-#include "supple/host/clap_host.h"
+#include "supple/host/bridge.h"
+#include "supple/host/scan.h"
 using namespace supple;
 using namespace supple::host;
 namespace fs = std::filesystem;

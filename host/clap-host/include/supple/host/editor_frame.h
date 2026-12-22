@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A bridge-owned editor window's content frame (macOS). Kept apart from
-// clap_host.h so Objective-C++ platform code can use it.
+// instance.h so Objective-C++ platform code can use it.
 #pragma once
 
 #include <cstdint>

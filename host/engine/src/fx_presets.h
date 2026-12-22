@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "supple/base/result.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/scan.h"
 #include "supple/json/value.h"
 #include "supple/model/session.h"
 #include "supple/schema/schema.h"

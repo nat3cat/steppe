@@ -8,6 +8,7 @@
 #include "supple/engine/realtime.h"
 #include "supple/engine/runtime_protection.h"
 #include "supple/engine/sync_settings.h"
+#include "supple/host/bridge_live.h"
 #include "supple/json/json.h"
 
 namespace supple::engine {

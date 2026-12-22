@@ -30,7 +30,7 @@
 #include <supple/audio/audio_file.h>
 #include <supple/base/files.h>
 #include <supple/engine/realtime.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/scan.h>
 
 #include "live_workers.h"
 #include "meters.h"

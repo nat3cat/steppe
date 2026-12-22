@@ -23,7 +23,7 @@
 #include "bridge_messages.h"
 #include "bridge_transport.h"
 #include "supple/diagnostics/frontend.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/instance.h"
 
 namespace supple::host {
 

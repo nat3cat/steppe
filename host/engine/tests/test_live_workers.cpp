@@ -14,7 +14,7 @@
 
 #include "live_workers.h"
 #include "supple/diagctx/table.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/bridge_live.h"
 
 using namespace supple::engine::detail;
 

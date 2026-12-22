@@ -20,7 +20,9 @@
 #include "supple/base/environment.h"
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/bridge.h"
+#include "supple/host/instance.h"
+#include "supple/host/scan.h"
 #include "supple/rpc/model_loop.h"
 #include "test_support.h"
 

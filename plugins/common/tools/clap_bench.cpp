@@ -42,7 +42,8 @@
 
 #include <clap/clap.h>
 
-#include "supple/host/clap_host.h"
+#include "supple/host/instance.h"
+#include "supple/host/scan.h"
 #include "supple/json/json.h"
 #include "supple/json/write.h"
 

@@ -27,6 +27,7 @@
 
 #include <supple/product.h>
 
+#include "supple/host/app_paths.h"
 #include "supple/sandbox/commands.h"
 #include "supple/sandbox/workdir.h"
 

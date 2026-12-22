@@ -15,7 +15,9 @@
 #include "realtime_common.h"
 #include "supple/engine/media_cache.h"
 #include "supple/engine/offline.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/bridge.h"
+#include "supple/host/bridge_live.h"
+#include "supple/host/instance.h"
 #include "supple/model/session.h"
 
 using supple::engine::test::patient;

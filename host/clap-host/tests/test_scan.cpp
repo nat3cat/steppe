@@ -13,6 +13,8 @@
 
 #include "../src/scan.h"
 #include "supple/base/files.h"
+#include "supple/host/app_paths.h"
+#include "supple/host/instance.h"
 #include "supple/json/json.h"
 #include "supple/script_export.hpp"
 

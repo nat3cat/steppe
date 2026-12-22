@@ -6,7 +6,7 @@
 #include <supple/base/sha256.h>
 #include <supple/commands/script_library.h>
 #include <supple/engine/music.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/instance.h>
 #include <supple/music/music.h>
 #include <map>
 #include <mutex>

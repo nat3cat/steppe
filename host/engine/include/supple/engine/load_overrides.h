@@ -16,7 +16,7 @@
 #include <utility>
 
 #include "supple/base/result.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/scan.h"
 
 namespace supple::engine {
 

@@ -13,7 +13,7 @@
 
 #include "midi_order.h"
 #include "supple/base/rt.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/process.h"
 #include "supple/midi/midi.h"
 #include "supple/model/ids.h"
 

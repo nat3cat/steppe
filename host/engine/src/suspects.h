@@ -20,7 +20,7 @@
 #include <vector>
 
 #include "supple/diagnostics/reports.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/scan.h"
 
 namespace supple::engine::detail {
 

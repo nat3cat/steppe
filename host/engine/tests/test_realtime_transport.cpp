@@ -17,7 +17,8 @@
 
 #include <supple/audio/audio_file.h>
 #include <supple/engine/realtime.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/bridge.h>
+#include <supple/host/instance.h>
 #include <supple/test/result.h>
 
 #include "../../../tests/file_platform.h"

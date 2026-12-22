@@ -19,7 +19,7 @@
 #include "product_fixture.h"
 #include "render_dialog.h"
 #include "supple/engine/app.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/instance.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
 #include "supple/ui/scroll_view.h"

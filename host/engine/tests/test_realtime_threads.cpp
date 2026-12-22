@@ -22,7 +22,7 @@
 #include <supple/audio/audio_file.h>
 #include <supple/base/thread.h>
 #include <supple/engine/realtime.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/bridge.h>
 #include <supple/test/result.h>
 
 #include "../../clap-host/tests/lifecycle_gate.h"

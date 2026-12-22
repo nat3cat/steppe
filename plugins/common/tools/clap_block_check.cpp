@@ -29,7 +29,8 @@
 
 #include <clap/clap.h>
 
-#include "supple/host/clap_host.h"
+#include "supple/host/instance.h"
+#include "supple/host/scan.h"
 
 using namespace supple;
 

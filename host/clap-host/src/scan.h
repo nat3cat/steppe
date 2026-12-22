@@ -2,7 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 
-#include "supple/host/clap_host.h"
+#include <optional>
+
+#include "supple/host/scan.h"
+#include "supple/json/json.h"
 
 namespace supple::host {
 // Internal, used only for trusted modules and the bridge's --scan mode.

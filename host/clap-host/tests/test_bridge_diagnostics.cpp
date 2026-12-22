@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/bridge.h>
+#include <supple/host/instance.h>
+#include <supple/host/scan.h>
 #include <supple/test/result.h>
 #if !defined(_WIN32)
 #include <signal.h>

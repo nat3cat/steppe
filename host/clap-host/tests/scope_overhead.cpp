@@ -13,7 +13,8 @@
 // per instance per block. The program reports the scope's cost as a share of one process call.
 //   argv: [repetitions]   (each repetition is one timed batch; the minimum and median are shown)
 #include <supple/diagctx/scope.h>
-#include <supple/host/clap_host.h>
+#include <supple/host/instance.h>
+#include <supple/host/scan.h>
 
 #include <algorithm>
 #include <chrono>

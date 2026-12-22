@@ -23,7 +23,8 @@
 #include "recorder.h"
 #include "supple/diagctx/table.h"
 #include "supple/engine/bench_probe.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/bridge_live.h"
+#include "supple/host/instance.h"
 #include "sync_runtime.h"
 
 namespace supple::engine {

@@ -28,7 +28,10 @@
 #endif
 
 #include "supple/base/thread.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/bridge.h"
+#include "supple/host/bridge_live.h"
+#include "supple/host/instance.h"
+#include "supple/host/scan.h"
 #include "supple/json/json.h"
 
 using namespace supple;

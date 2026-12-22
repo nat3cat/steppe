@@ -14,7 +14,7 @@
 #include <thread>
 #include <vector>
 
-#include <supple/host/clap_host.h>
+#include <supple/host/bridge.h>
 #include <supple/test/result.h>
 
 #include "../../../tests/file_platform.h"

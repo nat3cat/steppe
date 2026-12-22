@@ -149,7 +149,7 @@ const clap_plugin_descriptor_t* rawGainDescriptor() {
 }
 
 // The raw gain with its gain automatable but not modulatable: modulation
-// reaches it through its envelope (ADR-0096 step M4).
+// reaches it through its envelope (ADR-0096).
 const clap_plugin_descriptor_t* fixedGainDescriptor() {
     static const auto descriptor = [] {
         auto value = *gainDescriptor();

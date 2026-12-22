@@ -6,7 +6,7 @@
 #include <cctype>
 #include <optional>
 #include <sstream>
-#include "supple/host/clap_host.h"
+#include "supple/host/app_paths.h"
 #include "supple/json/write.h"
 #include "supple/product.h"
 #include "supple/ui/controls.h"

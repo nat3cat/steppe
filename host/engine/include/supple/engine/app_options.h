@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 #include "supple/engine/runtime_protection.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/instance.h"
 
 namespace supple::engine {
 // AppOptions::auditionMaxFrames' default, and prepareAudition's.

@@ -4,6 +4,7 @@
 // quarantine, the mono adaptation, restarts, and the scopes that tell a crash report which
 // plug-in a thread was in.
 #include "supple/host/instance.h"
+#include "supple/host/bridge.h"
 
 #include <algorithm>
 #include <cmath>

@@ -14,6 +14,8 @@
 
 #include "platform.h"
 #include "supple/base/paths.h"
+#include "supple/host/app_paths.h"
+#include "supple/host/bridge.h"
 #include "supple/host/child_process.h"
 
 #include <algorithm>
