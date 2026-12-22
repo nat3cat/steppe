@@ -129,8 +129,8 @@ for `Convolver` impulse responses and 600 seconds for `AudioFile` samples).
 Empty files with zero frames or channels are rejected. Rate mismatches resample
 to the session rate, `peak()` and `rms()` block pyramids and convolution
 partitions build off the audio thread, and the finished file swaps in at block
-start without audio-thread work (see `docs/specs/sandbox.md` for loader and
-resampler details).
+start without audio-thread work (see `docs/specs/dsp-scripts.md` for loader
+and resampler details).
 
 **Factory files.** A native plugin built from a script can embed audio assets
 inside its binary. Stock plugins embed any `samples/*.flac` files in their

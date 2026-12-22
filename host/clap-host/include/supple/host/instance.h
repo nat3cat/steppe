@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A plug-in instance, CLAP or VST3, in this process or in a bridge (docs/specs/sandbox.md §1,
-// ADR-0017). Shared by the sandbox and engine.
+// A plug-in instance, CLAP or VST3, in this process or in a bridge
+// (docs/specs/plugin-hosting.md, ADR-0017). Shared by the sandbox and engine.
 //
 // Threading follows CLAP: an Instance is created, configured, activated,
 // saved/loaded and destroyed on the thread that created it (its main

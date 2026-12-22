@@ -162,7 +162,7 @@ Each contract has a test in `libs/core-dsp/tests/` (`test_kernels.cpp`,
   caller's code only when the replacement is bit-identical, so that renders,
   analysis reports and golden files do not move. Where the expression differs
   (the engine tape table's `sin(a) / a` with `a = pi x cutoff`, the
-  framework's Horner-order `hermite`, `host/commands/src/dsp_test.h`'s Hann
+  framework's Horner-order `hermite`, `host/commands/src/measure.cpp`'s Hann
   with double indices), the call site keeps its own code until an owner
   accepts a measured output change.
 
@@ -172,7 +172,7 @@ Each contract has a test in `libs/core-dsp/tests/` (`test_kernels.cpp`,
   expression of `kernel::catmullRom`; replacing it is bit-identical
   (`test_kernels.cpp` checks the formula). `libs/music` can include
   `supple/dsp/kernels.h` through its `audio-file` dependency.
-- `host/commands/src/dsp_test.h` `toneAmplitude`'s Hann is arithmetically
+- `host/commands/src/measure.cpp` `toneAmplitude`'s Hann is arithmetically
   identical to `kernel::hann` for integer offsets and can switch to it.
 - Lua (music code) offline analysis uses `RealFft::forward/inverse` and
   `audio::resample`; DSP scripts use the framework's `Stft`, `Fft` and

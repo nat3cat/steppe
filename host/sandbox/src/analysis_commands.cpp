@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Sandbox analysis commands (sandbox.md §4): analyze, compare, masking,
+// Sandbox analysis commands (docs/specs/sandbox.md): analyze, compare, masking,
 // profile.evaluate — over renders (rd_<n>) or audio files.
 #include "analysis_commands.h"
 #include "command_helpers.h"

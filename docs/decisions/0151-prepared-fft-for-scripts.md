@@ -2,8 +2,7 @@
 
 **Status** Accepted for development on 2026-12-17. Contract:
 [`skill/guides/dsp-language.md`](../../skill/guides/dsp-language.md#spectral-work-fft)
-and [`docs/specs/sandbox.md`](../specs/sandbox.md) (Script compiler, editor
-helpers and sample loading). Follows
+and [DSP scripts](../specs/dsp-scripts.md#the-compiler-and-the-runtime). Follows
 [ADR-0149](0149-shared-numerical-kernels.md), which keeps scripts on the
 plug-in framework's kernels.
 

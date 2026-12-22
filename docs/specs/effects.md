@@ -50,7 +50,7 @@ instruments; their specs, implementation notes included, are
 
 The 24 stock scripts and Script Player share the [plugin build](../../plugins/README.md)
 (ADR-0047, ADR-0109, ADR-0113). Coppice and Pollard share voice and filter
-code through the bundled `<supple/sampler.h>`. The [sandbox contract](sandbox.md)
+code through the bundled `<supple/sampler.h>`. The [DSP scripts spec](dsp-scripts.md)
 covers parameter indexing, reset images and sample loading.
 
 ### 1.2 Parameters and state

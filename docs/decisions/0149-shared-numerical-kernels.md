@@ -61,7 +61,7 @@ interpolators. An inventory (spec section 2) found three kinds of repetition:
   agreement and round trip).
 - Call sites whose expression differs in rounding order keep their own code
   until an owner accepts a measured output change: the tape reader's sinc,
-  `host/commands/src/dsp_test.h`'s Hann, and the framework's formulas.
+  `host/commands/src/measure.cpp`'s Hann, and the framework's formulas.
 - `libs/music` can adopt `kernel::catmullRom` in `readMaterial` with no
   output change; that file belongs to the music-code work and moves there.
 - No new STFT or convolution object on the DAW side: the existing offline

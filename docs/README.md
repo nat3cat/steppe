@@ -31,7 +31,7 @@ One file per part. The last column is the length to aim for, in lines.
 | [rack](specs/rack.md) | module graph, cables, joining a channel, the stock library | `modules`, `host/engine` | 600 |
 | [session-model](specs/session-model.md) | objects, ids, invariants, versions and branches, the project file | `host/engine/model` | 800 |
 | `project-transfer` | [collecting](specs/project-collect.md) a project and its [media](specs/project-media-collect.md) | `host/engine` | 200 |
-| `plugin-hosting` | CLAP and VST3, scanning, editors, the bridge process | `host/clap-host` | 350 |
+| [plugin-hosting](specs/plugin-hosting.md) | CLAP and VST3, scanning, editors, the bridge process | `host/clap-host` | 350 |
 | [diagnostics](specs/diagnostics.md) | crash reports, suspects, safe loading | `host/diagnostics`, `libs/diagnostics-context` | 180 |
 | [sandbox](specs/sandbox.md) | the standalone plug-in sandbox | `host/sandbox` | 250 |
 | [optimizer](specs/optimizer.md) | tuning parameters towards a sound | `libs/optimize`, `host/sandbox` | 100 |
@@ -45,7 +45,7 @@ One file per part. The last column is the length to aim for, in lines.
 | `music-racks` | scores that play racks, rack voices, linked captures | `libs/music`, `host/engine` | 350 |
 | [notation](specs/notation.md) | the text format for MIDI | `libs/notation` | 350 |
 | [harmony](specs/harmony.md) | keys, scales, chords, spelling, the lead sheet | `libs/harmony` | 250 |
-| `dsp-scripts` | the C++ subset, compiler, runtime, Script Player, export | `plugins/suite` | 350 |
+| [dsp-scripts](specs/dsp-scripts.md) | the C++ subset, compiler, runtime, Script Player, export | `plugins/suite` | 350 |
 | `stock-plugins` | [design of the effects](specs/effects.md) and what their [DSP](specs/stock-effects.md) promises | `plugins` | 550 |
 | [marram](specs/marram.md), [coppice](specs/coppice.md), [pollard](specs/pollard.md), [drumlin](specs/drumlin.md), [alder](specs/alder.md), [rowan](specs/rowan.md), [larch](specs/larch.md), [spruce](specs/spruce.md) | one instrument each: what is modelled and why | `plugins` | 150 each |
 | [fitting](specs/fitting.md) | fitting an instrument to recordings | `plugins` | 200 |

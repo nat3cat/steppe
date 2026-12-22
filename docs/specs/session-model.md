@@ -198,7 +198,7 @@ set on load.
 Presets and templates live in the user's configuration folder: FX chain
 presets (`supple.fx-chain/1.0`) in `<config>/<slug>/chains`, a plugin's own
 presets in `presets/<plugin folder>/<name>.json` (`supple.preset/1.0`, the
-sandbox's preset document, sandbox.md; the folder is the plugin ID made
+sandbox's preset document; the folder is the plugin ID made
 safe for file names, then `-` and the first 8 hex digits of the ID's
 SHA-256, so no two IDs share one; presets in the bare safe-name folder
 earlier versions used still list and load when the file is that plugin's,

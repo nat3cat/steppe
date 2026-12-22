@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Finding plug-ins: what a scan reads, what it finds, and the order a catalogue has
-// (docs/specs/sandbox.md §1).
+// (docs/specs/plugin-hosting.md).
 #pragma once
 
 #include <cstddef>

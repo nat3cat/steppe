@@ -2,7 +2,7 @@
 
 **Status** Accepted for development on 2026-12-17. Amends
 [ADR-0113](0011-stock-plugins-from-template.md) for one internal type.
-Contracts: [sandbox](../specs/sandbox.md) (reset image),
+Contracts: [DSP scripts](../specs/dsp-scripts.md#the-compiler-and-the-runtime) (reset image),
 [music-delay](../specs/music-delay.md) (live pools), `supple/script.h`.
 
 ## The problem

@@ -546,135 +546,10 @@ still fails, and a directory with no recordings or diagnostics reports
   a monitor-mode, device or channel change) ends the device's voices only;
   timeline and rack-delivered notes play on, in both executors.
 
-### Plug-in isolation
+### Plug-ins in a session
 
-The host and the bridge must agree on `kVersion` (`host/clap-host/src/bridge_messages.h`).
-
-A `ParamMod` event's `noteId` reaches CLAP as `note_id`, with port, channel
-and key all `-1`. An ID of `-1` applies to the whole parameter; a running
-note ID targets just that voice (ADR-0133).
-`Event::Kind::NoteExpression` is CLAP
-`note_expression` with the event's note address and `paramId` as the
-expression id; a MIDI-only note port and VST3 take none
-([music-rack-voices.md](music-rack-voices.md)). A strike's carried group
-keeps its expressions with its per-voice amounts.
-
-**Default isolation (ADR-0081).** An fx's `isolation` names its process;
-`inherit` is resolved when its instance is made
-(`InstancePool::setDefaultIsolation`, from `EngineApp::setPluginIsolation`,
-the GUI's preference): a stock plug-in (its file in `stockPluginDir()`) runs
-in process, any other at the default (`in_process`, as shipped;
-`shared_bridge`; `dedicated`). A bridged default with no bridge executable
-set runs it in process and `engine.status.warnings` says so. An instance
-keeps its process until it is made again (fx.restart, the plug-in replaced,
-a project opened), so changing the default never reloads a running
-plug-in. `fx.describe isolation_effective` says where it runs. Offline
-renders, render snapshots and rack probes make their own instances: one on
-`inherit` runs in process there, one set to `shared_bridge` or `dedicated`
-runs bridged; isolation does not change the output.
-
-**Load overrides (topic 7d, ADR-0081 note, ADR-0083).** How this run loads a
-named plug-in, whatever the project says: `plugin.override {plugin, mode}`
-with `mode` `normal`, `bridge` or `disable`, and `plugin.overrides` to list
-them with the fx of each plug-in in the project. They exist so that a plug-in
-a crash report points at can be loaded safely, by the person at the keyboard
-or by an agent; nothing sets one on its own. The map is keyed `(format,
-plug-in id)`, is owned by the app and changed on the main thread, lives as long
-as the app (it survives `project.open` and `project.new`), and is in no project
-file, no history step and no save: a project saved while one holds is the
-project saved without it, byte for byte.
-- **A value type, copied into every pool.** `LoadOverrides` is copied into the
-  app's `InstancePool`, a render's pool, a render snapshot's, a rack probe's
-  and a capture's when the pool is made, on the main thread, so no job thread
-  reads the app's map. Every probe the app makes itself
-  (`EngineApp::makeInstance`: `fx.describe`, `fx.param.set`, latency, plug-in
-  modules' validation at open, MIDI learn, chain and preset loading) goes
-  through the same override.
-- **`disable`** is enforced where a plug-in is found (`findPlugin`, and
-  `InstancePool::get` for pools that resolve from a catalogue copy): both
-  answer `plugin.disabled`, so the existing missing-plug-in paths apply. A
-  strip plays the pass-through placeholder with its stage (wet, bypass ramps,
-  sidechain routing, latency 0) and the plan warns; a rack module of it is
-  silent; an offline render equals the render with that plug-in missing. The
-  project keeps the fx. `fx.describe` answers from the session and the override:
-  `override: "disable"`, a description saying so, no `isolation_effective`, no
-  parameter section. `engine.status.disabled_fx` lists the fx. `fx.add` of the
-  plug-in and anything that would load it answers `plugin.disabled`.
-- **`bridge`** makes every instance of the plug-in on a dedicated bridge,
-  ahead of the fx's own isolation and the preference
-  (`InstancePool::resolveIsolation`). It is refused with
-  `plugin.override_unavailable` when no bridge executable was found (rather
-  than the quiet in-process fallback of `inherit`, which is wrong for a safety
-  choice) and for a stock plug-in (a stock plug-in is a Steppe fault: disable
-  only). Rack plug-in modules go through the same pool and are bridged too;
-  tests compare the render with the live run in both executors. Offline
-  output is bit-identical to in process; live, a bridged plug-in runs under
-  the ADR-0081 deadline. A late effect passes compensated dry audio live
-  while offline processing waits for its output (ADR-0112). A per-call probe (`fx.param.set`, latency) of a
-  plug-in whose fx has a saved patch or state borrows the cached bridged
-  probe (one process per plug-in id, not one per call); with neither, a
-  fresh bridged probe is made.
-- **A changed override plays a fresh instance.** `plugin.override` drops the
-  cached probe of that plug-in, retires its instances in the app's pool
-  (`InstancePool::restartPlugin`, as `fx.restart` does: the old ones live until
-  both executors have adopted a newer plan) and recompiles. Whatever state
-  was never saved is lost and held notes end. Setting the mode a plug-in
-  already has changes nothing.
-- **Probes at load.** Opening a project validates each cable into a plug-in module with a probe
-  restored from that fx's state. Under a bridge override a probe is a process, so a plug-in's fx
-  with a state share its one cached scratch probe (each fx's state is restored onto it before its
-  check) and those with none share one pristine probe of the load, instead of one process per fx.
-  A fresh fx under a bridge override, one with neither a state nor a patch, has nothing to restore
-  onto a shared probe, so a `setPlainParams` call (`fx.set` of plain parameters) on it, and a
-  latency measurement made while it has no state, each make a bridge process of their own. The
-  first `setPlainParams` saves the fx's state, and from then on it shares the cached probe, so
-  this lasts for one or a few calls per fx.
-- **Which plug-ins to protect.** `project.plugins`, `project.open`'s
-  `project.suspect_plugin` warning, `crash.settle` and the clean-run settlement that
-  decide it are in [the diagnostics spec](diagnostics.md#safe-loading).
-
-The bridge is native on Linux, macOS and Windows (ADR-0037). Linux retains
-memfd, SCM_RIGHTS, shared futexes and pidfd behavior. macOS uses unlinked
-shm_open descriptors transferred over socketpair, shared address waits/wakes,
-a pipe notification and kqueue child exit. Windows uses pagefile mappings
-and request/done auto-reset events duplicated into the child, a manual-reset
-outward notification, overlapped duplex control pipe and owned process/Job
-handles. The existing background/offline bounded-wait exception and failure
-semantics apply on each platform. Native editor hosting follows ADR-0040;
-the DAW shell is integrated separately on port-gui.
-
-Each command's header carries the device period as a duration (`livePeriodNs`),
-because an oversampled plug-in runs at two or four times the device's rate. The
-period sizes the macOS live class (ADR-0081). The header also carries the
-command's audio class, the bridge's refusal flag and the command's timing: when
-the host posted it, when the bridge saw and finished it, the CPU it ran on, its
-migrations and the scheduling class it read back. Windows carries a
-u64 recipient-owned resource after each frame prefix (all-ones means
-none) and u64 request/done event handles after Activate's rate/min/max/size.
-Release/acquire on the shared words publishes all arena data. Event waits
-recheck before parking and after wake; stale signals never acknowledge a
-command. The parent rejects resource-bearing replies without closing a
-numeric handle supplied by untrusted child code, returning `bridge.malformed`. Native launch reuses the
-hosting child helper's explicit control inheritance and null stdout, so
-plugin logging cannot block the bridge on an undrained output pipe. The bridge
-also retains native `--scan` compatibility; Windows takes Unicode arguments
-and writes canonical scan replies through a private binary stdout copy.
-
-`PluginStatus` is a main-thread query on the control plane that forwards the
-[plugin-status extension](plugin-status-extension.md); `FactoryPatches` replies
-with a canonical JSON array.
-
-EditorOpen carries `u8 kind, u64 parent, f64 scale`; see sandbox.md §1 for
-kind values and validation. Windows bridge HWNDs embed across processes;
-Cocoa Floating handles carry the owner's server NSWindow.windowNumber (zero
-if unavailable), never an NSView pointer. The bridge owns its NSWindow/NSView,
-uses normal level and orders just above the owner on open/reopen without
-activating itself; the DAW activation hook repeats that ordering.
-Native bridge main loops combine UI input, IPC readiness and plugin timer
-deadlines. macOS uses AppKit/CFFileDescriptor; Windows uses native message
-waits. Linux retains its poll/X11 path. Native editor lifecycle/transport
-fixtures run headless; real display tests are opt-in. Native DAW shell
-validation also requires port-gui integration.
+How a plug-in is loaded, where it runs and how a bridged one is waited for is in
+[plug-in hosting](plugin-hosting.md). Here is what the engine does around it.
 
 Generated music instruments use the project recording references in
 [ADR-0137](../decisions/0137-recordings-in-another-studio.md). Only a
@@ -759,7 +634,7 @@ A plugin's presets, for the FX window's preset menu and for agents:
 `fx.preset.list {fx}` returns `presets`, the factory patches first (`source:
 "factory"`, the plugin's order, the names of `fx.patch.list`) and then the
 user's for that plugin id (`source: "user"`, sorted by name, with `path`).
-User presets are `supple.preset/1.0` documents (sandbox.md) in
+User presets are `supple.preset/1.0` documents in
 `AppOptions::presetDir`, by default `<config>/<slug>/presets`, one folder per
 plugin id (characters other than letters, digits, `.`, `-` and `_` become
 `_`); a file for another plugin id, or that does not decode, is skipped with
@@ -798,170 +673,25 @@ Descriptions and semantic schemas fall back to the live instance when a
 scratch query fails, so a saved script that no longer compiles can still
 be inspected; normal descriptions continue reflecting model edits.
 
-Modes per instance (session-model §1.7): `in_process`, `shared_bridge` (one
-bridge process for all instances in that mode), `dedicated` (one process per
-instance).
+#### Around a plug-in's block
 
-- On Linux, the bridge executable (`<slug>-bridge`) hosts plugins with the same
-  `clap-host` library. Control plane: a Unix socket speaking a small binary
-  protocol for main-thread calls (activate, params, state, semantic
-  extension, GUI create/set_parent with the host's X11 XID, timers).
-  Data plane: a `memfd` shared-memory region per instance with input/output
-  audio buffers, event arenas and a cycle header; wake via eventfd/futex
-  through the bridge's shared futex wrapper (ADR-0013, distinct from the live
-  pool's private `rt::wake`). The shared memory is laid out for the widths the
-  host asks for; the Activate reply (protocol version 9) returns the widths
-  the plug-in settled on (a VST3 may adapt its buses), and a mismatch
-  re-activates once at those widths, so an isolated plug-in exposes the same
-  layout as an in-process one.
-- The bridge main loop polls its control socket, a coalesced main-thread
-  request eventfd and every registered CLAP/VST3 descriptor, even without an
-  open editor. Its timeout is the nearest plug-in timer deadline, rounded up
-  to milliseconds (0 when due), or -1 when there are no timers. Core-base's
-  `supple::MainThreadWake` translates atomic/`rt::wake` requests into pollable
-  events (ADR-0029); there is no fixed idle cap.
-- Protocol v11 adds a versioned process-level outward eventfd subscription
-  and acknowledge/rearm (ADR-0031; sandbox spec §1). The child retains new
-  notifications, idle outputs and editor requests and signals once until ACK;
-  unchanged queries/repaint-only timers do not signal. A parked parent watcher
-  forwards these publications and idle bridge death/HUP to the app's existing
-  relay via `Instance::setMainThreadWake`, including remote instances. Main
-  acknowledges before refreshing all shared-process members; per-instance pull
-  operations drain retained proxy snapshots without IPC on unrelated app wakes;
-  subscribed instances refresh only for deliveries or pending control changes.
-  Remote editor polling is removed:
-  remote instances have no parent timer deadline. Failure publications from
-  audio use an internal core-base relay, never fd writes or subscriber locks.
-- A bridge's idle audio thread waits indefinitely on its shared request futex.
-  Control HUP/EOF and explicit shutdown publish quit, advance/wake that word,
-  then join before unmapping; no 100 ms idle wait remains. Audio observes quit
-  before accessing a command. Parent in-flight IPC failure deadlines are unchanged.
-- The bridge's audio thread sets FTZ and DAZ around each `process()` and
-  restores its MXCSR afterwards ([realtime](realtime.md)), so a bridged plug-in computes as an
-  in-process one does.
-- Each instance's audio thread is named `audio-bridge`. Every command carries
-  the class it runs in (protocol POSIX 24 / Windows 25; `audioClass` in the
-  header): background, the policy in `audioPolicy`/`audioPriority` (the
-  engine's background policy while an engine runs, normal otherwise; [realtime](realtime.md),
-  ADR-0026), or live under a live deadline (ADR-0081): on Linux the
-  callback's policy in `livePolicy`/`livePriority`, on macOS a
-  time-constraint policy for the device period (`livePeriodNs`, a duration
-  the engine sets with `host::setLiveBridgeAudioPolicy` from the device's
-  period and rate while it runs, so an oversampled plug-in's rate does not
-  scale it; without one, the command's block at the activation rate), read
-  back after it is set, on Windows MMCSS "Pro Audio" at critical priority
-  (the bridge links `avrt`). The thread changes class only when the
-  request, period included, changes. The class read back on macOS is `high` for a time-constraint
-  policy, else the QoS. A waiting renderer
-  or callback therefore never waits behind a lower-priority thread. Applying
-  it is best effort: a refusal leaves the thread as it was, and the answer's
-  `classRefused` says so; `Instance::bridgeThreadRefused()` and
-  `engine.status.bridge_threads_refused` report it.
-- **Live deadline (ADR-0081, amended by ADR-0112).** `host::LiveBridgeDeadline` sets, for the
-  calling thread, the steady-clock time (`host::steadyNanoseconds()`) by which
-  bridged audio-thread calls must be answered. Under it a call spins briefly,
-  then makes timed waits on the done word up to the deadline and nothing
-  else: no `alive()` check, kill or reap. Unanswered, `RemoteInstance::process`
-  returns `ProcessResult::Late`, outputs silence with `OutputEvents::lost` set
-  (`Instance::process()` returns true for `Ok` or `Late`), and leaves the request
-  outstanding (a flag says so, not its number, which wraps through 0); every
-  later call first waits for that answer (under its own deadline) before it
-  touches the shared memory, and discards the late output. A block skipped
-  meanwhile also returns `Late` with its audio input lost, but its events reach the
-  plug-in at offset 0 of the next block it processes, in order and before
-  that block's own: no note off, pedal or parameter change is lost. At the
-  engine stage boundary (`runStage`, ADR-0112), unavailable processors,
-  live `Skipped` calls and `Late` calls keep latency-compensated dry audio
-  on every pin. Instruments contribute no sound and aux outputs stay empty.
-  `Late` advances the oversampling filters with silence. After `Late` or
-  `Skipped` the wet gain ramps from zero to its target over `p.smoothFrames`
-  on recovery (crossfading dry to wet for effects, adding sound over
-  incoming audio for instruments). Because `OutputEvents::lost` is set (also
-  for a failed bridge), the chain's MIDI bus ends what the stage held and resets the
-  controllers it moved (ADR-0088, below). At most
-  `RemoteInstance::kMaxCarried` (512) are carried. A note-on and its
-  adjacent per-voice parameter amounts and expressions at the same frame
-  and note ID enter the carry as a unit (a strike) and stay whole. Values
-  (parameters, amounts, note expressions) are carried latest-wins: a later
-  value takes the place of its target's last carried one (same kind, id
-  and address), unless a note boundary for that target lies between or
-  that value is a strike's own, in which case it is appended. A note
-  boundary is a note-on, off or choke that may address the target's voice
-  (equal note IDs; with no ID, wildcard-matching port, channel and key, or
-  any note for a `ParamMod` by ID), any note for a global value, or a MIDI
-  note on or off for any value. So sustained voices' expression streams
-  carry one value per target however long the bridge is late. When the
-  carry is full, a note event or global value first displaces the oldest
-  per-voice values that are no strike's own (their voices' next values
-  restore them); a per-voice value with no room is lost and never resets.
-  An addressed amount or expression is discarded with its note on reset or
-  overflow. Only global amounts count as parameters for recovery
-  (ADR-0133). When still more than 512 remain, or when they and the next
-  block's would not fit the arena's 2048, any carried notes and MIDI are
-  dropped with the per-voice values, each global parameter keeps its latest
-  value, and the plug-in is reset before that block, so no note whose end it
-  never heard hangs; a carry of values alone keeps each target's latest
-  with no reset. A carry full of distinct parameters still takes a later
-  value of one of them; a value for a 513th target is lost. A legal block
-  (at most 2048 events) never loses one of its own to the carry: the
-  carried values it sets again give way to its later values, as many of
-  the rest as fit go before it, and the others wait for the next block,
-  except a per-voice value that block reaches a note boundary for, which is
-  dropped rather than sent after that boundary. Stop, reset
-  and flush asked for meanwhile are kept, once each, and sent first when the
-  answer comes, in the order reset, stop, flush; a reset drops the carried
-  notes, which came before it. A start not answered by the deadline returns
-  false with `startUnanswered()` set; asked again, it returns the answer
-  (no second start). Until then the callback only looks for that answer (an
-  atomic load, no wait, so those cycles are not late), stop, reset and flush
-  are kept, and the start is not judged by the late rule: it fails as hung
-  once the lifecycle deadline (5/2 of the bridge deadline plus 2 s) has
-  passed since it was posted (ADR-0101), a call off the callback that
-  reaches it waiting only the rest of that deadline. A stop reaches such an instance too, and the bridge
-  stops an instance still processing before it deactivates it. `host::bridgeLateCalls()` counts late calls
-  process-wide. Consecutive late calls spanning 50 ms fail the instance with
-  the hung reason; the audio thread only sets the flag, and the main thread
-  kills the process when it services the instance. Without a deadline the
-  background rules below apply unchanged.
-  On Windows a timed wait waits on the done event together with a
-  high-resolution waitable timer the client creates with the instance, so it
-  ends by the deadline plus that timer's lateness, not a 15.6 ms timer tick
-  later (measured before: 15.7 ms against a 2.67 ms deadline). Without that
-  timer (before Windows 10 1803) it waits in whole milliseconds only while
-  more than two 16 ms ticks are left and spins on the done word, looking at
-  the event, for the rest, so it ends at the deadline (ADR-0102).
-  Only the wake and each timed wait are inside `rt::ScopedSanctionedSyscall`,
-  so the rtsan preset checks the rest of the path; the background wait
-  (ADR-0013: `alive()`, kill) keeps one scope over its loop. The rtsan-only
-  test `rtsan-bridge-selfcheck` makes a bridged call under a live deadline,
-  which must pass, then allocates, which must be caught.
-- The bridge is synchronous everywhere. Offline and on rendered-ahead nodes it
-  keeps the background deadlines below. On device-callback nodes (armed and
-  monitored tracks, input FX, take FX stages, and every node with
-  anticipation off) the callback and its live helpers process bridged stages
-  and make their lifecycle calls under the cycle's bridge deadline (ADR-0081):
-  `Engine::cycle` sets it to the cycle's start plus its period or
-  `EngineOptions::liveBridgeDeadlineMs` (default 2 ms), whichever is larger.
-  No latency is added and the output is the in-process output. A cycle with a
-  late bridged call counts in `Engine::bridgeLateCycles()`,
-  `engine.status.bridge_late`, and in `engine.status.xruns`. A pipelined mode
-  remains future work.
-- Bridge timing. Every bridged call records where its time went
-  (`host::bridgeTiming()`, live and background apart): the host's wait, the
-  bridge's wake (post to seen), its work and the return (finished to seen by
-  the host), wakes over 200 µs and 1 ms, whether the answer came while the
-  host still spun, the CPUs the bridge thread ran on, its migrations, and
-  calls whose bridge thread did not hold the class asked for (Linux). A wait
-  for an earlier late block before the next call (`settles`) counts its wait
-  too. `Engine::bridgeOverruns()` sorts each callback cycle with live bridged
-  calls that ran past its period. When the cycle's bridged waits cover the
-  overrun it is `late_wait` (a call hit the deadline) or `slow_bridge` (the
-  bridge answered in time but slowly); otherwise it is `not_waiting`: the
-  time went elsewhere, such as another stage's work or the callback thread
-  waiting for a CPU, including a call that was late because it was posted
-  after the deadline had passed. The longest such cycle is kept.
-  `engine.status.bridge_timing` reports both; the call counters are
-  process-wide, the cycle counters per engine.
+- **Bridged plug-ins are waited for where they play.** Nodes rendered ahead and
+  offline renders wait under the background deadlines. Nodes on the device
+  callback (armed and monitored tracks, input FX, take FX, everything with
+  anticipation off) wait until the cycle's deadline, which `Engine::cycle` sets
+  to the cycle's start plus its period or `EngineOptions::liveBridgeDeadlineMs`,
+  whichever is longer. No latency is added. A cycle with a late call counts in
+  `engine.status.bridge_late` and in `xruns`.
+- **A block without an answer is passed through.** When a stage's plug-in is
+  unavailable, was not called or is late (`runStage`), the audio goes on dry and
+  delayed by its latency on every pin, an instrument adds nothing, and its
+  auxiliary outputs are silent. Oversampling filters go on with silence. When it
+  answers again the wet gain ramps up from zero over `p.smoothFrames`. Because
+  `OutputEvents::lost` is set, the chain's MIDI bus ends the notes the stage held
+  and resets the controllers it moved (ADR-0088).
+- `Engine::bridgeOverruns()` sorts cycles that ran past their period with bridged
+  calls in them: the bridge was late, it was slow, or the time went elsewhere.
+  `engine.status.bridge_timing` has it, beside the times of the calls themselves.
 - **Per-stage process fault containment and non-finite separation (ADR-0112).**
   `host::Instance::processBlock` returns a four-way `ProcessResult` (`Ok`,
   `Skipped`, `Late`, `Fault`) and never quarantines by itself: VST3
@@ -1018,20 +748,11 @@ instance).
     plan reloads (`prepareStages` keeps `rememberedLatency` for compensated
     dry). Only explicit `fx.restart` (or replacing the plug-in / changing
     isolation) recreates them. Offline renders do not quarantine; see [render](render.md#the-pass).
-- Crash handling: a control thread watches the process (pidfd); on crash the
-  instance becomes a **failed node** (compensated dry pass-through on effects,
-  silence on instruments, with `OutputEvents::lost` ending held MIDI output;
-  `fx.failed` event with `engine.bridge_failed`, the signal and last known
-  state kept in the model; when the bridge died of a signal or an exception, `incident` names
-  the [crash report](diagnostics.md#plug-in-bridges) it left, also in
-  `engine.status.failed_errors[]` once the bridge's end was observed), the rest of the session
-  keeps playing, and `fx.restart` re-creates it from the last known state.
-  In an offline render, a node that fails this way fails the render instead
-  ([render](render.md), ADR-0090).
-- Acceptance: a deliberately crashing test plugin (a CLAP that segfaults on
-  a given parameter value) in `dedicated` mode does not stop the engine; a
-  real-time capture around the crash shows its upstream dry signal passing
-  through identically to an explicit bypass (and sibling tracks playing on).
+- **A bridge that died** makes each of its instances a failed node, as a fault
+  does. `fx.failed` has `engine.bridge_failed` and, when it crashed, the
+  `incident` of its [report](diagnostics.md#plug-in-bridges); so has
+  `engine.status.failed_errors` once the end was observed. The last known state
+  stays in the project, and `fx.restart` starts from it.
 
 ### Plug-in notifications and output events
 
@@ -1055,8 +776,8 @@ failure's `reason` and optional crash `incident` (for bridge deaths), emits
 `incident`, and fills `engine.status.failed_fx` and `failed_errors` with the
 same shape when called from `engineStatus()`.
 
-Local CLAP `request_process` is an atomic wake request. The audio owner consumes
-it at the next processed block. With `auto_bypass_on_silence`, a stage may idle
+CLAP `request_process` is an atomic wake request, from a bridge too. The audio
+owner consumes it at the next processed block. With `auto_bypass_on_silence`, a stage may idle
 only after `CLAP_PROCESS_SLEEP`, with exactly silent main/key inputs and no
 input events or pending flush. Notes, automation, nonzero input, queued main
 parameter changes and `request_process` resume it. A stopped transport keeps
@@ -1189,81 +910,6 @@ The app-side consumer belongs in `EngineApp::tick()` after engine main servicing
    parameters have overlapping gestures (an XY pad), the step committed for the
    first also captures the second's in-progress value.
 
-### Trying a plug-in before adding it
-
-In the DAW, `plugin.list` accepts an optional nonempty `feature`. Match
-a whole feature name ignoring ASCII case. `instrument` also matches the
-instrument flag. For VST3, `audio-effect`, `synthesizer` and `equalizer`
-also match `Fx`, `Synth` and `EQ` respectively. Keep the plug-in's own
-names in `features`. Combine this with `filter`, the existing
-case-sensitive substring of ID, name or vendor. Neither changes the scan
-report.
-
-`plugin.describe {plugin, filter?, patch?}` is a query. Resolve the ID
-or name as in `fx.add`. Create one temporary instance using this run's
-override, including bridge and disable. This loads plug-in code. Never
-insert the instance, touch a running player or borrow its state. Apply
-any proposed partial semantic patch to factory defaults as in `fx.add`,
-and dispose of the instance on both success and failure.
-
-Return `plugin` (ID), `name`, `format`, `instrument`, `semantic`,
-`accepts_notes`, `outputs_notes` and `sidechain_channels` even when false
-or zero. `params` has the same entries and modulation flags as
-`fx.describe {full:true}`. Semantic plug-ins return an object by key and
-a separate, complete `patch` suitable for `fx.add`. A generated sampler
-reports `requires_material:true`. If the patch lacks a recording, it
-also returns `material_hint`. Supply the `sample_input` from
-`music.instrument` in `patch.properties.material`. A plain plug-in
-returns an array of visible parameters, omits `patch` and rejects a
-patch request with `fx.not_semantic`. `filter` matches part of the
-parameter name, semantic key or group ignoring ASCII case. Return the
-first 512 matches and their total before the limit as `params_total`.
-Filtering leaves the complete patch intact. The sandbox's
-`plugin.describe` continues to describe an existing instance there.
-
-### Plug-in catalogue scan reports
-
-`plugin.list` and `plugin.scan` return `scan` beside `plugins`, including an
-empty catalogue. Its `failures` entries contain `{module, reason: {code, message,
-path, hint, details?}, cached}`, `warnings` contains structured reasons, and
-`cached_modules` counts reused module results. EngineApp retains this report
-with its catalogue so unrelated scans cannot overwrite it. Filtering affects
-only available plug-ins; explicit scanning replaces the catalogue/report pair.
-`plugin.scan {wait: false}` returns at once with the current catalogue and a
-`job`: a worker scans every module in its own process (stock ones
-too, since nothing may load in that thread; without the bridge the job fails
-with `host.scan.unsupervised`), and the model thread installs the new pair
-when the job is done. A background scan still running is returned instead of
-a second one. Modules in the stock folder are never served from the scan
-cache (2026-10-12): the script player's plugins are the scripts in its
-library (ADR-0032), which its file says nothing about. Nor is a script
-player or player export anywhere else (2026-10-14): a module whose file
-holds the player's mark (`SUPPLE_SCRIPT_PLAYER_MARK`) gets no cache record,
-and records written before then (without `version: 2`) are ignored.
-
-### Native hosting boundary
-
-macOS and Windows enable the engine library and CLI with native CLAP/VST3 hosting,
-dummy audio and offline rendering. The platform's RT output must equal its
-offline output, including the anticipative renderer. A native fixture test
-runs this contract through both executors, Console 9, latency compensation and
-multiple worker capacities. JACK/fake JACK and the hardware benchmark stay
-Linux-only; an explicit JACK request returns backend.unsupported,
-path /backend and a hint to select dummy. Both native platforms also enable
-sandbox rendering through native audio-file I/O. Shared/dedicated bridge creation
-uses the real native bridge through the same InstancePool load boundary; it
-never substitutes a local instance. Native tests compare both isolation modes
-through render-ahead and offline execution on macOS and Windows. Portable fault
-fixtures verify shared-process failure propagation, dedicated-instance survival,
-structured errors and restart ownership through InstancePool after crashes and
-expired process deadlines.
-
-`engine.start` defaults to JACK on Linux and dummy on other platforms. Its
-registry documents `backend.unsupported` and the default difference, so the CLI's
-play command also works with no backend flag on the native headless port.
-Background jobs and render cancellation use core-base StopToken/JoiningThread;
-Linux uses the standard types, while Apple uses the non-RT fallback in core-base.
-
 ### Control surface
 
 The headless `play` CLI parses each numeric option completely and rejects
@@ -1280,7 +926,7 @@ rate, block, hybrid_scheduling}`, `engine.stop`, `engine.status` and `engine.set
 returns the full engine snapshot, including backend, rate, block, period,
 latencies, xruns (device xruns plus `bridge_late`, the callback cycles a
 bridged plug-in made late, ADR-0081), `bridge_timing` (live bridged call waits
-and overrun causes, [Plug-in isolation](#plug-in-isolation)), callback deadlines ([realtime](realtime.md)), anticipation misses, process
+and overrun causes, [plug-ins in a session](#plug-ins-in-a-session)), callback deadlines ([realtime](realtime.md)), anticipation misses, process
 errors, meter drops, MIDI state, scheduling, `cpu_placement` (`method`,
 `preferred_live_helpers`, ADR-0120), `workgroup`, warnings, sync and `failed_fx` /
 `failed_errors`. For frequent GUI updates, `EngineApp::deviceReadout()` returns
@@ -1415,7 +1061,7 @@ controls); `moveControl` moves any of these the way a binding does, for the
   byte-identical; real-time capture vs offline null.
 - **B5 edit responsiveness:** 1000 random edits via the bus while playing:
   main-thread time per edit (p95 < 2 ms), no xruns, plan swap latency.
-- **B6 isolation:** crash test ([Plug-in isolation](#plug-in-isolation)) + CPU overhead of synchronous background bridge vs
+- **B6 isolation:** crash test ([plug-ins in a session](#plug-ins-in-a-session)) + CPU overhead of synchronous background bridge vs
   in-process for 16 instances. `bridge-bench` (host/clap-host/tools) times
   bridged against in-process calls on the gain fixture per block size,
   stage count and isolation, paced like a callback; it prints its

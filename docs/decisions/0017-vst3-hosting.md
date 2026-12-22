@@ -4,8 +4,8 @@
 
 - VST3 is another form of `host::Instance`, so the engine, the bridge and the sandbox have one code path.
   Its ids are `vst3:` and the class id.
-- We vendor the parts of Steinberg's SDK that a host needs (`host/clap-host/VST3.md`), not VSTGUI or the
-  samples. The SDK is MIT since 3.8.0.
+- We vendor the parts of Steinberg's SDK that a host needs, not VSTGUI or the samples. The SDK is MIT
+  since 3.8.0.
 - **Automation is converted before playing.** VST3 processors take normalized values; the plan holds them
   already, so the audio thread never asks the plug-in's controller.
 - Notes the plug-in was given are remembered and ended by the host, because VST3 has no way to ask for it.
