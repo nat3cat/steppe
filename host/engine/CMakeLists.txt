@@ -400,21 +400,25 @@ set(_engine_test_sources
   tests/test_music_edits.cpp
   tests/test_music_history.cpp
   tests/test_music_instrument.cpp
+  tests/test_music_instrument_words.cpp
   tests/test_music_library.cpp
   tests/test_music_list.cpp
   tests/test_music_module.cpp
   tests/test_music_part.cpp
   tests/test_music_part_history.cpp
+  tests/test_music_playing.cpp
   tests/test_music_processing.cpp
   tests/test_music_rack.cpp
   tests/test_music_rack_instrument.cpp
   tests/test_music_results.cpp
   tests/test_music_revise.cpp
+  tests/test_music_sampler.cpp
   tests/test_music_saved.cpp
   tests/test_music_stage_edit.cpp
   tests/test_music_transfer.cpp
   tests/test_music_travel.cpp
   tests/test_music_voice_file.cpp
+  tests/test_music_voice_revision.cpp
   tests/test_music_word_edit.cpp
   tests/test_native_engine.cpp
   tests/test_new_media.cpp
