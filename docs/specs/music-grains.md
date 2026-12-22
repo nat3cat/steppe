@@ -6,12 +6,10 @@ score Lua: `b:read`, a streamed form of `buffer.mix`, and a streamed form of
 implementation rules) is in [music buffers](music-buffers.md) and
 [ADR-0150](../decisions/0150-music-buffers.md). The
 [guide](../../skill/guides/music-buffers.md) has worked examples, and
-[docs/demos/grains](../demos/grains/README.md) has two playable pieces with
-an independent NumPy replay.
+[docs/demos/grains](../demos/grains/README.md) has two playable pieces.
 
-They exist because two creative briefs failed or came close to failing with
-the earlier functions. The [evidence](#evidence) section has the
-measurements.
+They keep the memory of a dense grain cloud or a long phase vocoder near the
+size of its output instead of holding every grain or frame at once.
 
 ## Reading at fractional positions
 
@@ -93,74 +91,13 @@ each frame produced when it is needed:
 
 The values are bit-identical to the list form given the same frames.
 
-## Evidence
-
-The briefs are in [docs/demos/grains/briefs](../demos/grains/briefs). They ran on a Debug build of this checkout through `music::compile`
-and `music::render` (Interactive profile unless noted) with
-`plugins/coppice/samples/voice.flac` (4 s, mono, 48 kHz) as the input.
-They are compared with an independent NumPy implementation written from
-the contracts. `docs/demos/grains/reference.py` replays the two finished
-pieces. Rendered output is 32-bit float, so about 150 dB is agreement to
-the last bit. The renderer fades the last 2 ms of a note, so comparisons
-stop 5 ms before the end.
-
-**Grain cloud.** 900 grains of 90 ms over 12 s, read at speeds 2^(s/12) for
-s in {0, 7, 12, −12, 19}, symmetric Hann window, deterministic schedule.
-
-| Route | Work (units) | Peak live | Result |
-| --- | --- | --- | --- |
-| `sub` then `resample(sr / speed)` per grain | over 600 M | — | `music.limit` at about grain 670 (0.88 M units and 4 ms each) |
-| `buffer.interp` (linear) per grain, list `mix` | 100.6 M | 96 MiB | 151.9 dB from `numpy.interp`; 53.9 dB from Catmull-Rom |
-| one grain voice, 900 `play` strikes (signals) | 0.4 M | 1.5 MiB | 78.3 dB from a periodic-window Catmull-Rom reference |
-| `b:read`, list `mix` | 46.1 M | 80.8 MiB | 151.9 dB from the NumPy Catmull-Rom reference |
-| `b:read`, streamed `mix` | 46.1 M | 6.2 MiB | identical to the row above |
-
-Four times as long (3600 grains, 48 s), the list form fails Interactive
-with `music.limit` (128 MiB of live grains) with `interp` or `read`.
-Background survives at 315 MiB. The streamed form passes Interactive with
-183 M units and a 19.4 MiB peak. Without the collector step it still passes,
-but only through one forced full collection at the 128 MiB limit.
-
-Interpolation error against the exact value of a sine read at the same
-fractional positions (90 ms, starting between samples):
-
-| Tone | Linear (`interp`) | Catmull-Rom (`read`) |
-| --- | --- | --- |
-| 500 Hz | −68 dB | −108 dB |
-| 2 kHz | −44 dB | −72 dB |
-| 6 kHz | −25 dB | −41 dB |
-| 12 kHz | −13 dB | −21 dB |
-
-**Evolving freeze.** A phase vocoder (`stft` size 2048, hop 512) reads the
-recording along a curve: its own speed, a slow stop, a hold, a drift on.
-Magnitudes are interpolated between analysis frames, and phases advance by
-each frame's own step.
-
-| Output | Form | Work | Peak live | Result |
-| --- | --- | --- | --- | --- |
-| 20 s | frame list | 374.2 M | 83.6 MiB | 153.6 dB from NumPy |
-| 20 s | streamed | 374.3 M | 26.1 MiB | bit-identical to the list |
-| 40 s, Background | frame list | 682.6 M | 139.4 MiB | 187.4 dB from NumPy |
-| 40 s, Background | streamed | 682.7 M | 33.4 MiB | bit-identical to the list |
-| 40 s, Interactive | either | — | — | `music.limit` (work): the stream refuses after its first frame (0.1 s), the list after building every frame (0.7 s) |
-
-The FFTs are about 90 % of the work: roughly 150 000 units per frame of
-2048. Streaming does not change that, so Interactive holds about 25 s of
-such a stretch. Without the collector step the streamed 20 s peak is
-68.1 MiB.
-
-**Cancellation.** A cancel at 100 ms or 300 ms into either piece stops with
-`job.cancelled` within 7 ms. A stream whose function only returns one
-prepared buffer stops within 8 ms. Nothing stays live afterwards
-(`liveBufferBytes` returns to zero in the tests).
-
 ## Not added
 
 - **A `%` operator.** Phase wrapping is
   `d - tau * (d / tau):round()`: three passes, no new rule.
 - **A cheaper FFT charge.** The work formula is a budget policy
   ([music buffers](music-buffers.md#budgets)). Long stretches belong in
-  Background.
+  a job.
 - **Band-limited reads.** `read` keeps `play`'s interpolation, so data and
   playback agree. Use `resample` or `filter` where aliasing matters.
 

@@ -207,9 +207,7 @@ The task guides refer to these complete scores and instruments.
 
 Rainbell is a bell whose pitch settles with its own stored energy,
 written as one component with four inputs (`drop`, `hz`, `ring`, `bend`).
-Its score is [rainbell.lua](#example-files). The
-notes beside it are `docs/demos/rainbell/README.md` in the Steppe source
-tree.
+Its score is [rainbell.lua](#example-files).
 
 1. **Hear it.** `music.check`, then `music.preview` with the text of
    `rainbell.lua` at 92 BPM. Use `"length":18` throughout this walkthrough.

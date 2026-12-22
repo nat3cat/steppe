@@ -128,7 +128,7 @@ WASAPI/ASIO/WinMM, Win32).
   individual slices and tails, or grains with independent starting times.
   `travel` follows a moving speed through a bend, stop or reversal.
   `wrap` can loop a read or repeat a gesture while the key stays down.
-  [The Skater](docs/demos/house-on-the-water/skater.md) bows one piano
+  [The Skater](docs/demos/house-on-the-water/) bows one piano
   string across a duet, as a written score and a MIDI performance.
   `cycle` measures a short sound as sine and cosine weights. Play them
   with `harmonics` on any key. The portable voice keeps the weights.
@@ -151,7 +151,7 @@ WASAPI/ASIO/WinMM, Win32).
   [Ripple Loom](docs/demos/ripple-loom/) plays a voice directly in a rack,
   then answers its captured MIDI and CV with a score. The editor also writes
   MIDI to a rack’s Notes module. [Grains](docs/demos/grains/) exercises
-  cubic reads and streamed mixing and spectral synthesis against NumPy.
+  cubic reads and streamed mixing and spectral synthesis.
   [Threadwood](docs/demos/threadwood/) uses fractional delays for a plucked
   string and three open strings that ring in sympathy. The same
   [delay lines](docs/specs/music-delay.md) work in Lua signal expressions,

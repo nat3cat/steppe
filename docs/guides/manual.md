@@ -768,11 +768,9 @@ Try **Item → New music code…**. Start with **Rain glass** and press
 listen for the notes starting to overlap. Bring up **Edge** to hear the
 brighter partials in the first instant of each strike. Double-click a slider
 to return to its starting value. **Vary** gives the same rules a new seed.
-Build [Seven studies](../demos/seven-studies/) to hear the pieces on
-one offline page and take an instrument from each. For a full session
-to take apart, try [A House on the Water](../demos/house-on-the-water/).
+For a full session to take apart, try [A House on the Water](../demos/house-on-the-water/).
 One piano recording supplies the reed, drums, bass, bows and backwards swells.
-[The Skater](../demos/house-on-the-water/skater.md) lets you play a
+Its second piece, **The Skater**, lets you play a
 whole bow stroke on a single key, then edit the duet in the piano roll.
 [Glasshouse](../demos/glasshouse/) has a whole song and twelve instruments
 you can open separately. Start with **Mouth** at bar 13.
@@ -1093,8 +1091,7 @@ the written word stays as it was. **Back** or **Escape** leaves the
 comparison without editing. If one call builds several different
 oscillators, make that change in the code.
 
-Try the [bow in The Skater](../demos/house-on-the-water/skater.md#give-the-bow-a-different-body)
-on B3. You can turn it into a reed with one change and hear the
+Try the bow in [The Skater](../demos/house-on-the-water/) on B3. You can turn it into a reed with one change and hear the
 original again with Undo. Listen to the phrase before writing the take.
 
 You can also draw the sound of an oscillator. Open
