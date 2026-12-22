@@ -3,9 +3,10 @@
 #pragma once
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
-#include "supple/json/value.h"
+#include "supple/engine/music_results.h"
 
 namespace supple::ui {
 class Button;
@@ -14,6 +15,7 @@ struct MenuItem;
 }  // namespace supple::ui
 
 namespace supple::gui {
+namespace music_results = engine::music_results;
 
 // The word pickers: one for the keyboard's test key and one for a written
 // note. Each owns its strip of buttons. A choice, step or menu goes back
@@ -21,6 +23,8 @@ namespace supple::gui {
 class MusicWords {
   public:
     enum class Target { Key, Note };
+    using Turns = music_results::Turns;
+    using Table = std::map<std::string, Turns>;  // one voice's words
     MusicWords() = default;
     MusicWords(const MusicWords&) = delete;
     MusicWords& operator=(const MusicWords&) = delete;
@@ -35,10 +39,10 @@ class MusicWords {
     void clear();
 
     // turns is the definition of word in the voice's table, or null for a plain key.
-    void showKey(const std::string& word, const json::Value* turns, bool enabled);
+    void showKey(const std::string& word, const Turns* turns, bool enabled);
     struct Note {
         std::string pitch, instrument, word;
-        const json::Value* turns = nullptr;  // the selected word's definition
+        const Turns* turns = nullptr;  // the selected word's definition
         bool enabled = false;
         bool trying = false;    // a comparison of this note is being checked
         std::size_t count = 0;  // strikes the offered spelling would change
@@ -56,8 +60,8 @@ class MusicWords {
     bool steppingNote(const ui::Node* hover, bool trial) const;
 
     // Choices run plain first, then the table in its own order.
-    static std::string step(const json::Value& list, const std::string& current, int amount);
-    static std::vector<ui::MenuItem> menu(const json::Value& list, Target target,
+    static std::string step(const Table& list, const std::string& current, int amount);
+    static std::vector<ui::MenuItem> menu(const Table& list, Target target,
                                           const std::string& written, const std::string& current,
                                           const std::function<void(std::string)>& choose);
 

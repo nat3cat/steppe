@@ -68,11 +68,10 @@ Status MusicEditor::fromItem(Id id, Material kind) {
         return Error("gui.music", midi ? "choose an item with an active MIDI take"
                                        : "choose an item with an active audio take");
     SUPPLE_TRY(readExamples());
-    const auto& list = examples_.asArray();
-    const auto starter = std::find_if(list.begin(), list.end(), [midi](const auto& e) {
-        return str(e, "name") == (midi ? "After the pedal" : "Turning tape");
+    const auto starter = std::find_if(examples_.begin(), examples_.end(), [midi](const auto& e) {
+        return e.name == (midi ? "After the pedal" : "Turning tape");
     });
-    if (starter == list.end()) return Error("gui.music", "the example is missing");
+    if (starter == examples_.end()) return Error("gui.music", "the example is missing");
     Draft d;
     d.project = app_.projectGeneration();
     d.branch = app_.versions().branch();
@@ -85,8 +84,8 @@ Status MusicEditor::fromItem(Id id, Material kind) {
         const int bar = s.timeMap->barBeat(d.position).bar;
         d.length = number(s.timeMap->beatOfBar(bar + 1) - s.timeMap->beatOfBar(bar));
     }
-    d.source = str(*starter, "source");
-    d.name = str(*starter, "name");
+    d.source = starter->source;
+    d.name = starter->name;
     if (!draft_.dirty) {
         load(std::move(d));
         return show();

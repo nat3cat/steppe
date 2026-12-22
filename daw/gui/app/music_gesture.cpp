@@ -54,15 +54,15 @@ Status MusicEditor::draw(model::Id target, double position, double length) {
         return {};
     }
     SUPPLE_TRY(readExamples());
-    const auto& first = gestures_.asArray().front();
+    const auto& first = gestures_.front();
     Draft d;
     d.project = app_.projectGeneration();
     d.branch = app_.versions().branch();
     d.env = target;
     d.position = std::max(0., position);
     d.length = number(length);
-    d.source = str(first, "source");
-    d.name = str(first, "name");
+    d.source = first.source;
+    d.name = first.name;
     load(std::move(d));
     return show();
 }

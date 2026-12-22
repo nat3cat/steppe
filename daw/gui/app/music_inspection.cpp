@@ -74,9 +74,10 @@ void MusicEditor::wireInspector() {
                     return;
                 int index = 0;
                 auto& view = *w_.controls;
-                for (const auto& c : knobs_.asArray()) {
+                if (!knobs_) return;
+                for (const auto& known : *knobs_) {
                     const auto id = "music.ctrl." + std::to_string(++index);
-                    if (str(c, "name") != name) continue;
+                    if (known.name != name) continue;
                     auto* knob = view.content().find(id);
                     auto* title = view.content().find(id + ".row");
                     if (!knob || !title) return;
@@ -111,7 +112,7 @@ void MusicEditor::wireInspector() {
         if (job ? !job->request.stage.empty() : !audition_.stage.empty() && !playing_.empty())
             stop();
     };
-    inspector_.inside().onUse = [this](Value edit) { useStage(std::move(edit)); };
+    inspector_.inside().onUse = [this](const music_results::StageEdit& edit) { useStage(edit); };
     inspector_.inside().onSource = [this](int line) {
         if (line)
             jump(line);
@@ -139,8 +140,7 @@ void MusicEditor::wireInspector() {
             clearWordEdit();
             strike_ = {Action::Preview, event};
             const auto* note = writtenNote(event);
-            const auto* col = note ? note->find("column") : nullptr;
-            if (line > 0) jump(line, col ? static_cast<int>(col->asInt()) : 1);
+            if (line > 0) jump(line, note ? note->column.value_or(1) : 1);
             w_.phrase->setSelectedEvent(event);
         }
         if (event > 0) request(strike_);
@@ -206,20 +206,26 @@ void MusicEditor::trace(bool sameStrike) {
     measurePath();
 }
 
-void MusicEditor::measurePath(const Value* patch) {
+void MusicEditor::measurePath(const music_results::StageEdit* trial) {
     auto args = arguments();
     if (!args) return;
     addStrike(*args, strike_);
-    if (patch) (*args)["patch"] = *patch;
+    if (trial) {
+        auto patch = Value::array();
+        for (const auto& r : trial->patch)
+            patch.push_back(Value::object(
+                {{"line", r.line}, {"column", r.column}, {"old", r.before}, {"new", r.after}}));
+        (*args)["patch"] = std::move(patch);
+    }
     (*args)["bins"] = 128;
     (*args)["connections"] = true;
     inspector_.inside().setWindow(*args);
     (*args)["detail"] = inspector_.inside().detail();
     (*args)["first"] = inspector_.inside().first();
     (*args)["limit"] = 64;
-    if (auto started = trace_.start("music.trace", std::move(*args), {patch != nullptr});
+    if (auto started = trace_.start("music.trace", std::move(*args), {trial != nullptr});
         !started) {
-        if (patch) return inspector_.inside().measured(nullptr);
+        if (trial) return inspector_.inside().measured(nullptr);
         return inspector_.inside().failed(started.error().message);
     }
 }
@@ -250,46 +256,39 @@ void MusicEditor::pollTrace() {
         const auto* result = work->find("result");
         if (!result) return inspector_.inside().failed("The measurement returned no result");
         inspector_.inside().display(*result);
-        if (const auto* patch = inspector_.inside().trialPatch()) measurePath(patch);
+        if (const auto* trial = inspector_.inside().trial()) measurePath(trial);
     } else
         inspector_.inside().failed("Measurement cancelled");
 }
 
 void MusicEditor::heardStage(const Job& job, const music_results::Preview& heard,
-                             const Value& result, std::string& info) {
+                             std::string& info) {
     const auto& r = job.request;
     if (!inspecting() || !checked_ || conflict_ || !valid() || !jobs_.current(job) ||
         !inspector_.inside().comparing(r.stage) ||
         (r.levels.isArray() && !inspector_.inside().matches(r.levels)) ||
         r.event != strike_.event || r.key != strike_.key || r.noteWord != strike_.noteWord)
         return;
-    // The reply was decoded through its schema, so a stage_edit has a patch.
-    const auto* edit = heard.stageEdit ? result.find("stage_edit") : nullptr;
-    inspector_.inside().heard(heard.stageEdit ? &*heard.stageEdit : nullptr, edit,
-                              r.noteWord.has_value());
+    const auto* edit = heard.stageEdit ? &*heard.stageEdit : nullptr;
+    inspector_.inside().heard(edit, r.noteWord.has_value());
     if (!edit) return;
     info = "Trying " + r.operation + "    ·    " + info;
     // A pending zoom will pick up the latest trial when it completes.
-    if (!r.levels.isArray() && !trace_.running()) measurePath(edit->find("patch"));
+    if (!r.levels.isArray() && !trace_.running()) measurePath(edit);
 }
 
 // The inspector discards its offer on every new measurement, strike or
 // choice. Check the exact draft bytes again after following project edits.
-void MusicEditor::useStage(Value edit) {
+void MusicEditor::useStage(const music_results::StageEdit& edit) {
     follow();
     if (!inspecting() || !checked_ || jobs_.running() || conflict_ || !valid() ||
         !inspector_.inside().comparing(audition_.stage) || w_.code->adjusting() ||
         draft_.source != checkedSource_ || w_.code->text() != draft_.source)
         return;
-    const auto* patch = edit.find("patch");
-    if (!patch || !patch->isArray() || patch->size() != 1) return;
-    const auto& token = patch->at(0);
-    const auto* line = token.find("line");
-    const auto* column = token.find("column");
-    if (!line || !column || !line->isInt() || !column->isInt()) return;
-    const auto start = sourceOffset(draft_.source, static_cast<int>(line->asInt()),
-                                    static_cast<int>(column->asInt()));
-    const auto before = str(token, "old"), after = str(token, "new");
+    if (edit.patch.size() != 1) return;
+    // Closing the inspector below drops the edit it owns.
+    const auto [line, column, before, after] = edit.patch.front();
+    const auto start = sourceOffset(draft_.source, line, column);
     const bool drawing = audition_.operation == "harmonics";
     if (start == draft_.source.npos || draft_.source.compare(start, before.size(), before) ||
         (drawing ? !inspector_.inside().matches(audition_.levels) : after != audition_.operation))

@@ -203,12 +203,15 @@ class MusicEditor {
     bool readsPressure() const;
     void pressKey(int level);
     void pressureMenu();
-    const Value* words() const;
+    const MusicWords::Table* wordsOf(const std::string& voice) const;
+    const MusicWords::Table* words() const;
     void wordWidgets(ui::Node& right);
     void wordDisplay(bool enabled);
     using WordTarget = MusicWords::Target;
-    const Value* writtenNote(int event) const;
-    const Value* noteWords() const;
+    const music_results::Event* writtenNote(int event) const;
+    const MusicWords::Table* noteWords() const;
+    // The selected note's word in the code, empty for a plain one.
+    std::string writtenWord() const;
     void noteWordWidgets(ui::Node& bar);
     void noteWordDisplay(bool enabled);
     std::string selectedWord() const;
@@ -267,18 +270,16 @@ class MusicEditor {
     void cancelTrace();
     void trace(bool sameStrike = false);
     void pollTrace();
-    void measurePath(const Value* patch = nullptr);
-    void useStage(Value edit);
-    void heardStage(const Job& job, const music_results::Preview& heard, const Value& result,
-                    std::string& info);
+    // With a trial, the note as that edit would change it.
+    void measurePath(const music_results::StageEdit* trial = nullptr);
+    void useStage(const music_results::StageEdit& edit);
+    void heardStage(const Job& job, const music_results::Preview& heard, std::string& info);
     void hearChange();
     void run(Request request);
     void stop();
     void cancel();
     void poll();
-    // The latest check, decoded through its schema. result_ keeps the same
-    // reply for the views that draw it.
-    void checked(const music_results::Check& report, const Value& raw);
+    void checked(music_results::Check report);
     void unreadable(const Job& job, const Error& error);
     void completed(const Job& job, const Value& result);
     void fail(const Value& error, Action action);
@@ -330,7 +331,19 @@ class MusicEditor {
     std::optional<double> locate_;
     double sampleRate_ = 0, holdSeconds_ = .35;
     int pressure_ = 0;
-    Value examples_, gestures_, result_, knobs_;
+    struct Example {
+        std::string name, about, source;
+    };
+    std::vector<Example> examples_, gestures_;
+    // What the controls on screen were built for. A new value moves a slider;
+    // anything here that changes builds them again.
+    struct Knob {
+        std::string name;
+        double minimum = 0, maximum = 0, initial = 0;
+        bool signal = false;
+        bool operator==(const Knob&) const = default;
+    };
+    std::optional<std::vector<Knob>> knobs_;
     music_results::Check check_;
     std::string status_, voice_, word_, playing_;
 };

@@ -14,6 +14,12 @@
 
 namespace supple::gui {
 using namespace music_ui;
+namespace {
+const MusicWords::Turns* definition(const MusicWords::Table& words, const std::string& name) {
+    const auto it = words.find(name);
+    return it == words.end() ? nullptr : &it->second;
+}
+}  // namespace
 
 void MusicWords::buildKey(ui::Node& right) {
     auto& strip = row(right, "music.words", 24, 4);
@@ -51,7 +57,7 @@ void MusicWords::clear() {
     previousNote_ = note_ = nextNote_ = use_ = done_ = nullptr;
 }
 
-void MusicWords::showKey(const std::string& word, const Value* turns, bool enabled) {
+void MusicWords::showKey(const std::string& word, const Turns* turns, bool enabled) {
     key_->setText(turns ? "Key   ·   " + word : "Word   ·   Plain key");
     key_->hint.name = turns ? word + (turns->size() ? turnText(*turns) : "    Plain key")
                             : "Choose a word for the keyboard";
@@ -93,21 +99,21 @@ bool MusicWords::steppingNote(const ui::Node* hover, bool trial) const {
     return hover && (hover == previousNote_ || hover == nextNote_ || (hover == note_ && trial));
 }
 
-std::string MusicWords::step(const Value& list, const std::string& current, int amount) {
+std::string MusicWords::step(const Table& list, const std::string& current, int amount) {
     std::vector<std::string> choices{""};
-    for (const auto& [name, turns] : list.asObject()) choices.push_back(name);
+    for (const auto& [name, turns] : list) choices.push_back(name);
     const auto here = std::find(choices.begin(), choices.end(), current);
     const auto pos = static_cast<int>(here - choices.begin());
     const auto count = static_cast<int>(choices.size());
     return choices[static_cast<std::size_t>((pos + amount + count) % count)];
 }
 
-std::vector<ui::MenuItem> MusicWords::menu(const Value& list, Target target,
+std::vector<ui::MenuItem> MusicWords::menu(const Table& list, Target target,
                                            const std::string& written, const std::string& current,
                                            const std::function<void(std::string)>& choose) {
     const bool note = target == Target::Note;
     std::vector<ui::MenuItem> items;
-    const auto option = [&](std::string name, const Value* turns) {
+    const auto option = [&](std::string name, const Turns* turns) {
         auto& item = items.emplace_back();
         item.label = name.empty() ? (note ? "Without a word" : "Plain key") : name;
         if (turns) item.shortcut = turns->size() ? turnText(*turns, 50) : "Plain key";
@@ -116,26 +122,34 @@ std::vector<ui::MenuItem> MusicWords::menu(const Value& list, Target target,
         item.run = [choose, name] { choose(name); };
     };
     option("", nullptr);
-    for (const auto& [name, turns] : list.asObject()) option(name, &turns);
+    for (const auto& [name, turns] : list) option(name, &turns);
     return items;
 }
 
-const Value* MusicEditor::words() const {
-    const auto* definitions = result_.find("instrument_words");
-    return definitions && !voice_.empty() ? definitions->find(voice_) : nullptr;
+const MusicWords::Table* MusicEditor::wordsOf(const std::string& voice) const {
+    if (!check_.instrumentWords) return nullptr;
+    const auto it = check_.instrumentWords->find(voice);
+    return it == check_.instrumentWords->end() ? nullptr : &it->second;
 }
 
-const Value* MusicEditor::writtenNote(int event) const {
-    const auto* notes = result_.find("outline");
+const MusicWords::Table* MusicEditor::words() const {
+    return voice_.empty() ? nullptr : wordsOf(voice_);
+}
+
+const music_results::Event* MusicEditor::writtenNote(int event) const {
+    const auto& notes = check_.outline;
     return event > 0 && notes && static_cast<std::size_t>(event) <= notes->size()
-               ? &notes->at(static_cast<std::size_t>(event - 1))
+               ? &(*notes)[static_cast<std::size_t>(event - 1)]
                : nullptr;
 }
 
-const Value* MusicEditor::noteWords() const {
+const MusicWords::Table* MusicEditor::noteWords() const {
     const auto* note = writtenNote(strike_.event);
-    const auto* definitions = result_.find("instrument_words");
-    return note && definitions ? definitions->find(str(*note, "instrument")) : nullptr;
+    return note ? wordsOf(note->instrument) : nullptr;
+}
+
+std::string MusicEditor::writtenWord() const {
+    return writtenNote(strike_.event)->word.value_or("");
 }
 
 void MusicEditor::wordWidgets(ui::Node& right) {
@@ -145,7 +159,7 @@ void MusicEditor::wordWidgets(ui::Node& right) {
 }
 
 void MusicEditor::wordDisplay(bool enabled) {
-    words_.showKey(word_, words()->find(word_), enabled);
+    words_.showKey(word_, definition(*words(), word_), enabled);
 }
 
 void MusicEditor::noteWordWidgets(ui::Node& bar) {
@@ -169,16 +183,16 @@ std::string MusicEditor::selectedWord() const {
     const auto& trial = job && job->request.compareWord && job->request.event == strike_.event
                             ? job->request
                             : strike_;
-    return trial.noteWord.value_or(str(*writtenNote(strike_.event), "word"));
+    return trial.noteWord.value_or(writtenWord());
 }
 
 void MusicEditor::noteWordDisplay(bool enabled) {
     const auto& note = *writtenNote(strike_.event);
     MusicWords::Note view;
     view.word = selectedWord();
-    view.turns = noteWords()->find(view.word);
-    view.pitch = MusicKeyboard::pitchName(static_cast<int>(note.find("pitch")->asInt()));
-    view.instrument = str(note, "instrument");
+    view.turns = definition(*noteWords(), view.word);
+    view.pitch = MusicKeyboard::pitchName(note.pitch);
+    view.instrument = note.instrument;
     view.enabled = enabled;
     view.count = wordEdit_ ? wordEdit_->count : 0;
     const auto* job = jobs_.active();
@@ -194,12 +208,12 @@ void MusicEditor::chooseWord(std::string name, WordTarget target) {
     const bool note = target == WordTarget::Note;
     follow();
     const auto* list = note ? noteWords() : words();
-    if (!list || conflict_ || publishing() || (!name.empty() && !list->find(name))) return;
+    if (!list || conflict_ || publishing() || (!name.empty() && !list->contains(name))) return;
     if (note) {
         if (!checked_ || !words_.noteReady()) return;
         Request trial{Action::Preview, strike_.event};
         trial.compareWord = true;
-        if (name != str(*writtenNote(strike_.event), "word")) trial.noteWord = std::move(name);
+        if (name != writtenWord()) trial.noteWord = std::move(name);
         request(std::move(trial));
         return;
     }
@@ -220,7 +234,7 @@ void MusicEditor::wordMenu(WordTarget target) {
     const bool note = target == WordTarget::Note;
     const auto* list = note ? noteWords() : words();
     if (!list) return;
-    const auto written = note ? str(*writtenNote(strike_.event), "word") : std::string{};
+    const auto written = note ? writtenWord() : std::string{};
     const auto current = note ? selectedWord() : word_;
     popup(words_.anchor(target),
           MusicWords::menu(*list, target, written, current,
@@ -259,7 +273,7 @@ void MusicEditor::heardWord(const Job& job, const music_results::WordEdit& edit,
     std::vector<int> events = *edit.events;
     wordEdit_ = WordEdit{checkRevision_, strike_.event, *strike_.noteWord, before,
                          token.after,    start,         events.size()};
-    const auto original = str(*writtenNote(strike_.event), "word");
+    const auto original = writtenWord();
     const auto beforeName = original.empty() ? "plain" : "(" + original + ")";
     const auto afterName = strike_.noteWord->empty() ? "plain" : "(" + *strike_.noteWord + ")";
     w_.phrase->setWordEvents(std::move(events),

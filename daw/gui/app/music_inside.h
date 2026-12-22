@@ -3,6 +3,7 @@
 #pragma once
 #include <array>
 #include <functional>
+#include <optional>
 #include "supple/engine/music_results.h"
 #include "supple/json/value.h"
 #include "supple/ui/widgets.h"
@@ -29,7 +30,7 @@ class MusicInside final : public ui::Node {
     std::function<void(ui::Node&, const std::vector<std::string>&)> onKnobs;
     std::function<void(std::string stage, std::string op, json::Value levels)> onTry;
     std::function<void()> onLeave;
-    std::function<void(json::Value edit)> onUse;
+    std::function<void(const music_results::StageEdit& edit)> onUse;
     bool onKey(const ui::KeyEvent& e) override;
     ui::Node* list() const;
     bool detail() const;
@@ -42,7 +43,8 @@ class MusicInside final : public ui::Node {
     void pending(bool sameStrike = false);
     bool resetWindow();
     void setWindow(json::Value& args) const;
-    const json::Value* trialPatch() const;
+    // The offered edit, to measure the note with it in place.
+    const music_results::StageEdit* trial() const;
     void failed(std::string message);
     void display(const music_results::Trace& path);
     // A trace reply. One that does not match the music.trace schema shows
@@ -55,8 +57,8 @@ class MusicInside final : public ui::Node {
     bool onChoice(const ui::Node* node) const;
     void leave();
     void rendering(std::string_view operation);
-    // stage_edit from a decoded music.preview reply and the same member as sent.
-    void heard(const music_results::StageEdit* edit, const json::Value* raw, bool temporaryWord);
+    // The edit music.preview offers for the sound just heard, or null.
+    void heard(const music_results::StageEdit* edit, bool temporaryWord);
     void measured(const music_results::Trace* path);
     void interrupted(std::string message = {});
 
@@ -80,7 +82,7 @@ class MusicInside final : public ui::Node {
     std::array<ui::Button*, 4> options_{};
     int selected_ = 0;
     std::string comparison_;
-    json::Value edit_;
+    std::optional<music_results::StageEdit> edit_;
     void wiring();
     void showKnobs();
     void zoom(double at = -1);

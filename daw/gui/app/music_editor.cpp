@@ -304,11 +304,17 @@ Result<MusicEditor::Draft> MusicEditor::read(const std::string& item) {
 }
 
 Status MusicEditor::readExamples() {
-    if (!examples_.isNull()) return {};
+    if (!examples_.empty()) return {};
     auto result = bus_.execute({"music.examples", Value::object(), kOrigin});
     if (!result) return result.error();
-    examples_ = std::move((*result)["examples"]);
-    gestures_ = std::move((*result)["gestures"]);
+    const auto list = [&](const char* key) {
+        std::vector<Example> out;
+        for (const auto& e : (*result)[key].asArray())
+            out.push_back({str(e, "name"), str(e, "about"), str(e, "source")});
+        return out;
+    };
+    examples_ = list("examples");
+    gestures_ = list("gestures");
     return {};
 }
 
@@ -339,15 +345,15 @@ Status MusicEditor::create(std::optional<model::Id> track, double position, doub
         return {};
     }
     SUPPLE_TRY(readExamples());
-    const auto& first = examples_.asArray().front();
+    const auto& first = examples_.front();
     Draft d;
     d.track = track;
     d.project = app_.projectGeneration();
     d.branch = app_.versions().branch();
     d.position = std::max(0., position);
     d.length = number(length);
-    d.source = str(first, "source");
-    d.name = str(first, "name");
+    d.source = first.source;
+    d.name = first.name;
     load(std::move(d));
     return show();
 }
@@ -796,7 +802,7 @@ void MusicEditor::closed() {
     lanes_.clear();
     inspector_.clear();
     clearWordEdit();
-    knobs_ = {};
+    knobs_.reset();
     checkedSource_.clear();
     pendingControls_ = dragging_ = checked_ = false;
     due_.reset();
@@ -1097,13 +1103,9 @@ void MusicEditor::controls(const std::vector<music_results::Control>& list) {
     if (!w_.controls) return;
     // Keeping the same widgets while a slider is down preserves mouse capture
     // across a quick check and avoids resetting the controls' scroll position.
-    auto definitions = Value::array();
+    std::vector<Knob> definitions;
     for (const auto& c : list)
-        definitions.push_back(Value::object({{"name", c.name},
-                                             {"minimum", c.minimum},
-                                             {"maximum", c.maximum},
-                                             {"initial", c.initial},
-                                             {"signal", c.signal}}));
+        definitions.push_back({c.name, c.minimum, c.maximum, c.initial, c.signal});
     const bool rebuild = definitions != knobs_;
     // A score may add a knob when another crosses a threshold. Never
     // destroy the active slider or uncommitted text during a check.
@@ -1154,11 +1156,9 @@ void MusicEditor::controls(const std::vector<music_results::Control>& list) {
                 // Keep hidden and temporarily renamed controls recoverable.
                 // Evict only unused names if the draft outgrows the score limit.
                 if (draft_.values.size() > 64) {
-                    const auto& current = knobs_.asArray();
                     std::erase_if(draft_.values, [&](const auto& pair) {
-                        return std::none_of(current.begin(), current.end(), [&](const Value& row) {
-                            return str(row, "name") == pair.first;
-                        });
+                        return std::none_of(knobs_->begin(), knobs_->end(),
+                                            [&](const Knob& k) { return k.name == pair.first; });
                     });
                 }
                 changed();
@@ -1334,11 +1334,10 @@ const model::RackModule* MusicEditor::rackNotes() const {
 void MusicEditor::examples() {
     if (auto read = readExamples(); !read) return status(read.error().message);
     std::vector<ui::MenuItem> items;
-    for (const auto& e : (draft_.env ? gestures_ : examples_).asArray()) {
-        auto option = entry(str(e, "name"), [this, &e] {
-            replace([this, &e] { setSource(str(e, "source"), str(e, "name")); });
-        });
-        option.shortcut = str(e, "about");
+    for (const auto& e : draft_.env ? gestures_ : examples_) {
+        auto option =
+            entry(e.name, [this, &e] { replace([this, &e] { setSource(e.source, e.name); }); });
+        option.shortcut = e.about;
         items.push_back(std::move(option));
     }
     items.push_back(
@@ -1627,8 +1626,7 @@ bool MusicEditor::shortcut(const ui::KeyEvent& e) {
 
 int MusicEditor::eventLine(int event) const {
     const auto* note = writtenNote(event);
-    const auto* line = note ? note->find("line") : nullptr;
-    return line ? static_cast<int>(line->asInt()) : 0;
+    return note ? note->line : 0;
 }
 
 void MusicEditor::replayTune(Request r) {
@@ -1996,7 +1994,9 @@ void MusicEditor::fail(const Value& error, Action action) {
     status(alert_);
 }
 
-void MusicEditor::checked(const music_results::Check& report, const Value& raw) {
+void MusicEditor::checked(music_results::Check latest) {
+    check_ = std::move(latest);
+    const auto& report = check_;
     checkedSource_ = draft_.source;
     const bool analysis = report.kind == "analysis";
     const bool noPhrase = analysis || (!draft_.env && report.events == 0);
@@ -2006,8 +2006,6 @@ void MusicEditor::checked(const music_results::Check& report, const Value& raw) 
         alert_.clear();
         status_.clear();
     }
-    result_ = raw;
-    check_ = report;
     checked_ = true;
     controls(report.controls);
     const auto& names = report.instruments;
@@ -2017,7 +2015,7 @@ void MusicEditor::checked(const music_results::Check& report, const Value& raw) 
     if (draft_.instrument) voice_ = draft_.instrument->preferred;
     if (std::none_of(names.begin(), names.end(), [this](const auto& s) { return s == voice_; }))
         voice_ = names.empty() || (draft_.instrument && names.size() != 1) ? "" : names.front();
-    if (voice_ != previousVoice || !words() || !words()->find(word_)) word_.clear();
+    if (voice_ != previousVoice || !words() || !words()->contains(word_)) word_.clear();
     w_.phrase->setScore(report, tempo_);
     midiSelect();
     w_.code->setMarks({});
@@ -2116,9 +2114,9 @@ void MusicEditor::completed(const Job& job, const Value& result) {
             break;
         case Action::Check:
             if (!w_.code) break;
-            checked(*check, result);
+            checked(std::move(*check));
             if (!job.preview && !inspecting() && !draft_.dirty && !w_.code->adjusting())
-                markPlayhead(*check);
+                markPlayhead(check_);
             if (job.preview && jobs_.current(job) && jobs_.auditionCurrent(job))
                 request(*job.preview);
             break;
@@ -2154,7 +2152,7 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                     info += "    Trim " + number(*p.listenGainDb, 3) + " dB";
                 if (p.dcRemoved.value_or(false)) info += "    DC removed";
             }
-            if (!job.request.stage.empty()) heardStage(job, p, result, info);
+            if (!job.request.stage.empty()) heardStage(job, p, info);
             if (peak > 1) info += "    Above full scale";
             if (p.truncated.value_or(false)) info += "    Preview shortened";
             if (p.warnings && !p.warnings->empty()) info += "    " + p.warnings->front();

@@ -691,8 +691,8 @@ void MusicInside::setWindow(Value& args) const {
     args["window_seconds"] = stages_->zoomSeconds;
 }
 
-const Value* MusicInside::trialPatch() const {
-    return choices_->visible && edit_.isObject() ? edit_.find("patch") : nullptr;
+const music_results::StageEdit* MusicInside::trial() const {
+    return choices_->visible && edit_ ? &*edit_ : nullptr;
 }
 
 bool MusicInside::resetWindow() { return std::exchange(stages_->zoomSeconds, 0.) > 0; }
@@ -877,7 +877,7 @@ void MusicInside::leave() {
     enable(*use_, false);
     stages_->trial.clear();
     stages_->invalidate();
-    edit_ = {};
+    edit_.reset();
     comparison_.clear();
     update();
     if (onLeave) onLeave();
@@ -910,12 +910,12 @@ void MusicInside::hear(int index) {
 }
 
 void MusicInside::use() {
-    if (choices_->visible && use_->enabled && edit_.isObject() && onUse) onUse(edit_);
+    if (choices_->visible && use_->enabled && edit_ && onUse) onUse(*edit_);
 }
 
 void MusicInside::interrupted(std::string message) {
     if (!choices_->visible) return;
-    edit_ = {};
+    edit_.reset();
     selected_ = 0;
     enable(*use_, false);
     use_->setText("Use in draft");
@@ -939,14 +939,13 @@ void MusicInside::rendering(std::string_view operation) {
     update();
 }
 
-void MusicInside::heard(const music_results::StageEdit* edit, const Value* raw,
-                        bool temporaryWord) {
+void MusicInside::heard(const music_results::StageEdit* edit, bool temporaryWord) {
     if (!choices_->visible) return;
-    if ((!edit || !raw) && drawing_->visible)
+    if (!edit && drawing_->visible)
         return interrupted(drawing_->changed() ? "As written    ·    Space to hear the drawing"
                                                : drawing_->advice());
-    if (!edit || !raw) return interrupted("As written    ·    " + options_[0]->valueText());
-    edit_ = *raw;
+    if (!edit) return interrupted("As written    ·    " + options_[0]->valueText());
+    edit_ = *edit;
     const auto count = edit->events;
     const auto& voices = edit->instruments;
     std::string scope;
@@ -978,7 +977,7 @@ void MusicInside::heard(const music_results::StageEdit* edit, const Value* raw,
 // Keep the written rows and their addresses. A trial's paths belong to
 // different source text. Use them for display alone, never for a request.
 void MusicInside::measured(const music_results::Trace* path) {
-    if (!choices_->visible || !edit_.isObject()) return;
+    if (!choices_->visible || !edit_) return;
     if (!path || path->first != stages_->first || path->stages.size() != stages_->rows.size()) {
         comparison_ = "Original waveforms    ·    " + comparison_;
     } else {
