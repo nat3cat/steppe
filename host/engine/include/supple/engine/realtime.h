@@ -708,10 +708,6 @@ struct EngineOptions {
     enum class Background { Auto, Normal, Fifo };
     Background background = Background::Auto;
     int backgroundPriority = 0;  // Fifo; 0: Engine::kBackgroundPriority
-    // Tests (route E stage 5): compile each plan a second time and compare
-    // the two (engine.md "Edits are being made cheaper"); a difference fails
-    // the load with engine.plan_differs. It doubles each compile's time.
-    bool verifyPlans = false;
     // A compile reuses the buffers of plans no executor can reach any more
     // (engine.md, the compile profile's step 3). Off: each allocates anew.
     bool recycleBuffers = true;
@@ -819,8 +815,6 @@ class Engine {
     const std::vector<model::EnvTarget>& writeHolds() const { return control().writeHolds_; }
     // Edits load() applied to the running plan without compiling (ADR-0060).
     std::uint64_t mixEdits() const { return control().mixEdits_; }  // main thread
-    // Main thread: the plans verifyPlans compiled twice and found equal.
-    std::uint64_t verifiedPlans() const { return control().verifiedPlans_; }
     // Buffers compiles took from retired plans, and allocated anew (with
     // recycleBuffers; main thread).
     std::uint64_t buffersReused() const;
@@ -1923,13 +1917,6 @@ class Engine {
         // old plans are collected, where an executor may adopt a newer plan.
         void (*afterCollectForTests_)(void*) = nullptr;
         void* afterCollectContext_ = nullptr;
-        // Tests only (EngineTestAccess): changes the verifier's second compile
-        // (EngineOptions::verifyPlans) before the two are compared.
-        void (*secondCompileForTests_)(detail::Plan&) = nullptr;
-        // Tests only (EngineTestAccess): runs between the verifier's two
-        // compiles, where a plug-in may ask for a restart.
-        void (*betweenCompilesForTests_)(void*) = nullptr;
-        void* betweenCompilesContext_ = nullptr;
         // Tests only (EngineTestAccess): runs in launch() between publishing
         // the slots and deciding them, as a main thread preempted there.
         void (*launchCommitForTests_)(void*) = nullptr;
@@ -2039,7 +2026,6 @@ class Engine {
         std::filesystem::path rateDeferredDir_;
         std::vector<model::EnvTarget> writeHolds_, staleCurves_;
         std::uint64_t mixEdits_ = 0;
-        std::uint64_t verifiedPlans_ = 0;
         // ADR-0093: the stream position, in this epoch, by which the renderer has
         // taken the last published edit it reads (applyMixValues).
         std::uint64_t renderedAheadEpoch_ = 0;

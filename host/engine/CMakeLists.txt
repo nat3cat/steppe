@@ -3,7 +3,7 @@
 add_subdirectory(model)
 
 supple_add_library(engine
-  SOURCES src/transients.cpp src/audio_commands.cpp src/prepared_sources.cpp src/instance_pool.cpp src/offline.cpp src/plan.cpp src/plan_compile.cpp src/plan_prepare.cpp src/plan_process.cpp src/clip_player.cpp src/follow_tables.cpp src/launch_runtime.cpp src/plan_dump.cpp src/buffer_pool.cpp src/workers.cpp src/live_workers.cpp src/realtime.cpp src/realtime_dummy.cpp src/realtime_metronome.cpp src/realtime_recording.cpp src/realtime_renderer.cpp src/audition.cpp src/recording.cpp
+  SOURCES src/transients.cpp src/audio_commands.cpp src/prepared_sources.cpp src/instance_pool.cpp src/offline.cpp src/plan.cpp src/plan_compile.cpp src/plan_prepare.cpp src/plan_process.cpp src/clip_player.cpp src/follow_tables.cpp src/launch_runtime.cpp src/buffer_pool.cpp src/workers.cpp src/live_workers.cpp src/realtime.cpp src/realtime_dummy.cpp src/realtime_metronome.cpp src/realtime_recording.cpp src/realtime_renderer.cpp src/audition.cpp src/recording.cpp
           src/stretch.cpp src/playrate_dsp.cpp src/playrate_timeline.cpp src/rate_sources.cpp src/rate_runtime.cpp src/mix_runtime.cpp src/meters.cpp src/runtime_protection.cpp src/media_files.cpp
           src/rack_runtime.cpp src/param_ref.cpp src/rack_midi.cpp src/midi_bus.cpp src/rack_clip_commands.cpp src/rack_level_commands.cpp src/rack_commands.cpp src/rack_graph.cpp src/module_library.cpp src/module_commands.cpp src/rack_probe.cpp src/rack_links.cpp src/app.cpp src/app_automation.cpp src/app_autosave.cpp src/app_copy.cpp src/app_engine.cpp src/app_fixtures.cpp src/app_plugins.cpp src/app_project.cpp src/app_recording.cpp src/app_recovery.cpp src/session_lock.cpp src/plugin_outputs.cpp src/commands.cpp src/command_helpers.cpp src/command_validation.cpp src/project_commands.cpp src/tempo_commands.cpp src/track_commands.cpp src/item_commands.cpp src/item_paste.cpp src/fx_commands.cpp src/history_commands.cpp
           src/envelope_commands.cpp src/envelope_capture.cpp src/device_commands.cpp src/transport_commands.cpp src/audition_commands.cpp src/route_commands.cpp src/log_commands.cpp src/crash_report_commands.cpp src/suspects.cpp src/ruler_commands.cpp src/context_commands.cpp src/lead_sheet.cpp src/clip_context.cpp src/clip_follow.cpp src/midi_context.cpp src/modulation_commands.cpp
@@ -105,7 +105,7 @@ if(SUPPLE_BUILD_TESTS)
   # Helpers with no test case of their own (a SPLIT entry for them would match nothing).
   target_sources(engine.tests PRIVATE ${PROJECT_SOURCE_DIR}/host/clap-host/tests/shared_page.cpp
                                       tests/native_files.cpp tests/native_cpus.cpp
-                                      tests/native_threads.cpp)
+                                      tests/native_threads.cpp tests/plan_dump.cpp)
   # The longest engine file under ThreadSanitizer: it ran past the presets'
   # 600 s on a busy machine and took 363 s alone.
   set_tests_properties(engine.tests.test_realtime_playrate PROPERTIES TIMEOUT 1200)
@@ -295,7 +295,7 @@ endif()
 
 if(SUPPLE_BUILD_TESTS)
   # Kept separate so long seeded runs build without unrelated test fixtures.
-  add_executable(engine-plan-soak.tests tests/test_plan_soak.cpp)
+  add_executable(engine-plan-soak.tests tests/test_plan_soak.cpp tests/plan_dump.cpp)
   target_link_libraries(engine-plan-soak.tests PRIVATE supple::engine supple::doctest-main)
   target_include_directories(engine-plan-soak.tests PRIVATE src)
   target_compile_definitions(engine-plan-soak.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>")

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Route E stage 5: the plan dump (plan_dump.h).
-//
 // Each struct the dump walks is first decomposed into all its fields, by
 // name, in declaration order. A field added to one of them stops this file
 // compiling ("decomposes into N elements"): dump the new field below, or, if

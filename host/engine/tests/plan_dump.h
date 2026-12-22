@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Internal (route E stage 5): a compiled plan as canonical text, to tell
-// whether two plans hold the same compiled description. Not a public
-// interface.
+// A compiled plan as canonical text, to tell whether two plans hold the same
+// compiled description.
 #pragma once
 
 #include <string>
@@ -11,7 +10,7 @@
 namespace supple::engine::detail {
 struct Plan;
 
-// Main thread, before the plan is published: every field of the prepared
+// Before the plan is published: every field of the prepared
 // plan that compile and prepare decide, one per line ("n2 tr_3 chain0 fx_4
 // latency 64"), in plan order. Runtime state (cursors, ramps, voices, held
 // notes, queues, buffer contents, meters, the executors' handoff fields) is

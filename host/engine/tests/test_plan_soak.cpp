@@ -14,6 +14,7 @@
 #include "../../../tests/file_platform.h"
 #include "../../../tests/precise_sleep.h"
 #include "carry_matches.h"
+#include "plan_verifier.h"
 #include "rack_runtime.h"
 #include "realtime_common.h"
 
@@ -288,6 +289,7 @@ class ObservedDummy : public DummyBackend {
 };
 
 struct Soak {
+    engine_fixture::PlanVerifier verifier;
     std::filesystem::path root;
     ObservedDummy backend;  // both backends outlive the app, even on REQUIRE failure
     DummyBackend manual{DummyBackend::Options{.mode = DummyBackend::Mode::Manual,
@@ -309,7 +311,6 @@ struct Soak {
     EngineOptions options;
     bool passed = false;
     std::uint64_t swaps = 0;
-    std::uint64_t verified = 0;
     std::uint64_t checkpoints = 0;
     bool automaticCheckpoints = true;
     // Route E stage 6: each settled head compiled again with a pool of the
@@ -325,7 +326,6 @@ struct Soak {
                   .renderBlock = 128,
                   .renderAheadMs = 20,
                   .workers = 2,
-                  .verifyPlans = true,
                   // Checkpoints compare from the first frame after a seek. The device fade is
                   // tested independently in test_device_transitions.
                   .smoothTransport = false} {
@@ -792,8 +792,7 @@ struct Soak {
         REQUIRE_FALSE(backend.bad());
         auto& engine = *app->engine();
         swaps = engine.planGeneration();
-        verified = engine.verifiedPlans();
-        REQUIRE(verified > 0);  // each compile checked against a second (route E stage 5)
+        REQUIRE(verifier.verified > 0);
         engine.stop();
         REQUIRE(EngineTestAccess::plans(engine) == 0);
         REQUIRE(EngineTestAccess::pending(engine) == 0);
@@ -841,7 +840,7 @@ struct Soak {
         std::size_t count = 0;
         for (const auto& [name, n] : commands) count += n;
         std::cout << "plan-soak completed commands=" << count << " published_plans=" << swaps
-                  << " verified_plans=" << verified << " audio_checkpoints=" << checkpoints
+                  << " verified_plans=" << verifier.verified << " audio_checkpoints=" << checkpoints
                   << " retired_plans=0 retired_fx=0 retired_modules=0" << std::endl;
         passed = true;
     }
@@ -884,13 +883,10 @@ Played playHeads(const std::vector<model::Session>& heads, bool ahead, bool noOp
     auto pool = makePool();
     MediaCache media;
     const auto frames = static_cast<std::int64_t>(heads.size()) * kStepCycles * kBlock;
+    const engine_fixture::PlanVerifier verifier;
     DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = frames});
     Engine engine(pool, media,
-                  {.anticipative = ahead,
-                   .renderBlock = 128,
-                   .renderAheadMs = 20,
-                   .workers = 2,
-                   .verifyPlans = true});
+                  {.anticipative = ahead, .renderBlock = 128, .renderAheadMs = 20, .workers = 2});
     REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
     Played played;
     std::int64_t cycle = 0;
@@ -948,7 +944,7 @@ Played playHeads(const std::vector<model::Session>& heads, bool ahead, bool noOp
     engine.stop();
     CHECK(engine.processErrors() == 0);
     CHECK(engine.anticipationMisses() == 0);
-    CHECK(engine.verifiedPlans() > 0);
+    CHECK(verifier.verified > 0);
     played.channels = backend.capture().channels;
     return played;
 }

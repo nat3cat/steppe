@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Route E stage 5: the plan dump (plan_dump.h) and the engine's check of each
-// compiled plan against a second compile (EngineOptions::verifyPlans).
+// The plan dump (plan_dump.h), and that every plan an engine loads equals a
+// second compile of its session (plan_verifier.h).
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include "engine_fixture.h"
 #include "playback_fixture.h"
+#include "realtime_common.h"
 
 #include <algorithm>
 #include <functional>
@@ -18,6 +19,7 @@
 
 #include "plan.h"
 #include "plan_dump.h"
+#include "plan_verifier.h"
 #include "rack_runtime.h"
 #include "supple/model/schemas.h"
 
@@ -265,8 +267,7 @@ TEST_CASE("plan dump: a change to any compiled field shows in the dump (route E 
     }
 }
 
-TEST_CASE("plan dump: the engine compiles each plan twice and finds them equal (verifyPlans)" *
-          doctest::description("rt")) {
+TEST_CASE("plan dump: a session compiled twice gives the same plan" * doctest::description("rt")) {
     const auto s = richSession();
     const auto rebuilt = engine_fixture::recompiled(s);
     for (bool ahead : {false, true}) {
@@ -274,9 +275,8 @@ TEST_CASE("plan dump: the engine compiles each plan twice and finds them equal (
         auto pool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        Engine engine(
-            pool, media,
-            {.anticipative = ahead, .renderBlock = 128, .workers = 0, .verifyPlans = true});
+        const engine_fixture::PlanVerifier verifier;
+        Engine engine(pool, media, {.anticipative = ahead, .renderBlock = 128, .workers = 0});
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
         REQUIRE(engine.load(s));
         engine.play();
@@ -285,7 +285,96 @@ TEST_CASE("plan dump: the engine compiles each plan twice and finds them equal (
         backend.run(20);
         engine.stop();
         CHECK(engine.processErrors() == 0);
-        CHECK(engine.verifiedPlans() == 2);
+        CHECK(verifier.verified == 2);
+    }
+}
+
+TEST_CASE("plan verifier: a second compile that differs fails the load" *
+          doctest::description("rt")) {
+    // A plan its second compile does not reproduce is refused, with the first
+    // line that differs, and never published.
+    const auto s = model::Session::create(model::Project::linear());
+    const auto rebuilt = engine_fixture::recompiled(s);
+    for (bool ahead : {false, true}) {
+        INFO("anticipative " << ahead);
+        auto pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+        engine_fixture::PlanVerifier verifier;
+        Engine engine(pool, media, {.anticipative = ahead, .renderBlock = 128, .workers = 0});
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        REQUIRE(engine.load(s));
+        REQUIRE(verifier.verified == 1);
+        const auto generation = engine.planGeneration();
+        verifier.changeSecond = [](d::Plan& p) {
+            p.warnings.push_back("only in the second compile");
+        };
+        const auto refused = engine.load(rebuilt);
+        REQUIRE_FALSE(refused);
+        CHECK(refused.error().code == "engine.plan_differs");
+        INFO(refused.error().message);
+        CHECK(refused.error().message.find("plan warnings ") != std::string::npos);
+        CHECK(refused.error().message.find("only in the second compile") != std::string::npos);
+        CHECK(verifier.verified == 1);
+        CHECK(engine.planGeneration() == generation);
+        // The same session loads once the compiles agree again.
+        verifier.changeSecond = nullptr;
+        REQUIRE(engine.load(rebuilt));
+        CHECK(verifier.verified == 2);
+        CHECK(engine.planGeneration() == generation + 1);
+        engine.stop();
+    }
+}
+
+TEST_CASE("plan verifier: a restart asked for between its compiles is compiled again" *
+          doctest::description("rt")) {
+    // Each compile services the instances it takes and leaves a restarting
+    // one off the executors, so a plug-in that asks for a restart (from any
+    // thread) between the verifier's two compiles makes them differ. That
+    // is a valid load, not an engine fault: the later compile
+    // becomes the plan and is checked against another.
+    const auto s = synthSession(0, "com.suppleaudio.test.gain");
+    Id gain;
+    for (const auto& e : s.fx)
+        if (e.value->plugin.id == "com.suppleaudio.test.gain") gain = e.id;
+    const auto rebuilt = engine_fixture::recompiled(s);
+    for (bool ahead : {false, true}) {
+        INFO("anticipative " << ahead);
+        auto pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+        engine_fixture::PlanVerifier verifier;
+        Engine engine(pool, media, {.anticipative = ahead, .renderBlock = 256, .workers = 0});
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+        REQUIRE(engine.load(s));
+        REQUIRE(engine.awaitPlan());
+        engine.play();
+        if (ahead)
+            runAhead(engine, backend, 8, 256);
+        else
+            backend.run(8);
+        engine.service();
+        host::Instance* instance = pool.find(gain);
+        REQUIRE(instance);
+        REQUIRE(instance->processing());
+        REQUIRE_FALSE(pool.restarting(gain));
+        verifier.betweenCompiles = [instance] {  // a latency change asks for a restart
+            REQUIRE(instance->setPatch(
+                instance->latency() == 0
+                    ? R"({"schema": "supple.test-gain-patch/1.0", "params": {"latency": "short"}})"
+                    : R"({"schema": "supple.test-gain-patch/1.0", "params": {"latency": "none"}})",
+                CLAP_SUPPLE_SET_REPLACE));
+            REQUIRE(instance->restartPending());
+        };
+        const auto generation = engine.planGeneration();
+        const auto loaded = engine.load(rebuilt);
+        verifier.betweenCompiles = nullptr;
+        INFO((loaded ? std::string() : loaded.error().message));
+        REQUIRE(loaded);
+        CHECK(verifier.verified == 2);
+        CHECK(engine.planGeneration() == generation + 1);
+        CHECK(pool.restarting(gain));  // the published plan leaves it off, as the request asks
+        engine.stop();
     }
 }
 

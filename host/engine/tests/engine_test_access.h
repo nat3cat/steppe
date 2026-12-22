@@ -63,13 +63,6 @@ struct EngineTestAccess {
             }
     }
     static std::size_t plans(const Engine& e) { return e.control_.plans_.size(); }
-    static void secondCompile(Engine& e, void (*change)(detail::Plan&)) {
-        e.control_.secondCompileForTests_ = change;
-    }
-    static void betweenCompiles(Engine& e, void (*hook)(void*), void* context) {
-        e.control_.betweenCompilesForTests_ = hook;
-        e.control_.betweenCompilesContext_ = context;
-    }
     static std::uint32_t launchesQueued(const Engine& e) {
         return e.shared_.launch.launchesQueued_.load();
     }

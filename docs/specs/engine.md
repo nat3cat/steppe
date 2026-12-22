@@ -1908,13 +1908,11 @@ Plan compilation and retirement reuse resources and bound per-compile work.
   note-ons once per node, and indexes nodes and in-edges by ID (`indexForCarry`)
   so adoption matches counterparts by binary search (`findNode`, `carriedNode`,
   `matchInEdge`, `matchSend`) without audio-thread allocation.
-- **Canonical plan verification (`plan_dump.h`).** `dumpPlan` serializes every
+- **Canonical plan verification.** `dumpPlan` serializes every
   compiled and prepared plan field in deterministic order while omitting
   runtime state, decomposing every plan struct by name so added fields fail to
-  compile until classified. With `EngineOptions::verifyPlans` enabled in tests,
-  each load compiles twice and fails with `engine.plan_differs` on mismatch
-  (retrying up to three times if `InstancePool::availabilityChanges` moves
-  between passes due to a concurrent plug-in restart).
+  compile until classified. The dump is test code (`tests/plan_dump.h`): while a
+  `PlanVerifier` lives, each load compiles twice and fails on a mismatch.
 
 The swap exchanges `std::atomic<const RenderPlan*>` from the model thread. The
 RT thread adopts the new pointer at the next cycle start and acknowledges
