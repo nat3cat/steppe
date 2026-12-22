@@ -610,8 +610,10 @@ TEST_CASE_FIXTURE(BridgedRig,
 TEST_CASE("a failed fx names the crash report its bridge's death left") {
     host::setBridgeExecutable(BRIDGE_PATH);
     Root root;
-    // The test process keeps a run of its own from here on, as a program does.
-    const auto diagnosticsDir = root.path / "diagnostics";
+    // The test process keeps a run of its own from here on, as a program does. Its file is open
+    // until the process ends, so its folder stays until then too: Windows deletes no open file.
+    static const engine_fixture::ProcessTempDir kept("supple-engine-app-run-");
+    const auto diagnosticsDir = kept.path / "diagnostics";
     REQUIRE(diagnostics::runFrontend(0, nullptr, diagnostics::Role::Fixture,
                                      [](int, char**) { return 0; }, {diagnosticsDir}) == 0);
     EngineRegistry registry;

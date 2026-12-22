@@ -59,7 +59,14 @@ struct ProcessTempDir {
         std::filesystem::remove_all(path);
         if (create) std::filesystem::create_directories(path);
     }
-    ~ProcessTempDir() { std::filesystem::remove_all(path); }
+    // A file somebody still has open keeps the folder on Windows. An exception from here would end
+    // the process without saying so.
+    ~ProcessTempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+        if (ec && doctest::is_running_in_test)
+            FAIL_CHECK("cannot remove " << path.string() << ": " << ec.message());
+    }
     ProcessTempDir(const ProcessTempDir&) = delete;
     ProcessTempDir& operator=(const ProcessTempDir&) = delete;
 };
