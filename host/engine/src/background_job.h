@@ -5,7 +5,6 @@
 #pragma once
 
 #include <memory>
-#include <optional>
 #include <type_traits>
 #include <utility>
 
@@ -64,9 +63,8 @@ std::string startJob(cmd::Context& ctx, Work work, Publish publish, Error stale)
     struct Task {
         Work work;
         Publish publish;
-        std::optional<Made> made;
     };
-    auto task = std::make_shared<Task>(Task{std::move(work), std::move(publish), {}});
+    auto task = std::make_shared<Task>(Task{std::move(work), std::move(publish)});
     app.startJob([&app, &jobs, &dispatcher, id, task, stale = std::move(stale),
                   target = renderTarget(app)](StopToken stop) {
         auto made = task->work(JobRun(jobs, id, stop));
@@ -74,13 +72,15 @@ std::string startJob(cmd::Context& ctx, Work work, Publish publish, Error stale)
             if (!jobs.cancelled(id)) (void)jobs.fail(id, std::move(made).error());
             return;
         }
-        task->made = std::move(*made);
+        // Only the posted work holds what was made: whatever comes of it, its files are gone when
+        // that has run, not when this thread ends.
         dispatcher.post(
             "job.publish",
-            [&app, &jobs, id, task, stale, target]() -> Status {
+            [&app, &jobs, id, task, stale, target,
+             result = std::make_shared<Made>(std::move(*made))]() -> Status {
                 if (jobs.cancelled(id)) return {};
                 if (!checkRenderTarget(app, target)) return jobs.fail(id, stale);
-                auto done = task->publish(std::move(*task->made));
+                auto done = task->publish(std::move(*result));
                 if (!done) return jobs.fail(id, std::move(done).error());
                 return jobs.complete(id, std::move(*done));
             },

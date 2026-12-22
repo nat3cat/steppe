@@ -46,10 +46,10 @@ Error stripError(std::string message, std::string path, std::string hint) {
 // One run of track.set: `was` is the track before it.
 class TrackSetter {
   public:
-    TrackSetter(const TrackSetArgs& args, Context& ctx, Id track)
+    TrackSetter(const TrackSetArgs& args, Context& context, Id track)
         : a(args),
-          ctx(ctx),
-          app(engine::app(ctx)),
+          ctx(context),
+          app(engine::app(context)),
           s(app.view()),
           id(track),
           was(*s.tracks.find(track)),

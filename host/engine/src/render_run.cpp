@@ -79,8 +79,8 @@ Result<double> gainFor(const audio::AudioData& data, const rs::Normalize& normal
 // One plan's tasks.
 class PlanRunner {
   public:
-    PlanRunner(RenderRun& run, const RenderPlan& plan)
-        : run(run), p(plan), e(plan.settings), skipped(plan.skipped) {
+    PlanRunner(RenderRun& owner, const RenderPlan& plan)
+        : run(owner), p(plan), e(plan.settings), skipped(plan.skipped) {
         const auto mode = e.normalize->mode;
         if (mode == rs::NormalizeMode::LufsI || mode == rs::NormalizeMode::LufsS ||
             mode == rs::NormalizeMode::LufsM)

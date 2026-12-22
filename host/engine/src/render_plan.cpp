@@ -176,8 +176,8 @@ double beatOf(const model::Session& s, double position, model::Timebase timebase
 
 class RenderPlanner {
   public:
-    RenderPlanner(EngineApp& app, const RenderInput& input)
-        : app(app), in(input), s(input.session), e(input.settings) {}
+    RenderPlanner(EngineApp& engine, const RenderInput& input)
+        : app(engine), in(input), s(input.session), e(input.settings) {}
 
     Result<RenderPlan> run(bool dry) {
         out.operation = in.operation;

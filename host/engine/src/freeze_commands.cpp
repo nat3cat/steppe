@@ -133,7 +133,7 @@ Result<Work> render(const RenderHost& host, Work work, const JobRun& run) {
     c.freeze.latencyFrames = rendered->freezeLatency;
     c.freeze.dependencyHash = model::freezeDependencyHash(work.snapshot, c.track);
     work.shift = rendered->freezeShift;
-    return std::move(work);
+    return work;
 }
 
 Result<json::Value> publish(EngineApp& app, cmd::Dispatcher& dispatcher, Work& work,

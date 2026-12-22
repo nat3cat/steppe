@@ -96,11 +96,11 @@ void registerSet(cmd::Registry& registry, const Family& f, const schema::Schema<
     c.tags = f.tags;
     c.examples = {f.setExample};
     c.errors = f.errors;
-    auto param = schema::string().minLength(1);
-    if (!f.paramDoc.empty()) param = std::move(param).doc(f.paramDoc);
+    auto name = schema::string().minLength(1);
+    if (!f.paramDoc.empty()) name = std::move(name).doc(f.paramDoc);
     auto args = schema::object<LearnArgs>(f.prefix + "_learn_set_args");
     args.field(f.key, &LearnArgs::object, id)
-        .field("param", &LearnArgs::param, param)
+        .field("param", &LearnArgs::param, name)
         .field("midi", &LearnArgs::midi, model::midiControlSchema())
         .field("mode", &LearnArgs::mode, model::controlModeSchema())
         .field("soft_takeover", &LearnArgs::softTakeover);
