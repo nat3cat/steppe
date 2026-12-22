@@ -43,6 +43,23 @@ fs::path autosaveFolder(const fs::path& project) {
     return project.parent_path() / (project.filename().string() + "-data");
 }
 
+Result<std::uint64_t> highestAutosave(const fs::path& project) {
+    const fs::path folder = autosaveFolder(project);
+    std::uint64_t highest = 0;
+    std::error_code ec;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+        if (const auto n = autosaveIndex(it->path().filename().string()))
+            highest = std::max(highest, *n);
+    // No folder (or a file in its place) holds none.
+    if (ec && ec != std::errc::no_such_file_or_directory && ec != std::errc::not_a_directory)
+        return Error("project.autosave_folder",
+                     "could not read the autosave folder beside the file: " + ec.message(),
+                     folder.string(),
+                     "make the folder readable (or move it aside), then save again; or save "
+                     "to another file");
+    return highest;
+}
+
 bool isNewer(const fs::path& autosave, const SavedFile& than) {
     if (than.through)
         return autosaveIndex(autosave.filename().string()).value_or(0) > *than.through;

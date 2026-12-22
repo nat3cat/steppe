@@ -61,6 +61,7 @@ struct RackClip;
 class PlanMedia;
 struct Placement;
 class PluginSuspects;
+struct ProjectFile;
 class RecordingHashes;
 class ScratchSession;
 
@@ -141,8 +142,8 @@ class EngineApp : public cmd::Host,
     model::Session view() const override { return history_.view(); }
     model::EditTxn& txn() { return history_.txn(); }  // edit commands only
     const AppOptions& options() const { return options_; }
-    const std::filesystem::path& projectPath() const { return file_.path; }
-    bool projectUnsaved() const { return file_.path.empty() || file_.heads != versions().heads(); }
+    const std::filesystem::path& projectPath() const;  // empty while unsaved
+    bool projectUnsaved() const;
     // Where relative media paths resolve: the saved project's folder, or the
     // scratch folder of an unsaved one (empty without either).
     std::filesystem::path projectDir() const;
@@ -632,9 +633,10 @@ class EngineApp : public cmd::Host,
         std::shared_ptr<std::atomic<bool>> finished;
     };
     std::vector<JobThread> jobs_;
-    Result<std::vector<std::filesystem::path>> autosaveCandidates(const std::string& name) const;
     Status moveScratchMedia(const std::filesystem::path& to, const std::function<Status()>& publish,
                             std::vector<schema::Warning>* warnings);
+    void saveUsedModules(const std::filesystem::path& project,
+                         std::vector<schema::Warning>* warnings);
     std::unique_ptr<PlanMedia> planMedia_;
     AuditionPlayer audition_{env_};
     std::shared_ptr<const model::Session> loadedHead_;
@@ -673,6 +675,9 @@ class EngineApp : public cmd::Host,
     bool captureFxState(model::Id fx, Error* failure = nullptr);
     void captureFxStates(const std::vector<model::Id>& fx,
                          std::vector<schema::Warning>* failures = nullptr);
+    // Every running plug-in's (a sampler's loaded files), whether or not it said it changed: as
+    // hosts save it.
+    void captureRunningStates(std::vector<schema::Warning>* failures);
     // `touch`: it counts as the parameter edited last (lastTouched).
     Status commitOutputGesture(const OutputKey& key, const OutputGesture& gesture,
                                bool touch = true);
@@ -681,45 +686,8 @@ class EngineApp : public cmd::Host,
     bool learning_ = false;
     std::optional<TouchedParam> touched_;
     std::uint64_t touchSerial_ = 0;
-    void dropSavedRecordingJournals();
-    Status checkpointRecordingJournals();
     FxFailures reportedFailures_;
-    // The project's file and what this run knows of it. A new project starts with a new one.
-    struct ProjectFile {
-        std::filesystem::path path;        // empty while unsaved
-        model::VersionStore::Heads heads;  // the versions it holds
-        // Its autosaved_through: an autosave numbered above it is newer than the file (ADR-0078).
-        // Absent for a file without one, whose autosaves go by file time.
-        std::optional<std::uint64_t> through;
-        // The file as the project was opened, first saved or saved under a new path: a named
-        // autosave must be newer than that (recoverAutosave).
-        struct Opened {
-            std::filesystem::path path;
-            std::filesystem::file_time_type time;
-            std::optional<std::uint64_t> through;
-        };
-        std::optional<Opened> opened;
-        // A file whose branches could not be restored when it was opened: the first save over it
-        // keeps a copy (ADR-0076).
-        std::filesystem::path branchesUnread;
-        // Raw files a recovery must not lose (ADR-0078): an autosave whose branches were not
-        // restored, or one that could not be read at all. Each is a copy beside the autosaves (a
-        // name rotation leaves alone), published beside the file by the first save as
-        // <file><kind>.bak before the autosaves go, then removed.
-        struct Keep {
-            std::filesystem::path copy;
-            std::string kind;
-        };
-        std::vector<Keep> keeps;
-        // Audio/MIDI journals (ADR-0080/0082) of takes committed in this project and not yet in a
-        // saved file or autosave: not leftovers; deleted once one is.
-        std::vector<std::filesystem::path> journals;
-        // What a save as copied into another media folder before its file failed to publish: a
-        // retry finds these already there, yet they are still this project's copies (its journals
-        // among them retire once a save holds them).
-        std::vector<std::filesystem::path> unpublishedCopies;
-    };
-    ProjectFile file_;
+    std::unique_ptr<ProjectFile> file_;  // never null
     std::unique_ptr<lua::Runtime> scripts_;
     std::deque<cmd::LogRecord> records_;
     std::vector<std::pair<std::string, json::Value>> events_;
@@ -736,32 +704,6 @@ class EngineApp : public cmd::Host,
     // Where recovery may read and repair recordings: an unsaved project's
     // session folder; empty for a saved project (its file names its media).
     std::filesystem::path recoveryRoot() const;
-    // An autosave that a recovery could not fully restore, as it is on disk.
-    struct RawAutosave {
-        std::string name, bytes;
-        std::string kind;  // ".pre-branches", ".unreadable-autosave"
-    };
-    // Copies each into `folder` out of the autosave rotation, all or none
-    // (recover.keep at `path`), before a recovery replaces anything.
-    Result<std::vector<ProjectFile::Keep>> keepForFirstSave(const std::filesystem::path& folder,
-                                                            const std::vector<RawAutosave>& raw,
-                                                            const std::string& path);
-    Status publishRecoveryKeeps(const std::filesystem::path& file,
-                                std::vector<schema::Warning>* warnings);
-    Status keepUnreadBranches(const std::filesystem::path& file,
-                              std::vector<schema::Warning>* warnings);
-    // What a recovery found in `files`, newest first. Without a store none of them opens, and
-    // `failure` says why the last did not.
-    struct RecoveredAutosave {
-        std::optional<model::VersionStore> store;
-        std::string name;
-        std::vector<RawAutosave> keep;
-        std::optional<Error> failure;
-    };
-    RecoveredAutosave readForRecovery(const std::filesystem::path& folder,
-                                      const std::vector<std::filesystem::path>& files,
-                                      const std::string& path,
-                                      std::vector<RecordingWarning>& warnings);
     std::unique_ptr<PluginSuspects> suspects_;
     std::unique_ptr<ScratchSession> scratchSession_;
     std::unique_ptr<RecordingHashes> hashes_;

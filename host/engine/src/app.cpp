@@ -10,6 +10,7 @@
 #include "app/midi_learn.h"
 #include "app/plan_media.h"
 #include "app/plugin_suspects.h"
+#include "app/project_file.h"
 #include "app/recording_hashes.h"
 #include "app/scratch_session.h"
 #include "app_internal.h"
@@ -42,6 +43,7 @@ EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
     suspects_ = std::make_unique<PluginSuspects>(
         plugins_, [this](const host::PluginInfo& info) { return pool_ && pool_->isStock(info); },
         diagnosticsDir(), options_.warnSuspectsOnStderr);
+    file_ = std::make_unique<ProjectFile>();
     scratchSession_ = std::make_unique<ScratchSession>(options_.scratchDir, options_.workdir);
     hashes_ = std::make_unique<RecordingHashes>(
         env_, history_,

@@ -8,6 +8,7 @@ supple_add_library(engine
     src/app.cpp
     src/app/audition_player.cpp
     src/app/automation_writer.cpp
+    src/app/autosave_recovery.cpp
     src/app/autosaves.cpp
     src/app/edit_history.cpp
     src/app/engine_host.cpp
@@ -19,6 +20,7 @@ supple_add_library(engine
     src/app/plan_media.cpp
     src/app/plugin_library.cpp
     src/app/plugin_suspects.cpp
+    src/app/project_file.cpp
     src/app/record_targets.cpp
     src/app/recording_check.cpp
     src/app/recording_hashes.cpp

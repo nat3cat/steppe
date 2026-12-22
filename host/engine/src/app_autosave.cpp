@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// EngineApp's autosaves and recording journals.
+// EngineApp's autosaves, and running plug-ins' states.
 #include <algorithm>
 #include <string_view>
 #include "app/autosaves.h"
+#include "app/project_file.h"
 #include "app/scratch_session.h"
 #include "app_internal.h"
 #include "recording_files.h"
@@ -20,13 +21,13 @@ namespace fs = std::filesystem;
 using model::Id;
 
 fs::path EngineApp::autosaveDir() const {
-    return file_.path.empty() ? scratchSession_->folder() : autosaveFolder(file_.path);
+    return file_->path.empty() ? scratchSession_->folder() : autosaveFolder(file_->path);
 }
 
 fs::path EngineApp::newerAutosave(const fs::path& project) const {
     if (project.empty()) return {};
     const auto newer =
-        autosavesAfter(project, project == file_.path ? file_.through : std::nullopt);
+        autosavesAfter(project, project == file_->path ? file_->through : std::nullopt);
     return newer.empty() ? fs::path() : newer.front();
 }
 
@@ -88,6 +89,12 @@ void EngineApp::captureFxStates(const std::vector<model::Id>& fx,
     }
 }
 
+void EngineApp::captureRunningStates(std::vector<schema::Warning>* failures) {
+    std::vector<model::Id> running;
+    for (const auto& e : head().fx) running.push_back(e.id);
+    captureFxStates(running, failures);
+}
+
 void EngineApp::autosave() {
     const Status written = writeAutosave();
     written_.ms = serviceClockMs();  // after a failure too: the next try waits an interval
@@ -99,68 +106,28 @@ void EngineApp::autosave() {
 }
 
 Status EngineApp::writeAutosave() {
-    if (file_.path.empty()) scratchSession_->hold();
+    if (file_->path.empty()) scratchSession_->hold();
     const fs::path dir = autosaveDir();
     std::vector<fs::path> kept = autosavesIn(dir);
     // Numbered above every autosave here and every one the project file holds, even when those
     // are gone: a number says which is newer.
     const std::uint64_t last =
         std::max(kept.empty() ? 0 : autosaveIndex(kept.front().filename().string()).value_or(0),
-                 file_.path.empty() ? 0 : file_.through.value_or(0));
+                 file_->path.empty() ? 0 : file_->through.value_or(0));
     if (last >= model::kAutosaveNumberMax)
         return Error("autosave.index", "autosave numbering is exhausted", dir.string(),
                      "move the highest numbered autosave to a backup name, or save the project "
                      "under a new name to number afresh");
-    SUPPLE_TRY(checkpointRecordingJournals());
+    SUPPLE_TRY(file_->checkpointJournals());
     const fs::path file = dir / ("autosave-" + std::to_string(last + 1) + ".json");
     SUPPLE_TRY(writeFileAtomic(file, model::serializeProjectFile(versions())));
-    dropSavedRecordingJournals();
+    file_->dropSavedJournals();
     kept.insert(kept.begin(), file);
     for (; kept.size() > kAutosaveKeep; kept.pop_back()) {
         std::error_code ignored;
         fs::remove(kept.back(), ignored);
     }
     return okStatus();
-}
-
-namespace {
-fs::path audioJournalWave(const fs::path& journal) {
-    auto stem = journal.filename().string();
-    stem.resize(stem.size() - std::string_view(".audio.jsonl").size());
-    return journal.parent_path() / (stem + ".wav");
-}
-}  // namespace
-Status EngineApp::checkpointRecordingJournals() {
-    for (const auto& journal : file_.journals) {
-        if (!detail::isAudioJournal(journal)) continue;
-        const auto wav = audioJournalWave(journal);
-        // A prior writer sync may have failed; never retire its recovery
-        // metadata on the strength of a durable project but volatile audio.
-        SUPPLE_TRY(syncFile(wav));
-        SUPPLE_TRY(syncParentDirectories(wav));
-    }
-    return okStatus();
-}
-void EngineApp::dropSavedRecordingJournals() {
-    std::vector<fs::path> kept;
-    for (const fs::path& journal : file_.journals) {
-        if (detail::isAudioJournal(journal)) {
-            const auto wav = audioJournalWave(journal);
-            auto side = detail::readSidecar(wav, wav.parent_path());
-            // Metadata failure leaves the journal, including across retry.
-            if (!side || !side->frames) {
-                const auto inspected = audio::inspectWavStream(wav);
-                if (!inspected || inspected->fileFrames != 0) {
-                    kept.push_back(journal);
-                    continue;
-                }
-            }
-        }
-        std::error_code ec;
-        fs::remove(journal, ec);
-        if (ec) kept.push_back(journal);
-    }
-    file_.journals = std::move(kept);
 }
 
 }  // namespace supple::engine

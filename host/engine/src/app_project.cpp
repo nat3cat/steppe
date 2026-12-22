@@ -13,6 +13,7 @@
 #include "app/midi_learn.h"
 #include "app/param_links.h"
 #include "app/plugin_suspects.h"
+#include "app/project_file.h"
 #include "app/scratch_session.h"
 #include "app_internal.h"
 #include "media_files.h"
@@ -63,7 +64,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     captures_.clear();  // the GUI asked first about an uncommitted one
     transport_.projectReplaced();
     const bool first = history_.empty();
-    if (!first && file_.path.empty()) clearScratch();
+    if (!first && file_->path.empty()) clearScratch();
     loadedHead_.reset();
     media_ = MediaCache{};
     plugins_.dropProbes();
@@ -103,13 +104,11 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     history_.replace(std::move(store));
     // A saved project's journals stay on disk, offered on its next open; an unsaved one's went with
     // its folder above (ADR-0078, ADR-0080).
-    file_ = ProjectFile{.path = std::move(path), .heads = versions().heads()};
-    if (std::error_code ec; !file_.path.empty())
-        if (const auto time = fs::last_write_time(file_.path, ec); !ec)
-            file_.opened = {file_.path, time, std::nullopt};
-    written_ = {file_.heads, serviceClockMs()};
+    *file_ = ProjectFile{.path = std::move(path), .heads = versions().heads()};
+    file_->noteOpened();
+    written_ = {file_->heads, serviceClockMs()};
     const Status prepared = prepare ? prepare() : Status{};
-    if (file_.path.empty()) scratchSession_->hold();  // an unsaved project's folder is this run's
+    if (file_->path.empty()) scratchSession_->hold();  // an unsaved project's folder is this run's
     const Status playing = host_.resume();
     if (first)
         headChanged();  // no one follows the events yet
@@ -122,6 +121,12 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
         if (warnings) warnings->push_back({playing.error().code, message, playing.error().path});
     }
     return prepared;
+}
+
+const fs::path& EngineApp::projectPath() const { return file_->path; }
+
+bool EngineApp::projectUnsaved() const {
+    return file_->path.empty() || file_->heads != versions().heads();
 }
 
 Status EngineApp::newProject(model::Project project) {
@@ -140,184 +145,89 @@ fs::path EngineApp::resolve(const fs::path& path) const {
     return path.is_relative() ? options_.workdir / path : path;
 }
 
-namespace {
-// Whether two spellings name one file, as the file system says: through
-// `.`, links or a case-insensitive file system. Spelling alone decides
-// nothing: a/link/../b is not a/b when link points into another folder.
-// A path where no file is names the same file as no other path:
-// equivalent() is then false, or reports an error, which is taken as no.
-bool sameFile(const fs::path& a, const fs::path& b) {
-    std::error_code ec;
-    return fs::equivalent(a, b, ec) && !ec;
-}
-
-bool holds(const std::vector<fs::path>& files, const fs::path& file) {
-    return std::any_of(files.begin(), files.end(),
-                       [&](const fs::path& f) { return sameFile(f, file); });
-}
-}  // namespace
-
-// The file at `path` may be the only copy of branches that could not be restored from it when it
-// was opened: a copy goes beside it before the project, with main alone, is written over it.
-Status EngineApp::keepUnreadBranches(const fs::path& path, std::vector<schema::Warning>* warnings) {
-    std::error_code ec;
-    if (file_.branchesUnread.empty() || !fs::exists(path, ec) ||
-        !fs::equivalent(path, file_.branchesUnread, ec))
-        return okStatus();
-    auto bytes = readFile(path, std::size_t(1) << 30);
-    auto copy = bytes ? writeCopy(path.parent_path(), path.filename().string() + ".pre-branches",
-                                  ".bak", *bytes)
-                      : Result<fs::path>(bytes.error());
-    if (!copy)
-        return Error("project.history_backup",
-                     "could not keep a copy of the file before saving over its unreadable "
-                     "branches: " +
-                         copy.error().message,
-                     path.string(), "make the project folder writable, or save to another file");
-    if (warnings)
-        warnings->push_back(
-            {"project.history_backup",
-             "kept the file with its unreadable branches as " + copy->filename().string(),
-             copy->string()});
-    file_.branchesUnread.clear();
-    return okStatus();
-}
-
 Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warnings,
                        bool history) {
     const fs::path path = resolve(where);
     if (!history_.open()) learn_->commit(true);  // a control just moved: its values in the file
-    // What running plug-ins hold now (a sampler's loaded files), as hosts
-    // save it, whether or not they said it changed.
-    std::vector<model::Id> running;
-    for (const auto& e : head().fx) running.push_back(e.id);
-    captureFxStates(running, warnings);
+    captureRunningStates(warnings);
     SUPPLE_TRY(model::checkInvariants(head()));
-    SUPPLE_TRY(checkpointRecordingJournals());
-    const bool relocated = !file_.path.empty() || !scratchSession_->folder().empty();
-    const bool fromScratch = file_.path.empty() && !scratchSession_->folder().empty();
-    if (fromScratch && engine() && engine()->recording())
+    SUPPLE_TRY(file_->checkpointJournals());
+    // The file holds the work of every autosave already beside it, and of those this project
+    // numbered before them.
+    auto beside = highestAutosave(path);
+    if (!beside) return std::move(beside).error();
+    const std::uint64_t through =
+        std::max(*beside, path == file_->path ? file_->through.value_or(0) : 0);
+
+    const fs::path media = path.parent_path() / head().project->mediaDir, oldMedia = mediaDir();
+    const bool fromScratch = file_->path.empty() && !scratchSession_->folder().empty();
+    // Whether the media have another folder afterwards. (Those of an unsaved project without a
+    // folder stay in the work directory, named absolutely.)
+    const bool relocated =
+        (fromScratch || !file_->path.empty()) && media != oldMedia && !sameFile(media, oldMedia);
+    // A recording writes into the project's media folder until it stops. Its file would move with a
+    // first save, and be copied half written by a save into another folder.
+    if (engine() && engine()->recording() && (fromScratch || relocated))
         return Error("project.recording", "a recording is running", {},
-                     "stop it before the project's first save (its files move then)");
-    // The file holds the work of every autosave already beside it (and of
-    // those this project numbered before them): one numbered above that is
-    // newer than it (ADR-0078). File times decide nothing here.
-    std::uint64_t through = 0;
-    {
-        std::error_code ec;
-        const fs::path data = autosaveFolder(path);
-        for (fs::directory_iterator it(data, ec), end; !ec && it != end; it.increment(ec))
-            if (const auto n = autosaveIndex(it->path().filename().string()))
-                through = std::max(through, *n);
-        // A folder it cannot read may hold autosaves above what it read: a
-        // count short of them would offer them over this file once the folder
-        // reads again. No folder (or a file in its place) holds none.
-        if (ec && ec != std::errc::no_such_file_or_directory && ec != std::errc::not_a_directory)
-            return Error("project.autosave_folder",
-                         "could not read the autosave folder beside the file: " + ec.message(),
-                         data.string(),
-                         "make the folder readable (or move it aside), then save again; or save "
-                         "to another file");
-        if (path == file_.path && file_.through) through = std::max(through, *file_.through);
-    }
+                     fromScratch
+                         ? "stop it before the project's first save (its files move then)"
+                         : "stop it before saving as into another folder (its files are copied "
+                           "then), or save in place");
     auto publish = [&]() -> Status {
-        SUPPLE_TRY(keepUnreadBranches(path, warnings));
-        SUPPLE_TRY(publishRecoveryKeeps(path, warnings));
+        SUPPLE_TRY(file_->keepUnreadBranches(path, warnings));
+        SUPPLE_TRY(file_->publishKeeps(path, warnings));
         // A job only renames its file into the media folder: the name reaches
         // the disk here, before the project that uses it.
-        const fs::path media = path.parent_path() / head().project->mediaDir;
         std::error_code ec;
         if (fs::is_directory(media, ec)) SUPPLE_TRY(syncParentDirectories(media / "any"));
-        auto written =
-            writeFileAtomic(path, model::serializeProjectFile(versions(), history, through));
-        if (!written && written.error().code != "file.sync_published") return written;
-        auto confirmed = written ? syncFile(path) : written;
-        if (confirmed) confirmed = syncParentDirectories(path);
-        if (!confirmed)
-            return Status{
-                Error("project.sync", confirmed.error().message, path.string(),
-                      "the project may already exist; originals and copied media are kept; "
-                      "check storage before retrying the save")};
-        return okStatus();
+        return publishProject(path, model::serializeProjectFile(versions(), history, through));
     };
-    const fs::path media = path.parent_path() / head().project->mediaDir;
-    const fs::path oldMedia = mediaDir();
-    std::error_code sameError;
-    const bool sameMedia =
-        media == oldMedia || (fs::exists(media, sameError) && fs::exists(oldMedia, sameError) &&
-                              fs::equivalent(media, oldMedia, sameError));
-    // A recording writes into the project's media folder until it stops: a
-    // save as into another folder would copy its first part while the rest
-    // goes on into the old one. As a first save, it waits for the stop.
-    if (!fromScratch && !file_.path.empty() && !sameMedia && engine() && engine()->recording())
-        return Error("project.recording", "a recording is running", {},
-                     "stop it before saving as into another folder (its files are copied then), "
-                     "or save in place");
-    std::vector<fs::path> createdMedia;  // what this save created in the new media folder
+    std::vector<fs::path> copied;  // what this save put in the new media folder
     if (fromScratch) {
         SUPPLE_TRY(moveScratchMedia(media, publish, warnings));
     } else {
-        // Saved as into another folder: that folder gets its own copy of the
-        // media (the old project keeps its files).
-        if (!file_.path.empty()) {
-            Status copied = detail::copyFolder(mediaDir(), media, &createdMedia);
-            // Until a file holds them, a failure keeps them ours: a retry
-            // would take them for files that were there before it.
-            for (const fs::path& file : createdMedia)
-                if (!holds(file_.unpublishedCopies, file)) file_.unpublishedCopies.push_back(file);
-            SUPPLE_TRY(std::move(copied));
-        }
+        if (!file_->path.empty()) SUPPLE_TRY(file_->copyMedia(oldMedia, media));
         SUPPLE_TRY(publish());
-        createdMedia = std::move(file_.unpublishedCopies);
-        file_.unpublishedCopies.clear();
+        copied = std::exchange(file_->unpublishedCopies, {});
     }
-    // The user's modules it plays go with it, as its media do (ADR-0062):
-    // those of every version the store keeps, not only the current head's,
-    // since the file keeps branches and may keep undo (ADR-0076). A version
-    // the save squashes away costs at most an unused copy.
-    if (const fs::path dir = projectModuleDir(path); !dir.empty()) {
-        std::set<std::string> seen;
-        std::vector<std::string> types;
-        versions().forEachVersion([&](const model::Version& v) {
-            for (const auto& e : v.session->modules)
-                if (seen.insert(e.value->type).second) types.push_back(e.value->type);
+    saveUsedModules(path, warnings);
+
+    file_->path = path;
+    file_->through = through;
+    // The file as it is now is what an autosave offered from now on is offered against. A later
+    // save to the same path keeps that (autosaveCandidates).
+    if (!file_->opened || file_->opened->path != path) file_->noteOpened();
+    if (relocated)
+        file_->moveJournals(oldMedia, media, [&](const fs::path& moved) {
+            return fromScratch || holds(copied, moved);
         });
-        if (Status copied = detail::saveProjectModules(*modules_, types, dir); !copied && warnings)
-            warnings->push_back(
-                {"project.modules",
-                 "the project's module copies were not written: " + copied.error().message,
-                 dir.string()});
+    file_->dropSavedJournals();
+    if (fromScratch) {
+        scratchSession_->release();   // its media moved; its autosaves are older than the file
+        if (engine()) headChanged();  // plays the media from where they are now
     }
-    file_.path = path;
-    // A first save or a save as gives the project a file: an autosave
-    // offered from now on is offered against the file as it is now, and a
-    // later save to the same path keeps that (recoverAutosave).
-    file_.through = through;
-    if (std::error_code ec; !file_.opened || file_.opened->path != path)
-        if (const auto time = fs::last_write_time(path, ec); !ec)
-            file_.opened = {path, time, through};
-    // The journals of the takes this file holds are retired where the save
-    // put them: moved with a first save, copied by a save as into another
-    // folder (whose old copy stays the old project's, as its WAVs do). A
-    // file the copy found already there is not this save's: it stays.
-    std::vector<fs::path> retire;
-    for (const fs::path& journal : file_.journals) {
-        const fs::path rel = journal.lexically_relative(oldMedia);
-        if (!relocated || sameMedia || rel.empty() || *rel.begin() == "..") {
-            retire.push_back(journal);
-            continue;
-        }
-        const fs::path moved = media / rel;
-        if (fromScratch || holds(createdMedia, moved)) retire.push_back(moved);
-    }
-    file_.journals = std::move(retire);
-    dropSavedRecordingJournals();
-    if (fromScratch)
-        scratchSession_->release();  // its media moved; its autosaves are older than the file
-    if (fromScratch && engine()) headChanged();  // plays the media from where they are now
-    file_.heads = versions().heads();
-    written_ = {file_.heads, serviceClockMs()};
+    file_->heads = versions().heads();
+    written_ = {file_->heads, serviceClockMs()};
     return okStatus();
+}
+
+// The user's modules the project plays go with it, as its media do (ADR-0062): those of every
+// version, since the file keeps branches and may keep undo (ADR-0076). A version the save squashes
+// away costs at most an unused copy.
+void EngineApp::saveUsedModules(const fs::path& project, std::vector<schema::Warning>* warnings) {
+    const fs::path dir = projectModuleDir(project);
+    if (dir.empty()) return;
+    std::set<std::string> seen;
+    std::vector<std::string> types;
+    versions().forEachVersion([&](const model::Version& v) {
+        for (const auto& e : v.session->modules)
+            if (seen.insert(e.value->type).second) types.push_back(e.value->type);
+    });
+    if (Status copied = detail::saveProjectModules(*modules_, types, dir); !copied && warnings)
+        warnings->push_back(
+            {"project.modules",
+             "the project's module copies were not written: " + copied.error().message,
+             dir.string()});
 }
 
 // --- crash safe-load (topic 7d) ---------------------------------------------------------
@@ -390,16 +300,14 @@ Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warn
     const bool dropped = opened->branchesDropped.has_value();
     const auto through = opened->autosavedThrough;
     SUPPLE_TRY(replaceProject(std::move(opened->store), path, {}, warnings));
-    file_.through = through;
-    if (file_.opened) file_.opened->through = through;
-    if (dropped) file_.branchesUnread = path;
+    file_->through = through;
+    if (file_->opened) file_->opened->through = through;
+    if (dropped) file_->branchesUnread = path;
     return okStatus();
 }
 
 Status EngineApp::writeTemplate(const fs::path& folder, std::vector<schema::Warning>* warnings) {
-    std::vector<model::Id> running;
-    for (const auto& e : head().fx) running.push_back(e.id);
-    captureFxStates(running, warnings);
+    captureRunningStates(warnings);
     SUPPLE_TRY(model::checkInvariants(head()));
     const model::Session& s = head();
     model::EditTxn txn(s, s.version);

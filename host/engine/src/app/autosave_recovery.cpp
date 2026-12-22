@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "app/autosave_recovery.h"
+#include <span>
+#include <utility>
+#include "app/autosaves.h"
+#include "app/plugin_suspects.h"
+
+namespace supple::engine {
+namespace fs = std::filesystem;
+
+Error noAutosave() {
+    return Error("recover.no_autosave", "there is no autosave newer than the saved file",
+                 "/autosave", "open the project as saved; nothing was lost");
+}
+
+Result<std::vector<fs::path>> autosaveCandidates(const ProjectFile& project,
+                                                 const std::string& name) {
+    if (project.path.empty()) return noAutosave();
+    if (name.empty()) return autosavesAfter(project.path, project.through);
+    // A named one is the one that was offered: it must be newer than the file as this project was
+    // opened, so a save since (the question before opening it offers Save) does not make it
+    // unopenable, and a name offered for another project opens nothing older in this one.
+    std::error_code ec;
+    const fs::path file = autosaveFolder(project.path) / name;
+    if (!autosaveIndex(name) || fs::path(name).filename() != fs::path(name) ||
+        !fs::is_regular_file(fs::symlink_status(file, ec)))
+        return Error("recover.no_autosave", name + " is not an autosave of this project",
+                     "/autosave_file",
+                     "omit autosave_file to open the newest autosave newer than the file");
+    SavedFile opened{project.through, {}};
+    if (project.opened && project.opened->path == project.path)
+        opened = {project.opened->through, project.opened->time};
+    else if (!opened.through)
+        opened.time = fs::last_write_time(project.path, ec);
+    if (ec || !isNewer(file, opened))
+        return Error(
+            "recover.no_autosave",
+            name + " is not newer than " + project.path.filename().string() + " as it was opened",
+            "/autosave_file",
+            "open the project as saved, or omit autosave_file to open the newest "
+            "autosave newer than the file");
+    return std::vector{file};
+}
+
+RecoveredAutosave readForRecovery(const fs::path& folder, const std::vector<fs::path>& files,
+                                  const std::string& path, PluginSuspects& crashed,
+                                  std::vector<RecordingWarning>& warnings) {
+    RecoveredAutosave out;
+    auto read = firstReadable(
+        folder, files, [&](const fs::path& file, const Error& why, const std::string* text) {
+            const std::string name = file.filename().string();
+            if (text) out.keep.push_back({name, *text, ".unreadable-autosave"});
+            out.failure = why;
+            warnings.push_back(
+                {"recover.autosave",
+                 name + " cannot be read, an older autosave was tried: " + why.message, path, "",
+                 "", name});
+        });
+    if (!read) return out;
+    out.name = read->file.filename().string();
+    const auto warn = [&](const std::vector<schema::Warning>& list) {
+        for (const auto& w : list)
+            warnings.push_back({w.code, w.message, w.path, "", "", out.name});
+    };
+    warn(read->warnings);
+    if (const auto& dropped = read->project.branchesDropped) {
+        warnings.push_back({"project.history",
+                            "opened main alone: the autosave's branches could not be restored (" +
+                                dropped->message + ")",
+                            "/branches", "", "", out.name});
+        out.keep.push_back({out.name, std::move(read->text), ".pre-branches"});
+    }
+    // A plug-in a crash report points at, before anything of it loads.
+    std::vector<schema::Warning> suspects;
+    crashed.warnOf(read->project.store, &suspects);
+    warn(suspects);
+    out.store = std::move(read->project.store);
+    return out;
+}
+
+Result<std::vector<ProjectFile::Keep>> keepForFirstSave(const fs::path& folder,
+                                                        const std::vector<RawAutosave>& raw,
+                                                        const std::string& path) {
+    std::vector<ProjectFile::Keep> kept;
+    for (const RawAutosave& autosave : raw) {
+        const auto copy =
+            writeCopy(folder, autosave.name + autosave.kind, ".keep",
+                      std::span(reinterpret_cast<const std::uint8_t*>(autosave.bytes.data()),
+                                autosave.bytes.size()));
+        if (copy) {
+            kept.push_back({*copy, autosave.kind});
+            continue;
+        }
+        std::error_code ec;
+        for (const auto& k : kept) fs::remove(k.copy, ec);
+        return Error(
+            "recover.keep",
+            "could not keep a copy of " + autosave.name +
+                ", which saving the recovered project would delete: " + copy.error().message,
+            path,
+            "make " + folder.string() + " writable (or free space) and retry; nothing was changed");
+    }
+    return kept;
+}
+}  // namespace supple::engine

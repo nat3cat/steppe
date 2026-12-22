@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+#include "supple/base/result.h"
+#include "supple/model/versions.h"
+#include "supple/schema/schema.h"
+
+namespace supple::engine {
+// The open project's file and what this run still owes it. A new project starts with a new one.
+struct ProjectFile {
+    std::filesystem::path path;        // empty while unsaved
+    model::VersionStore::Heads heads;  // the versions it holds
+    // Its autosaved_through: an autosave numbered above it is newer than the file (ADR-0078).
+    // Absent for a file without one, whose autosaves go by file time.
+    std::optional<std::uint64_t> through;
+    // The file as the project was opened, first saved or saved under a new path: a named autosave
+    // must be newer than that to be recovered.
+    struct Opened {
+        std::filesystem::path path;
+        std::filesystem::file_time_type time;
+        std::optional<std::uint64_t> through;
+    };
+    std::optional<Opened> opened;
+    // Notes the file at `path` as the one opened.
+    void noteOpened();
+
+    // A file whose branches could not be restored when it was opened: the first save over it keeps
+    // a copy (ADR-0076).
+    std::filesystem::path branchesUnread;
+    Status keepUnreadBranches(const std::filesystem::path& saving,
+                              std::vector<schema::Warning>* warnings);
+
+    // Raw files a recovery must not lose (ADR-0078): an autosave whose branches were not restored,
+    // or one that could not be read at all. Each is a copy beside the autosaves (a name rotation
+    // leaves alone), published beside the file by the first save as <file><kind>.bak before the
+    // autosaves go, then removed.
+    struct Keep {
+        std::filesystem::path copy;
+        std::string kind;  // ".pre-branches", ".unreadable-autosave"
+    };
+    std::vector<Keep> keeps;
+    Status publishKeeps(const std::filesystem::path& saving,
+                        std::vector<schema::Warning>* warnings);
+
+    // Audio/MIDI journals (ADR-0080/0082) of takes committed in this project and not yet in a saved
+    // file or autosave: not leftovers; deleted once one is.
+    std::vector<std::filesystem::path> journals;
+    // Puts the audio they describe on the disk, before a file names it.
+    Status checkpointJournals() const;
+    // A file holds their takes. A journal stays while its recording's own metadata is not whole.
+    void dropSavedJournals();
+
+    // The media folder moved with a save: a journal in `from` is now in `to` when `came` says that
+    // file is this save's, and is no longer this project's otherwise.
+    void moveJournals(const std::filesystem::path& from, const std::filesystem::path& to,
+                      const std::function<bool(const std::filesystem::path& moved)>& came);
+
+    // What a save as copied into another media folder, until its file is published: when that
+    // fails, a retry finds these already there, yet they are still this project's copies.
+    std::vector<std::filesystem::path> unpublishedCopies;
+    // Gives a save into another folder its own copy of the media; the old file keeps its own.
+    Status copyMedia(const std::filesystem::path& from, const std::filesystem::path& to);
+};
+
+// Whether two spellings name one file, as the file system says: through `.`, links or a
+// case-insensitive file system. A path where no file is names no other's.
+bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b);
+bool holds(const std::vector<std::filesystem::path>& files, const std::filesystem::path& file);
+
+// Writes a project file: whole, or as it was, and on the disk when this succeeds. "project.sync"
+// when it is written but may not survive a power loss.
+Status publishProject(const std::filesystem::path& path, const std::string& text);
+}  // namespace supple::engine

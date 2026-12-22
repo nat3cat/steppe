@@ -13,6 +13,7 @@
 #include <set>
 #include <string_view>
 #include <tuple>
+#include "app/project_file.h"
 #include "app/recording_check.h"
 #include "app/recording_hashes.h"
 #include "app/take_placement.h"
@@ -153,9 +154,9 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
         if (unplaced.contains(r.file.string()))
             continue;
         else if (r.isMidi && !r.file.empty())
-            file_.journals.push_back(r.file);
+            file_->journals.push_back(r.file);
         else if (!r.isMidi && !r.journal.empty())
-            file_.journals.push_back(r.journal);
+            file_->journals.push_back(r.journal);
     if (commands_)
         for (auto& [source, take] : unhashed) hashes_->start(source, std::move(take));
     return out;

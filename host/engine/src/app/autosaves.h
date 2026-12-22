@@ -21,6 +21,11 @@ std::vector<std::filesystem::path> autosavesIn(const std::filesystem::path& fold
 // Where the autosaves of the project file `project` are: <file>-data beside it.
 std::filesystem::path autosaveFolder(const std::filesystem::path& project);
 
+// The highest number among the autosaves of `project` on disk, 0 without any.
+// "project.autosave_folder" when the folder cannot be read: a number short of what it holds would
+// offer those over the file once the folder reads again.
+Result<std::uint64_t> highestAutosave(const std::filesystem::path& project);
+
 // A project file as an autosave is compared with it. An autosave is newer when it is numbered above
 // the file's autosaved_through; for a file without one (before 2.15), when it was written after.
 struct SavedFile {
