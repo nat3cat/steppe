@@ -249,7 +249,10 @@ add_library(gui-app STATIC
   app/render_replies.cpp
   app/render_settings.cpp
   app/render_words.cpp
+  app/routing_grid.cpp
   app/routing_matrix.cpp
+  app/routing_model.cpp
+  app/routing_ports.cpp
   app/safe_load.cpp
   app/screensets.cpp
   app/selection_edit.cpp

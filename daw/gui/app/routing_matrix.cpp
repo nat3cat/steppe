@@ -2,14 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include "routing_matrix.h"
 
-#include <SDL3/SDL_keycode.h>
-#include <nanovg.h>
-
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 
+#include "routing_grid.h"
 #include "strip_learn.h"
 #include "supple/ui/dialog.h"
 #include "supple/ui/popup.h"
@@ -33,7 +31,6 @@ class ControlRow : public ui::Node {
                onContext(e.pos);
     }
 };
-constexpr float kLabelW = 202, kHeaderH = 112;
 
 std::string fmt(double v, int decimals) {
     char buf[32];
@@ -41,442 +38,16 @@ std::string fmt(double v, int decimals) {
     return buf;
 }
 
-}  // namespace
-
-bool MatrixModel::hasStereoSignals() const {
-    return std::any_of(sources.begin(), sources.end(),
-                       [](const auto& s) { return s.width == 2; }) ||
-           std::any_of(destinations.begin(), destinations.end(),
-                       [](const auto& d) { return d.width == 2; });
-}
-
-void MatrixModel::index() {
-    sourceIndex.clear();
-    destinationIndex.clear();
-    for (std::size_t row = 0; row < sources.size(); ++row)
-        sourceIndex[{sources[row].id, sources[row].pair}] = row;
-    for (std::size_t col = 0; col < destinations.size(); ++col)
-        destinationIndex[destinations[col].id] = col;
-    cycleIndex.clear();
-    sendIndex.clear();
-    for (std::size_t i = 0; i < cyclePairs.size(); ++i) cycleIndex[cyclePairs[i]] = cyclePaths[i];
-    for (std::size_t i = 0; i < sends.size(); ++i)
-        sendIndex[{sends[i].from, sends[i].to}].push_back(i);
-}
-
-int MatrixModel::sourcePair(const Send& x) {
-    if (x.mapFrom.empty()) return 1;
-    const int first = *std::min_element(x.mapFrom.begin(), x.mapFrom.end());
-    return first <= 2 ? 1 : first % 2 == 1 ? first : first - 1;
-}
-
-std::string MatrixModel::pairText(int pair, int width) {
-    return width < 2 ? std::to_string(pair) : std::to_string(pair) + "/" + std::to_string(pair + 1);
-}
-
-std::string MatrixModel::blocked(std::size_t row, std::size_t col) const {
-    const Source& s = sources[row];
-    const Destination& d = destinations[col];
-    if (hardwareAudio) {
-        if (!((s.type == "audio_input" && d.kind == "track" && d.type == "channel") ||
-              (s.type == "master" && d.kind == "audio_output")))
-            return "assign hardware inputs to channels; only masters play to hardware outputs";
-        if (const auto rule = cellRules.find({s.id, d.id}); rule != cellRules.end())
-            return rule->second;
-        return {};
-    }
-    if (s.type == "midi_input" && d.kind != "track")
-        return "connect a hardware input through a channel";
-    // A rack's Out sends only to busses and masters (ADR-0075).
-    if (s.type == "rack_out" && (d.kind != "track" || d.type == "channel"))
-        return s.rule.empty() ? "a rack's Out sends to busses and masters" : s.rule;
-    if (s.pair != 1 && d.kind == "key")
-        return "a key takes a track's main pair; the plug-in's pins can read others";
-    if (s.type == "rack_out") {
-        // a buss or master: open unless it feeds back (below)
-    } else if (d.kind == "track") {
-        if (s.id == d.id) return "a track cannot send to itself";
-        if (!s.rule.empty()) return s.rule;
-        if (!d.rule.empty()) return d.rule;
-    } else if (d.kind == "key") {
-        if (s.id == d.track) return "a track cannot key a plug-in in its own chain";
-    } else if (!s.rule.empty()) {  // an In module: masters are terminal
-        return s.rule;
-    }
-    if (const auto found = cycleIndex.find({s.id, d.id}); found != cycleIndex.end())
-        return "it would feed back: " + found->second;
-    return {};
-}
-
-std::vector<const MatrixModel::Send*> MatrixModel::sendsAt(std::size_t row, std::size_t col) const {
-    std::vector<const Send*> out;
-    if (const auto found = sendIndex.find({sources[row].id, destinations[col].id});
-        found != sendIndex.end())
-        for (auto index : found->second)
-            if (sourcePair(sends[index]) == sources[row].pair) out.push_back(&sends[index]);
-    return out;
-}
-
-namespace {
-
-// What the grid's clicks do (RoutingMatrix carries them out).
-struct GridHooks {
-    std::function<std::optional<ui::Color>(const ui::Theme&, const std::string&)> tint;
-    std::function<void(std::size_t, std::size_t, unsigned)> cell;
-    std::function<void(std::size_t, std::size_t)> doubleCell;
-    std::function<void(std::size_t, unsigned)> row;
-    std::function<void(std::size_t, unsigned)> column;
-    std::function<void(std::size_t, ui::Point)> rowContext, columnContext;
-    std::function<void()> all;
-    std::function<void()> remove;
-    std::function<bool(std::size_t, std::size_t)> selected;
-    std::function<void(std::optional<std::pair<std::size_t, std::size_t>>)> hover;
-};
-
-class Grid : public ui::Node {
-  public:
-    Grid(const MatrixModel& m, GridHooks hooks)
-        : Node("routing.grid"), m_(m), hooks_(std::move(hooks)) {
-        interactive = true;
-        focusable = true;  // Ctrl+A, Delete
-        layout.height = ui::SizeRule::fraction();
-    }
-
-    void modelChanged() {
-        // Keep a dense matrix navigable while making small patches easy
-        // to target. Drawing, hit testing and scrolling share this pitch.
-        const float width = (bounds().w - kLabelW) /
-                            static_cast<float>(std::max<std::size_t>(1, m_.destinations.size()));
-        const float height = (bounds().h - kHeaderH) /
-                             static_cast<float>(std::max<std::size_t>(1, m_.sources.size()));
-        cellSize_ = std::clamp(std::floor(std::min(width, height)), 22.f, 36.f);
-        scrollX_ =
-            std::clamp(scrollX_, 0.0f,
-                       std::max(0.0f, static_cast<float>(m_.destinations.size()) * cellSize_ -
-                                          std::max(0.0f, bounds().w - kLabelW)));
-        scrollY_ = std::clamp(scrollY_, 0.0f,
-                              std::max(0.0f, static_cast<float>(m_.sources.size()) * cellSize_ -
-                                                 std::max(0.0f, bounds().h - kHeaderH)));
-        hovered_.reset();
-        invalidate();
-    }
-    void arrange(const ui::Canvas& canvas, const ui::Rect& bounds) override {
-        Node::arrange(canvas, bounds);
-        modelChanged();
-    }
-
-    std::optional<std::pair<std::size_t, std::size_t>> cellAt(ui::Point p) const {
-        const auto r = rowAt(p.y);
-        const auto c = columnAt(p.x);
-        if (!r || !c || p.x < bounds().x + kLabelW || p.y < bounds().y + kHeaderH)
-            return std::nullopt;
-        return std::pair{*r, *c};
-    }
-    std::optional<std::size_t> rowAt(float py) const {
-        const float y = py - (bounds().y + kHeaderH) + scrollY_;
-        if (py < bounds().y + kHeaderH || y < 0) return std::nullopt;
-        const auto row = static_cast<std::size_t>(y / cellSize_);
-        return row < m_.sources.size() ? std::optional(row) : std::nullopt;
-    }
-    std::optional<std::size_t> columnAt(float px) const {
-        const float x = px - (bounds().x + kLabelW) + scrollX_;
-        if (px < bounds().x + kLabelW || x < 0) return std::nullopt;
-        const auto col = static_cast<std::size_t>(x / cellSize_);
-        return col < m_.destinations.size() ? std::optional(col) : std::nullopt;
-    }
-
-    void paint(ui::Canvas& c) override {
-        const ui::Theme& t = c.theme();
-        const ui::Rect b = bounds();
-        c.fillRect(b, t.color("panel"));
-        const float gx = b.x + kLabelW - scrollX_, gy = b.y + kHeaderH - scrollY_;
-        const ui::Rect cells{b.x + kLabelW, b.y + kHeaderH, b.w - kLabelW, b.h - kHeaderH};
-        const auto signal = t.color(m_.midi ? "midi-send" : "accent");
-        c.fillRect(cells, t.color("ground"));
-        c.fillRect({b.x, b.y, kLabelW, kHeaderH}, t.color("deck"));
-        // The frozen corner labels the axes and doubles as the key.
-        const auto x0 = b.x + 16, y0 = b.y + 13;
-        ui::drawIcon(c, ui::Icon::Next, {x0, y0, 15, 18}, signal, 14);
-        c.text({x0 + 21, y0, 160, 18}, std::to_string(m_.destinations.size()) + " destinations",
-               ui::Font::UiBold, t.type("small"), t.color("ink"));
-        ui::drawIcon(c, ui::Icon::Down, {x0, y0 + 22, 15, 18}, signal, 14);
-        c.text({x0 + 21, y0 + 22, 160, 18}, std::to_string(m_.sources.size()) + " sources",
-               ui::Font::UiBold, t.type("small"), t.color("ink"));
-        c.fillRect({x0, y0 + 50, kLabelW - 32, 1}, t.color("rule"));
-        c.fillCircle({x0 + 7, y0 + 73}, 5, signal);
-        c.text({x0 + 21, y0 + 62, 64, 22}, m_.hardwareAudio ? "Assigned" : "Send", ui::Font::Ui,
-               t.type("caption"), t.color("ink-quiet"));
-        const bool parents = !m_.hardwareAudio && !m_.midi;
-        if (parents)
-            c.strokeRound({x0 + 81, y0 + 67, 12, 12}, 3, t.color("ink-quiet"), 1.5f);
-        else
-            c.line({x0 + 81, y0 + 79}, {x0 + 93, y0 + 67}, t.color("ink-quiet"));
-        c.text({x0 + 101, y0 + 62, 76, 22}, parents ? "Parent" : "Unavailable", ui::Font::Ui,
-               t.type("caption"), t.color("ink-quiet"));
-        auto typeColor = [&](const std::string& type, const std::string& id) {
-            if (type == "channel" || type == "master" || type == "buss")
-                if (auto colour = hooks_.tint(t, id)) return *colour;
-            // A rack's Out and Note Out rows are teal (ADR-0075, gui.md §4.6).
-            return t.color(type == "note_out" || type == "rack_out" ? "track-teal"
-                           : type == "master"                       ? "master"
-                           : type == "buss"                         ? "buss"
-                                                                    : "channel");
-        };
-        // Column headers: rotated names.
-        c.save();
-        c.clip({cells.x, b.y, cells.w, kHeaderH});
-        NVGcontext* vg = c.vg();
-        for (std::size_t col = 0; col < m_.destinations.size(); ++col) {
-            const auto& d = m_.destinations[col];
-            const float x = gx + static_cast<float>(col) * cellSize_;
-            if (x + cellSize_ < cells.x || x > cells.right()) continue;
-            if (hovered_ && hovered_->second == col)
-                c.fillRect({x, b.y, cellSize_, kHeaderH}, t.color("selection"));
-            // A master's mark is heavier (its spine, gui.md §7).
-            const float mark = d.type == "master" ? 5.0f : 3.0f;
-            // A key's mark is violet, a rack In module's teal: hues no strip
-            // type uses.
-            if (d.kind == "midi_output" || d.kind == "audio_output") {
-                c.strokeCircle({x + cellSize_ / 2, b.y + kHeaderH - 6}, 4,
-                               t.color(m_.hardwareAudio ? "signal-audio" : "midi-send"), 1.5f);
-                c.line({x + cellSize_ / 2 - 2, b.y + kHeaderH - 6},
-                       {x + cellSize_ / 2 + 2, b.y + kHeaderH - 6},
-                       t.color(m_.hardwareAudio ? "signal-audio" : "midi-send"));
-            } else
-                c.fillRect({x + 4, b.y + kHeaderH - 3 - mark, cellSize_ - 8, mark},
-                           d.kind == "key"      ? t.color("agent")
-                           : d.kind == "module" ? t.color("track-teal")
-                                                : typeColor(d.type, d.id));
-            nvgSave(vg);
-            nvgTranslate(vg, x + cellSize_ / 2, b.y + kHeaderH - 13);
-            nvgRotate(vg, -static_cast<float>(M_PI) / 2);
-            if (d.clock) {
-                c.strokeCircle({5, 0}, 4, t.color("ink"));
-                c.line({5, -3}, {5, 0}, t.color("ink"));
-                c.line({5, 0}, {8, 1}, t.color("ink"));
-            }
-            c.text({d.clock ? 14.0f : 0.0f, -8, kHeaderH - (d.clock ? 32.f : 18.f), 16},
-                   d.name.empty() ? d.id : d.name, ui::Font::UiBold, t.type("small"),
-                   d.kind == "key" ? t.color("ink-quiet") : t.color("ink"),
-                   ui::kLeft | ui::kMiddle);
-            nvgRestore(vg);
-        }
-        c.restore();
-        // Row labels: indented by depth, type colour bar.
-        c.save();
-        c.clip({b.x, cells.y, kLabelW, cells.h});
-        for (std::size_t row = 0; row < m_.sources.size(); ++row) {
-            const auto& s = m_.sources[row];
-            const float y = gy + static_cast<float>(row) * cellSize_;
-            if (y + cellSize_ < cells.y || y > cells.bottom()) continue;
-            if (hovered_ && hovered_->first == row)
-                c.fillRect({b.x, y, kLabelW, cellSize_}, t.color("selection"));
-            else if (row % 2 == 1)
-                c.fillRect({b.x, y, kLabelW, cellSize_}, t.color("deck"));
-            const float indent = 18 + static_cast<float>(s.depth) * 12;
-            if (s.pair != 1) {  // an auxiliary pair, under its strip: quieter, no bar
-                c.text({b.x + indent, y, kLabelW - indent - 6, cellSize_}, s.name, ui::Font::Ui,
-                       t.type("caption"), t.color("ink-quiet"));
-                continue;
-            }
-            const float mark = s.type == "master" ? 5.0f : 3.0f;
-            if (s.type == "midi_input" || s.type == "audio_input") {
-                c.strokeCircle({b.x + indent - 3, y + cellSize_ / 2}, 3.5f,
-                               t.color(m_.hardwareAudio ? "signal-audio" : "midi-send"), 1.5f);
-                c.line({b.x + indent - 5, y + cellSize_ / 2}, {b.x + indent - 1, y + cellSize_ / 2},
-                       t.color(m_.hardwareAudio ? "signal-audio" : "midi-send"));
-            } else
-                c.fillRound({b.x + indent - 6 - mark, y + 5, mark, cellSize_ - 10}, 1,
-                            typeColor(s.type, s.id));
-            c.text({b.x + indent + ((s.type == "midi_input" || s.type == "audio_input") ? 4 : 0), y,
-                    kLabelW - indent - 10, cellSize_},
-                   s.name.empty() ? s.id : s.name, ui::Font::UiBold, t.type("small"),
-                   t.color("ink"));
-        }
-        c.restore();
-        // Cells.
-        c.save();
-        c.clip(cells);
-        // Quiet registration dots outside the active patch bay.
-        for (float y = gy + cellSize_ / 2 + std::floor(scrollY_ / cellSize_) * cellSize_;
-             y < cells.bottom(); y += cellSize_) {
-            if (y < cells.y) continue;
-            const bool hasRow = y < gy + cellSize_ * static_cast<float>(m_.sources.size());
-            const float startX =
-                gx + cellSize_ / 2 +
-                cellSize_ * static_cast<float>(hasRow ? m_.destinations.size() : 0);
-            for (float x = std::max(
-                     startX, gx + cellSize_ / 2 + std::floor(scrollX_ / cellSize_) * cellSize_);
-                 x < cells.right(); x += cellSize_)
-                c.fillCircle({x, y}, 1, t.color("grid"));
-        }
-        for (std::size_t row = 0; row < m_.sources.size(); ++row) {
-            const float y = gy + static_cast<float>(row) * cellSize_;
-            if (y + cellSize_ < cells.y || y > cells.bottom()) continue;
-            for (std::size_t col = 0; col < m_.destinations.size(); ++col) {
-                const float x = gx + static_cast<float>(col) * cellSize_;
-                if (x + cellSize_ < cells.x || x > cells.right()) continue;
-                const ui::Rect r{x + 1, y + 1, cellSize_ - 2, cellSize_ - 2};
-                const auto sends = m_.sendsAt(row, col);
-                const bool blocked = sends.empty() && !m_.blocked(row, col).empty();
-                const bool hovered = hovered_ && hovered_->first == row && hovered_->second == col;
-                const bool sel = hooks_.selected(row, col);
-                const bool crossed =
-                    hovered_ && (hovered_->first == row || hovered_->second == col);
-                const auto tile = t.color(blocked ? "lane" : "key");
-                const auto radius = t.radius("s");
-                c.fillRound(r, radius,
-                            tile.toward(signal, sel       ? 0.24f
-                                                : hovered ? 0.21f
-                                                : crossed ? 0.09f
-                                                          : 0.f));
-                if (blocked)
-                    c.line({r.x + 6, r.bottom() - 6}, {r.right() - 6, r.y + 6}, t.color("rule"),
-                           1.2f);
-                else if (hovered && sends.empty())
-                    ui::drawIcon(c, ui::Icon::Plus, r, signal, 14);
-                if (!sends.empty()) {
-                    const auto dot = r.inset(std::max(4.f, (r.w - 15) / 2));
-                    const auto colour = sends.front()->mute
-                                            ? t.color("ink-faint")
-                                            : t.color(m_.midi ? "midi-send" : "accent");
-                    if (m_.hardwareAudio && sends.front()->mono) {
-                        c.strokeRound(dot, 3, colour);
-                        c.text(dot, "M", ui::Font::UiBold, t.type("caption"), colour,
-                               ui::kCenter | ui::kMiddle);
-                    } else if (sends.front()->allInputs) {
-                        c.strokeRound(dot, 3, colour);
-                        c.text(dot, "*", ui::Font::UiBold, t.type("small"), colour,
-                               ui::kCenter | ui::kMiddle);
-                    } else
-                        c.fillCircle({dot.x + dot.w / 2, dot.y + dot.h / 2}, dot.w / 2, colour);
-                }
-                if (!sends.empty() && !sends.front()->warning.empty()) {
-                    c.strokeRound(r, 3, t.color("track-orange"), 2);
-                    c.text(r, "!", ui::Font::UiBold, t.type("small"), t.color("track-orange"),
-                           ui::kCenter | ui::kMiddle);
-                }
-                if (sel)
-                    c.strokeRound({r.x + 1, r.y + 1, r.w - 2, r.h - 2}, 3, t.color("focus"), 2);
-                // The implicit parent send: outlined when on, a faint corner mark when off.
-                if (!m_.midi && m_.destinations[col].kind == "track" && m_.sources[row].pair == 1 &&
-                    m_.sources[row].parent == m_.destinations[col].id) {
-                    if (m_.sources[row].parentSend)
-                        c.strokeRound(r.inset(3), 3, t.color("ink-quiet"), 1.4f);
-                    else
-                        c.fillRect({r.x + 2, r.y + 2, 4, 4}, t.color("ink-faint"));
-                }
-            }
-        }
-        c.restore();
-        c.fillRect({cells.x - 1, b.y, 1, b.h}, t.color("rule"));
-        c.fillRect({b.x, cells.y - 1, b.w, 1}, t.color("rule"));
-    }
-
-    // A cell that cannot be connected says so before the click (gui.md §2):
-    // the cells drawn struck through, with no send to select.
-    ui::Cursor cursorAt(ui::Point p) const override {
-        const auto cell = cellAt(p);
-        if (!cell || !m_.sendsAt(cell->first, cell->second).empty()) return ui::Cursor::Arrow;
-        return m_.blocked(cell->first, cell->second).empty() ? ui::Cursor::Arrow
-                                                             : ui::Cursor::NotAllowed;
-    }
-
-    bool onPointer(const ui::PointerEvent& e) override {
-        using T = ui::PointerEvent::Type;
-        if (e.type == T::Move || e.type == T::Enter) {
-            const auto cell = cellAt(e.pos);
-            if (cell != hovered_) {
-                hovered_ = cell;
-                hooks_.hover(cell);
-                invalidate();
-            }
-            return true;
-        }
-        if (e.type == T::Leave) {
-            hovered_.reset();
-            hooks_.hover(std::nullopt);
-            invalidate();
-            return true;
-        }
-        if (e.type == T::Down && e.button == 3) {
-            const auto b = bounds();
-            if (e.pos.x < b.x + kLabelW && e.pos.y >= b.y + kHeaderH) {
-                if (auto row = rowAt(e.pos.y)) hooks_.rowContext(*row, e.pos);
-            } else if (e.pos.y < b.y + kHeaderH && e.pos.x >= b.x + kLabelW) {
-                if (auto col = columnAt(e.pos.x)) hooks_.columnContext(*col, e.pos);
-            }
-            return true;
-        }
-        if (e.type == T::Down && e.button == 1) {
-            const ui::Rect b = bounds();
-            const bool inLabels = e.pos.x < b.x + kLabelW, inHeader = e.pos.y < b.y + kHeaderH;
-            if (inLabels && inHeader)
-                hooks_.all();
-            else if (inLabels) {
-                if (auto row = rowAt(e.pos.y)) hooks_.row(*row, e.mods);
-            } else if (inHeader) {
-                if (auto col = columnAt(e.pos.x)) hooks_.column(*col, e.mods);
-            } else if (auto cell = cellAt(e.pos)) {
-                if (e.clicks >= 2)
-                    hooks_.doubleCell(cell->first, cell->second);
-                else
-                    hooks_.cell(cell->first, cell->second, e.mods);
-            }
-            invalidate();
-            return true;
-        }
-        if (e.type == T::Wheel) {
-            const float maxX =
-                std::max(0.0f, static_cast<float>(m_.destinations.size()) * cellSize_ -
-                                   (bounds().w - kLabelW));
-            const float maxY = std::max(
-                0.0f, static_cast<float>(m_.sources.size()) * cellSize_ - (bounds().h - kHeaderH));
-            if (e.mods & ui::kShift)
-                scrollX_ = std::clamp(scrollX_ - (e.wheelY + e.wheelX) * cellSize_, 0.0f, maxX);
-            else {
-                scrollY_ = std::clamp(scrollY_ - e.wheelY * cellSize_ * 2, 0.0f, maxY);
-                scrollX_ = std::clamp(scrollX_ - e.wheelX * cellSize_, 0.0f, maxX);
-            }
-            invalidate();
-            return true;
-        }
-        return false;
-    }
-    bool onKey(const ui::KeyEvent& e) override {
-        if (e.key == SDLK_A && (e.mods & ui::kCtrl)) {
-            hooks_.all();
-            invalidate();
-            return true;
-        }
-        if ((e.key == SDLK_DELETE || e.key == SDLK_BACKSPACE) && !e.mods) {
-            hooks_.remove();
-            return true;
-        }
-        return false;
-    }
-    // A cell's centre in window coordinates (tests).
-    ui::Point centre(std::size_t row, std::size_t col) const {
-        const ui::Rect b = bounds();
-        return {b.x + kLabelW - scrollX_ + (static_cast<float>(col) + 0.5f) * cellSize_,
-                b.y + kHeaderH - scrollY_ + (static_cast<float>(row) + 0.5f) * cellSize_};
-    }
-
-  private:
-    const MatrixModel& m_;
-    GridHooks hooks_;
-    std::optional<std::pair<std::size_t, std::size_t>> hovered_;
-    float scrollX_ = 0, scrollY_ = 0, cellSize_ = 22;
-};
-
 std::string levelText(double db) {
     return db <= ui::kFaderSilenceDb ? std::string("-inf dB") : fmt(db, 1) + " dB";
 }
 
 }  // namespace
 
+ui::Node* RoutingMatrix::grid() const { return grid_; }
+
 ui::Point RoutingMatrix::cellCentre(std::size_t row, std::size_t column) const {
-    return grid_ ? static_cast<const Grid*>(grid_)->centre(row, column) : ui::Point{};
+    return grid_ ? grid_->centre(row, column) : ui::Point{};
 }
 
 RoutingMatrix::RoutingMatrix(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& dispatcher,
@@ -645,7 +216,7 @@ Status RoutingMatrix::reload() {
 Status RoutingMatrix::adoptModel(MatrixModel next) {
     next.index();
     model_ = std::move(next);
-    if (grid_) static_cast<Grid*>(grid_)->modelChanged();
+    if (grid_) grid_->modelChanged();
     projectGeneration_ = app_.projectGeneration();
     version_ = app_.head().version;
     midiPreferencesRevision_ = app_.midiPreferencesRevision();
@@ -743,7 +314,7 @@ void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
         }
         status_->setText(hoverText(cell->first, cell->second));
     };
-    auto& grid = panel->emplace<Grid>(model_, std::move(hooks));
+    auto& grid = panel->emplace<RoutingGrid>(model_, std::move(hooks));
     grid_ = &grid;
     details_ = &panel->emplace<ui::Node>("routing.details");
     details_->layout.dir = ui::Layout::Dir::Column;
@@ -1595,105 +1166,6 @@ void RoutingMatrix::setMode(bool midi, bool hardwareMidi, bool hardwareAudio) {
 void RoutingMatrix::setMidiMode(bool midi) { setMode(midi, false, false); }
 
 void RoutingMatrix::setHardwareMidiMode() { setMode(true, true, false); }
-
-std::vector<ui::MenuItem> RoutingMatrix::midiPortMenu(bool output, const std::string& port) {
-    const auto settings = engine::midiPortSettings(
-        output ? app_.midiOutputsPreferences() : app_.midiInputsPreferences(), port);
-    auto change = [this, output, port](const char* field, bool value) {
-        auto args = json::Value::object();
-        args["port"] = port;
-        args[field] = value;
-        (void)exec(output ? "midi.outputs.set" : "midi.inputs.set", std::move(args));
-        (void)reload();
-    };
-    std::vector<ui::MenuItem> items;
-    items.push_back({"Enabled", "", [change, settings] { change("enabled", !settings.enabled); },
-                     true, false, settings.enabled});
-    if (output) {
-        // What the port sends to a device that follows Steppe (ADR-0073);
-        // each is one midi.outputs.set.
-        items.push_back(ui::MenuItem::divider());
-        auto flag = [&](const char* label, const char* field, bool on, bool usable = true) {
-            items.push_back(
-                {label, "", [change, field, on] { change(field, !on); }, usable, false, on});
-        };
-        flag("Send clock", "clock", settings.clock);
-        flag("Send transport", "transport", settings.transport);
-        flag("Song Position Pointer", "spp", settings.spp);
-        flag("MTC", "mtc", settings.mtc);
-        flag("Clock while stopped", "clock_while_stopped", settings.clockWhileStopped,
-             settings.clock);
-        items.push_back(ui::MenuItem::divider());
-        flag("Reset notes on stop", "reset_on_stop", settings.resetOnStop);
-    }
-    items.push_back({"Timing offset…", "", [this, output, port] { portOffset(output, port); }});
-    return items;
-}
-void RoutingMatrix::portContext(bool output, const std::string& port, ui::Point at) {
-    root().openMenu("routing.port.menu", midiPortMenu(output, port), {at.x, at.y, 1, 1});
-}
-void RoutingMatrix::portOffset(bool output, const std::string& port) {
-    const auto settings = engine::midiPortSettings(
-        output ? app_.midiOutputsPreferences() : app_.midiInputsPreferences(), port);
-    auto form =
-        std::make_unique<ui::Dialog>("routing.port.offset", ui::Icon::Clock, "Timing offset", 396);
-    auto& body = form->body();
-    auto& row = body.emplace<ui::CommandRow>("routing.port.offset.row", 38);
-    auto& name = row.emplace<ui::Label>("routing.port.offset.port", port, ui::Font::UiBold);
-    name.layout.width = ui::SizeRule::fraction();
-    name.hint.name = port;
-    auto& field =
-        row.emplace<ui::TextField>("routing.port.offset.value", fmt(settings.offsetMs, 3));
-    field.layout.width = ui::SizeRule::fixed(108);
-    field.layout.height = ui::SizeRule::fixed(34);
-    row.emplace<ui::Label>("routing.port.offset.unit", "ms", ui::Font::UiBold, "small",
-                           "ink-quiet");
-    if (output) {
-        auto& lead = body.emplace<ui::Label>("routing.port.offset.lead", "", ui::Font::Ui, "small",
-                                             "ink-quiet");
-        auto preview = [this, port, &lead](const std::string& text) {
-            const auto value = json::parse(text);
-            if (!value || !value->isNumber() || !std::isfinite(value->asDouble()) ||
-                std::abs(value->asDouble()) > 1000) {
-                lead.setText("Use an offset from -1000 to 1000 ms");
-                return;
-            }
-            double milliseconds = 0;
-            if (auto* engine = app_.engine()) {
-                auto ports = app_.midiPortsState(true);
-                for (const auto& entry : ports.asArray())
-                    if (entry.find("name")->asString() == port) {
-                        const auto index = entry.find("index")->asInt();
-                        milliseconds =
-                            engine->midiLeadForOffset(
-                                index < 0 ? std::size_t(-1) : static_cast<std::size_t>(index),
-                                value->asDouble()) *
-                            1000. / engine->config().sampleRate;
-                        break;
-                    }
-            }
-            lead.setText("adds " + fmt(milliseconds, 1) + " ms latency to all audio");
-        };
-        field.onChange = preview;
-        preview(field.text());
-    }
-    auto apply = [this, output, port](const std::string& value) {
-        auto number = json::parse(value);
-        if (!number || !number->isNumber()) return;
-        auto args = json::Value::object({{"port", port}, {"offset_ms", *number}});
-        if (exec(output ? "midi.outputs.set" : "midi.inputs.set", std::move(args))) {
-            root().closePopup();
-            (void)reload();
-        }
-    };
-    field.onSubmit = apply;
-    form->confirm(
-        "routing.port.offset", [this] { root().closePopup(); }, "routing.port.offset.apply",
-        "Apply", [apply, &field] { apply(field.text()); });
-    root().openPopup(std::move(form), {0, 0, 1, 1}, ui::Placement::Center);
-    root().focus(&field);
-    field.selectAll();
-}
 
 void RoutingMatrix::midiChannelMenu(bool from) {
     const auto* shown = sendById(selectedSend().value_or(""));
