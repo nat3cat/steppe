@@ -7,7 +7,7 @@
 #include <set>
 
 #include "background_job.h"
-#include "command_validation.h"
+#include "command_helpers.h"
 #include "new_media.h"
 #include "owner_args.h"
 #include "supple/model/item_edits.h"
@@ -15,8 +15,6 @@
 
 namespace supple::engine {
 namespace {
-using model::Id;
-
 struct Args {
     std::vector<Id> items;
 };
@@ -136,11 +134,9 @@ Result<std::pair<model::Session, Id>> mixView(const model::Session& s, const Pla
     return std::pair{std::move(*snapshot), bussId};
 }
 
-// What the commit checks against the start (round 192 F4): the selected
-// items as before (itemEditFingerprint), and everything the mix's render
-// reads (upstreamFingerprint of its private view at its buss), so an edit
-// to a route's source, or to a track feeding a source channel, makes the
-// result stale.
+// What the result was made from: the selected items, and everything the render
+// reads up to its buss, so an edit to a route's source or to a track feeding a
+// source channel makes the result stale.
 std::string bakeFingerprint(const model::Session& s, const std::vector<Id>& items) {
     std::string out = model::itemEditFingerprint(s, items);
     auto plan = planMix(s, items);
@@ -179,6 +175,86 @@ std::pair<Id, std::size_t> placement(const model::Session& s, const std::set<Id>
     }
     return {model::kMaster, s.tracks.find(model::kMaster)->children.size()};
 }
+Result<json::Value> itemMixToTrackCommit(const Commit& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
+    const auto s = app.view();
+    auto plan = planMix(s, a.items);
+    if (!plan) return plan.error();
+    if (bakeFingerprint(s, a.items) != a.expected) return stale();
+    const auto& media = a.media;
+    const auto frames = time::samplesAt(a.end, s.project->sampleRate) -
+                        time::samplesAt(a.start, s.project->sampleRate);
+    if (media.sampleRate != s.project->sampleRate || media.channels != 2 || media.frames != frames)
+        return Error("item.mix_media", "media does not cover the selected span", "/media",
+                     "run item.mix-to-track again");
+    auto path = checkedMedia(app, media);
+    if (!path) return path.error();
+    const std::string name = mixName(s, *plan);
+    const auto [parent, index] = placement(s, plan->tracks);
+    model::Track channel = newStrip(app);
+    channel.name = name;
+    channel.parent = parent;
+    channel.mute = true;
+    const Id track =
+        model::addTrack(app.txn(), std::move(channel), static_cast<std::int64_t>(index));
+    const auto now = app.view();
+    model::Take take;
+    take.name = name;
+    take.source = app.txn().create(media);
+    const Id fresh = app.txn().create(std::move(take));
+    model::Item item;
+    item.track = track;
+    item.takes = {fresh};
+    item.activeTake = fresh;
+    model::placeItemSeconds(now, item, a.start, a.end);
+    const Id made = app.txn().create(std::move(item));
+    return json::Value::object(
+        {{"track", track.str()}, {"item", made.str()}, {"file", path->string()}});
+}
+
+Result<json::Value> itemMixToTrack(const Args& a, cmd::Context& ctx) {
+    SUPPLE_TRY(
+        refuseClipIds(a.items, "/items", "lay the clip on the timeline first (item.add {clip})"));
+    auto& app = ctx.service<EngineApp>();
+    const auto s = app.view();
+    auto plan = planMix(s, a.items);
+    if (!plan) return plan.error();
+    auto view = mixView(s, *plan, std::set<Id>(a.items.begin(), a.items.end()));
+    if (!view) return view.error();
+    auto host = RenderHost::of(app);
+    if (!host) return host.error();
+    OfflineSettings settings;
+    settings.applyMasterPlayrate = false;  // the result plays under the master rate itself
+    settings.track = view->second;
+    settings.tap = model::Tap::PreFx;
+    settings.startSeconds = plan->start;
+    settings.endSeconds = plan->end;
+    Commit commit{a.items, bakeFingerprint(s, a.items), plan->start, plan->end, {}};
+    auto work = [host = std::move(*host), snapshot = std::move(view->first), settings,
+                 name = mixName(s, *plan),
+                 media = NewMedia(app)](const JobRun& run) mutable -> Result<NewMedia> {
+        run.follow(settings, "Mixing items");
+        auto audio = host.render(snapshot, settings);
+        if (!audio) return audio.error();
+        if (!audio->warnings.empty())
+            return Error("item.mix_render", audio->warnings.front(), "/items",
+                         "repair missing media or plug-ins on the source channels, then retry");
+        SUPPLE_TRY(media.add(audio->audio, name));
+        return std::move(media);
+    };
+    auto publish = [&app, &dispatcher = ctx.service<cmd::Dispatcher>(), origin = ctx.origin(),
+                    commit = std::move(commit)](NewMedia media) mutable -> Result<json::Value> {
+        if (bakeFingerprint(app.view(), commit.items) != commit.expected) return stale();
+        return media.attach(app, [&](std::vector<model::MediaSource> made) {
+            commit.media = std::move(made.front());
+            return dispatcher.execute(
+                {"item.mix-to-track.commit", commitSchema().encode(commit), origin});
+        });
+    };
+    return json::Value::object(
+        {{"job", startJob(ctx, std::move(work), std::move(publish), stale())}});
+}
+
 }  // namespace
 
 void registerMixCommands(cmd::Registry& registry) {
@@ -189,45 +265,7 @@ void registerMixCommands(cmd::Registry& registry) {
     commit.errors = {{"item.mix_stale",
                       "the selection, or what its mix read, changed since the job began",
                       "mix again once the edits are done"}};
-    commit.run = [](const Commit& a, cmd::Context& ctx) -> Result<json::Value> {
-        auto& app = ctx.service<EngineApp>();
-        const auto s = app.view();
-        auto plan = planMix(s, a.items);
-        if (!plan) return plan.error();
-        if (bakeFingerprint(s, a.items) != a.expected) return stale();
-        const auto& media = a.media;
-        const auto frames = time::samplesAt(a.end, s.project->sampleRate) -
-                            time::samplesAt(a.start, s.project->sampleRate);
-        if (media.sampleRate != s.project->sampleRate || media.channels != 2 ||
-            media.frames != frames)
-            return Error("item.mix_media", "media does not cover the selected span", "/media",
-                         "run item.mix-to-track again");
-        auto path = checkedMedia(app, media);
-        if (!path) return path.error();
-        const std::string name = mixName(s, *plan);
-        const auto [parent, index] = placement(s, plan->tracks);
-        auto add = json::Value::object({{"type", "channel"},
-                                        {"name", name},
-                                        {"parent", parent.str()},
-                                        {"index", static_cast<std::int64_t>(index)}});
-        auto added = ctx.service<const cmd::Registry>().find("track.add")->invoke(add, ctx);
-        if (!added) return added.error();
-        const Id track = *Id::parse((*added)["track"].asString());
-        app.txn().modify<model::Track>(track, [](model::Track& t) { t.mute = true; });
-        const auto now = app.view();
-        model::Take take;
-        take.name = name;
-        take.source = app.txn().create(media);
-        const Id fresh = app.txn().create(std::move(take));
-        model::Item item;
-        item.track = track;
-        item.takes = {fresh};
-        item.activeTake = fresh;
-        model::placeItemSeconds(now, item, a.start, a.end);
-        const Id made = app.txn().create(std::move(item));
-        return json::Value::object(
-            {{"track", track.str()}, {"item", made.str()}, {"file", path->string()}});
-    };
+    commit.run = itemMixToTrackCommit;
     addChecked(registry, std::move(commit));
 
     cmd::Command<Args, json::Value> command("item.mix-to-track", cmd::Kind::Action);
@@ -254,48 +292,7 @@ void registerMixCommands(cmd::Registry& registry) {
     command.examples = {{"Mix an audio item to a new channel",
                          *json::parse(R"({"items":["it_1"]})"), *json::parse(R"({"job":"<any>"})"),
                          "song_with_audio"}};
-    command.run = [](const Args& a, cmd::Context& ctx) -> Result<json::Value> {
-        SUPPLE_TRY(refuseClipIds(a.items, "/items",
-                                 "lay the clip on the timeline first (item.add {clip})"));
-        auto& app = ctx.service<EngineApp>();
-        const auto s = app.view();
-        auto plan = planMix(s, a.items);
-        if (!plan) return plan.error();
-        auto view = mixView(s, *plan, std::set<Id>(a.items.begin(), a.items.end()));
-        if (!view) return view.error();
-        auto host = RenderHost::of(app);
-        if (!host) return host.error();
-        OfflineSettings settings;
-        settings.applyMasterPlayrate = false;  // the result plays under the master rate itself
-        settings.track = view->second;
-        settings.tap = model::Tap::PreFx;
-        settings.startSeconds = plan->start;
-        settings.endSeconds = plan->end;
-        Commit commit{a.items, bakeFingerprint(s, a.items), plan->start, plan->end, {}};
-        auto work = [host = std::move(*host), snapshot = std::move(view->first), settings,
-                     name = mixName(s, *plan),
-                     media = NewMedia(app)](const JobRun& run) mutable -> Result<NewMedia> {
-            run.follow(settings, "Mixing items");
-            auto audio = host.render(snapshot, settings);
-            if (!audio) return audio.error();
-            if (!audio->warnings.empty())
-                return Error("item.mix_render", audio->warnings.front(), "/items",
-                             "repair missing media or plug-ins on the source channels, then retry");
-            SUPPLE_TRY(media.add(audio->audio, name));
-            return std::move(media);
-        };
-        auto publish = [&app, &dispatcher = ctx.service<cmd::Dispatcher>(), origin = ctx.origin(),
-                        commit = std::move(commit)](NewMedia media) mutable -> Result<json::Value> {
-            if (bakeFingerprint(app.view(), commit.items) != commit.expected) return stale();
-            return media.attach(app, [&](std::vector<model::MediaSource> made) {
-                commit.media = std::move(made.front());
-                return dispatcher.execute(
-                    {"item.mix-to-track.commit", commitSchema().encode(commit), origin});
-            });
-        };
-        return json::Value::object(
-            {{"job", startJob(ctx, std::move(work), std::move(publish), stale())}});
-    };
+    command.run = itemMixToTrack;
     registry.add(std::move(command));
 }
 }  // namespace supple::engine

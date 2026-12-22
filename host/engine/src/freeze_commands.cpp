@@ -175,165 +175,176 @@ Result<json::Value> publish(EngineApp& app, cmd::Dispatcher& dispatcher, Work& w
             {"track.freeze.commit", commitSchema().encode(work.commit), origin});
     });
 }
+Result<json::Value> trackFreezeCommit(const Commit& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
+    auto s = app.view();
+    SUPPLE_TRY(model::validateFreezeInput(s, a.track));
+    if (s.tracks.find(a.track)->freeze || model::freezeDependencyHash(s, a.track) != a.expected)
+        return Error("freeze.stale_target", "freeze dependencies changed", "/track",
+                     "render the current track again");
+    const auto owned = model::freezeFxIds(s, a.track);
+    if (a.states.size() != owned.size())
+        return Error("freeze.state", "incomplete saved FX states", "/states",
+                     "use track.freeze to capture the whole chain");
+    auto path = checkedMedia(app, a.media);
+    if (!path) return path.error();
+    for (std::size_t i = 0; i < owned.size(); ++i) {
+        const auto& state = a.states[i];
+        if (state.fx != owned[i])
+            return Error("freeze.state", "FX ownership changed", "/states",
+                         "freeze the current track again");
+        if (state.blob) {
+            auto bytes = base64Decode(*state.blob);
+            if (!bytes) return bytes.error();
+            if (state.value.state != "sha256:" + sha256Hex(*bytes))
+                return Error("freeze.state", "state blob hash mismatch", "/states",
+                             "capture plugin state again");
+            app.txn().putBlob(*state.value.state,
+                              std::make_shared<const model::Blob>(model::Blob{*bytes}));
+        }
+        app.txn().put<model::FxInstance>(state.fx, state.value);
+    }
+    if (model::freezeDependencyHash(app.view(), a.track) != a.freeze.dependencyHash)
+        return Error("freeze.state", "captured dependency hash mismatch", "/states",
+                     "use track.freeze again");
+    auto freeze = a.freeze;
+    freeze.source = app.txn().create(a.media);
+    app.txn().modify<model::Track>(a.track, [&](auto& t) { t.freeze = freeze; });
+    auto out = result(a.track, true);
+    out["source"] = freeze.source.str();
+    out["path"] = path->string();
+    out["frames"] = a.media.frames;
+    out["tail_frames"] = freeze.tailFrames;
+    return out;
+}
+
+void addTrackFreezeCommit(cmd::Registry& registry) {
+    cmd::Command<Commit, json::Value> c("track.freeze.commit", cmd::Kind::Edit,
+                                        cmd::Exposure::Internal);
+    c.summary = "Attach a verified freeze artifact as one replayable edit.";
+    c.args = commitSchema();
+    c.run = trackFreezeCommit;
+    addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
+}
+
+Result<json::Value> trackFreeze(const Args& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
+    if (const auto* t = app.view().tracks.find(a.track); t && t->freeze)
+        return result(a.track, true);
+    auto work = prepare(app, a.track);
+    if (!work) return work.error();
+    // Frozen, the chain no longer runs: post-FX MIDI sends carry the
+    // timeline's MIDI, not a note-output plug-in's (ADR-0068).
+    {
+        const model::Session s = app.view();
+        const model::Track& t = *s.tracks.find(a.track);
+        const bool postSends = t.chainMidi == model::ChainMidi::Bus &&
+                               std::any_of(s.routes.begin(), s.routes.end(), [&](auto& r) {
+                                   return r.value->midi && r.value->from.track == a.track &&
+                                          r.value->tap != model::Tap::PreFx;
+                               });
+        for (model::Id fx : t.chain)
+            if (auto notes =
+                    postSends ? app.fxOutputsNotes(fx, *s.fx.find(fx)) : Result<bool>(false);
+                notes && *notes) {
+                ctx.warn("freeze.midi_output",
+                         fx.str() +
+                             " sends notes: frozen, the channel's post-FX MIDI "
+                             "sends carry its timeline MIDI instead",
+                         "/track");
+                break;
+            }
+    }
+    auto host = RenderHost::of(app);
+    if (!host) return host.error();
+    auto& dispatcher = ctx.service<cmd::Dispatcher>();
+    if (!a.job) {
+        auto made = render(*host, std::move(*work), {});
+        if (!made) return made.error();
+        return publish(app, dispatcher, *made, ctx.origin());
+    }
+    const auto job = startJob(
+        ctx,
+        [host = std::move(*host), work = std::move(*work)](const JobRun& run) mutable {
+            return render(host, std::move(work), run);
+        },
+        [&app, &dispatcher, origin = ctx.origin()](Work made) {
+            return publish(app, dispatcher, made, origin);
+        },
+        stale());
+    return json::Value::object({{"job", job}, {"status", "running"}});
+}
+
+void addTrackFreeze(cmd::Registry& registry) {
+    cmd::Command<Args, json::Value> c("track.freeze", cmd::Kind::Action);
+    c.summary = "Freeze a channel's items and FX to pre-fader audio and release its plugins.";
+    c.errors = {{"freeze.unsupported", "the channel has unsupported live dependencies",
+                 "disarm it and remove external inputs; use unity master playrate"},
+                {"freeze.stale_target", "sound dependencies changed during rendering",
+                 "retry track.freeze with the current sound"},
+                {"freeze.tail_limit", "the tail is infinite or did not settle",
+                 "disable continuous sound or infinite feedback before freezing"}};
+    c.description =
+        "One undo step after rendering; job:true reports progress through job.get. "
+        "Fader, pan and outgoing sends remain live. Unfreeze to edit the captured sound.";
+    c.args = schema::object<Args>("track_freeze_args")
+                 .field("track", &Args::track, model::idSchema())
+                 .field("job", &Args::job)
+                 .defaultValue(false)
+                 .build();
+    c.examples = {
+        {"Freeze the channel", *json::parse(R"({"track":"tr_1"})"),
+         *json::parse(
+             R"({"track":"tr_1","frozen":true,"source":"<any>","path":"<any>","frames":"<any>","tail_frames":"<any>"})"),
+         "song_with_fx"}};
+    c.run = trackFreeze;
+    // Its own completion changes the head; it is deliberately not an Edit.
+    registry.add(std::move(c));
+}
+
+Result<json::Value> trackUnfreeze(const Args& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
+    const auto s = app.view();
+    auto t = dangling<model::Track>(s, a.track, "/track");
+    if (!t) return std::move(t).error();
+    if (!(*t)->freeze) return result(a.track, false);
+    model::EditTxn restored(s, s.version);
+    restored.modify<model::Track>(a.track, [](auto& track) { track.freeze.reset(); });
+    auto snapshot = restored.commit();
+    if (!snapshot) return snapshot.error();
+    OfflineSettings settings;
+    settings.endSeconds = 1. / s.project->sampleRate;
+    settings.freezeTrack = a.track;
+    settings.tap = model::Tap::PreFader;
+    settings.freezeProbe = true;
+    auto probe = app.renderSession(*snapshot, settings);
+    if (!probe) return probe.error();
+    if (!probe->warnings.empty())
+        return Error("freeze.restore", probe->warnings.front(), "/track",
+                     "install or repair the saved plugins before unfreezing");
+    app.txn().modify<model::Track>(a.track, [](auto& track) { track.freeze.reset(); });
+    return result(a.track, false);
+}
+
+void addTrackUnfreeze(cmd::Registry& registry) {
+    cmd::Command<Args, json::Value> c("track.unfreeze", cmd::Kind::Edit);
+    c.summary = "Restore a frozen channel's original items and plugin state.";
+    c.errors = {{"freeze.restore", "saved plugins could not be restored",
+                 "install or repair the saved plugins before unfreezing"}};
+    c.args = schema::object<Args>("track_unfreeze_args")
+                 .field("track", &Args::track, model::idSchema())
+                 .build();
+    c.examples = {{"Unfreeze the channel", *json::parse(R"({"track":"tr_1"})"),
+                   *json::parse(R"({"track":"tr_1","frozen":false})"), "song_frozen"}};
+    c.run = trackUnfreeze;
+    addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
+}
+
 }  // namespace
 
 void registerFreezeCommands(cmd::Registry& registry) {
-    {
-        cmd::Command<Commit, json::Value> c("track.freeze.commit", cmd::Kind::Edit,
-                                            cmd::Exposure::Internal);
-        c.summary = "Attach a verified freeze artifact as one replayable edit.";
-        c.args = commitSchema();
-        c.run = [](const Commit& a, cmd::Context& ctx) -> Result<json::Value> {
-            auto& app = ctx.service<EngineApp>();
-            auto s = app.view();
-            SUPPLE_TRY(model::validateFreezeInput(s, a.track));
-            if (s.tracks.find(a.track)->freeze ||
-                model::freezeDependencyHash(s, a.track) != a.expected)
-                return Error("freeze.stale_target", "freeze dependencies changed", "/track",
-                             "render the current track again");
-            const auto owned = model::freezeFxIds(s, a.track);
-            if (a.states.size() != owned.size())
-                return Error("freeze.state", "incomplete saved FX states", "/states",
-                             "use track.freeze to capture the whole chain");
-            auto path = checkedMedia(app, a.media);
-            if (!path) return path.error();
-            for (std::size_t i = 0; i < owned.size(); ++i) {
-                const auto& state = a.states[i];
-                if (state.fx != owned[i])
-                    return Error("freeze.state", "FX ownership changed", "/states",
-                                 "freeze the current track again");
-                if (state.blob) {
-                    auto bytes = base64Decode(*state.blob);
-                    if (!bytes) return bytes.error();
-                    if (state.value.state != "sha256:" + sha256Hex(*bytes))
-                        return Error("freeze.state", "state blob hash mismatch", "/states",
-                                     "capture plugin state again");
-                    app.txn().putBlob(*state.value.state,
-                                      std::make_shared<const model::Blob>(model::Blob{*bytes}));
-                }
-                app.txn().put<model::FxInstance>(state.fx, state.value);
-            }
-            if (model::freezeDependencyHash(app.view(), a.track) != a.freeze.dependencyHash)
-                return Error("freeze.state", "captured dependency hash mismatch", "/states",
-                             "use track.freeze again");
-            auto freeze = a.freeze;
-            freeze.source = app.txn().create(a.media);
-            app.txn().modify<model::Track>(a.track, [&](auto& t) { t.freeze = freeze; });
-            auto out = result(a.track, true);
-            out["source"] = freeze.source.str();
-            out["path"] = path->string();
-            out["frames"] = a.media.frames;
-            out["tail_frames"] = freeze.tailFrames;
-            return out;
-        };
-        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
-    }
-    {
-        cmd::Command<Args, json::Value> c("track.freeze", cmd::Kind::Action);
-        c.summary = "Freeze a channel's items and FX to pre-fader audio and release its plugins.";
-        c.errors = {{"freeze.unsupported", "the channel has unsupported live dependencies",
-                     "disarm it and remove external inputs; use unity master playrate"},
-                    {"freeze.stale_target", "sound dependencies changed during rendering",
-                     "retry track.freeze with the current sound"},
-                    {"freeze.tail_limit", "the tail is infinite or did not settle",
-                     "disable continuous sound or infinite feedback before freezing"}};
-        c.description =
-            "One undo step after rendering; job:true reports progress through job.get. "
-            "Fader, pan and outgoing sends remain live. Unfreeze to edit the captured sound.";
-        c.args = schema::object<Args>("track_freeze_args")
-                     .field("track", &Args::track, model::idSchema())
-                     .field("job", &Args::job)
-                     .defaultValue(false)
-                     .build();
-        c.examples = {
-            {"Freeze the channel", *json::parse(R"({"track":"tr_1"})"),
-             *json::parse(
-                 R"({"track":"tr_1","frozen":true,"source":"<any>","path":"<any>","frames":"<any>","tail_frames":"<any>"})"),
-             "song_with_fx"}};
-        c.run = [](const Args& a, cmd::Context& ctx) -> Result<json::Value> {
-            auto& app = ctx.service<EngineApp>();
-            if (const auto* t = app.view().tracks.find(a.track); t && t->freeze)
-                return result(a.track, true);
-            auto work = prepare(app, a.track);
-            if (!work) return work.error();
-            // Frozen, the chain no longer runs: post-FX MIDI sends carry the
-            // timeline's MIDI, not a note-output plug-in's (ADR-0068).
-            {
-                const model::Session s = app.view();
-                const model::Track& t = *s.tracks.find(a.track);
-                const bool postSends = t.chainMidi == model::ChainMidi::Bus &&
-                                       std::any_of(s.routes.begin(), s.routes.end(), [&](auto& r) {
-                                           return r.value->midi && r.value->from.track == a.track &&
-                                                  r.value->tap != model::Tap::PreFx;
-                                       });
-                for (model::Id fx : t.chain)
-                    if (auto notes = postSends ? app.fxOutputsNotes(fx, *s.fx.find(fx))
-                                               : Result<bool>(false);
-                        notes && *notes) {
-                        ctx.warn("freeze.midi_output",
-                                 fx.str() +
-                                     " sends notes: frozen, the channel's post-FX MIDI "
-                                     "sends carry its timeline MIDI instead",
-                                 "/track");
-                        break;
-                    }
-            }
-            auto host = RenderHost::of(app);
-            if (!host) return host.error();
-            auto& dispatcher = ctx.service<cmd::Dispatcher>();
-            if (!a.job) {
-                auto made = render(*host, std::move(*work), {});
-                if (!made) return made.error();
-                return publish(app, dispatcher, *made, ctx.origin());
-            }
-            const auto job = startJob(
-                ctx,
-                [host = std::move(*host), work = std::move(*work)](const JobRun& run) mutable {
-                    return render(host, std::move(work), run);
-                },
-                [&app, &dispatcher, origin = ctx.origin()](Work made) {
-                    return publish(app, dispatcher, made, origin);
-                },
-                stale());
-            return json::Value::object({{"job", job}, {"status", "running"}});
-        };
-        // Its own completion changes the head; it is deliberately not an Edit.
-        registry.add(std::move(c));
-    }
-    {
-        cmd::Command<Args, json::Value> c("track.unfreeze", cmd::Kind::Edit);
-        c.summary = "Restore a frozen channel's original items and plugin state.";
-        c.errors = {{"freeze.restore", "saved plugins could not be restored",
-                     "install or repair the saved plugins before unfreezing"}};
-        c.args = schema::object<Args>("track_unfreeze_args")
-                     .field("track", &Args::track, model::idSchema())
-                     .build();
-        c.examples = {{"Unfreeze the channel", *json::parse(R"({"track":"tr_1"})"),
-                       *json::parse(R"({"track":"tr_1","frozen":false})"), "song_frozen"}};
-        c.run = [](const Args& a, cmd::Context& ctx) -> Result<json::Value> {
-            auto& app = ctx.service<EngineApp>();
-            const auto s = app.view();
-            auto t = dangling<model::Track>(s, a.track, "/track");
-            if (!t) return std::move(t).error();
-            if (!(*t)->freeze) return result(a.track, false);
-            model::EditTxn restored(s, s.version);
-            restored.modify<model::Track>(a.track, [](auto& track) { track.freeze.reset(); });
-            auto snapshot = restored.commit();
-            if (!snapshot) return snapshot.error();
-            OfflineSettings settings;
-            settings.endSeconds = 1. / s.project->sampleRate;
-            settings.freezeTrack = a.track;
-            settings.tap = model::Tap::PreFader;
-            settings.freezeProbe = true;
-            auto probe = app.renderSession(*snapshot, settings);
-            if (!probe) return probe.error();
-            if (!probe->warnings.empty())
-                return Error("freeze.restore", probe->warnings.front(), "/track",
-                             "install or repair the saved plugins before unfreezing");
-            app.txn().modify<model::Track>(a.track, [](auto& track) { track.freeze.reset(); });
-            return result(a.track, false);
-        };
-        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
-    }
+    addTrackFreezeCommit(registry);
+    addTrackFreeze(registry);
+    addTrackUnfreeze(registry);
 }
 }  // namespace supple::engine

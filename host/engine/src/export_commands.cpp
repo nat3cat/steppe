@@ -205,6 +205,35 @@ Result<ExportResult> exportMidi(const EngineApp& app, const model::Session& s,
     result.notes = static_cast<std::int64_t>(out.notes.size());
     return result;
 }
+Result<ExportResult> itemExport(const ExportArgs& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
+    const model::Session s = app.view();
+    const auto id = Id::parse(a.item);
+    // A clip exports as the item it would make at the project's start:
+    // one period, its loop as an item loops (ADR-0097).
+    if (const model::Clip* clip =
+            id && id->kind == model::Kind::Clip ? s.clips.find(*id) : nullptr) {
+        const model::Take* take = clip->activeTake ? s.takes.find(*clip->activeTake) : nullptr;
+        if (!take || !take->source)
+            return Error("item.export_empty", a.item + " has no material to export", "/item",
+                         "pick a take with material (take.activate) or write into the clip");
+        auto shaped = itemFromClip(s, *clip, *take, clip->track, 0, "/item");
+        if (!shaped) return std::move(shaped).error();
+        if (take->source->kind == model::Kind::Midi)
+            return exportMidi(app, s, shaped->item, *take, a.path);
+        return exportAudio(app, s, shaped->item, *take, a.path);
+    }
+    if (auto item = existing<model::Item>(s, a.item, "/item"); !item)
+        return std::move(item).error();
+    const model::Item* it = s.items.find(*id);
+    const model::Take* take = it->activeTake ? s.takes.find(*it->activeTake) : nullptr;
+    if (!take || !take->source)
+        return Error("item.export_empty", a.item + " has no material to export", "/item",
+                     "pick a take with material (take.activate) or record into the item");
+    if (take->source->kind == model::Kind::Midi) return exportMidi(app, s, *it, *take, a.path, *id);
+    return exportAudio(app, s, *it, *take, a.path);
+}
+
 }  // namespace
 
 void registerExportCommands(cmd::Registry& registry) {
@@ -258,35 +287,7 @@ void registerExportCommands(cmd::Registry& registry) {
          "song_split_audio"},
         {"A MIDI item as a Standard MIDI File", *json::parse(R"({"item":"it_1","path":"bass"})"),
          *json::parse(R"({"path":"<any>","format":"mid","notes":2})"), "song_with_item"}};
-    c.run = [](const ExportArgs& a, cmd::Context& ctx) -> Result<ExportResult> {
-        auto& app = ctx.service<EngineApp>();
-        const model::Session s = app.view();
-        const auto id = Id::parse(a.item);
-        // A clip exports as the item it would make at the project's start:
-        // one period, its loop as an item loops (ADR-0097).
-        if (const model::Clip* clip =
-                id && id->kind == model::Kind::Clip ? s.clips.find(*id) : nullptr) {
-            const model::Take* take = clip->activeTake ? s.takes.find(*clip->activeTake) : nullptr;
-            if (!take || !take->source)
-                return Error("item.export_empty", a.item + " has no material to export", "/item",
-                             "pick a take with material (take.activate) or write into the clip");
-            auto shaped = itemFromClip(s, *clip, *take, clip->track, 0, "/item");
-            if (!shaped) return std::move(shaped).error();
-            if (take->source->kind == model::Kind::Midi)
-                return exportMidi(app, s, shaped->item, *take, a.path);
-            return exportAudio(app, s, shaped->item, *take, a.path);
-        }
-        if (auto item = existing<model::Item>(s, a.item, "/item"); !item)
-            return std::move(item).error();
-        const model::Item* it = s.items.find(*id);
-        const model::Take* take = it->activeTake ? s.takes.find(*it->activeTake) : nullptr;
-        if (!take || !take->source)
-            return Error("item.export_empty", a.item + " has no material to export", "/item",
-                         "pick a take with material (take.activate) or record into the item");
-        if (take->source->kind == model::Kind::Midi)
-            return exportMidi(app, s, *it, *take, a.path, *id);
-        return exportAudio(app, s, *it, *take, a.path);
-    };
+    c.run = itemExport;
     registry.add(std::move(c));
 }
 }  // namespace supple::engine

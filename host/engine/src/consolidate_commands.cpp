@@ -96,10 +96,9 @@ Result<model::Session> captureView(const model::Session& source,
     snapshot->items = items.build();
     return std::move(*snapshot);
 }
-// What the commit checks against the start (round 192 F4): the selected
-// items as before (itemEditFingerprint), and for each audio group everything
-// its render reads (upstreamFingerprint of its capture view), so an edit to
-// a route's source, or to what feeds it, makes the result stale.
+// What the result was made from: the selected items, and everything each audio
+// group's render reads, so an edit to a route's source, or to what feeds it, makes
+// the result stale.
 std::string bakeFingerprint(const model::Session& s, const std::vector<Id>& items) {
     std::string out = model::itemEditFingerprint(s, items);
     auto groups = model::consolidationGroups(s, items);
@@ -145,6 +144,95 @@ Result<Made> render(const RenderHost& host, const model::Session& s,
     if (!inputs->unchanged()) return stale();
     return Made{std::move(media), std::move(*inputs)};
 }
+Result<json::Value> itemConsolidateCommit(const Commit& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
+    const auto s = app.view();
+    auto groups = model::consolidationGroups(s, a.items);
+    if (!groups) return groups.error();
+    if (bakeFingerprint(s, a.items) != a.expected) return stale();
+    auto out =
+        json::Value::object({{"items", json::Value::array()}, {"files", json::Value::array()}});
+    for (const auto& group : *groups) {
+        const Id base = group.items.front();
+        if (!group.audio) {
+            if (group.items.size() > 1 || group.layerTakes)
+                SUPPLE_TRY(detail::mergeMidi(app.view(), app.txn(), group.items));
+            out["items"].push_back(base.str());
+            continue;
+        }
+        const auto found = std::find_if(a.media.begin(), a.media.end(),
+                                        [&](const auto& value) { return value.item == base; });
+        if (found == a.media.end())
+            return Error("item.consolidate_media", "missing consolidated media", "/media",
+                         "run item.consolidate again");
+        const auto& media = found->source;
+        const auto frames = time::samplesAt(group.end, s.project->sampleRate) -
+                            time::samplesAt(group.start, s.project->sampleRate);
+        if (media.sampleRate != s.project->sampleRate || media.channels != 2 ||
+            media.frames != frames)
+            return Error("item.consolidate_media", "media does not cover the selected span",
+                         "/media", "run item.consolidate again");
+        auto path = checkedMedia(app, media);
+        if (!path) return path.error();
+        auto item = *s.items.find(base);
+        for (Id id : group.items) {
+            const auto now = app.view();
+            const auto& takes = now.items.find(id)->takes;
+            SUPPLE_TRY(checkTakesLeave(now, takes, "/items"));
+            if (id == base)
+                model::removeTakes(app.txn(), takes);
+            else
+                model::removeItem(app.txn(), id);
+        }
+        model::Take take;
+        take.source = app.txn().create(media);
+        const Id fresh = app.txn().create(std::move(take));
+        item.takes = {fresh};
+        item.activeTake = fresh;
+        item.loop = item.mute = false;
+        item.gainDb = 0;
+        item.fadeIn = {};
+        item.fadeOut = {};
+        model::placeItemSeconds(s, item, group.start, group.end);
+        app.txn().put(base, std::move(item));
+        out["items"].push_back(base.str());
+        out["files"].push_back(path->string());
+    }
+    return out;
+}
+
+Result<json::Value> itemConsolidate(const Args& a, cmd::Context& ctx) {
+    SUPPLE_TRY(
+        refuseClipIds(a.items, "/items", "lay the clip on the timeline first (item.add {clip})"));
+    auto& app = ctx.service<EngineApp>();
+    auto groups = model::consolidationGroups(app.view(), a.items);
+    if (!groups) return groups.error();
+    auto host = RenderHost::of(app);
+    if (!host) return host.error();
+    const auto s = app.view();
+    Commit commit{a.items, bakeFingerprint(s, a.items), {}};
+    for (const auto& group : *groups)
+        if (group.audio) commit.media.push_back({group.items.front(), {}});
+    auto work = [host = std::move(*host), s, groups = std::move(*groups),
+                 media = NewMedia(app)](const JobRun& run) mutable {
+        return render(host, s, groups, std::move(media), run);
+    };
+    auto publish = [&app, &dispatcher = ctx.service<cmd::Dispatcher>(), origin = ctx.origin(),
+                    commit = std::move(commit)](Made made) mutable -> Result<json::Value> {
+        if (bakeFingerprint(app.view(), commit.items) != commit.expected) return stale();
+        SUPPLE_TRY(model::completeItemSelection(app.view(), commit.items));
+        if (!made.inputs.unchanged()) return stale();
+        return made.media.attach(app, [&](std::vector<model::MediaSource> files) {
+            for (std::size_t i = 0; i < files.size(); ++i)
+                commit.media[i].source = std::move(files[i]);
+            return dispatcher.execute(
+                {"item.consolidate.commit", commitSchema().encode(commit), origin});
+        });
+    };
+    return json::Value::object(
+        {{"job", startJob(ctx, std::move(work), std::move(publish), stale())}});
+}
+
 }  // namespace
 
 void registerConsolidateCommands(cmd::Registry& registry) {
@@ -155,62 +243,7 @@ void registerConsolidateCommands(cmd::Registry& registry) {
     commit.errors = {{"item.consolidate_stale",
                       "the selection, or what its render read, changed since the job began",
                       "consolidate again once the edits are done"}};
-    commit.run = [](const Commit& a, cmd::Context& ctx) -> Result<json::Value> {
-        auto& app = ctx.service<EngineApp>();
-        const auto s = app.view();
-        auto groups = model::consolidationGroups(s, a.items);
-        if (!groups) return groups.error();
-        if (bakeFingerprint(s, a.items) != a.expected) return stale();
-        auto out =
-            json::Value::object({{"items", json::Value::array()}, {"files", json::Value::array()}});
-        for (const auto& group : *groups) {
-            const Id base = group.items.front();
-            if (!group.audio) {
-                if (group.items.size() > 1 || group.layerTakes)
-                    SUPPLE_TRY(detail::mergeMidi(app.view(), app.txn(), group.items));
-                out["items"].push_back(base.str());
-                continue;
-            }
-            const auto found = std::find_if(a.media.begin(), a.media.end(),
-                                            [&](const auto& value) { return value.item == base; });
-            if (found == a.media.end())
-                return Error("item.consolidate_media", "missing consolidated media", "/media",
-                             "run item.consolidate again");
-            const auto& media = found->source;
-            const auto frames = time::samplesAt(group.end, s.project->sampleRate) -
-                                time::samplesAt(group.start, s.project->sampleRate);
-            if (media.sampleRate != s.project->sampleRate || media.channels != 2 ||
-                media.frames != frames)
-                return Error("item.consolidate_media", "media does not cover the selected span",
-                             "/media", "run item.consolidate again");
-            auto path = checkedMedia(app, media);
-            if (!path) return path.error();
-            auto item = *s.items.find(base);
-            for (Id id : group.items) {
-                const auto now = app.view();
-                const auto& takes = now.items.find(id)->takes;
-                SUPPLE_TRY(checkTakesLeave(now, takes, "/items"));
-                if (id == base)
-                    model::removeTakes(app.txn(), takes);
-                else
-                    model::removeItem(app.txn(), id);
-            }
-            model::Take take;
-            take.source = app.txn().create(media);
-            const Id fresh = app.txn().create(std::move(take));
-            item.takes = {fresh};
-            item.activeTake = fresh;
-            item.loop = item.mute = false;
-            item.gainDb = 0;
-            item.fadeIn = {};
-            item.fadeOut = {};
-            model::placeItemSeconds(s, item, group.start, group.end);
-            app.txn().put(base, std::move(item));
-            out["items"].push_back(base.str());
-            out["files"].push_back(path->string());
-        }
-        return out;
-    };
+    commit.run = itemConsolidateCommit;
     addChecked(registry, std::move(commit), {.copies = "items"});
 
     cmd::Command<Args, json::Value> command("item.consolidate", cmd::Kind::Action);
@@ -228,7 +261,6 @@ void registerConsolidateCommands(cmd::Registry& registry) {
         {"item.consolidate_stale",
          "the selection, or what its render read (a route's source, a track it hears), changed",
          "consolidate again once the edits are done"},
-        // Its job's commit answers the route limit (addChecked, ADR-0096 M5).
         {"modulation.limit", "the consolidated takes' routes would pass the route limit",
          "remove routes first (modulation.list), for instance the copied chain's"},
         {"item.consolidate_*", "invalid material, stale inputs or failed capture",
@@ -241,37 +273,7 @@ void registerConsolidateCommands(cmd::Registry& registry) {
          "select every bundle owner or detach it first"}};
     command.examples = {{"Consolidate the active audio take", *json::parse(R"({"items":["it_1"]})"),
                          *json::parse(R"({"job":"<any>"})"), "song_with_audio"}};
-    command.run = [](const Args& a, cmd::Context& ctx) -> Result<json::Value> {
-        SUPPLE_TRY(refuseClipIds(a.items, "/items",
-                                 "lay the clip on the timeline first (item.add {clip})"));
-        auto& app = ctx.service<EngineApp>();
-        auto groups = model::consolidationGroups(app.view(), a.items);
-        if (!groups) return groups.error();
-        auto host = RenderHost::of(app);
-        if (!host) return host.error();
-        const auto s = app.view();
-        Commit commit{a.items, bakeFingerprint(s, a.items), {}};
-        for (const auto& group : *groups)
-            if (group.audio) commit.media.push_back({group.items.front(), {}});
-        auto work = [host = std::move(*host), s, groups = std::move(*groups),
-                     media = NewMedia(app)](const JobRun& run) mutable {
-            return render(host, s, groups, std::move(media), run);
-        };
-        auto publish = [&app, &dispatcher = ctx.service<cmd::Dispatcher>(), origin = ctx.origin(),
-                        commit = std::move(commit)](Made made) mutable -> Result<json::Value> {
-            if (bakeFingerprint(app.view(), commit.items) != commit.expected) return stale();
-            SUPPLE_TRY(model::completeItemSelection(app.view(), commit.items));
-            if (!made.inputs.unchanged()) return stale();
-            return made.media.attach(app, [&](std::vector<model::MediaSource> files) {
-                for (std::size_t i = 0; i < files.size(); ++i)
-                    commit.media[i].source = std::move(files[i]);
-                return dispatcher.execute(
-                    {"item.consolidate.commit", commitSchema().encode(commit), origin});
-            });
-        };
-        return json::Value::object(
-            {{"job", startJob(ctx, std::move(work), std::move(publish), stale())}});
-    };
+    command.run = itemConsolidate;
     registry.add(std::move(command));
 }
 }  // namespace supple::engine

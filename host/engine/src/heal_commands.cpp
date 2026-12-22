@@ -11,7 +11,35 @@ namespace {
 struct Args {
     std::vector<model::Id> items;
 };
+Result<json::Value> itemHeal(const Args& a, cmd::Context& ctx) {
+    SUPPLE_TRY(
+        refuseClipIds(a.items, "/items", "lay the clip on the timeline first (item.add {clip})"));
+    auto& app = ctx.service<EngineApp>();
+    auto groups = model::healingGroups(app.view(), a.items);
+    if (!groups) return groups.error();
+    auto out = json::Value::object({{"items", json::Value::array()}});
+    for (const auto& group : *groups) {
+        for (std::size_t i = 1; i < group.items.size(); ++i) {
+            const auto s = app.view();
+            // Its routes match the first piece's (healingGroups), which
+            // carries them on: no removal warning.
+            for (auto take : s.items.find(group.items[i])->takes)
+                if (const model::Take* tk = s.takes.find(take))
+                    for (model::Id fx : tk->chain)
+                        for (model::Id route : model::modulationsInto(s, fx))
+                            app.txn().routeLivesOn(route);
+            SUPPLE_TRY(checkTakesLeave(s, s.items.find(group.items[i])->takes, "/items"));
+            model::removeItem(app.txn(), group.items[i]);
+        }
+        app.txn().put(group.items.front(), group.item);
+        for (const auto& [id, env] : group.envelopes) app.txn().put(id, env);
+        out["items"].push_back(group.items.front().str());
+    }
+    return out;
+}
+
 }  // namespace
+
 void registerHealCommands(cmd::Registry& registry) {
     cmd::Command<Args, json::Value> c("item.heal", cmd::Kind::Edit);
     c.summary = "Heal compatible consecutive audio pieces without rendering.";
@@ -33,32 +61,7 @@ void registerHealCommands(cmd::Registry& registry) {
                  "include every affected peer or suspend the edit link"}};
     c.examples = {{"Heal an audio split", *json::parse(R"({"items":["it_1","it_2"]})"),
                    *json::parse(R"({"items":["it_1"]})"), "song_split_audio"}};
-    c.run = [](const Args& a, cmd::Context& ctx) -> Result<json::Value> {
-        SUPPLE_TRY(refuseClipIds(a.items, "/items",
-                                 "lay the clip on the timeline first (item.add {clip})"));
-        auto& app = ctx.service<EngineApp>();
-        auto groups = model::healingGroups(app.view(), a.items);
-        if (!groups) return groups.error();
-        auto out = json::Value::object({{"items", json::Value::array()}});
-        for (const auto& group : *groups) {
-            for (std::size_t i = 1; i < group.items.size(); ++i) {
-                const auto s = app.view();
-                // Its routes match the first piece's (healingGroups), which
-                // carries them on: no removal warning (ADR-0096 M5).
-                for (auto take : s.items.find(group.items[i])->takes)
-                    if (const model::Take* tk = s.takes.find(take))
-                        for (model::Id fx : tk->chain)
-                            for (model::Id route : model::modulationsInto(s, fx))
-                                app.txn().routeLivesOn(route);
-                SUPPLE_TRY(checkTakesLeave(s, s.items.find(group.items[i])->takes, "/items"));
-                model::removeItem(app.txn(), group.items[i]);
-            }
-            app.txn().put(group.items.front(), group.item);
-            for (const auto& [id, env] : group.envelopes) app.txn().put(id, env);
-            out["items"].push_back(group.items.front().str());
-        }
-        return out;
-    };
+    c.run = itemHeal;
     addChecked(registry, std::move(c));
 }
 }  // namespace supple::engine

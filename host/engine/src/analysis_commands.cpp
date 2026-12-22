@@ -117,116 +117,125 @@ Result<json::Value> compareAudio(audio::AudioData reference, audio::AudioData te
                                 {"summary", result.summary}});
 }
 
+namespace {
+void addAnalyzeRender(cmd::Registry& registry) {
+    Command<RenderArgs, json::Value> c("analyze.render", Kind::Query, cmd::Exposure::McpTool);
+    c.summary = "Analyze a render or audio file: loudness, spectrum, envelope, stereo.";
+    c.tags = {"analysis"};
+    c.args = schema::object<RenderArgs>("analyze_render_args")
+                 .field("render", &RenderArgs::render, schema::string().minLength(1))
+                 .field("detail", &RenderArgs::detail, analysis_commands::detailSchema())
+                 .defaultValue(DetailArg::Summary)
+                 .build();
+    c.examples = {
+        {"Analyze a mix", j(R"({"render":"rd_1"})"), j(R"("<any>")"), "song_with_render"}};
+    c.run = [](const RenderArgs& args, Context& ctx) -> Result<json::Value> {
+        auto loaded = source(ctx, args.render, "/render");
+        if (!loaded) return std::move(loaded).error();
+        auto report = measure(*loaded);
+        if (!report) return std::move(report).error();
+        return analysis_commands::reportJson(*report, analysis_commands::toDetail(args.detail));
+    };
+    registry.add(std::move(c));
+}
+
+void addAnalyzeTrack(cmd::Registry& registry) {
+    Command<TrackArgs, json::Value> c("analyze.track", Kind::Query, cmd::Exposure::McpTool);
+    c.summary = "Render one track's output offline and analyze it.";
+    c.tags = {"analysis"};
+    c.args = schema::object<TrackArgs>("analyze_track_args")
+                 .field("track", &TrackArgs::track, schema::string().minLength(1))
+                 .field("start_beat", &TrackArgs::startBeat, schema::number().min(0))
+                 .field("end_beat", &TrackArgs::endBeat, schema::number().exclusiveMin(0))
+                 .field("tap", &TrackArgs::tap, model::schemaOf<model::Tap>())
+                 .defaultValue(model::Tap::PostFader)
+                 .field("detail", &TrackArgs::detail, analysis_commands::detailSchema())
+                 .defaultValue(DetailArg::Summary)
+                 .build();
+    c.examples = {{"Analyze a track", j(R"({"track":"tr_1"})"), j(R"("<any>")"), "song_with_item"}};
+    c.run = [](const TrackArgs& args, Context& ctx) -> Result<json::Value> {
+        auto loaded = trackAudio(ctx, args.track, args.startBeat, args.endBeat, args.tap);
+        if (!loaded) return std::move(loaded).error();
+        auto report = measure(*loaded);
+        if (!report) return std::move(report).error();
+        return analysis_commands::reportJson(*report, analysis_commands::toDetail(args.detail));
+    };
+    registry.add(std::move(c));
+}
+
+void addAnalyzeCompare(cmd::Registry& registry) {
+    Command<CompareArgs, analysis_commands::CompareResult> c("analyze.compare", Kind::Query,
+                                                             cmd::Exposure::McpTool);
+    c.summary = "Compare two renders or track outputs by perceptual descriptors.";
+    c.tags = {"analysis"};
+    c.args = schema::object<CompareArgs>("analyze_compare_args")
+                 .field("reference", &CompareArgs::reference, schema::string().minLength(1))
+                 .field("test", &CompareArgs::test, schema::string().minLength(1))
+                 .build();
+    c.result = analysis_commands::compareSchema();
+    c.examples = {{"Compare a track with itself", j(R"({"reference":"tr_1","test":"tr_1"})"),
+                   j(R"({"notable":[],"ltas_rms_db":0.0,"summary":"<any>"})"), "song_with_item"}};
+    c.run = [](const CompareArgs& args, Context& ctx) -> Result<analysis_commands::CompareResult> {
+        auto ref = source(ctx, args.reference, "/reference");
+        if (!ref) return std::move(ref).error();
+        auto test = source(ctx, args.test, "/test");
+        if (!test) return std::move(test).error();
+        auto a = measure(*ref);
+        if (!a) return std::move(a).error();
+        auto b = measure(*test);
+        if (!b) return std::move(b).error();
+        return analysis_commands::compare(*a, *b);
+    };
+    registry.add(std::move(c));
+}
+
+Result<json::Value> analyzeMasking(const MaskingArgs& args, Context& ctx) {
+    auto masker =
+        trackAudio(ctx, args.maskerTrack, args.startBeat, args.endBeat, model::Tap::PostFader);
+    if (!masker) {
+        auto error = std::move(masker).error();
+        if (error.path == "/track") error.path = "/masker_track";
+        return error;
+    }
+    auto maskee =
+        trackAudio(ctx, args.maskeeTrack, args.startBeat, args.endBeat, model::Tap::PostFader);
+    if (!maskee) {
+        auto error = std::move(maskee).error();
+        if (error.path == "/track") error.path = "/maskee_track";
+        return error;
+    }
+    auto maskerSignal = masker->signal();
+    if (!maskerSignal) return std::move(maskerSignal).error();
+    auto maskeeSignal = maskee->signal();
+    if (!maskeeSignal) return std::move(maskeeSignal).error();
+    auto report = analysis::masking(*maskerSignal, *maskeeSignal);
+    if (!report) return std::move(report).error();
+    return analysis::toJson(*report);
+}
+
+void addAnalyzeMasking(cmd::Registry& registry) {
+    Command<MaskingArgs, json::Value> c("analyze.masking", Kind::Query);
+    c.summary = "Estimate masking between two tracks over the same range.";
+    c.tags = {"analysis"};
+    c.args = schema::object<MaskingArgs>("analyze_masking_args")
+                 .field("masker_track", &MaskingArgs::maskerTrack, schema::string().minLength(1))
+                 .field("maskee_track", &MaskingArgs::maskeeTrack, schema::string().minLength(1))
+                 .field("start_beat", &MaskingArgs::startBeat, schema::number().min(0))
+                 .field("end_beat", &MaskingArgs::endBeat, schema::number().exclusiveMin(0))
+                 .build();
+    c.examples = {{"One track against itself",
+                   j(R"({"masker_track":"tr_1","maskee_track":"tr_1"})"), j(R"("<any>")"),
+                   "song_with_fx"}};
+    c.run = analyzeMasking;
+    registry.add(std::move(c));
+}
+
+}  // namespace
+
 void registerEngineAnalysisCommands(cmd::Registry& registry) {
-    {
-        Command<RenderArgs, json::Value> c("analyze.render", Kind::Query, cmd::Exposure::McpTool);
-        c.summary = "Analyze a render or audio file: loudness, spectrum, envelope, stereo.";
-        c.tags = {"analysis"};
-        c.args = schema::object<RenderArgs>("analyze_render_args")
-                     .field("render", &RenderArgs::render, schema::string().minLength(1))
-                     .field("detail", &RenderArgs::detail, analysis_commands::detailSchema())
-                     .defaultValue(DetailArg::Summary)
-                     .build();
-        c.examples = {
-            {"Analyze a mix", j(R"({"render":"rd_1"})"), j(R"("<any>")"), "song_with_render"}};
-        c.run = [](const RenderArgs& args, Context& ctx) -> Result<json::Value> {
-            auto loaded = source(ctx, args.render, "/render");
-            if (!loaded) return std::move(loaded).error();
-            auto report = measure(*loaded);
-            if (!report) return std::move(report).error();
-            return analysis_commands::reportJson(*report, analysis_commands::toDetail(args.detail));
-        };
-        registry.add(std::move(c));
-    }
-    {
-        Command<TrackArgs, json::Value> c("analyze.track", Kind::Query, cmd::Exposure::McpTool);
-        c.summary = "Render one track's output offline and analyze it.";
-        c.tags = {"analysis"};
-        c.args = schema::object<TrackArgs>("analyze_track_args")
-                     .field("track", &TrackArgs::track, schema::string().minLength(1))
-                     .field("start_beat", &TrackArgs::startBeat, schema::number().min(0))
-                     .field("end_beat", &TrackArgs::endBeat, schema::number().exclusiveMin(0))
-                     .field("tap", &TrackArgs::tap, model::schemaOf<model::Tap>())
-                     .defaultValue(model::Tap::PostFader)
-                     .field("detail", &TrackArgs::detail, analysis_commands::detailSchema())
-                     .defaultValue(DetailArg::Summary)
-                     .build();
-        c.examples = {
-            {"Analyze a track", j(R"({"track":"tr_1"})"), j(R"("<any>")"), "song_with_item"}};
-        c.run = [](const TrackArgs& args, Context& ctx) -> Result<json::Value> {
-            auto loaded = trackAudio(ctx, args.track, args.startBeat, args.endBeat, args.tap);
-            if (!loaded) return std::move(loaded).error();
-            auto report = measure(*loaded);
-            if (!report) return std::move(report).error();
-            return analysis_commands::reportJson(*report, analysis_commands::toDetail(args.detail));
-        };
-        registry.add(std::move(c));
-    }
-    {
-        Command<CompareArgs, analysis_commands::CompareResult> c("analyze.compare", Kind::Query,
-                                                                 cmd::Exposure::McpTool);
-        c.summary = "Compare two renders or track outputs by perceptual descriptors.";
-        c.tags = {"analysis"};
-        c.args = schema::object<CompareArgs>("analyze_compare_args")
-                     .field("reference", &CompareArgs::reference, schema::string().minLength(1))
-                     .field("test", &CompareArgs::test, schema::string().minLength(1))
-                     .build();
-        c.result = analysis_commands::compareSchema();
-        c.examples = {{"Compare a track with itself", j(R"({"reference":"tr_1","test":"tr_1"})"),
-                       j(R"({"notable":[],"ltas_rms_db":0.0,"summary":"<any>"})"),
-                       "song_with_item"}};
-        c.run = [](const CompareArgs& args,
-                   Context& ctx) -> Result<analysis_commands::CompareResult> {
-            auto ref = source(ctx, args.reference, "/reference");
-            if (!ref) return std::move(ref).error();
-            auto test = source(ctx, args.test, "/test");
-            if (!test) return std::move(test).error();
-            auto a = measure(*ref);
-            if (!a) return std::move(a).error();
-            auto b = measure(*test);
-            if (!b) return std::move(b).error();
-            return analysis_commands::compare(*a, *b);
-        };
-        registry.add(std::move(c));
-    }
-    {
-        Command<MaskingArgs, json::Value> c("analyze.masking", Kind::Query);
-        c.summary = "Estimate masking between two tracks over the same range.";
-        c.tags = {"analysis"};
-        c.args =
-            schema::object<MaskingArgs>("analyze_masking_args")
-                .field("masker_track", &MaskingArgs::maskerTrack, schema::string().minLength(1))
-                .field("maskee_track", &MaskingArgs::maskeeTrack, schema::string().minLength(1))
-                .field("start_beat", &MaskingArgs::startBeat, schema::number().min(0))
-                .field("end_beat", &MaskingArgs::endBeat, schema::number().exclusiveMin(0))
-                .build();
-        c.examples = {{"One track against itself",
-                       j(R"({"masker_track":"tr_1","maskee_track":"tr_1"})"), j(R"("<any>")"),
-                       "song_with_fx"}};
-        c.run = [](const MaskingArgs& args, Context& ctx) -> Result<json::Value> {
-            auto masker = trackAudio(ctx, args.maskerTrack, args.startBeat, args.endBeat,
-                                     model::Tap::PostFader);
-            if (!masker) {
-                auto error = std::move(masker).error();
-                if (error.path == "/track") error.path = "/masker_track";
-                return error;
-            }
-            auto maskee = trackAudio(ctx, args.maskeeTrack, args.startBeat, args.endBeat,
-                                     model::Tap::PostFader);
-            if (!maskee) {
-                auto error = std::move(maskee).error();
-                if (error.path == "/track") error.path = "/maskee_track";
-                return error;
-            }
-            auto maskerSignal = masker->signal();
-            if (!maskerSignal) return std::move(maskerSignal).error();
-            auto maskeeSignal = maskee->signal();
-            if (!maskeeSignal) return std::move(maskeeSignal).error();
-            auto report = analysis::masking(*maskerSignal, *maskeeSignal);
-            if (!report) return std::move(report).error();
-            return analysis::toJson(*report);
-        };
-        registry.add(std::move(c));
-    }
+    addAnalyzeRender(registry);
+    addAnalyzeTrack(registry);
+    addAnalyzeCompare(registry);
+    addAnalyzeMasking(registry);
 }
 }  // namespace supple::engine
