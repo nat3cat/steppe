@@ -86,8 +86,8 @@ ParameterListing plainParams(const model::FxInstance& fx, std::span<const host::
 
 Error patchError(Error error, std::string_view path) {
     const auto misplaced = [](const Error& e) {
-        return (e.code == "patch.unknown_member" || e.code == "schema.unknown_member") &&
-               e.path.starts_with('/') && e.path.find('/', 1) == std::string::npos;
+        return e.code == "patch.unknown_member" && e.path.starts_with('/') &&
+               e.path.find('/', 1) == std::string::npos;
     };
     if (path == "/patch" &&
         (misplaced(error) || std::any_of(error.details.begin(), error.details.end(), misplaced)))
