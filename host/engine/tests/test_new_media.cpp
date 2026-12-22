@@ -87,7 +87,7 @@ TEST_CASE("new media leaves nothing behind unless the project takes it") {
 
 TEST_CASE("a batch that rolls back takes the file of its printed effects along") {
     Rig f;
-    f.app->setupFixture(f.bus, "song_with_audio");
+    setupFixture(*f.app, f.bus, "song_with_audio");
     const auto before = f.files();
     const auto failed = f.bus.execute({"batch", j(R"({"steps":[
         {"command":"item.apply-fx","args":{"item":"it_1"}},

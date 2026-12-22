@@ -8,6 +8,7 @@
 #include <functional>
 #include <mutex>
 #include "../../../tests/file_platform.h"
+#include "command_fixtures.h"
 #include "engine_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
@@ -43,7 +44,7 @@ struct Fixture {
         };
         app = createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
-        if (seedSong) app->setupFixture(*bus, "song_with_audio");
+        if (seedSong) app_test::setupFixture(*app, *bus, "song_with_audio");
     }
     ~Fixture() {
         bus.reset();

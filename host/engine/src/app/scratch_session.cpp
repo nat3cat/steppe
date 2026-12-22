@@ -137,7 +137,7 @@ void ScratchSession::release() {
     fs::remove(folder_, ec);  // only when empty: media whose move failed stay
 }
 
-void ScratchSession::adopt(fs::path folder, std::optional<detail::SessionLock> lock) {
+void ScratchSession::adopt(fs::path folder, detail::SessionLock lock) {
     folder_ = std::move(folder);
     lock_ = std::move(lock);
 }

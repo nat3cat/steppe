@@ -315,7 +315,6 @@ class Host {
     virtual void invoked(std::string_view /*command*/, int /*version*/, const json::Value& /*args*/,
                          Kind /*kind*/) {}
     virtual std::uint64_t clockMs() const;
-    virtual void setupFixture(Dispatcher&, std::string_view) {}
     // Called by ~Dispatcher while its JobManager is still alive: stop and join
     // any worker threads that report into it.
     virtual void stopJobs() {}

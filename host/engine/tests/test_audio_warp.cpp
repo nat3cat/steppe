@@ -8,6 +8,7 @@
 #include <mutex>
 #include "../../../tests/file_platform.h"
 #include "app/plan_media.h"
+#include "command_fixtures.h"
 #include "engine_fixture.h"
 #include "stretch.h"
 #include "supple/engine/app.h"
@@ -32,7 +33,7 @@ struct WarpHost {
         options.pluginPath = {root / "plugins"};
         app = createApp(options);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
-        app->setupFixture(*bus, "song_with_audio");
+        app_test::setupFixture(*app, *bus, "song_with_audio");
     }
     ~WarpHost() {
         bus.reset();

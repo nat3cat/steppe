@@ -39,7 +39,7 @@ std::string turn(std::string_view notes, const std::string& knob, std::string_vi
 
 // it_1 holds two one-beat notes, at beats 0 and 2.
 struct TurnRig : AppRig {
-    TurnRig() { app->setupFixture(d, "song_with_item"); }
+    TurnRig() { setupFixture(*app, d, "song_with_item"); }
 
     static std::string edits(const std::string& ops) {
         return R"({"item":"it_1","ops":[)" + ops + "]}";

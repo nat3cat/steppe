@@ -24,7 +24,7 @@ bool matches(const json::Value& expected, const json::Value& actual) {
 }  // namespace
 
 Status runExamples(const Registry& registry, const FixtureFactory& factory,
-                   const FixtureAvailable& available) {
+                   const FixtureSetup& setup, const FixtureAvailable& available) {
     for (auto* info : registry.all()) {
         if (info->exposure == Exposure::Internal) continue;
         for (const auto& example : info->examples) {
@@ -34,7 +34,10 @@ Status runExamples(const Registry& registry, const FixtureFactory& factory,
                 return Error("command.example", "unknown example fixture", "",
                              "provide fixture \"" + example.fixture + "\"");
             Dispatcher dispatcher(registry, *host);
-            host->setupFixture(dispatcher, example.fixture);
+            if (example.fixture == "job_running")
+                (void)dispatcher.jobs().create();
+            else if (setup)
+                setup(*host, dispatcher, example.fixture);
             auto output = dispatcher.execute({info->name + "@" + std::to_string(info->version),
                                               example.args,
                                               {Origin::Type::Test, "examples", {}}});
@@ -43,8 +46,11 @@ Status runExamples(const Registry& registry, const FixtureFactory& factory,
                              "example failed: " + info->name + ": " + output.error().toString(), "",
                              "update the example or handler");
             if (!matches(example.result, *output))
-                return Error("command.example", "example result differs: " + info->name, "",
-                             "update the expected result or handler");
+                return Error("command.example",
+                             "example result differs: " + info->name + ": expected " +
+                                 json::writeCompact(example.result) + ", got " +
+                                 json::writeCompact(*output),
+                             "", "update the expected result or handler");
         }
     }
     return {};

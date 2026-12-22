@@ -30,9 +30,9 @@ class ScratchSession {
     void discard();
     // The project was saved: its autosaves and the lock go, and the folder unless files stay.
     void release();
-    // From now on the unsaved project is in `folder`, held by `lock` or by the next hold(). The
-    // folder before it stays as it is, without a lock.
-    void adopt(std::filesystem::path folder, std::optional<detail::SessionLock> lock = {});
+    // From now on the unsaved project is in `folder`, held by `lock`. The folder before it stays as
+    // it is, without a lock.
+    void adopt(std::filesystem::path folder, detail::SessionLock lock);
 
     void addReader(ScratchReader reader);
     // Moves the files under <folder>/<media> to `to`, for a first save. They are copied and checked

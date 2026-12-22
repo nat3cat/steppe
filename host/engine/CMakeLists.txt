@@ -28,7 +28,6 @@ supple_add_library(engine
     src/app/transport_control.cpp
     src/app_autosave.cpp
     src/app_engine.cpp
-    src/app_fixtures.cpp
     src/app_library.cpp
     src/app_plugins.cpp
     src/app_project.cpp
@@ -486,6 +485,7 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 supple_add_tests(engine SOURCES ${_engine_test_sources} DEPS supple::product-info supple::music-code LABELS rt SPLIT)
 # Helpers with no test case of their own (a SPLIT entry for them would match nothing).
 target_sources(engine.tests PRIVATE
+  tests/command_fixtures.cpp
   ${PROJECT_SOURCE_DIR}/host/clap-host/tests/shared_page.cpp
   tests/native_cpus.cpp
   tests/native_files.cpp
@@ -493,7 +493,7 @@ target_sources(engine.tests PRIVATE
   tests/plan_dump.cpp)
 target_include_directories(engine.tests PRIVATE src ${PROJECT_SOURCE_DIR}/tests/fuzz)
 # The crash.* commands' tests write sample reports with the diagnostics library.
-target_link_libraries(engine.tests PRIVATE supple::diagnostics supple::image-identity)
+target_link_libraries(engine.tests PRIVATE supple::diagnostics supple::host-commands supple::image-identity)
 supple_precompile(engine.tests doctest/doctest.h supple/engine/app.h)
 add_dependencies(engine.tests clap-host-fixtures clap-host-vst3-fixtures ${PRODUCT_SLUG}-bridge)
 if(SUPPLE_BUILD_PLUGINS)

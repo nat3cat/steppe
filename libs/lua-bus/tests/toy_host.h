@@ -134,10 +134,6 @@ struct ToyHost : cmd::Host {
         if (runtime) runtime->deliver();
     }
     std::uint64_t clockMs() const override { return 1000; }
-    // The bus's own job.* examples use this fixture.
-    void setupFixture(cmd::Dispatcher& dispatcher, std::string_view fixture) override {
-        if (fixture == "job_running") (void)dispatcher.jobs().create();
-    }
     static std::string originText(const cmd::Origin& origin) {
         static constexpr const char* kTypes[] = {"ui", "lua", "mcp", "rpc", "test", "internal"};
         std::string text = kTypes[static_cast<int>(origin.type)];

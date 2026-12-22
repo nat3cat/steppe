@@ -86,9 +86,6 @@ struct FakeHost : Host {
     void emit(std::string_view topic, json::Value) override { events.emplace_back(topic); }
     bool actionTransactional(std::string_view name) const override { return name == "toy.safe"; }
     std::uint64_t clockMs() const override { return 1234; }
-    void setupFixture(Dispatcher& dispatcher, std::string_view name) override {
-        if (name == "job_running") CHECK(dispatcher.jobs().create() == "jb_1");
-    }
 };
 Origin testOrigin{Origin::Type::Test, "unit", ""};
 json::Value obj(std::string_view source) { return json::parse(source).value(); }

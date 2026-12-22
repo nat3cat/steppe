@@ -191,7 +191,7 @@ TEST_CASE("midi words: a bad syllable or an unrelated player refuses the whole p
 
 TEST_CASE("midi words: one simultaneous set replaces eight turns and refuses a ninth") {
     AppRig f;
-    f.app->setupFixture(f.d, "song_with_item");
+    setupFixture(*f.app, f.d, "song_with_item");
     const auto plain = f.run("midi.words", R"({"item":"it_1"})");
     CHECK(plain == j(R"({"knobs":[],"words":{}})"));
     const auto call = [&](const Value& settings) {

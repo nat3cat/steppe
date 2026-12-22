@@ -1,50 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The command examples' fixtures (cmd::Host::setupFixture).
+#include "command_fixtures.h"
+
 #include <cmath>
-#include <cstdlib>
-#include <ctime>
+#include <filesystem>
 #include <numbers>
-#include <string_view>
-#include "app/scratch_session.h"
+
+#include <supple/test/result.h>
+
+#include "app_test_support.h"
 #include "module_library.h"
 #include "recording_files.h"
-#include "session_lock.h"
 #include "supple/audio/audio_file.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/base/files.h"
+#include "supple/commands/dsp.h"
 #include "supple/diagnostics/reports.h"
-#include "supple/engine/app.h"
 
-namespace supple::engine {
+namespace app_test {
+namespace {
+const cmd::Origin kSetup{cmd::Origin::Type::Test, "fixture", ""};
+}  // namespace
 
-namespace fs = std::filesystem;
-using model::Id;
-
-void EngineApp::setupFixture(cmd::Dispatcher& d, std::string_view fixture) {
+void setupFixture(EngineApp& app, cmd::Dispatcher& d, std::string_view fixture) {
     if (fixture == "empty") return;
     if (fixture == "midi_ports") {
-        (void)setMidiPreferences({{"Test port", json::Value::object()}},
-                                 {{"Test port", json::Value::object()}}, false);
+        REQUIRE(app.setMidiPreferences({{"Test port", json::Value::object()}},
+                                       {{"Test port", json::Value::object()}}, false));
         return;
     }
     if (fixture == "engine_running") {  // the dummy backend: no device
-        auto st = startEngine("dummy", 256);
-        assert(st && "fixture engine failed");
-        (void)st;
+        REQUIRE(app.startEngine("dummy", 256));
         return;
     }
     if (fixture == "song_with_clip_running") {  // song_with_clip, then the engine (dummy)
-        setupFixture(d, "song_with_clip");
-        auto st = startEngine("dummy", 256);
-        assert(st && "fixture engine failed");
-        (void)st;
+        setupFixture(app, d, "song_with_clip");
+        REQUIRE(app.startEngine("dummy", 256));
         return;
     }
     if (fixture == "audition_file") {  // + media/tone.wav: two seconds of stereo at 48 kHz
-        auto st = startEngine("dummy", 256);
-        assert(st && "fixture engine failed");
-        (void)st;
+        REQUIRE(app.startEngine("dummy", 256));
         audio::AudioData tone;
         tone.sampleRate = 48000;
         tone.channels.assign(2, std::vector<float>(96000));
@@ -53,24 +48,16 @@ void EngineApp::setupFixture(cmd::Dispatcher& d, std::string_view fixture) {
                 static_cast<float>(0.25 * std::sin(2 * std::numbers::pi * 440.0 *
                                                    static_cast<double>(i) / tone.sampleRate));
         std::error_code ec;
-        fs::create_directories(mediaDir(), ec);
-        const Status written = audio::writeWav(mediaDir() / "tone.wav", tone);
-        assert(written && "fixture audio failed");
-        (void)written;
+        fs::create_directories(app.mediaDir(), ec);
+        REQUIRE(audio::writeWav(app.mediaDir() / "tone.wav", tone));
         return;
     }
-    if (fixture == "job_running") {
-        (void)d.jobs().create();
-        return;
-    }
-    auto run = [&](const char* command, std::string_view args) {
-        auto r = d.execute(
-            {command, json::parse(args).value(), {cmd::Origin::Type::Test, "fixture", ""}});
-        assert(r && "fixture command failed");
-        (void)r;
+    auto run = [&](std::string command, std::string_view args) {
+        CAPTURE(command);
+        REQUIRE(d.execute({command, j(args), kSetup}));
     };
     if (fixture == "music_lane") {
-        setupFixture(d, "song");
+        setupFixture(app, d, "song");
         run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0}]})");
         return;
     }
@@ -79,35 +66,29 @@ void EngineApp::setupFixture(cmd::Dispatcher& d, std::string_view fixture) {
         return;
     }
     if (fixture == "song_with_music") {
-        setupFixture(d, "song");
+        setupFixture(app, d, "song");
         run("music.write", R"json({"track":"tr_1","source":"note(0,60,1)"})json");
         return;
     }
     if (fixture == "engine_armed") {  // + tr_1 armed on inputs 1-2
         run("track.add", R"({"name": "Vocal"})");
         run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1, 2]})");
-        auto st = startEngine("dummy", 256);
-        assert(st && "fixture engine failed");
-        (void)st;
+        REQUIRE(app.startEngine("dummy", 256));
         return;
     }
-    // Beside this run's unsaved folder, one a crashed run left: project
-    // "Sketch" autosaved with tr_1 "Vocal", then rec/Vocal-1.wav recorded and
-    // never committed (ADR-0078).
+    // Beside this run's unsaved folder, one a crashed run left: project "Sketch"
+    // autosaved with tr_1 "Vocal", then rec/Vocal-1.wav recorded and never committed (ADR-0078).
     if (fixture == "session_left_behind") {
-        const fs::path unsaved = options_.workdir / "unsaved";
-        scratchSession_->adopt(unsaved / "20261114-090000-4242");
-        model::Project sketch;
-        sketch.name = "Sketch";
-        auto st = newProject(std::move(sketch));
-        assert(st && "fixture project failed");
-        run("track.add", R"({"name": "Vocal"})");
-        autosave();
-        setupFixture(d, "recording_take_file");
-        scratchSession_->adopt(unsaved / "20261114-100000-1");  // leaves the first one behind
-        st = newProject(model::Project{});
-        assert(st && "fixture project failed");
-        (void)st;
+        AppOptions options = app.options();
+        options.scratchDir = options.scratchDir.parent_path() / "20261114-090000-4242";
+        const auto earlier = requireValue(EngineApp::create(std::move(options)));
+        cmd::Dispatcher commands(d.registry(), *earlier);
+        for (const auto& [command, args] : {std::pair{"project.set", R"({"name": "Sketch"})"},
+                                            std::pair{"track.add", R"({"name": "Vocal"})"}})
+            REQUIRE(commands.execute({command, j(args), kSetup}));
+        earlier->setFixedClock(earlier->serviceClockMs() + 60'000);
+        earlier->tick();  // autosaves it
+        setupFixture(*earlier, commands, "recording_take_file");
         return;
     }
     if (fixture == "recording_interrupted" || fixture == "recording_take_file") {
@@ -115,10 +96,10 @@ void EngineApp::setupFixture(cmd::Dispatcher& d, std::string_view fixture) {
         if (fixture == "recording_interrupted") run("track.add", R"({"name": "Vocal"})");
         // One second of stereo from 1 s on; the recording stopped (crashed)
         // half a second after its last header rewrite.
-        const fs::path file = recordDir() / "Vocal-1.wav";
+        const fs::path file = app.recordDir() / "Vocal-1.wav";
         std::error_code ec;
         fs::create_directories(file.parent_path(), ec);
-        const double rate = head().project->sampleRate;
+        const double rate = app.head().project->sampleRate;
         const auto half = static_cast<std::size_t>(rate / 2);
         std::vector<float> frames(2 * half, 0.25f);
         audio::WavStreamWriter w;
@@ -128,29 +109,29 @@ void EngineApp::setupFixture(cmd::Dispatcher& d, std::string_view fixture) {
         st = st ? w.append(frames.data(), half) : st;
         st = st ? w.flush() : st;
         w.abandon();
-        st = st ? detail::writeSidecar(
-                      file,
-                      {Id{model::Kind::Track, 1}, static_cast<std::int64_t>(rate), rate, {}, 0, 0})
+        st = st ? engine::detail::writeSidecar(file, {model::Id{model::Kind::Track, 1},
+                                                      static_cast<std::int64_t>(rate),
+                                                      rate,
+                                                      {},
+                                                      0,
+                                                      0})
                 : st;
-        assert(st && "fixture recording failed");
-        (void)st;
+        REQUIRE(st);
         return;
     }
     if (fixture == "song_with_audio" || fixture == "song_split_audio" ||
         fixture == "song_with_prepared_audio" || fixture == "song_with_hits" ||
         fixture == "song_with_warp") {  // tr_1 "Audio" + it_1/tk_1: four beats of a 0.5 tone
         run("track.add", R"({"name": "Audio"})");
-        const fs::path file = mediaDir() / "tone.wav";
+        const fs::path file = app.mediaDir() / "tone.wav";
         audio::AudioData tone;
-        tone.sampleRate = head().project->sampleRate;
+        tone.sampleRate = app.head().project->sampleRate;
         tone.channels.assign(2, std::vector<float>(static_cast<std::size_t>(2 * tone.sampleRate)));
         for (std::size_t i = 0; i < tone.frames(); ++i)
             tone.channels[0][i] = tone.channels[1][i] =
                 static_cast<float>(0.5 * std::sin(2 * std::numbers::pi * 440.0 *
                                                   static_cast<double>(i) / tone.sampleRate));
-        const Status st = audio::writeWav(file, tone);
-        assert(st && "fixture audio failed");
-        (void)st;
+        REQUIRE(audio::writeWav(file, tone));
         auto add = *json::parse(R"({"track": "tr_1", "position": 0})");
         add["audio_file"] = file.string();  // a Windows path's backslashes need JSON escapes
         run("item.add", json::writeCompact(add));
@@ -160,9 +141,8 @@ void EngineApp::setupFixture(cmd::Dispatcher& d, std::string_view fixture) {
         if (fixture == "song_with_warp")
             run("take.stretch.add", R"({"take":"tk_1","source_pos":0.3,"item_pos":0.25})");
         if (fixture == "song_with_prepared_audio") {
-            auto prepared = media_.prepareSources(head(), projectDir(), head().project->sampleRate);
-            assert(prepared && "fixture source preparation failed");
-            (void)prepared;
+            REQUIRE(app.media().prepareSources(app.head(), app.projectDir(),
+                                               app.head().project->sampleRate));
         }
         return;
     }
@@ -170,21 +150,7 @@ void EngineApp::setupFixture(cmd::Dispatcher& d, std::string_view fixture) {
     // player on the plugin path (the harness gives it); dsp_player_editor:
     // a player built with its editor.
     if (fixture == "dsp_script" || fixture.starts_with("dsp_player")) {
-        const Status st =
-            writeFileAtomic(scriptDir() / "gain" / "gain.cpp", R"(#include <supple/script.h>
-
-struct Gain : Effect {
-    static constexpr Info info = {.name = "Gain", .id = "com.example.gain"};
-    Param gain = decibels("Gain", -24, 24, 0);
-
-    void process(Block& io) {
-        for (int c = 0; c < io.channels; ++c)
-            for (int i = 0; i < io.frames; ++i) io[c][i] *= gain.gain();
-    }
-};
-)");
-        assert(st && "fixture script failed");
-        (void)st;
+        REQUIRE(writeFileAtomic(app.scriptDir() / "gain" / "gain.cpp", dsp_commands::kGain));
         return;
     }
     if (fixture == "meter_change") {  // 3/4 from bar 9
@@ -198,7 +164,7 @@ struct Gain : Effect {
     }
     if (fixture == "saved") {
         run("project.set", R"({"name": "Saved"})");
-        (void)save("example-project.json");
+        REQUIRE(app.save("example-project.json"));
         return;
     }
     run("track.add", R"({"name": "Bass"})");
@@ -257,11 +223,8 @@ struct Gain : Effect {
     if (fixture == "song_with_module") {  // + wobble in the module library
         run("rack.add", R"({"track": "tr_1"})");
         auto args = json::Value::object(
-            {{"name", "wobble"}, {"source", std::string(detail::kExampleModule)}});
-        auto r =
-            d.execute({"module.write", std::move(args), {cmd::Origin::Type::Test, "fixture", ""}});
-        assert(r && "fixture command failed");
-        (void)r;
+            {{"name", "wobble"}, {"source", std::string(engine::detail::kExampleModule)}});
+        REQUIRE(d.execute({"module.write", std::move(args), kSetup}));
         return;
     }
     if (fixture == "song_with_group" || fixture == "song_with_vca") {
@@ -313,10 +276,8 @@ struct Gain : Effect {
         return;
     }
     if (fixture == "song_with_crash_report") {  // + one earlier run's report, 0123…cdef
-        const auto st =
-            diagnostics::writeSampleReport("0123456789abcdef0123456789abcdef", diagnosticsDir());
-        assert(st && "fixture crash report failed");
-        (void)st;
+        REQUIRE(diagnostics::writeSampleReport("0123456789abcdef0123456789abcdef",
+                                               app.diagnosticsDir()));
         return;
     }
     if (fixture == "branch_ahead") {  // an agent branch one edit ahead of main, main current
@@ -327,7 +288,7 @@ struct Gain : Effect {
     }
     if (fixture == "song_undone") {
         run("track.set", R"({"track": "tr_1", "volume_db": -3})");
-        (void)history_.undo();
+        REQUIRE(app.history().undo());
         return;
     }
     run("item.add",
@@ -389,4 +350,4 @@ struct Gain : Effect {
             R"({"command": "render.mix", "args": {"end_beat": 1, "name": "queued"}})");
 }
 
-}  // namespace supple::engine
+}  // namespace app_test

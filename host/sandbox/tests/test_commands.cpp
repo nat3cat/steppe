@@ -19,8 +19,10 @@
 #include <supple/base/files.h>
 #include <supple/cmd/describe.h>
 #include <supple/cmd/examples.h>
+#include <supple/commands/dsp.h>
 #include <supple/host/app_paths.h>
 #include <supple/host/bridge.h>
+#include <supple/notation/notation.h>
 #include <supple/sandbox/commands.h>
 
 using namespace supple;
@@ -50,6 +52,33 @@ std::unique_ptr<SandboxHost> makeHost(const fs::path& dir, fs::path log = {}, bo
 json::Value j(std::string_view text) { return json::parse(text).value(); }
 
 const cmd::Origin kTest{cmd::Origin::Type::Test, "unit", ""};
+
+// The states the commands' examples run in.
+void setupFixture(SandboxHost& host, std::string_view fixture) {
+    if (fixture == "empty") return;
+    // gain/gain.cpp in the DSP script library; dsp_player: and the script
+    // player on the plugin path (the harness gives it); dsp_player_editor:
+    // a player built with its editor.
+    if (fixture == "dsp_script" || fixture.starts_with("dsp_player")) {
+        REQUIRE(
+            writeFileAtomic(host.session().scriptDir() / "gain" / "gain.cpp", dsp_commands::kGain));
+        return;
+    }
+    Session& s = host.session();
+    REQUIRE(s.load("com.suppleaudio.test.sine"));
+    REQUIRE(s.load("com.suppleaudio.test.gain"));
+    if (fixture == "synth_with_preset") {
+        REQUIRE(s.patchMerge("in_2", j(R"({"params": {"gain": -3}})")));
+        const std::string tags[] = {"soft"};
+        REQUIRE(s.presetSave("in_2", "Quiet", tags));
+        REQUIRE(s.patchMerge("in_2", j(R"({"params": {"gain": 0}})")));
+    }
+    if (fixture == "synth_and_render") {
+        RenderInput in;
+        in.notes = requireValue(notation::compile("voice lead; 1: A4:q r:q r:h")).sequence;
+        REQUIRE(s.render(in));
+    }
+}
 
 }  // namespace
 
@@ -189,6 +218,9 @@ TEST_CASE("every sandbox command example runs against its fixture" * doctest::de
         [&](std::string_view fixture) -> std::unique_ptr<cmd::Host> {
             return makeHost(root.path / std::to_string(n++), {}, fixture.starts_with("dsp_player"));
         },
+        [](cmd::Host& host, cmd::Dispatcher&, std::string_view fixture) {
+            setupFixture(static_cast<SandboxHost&>(host), fixture);
+        },
         [](std::string_view fixture) { return SUPPLE_EDITORS || fixture != "dsp_player_editor"; });
     INFO((st ? std::string() : st.error().toString()));
     CHECK(st);
@@ -202,7 +234,7 @@ TEST_CASE("DSP previews draw deterministic native PNGs and report pointer edits"
     registerCommands(registry);
     auto host = makeHost(root.path / "preview", {}, true);
     cmd::Dispatcher dispatcher(registry, *host);
-    host->setupFixture(dispatcher, "dsp_player_editor");
+    setupFixture(*host, "dsp_player_editor");
     auto preview = [&](std::string_view args) {
         return requireValue(dispatcher.execute({"dsp.preview", j(args), kTest}));
     };

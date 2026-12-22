@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "../../../tests/file_platform.h"
+#include "command_fixtures.h"
 #include "engine_fixture.h"
 #include "recording_files.h"
 #include "supple/audio/wav_stream.h"
@@ -396,7 +397,7 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
     auto run = [&](const char* command, std::string_view args) {
         return requireValue(d.execute({command, json::parse(args).value(), unit}));
     };
-    p.app->setupFixture(d, "recording_interrupted");
+    app_test::setupFixture(*p.app, d, "recording_interrupted");
     run("project.recover", "{}");  // it_1: an audio item on tr_1
     // Its hash is finalized in the background, rewriting the sidecar through
     // a temporary file: wait for it, so no file snapshot below races it.
@@ -659,7 +660,7 @@ TEST_CASE("a recording committed on a branch reaches main through a replayed mer
     auto run = [&](const char* command, std::string_view args) {
         return requireValue(d.execute({command, json::parse(args).value(), unit}));
     };
-    p.app->setupFixture(d, "recording_interrupted");  // tr_1 + rec/Vocal-1.wav, on main
+    app_test::setupFixture(*p.app, d, "recording_interrupted");  // tr_1 + rec/Vocal-1.wav, on main
     REQUIRE(p.app->history().store().createBranch("agent/claude/take", "main"));
     REQUIRE(p.app->history().switchBranch("agent/claude/take"));
     run("project.recover", "{}");  // the take is committed as a recording stop commits it
@@ -766,7 +767,7 @@ TEST_CASE("an unsaved project a run left behind is listed, recovered and deleted
         earlier->tick();
         REQUIRE(fs::exists(u.folder(left) / "autosave-1.json"));
         // Then a take is recorded and never committed: rec/Vocal-1.wav.
-        earlier->setupFixture(d, "recording_take_file");
+        app_test::setupFixture(*earlier, d, "recording_take_file");
     }
     auto app = u.run("20261114-100000-1");
     // While the earlier run is alive its folder is its own.
@@ -966,7 +967,7 @@ TEST_CASE("a session with no readable autosave recovers only recordings it can p
             // A run that recorded a take and stopped before any autosave.
             auto earlier = u.run("20261114-084000-5");
             cmd::Dispatcher d(registry, *earlier);
-            earlier->setupFixture(d, "recording_take_file");
+            app_test::setupFixture(*earlier, d, "recording_take_file");
         }
         fs::rename(u.folder("20261114-084000-5") / "media", folder / "media");
         auto r = requireValue(app->recoverSession(left));
@@ -1357,7 +1358,7 @@ TEST_CASE("a recording placement would refuse cannot justify replacing current w
     {
         auto earlier = u.run(left);
         cmd::Dispatcher d(registry, *earlier);
-        earlier->setupFixture(d, "recording_take_file");
+        app_test::setupFixture(*earlier, d, "recording_take_file");
     }
     REQUIRE(writeFileAtomic(u.folder(left) / "autosave-1.json", "garbage"));
     fs::path wav;

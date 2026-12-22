@@ -35,8 +35,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& examples = 
 class SandboxHost : public cmd::Host {
   public:
     // `commandLog`: NDJSON file to append to ("" = no file).
-    SandboxHost(std::unique_ptr<Session> session, std::filesystem::path commandLog = {},
-                ExamplePlugins examples = {});
+    explicit SandboxHost(std::unique_ptr<Session> session, std::filesystem::path commandLog = {});
 
     Session& session() { return *session_; }
     // The Lua runtime scripts run in (ADR-0006): attach the dispatcher once it
@@ -60,12 +59,10 @@ class SandboxHost : public cmd::Host {
     void commandFinished() override;
     bool actionTransactional(std::string_view command) const override;
     std::uint64_t clockMs() const override;
-    void setupFixture(cmd::Dispatcher&, std::string_view fixture) override;
 
   private:
     std::unique_ptr<Session> session_;
     std::filesystem::path commandLog_;
-    ExamplePlugins examples_;
     std::vector<std::pair<std::string, json::Value>> events_;
     std::unique_ptr<lua::Runtime> scripts_;
     std::uint64_t nextTxn_ = 1, openTxn_ = 0;

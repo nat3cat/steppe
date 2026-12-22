@@ -6,19 +6,13 @@
 #include <utility>
 
 #include "command_helpers.h"
-#include "supple/base/files.h"
-#include "supple/commands/dsp.h"
-#include "supple/notation/notation.h"
 
 namespace supple::sandbox {
 
 namespace fs = std::filesystem;
 
-SandboxHost::SandboxHost(std::unique_ptr<Session> session, fs::path commandLog,
-                         ExamplePlugins examples)
-    : session_(std::move(session)),
-      commandLog_(std::move(commandLog)),
-      examples_(std::move(examples)) {
+SandboxHost::SandboxHost(std::unique_ptr<Session> session, fs::path commandLog)
+    : session_(std::move(session)), commandLog_(std::move(commandLog)) {
     scripts_ = std::make_unique<lua::Runtime>();  // commands attach later
 }
 
@@ -126,38 +120,6 @@ std::uint64_t SandboxHost::clockMs() const {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                           std::chrono::system_clock::now().time_since_epoch())
                                           .count());
-}
-
-void SandboxHost::setupFixture(cmd::Dispatcher& dispatcher, std::string_view fixture) {
-    if (fixture == "empty") return;
-    if (fixture == "job_running") {  // the bus's own job.* examples
-        (void)dispatcher.jobs().create();
-        return;
-    }
-    // gain/gain.cpp in the DSP script library; dsp_player: and the script
-    // player on the plugin path (the harness gives it); dsp_player_editor:
-    // a player built with its editor.
-    if (fixture == "dsp_script" || fixture.starts_with("dsp_player")) {
-        (void)writeFileAtomic(session_->scriptDir() / "gain" / "gain.cpp", dsp_commands::kGain);
-        return;
-    }
-    Session& s = *session_;
-    (void)s.load(examples_.instrument);
-    (void)s.load(examples_.effect);
-    if (fixture == "synth_with_preset") {
-        (void)s.patchMerge("in_2", obj(R"({"params": {"gain": -3}})"));
-        const std::string tags[] = {"soft"};
-        (void)s.presetSave("in_2", "Quiet", tags);
-        (void)s.patchMerge("in_2", obj(R"({"params": {"gain": 0}})"));
-    }
-    if (fixture == "synth_and_render") {
-        auto seq = notation::compile("voice lead; 1: A4:q r:q r:h");
-        if (seq) {
-            RenderInput in;
-            in.notes = std::move(seq->sequence);
-            (void)s.render(in);
-        }
-    }
 }
 
 }  // namespace supple::sandbox

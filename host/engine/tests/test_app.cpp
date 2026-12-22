@@ -152,7 +152,13 @@ TEST_CASE("every engine command example runs against its fixture") {
     auto st = cmd::runExamples(
         registry,
         [&](std::string_view fixture) -> std::unique_ptr<cmd::Host> {
-            return makeApp(root.path / std::to_string(n++), fixture.starts_with("dsp_player"));
+            const fs::path dir = root.path / std::to_string(n++);
+            return makeApp(dir, fixture.starts_with("dsp_player"),
+                           fixture == "session_left_behind" ? dir / "unsaved" / "20261114-100000-1"
+                                                            : fs::path());
+        },
+        [](cmd::Host& host, cmd::Dispatcher& bus, std::string_view fixture) {
+            setupFixture(static_cast<EngineApp&>(host), bus, fixture);
         },
         [](std::string_view fixture) { return SUPPLE_EDITORS || fixture != "dsp_player_editor"; });
     INFO((st ? std::string() : st.error().toString()));
@@ -1080,7 +1086,7 @@ TEST_CASE_FIXTURE(AppRig, "recordings a crash left out are listed and recovered 
 }
 
 TEST_CASE_FIXTURE(AppRig, "recovering a crashed recording repairs its header and plays all of it") {
-    app->setupFixture(d, "recording_interrupted");  // tr_1 + rec/Vocal-1.wav: 1 s at 1 s
+    setupFixture(*app, d, "recording_interrupted");  // tr_1 + rec/Vocal-1.wav: 1 s at 1 s
     const fs::path file = app->recordDir() / "Vocal-1.wav";
     // As the crash left it, a reader sees only up to the last header rewrite.
     auto before = requireValue(audio::readAudio(file));
@@ -1126,7 +1132,7 @@ TEST_CASE("an unsaved project records into its scratch folder; the first save mo
         const fs::path scratch = root.path / "unsaved-1";
         auto app = open(scratch);
         cmd::Dispatcher d(registry, *app);
-        app->setupFixture(d, "recording_interrupted");  // rec/Vocal-1.wav in the scratch media
+        setupFixture(*app, d, "recording_interrupted");  // rec/Vocal-1.wav in the scratch media
         CHECK(app->recordDir() == scratch / "media" / "rec");
         REQUIRE(d.execute({"project.recover", j("{}"), kTest}));
         const auto& media = app->head().media;
@@ -1151,12 +1157,12 @@ TEST_CASE("an unsaved project records into its scratch folder; the first save mo
         const fs::path scratch = root.path / "unsaved-2";
         auto app = open(scratch);
         cmd::Dispatcher d(registry, *app);
-        app->setupFixture(d, "recording_interrupted");
+        setupFixture(*app, d, "recording_interrupted");
         REQUIRE(fs::exists(scratch / "media" / "rec" / "Vocal-1.wav"));
         REQUIRE(app->newProject(model::Project{}));
         CHECK_FALSE(fs::exists(scratch / "media"));
         CHECK(fs::exists(scratch / "session.lock"));  // the new project's (ADR-0078)
-        app->setupFixture(d, "recording_interrupted");
+        setupFixture(*app, d, "recording_interrupted");
         REQUIRE(fs::exists(scratch / "media" / "rec" / "Vocal-1.wav"));
         app->clearScratch();
         CHECK_FALSE(fs::exists(scratch));
@@ -1235,7 +1241,7 @@ void firstSaveWithHeldHashWorker(bool midRead) {
         for (int value = completed.load(); value < count; value = completed.load())
             completed.wait(value);
     };
-    app->setupFixture(d, "recording_interrupted");  // rec/Vocal-1.wav in the scratch media
+    setupFixture(*app, d, "recording_interrupted");  // rec/Vocal-1.wav in the scratch media
     const fs::path scratchFile = o.scratchDir / "media" / "rec" / "Vocal-1.wav";
     const int base = completed.load();
     armed.store(true);
@@ -1328,7 +1334,7 @@ TEST_CASE("a first save that cannot remove a scratch file says so and points at 
     o.pluginPath = {kFixture};
     auto app = createApp(o, model::Project::linear());
     cmd::Dispatcher d(registry, *app);
-    app->setupFixture(d, "recording_interrupted");
+    setupFixture(*app, d, "recording_interrupted");
     REQUIRE(d.execute({"project.recover", j("{}"), kTest}));
     const fs::path rec = o.scratchDir / "media" / "rec";
     const fs::path scratchFile = rec / "Vocal-1.wav";
@@ -1374,7 +1380,7 @@ TEST_CASE("a first save asks the readers outside the engine to let go of the scr
     o.pluginPath = {kFixture};
     auto app = createApp(o, model::Project::linear());
     cmd::Dispatcher d(registry, *app);
-    app->setupFixture(d, "recording_interrupted");
+    setupFixture(*app, d, "recording_interrupted");
     REQUIRE(d.execute({"project.recover", j("{}"), kTest}));
     const fs::path scratchFile = o.scratchDir / "media" / "rec" / "Vocal-1.wav";
     const fs::path moved = root.path / "song" / "media" / "rec" / "Vocal-1.wav";
@@ -1422,7 +1428,7 @@ void nextProjectAfterLeftover(bool namesStray) {
     cmd::Dispatcher d(registry, *app);
     const fs::path rec = o.scratchDir / "media" / "rec";
     // Project A: a recording and a file of its own that the save cannot remove.
-    app->setupFixture(d, "recording_interrupted");
+    setupFixture(*app, d, "recording_interrupted");
     REQUIRE(d.execute({"project.recover", j("{}"), kTest}));
     const fs::path stray = rec / "Stray.wav";
     {
@@ -1444,7 +1450,7 @@ void nextProjectAfterLeftover(bool namesStray) {
         if (entry.path() != stray) fs::remove(entry.path());
     // Project B, unsaved, in the same scratch folder.
     REQUIRE(app->newProject(model::Project{}));
-    app->setupFixture(d, "recording_interrupted");
+    setupFixture(*app, d, "recording_interrupted");
     REQUIRE(d.execute({"project.recover", j("{}"), kTest}));
     if (namesStray) {  // B uses the very file: imported in place, unchanged
         REQUIRE(d.execute({"track.add", j(R"({"name":"Uses it"})"), kTest}));
@@ -1521,7 +1527,7 @@ TEST_CASE_FIXTURE(AppRig, "a stop that cannot move the position back still keeps
 }
 
 TEST_CASE_FIXTURE(AppRig, "recovery touches only files in rec/, once each (review round 8)") {
-    app->setupFixture(d, "recording_interrupted");  // rec/Vocal-1.wav, recoverable
+    setupFixture(*app, d, "recording_interrupted");  // rec/Vocal-1.wav, recoverable
     const fs::path rec = app->recordDir();
     // An eligible WAV outside the project, linked into rec/ with a sidecar.
     const fs::path outside = root.path / "elsewhere.wav";
@@ -1853,7 +1859,7 @@ TEST_CASE_FIXTURE(AppRig,
 
 TEST_CASE_FIXTURE(AppRig,
                   "linear Console 9 stems sum to the master-less mix, and regions match dry run") {
-    app->setupFixture(d, "song_with_region");
+    setupFixture(*app, d, "song_with_region");
     run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.sine"})");
     run("track.add", R"({"name":"Lead"})");
     run("item.add", R"({"track":"tr_2","bar":1,"notation":"voice lead; 1: E3:q r:q E3:q r:q"})");
@@ -1899,7 +1905,7 @@ TEST_CASE_FIXTURE(AppRig,
 }
 
 TEST_CASE_FIXTURE(AppRig, "branch render uses its own head and leaves the current branch alone") {
-    app->setupFixture(d, "song_with_item");
+    setupFixture(*app, d, "song_with_item");
     run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.sine"})");
     run("branch.create", R"({"name":"alternate","switch":true})");
     run("track.set", R"({"track":"tr_1","volume_db":-12})");
@@ -1932,7 +1938,7 @@ TEST_CASE("render job cancellation is observable before worker renders") {
     auto app = createApp(std::move(options));
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
-    app->setupFixture(d, "song_with_item");
+    setupFixture(*app, d, "song_with_item");
     auto started =
         requireValue(d.execute({"render.mix", j(R"({"end_beat":4,"job":true})"), kTest}));
     entered.wait(false);
@@ -1947,7 +1953,7 @@ TEST_CASE("render job cancellation is observable before worker renders") {
 
 TEST_CASE_FIXTURE(AppRig,
                   "add_to_project puts renders on new tracks as one undo step (sync and job)") {
-    app->setupFixture(d, "song_with_item");
+    setupFixture(*app, d, "song_with_item");
     // Items whose take plays `path` (and where the last one starts).
     double position = -1;
     auto itemsWithFile = [&](const std::string& path) {
@@ -2010,7 +2016,7 @@ TEST_CASE_FIXTURE(AppRig,
 }
 
 TEST_CASE_FIXTURE(AppRig, "under a master playrate a render's length is its file's") {
-    app->setupFixture(d, "song_with_item");
+    setupFixture(*app, d, "song_with_item");
     const auto seconds = [&](const char* command, const char* args) {
         const auto result = requireValue(d.execute({command, j(args), kTest}));
         const auto* files = result.find("files");
@@ -2034,7 +2040,7 @@ TEST_CASE_FIXTURE(AppRig, "under a master playrate a render's length is its file
 }
 
 TEST_CASE_FIXTURE(AppRig, "stem render job publishes files and analysis summaries") {
-    app->setupFixture(d, "song_with_item");
+    setupFixture(*app, d, "song_with_item");
     auto started = requireValue(d.execute(
         {"render.stems", j(R"({"end_beat":4,"job":true,"pattern":"queued-{track}"})"), kTest}));
     const auto id = started.find("job")->asString();
@@ -2056,7 +2062,7 @@ TEST_CASE_FIXTURE(AppRig, "a render job that fails at a later task lists the fil
     // finished; its result must say which they are. The second stem's
     // track holds a plug-in that refuses to start (the edge fixture,
     // configuration byte 1), so its render fails after the first file.
-    app->setupFixture(d, "song_with_item");
+    setupFixture(*app, d, "song_with_item");
     auto added = requireValue(d.execute({"track.add", j(R"({"name":"Refuses"})"), kTest}));
     const std::string refusing = added.find("track")->asString();
     auto fxArgs =
@@ -2185,7 +2191,7 @@ TEST_CASE_FIXTURE(AppRig, "render dry run rejects paths through symlinks outside
 }
 
 TEST_CASE_FIXTURE(AppRig, "render mix honors normalization and PCM export settings") {
-    app->setupFixture(d, "song_with_fx");
+    setupFixture(*app, d, "song_with_fx");
     auto render = d.execute({"render.mix", j(R"({"name":"mastered","end_beat":4,
         "sample_rate":44100,"channels":1,"bit_depth":16,
         "normalize":{"mode":"lufs_i","target":-20,"limit_true_peak_db":-1}})"),
@@ -2380,7 +2386,7 @@ TEST_CASE_FIXTURE(AppRig, "a UI gesture is one undo step: edits with the same ge
 
 TEST_CASE_FIXTURE(AppRig,
                   "midi.notes / midi.edit: ops by original index, one undo step, selection kept") {
-    app->setupFixture(d, "song_with_item");
+    setupFixture(*app, d, "song_with_item");
     REQUIRE(
         d.execute({"midi.write",
                    j(R"({"item":"it_1","notation":"voice v; 1: C4:q D4:q E4:q F4:q"})"), kTest}));
@@ -3058,7 +3064,7 @@ TEST_CASE("plain plugin parameter setters validate names ids text and saved stat
 }
 
 TEST_CASE_FIXTURE(AppRig, "recovery reports corrupt sidecars and recovers the valid selection") {
-    app->setupFixture(d, "recording_interrupted");
+    setupFixture(*app, d, "recording_interrupted");
     const auto corrupt = app->recordDir() / "Broken-1.wav";
     fs::copy_file(app->recordDir() / "Vocal-1.wav", corrupt);
     auto sidecar = corrupt;
@@ -3079,7 +3085,7 @@ TEST_CASE_FIXTURE(AppRig, "recovery reports corrupt sidecars and recovers the va
 }
 
 TEST_CASE_FIXTURE(AppRig, "recovery skips an overflowing recording start beside a valid file") {
-    app->setupFixture(d, "recording_interrupted");
+    setupFixture(*app, d, "recording_interrupted");
     const auto invalid = app->recordDir() / "Overflow-1.wav";
     fs::copy_file(app->recordDir() / "Vocal-1.wav", invalid);
     auto sidecar = invalid;
@@ -4079,7 +4085,7 @@ TEST_CASE("failed initial load rolls back a supplied backend and permits another
 
 TEST_CASE_FIXTURE(
     AppRig, "app service subscriptions keep local instance callbacks alive after engine stop") {
-    app->setupFixture(d, "song_with_fx");
+    setupFixture(*app, d, "song_with_fx");
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     startInCallback(*app, backend);
     const model::Id fx{model::Kind::Fx, 1};
@@ -4243,7 +4249,7 @@ TEST_CASE_FIXTURE(AppRig, "round 23: another FX's overflow keeps a healthy writa
 
 TEST_CASE_FIXTURE(AppRig,
                   "render.stems leaves out a channel that can produce no audio, and says why") {
-    app->setupFixture(d, "song_with_item");
+    setupFixture(*app, d, "song_with_item");
     const auto fileCount = [](const json::Value& r) { return r.find("files")->asArray().size(); };
     const auto skippedReasons = [](const json::Value& r) {
         std::string out;
@@ -4289,7 +4295,7 @@ TEST_CASE_FIXTURE(AppRig,
 }
 
 TEST_CASE_FIXTURE(AppRig, "fx.describe marks the parameters a modulation route can take") {
-    app->setupFixture(d, "song_with_mod_out");
+    setupFixture(*app, d, "song_with_mod_out");
     auto r = run("fx.describe", R"({"fx": "fx_1", "full": true})");
     auto params = r["params"];
     REQUIRE(params.find("gain"));
@@ -4400,7 +4406,7 @@ TEST_CASE(
         AppRig rig;
         auto& app = rig.app;
         cmd::Dispatcher& d = rig.d;
-        app->setupFixture(d, "song");
+        setupFixture(*app, d, "song");
         auto run = [&](std::string name, const json::Value& args) {
             return requireValue(d.execute({std::move(name), args, kTest}));
         };

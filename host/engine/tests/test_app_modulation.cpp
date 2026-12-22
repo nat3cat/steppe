@@ -51,7 +51,7 @@ struct ModulationRig : AppRig {
 
 TEST_CASE_FIXTURE(ModulationRig,
                   "modulation commands: add, a depth drag as one undo step, list and remove") {
-    app->setupFixture(d, "song_with_mod_out");
+    setupFixture(*app, d, "song_with_mod_out");
     auto added = run("modulation.add", R"({"source": {"module": "mo_2", "input": "in_1"},
         "target": {"fx": "fx_1", "param": "gain"}, "depth": 0.25})");
     CHECK(added["modulation"].asString() == "mr_1");
@@ -107,7 +107,7 @@ TEST_CASE_FIXTURE(ModulationRig,
 
 TEST_CASE_FIXTURE(ModulationRig,
                   "modulation commands refuse what cannot be modulated, with a hint") {
-    app->setupFixture(d, "song_with_modulation");
+    setupFixture(*app, d, "song_with_modulation");
     const auto refused = [&](std::string name, std::string_view args, std::string_view code,
                              std::string_view path) {
         CAPTURE(args);
@@ -166,7 +166,7 @@ TEST_CASE_FIXTURE(ModulationRig,
     // The builder's journey: modulate made a Modulators rack on its own
     // channel, which a track's upstream session once dropped while keeping
     // the route (engine.cycle). A stem keeps it as an unheard dependency.
-    app->setupFixture(d, "song_with_item");
+    setupFixture(*app, d, "song_with_item");
     run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})");
     const std::string fx = app->view().tracks.find(*model::Id::parse("tr_1"))->chain.back().str();
     json::Value args = j(R"({"target": {"param": "gain"}, "source": "lfo"})");
@@ -182,7 +182,7 @@ TEST_CASE_FIXTURE(
     "envelope") {
     // The fixed gain's gain is automatable, continuous and
     // not modulatable; its latency is a choice, so it stays refused.
-    app->setupFixture(d, "song_with_mod_out");
+    setupFixture(*app, d, "song_with_mod_out");
     run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.fixed-gain"})");  // fx_2
     // Something in the route's input, so its target alone decides.
     const std::string lfo =
@@ -261,7 +261,7 @@ TEST_CASE_FIXTURE(
 TEST_CASE_FIXTURE(
     ModulationRig,
     "modulation commands: removing a route's source or target removes it, with a warning") {
-    app->setupFixture(d, "song_with_modulation");
+    setupFixture(*app, d, "song_with_modulation");
     // Each names its cause: the FX is the target; the
     // rack and its Mod Out (the source) go with the module, rack or track.
     const auto removedBy = [&](std::string name, std::string_view args, const char* reason) {
@@ -302,7 +302,7 @@ TEST_CASE_FIXTURE(
     ModulationRig,
     "modulation commands: a modulated send turned MIDI loses its route, with a warning") {
     // The route goes the way a removed target's does.
-    app->setupFixture(d, "song_with_mod_out");
+    setupFixture(*app, d, "song_with_mod_out");
     run("track.add", R"({"name": "Verb", "type": "buss"})");
     run("track.add", R"({"name": "Keys"})");
     // The rack's output is a route too.
@@ -334,7 +334,7 @@ TEST_CASE_FIXTURE(
 
 TEST_CASE_FIXTURE(ModulationRig,
                   "modulation commands: a track's volume, pan and width, and a send's level") {
-    app->setupFixture(d, "song_with_mod_out");
+    setupFixture(*app, d, "song_with_mod_out");
     run("modulation.add", R"({"source": {"module": "mo_2", "input": "in_1"},
         "target": {"track": "tr_1", "param": "volume"}, "depth": -6})");
     run("modulation.add", R"({"source": {"module": "mo_2", "input": "in_1"},
@@ -377,7 +377,7 @@ TEST_CASE_FIXTURE(ModulationRig,
 
 TEST_CASE_FIXTURE(ModulationRig,
                   "modulate: the whole gesture in one undo step, reusing the rack it made") {
-    app->setupFixture(d, "song");
+    setupFixture(*app, d, "song");
     run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})");
     // No rack with a Mod Out: a Modulators channel and rack, a Mod Out, an LFO.
     auto first = run("modulate", R"({"target": {"fx": "fx_1", "param": "gain"},
@@ -436,7 +436,7 @@ TEST_CASE_FIXTURE(ModulationRig,
 TEST_CASE_FIXTURE(
     ModulationRig,
     "modulate: a second route of the same kind onto one target is allowed and warns") {
-    app->setupFixture(d, "song");
+    setupFixture(*app, d, "song");
     const auto stacked = [](const json::Value& result) {
         std::string out;
         if (const json::Value* w = result.find("warnings"))
@@ -482,7 +482,7 @@ TEST_CASE_FIXTURE(ModulationRig,
     // Modulators rack drives Drums, so a follower on Drums cannot live in
     // it; nor can an LFO on Keys once that rack hears Keys. Each takes
     // another rack, and the session stays acyclic.
-    app->setupFixture(d, "song");
+    setupFixture(*app, d, "song");
     run("track.add", R"({"name": "Drums"})");  // tr_2
     run("track.add", R"({"name": "Keys"})");   // tr_3
     auto shared = run("modulate", R"({"target": {"track": "tr_2", "param": "volume"},
@@ -518,7 +518,7 @@ TEST_CASE_FIXTURE(ModulationRig,
 TEST_CASE_FIXTURE(
     ModulationRig,
     "modulate: a follower listens through a send, and not to the track it modulates") {
-    app->setupFixture(d, "song_with_mod_out");
+    setupFixture(*app, d, "song_with_mod_out");
     auto refuse = [&](std::string_view args) {
         const auto r = refusal("modulate", args);
         return r;
@@ -570,7 +570,7 @@ namespace {
 struct TakeRoutes : ModulationRig {
     std::string item, take;
     TakeRoutes() {
-        app->setupFixture(d, "song_with_mod_out");
+        setupFixture(*app, d, "song_with_mod_out");
         const auto added =
             run("item.add", R"({"track": "tr_1", "bar": 1, "notation": "voice v; 1: C4:w"})");
         item = added.find("item")->asString();
@@ -784,7 +784,7 @@ TEST_CASE_FIXTURE(ModulationRig,
     // Its fader, pan and width, its send's level, its chain FX and its take
     // FX: each route onto the copy's counterpart, with the same source and
     // depth, in one undo step. A route into another track is not copied.
-    app->setupFixture(d, "song_with_mod_out");
+    setupFixture(*app, d, "song_with_mod_out");
     run("track.add", R"({"name": "Verb", "type": "buss"})");  // tr_2
     run("track.add", R"({"name": "Keys"})");                  // tr_3
     const std::string send =
@@ -962,7 +962,7 @@ namespace {
 struct FollowedGain : ModulationRig {
     std::string listened, gain, rack;
     void follow(const char* listenedArgs) {
-        app->setupFixture(d, "song");
+        setupFixture(*app, d, "song");
         listened = run("track.add", listenedArgs)["track"].asString();
         gain = run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})")["fx"]
                    .asString();
@@ -1232,7 +1232,7 @@ void CycleVariant::refuse(int variant) {
 
 TEST_CASE_FIXTURE(ModulationRig,
                   "modulation commands: exploding takes onto tracks may not close a cycle") {
-    app->setupFixture(d, "song");
+    setupFixture(*app, d, "song");
     // T (tr_3) sits in the buss F (tr_2) with its parent send off, so a rack
     // on T may follow F and modulate an FX on T's second take: T does not
     // feed F. A new channel for that take, under F with its send on, would.
@@ -1268,7 +1268,7 @@ TEST_CASE_FIXTURE(ModulationRig,
 TEST_CASE_FIXTURE(
     ModulationRig,
     "modulation commands: a copy past 4096 routes is refused whole; a recording's is trimmed") {
-    app->setupFixture(d, "song_with_mod_out");
+    setupFixture(*app, d, "song_with_mod_out");
     const auto added = run("item.add", R"({"track": "tr_1", "bar": 1, "notation": "1: C4:w"})");
     const std::string item = added.find("item")->asString();
     auto fx = json::Value::object(

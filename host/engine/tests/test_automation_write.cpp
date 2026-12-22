@@ -31,7 +31,7 @@ struct Playing : AppRig {
 }  // namespace
 
 TEST_CASE_FIXTURE(Playing, "a rack knob's and a take's envelope are never written into") {
-    app->setupFixture(d, "song_with_audio");
+    setupFixture(*app, d, "song_with_audio");
     const auto audio =
         std::find_if(app->head().takes.begin(), app->head().takes.end(), [](const auto& e) {
             return e.value->source && e.value->source->kind == model::Kind::Media;

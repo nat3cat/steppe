@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The engine app tests' shared helpers: test_app.cpp and test_app_modulation.cpp
-// (round 227: split so each entry fits a native CI runner).
+// The engine app tests' shared helpers.
 #pragma once
 
 #include <doctest/doctest.h>
@@ -14,6 +13,7 @@
 #include <string_view>
 
 #include "../../../tests/file_platform.h"
+#include "command_fixtures.h"
 #include "engine_fixture.h"
 
 namespace app_test {
@@ -28,9 +28,11 @@ struct Root : engine_fixture::ProcessTempDir {
     Root() : ProcessTempDir("supple-engine-app-") {}
 };
 
-inline std::unique_ptr<EngineApp> makeApp(const fs::path& dir, bool player = false) {
+inline std::unique_ptr<EngineApp> makeApp(const fs::path& dir, bool player = false,
+                                          const fs::path& scratch = {}) {
     AppOptions o;
     o.workdir = dir;
+    o.scratchDir = scratch;
     o.chainDir = dir / "chains";  // never the user's config
     o.presetDir = dir / "presets";
     o.templateDir = dir / "templates";
