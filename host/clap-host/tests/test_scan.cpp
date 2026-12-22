@@ -175,23 +175,6 @@ TEST_CASE("supervised scan isolates entry crashes/hangs and caches results until
     }
 }
 
-TEST_CASE("the agent skill and the interface fonts ship beside the binary") {
-    const auto fonts = fontsDir();
-    REQUIRE(fonts);
-    CHECK(fs::is_regular_file(*fonts / "Inter-Regular.ttf"));
-    const auto skill = skillDir();
-    REQUIRE(skill);
-    CHECK(fs::is_regular_file(*skill / "SKILL.md"));
-    for (const auto* name :
-         {"stolen-eighth.lua", "glasshouse/mouth.lua", "house-on-the-water/skater.lua",
-          "house-on-the-water/water-piano.lua", "house-on-the-water/water-piano.instrument",
-          "show-of-hands/ovation.instrument", "nobody-moves/hush.instrument",
-          "nobody-moves/hush.lua", "nobody-moves/pressure.lua", "rainbell/rainbell.lua",
-          "afterimage/afterimage.lua", "threadwood/threadwood.lua", "ripple-loom/wheel.cpp",
-          "ripple-loom/reed.lua", "ripple-loom/answer.lua"})
-        CHECK(fs::is_regular_file(*skill / "examples" / name));
-}
-
 TEST_CASE("the stock folder's modules are scanned afresh, never from the cache") {
     // The script player lists the scripts in its library: its file does not change when they do.
     // Skipped only without stock plug-ins: a stock folder without the player is a build that left

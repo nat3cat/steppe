@@ -101,7 +101,7 @@ if(SUPPLE_BUILD_TESTS)
   # The tests read the execution table from inside the fixture plug-in (tests/scope_probe.h).
   target_link_libraries(clap-host.tests PRIVATE supple::diagnostics-context supple::diagnostics)
   add_dependencies(clap-host.tests host-child-fixture)
-  # The agent skill and the fonts beside the binary (test_scan.cpp) and, with
+  # The agent skill and the fonts beside the binary (test_native_host.cpp) and, with
   # the stock plugins, the script player in their folder.
   add_dependencies(clap-host.tests skill-tree font-tree)
   if(TARGET plugin-player)
@@ -236,6 +236,8 @@ if(APPLE AND SUPPLE_BUILD_TESTS)
   add_custom_command(TARGET clap-host.tests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:clap-host.tests>" "${bundle_probe_dir}/host-lookup-tests")
   add_test(NAME clap-host.bundle-lookup COMMAND "${bundle_probe_dir}/host-lookup-tests"
-    "--test-case=bridge lookup resolves*,the agent skill ships*")
-  set_tests_properties(clap-host.bundle-lookup PROPERTIES LABELS clap-host)
+    "--test-case=bridge lookup resolves*,the agent skill and*")
+  # Both cases, by their number: a filter that matches nothing passes.
+  set_tests_properties(clap-host.bundle-lookup PROPERTIES LABELS clap-host
+    PASS_REGULAR_EXPRESSION "test cases: +2 \\| +2 passed \\| +0 failed")
 endif()

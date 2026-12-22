@@ -5,6 +5,7 @@
 #include <array>
 #include <filesystem>
 #include <vector>
+#include "supple/host/app_paths.h"
 #include "supple/host/bridge.h"
 #include "supple/host/scan.h"
 using namespace supple;
@@ -31,6 +32,23 @@ struct WorkDir {
     }
 };
 }  // namespace
+TEST_CASE("the agent skill and the interface fonts ship beside the binary") {
+    const auto fonts = fontsDir();
+    REQUIRE(fonts);
+    CHECK(fs::is_regular_file(*fonts / "Inter-Regular.ttf"));
+    const auto skill = skillDir();
+    REQUIRE(skill);
+    CHECK(fs::is_regular_file(*skill / "SKILL.md"));
+    for (const auto* name :
+         {"stolen-eighth.lua", "glasshouse/mouth.lua", "house-on-the-water/skater.lua",
+          "house-on-the-water/water-piano.lua", "house-on-the-water/water-piano.instrument",
+          "show-of-hands/ovation.instrument", "nobody-moves/hush.instrument",
+          "nobody-moves/hush.lua", "nobody-moves/pressure.lua", "rainbell/rainbell.lua",
+          "afterimage/afterimage.lua", "threadwood/threadwood.lua", "ripple-loom/wheel.cpp",
+          "ripple-loom/reed.lua", "ripple-loom/answer.lua"})
+        CHECK(fs::is_regular_file(*skill / "examples" / name));
+}
+
 TEST_CASE("a missing bridge is named when a background scan needs it") {
     ScanOptions options;
     options.bridgeExecutable = fs::path(BRIDGE_PATH) / "missing";
