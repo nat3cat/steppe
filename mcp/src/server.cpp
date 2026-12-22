@@ -359,8 +359,13 @@ Result<json::Value> Server::callTool(std::string_view name, const json::Value& a
         return cmd::rowIndex(*listed);
     }
     if (name == "exec") {
-        if (auto* batch = args.find("batch")) return invoke_("batch", *batch, origin_);
         auto command = stringField(args, "command");
+        if (auto* batch = args.find("batch")) {
+            if (!command.empty() || args.find("args"))
+                return Error("mcp.arguments", "exec takes command or batch, not both", "/arguments",
+                             "put the command in the batch's steps, or drop batch");
+            return invoke_("batch", *batch, origin_);
+        }
         if (command.empty())
             return Error("mcp.arguments", "exec needs command or batch", "/arguments",
                          "provide command and args, or batch");
@@ -369,7 +374,7 @@ Result<json::Value> Server::callTool(std::string_view name, const json::Value& a
     }
     if (name == "query" && queryTool_) {
         auto command = stringField(args, "command");
-        auto it = kinds_.find(command);
+        auto it = kinds_.find(command.substr(0, command.find('@')));
         if (it == kinds_.end() || it->second != cmd::Kind::Query)
             return Error("mcp.query", "query needs a registered read-only command",
                          "/arguments/command", "use describe to find a query command");
