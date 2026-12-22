@@ -66,8 +66,15 @@ std::int64_t PlaybackView::playedStream(std::uint64_t epoch) const {
     return engine_.playedStream(epoch);
 }
 
-std::int64_t PlaybackView::renderedStream() const {
-    return engine_.shared_.rendered.renderedStream_.load();
+std::optional<std::int64_t> PlaybackView::epochStart(std::uint64_t epoch) const {
+    return engine_.epochStart(epoch);
+}
+
+std::int64_t PlaybackView::renderedStream(std::uint64_t epoch) const {
+    // The renderer stores the stream before the epoch it relocated for.
+    const auto& rendered = engine_.shared_.rendered;
+    if (rendered.epochDone_.load(std::memory_order_acquire) != epoch) return 0;
+    return rendered.renderedStream_.load();
 }
 
 PlayedRateClock PlaybackView::rateClock() const { return engine_.readRateClock(); }

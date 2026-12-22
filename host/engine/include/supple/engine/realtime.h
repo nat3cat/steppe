@@ -375,7 +375,8 @@ class Engine {
     // after the latest of their tracks' floors (none: the floor; stopped: the
     // play position, applied at the play start). A newer request for a track
     // replaces its pending one. launch.queue when the queue is full,
-    // launch.clip when a track's node has no player for the clip.
+    // launch.clip when a track's node has no player for the clip, launch.later
+    // while a loop change or a playrate change is on its way to the executors.
     Result<LaunchPlaced> launch(std::span<const LaunchRequest> requests,
                                 model::LaunchQuantize quantize);
     // Main thread: why launch() would refuse `request` for its clip or

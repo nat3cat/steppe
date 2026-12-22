@@ -798,6 +798,34 @@ TEST_CASE("the launch commands: state, stop, refusals and a scene that skips a f
     p.app->stopEngine();
 }
 
+TEST_CASE("a launch right after play, a seek or a loop change never has to be asked again") {
+    // A device that runs by itself, with a period far longer than a command:
+    // each launch comes before the callback has reached the new place.
+    Project p;
+    twoTracks(p);
+    const auto launch = [&](const char* after) {
+        CAPTURE(after);
+        return p.run("launch.scene", R"({"scene": "sc_1"})")["seconds"].asDouble();
+    };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        CAPTURE(options.anticipative);
+        DummyBackend backend({.mode = DummyBackend::Mode::Thread});
+        REQUIRE(p.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 2048}, options));
+        for (int round = 0; round < 2; ++round) {
+            p.run("transport.seek", R"({"seconds": 3})");
+            p.run("transport.play", "{}");
+            CHECK(launch("play") >= 3);
+            p.run("transport.seek", R"({"seconds": 9})");
+            CHECK(launch("seek") >= 9);
+            p.run("transport.loop", R"({"start_seconds": 8, "end_seconds": 40, "enabled": true})");
+            CHECK(launch("loop") >= 9);
+            p.run("transport.loop", R"({"clear": true})");
+            p.run("transport.stop", "{}");
+        }
+        p.app->stopEngine();
+    }
+}
+
 TEST_CASE("a render without a launch log plays the arrangement, with no clip warnings") {
     // twoTracks' audio clip is 1.5 beats long: a live plan warns
     // launch.tempo; a render never compiles clips, so it neither warns nor

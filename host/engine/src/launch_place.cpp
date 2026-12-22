@@ -136,7 +136,7 @@ std::optional<LaunchPlacer::Clock> LaunchPlacer::clock() const {
     const auto now = playback_.epochAndLoop();
     Clock c;
     c.epoch = now.epoch;
-    c.rendered = playback_.renderedStream();
+    c.rendered = playback_.renderedStream(c.epoch);
     c.loop = now.loop;
     c.playing = playback_.playRequested();
     if (beginning_) {
@@ -151,10 +151,17 @@ std::optional<LaunchPlacer::Clock> LaunchPlacer::clock() const {
         c.pos = playback_.transport().sample;
         return c;
     }
-    const auto heard = playback_.heard(c.epoch);
-    if (!heard) return std::nullopt;  // not played in this epoch yet
-    c.stream = heard->stream;
-    c.pos = heard->pos;
+    // Asked before what was heard: a callback entering the epoch in between
+    // makes the start unknown and the position heard.
+    const auto start = playback_.epochStart(c.epoch);
+    if (const auto heard = playback_.heard(c.epoch)) {
+        c.stream = heard->stream;
+        c.pos = heard->pos;
+    } else if (start) {
+        c.pos = *start;  // none of it heard yet: from its first frame
+    } else {
+        return std::nullopt;
+    }
     return c;
 }
 
@@ -249,19 +256,34 @@ Result<LaunchPlaced> LaunchPlacer::place(std::span<const LaunchRequest> requests
 
 std::optional<LaunchPlacer::RateStart> LaunchPlacer::rateStart(const Plan& plan,
                                                                std::uint64_t epoch) const {
-    const std::size_t clockClass = playback_.anticipative() ? 1 : 0;
     const auto published = playback_.rateClock();
-    if (relocating() && beginning_->epoch == epoch && plan.handEpoch == epoch &&
-        plan.rateSeekSequence != 0)
-        // The plan the seek prepared starts its timeline there, stream 0 at the
-        // seek's device frame, and every executor seeds from it.
-        return RateStart{&plan, plan.rateControl[clockClass], plan.rateOrigin};
-    const Plan* running = playback_.planOf(published.generation);
-    if (published.epoch != epoch || !running || !running->rateEnabled ||
-        running->requestedScalar != plan.requestedScalar ||
+    const bool heard = published.epoch == epoch;
+    const Plan* running = heard ? playback_.planOf(published.generation) : seekPlan(plan, epoch);
+    if (!running || !running->rateEnabled || running->requestedScalar != plan.requestedScalar ||
         running->timelines[0]->points() != plan.timelines[0]->points())
         return std::nullopt;
-    return RateStart{running, published.snapshot(), published.device - published.stream};
+    if (heard) return RateStart{running, published.snapshot(), published.device - published.stream};
+    // It starts its timeline there, stream 0 at the seek's device frame, and
+    // every executor seeds from it.
+    return RateStart{running, running->rateControl[playback_.anticipative() ? 1 : 0],
+                     running->rateOrigin};
+}
+
+const Plan* LaunchPlacer::seekPlan(const Plan& plan, std::uint64_t epoch) const {
+    // The plans prepared since for the same epoch follow it, each from the last.
+    const Plan* p = &plan;
+    while (p && p->handEpoch == epoch && p->rateSeekSequence == 0)
+        p = playback_.planOf(p->rateFromGeneration);
+    return p && p->handEpoch == epoch ? p : nullptr;
+}
+
+std::optional<std::int64_t> LaunchPlacer::deviceOrigin(std::uint64_t epoch) const {
+    const auto published = playback_.rateClock();
+    if (published.epoch == epoch) return published.device - published.stream;
+    const Plan* plan = playback_.plan();
+    const Plan* seek = plan && plan->rateEnabled ? seekPlan(*plan, epoch) : nullptr;
+    if (!seek) return std::nullopt;
+    return seek->rateOrigin;
 }
 
 Result<LaunchPlaced> LaunchPlacer::placeOnRate(const Plan& plan, std::uint64_t epoch,

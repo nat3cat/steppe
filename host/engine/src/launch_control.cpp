@@ -747,9 +747,7 @@ void LaunchControl::voidFrom(std::int64_t stream) {
 
 void LaunchControl::scalarMoved(double scalar, std::int64_t device) {
     rateControls_.scalar = scalar;
-    const auto published = playback_.rateClock();
-    if (published.epoch == playback_.epoch())
-        voidFrom(device - (published.device - published.stream));
+    if (const auto origin = placer_.deviceOrigin(playback_.epoch())) voidFrom(device - *origin);
 }
 
 // --- What plays ---

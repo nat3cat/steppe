@@ -204,6 +204,18 @@ std::int64_t Engine::Impl::playedPosition(std::uint64_t epoch, std::int64_t epoc
                : epochStart;
 }
 
+std::optional<std::int64_t> Engine::Impl::seekSince(std::uint64_t taken) const {
+    if (shared_.xport.seekEpoch_.load(std::memory_order_acquire) <= taken) return std::nullopt;
+    return shared_.xport.seekSample_.load();
+}
+
+std::optional<std::int64_t> Engine::Impl::epochStart(std::uint64_t epoch) const {
+    if (!start_.options_.anticipative)
+        return seekSince(shared_.played.rtPosEpoch_.load(std::memory_order_acquire));
+    const auto done = shared_.rendered.epochDone_.load(std::memory_order_acquire);
+    return done < epoch ? seekSince(done) : shared_.rendered.epochStart_.load();
+}
+
 std::int64_t Engine::Impl::anticipativePosition(std::uint64_t epoch) const {
     // Until the renderer has relocated for `epoch` (a pause and a launch or
     // capture in one main-thread turn), the position relocate() will take: a
@@ -211,11 +223,8 @@ std::int64_t Engine::Impl::anticipativePosition(std::uint64_t epoch) const {
     // else where the epoch it last relocated for was heard (a pause or a loop
     // change resumes there). Not that epoch's start.
     const auto done = shared_.rendered.epochDone_.load(std::memory_order_acquire);
-    if (done < epoch) {
-        if (shared_.xport.seekEpoch_.load(std::memory_order_acquire) > done)
-            return shared_.xport.seekSample_.load();
-        return playedPosition(done, shared_.rendered.epochStart_.load());
-    }
+    if (done < epoch)
+        return seekSince(done).value_or(playedPosition(done, shared_.rendered.epochStart_.load()));
     return playedPosition(epoch, shared_.rendered.epochStart_.load());
 }
 
@@ -227,8 +236,8 @@ std::int64_t Engine::Impl::callbackPosition(std::uint64_t epoch) const {
     // launch or capture placed while stopped, right after a seek, then
     // begins where the transport goes, not where it was.
     const auto taken = shared_.played.rtPosEpoch_.load(std::memory_order_acquire);
-    if (taken < epoch && shared_.xport.seekEpoch_.load(std::memory_order_acquire) > taken)
-        return shared_.xport.seekSample_.load();
+    if (taken < epoch)
+        if (const auto sought = seekSince(taken)) return *sought;
     return shared_.played.reportedPos_.load();
 }
 

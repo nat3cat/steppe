@@ -1159,12 +1159,7 @@ TEST_CASE(
         REQUIRE(e.engine.captureLaunches(true));
         const auto r = request("tr_1", "cl_1");
         const auto q = unquantized ? model::LaunchQuantize::None : model::LaunchQuantize::Bar;
-        auto placed = e.engine.launch(std::span(&r, 1), q);
-        for (int again = 0; !placed && placed.error().code == "launch.later" && again < 8;
-             ++again) {
-            e.run(e.done + 1);
-            placed = e.engine.launch(std::span(&r, 1), q);
-        }
+        const auto placed = e.engine.launch(std::span(&r, 1), q);
         REQUIRE(placed);
         CHECK(EngineTestAccess::leavePending(e.engine));
         e.run(e.done + 200);
@@ -1211,14 +1206,7 @@ TEST_CASE(
         e.engine.play();
         REQUIRE(e.engine.captureLaunches(true));
         const auto r = request("tr_1", "cl_1");
-        auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
-        // (The anticipative clock waits for the renderer's first block of
-        // the epoch: launch.later, then placed after a cycle.)
-        for (int again = 0; ahead && !placed && placed.error().code == "launch.later" && again < 8;
-             ++again) {
-            e.run(e.done + 1);
-            placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
-        }
+        const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
         REQUIRE(placed);
         CHECK(placed->anchorSample >= kTo);
         CHECK(placed->anchorSample < kTo + 48000);
@@ -1244,6 +1232,83 @@ TEST_CASE(
             }
         CHECK(cl1 == 1);
         CHECK(e.node() == "clip cl_1");
+        e.engine.stop();
+    }
+}
+
+TEST_CASE(
+    "a launch made before any of a new stretch is heard goes to the boundary after where it "
+    "begins, in both executors, with and without a master playrate" *
+    doctest::description("rt")) {
+    // Nothing runs between the transport's move and the launch, so the callback
+    // cannot have reached the new place: only where the transport goes says
+    // where the launch belongs.
+    constexpr std::int64_t kTo = 48000 * 5, kNextBar = 48000 * 6;
+    enum class Move { SeekPlaying, SeekStopped, Resume };
+    for (const double rate : {1.0, 0.75}) {
+        Project p;
+        twoAudioClips(p);
+        if (rate != 1.0)
+            p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
+        const model::Session s = p.app->head();
+        for (const bool ahead : {false, true})
+            for (const Move move : {Move::SeekPlaying, Move::SeekStopped, Move::Resume}) {
+                CAPTURE(rate);
+                CAPTURE(ahead);
+                CAPTURE(int(move));
+                Manual e(s, p.app->projectDir(), ahead ? EngineOptions{.workers = 0} : kInCallback,
+                         32, 48000 * 12);
+                if (move == Move::Resume) e.engine.seek(double(kTo) / 48000);
+                e.engine.play();
+                e.run(100);
+                e.engine.service();
+                if (move != Move::SeekPlaying) {
+                    e.engine.pause();
+                    e.run(e.done + 5);
+                }
+                if (move != Move::Resume) e.engine.seek(double(kTo) / 48000);
+                if (move != Move::SeekPlaying) e.engine.play();
+                const auto r = request("tr_1", "cl_1");
+                const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar);
+                REQUIRE(placed);
+                CHECK(placed->anchorSample == kNextBar);
+                e.run(e.done + 4000);  // past the bar at either rate
+                e.engine.service();
+                const auto log = e.engine.launchLog();
+                INFO("log:" << describe(log));
+                REQUIRE(log.size() == 1);
+                CHECK(log[0].anchorSample == kNextBar);
+                CHECK(e.node() == "clip cl_1");
+                e.engine.stop();
+            }
+    }
+}
+
+TEST_CASE("a playrate moved before a launch's stretch is heard moves the launch's frame with it" *
+          doctest::description("rt")) {
+    Project p;
+    twoAudioClips(p);
+    p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
+    const model::Session before = p.app->head();
+    p.run("transport.playrate.set", R"({"rate": 0.6, "preserve_pitch": false})");
+    const model::Session slower = p.app->head();
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        Manual e(before, p.app->projectDir(), ahead ? EngineOptions{.workers = 0} : kInCallback, 32,
+                 48000 * 12);
+        e.engine.play();
+        e.run(100);
+        e.engine.service();
+        e.engine.seek(5);
+        const auto r = request("tr_1", "cl_1");
+        const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar);
+        REQUIRE(placed);
+        REQUIRE(e.engine.load(slower, p.app->projectDir()));
+        e.engine.service();
+        const auto waiting = e.engine.launchesPending();
+        REQUIRE(waiting.size() == 1);
+        CHECK(waiting[0].placed.anchorSample == placed->anchorSample);
+        CHECK(waiting[0].placed.stream > placed->stream);  // the same bar, reached later
         e.engine.stop();
     }
 }
@@ -1295,13 +1360,7 @@ TEST_CASE(
                 e.run(e.done + 2);
                 std::vector<LaunchRequest> newest{request("tr_1", "cl_2")};
                 if (both) newest.push_back(request("tr_2", "cl_4"));
-                auto placed = e.engine.launch(newest, model::LaunchQuantize::Bar);
-                for (int again = 0; !placed && placed.error().code == "launch.later" && again < 8;
-                     ++again) {
-                    e.run(e.done + 1);
-                    placed = e.engine.launch(newest, model::LaunchQuantize::Bar);
-                }
-                REQUIRE(placed);
+                REQUIRE(e.engine.launch(newest, model::LaunchQuantize::Bar));
                 p.run("clip.remove", R"({"clip": "cl_2"})");
                 REQUIRE(e.engine.load(p.app->head(), p.app->projectDir()));
                 e.run(e.done + 2);
@@ -1397,13 +1456,7 @@ TEST_CASE(
         e.run(e.done + 2);
         REQUIRE(EngineTestAccess::leavePending(e.engine));
         const LaunchRequest r2 = request("tr_1", "cl_2");
-        auto placed = e.engine.launch(std::span(&r2, 1), model::LaunchQuantize::Bar);
-        for (int again = 0; !placed && placed.error().code == "launch.later" && again < 8;
-             ++again) {
-            e.run(e.done + 1);
-            placed = e.engine.launch(std::span(&r2, 1), model::LaunchQuantize::Bar);
-        }
-        REQUIRE(placed);
+        REQUIRE(e.engine.launch(std::span(&r2, 1), model::LaunchQuantize::Bar));
         CHECK(tr1Waiting(e.engine) == "cl_2");
         EngineTestAccess::rendererLeaveLate(e.engine, false);
         e.run(e.done + 3500);

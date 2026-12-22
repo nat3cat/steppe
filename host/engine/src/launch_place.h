@@ -31,7 +31,9 @@ class LaunchPlacer {
         bool playing = false;
         LoopRange loop;
     };
-    // Absent while the transport relocates: ask again in a moment.
+    // Absent only until it is known where a relocation goes to: a loop change
+    // resumes where the callback leaves off. An epoch none of which was heard
+    // yet has its first frame.
     std::optional<Clock> clock() const;
 
     // The main thread is about to begin `epoch` at song sample `pos`, playing
@@ -53,6 +55,9 @@ class LaunchPlacer {
     // reaches the boundary.
     Result<LaunchPlaced> placeOnRate(const Plan& plan, std::uint64_t epoch, std::int64_t floor,
                                      model::LaunchQuantize quantize) const;
+    // Under a playrate: the device frame of `epoch`'s stream 0. Absent when the
+    // epoch was not heard yet and no seek began it.
+    std::optional<std::int64_t> deviceOrigin(std::uint64_t epoch) const;
     // Without a playrate: the song at `stream` of `epoch`, a frame already
     // passed or still ahead. Absent when that epoch's clock is not known.
     std::optional<LaunchPlaced> songAt(std::uint64_t epoch, std::int64_t stream) const;
@@ -82,6 +87,8 @@ class LaunchPlacer {
         std::int64_t toDevice = 0;
     };
     std::optional<RateStart> rateStart(const Plan& plan, std::uint64_t epoch) const;
+    // The plan a seek prepared to begin `epoch`, `plan` or one it follows.
+    const Plan* seekPlan(const Plan& plan, std::uint64_t epoch) const;
 
     const PlaybackView& playback_;
     const LaunchQueue& queue_;

@@ -365,6 +365,10 @@ struct Engine::Impl {
     };
     BackgroundRequest backgroundRequest(unsigned helpers) const;
     std::int64_t playedPosition(std::uint64_t epoch, std::int64_t epochStart) const;
+    // The sample of a seek that opened an epoch after `taken`, the last one an
+    // executor relocated for.
+    std::optional<std::int64_t> seekSince(std::uint64_t taken) const;
+    std::optional<std::int64_t> epochStart(std::uint64_t epoch) const;  // PlaybackView's
     // The anticipative executors' position in `epoch`, also before the
     // renderer has relocated for it: then what relocate() will take.
     std::int64_t anticipativePosition(std::uint64_t epoch) const;

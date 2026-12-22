@@ -53,7 +53,13 @@ class PlaybackView {
     };
     std::optional<Heard> heard(std::uint64_t epoch) const;
     std::int64_t playedStream(std::uint64_t epoch) const;
-    std::int64_t renderedStream() const;
+    // The song position `epoch` begins at, known before any of it is heard: from
+    // the start when a seek opened it, else (a pause, a loop change) once the
+    // renderer has relocated for it. Absent until then, and in-callback once the
+    // callback is in it, as heard() then answers.
+    std::optional<std::int64_t> epochStart(std::uint64_t epoch) const;
+    // How much of `epoch` the renderer has rendered.
+    std::int64_t renderedStream(std::uint64_t epoch) const;
     PlayedRateClock rateClock() const;
     // The song's running count (LaunchLogEntry::songFrame's unit) as `epoch`'s
     // executor last published it: the master playrate's timeline, or at unity

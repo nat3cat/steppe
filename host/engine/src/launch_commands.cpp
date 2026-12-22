@@ -103,6 +103,16 @@ void warnFollowBudget(EngineApp& app, model::Id track, model::Id clip, Context& 
         path);
 }
 
+// What `ask` answers once it is known where the transport goes. Only a loop
+// change leaves that open, until the callback's next cycle: then it is waited
+// for and asked again, so that no caller has to win a race it cannot see.
+template <class Ask>
+auto onceSettled(Engine& engine, Ask&& ask) {
+    auto answer = ask();
+    if (answer || answer.error().code != "launch.later" || !engine.awaitTransport()) return answer;
+    return ask();
+}
+
 // Places the requests on one target and, for a clip launched while
 // stopped, starts the transport (ADR-0097: it applies at the play start).
 Result<LaunchDone> launchNow(EngineApp& app, Action action,
@@ -113,7 +123,7 @@ Result<LaunchDone> launchNow(EngineApp& app, Action action,
     LaunchDone out;
     out.action = actionName(action);
     if (requests.empty()) return out;
-    auto placed = (*engine)->launch(requests, quantize);
+    auto placed = onceSettled(**engine, [&] { return (*engine)->launch(requests, quantize); });
     if (!placed) {
         Error e = std::move(placed).error();
         e.path = path;
@@ -232,7 +242,7 @@ std::vector<cmd::ErrorSpec> commonErrors() {
             {"launch.clip", "the running plan has no player for the clip",
              "wait for the edit to reach the engine, then launch again"},
             {"launch.queue", "too many launches are waiting", "wait for them to play"},
-            {"launch.later", "the transport is relocating, or the master playrate is changing",
+            {"launch.later", "the master playrate is changing, or the device does not run",
              "launch again in a moment"}};
 }
 
@@ -438,7 +448,9 @@ Result<CaptureDone> launchCapture(const CaptureArg& a, Context& ctx) {
         replaced = app.captures().replaceWarning();
         app.captures().keepRunning();
     }
-    SUPPLE_TRY((*engine)->captureLaunches(a.on, a.on ? std::nullopt : a.quantize));
+    SUPPLE_TRY(onceSettled(**engine, [&] {
+        return (*engine)->captureLaunches(a.on, a.on ? std::nullopt : a.quantize);
+    }));
     CaptureDone out = captureDone(app, **engine);
     if (replaced) out.warnings = std::vector<std::string>{*replaced};
     return out;
@@ -486,7 +498,7 @@ void addLaunchCapture(cmd::Registry& registry) {
                    .field("warnings", &CaptureDone::warnings)
                    .build();
     c.errors = {{"engine.stopped", "the engine is not running", "engine.start first"},
-                {"launch.later", "the transport is relocating, or the playrate is changing",
+                {"launch.later", "the master playrate is changing, or the device does not run",
                  "end the capture again in a moment"}};
     c.examples = {{"While stopped", j(R"({"on": true})"),
                    j(R"({"on": true, "from": 0, "to": 0, "version": "<any>"})"),
