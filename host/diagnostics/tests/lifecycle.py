@@ -85,6 +85,8 @@ for mode in ("abort", "terminate", "teardown") + faults:
             continue
         assert report["kind"] == "crash" and report["native_fatal_status"] is True, report
         assert report["cause"] == CAUSES.get(mode, 2 if windows else 1), report
+        if windows and mode in ("abort", "teardown"):  # an NT status, as every code of a report
+            assert report["code"] == 0xc0000409, report
         # abort() is a signal on POSIX, with the registers it was raised with.
         registers = mode in faults or (not windows and mode in ("abort", "teardown"))
         assert report["terminal_context"] is registers, report

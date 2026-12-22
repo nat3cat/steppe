@@ -79,7 +79,9 @@ LONG WINAPI lastChance(EXCEPTION_POINTERS* exception) {
 }
 
 void onAbort(int) {
-    record(CrashCause::Abort, SIGABRT, nullptr);
+    // The status abort() ends a process with, not the runtime's own number for the signal: every
+    // code of a Windows report is an NT status.
+    record(CrashCause::Abort, kFailFast, nullptr);
     if (gKind == CrashHandlers::Bridge) TerminateProcess(GetCurrentProcess(), kFailFast);
     // The application's abort goes on to the system's own report.
 }

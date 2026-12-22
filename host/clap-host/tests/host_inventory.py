@@ -5,7 +5,7 @@
 # which plug-ins they list and which one they point at.
 #   host_inventory.py <fixture> <reader> [sanitizer]
 # <reader> is the diagnostics fixture, whose `read` mode is the reader a later start is.
-import json, pathlib, subprocess, sys, tempfile, time
+import json, pathlib, subprocess, sys, tempfile, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 
 binary, reader = sys.argv[1:3]
@@ -150,6 +150,9 @@ with ThreadPoolExecutor(3) as pool:
     if not sanitized:  # a sanitizer ends a failing bridge with its own exit
         checks += [pool.submit(bridged, end) for end in ENDS]
         checks += [pool.submit(shared), pool.submit(repeated)]
-    for check in checks:
-        check.result()
+failures = [error for error in (check.exception() for check in checks) if error]
+for error in failures:
+    traceback.print_exception(error)
+if failures:
+    sys.exit(f"{len(failures)} of {len(checks)} checks failed")
 print("host inventory passed")

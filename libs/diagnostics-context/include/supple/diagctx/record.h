@@ -139,7 +139,7 @@ struct CrashRecord {
     WalkStop stop;
     std::uint8_t registers;  // the handler was given the failing thread's own registers
     std::uint8_t reserved;
-    std::uint32_t code;  // the signal's number, or Windows' exception code
+    std::uint32_t code;  // the signal's number, or on Windows an NT status
     std::uint32_t frameCount, moduleCount, threadCount, commandCount;
     // Counted because there was no room for them: threads and plug-ins the table turned away,
     // threads beyond this list, scopes and open entries tied to no thread, commands begun off
