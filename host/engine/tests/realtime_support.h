@@ -58,9 +58,6 @@ inline InstancePool makeVstPool() {
     });
 }
 
-}  // namespace
-
-namespace {
 // A sine instrument track that monitors (and may record) every MIDI device.
 inline model::Session keyboardSession(bool armed = false) {
     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
@@ -106,9 +103,7 @@ inline DummyBackend::Options keyboard(std::vector<std::array<int, 4>> events,
                 }
         }};
 }
-}  // namespace
 
-namespace {
 // keyboardSession's track, its instrument `plugin`, holding one timeline
 // note (key 60) for eight beats, 4 s at 120 bpm, with the given arm and
 // monitor mode; the master playrate `rate`.
@@ -170,9 +165,7 @@ inline Id keysInstrument(const model::Session& s) {
 const std::array<EngineOptions, 4> kBothExecutors = {
     kInCallback, EngineOptions{.anticipative = false, .workers = 2}, EngineOptions{.workers = 0},
     EngineOptions{.workers = 2}};
-}  // namespace
 
-namespace {
 // A track with keyboardSession's MIDI input, a sine and the edge fixture as a
 // 1 s echo (a delay with pdc: ignore, so the delay is heard as a tail): one
 // short note at 0, heard again at 1 s. With `pads`, a second sine track,
@@ -287,9 +280,7 @@ inline model::Session twoKeysSession(bool armKeys, double rate = 1.0, bool prese
     }
     return t.commit().value();
 }
-}  // namespace
 
-namespace {
 // A compensated take (64 frames of latency after its instrument) whose
 // notes are (tick, duration) pairs, 960 ticks a beat at 120 BPM (a tick is
 // 25 frames), from the start of an item at `position` seconds, `length`
@@ -337,4 +328,146 @@ inline double peakOf(const std::vector<float>& v, std::size_t from, std::size_t 
         peak = std::max(peak, std::fabs(double(v[i])));
     return peak;
 }
+
+// `s` with its first track monitoring device inputs 1-2 (monitor on, armed:
+// monitoring needs the arm).
+inline model::Session monitoring(model::Session s, model::Monitor mode = model::Monitor::On,
+                                 bool armed = true) {
+    model::EditTxn t(s, 9);
+    Id track;
+    for (const auto& e : s.tracks)
+        if (e.value->type == model::StripType::Channel) track = e.id;
+    model::Route r;
+    r.from.hwChannels = std::vector<int>{1, 2};
+    r.to.track = track;
+    const Id in = t.create(r);
+    t.modify<model::Track>(track, [&](model::Track& x) {
+        x.record.input = in;
+        x.record.monitor = mode;
+        x.record.armed = armed;
+    });
+    return t.commit().value();
+}
+
+// Device inputs: a constant 0.5 on input 1 and -0.25 on input 2.
+inline DummyBackend::Options constantInput(std::int64_t captureFrames) {
+    return {.mode = DummyBackend::Mode::Manual,
+            .captureFrames = captureFrames,
+            .input = [](float* const* in, std::uint32_t channels, std::uint32_t n, std::int64_t) {
+                for (std::uint32_t i = 0; i < n; ++i) {
+                    in[0][i] = 0.5f;
+                    if (channels > 1) in[1][i] = -0.25f;
+                }
+            }};
+}
+
+// The sine track plus a "Vocal" track (a gain plugin at -6 dB) that monitors
+// device inputs 1-2 when `monitored`.
+inline model::Session withVocal(bool monitored) {
+    model::Session s = synthSession(0.0);
+    model::EditTxn t(s, 8);
+    model::Track tr;
+    tr.name = "Vocal";
+    tr.parent = kMaster;
+    tr.pan = 30.0;
+    const Id vocal = t.create(tr);
+    t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(vocal); });
+    model::FxInstance fx;
+    fx.plugin.id = "com.suppleaudio.test.gain";
+    fx.patch =
+        json::parse(R"({"schema": "supple.test-gain-patch/1.0", "params": {"gain": -6}})").value();
+    const Id f = t.create(fx);
+    t.modify<model::Track>(vocal, [&](model::Track& x) { x.chain.push_back(f); });
+    model::Route r;
+    r.from.hwChannels = std::vector<int>{1, 2};
+    r.to.track = vocal;
+    const Id in = t.create(r);
+    t.modify<model::Track>(vocal, [&](model::Track& x) {
+        x.record.input = in;
+        x.record.monitor = monitored ? model::Monitor::On : model::Monitor::Off;
+        x.record.armed = monitored;
+    });
+    return t.commit().value();
+}
+
+// Device input: a slow ramp on input 1, its negative on input 2.
+inline DummyBackend::Options rampInput(std::int64_t captureFrames) {
+    return {
+        .mode = DummyBackend::Mode::Manual,
+        .captureFrames = captureFrames,
+        .input = [](float* const* in, std::uint32_t channels, std::uint32_t n, std::int64_t frame) {
+            for (std::uint32_t i = 0; i < n; ++i) {
+                const float v = static_cast<float>((frame + i) % 4800) / 4800.0f - 0.5f;
+                in[0][i] = v;
+                if (channels > 1) in[1][i] = -v;
+            }
+        }};
+}
+
+// Two sine tracks the renderer runs, and a monitored input that makes the
+// master live: both tracks reach it through frontier rings.
+inline model::Session frontierSession() {
+    const auto base = synthSession(-12.0, nullptr, 2);
+    model::EditTxn t(base, 2);
+    model::Track vocal;
+    vocal.parent = kMaster;
+    const Id track = t.create(vocal);
+    t.modify<model::Track>(kMaster, [&](auto& m) { m.children.push_back(track); });
+    model::Route in;
+    in.from.hwChannels = std::vector<int>{1, 2};
+    in.to.track = track;
+    const Id input = t.create(in);
+    t.modify<model::Track>(track, [&](auto& x) {
+        x.record.input = input;
+        x.record.monitor = model::Monitor::On;
+        x.record.armed = true;
+    });
+    return t.commit().value();
+}
+
+struct EngineEdgeControl {
+    void (*requestProcess)(const clap_plugin_t*);
+    void (*rescan)(const clap_plugin_t*, bool);
+    void (*clear)(const clap_plugin_t*, clap_id, clap_param_clear_flags);
+    void (*restart)(const clap_plugin_t*);
+    void (*markDirty)(const clap_plugin_t*, std::uint8_t);
+    void (*rescanFlags)(const clap_plugin_t*, std::uint32_t);
+};
+
+inline const EngineEdgeControl& engineEdgeControl(host::Instance& instance) {
+    const auto* control = static_cast<const EngineEdgeControl*>(
+        instance.raw()->get_extension(instance.raw(), "supple.test.edge-control"));
+    REQUIRE(control);
+    return *control;
+}
+
+inline model::Session edgeSession(std::uint8_t mode, bool automaticBypass = false,
+                                  bool live = false) {
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
+    model::Track track;
+    track.parent = kMaster;
+    track.name = "Edge";
+    const auto tr = edit.create(track);
+    edit.modify<model::Track>(kMaster, [&](auto& master) { master.children.push_back(tr); });
+    model::FxInstance fx;
+    fx.plugin.id = "com.suppleaudio.test.edge";
+    fx.state = "sha256:engine-edge-config";
+    fx.autoBypassOnSilence = automaticBypass;
+    const auto id = edit.create(fx);
+    edit.modify<model::Track>(tr, [&](auto& t) { t.chain.push_back(id); });
+    edit.putBlob(*fx.state, std::make_shared<const model::Blob>(model::Blob{{mode, 0, 0, 0}}));
+    if (live) {
+        model::Route input;
+        input.from.hwChannels = std::vector<int>{1, 2};
+        input.to.track = tr;
+        const auto route = edit.create(input);
+        edit.modify<model::Track>(tr, [&](auto& t) {
+            t.record.input = route;
+            t.record.monitor = model::Monitor::On;
+            t.record.armed = true;
+        });
+    }
+    return edit.commit().value();
+}
+
 }  // namespace

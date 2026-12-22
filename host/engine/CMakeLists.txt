@@ -401,11 +401,21 @@ set(_engine_test_sources
   tests/test_rack_recipes.cpp
   tests/test_rack_voices.cpp
   tests/test_racks.cpp
-  tests/test_realtime.cpp
   tests/test_realtime_arming.cpp
+  tests/test_realtime_bridge.cpp
+  tests/test_realtime_device.cpp
   tests/test_realtime_lookahead.cpp
+  tests/test_realtime_midi.cpp
+  tests/test_realtime_mix.cpp
+  tests/test_realtime_monitoring.cpp
+  tests/test_realtime_plans.cpp
   tests/test_realtime_playrate.cpp
+  tests/test_realtime_plugins.cpp
+  tests/test_realtime_recording.cpp
   tests/test_realtime_threaded.cpp
+  tests/test_realtime_threads.cpp
+  tests/test_realtime_transport.cpp
+  tests/test_realtime_wakes.cpp
   tests/test_record_targets.cpp
   tests/test_recording_commit.cpp
   tests/test_recording_shutdown.cpp

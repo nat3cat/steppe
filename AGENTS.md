@@ -23,7 +23,7 @@ same change, and say so in your report.
    decision that allows it.
 3. **Determinism.** Offline renders repeat bit for bit, and real-time output is
    identical to them in every executor and through the bridge
-   (`host/engine/tests/test_realtime.cpp`).
+   (`host/engine/tests/test_realtime_mix.cpp`).
 4. **Three platforms.** Every change must hold on Linux, macOS and Windows. Change
    the counterparts together (`_WIN32`, `__APPLE__`, `.mm`, per-platform files) and
    look for the same bug on the others. A local Linux run proves nothing about

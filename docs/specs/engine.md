@@ -2532,8 +2532,8 @@ frontier-delivered frames only, not record-ring gaps) immediately after writing
 device outputs or silence and before metronome clicks, count-in clicks, file
 audition, LTC, non-finite scrub and hardware MIDI lead delay. Tests comparing
 raw program output across seeks/cuts disable fades (`smoothTransport = false`,
-`withoutDeviceFades`), while `test_device_transitions.cpp` and `test_realtime.cpp`
-verify the fades, masks, re-priming and interim monitoring directly.
+`withoutDeviceFades`), while `test_device_transitions.cpp` and
+`test_realtime_monitoring.cpp` verify the fades, masks, re-priming and interim monitoring directly.
 
 **File audition** (ADR-0094). `Engine::audition(voice)` (main thread) plays
 an `AuditionVoice` (decoded audio at the device's rate; `right` empty: mono)
