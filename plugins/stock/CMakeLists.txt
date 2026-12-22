@@ -88,9 +88,10 @@ target_include_directories(product-impl PRIVATE ${clap-wrapper_SOURCE_DIR}/inclu
 target_compile_definitions(product-impl PUBLIC SUPPLE_PRODUCT_LAYER=1 SUPPLE_WITH_GUI=$<BOOL:${SUPPLE_BUILD_GUI}>)
 supple_defaults(product-impl)
 
-if(SUPPLE_BUILD_GUI)
+# The framework's editor code on top of `core`, which chooses the product.
+function(framework_gui target core)
   set(gui "${fw}/gui")
-  add_library(product-gui STATIC
+  add_library(${target} STATIC
     ${gui}/AutoEditor.cpp
     ${gui}/EditorBase.cpp
     ${gui}/Fonts.cpp
@@ -101,25 +102,28 @@ if(SUPPLE_BUILD_GUI)
     ${gui}/Ui.cpp
     ${gui}/Widgets.cpp
     ${gui}/Window.cpp)
-  target_link_libraries(product-gui PUBLIC product-core supple-fonts supple-nanosvg supple-nanovg ${CMAKE_DL_LIBS})
-  target_compile_definitions(product-gui PUBLIC SUPPLE_METAL=$<BOOL:${SUPPLE_METAL}>)
+  target_link_libraries(${target} PUBLIC ${core} supple-fonts supple-nanosvg supple-nanovg ${CMAKE_DL_LIBS})
+  target_compile_definitions(${target} PUBLIC SUPPLE_METAL=$<BOOL:${SUPPLE_METAL}>)
   if(APPLE)
-    target_sources(product-gui PRIVATE ${gui}/NativeFilesMac.mm ${gui}/CanvasMetal.m)
+    target_sources(${target} PRIVATE ${gui}/NativeFilesMac.mm ${gui}/CanvasMetal.m)
     set_source_files_properties(${gui}/NativeFilesMac.mm ${gui}/CanvasMetal.m PROPERTIES COMPILE_OPTIONS -fno-objc-arc)
-    target_include_directories(product-gui SYSTEM PRIVATE ${pugl_SOURCE_DIR}/include
+    target_include_directories(${target} SYSTEM PRIVATE ${pugl_SOURCE_DIR}/include
       ${nanovg_metal_SOURCE_DIR}/src)
-    target_compile_definitions(product-gui PRIVATE PUGL_STATIC)
+    target_compile_definitions(${target} PRIVATE PUGL_STATIC)
     # Objective-C classes must have a different prefix in every module.
     set_target_properties(supple-pugl supple-pugl-gl supple-nanovg-mtl PROPERTIES EXCLUDE_FROM_ALL TRUE)
   else()
-    target_sources(product-gui PRIVATE ${gui}/CanvasGL.c)
-    target_link_libraries(product-gui PUBLIC supple-pugl)
+    target_sources(${target} PRIVATE ${gui}/CanvasGL.c)
+    target_link_libraries(${target} PUBLIC supple-pugl)
     if(WIN32)
-      target_link_libraries(product-gui PUBLIC ole32 shell32 uuid)
+      target_link_libraries(${target} PUBLIC ole32 shell32 uuid)
     endif()
   endif()
+  supple_defaults(${target})
+endfunction()
+if(SUPPLE_BUILD_GUI)
+  framework_gui(product-gui product-core)
   target_link_libraries(product-impl PUBLIC product-gui)
-  supple_defaults(product-gui)
 endif()
 # The Windows CLAPs use the static CRT. ASan/UBSan instrument only the host.
 # Share everything the host already compiled when the ABI and flags match.

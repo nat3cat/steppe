@@ -48,95 +48,9 @@ if (UNIX AND EXISTS "${SUPPLE_ROOT}/.github/scripts/clap-probe-mac.sh")
         ${SUPPLE_ROOT}/.github/scripts/clap-probe-mac.sh)
 endif()
 
-# Tests and tools that read the product's tables as constants (product/
-# Params.h, ProductInfo.h). A run-time product (PRODUCT_RUNTIME ON) has none:
-# its own tests cover the plugins its catalog makes, and host-smoke and the
-# validators drive them through CLAP.
-set(supple_tables ON)
-if (PRODUCT_RUNTIME)
-    set(supple_tables OFF)
-endif()
-
-if (supple_tables)
-    supple_test(core-tests SOURCES ${SUPPLE_FRAMEWORK}/test/core_test.cpp LINK product-core)
-endif()
 supple_test(dsp-tests SOURCES ${SUPPLE_FRAMEWORK}/test/dsp_test.cpp LINK product-core)
 if (product_test_sources)
     supple_test(processor-tests SOURCES ${product_test_sources} LINK product-core)
-endif()
-
-if (supple_tables)
-# The product's cost against its stored baseline (tools/benchmark.cpp);
-# a timing means something only in an optimised build without sanitizers.
-add_executable(benchmark ${SUPPLE_FRAMEWORK}/tools/benchmark.cpp)
-target_link_libraries(benchmark PRIVATE product-core)
-target_include_directories(benchmark PRIVATE ${SUPPLE_FRAMEWORK}/test)
-target_compile_definitions(benchmark PRIVATE SUPPLE_BENCHMARK_FILE="${SUPPLE_PRODUCT}/benchmark.txt")
-supple_defaults(benchmark)
-if (CMAKE_BUILD_TYPE STREQUAL "Release" AND SUPPLE_SANITIZE STREQUAL "" AND NOT SUPPLE_FUZZ)
-    add_test(NAME benchmark COMMAND benchmark)
-    set_tests_properties(benchmark PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
-endif()
-
-add_executable(render-cli ${SUPPLE_FRAMEWORK}/tools/render_cli.cpp)
-target_link_libraries(render-cli PRIVATE product-core)
-supple_defaults(render-cli)
-endif()
-
-# --- editor -------------------------------------------------------------------------------
-
-if (SUPPLE_BUILD_GUI AND supple_tables)
-    supple_test(ui-tests SOURCES ${SUPPLE_FRAMEWORK}/test/ui_test.cpp LINK product-gui)
-    if (NOT product_editor_sources)
-        target_compile_definitions(ui-tests PRIVATE SUPPLE_AUTO_EDITOR=1)
-    endif()
-
-    add_executable(gui-preview ${SUPPLE_FRAMEWORK}/tools/gui_preview.cpp)
-    target_link_libraries(gui-preview PRIVATE ${SUPPLE_GL_GUI})
-    target_compile_definitions(gui-preview PRIVATE SUPPLE_PREVIEWS_FILE="${SUPPLE_PRODUCT}/previews.txt")
-    supple_defaults(gui-preview)
-    # Every named scenario (product/previews.txt) renders, into
-    # build/<preset>/previews. Skipped without a display.
-    add_test(NAME previews COMMAND gui-preview --all ${CMAKE_BINARY_DIR}/previews)
-    set_tests_properties(previews PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
-    # Check the exit status as well as the diagnostic: a missing display must
-    # not accidentally make this negative test pass.
-    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/preview-invalid.cmake" CONTENT [=[
-# Scenarios that lead back to themselves are refused, before any window.
-file(WRITE "${CMAKE_CURRENT_LIST_DIR}/preview-loops.txt" "loop --scenario loop\nping --scenario pong\npong --scenario ping\n")
-foreach(name loop ping)
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "SUPPLE_PREVIEWS_FILE=${CMAKE_CURRENT_LIST_DIR}/preview-loops.txt"
-        "$<TARGET_FILE:gui-preview>" invalid.png --scenario ${name}
-        RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
-    if(NOT result EQUAL 2 OR NOT err MATCHES "leads back to itself")
-        message(FATAL_ERROR "Expected scenario ${name} to be refused, got ${result}: ${out}${err}")
-    endif()
-endforeach()
-if(CMAKE_HOST_UNIX AND NOT CMAKE_HOST_APPLE AND "$ENV{DISPLAY}" STREQUAL "")
-    message("No display: skipped")
-    return()
-endif()
-execute_process(COMMAND "$<TARGET_FILE:gui-preview>" invalid.png --seconds 0 --hover __missing_preview_control__
-    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
-if(result EQUAL 77)
-    message("No display: skipped")
-    return()
-elseif(NOT result EQUAL 2 OR NOT err MATCHES "no control for")
-    message(FATAL_ERROR "Expected an unknown-control error, got ${result}: ${out}${err}")
-endif()
-# A menu asked of a control that opens none (the starter's Mix knob) is an
-# error, not a picture of the knob.
-execute_process(COMMAND "$<TARGET_FILE:gui-preview>" invalid.png --seconds 0 --menu Mix
-    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
-if(err MATCHES "no control for")
-    message("(no control named Mix in this product)")
-elseif(NOT result EQUAL 2 OR NOT err MATCHES "has no menu")
-    message(FATAL_ERROR "Expected a no-menu error, got ${result}: ${out}${err}")
-endif()
-]=])
-    add_test(NAME preview-invalid-control COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_BINARY_DIR}/preview-invalid.cmake")
-    set_tests_properties(preview-invalid-control PROPERTIES SKIP_REGULAR_EXPRESSION "No display: skipped" RUN_SERIAL TRUE)
-
 endif()
 
 # --- plugin -------------------------------------------------------------------------------
@@ -154,29 +68,6 @@ if (SUPPLE_BUILD_PLUGIN)
         PASS_REGULAR_EXPRESSION "x64 only; windows-arm64 is not supported")
 
     supple_test(probe-audio-tests SOURCES ${SUPPLE_FRAMEWORK}/test/probe_audio_test.cpp LINK product-core clap)
-    if (supple_tables)
-    # The CLAP surface, in process: a scripted host with real threads.
-    supple_test(plugin-tests SOURCES ${SUPPLE_FRAMEWORK}/test/plugin_test.cpp LINK product-impl)
-
-    # Damaged state through CLAP's state calls (test/state_fuzz.cpp), from a
-    # fixed seed; with SUPPLE_FUZZ (the fuzz preset), libFuzzer's version too,
-    # run for a minute from the same states.
-    supple_test(state-fuzz SOURCES ${SUPPLE_FRAMEWORK}/test/state_fuzz.cpp LINK product-impl)
-    endif()
-    if (SUPPLE_FUZZ AND supple_tables)
-        add_executable(state-fuzzer ${SUPPLE_FRAMEWORK}/test/state_fuzz.cpp)
-        target_link_libraries(state-fuzzer PRIVATE product-impl)
-        target_compile_definitions(state-fuzzer PRIVATE SUPPLE_LIBFUZZER=1)
-        supple_defaults(state-fuzzer)
-        target_link_options(state-fuzzer PRIVATE -fsanitize=fuzzer)
-        set(corpus ${CMAKE_BINARY_DIR}/state-corpus)
-        add_test(NAME state-corpus COMMAND state-fuzz --seeds ${corpus})
-        add_test(NAME state-fuzzer COMMAND state-fuzzer ${corpus} -max_total_time=60 -timeout=20 -rss_limit_mb=4096
-            -print_final_stats=1)
-        set_tests_properties(state-corpus PROPERTIES FIXTURES_SETUP state-corpus)
-        set_tests_properties(state-fuzzer PROPERTIES FIXTURES_REQUIRED state-corpus TIMEOUT 300)
-    endif()
-
     # A host that loads the built .clap from disk, once per bus layout.
     add_executable(host-smoke ${SUPPLE_FRAMEWORK}/test/host_smoke.cpp)
     target_link_libraries(host-smoke PRIVATE clap ${CMAKE_DL_LIBS})
@@ -250,7 +141,7 @@ if (SUPPLE_BUILD_PLUGIN)
         if (NOT vst3_sdk)
             set(vst3_sdk "${VST3_SDK_ROOT}")  # vendored
         endif()
-        if (vst3_sdk AND EXISTS "${vst3_sdk}/pluginterfaces/base/funknown.cpp" AND supple_tables)
+        if (vst3_sdk AND EXISTS "${vst3_sdk}/pluginterfaces/base/funknown.cpp")
             add_library(supple-vst3-iids OBJECT ${vst3_sdk}/pluginterfaces/base/funknown.cpp
                 ${vst3_sdk}/pluginterfaces/base/coreiids.cpp ${vst3_sdk}/public.sdk/source/vst/vstinitiids.cpp)
             target_include_directories(supple-vst3-iids SYSTEM PRIVATE ${vst3_sdk})
@@ -266,7 +157,8 @@ if (SUPPLE_BUILD_PLUGIN)
             target_compile_options(vst3-host-tests PRIVATE -Wno-non-virtual-dtor)
             add_test(NAME vst3-host COMMAND vst3-host-tests $<TARGET_FILE:product-plugin_vst3>
                 $<TARGET_FILE:product-plugin_clap>)
-            add_test(NAME vst3-host-kept COMMAND vst3-host-tests $<TARGET_FILE:product-plugin_vst3> --keep-loaded)
+            add_test(NAME vst3-host-kept COMMAND vst3-host-tests $<TARGET_FILE:product-plugin_vst3>
+                $<TARGET_FILE:product-plugin_clap> --keep-loaded)
             set_tests_properties(vst3-host-kept PROPERTIES TIMEOUT 30)
         endif()
     endif()

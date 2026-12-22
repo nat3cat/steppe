@@ -28,9 +28,8 @@
 #include <vector>
 
 #include "Check.h"
+#include "Fixture.h"
 #include "core/Engine.h"
-#include "core/ParamTable.h"
-#include "core/PropertyTable.h"
 
 namespace supple::test {
 
@@ -141,7 +140,7 @@ inline EventAt expression(int frame, NoteExpression::Type type, double value, No
 inline EventAt noteModulation(int frame, uint32_t id, double amount, NoteAddress address) {
     EventAt e{frame, {}};
     e.event.type = EngineEvent::Type::NoteModulation;
-    e.event.index = params::indexOf(id);
+    e.event.index = test::params().indexOf(id);
     e.event.value = amount;
     e.event.address = address;
     return e;
@@ -182,21 +181,21 @@ inline Signal render(const Signal& input, const RenderOptions& o, Engine* engine
         owned = std::make_unique<Engine>();
         engine = owned.get();
     }
-    const int channels = product::info::kAudioOutput ? static_cast<int>(input.size()) : 0;
+    const int channels = test::info().audioOutput() ? static_cast<int>(input.size()) : 0;
     const int frames = !input.empty() && !input[0].empty() ? static_cast<int>(input[0].size()) : o.frames;
     const int maxBlock = *std::max_element(o.blocks.begin(), o.blocks.end());
     if (o.activate) {
         for (const auto& [id, plain] : o.initial) {
-            const int i = params::indexOf(id);
-            if (i >= 0) engine->store().set(static_cast<size_t>(i), toHost(params::at(static_cast<size_t>(i)), plain));
+            const int i = test::params().indexOf(id);
+            if (i >= 0) engine->store().set(static_cast<size_t>(i), toHost(test::params().at(static_cast<size_t>(i)), plain));
         }
         for (const auto& [id, value] : o.properties) {
-            const int i = properties::indexOf(id);
+            const int i = test::properties().indexOf(id);
             if (i >= 0) engine->setProperty(static_cast<size_t>(i), value, true);  // a file loads, too
         }
         engine->setTuning(o.tuning);
         engine->setOffline(o.offline);
-        engine->activate(o.sampleRate, maxBlock, product::info::kAudioInput ? channels : 0, channels);
+        engine->activate(o.sampleRate, maxBlock, test::info().audioInput() ? channels : 0, channels);
     }
     engine->setMetering(o.metering);
 
@@ -204,11 +203,11 @@ inline Signal render(const Signal& input, const RenderOptions& o, Engine* engine
     // order given.
     std::vector<EventAt> timeline;
     for (const Automation& a : o.automation) {
-        const int i = params::indexOf(a.id);
+        const int i = test::params().indexOf(a.id);
         EventAt e{a.frame, {}};
         e.event.type = EngineEvent::Type::Value;
         e.event.index = i;
-        e.event.value = i >= 0 ? toHost(params::at(static_cast<size_t>(i)), a.plain) : 0.0;
+        e.event.value = i >= 0 ? toHost(test::params().at(static_cast<size_t>(i)), a.plain) : 0.0;
         timeline.push_back(e);
     }
     timeline.insert(timeline.end(), o.events.begin(), o.events.end());
@@ -231,12 +230,12 @@ inline Signal render(const Signal& input, const RenderOptions& o, Engine* engine
         bool next(EngineEvent& out) { return s->next_(out); }
     };
 
-    Signal out = product::info::kAudioOutput ? input : Signal{};
-    if (product::info::kInstrument)
+    Signal out = test::info().audioOutput() ? input : Signal{};
+    if (test::info().instrument())
         for (auto& c : out) std::fill(c.begin(), c.end(), 0.0);
-    const int auxBuses = product::info::kAuxOutputs;
+    const int auxBuses = test::info().auxCount();
     std::vector<Signal> aux(static_cast<size_t>(auxBuses), silence(channels, frames));
-    const bool sidechain = product::info::kSidechain && !o.sidechain.empty();
+    const bool sidechain = test::info().sidechain && !o.sidechain.empty();
     std::vector<double*> pointers(static_cast<size_t>(channels));
     std::vector<const double*> keys(static_cast<size_t>(channels));
     std::vector<std::vector<double*>> auxChannels(static_cast<size_t>(auxBuses), std::vector<double*>(static_cast<size_t>(channels)));
@@ -253,7 +252,7 @@ inline Signal render(const Signal& input, const RenderOptions& o, Engine* engine
         }
         for (int k = 0; k < auxBuses; ++k) auxBusPointers[static_cast<size_t>(k)] = auxChannels[static_cast<size_t>(k)].data();
         AudioBuses<double> io;
-        io.in = product::info::kAudioInput ? pointers.data() : nullptr;
+        io.in = test::info().audioInput() ? pointers.data() : nullptr;
         io.out = channels ? pointers.data() : nullptr;
         io.sidechain = sidechain ? keys.data() : nullptr;
         io.aux = auxBuses ? auxBusPointers.data() : nullptr;
@@ -343,7 +342,7 @@ inline double gainDb(const RenderOptions& o, double hz, double amplitude = 0.25,
                      double settle = 0.25, double seconds = 0.5) {
     const int from = static_cast<int>(settle * o.sampleRate);
     const int frames = from + static_cast<int>(seconds * o.sampleRate);
-    const int channels = product::info::kChannelLayouts[0];
+    const int channels = test::info().layouts[0].channels;
     const Signal in = sine(channels, frames, hz, o.sampleRate, amplitude);
     const Signal out = render(in, o);
     const size_t c = static_cast<size_t>(channel);
@@ -356,7 +355,7 @@ inline double thdOf(const RenderOptions& o, double hz, double amplitude = 0.25, 
                     double settle = 0.25, double seconds = 0.5) {
     const int from = static_cast<int>(settle * o.sampleRate);
     const int frames = from + static_cast<int>(seconds * o.sampleRate);
-    const Signal out = render(sine(product::info::kChannelLayouts[0], frames, hz, o.sampleRate, amplitude), o);
+    const Signal out = render(sine(test::info().layouts[0].channels, frames, hz, o.sampleRate, amplitude), o);
     return thd(out[static_cast<size_t>(channel)], hz, o.sampleRate, from);
 }
 
@@ -365,14 +364,14 @@ inline double thdOf(const RenderOptions& o, double hz, double amplitude = 0.25, 
 // (see delayBetween; `strength` says how clearly).
 inline int measureLatency(const RenderOptions& o, int maxLag = 4096, double* strength = nullptr) {
     const int frames = 2 * maxLag + 8192;
-    const Signal in = noise(product::info::kChannelLayouts[0], frames, 11);
+    const Signal in = noise(test::info().layouts[0].channels, frames, 11);
     const Signal out = render(in, o);
     return delayBetween(in[0], out[0], maxLag, strength);
 }
 
 // The response to a unit impulse on every input channel, `frames` long.
 inline Signal impulseResponse(const RenderOptions& o, int frames) {
-    Signal in = silence(product::info::kChannelLayouts[0], frames);
+    Signal in = silence(test::info().layouts[0].channels, frames);
     for (auto& c : in) c[0] = 1.0;
     return render(in, o);
 }

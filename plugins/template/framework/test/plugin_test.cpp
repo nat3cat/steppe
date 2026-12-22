@@ -21,17 +21,14 @@
 #include <clap/ext/draft/tuning.h>
 
 #include "Check.h"
+#include "Fixture.h"
 #include "core/Engine.h"
 #include "core/Files.h"
-#include "core/ParamTable.h"
-#include "core/Preset.h"
 #include "core/PresetLibrary.h"
-#include "core/PropertyTable.h"
 #include "dsp/AudioFile.h"
 #include "gui/EditorHost.h"
 #include "plugin/Entry.h"
 #include "plugin/TestHooks.h"
-#include "ProductInfo.h"
 
 using namespace supple;
 
@@ -209,7 +206,7 @@ struct Instance {
     // `setup` prepares the host before the plugin is created.
     explicit Instance(const std::function<void(Host&)>& setup = {}) {
         if (setup) setup(host);
-        plugin = factory()->create_plugin(factory(), &host.clap, product::info::kId);
+        plugin = factory()->create_plugin(factory(), &host.clap, test::info().id.c_str());
         plugin->init(plugin);
         params = static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
         state = static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
@@ -223,13 +220,13 @@ struct Instance {
         plugin->start_processing(plugin);
     }
     // The default configuration is the first declared layout.
-    int channels() const { return product::info::kChannelLayouts[0]; }
+    int channels() const { return test::info().layouts[0].channels; }
     void pumpMain() {
         if (host.callbackPending.exchange(false)) plugin->on_main_thread(plugin);
     }
     double value(size_t i) const {
         double v = 0.0;
-        params->get_value(plugin, params::at(i).id, &v);
+        params->get_value(plugin, test::params().at(i).id, &v);
         return v;
     }
 };
@@ -260,9 +257,9 @@ struct InEvents {
 // A host's output event list. It is called on the audio thread, so it
 // allocates nothing: the rtsan preset would rightly fail a host that did.
 struct OutEvents {
-    int depth[params::kCount] = {};
-    double lastValue[params::kCount] = {};
-    bool sawValue[params::kCount] = {};
+    std::vector<int> depth = std::vector<int>(test::params().count());
+    std::vector<double> lastValue = std::vector<double>(test::params().count());
+    std::vector<char> sawValue = std::vector<char>(test::params().count());
     std::vector<clap_event_note_t> noteEnds, notes;
     std::vector<clap_event_midi_t> midi;
     bool nested = false, strayEnd = false, unknownParam = false, outOfOrder = false;
@@ -290,7 +287,7 @@ struct OutEvents {
         lastTime = h->time;
         if (h->type == CLAP_EVENT_PARAM_GESTURE_BEGIN || h->type == CLAP_EVENT_PARAM_GESTURE_END) {
             const auto* g = reinterpret_cast<const clap_event_param_gesture_t*>(h);
-            const int i = params::indexOf(g->param_id);
+            const int i = test::params().indexOf(g->param_id);
             if (i < 0) return unknownParam = true;
             if (h->type == CLAP_EVENT_PARAM_GESTURE_BEGIN)
                 nested |= ++depth[i] > 1;
@@ -298,7 +295,7 @@ struct OutEvents {
                 strayEnd |= --depth[i] < 0;
         } else if (h->type == CLAP_EVENT_PARAM_VALUE) {
             const auto* v = reinterpret_cast<const clap_event_param_value_t*>(h);
-            const int i = params::indexOf(v->param_id);
+            const int i = test::params().indexOf(v->param_id);
             if (i < 0) return unknownParam = true;
             lastValue[i] = v->value;
             sawValue[i] = true;
@@ -340,19 +337,19 @@ struct Audio {
             b.channel_count = width;
             return b;
         };
-        if (product::info::kSidechain) {
+        if (test::info().sidechain) {
             sidechain.assign(static_cast<size_t>(ch), std::vector<float>(frames));
             for (auto& d : sidechain) sidechainPointers.push_back(d.data());
         }
-        aux.assign(static_cast<size_t>(product::info::kAuxOutputs),
+        aux.assign(static_cast<size_t>(test::info().auxCount()),
                    std::vector<std::vector<float>>(static_cast<size_t>(ch), std::vector<float>(frames)));
         for (auto& b : aux) {
             auxPointers.emplace_back();
             for (auto& d : b) auxPointers.back().push_back(d.data());
         }
-        if (product::info::kAudioInput) ins.push_back(bus(pointers.data()));
-        if (product::info::kSidechain) ins.push_back(bus(sidechainPointers.data()));
-        if (product::info::kAudioOutput) outs.push_back(bus(pointers.data()));
+        if (test::info().audioInput()) ins.push_back(bus(pointers.data()));
+        if (test::info().sidechain) ins.push_back(bus(sidechainPointers.data()));
+        if (test::info().audioOutput()) outs.push_back(bus(pointers.data()));
         for (auto& p : auxPointers) outs.push_back(bus(p.data()));
         process.frames_count = frames;
         connect(true, true);
@@ -360,13 +357,13 @@ struct Audio {
     // A host that leaves the sidechain or the aux outputs unconnected
     // passes fewer buffers.
     void connect(bool sidechainToo, bool auxToo) {
-        const uint32_t mainIn = product::info::kAudioInput ? 1 : 0, mainOut = product::info::kAudioOutput ? 1 : 0;
+        const uint32_t mainIn = test::info().audioInput() ? 1 : 0, mainOut = test::info().audioOutput() ? 1 : 0;
         process.audio_inputs = ins.empty() ? nullptr : ins.data();
         process.audio_inputs_count = sidechainToo ? static_cast<uint32_t>(ins.size()) : mainIn;
         process.audio_outputs = outs.empty() ? nullptr : outs.data();
         process.audio_outputs_count = auxToo ? static_cast<uint32_t>(outs.size()) : mainOut;
     }
-    clap_audio_buffer_t* mainOut() { return product::info::kAudioOutput ? &outs[0] : nullptr; }
+    clap_audio_buffer_t* mainOut() { return test::info().audioOutput() ? &outs[0] : nullptr; }
     clap_process_status run(const clap_plugin_t* p, const clap_input_events_t* events, OutEvents* output) {
         process.in_events = events;
         process.out_events = output ? &output->list : nullptr;
@@ -498,13 +495,13 @@ struct NoteList {
 TEST(the_descriptor_is_the_product_identity) {
     CHECK(factory()->get_plugin_count(factory()) == 1);
     const clap_plugin_descriptor_t* d = factory()->get_plugin_descriptor(factory(), 0);
-    CHECK(!std::strcmp(d->id, product::info::kId));
-    CHECK(!std::strcmp(d->name, product::info::kName));
-    CHECK(!std::strcmp(d->version, product::info::kVersion));
-    CHECK(!std::strcmp(d->vendor, product::info::kVendor));
+    CHECK(!std::strcmp(d->id, test::info().id.c_str()));
+    CHECK(!std::strcmp(d->name, test::info().name.c_str()));
+    CHECK(!std::strcmp(d->version, test::info().version.c_str()));
+    CHECK(!std::strcmp(d->vendor, test::info().vendor.c_str()));
     CHECK(d->features && d->features[0] &&
-          !std::strcmp(d->features[0], product::info::kInstrument    ? CLAP_PLUGIN_FEATURE_INSTRUMENT
-                                       : product::info::kNoteEffect ? CLAP_PLUGIN_FEATURE_NOTE_EFFECT
+          !std::strcmp(d->features[0], test::info().instrument()    ? CLAP_PLUGIN_FEATURE_INSTRUMENT
+                                       : test::info().noteEffect() ? CLAP_PLUGIN_FEATURE_NOTE_EFFECT
                                                                     : CLAP_PLUGIN_FEATURE_AUDIO_EFFECT));
     Host host;
     CHECK(factory()->create_plugin(factory(), &host.clap, "com.example.not-this") == nullptr);
@@ -526,11 +523,11 @@ TEST(the_factory_lists_from_several_threads_at_once) {
 
 TEST(the_host_parameter_list_is_the_table) {
     Instance i;
-    CHECK(i.params->count(i.plugin) == params::kCount);
+    CHECK(i.params->count(i.plugin) == test::params().count());
     for (uint32_t k = 0; k < i.params->count(i.plugin); ++k) {
         clap_param_info_t info{};
         CHECK(i.params->get_info(i.plugin, k, &info));
-        const ParamDef& p = params::at(k);
+        const ParamDef& p = test::params().at(k);
         CHECK(info.id == p.id);
         CHECK(!std::strcmp(info.name, p.name));
         CHECK(info.min_value == p.hostMin() && info.max_value == p.hostMax());
@@ -542,23 +539,23 @@ TEST(the_host_parameter_list_is_the_table) {
         CHECK(i.value(k) == hostDefault(p));
     }
     clap_param_info_t none{};
-    CHECK(!i.params->get_info(i.plugin, static_cast<uint32_t>(params::kCount), &none));
+    CHECK(!i.params->get_info(i.plugin, static_cast<uint32_t>(test::params().count()), &none));
 }
 
 // --- state ------------------------------------------------------------------------------
 
 TEST(state_restores_every_value_and_resaves_identically) {
     std::vector<uint8_t> saved;
-    std::vector<double> expected(params::kCount);
+    std::vector<double> expected(test::params().count());
     {
         Instance a;
         a.activate();
         Audio audio(a.channels());
         InEvents events;
-        for (size_t k = 0; k < params::kCount; ++k) {
+        for (size_t k = 0; k < test::params().count(); ++k) {
             // An output is not the host's to set, nor state to restore.
-            expected[k] = params::at(k).isOutput() ? hostDefault(params::at(k)) : fromNormalized(params::at(k), 0.63);
-            events.add(0, params::at(k).id, fromNormalized(params::at(k), 0.63));
+            expected[k] = test::params().at(k).isOutput() ? hostDefault(test::params().at(k)) : fromNormalized(test::params().at(k), 0.63);
+            events.add(0, test::params().at(k).id, fromNormalized(test::params().at(k), 0.63));
         }
         OutEvents out;
         audio.run(a.plugin, &events.list, &out);
@@ -566,7 +563,7 @@ TEST(state_restores_every_value_and_resaves_identically) {
     }
     Instance b;
     CHECK(loadState(b, saved));
-    for (size_t k = 0; k < params::kCount; ++k) CHECK_MSG(b.value(k) == expected[k], "%s", params::at(k).name);
+    for (size_t k = 0; k < test::params().count(); ++k) CHECK_MSG(b.value(k) == expected[k], "%s", test::params().at(k).name);
     CHECK(saveState(b) == saved);
     CHECK(b.host.rescans >= 1);
     // Damaged state is refused and changes nothing.
@@ -574,13 +571,13 @@ TEST(state_restores_every_value_and_resaves_identically) {
     Instance c;
     CHECK(!loadState(c, damaged));
     CHECK(!loadState(c, {}));
-    for (size_t k = 0; k < params::kCount; ++k) CHECK(c.value(k) == hostDefault(params::at(k)));
+    for (size_t k = 0; k < test::params().count(); ++k) CHECK(c.value(k) == hostDefault(test::params().at(k)));
 }
 
 // --- properties, state context and presets ------------------------------------------------
 
 TEST(properties_are_state_and_reach_the_processor_only_through_their_store) {
-    if constexpr (properties::kCount == 0) {
+    if (test::properties().count() == 0) {
         std::puts("      (no properties in this product)");
         return;
     }
@@ -592,37 +589,37 @@ TEST(properties_are_state_and_reach_the_processor_only_through_their_store) {
             std::puts("      (no editor host in this build)");
             return;
         }
-        for (size_t k = 0; k < properties::kCount; ++k) {
-            CHECK(editor->property(properties::at(k).id) == properties::at(k).def);
+        for (size_t k = 0; k < test::properties().count(); ++k) {
+            CHECK(editor->property(test::properties().at(k).id) == test::properties().at(k).def);
             const uint64_t version = editor->propertiesVersion();
-            CHECK(editor->setProperty(properties::at(k).id, "v" + std::to_string(k)));
+            CHECK(editor->setProperty(test::properties().at(k).id, "v" + std::to_string(k)));
             CHECK(editor->propertiesVersion() != version);
         }
-        CHECK(a.host.dirty == static_cast<int>(properties::kCount));
+        CHECK(a.host.dirty == static_cast<int>(test::properties().count()));
         // Too long: refused, and nothing to save.
-        CHECK(!editor->setProperty(properties::at(0).id, std::string(properties::at(0).limit + 1, 'x')));
+        CHECK(!editor->setProperty(test::properties().at(0).id, std::string(test::properties().at(0).limit + 1, 'x')));
         CHECK(!editor->setProperty(0xFFFFFFF0u, "nobody"));
-        CHECK(a.host.dirty == static_cast<int>(properties::kCount));
+        CHECK(a.host.dirty == static_cast<int>(test::properties().count()));
         saved = saveState(a);
     }
     Instance b;
     CHECK(loadState(b, saved));
     gui::EditorHost* editor = supple_test_editor_host(b.plugin);
-    for (size_t k = 0; editor && k < properties::kCount; ++k)
-        CHECK(editor->property(properties::at(k).id) == "v" + std::to_string(k));
+    for (size_t k = 0; editor && k < test::properties().count(); ++k)
+        CHECK(editor->property(test::properties().at(k).id) == "v" + std::to_string(k));
     CHECK(saveState(b) == saved);
     CHECK(b.host.dirty == 0);  // the host loaded it: nothing to tell it
 }
 
 TEST(a_session_finds_the_files_it_names_after_they_move) {
     int k = -1;
-    for (size_t i = 0; i < properties::kCount && k < 0; ++i)
-        if (properties::at(i).isFile() && files::hasExtension("x.wav", properties::at(i).extensions)) k = static_cast<int>(i);
+    for (size_t i = 0; i < test::properties().count() && k < 0; ++i)
+        if (test::properties().at(i).isFile() && files::hasExtension("x.wav", test::properties().at(i).extensions)) k = static_cast<int>(i);
     if (k < 0) {
         std::puts("      (no file property taking WAV in this product)");
         return;
     }
-    const uint32_t id = properties::at(static_cast<size_t>(k)).id;
+    const uint32_t id = test::properties().at(static_cast<size_t>(k)).id;
     // Its own settings folder, so remembered folders stay out of the user's.
     const std::filesystem::path root =
         std::filesystem::temp_directory_path() / ("supple-plugin-files-" + std::to_string(std::random_device{}()));
@@ -689,7 +686,7 @@ TEST(the_preset_context_leaves_the_session_alone) {
     Instance a;
     CHECK(stateContext(a) != nullptr);
     gui::EditorHost* editor = supple_test_editor_host(a.plugin);
-    for (size_t k = 0; editor && k < properties::kCount; ++k) editor->setProperty(properties::at(k).id, "from a");
+    for (size_t k = 0; editor && k < test::properties().count(); ++k) editor->setProperty(test::properties().at(k).id, "from a");
     const std::vector<uint8_t> preset = saveState(a, CLAP_STATE_CONTEXT_FOR_PRESET);
     const std::vector<uint8_t> project = saveState(a, CLAP_STATE_CONTEXT_FOR_PROJECT);
     CHECK(project == saveState(a) && saveState(a, CLAP_STATE_CONTEXT_FOR_DUPLICATE) == project);
@@ -697,21 +694,21 @@ TEST(the_preset_context_leaves_the_session_alone) {
 
     Instance b;
     gui::EditorHost* other = supple_test_editor_host(b.plugin);
-    for (size_t k = 0; other && k < properties::kCount; ++k) other->setProperty(properties::at(k).id, "from b");
+    for (size_t k = 0; other && k < test::properties().count(); ++k) other->setProperty(test::properties().at(k).id, "from b");
     CHECK(loadState(b, project, CLAP_STATE_CONTEXT_FOR_PRESET));  // a whole session, as a preset
-    for (size_t k = 0; other && k < properties::kCount; ++k) {
-        const bool session = properties::at(k).perProjectOnly();
-        CHECK_MSG(other->property(properties::at(k).id) == (session ? "from b" : "from a"), "%s", properties::at(k).name);
+    for (size_t k = 0; other && k < test::properties().count(); ++k) {
+        const bool session = test::properties().at(k).perProjectOnly();
+        CHECK_MSG(other->property(test::properties().at(k).id) == (session ? "from b" : "from a"), "%s", test::properties().at(k).name);
     }
     CHECK(loadState(b, preset, CLAP_STATE_CONTEXT_FOR_PROJECT));  // a preset as a session: defaults the rest
-    for (size_t k = 0; other && k < properties::kCount; ++k) {
-        const bool session = properties::at(k).perProjectOnly();
-        CHECK(other->property(properties::at(k).id) == (session ? properties::at(k).def : "from a"));
+    for (size_t k = 0; other && k < test::properties().count(); ++k) {
+        const bool session = test::properties().at(k).perProjectOnly();
+        CHECK(other->property(test::properties().at(k).id) == (session ? test::properties().at(k).def : "from a"));
     }
 }
 
 TEST(hosts_load_presets_by_location_and_hear_of_the_editors) {
-    if constexpr (!presets::kEnabled) {
+    if (!test::info().presets) {
         CHECK(supple_entry_get_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID) == nullptr);
         std::puts("      (presets are off in this product)");
         return;
@@ -721,8 +718,8 @@ TEST(hosts_load_presets_by_location_and_hear_of_the_editors) {
     const auto* load = static_cast<const clap_plugin_preset_load_t*>(i.plugin->get_extension(i.plugin, CLAP_EXT_PRESET_LOAD));
     CHECK(load != nullptr);
     if (!load) return;
-    for (size_t k = 0; k < presets::kFactoryCount; ++k)
-        CHECK(load->from_location(i.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, presets::factory(k).name));
+    for (size_t k = 0; k < test::presets().size(); ++k)
+        CHECK(load->from_location(i.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, test::presets()[k].name.c_str()));
     CHECK(i.host.presetErrors == 0);
     CHECK(!load->from_location(i.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, "No Such Preset"));
     CHECK(i.host.presetErrors == 1);
@@ -746,16 +743,16 @@ TEST(hosts_load_presets_by_location_and_hear_of_the_editors) {
     PresetLibrary* library = editor ? editor->presetLibrary() : nullptr;
     if (!library) return;
     library->refresh();
-    CHECK(library->entries().size() == presets::kFactoryCount + 1);
-    if (presets::kFactoryCount > 0) {
+    CHECK(library->entries().size() == test::presets().size() + 1);
+    if (test::presets().size() > 0) {
         CHECK(library->load(0));
-        CHECK(i.host.loadedKind == CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN && i.host.loadedKey == presets::factory(0).name);
+        CHECK(i.host.loadedKind == CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN && i.host.loadedKey == test::presets()[0].name);
         Instance restored;
         CHECK(loadState(restored, saveState(i)));
         PresetLibrary* again = supple_test_editor_host(restored.plugin)->presetLibrary();
-        CHECK(again->currentName() == presets::factory(0).name && !again->modified());
+        CHECK(again->currentName() == test::presets()[0].name && !again->modified());
     }
-    const int user = static_cast<int>(presets::kFactoryCount);
+    const int user = static_cast<int>(test::presets().size());
     CHECK(library->load(user));
     CHECK(i.host.loadedKind == CLAP_PRESET_DISCOVERY_LOCATION_FILE && i.host.loadedLocation == path);
     CHECK(i.host.dirty >= 1);
@@ -818,7 +815,7 @@ struct Receiver {
 }  // namespace
 
 TEST(preset_discovery_lists_the_factory_and_the_users_folder) {
-    if constexpr (!presets::kEnabled) {
+    if (!test::info().presets) {
         std::puts("      (presets are off in this product)");
         return;
     }
@@ -832,15 +829,15 @@ TEST(preset_discovery_lists_the_factory_and_the_users_folder) {
     const clap_preset_discovery_provider_t* provider = factory->create(factory, &indexer.clap, d->id);
     CHECK(provider && provider->init(provider));
     CHECK(indexer.extensions.size() == 1 && indexer.extensions[0] == "preset");
-    CHECK(indexer.locations.size() == (presets::kFactoryCount > 0 ? 2u : 1u));
+    CHECK(indexer.locations.size() == (test::presets().size() > 0 ? 2u : 1u));
 
     Receiver factoryPresets;
     CHECK(provider->get_metadata(provider, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, &factoryPresets.clap));
-    CHECK(factoryPresets.presets.size() == presets::kFactoryCount);
+    CHECK(factoryPresets.presets.size() == test::presets().size());
     for (size_t k = 0; k < factoryPresets.presets.size(); ++k)
-        CHECK(factoryPresets.presets[k].first == presets::factory(k).name &&
-              factoryPresets.presets[k].second == presets::factory(k).name);
-    for (const std::string& id : factoryPresets.pluginIds) CHECK(id == std::string("clap:") + product::info::kId);
+        CHECK(factoryPresets.presets[k].first == test::presets()[k].name &&
+              factoryPresets.presets[k].second == test::presets()[k].name);
+    for (const std::string& id : factoryPresets.pluginIds) CHECK(id == std::string("clap:") + test::info().id.c_str());
 
     Instance i;
     const std::filesystem::path file = folder.path / "Mine.preset";
@@ -876,13 +873,14 @@ TEST(preset_discovery_lists_the_factory_and_the_users_folder) {
 // --- ports ------------------------------------------------------------------------------
 
 TEST(every_declared_layout_activates_and_processes) {
-    for (int channels : product::info::kChannelLayouts) {
+    for (const BusLayout& layout : test::info().layouts) {
+        const int channels = layout.channels;
         Instance i;
         auto* configs = static_cast<const clap_plugin_audio_ports_config_t*>(
             i.plugin->get_extension(i.plugin, CLAP_EXT_AUDIO_PORTS_CONFIG));
         auto* ports = static_cast<const clap_plugin_audio_ports_t*>(i.plugin->get_extension(i.plugin, CLAP_EXT_AUDIO_PORTS));
         CHECK(ports != nullptr);
-        if (product::info::kAudioOutput) {
+        if (test::info().audioOutput()) {
             CHECK(configs && configs->select(i.plugin, static_cast<clap_id>(channels)));
             // Every port takes the layout's width.
             for (int dir = 0; dir < 2; ++dir)
@@ -912,13 +910,13 @@ TEST(a_deactivated_sidechain_is_unconnected_whatever_its_buffers_hold) {
     Instance i;
     auto* activation = static_cast<const clap_plugin_audio_ports_activation_t*>(
         i.plugin->get_extension(i.plugin, CLAP_EXT_AUDIO_PORTS_ACTIVATION));
-    if (!product::info::kSidechain) {
+    if (!test::info().sidechain) {
         CHECK(activation == nullptr);
         return;
     }
     CHECK(activation && !activation->can_activate_while_processing(i.plugin));
     if (!activation) return;
-    const uint32_t key = product::info::kAudioInput ? 1 : 0;
+    const uint32_t key = test::info().audioInput() ? 1 : 0;
     CHECK(!activation->set_active(i.plugin, false, 0, false, 32));  // only the sidechain
     for (uint32_t bits : {0u, 32u, 64u}) CHECK(activation->set_active(i.plugin, true, key, true, bits));
     for (uint32_t bits : {1u, 16u, 128u}) CHECK(!activation->set_active(i.plugin, true, key, false, bits));
@@ -949,7 +947,7 @@ TEST(a_deactivated_sidechain_is_unconnected_whatever_its_buffers_hold) {
 }
 
 TEST(a_host_negotiates_layouts_port_by_port) {
-    if (!product::info::kAudioOutput) return;
+    if (!test::info().audioOutput()) return;
     Instance i;
     auto* configurable = static_cast<const clap_plugin_configurable_audio_ports_t*>(
         i.plugin->get_extension(i.plugin, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS));
@@ -963,7 +961,8 @@ TEST(a_host_negotiates_layouts_port_by_port) {
                 r.push_back({dir == 0, k, r.empty() ? width : width + odd, nullptr, nullptr});
         return r;
     };
-    for (int channels : product::info::kChannelLayouts) {
+    for (const BusLayout& layout : test::info().layouts) {
+        const int channels = layout.channels;
         const auto r = requests(static_cast<uint32_t>(channels));
         CHECK(configurable->can_apply_configuration(i.plugin, r.data(), static_cast<uint32_t>(r.size())));
         CHECK(configurable->apply_configuration(i.plugin, r.data(), static_cast<uint32_t>(r.size())));
@@ -977,17 +976,17 @@ TEST(a_host_negotiates_layouts_port_by_port) {
     const auto undeclared = requests(65);
     CHECK(!configurable->apply_configuration(i.plugin, undeclared.data(), static_cast<uint32_t>(undeclared.size())));
     i.activate();
-    const auto first = requests(static_cast<uint32_t>(product::info::kChannelLayouts[0]));
+    const auto first = requests(static_cast<uint32_t>(test::info().layouts[0].channels));
     CHECK(!configurable->apply_configuration(i.plugin, first.data(), static_cast<uint32_t>(first.size())));
 }
 
 TEST(host_bypass_passes_the_input_through_exactly) {
-    if (params::kBypassIndex < 0 || !product::info::kAudioInput) return;
+    if (test::params().bypassIndex() < 0 || !test::info().audioInput()) return;
     Instance i;
     i.activate(48000.0, 256);
     Audio audio(i.channels());
     InEvents on;
-    on.add(0, params::at(static_cast<size_t>(params::kBypassIndex)).id, 1.0);
+    on.add(0, test::params().at(static_cast<size_t>(test::params().bypassIndex())).id, 1.0);
     OutEvents out;
     std::mt19937 rng(1);
     std::uniform_real_distribution<float> d(-0.5f, 0.5f);
@@ -1027,31 +1026,31 @@ TEST(editor_edits_reach_a_stopped_host_through_flush) {
     OutEvents out;
     out.refuse = 0.3;  // a host whose output queue is often full
     std::mt19937 rng(9);
-    std::vector<double> last(params::kCount);
-    for (size_t k = 0; k < params::kCount; ++k) last[k] = i.value(k);
+    std::vector<double> last(test::params().count());
+    for (size_t k = 0; k < test::params().count(); ++k) last[k] = i.value(k);
     for (int step = 0; step < 4000; ++step) {
-        const size_t k = rng() % params::kCount;
-        if (params::at(k).isOutput()) continue;  // read-only; its own test is below
-        const uint32_t id = params::at(k).id;
-        const double v = fromNormalized(params::at(k), (rng() % 1000) / 999.0);
+        const size_t k = rng() % test::params().count();
+        if (test::params().at(k).isOutput()) continue;  // read-only; its own test is below
+        const uint32_t id = test::params().at(k).id;
+        const double v = fromNormalized(test::params().at(k), (rng() % 1000) / 999.0);
         editor->beginEdit(id);
         editor->setValue(id, v);
-        last[k] = sanitizeHost(params::at(k), v);
+        last[k] = sanitizeHost(test::params().at(k), v);
         if (rng() % 2) editor->endEdit(id);
         if (rng() % 3 == 0) i.params->flush(i.plugin, noEvents(), out.fresh());
         if (rng() % 5 == 0) editor->endEdit(id);
         i.pumpMain();
     }
-    for (size_t k = 0; k < params::kCount; ++k) editor->endEdit(params::at(k).id);
+    for (size_t k = 0; k < test::params().count(); ++k) editor->endEdit(test::params().at(k).id);
     out.refuse = 0.0;
     for (int n = 0; n < 4; ++n) {
         i.pumpMain();
         i.params->flush(i.plugin, noEvents(), out.fresh());
     }
     CHECK(out.balanced());
-    for (size_t k = 0; k < params::kCount; ++k) {
+    for (size_t k = 0; k < test::params().count(); ++k) {
         if (out.sawValue[k]) CHECK_MSG(out.lastValue[k] == last[k], "%s: host has %g, editor set %g",
-                                       params::at(k).name, out.lastValue[k], last[k]);
+                                       test::params().at(k).name, out.lastValue[k], last[k]);
         CHECK(i.value(k) == last[k]);
     }
     CHECK(i.host.flushRequests > 0);
@@ -1078,11 +1077,11 @@ TEST(editor_edits_and_state_loads_during_playback_are_race_free) {
     });
     std::mt19937 rng(17);
     for (int step = 0; step < 20000; ++step) {
-        const size_t k = rng() % params::kCount;
-        const uint32_t id = params::at(k).id;
-        if (editor && !params::at(k).isOutput()) {
+        const size_t k = rng() % test::params().count();
+        const uint32_t id = test::params().at(k).id;
+        if (editor && !test::params().at(k).isOutput()) {
             editor->beginEdit(id);
-            editor->setValue(id, fromNormalized(params::at(k), (rng() % 100) / 99.0));
+            editor->setValue(id, fromNormalized(test::params().at(k), (rng() % 100) / 99.0));
             editor->endEdit(id);
             TelemetryFrame f;
             editor->popTelemetry(f);
@@ -1117,7 +1116,7 @@ TEST(telemetry_flows_only_while_metering) {
 // --- output parameters ----------------------------------------------------------------------
 
 TEST(output_parameters_reach_the_host_and_stay_out_of_state) {
-    if (params::kOutputCount == 0) {
+    if (test::params().outputs().size() == 0) {
         std::printf("      (no output parameters in this product)\n");
         return;
     }
@@ -1126,14 +1125,14 @@ TEST(output_parameters_reach_the_host_and_stay_out_of_state) {
     Audio audio(i.channels(), 480);
     // A host that tries to set one is ignored, from the audio thread or the editor.
     InEvents attempt;
-    for (uint16_t k : params::kOutputIndices) attempt.add(0, params::at(k).id, fromNormalized(params::at(k), 0.9));
+    for (uint16_t k : test::params().outputs()) attempt.add(0, test::params().at(k).id, fromNormalized(test::params().at(k), 0.9));
     if (gui::EditorHost* editor = supple_test_editor_host(i.plugin))
-        for (uint16_t k : params::kOutputIndices) {
-            editor->beginEdit(params::at(k).id);
-            editor->setValue(params::at(k).id, fromNormalized(params::at(k), 0.9));
-            editor->endEdit(params::at(k).id);
+        for (uint16_t k : test::params().outputs()) {
+            editor->beginEdit(test::params().at(k).id);
+            editor->setValue(test::params().at(k).id, fromNormalized(test::params().at(k), 0.9));
+            editor->endEdit(test::params().at(k).id);
         }
-    int events[params::kOutputCount > 0 ? params::kOutputCount : 1]{};
+    std::vector<int> events(test::params().outputs().size());
     std::vector<uint8_t> first;
     for (int b = 0; b < 100; ++b) {  // one second of programme
         for (int c = 0; c < audio.channels; ++c)
@@ -1142,20 +1141,20 @@ TEST(output_parameters_reach_the_host_and_stay_out_of_state) {
                     0.25f * static_cast<float>(std::sin(0.031 * (b * 480 + f) + c));
         OutEvents block;
         audio.run(i.plugin, b == 0 ? &attempt.list : noEvents(), &block);
-        for (size_t n = 0; n < params::kOutputCount; ++n) {
-            const size_t k = params::kOutputIndices[n];
+        for (size_t n = 0; n < test::params().outputs().size(); ++n) {
+            const size_t k = test::params().outputs()[n];
             if (!block.sawValue[k]) continue;
             ++events[n];
             // What the host heard is what it reads.
-            CHECK_MSG(block.lastValue[k] == i.value(k), "%s: sent %g, reads %g", params::at(k).name,
+            CHECK_MSG(block.lastValue[k] == i.value(k), "%s: sent %g, reads %g", test::params().at(k).name,
                       block.lastValue[k], i.value(k));
         }
         if (b == 10) first = saveState(i);
         i.pumpMain();
     }
-    for (size_t n = 0; n < params::kOutputCount; ++n) {
-        const size_t k = params::kOutputIndices[n];
-        const ParamDef& p = params::at(k);
+    for (size_t n = 0; n < test::params().outputs().size(); ++n) {
+        const size_t k = test::params().outputs()[n];
+        const ParamDef& p = test::params().at(k);
         const double now = i.value(k);
         CHECK_MSG(events[n] <= static_cast<int>(Engine::kOutputHz) + 1, "%s: %d events in a second", p.name, events[n]);
         CHECK_MSG(now >= p.hostMin() && now <= p.hostMax(), "%s reads %g", p.name, now);
@@ -1167,21 +1166,21 @@ TEST(output_parameters_reach_the_host_and_stay_out_of_state) {
     CHECK(saveState(i) == first);
     Instance fresh;
     CHECK(loadState(fresh, first));
-    for (uint16_t k : params::kOutputIndices) CHECK(fresh.value(k) == hostDefault(params::at(k)));
+    for (uint16_t k : test::params().outputs()) CHECK(fresh.value(k) == hostDefault(test::params().at(k)));
 }
 
 // --- restart protocol ----------------------------------------------------------------------
 
 TEST(a_restart_parameter_asks_once_from_the_main_thread) {
     int index = -1;
-    for (size_t k = 0; k < params::kCount; ++k)
-        if (params::at(k).is(pflag::kRestart)) index = static_cast<int>(k);
+    for (size_t k = 0; k < test::params().count(); ++k)
+        if (test::params().at(k).is(pflag::kRestart)) index = static_cast<int>(k);
     if (index < 0) return;  // this product has none
     Instance i;
     i.activate();
     Audio audio(i.channels());
     OutEvents out;
-    const ParamDef& p = params::at(static_cast<size_t>(index));
+    const ParamDef& p = test::params().at(static_cast<size_t>(index));
     for (int n = 0; n < 3; ++n) {
         InEvents change;
         change.add(0, p.id, fromNormalized(p, n % 2 ? 0.0 : 1.0));
@@ -1206,7 +1205,7 @@ TEST(the_output_constant_hint_is_cleared) {
     // whose bit is still set.
     Instance i;
     i.activate();
-    if (!product::info::kAudioOutput) return;
+    if (!test::info().audioOutput()) return;
     Audio a(i.channels());
     for (auto& o : a.outs) o.constant_mask = ~0ull;
     CHECK(a.run(i.plugin, noEvents(), nullptr) == CLAP_PROCESS_CONTINUE);
@@ -1221,8 +1220,8 @@ TEST(a_tail_that_changes_while_active_is_announced) {
     if (!tail) return;
     const uint32_t before = tail->get(i.plugin);
     InEvents in;
-    for (size_t k = 0; k < params::kCount; ++k)
-        if (!params::at(k).is(pflag::kBypass)) in.add(0, params::at(k).id, fromNormalized(params::at(k), 0.9));
+    for (size_t k = 0; k < test::params().count(); ++k)
+        if (!test::params().at(k).is(pflag::kBypass)) in.add(0, test::params().at(k).id, fromNormalized(test::params().at(k), 0.9));
     Audio a(i.channels());
     OutEvents out;
     a.run(i.plugin, &in.list, &out);
@@ -1231,7 +1230,7 @@ TEST(a_tail_that_changes_while_active_is_announced) {
 }
 
 TEST(a_product_with_note_input_ends_every_note_it_was_given) {
-    if (!product::info::kNoteInput) return;
+    if (!test::info().takesNotes()) return;
     Instance i;
     i.activate();
     Audio a(i.channels());
@@ -1255,7 +1254,7 @@ TEST(a_product_with_note_input_ends_every_note_it_was_given) {
 }
 
 TEST(refused_note_ends_are_retried_at_the_next_blocks_start) {
-    if (!product::info::kNoteInput) return;
+    if (!test::info().takesNotes()) return;
     Instance i;
     i.activate();
     Audio a(i.channels());
@@ -1278,7 +1277,7 @@ TEST(refused_note_ends_are_retried_at_the_next_blocks_start) {
 TEST(the_editors_keyboard_wakes_a_sleeping_host) {
     Instance i;
     auto* editor = supple_test_editor_host(i.plugin);
-    if (!editor || !product::info::kNoteInput) return;
+    if (!editor || !test::info().takesNotes()) return;
     editor->playNote(60, 0.5, true);
     CHECK(i.host.processRequests > 0);
 }
@@ -1286,7 +1285,7 @@ TEST(the_editors_keyboard_wakes_a_sleeping_host) {
 TEST(the_editors_keyboard_plays_through_the_plugin_and_ends_its_notes) {
     Instance i;
     gui::EditorHost* editor = supple_test_editor_host(i.plugin);
-    if (!editor || !product::info::kNoteInput) {
+    if (!editor || !test::info().takesNotes()) {
         std::printf("      (no editor, or no note input)\n");
         return;
     }
@@ -1311,10 +1310,10 @@ TEST(the_editors_keyboard_plays_through_the_plugin_and_ends_its_notes) {
 TEST(note_ports_are_as_declared) {
     Instance i;
     const auto* notes = static_cast<const clap_plugin_note_ports_t*>(i.plugin->get_extension(i.plugin, CLAP_EXT_NOTE_PORTS));
-    CHECK((notes != nullptr) == (product::info::kNoteInput || product::info::kNoteOutput));
+    CHECK((notes != nullptr) == (test::info().takesNotes() || test::info().sendsNotes()));
     if (!notes) return;
-    CHECK(notes->count(i.plugin, true) == (product::info::kNoteInput ? 1u : 0u));
-    CHECK(notes->count(i.plugin, false) == (product::info::kNoteOutput ? 1u : 0u));
+    CHECK(notes->count(i.plugin, true) == (test::info().takesNotes() ? 1u : 0u));
+    CHECK(notes->count(i.plugin, false) == (test::info().sendsNotes() ? 1u : 0u));
     for (int dir = 0; dir < 2; ++dir)
         for (uint32_t k = 0; k < notes->count(i.plugin, dir == 0); ++k) {
             clap_note_port_info_t info{};
@@ -1357,9 +1356,9 @@ TEST(truncated_parameter_events_are_ignored) {
     Instance i;
     i.activate();
     size_t index = 0;
-    while (index < params::kCount && params::at(index).isOutput()) ++index;
-    if (index == params::kCount) return;
-    const auto& p = params::at(index);
+    while (index < test::params().count() && test::params().at(index).isOutput()) ++index;
+    if (index == test::params().count()) return;
+    const auto& p = test::params().at(index);
     const double before = i.value(index);
     MixedEvents events;
     auto& e = events.add<clap_event_param_value_t>(CLAP_EVENT_PARAM_VALUE, 0);
@@ -1377,16 +1376,16 @@ TEST(polyphonic_modulation_is_advertised_to_the_host) {
     const auto* extension = static_cast<const clap_plugin_params_t*>(i.plugin->get_extension(i.plugin, CLAP_EXT_PARAMS));
     constexpr uint32_t poly = CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID | CLAP_PARAM_IS_MODULATABLE_PER_KEY |
                               CLAP_PARAM_IS_MODULATABLE_PER_CHANNEL | CLAP_PARAM_IS_MODULATABLE_PER_PORT;
-    for (size_t k = 0; k < params::kCount; ++k) {
+    for (size_t k = 0; k < test::params().count(); ++k) {
         clap_param_info_t info{};
         CHECK(extension->get_info(i.plugin, static_cast<uint32_t>(k), &info));
-        CHECK_MSG((info.flags & poly) == (params::at(k).is(pflag::kPolyMod) ? poly : 0u), "%s", params::at(k).name);
+        CHECK_MSG((info.flags & poly) == (test::params().at(k).is(pflag::kPolyMod) ? poly : 0u), "%s", test::params().at(k).name);
     }
-    if (!params::kAnyPolyMod) std::puts("      (no polyphonic modulation in this product)");
+    if (!test::params().anyPolyMod()) std::puts("      (no polyphonic modulation in this product)");
 }
 
 TEST(midi_expressions_and_note_modulation_are_taken_in_any_mix) {
-    if (!product::info::kNoteInput) {
+    if (!test::info().takesNotes()) {
         std::printf("      (no note input in this product)\n");
         return;
     }
@@ -1418,15 +1417,15 @@ TEST(midi_expressions_and_note_modulation_are_taken_in_any_mix) {
         x.channel = static_cast<int16_t>(block % 16);
         x.key = key;
         x.value = (block % 7) == CLAP_NOTE_EXPRESSION_TUNING ? 1.5 : 0.6;
-        for (size_t k = 0; k < params::kCount; ++k) {
-            if (!params::at(k).is(pflag::kPolyMod)) continue;
+        for (size_t k = 0; k < test::params().count(); ++k) {
+            if (!test::params().at(k).is(pflag::kPolyMod)) continue;
             auto& mod = m.add<clap_event_param_mod_t>(CLAP_EVENT_PARAM_MOD, 40);
-            mod.param_id = params::at(k).id;
+            mod.param_id = test::params().at(k).id;
             mod.note_id = block;
             mod.port_index = -1;
             mod.channel = -1;
             mod.key = -1;
-            mod.amount = 0.25 * (params::at(k).hostMax() - params::at(k).hostMin());
+            mod.amount = 0.25 * (test::params().at(k).hostMax() - test::params().at(k).hostMin());
         }
         if (block > 4) {
             auto& off = m.add<clap_event_note_t>(CLAP_EVENT_NOTE_OFF, 200);
@@ -1446,15 +1445,15 @@ TEST(midi_expressions_and_note_modulation_are_taken_in_any_mix) {
 TEST(voice_info_reports_the_processors_voices) {
     Instance i;
     const auto* voices = static_cast<const clap_plugin_voice_info_t*>(i.plugin->get_extension(i.plugin, CLAP_EXT_VOICE_INFO));
-    const bool declared = product::info::kNoteInput && product::Processor::kVoices > 0;
+    const bool declared = test::info().takesNotes() && test::info().voices > 0;
     CHECK((voices != nullptr) == declared);
     if (!voices) return;
     i.activate();
     clap_voice_info_t info{};
     CHECK(voices->get(i.plugin, &info));
-    CHECK(info.voice_capacity == static_cast<uint32_t>(product::Processor::kVoices));
+    CHECK(info.voice_capacity == static_cast<uint32_t>(test::info().voices));
     CHECK(info.voice_count >= 1 && info.voice_count <= info.voice_capacity);
-    CHECK(((info.flags & CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES) != 0) == product::Processor::kOverlappingNotes);
+    CHECK(((info.flags & CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES) != 0) == test::info().overlappingNotes);
 }
 
 // --- what the host says, and what the plugin tells it ----------------------------------------
@@ -1466,8 +1465,8 @@ const T* extension(const Instance& i, const char* id) {
 
 // A parameter a host could set: not an output, not bypass.
 size_t settable() {
-    for (size_t k = 0; k < params::kCount; ++k)
-        if (!params::at(k).isOutput() && !params::at(k).is(pflag::kBypass)) return k;
+    for (size_t k = 0; k < test::params().count(); ++k)
+        if (!test::params().at(k).isOutput() && !test::params().at(k).is(pflag::kBypass)) return k;
     return 0;
 }
 
@@ -1510,7 +1509,7 @@ TEST(each_call_on_a_thread_clap_does_not_allow_is_logged_once) {
 }
 
 TEST(trouble_on_the_audio_thread_is_logged_from_the_main_thread_once) {
-    if (!product::info::kAudioOutput) {
+    if (!test::info().audioOutput()) {
         std::printf("      (no audio in this product)\n");
         return;
     }
@@ -1583,7 +1582,7 @@ TEST(a_hosts_context_menu_offers_reset_as_one_whole_edit) {
                                             return true;
                                         }};
     const size_t k = settable();
-    const ParamDef& p = params::at(k);
+    const ParamDef& p = test::params().at(k);
     const clap_context_menu_target_t target{CLAP_CONTEXT_MENU_TARGET_KIND_PARAM, p.id};
     CHECK(menu->populate(i.plugin, &target, &builder) && got.labels.size() == 1 && got.labels[0] == "Reset to Default");
     const clap_context_menu_target_t global{CLAP_CONTEXT_MENU_TARGET_KIND_GLOBAL, 0};
@@ -1609,7 +1608,7 @@ TEST(the_editor_gets_the_hosts_context_menu_flattened) {
         std::printf("      (no editor in this build)\n");
         return;
     }
-    const uint32_t id = params::at(settable()).id;
+    const uint32_t id = test::params().at(settable()).id;
     gui::HostMenu m;
     CHECK(editor->hostMenu(id, m));
     using Kind = gui::MenuItem::Kind;
@@ -1652,11 +1651,11 @@ TEST(note_names_are_the_processors_and_the_host_hears_each_change) {
         std::printf("      (no note names in this product)\n");
         return;
     }
-    CHECK(product::info::kNoteInput);
+    CHECK(test::info().takesNotes());
     // What a host reads, against the processor's own list at these values.
     auto expected = [&] {
         ParamValues v;
-        for (size_t k = 0; k < params::kCount; ++k) v.setIndex(k, toPlain(params::at(k), i.value(k)));
+        for (size_t k = 0; k < test::params().count(); ++k) v.setIndex(k, toPlain(test::params().at(k), i.value(k)));
         NoteNames n;
         noteNamesOf<product::Processor>(v, n);
         return n;
@@ -1681,8 +1680,8 @@ TEST(note_names_are_the_processors_and_the_host_hears_each_change) {
     i.activate();
     Audio a(i.channels());
     OutEvents out;
-    for (size_t k = 0; k < params::kCount; ++k) {
-        const ParamDef& p = params::at(k);
+    for (size_t k = 0; k < test::params().count(); ++k) {
+        const ParamDef& p = test::params().at(k);
         if (p.isOutput()) continue;
         for (double normal : {0.37, 0.71, 0.0}) {
             InEvents move;
@@ -1701,7 +1700,7 @@ TEST(note_names_are_the_processors_and_the_host_hears_each_change) {
 TEST(the_hosts_tuning_retunes_and_its_unmapped_keys_end_at_once) {
     Instance i([](Host& h) { h.tuning = true; });
     const auto* ext = extension<clap_plugin_tuning_t>(i, CLAP_EXT_TUNING);
-    CHECK((ext != nullptr) == product::info::kTuning);
+    CHECK((ext != nullptr) == test::info().tuning);
     if (!ext) {
         std::printf("      (no tuning in this product)\n");
         return;
@@ -1730,4 +1729,4 @@ TEST(the_hosts_tuning_retunes_and_its_unmapped_keys_end_at_once) {
     CHECK(supple_test_retuning(i.plugin, 60, 0) == 0.5);
 }
 
-SUPPLE_TEST_MAIN
+int main(int argc, char** argv) { return supple::test::runForEachPlugin(argc, argv); }

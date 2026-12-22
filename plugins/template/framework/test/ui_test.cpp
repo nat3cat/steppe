@@ -19,15 +19,13 @@
 #include <thread>
 
 #include "Check.h"
+#include "Fixture.h"
 #include "HeadlessCanvas.h"
 #include "core/Assets.h"
 #include "core/Engine.h"
 #include "core/Fft.h"
-#include "core/ParamTable.h"
-#include "core/Preset.h"
 #include "core/Files.h"
 #include "core/PresetLibrary.h"
-#include "core/PropertyTable.h"
 #include "gui/AutoEditor.h"
 #include "gui/EditorBase.h"
 #include "gui/Fonts.h"
@@ -40,7 +38,6 @@
 #include "gui/Spectrum.h"
 #include "gui/Widgets.h"
 #include "gui/Window.h"
-#include "ProductInfo.h"
 #include "gui/Ui.h"
 
 using namespace supple;
@@ -51,9 +48,9 @@ namespace {
 // A host that records the gesture protocol and objects to every breach. It
 // keeps properties, and a preset library over a folder of its own.
 struct MockHost : EditorHost, StateAccess {
-    double values[params::kCount];
-    double mods[params::kCount]{};
-    bool open[params::kCount]{};
+    std::vector<double> values = std::vector<double>(test::params().count());
+    std::vector<double> mods = std::vector<double>(test::params().count());
+    std::vector<char> open = std::vector<char>(test::params().count());
     int openCount = 0, maxOpen = 0, begins = 0, ends = 0, sets = 0, propertySets = 0;
     bool nested = false, strayEnd = false, valueOutsideGesture = false;
     TelemetryRing ring;
@@ -62,7 +59,7 @@ struct MockHost : EditorHost, StateAccess {
     std::unique_ptr<PresetLibrary> presets;
 
     MockHost() {
-        for (size_t i = 0; i < params::kCount; ++i) values[i] = hostDefault(params::at(i));
+        for (size_t i = 0; i < test::params().count(); ++i) values[i] = hostDefault(test::params().at(i));
         folder = std::filesystem::temp_directory_path() / ("supple-ui-presets-" + std::to_string(std::random_device{}()));
         presets = std::make_unique<PresetLibrary>(*this, folder);
     }
@@ -71,12 +68,13 @@ struct MockHost : EditorHost, StateAccess {
         std::error_code ec;
         std::filesystem::remove_all(folder, ec);
     }
+    const Definition& pluginDefinition() const override { return *test::plugin(); }
     std::string_view property(uint32_t id) const override {
-        const int i = properties::indexOf(id);
+        const int i = test::properties().indexOf(id);
         return i >= 0 ? std::string_view(props.get(static_cast<size_t>(i))) : std::string_view();
     }
     bool setProperty(uint32_t id, std::string_view value) override {
-        const int i = properties::indexOf(id);
+        const int i = test::properties().indexOf(id);
         ++propertySets;
         return i >= 0 && props.set(static_cast<size_t>(i), value);
     }
@@ -86,25 +84,25 @@ struct MockHost : EditorHost, StateAccess {
     PresetLibrary* presetLibrary() override { return presets.get(); }
     std::vector<uint8_t> saveState(state::Context context) override {
         state::Snapshot s;
-        for (size_t i = 0; i < params::kCount; ++i) s.host[i] = values[i];
-        for (size_t i = 0; i < properties::kCount; ++i) {
+        for (size_t i = 0; i < test::params().count(); ++i) s.host[i] = values[i];
+        for (size_t i = 0; i < test::properties().count(); ++i) {
             s.property[i] = props.get(i);
             s.hasProperty[i] = true;
         }
-        return state::save(state::fourcc(product::info::kStateTag), s, context);
+        return state::save(state::fourcc(test::info().stateTag.c_str()), s, context);
     }
     bool loadState(const uint8_t* data, size_t size, state::Context) override {
         state::Snapshot s;
-        if (state::load(data, size, state::fourcc(product::info::kStateTag), s) != state::LoadResult::Ok) return false;
-        for (size_t i = 0; i < params::kCount; ++i)
-            if (!params::at(i).isOutput()) values[i] = s.host[i];
-        for (size_t i = 0; i < properties::kCount; ++i)
-            if (!properties::at(i).perProjectOnly())
-                props.set(i, s.hasProperty[i] ? std::string_view(s.property[i]) : std::string_view(properties::at(i).def));
+        if (state::load(data, size, state::fourcc(test::info().stateTag.c_str()), s) != state::LoadResult::Ok) return false;
+        for (size_t i = 0; i < test::params().count(); ++i)
+            if (!test::params().at(i).isOutput()) values[i] = s.host[i];
+        for (size_t i = 0; i < test::properties().count(); ++i)
+            if (!test::properties().at(i).perProjectOnly())
+                props.set(i, s.hasProperty[i] ? std::string_view(s.property[i]) : std::string_view(test::properties().at(i).def));
         return true;
     }
     static size_t slot(uint32_t id) {
-        const int i = params::indexOf(id);
+        const int i = test::params().indexOf(id);
         return i >= 0 ? static_cast<size_t>(i) : 0;
     }
     double value(uint32_t id) const override { return values[slot(id)]; }
@@ -172,8 +170,8 @@ struct MockHost : EditorHost, StateAccess {
 };
 
 int findParam(bool (*want)(const ParamDef&)) {
-    for (size_t i = 0; i < params::kCount; ++i)
-        if (want(params::at(i)) && !params::at(i).is(pflag::kHidden) && !params::at(i).isOutput())
+    for (size_t i = 0; i < test::params().count(); ++i)
+        if (want(test::params().at(i)) && !test::params().at(i).is(pflag::kHidden) && !test::params().at(i).isOutput())
             return static_cast<int>(i);
     return -1;
 }
@@ -190,18 +188,18 @@ struct Bench {
 
     Bench() {
         if (const int c = findParam(isContinuous); c >= 0) {
-            knobParam = params::at(static_cast<size_t>(c)).id;
+            knobParam = test::params().at(static_cast<size_t>(c)).id;
             ui.knob(knobParam, {20, 20, 100, 120});
             knob = 0;
             ui.hslider(knobParam, {150, 40, 200, 30});
             slider = 1;
         }
         if (const int c = findParam(isToggle); c >= 0) {
-            ui.toggle(params::at(static_cast<size_t>(c)).id, {400, 40, 100, 30});
+            ui.toggle(test::params().at(static_cast<size_t>(c)).id, {400, 40, 100, 30});
             toggle = ui.count() - 1;
         }
         if (const int c = findParam(isChoice); c >= 0) {
-            choiceParam = params::at(static_cast<size_t>(c)).id;
+            choiceParam = test::params().at(static_cast<size_t>(c)).id;
             ui.segmented(choiceParam, {20, 300, 240, 28});
             segmented = ui.count() - 1;
             ui.dropdown(choiceParam, {300, 300, 160, 28});
@@ -229,7 +227,7 @@ TEST(shift_mid_drag_reanchors_instead_of_jumping) {
     Bench b;
     if (b.knob < 0) return;
     const Rect r = b.c(b.knob).bounds;
-    b.host.values[params::indexOf(b.knobParam)] = params::find(b.knobParam)->hostMin();
+    b.host.values[test::params().indexOf(b.knobParam)] = test::params().find(b.knobParam)->hostMin();
     const double start = b.normal(b.knob);
     b.ui.pointerDown(r.cx(), r.cy(), 0, 0, false);
     b.ui.pointerMove(r.cx(), r.cy() - 40, 0);  // coarse, 40 px up
@@ -271,12 +269,12 @@ TEST(double_click_resets_to_default) {
     Bench b;
     if (b.knob < 0) return;
     const Rect r = b.c(b.knob).bounds;
-    b.host.values[params::indexOf(b.knobParam)] = params::find(b.knobParam)->hostMax();
+    b.host.values[test::params().indexOf(b.knobParam)] = test::params().find(b.knobParam)->hostMax();
     b.ui.pointerDown(r.cx(), r.cy(), 0, 0, false);
     b.ui.pointerUp(r.cx(), r.cy(), 0, 0);
     b.ui.pointerDown(r.cx(), r.cy(), 0, 0, true);
     b.ui.pointerUp(r.cx(), r.cy(), 0, 0);
-    CHECK(b.host.value(b.knobParam) == hostDefault(*params::find(b.knobParam)));
+    CHECK(b.host.value(b.knobParam) == hostDefault(*test::params().find(b.knobParam)));
     CHECK(b.host.clean() && b.host.openCount == 0);
 }
 
@@ -351,7 +349,7 @@ TEST(tab_moves_focus_in_order_and_skips_hidden_controls) {
 TEST(keys_reach_limits_and_the_default) {
     Bench b;
     if (b.knob < 0) return;
-    const ParamDef& p = *params::find(b.knobParam);
+    const ParamDef& p = *test::params().find(b.knobParam);
     b.ui.setFocus(b.knob);
     b.ui.key(key::kEnd, 0);
     CHECK(b.host.value(b.knobParam) == p.hostMax());
@@ -376,7 +374,7 @@ TEST(space_is_left_to_the_host) {
 TEST(command_click_opens_a_text_field_that_parses_the_parameters_units) {
     Bench b;
     if (b.knob < 0) return;
-    const ParamDef& p = *params::find(b.knobParam);
+    const ParamDef& p = *test::params().find(b.knobParam);
     const Rect r = b.c(b.knob).bounds;
     b.ui.pointerDown(r.cx(), r.cy(), 0, mod::kCtrl, false);
     CHECK(b.ui.textEdit().open);
@@ -417,9 +415,9 @@ TEST(toggle_segmented_and_dropdown_edit_in_one_shot) {
     if (b.segmented >= 0) {
         const Rect r = b.c(b.segmented).bounds;
         b.ui.pointerDown(r.right() - 2, r.cy(), 0, 0, false);  // the last segment
-        CHECK(b.host.value(b.choiceParam) == params::find(b.choiceParam)->hostMax());
+        CHECK(b.host.value(b.choiceParam) == test::params().find(b.choiceParam)->hostMax());
         b.ui.pointerDown(r.x + 2, r.cy(), 0, 0, false);  // the first
-        CHECK(b.host.value(b.choiceParam) == params::find(b.choiceParam)->hostMin());
+        CHECK(b.host.value(b.choiceParam) == test::params().find(b.choiceParam)->hostMin());
     }
     if (b.dropdown >= 0) {
         const Rect r = b.c(b.dropdown).bounds;
@@ -428,11 +426,11 @@ TEST(toggle_segmented_and_dropdown_edit_in_one_shot) {
         b.ui.key(key::kDown, 0);
         b.ui.key(key::kEnter, 0);
         CHECK(!b.ui.menu().open);
-        CHECK(b.host.value(b.choiceParam) == params::find(b.choiceParam)->hostMin() + 1);
+        CHECK(b.host.value(b.choiceParam) == test::params().find(b.choiceParam)->hostMin() + 1);
         b.ui.pointerDown(r.cx(), r.cy(), 0, 0, false);
         b.ui.pointerDown(790, 590, 0, 0, false);  // outside: closes, changes nothing
         CHECK(!b.ui.menu().open);
-        CHECK(b.host.value(b.choiceParam) == params::find(b.choiceParam)->hostMin() + 1);
+        CHECK(b.host.value(b.choiceParam) == test::params().find(b.choiceParam)->hostMin() + 1);
     }
     CHECK(b.host.clean() && b.host.openCount == 0);
 }
@@ -450,20 +448,20 @@ TEST(losing_focus_ends_every_gesture_and_overlay) {
 
 TEST(a_control_on_an_output_only_displays_it) {
     int output = -1;
-    for (size_t i = 0; i < params::kCount && output < 0; ++i)
-        if (params::at(i).isOutput()) output = static_cast<int>(i);
+    for (size_t i = 0; i < test::params().count() && output < 0; ++i)
+        if (test::params().at(i).isOutput()) output = static_cast<int>(i);
     if (output < 0) {
         std::printf("      (no output parameters in this product)\n");
         return;
     }
     MockHost host;
     Ui ui{host, 800.0f, 600.0f};
-    const uint32_t id = params::at(static_cast<size_t>(output)).id;
+    const uint32_t id = test::params().at(static_cast<size_t>(output)).id;
     const Rect knobRect{20, 20, 100, 120}, readoutRect{150, 40, 200, 40};
     ui.knob(id, knobRect);
     ui.readout(id, readoutRect);
     const int normal = findParam(isContinuous);
-    if (normal >= 0) ui.knob(params::at(static_cast<size_t>(normal)).id, {400, 20, 100, 120});
+    if (normal >= 0) ui.knob(test::params().at(static_cast<size_t>(normal)).id, {400, 20, 100, 120});
     for (const Rect& r : {knobRect, readoutRect}) {
         CHECK(!ui.pointerMove(r.cx(), r.cy(), 0) || ui.hover() < 0);
         CHECK(ui.cursor() == Cursor::Arrow);
@@ -481,20 +479,20 @@ TEST(a_control_on_an_output_only_displays_it) {
         ui.key(key::kHome, 0);
     }
     CHECK(!ui.textEdit().open && !ui.menu().open);
-    CHECK(host.values[static_cast<size_t>(output)] == hostDefault(params::at(static_cast<size_t>(output))));
+    CHECK(host.values[static_cast<size_t>(output)] == hostDefault(test::params().at(static_cast<size_t>(output))));
     CHECK(host.clean());
 }
 
 // --- text fields, menus, prompts, the preset bar ---------------------------------------------
 
 TEST(a_text_field_edits_its_property_as_utf8) {
-    if constexpr (properties::kCount == 0) {
+    if (test::properties().count() == 0) {
         std::puts("      (no properties in this product)");
         return;
     }
     MockHost host;
     Ui ui{host, 800.0f, 600.0f};
-    const PropertyDef& d = properties::at(0);
+    const PropertyDef& d = test::properties().at(0);
     const Control& field = ui.textField(d.id, {20, 20, 300, 26});
     CHECK(ui.interactive(0) && ui.state(0).text == d.def);
     ui.pointerDown(field.bounds.cx(), field.bounds.cy(), 0, 0, false);
@@ -532,17 +530,17 @@ TEST(unavailable_controls_discard_their_owned_overlays) {
     if (b.knob < 0) return;
     for (bool pageChange : {false, true}) {
         for (bool property : {false, true}) {
-            if (property && properties::kCount == 0) continue;
+            if (property && test::properties().count() == 0) continue;
             MockHost host;
             Ui ui(host, 800, 600);
             ui.tabs({20, 20, 300, 30}, {"One", "Two"});
             ui.onPage(0);
             bool allowed = true;
-            if (property) ui.textField(properties::at(0).id, {20, 80, 300, 26});
+            if (property) ui.textField(test::properties().at(0).id, {20, 80, 300, 26});
             else ui.knob(b.knobParam, {20, 80, 100, 120});
             ui.control(1).enabledWhen([&] { return allowed; });
             const double before = host.value(b.knobParam);
-            const std::string textBefore = property ? std::string(host.property(properties::at(0).id)) : "";
+            const std::string textBefore = property ? std::string(host.property(test::properties().at(0).id)) : "";
             ui.openTextEdit(1);
             CHECK(ui.textEdit().open);
             ui.text('7');
@@ -551,7 +549,7 @@ TEST(unavailable_controls_discard_their_owned_overlays) {
             CHECK(!ui.textEdit().open);
             ui.key(key::kEnter, 0);
             CHECK(host.value(b.knobParam) == before && host.propertySets == 0);
-            if (property) CHECK(host.property(properties::at(0).id) == textBefore);
+            if (property) CHECK(host.property(test::properties().at(0).id) == textBefore);
             allowed = true;
             ui.setPage(0, 0);
             ui.applyRules();
@@ -635,7 +633,7 @@ TEST(a_right_click_opens_the_context_menu_with_the_hosts_items) {
                               MenuItem::separator(),           MenuItem::item("Forget", false, false),
                               MenuItem::separator()};
     b.host.hostItems.actions = {10, 0, 11, 0, 0, 12, 0};
-    b.host.values[params::indexOf(b.knobParam)] = params::find(b.knobParam)->hostMax();
+    b.host.values[test::params().indexOf(b.knobParam)] = test::params().find(b.knobParam)->hostMax();
     rightClick();
     CHECK(m.open && m.count() == 8 && m.items[0].selectable() && m.items[2].kind == MenuItem::Kind::Separator);
     CHECK(m.items[4].kind == MenuItem::Kind::Header && m.items[5].checked && !m.items[7].selectable());
@@ -648,7 +646,7 @@ TEST(a_right_click_opens_the_context_menu_with_the_hosts_items) {
     rightClick();
     CHECK(m.items[0].label.rfind("Reset to ", 0) == 0);
     choose(m.items[0].label.c_str());
-    CHECK(b.host.value(b.knobParam) == hostDefault(*params::find(b.knobParam)));
+    CHECK(b.host.value(b.knobParam) == hostDefault(*test::params().find(b.knobParam)));
     CHECK(b.host.begins == 1 && b.host.ends == 1 && b.host.clean());
     rightClick();
     choose("Enter Value\xE2\x80\xA6");
@@ -720,13 +718,13 @@ struct FakeDialogs : FileDialogs {
 
 TEST(a_file_slot_chooses_takes_drops_clears_and_shows_its_state) {
     int k = -1;
-    for (size_t i = 0; i < properties::kCount && k < 0; ++i)
-        if (properties::at(i).isFile()) k = static_cast<int>(i);
+    for (size_t i = 0; i < test::properties().count() && k < 0; ++i)
+        if (test::properties().at(i).isFile()) k = static_cast<int>(i);
     if (k < 0) {
         std::printf("      (no file properties in this product)\n");
         return;
     }
-    const PropertyDef& p = properties::at(static_cast<size_t>(k));
+    const PropertyDef& p = test::properties().at(static_cast<size_t>(k));
     MockHost host;
     Ui ui{host, 400.0f, 200.0f};
     FakeDialogs dialogs;
@@ -849,17 +847,17 @@ TEST(the_preset_bar_steps_compares_saves_renames_and_deletes) {
     CHECK(lib.slot() == 1 && ui.state(0).slot == 1);
     click(presetbar::kCompare);
     CHECK(lib.slot() == 0);
-    if (presets::kFactoryCount > 0) {
+    if (test::presets().size() > 0) {
         click(presetbar::kNext);
-        CHECK(lib.current() == 0 && ui.state(0).text == presets::factory(0).name);
+        CHECK(lib.current() == 0 && ui.state(0).text == test::presets()[0].name);
         click(presetbar::kPrevious);
         CHECK(lib.current() == static_cast<int>(lib.entries().size()) - 1);
     }
 
     // Change something, then Save As from the menu.
     size_t i = 0;
-    while (i + 1 < params::kCount && (params::at(i).isOutput() || params::at(i).is(pflag::kBypass))) ++i;
-    host.values[i] = params::at(i).hostMax() == host.values[i] ? params::at(i).hostMin() : params::at(i).hostMax();
+    while (i + 1 < test::params().count() && (test::params().at(i).isOutput() || test::params().at(i).is(pflag::kBypass))) ++i;
+    host.values[i] = test::params().at(i).hostMax() == host.values[i] ? test::params().at(i).hostMin() : test::params().at(i).hostMax();
     ui.idle(0.3);
     CHECK(ui.state(0).modified);
     click(presetbar::kName);
@@ -896,7 +894,7 @@ TEST(the_preset_bar_steps_compares_saves_renames_and_deletes) {
     click(presetbar::kName);
     CHECK(!ui.menu().items[static_cast<size_t>(menuRow(ui, "Copy Settings"))].enabled);
     choose(ui, menuRow(ui, "Default Settings"));
-    CHECK(lib.currentName() == "Default" && host.values[i] == hostDefault(params::at(i)));
+    CHECK(lib.currentName() == "Default" && host.values[i] == hostDefault(test::params().at(i)));
     CHECK(host.clean() && host.begins == 0);
 }
 
@@ -1089,13 +1087,13 @@ TEST(settings_copy_and_paste_through_the_clipboard) {
     const Control& bar = ui.presetBar({20, 20, 320, 28});
     const Rect name = Ui::presetPart(bar.bounds, presetbar::kName);
     size_t i = 0;
-    while (i + 1 < params::kCount && (params::at(i).isOutput() || params::at(i).is(pflag::kBypass))) ++i;
-    const double changed = params::at(i).hostMax() == host.values[i] ? params::at(i).hostMin() : params::at(i).hostMax();
+    while (i + 1 < test::params().count() && (test::params().at(i).isOutput() || test::params().at(i).is(pflag::kBypass))) ++i;
+    const double changed = test::params().at(i).hostMax() == host.values[i] ? test::params().at(i).hostMin() : test::params().at(i).hostMax();
     host.values[i] = changed;
     ui.pointerDown(name.cx(), name.cy(), 0, 0, false);
     choose(ui, menuRow(ui, "Copy Settings"));
-    CHECK(clipboard.text.find(product::info::kName) == 0);
-    host.values[i] = hostDefault(params::at(i));
+    CHECK(clipboard.text.find(test::info().name.c_str()) == 0);
+    host.values[i] = hostDefault(test::params().at(i));
     ui.pointerDown(name.cx(), name.cy(), 0, 0, false);
     choose(ui, menuRow(ui, "Paste Settings"));
     CHECK(host.values[i] == changed);
@@ -1148,19 +1146,19 @@ TEST(a_tooltip_shows_after_a_still_moment_and_goes_with_the_pointer) {
 
     // A parameter's help() is its control's tooltip, titled with its name.
     int helped = -1;
-    for (size_t i = 0; i < params::kCount && helped < 0; ++i)
-        if (params::at(i).description && !params::at(i).isOutput() && !params::at(i).is(pflag::kHidden))
+    for (size_t i = 0; i < test::params().count() && helped < 0; ++i)
+        if (test::params().at(i).description && !test::params().at(i).isOutput() && !test::params().at(i).is(pflag::kHidden))
             helped = static_cast<int>(i);
     if (helped < 0) {
         std::printf("      (no help text in this product)\n");
         return;
     }
     Ui other(host, 800.0f, 600.0f);
-    other.knob(params::at(static_cast<size_t>(helped)).id, {20, 20, 100, 120});
+    other.knob(test::params().at(static_cast<size_t>(helped)).id, {20, 20, 100, 120});
     other.pointerMove(60, 60, 0);
     other.idle(0.7);
-    CHECK(other.tooltip().open && other.tooltip().title == params::at(static_cast<size_t>(helped)).name);
-    CHECK(other.tooltip().text == params::at(static_cast<size_t>(helped)).description);
+    CHECK(other.tooltip().open && other.tooltip().title == test::params().at(static_cast<size_t>(helped)).name);
+    CHECK(other.tooltip().text == test::params().at(static_cast<size_t>(helped)).description);
 }
 
 TEST(enabled_when_follows_its_rule_and_a_disabled_control_lets_go) {
@@ -1195,20 +1193,20 @@ TEST(a_button_runs_its_action_and_a_momentary_control_is_on_while_held) {
     const int t = findParam(isToggle);
     if (t < 0) return;
     const size_t i = static_cast<size_t>(t);
-    ui.momentary(params::at(i).id, {200, 20, 100, 30});
-    host.values[i] = params::at(i).hostMin();  // off, whatever its default
+    ui.momentary(test::params().at(i).id, {200, 20, 100, 30});
+    host.values[i] = test::params().at(i).hostMin();  // off, whatever its default
     ui.pointerDown(250, 30, 0, 0, false);
-    CHECK(host.values[i] == params::at(i).hostMax() && host.openCount == 1);
+    CHECK(host.values[i] == test::params().at(i).hostMax() && host.openCount == 1);
     ui.pointerMove(600, 500, 0);  // still held, wherever the pointer goes
-    CHECK(host.values[i] == params::at(i).hostMax());
+    CHECK(host.values[i] == test::params().at(i).hostMax());
     ui.pointerUp(600, 500, 0, 0);
-    CHECK(host.values[i] == params::at(i).hostMin() && host.openCount == 0 && host.clean());
+    CHECK(host.values[i] == test::params().at(i).hostMin() && host.openCount == 0 && host.clean());
 }
 
 TEST(a_momentary_control_releases_when_its_drag_is_cancelled) {
     const int t = findParam(isToggle);
     if (t < 0) return;
-    const ParamDef& p = params::at(static_cast<size_t>(t));
+    const ParamDef& p = test::params().at(static_cast<size_t>(t));
     for (int reason = 0; reason < 4; ++reason) {
         MockHost host;
         host.values[static_cast<size_t>(t)] = p.hostMin();
@@ -1239,7 +1237,7 @@ TEST(destroying_ui_closes_an_open_parameter_gesture) {
     if (i < 0) return;
     {
         Ui ui(host, 800.0f, 600.0f);
-        ui.knob(params::at(static_cast<size_t>(i)).id, {20, 20, 100, 120});
+        ui.knob(test::params().at(static_cast<size_t>(i)).id, {20, 20, 100, 120});
         ui.setFocus(0);
         ui.key(key::kHome, 0);
         ui.key(key::kEnd, 0);
@@ -1284,9 +1282,9 @@ namespace {
 // The product's continuous parameters, as many as it has (up to n).
 std::vector<uint32_t> continuousParams(size_t n) {
     std::vector<uint32_t> ids;
-    for (size_t i = 0; i < params::kCount && ids.size() < n; ++i)
-        if (isContinuous(params::at(i)) && !params::at(i).isOutput() && !params::at(i).is(pflag::kHidden))
-            ids.push_back(params::at(i).id);
+    for (size_t i = 0; i < test::params().count() && ids.size() < n; ++i)
+        if (isContinuous(test::params().at(i)) && !test::params().at(i).isOutput() && !test::params().at(i).is(pflag::kHidden))
+            ids.push_back(test::params().at(i).id);
     return ids;
 }
 }  // namespace
@@ -1294,7 +1292,7 @@ std::vector<uint32_t> continuousParams(size_t n) {
 TEST(a_two_slot_gesture_coalesces_duplicate_parameter_ids) {
     const auto ids = continuousParams(1);
     if (ids.empty()) return;
-    const auto& p = params::at(static_cast<size_t>(params::indexOf(ids[0])));
+    const auto& p = test::params().at(static_cast<size_t>(test::params().indexOf(ids[0])));
     const double a = p.hostMin() + (p.hostMax() - p.hostMin()) * 0.25;
     const double b = p.hostMin() + (p.hostMax() - p.hostMin()) * 0.75;
     MockHost host;
@@ -1319,7 +1317,7 @@ TEST(a_drawing_edits_any_number_of_parameters_in_one_gesture) {
     const auto ids = continuousParams(3);
     if (ids.size() < 3) return;
     const auto at = [&](int k, double t) {
-        const ParamDef& p = params::at(static_cast<size_t>(params::indexOf(ids[static_cast<size_t>(k)])));
+        const ParamDef& p = test::params().at(static_cast<size_t>(test::params().indexOf(ids[static_cast<size_t>(k)])));
         return p.hostMin() + (p.hostMax() - p.hostMin()) * t;
     };
     MockHost host;
@@ -1355,13 +1353,13 @@ TEST(an_xy_pad_moves_two_parameters_in_one_gesture) {
     MockHost host;
     Ui ui(host, 800.0f, 600.0f);
     ui.xyPad(ids[0], ids[1], {100, 100, 216, 216});  // 200 x 200 inside its edge
-    const size_t x = static_cast<size_t>(params::indexOf(ids[0])), y = static_cast<size_t>(params::indexOf(ids[1]));
+    const size_t x = static_cast<size_t>(test::params().indexOf(ids[0])), y = static_cast<size_t>(test::params().indexOf(ids[1]));
     ui.pointerDown(208, 208, 0, 0, false);  // the middle: both jump there
-    CHECK_NEAR(toNormalized(params::at(x), host.values[x]), 0.5, 1e-6);
-    CHECK_NEAR(toNormalized(params::at(y), host.values[y]), 0.5, 1e-6);
+    CHECK_NEAR(toNormalized(test::params().at(x), host.values[x]), 0.5, 1e-6);
+    CHECK_NEAR(toNormalized(test::params().at(y), host.values[y]), 0.5, 1e-6);
     ui.pointerMove(258, 158, 0);
-    CHECK_NEAR(toNormalized(params::at(x), host.values[x]), 0.75, 1e-6);
-    CHECK_NEAR(toNormalized(params::at(y), host.values[y]), 0.75, 1e-6);
+    CHECK_NEAR(toNormalized(test::params().at(x), host.values[x]), 0.75, 1e-6);
+    CHECK_NEAR(toNormalized(test::params().at(y), host.values[y]), 0.75, 1e-6);
     CHECK(host.openCount == 2 && host.clean());
     ui.pointerUp(258, 158, 0, 0);
     CHECK(host.openCount == 0 && host.begins == 2 && host.ends == 2 && host.clean());
@@ -1371,13 +1369,13 @@ TEST(an_xy_pad_moves_two_parameters_in_one_gesture) {
     ui.pointerMove(158, 158, mod::kShift);
     ui.pointerUp(158, 158, 0, 0);
     CHECK(host.begins == before + 1 && host.clean());
-    CHECK_NEAR(toNormalized(params::at(y), host.values[y]), 0.75, 1e-6);
+    CHECK_NEAR(toNormalized(test::params().at(y), host.values[y]), 0.75, 1e-6);
     // Arrows: across and up; Backspace: both to their defaults.
     ui.key(key::kUp, 0);
-    CHECK(toNormalized(params::at(y), host.values[y]) > 0.75);
+    CHECK(toNormalized(test::params().at(y), host.values[y]) > 0.75);
     ui.idle(0.3);
     ui.key(key::kBackspace, 0);
-    CHECK(host.values[x] == hostDefault(params::at(x)) && host.values[y] == hostDefault(params::at(y)));
+    CHECK(host.values[x] == hostDefault(test::params().at(x)) && host.values[y] == hostDefault(test::params().at(y)));
     CHECK(host.openCount == 0 && host.clean());
 }
 
@@ -1410,7 +1408,7 @@ TEST(an_envelopes_handles_edit_their_stages_and_the_corner_moves_two) {
     MockHost host;
     Ui ui(host, 800.0f, 600.0f);
     ui.envelope({100, 100, 420, 120}, ids[0], ids[1], ids[2], ids[3]);
-    auto index = [&](int k) { return static_cast<size_t>(params::indexOf(ids[static_cast<size_t>(k)])); };
+    auto index = [&](int k) { return static_cast<size_t>(test::params().indexOf(ids[static_cast<size_t>(k)])); };
     auto shape = [&] { return Ui::envelopeShape(ui.control(0), ui.state(0)); };
     // Each drag goes whichever way leaves room, whatever the defaults are.
     auto away = [&](int k, float d) { return ui.state(0).slots[k].normalized > 0.5 ? -d : d; };
@@ -1490,7 +1488,7 @@ TEST(a_list_scrolls_and_chooses_with_the_pointer_the_wheel_and_keys) {
     // A choice parameter's options, chosen in one edit each.
     const int c = findParam([](const ParamDef& p) { return p.kind == ParamKind::Choice; });
     if (c < 0) return;
-    const ParamDef& p = params::at(static_cast<size_t>(c));
+    const ParamDef& p = test::params().at(static_cast<size_t>(c));
     Ui other(host, 800.0f, 600.0f);
     other.list(p.id, {20, 20, 200, 200});
     other.setFocus(0);
@@ -1775,18 +1773,18 @@ TEST(the_automatic_editor_dims_what_the_definition_says_does_not_apply) {
         const Definition& pluginDefinition() const override { return *definition; }
     };
     const Definition& product = *productDefinition();
-    Moot moot(product.info(), ParamTable(product::kParams, params::kCount));
+    Moot moot(product.info(), test::copyOfParams());
     // Tab `tabs` times, then Up: the parameter that moved when only one did
     // (Up on the preset bar loads a preset), or -1.
     auto nudge = [](MockHost& host, int tabs) {
-        double before[params::kCount];
-        std::copy(std::begin(host.values), std::end(host.values), before);
+        std::vector<double> before(test::params().count());
+        std::copy(std::begin(host.values), std::end(host.values), before.begin());
         std::unique_ptr<EditorBase> editor = product::createEditor(host);
         editor->idle(0.0);
         for (int t = 0; t < tabs; ++t) editor->key(key::kTab, 0);
         editor->key(key::kUp, 0);
         int moved = -1;
-        for (size_t i = 0; i < params::kCount; ++i)
+        for (size_t i = 0; i < test::params().count(); ++i)
             if (host.values[i] != before[i]) {
                 if (moved >= 0) return -1;
                 moved = static_cast<int>(i);
@@ -1798,7 +1796,7 @@ TEST(the_automatic_editor_dims_what_the_definition_says_does_not_apply) {
     for (int t = 1; t <= 16 && index < 0; ++t) {
         MockHost probe;
         const int moved = nudge(probe, t);
-        if (moved >= 0 && params::at(static_cast<size_t>(moved)).kind == ParamKind::Continuous) {
+        if (moved >= 0 && test::params().at(static_cast<size_t>(moved)).kind == ParamKind::Continuous) {
             tabs = t;
             index = moved;
         }
@@ -1813,8 +1811,8 @@ TEST(the_automatic_editor_dims_what_the_definition_says_does_not_apply) {
     CHECK(nudge(dimmed, tabs) != index);
     MootHost applying;  // away from it: it takes the key
     applying.definition = &moot;
-    applying.values[moot.index] = toHost(params::at(moot.index), params::at(moot.index).max) * 0.5 +
-                                  hostDefault(params::at(moot.index)) * 0.5;
+    applying.values[moot.index] = toHost(test::params().at(moot.index), test::params().at(moot.index).max) * 0.5 +
+                                  hostDefault(test::params().at(moot.index)) * 0.5;
     CHECK(nudge(applying, tabs) == index);
 }
 
@@ -1828,7 +1826,7 @@ TEST(the_automatic_editor_leaves_out_a_hidden_property) {
     auto size = [&](std::vector<PropertyDef> properties) {
         PropertyHost host;
         host.definition = std::make_unique<Definition>(
-            product.info(), ParamTable(product::kParams, params::kCount), PropertyList(std::move(properties)));
+            product.info(), test::copyOfParams(), PropertyList(std::move(properties)));
         std::unique_ptr<EditorBase> editor = product::createEditor(host);
         return std::pair(editor->width(), editor->height());
     };
@@ -2002,12 +2000,12 @@ TEST(an_editor_drawn_without_a_window_takes_pointer_input_first) {
     for (int i = 0; i < editor->layout().count() && k < 0; ++i) {
         const Control& c = editor->layout().control(i);
         if (c.widget == Widget::Knob && !c.rule && editor->layout().interactive(i) &&
-            isContinuous(*params::find(c.param)))
+            isContinuous(*test::params().find(c.param)))
             k = i;
     }
     if (k < 0) return;
     const Control& c = editor->layout().control(k);
-    const ParamDef& p = *params::find(c.param);
+    const ParamDef& p = *test::params().find(c.param);
     host.values[MockHost::slot(c.param)] = 0.5 * (p.hostMin() + p.hostMax());
     const double before = host.value(c.param);
     using Kind = PointerInput::Kind;
@@ -2037,15 +2035,15 @@ TEST(the_layout_is_inside_the_panel_and_controls_do_not_overlap) {
     for (int i = 0; i < ui.count(); ++i) {
         const Control& a = ui.control(i);
         if (a.widget == Widget::TextField || a.widget == Widget::File) {
-            CHECK_MSG(properties::indexOf(a.param) >= 0, "text field %d names property %u, which is not in the table", i,
+            CHECK_MSG(test::properties().indexOf(a.param) >= 0, "text field %d names property %u, which is not in the table", i,
                       a.param);
-            CHECK_MSG(a.widget != Widget::File || (properties::indexOf(a.param) >= 0 &&
-                                                   properties::at(static_cast<size_t>(properties::indexOf(a.param))).isFile()),
+            CHECK_MSG(a.widget != Widget::File || (test::properties().indexOf(a.param) >= 0 &&
+                                                   test::properties().at(static_cast<size_t>(test::properties().indexOf(a.param))).isFile()),
                       "file slot %d names property %u, which is not a file()", i, a.param);
         } else if (a.widget == Widget::PresetBar) {
-            CHECK_MSG(product::info::kPresets, "control %d is a preset bar, and presets are off", i);
+            CHECK_MSG(test::info().presets, "control %d is a preset bar, and presets are off", i);
         } else if (a.widget == Widget::Keyboard) {
-            CHECK_MSG(product::info::kNoteInput, "control %d is a keyboard, and the product takes no notes", i);
+            CHECK_MSG(test::info().takesNotes(), "control %d is a keyboard, and the product takes no notes", i);
         } else if (a.widget == Widget::Tabs || a.widget == Widget::Button || (a.widget == Widget::List && a.param == kNoParam)) {
             CHECK_MSG(a.widget != Widget::List || a.source, "list %d has nothing to list", i);
         } else {
@@ -2053,7 +2051,7 @@ TEST(the_layout_is_inside_the_panel_and_controls_do_not_overlap) {
             for (int k = 0; k < Control::kSlots; ++k) {
                 if (a.paramAt(k) == kNoParam) continue;
                 ++bound;
-                CHECK_MSG(params::find(a.paramAt(k)), "control %d names parameter %u, which is not in the table", i,
+                CHECK_MSG(test::params().find(a.paramAt(k)), "control %d names parameter %u, which is not in the table", i,
                           a.paramAt(k));
             }
             CHECK_MSG(bound > 0, "control %d is bound to no parameter", i);
@@ -2071,18 +2069,18 @@ TEST(the_layout_is_inside_the_panel_and_controls_do_not_overlap) {
 }
 
 TEST(a_preset_file_dropped_on_the_editor_loads) {
-    if (!product::info::kPresets) {
+    if (!test::info().presets) {
         std::printf("      (no presets in this product)\n");
         return;
     }
     ProductEditor p;
     size_t k = 0;
-    while (k + 1 < params::kCount && (params::at(k).isOutput() || params::at(k).is(pflag::kHidden))) ++k;
-    const double saved = fromNormalized(params::at(k), 0.8);
+    while (k + 1 < test::params().count() && (test::params().at(k).isOutput() || test::params().at(k).is(pflag::kHidden))) ++k;
+    const double saved = fromNormalized(test::params().at(k), 0.8);
     p.host.values[k] = saved;
     const std::filesystem::path file = p.host.folder.parent_path() / ("supple-drop-" + std::to_string(std::random_device{}()) + ".preset");
     CHECK(p.host.presets->exportFile(file));
-    p.host.values[k] = fromNormalized(params::at(k), 0.2);
+    p.host.values[k] = fromNormalized(test::params().at(k), 0.2);
     CHECK(p.editor->dropOver(10, 10));  // an editor with presets takes them anywhere
     p.editor->drop(10, 10, {PresetLibrary::toUtf8(file)});
     CHECK(p.host.values[k] == saved);
@@ -2158,7 +2156,7 @@ TEST(a_press_a_pointer_hook_takes_holds_the_pointer_until_its_release) {
     };
     MockHost host;
     host.values[MockHost::slot(ids[0])] = 0.75;
-    const ParamDef& second = *params::find(ids[1]);
+    const ParamDef& second = *test::params().find(ids[1]);
     host.values[MockHost::slot(ids[1])] = 0.5 * (second.hostMin() + second.hostMax());  // room to move either way
     DragEditor editor(host, ids[0], ids[1]);
     editor.ui().setFocus(1);
@@ -2200,7 +2198,7 @@ TEST(the_wheel_and_the_pointer_leaving_reach_a_products_hooks_first) {
         void onPointerLeave() override { ++leaves; }
     };
     MockHost host;
-    const ParamDef& p = *params::find(ids[0]);
+    const ParamDef& p = *test::params().find(ids[0]);
     host.values[MockHost::slot(ids[0])] = 0.5 * (p.hostMin() + p.hostMax());
     WheelEditor editor(host, ids[0]);
     const double before = host.value(ids[0]);
@@ -2213,49 +2211,6 @@ TEST(the_wheel_and_the_pointer_leaving_reach_a_products_hooks_first) {
     editor.key(key::kEscape, 0);
     editor.pointerLeave();
     CHECK(editor.leaves == 1 && host.clean());
-}
-
-namespace {
-template<class ProductTelemetry>
-void checkGainHistory() {
-    if constexpr (requires(ProductTelemetry t) { t.key; t.gain; }) {
-        MockHost host;
-        host.rate = 192000.0;
-        auto editor = product::createEditor(host);
-        uint64_t hash = 0;
-        NVGcontext* vg = test::createHeadlessCanvas(&hash);
-        CHECK(editor->attach(vg));
-        auto draw = [&] {
-            hash = 0;
-            nvgBeginFrame(vg, editor->width(), editor->height(), 1);
-            editor->render(vg);
-            nvgEndFrame(vg);
-            return hash;
-        };
-        TelemetryFrame frame{};
-        ProductTelemetry first{};
-        first.gain = 1.0f;
-        frame.product = first;
-        editor->onTelemetry(frame);
-        const uint64_t before = draw();
-        first.gain = 0.25f;
-        frame.product = first;
-        editor->onTelemetry(frame);
-        CHECK(draw() != before);  // host output values are unchanged
-        first.gain = 1.0f;
-        frame.product = first;
-        for (int i = 0; i < 60; ++i) editor->onTelemetry(frame);
-        // At 192 kHz the audio history holds less than a second: reduction
-        // from a second ago must have scrolled off the same graph.
-        CHECK(draw() == before);
-        editor->detach();
-        nvgDeleteInternal(vg);
-    }
-}
-}  // namespace
-
-TEST(gain_history_uses_each_telemetry_frame) {
-    checkGainHistory<decltype(TelemetryFrame{}.product)>();
 }
 
 TEST(the_last_meter_frame_repaints_before_the_editor_idles) {
@@ -2358,9 +2313,9 @@ TEST(an_idle_editor_repaints_when_the_host_changes_a_value) {
     CHECK(!p.editor->needsRepaint());  // nothing moved: draw nothing
     // Automation, a generic host editor or a preset, with no audio running.
     size_t k = 0;
-    while (k + 1 < params::kCount && params::at(k).isOutput()) ++k;
-    const double moved = fromNormalized(params::at(k), 0.9);
-    p.host.values[k] = moved != p.host.values[k] ? moved : fromNormalized(params::at(k), 0.1);
+    while (k + 1 < test::params().count() && test::params().at(k).isOutput()) ++k;
+    const double moved = fromNormalized(test::params().at(k), 0.9);
+    p.host.values[k] = moved != p.host.values[k] ? moved : fromNormalized(test::params().at(k), 0.1);
     p.editor->idle(0.016);
     CHECK(p.editor->needsRepaint());
     p.draw();
@@ -2368,30 +2323,30 @@ TEST(an_idle_editor_repaints_when_the_host_changes_a_value) {
 }
 
 TEST(an_output_repaints_the_editor_only_where_it_is_shown) {
-    for (size_t i = 0; i < params::kCount; ++i) {
-        if (!params::at(i).isOutput()) continue;
+    for (size_t i = 0; i < test::params().count(); ++i) {
+        if (!test::params().at(i).isOutput()) continue;
         ProductEditor p;
         const Ui& ui = p.editor->layout();
         bool shown = false;
-        for (int c = 0; c < ui.count(); ++c) shown |= ui.control(c).param == params::at(i).id && ui.shown(c);
+        for (int c = 0; c < ui.count(); ++c) shown |= ui.control(c).param == test::params().at(i).id && ui.shown(c);
         p.editor->idle(0.016);
         p.draw();
-        p.host.values[i] = fromNormalized(params::at(i), 0.6);  // the processor reported something new
+        p.host.values[i] = fromNormalized(test::params().at(i), 0.6);  // the processor reported something new
         p.editor->idle(0.016);
         // A product drawing it its own way watch()es it; that is not visible from here.
-        if (shown) CHECK_MSG(p.editor->needsRepaint(), "%s is on screen and moved", params::at(i).name);
-        std::printf("      %s: %s\n", params::at(i).name, shown ? "shown, repaints" : "not shown by a control");
+        if (shown) CHECK_MSG(p.editor->needsRepaint(), "%s is on screen and moved", test::params().at(i).name);
+        std::printf("      %s: %s\n", test::params().at(i).name, shown ? "shown, repaints" : "not shown by a control");
     }
 }
 
 TEST(silence_does_not_repaint_and_signal_does) {
-    if (!product::info::kAudioOutput) {
+    if (!test::info().audioOutput()) {
         std::printf("      (no audio in this product)\n");
         return;
     }
     // A genuinely quiet frame, product payload included, from a real engine.
     auto engine = std::make_unique<Engine>();
-    engine->activate(48000.0, 512, product::info::kAudioInput ? 2 : 0, 2);
+    engine->activate(48000.0, 512, test::info().audioInput() ? 2 : 0, 2);
     engine->setMetering(true);
     std::vector<double> l(512), r(512);
     double* io[] = {l.data(), r.data()};
@@ -2424,7 +2379,7 @@ TEST(silence_does_not_repaint_and_signal_does) {
     CHECK(engine->telemetry().pop(loud));
     while (engine->telemetry().pop(next)) loud = next;
     // An instrument's signal comes from notes, which this does not play.
-    if (!product::info::kAudioInput) loud.outputPeak[0] = loud.outputPeak[1] = 0.5f;
+    if (!test::info().audioInput()) loud.outputPeak[0] = loud.outputPeak[1] = 0.5f;
     p.host.ring.push(loud);
     p.editor->idle(0.016);
     CHECK(p.editor->needsRepaint());
@@ -2483,4 +2438,4 @@ TEST(random_use_of_the_whole_editor_keeps_the_gesture_contract) {
     CHECK(p.host.begins > 50);  // the run actually exercised something
 }
 
-SUPPLE_TEST_MAIN
+int main(int argc, char** argv) { return supple::test::runForEachPlugin(argc, argv); }

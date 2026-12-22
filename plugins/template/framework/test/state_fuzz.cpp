@@ -38,12 +38,10 @@
 #include <string>
 #include <vector>
 
-#include "core/ParamTable.h"
+#include "Fixture.h"
 #include "core/PresetLibrary.h"
-#include "core/PropertyTable.h"
 #include "core/StateFormat.h"
 #include "plugin/Entry.h"
-#include "ProductInfo.h"
 
 using namespace supple;
 
@@ -83,7 +81,7 @@ struct Instance {
 
     Instance() {
         const auto* factory = static_cast<const clap_plugin_factory_t*>(supple_entry_get_factory(CLAP_PLUGIN_FACTORY_ID));
-        plugin = factory->create_plugin(factory, host(), product::info::kId);
+        plugin = factory->create_plugin(factory, host(), test::info().id.c_str());
         plugin->init(plugin);
         context = static_cast<const clap_plugin_state_context_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE_CONTEXT));
     }
@@ -120,7 +118,7 @@ struct Instance {
     void process() {
         FUZZ_CHECK(plugin->activate(plugin, 48000.0, 1, 256), "activation refused");
         plugin->start_processing(plugin);
-        const uint32_t channels = static_cast<uint32_t>(product::info::kChannelLayouts[0]);
+        const uint32_t channels = static_cast<uint32_t>(test::info().layouts[0].channels);
         std::vector<std::vector<float>> in(channels, std::vector<float>(256)), out(channels, std::vector<float>(256));
         std::vector<float*> inPtr(channels), outPtr(channels);
         for (uint32_t c = 0; c < channels; ++c) {
@@ -133,7 +131,7 @@ struct Instance {
         struct Events {
             const clap_event_note_t* note;
             bool give;
-        } events{&note, product::info::kNoteInput};
+        } events{&note, test::info().takesNotes()};
         clap_input_events_t inEvents{&events,
                                      [](const clap_input_events_t* l) -> uint32_t { return static_cast<const Events*>(l->ctx)->give ? 1 : 0; },
                                      [](const clap_input_events_t* l, uint32_t) -> const clap_event_header_t* {
@@ -147,8 +145,8 @@ struct Instance {
             clap_process_t p{};
             p.steady_time = block * 256;
             p.frames_count = 256;
-            p.audio_inputs = product::info::kAudioInput ? &inBus : nullptr;
-            p.audio_inputs_count = product::info::kAudioInput ? 1 : 0;
+            p.audio_inputs = test::info().audioInput() ? &inBus : nullptr;
+            p.audio_inputs_count = test::info().audioInput() ? 1 : 0;
             p.audio_outputs = channels ? &outBus : nullptr;
             p.audio_outputs_count = channels ? 1 : 0;
             p.in_events = &inEvents;
@@ -201,8 +199,8 @@ std::vector<uint8_t> stateWith(std::mt19937& rng, bool random, state::Context co
     s.defaultProperties();
     if (random) {
         std::uniform_real_distribution<double> unit(0.0, 1.0);
-        for (size_t i = 0; i < params::kCount; ++i) {
-            const ParamDef& p = params::at(i);
+        for (size_t i = 0; i < test::params().count(); ++i) {
+            const ParamDef& p = test::params().at(i);
             s.host[i] = sanitizeHost(p, p.hostMin() + unit(rng) * (p.hostMax() - p.hostMin()));
         }
         s.editorScale = 1.0 + unit(rng);
@@ -210,12 +208,12 @@ std::vector<uint8_t> stateWith(std::mt19937& rng, bool random, state::Context co
         s.presetName = "Fuzzed";
         s.presetModified = true;
         static const char* const texts[] = {"", "x", "C E G", "../../etc/passwd.wav", "\xff\xfe", "Am7 / D9 / G"};
-        for (size_t i = 0; i < properties::kCount; ++i) {
+        for (size_t i = 0; i < test::properties().count(); ++i) {
             const std::string text = texts[rng() % (sizeof(texts) / sizeof(texts[0]))];
-            if (properties::accepts(i, text)) s.property[i] = text;
+            if (test::properties().accepts(i, text)) s.property[i] = text;
         }
     }
-    return state::save(state::fourcc(product::info::kStateTag), s, context);
+    return state::save(state::fourcc(test::info().stateTag.c_str()), s, context);
 }
 
 std::vector<std::vector<uint8_t>> seeds() {
@@ -265,18 +263,10 @@ std::vector<uint8_t> damage(std::vector<uint8_t> x, std::mt19937& rng) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-    if (argc == 3 && !std::strcmp(argv[1], "--seeds")) {
-        std::filesystem::create_directories(argv[2]);
-        int n = 0;
-        for (const auto& seed : seeds()) {
-            std::ofstream f(std::filesystem::path(argv[2]) / ("seed-" + std::to_string(n++)), std::ios::binary);
-            f.write(reinterpret_cast<const char*>(seed.data()), static_cast<std::streamsize>(seed.size()));
-        }
-        std::printf("wrote %d seeds to %s\n", n, argv[2]);
-        return 0;
-    }
-    const int perSeed = argc > 1 ? std::atoi(argv[1]) : 300;
+// Loads every seed and `perSeed` damaged copies of each. False when the
+// damage or the seeds are not what they should be.
+static bool damageStates(int perSeed) {
+    gAccepted = gProcessed = 0;
     std::mt19937 rng(2026);
     int inputs = 0;
     for (const auto& seed : seeds()) {
@@ -291,7 +281,26 @@ int main(int argc, char** argv) {
     }
     std::printf("%d inputs, %d accepted and round-tripped, %d processed; every refusal changed nothing\n", inputs,
                 gAccepted, gProcessed);
-    if (gAccepted == 0 || gAccepted == inputs) return 1;  // the damage or the seeds are not what they should be
+    if (gAccepted == 0 || gAccepted == inputs) return false;  // the damage or the seeds are not what they should be
+    return true;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 3 && !std::strcmp(argv[1], "--seeds")) {
+        std::filesystem::create_directories(argv[2]);
+        int n = 0;
+        for (const auto& seed : seeds()) {
+            std::ofstream f(std::filesystem::path(argv[2]) / ("seed-" + std::to_string(n++)), std::ios::binary);
+            f.write(reinterpret_cast<const char*>(seed.data()), static_cast<std::streamsize>(seed.size()));
+        }
+        std::printf("wrote %d seeds to %s\n", n, argv[2]);
+        return 0;
+    }
+    const int perSeed = argc > 1 ? std::atoi(argv[1]) : 300;
+    for (const DefinitionPtr& plugin : product::plugins()) {
+        test::plugin() = plugin;
+        if (!damageStates(perSeed)) return 1;
+    }
     return 0;
 }
 

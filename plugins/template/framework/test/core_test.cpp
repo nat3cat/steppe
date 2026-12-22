@@ -17,18 +17,13 @@
 #include <thread>
 
 #include "Check.h"
+#include "Fixture.h"
 #include "Testing.h"
 #include "core/Files.h"
-#include "core/Preset.h"
 #include "core/PresetLibrary.h"
 #include "core/StateFormat.h"
 #include "dsp/AudioFile.h"
 #include "plugin/EditBridge.h"
-#include "ProductInfo.h"
-
-#define main renderCliMain
-#include "../tools/render_cli.cpp"
-#undef main
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #include <sys/mman.h>
@@ -55,19 +50,6 @@ double parsed(const ParamDef& p, const char* s, bool* ok = nullptr) {
 
 }  // namespace
 
-TEST(the_renderer_rejects_restart_parameter_automation) {
-    if (!product::info::kAudioOutput) return;
-    for (size_t i = 0; i < params::kCount; ++i) {
-        const auto& p = params::at(i);
-        if (!p.is(pflag::kRestart)) continue;
-        std::string assignment = std::string(p.name) + "=" + text(p, hostDefault(p));
-        char program[] = "render-cli", input[] = "nonexistent-input.wav", output[] = "unused.wav";
-        char at[] = "--at", zero[] = "0";
-        char* argv[] = {program, input, output, at, zero, assignment.data()};
-        CHECK(renderCliMain(6, argv) == 2);
-    }
-}
-
 // --- parameter text -------------------------------------------------------------
 
 TEST(signal_differences_never_hide_nonfinite_samples) {
@@ -85,20 +67,16 @@ TEST(nonautomatable_modifiers_clear_every_modulation_scope) {
         CHECK(!p.is(pflag::kAutomatable | pflag::kModulatable | pflag::kPolyMod));
 }
 
-TEST(nan_or_infinite_parameter_numbers_do_not_build) {
-    // What the product table's static_assert runs, on tables of one.
-    constexpr double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
-    constexpr ParamDef good = decibels(0, "Gain", -24.0, 24.0, 0.0);
-    constexpr auto table = [](ParamDef p) { return std::array<ParamDef, 1>{p}; };
-    constexpr auto with = [](ParamDef p, double ParamDef::*field, double v) {
-        p.*field = v;
-        return p;
-    };
-    static_assert(params::detail::rangesValid(table(good)));
+TEST(nan_or_infinite_parameter_numbers_are_refused) {
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    const ParamDef good = decibels(0, "Gain", -24.0, 24.0, 0.0);
+    CHECK(ParamTable(std::vector<ParamDef>{good}).problems().empty());
     for (double ParamDef::*field : {&ParamDef::min, &ParamDef::max, &ParamDef::def, &ParamDef::curve, &ParamDef::smoothing})
-        for (double bad : {nan, inf, -inf}) CHECK(!params::detail::rangesValid(table(with(good, field, bad))));
-    static_assert(!params::detail::rangesValid(table(with(good, &ParamDef::def, nan))));
-    static_assert(!params::detail::rangesValid(table(with(good, &ParamDef::max, inf))));
+        for (double value : {nan, inf, -inf}) {
+            ParamDef bad = good;
+            bad.*field = value;
+            CHECK(!ParamTable(std::vector<ParamDef>{bad}).problems().empty());
+        }
 }
 
 TEST(frequency_text_switches_units_where_the_rounded_value_does) {
@@ -283,8 +261,8 @@ TEST(a_custom_format_owns_the_text_both_ways) {
 }
 
 TEST(every_product_parameter_round_trips_its_own_text) {
-    for (size_t i = 0; i < params::kCount; ++i) {
-        const ParamDef& p = params::at(i);
+    for (size_t i = 0; i < test::params().count(); ++i) {
+        const ParamDef& p = test::params().at(i);
         const int steps = p.stepped() ? static_cast<int>(p.hostMax() - p.hostMin()) : 40;
         for (int k = 0; k <= steps; ++k) {
             const double host = p.stepped() ? p.hostMin() + k : fromNormalized(p, k / 40.0);
@@ -302,8 +280,8 @@ TEST(every_product_parameter_round_trips_its_own_text) {
 }
 
 TEST(tapers_are_monotonic_and_invert) {
-    for (size_t i = 0; i < params::kCount; ++i) {
-        const ParamDef& p = params::at(i);
+    for (size_t i = 0; i < test::params().count(); ++i) {
+        const ParamDef& p = test::params().at(i);
         double previous = -INFINITY;
         for (int k = 0; k <= 100; ++k) {
             const double host = fromNormalized(p, k / 100.0);
@@ -472,7 +450,7 @@ std::vector<test::Automation> randomAutomation(int frames, uint32_t seed, int co
     std::uniform_real_distribution<double> unit(0.0, 1.0);
     std::vector<test::Automation> a;
     for (int k = 0; k < count; ++k) {
-        const ParamDef& p = params::at(static_cast<size_t>(rng() % params::kCount));
+        const ParamDef& p = test::params().at(static_cast<size_t>(rng() % test::params().count()));
         if (!p.is(pflag::kAutomatable) || p.is(pflag::kBypass) || p.is(pflag::kRestart)) continue;
         a.push_back({frame(rng), p.id, toPlain(p, fromNormalized(p, unit(rng)))});
     }
@@ -484,13 +462,13 @@ std::vector<test::Automation> randomAutomation(int frames, uint32_t seed, int co
 // per-note modulation among them.
 void everyInput(test::RenderOptions& o, int frames, uint32_t seed) {
     o.frames = frames;
-    if (product::info::kSidechain) {
+    if (test::info().sidechain) {
         o.sidechain = test::noise(2, frames, seed);
         for (auto& c : o.sidechain)
             for (size_t i = 0; i < c.size(); ++i)
                 if ((i / 3000) % 2) c[i] = 0.0;
     }
-    if (!product::info::kNoteInput) return;
+    if (!test::info().takesNotes()) return;
     std::mt19937 rng(seed);
     for (int k = 0; k < 40; ++k) {
         const int start = static_cast<int>(rng() % static_cast<uint32_t>(frames)), key = 40 + static_cast<int>(rng() % 40);
@@ -500,8 +478,8 @@ void everyInput(test::RenderOptions& o, int frames, uint32_t seed) {
         o.events.push_back(test::midi(start + 5, MidiMessage::cc(k % 3, 1, static_cast<int>(rng() % 128))));
         o.events.push_back(test::midi(start + 9, MidiMessage::bend(k % 3, ((rng() % 200) - 100) / 100.0)));
         o.events.push_back(test::expression(start + 11, NoteExpression::Type::Tuning, 0.5, address));
-        for (size_t i = 0; i < params::kCount; ++i)
-            if (params::at(i).is(pflag::kPolyMod)) o.events.push_back(test::noteModulation(start + 13, params::at(i).id, 0.1, address));
+        for (size_t i = 0; i < test::params().count(); ++i)
+            if (test::params().at(i).is(pflag::kPolyMod)) o.events.push_back(test::noteModulation(start + 13, test::params().at(i).id, 0.1, address));
         o.events.push_back(test::noteOff(start + 1 + static_cast<int>(rng() % 6000), key, k, k % 3));
     }
 }
@@ -561,14 +539,14 @@ TEST(output_is_independent_of_host_block_size_under_automation) {
     CHECK(test::allFinite(x.main));
     for (const auto& bus : x.aux) CHECK(test::allFinite(bus));
     CHECK_NEAR(difference(x, y), 0.0, 0.0);  // bit-identical, and the same events at the same frames
-    if (product::info::kNoteOutput || product::info::kNoteInput)
+    if (test::info().sendsNotes() || test::info().takesNotes())
         std::printf("      %zu events sent, identically\n", x.sent.size());
 }
 
 TEST(float_and_double_host_buffers_agree) {
     auto engineF = std::make_unique<Engine>(), engineD = std::make_unique<Engine>();
-    engineF->activate(48000.0, 256, product::info::kAudioInput ? 2 : 0, 2);
-    engineD->activate(48000.0, 256, product::info::kAudioInput ? 2 : 0, 2);
+    engineF->activate(48000.0, 256, test::info().audioInput() ? 2 : 0, 2);
+    engineD->activate(48000.0, 256, test::info().audioInput() ? 2 : 0, 2);
     std::vector<float> lf(256), rf(256);
     std::vector<double> ld(256), rd(256);
     double worst = 0.0;
@@ -593,8 +571,8 @@ TEST(float_and_double_host_buffers_agree) {
 
 TEST(separate_and_in_place_buffers_agree) {
     auto a = std::make_unique<Engine>(), b = std::make_unique<Engine>();
-    a->activate(44100.0, 128, product::info::kAudioInput ? 2 : 0, 2);
-    b->activate(44100.0, 128, product::info::kAudioInput ? 2 : 0, 2);
+    a->activate(44100.0, 128, test::info().audioInput() ? 2 : 0, 2);
+    b->activate(44100.0, 128, test::info().audioInput() ? 2 : 0, 2);
     const test::Signal in = test::noise(2, 128 * 20, 5);
     double worst = 0.0;
     for (int block = 0; block < 20; ++block) {
@@ -635,12 +613,12 @@ TEST(the_measurement_helpers_read_known_signals_exactly) {
 }
 
 TEST(the_latency_reported_is_the_latency_measured) {
-    if (!product::info::kAudioInput) {
+    if (!test::info().audioInput()) {
         std::printf("      (no audio input in this product)\n");
         return;
     }
     auto engine = std::make_unique<Engine>();
-    const int channels = product::info::kChannelLayouts[0];
+    const int channels = test::info().layouts[0].channels;
     engine->activate(48000.0, 512, channels, channels);
     const int reported = static_cast<int>(engine->latency());
     test::RenderOptions o;
@@ -654,15 +632,15 @@ TEST(the_latency_reported_is_the_latency_measured) {
 }
 
 TEST(bypass_reaches_the_exact_input_and_back) {
-    if (params::kBypassIndex < 0) return;
-    const uint32_t bypass = params::at(static_cast<size_t>(params::kBypassIndex)).id;
+    if (test::params().bypassIndex() < 0) return;
+    const uint32_t bypass = test::params().at(static_cast<size_t>(test::params().bypassIndex())).id;
     const int frames = 48000;
     const test::Signal in = test::noise(2, frames, 9);
     test::RenderOptions o;
     o.initial = {{bypass, 1.0}};
     // Whatever else is set, a settled bypass is the input delayed by latency.
-    for (size_t i = 0; i < params::kCount; ++i) {
-        const ParamDef& p = params::at(i);
+    for (size_t i = 0; i < test::params().count(); ++i) {
+        const ParamDef& p = test::params().at(i);
         if (!p.is(pflag::kBypass) && !p.is(pflag::kRestart))
             o.initial.push_back({p.id, toPlain(p, fromNormalized(p, 0.8))});
     }
@@ -681,8 +659,8 @@ TEST(telemetry_rate_does_not_follow_event_density) {
     test::RenderOptions o;
     o.metering = true;
     o.blocks = {512};
-    const uint32_t id = params::at(0).id;
-    for (int f = 0; f < 48000; f += 4) o.automation.push_back({f, id, toPlain(params::at(0), fromNormalized(params::at(0), (f % 400) / 400.0))});
+    const uint32_t id = test::params().at(0).id;
+    for (int f = 0; f < 48000; f += 4) o.automation.push_back({f, id, toPlain(test::params().at(0), fromNormalized(test::params().at(0), (f % 400) / 400.0))});
     auto engine = std::make_unique<Engine>();
     test::render(test::noise(2, 48000, 2), o, engine.get());
     int frames = 0;
@@ -694,7 +672,7 @@ TEST(telemetry_rate_does_not_follow_event_density) {
 
 TEST(non_finite_output_never_reaches_the_host) {
     // Injected through the input, so this needs a product that reads it.
-    if (!product::info::kAudioInput) return;
+    if (!test::info().audioInput()) return;
     test::Signal in = test::noise(2, 4096, 4);
     in[0][100] = NAN;
     in[1][2000] = INFINITY;
@@ -707,7 +685,7 @@ TEST(non_finite_output_never_reaches_the_host) {
     // that passes the NaN on (the template's starter does) must have been
     // caught by it. Either way nothing non-finite left.
     if (engine->safetyResets() == 0) {
-        auto bare = std::make_unique<product::Processor>();
+        auto bare = std::make_unique<product::Processor>(test::plugin());
         ProcessSetup setup;
         ParamValues values;
         bare->prepare(setup, values);
@@ -724,15 +702,15 @@ TEST(non_finite_output_never_reaches_the_host) {
 }
 
 TEST(non_finite_input_never_passes_through_bypass_or_overflows_a_float) {
-    if (!product::info::kAudioInput) return;
+    if (!test::info().audioInput()) return;
     // Bypassed, the output is the host's own input: NaN in, silence out.
-    if (params::kBypassIndex >= 0) {
+    if (test::params().bypassIndex() >= 0) {
         test::Signal in = test::noise(2, 2048, 9);
         in[0][700] = NAN;
         auto engine = std::make_unique<Engine>();
         test::RenderOptions o;
         o.blocks = {128};
-        o.initial = {{params::at(static_cast<size_t>(params::kBypassIndex)).id, 1.0}};
+        o.initial = {{test::params().at(static_cast<size_t>(test::params().bypassIndex())).id, 1.0}};
         CHECK(test::allFinite(test::render(in, o, engine.get())));
     }
     // A finite double beyond FLT_MAX becomes infinity in a float buffer.
@@ -745,11 +723,11 @@ TEST(non_finite_input_never_passes_through_bypass_or_overflows_a_float) {
     struct All {
         size_t k = 0;
         bool next(EngineEvent& e) {
-            while (k < params::kCount && params::at(k).is(pflag::kBypass)) ++k;
-            if (k == params::kCount) return false;
+            while (k < test::params().count() && test::params().at(k).is(pflag::kBypass)) ++k;
+            if (k == test::params().count()) return false;
             e = EngineEvent{};
             e.index = static_cast<int>(k);
-            e.value = fromNormalized(params::at(k), 1.0);
+            e.value = fromNormalized(test::params().at(k), 1.0);
             ++k;
             return true;
         }
@@ -815,9 +793,9 @@ TEST(a_store_update_ends_notes_at_the_start_of_the_new_block) {
     double* io[] = {left, right};
     e->process<double>(io, io, 64);
     size_t index = 0;
-    while (index < params::kCount && params::at(index).isOutput()) ++index;
-    if (index == params::kCount) return;
-    const ParamDef& p = params::at(index);
+    while (index < test::params().count() && test::params().at(index).isOutput()) ++index;
+    if (index == test::params().count()) return;
+    const ParamDef& p = test::params().at(index);
     e->store().set(index, hostDefault(p) == p.hostMax() ? p.hostMin() : p.hostMax());
     e->process<double>(io, io, 64);
     CHECK(e->noteOutput().count() == 1);
@@ -834,7 +812,7 @@ TEST(each_split_sees_the_transport_where_it_starts) {
             e = EngineEvent{};
             e.index = 0;
             e.time = k == 0 ? 100u : 300u;
-            e.value = hostDefault(params::at(0));
+            e.value = hostDefault(test::params().at(0));
             ++k;
             return true;
         }
@@ -914,8 +892,8 @@ TEST(a_reset_tail_reaches_the_host_before_the_next_block) {
 TEST(reset_preserves_parameters_and_clears_history) {
     // After reset, the engine behaves as a fresh one with the same values.
     test::RenderOptions o;
-    for (size_t i = 0; i < params::kCount; ++i) {
-        const ParamDef& p = params::at(i);
+    for (size_t i = 0; i < test::params().count(); ++i) {
+        const ParamDef& p = test::params().at(i);
         if (!p.is(pflag::kBypass) && !p.isOutput()) o.initial.push_back({p.id, toPlain(p, fromNormalized(p, 0.3))});
     }
     test::RenderOptions busy = o;
@@ -943,9 +921,9 @@ TEST(after_reset_output_depends_only_on_the_state) {
     std::mt19937 rng(23);
     std::uniform_real_distribution<double> unit(0.0, 1.0);
     auto randomState = [&] {
-        std::vector<double> host(params::kCount);
-        for (size_t i = 0; i < params::kCount; ++i) {
-            const ParamDef& p = params::at(i);
+        std::vector<double> host(test::params().count());
+        for (size_t i = 0; i < test::params().count(); ++i) {
+            const ParamDef& p = test::params().at(i);
             host[i] = p.is(pflag::kRestart) || p.is(pflag::kHidden) || p.isOutput() ? hostDefault(p)
                                                                                      : fromNormalized(p, unit(rng));
         }
@@ -955,12 +933,12 @@ TEST(after_reset_output_depends_only_on_the_state) {
     for (int trial = 0; trial < 6; ++trial) {
         const std::vector<double> first = randomState(), second = randomState();
         auto used = std::make_unique<Engine>();
-        for (size_t i = 0; i < params::kCount; ++i) used->store().set(i, first[i]);
+        for (size_t i = 0; i < test::params().count(); ++i) used->store().set(i, first[i]);
         test::RenderOptions o;
         o.blocks = {500};
         everyInput(o, 12000, 40 + static_cast<uint32_t>(trial));
         renderAll(before, o, used.get());
-        for (size_t i = 0; i < params::kCount; ++i) used->store().set(i, second[i]);
+        for (size_t i = 0; i < test::params().count(); ++i) used->store().set(i, second[i]);
         used->reset();
         test::RenderOptions next;
         next.blocks = {500};
@@ -970,20 +948,20 @@ TEST(after_reset_output_depends_only_on_the_state) {
         const Rendered x = renderAll(probe, carryOn, used.get());
 
         auto fresh = std::make_unique<Engine>();
-        for (size_t i = 0; i < params::kCount; ++i) fresh->store().set(i, second[i]);
+        for (size_t i = 0; i < test::params().count(); ++i) fresh->store().set(i, second[i]);
         const Rendered y = renderAll(probe, next, fresh.get());
         CHECK_MSG(differenceAfterReset(x, y) == 0.0, "trial %d differs by %g", trial, differenceAfterReset(x, y));
     }
 }
 
 TEST(modulation_is_not_saved_and_events_past_the_block_are_kept) {
-    size_t index = params::kCount;
-    for (size_t i = 0; i < params::kCount; ++i)
-        if (params::at(i).is(pflag::kModulatable)) {
+    size_t index = test::params().count();
+    for (size_t i = 0; i < test::params().count(); ++i)
+        if (test::params().at(i).is(pflag::kModulatable)) {
             index = i;
             break;
         }
-    if (index == params::kCount) return;
+    if (index == test::params().count()) return;
     auto e = std::make_unique<Engine>();
     e->activate(48000.0, 64, 2, 2);
     const double base = e->store().get(index);
@@ -996,7 +974,7 @@ TEST(modulation_is_not_saved_and_events_past_the_block_are_kept) {
             ev.type = k == 0 ? EngineEvent::Type::Modulation : EngineEvent::Type::Value;
             ev.index = static_cast<int>(index);
             ev.time = k == 0 ? 0u : 999u;  // stamped past this 64-frame block
-            ev.value = k == 0 ? 0.1 : fromNormalized(params::at(index), 0.25);
+            ev.value = k == 0 ? 0.1 : fromNormalized(test::params().at(index), 0.25);
             ++k;
             return true;
         }
@@ -1006,7 +984,7 @@ TEST(modulation_is_not_saved_and_events_past_the_block_are_kept) {
     e->process<double>(io, io, 64, events, nullptr);
     CHECK(e->modulation(index) == 0.1);
     CHECK(e->store().get(index) != base);
-    CHECK_NEAR(e->store().get(index), fromNormalized(params::at(index), 0.25), 1e-12);
+    CHECK_NEAR(e->store().get(index), fromNormalized(test::params().at(index), 0.25), 1e-12);
 }
 
 // --- smoothing, outputs, levels -----------------------------------------------------------
@@ -1023,8 +1001,8 @@ class GlideProbe : public ProcessorBase<GlideProbe> {
     void prepare(const ProcessSetup&, const ParamValues&) {}
     void update(const ParamValues&) {}
     void process(Block& b) {
-        for (size_t k = 0; k < params::kSmoothedCount; ++k) {
-            const uint32_t id = params::at(params::kSmoothedIndices[k]).id;
+        for (size_t k = 0; k < test::params().smoothed().size(); ++k) {
+            const uint32_t id = test::params().at(test::params().smoothed()[k]).id;
             const double* v = b.smoothed(id);
             for (int i = 0; i < b.frames && static_cast<size_t>(at + i) < trace[k].size(); ++i) trace[k][static_cast<size_t>(at + i)] = v[i];
             if (!b.gliding(id))
@@ -1040,20 +1018,20 @@ class GlideProbe : public ProcessorBase<GlideProbe> {
 // Every smoothed parameter starts at `from` and is moved to `to` (both
 // normalized) at frame `when`, through host blocks of the given sizes.
 void glide(BasicEngine<GlideProbe>& e, std::vector<int> blocks, int frames, int when, double from, double to, int trailing = 0) {
-    e.processor().trace.assign(params::kSmoothedCount, std::vector<double>(static_cast<size_t>(frames + trailing)));
-    for (uint16_t i : params::kSmoothedIndices) e.store().set(i, fromNormalized(params::at(i), from));
+    e.processor().trace.assign(test::params().smoothed().size(), std::vector<double>(static_cast<size_t>(frames + trailing)));
+    for (uint16_t i : test::params().smoothed()) e.store().set(i, fromNormalized(test::params().at(i), from));
     e.activate(48000.0, *std::max_element(blocks.begin(), blocks.end()), 2, 2);
     struct Moves {
         int when, start, end;
         double to;
         size_t k = 0;
         bool next(EngineEvent& ev) {
-            if (k == params::kSmoothedCount || when < start || when >= end) return false;
-            const size_t i = params::kSmoothedIndices[k++];
+            if (k == test::params().smoothed().size() || when < start || when >= end) return false;
+            const size_t i = test::params().smoothed()[k++];
             ev = EngineEvent{};
             ev.time = static_cast<uint32_t>(when - start);
             ev.index = static_cast<int>(i);
-            ev.value = fromNormalized(params::at(i), to);
+            ev.value = fromNormalized(test::params().at(i), to);
             return true;
         }
     };
@@ -1070,27 +1048,27 @@ void glide(BasicEngine<GlideProbe>& e, std::vector<int> blocks, int frames, int 
 }  // namespace
 
 TEST(smoothing_capture_is_sized_for_the_requested_duration) {
-    if (!params::kSmoothedCount) return;
+    if (!test::params().smoothed().size()) return;
     auto e = std::make_unique<BasicEngine<GlideProbe>>();
     glide(*e, {512}, 70000, 1000, 0.2, 0.8);
     CHECK(e->processor().trace.front().size() >= 70000);
 }
 
 TEST(smoothed_parameters_glide_sample_accurately_and_settle_exactly) {
-    if (params::kSmoothedCount == 0) {
+    if (test::params().smoothed().size() == 0) {
         std::printf("      (no smoothed parameters in this product)\n");
         return;
     }
     // Long enough for the slowest to settle: 25 time constants and more.
     double slowest = 0.0;
-    for (size_t k = 0; k < params::kSmoothedCount; ++k) slowest = std::max(slowest, params::at(params::kSmoothedIndices[k]).smoothing);
+    for (size_t k = 0; k < test::params().smoothed().size(); ++k) slowest = std::max(slowest, test::params().at(test::params().smoothed()[k]).smoothing);
     const int when = 3000, frames = when + std::max(57000, static_cast<int>(25.0 * slowest * 48.0));
     auto one = std::make_unique<BasicEngine<GlideProbe>>(), split = std::make_unique<BasicEngine<GlideProbe>>();
     glide(*one, {4096}, frames, when, 0.2, 0.8);
     glide(*split, {1, 7, 64, 513, 2, 1000}, frames, when, 0.2, 0.8);
     CHECK(!one->processor().constantLied && !split->processor().constantLied);
-    for (size_t k = 0; k < params::kSmoothedCount; ++k) {
-        const ParamDef& p = params::at(params::kSmoothedIndices[k]);
+    for (size_t k = 0; k < test::params().smoothed().size(); ++k) {
+        const ParamDef& p = test::params().at(test::params().smoothed()[k]);
         const std::vector<double>& x = one->processor().trace[k];
         const double from = toPlain(p, fromNormalized(p, 0.2)), to = toPlain(p, fromNormalized(p, 0.8));
         CHECK_MSG(x == split->processor().trace[k], "%s depends on where the host splits blocks", p.name);
@@ -1120,8 +1098,8 @@ TEST(smoothed_parameters_glide_sample_accurately_and_settle_exactly) {
     std::vector<double> l(512), r(512);
     double* io[] = {l.data(), r.data()};
     reused->process<double>(io, io, 512);
-    for (size_t k = 0; k < params::kSmoothedCount; ++k) {
-        const ParamDef& p = params::at(params::kSmoothedIndices[k]);
+    for (size_t k = 0; k < test::params().smoothed().size(); ++k) {
+        const ParamDef& p = test::params().at(test::params().smoothed()[k]);
         const double to = toPlain(p, fromNormalized(p, 0.8));
         bool snapped = true;
         for (int i = 4096; i < 4096 + 512; ++i) snapped &= reused->processor().trace[k][static_cast<size_t>(i)] == to;
@@ -1132,19 +1110,19 @@ TEST(smoothed_parameters_glide_sample_accurately_and_settle_exactly) {
     struct Back {
         size_t k = 0;
         bool next(EngineEvent& ev) {
-            if (k == params::kSmoothedCount) return false;
-            const size_t i = params::kSmoothedIndices[k++];
+            if (k == test::params().smoothed().size()) return false;
+            const size_t i = test::params().smoothed()[k++];
             ev = EngineEvent{};
             ev.index = static_cast<int>(i);
-            ev.value = fromNormalized(params::at(i), 0.2);
+            ev.value = fromNormalized(test::params().at(i), 0.2);
             return true;
         }
     } back;
     reused->reset();
     reused->flush(back);
     reused->process<double>(io, io, 512);
-    for (size_t k = 0; k < params::kSmoothedCount; ++k) {
-        const ParamDef& p = params::at(params::kSmoothedIndices[k]);
+    for (size_t k = 0; k < test::params().smoothed().size(); ++k) {
+        const ParamDef& p = test::params().at(test::params().smoothed()[k]);
         const double to = toPlain(p, fromNormalized(p, 0.2));
         bool snapped = true;
         for (int i = 4096 + 512; i < 4096 + 1024; ++i) snapped &= reused->processor().trace[k][static_cast<size_t>(i)] == to;
@@ -1158,44 +1136,44 @@ namespace {
 // told about them.
 class OutputProbe : public ProcessorBase<OutputProbe> {
   public:
-    static double reported(size_t i) { return toPlain(params::at(i), fromNormalized(params::at(i), 0.7)); }
+    static double reported(size_t i) { return toPlain(test::params().at(i), fromNormalized(test::params().at(i), 0.7)); }
     void prepare(const ProcessSetup&, const ParamValues&) {}
     void update(const ParamValues& v) {
-        for (uint16_t i : params::kOutputIndices) told[i] = v.atIndex(i);
+        for (uint16_t i : test::params().outputs()) told[i] = v.atIndex(i);
     }
     void process(Block&) {
-        for (uint16_t i : params::kOutputIndices) setOutput(params::at(i).id, reported(i));
+        for (uint16_t i : test::params().outputs()) setOutput(test::params().at(i).id, reported(i));
     }
-    double told[params::kCount]{};
+    std::vector<double> told = std::vector<double>(test::params().count());
 };
 
 }  // namespace
 
 TEST(outputs_reach_the_store_at_the_hosts_rate_and_nobody_else_sets_them) {
-    if (params::kOutputCount == 0) {
+    if (test::params().outputs().size() == 0) {
         std::printf("      (no output parameters in this product)\n");
         return;
     }
     auto e = std::make_unique<BasicEngine<OutputProbe>>();
     e->activate(48000.0, 480, 2, 2);
-    for (uint16_t i : params::kOutputIndices) CHECK(e->store().get(i) == hostDefault(params::at(i)));
+    for (uint16_t i : test::params().outputs()) CHECK(e->store().get(i) == hostDefault(test::params().at(i)));
     // A host's value for an output is dropped before the processor hears it.
     struct HostSets {
         size_t k = 0;
         bool next(EngineEvent& ev) {
-            if (k == params::kOutputCount) return false;
-            const size_t i = params::kOutputIndices[k++];
+            if (k == test::params().outputs().size()) return false;
+            const size_t i = test::params().outputs()[k++];
             ev = EngineEvent{};
             ev.index = static_cast<int>(i);
-            ev.value = fromNormalized(params::at(i), 0.1);
+            ev.value = fromNormalized(test::params().at(i), 0.1);
             return true;
         }
     } sets;
     std::vector<double> l(480), r(480);
     double* io[] = {l.data(), r.data()};
     e->process<double>(io, io, 480, sets, nullptr);
-    for (uint16_t i : params::kOutputIndices) {
-        const ParamDef& p = params::at(i);
+    for (uint16_t i : test::params().outputs()) {
+        const ParamDef& p = test::params().at(i);
         CHECK_MSG(e->processor().told[i] == p.def, "%s: the processor was told a host's value", p.name);
         CHECK_MSG(e->store().get(i) == toHost(p, OutputProbe::reported(i)), "%s: the store has %g", p.name,
                   e->store().get(i));
@@ -1211,8 +1189,8 @@ TEST(outputs_reach_the_store_at_the_hosts_rate_and_nobody_else_sets_them) {
 
 TEST(a_level_reads_as_an_exact_gain_and_off_is_silence) {
     int levels = 0;
-    for (size_t i = 0; i < params::kCount; ++i) {
-        const ParamDef& p = params::at(i);
+    for (size_t i = 0; i < test::params().count(); ++i) {
+        const ParamDef& p = test::params().at(i);
         if (p.unit != Unit::Decibels || p.isOutput()) continue;
         ++levels;
         ParamValues v;
@@ -1230,8 +1208,8 @@ TEST(a_level_reads_as_an_exact_gain_and_off_is_silence) {
         CHECK_NEAR(v.gain(p.id), std::pow(10.0, p.max / 20.0), 1e-12);
         CHECK(!v.off(p.id));
     }
-    for (size_t i = 0; i < params::kCount; ++i) {
-        const ParamDef& p = params::at(i);
+    for (size_t i = 0; i < test::params().count(); ++i) {
+        const ParamDef& p = test::params().at(i);
         if (p.labels != kNoteValueLabels) continue;
         ParamValues v;
         v.setIndex(i, detail::noteValueIndex("1/4."));
@@ -1244,10 +1222,10 @@ TEST(a_level_reads_as_an_exact_gain_and_off_is_silence) {
 
 TEST(state_round_trips_byte_for_byte) {
     state::Snapshot a;
-    for (size_t i = 0; i < params::kCount; ++i) a.host[i] = fromNormalized(params::at(i), 0.37);
+    for (size_t i = 0; i < test::params().count(); ++i) a.host[i] = fromNormalized(test::params().at(i), 0.37);
     a.editorScale = 1.25;
     a.defaultProperties();
-    for (size_t i = 0; i < properties::kCount; ++i)
+    for (size_t i = 0; i < test::properties().count(); ++i)
         a.property[i] = std::string("v\xC3\xA9") + std::to_string(i);  // UTF-8 survives
     a.hasPreset = true;
     a.presetName = "Somewhere";
@@ -1256,28 +1234,28 @@ TEST(state_round_trips_byte_for_byte) {
     CHECK(bytes.size() > 8 && std::memcmp(bytes.data(), "TEST", 4) == 0);
     state::Snapshot b;
     CHECK(state::load(bytes.data(), bytes.size(), 0x54455354, b) == state::LoadResult::Ok);
-    for (size_t i = 0; i < params::kCount; ++i) {
-        const ParamDef& p = params::at(i);
+    for (size_t i = 0; i < test::params().count(); ++i) {
+        const ParamDef& p = test::params().at(i);
         // An output is the processor's report, not state: it loads as its default.
         CHECK_MSG(b.host[i] == (p.isOutput() ? hostDefault(p) : a.host[i]), "%s", p.name);
     }
     CHECK(b.editorScale == 1.25);
     CHECK(b.hasPreset && b.presetName == "Somewhere" && b.presetModified);
-    for (size_t i = 0; i < properties::kCount; ++i) CHECK(b.hasProperty[i] && b.property[i] == a.property[i]);
+    for (size_t i = 0; i < test::properties().count(); ++i) CHECK(b.hasProperty[i] && b.property[i] == a.property[i]);
     CHECK(state::save(0x54455354, b) == bytes);
     // Nor does an output's value change what is saved.
-    if (params::kOutputCount > 0) {
-        for (uint16_t i : params::kOutputIndices) a.host[i] = fromNormalized(params::at(i), 0.81);
+    if (test::params().outputs().size() > 0) {
+        for (uint16_t i : test::params().outputs()) a.host[i] = fromNormalized(test::params().at(i), 0.81);
         CHECK(state::save(0x54455354, a) == bytes);
     }
-    std::printf("      %zu properties\n", properties::kCount);
+    std::printf("      %zu properties\n", test::properties().count());
 }
 
 TEST(a_preset_leaves_out_the_session) {
     state::Snapshot a;
     a.editorScale = 1.5;
     a.defaultProperties();
-    for (size_t i = 0; i < properties::kCount; ++i) a.property[i] = "x" + std::to_string(i);
+    for (size_t i = 0; i < test::properties().count(); ++i) a.property[i] = "x" + std::to_string(i);
     a.hasPreset = true;
     a.presetName = "Name";
     const auto bytes = state::save(0x54455354, a, state::Context::Preset);
@@ -1286,10 +1264,10 @@ TEST(a_preset_leaves_out_the_session) {
     CHECK(b.editorScale == 0.0);
     CHECK(!b.hasPreset);
     int perProject = 0;
-    for (size_t i = 0; i < properties::kCount; ++i) {
-        const bool session = properties::at(i).perProjectOnly();
+    for (size_t i = 0; i < test::properties().count(); ++i) {
+        const bool session = test::properties().at(i).perProjectOnly();
         perProject += session ? 1 : 0;
-        CHECK_MSG(b.hasProperty[i] == !session, "%s", properties::at(i).name);
+        CHECK_MSG(b.hasProperty[i] == !session, "%s", test::properties().at(i).name);
         if (!session) CHECK(b.property[i] == a.property[i]);
     }
     // A preset of the defaults is the same bytes however the session differs.
@@ -1299,18 +1277,18 @@ TEST(a_preset_leaves_out_the_session) {
     other.editorScale = 2.0;
     other.hasPreset = true;
     other.presetName = "Elsewhere";
-    for (size_t i = 0; i < properties::kCount; ++i)
-        if (properties::at(i).perProjectOnly()) other.property[i] = "session only";
+    for (size_t i = 0; i < test::properties().count(); ++i)
+        if (test::properties().at(i).perProjectOnly()) other.property[i] = "session only";
     CHECK(state::save(0x54455354, fresh, state::Context::Preset) ==
           state::save(0x54455354, other, state::Context::Preset));
     std::printf("      %d perProject properties\n", perProject);
 }
 
 TEST(a_property_value_too_long_for_it_loads_as_its_default) {
-    if constexpr (properties::kCount == 0) {
+    if (test::properties().count() == 0) {
         std::puts("      (no properties in this product)");
     } else {
-        const PropertyDef& d = properties::at(0);
+        const PropertyDef& d = test::properties().at(0);
         state::Writer w;
         w.tag(0x54455354);
         w.u32(1);
@@ -1363,17 +1341,17 @@ TEST(state_rejects_damage_and_skips_what_it_does_not_know) {
     w.f64(1.0);
     w.endChunk(future);
     size_t first = 0;
-    while (first + 1 < params::kCount && params::at(first).isOutput()) ++first;
+    while (first + 1 < test::params().count() && test::params().at(first).isOutput()) ++first;
     const size_t p = w.beginChunk(state::kParamChunk);
     w.u32(1);
-    w.u32(params::at(first).id);
-    w.f64(params::at(first).hostMax());
+    w.u32(test::params().at(first).id);
+    w.f64(test::params().at(first).hostMax());
     w.u32(0);  // padding inside the chunk is tolerated too
     w.endChunk(p);
     CHECK(state::load(w.bytes().data(), w.bytes().size(), 0x54455354, out) == state::LoadResult::Ok);
-    CHECK(out.host[first] == params::at(first).hostMax());
-    for (size_t i = 0; i < params::kCount; ++i)
-        if (i != first) CHECK(out.host[i] == hostDefault(params::at(i)));
+    CHECK(out.host[first] == test::params().at(first).hostMax());
+    for (size_t i = 0; i < test::params().count(); ++i)
+        if (i != first) CHECK(out.host[i] == hostDefault(test::params().at(i)));
 }
 
 // --- properties --------------------------------------------------------------------------
@@ -1421,18 +1399,18 @@ void oneBlock(BasicEngine<PropertyProbe>& e) {
 }  // namespace
 
 TEST(the_processor_hears_every_property_after_prepare_and_each_change_before_the_next_block) {
-    if constexpr (properties::kCount == 0) {
+    if (test::properties().count() == 0) {
         std::puts("      (no properties in this product)");
         return;
     }
     auto e = std::make_unique<BasicEngine<PropertyProbe>>();
-    const int width = product::info::kAudioOutput ? 2 : 0;
+    const int width = test::info().audioOutput() ? 2 : 0;
     CHECK(e->properties().set(0, "before"));
-    e->activate(48000.0, 64, product::info::kAudioInput ? width : 0, width);
+    e->activate(48000.0, 64, test::info().audioInput() ? width : 0, width);
     const PropertyProbe& p = e->processor();
-    CHECK(p.count == static_cast<int>(properties::kCount));
-    for (size_t k = 0; k < properties::kCount && k < 32; ++k) {
-        CHECK(p.heard[k].id == properties::at(k).id && p.heard[k].prepared);
+    CHECK(p.count == static_cast<int>(test::properties().count()));
+    for (size_t k = 0; k < test::properties().count() && k < 32; ++k) {
+        CHECK(p.heard[k].id == test::properties().at(k).id && p.heard[k].prepared);
         CHECK(p.heard[k].value() == e->properties().get(k));
     }
     CHECK(p.heard[0].value() == "before");
@@ -1454,7 +1432,7 @@ TEST(the_processor_hears_every_property_after_prepare_and_each_change_before_the
     CHECK(p.count == before + 2);
 
     // Too long for the property: refused, nothing changes.
-    CHECK(!e->properties().set(0, std::string(properties::at(0).limit + 1, 'x')));
+    CHECK(!e->properties().set(0, std::string(test::properties().at(0).limit + 1, 'x')));
     CHECK(e->properties().get(0) == "second");
     // Many changes: the copies the audio thread let go are freed, and none
     // is lost (asan watches for both).
@@ -1574,8 +1552,8 @@ TEST(a_processor_says_when_its_note_names_change) {
     e->processor().renameNext = true;
     // Any update will do: move the first parameter the processor reads.
     size_t i = 0;
-    while (params::at(i).isOutput()) ++i;
-    const ParamDef& p = params::at(i);
+    while (test::params().at(i).isOutput()) ++i;
+    const ParamDef& p = test::params().at(i);
     const double moved = fromNormalized(p, 0.37) != e->store().get(i) ? fromNormalized(p, 0.37) : fromNormalized(p, 0.71);
     e->store().set(i, moved);
     NoEvents none;
@@ -1651,7 +1629,7 @@ TEST(the_audio_feed_silences_a_disconnected_input_channel) {
 }
 
 TEST(editor_note_off_survives_a_full_queue_and_reset_clears_keys) {
-    if (!product::info::kNoteInput) return;
+    if (!test::info().takesNotes()) return;
     class KeyboardProbe : public ProcessorBase<KeyboardProbe> {
       public:
         void prepare(const ProcessSetup&, const ParamValues&) {}
@@ -1695,7 +1673,7 @@ TEST(the_editors_notes_play_at_the_next_block_and_held_keys_reach_telemetry) {
     };
     e->playNote(64, 0.5, true);
     run();
-    if (!product::info::kNoteInput) {
+    if (!test::info().takesNotes()) {
         CHECK(e->processor().notes == 0);  // nothing to play it on
         std::printf("      (no note input in this product)\n");
         return;
@@ -1716,35 +1694,35 @@ TEST(the_editors_notes_play_at_the_next_block_and_held_keys_reach_telemetry) {
 
 namespace {
 
-constexpr uint32_t kTestMagic = state::fourcc(product::info::kStateTag);
+uint32_t testMagic() { return state::fourcc(test::info().stateTag.c_str()); }
 
 // The state a preset library sees, kept in plain memory the way the plugin
 // keeps it in its stores.
 struct MemoryState : StateAccess {
-    double host[params::kCount];
+    std::vector<double> host = std::vector<double>(test::params().count());
     PropertyStore props;
     int loads = 0;
 
     MemoryState() {
-        for (size_t i = 0; i < params::kCount; ++i) host[i] = hostDefault(params::at(i));
+        for (size_t i = 0; i < test::params().count(); ++i) host[i] = hostDefault(test::params().at(i));
     }
     std::vector<uint8_t> saveState(state::Context context) override {
         state::Snapshot s;
-        for (size_t i = 0; i < params::kCount; ++i) s.host[i] = host[i];
-        for (size_t i = 0; i < properties::kCount; ++i) {
+        for (size_t i = 0; i < test::params().count(); ++i) s.host[i] = host[i];
+        for (size_t i = 0; i < test::properties().count(); ++i) {
             s.property[i] = props.get(i);
             s.hasProperty[i] = true;
         }
-        return state::save(kTestMagic, s, context);
+        return state::save(testMagic(), s, context);
     }
     bool loadState(const uint8_t* data, size_t size, state::Context context) override {
         state::Snapshot s;
-        if (state::load(data, size, kTestMagic, s) != state::LoadResult::Ok) return false;
-        for (size_t i = 0; i < params::kCount; ++i)
-            if (!params::at(i).isOutput()) host[i] = s.host[i];
-        for (size_t i = 0; i < properties::kCount; ++i)
-            if (context == state::Context::Project || !properties::at(i).perProjectOnly())
-                props.set(i, s.hasProperty[i] ? std::string_view(s.property[i]) : std::string_view(properties::at(i).def));
+        if (state::load(data, size, testMagic(), s) != state::LoadResult::Ok) return false;
+        for (size_t i = 0; i < test::params().count(); ++i)
+            if (!test::params().at(i).isOutput()) host[i] = s.host[i];
+        for (size_t i = 0; i < test::properties().count(); ++i)
+            if (context == state::Context::Project || !test::properties().at(i).perProjectOnly())
+                props.set(i, s.hasProperty[i] ? std::string_view(s.property[i]) : std::string_view(test::properties().at(i).def));
         ++loads;
         return true;
     }
@@ -1752,12 +1730,12 @@ struct MemoryState : StateAccess {
 
 // The first parameter a preset can change, and a value other than its default.
 size_t settable() {
-    for (size_t i = 0; i < params::kCount; ++i)
-        if (!params::at(i).isOutput() && !params::at(i).is(pflag::kBypass)) return i;
+    for (size_t i = 0; i < test::params().count(); ++i)
+        if (!test::params().at(i).isOutput() && !test::params().at(i).is(pflag::kBypass)) return i;
     return 0;
 }
 double otherValue(size_t i) {
-    const ParamDef& p = params::at(i);
+    const ParamDef& p = test::params().at(i);
     return hostDefault(p) == p.hostMax() ? p.hostMin() : p.hostMax();
 }
 
@@ -1812,19 +1790,19 @@ TEST(user_presets_save_load_rename_and_delete) {
     CHECK(lib.entries()[static_cast<size_t>(lib.current())].user());
     CHECK(lib.save("My Sound", false) == PresetLibrary::SaveResult::Exists);
     CHECK(lib.save("a/b", false) == PresetLibrary::SaveResult::InvalidName);
-    CHECK(lib.entries().size() == presets::kFactoryCount + 1);
+    CHECK(lib.entries().size() == test::presets().size() + 1);
 
     // Defaults, then the preset again: its value comes back exactly.
-    CHECK(lib.loadDefaults() && st.host[i] == hostDefault(params::at(i)) && lib.currentName() == "Default");
+    CHECK(lib.loadDefaults() && st.host[i] == hostDefault(test::params().at(i)) && lib.currentName() == "Default");
     CHECK(!lib.modified());
-    const int mine = static_cast<int>(presets::kFactoryCount);
+    const int mine = static_cast<int>(test::presets().size());
     CHECK(lib.load(mine) && st.host[i] == otherValue(i) && !lib.modified());
 
     // A user preset sorts by name, whatever the case.
-    st.host[i] = hostDefault(params::at(i));
+    st.host[i] = hostDefault(test::params().at(i));
     CHECK(lib.save("another", false) == PresetLibrary::SaveResult::Ok);
-    CHECK(lib.entries()[presets::kFactoryCount].name == "another");
-    CHECK(lib.entries()[presets::kFactoryCount + 1].name == "My Sound");
+    CHECK(lib.entries()[test::presets().size()].name == "another");
+    CHECK(lib.entries()[test::presets().size() + 1].name == "My Sound");
 
     // Next and previous wrap around the whole list.
     const int n = static_cast<int>(lib.entries().size());
@@ -1832,7 +1810,7 @@ TEST(user_presets_save_load_rename_and_delete) {
     CHECK(lib.step(-1) && lib.current() == n - 1);
 
     // Rename keeps it current under its new name; a clash is refused.
-    const int another = static_cast<int>(presets::kFactoryCount);
+    const int another = static_cast<int>(test::presets().size());
     CHECK(lib.load(another));
     CHECK(!lib.rename(another, "My Sound"));
     CHECK(lib.rename(another, "Zed"));
@@ -1843,9 +1821,9 @@ TEST(user_presets_save_load_rename_and_delete) {
     // Deleting the current one leaves the sound, unnamed.
     CHECK(lib.remove(lib.current()));
     CHECK(lib.current() < 0 && lib.currentName().empty());
-    CHECK(lib.entries().size() == presets::kFactoryCount + 1);
+    CHECK(lib.entries().size() == test::presets().size() + 1);
     // A factory preset is not the user's to rename or delete.
-    if (presets::kFactoryCount > 0) CHECK(!lib.rename(0, "Mine") && !lib.remove(0));
+    if (test::presets().size() > 0) CHECK(!lib.rename(0, "Mine") && !lib.remove(0));
 }
 
 TEST(comparison_slots_follow_preset_identity_through_library_changes) {
@@ -1915,40 +1893,40 @@ TEST(a_file_that_is_not_ours_is_not_listed_or_loaded) {
     }
     MemoryState st;
     PresetLibrary lib(st, folder.path);
-    CHECK(lib.entries().size() == presets::kFactoryCount);
+    CHECK(lib.entries().size() == test::presets().size());
     CHECK(!lib.loadFile(folder.path / "stray.preset") && st.loads == 0);
     CHECK(!lib.loadFile(folder.path / "missing.preset"));
 }
 
 TEST(factory_presets_set_what_they_name_and_default_the_rest) {
-    std::printf("      %zu factory presets\n", presets::kFactoryCount);
+    std::printf("      %zu factory presets\n", test::presets().size());
     MemoryState st;
     PresetLibrary lib(st, {});
     CHECK(!lib.canSave());
-    for (size_t k = 0; k < presets::kFactoryCount; ++k) {
-        const Preset& preset = presets::factory(k);
+    for (size_t k = 0; k < test::presets().size(); ++k) {
+        const FactoryPreset& preset = test::presets()[k];
         // Something else first, so every value has to be set.
-        for (size_t i = 0; i < params::kCount; ++i) st.host[i] = otherValue(i);
-        for (size_t i = 0; i < properties::kCount; ++i) st.props.set(i, "elsewhere");
+        for (size_t i = 0; i < test::params().count(); ++i) st.host[i] = otherValue(i);
+        for (size_t i = 0; i < test::properties().count(); ++i) st.props.set(i, "elsewhere");
         CHECK(lib.loadFactory(k));
-        CHECK_MSG(lib.currentName() == preset.name && !lib.modified(), "%s", preset.name);
-        for (size_t i = 0; i < params::kCount; ++i) {
-            const ParamDef& p = params::at(i);
+        CHECK_MSG(lib.currentName() == preset.name && !lib.modified(), "%s", preset.name.c_str());
+        for (size_t i = 0; i < test::params().count(); ++i) {
+            const ParamDef& p = test::params().at(i);
             if (p.isOutput()) continue;
             double want = hostDefault(p);
-            for (const PresetValue& v : preset.values)
-                if (v.id == p.id) want = sanitizeHost(p, toHost(p, v.plain));
-            CHECK_MSG(st.host[i] == want, "%s: %s", preset.name, p.name);
+            for (const auto& [id, plain] : preset.values)
+                if (id == p.id) want = sanitizeHost(p, toHost(p, plain));
+            CHECK_MSG(st.host[i] == want, "%s: %s", preset.name.c_str(), p.name);
         }
-        for (size_t i = 0; i < properties::kCount; ++i) {
-            std::string want = properties::at(i).perProjectOnly() ? "elsewhere" : properties::at(i).def;
-            for (const PresetText& t : preset.texts)
-                if (t.id == properties::at(i).id) want = t.value;
-            CHECK_MSG(st.props.get(i) == want, "%s: %s", preset.name, properties::at(i).name);
+        for (size_t i = 0; i < test::properties().count(); ++i) {
+            std::string want = test::properties().at(i).perProjectOnly() ? "elsewhere" : test::properties().at(i).def;
+            for (const auto& [id, value] : preset.texts)
+                if (id == test::properties().at(i).id) want = value;
+            CHECK_MSG(st.props.get(i) == want, "%s: %s", preset.name.c_str(), test::properties().at(i).name);
         }
-        CHECK(presets::findFactory(preset.name) == static_cast<int>(k));
+        CHECK(test::plugin()->findPreset(preset.name) == static_cast<int>(k));
     }
-    CHECK(presets::findFactory("no such preset") < 0);
+    CHECK(test::plugin()->findPreset("no such preset") < 0);
 }
 
 TEST(a_b_comparison_keeps_two_states) {
@@ -1975,8 +1953,8 @@ TEST(settings_round_trip_as_text_and_garbage_changes_nothing) {
     const size_t i = settable();
     st.host[i] = otherValue(i);
     const std::string text = lib.copyText();
-    CHECK(text.find(product::info::kName) == 0);
-    st.host[i] = hostDefault(params::at(i));
+    CHECK(text.find(test::info().name.c_str()) == 0);
+    st.host[i] = hostDefault(test::params().at(i));
     CHECK(lib.pasteText("  " + text + "\n"));
     CHECK(st.host[i] == otherValue(i) && lib.currentName().empty() && !lib.modified());
     const int loads = st.loads;
@@ -2057,7 +2035,7 @@ TEST(edit_bridge_always_delivers_balanced_gestures_and_the_final_value) {
         HostLog log;
         std::uniform_real_distribution<double> refuse(0.0, 1.0);
         for (int step = 0; step < 300; ++step) {
-            const size_t i = rng() % params::kCount;
+            const size_t i = rng() % test::params().count();
             switch (rng() % 5) {
                 case 0: bridge.begin(i); break;
                 case 1: bridge.value(i); break;
@@ -2067,7 +2045,7 @@ TEST(edit_bridge_always_delivers_balanced_gestures_and_the_final_value) {
                     bridge.drain([&](EditBridge::Kind k, size_t j) { return refuse(rng) < 0.2 ? false : log.emit(k, j); });
             }
         }
-        for (size_t i = 0; i < params::kCount; ++i) bridge.end(i);
+        for (size_t i = 0; i < test::params().count(); ++i) bridge.end(i);
         for (int k = 0; k < 50 && bridge.pending(); ++k)
             bridge.drain([&](EditBridge::Kind kind, size_t j) { return log.emit(kind, j); });
         CHECK(!bridge.pending());
@@ -2092,7 +2070,7 @@ TEST(edit_bridge_makes_progress_when_the_host_takes_one_event_per_drain) {
             return log.emit(k, i);
         });
     };
-    const size_t n = std::min<size_t>(params::kCount, 3);
+    const size_t n = std::min<size_t>(test::params().count(), 3);
     for (size_t i = 0; i < n; ++i) {
         bridge.begin(i);
         bridge.value(i);
@@ -2136,12 +2114,12 @@ TEST(edit_bridge_is_safe_across_threads) {
     });
     std::mt19937 rng(5);
     for (int k = 0; k < 200000; ++k) {
-        const size_t i = rng() % params::kCount;
+        const size_t i = rng() % test::params().count();
         bridge.begin(i);
         bridge.value(i);
         if (rng() % 3) bridge.end(i);
     }
-    for (size_t i = 0; i < params::kCount; ++i) bridge.end(i);
+    for (size_t i = 0; i < test::params().count(); ++i) bridge.end(i);
     done = true;
     consumer.join();
 }
@@ -2159,11 +2137,11 @@ PropertyList propertyList(size_t n, uint32_t limit = 4096) {
 TEST(properties_cannot_add_up_to_more_state_than_loads_back) {
     // What a product's build checks and Definition::problems() says: 63 full
     // properties fit, 64 do not.
-    const size_t params = params::kCount - params::kOutputCount;
+    const size_t params = test::params().count() - test::params().outputs().size();
     constexpr uint64_t kFull = PropertyList::kMaxBytes;
     CHECK(state::maxSavedBytes(params, 63, 63 * kFull) <= state::kMaxBytes);
     CHECK(state::maxSavedBytes(params, 64, 64 * kFull) > state::kMaxBytes);
-    const Definition full(productDefinition()->info(), ParamTable(product::kParams, params::kCount),
+    const Definition full(productDefinition()->info(), test::copyOfParams(),
                           propertyList(64, PropertyList::kMaxBytes));
     CHECK(full.problems().find("more state than will load back") != std::string::npos);
     // And the bound is the real worst case: every property at its limit,
@@ -2171,7 +2149,7 @@ TEST(properties_cannot_add_up_to_more_state_than_loads_back) {
     const Definition& product = *productDefinition();
     state::Snapshot s;
     s.defaultProperties();
-    for (size_t i = 0; i < properties::kCount; ++i) s.property[i].assign(properties::at(i).limit, 'x');
+    for (size_t i = 0; i < test::properties().count(); ++i) s.property[i].assign(test::properties().at(i).limit, 'x');
     s.editorScale = 1.5;
     s.hasPreset = true;
     s.presetName.assign(state::kMaxPresetName, 'n');
@@ -2436,8 +2414,8 @@ TEST(a_file_under_another_users_home_is_found_under_this_ones) {
 
 TEST(file_properties_load_relocate_and_report_what_became_of_them) {
     int k = -1;
-    for (size_t i = 0; i < properties::kCount && k < 0; ++i)
-        if (properties::at(i).isFile() && files::hasExtension("x.wav", properties::at(i).extensions)) k = static_cast<int>(i);
+    for (size_t i = 0; i < test::properties().count() && k < 0; ++i)
+        if (test::properties().at(i).isFile() && files::hasExtension("x.wav", test::properties().at(i).extensions)) k = static_cast<int>(i);
     if (k < 0) {
         std::printf("      (no file property taking WAV in this product)\n");
         return;
@@ -2446,7 +2424,7 @@ TEST(file_properties_load_relocate_and_report_what_became_of_them) {
     FileScratch s;
     using State = FileStatus::State;
     auto e = std::make_unique<Engine>();
-    const int in = product::info::kAudioInput ? 2 : 0;
+    const int in = test::info().audioInput() ? 2 : 0;
     CHECK(e->fileStatus(index).state == State::Empty);
     // Before the first activation nothing loads; activating loads it.
     const std::string first = s.wav("a/first.wav");
@@ -2514,8 +2492,8 @@ TEST(factory_references_name_the_products_own_files) {
         if (audio.empty() && files::hasExtension(ref, kAudioFileTypes)) audio = ref;
     }
     int k = -1;
-    for (size_t i = 0; i < properties::kCount && k < 0; ++i)
-        if (properties::at(i).isFile() && files::hasExtension(audio, properties::at(i).extensions)) k = static_cast<int>(i);
+    for (size_t i = 0; i < test::properties().count() && k < 0; ++i)
+        if (test::properties().at(i).isFile() && files::hasExtension(audio, test::properties().at(i).extensions)) k = static_cast<int>(i);
     if (audio.empty() || k < 0) {
         std::printf("      (no factory audio file and file property taking it in this product)\n");
         return;
@@ -2530,22 +2508,22 @@ TEST(factory_references_name_the_products_own_files) {
     auto e = std::make_unique<Engine>();
     const size_t index = static_cast<size_t>(k);
     CHECK(e->setProperty(index, audio, true));
-    e->activate(48000.0, 256, product::info::kAudioInput ? 2 : 0, 2);
+    e->activate(48000.0, 256, test::info().audioInput() ? 2 : 0, 2);
     CHECK(e->fileStatus(index).state == FileStatus::State::Ready);
     CHECK(e->properties().get(index) == audio);
 }
 
 TEST(a_file_loaded_while_the_audio_runs_arrives_whole) {
     int k = -1;
-    for (size_t i = 0; i < properties::kCount && k < 0; ++i)
-        if (properties::at(i).isFile() && files::hasExtension("x.wav", properties::at(i).extensions)) k = static_cast<int>(i);
+    for (size_t i = 0; i < test::properties().count() && k < 0; ++i)
+        if (test::properties().at(i).isFile() && files::hasExtension("x.wav", test::properties().at(i).extensions)) k = static_cast<int>(i);
     if (k < 0) {
         std::printf("      (no file property taking WAV in this product)\n");
         return;
     }
     FileScratch s;
     auto e = std::make_unique<Engine>();
-    e->activate(48000.0, 128, product::info::kAudioInput ? 2 : 0, 2);
+    e->activate(48000.0, 128, test::info().audioInput() ? 2 : 0, 2);
     const std::string a = s.wav("one.wav"), b = s.wav("two.wav", 22050.0);
     std::atomic<bool> stop{false};
     std::thread audio([&] {
@@ -2597,4 +2575,4 @@ TEST(generated_code_at_a_page_start_can_be_called) {
 }
 #endif
 
-SUPPLE_TEST_MAIN
+int main(int argc, char** argv) { return supple::test::runForEachPlugin(argc, argv); }

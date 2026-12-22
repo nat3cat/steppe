@@ -15,6 +15,45 @@ foreach(test dsp probe_audio)
   add_test(NAME plugin.framework.${test} COMMAND ${target})
 endforeach()
 
+# The framework's own tests, against two plugins made for them (its
+# test/product/). Which processor the engine runs is fixed when it compiles,
+# so this is a second build of the framework.
+if(SUPPLE_BUILD_GUI)
+  add_library(framework-fixture STATIC
+    ${fw}/core/Catalog.cpp ${fw}/core/Definition.cpp ${fw}/core/Files.cpp ${fw}/core/Param.cpp
+    ${fw}/core/PresetLibrary.cpp ${fw}/dsp/AudioFile.cpp ${fw}/plugin/Plugin.cpp
+    ${fw}/plugin/PresetDiscovery.cpp ${fw}/test/product/Catalog.cpp)
+  target_include_directories(framework-fixture
+    PUBLIC ${fw}/test/product ${fw} ${fw}/test
+    PRIVATE ${clap-wrapper_SOURCE_DIR}/include)
+  target_compile_definitions(framework-fixture
+    PUBLIC SUPPLE_PRODUCT_RUNTIME=1 SUPPLE_WITH_GUI=1 SUPPLE_AUTO_EDITOR=1)
+  target_link_libraries(framework-fixture PUBLIC supple-drlibs clap Threads::Threads)
+  framework_gui(framework-fixture-gui framework-fixture)
+  target_link_libraries(framework-fixture PUBLIC framework-fixture-gui)
+  set(framework_targets framework-fixture framework-fixture-gui)
+  foreach(test core ui plugin state_fuzz)
+    set(target framework-${test}-tests)
+    set(source ${fw}/test/${test}_test.cpp)
+    if(test STREQUAL "state_fuzz")
+      set(source ${fw}/test/state_fuzz.cpp)
+    endif()
+    add_executable(${target} ${source})
+    target_link_libraries(${target} PRIVATE framework-fixture)
+    list(APPEND framework_targets ${target})
+    add_test(NAME plugin.framework.${test} COMMAND ${target})
+  endforeach()
+  foreach(target ${framework_targets})
+    if(NOT target STREQUAL "framework-fixture-gui")
+      supple_defaults(${target})
+    endif()
+    if(SUPPLE_SANITIZE MATCHES "address|undefined")
+      supple_compile_options(${target} PRIVATE ${_supple_sanitize_flags})
+      target_link_options(${target} PRIVATE ${_supple_sanitize_flags})
+    endif()
+  endforeach()
+endif()
+
 # The standalone source builds exercise framework packaging, patches and
 # tooling. These two checks require the template repository's own CI files.
 if(UNIX)
