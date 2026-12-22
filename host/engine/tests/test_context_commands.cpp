@@ -193,6 +193,16 @@ TEST_CASE("session.describe names the key, the context, the later tempo and mete
     CHECK(has(text, "(not a section)"));
 }
 
+TEST_CASE("session.describe keeps the tempo and key beside a long project name") {
+    Bus b;
+    const std::string name(300, 'n');
+    b.run("project.set", R"({"name":")" + name + "\"}");
+    b.run("key.set", R"({"at":0,"tonic":"Eb","scale":"major"})");
+    const auto text = b.describe();
+    CHECK(text.starts_with("Project \"" + name + "\" · 48 kHz · 120 BPM 4/4"));
+    CHECK(has(text.substr(0, text.find('\n') + 1), "· Eb major\n"));
+}
+
 TEST_CASE("midi.get spells by the key at the item and lists the key and chords over it") {
     Bus b;
     b.run("track.add", R"({"name":"Keys"})");
