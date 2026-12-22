@@ -190,6 +190,7 @@ std::string Definition::problems() const {
     if (info_.name.empty()) add("the plugin has no name");
     if (info_.stateTag.size() != 4) add("the state tag is not four characters");
     if (!info_.noteEffect() && info_.channels.empty()) add("an effect or instrument needs a main bus");
+    if (info_.noteEffect() && !info_.channels.empty()) add("a note effect has no main bus");
     std::set<int> widths;
     for (int width : info_.channels)
         if (width < 1 || width > 64 || !widths.insert(width).second)

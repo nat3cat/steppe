@@ -16,6 +16,7 @@
 #include <string>
 #include <random>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <clap/ext/draft/tuning.h>
@@ -454,7 +455,7 @@ struct NoteList {
 // --- identity and parameters ------------------------------------------------------------
 
 TEST(the_descriptor_is_the_product_identity) {
-    CHECK(factory()->get_plugin_count(factory()) == product::plugins().size());
+    CHECK(factory()->get_plugin_count(factory()) == product::plugins().size() + 1);
     const clap_plugin_descriptor_t* d = factory()->get_plugin_descriptor(factory(), test::pluginIndex());
     CHECK(d && !std::strcmp(d->id, test::info().id.c_str()));
     if (!d) return;
@@ -480,7 +481,7 @@ TEST(the_factory_lists_from_several_threads_at_once) {
             }
         });
     for (std::thread& t : scans) t.join();
-    CHECK(factory()->get_plugin_count(factory()) == product::plugins().size());
+    CHECK(factory()->get_plugin_count(factory()) == product::plugins().size() + 1);
 }
 
 TEST(the_host_parameter_list_is_the_table) {
@@ -1313,6 +1314,63 @@ struct MixedEvents {
 };
 
 }  // namespace
+
+TEST(a_note_effects_notes_and_midi_leave_where_they_were_sent) {
+    if (test::pluginIndex() != 0) return;  // once, whatever the others are
+    struct Swap {
+        const DefinitionPtr before = std::exchange(test::plugin(), product::noteEffect());
+        ~Swap() { test::plugin() = before; }
+    } swap;
+    Instance i;
+    const auto* audio = static_cast<const clap_plugin_audio_ports_t*>(i.plugin->get_extension(i.plugin, CLAP_EXT_AUDIO_PORTS));
+    CHECK(!audio || (audio->count(i.plugin, true) == 0 && audio->count(i.plugin, false) == 0));
+    const auto* ports = static_cast<const clap_plugin_note_ports_t*>(i.plugin->get_extension(i.plugin, CLAP_EXT_NOTE_PORTS));
+    CHECK(ports && ports->count(i.plugin, true) == 1 && ports->count(i.plugin, false) == 1);
+    i.activate();
+    Audio a(0);
+    OutEvents out;
+
+    MixedEvents events;
+    const auto note = [&](uint16_t type, uint32_t time, int16_t key, int32_t id) {
+        auto& e = events.add<clap_event_note_t>(type, time);
+        e.note_id = id;
+        e.channel = 3;
+        e.key = key;
+        e.velocity = 0.5;
+    };
+    note(CLAP_EVENT_NOTE_ON, 10, 60, 77);
+    auto& bend = events.add<clap_event_midi_t>(CLAP_EVENT_MIDI, 20);
+    const uint8_t sent[3] = {0xE3, 0x12, 0x34};
+    std::memcpy(bend.data, sent, sizeof sent);
+    note(CLAP_EVENT_NOTE_OFF, 30, 60, 77);
+    events.finish();
+    a.run(i.plugin, &events.events, &out);
+    CHECK(!out.outOfOrder);
+    CHECK_MSG(out.notes.size() == 2 && out.midi.size() == 1 && out.noteEnds.size() == 1, "%zu notes, %zu MIDI, %zu ends",
+              out.notes.size(), out.midi.size(), out.noteEnds.size());
+    if (out.notes.size() != 2 || out.midi.size() != 1 || out.noteEnds.size() != 1) return;
+    const clap_event_note_t &on = out.notes[0], &off = out.notes[1];
+    CHECK(on.header.type == CLAP_EVENT_NOTE_ON && on.header.time == 10 && off.header.type == CLAP_EVENT_NOTE_OFF &&
+          off.header.time == 30);
+    CHECK(on.key == 72 && off.key == 72 && on.channel == 3 && on.note_id == 77 && on.velocity == 0.5);
+    CHECK(out.midi[0].header.time == 20 && !std::memcmp(out.midi[0].data, sent, sizeof sent));
+    CHECK(out.noteEnds[0].key == 60 && out.noteEnds[0].header.time == 30);
+
+    // What the host's list has no room for leaves with the next block, once.
+    out.notes.clear();
+    out.midi.clear();
+    out.noteEnds.clear();
+    out.refuse = 1.0;
+    out.newBlock();
+    a.run(i.plugin, &events.events, &out);
+    CHECK(out.notes.empty() && out.midi.empty() && out.noteEnds.empty());
+    out.refuse = 0.0;
+    for (int k = 0; k < 2; ++k) {
+        out.newBlock();
+        a.run(i.plugin, noEvents(), &out);
+        CHECK(out.notes.size() == 2 && out.midi.size() == 1 && out.noteEnds.size() == 1);
+    }
+}
 
 TEST(truncated_parameter_events_are_ignored) {
     Instance i;

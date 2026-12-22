@@ -102,7 +102,11 @@ supple::DefinitionPtr instrument() {
 
 class TestCatalog final : public supple::Catalog {
   public:
-    std::vector<supple::DefinitionPtr> list() override { return plugins(); }
+    std::vector<supple::DefinitionPtr> list() override {
+        auto all = plugins();
+        all.push_back(noteEffect());
+        return all;
+    }
 };
 
 }  // namespace
@@ -110,6 +114,20 @@ class TestCatalog final : public supple::Catalog {
 const std::vector<supple::DefinitionPtr>& plugins() {
     static const std::vector<supple::DefinitionPtr> all = {effect(), instrument()};
     return all;
+}
+
+const supple::DefinitionPtr& noteEffect() {
+    static const supple::DefinitionPtr octave = [] {
+        supple::PluginInfo p = identity("com.example.framework-note-effect", "Framework Note Effect");
+        p.features = {"note-effect"};
+        p.stateTag = "FwNe";
+        p.kind = supple::PluginKind::NoteEffect;
+        p.channels = {};
+        p.presets = false;
+        return std::make_shared<supple::Definition>(std::move(p), supple::ParamTable{}, supple::PropertyList{},
+                                                    std::vector<supple::FactoryPreset>{});
+    }();
+    return octave;
 }
 
 supple::DefinitionPtr& current() {

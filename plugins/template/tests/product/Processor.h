@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// The DSP of both test plugins (Catalog.h). The effect is a gain, a low cut
+// The DSP of the test plugins (Catalog.h). The effect is a gain, a low cut
 // and a ducker keyed by the sidechain, whose extra output carries what was
 // taken away; its lookahead delays the sound and is reported as latency. The
-// instrument is eight sines with an envelope.
+// instrument is eight sines with an envelope, and the note effect sends each
+// note an octave up and MIDI as it came.
 #pragma once
 
 #include <algorithm>
@@ -30,7 +31,7 @@ class Processor : public supple::ProcessorBase<Processor> {
     static constexpr bool kOfflineMode = true;
 
     explicit Processor(const supple::DefinitionPtr& definition)
-        : instrument_(definition->info().instrument()), level_(definition->params().find(kLevel)) {}
+        : instrument_(definition->info().instrument()), octave_(definition->info().noteEffect()), level_(definition->params().find(kLevel)) {}
 
     int voiceCount() const { return instrument_ ? voices_.voiceCount() : 0; }
 
@@ -38,7 +39,7 @@ class Processor : public supple::ProcessorBase<Processor> {
         sampleRate_ = setup.sampleRate;
         for (auto* s : {&input_, &output_, &mix_, &gain_}) s->setTime(20.0, sampleRate_);
         voices_.prepare(sampleRate_);
-        latency_ = instrument_ ? 0 : lookahead(v);
+        latency_ = instrument_ || octave_ ? 0 : lookahead(v);
         const auto channels = static_cast<std::size_t>(setup.channels);
         channels_.assign(channels, {});
         for (Channel& c : channels_) {
@@ -68,6 +69,7 @@ class Processor : public supple::ProcessorBase<Processor> {
 
     void update(const supple::ParamValues& v) {
         frame_ = 0;
+        if (octave_) return;
         const bool snap = v.initial();
         if (instrument_) {
             gain_.set(v.gain(kLevel), snap);
@@ -97,10 +99,18 @@ class Processor : public supple::ProcessorBase<Processor> {
 
     void note(const supple::NoteEvent& e) {
         frame_ = 0;
+        if (octave_) {
+            supple::NoteEvent up = e;
+            if (up.key >= 0) up.key = static_cast<std::int16_t>(up.key + 12);
+            sendNote(up);
+            if (e.type != supple::NoteEvent::Type::On) noteEnded(e);
+            return;
+        }
         voices_.note(e, *this);
     }
     void midi(const supple::MidiMessage& m) {
         frame_ = 0;
+        if (octave_) return sendMidi(m);
         voices_.midi(m, *this);
     }
     void noteExpression(const supple::NoteExpression& x) {
@@ -123,7 +133,7 @@ class Processor : public supple::ProcessorBase<Processor> {
     void process(supple::Block& b) {
         if (instrument_)
             play(b);
-        else
+        else if (!octave_)
             shape(b);
     }
 
@@ -223,7 +233,7 @@ class Processor : public supple::ProcessorBase<Processor> {
         }
     }
 
-    const bool instrument_;
+    const bool instrument_, octave_;
     const supple::ParamDef* const level_;
     double sampleRate_ = 48000.0;
     int frame_ = 0;  // the sample being rendered, for note ends
