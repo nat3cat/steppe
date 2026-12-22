@@ -211,7 +211,7 @@ void registerConsolidateCommands(cmd::Registry& registry) {
         }
         return out;
     };
-    addChecked(registry, std::move(commit));
+    addChecked(registry, std::move(commit), {.copies = "items"});
 
     cmd::Command<Args, json::Value> command("item.consolidate", cmd::Kind::Action);
     command.summary = "Consolidate selected audio and MIDI per track in a background job.";

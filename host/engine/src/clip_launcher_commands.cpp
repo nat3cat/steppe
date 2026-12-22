@@ -979,7 +979,7 @@ void registerSceneCommands(cmd::Registry& registry) {
                     order[k], [k](model::Scene& sc) { sc.order = static_cast<int>(k) + 1; });
             return IdResult{t.create(std::move(scene)).str()};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }();
     [&] {
         Command<SceneSetArgs, Empty> c("scene.set", Kind::Edit);
@@ -1003,7 +1003,7 @@ void registerSceneCommands(cmd::Registry& registry) {
             });
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }();
     [&] {
         Command<SceneRef, Empty> c("scene.remove", Kind::Edit);
@@ -1036,7 +1036,7 @@ void registerSceneCommands(cmd::Registry& registry) {
             warnClipsRemoved(ctx, removed, "/scene");
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }();
     [&] {
         Command<SceneMoveArgs, Empty> c("scene.move", Kind::Edit);
@@ -1066,7 +1066,7 @@ void registerSceneCommands(cmd::Registry& registry) {
             renumber(app.txn(), s, order);
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }();
     [&] {
         Command<NoArgs, SceneList> c("scene.list", Kind::Query);
@@ -1302,7 +1302,7 @@ void registerClipCommands(cmd::Registry& registry) {
             r.length = clip.length;
             return r;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow, .copies = "item"});
     }();
     [&] {
         Command<ClipSetArgs, Empty> c("clip.set", Kind::Edit);
@@ -1389,18 +1389,11 @@ void registerClipCommands(cmd::Registry& registry) {
                 resolved.context = stated->text;
                 ctx.setResolvedArgs(clipSetArgsSchema().encode(resolved));
             }
-            if (a.quantize) {
-                if (a.quantize->isNull())
-                    clip.quantize.reset();
-                else  // the schema has checked the name
-                    for (const auto& [value, name] : model::kLaunchQuantizeNames)
-                        if (a.quantize->isString() && a.quantize->asString() == name)
-                            clip.quantize = value;
-            }
+            if (a.quantize) clip.quantize = *a.quantize;
             app.txn().modify<model::Clip>(*id, [&](model::Clip& c2) { c2 = clip; });
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }();
     [&] {
         Command<ClipRef, Empty> c("clip.remove", Kind::Edit);
@@ -1418,7 +1411,7 @@ void registerClipCommands(cmd::Registry& registry) {
             model::removeClip(app.txn(), *id);
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }();
     [&] {
         Command<ClipMoveArgs, Empty> c("clip.move", Kind::Edit);
@@ -1458,7 +1451,7 @@ void registerClipCommands(cmd::Registry& registry) {
             });
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }();
     [&] {
         Command<ClipDuplicateArgs, IdResult> c("clip.duplicate", Kind::Edit);
@@ -1513,7 +1506,7 @@ void registerClipCommands(cmd::Registry& registry) {
             SUPPLE_TRY(checkClipMemory(app, t.preview(), "/clip"));
             return IdResult{fresh.str()};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow, .copies = "clip"});
     }();
 }
 

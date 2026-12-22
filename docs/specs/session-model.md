@@ -2802,7 +2802,7 @@ at the same song time. It holds exactly for `item.split`, `track.duplicate`,
   `item.consolidate_stale` and `item.mix_stale`. Modulation tests
   (`test_app_modulation.cpp`) check exact declared error sets for
   `modulation.add`, `modulation.set` and `modulate`, verify every route-copying
-  command (`detail::copiedPath`) declares `modulation.limit` and every cycle
+  command (`EditPolicy::copies`) declares `modulation.limit` and every cycle
   row (`detail::kCycleRows`) declares `modulation.cycle` (plus `item.heal` and
   background-bake codes), and assert on every real `modulation.*` refusal that
   the outer command declares the returned code. Warnings have no

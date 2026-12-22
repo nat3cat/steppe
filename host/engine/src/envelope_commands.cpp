@@ -339,7 +339,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             }
             return out;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
     }();
     [&] {
         struct WritePoint {
@@ -374,7 +374,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             engine.writeEnvelope(*id, a.after, a.through, points, false);
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
     }();
     [&] {
         Command<EnvPointsSetArgs, EnvCount> c("env.points.set", Kind::Edit, cmd::Exposure::McpTool);
@@ -431,7 +431,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                 *id, [&](model::Envelope& e) { e.points = std::move(next); });
             return EnvCount{count};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
     }();
     [&] {
         Command<EnvSetArgs, Empty> c("env.set", Kind::Edit);
@@ -467,7 +467,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             });
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
     }();
     [&] {
         Command<EnvRef, Empty> c("env.remove", Kind::Edit);
@@ -484,7 +484,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             app.txn().remove<model::Envelope>(*id);
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
     }();
     [&] {
         Command<EnvListArgs, EnvList> c("env.list", Kind::Query);

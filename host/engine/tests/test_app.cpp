@@ -47,6 +47,7 @@
 #include "audition_loader.h"
 #include "bridge_patience.h"
 #include "command_validation.h"
+#include "cycle_refusals.h"
 #include "engine_fixture.h"
 #include "engine_test_access.h"
 #include "history_sequence.h"

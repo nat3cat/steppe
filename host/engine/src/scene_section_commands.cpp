@@ -482,7 +482,8 @@ void registerSceneSectionCommands(cmd::Registry& registry) {
             r.context = std::move(note);
             return r;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c),
+                   {.frozen = EditPolicy::Frozen::Allow, .copies = "scene"});
     }();
     [&] {
         Command<SceneCaptureArgs, SceneCaptureResult> c("scene.capture", Kind::Edit);
@@ -654,7 +655,8 @@ void registerSceneSectionCommands(cmd::Registry& registry) {
             }
             return r;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c),
+                   {.frozen = EditPolicy::Frozen::Allow, .copies = "region"});
     }();
     [&] {
         Command<BuildArgs, BuildResult> c("arrangement.build", Kind::Edit);
@@ -780,7 +782,7 @@ void registerSceneSectionCommands(cmd::Registry& registry) {
             }
             return r;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.copies = "sequence"});
     }();
 }
 

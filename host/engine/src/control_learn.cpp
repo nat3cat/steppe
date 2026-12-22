@@ -380,7 +380,7 @@ void registerFor(cmd::Registry& registry, model::Kind kind) {
             });
             return LearnSetResult{learn.param, describe(learn.control)};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
     }
     {
         Command<LearnRef, Empty> c(prefix + ".learn.remove", Kind::Edit);
@@ -408,7 +408,7 @@ void registerFor(cmd::Registry& registry, model::Kind kind) {
             });
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
     }
     {
         Command<LearnListArgs, LearnList> c(prefix + ".learn.list", Kind::Query);

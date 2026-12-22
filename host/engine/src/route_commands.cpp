@@ -411,7 +411,7 @@ void registerRouteCommands(cmd::Registry& registry) {
             if (!r) return std::move(r).error();
             return IdResult{app(ctx).txn().create(std::move(*r)).str()};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
     }();
     [&] {
         Command<RouteSetArgs, Empty> c("route.set", Kind::Edit);
@@ -448,7 +448,7 @@ void registerRouteCommands(cmd::Registry& registry) {
             if (a.mute) app(ctx).recordAutomation(*id, "mute", *a.mute ? 1.0 : 0.0);
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
     }();
     [&] {
         Command<RouteRef, Empty> c("route.remove", Kind::Edit);
@@ -469,7 +469,7 @@ void registerRouteCommands(cmd::Registry& registry) {
             app(ctx).txn().remove<model::Route>(*id);
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
     }();
     [&] {
         Command<cmd::NoArgs, RouteList> c("route.list", Kind::Query);

@@ -32,6 +32,7 @@ supple_add_library(engine
     src/context_commands.cpp
     src/control_learn.cpp
     src/crash_report_commands.cpp
+    src/cycle_refusals.cpp
     src/device_commands.cpp
     src/envelope_capture.cpp
     src/envelope_commands.cpp

@@ -277,7 +277,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
             if (done) warnFollowBudget(app, clip.track, *id, ctx, "/clip");
             return done;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }();
     [&] {
         Command<SceneArg, LaunchDone> c("launch.scene", Kind::Action);
@@ -324,7 +324,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
                     warnFollowBudget(app, r.track, r.clip, ctx, "/scene");
             return done;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }();
     using TL = TrackLaunch;
     for (const Action action : {Action::Stop, Action::Arrangement}) {
@@ -366,7 +366,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
                        (t.queued && t.queued->request.action != Action::Arrangement);
             });
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }
     [&] {
         Command<NoArgs, LaunchStateResult> c("launch.state", Kind::Query);
@@ -531,7 +531,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
             if (replaced) out.warnings = std::vector<std::string>{*replaced};
             return out;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }();
     [&] {
         Command<CommitArgs, CommitDone> c("launch.commit", Kind::Edit);
@@ -691,7 +691,8 @@ void registerLaunchCommands(cmd::Registry& registry) {
             ctx.setResolvedArgs(commitArgsSchema().encode(a));
             return done;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c),
+                   {.frozen = EditPolicy::Frozen::Allow, .copies = "performance"});
     }();
 }
 

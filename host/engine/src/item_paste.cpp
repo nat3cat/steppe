@@ -335,7 +335,7 @@ void registerItemPaste(cmd::Registry& registry) {
                    j(R"({"items":[{"item":"it_1","track":"tr_1","position":16}]})"),
                    j(R"({"items":["it_2"]})"), "song_with_item"}};
     c.run = [](const ItemPasteArgs& a, Context& ctx) { return paste(a, ctx, false); };
-    addChecked(registry, std::move(c));
+    addChecked(registry, std::move(c), {.copies = "items"});
 
     Command<ItemPasteArgs, ItemPasteResult> logged("item.paste.commit", Kind::Edit,
                                                    cmd::Exposure::Internal);

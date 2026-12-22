@@ -233,7 +233,7 @@ void registerTrackCommands(cmd::Registry& registry) {
             model::removeTrack(t, id);
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }();
     // ---------------------------------------------------------------- track.set
     [&] {
@@ -823,7 +823,11 @@ void registerTrackCommands(cmd::Registry& registry) {
             }
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c),
+                   {.frozen = EditPolicy::Frozen::Strip,
+                    .stripArgs = {"volume_db", "pan", "pan_mode", "width", "pan_left",
+                                  "pan_right", "pan_law", "mute", "solo", "name", "color",
+                                  "notes", "parent_send"}});
     }();
     // ---------------------------------------------------------------- track.list
     [&] {
@@ -982,7 +986,7 @@ void registerTrackCommands(cmd::Registry& registry) {
             t.modify<model::Track>(*id, [&](model::Track& tr) { tr.parent = target; });
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
     }();
 }
 

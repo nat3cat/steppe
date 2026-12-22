@@ -20,6 +20,7 @@
 
 #include "app_rig.h"
 #include "command_validation.h"
+#include "cycle_refusals.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -763,10 +764,8 @@ TEST_CASE("each command declares the modulation codes it answers (ADR-0096 M5)")
     for (const char* name :
          {"item.paste", "item.consolidate", "item.consolidate.commit", "item.add", "clip.duplicate",
           "scene.capture", "scene.insert", "arrangement.build", "track.duplicate", "launch.commit",
-          "item.duplicate", "item.split", "clip.add", "take.add"}) {
-        CHECK_MESSAGE(!detail::copiedPath(name).empty(), name);
+          "item.duplicate", "item.split", "clip.add", "take.add"})
         need(name, "modulation.limit");
-    }
     // Each cycle row is covered whether the wrapper or the command detects it.
     for (const detail::CycleRow& row : detail::kCycleRows) {
         need(row.command, "modulation.cycle");

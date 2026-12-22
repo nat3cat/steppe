@@ -387,7 +387,7 @@ void registerTakeCommands(cmd::Registry& registry) {
             SUPPLE_TRY(checkOwnerMemory(app(ctx), *item, "/from"));
             return IdResult{fresh.str()};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.copies = "from"});
     }();
     [&] {
         Command<TakeActivateArgs, Empty> c("take.activate", Kind::Edit);

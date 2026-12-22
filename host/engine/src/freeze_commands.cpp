@@ -226,7 +226,7 @@ void registerFreezeCommands(cmd::Registry& registry) {
             out["tail_frames"] = freeze.tailFrames;
             return out;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }
     {
         cmd::Command<Args, json::Value> c("track.freeze", cmd::Kind::Action);
@@ -334,7 +334,7 @@ void registerFreezeCommands(cmd::Registry& registry) {
             app.txn().modify<model::Track>(a.track, [](auto& track) { track.freeze.reset(); });
             return result(a.track, false);
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
     }
 }
 }  // namespace supple::engine

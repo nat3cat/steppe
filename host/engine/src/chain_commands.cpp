@@ -1698,7 +1698,8 @@ void registerChainCommands(cmd::Registry& registry) {
             }
             return result;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c),
+                   {.frozen = EditPolicy::Frozen::Allow, .copies = "tracks"});
     }
     registerTemplateCommands(registry);
     registerProjectTemplateCommands(registry);

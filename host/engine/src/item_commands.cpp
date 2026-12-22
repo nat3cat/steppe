@@ -635,7 +635,7 @@ void registerItemCommands(cmd::Registry& registry) {
             r.length = length;
             return r;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.copies = "clip"});
     }();
     // ---------------------------------------------------------------- item.remove / item.move
     [&] {
@@ -660,7 +660,7 @@ void registerItemCommands(cmd::Registry& registry) {
             model::removeItem(t, *id);
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.linked = EditPolicy::Linked{}});
     }();
     [&] {
         Command<ItemMoveArgs, Empty> c("item.move", Kind::Edit);
@@ -692,17 +692,13 @@ void registerItemCommands(cmd::Registry& registry) {
                 track = *tr;
             }
             app.txn().modify<model::Item>(*id, [&](model::Item& it) {
-                const double start =
-                    a.position || a.bar
-                        ? beatsOf(
-                              s, a.position,
-                              a.bar ? std::optional<int>(static_cast<int>(*a.bar)) : std::nullopt)
-                        : model::itemSpan(s, it).startBeat;
+                const double start = a.position || a.bar ? beatsOf(s, a.position, a.bar)
+                                                         : model::itemSpan(s, it).startBeat;
                 model::moveItem(s, it, track.value_or(it.track), start);
             });
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.linked = EditPolicy::Linked{.own = {"track"}}});
     }();
     // ---------------------------------------------------------------- midi.write / midi.get
     [&] {
@@ -1150,7 +1146,11 @@ void registerItemCommands(cmd::Registry& registry) {
             t.put<model::Item>(*id, std::move(it));
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c),
+                   {.linked = EditPolicy::Linked{
+                        .when = {"position", "bar", "length", "mute", "fade_in", "fade_out",
+                                 "fade_in_shape", "fade_out_shape"},
+                        .own = {"name", "color", "locked", "gain_db", "loop", "timebase"}}});
     }();
     [&] {
         Command<ItemDuplicateArgs, ItemDuplicateResult> c("item.duplicate", Kind::Edit);
@@ -1194,7 +1194,8 @@ void registerItemCommands(cmd::Registry& registry) {
             }
             return ItemDuplicateResult{txn.create(std::move(copy)).str(), {}};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c),
+                   {.copies = "item", .linked = EditPolicy::Linked{.changes = false}});
     }();
     [&] {
         Command<ItemSplitArgs, SplitResult> c("item.split", Kind::Edit);
@@ -1267,7 +1268,7 @@ void registerItemCommands(cmd::Registry& registry) {
             if (!parts) return std::move(parts).error();
             return SplitResult{parts->first.str(), parts->second.str(), {}, {}};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.copies = "item", .linked = EditPolicy::Linked{}});
     }();
 }
 

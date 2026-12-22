@@ -591,7 +591,7 @@ void registerModulationCommands(cmd::Registry& registry) {
             }
             return out;
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.editsRoutes = true});
     }();
     [&] {
         Command<ModSetArgs, Empty> c("modulation.set", Kind::Edit);
@@ -639,7 +639,7 @@ void registerModulationCommands(cmd::Registry& registry) {
             SUPPLE_TRY(checkCycle(app));
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.editsRoutes = true});
     }();
     [&] {
         Command<ModRef, Empty> c("modulation.remove", Kind::Edit);
@@ -656,7 +656,7 @@ void registerModulationCommands(cmd::Registry& registry) {
             app.txn().remove<model::Modulation>(*id);
             return Empty{};
         };
-        addChecked(registry, std::move(c));
+        addChecked(registry, std::move(c), {.editsRoutes = true});
     }();
     [&] {
         Command<ModListArgs, ModList> c("modulation.list", Kind::Query);
