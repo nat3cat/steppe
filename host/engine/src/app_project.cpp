@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // EngineApp's project files: save, open, templates, crash safe-load and branches.
-#include <supple/engine/music.h>
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
@@ -12,11 +11,11 @@
 #include <string_view>
 #include "app/autosaves.h"
 #include "app/midi_learn.h"
+#include "app/param_links.h"
 #include "app/plugin_suspects.h"
 #include "app/scratch_session.h"
 #include "app_internal.h"
 #include "media_files.h"
-#include "midi_turns.h"
 #include "module_library.h"
 #include "param_ref.h"
 #include "rack_pool.h"
@@ -365,90 +364,6 @@ void EngineApp::settleCleanSuspects() {
     suspects_->settleClean();
 }
 
-// Envelopes and routes store a plug-in parameter by its canonical reference
-// (session-model "Plug-in parameter references"); older files may hold
-// another spelling (an id or a name on a semantic plug-in, a name on
-// another). They still bind, but a reference that resolves to nothing, one
-// that is ambiguous, one in another spelling than the canonical (no lookup
-// by parameter finds it), and two envelopes on one parameter are said at
-// open. A missing plug-in is not probed.
-void EngineApp::warnStoredParamRefs(const model::Session& s,
-                                    std::vector<schema::Warning>& warnings) {
-    struct Resolved {
-        std::optional<std::uint32_t> id;
-        std::string name;
-    };
-    const auto resolve = [&](const model::EnvTarget& t, const std::string& path,
-                             bool envelope) -> std::optional<Resolved> {
-        const model::FxInstance* fx = s.fx.find(t.object);
-        if (!fx) return std::nullopt;
-        auto info = plugins_.find(fx->plugin.id);
-        if (!info) return std::nullopt;
-        auto list = fx_.params(*fx);
-        auto schema = fx_.schema(*fx);
-        if (!list || !schema) return std::nullopt;
-        const json::Value* described = schema->isObject() ? &*schema : nullptr;
-        auto strict = detail::resolveParam(*list, described, t.param, info->name);
-        if (strict && strict->canonical != t.param) {
-            // Re-added under the same spelling, env.add converts plain points
-            // to the key's units; under the key they would be read as its
-            // units (review round 79 J1).
-            const std::string what =
-                envelope
-                    ? "a write, touch or latch pass is not recorded into it and the FX window's "
-                      "lane lookup does not find it; remove it (env.remove) and add it again "
-                      "with the same points under the same spelling, \"" +
-                          t.param + "\" (env.add stores it as " + strict->canonical +
-                          (strict->respelled()
-                               ? ", converting the points to its units; added under " +
-                                     strict->canonical + " itself they would be read as " +
-                                     strict->canonical + "'s units"
-                               : "") +
-                          ")"
-                    : "the FX window does not show it on its parameter; remove it "
-                      "(modulation.remove) and add it again (modulation.add) to store it as " +
-                          strict->canonical;
-            warnings.push_back({"param.spelling",
-                                t.object.str() + " " + t.param + " (" + strict->name() +
-                                    ") is stored in an older spelling, so " + what,
-                                path});
-        }
-        if (strict) return Resolved{strict->id, strict->name()};
-        if (strict.error().code == "param.ambiguous") {
-            auto first = detail::resolveParam(*list, described, t.param, info->name,
-                                              detail::Ambiguity::First);
-            warnings.push_back({"param.ambiguous",
-                                t.object.str() + " " + t.param + ": " + strict.error().message +
-                                    "; the first, " + first->canonical + ", plays; " +
-                                    strict.error().hint,
-                                path});
-            return Resolved{first->id, first->name()};
-        }
-        warnings.push_back({"param.unresolved",
-                            t.object.str() + " " + t.param + ": " + strict.error().message +
-                                "; it is kept but not heard",
-                            path});
-        return std::nullopt;
-    };
-    std::map<std::pair<model::Id, std::uint32_t>, model::Id> automated;
-    for (const auto& e : s.envelopes) {
-        if (e.value->target.object.kind != model::Kind::Fx) continue;
-        auto r = resolve(e.value->target, "/envelopes/" + e.id.str() + "/target/param", true);
-        if (!r || !r->id || !e.value->active) continue;  // only active lanes play
-        const auto key = std::make_pair(e.value->target.object, *r->id);
-        if (const auto it = automated.find(key); it != automated.end())
-            warnings.push_back({"env.duplicate",
-                                it->second.str() + " and " + e.id.str() + " both automate " +
-                                    e.value->target.object.str() + " " + r->name + "; " +
-                                    e.id.str() + " plays. Remove one with env.remove",
-                                "/envelopes/" + e.id.str() + "/target/param"});
-        automated[key] = e.id;
-    }
-    for (const auto& e : s.modulations)
-        if (e.value->target.object.kind == model::Kind::Fx)
-            resolve(e.value->target, "/modulations/" + e.id.str() + "/target/param", false);
-}
-
 Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warnings,
                        std::string_view expectHash) {
     const fs::path path = resolve(where);
@@ -475,26 +390,7 @@ Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warn
     }
     const auto current = opened->store.head();
     const model::Session* s = current.get();
-    if (warnings) {
-        // Scoped so that its probes are released before the engine creates
-        // the real instances (no probe sits beside its instance during open).
-        FxQueries::ModValidation validation{*s, {}};
-        for (const auto& cable : s->cables) {
-            const auto& target = cable.value->to;
-            if (target.object.kind != model::Kind::Fx) continue;
-            const auto* fx = s->fx.find(target.object);
-            // Missing plug-ins remain reopenable, as with strip FX.
-            if (!fx || !plugins_.find(fx->plugin.id)) continue;
-            auto checked = fx_.validateMod({}, *fx, target.key, "/cables/" + cable.id.str() + "/to",
-                                           {}, &validation);
-            if (!checked)
-                warnings->push_back({checked.error().code,
-                                     checked.error().message + "; cable retained but not heard. " +
-                                         checked.error().hint,
-                                     checked.error().path});
-        }
-        warnStoredParamRefs(*s, *warnings);
-    }
+    if (warnings) warnParamLinks(*s, plugins_, fx_, *warnings);
     const bool dropped = opened->branchesDropped.has_value();
     const auto through = opened->autosavedThrough;
     SUPPLE_TRY(replaceProject(std::move(opened->store), path, {}, warnings));
@@ -559,135 +455,11 @@ Status EngineApp::openTemplate(const fs::path& where, std::vector<schema::Warnin
 
 // --- branches ----------------------------------------------------------------------------
 
-namespace {
-// An envelope, a learn binding or a modulation can be added on one branch
-// while its destination changes instruments on another. Both definitions
-// may still accept the key. Verify what it controls after replay, including
-// the case where a display name now resolves to a different canonical key.
-Status checkConnections(EngineApp& app, const model::Version& source,
-                        const model::Session& replayed, const std::map<Id, Id>& remap) {
-    const auto mapped = [&](Id id) {
-        const auto it = remap.find(id);
-        return it == remap.end() ? id : it->second;
-    };
-    const auto check = [&](const model::EnvTarget& target,
-                           const model::EnvTarget& received) -> Status {
-        if (target.object.kind != model::Kind::Fx) return {};
-        const auto* before = source.session->fx.find(target.object);
-        const auto* after = replayed.fx.find(mapped(target.object));
-        if (!before || !after ||
-            (before->plugin.id == after->plugin.id &&
-             before->plugin.format == after->plugin.format))
-            return {};
-        const auto conflict = [&] {
-            return Error(
-                "branch.conflict",
-                "the instrument changed under parameter '" + target.param + "' on " +
-                    mapped(target.object).str(),
-                "/fx", "check the new knob and reconnect it on a branch of the revised instrument");
-        };
-        if (received.object != mapped(target.object) || received.param != target.param)
-            return conflict();
-        const auto oldSchema = app.fx().schema(*before);
-        const auto newSchema = app.fx().schema(*after);
-        if (!oldSchema || !newSchema) return conflict();
-        const auto control = [&](const json::Value& schema) -> const json::Value* {
-            const auto* params = schema.find("params");
-            return params ? params->find(target.param) : nullptr;
-        };
-        const auto* a = control(*oldSchema);
-        const auto* b = control(*newSchema);
-        if (!a || !b || !a->find("name") || !a->find("type")) return conflict();
-        // A new default is fine. Reinterpreting a physical value isn't.
-        for (const auto* key : {"name", "type", "min", "max", "curve", "keys", "choices", "unit"}) {
-            // The generator reserves the keyboard keys. A user's knob can
-            // displace their display labels, never the controls themselves.
-            if (std::string_view(key) == "name" && isMusicInstrument(before->plugin) &&
-                isMusicInstrument(after->plugin) &&
-                (target.param == "output_gain" || target.param == "voice_limit" ||
-                 target.param == "key_dynamics" || target.param == "articulation"))
-                continue;
-            const auto *x = a->find(key), *y = b->find(key);
-            if (x ? !y || *x != *y : y != nullptr) return conflict();
-        }
-        return {};
-    };
-    for (const auto& change : source.changes) {
-        if (change.op == model::Change::Op::Remove) continue;
-        const auto id = change.id;
-        if (id.kind == model::Kind::Envelope) {
-            const auto* old = source.session->envelopes.find(id);
-            const auto* now = replayed.envelopes.find(mapped(id));
-            if (old && now) SUPPLE_TRY(check(old->target, now->target));
-        } else if (id.kind == model::Kind::Modulation) {
-            const auto* old = source.session->modulations.find(id);
-            const auto* now = replayed.modulations.find(mapped(id));
-            if (old && now) SUPPLE_TRY(check(old->target, now->target));
-        } else if (id.kind == model::Kind::Fx) {
-            const auto* old = source.session->fx.find(id);
-            const auto* now = replayed.fx.find(mapped(id));
-            if (!old || !now || old->learn.empty()) continue;
-            const auto* parent =
-                source.parents.empty() ? nullptr : app.versions().version(source.parents.front());
-            const auto* prior = parent ? parent->session->fx.find(id) : nullptr;
-            for (const auto& link : old->learn) {
-                if (prior &&
-                    std::find(prior->learn.begin(), prior->learn.end(), link) != prior->learn.end())
-                    continue;
-                SUPPLE_TRY(check({id, link.param}, {mapped(id), link.param}));
-            }
-        }
-    }
-    // In the reverse direction a piano-roll edit can arrive at a voice
-    // revised since the fork. Dormant turns stay portable, but a turn
-    // bound before replay must still address the same knob afterwards.
-    if (std::any_of(source.changes.begin(), source.changes.end(), [](const auto& change) {
-            using model::Kind;
-            const auto kind = change.id.kind;
-            return change.op != model::Change::Op::Remove &&
-                   (kind == Kind::Midi || kind == Kind::Take || kind == Kind::Item ||
-                    kind == Kind::Clip || kind == Kind::Track);
-        })) {
-        const auto& song = *source.session;
-        for (const auto& track : song.tracks) {
-            for (const auto id : track.value->chain) {
-                const auto* before = song.fx.find(id);
-                const auto* after = replayed.fx.find(mapped(id));
-                if (!before || !after || !isMusicInstrument(before->plugin) ||
-                    before->plugin.id == after->plugin.id)
-                    continue;
-                const auto used = detail::channelTurns(song, track.id);
-                if (used.empty()) break;
-                const auto conflict = [&] {
-                    return Error("branch.conflict",
-                                 "the instrument changed under note turns on " + mapped(id).str(),
-                                 "/fx",
-                                 "check the revised knobs and reapply the turns on that branch");
-                };
-                const auto oldSchema = app.fx().schema(*before);
-                const auto oldList = app.fx().params(*before);
-                if (!oldSchema || !oldList) return conflict();
-                const auto oldKnobs = detail::turnParams(*oldSchema, *oldList);
-                if (std::none_of(used.begin(), used.end(),
-                                 [&](const auto& knob) { return oldKnobs.contains(knob); }))
-                    continue;
-                if (!isMusicInstrument(after->plugin)) return conflict();
-                const auto newSchema = app.fx().schema(*after);
-                const auto newList = app.fx().params(*after);
-                if (!newSchema || !newList) return conflict();
-                const auto newKnobs = detail::turnParams(*newSchema, *newList);
-                for (const auto& knob : used)
-                    if (oldKnobs.contains(knob) && !newKnobs.contains(knob)) return conflict();
-            }
-        }
-    }
-    return {};
-}
-}  // namespace
-
 Status EngineApp::replayFits(const model::Version& source, const model::Session& replayed,
                              const std::map<Id, Id>& remap) {
-    return checkConnections(*this, source, replayed, remap);
+    const model::Version* parent =
+        source.parents.empty() ? nullptr : versions().version(source.parents.front());
+    return replayedLinksFit(source, parent ? parent->session.get() : nullptr, replayed, remap, fx_);
 }
 
 }  // namespace supple::engine

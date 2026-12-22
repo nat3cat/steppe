@@ -238,9 +238,6 @@ class EngineApp : public cmd::Host,
     bool launchCapturing() const { return engine() && engine()->launchCapturing(); }
     bool launchCaptureEnding() const { return engine() && engine()->launchCaptureEnding(); }
     MediaCache& media() { return media_; }
-    // At open: stored plug-in parameter references that resolve to nothing
-    // or ambiguously, and two envelopes on one parameter.
-    void warnStoredParamRefs(const model::Session& s, std::vector<schema::Warning>& warnings);
     // FxQueries::withPlainParams(), in the open transaction. The values as they were set.
     Result<json::Value> setPlainParams(model::Id id, const json::Value& values);
 

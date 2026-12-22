@@ -14,6 +14,7 @@ supple_add_library(engine
     src/app/fx_queries.cpp
     src/app/launch_captures.cpp
     src/app/left_sessions.cpp
+    src/app/param_links.cpp
     src/app/midi_learn.cpp
     src/app/plan_media.cpp
     src/app/plugin_library.cpp
