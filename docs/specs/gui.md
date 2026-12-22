@@ -5572,8 +5572,9 @@ See `distribution.md` and ADR-0048. The Windows GUI uses a windowed subsystem
 with SDL3's UTF-8 argument startup and parent-console output where available;
 CLI redirection and offscreen snapshot flags remain supported. Other helper
 programs remain console executables. The Apple Silicon app bundle declares
-high DPI and microphone use and retains a build-tree command symlink. Fonts
-load from the directory beside the installed skill before checkout fallback.
+high DPI and microphone use and retains a build-tree command symlink. Every
+window's fonts load from the `fonts` folder beside the installed skill, or the
+build tree's copy (`host::fontsDir()`).
 The application ID is the product slug, matching Linux desktop StartupWMClass.
 Startup never depends on the launch directory: without a project or
 `--workdir`, the engine's work directory (the base of relative command paths)

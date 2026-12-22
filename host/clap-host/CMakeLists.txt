@@ -73,9 +73,9 @@ if(SUPPLE_BUILD_TESTS)
   # The tests read the execution table from inside the fixture plug-in (tests/scope_probe.h).
   target_link_libraries(clap-host.tests PRIVATE supple::diagnostics-context supple::diagnostics-capture)
   add_dependencies(clap-host.tests ${PRODUCT_SLUG}-scanner host-child-fixture)
-  # The agent skill beside the binary (test_scan.cpp) and, with the stock
-  # plugins, the script player in their folder (review round 33).
-  add_dependencies(clap-host.tests skill-tree)
+  # The agent skill and the fonts beside the binary (test_scan.cpp) and, with
+  # the stock plugins, the script player in their folder.
+  add_dependencies(clap-host.tests skill-tree font-tree)
   if(TARGET plugin-player)
     add_dependencies(clap-host.tests plugin-player)
   endif()

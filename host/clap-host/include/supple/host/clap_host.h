@@ -113,6 +113,9 @@ std::filesystem::path pluginImageFile(const PluginInfo& info);
 // ../Resources/skill (macOS bundle), ../share/<slug>/skill (Linux), or
 // build/<preset>/skill, the build's copy of the repository's skill/.
 std::optional<std::filesystem::path> skillDir();
+// The interface fonts, beside the skill (../share/<slug>/fonts on Linux), or
+// build/<preset>/fonts, the build's copy of assets/fonts/.
+std::optional<std::filesystem::path> fontsDir();
 // Orders a scan result as a catalogue: by id, and within one id in search-path
 // order, so a lookup by id takes the first location that has it (an explicit
 // --plugin-path before ~/.clap). `shadowed` marks the later copies.

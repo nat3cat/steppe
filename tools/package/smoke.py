@@ -51,6 +51,13 @@ def main():
         execute("", "--offscreen", "--no-socket", "--audio", "dummy", "--frames", "5",
                 "--snapshot", str(snapshot), cwd=user.anchor)
         assert snapshot.stat().st_size > 100, "GUI snapshot missing"
+        # The floating windows load the installed fonts themselves.
+        windows = [("ui.routing", "routing"), ("ui.rack", "rack")]
+        execute("", "--offscreen", "--no-socket", "--audio", "none", "--frames", "2",
+                *(a for action, _ in windows for a in ("--action", action)),
+                "--snapshot", str(snapshot), cwd=user.anchor)
+        for _, name in windows:
+            assert (user / f"snapshot.{name}.png").stat().st_size > 100, f"{name} window missing"
         # No --plugin-path: this verifies installed stockPluginDir lookup.
         result = execute("-engine", "exec", '{"command":"plugin.list","args":{}}',
                          "--workdir", temp)

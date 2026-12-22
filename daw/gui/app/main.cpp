@@ -262,9 +262,7 @@ int frontendMain(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", window.error().toString().c_str());
         return 1;
     }
-    fs::path fontDir = SUPPLE_GUI_FONTS_DIR;
-    if (auto skill = host::skillDir(); skill && fs::is_directory(skill->parent_path() / "fonts"))
-        fontDir = skill->parent_path() / "fonts";
+    const fs::path fontDir = host::fontsDir().value_or(fs::path());
     auto fonts = gui::loadFonts((*window)->vg(), fontDir);
     if (!fonts) {
         std::fprintf(stderr, "%s\n", fonts.error().toString().c_str());
@@ -404,14 +402,12 @@ int frontendMain(int argc, char** argv) {
     // A one-run design override must not become permanent when the user
     // moves the transport. Keep the saved pair apart from the live theme.
     ui::Root root(**window, *fonts, ui::Theme::builtIn(o.design.value_or(look.design)));
-    gui::FloatingPanel fxPanel(**platform, **window, root, SUPPLE_GUI_FONTS_DIR, "FX", 840, 560,
-                               800, 360);
-    gui::FloatingPanel routingPanel(**platform, **window, root, SUPPLE_GUI_FONTS_DIR, "Routing",
-                                    860, 560, 800, 360);
-    gui::FloatingPanel rackPanel(**platform, **window, root, SUPPLE_GUI_FONTS_DIR, "Racks", 1180,
-                                 720, 640, 400);
-    gui::FloatingPanel musicPanel(**platform, **window, root, SUPPLE_GUI_FONTS_DIR, "Music code",
-                                  1040, 680, 820, 480);
+    gui::FloatingPanel fxPanel(**platform, **window, root, fontDir, "FX", 840, 560, 800, 360);
+    gui::FloatingPanel routingPanel(**platform, **window, root, fontDir, "Routing", 860, 560, 800,
+                                    360);
+    gui::FloatingPanel rackPanel(**platform, **window, root, fontDir, "Racks", 1180, 720, 640, 400);
+    gui::FloatingPanel musicPanel(**platform, **window, root, fontDir, "Music code", 1040, 680, 820,
+                                  480);
     bool quit = false;
     std::vector<std::filesystem::path> dropped;  // files of a drop in progress
     ui::Point dropAt{};

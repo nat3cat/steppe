@@ -120,9 +120,7 @@ elseif(APPLE)
       "$<TARGET_FILE:${PRODUCT_SLUG}>" "${CMAKE_CURRENT_BINARY_DIR}/${PRODUCT_SLUG}")
 endif()
 target_link_libraries(${PRODUCT_SLUG} PRIVATE gui-app)
-add_dependencies(${PRODUCT_SLUG} ${PRODUCT_SLUG}-bridge)
-target_compile_definitions(${PRODUCT_SLUG} PRIVATE
-  SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
+add_dependencies(${PRODUCT_SLUG} ${PRODUCT_SLUG}-bridge font-tree)
 supple_target_defaults(${PRODUCT_SLUG})
 
 if(SUPPLE_BUILD_TESTS)

@@ -57,6 +57,12 @@ add_custom_target(skill-tree ALL
   COMMAND ${CMAKE_COMMAND} -Ddest=${CMAKE_BINARY_DIR}/skill -P ${PROJECT_SOURCE_DIR}/cmake/StageSkill.cmake
   COMMENT "Copying the agent skill into the build tree"
   VERBATIM)
+# The interface fonts likewise, for host::fontsDir().
+add_custom_target(font-tree ALL
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+          ${PROJECT_SOURCE_DIR}/assets/fonts ${CMAKE_BINARY_DIR}/fonts
+  COMMENT "Copying the interface fonts into the build tree"
+  VERBATIM)
 add_subdirectory(tests)
 # The stock plugins' factory samples' encoder (tools/factory-samples/render.py).
 add_subdirectory(tools/factory-samples)

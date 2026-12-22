@@ -86,7 +86,7 @@ if(WIN32)
     include(\"${PROJECT_SOURCE_DIR}/cmake/package/WindowsRuntime.cmake\")" COMPONENT Runtime)
 endif()
 install(DIRECTORY "${CMAKE_BINARY_DIR}/skill/" DESTINATION "${data_dest}/skill" COMPONENT Runtime)
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/assets/fonts/" DESTINATION "${data_dest}/fonts" COMPONENT Runtime)
+install(DIRECTORY "${CMAKE_BINARY_DIR}/fonts/" DESTINATION "${data_dest}/fonts" COMPONENT Runtime)
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY.md"
   DESTINATION "${doc_dest}" COMPONENT Runtime)
 file(WRITE "${package_dir}/zlib-version.txt" "${ZLIB_VERSION_STRING}\n")
@@ -151,7 +151,7 @@ list(LENGTH products stock_plugins)
 file(WRITE "${package_dir}/product.json"
   "{\"name\":\"${PRODUCT_NAME}\",\"slug\":\"${PRODUCT_SLUG}\",\"vendor\":\"${PRODUCT_VENDOR}\",\"version\":\"${PRODUCT_VERSION}\",\"vendor_id\":\"${PRODUCT_VENDOR_ID}\",\"stock_plugins\":${stock_plugins}}\n")
 set(package_targets ${PRODUCT_SLUG} ${PRODUCT_SLUG}-engine ${PRODUCT_SLUG}-mcp
-                    ${PRODUCT_SLUG}-bridge ${PRODUCT_SLUG}-scanner skill-tree)
+                    ${PRODUCT_SLUG}-bridge ${PRODUCT_SLUG}-scanner skill-tree font-tree)
 if(SUPPLE_BUILD_PLUGINS)
   list(APPEND package_targets plugin-player)
   foreach(product IN LISTS products)

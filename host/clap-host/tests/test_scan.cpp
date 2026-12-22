@@ -164,7 +164,10 @@ TEST_CASE("supervised scan isolates entry crashes/hangs and caches results until
     }
 }
 
-TEST_CASE("the agent skill ships beside the binary") {
+TEST_CASE("the agent skill and the interface fonts ship beside the binary") {
+    const auto fonts = fontsDir();
+    REQUIRE(fonts);
+    CHECK(fs::is_regular_file(*fonts / "Inter-Regular.ttf"));
     const auto skill = skillDir();
     REQUIRE(skill);
     CHECK(fs::is_regular_file(*skill / "SKILL.md"));

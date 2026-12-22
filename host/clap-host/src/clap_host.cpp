@@ -767,16 +767,22 @@ void appendAppPluginPaths(std::vector<fs::path>& paths) {
     for (auto& path : defaultSearchPath()) paths.push_back(std::move(path));
 }
 
-std::optional<fs::path> skillDir() {
+namespace {
+// A folder of the app's data (its skill, its fonts), installed or staged in the build tree.
+std::optional<fs::path> dataDir(const char* name) {
 #if defined(_WIN32)
-    const fs::path installed = "skill";
+    const fs::path installed = name;
 #elif defined(__APPLE__)
-    const fs::path installed = fs::path("..") / "Resources" / "skill";
+    const fs::path installed = fs::path("..") / "Resources" / name;
 #else
-    const fs::path installed = fs::path("..") / "share" / std::string(product::kSlug) / "skill";
+    const fs::path installed = fs::path("..") / "share" / std::string(product::kSlug) / name;
 #endif
-    return resourceDir(installed, "skill");
+    return resourceDir(installed, name);
 }
+}  // namespace
+
+std::optional<fs::path> skillDir() { return dataDir("skill"); }
+std::optional<fs::path> fontsDir() { return dataDir("fonts"); }
 
 std::vector<fs::path> defaultSearchPath() {
     auto out = platform::pluginPaths(false);
