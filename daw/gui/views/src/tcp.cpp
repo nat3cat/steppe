@@ -151,9 +151,20 @@ class TcpPanel::Row : public ui::Node {
     bool onKey(const ui::KeyEvent& e) override;
 
   private:
+    void buildName();
+    void buildToggles();
+    void buildLevels();
+    void buildButtons();
+    void set(const char* field, json::Value value, std::string gesture = {},
+             bool bypassGroups = false);
+    std::optional<std::string> stepOf(const std::string& what, ui::Gesture g);
+    void setDepth(const char* param, double value, ui::Gesture g);
+    void endRename();
     TcpPanel& panel_;
     std::optional<model::Id> track_;
-    std::optional<model::Id> faderTrack_, panTrack_, renameTrack_, resizeTrack_;
+    // The track a drag on the fader or the pan, the rename and the drag on the
+    // bottom edge began on: rows are reused.
+    std::optional<model::Id> dragTrack_, renameTrack_, resizeTrack_;
     int depth_ = 0;
     bool channel_ = true;
     bool master_ = false;  // a master's lane (ADR-0057): name, arm and lane mute only
@@ -189,208 +200,179 @@ class TcpPanel::Row : public ui::Node {
 
 TcpPanel::Row::Row(TcpPanel& panel, std::size_t slot)
     : Node("tcp.row" + std::to_string(slot), ui::Role::Group), panel_(panel) {
-    const std::string id = this->id();
     interactive = true;
     clipsChildren = true;
-    fold_ = &emplace<ui::Button>(id + ".fold", "", [this] {
-        if (!track_ || !panel_.cb_.commit) return;
-        const auto* t = panel_.session_.tracks.find(*track_);
-        if (!t || t->children.empty()) return;
-        auto args = trackArg(*track_);
-        args["collapsed"] = t->folderCompact != 2;
-        panel_.cb_.commit("track.set", std::move(args), {});
+    fold_ = &emplace<ui::Button>(id() + ".fold", "", [this] {
+        const auto* t = track_ ? panel_.session_.tracks.find(*track_) : nullptr;
+        if (t && !t->children.empty()) set("collapsed", t->folderCompact != 2);
     });
-    name_ = &emplace<ui::Label>(id + ".name", "", ui::Font::UiBold, "body", "ink");
+    buildName();
+    buildToggles();
+    buildLevels();
+    buildButtons();
+}
+
+// One track.set on the row's track.
+void TcpPanel::Row::set(const char* field, json::Value value, std::string gesture,
+                        bool bypassGroups) {
+    if (!panel_.cb_.commit || !track_) return;
+    json::Value args = trackArg(*track_);
+    args[field] = std::move(value);
+    if (bypassGroups) args["bypass_groups"] = true;
+    panel_.cb_.commit("track.set", std::move(args), std::move(gesture));
+}
+
+// The undo step a level's or a pan's edit belongs to: a drag's edits share
+// one, a wheel's or a double-click's have none (""). Nothing for the drag's
+// start and end, or when the row shows another track since the press.
+std::optional<std::string> TcpPanel::Row::stepOf(const std::string& what, ui::Gesture g) {
+    if (g == ui::Gesture::Begin) {
+        ++panel_.gestureSerial_;
+        dragTrack_ = track_;
+        return std::nullopt;
+    }
+    if (g == ui::Gesture::End) dragTrack_.reset();
+    if (g == ui::Gesture::End || !track_) return std::nullopt;
+    if (g != ui::Gesture::Move) return std::string();
+    if (dragTrack_ != track_) return std::nullopt;
+    return gestureFor(what, *track_, panel_.gestureSerial_);
+}
+
+void TcpPanel::Row::buildName() {
+    name_ = &emplace<ui::Label>(id() + ".name", "", ui::Font::UiBold, "body", "ink");
     name_->align = ui::kLeft | ui::kMiddle;
-    rename_ = &emplace<ui::TextField>(id + ".rename", "");
+    rename_ = &emplace<ui::TextField>(id() + ".rename", "");
     rename_->visible = false;
     rename_->onSubmit = [this](const std::string& text) {
         if (!renaming_) return;
-        renaming_ = false;
-        rename_->visible = false;
-        name_->visible = true;
-        name_->relayout();
-        // Keys go back to the shortcuts (Space plays again).
-        if (ui::Root* r = root(); r && r->focused() == rename_) r->focus(nullptr);
-        const auto target = std::exchange(renameTrack_, std::nullopt);
-        if (panel_.cb_.commit && target && target == track_ && text != renameFrom_) {
-            json::Value args = trackArg(*target);
-            args["name"] = text;
-            panel_.cb_.commit("track.set", std::move(args), {});
-        }
-        invalidate();
+        const auto target = renameTrack_;
+        endRename();
+        if (target && target == track_ && text != renameFrom_) set("name", text);
     };
     // A click anywhere else ends the rename and keeps the edit.
     rename_->onBlur = [this](const std::string& text) {
         if (renaming_) rename_->onSubmit(text);
     };
-    rename_->onCancel = [this] {
-        renameTrack_.reset();
-        renaming_ = false;
-        rename_->visible = false;
-        name_->visible = true;
-        name_->relayout();
-        if (ui::Root* r = root(); r && r->focused() == rename_) r->focus(nullptr);
-        invalidate();
+    rename_->onCancel = [this] { endRename(); };
+}
+
+void TcpPanel::Row::endRename() {
+    renameTrack_.reset();
+    renaming_ = false;
+    rename_->visible = false;
+    name_->visible = true;
+    name_->relayout();
+    // Keys go back to the shortcuts (Space plays again).
+    if (ui::Root* r = root(); r && r->focused() == rename_) r->focus(nullptr);
+    invalidate();
+}
+
+void TcpPanel::Row::buildToggles() {
+    const auto toggle = [this](const char* name, const char* text, const char* token,
+                               const char* field) {
+        auto& t = emplace<ui::Toggle>(id() + "." + name, text, token,
+                                      [this, field](bool on) { set(field, on); });
+        t.cell = true;
+        return &t;
     };
-    auto setTrack = [this](json::Value args, std::string gesture) {
-        if (!panel_.cb_.commit || !track_.has_value()) return;
-        panel_.cb_.commit("track.set", std::move(args), std::move(gesture));
-    };
-    mute_ = &emplace<ui::Toggle>(id + ".mute", "M", "mute", [this, setTrack](bool on) {
-        json::Value args = trackArg(*track_);
-        args["mute"] = on;
-        setTrack(std::move(args), {});
-    });
-    laneMute_ = &emplace<ui::Toggle>(id + ".lanemute", "M", "mute", [this, setTrack](bool on) {
-        json::Value args = trackArg(*track_);
-        args["lane_mute"] = on;
-        setTrack(std::move(args), {});
-    });
-    laneMute_->cell = true;
-    solo_ = &emplace<ui::Toggle>(id + ".solo", "S", "solo", [this, setTrack](bool on) {
-        json::Value args = trackArg(*track_);
-        args["solo"] = on ? "on" : "off";
-        setTrack(std::move(args), {});
-    });
-    polarity_ =
-        &emplace<ui::Toggle>(id + ".polarity", "\u00d8", "polarity", [this, setTrack](bool on) {
-            json::Value args = trackArg(*track_);
-            args["phase_invert"] = on;
-            setTrack(std::move(args), {});
-        });
-    mono_ = &emplace<ui::Toggle>(id + ".mono", "mono", "mono", [this, setTrack](bool on) {
-        json::Value args = trackArg(*track_);
-        args["mono"] = on;
-        setTrack(std::move(args), {});
-    });
-    mute_->cell = solo_->cell = polarity_->cell = mono_->cell = true;
+    mute_ = toggle("mute", "M", "mute", "mute");
+    laneMute_ = toggle("lanemute", "M", "mute", "lane_mute");
+    solo_ = &emplace<ui::Toggle>(id() + ".solo", "S", "solo",
+                                 [this](bool on) { set("solo", on ? "on" : "off"); });
+    solo_->cell = true;
+    polarity_ = toggle("polarity", "Ø", "polarity", "phase_invert");
+    mono_ = toggle("mono", "mono", "mono", "mono");
     polarity_->icon = ui::Icon::Polarity;
     mono_->icon = ui::Icon::Mono;
     mono_->quiet = polarity_->quiet = true;
-    arm_ = &emplace<ui::ArmButton>(id + ".arm", [this, setTrack](bool on) {
-        json::Value args = trackArg(*track_);
-        args["armed"] = on;
-        setTrack(std::move(args), {});
+    arm_ = &emplace<ui::ArmButton>(id() + ".arm", [this](bool on) { set("armed", on); });
+    monitor_ = &emplace<ui::MonitorButton>(id() + ".monitor", [this] {
+        const model::Track* t = track_ ? panel_.session_.tracks.find(*track_) : nullptr;
+        set("monitor", monitorToken(nextMonitor(t ? t->record.monitor : model::Monitor::Off)));
     });
-    monitor_ = &emplace<ui::MonitorButton>(id + ".monitor", [this, setTrack] {
-        const model::Track* tr =
-            track_.has_value() ? panel_.session_.tracks.find(*track_) : nullptr;
-        json::Value args = trackArg(*track_);
-        args["monitor"] = monitorToken(nextMonitor(tr ? tr->record.monitor : model::Monitor::Off));
-        setTrack(std::move(args), {});
-    });
-    fader_ = &emplace<ui::Fader>(id + ".fader", ui::Fader::Orientation::Horizontal);
-    fader_->onChange = [this, setTrack](double db, ui::Gesture g) {
-        if (g == ui::Gesture::Begin) {
-            ++panel_.gestureSerial_;
-            faderTrack_ = track_;
-            return;
-        }
-        if (g == ui::Gesture::End) {
-            faderTrack_.reset();
-            return;
-        }
-        const auto target = g == ui::Gesture::Move ? faderTrack_ : track_;
-        if (!target || target != track_) return;
-        json::Value args = trackArg(*target);
-        args["volume_db"] = db;
-        args["bypass_groups"] = bool(fader_->gestureModifiers() & ui::kAlt);
-        setTrack(std::move(args), g == ui::Gesture::Move
-                                      ? gestureFor("tcp.volume", *target, panel_.gestureSerial_)
-                                      : std::string{});
-    };
-    pan_ = &emplace<ui::PanControl>(id + ".pan");
-    // Split by the strip's pan mode (ADR-0066): dual's two inputs, or a
-    // position and a width.
-    auto panBar = [this, setTrack](int part) {
-        return [this, setTrack, part](double value, ui::Gesture g) {
-            if (g == ui::Gesture::Begin) {
-                ++panel_.gestureSerial_;
-                panTrack_ = track_;
-                return;
-            }
-            if (g == ui::Gesture::End) {
-                panTrack_.reset();
-                return;
-            }
-            const auto target = g == ui::Gesture::Move ? panTrack_ : track_;
-            if (!target || target != track_) return;
-            const auto split = pan_->split();
-            const char* field = split == ui::PanControl::Split::Dual
-                                    ? (part == 0 ? "pan_left" : "pan_right")
-                                : split == ui::PanControl::Split::Width && part == 1 ? "width"
-                                                                                     : "pan";
-            json::Value args = trackArg(*target);
-            args[field] = value;
-            args["bypass_groups"] = bool(pan_->gestureModifiers() & ui::kAlt);
-            setTrack(std::move(args),
-                     g == ui::Gesture::Move
-                         ? gestureFor(std::string("tcp.") + field, *target, panel_.gestureSerial_)
-                         : std::string{});
-        };
-    };
-    pan_->onChange = panBar(0);
-    pan_->onSecondChange = panBar(1);
-    // A drag on a modulated bar edits its first enabled route's depth
-    // (ADR-0096, modulation.set); a drag is one undo step.
-    auto depth = [this](const char* param, double value, ui::Gesture g) {
-        if (g == ui::Gesture::Begin) ++panel_.gestureSerial_;
-        if (g == ui::Gesture::Begin || g == ui::Gesture::End) return;
-        if (!track_ || !panel_.cb_.commit) return;
-        const auto mod = controlModulation(panel_.layout_.session(), {*track_, param},
-                                           panel_.layout_.unipolarSource);
-        if (!mod) return;
-        auto args = json::Value::object({{"modulation", mod->route.str()}, {"depth", value}});
-        panel_.cb_.commit("modulation.set", std::move(args),
-                          g == ui::Gesture::Move
-                              ? gestureFor("tcp.depth", mod->route, panel_.gestureSerial_)
-                              : std::string{});
-    };
-    fader_->onDepth = [depth](double value, ui::Gesture g) { depth("volume", value, g); };
-    pan_->onDepth = [this, depth](int part, double value, ui::Gesture g) {
-        depth(part == 1 && pan_->split() == ui::PanControl::Split::Width ? "width" : "pan", value,
-              g);
-    };
-    // The wheel scrolls the track list, never a strip's level or pan.
-    level_ = &emplace<ui::Label>(id + ".level", "", ui::Font::Mono, "caption", "ink-quiet");
-    level_->align = ui::kRight | ui::kMiddle;
-    level_->layout.width = ui::SizeRule::fraction();
-    fader_->wheel = false;
-    pan_->wheel = false;
-    meter_ = &emplace<ui::Meter>(id + ".meter", true);
-    fx_ = &emplace<ui::Button>(id + ".fx", "fx", [this] {
-        if (track_ && panel_.cb_.fx) panel_.cb_.fx(*track_);
-    });
-    addFx_ = &emplace<ui::Button>(id + ".addfx", "+", [this] {
-        if (track_ && panel_.cb_.addFx) panel_.cb_.addFx(*track_);
-    });
-    input_ = &emplace<ui::Button>(id + ".input", "in \u2014", [this] {
-        if (!track_ || !panel_.cb_.pickInput) return;
-        panel_.cb_.pickInput(*track_, input_->bounds());
-    });
-    env_ = &emplace<ui::Button>(id + ".env", "env", [this] {
-        if (!track_ || !panel_.cb_.envelopes) return;
-        panel_.cb_.envelopes(*track_, env_->bounds());
-    });
-    out_ = &emplace<OutButton>(panel_, id + ".out", [this] { return track_; });
-    // Secondary buttons are text alone until the pointer is on them; the
-    // input stays a boxed field, since it shows a value.
-    fx_->quiet = addFx_->quiet = true;
-    fx_->setText("FX");
-    addFx_->icon = ui::Icon::Plus;
-    addFx_->iconOnly = true;
-    out_->icon = ui::Icon::Routing;
-    env_->icon = ui::Icon::Automation;
-    input_->icon = ui::Icon::Audio;
     // What the status line calls each while the pointer rests on it.
     mute_->hint = names::kMute;
     laneMute_->hint = names::kLaneMute;
     solo_->hint = names::kSolo;
     polarity_->hint = names::kPolarity;
     mono_->hint = names::kMono;
+}
+
+void TcpPanel::Row::buildLevels() {
+    fader_ = &emplace<ui::Fader>(id() + ".fader", ui::Fader::Orientation::Horizontal);
+    fader_->onChange = [this](double db, ui::Gesture g) {
+        if (const auto step = stepOf("tcp.volume", g))
+            set("volume_db", db, *step, (fader_->gestureModifiers() & ui::kAlt) != 0);
+    };
+    pan_ = &emplace<ui::PanControl>(id() + ".pan");
+    // Split by the strip's pan mode (ADR-0066): dual's two inputs, or a
+    // position and a width.
+    const auto panBar = [this](int part) {
+        return [this, part](double value, ui::Gesture g) {
+            using Split = ui::PanControl::Split;
+            const char* field = pan_->split() == Split::Dual
+                                    ? (part == 0 ? "pan_left" : "pan_right")
+                                : pan_->split() == Split::Width && part == 1 ? "width"
+                                                                             : "pan";
+            if (const auto step = stepOf(std::string("tcp.") + field, g))
+                set(field, value, *step, (pan_->gestureModifiers() & ui::kAlt) != 0);
+        };
+    };
+    pan_->onChange = panBar(0);
+    pan_->onSecondChange = panBar(1);
+    fader_->onDepth = [this](double value, ui::Gesture g) { setDepth("volume", value, g); };
+    pan_->onDepth = [this](int part, double value, ui::Gesture g) {
+        const bool width = part == 1 && pan_->split() == ui::PanControl::Split::Width;
+        setDepth(width ? "width" : "pan", value, g);
+    };
+    // The wheel scrolls the track list, never a strip's level or pan.
+    fader_->wheel = false;
+    pan_->wheel = false;
     fader_->hint = names::kVolume;
     pan_->hint = names::kPan;
+    level_ = &emplace<ui::Label>(id() + ".level", "", ui::Font::Mono, "caption", "ink-quiet");
+    level_->align = ui::kRight | ui::kMiddle;
+    level_->layout.width = ui::SizeRule::fraction();
+    meter_ = &emplace<ui::Meter>(id() + ".meter", true);
+}
+
+// A drag on a modulated bar edits its first enabled route's depth (ADR-0096,
+// modulation.set); a drag is one undo step.
+void TcpPanel::Row::setDepth(const char* param, double value, ui::Gesture g) {
+    if (g == ui::Gesture::Begin) ++panel_.gestureSerial_;
+    if (g == ui::Gesture::Begin || g == ui::Gesture::End) return;
+    if (!track_ || !panel_.cb_.commit) return;
+    const auto mod = controlModulation(panel_.layout_.session(), {*track_, param},
+                                       panel_.layout_.unipolarSource);
+    if (!mod) return;
+    panel_.cb_.commit(
+        "modulation.set", json::Value::object({{"modulation", mod->route.str()}, {"depth", value}}),
+        g == ui::Gesture::Move ? gestureFor("tcp.depth", mod->route, panel_.gestureSerial_)
+                               : std::string{});
+}
+
+void TcpPanel::Row::buildButtons() {
+    fx_ = &emplace<ui::Button>(id() + ".fx", "FX", [this] {
+        if (track_ && panel_.cb_.fx) panel_.cb_.fx(*track_);
+    });
+    addFx_ = &emplace<ui::Button>(id() + ".addfx", "+", [this] {
+        if (track_ && panel_.cb_.addFx) panel_.cb_.addFx(*track_);
+    });
+    input_ = &emplace<ui::Button>(id() + ".input", "in —", [this] {
+        if (track_ && panel_.cb_.pickInput) panel_.cb_.pickInput(*track_, input_->bounds());
+    });
+    env_ = &emplace<ui::Button>(id() + ".env", "env", [this] {
+        if (track_ && panel_.cb_.envelopes) panel_.cb_.envelopes(*track_, env_->bounds());
+    });
+    out_ = &emplace<OutButton>(panel_, id() + ".out", [this] { return track_; });
+    // Secondary buttons are text alone until the pointer is on them; the
+    // input stays a boxed field, since it shows a value.
+    fx_->quiet = addFx_->quiet = true;
+    addFx_->icon = ui::Icon::Plus;
+    addFx_->iconOnly = true;
+    out_->icon = ui::Icon::Routing;
+    env_->icon = ui::Icon::Automation;
+    input_->icon = ui::Icon::Audio;
     fx_->hint = names::kChain;
     addFx_->hint = names::kAddFx;
     input_->hint = names::kInput;
@@ -478,8 +460,7 @@ void TcpPanel::Row::refresh(const model::Session& session) {
 }
 
 void TcpPanel::Row::cancelGestures() {
-    faderTrack_.reset();
-    panTrack_.reset();
+    dragTrack_.reset();
     renameTrack_.reset();
     resizeTrack_.reset();
     fader_->cancelGesture();
