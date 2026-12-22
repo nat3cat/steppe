@@ -1037,9 +1037,8 @@ Result<TransportInfo> EngineApp::transport(std::string_view action, std::optiona
         startPlaying(metronome_.countInBars);
     } else if (action == "play") {
         // Already playing: the write pass and the point stop returns to stay.
-        const TransportState now = engine_->transport();
-        if (!now.playing && !now.countingIn) {
-            playStart_ = now.seconds;
+        if (!engine_->playRequested()) {
+            playStart_ = engine_->transport().seconds;
             beginAutomationPass(playStart_);
             startPlaying(metronome_.countInPlayback ? metronome_.countInBars : 0);
         }

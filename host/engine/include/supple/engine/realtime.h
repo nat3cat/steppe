@@ -871,6 +871,10 @@ class Engine {
         return control().backend_ ? control().backend_->midiPorts() : std::vector<std::string>{};
     }
     TransportState transport() const;
+    // The transport as last asked for: play() at once, before a cycle acts on it.
+    bool playRequested() const {
+        return shared_.xport.wantPlaying_.load(std::memory_order_acquire);
+    }
     // Main thread: the master playrate as heard. Stopped, nothing is heard,
     // and a steady scalar is the rate the play starts at (the builder's song
     // journey 2, F8); an envelope or a sync chase reads as last heard.

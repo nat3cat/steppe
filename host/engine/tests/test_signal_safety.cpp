@@ -327,11 +327,13 @@ TEST_CASE("an oversampled effect fed NaN, infinity or float's largest value stay
 
 TEST_CASE("a plug-in's own non-finite output is quarantined in a chain, pinned or in a rack" *
           doctest::description("rt")) {
-    // The gain at +12 dB fed a finite right side too loud for it: its right
-    // output is infinite, its fault, caught as played. Pinned, its main
-    // output goes to channel 2 alone, so its right output is never heard; in
-    // a rack it plays between the In and Out. Each way quarantined and
-    // counted once, its stage passing its compensated input from then on.
+    // In a chain, the gain at +12 dB fed a finite right side too loud for it:
+    // its right output is infinite, its fault, caught as played. Pinned, its
+    // main output goes to channel 2 alone, so its right output is never heard.
+    // A rack never feeds a plug-in a sample that loud, so there the plug-in
+    // writes non-finite audio by itself (the fixture's mode 11). Each way
+    // quarantined and counted once, its stage passing its compensated input
+    // from then on.
     enum class Layout { Chain, Pinned, Rack };
     for (const Layout layout : {Layout::Chain, Layout::Pinned, Layout::Rack}) {
         CAPTURE(static_cast<int>(layout));
@@ -343,8 +345,16 @@ TEST_CASE("a plug-in's own non-finite output is quarantined in a chain, pinned o
                           .value();
             if (layout == Layout::Pinned) f.pins.out = {2};
         };
-        built.fx.push_back(layout == Layout::Rack ? addRackFx(t, track, kGain, edit)
-                                                  : addFx(t, track, kGain, edit));
+        if (layout == Layout::Rack) {
+            built.fx.push_back(addRackFx(t, track, kPass, {}));
+            model::Envelope mode;
+            mode.target = {built.fx[0], "Mode"};
+            mode.points = {{0.0, 0.0, model::PointShape::Square, 0.0},
+                           {3000 / 48000.0, 11.0, model::PointShape::Square, 0.0}};
+            t.create(mode);
+        } else {
+            built.fx.push_back(addFx(t, track, kGain, edit));
+        }
         built.session = t.commit().value();
 
         const Played got = play(built, {.from = 3000, .to = 3100, .loud = 2e38f});
