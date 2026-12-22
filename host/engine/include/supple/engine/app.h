@@ -59,6 +59,7 @@
 namespace supple::engine {
 struct RackClip;
 class PlanMedia;
+struct Placement;
 class PluginSuspects;
 class RecordingHashes;
 class ScratchSession;
@@ -413,18 +414,10 @@ class EngineApp : public cmd::Host,
     Result<std::vector<RecordedInfo>> commitTakes(const std::vector<RecordedTake>& takes,
                                                   std::string_view label = "record",
                                                   bool mayStack = true);
-    // commitTakes without the "recording is kept" note on a refusal.
-    Result<std::vector<RecordedInfo>> commitTakesNow(const std::vector<RecordedTake>& takes,
-                                                     std::string_view label, bool mayStack);
-    // Places recorded takes as items in the open transaction, with `punch`
-    // as it was when they were recorded. `pendingHashes` (live commits): the
-    // sources whose files still need hashing, and warnings are emitted; null
-    // when record.commit replays a commit on another branch.
-    // `stack` (decided at commit time, stored in record.commit): a pass over an item is a take of
-    // it (ADR-0103).
-    Result<std::vector<RecordedInfo>> placeTakes(
-        const std::vector<RecordedTake>& takes, const TransportRange& punch,
-        std::vector<std::pair<model::Id, RecordedTake>>* pendingHashes, bool stack);
+    // record.commit on another branch: puts `takes` in the open transaction as the commit did, with
+    // its `punch` and `stack` (ADR-0103).
+    Status replayRecording(const std::vector<RecordedTake>& takes, const TransportRange& punch,
+                           bool stack);
 
     // --- recordings (crash recovery, ADR-0014 §3) -----------------------------------
     // Where media lives: next to the project file, or the work directory's
@@ -641,6 +634,12 @@ class EngineApp : public cmd::Host,
         return commitTakes(takes);
     }
     void reloadPlan() override { headChanged(); }
+    // commitTakes without the "recording is kept" note on a refusal.
+    Result<std::vector<RecordedInfo>> commitTakesNow(const std::vector<RecordedTake>& takes,
+                                                     std::string_view label, bool mayStack);
+    // The warnings and errors of recordings that were just made, as events.
+    void reportRecorded(const std::vector<RecordedTake>& takes);
+    Placement placement(const TransportRange& punch, bool stack);
     // EditHistory::Client
     Status headAllowed(const model::Session& next) const override;
     Status replayAllowed() override { return mediaInsideProject(); }

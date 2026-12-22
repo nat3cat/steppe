@@ -176,8 +176,7 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
     punch.enabled = a.punch.enabled;
     punch.start = a.punch.start;
     punch.end = a.punch.end;
-    auto placed = engine.placeTakes(takes, punch, nullptr, a.stack);
-    if (!placed) return std::move(placed).error();
+    SUPPLE_TRY(engine.replayRecording(takes, punch, a.stack));
     return json::Value::object();
 }
 

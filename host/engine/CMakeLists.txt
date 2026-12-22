@@ -33,6 +33,7 @@ supple_add_library(engine
     src/app/render_registry.cpp
     src/app/scratch_session.cpp
     src/app/sync_follower.cpp
+    src/app/take_placement.cpp
     src/app/transport_control.cpp
     src/app_autosave.cpp
     src/app_engine.cpp
