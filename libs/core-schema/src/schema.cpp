@@ -140,6 +140,20 @@ const Schema<json::Value>& any() {
         [](const json::Value& v) { return v; }, json::Value::object()};
     return schema;
 }
+const Schema<json::Value>& anyObject() {
+    static const Schema<json::Value> schema{
+        "object",
+        [](const json::Value& v, json::Value& out, DecodeCtx& c, const std::string& p) {
+            if (!v.isObject()) {
+                wrongType(c, p, "object");
+                return false;
+            }
+            out = v;
+            return true;
+        },
+        [](const json::Value& v) { return v; }, typeExport("object")};
+    return schema;
+}
 Schema<double> number() {
     return {"number",
             [](const json::Value& v, double& out, DecodeCtx& c, const std::string& p) {

@@ -90,6 +90,8 @@ struct SchemaInfo {
 template <class T>
 class Schema;
 const Schema<json::Value>& any();
+// Any JSON object, its members unchecked.
+const Schema<json::Value>& anyObject();
 
 template <class T>
 class Schema {
@@ -282,7 +284,6 @@ class Schema {
         return s;
     }
     const std::string& title() const { return data_->title_; }
-    const std::optional<json::Value>& exampleValue() const { return data_->example_; }
 
   private:
     // Compare integral values without rounding them to double. The power-of-two
@@ -370,10 +371,6 @@ class Schema {
         (void)v;
         return true;
     }
-    std::optional<Unit> declaredUnit() const { return data_->unit_; }
-    bool unique() const { return data_->unique_; }
-    std::optional<std::string> keyRegex() const { return data_->keyPattern_; }
-    std::string keyLabel() const { return data_->keyLabel_.value_or("valid key"); }
 };
 inline json::Value typeExport(std::string_view type) {
     return json::Value::object({{"type", std::string(type)}});
@@ -684,8 +681,9 @@ class ObjectBuilder {
             {std::move(name), std::make_shared<Member<M>>(own, std::move(schema)), {}});
         return *this;
     }
-    template <class M>
-    ObjectBuilder& field(std::string name, std::optional<M> T::* member, Schema<M> schema) {
+    template <class M, class Owner = T>
+        requires std::is_convertible_v<std::optional<M> Owner::*, std::optional<M> T::*>
+    ObjectBuilder& field(std::string name, std::optional<M> Owner::* member, Schema<M> schema) {
         return field(std::move(name), member, optional(std::move(schema)));
     }
     ObjectBuilder& field(std::string name, float T::* member, Schema<double> schema) {

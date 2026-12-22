@@ -102,37 +102,34 @@ auto midiRouteArgs() {
 
 template <class T>
 schema::Schema<T> routeArgsSchema(const char* name) {
-    // The shared fields are RouteFields' members, whose optional-ness field() cannot deduce.
-    const auto maybe = [](auto schema) { return schema::optional(std::move(schema)); };
     auto b = schema::object<T>(name);
     if constexpr (std::is_same_v<T, RouteSetArgs>)
         b.field("route", &RouteSetArgs::route, idArg("sd", "Route"));
     return b.field("from", &T::from, routeEndArg())
-        .field("to", &RouteFields::to, maybe(routeEndArg()))
+        .field("to", &RouteFields::to, routeEndArg())
         .field("to_midi", &RouteFields::toMidi,
-               maybe(schema::string().minLength(1).doc(
-                   "Exact hardware MIDI output name; requires midi: {} and replaces to/fx.")))
+               schema::string().minLength(1).doc(
+                   "Exact hardware MIDI output name; requires midi: {} and replaces to/fx."))
         .field("midi", &RouteFields::midi,
-               maybe(midiRouteArgs().doc(
-                   "MIDI send routing; {} means every channel unchanged. Channel "
-                   "values 0..16: from 0 = all, to 0 = original.")))
+               midiRouteArgs().doc("MIDI send routing; {} means every channel unchanged. Channel "
+                                   "values 0..16: from 0 = all, to 0 = original."))
         .field("fx", &RouteFields::fx,
-               maybe(idArg("fx", "Plugin instance")
-                         .doc("Feed this plug-in's sidechain (key) input instead of a track's "
-                              "input; `to` may be left out")))
-        .field("tap", &RouteFields::tap, maybe(model::schemaOf<model::Tap>()))
+               idArg("fx", "Plugin instance")
+                   .doc("Feed this plug-in's sidechain (key) input instead of a track's "
+                        "input; `to` may be left out"))
+        .field("tap", &RouteFields::tap, model::schemaOf<model::Tap>())
         .field("volume_db", &RouteFields::volumeDb,
-               maybe(schema::number().range(model::kSilenceDb, 12).unit(units::Unit::dB)))
-        .field("pan", &RouteFields::pan, maybe(model::routePanSchema()))
+               schema::number().range(model::kSilenceDb, 12).unit(units::Unit::dB))
+        .field("pan", &RouteFields::pan, model::routePanSchema())
         .field("mute", &RouteFields::mute)
         .field("mono", &RouteFields::mono,
-               maybe(schema::boolean().doc("Sum the source to mono before the pan")))
+               schema::boolean().doc("Sum the source to mono before the pan"))
         .field("phase_invert", &RouteFields::phaseInvert)
         .field("channels", &RouteFields::channels,
-               maybe(channelMapSchema().doc(
+               channelMapSchema().doc(
                    "Which source channel feeds which destination channel, pair by pair: "
                    "{from: [1, 2], to: [2, 1]} swaps, {from: [1, 1], to: [1, 2]} sends the left "
-                   "channel to both, {from: [], to: []} restores the identity")))
+                   "channel to both, {from: [], to: []} restores the identity"))
         .build();
 }
 

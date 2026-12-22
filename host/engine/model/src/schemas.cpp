@@ -44,26 +44,12 @@ Schema<std::vector<Id>> ids() {
             [array](const std::vector<Id>& v) { return array.encode(v); }, array.jsonSchema()};
 }
 
-Schema<json::Value> jsonObject() {
-    auto spec = json::Value::object({{"type", "object"}});
-    return {"JSON object",
-            [](const json::Value& v, json::Value& out, schema::DecodeCtx& c, const std::string& p) {
-                if (!v.isObject()) {
-                    c.error("schema.type", "expected an object", p);
-                    return false;
-                }
-                out = v;
-                return true;
-            },
-            [](const json::Value& v) { return v; }, spec};
-}
-
 // project.render: the typed render settings (render_settings.h), stored as
 // their canonical JSON. Members before schema 2.3 migrate first.
 Schema<json::Value> renderSettings() {
     auto decode = [](const json::Value& v, json::Value& out, schema::DecodeCtx& c,
                      const std::string& p) {
-        if (!jsonObject().decodeInto(v, out, c, p)) return false;
+        if (!schema::anyObject().decodeInto(v, out, c, p)) return false;
         if (auto migrated = render::migrateLegacy(out, p); !migrated) {
             c.error(migrated.error().code, migrated.error().message, migrated.error().path,
                     migrated.error().hint);
@@ -910,7 +896,7 @@ const Schema<FxInstance>& schemaOf<FxInstance>() {
         dflt(b, d.autoBypassOnSilence);
         b.field("midi_output", &FxInstance::midiOutput, schemaOf<MidiOutputMode>());
         dflt(b, d.midiOutput);
-        b.field("patch", &FxInstance::patch, jsonObject());
+        b.field("patch", &FxInstance::patch, schema::anyObject());
         b.field("state", &FxInstance::state, str());
         b.field("params", &FxInstance::params, paramValuesSchema());
         dflt(b, d.params);
