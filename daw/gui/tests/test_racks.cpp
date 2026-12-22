@@ -9,6 +9,7 @@
 #include "image_checks.h"
 #include "product_fixture.h"
 #include "test_support.h"
+#include "ui_driver.h"
 
 #include <SDL3/SDL.h>
 
@@ -153,7 +154,7 @@ std::shared_ptr<const rack::ModuleType> compiled(const char* source) {
     return rack::ModuleType::fromCode(code, rack::Origin::Library, source);
 }
 
-struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
+struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {
     std::filesystem::path dir;
     views::Selection selection;
     std::unique_ptr<ui::Root> root;
@@ -196,12 +197,6 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         app.reset();
         std::filesystem::remove_all(dir);
     }
-    json::Value exec(const std::string& command, const std::string& args) {
-        auto r = dispatcher->execute({command, json::parse(args).value(), kTest});
-        INFO(command << ": " << (r ? std::string() : r.error().toString()));
-        REQUIRE(r);
-        return *r;
-    }
     std::string add(const std::string& rack, const std::string& type, int x, int y,
                     const std::string& extra = "") {
         return exec("module.add", R"({"rack":")" + rack + R"(","type":")" + type + R"(","x":)" +
@@ -219,8 +214,6 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
                                       "}")["module"]
             .asString();
     }
-    // The undo history's length: one edit, one step.
-    std::size_t steps() { return exec("history.list", "{}")["versions"].size(); }
     ui::Root& r() { return panel->root(); }
     void frame() {
         racks->sync();
@@ -231,42 +224,20 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         racks->open();
         frame();
     }
-    void pointer(ui::PointerEvent::Type type, ui::Point p, int button = 1, unsigned mods = 0,
-                 int clicks = 1) {
-        ui::PointerEvent e;
-        e.type = type;
-        e.pos = p;
-        e.button = button;
-        e.mods = mods;
-        e.clicks = clicks;
-        r().pointer(e);
-        frame();
-    }
-    void drag(ui::Point a, ui::Point b, int button = 1, unsigned mods = 0) {
-        pointer(ui::PointerEvent::Type::Move, a, 0, mods);
-        pointer(ui::PointerEvent::Type::Down, a, button, mods);
-        for (int k = 1; k <= 4; ++k)
-            pointer(ui::PointerEvent::Type::Move,
-                    {a.x + (b.x - a.x) * static_cast<float>(k) / 4,
-                     a.y + (b.y - a.y) * static_cast<float>(k) / 4},
-                    0, mods);
-        pointer(ui::PointerEvent::Type::Up, b, button, mods);
-    }
-    void click(ui::Point p, int button = 1, unsigned mods = 0, int clicks = 1) {
-        pointer(ui::PointerEvent::Type::Down, p, button, mods, clicks);
-        pointer(ui::PointerEvent::Type::Up, p, button, mods, clicks);
-    }
+    ui::Root& handRoot() override { return r(); }
+    void afterEvent() override { frame(); }
+    void afterAction() override {}
     // A right-click on a module's body: its menu, or null.
     const ui::Node* moduleMenu(model::Id module) {
         const auto at = racks->space()->bodyAt(module);
         if (!at) return nullptr;
-        click(*at, 3);
+        rightClick(*at);
         return r().find("rack.module.menu");
     }
     // A right-click on the space's empty top-left corner: its menu, or null.
     const ui::Node* spaceMenu() {
         const ui::Rect b = racks->space()->bounds();
-        click({b.x + 20, b.y + 20}, 3);
+        rightClick({b.x + 20, b.y + 20});
         return r().find("rack.space.menu");
     }
     // Runs the row of the open menu `menu` whose label starts with `label`.
@@ -392,7 +363,7 @@ TEST_CASE("rack window: empty, then a rack's tab with its Out module on the patc
     for (bool patches : {true, false}) {
         const auto key = f.racks->space()->startLinkAt(patches);
         REQUIRE(key);
-        f.click(*key, 1);
+        f.click(*key);
         f.frame();
         CHECK(f.racks->browser()->patches() == patches);
         CHECK(f.app->head().racks.empty());
@@ -456,14 +427,6 @@ TEST_CASE("rack window: the wheel under a drag leaves what is in hand under the 
             if (m.id == vca) return ui::Point{static_cast<float>(m.x), static_cast<float>(m.y)};
         return ui::Point{};
     };
-    const auto wheel = [&](ui::Point at, float y, unsigned mods) {
-        ui::PointerEvent e;
-        e.type = T::Wheel;
-        e.pos = at;
-        e.wheelY = y;
-        e.mods = mods;
-        f.r().pointer(e);
-    };
     const ui::Point a = *space.bodyAt(vca), to{a.x + 12, a.y + 8};
     const ui::Point origin = shown(), pressed = space.toSpace(a);
     const ui::Point grab{pressed.x - origin.x, pressed.y - origin.y};
@@ -472,12 +435,12 @@ TEST_CASE("rack window: the wheel under a drag leaves what is in hand under the 
         return std::abs(at.x - m.x - grab.x) <= 1 && std::abs(at.y - m.y - grab.y) <= 1;
     };
     f.pointer(T::Down, a);
-    f.pointer(T::Move, to, 0);
+    f.pointer(T::Move, to);
     REQUIRE(pinned());
-    wheel(to, -3, 0);
+    f.wheel(to, -3, 0);
     CHECK(shown().y > origin.y + 40);
     CHECK(pinned());
-    wheel(to, 2, ui::kCtrl);  // a zoom holds the place under the pointer
+    f.wheel(to, 2, ui::kCtrl);  // a zoom holds the place under the pointer
     CHECK(pinned());
     SUBCASE("let go, the module lands there") {
         const ui::Point lands = shown();
@@ -485,8 +448,8 @@ TEST_CASE("rack window: the wheel under a drag leaves what is in hand under the 
         CHECK(f.app->head().modules.find(vca)->y == doctest::Approx(static_cast<double>(lands.y)));
     }
     SUBCASE("a right-click meanwhile puts the module back, and opens no menu") {
-        f.pointer(T::Down, to, 3);
-        f.pointer(T::Up, to, 3);
+        f.pointer(T::Down, to, {.button = 3});
+        f.pointer(T::Up, to, {.button = 3});
         CHECK_FALSE(f.r().find("rack.module.menu"));
         CHECK(shown().y == origin.y);
         f.pointer(T::Up, to);
@@ -496,12 +459,12 @@ TEST_CASE("rack window: the wheel under a drag leaves what is in hand under the 
     const ui::Rect b = space.bounds();
     const ui::Point corner{b.right() - 30, b.bottom() - 30}, on{corner.x - 50, corner.y - 20};
     const ui::Point held = space.toSpace(corner);
-    f.pointer(T::Down, corner, 2);
-    wheel(corner, 2, ui::kCtrl);
-    f.pointer(T::Move, on, 2);
+    f.pointer(T::Down, corner, {.button = 2});
+    f.wheel(corner, 2, ui::kCtrl);
+    f.pointer(T::Move, on);
     CHECK(std::abs(space.toSpace(on).x - held.x) < 0.1f);
     CHECK(std::abs(space.toSpace(on).y - held.y) < 0.1f);
-    f.pointer(T::Up, on, 2);
+    f.pointer(T::Up, on, {.button = 2});
 }
 
 TEST_CASE("rack window: a module held at the space's edge pans the view and goes with it") {
@@ -524,16 +487,16 @@ TEST_CASE("rack window: a module held at the space's edge pans the view and goes
     const double grab = static_cast<double>(space.toSpace(a).x) - moduleX();
     const auto steps = f.steps();
     // In the middle a drag pans nothing.
-    f.pointer(T::Move, a, 0);
+    f.pointer(T::Move, a);
     f.pointer(T::Down, a);
-    f.pointer(T::Move, {a.x + 10, a.y}, 0);
+    f.pointer(T::Move, {a.x + 10, a.y});
     CHECK_FALSE(space.autoScrolling());
     CHECK_FALSE(space.autoScroll(1.0));
     CHECK(space.view() == v0);
     // Held at the right edge the view pans on, sideways only, and the module
     // keeps its place under the pointer; further out is faster.
     const ui::Point edge{b.right() - 4, a.y};
-    f.pointer(T::Move, edge, 0);
+    f.pointer(T::Move, edge);
     REQUIRE(space.autoScrolling());
     f.snapshot("rack-edge-scroll-1-held.png");
     CHECK(space.autoScroll(0.5));
@@ -544,7 +507,7 @@ TEST_CASE("rack window: a module held at the space's edge pans the view and goes
     CHECK(space.view().y == v0.y);
     CHECK(static_cast<double>(space.toSpace(edge).x) - moduleX() ==
           doctest::Approx(grab).epsilon(0.01));
-    f.pointer(T::Move, {b.right() + 60, a.y}, 0);
+    f.pointer(T::Move, {b.right() + 60, a.y});
     CHECK(space.autoScroll(0.5));
     CHECK(space.view().x - once > once - v0.x);
     // The window's tick steps it by the time since the tick before, and by
@@ -564,7 +527,7 @@ TEST_CASE("rack window: a module held at the space's edge pans the view and goes
     }
     // Back inside it stops, and the module lands where the pointer is.
     const ui::Point inside{b.x + b.w / 2, a.y};
-    f.pointer(T::Move, inside, 0);
+    f.pointer(T::Move, inside);
     CHECK_FALSE(space.autoScrolling());
     const gui::RackSpace::View held = space.view();
     CHECK_FALSE(space.autoScroll(1.0));
@@ -584,18 +547,18 @@ TEST_CASE("rack window: a module held at the space's edge pans the view and goes
     // first corner; a pan of the space itself does not edge-scroll.
     const ui::Point empty{b.x + b.w - 30, b.y + b.h - 30};
     f.pointer(T::Down, empty);
-    f.pointer(T::Move, {empty.x - 40, b.y + 3}, 0);
+    f.pointer(T::Move, {empty.x - 40, b.y + 3});
     REQUIRE(space.autoScrolling());
     const double y0 = space.view().y;
     CHECK(space.autoScroll(0.25));
     CHECK(space.view().y < y0);
-    f.pointer(T::Move, {empty.x - 40, b.y + b.h / 2}, 0);
+    f.pointer(T::Move, {empty.x - 40, b.y + b.h / 2});
     CHECK_FALSE(space.autoScrolling());
     f.pointer(T::Up, {empty.x - 40, b.y + b.h / 2});
-    f.pointer(T::Down, empty, 2);
-    f.pointer(T::Move, {b.right() - 2, empty.y}, 0);
+    f.pointer(T::Down, empty, {.button = 2});
+    f.pointer(T::Move, {b.right() - 2, empty.y});
     CHECK_FALSE(space.autoScrolling());
-    f.pointer(T::Up, {b.right() - 2, empty.y}, 2);
+    f.pointer(T::Up, {b.right() - 2, empty.y}, {.button = 2});
 }
 
 TEST_CASE("rack window: a cable held at the space's edge pans the view, and still lands") {
@@ -613,16 +576,16 @@ TEST_CASE("rack window: a cable held at the space's edge pans the view, and stil
     // A cable taken from the oscillator's sub output: in the middle of the
     // space it pans nothing.
     const ui::Point out = *space.jackAt(osc, "sub", true);
-    f.pointer(T::Move, out, 0);
+    f.pointer(T::Move, out);
     f.pointer(T::Down, out);
-    f.pointer(T::Move, {b.x + b.w / 2, b.y + b.h / 2}, 0);
+    f.pointer(T::Move, {b.x + b.w / 2, b.y + b.h / 2});
     CHECK_FALSE(space.autoScrolling());
     CHECK_FALSE(space.autoScroll(1.0));
     CHECK(space.view() == v0);
     // Held at the right edge the view pans on, sideways only; the cable
     // hangs from its jack, which goes with the modules.
     const ui::Point edge{b.right() - 4, b.y + b.h / 2};
-    f.pointer(T::Move, edge, 0);
+    f.pointer(T::Move, edge);
     REQUIRE(space.autoScrolling());
     CHECK(space.autoScroll(0.05));
     const double once = space.view().x;
@@ -641,7 +604,7 @@ TEST_CASE("rack window: a cable held at the space's edge pans the view, and stil
     }
     // At the bottom edge it pans down.
     const double y0 = space.view().y;
-    f.pointer(T::Move, {b.x + b.w / 2, b.bottom() - 4}, 0);
+    f.pointer(T::Move, {b.x + b.w / 2, b.bottom() - 4});
     REQUIRE(space.autoScrolling());
     CHECK(space.autoScroll(0.05));
     CHECK(space.view().y > y0);
@@ -653,7 +616,7 @@ TEST_CASE("rack window: a cable held at the space's edge pans the view, and stil
     REQUIRE(in.x < b.right() - 24);
     REQUIRE(in.y > b.y + 24);
     REQUIRE(in.y < b.bottom() - 24);
-    f.pointer(T::Move, in, 0);
+    f.pointer(T::Move, in);
     CHECK_FALSE(space.autoScrolling());
     const gui::RackSpace::View held = space.view();
     CHECK_FALSE(space.autoScroll(1.0));
@@ -682,12 +645,12 @@ TEST_CASE(
     const double zoom = space.view().zoom;
     // The pointer is the move cursor once a module is in hand, and the arrow
     // again when it is let go.
-    f.pointer(ui::PointerEvent::Type::Move, a, 0);
+    f.pointer(ui::PointerEvent::Type::Move, a);
     f.pointer(ui::PointerEvent::Type::Down, a);
     CHECK(f.r().cursor() == ui::Cursor::Arrow);
-    f.pointer(ui::PointerEvent::Type::Move, {a.x + 8, a.y}, 0);
+    f.pointer(ui::PointerEvent::Type::Move, {a.x + 8, a.y});
     CHECK(f.r().cursor() == ui::Cursor::Move);
-    f.pointer(ui::PointerEvent::Type::Move, a, 0);
+    f.pointer(ui::PointerEvent::Type::Move, a);
     f.pointer(ui::PointerEvent::Type::Up, a);
     CHECK(f.r().cursor() == ui::Cursor::Arrow);
     f.drag(a, {a.x + static_cast<float>(30 * zoom), a.y + static_cast<float>(20 * zoom)});
@@ -696,7 +659,7 @@ TEST_CASE(
     CHECK(after.y == doctest::Approx(before.y + 20).epsilon(0.02));
     CHECK(space.selection() == std::set<model::Id>{vca});
     // Ctrl+click adds the oscillator; both move together.
-    f.click(*space.bodyAt(osc), 1, ui::kCtrl);
+    f.click(*space.bodyAt(osc), {.mods = ui::kCtrl});
     CHECK(space.selection().size() == 2);
     const double oscX = f.app->head().modules.find(osc)->x;
     const ui::Point b = *space.bodyAt(vca);
@@ -750,14 +713,14 @@ TEST_CASE(
     CHECK(space.view().zoom == sideways.zoom);
     // Middle-drag pans, under the move cursor.
     const auto v = space.view();
-    f.pointer(ui::PointerEvent::Type::Down, at, 2);
-    f.pointer(ui::PointerEvent::Type::Move, {at.x - 10, at.y}, 0);
+    f.pointer(ui::PointerEvent::Type::Down, at, {.button = 2});
+    f.pointer(ui::PointerEvent::Type::Move, {at.x - 10, at.y});
     CHECK(f.r().cursor() == ui::Cursor::Move);
-    f.pointer(ui::PointerEvent::Type::Move, at, 0);
-    f.pointer(ui::PointerEvent::Type::Up, at, 2);
+    f.pointer(ui::PointerEvent::Type::Move, at);
+    f.pointer(ui::PointerEvent::Type::Up, at, {.button = 2});
     CHECK(f.r().cursor() == ui::Cursor::Arrow);
     CHECK(space.view().x == doctest::Approx(v.x));
-    f.drag(at, {at.x - 40, at.y}, 2);
+    f.drag(at, {at.x - 40, at.y}, {.button = 2});
     CHECK(space.view().x == doctest::Approx(v.x + 40 / v.zoom));
 }
 
@@ -773,7 +736,7 @@ TEST_CASE("rack window: knobs turn by dragging and reset by double-click; cables
     const json::Value* t = f.app->head().modules.find(osc)->params.find("tune");
     REQUIRE(t);
     CHECK(t->asDouble() == doctest::Approx(12));
-    f.click(tune, 1, 0, 2);
+    f.click(tune, {.clicks = 2});
     CHECK(!f.app->head().modules.find(osc)->params.find("tune"));
     // A cable from the oscillator's sub to the VCA's input: it sums with
     // the one there.
@@ -828,7 +791,7 @@ TEST_CASE("rack window: Show lane on a knob makes an envelope, a lane on the hom
     gui::RackSpace& space = *f.racks->space();
     const model::Id vca = *model::Id::parse(p.vca);
     const ui::Point level = *space.controlAt(vca, "level");
-    f.click(level, 3);
+    f.rightClick(level);
     REQUIRE(f.r().find("rack.param.menu"));
     // The strips' wording (gui.md §4.2): Reset to the default, Show lane.
     {
@@ -864,7 +827,7 @@ TEST_CASE("rack window: Show lane on a knob makes an envelope, a lane on the hom
     REQUIRE(home);
     CHECK(*lane > *home);
     // The menu now hides (and shows) the lane instead.
-    f.click(level, 3);
+    f.rightClick(level);
     REQUIRE(f.pick("rack.param.menu", "Hide lane"));
     CHECK_FALSE(f.app->head().envelopes.find(envId)->visible);
 }
@@ -927,7 +890,7 @@ TEST_CASE("rack window: a plugin module shows the plug-in's name and a click ope
     REQUIRE(rm->fx);
     // A click (not a drag) on it opens the plug-in's own window.
     const ui::Point at = *f.racks->space()->bodyAt(id);
-    f.pointer(ui::PointerEvent::Type::Move, at, 0);
+    f.pointer(ui::PointerEvent::Type::Move, at);
     f.click(at);
     CHECK(opened == std::vector<model::Id>{*rm->fx});
     f.snapshot("rack-plugin.png");
@@ -1104,7 +1067,7 @@ TEST_CASE("rack window: enable a disabled plug-in or restart a failed one") {
     CHECK(module()->subtitle == "failed");
     f.snapshot("rack-plugin-failed.png");
     const auto body = *f.racks->space()->bodyAt(id);
-    f.pointer(ui::PointerEvent::Type::Move, body, 0);
+    f.pointer(ui::PointerEvent::Type::Move, body);
     f.click(body);
     CHECK(opened.empty());
     CHECK(f.racks->status() ==
@@ -1161,7 +1124,7 @@ TEST_CASE("rack window: a display hears the pointer; its edits are one undo step
     };
     const std::size_t steps = f.steps();
     // A hover is heard (the display outlines itself) but edits nothing.
-    f.pointer(ui::PointerEvent::Type::Move, at(70, 60), 0);
+    f.pointer(ui::PointerEvent::Type::Move, at(70, 60));
     CHECK(time() == doctest::Approx(20));
     f.snapshot("rack-display-hover.png");
     // A drag across it sets Time, and the module stays where it is.
@@ -1333,7 +1296,7 @@ TEST_CASE("rack window: the browser and quick add agree on short keys and separa
     REQUIRE(space.selection().size() == 1);
     CHECK(space.scene().module(*space.selection().begin())->typeId == "com.suppleaudio.rack.tube");
     const auto b = space.bounds();
-    f.click({b.right() - 40, b.bottom() - 40}, 1, 0, 2);
+    f.click({b.right() - 40, b.bottom() - 40}, {.clicks = 2});
     REQUIRE(f.r().find("rack.add"));
     f.r().text("tube circuit");
     f.frame();
@@ -1402,7 +1365,7 @@ TEST_CASE("rack window: a knob learns a MIDI controller from its menu, shows it 
     const model::Id vca = *model::Id::parse(p.vca);
     auto menu = [&] {
         const ui::Point level = *f.racks->space()->controlAt(vca, "level");
-        f.click(level, 3);
+        f.rightClick(level);
         REQUIRE(f.r().find("rack.param.menu"));
     };
     menu();
@@ -1479,11 +1442,11 @@ TEST_CASE(
     REQUIRE(m);
     CHECK(m->mods == std::vector<std::string>{"gain"});
     const ui::Point socket = *space.socketAt(id, "gain");
-    f.pointer(ui::PointerEvent::Type::Move, socket, 0);
+    f.pointer(ui::PointerEvent::Type::Move, socket);
     CHECK(space.hoverText() == "Gain · +50 %");
     space.setView({780, 220, 2.0});
     f.frame();
-    f.pointer(ui::PointerEvent::Type::Move, *space.socketAt(id, "gain"), 0);
+    f.pointer(ui::PointerEvent::Type::Move, *space.socketAt(id, "gain"));
     f.snapshot("rack-plugin-mod.png");
     // Its amount drags like a knob's ring: one undo step.
     {
@@ -1497,7 +1460,7 @@ TEST_CASE(
     // The cable's right-click names the parameter, sets the amount, removes it.
     auto menu = [&] {
         const ui::Point at = *space.socketAt(id, "gain");
-        f.click(at, 3);
+        f.rightClick(at);
         REQUIRE(f.r().find("rack.cable.menu"));
     };
     menu();
@@ -1516,8 +1479,8 @@ TEST_CASE(
     space.frameAll();
     f.frame();
     const ui::Point cord = *space.cableAt(*made);
-    f.pointer(ui::PointerEvent::Type::Move, cord, 0);
-    f.click(cord, 3);
+    f.pointer(ui::PointerEvent::Type::Move, cord);
+    f.rightClick(cord);
     REQUIRE(f.pick("rack.cable.menu", "Remove cable"));
     CHECK_FALSE(f.app->head().cables.find(*made));
     CHECK(space.scene().module(id)->mods.empty());
@@ -1564,7 +1527,7 @@ TEST_CASE("rack window: a plug-in without semantic keys is modulated by its para
     const auto* m = space.scene().module(id);
     REQUIRE(m);
     CHECK(m->mods == std::vector<std::string>{"0"});
-    f.pointer(ui::PointerEvent::Type::Move, *space.socketAt(id, "0"), 0);
+    f.pointer(ui::PointerEvent::Type::Move, *space.socketAt(id, "0"));
     CHECK(space.hoverText() == "Gain · +50 %");
     // Saved and reopened: the same cable, still named.
     const std::string path = (f.dir / "raw.json").generic_string();
@@ -1597,7 +1560,7 @@ TEST_CASE("rack window: a knob learned in the window turns on screen when its co
     const model::Id vca = *model::Id::parse(p.vca);
     // Bound through the knob's menu and the learn dialog.
     const ui::Point level = *f.racks->space()->controlAt(vca, "level");
-    f.click(level, 3);
+    f.rightClick(level);
     REQUIRE(f.pick("rack.param.menu", "MIDI learn"));
     engine::EngineApp::ControlEvent heard;
     heard.midi.bytes[0] = 0xb0;
@@ -1654,7 +1617,7 @@ TEST_CASE("rack window: a big patch at 1400x900 and at a small size") {
         // Over a module, its cables stand out and the rest step back.
         for (const auto& m : space.scene().modules)
             if (m.title == "Mixer") {
-                f.pointer(ui::PointerEvent::Type::Move, *space.bodyAt(m.id), 0);
+                f.pointer(ui::PointerEvent::Type::Move, *space.bodyAt(m.id));
                 break;
             }
         f.snapshot(w > 1000 ? "rack-big-hover.png" : "rack-big-small-hover.png");
@@ -1677,7 +1640,7 @@ TEST_CASE("rack window: typing adds a module at the pointer; a cable let go on n
     gui::RackSpace& space = *f.racks->space();
     const ui::Rect b = space.bounds();
     const ui::Point empty{b.x + b.w - 90, b.y + 60};
-    f.pointer(ui::PointerEvent::Type::Move, empty, 0);
+    f.pointer(ui::PointerEvent::Type::Move, empty);
     const std::size_t modules = f.app->head().modules.size();
     // A letter typed over the space opens the list there, that letter in it.
     f.r().text("v");
@@ -1701,8 +1664,8 @@ TEST_CASE("rack window: typing adds a module at the pointer; a cable let go on n
     CHECK(std::abs(made->x + made->w / 2 - double(at.x)) < 1);
     // A double-click on nothing opens it too; Escape closes it.
     const ui::Point other{b.x + b.w - 90, b.y + b.h - 40};
-    f.pointer(ui::PointerEvent::Type::Move, other, 0);
-    f.click(other, 1, 0, 2);
+    f.pointer(ui::PointerEvent::Type::Move, other);
+    f.click(other, {.clicks = 2});
     REQUIRE(f.r().find("rack.add"));
     f.r().key(SDLK_ESCAPE);
     f.frame();
@@ -1751,7 +1714,7 @@ TEST_CASE("rack window: copy, paste, cut and duplicate keep the cables among the
     f.r().key(SDLK_C, ui::kCtrl);
     const ui::Rect b = space.bounds();
     const ui::Point to{b.x + b.w - 260, b.y + b.h - 220};
-    f.pointer(ui::PointerEvent::Type::Move, to, 0);
+    f.pointer(ui::PointerEvent::Type::Move, to);
     f.r().key(SDLK_V, ui::kCtrl);
     f.frame();
     CHECK(count(rack) == std::pair{modules + 2, cables + 1});
@@ -2004,7 +1967,7 @@ TEST_CASE("rack window: modules saved as a patch load into another rack from the
     // The space's menu: Add module… asks which at the pointer, and puts it there.
     const ui::Rect b = f.racks->space()->bounds();
     const ui::Point empty{b.x + b.w - 60, b.y + b.h - 60};
-    f.click(empty, 3);
+    f.rightClick(empty);
     REQUIRE(f.pick("rack.space.menu", "Add module"));
     REQUIRE(f.r().find("rack.add"));
     const ui::Point at = f.racks->space()->toSpace(empty);
@@ -2063,7 +2026,7 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
     CHECK(std::find(shows.begin(), shows.end(), "com.suppleaudio.rack.vco") != shows.end());
     CHECK_FALSE(f.racks->browser()->tagChips().empty());
     // Patches: the user's, then the factory's; no module types, no tags.
-    f.click(f.racks->browser()->viewAt(true), 1);
+    f.click(f.racks->browser()->viewAt(true));
     f.frame();
     CHECK(f.racks->browser()->patches());
     shows = f.racks->browser()->shown();
@@ -2089,7 +2052,7 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
     // A hovered row shows its whole description beside the browser.
     const auto row = f.racks->browser()->rowAt("preset:Ink Wash");
     REQUIRE(row);
-    f.pointer(ui::PointerEvent::Type::Move, *row, 0);
+    f.pointer(ui::PointerEvent::Type::Move, *row);
     f.frame();
     const ui::Node* card = f.r().find("rack.browser.card");
     REQUIRE(card);
@@ -2099,7 +2062,7 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
     f.snapshot("rack-patches.png");
     // Away from it, the card goes; back to Modules, the search is the modules'.
     const ui::Rect sb = f.racks->space()->bounds();
-    f.pointer(ui::PointerEvent::Type::Move, {sb.x + sb.w / 2, sb.y + sb.h / 2}, 0);
+    f.pointer(ui::PointerEvent::Type::Move, {sb.x + sb.w / 2, sb.y + sb.h / 2});
     f.frame();
     CHECK_FALSE(f.r().find("rack.browser.card"));
     f.racks->showPatches(false);
@@ -2114,16 +2077,16 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
     const auto modules = f.app->head().modules.size();
     const auto type = f.racks->browser()->rowAt(f.racks->browser()->shown()[0]);
     REQUIRE(type);
-    f.pointer(ui::PointerEvent::Type::Move, *type, 0);
+    f.pointer(ui::PointerEvent::Type::Move, *type);
     f.pointer(ui::PointerEvent::Type::Down, *type);
-    f.pointer(ui::PointerEvent::Type::Move, {type->x + 3, type->y + 6}, 0);
+    f.pointer(ui::PointerEvent::Type::Move, {type->x + 3, type->y + 6});
     CHECK(f.r().cursor() == ui::Cursor::Move);  // over its own list: not refused
-    f.pointer(ui::PointerEvent::Type::Move, {sb.x + sb.w / 2, sb.y + sb.h / 2}, 0);
+    f.pointer(ui::PointerEvent::Type::Move, {sb.x + sb.w / 2, sb.y + sb.h / 2});
     CHECK(f.r().cursor() == ui::Cursor::Move);
     // Above the space, in the window's top row, nothing takes a module.
-    f.pointer(ui::PointerEvent::Type::Move, {sb.x + sb.w / 2, sb.y - 6}, 0);
+    f.pointer(ui::PointerEvent::Type::Move, {sb.x + sb.w / 2, sb.y - 6});
     CHECK(f.r().cursor() == ui::Cursor::NotAllowed);
-    f.pointer(ui::PointerEvent::Type::Move, {type->x + 3, type->y + 6}, 0);
+    f.pointer(ui::PointerEvent::Type::Move, {type->x + 3, type->y + 6});
     CHECK(f.r().cursor() == ui::Cursor::Move);
     f.pointer(ui::PointerEvent::Type::Up, {type->x + 3, type->y + 6});
     CHECK_FALSE(f.r().dragCursor());
@@ -2371,7 +2334,7 @@ TEST_CASE("rack window: an empty rack invites a start, and a patch lands in it w
     // "start from a patch" opens the Patches view.
     const auto link = space.startLinkAt(true);
     REQUIRE(link);
-    f.click(*link, 1);
+    f.click(*link);
     f.frame();
     CHECK(f.racks->browser()->patches());
     // A double-click loads one: the rack's Out is its Out (nothing replaced),
@@ -2381,9 +2344,9 @@ TEST_CASE("rack window: an empty rack invites a start, and a patch lands in it w
     f.frame();
     const auto row = f.racks->browser()->rowAt("preset:Ink Wash");
     REQUIRE(row);
-    f.click(*row, 1);
-    f.pointer(ui::PointerEvent::Type::Down, *row, 1, 0, 2);
-    f.pointer(ui::PointerEvent::Type::Up, *row, 1);
+    f.click(*row);
+    f.pointer(ui::PointerEvent::Type::Down, *row, {.clicks = 2});
+    f.pointer(ui::PointerEvent::Type::Up, *row);
     f.frame();
     const auto& modules = space.scene().modules;
     CHECK(modules.size() == 7);
@@ -2419,7 +2382,7 @@ TEST_CASE("rack window: an empty rack invites a start, and a patch lands in it w
     f.frame();
     const auto add = space.startLinkAt(false);
     REQUIRE(add);
-    f.click(*add, 1);
+    f.click(*add);
     f.frame();
     CHECK_FALSE(f.racks->browser()->patches());
 }
@@ -3241,7 +3204,7 @@ TEST_CASE("racks: a Notes gesture that would loop a modulation is refused in the
         REQUIRE(tabs);
         const ui::Rect t = tabs->bounds();
         const ui::Point at{t.x + 30, t.y + t.h / 2};
-        p.f.click(at, 3);
+        p.f.rightClick(at);
         REQUIRE(p.f.r().find("rack.tab.menu"));
         const auto version = p.f.app->head().version;
         REQUIRE(p.f.pick("rack.tab.menu", "Home: Charlie"));

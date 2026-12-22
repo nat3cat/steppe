@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include "offscreen.h"
 #include "supple/gui/window.h"
@@ -91,6 +92,7 @@ struct OffscreenWindow {
 #include "supple/engine/app.h"
 #include "supple/engine/dummy_backend.h"
 #include "supple/host/clap_host.h"
+#include "supple/json/parse.h"
 #include "supple/model/ids.h"
 #include "ui_commands.h"
 
@@ -142,6 +144,8 @@ struct EngineStop {
 // (EngineApp::attachCommands), as the app's do.
 enum class Attach : bool { No, Yes };
 
+inline const cmd::Origin kUser{cmd::Origin::Type::Ui, "gui", {}};
+
 struct TestEngine {
     std::unique_ptr<engine::DummyBackend> manualBackend;  // outlives the app
     std::unique_ptr<engine::EngineApp> app;
@@ -181,6 +185,17 @@ struct TestEngine {
         commands = std::make_unique<gui::UiCommands>(*app, *dispatcher, notices);
         if (attach == Attach::Yes) app->attachCommands(*dispatcher);
     }
+
+    // Runs a command as the user would; it must succeed. Its result. `args` is
+    // JSON text.
+    json::Value exec(const std::string& command, std::string_view args = "{}") {
+        auto r = dispatcher->execute({command, json::parse(args).value(), kUser});
+        INFO(command << ": " << (r ? std::string() : r.error().toString()));
+        REQUIRE(r);
+        return *r;
+    }
+    // The undo history's length: one edit, one step.
+    std::size_t steps() { return exec("history.list")["versions"].size(); }
 };
 
 }  // namespace supple::gui::test

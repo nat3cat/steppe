@@ -10,6 +10,7 @@
 #include "image_checks.h"
 #include "product_fixture.h"
 #include "test_support.h"
+#include "ui_driver.h"
 
 #include <algorithm>
 #include <array>
@@ -52,11 +53,10 @@ using gui::test::texts;
 
 namespace {
 
-const cmd::Origin kTest{cmd::Origin::Type::Test, "mixer-test", {}};
 
 bool near(float a, float b) { return std::fabs(a - b) < 0.6f; }
 
-struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
+struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {
     std::filesystem::path dir;
     views::Selection selection;
     std::unique_ptr<ui::Root> root;
@@ -108,9 +108,6 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         std::filesystem::remove_all(dir);
     }
 
-    json::Value exec(const std::string& command, const std::string& args) {
-        return requireValue(dispatcher->execute({command, json::parse(args).value(), kTest}));
-    }
     std::string addTrack(const char* type, const char* name) {
         return exec("track.add",
                     std::string(R"({"type":")") + type + R"(","name":")" + name + R"("})")["track"]
@@ -141,7 +138,6 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         for (model::Id c : track(id).children) out.push_back(c.str());
         return out;
     }
-    std::size_t steps() { return exec("history.list", "{}")["versions"].size(); }
     const gui::Mixer::Strip& strip(const std::string& id) {
         for (const auto& s : mixer->strips())
             if (s.track == id) return s;
@@ -153,42 +149,9 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         REQUIRE_MESSAGE(n, id);
         return n;
     }
-    ui::Point centre(const ui::Node* n) {
-        const ui::Rect b = n->bounds();
-        return {b.x + b.w / 2, b.y + b.h / 2};
-    }
-    void pointer(ui::PointerEvent::Type type, ui::Point p, int clicks = 1, unsigned mods = 0,
-                 int button = 1) {
-        ui::PointerEvent e;
-        e.type = type;
-        e.pos = p;
-        e.button = type == ui::PointerEvent::Type::Move ? 0 : button;
-        e.clicks = clicks;
-        e.mods = mods;
-        root->pointer(e);
-        root->frame(false);
-    }
-    void click(ui::Point p, int clicks = 1, unsigned mods = 0, int button = 1) {
-        pointer(ui::PointerEvent::Type::Down, p, clicks, mods, button);
-        pointer(ui::PointerEvent::Type::Up, p, clicks, mods, button);
-    }
-    void rightClick(ui::Point p) { click(p, 1, 0, 3); }
-    // Clicks row `index` of the open menu `menu`.
-    void menuRow(const ui::Node* menu, int index) {
-        const ui::Point at = ui::menuRowCentre(*menu, static_cast<std::size_t>(index));
-        pointer(ui::PointerEvent::Type::Move, at);
-        click(at);
-    }
-    // Down, a few moves, up: a drag the way SDL would deliver it.
-    void drag(ui::Point from, ui::Point to, bool release = true, unsigned mods = 0) {
-        pointer(ui::PointerEvent::Type::Down, from, 1, mods);
-        for (int i = 1; i <= 4; ++i)
-            pointer(ui::PointerEvent::Type::Move,
-                    {from.x + (to.x - from.x) * static_cast<float>(i) / 4,
-                     from.y + (to.y - from.y) * static_cast<float>(i) / 4},
-                    1, mods);
-        if (release) pointer(ui::PointerEvent::Type::Up, to, 1, mods);
-    }
+    ui::Root& handRoot() override { return *root; }
+    void afterEvent() override { root->frame(false); }
+    void afterAction() override {}
     // A point on a strip no control uses: its name.
     ui::Point empty(const std::string& track) { return centre(node("mixer.name." + track)); }
     void snapshot(const char* name) { gui::test::snapshot(*root, name); }
@@ -407,9 +370,9 @@ TEST_CASE("mixer: a double-click on the strips' empty space adds a channel") {
     f.refresh();
     const std::size_t before = f.app->head().tracks.size();
     auto doubleClick = [&](ui::Point at) {
-        f.pointer(ui::PointerEvent::Type::Down, at, 1);
+        f.pointer(ui::PointerEvent::Type::Down, at);
         f.pointer(ui::PointerEvent::Type::Up, at);
-        f.pointer(ui::PointerEvent::Type::Down, at, 2);
+        f.pointer(ui::PointerEvent::Type::Down, at, {.clicks = 2});
         f.pointer(ui::PointerEvent::Type::Up, at);
     };
     // On a strip, even its empty part: nothing.
@@ -629,9 +592,9 @@ TEST_CASE("mixer: dragging the top edge resizes only the chain section; double-c
     CHECK(panel->bounds().h > standard + 120);
     // Double-click on the edge: the default again.
     const ui::Point grip = f.centre(f.node("mixer.grip"));
-    f.pointer(ui::PointerEvent::Type::Down, grip, 1);
+    f.pointer(ui::PointerEvent::Type::Down, grip);
     f.pointer(ui::PointerEvent::Type::Up, grip);
-    f.pointer(ui::PointerEvent::Type::Down, grip, 2);
+    f.pointer(ui::PointerEvent::Type::Down, grip, {.clicks = 2});
     f.pointer(ui::PointerEvent::Type::Up, grip);
     CHECK(near(panel->bounds().h, standard));
     CHECK(near(f.mixer->height(), standard));
@@ -671,7 +634,7 @@ TEST_CASE("mixer: a click on a plug-in still opens it; a drag within the chain r
     // The first plug-in dragged below the last: the chain's end, one step.
     const ui::Point from = f.centre(f.node("mixer.fx." + p1));
     const ui::Rect last = f.node("mixer.fx." + p3)->bounds();
-    f.drag(from, {last.x + 20, last.bottom() + 1}, false);
+    f.hold(from, {last.x + 20, last.bottom() + 1});
     CHECK(f.mixer->drag().active);
     CHECK(f.mixer->drag().drop == gui::Mixer::DragView::Drop::Reorder);
     f.snapshot("mixer-drag-fx.png");
@@ -690,7 +653,7 @@ TEST_CASE("mixer: a click on a plug-in still opens it; a drag within the chain r
     f.refresh();
     const auto steps = f.steps();
     const ui::Point same = f.centre(f.node("mixer.fx." + p2));
-    f.drag(same, {same.x + 20, same.y}, false);
+    f.hold(same, {same.x + 20, same.y});
     CHECK(f.mixer->drag().drop == gui::Mixer::DragView::Drop::None);
     CHECK(f.mixer->drag().home);
     CHECK(f.root->cursor() == ui::Cursor::Move);
@@ -698,7 +661,7 @@ TEST_CASE("mixer: a click on a plug-in still opens it; a drag within the chain r
     CHECK(f.steps() == steps);
     // Escape cancels the drag, and the release after it is no click.
     const ui::Point esc = f.centre(f.node("mixer.fx." + p1));
-    f.drag(esc, {esc.x, esc.y + 50}, false);
+    f.hold(esc, {esc.x, esc.y + 50});
     CHECK(f.mixer->drag().active);
     f.root->key(SDLK_ESCAPE);
     CHECK_FALSE(f.mixer->drag().active);
@@ -708,7 +671,7 @@ TEST_CASE("mixer: a click on a plug-in still opens it; a drag within the chain r
     CHECK(f.editors.size() == 2);
     // Dropped somewhere that is nobody's strip: cancelled, and "not allowed"
     // on the way.
-    f.drag(f.centre(f.node("mixer.fx." + p1)), {700, 20}, false);
+    f.hold(f.centre(f.node("mixer.fx." + p1)), {700, 20});
     CHECK_FALSE(f.mixer->drag().home);
     CHECK(f.root->cursor() == ui::Cursor::NotAllowed);
     f.pointer(ui::PointerEvent::Type::Up, {700, 20});
@@ -730,7 +693,7 @@ TEST_CASE(
     f.refresh();
     const auto before = f.steps();
     // Onto any part of the other strip: here its meter column.
-    f.drag(f.centre(f.node("mixer.fx." + p1)), f.centre(f.node("mixer.faderrow." + b)), false);
+    f.hold(f.centre(f.node("mixer.fx." + p1)), f.centre(f.node("mixer.faderrow." + b)));
     CHECK(f.mixer->drag().drop == gui::Mixer::DragView::Drop::Copy);
     CHECK(f.mixer->drag().target == b);
     f.snapshot("mixer-drag-copy.png");
@@ -766,11 +729,11 @@ TEST_CASE("mixer: Ctrl+dragging a plug-in onto another strip copies its whole ch
     f.refresh();
     const auto before = f.steps();
     const ui::Point to = f.centre(f.node("mixer.faderrow." + b));
-    f.drag(f.centre(f.node("mixer.fx." + p1)), to, false, ui::kCtrl);
+    f.hold(f.centre(f.node("mixer.fx." + p1)), to, {.mods = ui::kCtrl});
     CHECK(f.mixer->drag().drop == gui::Mixer::DragView::Drop::Copy);
     CHECK(f.mixer->drag().chain);
     CHECK(f.mixer->drag().label == "chain (2)");
-    f.pointer(ui::PointerEvent::Type::Up, to, 1, ui::kCtrl);
+    f.pointer(ui::PointerEvent::Type::Up, to, {.mods = ui::kCtrl});
     REQUIRE(f.chain(b).size() == 3);  // its own first, then the chain in order
     CHECK(f.chain(b)[0] == b1);
     CHECK(f.app->head().fx.find(*model::Id::parse(f.chain(b)[2]))->label == "Second");
@@ -1172,7 +1135,7 @@ TEST_CASE("mixer: dragging a strip's empty part reorders it among its siblings, 
     const auto before = f.steps();
     // A to after C: the insertion bar is shown while it moves.
     const ui::Rect rc = f.strip(c).node->bounds();
-    f.drag(f.empty(a), {rc.x + rc.w - 10, rc.y + 200}, false);
+    f.hold(f.empty(a), {rc.x + rc.w - 10, rc.y + 200});
     CHECK(f.mixer->drag().kind == gui::Mixer::DragView::Kind::Strip);
     f.snapshot("mixer-drag-strip.png");
     CHECK(f.mixer->drag().drop == gui::Mixer::DragView::Drop::Reorder);
@@ -1202,7 +1165,7 @@ TEST_CASE("mixer: dragging a strip's empty part reorders it among its siblings, 
     const auto steps = f.steps();
     f.drag(f.empty(c), f.empty(master));
     CHECK(f.children(master) == std::vector<std::string>{c, b, a, bus});
-    f.drag(f.empty(c), f.empty(a), false);
+    f.hold(f.empty(c), f.empty(a));
     CHECK(f.root->dragCursor());
     f.root->key(SDLK_ESCAPE);
     CHECK_FALSE(f.root->dragCursor());  // given up: the pointer is the nodes' again
@@ -1779,7 +1742,7 @@ TEST_CASE("mixer: a double-click on a name renames it in place; a click elsewher
     f.refresh();
     const ui::Point name = f.centre(f.node("mixer.name." + a));
     f.click(name);
-    f.pointer(ui::PointerEvent::Type::Down, name, 2);
+    f.pointer(ui::PointerEvent::Type::Down, name, {.clicks = 2});
     f.pointer(ui::PointerEvent::Type::Up, name);
     auto* field = dynamic_cast<ui::TextField*>(f.root->find("mixer.rename." + a));
     REQUIRE(field);
@@ -1795,7 +1758,7 @@ TEST_CASE("mixer: a double-click on a name renames it in place; a click elsewher
     CHECK(f.strip(a).name->text() == "Lead");
     // Escape drops an edit.
     const ui::Point again = f.centre(f.node("mixer.name." + a));
-    f.pointer(ui::PointerEvent::Type::Down, again, 2);
+    f.pointer(ui::PointerEvent::Type::Down, again, {.clicks = 2});
     f.pointer(ui::PointerEvent::Type::Up, again);
     f.root->text("Nope");
     f.root->key(SDLK_ESCAPE);
@@ -1813,7 +1776,7 @@ TEST_CASE("mixer: \"out\" opens the routing matrix; a drag onto a buss makes one
     REQUIRE(f.root->click("mixer.out." + a));
     CHECK(routing == 1);
     const auto before = f.steps();
-    f.drag(f.centre(f.node("mixer.out." + a)), f.centre(f.node("mixer.faderrow." + bus)), false);
+    f.hold(f.centre(f.node("mixer.out." + a)), f.centre(f.node("mixer.faderrow." + bus)));
     CHECK(f.mixer->drag().kind == gui::Mixer::DragView::Kind::Send);
     CHECK(f.mixer->drag().target == bus);
     // A wire from "out" (as in the TCP), no label chip.
@@ -1899,7 +1862,7 @@ TEST_CASE("mixer: sends scroll past two; a click opens the matrix, Delete or Alt
     // Two left: no bar. Alt+click removes one.
     CHECK_FALSE(f.node("mixer.sends." + a + ".bar")->visible);
     const ui::Point first = f.centre(f.node("mixer.send." + sends[0]));
-    f.click(first, 1, ui::kAlt);
+    f.click(first, {.mods = ui::kAlt});
     f.refresh();
     CHECK_FALSE(f.app->head().routes.find(*model::Id::parse(sends[0])));
     CHECK(f.steps() == before + 2);
@@ -1929,7 +1892,7 @@ TEST_CASE("mixer: the chain's empty part takes a double-click (plugin browser); 
     const auto strips = f.mixer->strips().size();
     const ui::Point chain = f.centre(f.strip(a).chain);
     f.click(chain);
-    f.pointer(ui::PointerEvent::Type::Down, chain, 2);
+    f.pointer(ui::PointerEvent::Type::Down, chain, {.clicks = 2});
     f.pointer(ui::PointerEvent::Type::Up, chain);
     CHECK(added == std::vector<std::string>{a});
     f.refresh();
@@ -2047,7 +2010,7 @@ TEST_CASE("mixer: an empty chain is bare and a double-click adds; bypassed and o
         const std::size_t before = added.size();
         f.click(at);
         CHECK(added.size() == before);
-        f.pointer(ui::PointerEvent::Type::Down, at, 2);
+        f.pointer(ui::PointerEvent::Type::Down, at, {.clicks = 2});
         f.pointer(ui::PointerEvent::Type::Up, at);
         CHECK(added.size() == before + 1);
     }
@@ -2108,7 +2071,7 @@ TEST_CASE("audit3: mixer resnapshots identical IDs and versions in a replacement
     f.refresh();
     auto version = f.app->head().version;
     const auto name = f.centre(f.node("mixer.name." + track));
-    f.pointer(ui::PointerEvent::Type::Down, name, 2);
+    f.pointer(ui::PointerEvent::Type::Down, name, {.clicks = 2});
     f.pointer(ui::PointerEvent::Type::Up, name);
     f.root->text("old pending rename");
     REQUIRE(f.app->open(f.dir / "new.json"));
@@ -2149,9 +2112,9 @@ TEST_CASE("mixer: group faders deduplicate selected peers, Alt overrides and VCA
     cap = {rect.x + rect.w / 2,
            rect.bottom() - 8 -
                static_cast<float>(ui::faderPosition(f.track(a).volumeDb)) * (rect.h - 16)};
-    f.pointer(ui::PointerEvent::Type::Down, cap, 1, ui::kAlt);
-    f.pointer(ui::PointerEvent::Type::Move, {cap.x, cap.y + 12}, 1, ui::kAlt);
-    f.pointer(ui::PointerEvent::Type::Up, {cap.x, cap.y + 12}, 1, ui::kAlt);
+    f.pointer(ui::PointerEvent::Type::Down, cap, {.mods = ui::kAlt});
+    f.pointer(ui::PointerEvent::Type::Move, {cap.x, cap.y + 12}, {.mods = ui::kAlt});
+    f.pointer(ui::PointerEvent::Type::Up, {cap.x, cap.y + 12}, {.mods = ui::kAlt});
     CHECK(f.track(b).volumeDb == other);
     f.refresh();
     const auto member = f.track(a).volumeDb;
@@ -2176,7 +2139,7 @@ TEST_CASE("mixer: group faders deduplicate selected peers, Alt overrides and VCA
     const auto at = f.empty(a);
     f.click(at);
     CHECK(texts(f.selection.tracks()) == std::vector<std::string>{a, b});
-    f.click(at, 1, ui::kCtrl);
+    f.click(at, {.mods = ui::kCtrl});
     CHECK(f.selection.tracks().empty());
     CHECK(f.errors.empty());
 }
@@ -2556,7 +2519,7 @@ TEST_CASE("mixer: a modulated fader's menu shows its source; a plain click on it
     // A plain click on the depth bar opens nothing.
     const ui::Rect zone = fader->depthZone();
     const ui::Point onBar{zone.x + zone.w / 2, zone.y + zone.h / 2};
-    f.click(onBar, 1);
+    f.click(onBar);
     CHECK(shown.size() == 1);
     // Two routes: one row each, by source.
     const std::string modOut =
@@ -2871,10 +2834,10 @@ TEST_CASE("mixer: a channel fed by a rack shows a rack slot above its plug-ins")
     CHECK(f.strip(plain).racks.empty());
     f.snapshot("mixer-rack-slot.png");
     // A click: the rack window on it, not the chain window.
-    f.click(f.centre(slot), 1);
+    f.click(f.centre(slot));
     CHECK(opened == std::vector<std::string>{rack});
     // A double-click's second press opens nothing more.
-    f.click(f.centre(slot), 2);
+    f.click(f.centre(slot), {.clicks = 2});
     CHECK(opened == std::vector<std::string>{rack});
     CHECK(f.editors.empty());
     // Renamed, the slot follows.
@@ -2984,7 +2947,7 @@ TEST_CASE("mixer: a strip's modulator racks show as mod slots") {
     CHECK(f.strip(leadTrack).racks.front()->id() == "mixer.mod." + leadTrack + "." + lead);
     f.snapshot("mixer-mod-slot.png");
     // A click opens the rack window on it.
-    f.click(f.centre(slot), 1);
+    f.click(f.centre(slot));
     CHECK(opened == std::vector<std::string>{mods});
     // Without its Mod Out the rack is no modulator: its slot is a rack slot.
     f.exec("module.remove", R"({"module":")" + modOut + R"("})");

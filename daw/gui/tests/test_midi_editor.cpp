@@ -8,6 +8,7 @@
 #include "image_checks.h"
 #include "product_fixture.h"
 #include "test_support.h"
+#include "ui_driver.h"
 
 #include <SDL3/SDL.h>
 
@@ -67,7 +68,7 @@ doctest::Approx near(T v) {
 
 const cmd::Origin kTest{cmd::Origin::Type::Ui, "test", {}};
 
-struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
+struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {
     std::filesystem::path dir;
     views::Selection selection;
     std::unique_ptr<ui::Root> root;
@@ -114,15 +115,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         app.reset();
         std::filesystem::remove_all(dir);
     }
-    json::Value exec(const std::string& command, const std::string& args) {
-        auto r = dispatcher->execute({command, json::parse(args).value(), kTest});
-        INFO(command << ": " << (r ? std::string() : r.error().toString()));
-        REQUIRE(r);
-        return *r;
-    }
     json::Value notes() { return exec("midi.notes", R"({"item":")" + item + R"("})")["notes"]; }
-    // The undo history's length: one edit, one step.
-    std::size_t steps() { return exec("history.list", "{}")["versions"].size(); }
     // The Lanes menu's rows, a checked one as "[x] label"; the menu is closed again.
     std::vector<std::string> lanesMenu() {
         REQUIRE(root->click("midi.lanes"));
@@ -161,44 +154,15 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         editor->sync(now);
         root->frame(false);
     }
-    // Pointer input in window coordinates, the same path as SDL events.
-    void pointer(ui::PointerEvent::Type type, ui::Point p, int clicks = 1, unsigned mods = 0) {
-        ui::PointerEvent e;
-        e.type = type;
-        e.pos = p;
-        e.button = 1;
-        e.clicks = clicks;
-        e.mods = mods;
-        root->pointer(e);
-        frame();
-    }
-    void click(ui::Point p, int clicks = 1, unsigned mods = 0) {
-        pointer(ui::PointerEvent::Type::Down, p, clicks, mods);
-        pointer(ui::PointerEvent::Type::Up, p, clicks, mods);
-    }
-    void drag(ui::Point from, ui::Point to, unsigned mods = 0) {
-        pointer(ui::PointerEvent::Type::Down, from, 1, mods);
-        const ui::Point mid{(from.x + to.x) / 2, (from.y + to.y) / 2};
-        pointer(ui::PointerEvent::Type::Move, mid, 1, mods);
-        pointer(ui::PointerEvent::Type::Move, to, 1, mods);
-        pointer(ui::PointerEvent::Type::Up, to, 1, mods);
-    }
+    ui::Root& handRoot() override { return *root; }
+    void afterEvent() override { frame(); }
+    void afterAction() override {}
     // Where a note's middle is drawn, from the roll's geometry.
     ui::Point at(double itemBeat, int pitch) const {
         const auto& s = editor->state();
         const ui::Rect b = editor->roll()->bounds();
         return {b.x + static_cast<float>((itemBeat - s.scrollBeat) * s.pixelsPerBeat),
                 b.y + static_cast<float>(s.topPitch - pitch) * s.rowHeight + s.rowHeight / 2};
-    }
-    void wheel(ui::Point p, float y, unsigned mods, float x = 0) {
-        ui::PointerEvent e;
-        e.type = ui::PointerEvent::Type::Wheel;
-        e.pos = p;
-        e.wheelY = y;
-        e.wheelX = x;
-        e.mods = mods;
-        root->pointer(e);
-        frame();
     }
     ui::Point grip() const {
         const ui::Rect b = root->find("midi.grip")->bounds();
@@ -308,7 +272,7 @@ TEST_CASE("MIDI editor: a double-click on the strip's chords edits them with the
         f.frame();
     };
     // On a chord's name: the ruler's chord field, holding it.
-    f.click({x(4.1), row}, 2);
+    f.click({x(4.1), row}, {.clicks = 2});
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText() == "Cmaj7");
     type("Dmin7", SDLK_RETURN);
@@ -319,7 +283,7 @@ TEST_CASE("MIDI editor: a double-click on the strip's chords edits them with the
     const double grid = f.editor->state().grid;
     REQUIRE(grid > 0);
     const double at = std::round(6.6 / grid) * grid;
-    f.click({x(6.6), row}, 2);
+    f.click({x(6.6), row}, {.clicks = 2});
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText().empty());
     type("G7", SDLK_TAB);
@@ -615,7 +579,7 @@ TEST_CASE("MIDI editor: dragging the top border resizes the panel; double-click 
     CHECK(f.editor->height() == near(panel->bounds().h));
 
     // Double-click: the default again.
-    f.pointer(ui::PointerEvent::Type::Down, f.grip(), 2);
+    f.pointer(ui::PointerEvent::Type::Down, f.grip(), {.clicks = 2});
     f.pointer(ui::PointerEvent::Type::Up, f.grip());
     CHECK(panel->bounds().h == near(gui::MidiEditor::kDefaultHeight));
     CHECK(f.editor->roll()->bounds().h > 100);
@@ -1067,17 +1031,7 @@ TEST_CASE("MIDI editor: the grid's menu copies, pastes there, cuts and duplicate
     f.frame();
     auto& s = f.editor->state();
     REQUIRE(s.notes.size() == 4);  // C4 E4 G4 C5, a beat each
-    auto rightClick = [&](ui::Point p) {
-        ui::PointerEvent e;
-        e.type = ui::PointerEvent::Type::Down;
-        e.pos = p;
-        e.button = 3;
-        f.root->pointer(e);
-        e.type = ui::PointerEvent::Type::Up;
-        f.root->pointer(e);
-        f.frame();
-    };
-    auto pick = [&](int row) {  // Delete, Copy, Cut, Paste, Duplicate
+    auto pick = [&](int row) {     // Delete, Copy, Cut, Paste, Duplicate
         auto* menu = dynamic_cast<ui::List*>(f.root->find("midi.menu"));
         REQUIRE(menu);
         auto activate = menu->onActivate;  // closes (destroys) the menu
@@ -1085,23 +1039,23 @@ TEST_CASE("MIDI editor: the grid's menu copies, pastes there, cuts and duplicate
         f.frame();
     };
     s.selected = {0, 1};
-    rightClick(f.at(0.5, 60));  // on a selected note: the selection stays
+    f.rightClick(f.at(0.5, 60));  // on a selected note: the selection stays
     CHECK(s.selected == std::set<std::size_t>{0, 1});
-    pick(1);                    // Copy
-    rightClick(f.at(4.1, 72));  // empty grid, at beat 4: the copy lands there
-    pick(3);                    // Paste
+    pick(1);                      // Copy
+    f.rightClick(f.at(4.1, 72));  // empty grid, at beat 4: the copy lands there
+    pick(3);                      // Paste
     REQUIRE(s.notes.size() == 6);
     REQUIRE(s.selected.size() == 2);  // the pasted notes
     std::vector<double> starts;
     for (std::size_t i : s.selected) starts.push_back(s.notes[i].start);
     CHECK(starts == std::vector<double>{4, 5});
-    rightClick(f.at(4.5, 60));
+    f.rightClick(f.at(4.5, 60));
     pick(4);  // Duplicate: right after themselves
     CHECK(s.notes.size() == 8);
-    rightClick(f.at(6.5, 60));  // on the duplicated (selected) pair
-    pick(2);                    // Cut
+    f.rightClick(f.at(6.5, 60));  // on the duplicated (selected) pair
+    pick(2);                      // Cut
     CHECK(s.notes.size() == 6);
-    rightClick(f.at(0.5, 60));
+    f.rightClick(f.at(0.5, 60));
     pick(3);  // Paste the cut pair back, at beat 0
     CHECK(s.notes.size() == 8);
 }
@@ -1142,7 +1096,7 @@ TEST_CASE("MIDI editor: open, draw, select, move, resize, transpose, delete, vel
     s.grid = 0.5;
     s.lastLength = 0.5;
     const auto v0 = f.app->head().version;
-    f.pointer(ui::PointerEvent::Type::Down, f.at(2.6, 65), 2);
+    f.pointer(ui::PointerEvent::Type::Down, f.at(2.6, 65), {.clicks = 2});
     f.pointer(ui::PointerEvent::Type::Up, f.at(2.6, 65));
     auto n = f.notes();
     REQUIRE(n.size() == 5);
@@ -1403,7 +1357,7 @@ namespace {
 
 // The routing matrix in a floating panel of its own. The panel's title is
 // the matrix's to set.
-struct Routing {
+struct Routing : gui::test::UiDriver {
     gui::FloatingPanel panel;
     gui::RoutingMatrix matrix;
     explicit Routing(Fixture& f, int width = 860)
@@ -1439,11 +1393,7 @@ struct Routing {
         FAIL("no source named " << name);
         return {};
     }
-    // A press and release of `button` at `at`.
-    void click(ui::Point at, int button = 1, int clicks = 1) {
-        root().pointer({ui::PointerEvent::Type::Down, at, button, clicks});
-        root().pointer({ui::PointerEvent::Type::Up, at, button, clicks});
-    }
+    ui::Root& handRoot() override { return root(); }
     // A right-click on column `col`'s header, through the grid's own pointer path.
     bool headerMenu(std::size_t col) {
         const ui::Rect b = matrix.grid()->bounds();
@@ -1454,15 +1404,6 @@ struct Routing {
         const bool heard = matrix.grid()->onPointer(click);
         root().frame(false);
         return heard;
-    }
-    // Clicks row `index` of the open menu `menu`.
-    void menuRow(const char* menu, int index) {
-        const ui::Node* m = root().find(menu);
-        REQUIRE_MESSAGE(m, menu);
-        const ui::Point at = ui::menuRowCentre(*m, static_cast<std::size_t>(index));
-        root().pointer({ui::PointerEvent::Type::Move, at});
-        click(at);
-        root().frame(false);
     }
 };
 
@@ -1744,7 +1685,7 @@ TEST_CASE(
     routing.click(at);
     CHECK(f.steps() == before);
     CHECK(matrix.selectedCells() == 1);
-    routing.click(at, 1, 2);
+    routing.click(at, {.clicks = 2});
     CHECK(f.steps() == before + 1);
     CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).size() == 1);
     // Add, over a cell and Ctrl+click another: the one without a send gets one.
@@ -1830,7 +1771,7 @@ TEST_CASE(
     // A right-click on the level: its menu, then the dialog; OK binds both.
     const ui::Rect level = matrix.volumeControl()->bounds();
     const ui::Point at{level.x + level.w / 2, level.y + level.h / 2};
-    routing.click(at, 3);
+    routing.rightClick(at);
     routing.root().frame(false);
     ui::Node* menu = routing.root().find("strip.learn.menu");
     REQUIRE(menu);
@@ -2004,7 +1945,7 @@ TEST_CASE("mixer: grouped strips, a fader drag is one undo step, toggles, pan, C
     CHECK(track(keys)->volumeDb == doctest::Approx(dragged));  // only the second drag undone
     mixer.sync(f.now);
     // Double-click: unity, its own step.
-    f.pointer(ui::PointerEvent::Type::Down, cap2, 2);
+    f.pointer(ui::PointerEvent::Type::Down, cap2, {.clicks = 2});
     f.pointer(ui::PointerEvent::Type::Up, cap2);
     CHECK(track(keys)->volumeDb == 0.0);
     // Toggles.
@@ -2104,7 +2045,7 @@ ui::Point eventCell(Fixture& f, std::size_t row, gui::MidiEventList::Column colu
 void editEventCell(Fixture& f, std::size_t row, gui::MidiEventList::Column column,
                    const std::string& text, bool commit = true) {
     const auto p = eventCell(f, row, column);
-    f.click(p, 2);
+    f.click(p, {.clicks = 2});
     REQUIRE(f.root->focused() == f.root->find("midi.list.edit"));
     f.root->text(text);  // the inline field selects its old value
     f.root->key(commit ? SDLK_RETURN : SDLK_ESCAPE);
@@ -2207,7 +2148,7 @@ TEST_CASE("MIDI event list: multi-row Delete and quarter-note addition") {
     auto p = eventCell(f, 0, Col::Position);
     f.click(p);
     p = eventCell(f, 2, Col::Position);  // channel 2 CC
-    f.click(p, 1, ui::kCtrl);
+    f.click(p, {.mods = ui::kCtrl});
     f.root->key(SDLK_DELETE);
     f.frame();
     CHECK(f.notes().size() == 3);
@@ -2300,7 +2241,7 @@ TEST_CASE("MIDI event list: stale inline edits and closing cannot target hidden 
     if (!f.ok) return;
     showEventList(f);
     const auto p = eventCell(f, 0, gui::MidiEventList::Column::Value);
-    f.click(p, 2);
+    f.click(p, {.clicks = 2});
     f.root->text("120");
     const auto initial = f.steps();
     f.exec("midi.edit",
@@ -2368,7 +2309,7 @@ TEST_CASE("MIDI editor: another edit leaves the selected notes while the notes a
     f.frame();
     CHECK(selected == std::set<std::size_t>{1, 2});
     // A cell being typed in stays open too, and still writes its note.
-    f.click(eventCell(f, 0, gui::MidiEventList::Column::Value), 2);
+    f.click(eventCell(f, 0, gui::MidiEventList::Column::Value), {.clicks = 2});
     f.root->text("120");
     mix(R"("volume_db":-6)");
     CHECK(f.root->find("midi.list.edit")->visible);
@@ -2459,11 +2400,11 @@ TEST_CASE("audit3: empty event-list double-click never edits the old selection")
     const auto count = f.editor->eventList()->list()->count();
     const auto y = b.y + static_cast<float>(count) * 24 + 10;
     REQUIRE(y < b.bottom());
-    f.pointer(ui::PointerEvent::Type::Down, {b.x + 30, y}, 2);
+    f.pointer(ui::PointerEvent::Type::Down, {b.x + 30, y}, {.clicks = 2});
     CHECK_FALSE(f.root->find("midi.list.edit")->visible);
     CHECK(f.root->focused() != f.root->find("midi.list.edit"));
     f.pointer(ui::PointerEvent::Type::Up, {b.x + 30, y});
-    f.pointer(ui::PointerEvent::Type::Down, {b.x + 30, b.y + 26 + 8}, 2);
+    f.pointer(ui::PointerEvent::Type::Down, {b.x + 30, b.y + 26 + 8}, {.clicks = 2});
     CHECK(f.root->find("midi.list.edit")->visible);
     CHECK(f.root->find("midi.list.edit")->valueText() == f.editor->eventList()->rowText(1)[0]);
 }
@@ -3607,7 +3548,7 @@ TEST_CASE("MIDI editor: a clip's take envelopes and take FX parameters get lanes
     CHECK(points()[1].pos == doctest::Approx(8));
     f.snapshot("midi-editor-clip-lanes.png");
     // Alt+click on a point removes it (a right-click opens the lane's menu).
-    f.click({xAt(8), yAt(0.5)}, 1, ui::kAlt);
+    f.click({xAt(8), yAt(0.5)}, {.mods = ui::kAlt});
     f.frame();
     CHECK(points().size() == 1);
     // A press in the lane deselects the notes, on the screen too.
@@ -3857,10 +3798,11 @@ TEST_CASE("MIDI editor: a looped clip's chords and keys drag inside its loop") {
         return out;
     };
     auto drag = [&](double from, double to, float y, unsigned mods = 0) {
-        f.pointer(ui::PointerEvent::Type::Down, {x(from + 0.1), y}, 1, mods);
-        f.pointer(ui::PointerEvent::Type::Move, {x(from + 0.1 + (to - from) / 2), y}, 1, mods);
-        f.pointer(ui::PointerEvent::Type::Move, {x(to + 0.1), y}, 1, mods);
-        f.pointer(ui::PointerEvent::Type::Up, {x(to + 0.1), y}, 1, mods);
+        f.pointer(ui::PointerEvent::Type::Down, {x(from + 0.1), y}, {.mods = mods});
+        f.pointer(ui::PointerEvent::Type::Move, {x(from + 0.1 + (to - from) / 2), y},
+                  {.mods = mods});
+        f.pointer(ui::PointerEvent::Type::Move, {x(to + 0.1), y}, {.mods = mods});
+        f.pointer(ui::PointerEvent::Type::Up, {x(to + 0.1), y}, {.mods = mods});
         f.frame();
     };
     // The Eb major key, shown at content beat 3 (clip beat 1), to content
@@ -4405,7 +4347,7 @@ TEST_CASE("MIDI editor: a clip-time lane selects points, moves them together, sh
     };
     const auto points = [&] { return f.app->head().envelopes.find(env)->points; };
     auto click = [&](ui::Point p, unsigned mods = 0) {
-        f.click(p, 1, mods);
+        f.click(p, {.mods = mods});
         f.frame();
     };
     // A click selects a point; Ctrl+click adds another; neither edits.
@@ -4417,10 +4359,10 @@ TEST_CASE("MIDI editor: a clip-time lane selects points, moves them together, sh
     CHECK(f.steps() == s0);
     // Dragging one moves both by the same time (Shift: off the grid) and the
     // same share of the lane: one step.
-    f.pointer(ui::PointerEvent::Type::Down, at(0.5, -6), 1, ui::kShift);
-    f.pointer(ui::PointerEvent::Type::Move, at(0.6, -6), 1, ui::kShift);
-    f.pointer(ui::PointerEvent::Type::Move, at(0.75, -6), 1, ui::kShift);
-    f.pointer(ui::PointerEvent::Type::Up, at(0.75, -6), 1, ui::kShift);
+    f.pointer(ui::PointerEvent::Type::Down, at(0.5, -6), {.mods = ui::kShift});
+    f.pointer(ui::PointerEvent::Type::Move, at(0.6, -6), {.mods = ui::kShift});
+    f.pointer(ui::PointerEvent::Type::Move, at(0.75, -6), {.mods = ui::kShift});
+    f.pointer(ui::PointerEvent::Type::Up, at(0.75, -6), {.mods = ui::kShift});
     f.frame();
     REQUIRE(points().size() == 4);
     CHECK(points()[1].pos == doctest::Approx(0.75).epsilon(0.01));
@@ -4434,16 +4376,16 @@ TEST_CASE("MIDI editor: a clip-time lane selects points, moves them together, sh
     // click with a pixel of travel nor a sideways drag changes the value.
     const auto before = points();
     const ui::Point beside{at(1.25, -6).x + 2, at(1.25, -6).y - 4};
-    f.pointer(ui::PointerEvent::Type::Down, beside, 1, 0);
-    f.pointer(ui::PointerEvent::Type::Move, {beside.x + 1, beside.y}, 1, 0);
-    f.pointer(ui::PointerEvent::Type::Up, {beside.x + 1, beside.y}, 1, 0);
+    f.pointer(ui::PointerEvent::Type::Down, beside);
+    f.pointer(ui::PointerEvent::Type::Move, {beside.x + 1, beside.y});
+    f.pointer(ui::PointerEvent::Type::Up, {beside.x + 1, beside.y});
     f.frame();
     CHECK(points() == before);
     CHECK(f.steps() == s0 + 1);
     // One point alone stops at the point beside it.
-    f.pointer(ui::PointerEvent::Type::Down, beside, 1, ui::kShift);
-    f.pointer(ui::PointerEvent::Type::Move, {at(1.7, -6).x, beside.y}, 1, ui::kShift);
-    f.pointer(ui::PointerEvent::Type::Up, {at(1.7, -6).x, beside.y}, 1, ui::kShift);
+    f.pointer(ui::PointerEvent::Type::Down, beside, {.mods = ui::kShift});
+    f.pointer(ui::PointerEvent::Type::Move, {at(1.7, -6).x, beside.y}, {.mods = ui::kShift});
+    f.pointer(ui::PointerEvent::Type::Up, {at(1.7, -6).x, beside.y}, {.mods = ui::kShift});
     f.frame();
     REQUIRE(points().size() == 4);
     CHECK(points()[2].pos == doctest::Approx(1.5));
@@ -4550,9 +4492,9 @@ TEST_CASE("MIDI editor: a clip-time lane takes a marquee, and copies, cuts and p
     CHECK(s.envSel.size() == 2);
     CHECK(s.envSelLane == volume);
     // A Ctrl-drag from empty space adds the one at 1.5 s, and adds no point.
-    f.pointer(ui::PointerEvent::Type::Down, {x(1.3), top}, 1, ui::kCtrl);
-    f.pointer(ui::PointerEvent::Type::Move, {x(1.7), bottom}, 1, ui::kCtrl);
-    f.pointer(ui::PointerEvent::Type::Up, {x(1.7), bottom}, 1, ui::kCtrl);
+    f.pointer(ui::PointerEvent::Type::Down, {x(1.3), top}, {.mods = ui::kCtrl});
+    f.pointer(ui::PointerEvent::Type::Move, {x(1.7), bottom}, {.mods = ui::kCtrl});
+    f.pointer(ui::PointerEvent::Type::Up, {x(1.7), bottom}, {.mods = ui::kCtrl});
     f.frame();
     CHECK(s.envSel.size() == 3);
     CHECK(points(volume).size() == 4);
@@ -4681,7 +4623,7 @@ TEST_CASE("MIDI editor: a clip's key and chords are edited in its roll") {
     CHECK(f.editor->keyText() == "D dorian");
     // A double-click on the strip of a clip with no chords starts its first,
     // at the grid beat there.
-    f.click(stripAt(4.02), 2);
+    f.click(stripAt(4.02), {.clicks = 2});
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText().empty());
     type("Gm7");
@@ -4692,7 +4634,7 @@ TEST_CASE("MIDI editor: a clip's key and chords are edited in its roll") {
     // The chord row is there now: a double-click on the chord holds it.
     f.frame();
     const float row = strip->bounds().y + 24 + 9;
-    f.click({f.at(4.1, 60).x, row}, 2);
+    f.click({f.at(4.1, 60).x, row}, {.clicks = 2});
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText() == "Gm7");
     type("C7");
@@ -4767,10 +4709,11 @@ TEST_CASE("MIDI editor: a clip's chords and keys drag to another beat in its str
         return out;
     };
     auto drag = [&](double from, double to, float y, unsigned mods = 0) {
-        f.pointer(ui::PointerEvent::Type::Down, {x(from + 0.1), y}, 1, mods);
-        f.pointer(ui::PointerEvent::Type::Move, {x(from + 0.1 + (to - from) / 2), y}, 1, mods);
-        f.pointer(ui::PointerEvent::Type::Move, {x(to + 0.1), y}, 1, mods);
-        f.pointer(ui::PointerEvent::Type::Up, {x(to + 0.1), y}, 1, mods);
+        f.pointer(ui::PointerEvent::Type::Down, {x(from + 0.1), y}, {.mods = mods});
+        f.pointer(ui::PointerEvent::Type::Move, {x(from + 0.1 + (to - from) / 2), y},
+                  {.mods = mods});
+        f.pointer(ui::PointerEvent::Type::Move, {x(to + 0.1), y}, {.mods = mods});
+        f.pointer(ui::PointerEvent::Type::Up, {x(to + 0.1), y}, {.mods = mods});
         f.frame();
     };
     // G7 from beat 2 to beat 5, on the grid: one step.
@@ -4801,7 +4744,7 @@ TEST_CASE("MIDI editor: a clip's chords and keys drag to another beat in its str
     // A click without a move changes nothing, and a double-click still edits.
     drag(5, 5, chordRow);
     CHECK(f.steps() == v);
-    f.click({x(5.1), chordRow}, 2);
+    f.click({x(5.1), chordRow}, {.clicks = 2});
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText() == "G7");
 }
@@ -5256,7 +5199,7 @@ TEST_CASE("MIDI editor: a looped item's roll wraps start_offset: a split loop an
     }
     CHECK(f.notes().asArray()[0]["start"].asDouble() == doctest::Approx(-4));
     // A double-click at beat 0.5 writes D5 where it plays: source beat 0.5.
-    f.click(f.at(0.5, 74), 2);
+    f.click(f.at(0.5, 74), {.clicks = 2});
     auto engineStart = [&](int pitch) -> std::optional<double> {
         const json::Value notes = f.notes();
         for (const json::Value& n : notes.asArray())
@@ -5480,7 +5423,7 @@ TEST_CASE("a following take's roll: the pencil writes what sounds as the row, or
     std::vector<std::string> errors;
     f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
     // D5 sounds from B4 (C major's seventh degree onto E minor's).
-    f.click(f.at(0.6, 74), 2);
+    f.click(f.at(0.6, 74), {.clicks = 2});
     bool written = false;
     const json::Value notes = f.notes();
     for (const json::Value& n : notes.asArray())
@@ -5491,7 +5434,7 @@ TEST_CASE("a following take's roll: the pencil writes what sounds as the row, or
     // No written pitch sounds as G#4 here (C major's E and F go to G and A):
     // nothing is written, and the status line says so.
     const auto before = f.notes().asArray().size();
-    f.click(f.at(2.6, 68), 2);
+    f.click(f.at(2.6, 68), {.clicks = 2});
     CHECK(f.notes().asArray().size() == before);
     REQUIRE(errors.size() == 1);
     CHECK(errors[0] == "MIDI: nothing written sounds as G#4 here: draw it in Written");
@@ -5499,7 +5442,7 @@ TEST_CASE("a following take's roll: the pencil writes what sounds as the row, or
     // a key follow ignores the chord, so still nothing sounds as it.
     f.exec("chord.set", R"({"at":4,"symbol":"Ab"})");
     f.frame();
-    f.click(f.at(2.6, 68), 2);
+    f.click(f.at(2.6, 68), {.clicks = 2});
     CHECK(f.notes().asArray().size() == before);
     REQUIRE(errors.size() == 2);
     CHECK(errors[1] == "MIDI: nothing written sounds as Ab4 here: draw it in Written");
@@ -5808,7 +5751,7 @@ TEST_CASE("a following take's strip: its own row takes edits, each one take.set 
     CHECK(f.editor->otherChordLabels() == std::vector<std::string>{"C", "F"});
     // A double-click on the take's row: the chord field, holding the take's
     // chord there; Enter writes it in its place.
-    f.click({x(4.02), takeRow}, 2);
+    f.click({x(4.02), takeRow}, {.clicks = 2});
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText() == "C");
     f.root->frame(false);
@@ -5986,7 +5929,7 @@ TEST_CASE("MIDI turns: select either member of a unison, drag and undo") {
     const auto pt = f.mark(0);
     f.pointer(TurnFixture::Type::Down, pt);
     f.pointer(TurnFixture::Type::Move, {pt.x, pt.y - 2.4f});
-    f.pointer(TurnFixture::Type::Move, {pt.x, pt.y - 7.2f}, 1, ui::kShift);
+    f.pointer(TurnFixture::Type::Move, {pt.x, pt.y - 7.2f}, {.mods = ui::kShift});
     CHECK(f.steps() == before);
     CHECK(f.amount(0) == -2);
     f.pointer(TurnFixture::Type::Up, {pt.x, pt.y - 7.2f});
@@ -6027,7 +5970,7 @@ TEST_CASE("MIDI turns: setting a precise amount and clearing one knob on the sel
     CHECK(f.amount(3) == 7);
     f.snapshot("turn-typed.png");
     f.click(f.mark(2));
-    f.click(f.mark(2), 2);
+    f.click(f.mark(2), {.clicks = 2});
     CHECK(f.amount(2, "tone") == 0);
     CHECK(f.amount(3, "tone") == 0);
     CHECK(f.amount(3) == 7);
@@ -6184,7 +6127,7 @@ TEST_CASE("MIDI turns: crossing a neighbour leaves the same strike under the poi
     // Window-system click counts can include the point next door.
     auto before = f.steps();
     f.click(first);
-    f.click(second, 2);
+    f.click(second, {.clicks = 2});
     CHECK(f.steps() == before);
     REQUIRE(f.amount(1) == 2);
     const ui::Point raised{first.x, first.y - 13};
@@ -6195,7 +6138,7 @@ TEST_CASE("MIDI turns: crossing a neighbour leaves the same strike under the poi
     CHECK(f.root->find("midi.turn")->hintAt(raised).name.find("A3 · 1") != std::string::npos);
     const auto level = f.amount(1);
     CHECK(level > 3);
-    f.pointer(TurnFixture::Type::Down, raised, 2);
+    f.pointer(TurnFixture::Type::Down, raised, {.clicks = 2});
     f.pointer(TurnFixture::Type::Move, {raised.x, raised.y - 2});
     f.pointer(TurnFixture::Type::Up, {raised.x, raised.y - 2});
     CHECK(f.amount(0) == 2);
@@ -6211,7 +6154,7 @@ TEST_CASE("MIDI turns: crossing a neighbour leaves the same strike under the poi
     before = f.steps();
     // A clean double-click on a zero point is a no-op.
     f.click(f.mark(2));
-    f.click(f.mark(2), 2);
+    f.click(f.mark(2), {.clicks = 2});
     CHECK(f.steps() == before);
 }
 
@@ -7096,10 +7039,10 @@ TEST_CASE("finger pressure: retrace a stroke, then erase the middle only, even w
     }
     CHECK(anchor);
     CHECK(before.asArray().back().find("value")->asInt() == 110);
-    f.drag(f.touch(1.8, 0), f.touch(1.4, 120), ui::kAlt);
+    f.drag(f.touch(1.8, 0), f.touch(1.4, 120), {.mods = ui::kAlt});
     CHECK(f.steps() == n + 2);
     CHECK(f.pressure() == kept);
-    f.drag(f.touch(1.8, 0), f.touch(1.4, 120), ui::kAlt);
+    f.drag(f.touch(1.8, 0), f.touch(1.4, 120), {.mods = ui::kAlt});
     CHECK(f.steps() == n + 2);
     f.root->pointer({T::Down, f.touch(1, 12), 3});
     f.root->pointer({T::Up, f.touch(2, 20), 3});
@@ -7521,7 +7464,7 @@ TEST_CASE("hear selection: ruler uses the drawn beats for a slipped loop and a l
     f.frame();
     const auto n = s.notes.at(2).start;
     const auto v = f.app->head().version;
-    f.drag(listenAt(f, n + .05), listenAt(f, n + .20), ui::kAlt);
+    f.drag(listenAt(f, n + .05), listenAt(f, n + .20), {.mods = ui::kAlt});
     f.settleTrial();
     CHECK(f.app->audition().status().seconds == doctest::Approx(.075).epsilon(.001));
     REQUIRE(f.press("midi.bars.hear"));

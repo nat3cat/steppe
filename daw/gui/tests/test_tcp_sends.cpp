@@ -6,6 +6,7 @@
 #include "gui_fixture.h"
 #include "image_checks.h"
 #include "test_support.h"
+#include "ui_driver.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -27,7 +28,7 @@ namespace {
 const cmd::Origin kSendUi{cmd::Origin::Type::Ui, "gui", {}};
 using Pointer = ui::PointerEvent::Type;
 
-struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
+struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {
     std::filesystem::path dir;
     views::Selection selection;
     gui::MeterFeed meters;
@@ -97,7 +98,6 @@ struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         REQUIRE(node);
         return *node;
     }
-    static ui::Point centre(const ui::Rect& r) { return {r.x + r.w / 2, r.y + r.h / 2}; }
     ui::Point target(model::Id track, bool lanes = false) {
         const auto row = view().trackLayout().indexOf(track);
         REQUIRE(row);
@@ -105,14 +105,9 @@ struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     }
     std::size_t history() { return exec("history.list").find("versions")->size(); }
     json::Value routes() { return *exec("route.list").find("routes"); }
-    void pointer(Pointer type, ui::Point p) {
-        ui::PointerEvent e;
-        e.type = type;
-        e.button = 1;
-        e.pos = p;
-        root->pointer(e);
-    }
-    void drag(model::Id from, ui::Point to) {
+    ui::Root& handRoot() override { return *root; }
+    void afterAction() override { sync(); }
+    void dragSend(model::Id from, ui::Point to) {
         const auto before = history();
         const auto count = routes().size();
         pointer(Pointer::Down, centre(out(from).bounds()));
@@ -138,7 +133,7 @@ TEST_CASE("TCP sends: output drag creates one default send and one undo step, ne
     CHECK(f.out(f.a).visible);
     CHECK(f.out(f.a).bounds().w == 49);
     CHECK(f.out(f.a).bounds().right() <= f.view().tcp().bounds().right());
-    f.drag(f.a, f.target(f.b));
+    f.dragSend(f.a, f.target(f.b));
     const auto routes = f.routes();
     REQUIRE(routes.size() == 1);
     CHECK(routes.asArray()[0].find("from")->asString() == f.a.str());
@@ -147,8 +142,8 @@ TEST_CASE("TCP sends: output drag creates one default send and one undo step, ne
     CHECK(routes.asArray()[0].find("volume_db")->asDouble() == 0);
     CHECK(f.history() == before + 1);
     // A second drag onto a track it already sends to adds nothing.
-    f.drag(f.a, f.target(f.b));
-    f.drag(f.a, f.target(f.b, true));
+    f.dragSend(f.a, f.target(f.b));
+    f.dragSend(f.a, f.target(f.b, true));
     CHECK(f.routes().size() == 1);
     CHECK(f.history() == before + 1);
     CHECK(f.errors.empty());
@@ -160,7 +155,7 @@ TEST_CASE("TCP sends: output drag creates one default send and one undo step, ne
 TEST_CASE("TCP sends: arrange lanes and automation lanes accept output drops") {
     SendsFixture f;
     auto before = f.history();
-    f.drag(f.a, f.target(f.b, true));
+    f.dragSend(f.a, f.target(f.b, true));
     REQUIRE(f.routes().size() == 1);
     CHECK(f.routes().asArray()[0].find("to")->asString() == f.b.str());
     CHECK(f.history() == before + 1);
@@ -174,7 +169,7 @@ TEST_CASE("TCP sends: arrange lanes and automation lanes accept output drops") {
     const auto row = f.view().trackLayout().indexOfEnv(*env);
     REQUIRE(row);
     before = f.history();
-    f.drag(f.a, SendsFixture::centre(f.view().rowRect(*row)));
+    f.dragSend(f.a, SendsFixture::centre(f.view().rowRect(*row)));
     REQUIRE(f.routes().size() == 1);
     CHECK(f.routes().asArray()[0].find("to")->asString() == f.b.str());
     CHECK(f.history() == before + 1);
@@ -184,12 +179,12 @@ TEST_CASE("TCP sends: arrange lanes and automation lanes accept output drops") {
 TEST_CASE("TCP sends: own strip, empty space and outside targets do nothing") {
     SendsFixture f;
     const auto before = f.history();
-    f.drag(f.a, f.target(f.a));
-    f.drag(f.a, f.target(f.a, true));
+    f.dragSend(f.a, f.target(f.a));
+    f.dragSend(f.a, f.target(f.a, true));
     const auto tcp = f.view().tcp().bounds();
-    f.drag(f.a, {tcp.x + 10, tcp.bottom() - 5});
-    f.drag(f.a, {1200, f.target(f.b).y});
-    f.drag(f.a, {tcp.x + 10, f.view().ruler().bounds().y + 10});
+    f.dragSend(f.a, {tcp.x + 10, tcp.bottom() - 5});
+    f.dragSend(f.a, {1200, f.target(f.b).y});
+    f.dragSend(f.a, {tcp.x + 10, f.view().ruler().bounds().y + 10});
     CHECK(f.routes().size() == 0);
     CHECK(f.history() == before);
     CHECK(f.opened.empty());
@@ -200,7 +195,7 @@ TEST_CASE("TCP sends: cycles and strip-type rules are reported without edits") {
     SendsFixture f(true);
     f.send(f.b, f.a);
     const auto before = f.history();
-    f.drag(f.a, f.target(f.b));
+    f.dragSend(f.a, f.target(f.b));
     CHECK(f.routes().size() == 1);
     CHECK(f.history() == before);
     REQUIRE(f.errors.size() == 1);
@@ -208,7 +203,7 @@ TEST_CASE("TCP sends: cycles and strip-type rules are reported without edits") {
     const auto channel = f.add("channel", "C");
     f.sync();
     const auto n = f.history();
-    f.drag(f.a, f.target(channel));
+    f.dragSend(f.a, f.target(channel));
     CHECK(f.routes().size() == 1);
     CHECK(f.history() == n);
     REQUIRE(f.errors.size() == 2);
@@ -221,7 +216,7 @@ TEST_CASE("TCP sends: a send into a child is refused by the parent path") {
     f.exec("track.move", std::move(args));
     f.sync();
     const auto before = f.history();
-    f.drag(f.a, f.target(f.b, true));
+    f.dragSend(f.a, f.target(f.b, true));
     CHECK(f.routes().size() == 0);
     CHECK(f.history() == before);
     REQUIRE(f.errors.size() == 1);
@@ -257,7 +252,7 @@ TEST_CASE("TCP sends: Escape cancels the overlay gesture and later drags still w
     f.sync();
     CHECK(f.routes().size() == 0);
     CHECK(f.history() == before);
-    f.drag(f.a, f.target(f.b));
+    f.dragSend(f.a, f.target(f.b));
     CHECK(f.routes().size() == 1);
     CHECK(f.errors.empty());
 }

@@ -7,6 +7,7 @@
 #include "gui_fixture.h"
 #include "supple/ui/popup.h"
 #include "test_support.h"
+#include "ui_driver.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -26,7 +27,7 @@ namespace {
 const cmd::Origin kRulerUi{cmd::Origin::Type::Ui, "gui", {}};
 using Pointer = ui::PointerEvent::Type;
 
-struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
+struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {
     std::filesystem::path dir;
     views::Selection selection;
     std::unique_ptr<gui::AppActions> actions;
@@ -110,27 +111,16 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     ui::Point at(double beat, float rowY = 10) {
         return {view->xAt(app->head().timeMap->secondsAt(beat)), view->ruler().bounds().y + rowY};
     }
-    void pointer(Pointer type, ui::Point p, unsigned mods = 0, int clicks = 1) {
-        ui::PointerEvent e;
-        e.type = type;
-        e.pos = p;
-        e.button = 1;
-        e.mods = mods;
-        e.clicks = clicks;
-        root->pointer(e);
-    }
-    void click(ui::Point p, unsigned mods = 0, int clicks = 1) {
-        pointer(Pointer::Down, p, mods, clicks);
-        pointer(Pointer::Up, p, mods, clicks);
-        sync();
-    }
-    void drag(ui::Point from, ui::Point to, unsigned mods = 0) {
-        pointer(Pointer::Down, from, mods);
+    ui::Root& handRoot() override { return *root; }
+    void afterAction() override { sync(); }
+    // A drag that edits when it is let go, not before.
+    void drag(ui::Point from, ui::Point to, gui::test::Press with = {}) {
+        pointer(Pointer::Down, from, with);
         const auto before = history();
-        pointer(Pointer::Move, to, mods);
+        pointer(Pointer::Move, to, with);
         root->frame(false);  // paint the ghost without a model edit
         CHECK(history() == before);
-        pointer(Pointer::Up, to, mods);
+        pointer(Pointer::Up, to, with);
         sync();
         CHECK(errors.empty());
     }
@@ -146,16 +136,6 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
             json::Value::object({{"start_beat", start}, {"end_beat", end}, {"enabled", enabled}});
         exec("transport.loop", std::move(args));
     }
-    void rightClick(ui::Point p) {
-        ui::PointerEvent e;
-        e.type = Pointer::Down;
-        e.pos = p;
-        e.button = 3;
-        root->pointer(e);
-        e.type = Pointer::Up;
-        root->pointer(e);
-        root->frame(false);
-    }
     std::vector<std::string> menuRows() {
         std::vector<std::string> rows;
         ui::Node* menu = root->find("ruler.menu");
@@ -163,22 +143,8 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         for (const ui::MenuItem& m : ui::menuItems(*menu)) rows.push_back(m.label);
         return rows;
     }
-    void pickRow(int row) {
-        ui::Node* menu = root->find("ruler.menu");
-        REQUIRE(menu);
-        const ui::Point p = ui::menuRowCentre(*menu, static_cast<std::size_t>(row));
-        pointer(Pointer::Move, p);
-        pointer(Pointer::Down, p);
-        pointer(Pointer::Up, p);
-        sync();
-    }
-    void pickRow(const std::string& label) {
-        INFO("pick " << label);
-        const auto rows = menuRows();
-        const auto found = std::find(rows.begin(), rows.end(), label);
-        REQUIRE(found != rows.end());
-        pickRow(static_cast<int>(found - rows.begin()));
-    }
+    void pickRow(int row) { menuRow("ruler.menu", row); }
+    void pickRow(const std::string& label) { menuRow("ruler.menu", label); }
     std::map<double, std::string> chords() {
         std::map<double, std::string> out;
         for (const auto& e : app->head().context)
@@ -228,7 +194,7 @@ TEST_CASE("ruler: loop selection, seek, edges, body and cancellation are transpo
         f.root->capture(nullptr);
         CHECK(f.app->transport().loop().end == doctest::Approx(4.5));
     }
-    f.drag(f.at(9), f.at(11.13), ui::kShift);
+    f.drag(f.at(9), f.at(11.13), {.mods = ui::kShift});
     CHECK(f.app->transport().loop().end == doctest::Approx(5.565));
     f.click(f.at(12.13));
     auto t =
@@ -329,18 +295,18 @@ TEST_CASE("ruler: marker key, snapped and free drags, rename, cancel and removal
     f.drag(f.at(4, f.markerY()), f.at(6.12, f.markerY()));
     CHECK(f.app->head().markers.find(id)->pos == doctest::Approx(6));
     CHECK(f.history() == ++n);
-    f.drag(f.at(6, f.markerY()), f.at(7.13, f.markerY()), ui::kShift);
+    f.drag(f.at(6, f.markerY()), f.at(7.13, f.markerY()), {.mods = ui::kShift});
     CHECK(f.app->head().markers.find(id)->pos == doctest::Approx(7.13));
     CHECK(f.history() == ++n);
-    f.click(f.at(7.13, f.markerY()), 0, 2);
+    f.click(f.at(7.13, f.markerY()), {.clicks = 2});
     f.submit("Chorus");
     CHECK(f.app->head().markers.find(id)->name == "Chorus");
     CHECK(f.history() == ++n);
-    f.click(f.at(7.13, f.markerY()), 0, 2);
+    f.click(f.at(7.13, f.markerY()), {.clicks = 2});
     f.root->text("Discarded");
     f.root->key(SDLK_ESCAPE);
     CHECK(f.history() == n);
-    f.click(f.at(7.13, f.markerY()), ui::kAlt);
+    f.click(f.at(7.13, f.markerY()), {.mods = ui::kAlt});
     CHECK(f.app->head().markers.empty());
     CHECK(f.history() == ++n);
     CHECK(f.errors.empty());
@@ -364,14 +330,14 @@ TEST_CASE("ruler: region key, body move, both edges, rename and removal") {
     f.drag(f.at(6, f.regionY()), f.at(5, f.regionY()));
     CHECK(f.app->head().regions.find(id)->start == 5);
     CHECK(f.history() == ++n);
-    f.drag(f.at(10, f.regionY()), f.at(11.13, f.regionY()), ui::kShift);
+    f.drag(f.at(10, f.regionY()), f.at(11.13, f.regionY()), {.mods = ui::kShift});
     CHECK(f.app->head().regions.find(id)->end == doctest::Approx(11.13));
     CHECK(f.history() == ++n);
-    f.click(f.at(8, f.regionY()), 0, 2);
+    f.click(f.at(8, f.regionY()), {.clicks = 2});
     f.submit("Verse");
     CHECK(f.app->head().regions.find(id)->name == "Verse");
     CHECK(f.history() == ++n);
-    f.click(f.at(8, f.regionY()), ui::kAlt);
+    f.click(f.at(8, f.regionY()), {.mods = ui::kAlt});
     CHECK(f.app->head().regions.empty());
     CHECK(f.history() == ++n);
     CHECK(f.errors.empty());
@@ -437,7 +403,7 @@ TEST_CASE("ruler: tempo insertion and BPM field preserve other points and ramps"
     CHECK(f.app->head().timeMap->tempo()[1].beat == 6);
     CHECK(f.app->head().timeMap->tempo()[1].bpm == doctest::Approx(bpm));
     CHECK(f.app->head().timeMap->tempo()[1].shape == time::TempoShape::Ramp);
-    f.click(f.at(6, 42), 0, 2);
+    f.click(f.at(6, 42), {.clicks = 2});
     f.submit("137.5");
     CHECK(f.history() == ++n);
     const auto& points = f.app->head().timeMap->tempo();
@@ -446,7 +412,7 @@ TEST_CASE("ruler: tempo insertion and BPM field preserve other points and ramps"
     CHECK(points[1].bpm == 137.5);
     CHECK(points[2].beat == 12);
     CHECK(points[2].bpm == 90);
-    f.click(f.at(6, 42), 0, 2);
+    f.click(f.at(6, 42), {.clicks = 2});
     f.root->key(SDLK_ESCAPE);
     CHECK(f.history() == n);
     CHECK(f.errors.empty());
@@ -455,7 +421,7 @@ TEST_CASE("ruler: tempo insertion and BPM field preserve other points and ramps"
 TEST_CASE("ruler: invalid BPM stays editable without a history entry") {
     RulerFixture f;
     const auto n = f.history();
-    f.click(f.at(0, 42), 0, 2);
+    f.click(f.at(0, 42), {.clicks = 2});
     f.submit("nan");
     CHECK(f.root->popupOpen());
     REQUIRE(f.errors.size() == 1);
@@ -477,14 +443,14 @@ TEST_CASE("ruler: nearby flags target the closest marker and tempo point") {
     f.root->key(SDLK_M);
     f.sync();
     const auto second = (f.app->head().markers.begin() + 1)->id;
-    f.click(f.at(5, f.markerY()), 0, 2);
+    f.click(f.at(5, f.markerY()), {.clicks = 2});
     f.submit("Second");
     CHECK(f.app->head().markers.find(first)->name.empty());
     CHECK(f.app->head().markers.find(second)->name == "Second");
     auto args = requireValue(
         json::parse(R"({"points":[{"beat":0,"bpm":120},{"beat":1,"bpm":123.456789}]})"));
     f.exec("tempo.set", args);
-    f.click(f.at(1, 42), 0, 2);
+    f.click(f.at(1, 42), {.clicks = 2});
     REQUIRE(f.root->focused());
     auto* field = dynamic_cast<ui::TextField*>(f.root->focused());
     REQUIRE(field);
@@ -541,11 +507,11 @@ TEST_CASE("ruler: Alt+click on a tempo point toggles its ramp") {
     f.exec("tempo.set", args);
     auto n = f.history();
     REQUIRE(f.app->head().timeMap->tempo()[0].shape == time::TempoShape::Step);
-    f.click(f.at(0.2, 42), ui::kAlt, 1);
+    f.click(f.at(0.2, 42), {.mods = ui::kAlt});
     CHECK(f.history() == ++n);
     CHECK(f.app->head().timeMap->tempo()[0].shape == time::TempoShape::Ramp);
     CHECK(f.app->head().timeMap->tempo()[1].bpm == 90);  // the others unchanged
-    f.click(f.at(0.2, 42), ui::kAlt, 1);
+    f.click(f.at(0.2, 42), {.mods = ui::kAlt});
     CHECK(f.app->head().timeMap->tempo()[0].shape == time::TempoShape::Step);
 }
 
@@ -553,8 +519,8 @@ TEST_CASE("ruler: the menu adds a meter change; a double-click on its flag edits
     RulerFixture f;
     auto n = f.history();
     // A double-click on empty space adds nothing (nor in the tempo half).
-    f.click(f.at(8.5, 55), 0, 2);
-    f.click(f.at(8.5, 42), 0, 2);
+    f.click(f.at(8.5, 55), {.clicks = 2});
+    f.click(f.at(8.5, 42), {.clicks = 2});
     CHECK_FALSE(f.root->popupOpen());
     CHECK(f.history() == n);
     CHECK(f.app->head().timeMap->meter().size() == 1);
@@ -571,7 +537,7 @@ TEST_CASE("ruler: the menu adds a meter change; a double-click on its flag edits
     CHECK(meter[1].bar == 3);
     CHECK(meter[1].numerator == 3);
     // On its flag: that change is edited, not a new one.
-    f.click(f.at(8.0, 55), 0, 2);
+    f.click(f.at(8.0, 55), {.clicks = 2});
     f.submit("6/8");
     CHECK(f.history() == ++n);
     REQUIRE(f.app->head().timeMap->meter().size() == 2);
@@ -688,7 +654,7 @@ TEST_CASE("ruler: key changes show in the meter half; a double-click or the menu
           std::vector<std::string>{"F major", "A minor", "D dorian"});
     auto n = f.history();
     // A key change on its own tick: a double-click edits it.
-    f.click(f.at(4.4, 55), 0, 2);
+    f.click(f.at(4.4, 55), {.clicks = 2});
     REQUIRE(f.root->find("ruler-key"));
     CHECK(f.root->find("ruler-key")->valueText() == "A minor");
     f.submit("Eb harmonic minor");
@@ -696,16 +662,16 @@ TEST_CASE("ruler: key changes show in the meter half; a double-click or the menu
     CHECK(f.history() == ++n);
     // One that shares the meter change's beat follows its label: the label is
     // the key's, the meter's own flag still the meter's.
-    f.click(f.at(8.85, 55), 0, 2);
+    f.click(f.at(8.85, 55), {.clicks = 2});
     REQUIRE(f.root->find("ruler-key"));
     f.submit("E phrygian");
     CHECK(keyAt(8) == "E phrygian");
     CHECK(f.history() == ++n);
-    f.click(f.at(8.05, 55), 0, 2);
+    f.click(f.at(8.05, 55), {.clicks = 2});
     REQUIRE(f.root->find("ruler-meter"));
     f.root->closePopups();
     // Text that is not a key: an error, and the field stays for a fix.
-    f.click(f.at(4.4, 55), 0, 2);
+    f.click(f.at(4.4, 55), {.clicks = 2});
     REQUIRE(f.root->find("ruler-key"));
     f.root->frame(false);
     f.root->text("Gmajor");
@@ -757,7 +723,7 @@ TEST_CASE("ruler: the chord row shows with the first chord; its cells edit, move
     const float kRow = f.chordY();
     auto n = f.history();
     // A double-click on empty space in the row (before the first chord) adds nothing.
-    f.click(f.at(2.1, kRow), 0, 2);
+    f.click(f.at(2.1, kRow), {.clicks = 2});
     CHECK_FALSE(f.root->popupOpen());
     CHECK(f.chords() == Chords{{4, "Am7"}});
     CHECK(f.history() == n);
@@ -1076,14 +1042,14 @@ TEST_CASE("ruler: a key change's flag drags to another beat; Alt-drag copies a c
     // A click alone moves nothing; a double-click still edits it.
     f.click(f.at(6.4, 55));
     CHECK(f.history() == n);
-    f.click(f.at(6.4, 55), 0, 2);
+    f.click(f.at(6.4, 55), {.clicks = 2});
     REQUIRE(f.root->find("ruler-key"));
     f.root->closePopups();
     // The chord row: a drag moves a chord, Alt-drag leaves it and copies it.
     f.exec("chord.set", json::parse(R"({"at": 4, "symbol": "Am7"})").value());
     n = f.history();
     const float kRow = f.chordY();
-    f.drag(f.at(4.05, kRow), f.at(8.05, kRow), ui::kAlt);
+    f.drag(f.at(4.05, kRow), f.at(8.05, kRow), {.mods = ui::kAlt});
     CHECK(f.chords() == Points{{4, "Am7"}, {8, "Am7"}});
     CHECK(f.history() == ++n);
     f.drag(f.at(8.05, kRow), f.at(12.05, kRow));
@@ -1283,18 +1249,18 @@ TEST_CASE("ruler: a double-click in a chord ends it there; its whole cell drags 
     const float kRow = f.chordY();
     auto n = f.history();
     // Past its start: No chord from here, at the grid beat; no field.
-    f.click(f.at(9.1, kRow), 0, 2);
+    f.click(f.at(9.1, kRow), {.clicks = 2});
     CHECK_FALSE(f.root->popupOpen());
     CHECK(f.chords() == Chords{{4, "Am7"}, {9, ""}, {12, "G7"}});
     CHECK(f.history() == ++n);
     CHECK(f.ran.back() == "chord.set");
     // On its start (on the grid): the chord stays.
-    f.click(f.at(4.05, kRow), 0, 2);
+    f.click(f.at(4.05, kRow), {.clicks = 2});
     CHECK_FALSE(f.root->popupOpen());
     CHECK(f.chords() == Chords{{4, "Am7"}, {9, ""}, {12, "G7"}});
     CHECK(f.history() == n);
     // After the cut, in the gap: nothing is added.
-    f.click(f.at(10.6, kRow), 0, 2);
+    f.click(f.at(10.6, kRow), {.clicks = 2});
     CHECK(f.chords() == Chords{{4, "Am7"}, {9, ""}, {12, "G7"}});
     CHECK(f.history() == n);
     // A press in the middle of a cell drags the chord by the pointer's
@@ -1303,7 +1269,7 @@ TEST_CASE("ruler: a double-click in a chord ends it there; its whole cell drags 
     CHECK(f.chords() == Chords{{5.5, "Am7"}, {9, ""}, {12, "G7"}});
     CHECK(f.history() == ++n);
     // Alt: a copy lands, the chord stays.
-    f.drag(f.at(14.3, kRow), f.at(16.3, kRow), ui::kAlt);
+    f.drag(f.at(14.3, kRow), f.at(16.3, kRow), {.mods = ui::kAlt});
     CHECK(f.chords() == Chords{{5.5, "Am7"}, {9, ""}, {12, "G7"}, {14, "G7"}});
     CHECK(f.history() == ++n);
     // The no-chord tick drags its cut-off point.

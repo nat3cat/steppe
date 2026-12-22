@@ -7,6 +7,7 @@
 #include "gui_fixture.h"
 #include "image_checks.h"
 #include "test_support.h"
+#include "ui_driver.h"
 
 #include <filesystem>
 #include <map>
@@ -44,7 +45,7 @@ namespace {
 
 const cmd::Origin kUi{cmd::Origin::Type::Ui, "gui", {}};
 
-struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
+struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {
     std::filesystem::path dir;
     std::unique_ptr<peaks::PeakService> peaks;
     std::unique_ptr<ui::Root> root;
@@ -104,10 +105,6 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         view->show(app->head());
         root->frame(false);
     }
-    std::size_t steps() {
-        auto r = dispatcher->execute({"history.list", json::Value::object(), kUi});
-        return r->find("versions")->size();
-    }
     const model::Item& item(model::Id id) { return *app->head().items.find(id); }
     // The first item on a row whose active take is audio (or MIDI).
     model::Id itemOnRow(std::size_t row, bool midi = false) {
@@ -136,40 +133,10 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         return static_cast<float>((s.timeMap->secondsAt(1) - s.timeMap->secondsAt(0)) *
                                   view->viewport().pixelsPerSecond);
     }
-    void pointer(ui::PointerEvent::Type type, ui::Point p, int button = 1, int clicks = 1,
-                 unsigned mods = 0) {
-        ui::PointerEvent e;
-        e.type = type;
-        e.pos = p;
-        e.button = button;
-        e.clicks = clicks;
-        e.mods = mods;
-        root->pointer(e);
-    }
-    void drag(ui::Point from, ui::Point to, unsigned mods = 0, int button = 1) {
-        pointer(ui::PointerEvent::Type::Down, from, button, 1, mods);
-        pointer(ui::PointerEvent::Type::Move, {(from.x + to.x) / 2, (from.y + to.y) / 2}, button, 1,
-                mods);
-        pointer(ui::PointerEvent::Type::Move, to, button, 1, mods);
-        pointer(ui::PointerEvent::Type::Up, to, button, 1, mods);
-        sync();
-    }
-    void click(ui::Point p, unsigned mods = 0) {
-        pointer(ui::PointerEvent::Type::Down, p, 1, 1, mods);
-        pointer(ui::PointerEvent::Type::Up, p, 1, 1, mods);
-        sync();
-    }
-    // Picks row `index` of an open menu (including separators).
-    void menuRow(const std::string& id, int index) {
-        root->frame(false);
-        ui::Node* menu = root->find(id);
-        REQUIRE(menu);
-        const ui::Point p = ui::menuRowCentre(*menu, static_cast<std::size_t>(index));
-        pointer(ui::PointerEvent::Type::Move, p);
-        pointer(ui::PointerEvent::Type::Down, p);
-        pointer(ui::PointerEvent::Type::Up, p);
-        sync();
-    }
+
+  protected:
+    ui::Root& handRoot() override { return *root; }
+    void afterAction() override { sync(); }
 };
 
 }  // namespace
@@ -191,10 +158,11 @@ TEST_CASE("arrange gestures: copy validates the unselected anchor's destination"
     const ui::Rect r = f.rectOf(anchor);
     const ui::Point press{r.x + 14, r.y + r.h / 2};
     const ui::Rect lane = f.view->rowRect(1);
-    f.pointer(ui::PointerEvent::Type::Down, press, 1, 1, ui::kCtrl);
-    f.pointer(ui::PointerEvent::Type::Move, {press.x + 16, lane.y + lane.h / 2}, 1, 1, ui::kCtrl);
+    f.pointer(ui::PointerEvent::Type::Down, press, {.mods = ui::kCtrl});
+    f.pointer(ui::PointerEvent::Type::Move, {press.x + 16, lane.y + lane.h / 2},
+              {.mods = ui::kCtrl});
     CHECK(g.dragInfo().rows == 0);  // the anchor would land on an envelope lane
-    f.pointer(ui::PointerEvent::Type::Up, {press.x + 16, lane.y + lane.h / 2}, 1, 1, ui::kCtrl);
+    f.pointer(ui::PointerEvent::Type::Up, {press.x + 16, lane.y + lane.h / 2}, {.mods = ui::kCtrl});
 }
 
 TEST_CASE(
@@ -207,8 +175,8 @@ TEST_CASE(
     const ui::Rect r = f.rectOf(anchor);
     const ui::Point press{r.x + 14, r.y + r.h / 2};
     const ui::Point target{press.x + 16, f.view->rowRect(4).y + r.h / 2};
-    f.pointer(ui::PointerEvent::Type::Down, press, 1, 1, ui::kCtrl);
-    f.pointer(ui::PointerEvent::Type::Move, target, 1, 1, ui::kCtrl);
+    f.pointer(ui::PointerEvent::Type::Down, press, {.mods = ui::kCtrl});
+    f.pointer(ui::PointerEvent::Type::Move, target, {.mods = ui::kCtrl});
     REQUIRE(g.dragInfo().rows == 3);
     for (std::size_t row : {5u, 4u}) {
         const auto track = f.view->trackLayout().rows()[row].track;
@@ -217,7 +185,7 @@ TEST_CASE(
     }
     f.sync();
     const auto count = f.app->head().items.size();
-    f.pointer(ui::PointerEvent::Type::Up, target, 1, 1, ui::kCtrl);
+    f.pointer(ui::PointerEvent::Type::Up, target, {.mods = ui::kCtrl});
     CHECK(f.app->head().items.size() == count);
 }
 
@@ -232,9 +200,9 @@ TEST_CASE("arrange gestures: select, move (snapped, free, across tracks), trim, 
     f.click({ra.x + ra.w / 2, ra.y + ra.h / 2});
     REQUIRE(g.selection() == std::vector<model::Id>{a});
     const ui::Rect rb = f.rectOf(b);
-    f.click({rb.x + rb.w / 2, rb.y + rb.h / 2}, ui::kShift);
+    f.click({rb.x + rb.w / 2, rb.y + rb.h / 2}, {.mods = ui::kShift});
     CHECK(g.selection().size() == 2);
-    f.click({rb.x + rb.w / 2, rb.y + rb.h / 2}, ui::kCtrl);
+    f.click({rb.x + rb.w / 2, rb.y + rb.h / 2}, {.mods = ui::kCtrl});
     CHECK(g.selection() == std::vector<model::Id>{a});
 
     // Move one item two beats later: snapped to the grid, one history entry.
@@ -276,7 +244,7 @@ TEST_CASE("arrange gestures: select, move (snapped, free, across tracks), trim, 
     const double offS = f.app->head().takes.find(*f.item(a).activeTake)->startOffset;
     REQUIRE(offS > 0.4);
     f.drag({rs.x + rs.w / 2, rs.y + rs.h / 2}, {rs.x + rs.w / 2 + f.beatPx() / 2, rs.y + rs.h / 2},
-           ui::kAlt);
+           {.mods = ui::kAlt});
     CHECK(f.item(a).position == posS);
     CHECK(f.app->head().takes.find(*f.item(a).activeTake)->startOffset ==
           doctest::Approx(offS - 0.25));
@@ -294,7 +262,7 @@ TEST_CASE("arrange gestures: select, move (snapped, free, across tracks), trim, 
         const double posC = f.item(a).position;
         auto s1 = f.steps();
         f.drag({rc.x + rc.w / 2, rc.y + rc.h / 2}, {rc.x + rc.w / 2 + 2 * step, rc.y + rc.h / 2},
-               ui::kCtrl);
+               {.mods = ui::kCtrl});
         CHECK(f.app->head().items.size() == count + 1);
         CHECK(f.item(a).position == posC);
         CHECK(f.steps() == s1 + 1);
@@ -331,11 +299,11 @@ TEST_CASE("arrange gestures: a marquee survives the app re-applying the selectio
     const ui::Rect r0 = f.view->rowRect(0), r1 = f.view->rowRect(1);
     const ui::Point from{lanes.x + 4, r0.y + 4}, to{lanes.x + 200, r1.bottom() - 4};
     using T = ui::PointerEvent::Type;
-    f.pointer(T::Down, from, 3);
-    f.pointer(T::Move, {(from.x + to.x) / 2, (from.y + to.y) / 2}, 3);
-    f.pointer(T::Move, to, 3);
+    f.pointer(T::Down, from, {.button = 3});
+    f.pointer(T::Move, {(from.x + to.x) / 2, (from.y + to.y) / 2});
+    f.pointer(T::Move, to);
     g.setSelection(published);  // a frame: the app's copy goes back to the view
-    f.pointer(T::Up, to, 3);
+    f.pointer(T::Up, to, {.button = 3});
     CHECK(published.size() >= 2);
     CHECK(g.selection() == published);
     // The time index accelerates the search. Commands still receive the
@@ -354,7 +322,7 @@ TEST_CASE("arrange gestures: marquee, click to seek, take badge, double-click MI
     // A right-drag marquee over the first two rows selects their items.
     const ui::Rect lanes = f.view->lanesRect();
     const ui::Rect r0 = f.view->rowRect(0), r1 = f.view->rowRect(1);
-    f.drag({lanes.x + 4, r0.y + 4}, {lanes.x + 200, r1.bottom() - 4}, 0, 3);
+    f.drag({lanes.x + 4, r0.y + 4}, {lanes.x + 200, r1.bottom() - 4}, {.button = 3});
     CHECK(g.selection().size() >= 2);
     // A click on empty space clears the selection and seeks there.
     const model::Id midi = f.itemOnRow(0, true);
@@ -366,7 +334,7 @@ TEST_CASE("arrange gestures: marquee, click to seek, take badge, double-click MI
     REQUIRE(f.seeks.size() == 1);
     CHECK(f.seeks[0] == doctest::Approx(f.view->timeAt(empty.x)));
     // Double-click on a MIDI item asks to open it.
-    f.pointer(ui::PointerEvent::Type::Down, {rm.x + rm.w / 2, rm.y + rm.h / 2}, 1, 2);
+    f.pointer(ui::PointerEvent::Type::Down, {rm.x + rm.w / 2, rm.y + rm.h / 2}, {.clicks = 2});
     f.pointer(ui::PointerEvent::Type::Up, {rm.x + rm.w / 2, rm.y + rm.h / 2});
     REQUIRE(f.opened.size() == 1);
     CHECK(f.opened[0] == midi);
@@ -458,7 +426,7 @@ TEST_CASE("automation lanes: shown under their strip, points added, moved and de
     CHECK(points()[2].pos == doctest::Approx(16));  // a vertical drag keeps the time
     // Alt+click deletes the first point.
     const float yFirst = area.bottom() - static_cast<float>(views::EnvScale{}.toNorm(0.0)) * area.h;
-    f.click({xOfBeat(0) + 1, yFirst}, ui::kAlt);
+    f.click({xOfBeat(0) + 1, yFirst}, {.mods = ui::kAlt});
     CHECK(points().size() == 2);
     // The header's mode button cycles read -> touch; "hide" hides the lane.
     f.root->click(f.view->tcpPanel().envControl(env, "mode")->id());
@@ -494,9 +462,7 @@ TEST_CASE("automation lanes: draw from a snapped position, edit and detach the c
     auto choose = [&](double beat, std::string_view label) {
         const ui::Point p{f.view->xAt(f.app->head().timeMap->secondsAt(beat)) + 1,
                           area.y + area.h * .6f};
-        f.pointer(ui::PointerEvent::Type::Down, p, 3);
-        f.pointer(ui::PointerEvent::Type::Up, p, 3);
-        f.sync();
+        f.rightClick(p);
         auto* menu = f.root->find("env.menu");
         REQUIRE(menu);
         auto rows = ui::menuItems(*menu);
@@ -555,9 +521,7 @@ TEST_CASE("automation lanes: items inserted, edited inside, moved, resized, pool
         return out;
     };
     auto rightClick = [&](ui::Point p) {
-        f.pointer(ui::PointerEvent::Type::Down, p, 3);
-        f.pointer(ui::PointerEvent::Type::Up, p, 3);
-        f.sync();
+        f.rightClick(p);
         REQUIRE(f.root->find("env.menu"));
     };
     const float body = area.y + area.h * 0.6f;
@@ -593,10 +557,10 @@ TEST_CASE("automation lanes: items inserted, edited inside, moved, resized, pool
     CHECK(f.app->head().autoItems.find(ai)->length == doctest::Approx(6));
     CHECK(f.app->head().autoItems.find(ai)->sourceLength == doctest::Approx(sourceBefore * 1.5));
     CHECK(f.app->head().autoItems.find(ai)->points.back().pos == doctest::Approx(lastPoint * 1.5));
-    f.drag({xOfBeat(14) - 2, body}, {xOfBeat(16) - 2, body}, ui::kAlt);
+    f.drag({xOfBeat(14) - 2, body}, {xOfBeat(16) - 2, body}, {.mods = ui::kAlt});
     CHECK(f.app->head().autoItems.find(ai)->length == doctest::Approx(8));
     CHECK(f.app->head().autoItems.find(ai)->sourceLength == doctest::Approx(sourceBefore * 1.5));
-    f.drag({xOfBeat(16) - 2, body}, {xOfBeat(14) - 2, body}, ui::kAlt);
+    f.drag({xOfBeat(16) - 2, body}, {xOfBeat(14) - 2, body}, {.mods = ui::kAlt});
     CHECK(f.app->head().autoItems.find(ai)->length == doctest::Approx(6));
     // Item rows: Duplicate (pooled), Duplicate (copy), Loop, Delete.
     rightClick({xOfBeat(9), body});
@@ -657,20 +621,21 @@ TEST_CASE("arrange gestures: the mouse map rebinds modifiers per context (gap lo
     auto offsetOf = [&] { return f.app->head().takes.find(*f.item(a).activeTake)->startOffset; };
     const double pos = f.item(a).position, offset = offsetOf();
     ui::Rect r = f.rectOf(a);
-    f.drag({r.x + r.w / 2, r.y + r.h / 2}, {r.x + r.w / 2 + 2 * step, r.y + r.h / 2}, ui::kAlt);
+    f.drag({r.x + r.w / 2, r.y + r.h / 2}, {r.x + r.w / 2 + 2 * step, r.y + r.h / 2},
+           {.mods = ui::kAlt});
     CHECK(f.app->head().items.size() == count + 1);
     CHECK(f.item(a).position == pos);
     CHECK(offsetOf() == offset);  // not slipped
     r = f.rectOf(a);
-    f.drag({r.x + 14, r.y + r.h / 2}, {r.x + 14 + step, r.y + r.h / 2}, ui::kCtrl);
+    f.drag({r.x + 14, r.y + r.h / 2}, {r.x + 14 + step, r.y + r.h / 2}, {.mods = ui::kCtrl});
     CHECK(f.app->head().items.size() == count + 1);
     CHECK(f.item(a).position == doctest::Approx(pos + g.gridBeats()));
     // Ctrl+click on an item now extends the selection (it toggled by default).
     REQUIRE(g.mouse.set("item.click", ui::kCtrl, "extend"));
     const model::Id b = f.itemOnRow(1);
     f.click({f.rectOf(a).x + 14, f.rectOf(a).y + f.rectOf(a).h / 2});
-    f.click({f.rectOf(b).x + 14, f.rectOf(b).y + f.rectOf(b).h / 2}, ui::kCtrl);
-    f.click({f.rectOf(b).x + 14, f.rectOf(b).y + f.rectOf(b).h / 2}, ui::kCtrl);
+    f.click({f.rectOf(b).x + 14, f.rectOf(b).y + f.rectOf(b).h / 2}, {.mods = ui::kCtrl});
+    f.click({f.rectOf(b).x + 14, f.rectOf(b).y + f.rectOf(b).h / 2}, {.mods = ui::kCtrl});
     CHECK(g.selection().size() == 2);
     // Unknown behaviours are refused with the context's choices.
     const auto bad = g.mouse.set("item.drag", ui::kAlt, "fly");
@@ -694,7 +659,8 @@ TEST_CASE("arrange gestures: Alt on an item's right edge stretches it (length an
     const float step = static_cast<float>(g.gridBeats()) * f.beatPx();
     auto steps = f.steps();
     // Longer by two grid steps: the take plays slower so its material fills it.
-    f.drag({r.right() - 2, r.y + r.h / 2}, {r.right() - 2 + 2 * step, r.y + r.h / 2}, ui::kAlt);
+    f.drag({r.right() - 2, r.y + r.h / 2}, {r.right() - 2 + 2 * step, r.y + r.h / 2},
+           {.mods = ui::kAlt});
     const double len1 = f.item(a).length;
     CHECK(len1 == doctest::Approx(len0 + 2 * g.gridBeats()));
     const model::Take& take = *f.app->head().takes.find(*f.item(a).activeTake);
@@ -756,7 +722,9 @@ TEST_CASE("arrange gestures: a generated release rings under the next score's do
     const ui::Rect r = f.rectOf(later);
     const float y = r.y + r.h / 2;
     const float d = 4 * f.beatPx();
-    auto shift = [&](unsigned mods = 0) { f.drag({r.x + 22, y}, {r.x + 22 - d, y}, mods); };
+    auto shift = [&](unsigned mods = 0) {
+        f.drag({r.x + 22, y}, {r.x + 22 - d, y}, {.mods = mods});
+    };
     SUBCASE("move") {
         shift();
         REQUIRE(f.item(later).position == doctest::Approx(6));
@@ -1399,7 +1367,7 @@ TEST_CASE(
     REQUIRE_FALSE(g.hit(empty));
     const std::size_t items = f.app->head().items.size();
     auto steps = f.steps();
-    f.pointer(ui::PointerEvent::Type::Down, empty, 1, 2);
+    f.pointer(ui::PointerEvent::Type::Down, empty, {.clicks = 2});
     f.pointer(ui::PointerEvent::Type::Up, empty);
     f.sync();
     REQUIRE(f.app->head().items.size() == items + 1);
@@ -1663,7 +1631,7 @@ TEST_CASE("a comp's seam: found and hit where the take changes, dragged with tak
     const auto steps = f.steps();
     const double before = seams[0].seconds;
     const float y = right.y + right.h / 2;
-    f.drag({x, y}, {x + 20, y}, ui::kShift);
+    f.drag({x, y}, {x + 20, y}, {.mods = ui::kShift});
     REQUIRE(sent.size() == 1);
     REQUIRE(sent[0].size() == 1);
     CHECK(sent[0][0].command == "take.comp");
@@ -1685,7 +1653,7 @@ TEST_CASE("a comp's seam: found and hit where the take changes, dragged with tak
     REQUIRE(g.hit({xs, r2.y + 3}));
     CHECK(g.hit({xs, r2.y + 3})->zone == views::ItemGestures::Zone::CompFade);
     const double pps = f.view->viewport().pixelsPerSecond;
-    f.drag({xs, r2.y + 3}, {xs + static_cast<float>(0.25 * pps), r2.y + 3}, ui::kShift);
+    f.drag({xs, r2.y + 3}, {xs + static_cast<float>(0.25 * pps), r2.y + 3}, {.mods = ui::kShift});
     REQUIRE(sent.size() == 2);
     CHECK(sent[1][0].command == "take.comp");
     REQUIRE(sent[1][0].args.find("crossfade"));
@@ -1696,13 +1664,13 @@ TEST_CASE("a comp's seam: found and hit where the take changes, dragged with tak
     CHECK(pieces[1]->fadeOut.length == doctest::Approx(0.5).epsilon(0.02));
     CHECK(pieces[2]->fadeIn.length == doctest::Approx(0.5).epsilon(0.02));
     // The fade handles' shape click (Ctrl) toggles equal power and linear.
-    f.click({xs, r2.y + 3}, ui::kCtrl);
+    f.click({xs, r2.y + 3}, {.mods = ui::kCtrl});
     REQUIRE(sent.size() == 3);
     pieces = piecesOf(f, track);
     CHECK(pieces[0]->fadeOut.shape == model::FadeShape::Linear);
     CHECK(pieces[2]->fadeIn.shape == model::FadeShape::Linear);
     CHECK(pieces[1]->fadeOut.length == doctest::Approx(0.5).epsilon(0.02));
-    f.click({xs, r2.y + 3}, ui::kCtrl);
+    f.click({xs, r2.y + 3}, {.mods = ui::kCtrl});
     CHECK(piecesOf(f, track)[0]->fadeOut.shape == model::FadeShape::Cos);
     // A plain click there changes nothing.
     f.click({xs, r2.y + 3});
@@ -1712,7 +1680,7 @@ TEST_CASE("a comp's seam: found and hit where the take changes, dragged with tak
     const auto beforeFar = f.view->lanes().compSeams(row);
     const float x2 = f.view->lanes().xAt(beforeFar[0].seconds);
     const auto farSteps = f.steps();
-    f.drag({x2, y}, {x2 + 2000, y}, ui::kShift);
+    f.drag({x2, y}, {x2 + 2000, y}, {.mods = ui::kShift});
     REQUIRE(sent.size() == 5);
     CHECK_FALSE(sent[4][0].args.find("crossfade"));
     CHECK(f.steps() == farSteps + 1);  // not refused
@@ -1772,7 +1740,7 @@ TEST_CASE("a seam dragged against the next one: the comp is still one comp from 
     const ui::Rect right = f.rectOf(seams[0].right);
     const float x = f.view->lanes().xAt(seams[0].seconds), y = right.y + right.h / 2;
     const auto steps = f.steps();
-    f.drag({x, y}, {x + 2000, y}, ui::kShift);
+    f.drag({x, y}, {x + 2000, y}, {.mods = ui::kShift});
     REQUIRE(f.steps() == steps + 1);
     const model::Session& s = f.app->head();
     std::vector<model::Id> ids;
@@ -1898,7 +1866,7 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
     const float y = right.y + right.h / 2;
     REQUIRE(f.view->gestures().hit({x + 2, y})->zone == views::ItemGestures::Zone::Seam);
     auto steps = f.steps();
-    f.drag({x, y}, {x - 12, y}, ui::kShift);
+    f.drag({x, y}, {x - 12, y}, {.mods = ui::kShift});
     REQUIRE(sent.size() == 1);
     CHECK(sent[0][0].command == "take.comp");
     CHECK_FALSE(sent[0][0].args.find("crossfade"));
@@ -1930,7 +1898,7 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
     const float xs = f.view->lanes().xAt(now[1].seconds);
     const ui::Rect r2 = f.rectOf(now[1].right);
     REQUIRE(f.view->gestures().hit({xs, r2.y + 3})->zone == views::ItemGestures::Zone::CompFade);
-    f.drag({xs, r2.y + 3}, {xs + 8, r2.y + 3}, ui::kShift);
+    f.drag({xs, r2.y + 3}, {xs + 8, r2.y + 3}, {.mods = ui::kShift});
     REQUIRE(sent.size() == 3);
     REQUIRE(sent[2][0].args.find("crossfade"));
     const auto got = requireValue(f.dispatcher->execute(
@@ -2176,7 +2144,8 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
         const float x = f.view->lanes().xAt(seam.seconds);
         REQUIRE(f.view->gestures().hit({x, hr.y + 3}));
         REQUIRE(f.view->gestures().hit({x, hr.y + 3})->zone == views::ItemGestures::Zone::CompFade);
-        f.drag({x, hr.y + 3}, {x + static_cast<float>(seconds / 2 * pps), hr.y + 3}, mods);
+        f.drag({x, hr.y + 3}, {x + static_cast<float>(seconds / 2 * pps), hr.y + 3},
+               {.mods = mods});
     };
     dragHandle(leadRow, 0.5, ui::kShift);
     REQUIRE(sent.size() == 4);
@@ -2198,7 +2167,7 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
         const auto seam = f.view->lanes().compSeams(leadRow).at(0);
         const ui::Rect sr = f.rectOf(seam.right);
         const float x = f.view->lanes().xAt(seam.seconds), y = sr.y + sr.h / 2;
-        f.drag({x, y}, {x + 12, y}, ui::kShift);
+        f.drag({x, y}, {x + 12, y}, {.mods = ui::kShift});
         REQUIRE(sent.size() == 6);
         CHECK_FALSE(sent[5][0].args.find("crossfade"));
         CHECK_FALSE(sent[5][0].args.find("bypass_groups"));
@@ -2345,7 +2314,7 @@ TEST_CASE("a grouped comp a track cannot follow is refused and names Alt; Alt co
     CHECK(f.app->head().version == version);
     // With Alt the swipe comps this track alone; the locked copy is untouched.
     f.drag(laneAt(r, 2, 1 - b.heard, r.x + r.w * 0.3f), laneAt(r, 2, 1 - b.heard, r.x + r.w * 0.6f),
-           ui::kAlt);
+           {.mods = ui::kAlt});
     REQUIRE(sent.size() == 3);
     const json::Value* bypass = sent[2][0].args.find("bypass_groups");
     REQUIRE(bypass);
@@ -2398,7 +2367,8 @@ TEST_CASE("a comp's warnings go to the status note; the badge wins over a seam b
     g.onNotice = [&](const std::string& n) { notices.push_back(n); };
     const ui::Rect first = f.rectOf(seams[0].left);
     const float mid = first.x + first.w * 0.4f;
-    f.drag(laneAt(first, 2, 1 - heard, mid), laneAt(first, 2, 1 - heard, mid + 8), ui::kShift);
+    f.drag(laneAt(first, 2, 1 - heard, mid), laneAt(first, 2, 1 - heard, mid + 8),
+           {.mods = ui::kShift});
     REQUIRE(notices.size() == 1);
     CHECK(notices[0].find("shorter") != std::string::npos);
 }
@@ -2419,8 +2389,8 @@ model::Id fourTakeItem(Fixture& f) {
     return *it;
 }
 void rightClick(Fixture& f, ui::Point p) {
-    f.pointer(ui::PointerEvent::Type::Down, p, 3);
-    f.pointer(ui::PointerEvent::Type::Up, p, 3);
+    f.pointer(ui::PointerEvent::Type::Down, p, {.button = 3});
+    f.pointer(ui::PointerEvent::Type::Up, p, {.button = 3});
     f.sync();
 }
 // The menu bar's Item menu over `item` (selected first unless it is), opened
@@ -2733,7 +2703,7 @@ TEST_CASE("takes: Ctrl-drag takes one out to another track; explode spreads the 
     const auto steps = f.steps();
     // Compact (no lanes): the heard take comes out.
     const ui::Point from = onItem(f, it, r.y + r.h - 8);
-    f.drag(from, {from.x + 2 * f.beatPx(), target.y + 10}, ui::kCtrl);
+    f.drag(from, {from.x + 2 * f.beatPx(), target.y + 10}, {.mods = ui::kCtrl});
     CHECK(f.steps() == steps + 1);
     REQUIRE(f.app->head().items.size() == items + 1);
     CHECK(f.item(it).takes.size() == 3);
@@ -2814,10 +2784,10 @@ TEST_CASE("arrange gestures: Ctrl+click on a fade handle cycles the fade's shape
     const ui::Rect r = f.rectOf(a);
     REQUIRE(f.item(a).fadeIn.shape == model::FadeShape::Linear);
     auto steps = f.steps();
-    f.click({r.x + 3, r.y + 3}, ui::kCtrl);
+    f.click({r.x + 3, r.y + 3}, {.mods = ui::kCtrl});
     CHECK(f.item(a).fadeIn.shape == model::FadeShape::Slow);
     CHECK(f.steps() == steps + 1);
-    f.click({r.x + 3, r.y + 3}, ui::kCtrl);
+    f.click({r.x + 3, r.y + 3}, {.mods = ui::kCtrl});
     CHECK(f.item(a).fadeIn.shape == model::FadeShape::Fast);
     CHECK(f.item(a).fadeOut.shape == model::FadeShape::Linear);  // the other end untouched
 }
@@ -2830,12 +2800,7 @@ TEST_CASE(
     const model::Id midi = f.itemOnRow(0, true), audio = f.itemOnRow(0);
     const ui::Rect rm = f.rectOf(midi);
     const ui::Point on{rm.x + rm.w / 2, rm.y + rm.h / 2};
-    auto rightClick = [&](ui::Point p) {
-        f.pointer(ui::PointerEvent::Type::Down, p, 3);
-        f.pointer(ui::PointerEvent::Type::Up, p, 3);
-        f.sync();
-    };
-    rightClick(on);
+    f.rightClick(on);
     CHECK(g.selection() == std::vector<model::Id>{midi});  // the item under the pointer
     ui::Node* menu = f.root->find("item.menu");
     REQUIRE(menu);
@@ -2850,7 +2815,7 @@ TEST_CASE(
     const model::Id a = f.itemOnRow(0), b = f.itemOnRow(1);
     g.setSelection({a, b});
     const ui::Rect ra = f.rectOf(a);
-    rightClick({ra.x + ra.w / 2, ra.y + ra.h / 2});
+    f.rightClick({ra.x + ra.w / 2, ra.y + ra.h / 2});
     REQUIRE(f.root->find("item.menu"));
     f.menuRow("item.menu", 4);
     f.sync();
@@ -2860,7 +2825,7 @@ TEST_CASE(
     // A right-drag is still a marquee, not a menu.
     const ui::Rect lanes = f.view->lanesRect();
     f.drag({lanes.x + 4, f.view->rowRect(0).y + 4},
-           {lanes.x + 200, f.view->rowRect(1).bottom() - 4}, 0, 3);
+           {lanes.x + 200, f.view->rowRect(1).bottom() - 4}, {.button = 3});
     CHECK_FALSE(f.root->find("item.menu"));
 }
 
@@ -2868,11 +2833,6 @@ TEST_CASE("arrange gestures: the menus paste where they open; the menu bar's has
     Fixture f;
     if (!f.ok) return;
     auto& g = f.view->gestures();
-    auto rightClick = [&](ui::Point p) {
-        f.pointer(ui::PointerEvent::Type::Down, p, 3);
-        f.pointer(ui::PointerEvent::Type::Up, p, 3);
-        f.sync();
-    };
     // Fit a seventh track into the fixture, just as in a compact saved session.
     f.view->trackLayout().setGlobalHeight(60);
     // Two MIDI items four bars apart on a new channel.
@@ -2889,12 +2849,12 @@ TEST_CASE("arrange gestures: the menus paste where they open; the menu bar's has
     f.sync();
     // Copy the first, then Paste from the menu on empty space: at that beat, that track.
     const ui::Rect r1 = f.rectOf(one);
-    rightClick({r1.x + 4, r1.y + r1.h / 2});
+    f.rightClick({r1.x + 4, r1.y + r1.h / 2});
     REQUIRE(f.root->find("item.menu"));
     f.menuRow("item.menu", 1);  // Copy
     const ui::Rect r2 = f.rectOf(two);
     const ui::Point gap{r1.right() + (r2.x - r1.right()) / 2, r1.y + r1.h / 2};
-    rightClick(gap);
+    f.rightClick(gap);
     REQUIRE(f.root->find("arrange.space.menu"));
     f.menuRow("arrange.space.menu", 0);  // Paste, its one row
     REQUIRE(g.selection().size() == 1);
@@ -2906,7 +2866,7 @@ TEST_CASE("arrange gestures: the menus paste where they open; the menu bar's has
     // menu has the other entries, none of these.
     g.setSelection({one, two});
     f.sync();
-    rightClick({r1.x + 4, r1.y + r1.h / 2});
+    f.rightClick({r1.x + 4, r1.y + r1.h / 2});
     const auto* menu = f.root->find("item.menu");
     REQUIRE(menu);
     std::vector<std::string> clicked;
@@ -3053,7 +3013,7 @@ TEST_CASE("arrange gestures: take FX and a take envelope drawn and edited on its
     const float lineY = area.bottom() - static_cast<float>(scale->toNorm(0.0)) * area.h;
     const ui::Point mid{r.x + r.w / 2, lineY};
     const auto before = f.steps();
-    f.click(mid, ui::kShift);  // Shift: off the grid
+    f.click(mid, {.mods = ui::kShift});  // Shift: off the grid
     REQUIRE(envelope()->points.size() == 2);
     CHECK(f.steps() == before + 1);
     CHECK(f.item(audio).position == doctest::Approx(f.item(audio).position));  // the item stays
@@ -3063,12 +3023,12 @@ TEST_CASE("arrange gestures: take FX and a take envelope drawn and edited on its
           doctest::Approx(f.view->session().timeMap->beatAt(f.view->timeAt(mid.x)) - startBeat)
               .epsilon(1e-3));
     // Dragging it down lowers it; Alt+click deletes it.
-    f.drag(mid, {mid.x, mid.y + 12}, ui::kShift);
+    f.drag(mid, {mid.x, mid.y + 12}, {.mods = ui::kShift});
     REQUIRE(envelope()->points.size() == 2);
     CHECK(envelope()->points[1].value < -1.0);
     const float y =
         area.bottom() - static_cast<float>(scale->toNorm(envelope()->points[1].value)) * area.h;
-    f.click({mid.x, y}, ui::kAlt);
+    f.click({mid.x, y}, {.mods = ui::kAlt});
     CHECK(envelope()->points.size() == 1);
     // Hidden from the menu, its line no longer takes the press: the item moves instead.
     rightClick();
@@ -3456,7 +3416,7 @@ TEST_CASE("the left edge extends an item before its material; slip goes both way
         // Slip right: the material moves later under the item (silence first).
         rect = f.rectOf(id);
         const ui::Point mid{rect.x + rect.w / 2, rect.y + rect.h / 2};
-        f.drag(mid, {mid.x + f.beatPx(), mid.y}, ui::kAlt);
+        f.drag(mid, {mid.x + f.beatPx(), mid.y}, {.mods = ui::kAlt});
         REQUIRE(f.steps() == steps + 2);
         CHECK(f.app->head().takes.find(*f.item(id).activeTake)->startOffset < offset);
     }
@@ -3573,7 +3533,7 @@ TEST_CASE("a point pressed off its centre moves by the drag alone, up to the poi
     const ui::Point centre{xOf(4), area.bottom() - static_cast<float>(scale.toNorm(-12)) * area.h};
     const ui::Point press{centre.x - 2, centre.y - 5};
     // Far past its neighbour: it stops there. Its value stays.
-    f.drag(press, {xOf(12) - 2, press.y}, ui::kShift);
+    f.drag(press, {xOf(12) - 2, press.y}, {.mods = ui::kShift});
     REQUIRE(points().size() == 3);
     CHECK(points()[1].pos == doctest::Approx(8));
     CHECK(points()[1].value == doctest::Approx(-12));
@@ -3605,9 +3565,7 @@ TEST_CASE("automation points: select, move together, marquee, menu, clipboard, s
             area.bottom() - static_cast<float>(views::EnvScale{}.toNorm(p.value)) * area.h};
     };
     auto rightClick = [&](ui::Point p) {
-        f.pointer(ui::PointerEvent::Type::Down, p, 3);
-        f.pointer(ui::PointerEvent::Type::Up, p, 3);
-        f.sync();
+        f.rightClick(p);
         REQUIRE(f.root->find("env.menu"));
     };
     // A click selects a point (no edit); Ctrl+click adds another.
@@ -3616,7 +3574,7 @@ TEST_CASE("automation points: select, move together, marquee, menu, clipboard, s
     CHECK(f.steps() == steps);
     CHECK(g.pointEnvelope() == env);
     CHECK(g.selectedPoints().size() == 1);
-    f.click(at(3), ui::kCtrl);
+    f.click(at(3), {.mods = ui::kCtrl});
     REQUIRE(g.selectedPoints().size() == 2);
     // Dragging one of them moves both, in one step; the others stay.
     // (A quarter of the lane: far enough to be a drag in a lane of any height.)
@@ -3629,7 +3587,7 @@ TEST_CASE("automation points: select, move together, marquee, menu, clipboard, s
     CHECK(points()[2].value == doctest::Approx(-12));
     CHECK(g.selectedPoints().size() == 2);  // still selected, where they moved
     // A right-drag selects with a marquee (the first three points).
-    f.drag({at(2).x + 6, area.y + 1}, {at(0).x - 6, area.bottom() - 1}, 0, 3);
+    f.drag({at(2).x + 6, area.y + 1}, {at(0).x - 6, area.bottom() - 1}, {.button = 3});
     CHECK_FALSE(f.root->find("env.menu"));
     CHECK(g.selectedPoints().size() == 3);
     // Rows: Insert point, rule, Select all, Copy, Cut, Paste, Delete, Point shape.
@@ -3709,7 +3667,7 @@ TEST_CASE("automation item point edits require an invertible amplitude") {
         f.click(point(8));  // insertion in the body
         CHECK(error.find("restore the amplitude") != std::string::npos);
         error.clear();
-        f.click(point(6), ui::kAlt);  // deletion of an existing played point
+        f.click(point(6), {.mods = ui::kAlt});  // deletion of an existing played point
         CHECK(error.find("restore the amplitude") != std::string::npos);
         CHECK(f.app->head().version == version);
         const auto* item = f.app->head().autoItems.find(*model::Id::parse(id));
@@ -3797,7 +3755,7 @@ TEST_CASE("audio warp handles drag once and render hits on the waveform") {
     const double start = model::itemSpan(f.app->head(), f.item(item)).startSec;
     const auto steps = f.steps();
     f.drag({f.view->xAt(start + .6), rect.y + 25}, {f.view->xAt(start + .7), rect.y + 25},
-           ui::kShift);
+           {.mods = ui::kShift});
     CHECK(f.app->head().takes.find(take)->stretchMarkers[1].itemPos == doctest::Approx(.7));
     CHECK(f.steps() == steps + 1);
     if (const char* out = std::getenv("SUPPLE_SCREENSHOT_DIR")) {

@@ -8,6 +8,7 @@
 #include "gui_fixture.h"
 #include "image_checks.h"
 #include "test_support.h"
+#include "ui_driver.h"
 
 #include <algorithm>
 #include <array>
@@ -61,7 +62,7 @@ doctest::Approx near(T value) {
     return doctest::Approx(static_cast<double>(value));
 }
 
-struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
+struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {
     std::filesystem::path dir;
     std::unique_ptr<peaks::PeakService> peaks;
     std::unique_ptr<ui::Root> root;
@@ -115,12 +116,10 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         refusals.update(*app, *view);
         root->frame(false);
     }
-    json::Value exec(const std::string& command, const std::string& args) {
-        auto r = dispatcher->execute({command, json::parse(args).value(), kLauncherUi});
-        INFO(command << ": " << (r ? std::string() : r.error().toString()));
-        REQUIRE(r);
+    json::Value exec(const std::string& command, std::string_view args) {
+        json::Value result = TestEngine::exec(command, args);
         sync();
-        return *r;
+        return result;
     }
     void startPlayback() {
         startManualPlayback();
@@ -194,27 +193,8 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
             if (e.value->track == id) return true;
         return false;
     }
-    void pointer(Pointer type, ui::Point p, unsigned mods = 0, int clicks = 1, int button = 1) {
-        ui::PointerEvent e;
-        e.type = type;
-        e.pos = p;
-        e.button = button;
-        e.mods = mods;
-        e.clicks = clicks;
-        root->pointer(e);
-    }
-    void click(ui::Point p, unsigned mods = 0, int clicks = 1, int button = 1) {
-        pointer(Pointer::Down, p, mods, clicks, button);
-        pointer(Pointer::Up, p, mods, clicks, button);
-        sync();
-    }
-    void drag(ui::Point from, ui::Point to, unsigned mods = 0) {
-        pointer(Pointer::Down, from, mods);
-        pointer(Pointer::Move, {(from.x + to.x) / 2, (from.y + to.y) / 2}, mods);
-        pointer(Pointer::Move, to, mods);
-        pointer(Pointer::Up, to, mods);
-        sync();
-    }
+    ui::Root& handRoot() override { return *root; }
+    void afterAction() override { sync(); }
     void snapshot(const char* name) { gui::test::snapshot(*root, name); }
     void golden(const char* name) { gui::test::golden(*root, name); }
     // A song with three channels, a buss, three scenes and clips in some cells.
@@ -408,7 +388,7 @@ TEST_CASE("launcher: click zones: a clip's ▶ launches, its body selects, the s
     CHECK(f.selected == std::vector<model::Id>{kitB});
     CHECK(f.ran.empty());
     // Ctrl adds one.
-    f.click(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 0))), ui::kCtrl);
+    f.click(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 0))), {.mods = ui::kCtrl});
     CHECK(f.view->selectedClips() == std::vector<model::Id>{kitB, kitA});
     CHECK(pane.stats.selected == 2);
     f.snapshot("launcher-selected.png");
@@ -447,10 +427,10 @@ TEST_CASE("launcher: a double-click opens a clip, or makes a one-bar MIDI clip a
     f.song();
     views::LauncherPane& pane = f.view->launcherPane();
     const std::size_t drums = f.row("tr_1"), keys = f.row("tr_3");
-    f.click(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 0))), 0, 2);
+    f.click(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 0))), {.clicks = 2});
     CHECK(f.opened == std::vector<model::Id>{*model::Id::parse("cl_1")});
     const ui::Rect cell = pane.cellRect(keys, 2);
-    f.click({cell.x + 8, cell.bottom() - 8}, 0, 2);
+    f.click({cell.x + 8, cell.bottom() - 8}, {.clicks = 2});
     const auto made = views::LauncherGrid(f.app->head())
                           .clip(*model::Id::parse("tr_3"), *model::Id::parse("sc_3"));
     REQUIRE(made);
@@ -482,7 +462,7 @@ TEST_CASE("launcher: a clip drags to an empty cell (Ctrl copies); an occupied on
     f.ran.clear();
     const ui::Rect empty = pane.cellRect(drums, 2);
     f.drag(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 1))),
-           {empty.x + 8, empty.bottom() - 8}, ui::kCtrl);
+           {empty.x + 8, empty.bottom() - 8}, {.mods = ui::kCtrl});
     CHECK(f.ran == std::vector<std::string>{"clip.duplicate"});
     const auto copy = views::LauncherGrid(f.app->head())
                           .clip(*model::Id::parse("tr_1"), *model::Id::parse("sc_3"));
@@ -553,7 +533,7 @@ TEST_CASE("launcher: the header's buttons, scene ▶, rename, move, + and the sc
     CHECK(f.ran == std::vector<std::string>{"launch.stop", "launch.arrangement", "launch.scene"});
     // A double-click on a name renames the scene.
     f.ran.clear();
-    f.click({verse.x + 40, verse.y + verse.h / 2}, 0, 2);
+    f.click({verse.x + 40, verse.y + verse.h / 2}, {.clicks = 2});
     REQUIRE(f.root->find("launcher-name"));
     f.root->frame(false);
     f.root->text("Hook");
@@ -568,7 +548,7 @@ TEST_CASE("launcher: the header's buttons, scene ▶, rename, move, + and the sc
     f.click(centre(header.addRect()));
     CHECK(f.app->head().scenes.size() == 4);
     // The scene menu.
-    f.click({header.sceneRect(0).x + 40, intro.y + 8}, 0, 1, 3);
+    f.rightClick({header.sceneRect(0).x + 40, intro.y + 8});
     ui::Node* menu = f.root->find("launcher.scene.menu");
     REQUIRE(menu);
     std::vector<std::string> rows;
@@ -580,7 +560,7 @@ TEST_CASE("launcher: the header's buttons, scene ▶, rename, move, + and the sc
     f.root->closePopups();
     // The clip menu: its rows, and Mode sets the clip's.
     const std::size_t drums = f.row("tr_1");
-    f.click(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 2))), 0, 1, 3);
+    f.rightClick(centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 2))));
     menu = f.root->find("launcher.clip.menu");
     REQUIRE(menu);
     rows.clear();
@@ -643,12 +623,12 @@ TEST_CASE("launcher: the scene and clip menus, their second menus and Rename ope
     // A scene's menu, its Colour… and Rename…, at a scene on the right.
     const ui::Rect last = header.sceneRect(2);
     const ui::Point scene{last.x + 30, last.y + last.h / 2};
-    f.click(scene, 0, 1, 3);
+    f.rightClick(scene);
     atPointer("launcher.scene.menu", scene);
     run("launcher.scene.menu", 1);
     atPointer("launcher.scene.color", scene);
     f.root->closePopups();
-    f.click(scene, 0, 1, 3);
+    f.rightClick(scene);
     run("launcher.scene.menu", 0);
     atPointer("launcher-name", scene);
     f.root->closePopups();
@@ -656,16 +636,16 @@ TEST_CASE("launcher: the scene and clip menus, their second menus and Rename ope
     const std::size_t drums = f.row("tr_1");
     // Intro's (the first column's) drum clip.
     const ui::Point clip = centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 0)));
-    f.click(clip, 0, 1, 3);
+    f.rightClick(clip);
     atPointer("launcher.clip.menu", clip);
     run("launcher.clip.menu", 1);
     atPointer("launcher.clip.color", clip);
     f.root->closePopups();
-    f.click(clip, 0, 1, 3);
+    f.rightClick(clip);
     run("launcher.clip.menu", 5);
     atPointer("launcher.clip.quantize", clip);
     f.root->closePopups();
-    f.click(clip, 0, 1, 3);
+    f.rightClick(clip);
     run("launcher.clip.menu", 0);
     atPointer("launcher-name", clip);
     f.root->closePopups();
@@ -1082,7 +1062,7 @@ TEST_CASE("launcher: Lay out's rows follow the rows before them until edited by 
     // 3/4 from bar 2: Verse's four beats take one bar at bar 1, two from bar 2.
     f.exec("timesig.set", R"({"bar":2,"meter":"3/4"})");
     views::LauncherHeader& header = f.view->launcherHeader();
-    f.click({header.sceneRect(0).x + 40, header.sceneRect(0).y + 8}, 0, 1, 3);
+    f.rightClick({header.sceneRect(0).x + 40, header.sceneRect(0).y + 8});
     ui::Node* menu = f.root->find("launcher.scene.menu");
     REQUIRE(menu);
     std::function<void()> layOut;
@@ -1188,7 +1168,7 @@ TEST_CASE("launcher: refusals name clips, tracks and scenes, never their ids") {
     CHECK(named.details[0].hint == "add one to Intro");
     // Through the pane: Insert at end of an empty scene names it.
     views::LauncherHeader& header = f.view->launcherHeader();
-    f.click({header.sceneRect(2).x + 40, header.sceneRect(2).y + 8}, 0, 1, 3);
+    f.rightClick({header.sceneRect(2).x + 40, header.sceneRect(2).y + 8});
     ui::Node* menu = f.root->find("launcher.scene.menu");
     REQUIRE(menu);
     std::function<void()> insertAtEnd;
@@ -1285,7 +1265,7 @@ TEST_CASE("launcher: refusals name clips, tracks and scenes, never their ids") {
     // Insert at playhead over that item: scene.insert.occupied names it.
     f.errors.clear();
     f.view->setPlayhead(f.app->head().timeMap->secondsAt(16));  // bar 5
-    f.click({header.sceneRect(2).x + 40, header.sceneRect(2).y + 8}, 0, 1, 3);
+    f.rightClick({header.sceneRect(2).x + 40, header.sceneRect(2).y + 8});
     menu = f.root->find("launcher.scene.menu");
     REQUIRE(menu);
     std::function<void()> atPlayhead;
@@ -2794,7 +2774,7 @@ TEST_CASE("launcher: a scene dragged onto the timeline lies there; its menu inse
     f.errors.clear();
     // The menu: Insert at playhead (the next bar line), Insert at end.
     auto menuRun = [&](std::size_t column, std::size_t row) {
-        f.click({header.sceneRect(column).x + 40, verse.y + 8}, 0, 1, 3);
+        f.rightClick({header.sceneRect(column).x + 40, verse.y + 8});
         ui::Node* menu = f.root->find("launcher.scene.menu");
         REQUIRE(menu);
         const auto run = ui::menuItems(*menu)[row].run;
@@ -2802,7 +2782,7 @@ TEST_CASE("launcher: a scene dragged onto the timeline lies there; its menu inse
         run();
         f.sync();
     };
-    f.click({header.sceneRect(0).x + 40, verse.y + 8}, 0, 1, 3);
+    f.rightClick({header.sceneRect(0).x + 40, verse.y + 8});
     ui::Node* menu = f.root->find("launcher.scene.menu");
     REQUIRE(menu);
     std::vector<std::string> rows;
@@ -2836,7 +2816,7 @@ TEST_CASE("launcher: the scene menu's checks say how scenes are laid; Lay out sc
     views::LauncherHeader& header = f.view->launcherHeader();
     const float y = header.sceneRect(0).y + 8;
     auto menu = [&](std::size_t column) {
-        f.click({header.sceneRect(column).x + 40, y}, 0, 1, 3);
+        f.rightClick({header.sceneRect(column).x + 40, y});
         ui::Node* m = f.root->find("launcher.scene.menu");
         REQUIRE(m);
         std::vector<ui::MenuItem> rows(ui::menuItems(*m).begin(), ui::menuItems(*m).end());
@@ -2865,7 +2845,7 @@ TEST_CASE("launcher: the scene menu's checks say how scenes are laid; Lay out sc
     rows = menu(1);
     CHECK(rows[4].checked);
     CHECK(rows[5].checked);
-    f.click({header.sceneRect(1).x + 40, y}, 0, 1, 3);
+    f.rightClick({header.sceneRect(1).x + 40, y});
     f.snapshot("launcher-scene-menu-checks.png");
     f.root->closePopups();
     menuRun(1, 3);  // Verse at the end: bar 2, its harmony written under it
@@ -3235,7 +3215,7 @@ TEST_CASE("launcher: laying clips on the timeline says in the status line what t
     // under F minor, and says so.
     auto layAtPlayhead = [&](std::size_t row, std::size_t column, double beat) {
         f.view->setPlayhead(f.app->head().timeMap->secondsAt(beat));
-        f.click(centre(views::LauncherPane::bodyRect(pane.cellRect(row, column))), 0, 1, 3);
+        f.rightClick(centre(views::LauncherPane::bodyRect(pane.cellRect(row, column))));
         ui::Node* menu = f.root->find("launcher.clip.menu");
         REQUIRE(menu);
         std::function<void()> lay;
@@ -3255,7 +3235,7 @@ TEST_CASE("launcher: laying clips on the timeline says in the status line what t
     // The scene menu's Insert at playhead: Verse at bar 21, each clip that
     // followed or was copied in another key (Kit B says nothing).
     f.view->setPlayhead(f.app->head().timeMap->secondsAt(80));
-    f.click({header.sceneRect(1).x + 40, header.sceneRect(1).y + 8}, 0, 1, 3);
+    f.rightClick({header.sceneRect(1).x + 40, header.sceneRect(1).y + 8});
     ui::Node* menu = f.root->find("launcher.scene.menu");
     REQUIRE(menu);
     const auto insert = ui::menuItems(*menu)[2].run;
@@ -3543,7 +3523,6 @@ TEST_CASE("launcher: Stop all, Arrangement and Capture highlight under the point
         const std::size_t i = (static_cast<std::size_t>(y) * image.width + x) * 4;
         return std::array<int, 3>{image.rgba[i], image.rgba[i + 1], image.rgba[i + 2]};
     };
-    auto centre = [](const ui::Rect& r) { return ui::Point{r.x + r.w / 2, r.y + r.h / 2}; };
     for (const bool light : {false, true}) {
         f.root->setTheme(light ? ui::Theme::light() : ui::Theme::dark());
         for (const float width : {views::LauncherColumns::kMinWidth, 260.0f}) {
@@ -3565,18 +3544,18 @@ TEST_CASE("launcher: Stop all, Arrangement and Capture highlight under the point
                 CHECK(header.hotCell() == Cell::None);
                 const auto idle = face(r);
                 // Under the pointer: raised, and the move repaints it.
-                f.pointer(Pointer::Move, centre(r));
+                f.pointer(Pointer::Move, f.centre(r));
                 CHECK(f.root->wantsFrame());
                 CHECK(header.hotCell() == cell);
                 const auto hot = face(r);
                 CHECK(header.stats.hot == cell);
                 CHECK(hot != idle);
                 // A move within the cell changes nothing and paints nothing.
-                f.pointer(Pointer::Move, {centre(r).x + 1, centre(r).y});
+                f.pointer(Pointer::Move, {f.centre(r).x + 1, f.centre(r).y});
                 CHECK_FALSE(f.root->wantsFrame());
                 // Pressed: the selection, until the release, wherever the pointer goes.
                 f.ran.clear();
-                f.pointer(Pointer::Down, centre(r));
+                f.pointer(Pointer::Down, f.centre(r));
                 CHECK(f.root->wantsFrame());
                 CHECK(header.pressedCell() == cell);
                 const auto pressed = face(r);
@@ -3594,18 +3573,18 @@ TEST_CASE("launcher: Stop all, Arrangement and Capture highlight under the point
                 CHECK(header.hotCell() == Cell::None);
                 CHECK(face(r) == idle);
                 // Back under the pointer and released there: raised again.
-                f.pointer(Pointer::Move, centre(r));
-                f.pointer(Pointer::Down, centre(r));
-                f.pointer(Pointer::Up, centre(r));
+                f.pointer(Pointer::Move, f.centre(r));
+                f.pointer(Pointer::Down, f.centre(r));
+                f.pointer(Pointer::Up, f.centre(r));
                 CHECK(header.pressedCell() == Cell::None);
                 CHECK(header.hotCell() == cell);
                 CHECK(face(r) == hot);
                 f.sync();
             }
             // Moving from one button straight onto the next repaints both.
-            f.pointer(Pointer::Move, centre(header.stopRect()));
+            f.pointer(Pointer::Move, f.centre(header.stopRect()));
             f.root->frame(false);
-            f.pointer(Pointer::Move, centre(header.arrangementRect()));
+            f.pointer(Pointer::Move, f.centre(header.arrangementRect()));
             CHECK(f.root->wantsFrame());
             CHECK(header.hotCell() == Cell::Arrangement);
             // Leaving the header for the ruler drops the highlight.
@@ -3623,7 +3602,7 @@ TEST_CASE("launcher: Stop all, Arrangement and Capture highlight under the point
     f.pointer(Pointer::Move, {header.bounds().right() - 4, cap.y + 2});
     const auto litIdle = face(cap);
     CHECK(header.stats.captureLit);
-    f.pointer(Pointer::Move, centre(cap));
+    f.pointer(Pointer::Move, f.centre(cap));
     const auto litHot = face(cap);
     CHECK(header.stats.captureLit);
     CHECK(header.stats.hot == Cell::Capture);
