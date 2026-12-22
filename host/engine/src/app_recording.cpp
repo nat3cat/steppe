@@ -556,22 +556,30 @@ Result<RecordedInfo> stackMidi(model::EditTxn& t, const model::Session& s, const
     return info;
 }
 
-// A recording on a frozen track is not placed: a frozen track takes no new items. The warning names
-// the file, which stays where it was recorded with its journal (neither is released), so that
-// project.recover places it, with its timeline position and loop passes, once the track is
-// unfrozen; the other tracks of the commit are placed as usual.
-RecordedInfo frozenSkipped(const model::Session& s, const RecordedTake& r) {
+// A recording whose track is frozen (it takes no new items) or was removed is not placed. The
+// warning names the file, which stays where it was recorded with its journal (neither is released),
+// so that project.recover can place it with its timeline position and loop passes; the other tracks
+// of the commit are placed as usual.
+RecordedInfo notPlaced(const model::Session& s, const RecordedTake& r) {
     RecordedInfo info;
     info.warnings = recordingWarnings(r);
     if (!info.warnings) info.warnings.emplace();
-    const std::string track = r.track.str() + " (" + model::trackLabel(s, r.track) + ")";
-    info.warnings->push_back(
-        {"record.frozen_skipped",
-         track + " is frozen, so its recording was not placed; it is kept: " + r.file.string(),
-         "/track",
-         "track.unfreeze " + r.track.str() +
-             ", then project.recover places it where it was played (project.recoverable lists it)",
-         r.track.str(), r.file.string()});
+    const std::string id = r.track.str(), file = r.file.string();
+    const std::string kept = ", so its recording was not placed; it is kept: " + file;
+    if (s.tracks.contains(r.track))
+        info.warnings->push_back({"record.frozen_skipped",
+                                  id + " (" + model::trackLabel(s, r.track) + ") is frozen" + kept,
+                                  "/track",
+                                  "track.unfreeze " + id +
+                                      ", then project.recover places it where it was played "
+                                      "(project.recoverable lists it)",
+                                  id, file});
+    else
+        info.warnings->push_back({"record.track_removed",
+                                  id + " was removed while it recorded" + kept, "/track",
+                                  "project.recover {files, track} places it on another track "
+                                  "(project.recoverable lists it)",
+                                  id, file});
     info.track = r.track.str();
     info.file = r.file.string();
     const double rate = r.sampleRate > 0 ? r.sampleRate : s.project->sampleRate;
@@ -860,10 +868,14 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
         }
     }
     // The takes are in the project now; owned journals go once a saved
-    // file or autosave holds them (ADR-0080/0082).
+    // file or autosave holds them (ADR-0080/0082). One that was not placed
+    // keeps its journal: that is what project.recover reads.
+    std::set<std::string> unplaced;
+    for (const RecordedInfo& info : out)
+        if (info.item.empty()) unplaced.insert(info.file);
     for (const RecordedTake& r : takes)
-        if (const model::Track* tr = initial.tracks.find(r.track); tr && tr->freeze)
-            continue;  // not placed (record.frozen_skipped): the journal is what recover reads
+        if (unplaced.contains(r.file.string()))
+            continue;
         else if (r.isMidi && !r.file.empty())
             recordingJournalsPending_.push_back(r.file);
         else if (!r.isMidi && !r.journal.empty())
@@ -1020,11 +1032,12 @@ Result<std::vector<RecordedInfo>> EngineApp::placeTakes(
             emitRecordingError(
                 {r.track, r.file, r.failure.value_or(Error("record.write", r.error))});
         const double rate = r.sampleRate > 0 ? r.sampleRate : s.project->sampleRate;
-        if (r.frames <= 0 || !s.tracks.find(r.track)) continue;
-        // A frozen track takes no new items (validateFrozenTransition refuses the whole commit):
-        // leave its recording out with a warning, keep the file, and place every other track's.
-        if (s.tracks.find(r.track)->freeze) {
-            out.push_back(frozenSkipped(s, r));
+        if (r.frames <= 0) continue;
+        // A track removed since has nowhere to put it, and a frozen one takes no new items
+        // (validateFrozenEdit refuses the whole commit): leave its recording out with a warning,
+        // keep the file, and place every other track's.
+        if (const auto* track = s.tracks.find(r.track); !track || track->freeze) {
+            out.push_back(notPlaced(s, r));
             continue;
         }
         // The runs on the timeline (ADR-0015): one per loop pass, or one.

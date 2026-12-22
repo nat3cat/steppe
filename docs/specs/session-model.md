@@ -3849,7 +3849,8 @@ on the loop range with a take per pass):
   `project.recover`), every other track's takes of the commit are placed, and the recording stays
   where it was recorded with its journal, neither released (not a source of the project), so that
   `project.recover` places it exactly, timeline position and loop passes included, once the track is
-  unfrozen. `track.set {armed: true}` on a frozen track fails with `track.frozen` (the
+  unfrozen. A recording whose track was removed while it recorded is left out the same way, with
+  `record.track_removed`. `track.set {armed: true}` on a frozen track fails with `track.frozen` (the
   frozen-track rule of §freeze: arming is a sound edit), `track.freeze` of an armed track fails with
   `freeze.unsupported`, and arming an edit group skips frozen members with a `track.frozen`
   warning, so the leave-out is a backstop for a freeze made behind the app's back. Recovery
