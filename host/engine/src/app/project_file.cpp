@@ -10,9 +10,15 @@
 #include "recording_files.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/base/files.h"
+#include "supple/engine/commands.h"
+#include "supple/engine/edit_history.h"
 
 namespace supple::engine {
 namespace fs = std::filesystem;
+
+Status replayableStep(const model::Invocation& step) {
+    return EditHistory::replayable(engineCommands(), step);
+}
 
 bool sameFile(const fs::path& a, const fs::path& b) {
     std::error_code ec;

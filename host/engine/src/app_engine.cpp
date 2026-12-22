@@ -3,7 +3,6 @@
 // EngineApp's real-time engine: start and stop, the main-thread service, status and transport.
 #include "app/midi_learn.h"
 #include "app/plan_media.h"
-#include "app_internal.h"
 #include "meters.h"
 #include "supple/engine/app.h"
 #include "supple/model/numeric.h"

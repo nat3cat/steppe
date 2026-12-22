@@ -13,7 +13,6 @@
 #include "app/recording_check.h"
 #include "app/recording_hashes.h"
 #include "app/scratch_session.h"
-#include "app_internal.h"
 #include "media_files.h"
 #include "recording_files.h"
 #include "session_lock.h"

@@ -3,7 +3,6 @@
 #include "supple/engine/engine_host.h"
 #include <algorithm>
 #include <utility>
-#include "app_internal.h"
 #include "meters.h"
 #include "page_fault_watch.h"
 #include "runtime_protection.h"
@@ -13,6 +12,8 @@
 
 namespace supple::engine {
 namespace {
+constexpr std::uint64_t kRestartGiveUpMs = 30'000;
+
 struct Device {
     std::unique_ptr<Backend> backend;
     BackendConfig config;

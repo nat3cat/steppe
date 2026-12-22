@@ -11,7 +11,6 @@
 #include "app/plugin_suspects.h"
 #include "app/project_file.h"
 #include "app/scratch_session.h"
-#include "app_internal.h"
 #include "media_files.h"
 #include "module_library.h"
 #include "param_ref.h"

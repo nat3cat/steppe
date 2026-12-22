@@ -82,7 +82,7 @@ class EngineHost {
     // The tick's first step: the engine's own main-thread work.
     void service();
     // The tick's last step: stops an engine whose device changed, and tries again to start one
-    // that was stopped so, for up to kRestartGiveUpMs. Emits engine.restarting and engine.error.
+    // that was stopped so, for up to 30 s. Emits engine.restarting and engine.error.
     void followDevice();
     // The service clock at which followDevice() has something to do.
     std::optional<std::uint64_t> nextRetry() const;

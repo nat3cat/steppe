@@ -11,7 +11,6 @@
 #include "app/project_file.h"
 #include "app/recording_hashes.h"
 #include "app/scratch_session.h"
-#include "app_internal.h"
 #include "app_library.h"
 #include "module_library.h"
 #include "rack_modules.h"
@@ -24,12 +23,6 @@ namespace supple::engine {
 
 namespace fs = std::filesystem;
 using model::Id;
-
-// Every project file the engine reads (opened, autosaves listed or
-// recovered) checks its saved steps with the same rule (ADR-0076).
-Status replayableStep(const model::Invocation& step) {
-    return EditHistory::replayable(engineCommands(), step);
-}
 
 EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
     // The scripting runtime exists from the start (its commands are attached

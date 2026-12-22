@@ -9,7 +9,6 @@
 #include "app/project_file.h"
 #include "app/recording_hashes.h"
 #include "app/take_placement.h"
-#include "app_internal.h"
 #include "command_helpers.h"
 #include "recording_files.h"
 #include "supple/engine/app.h"

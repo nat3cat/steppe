@@ -5,7 +5,6 @@
 #include "app/autosaves.h"
 #include "app/project_file.h"
 #include "app/scratch_session.h"
-#include "app_internal.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/engine/app.h"
@@ -16,6 +15,11 @@ namespace supple::engine {
 
 namespace fs = std::filesystem;
 using model::Id;
+
+namespace {
+constexpr std::uint64_t kAutosaveIntervalMs = 60'000;
+constexpr std::size_t kAutosaveKeep = 5;
+}  // namespace
 
 fs::path EngineApp::autosaveDir() const {
     return file_->path.empty() ? scratchSession_->folder() : autosaveFolder(file_->path);

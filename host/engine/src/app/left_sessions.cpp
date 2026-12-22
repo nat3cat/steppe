@@ -8,7 +8,6 @@
 #include <set>
 #include "app/autosaves.h"
 #include "app/recording_check.h"
-#include "app_internal.h"
 #include "media_files.h"
 #include "session_lock.h"
 #include "supple/model/project_file.h"

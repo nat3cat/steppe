@@ -12,6 +12,10 @@
 #include "supple/schema/schema.h"
 
 namespace supple::engine {
+// Whether a merge may run a saved step again (ADR-0076). Every project file the engine reads,
+// opened, listed or recovered, checks its steps with this.
+Status replayableStep(const model::Invocation& step);
+
 // The open project's file and what this run still owes it. A new project starts with a new one.
 struct ProjectFile {
     std::filesystem::path path;        // empty while unsaved

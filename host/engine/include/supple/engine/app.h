@@ -36,6 +36,7 @@
 #include "supple/engine/app_options.h"
 #include "supple/engine/audition_player.h"
 #include "supple/engine/automation_writer.h"
+#include "supple/engine/commands.h"
 #include "supple/engine/edit_history.h"
 #include "supple/engine/engine_host.h"
 #include "supple/engine/fx_queries.h"
@@ -693,14 +694,5 @@ class EngineApp : public cmd::Host,
     std::unique_ptr<ScratchSession> scratchSession_;
     std::unique_ptr<RecordingHashes> hashes_;
 };
-
-// Registers the engine's command catalogue (session-model §7): project.*,
-// track.*, item.*, midi.*, fx.*, render.mix, history.*, session.describe, …
-void registerEngineCommands(cmd::Registry& registry);
-// Shared by project validation and the dispatcher. Copy to add GUI commands.
-const cmd::Registry& engineCommands();
-
-// Compact text description of the session for LLMs (session-model §4).
-std::string describeSession(const model::Session& s);
 
 }  // namespace supple::engine
