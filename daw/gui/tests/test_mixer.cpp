@@ -1954,7 +1954,7 @@ TEST_CASE("preferences: remembered plug-in choices are listed, forgotten one by 
     Fixture f;
     if (!f.ok) return;
     views::MouseMap map;
-    gui::MouseDialog mouse(*f.root, map, {});
+    gui::MouseDialog mouse(*f.root, map, f.notices);
     const auto file = f.dir / "config" / "preferences.json";
     gui::Preferences start;
     start.rememberedLoads = {
@@ -2133,7 +2133,7 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     Fixture f;
     if (!f.ok) return;
     views::MouseMap map;
-    gui::MouseDialog mouse(*f.root, map, {});
+    gui::MouseDialog mouse(*f.root, map, f.notices);
     const auto file = f.dir / "config" / "preferences.json";
     gui::PreferencesDialog prefs(*f.root, *f.app, mouse, gui::Preferences{}, file);
     prefs.onLinux = true;  // the rows every platform can test
@@ -2320,7 +2320,7 @@ TEST_CASE("preferences: hybrid CPU scheduling is saved for the next engine start
     Fixture f;
     if (!f.ok) return;
     views::MouseMap map;
-    gui::MouseDialog mouse(*f.root, map, {});
+    gui::MouseDialog mouse(*f.root, map, f.notices);
     const auto file = f.dir / "preferences.json";
     // A current file without the field keeps its settings and gets the default.
     REQUIRE(
@@ -2405,7 +2405,7 @@ TEST_CASE("preferences: a newer version's file is kept before the first save, an
     CHECK(loaded.hint.find("rename that file back to preferences.json") != std::string::npos);
     // The app starts on the defaults with that file, and says why above the settings.
     views::MouseMap map;
-    gui::MouseDialog mouse(*f.root, map, {});
+    gui::MouseDialog mouse(*f.root, map, f.notices);
     gui::PreferencesDialog prefs(*f.root, *f.app, mouse, gui::Preferences{}, file);
     prefs.fileNotice = loaded.message + "; " + loaded.hint + ".";
     prefs.open();
@@ -3094,7 +3094,7 @@ TEST_CASE("audio device: the dialog saves each choice and restarts the engine wi
     Fixture f;
     if (!f.ok) return;
     views::MouseMap map;
-    gui::MouseDialog mouse(*f.root, map, {});
+    gui::MouseDialog mouse(*f.root, map, f.notices);
     const auto file = f.dir / "config" / "preferences.json";
     gui::PreferencesDialog prefs(*f.root, *f.app, mouse, gui::Preferences{}, file);
     prefs.onLinux = true;  // the rows every platform can test
@@ -3316,7 +3316,7 @@ TEST_CASE(
     Fixture f(ops);
     REQUIRE(f.ok);
     views::MouseMap map;
-    gui::MouseDialog mouse(*f.root, map, {});
+    gui::MouseDialog mouse(*f.root, map, f.notices);
     const auto file = f.dir / "preferences.json";
     gui::PreferencesDialog prefs(*f.root, *f.app, mouse, {}, file);
     prefs.onLinux = true;  // the rows every platform can test
@@ -3390,7 +3390,7 @@ TEST_CASE(
     Fixture f(ops);
     REQUIRE(f.ok);
     views::MouseMap map;
-    gui::MouseDialog mouse(*f.root, map, {});
+    gui::MouseDialog mouse(*f.root, map, f.notices);
     const auto file = f.dir / "preferences.json";
     gui::PreferencesDialog prefs(*f.root, *f.app, mouse, {}, file);
     prefs.onLinux = true;  // the rows every platform can test
@@ -4365,7 +4365,7 @@ TEST_CASE("preferences: stale GUI snapshots preserve engine-owned MIDI records")
     CHECK_FALSE(loaded->midiOutputs.at("Synth").find("clock")->asBool());
     CHECK(engine::midiPortSettings(loaded->midiOutputs, "Synth").offsetMs == 12);
     views::MouseMap map;
-    gui::MouseDialog mouse(*f.root, map, {});
+    gui::MouseDialog mouse(*f.root, map, f.notices);
     gui::PreferencesDialog prefs(*f.root, *f.app, mouse, stale, file);
     prefs.onLinux = true;  // the rows every platform can test
     CHECK(engine::midiPortSettings(f.app->midiOutputsPreferences(), "Synth").offsetMs == 12);

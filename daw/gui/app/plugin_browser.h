@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "supple/engine/app.h"
+#include "supple/json/config.h"
 #include "supple/ui/list.h"
 #include "supple/ui/node.h"
 
@@ -30,7 +31,7 @@ namespace supple::gui {
 struct Favourites {
     std::vector<std::string> ids;  // plugin ids
     static std::filesystem::path defaultFile(std::string_view slug);
-    static Result<Favourites> load(const std::filesystem::path& file);  // absent: empty
+    static json::Loaded<Favourites> load(const std::filesystem::path& file);
     Status save(const std::filesystem::path& file) const;
     bool has(std::string_view id) const;
     bool toggle(std::string_view id);  // true when it is now a favourite

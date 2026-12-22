@@ -500,7 +500,7 @@ TEST_CASE("a mouse file with the retired wheel zoom anchor still loads, without 
     CHECK_FALSE(views::MouseMap{}.set("wheel.zoom", 0, "mouse_pointer"));
     auto doc = requireValue(json::parse(R"({"schema": "supple.mouse/1.0", "contexts": {
         "wheel.zoom": {"": "mouse_pointer"}, "item.drag": {"alt": "copy"}}})"));
-    auto loaded = requireValue(views::MouseMap::fromJson(doc));
+    auto loaded = *gui::test::reloaded<views::MouseMap>(doc);
     CHECK(loaded.behaviour("item.drag", ui::kAlt) == "copy");
     CHECK_FALSE(loaded.toJson()["contexts"].find("wheel.zoom"));
 }
@@ -747,7 +747,7 @@ TEST_CASE("track wheel gestures resize mixed rows additively, anchor and can be 
     CHECK(layout.globalHeight() == 136);  // Alt resizes over the TCP too
     CHECK(layout.heightOf(*layout.indexOf(track)) == 176);
     REQUIRE(arrange->gestures().mouse.set("tcp.wheel", ui::kCtrl, "scroll"));
-    auto saved = requireValue(views::MouseMap::fromJson(arrange->gestures().mouse.toJson()));
+    auto saved = *gui::test::reloaded<views::MouseMap>(arrange->gestures().mouse.toJson());
     CHECK(saved.behaviour("tcp.wheel", ui::kCtrl) == "scroll");
     CHECK(saved.behaviour("tcp.wheel", ui::kAlt) == "resize_all");
     CHECK(saved.behaviour("tcp.wheel", ui::kCtrl | ui::kShift) == "scroll");  // the plain wheel
@@ -766,7 +766,7 @@ TEST_CASE("retired TCP wheel zoom settings load with current defaults") {
     const auto doc = requireValue(json::parse(R"({"schema":"supple.mouse/1.0","contexts":{
         "tcp.wheel":{"ctrl":"zoom_height","ctrl+shift":"zoom_height","alt":"resize_all"},
         "item.drag":{"alt":"copy"}}})"));
-    const auto loaded = requireValue(views::MouseMap::fromJson(doc));
+    const auto loaded = *gui::test::reloaded<views::MouseMap>(doc);
     CHECK(loaded.behaviour("tcp.wheel", ui::kCtrl) == "resize_all");
     CHECK(loaded.behaviour("tcp.wheel", ui::kCtrl | ui::kShift) == "scroll");
     CHECK(loaded.behaviour("tcp.wheel", ui::kAlt) == "resize_all");
@@ -2304,26 +2304,30 @@ TEST_CASE("the mouse map: built-in defaults, per-combination overrides, the file
     CHECK(doc["contexts"]["item.drag"]["alt"].asString() == "copy");
     CHECK(doc["contexts"]["item.drag"]["shift"].asString().empty());
     CHECK(doc["contexts"]["ruler.tempo"]["ctrl+alt"].asString() == "toggle_ramp");
-    auto back = requireValue(views::MouseMap::fromJson(doc));
+    auto back = *gui::test::reloaded<views::MouseMap>(doc);
     CHECK(back == m);
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-mouse-test-" + std::to_string(testProcessId()));
     REQUIRE(m.save(dir / "mouse.json"));
-    auto loaded = requireValue(views::MouseMap::load(dir / "mouse.json"));
-    CHECK(loaded == m);
+    const auto loaded = views::MouseMap::load(dir / "mouse.json");
+    REQUIRE(loaded);
+    CHECK(*loaded == m);
     std::filesystem::remove_all(dir);
     // Errors name the place and the choices.
-    auto bad = views::MouseMap::fromJson(
+    auto bad = gui::test::reloaded<views::MouseMap>(
         json::parse(R"({"schema":"supple.mouse/1.0","contexts":{"fade":{"hyper":"drag"}}})")
             .value());
     REQUIRE_FALSE(bad);
     CHECK(bad.error().code == "mouse.combo");
-    bad = views::MouseMap::fromJson(
-        json::parse(R"({"schema":"supple.mouse/1.0","contexts":{"fade":{"alt":"spin"}}})").value());
+    bad = gui::test::reloaded<views::MouseMap>(
+        json::parse(
+            R"({"schema":"supple.mouse/1.0","contexts":{"fade":{"alt":"spin","ctrl":"drag"}}})")
+            .value());
     REQUIRE_FALSE(bad);
+    CHECK(bad->behaviour("fade", ui::kCtrl) == "drag");  // the rest of the file is used
     CHECK(bad.error().path == "/contexts/fade/alt");
     CHECK(bad.error().hint.find("cycle_shape") != std::string::npos);
-    CHECK_FALSE(views::MouseMap::fromJson(json::parse(R"({"schema":"x"})").value()));
+    CHECK_FALSE(gui::test::reloaded<views::MouseMap>(json::parse(R"({"schema":"x"})").value()));
 }
 
 TEST_CASE("visible source passes preserve offset and rate with a bounded iteration count") {
@@ -3499,7 +3503,7 @@ TEST_CASE("the arrangement's wheel follows the mouse map over the lanes and the 
     root.pointer(wheel);
     CHECK(arrange->viewport().pixelsPerSecond < 40);
     // Both are saved and read back.
-    auto saved = requireValue(views::MouseMap::fromJson(arrange->gestures().mouse.toJson()));
+    auto saved = *gui::test::reloaded<views::MouseMap>(arrange->gestures().mouse.toJson());
     CHECK(saved.behaviour("arrange.wheel", 0) == "scroll");
     CHECK(saved.behaviour("arrange.wheel", ui::kShift) == "scroll_time");
     CHECK(saved.behaviour("tcp.wheel", ui::kAlt) == "zoom");

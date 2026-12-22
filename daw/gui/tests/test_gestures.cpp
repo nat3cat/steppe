@@ -695,7 +695,7 @@ TEST_CASE("arrange gestures: the mouse map rebinds modifiers per context (gap lo
     REQUIRE(g.mouse.set("item.drag", ui::kAlt, ""));
     CHECK(g.mouse.behaviour("item.drag", ui::kAlt) == "copy");
     CHECK(g.mouse.behaviour("item.drag", ui::kCtrl | ui::kAlt | ui::kShift) == "copy");
-    auto restored = requireValue(views::MouseMap::fromJson(g.mouse.toJson()));
+    auto restored = *gui::test::reloaded<views::MouseMap>(g.mouse.toJson());
     CHECK(restored.behaviour("item.drag", ui::kAlt) == "copy");
 }
 

@@ -12,6 +12,7 @@
 #include <system_error>
 #include "offscreen.h"
 #include "supple/gui/window.h"
+#include "supple/json/config.h"
 #include "test_support.h"
 
 namespace supple::gui::test {
@@ -38,6 +39,17 @@ struct ScratchDir {
         std::filesystem::remove_all(path, ec);
     }
 };
+
+// `doc` saved as a settings file and loaded again: what a T makes of it.
+template <class T>
+json::Loaded<T> reloaded(const json::Value& doc) {
+    const auto file = std::filesystem::temp_directory_path() /
+                      ("supple-reloaded-" + std::to_string(testProcessId())) / "settings.json";
+    REQUIRE(json::saveConfig(file, doc));
+    auto loaded = T::load(file);
+    std::filesystem::remove_all(file.parent_path());
+    return loaded;
+}
 
 // The platform, one window and the app's fonts.
 struct OffscreenWindow {

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "supple/base/result.h"
+#include "supple/json/config.h"
 #include "supple/model/objects.h"
 
 namespace supple::gui {
@@ -26,9 +27,7 @@ struct ActionControl : model::ControlBinding {
 class ControlMap {
   public:
     static std::filesystem::path defaultFile(std::string_view slug);
-    // Absent: none. A file of another schema is an error (the caller keeps
-    // an empty map and leaves the file alone).
-    static Result<ControlMap> load(const std::filesystem::path& file);
+    static json::Loaded<ControlMap> load(const std::filesystem::path& file);
     Status save(const std::filesystem::path& file) const;
 
     // Replaces whatever that control drove; returns the action it had, if any.

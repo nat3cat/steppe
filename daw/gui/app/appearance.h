@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "supple/base/result.h"
+#include "supple/json/config.h"
 #include "supple/ui/theme.h"
 
 namespace supple::ui {
@@ -24,8 +25,7 @@ struct Appearance {
     bool transportAtBottom = false;
     ui::Theme theme() const { return ui::Theme::builtIn(design); }
     static std::filesystem::path defaultFile(std::string_view slug);
-    // The saved choice; the defaults when the file is missing or unreadable.
-    static Appearance load(const std::filesystem::path& file);
+    static json::Loaded<Appearance> load(const std::filesystem::path& file);
     Status save(const std::filesystem::path& file) const;
 };
 

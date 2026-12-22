@@ -29,6 +29,18 @@ void Notices::error(const std::string& text) const {
     if (onError) onError(text);
 }
 
+void Notices::unusedSettings(const std::vector<Error>& problems,
+                             const std::filesystem::path& copy) {
+    for (const Error& e : problems)
+        if (onLog) onLog(e.toString());
+    if (!settingsNotice_.empty()) settingsNotice_ += ' ';
+    settingsNotice_ += "Settings not used: " + problems.front().message;
+    if (problems.size() > 1)
+        settingsNotice_ += ", and " + std::to_string(problems.size() - 1) + " more";
+    settingsNotice_ += '.';
+    if (!copy.empty()) settingsNotice_ += " The file is kept as " + copy.filename().string() + '.';
+}
+
 std::optional<json::Value> UiCommands::run(const std::string& command, json::Value args,
                                            std::string_view what) {
     auto r = tryRun(command, std::move(args));

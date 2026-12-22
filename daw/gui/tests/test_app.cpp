@@ -658,7 +658,9 @@ TEST_CASE("the Item menu is built by its source; an older file's item entries ar
         "items":["ui.midi.new","-","ui.item.cut","ui.item.merge","-","track.add:buss"]},
         {"title":"Track","items":["track.add:channel","-","ui.track.color","ui.fx.add",
         "track.duplicate:selected","-","track.remove:selected"]}]})"));
-    auto layout = requireValue(gui::ChromeLayout::load(file));
+    const auto loaded = gui::ChromeLayout::load(file);
+    REQUIRE(loaded);
+    const gui::ChromeLayout& layout = *loaded;
     CHECK(layout.menus.front().items == std::vector<std::string>{"track.add:buss"});
     // The Track menu no longer holds a track's own edits (its right-click menu does).
     CHECK(layout.menus[1].items == std::vector<std::string>{"track.add:channel"});
@@ -751,7 +753,7 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     CHECK(std::count(layout->toolbar.begin(), layout->toolbar.end(), "ui.theme") == 1);
 }
 
-TEST_CASE("the toolbar and menus are edited in the app and saved (gap log #37)") {
+TEST_CASE("the toolbar and menus are edited in the app and saved") {
     App a;
     if (!a.ok) return;
     const auto file = a.dir / "config" / "menus.json";
@@ -817,17 +819,18 @@ TEST_CASE("the toolbar and menus are edited in the app and saved (gap log #37)")
     a.root->frame(false);
     CHECK_FALSE(a.root->find("tool.track.add:buss"));
     // Every edit was saved; the file reads back as the chrome now is.
-    auto loaded = requireValue(gui::ChromeLayout::load(file));
-    CHECK(loaded.toolbar == chrome.layout().toolbar);
-    CHECK(loaded.toJson() == chrome.layout().toJson());
+    const auto loaded = gui::ChromeLayout::load(file);
+    REQUIRE(loaded);
+    CHECK(loaded->toolbar == chrome.layout().toolbar);
+    CHECK(loaded->toJson() == chrome.layout().toJson());
 }
 
-TEST_CASE("the mouse modifiers dialog edits the live map and saves it (gap log #37)") {
+TEST_CASE("the mouse modifiers dialog edits the live map and saves it") {
     App a;
     if (!a.ok) return;
     views::MouseMap map;
     const auto file = a.dir / "config" / "mouse.json";
-    gui::MouseDialog dialog(*a.root, map, file);
+    gui::MouseDialog dialog(*a.root, map, a.notices, file);
     dialog.open("item.drag");
     a.root->frame(false);
     REQUIRE(a.root->find("mouse.set.alt"));
@@ -1154,7 +1157,7 @@ TEST_CASE("preferences move the transport immediately and keep its position acro
     CHECK(deck->bounds().y == 0);
     const auto file = a.dir / "config" / "appearance.json";
     views::MouseMap map;
-    gui::MouseDialog mouse(*a.root, map, {});
+    gui::MouseDialog mouse(*a.root, map, a.notices);
     gui::PreferencesDialog prefs(*a.root, *a.app, mouse, {}, {});
     int changes = 0;
     prefs.onTransportPosition = [&](bool bottom) {
@@ -1167,8 +1170,8 @@ TEST_CASE("preferences move the transport immediately and keep its position acro
     a.root->frame(false);
     REQUIRE(prefs.isOpen());
     CHECK(deck->bounds().bottom() == a.root->find("status")->bounds().y);
-    CHECK(gui::Appearance::load(file).transportAtBottom);
-    CHECK(gui::Appearance::load(file).design == ui::Design::Linen);
+    CHECK(gui::Appearance::load(file)->transportAtBottom);
+    CHECK(gui::Appearance::load(file)->design == ui::Design::Linen);
     REQUIRE(a.root->click("prefs.transport.bottom"));
     CHECK(changes == 1);
     a.root->closePopups();
@@ -1182,7 +1185,7 @@ TEST_CASE("preferences move the transport immediately and keep its position acro
     REQUIRE(a.root->click("prefs.transport.top"));
     a.root->frame(false);
     CHECK(changes == 2);
-    CHECK_FALSE(gui::Appearance::load(file).transportAtBottom);
+    CHECK_FALSE(gui::Appearance::load(file)->transportAtBottom);
     CHECK(deck->bounds().y == 0);
     a.root->closePopups();
 }
@@ -1232,16 +1235,16 @@ TEST_CASE("appearance previews keep keyboard focus in the chooser and apply only
     CHECK(selected == 2);
 }
 
-TEST_CASE("appearance saves design and transport position independently; other schemas reset") {
+TEST_CASE("appearance saves design and transport position; what it cannot use is the default") {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-appearance-" + std::to_string(testProcessId()));
     const auto file = dir / "appearance.json";
-    CHECK(gui::Appearance::load(file).design == ui::Design::Slate);
+    CHECK(gui::Appearance::load(file)->design == ui::Design::Slate);
     for (auto design : ui::kDesigns) {
         for (bool bottom : {false, true}) {
             REQUIRE((gui::Appearance{design, bottom}.save(file)));
-            CHECK(gui::Appearance::load(file).theme().design() == design);
-            CHECK(gui::Appearance::load(file).transportAtBottom == bottom);
+            CHECK(gui::Appearance::load(file)->theme().design() == design);
+            CHECK(gui::Appearance::load(file)->transportAtBottom == bottom);
             auto bytes = requireValue(readFile(file));
             const auto saved = requireValue(json::parse(
                 std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())));
@@ -1258,20 +1261,22 @@ TEST_CASE("appearance saves design and transport position independently; other s
           R"({"schema":"supple.appearance/2.1","design":"ion","transport":"side"})",
           R"({"schema":"supple.appearance/2.1","design":"ion","transport":true})"}) {
         REQUIRE(writeFileAtomic(file, contents));
-        CHECK(gui::Appearance::load(file).design == ui::Design::Ion);
-        CHECK_FALSE(gui::Appearance::load(file).transportAtBottom);
+        CHECK(gui::Appearance::load(file)->design == ui::Design::Ion);
+        CHECK_FALSE(gui::Appearance::load(file)->transportAtBottom);
     }
-    for (auto old :
-         {R"({"schema":"supple.appearance/1.0","mode":"light","accent":"rose"})",
-          R"({"schema":"supple.appearance/2.0","design":"ion","transport":"bottom"})", "{"}) {
-        REQUIRE(writeFileAtomic(file, old));
-        CHECK(gui::Appearance::load(file).design == ui::Design::Slate);
-        CHECK_FALSE(gui::Appearance::load(file).transportAtBottom);
+    // The palettes of 1.0 have no design that stands for them: nothing to say about those.
+    REQUIRE(writeFileAtomic(file, R"({"schema":"supple.appearance/1.0","mode":"light"})"));
+    CHECK(gui::Appearance::load(file));
+    for (auto other :
+         {R"({"schema":"supple.appearance/1.0","mode":"light","accent":"rose"})", "{"}) {
+        REQUIRE(writeFileAtomic(file, other));
+        CHECK(gui::Appearance::load(file)->design == ui::Design::Slate);
+        CHECK_FALSE(gui::Appearance::load(file)->transportAtBottom);
     }
     for (auto bad : {R"({"schema":"supple.appearance/2.1","design":7})",
                      R"({"schema":"supple.appearance/2.1","design":"bad"})"}) {
         REQUIRE(writeFileAtomic(file, bad));
-        CHECK(gui::Appearance::load(file).design == ui::Design::Slate);
+        CHECK(gui::Appearance::load(file)->design == ui::Design::Slate);
     }
     std::filesystem::remove_all(dir);
 }
@@ -2462,8 +2467,9 @@ TEST_CASE("actions list: keys after a click on a row, overriding defaults, and a
     // Menus show an action's first key; the actions list shows them all.
     CHECK(a.actions->keysFor("edit.delete") == "Delete");
     CHECK(a.actions->keysFor("edit.delete", true) == "Delete, Alt+C");
-    auto saved = requireValue(actions::Keymap::load(a.actions->keymapFile()));
-    CHECK(saved.bindings() == actions::Keymap::defaults().bindings());
+    const auto saved = actions::Keymap::load(a.actions->keymapFile());
+    REQUIRE(saved);
+    CHECK(saved->bindings() == actions::Keymap::defaults().bindings());
     CHECK(a.root->find("actions"));  // the list stays open
 }
 
@@ -2651,21 +2657,25 @@ TEST_CASE("MIDI learn: the actions list offers soft takeover for a knob's action
     CHECK_FALSE(saved->bindings()[0].softTakeover);
     CHECK(readTextFile(controlsFile)->find("soft_takeover") == std::string::npos);
 
-    // A file with soft_takeover of the wrong type is an error naming the field.
+    // A binding with soft_takeover of the wrong type is skipped, naming the field.
     REQUIRE(writeFileAtomic(controlsFile,
                             R"({"schema":"supple.controls/1.0","bindings":[{"action":"x",)"
                             R"("midi":{"kind":"cc","channel":1,"number":7},)"
                             R"("soft_takeover":1}]})"));
-    const auto bad = requireError(gui::ControlMap::load(controlsFile));
-    CHECK(bad.path == "/bindings/0/soft_takeover");
+    const auto bad = gui::ControlMap::load(controlsFile);
+    REQUIRE_FALSE(bad);
+    CHECK(bad.error().path == "/bindings/0/soft_takeover");
+    CHECK(bad->empty());
     // A binding needs its action; members the app does not know are left alone.
     REQUIRE(writeFileAtomic(controlsFile,
                             R"({"schema":"supple.controls/1.0","bindings":[)"
                             R"({"action":"x","midi":{"kind":"cc","channel":1,"number":7},"n":1},)"
                             R"({"midi":{"kind":"cc","channel":1,"number":8}}]})"));
-    const auto unnamed = requireError(gui::ControlMap::load(controlsFile));
-    CHECK(unnamed.path == "/bindings/1/action");
-    CHECK(unnamed.code == "schema.required");
+    const auto unnamed = gui::ControlMap::load(controlsFile);
+    REQUIRE(unnamed.problems.size() == 1);
+    CHECK(unnamed.error().path == "/bindings/1/action");
+    CHECK(unnamed.error().code == "schema.required");
+    CHECK(unnamed->bindingsFor("x").size() == 1);
 }
 
 TEST_CASE(

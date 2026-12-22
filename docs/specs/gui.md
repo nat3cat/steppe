@@ -5060,6 +5060,13 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   is over the arrange view. Each modifier combination can be rebound.
   Saved `zoom_height` bindings are ignored on load, retaining current defaults
   and unrelated customizations without changing the mouse file schema.
+- **Settings files:** the keymap, controls, menus, mouse modifiers, favourites
+  and appearance are read with `json::loadConfig` (core-json.md A.6): an entry
+  the app cannot use is skipped and the rest applies; a file that is damaged or
+  from a newer version leaves the defaults. Each such file is kept as
+  `<file>.bak`. At start the status line and a line above the settings in
+  Preferences (`prefs.file.note`) name the files and the first problem of each
+  (`Notices::settingsNotice`); the log has every problem.
 - **Preferences** (Edit > Preferences…): app-wide settings, never project
   state. A preferences file from a newer version (`engine::preferencesSchemaNewer`)
   is not read: `Preferences::load` refuses it as `preferences.newer` (path
@@ -5377,8 +5384,8 @@ produces this canonical JSON.
 
 Valid designs are `slate`, `linen`, `ion` and `ochre`. Transport placement
 is `top` or `bottom`. Missing or invalid fields default independently to
-Slate and Top. Older palette settings, other schemas and unreadable files
-use both defaults.
+Slate and Top. Palette settings (1.0) and files that cannot be used (§6,
+Settings files) use both defaults.
 The app saves atomically after an explicit change in an interactive
 window. `--theme NAME` overrides the starting design for one launch.
 Moving the bar during that launch preserves the saved design.

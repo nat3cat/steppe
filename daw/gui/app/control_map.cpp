@@ -6,9 +6,6 @@
 #include <algorithm>
 #include <cstdlib>
 
-#include "supple/base/files.h"
-#include "supple/json/parse.h"
-#include "supple/json/write.h"
 #include "supple/model/schemas.h"
 
 namespace supple::gui {
@@ -41,36 +38,31 @@ std::filesystem::path ControlMap::defaultFile(std::string_view slug) {
     return {};
 }
 
-Result<ControlMap> ControlMap::load(const std::filesystem::path& file) {
-    ControlMap out;
-    if (file.empty()) return out;
-    std::error_code ec;
-    if (!std::filesystem::exists(file, ec) && !ec) return out;
-    auto text = readTextFile(file);
-    if (!text) return std::move(text).error();
-    auto doc = json::parse(*text);
-    if (!doc) return std::move(doc).error();
-    const json::Value* schema = doc->isObject() ? doc->find("schema") : nullptr;
-    if (!schema || !schema->isString() || schema->asString() != kSchema)
-        return Error("controls.schema", file.string() + " is not a supple.controls/1.0 document",
-                     "/schema", "move the file aside; the app writes a new one");
-    const json::Value* list = doc->find("bindings");
-    if (!list) return out;
-    if (!list->isArray())
-        return Error("controls.bindings", "bindings must be an array", "/bindings",
-                     "use [{action, midi, mode, soft_takeover}, …]");
-    for (std::size_t i = 0; i < list->asArray().size(); ++i) {
-        auto binding = bindingSchema().decode(list->asArray()[i]);
-        if (!binding) {  // the member's path, within the file
-            Error e = std::move(binding).error();
-            const std::string at = "/bindings/" + std::to_string(i);
-            e.path = at + e.path;
-            for (Error& detail : e.details) detail.path = at + detail.path;
-            return e;
-        }
-        out.bind(std::move(*binding));
-    }
-    return out;
+json::Loaded<ControlMap> ControlMap::load(const std::filesystem::path& file) {
+    return json::loadConfig(
+        file, kSchema, ControlMap{},
+        [](const json::Value& doc, ControlMap& map, std::vector<Error>& problems) {
+            const json::Value* list = doc.find("bindings");
+            if (!list) return;
+            if (!list->isArray()) {
+                problems.push_back(Error("controls.bindings", "bindings must be an array",
+                                         "/bindings",
+                                         "use [{action, midi, mode, soft_takeover}, …]"));
+                return;
+            }
+            for (std::size_t i = 0; i < list->asArray().size(); ++i) {
+                auto binding = bindingSchema().decode(list->asArray()[i]);
+                if (binding) {
+                    map.bind(std::move(*binding));
+                    continue;
+                }
+                Error e = std::move(binding).error();  // its paths start at the binding
+                const std::string at = "/bindings/" + std::to_string(i);
+                e.path = at + e.path;
+                for (Error& detail : e.details) detail.path = at + detail.path;
+                problems.push_back(std::move(e));
+            }
+        });
 }
 
 Status ControlMap::save(const std::filesystem::path& file) const {
@@ -81,9 +73,7 @@ Status ControlMap::save(const std::filesystem::path& file) const {
                      [](const auto& a, const auto& b) { return a.action < b.action; });
     for (const ActionControl& b : sorted) list.push_back(bindingSchema().encode(b));
     doc["bindings"] = std::move(list);
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    return writeFileAtomic(file, json::writeCanonical(doc) + "\n");
+    return json::saveConfig(file, doc);
 }
 
 std::string ControlMap::bind(ActionControl binding) {

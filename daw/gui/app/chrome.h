@@ -5,7 +5,7 @@
 //   {"schema": "supple.menus/1.0",
 //    "menus": [{"title": "File", "items": ["project.save", "-", "ui.quit"]}],
 //    "toolbar": ["transport.toggle", "history.undo"]}
-// Also edited in the app (gap log #37): the actions list adds an action to the
+// Also edited in the app: the actions list adds an action to the
 // toolbar (Ctrl+T) or a menu (Ctrl+M), a right-click on a toolbar button
 // moves or removes it; each edit is saved to that file.
 #pragma once
@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "app_actions.h"
+#include "supple/json/config.h"
 #include "supple/json/value.h"
 #include "supple/ui/root.h"
 
@@ -42,7 +43,7 @@ struct ChromeLayout {
     // Every action id the defaults hold (menus and toolbar).
     static std::set<std::string, std::less<>> defaultIds();
     static ChromeLayout defaults();
-    static Result<ChromeLayout> load(const std::filesystem::path& file);  // defaults when absent
+    static json::Loaded<ChromeLayout> load(const std::filesystem::path& file);
     static std::filesystem::path defaultFile(std::string_view slug);
     Status save(const std::filesystem::path& file) const;
     json::Value toJson() const;
@@ -84,7 +85,6 @@ class Chrome {
     // at ("chrome.engine", quiet). Kept across the bar's rebuilds; text that is
     // already shown changes nothing.
     void setEngineReadout(std::string format, std::string problems);
-    std::function<void(const std::string&)> onError;
 
   private:
     void changed();

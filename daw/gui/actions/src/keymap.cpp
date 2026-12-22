@@ -8,13 +8,11 @@
 #include <cstdlib>
 
 #include "supple/actions/actions.h"
-#include "supple/base/files.h"
-#include "supple/json/parse.h"
-#include "supple/json/write.h"
 
 namespace supple::actions {
 namespace {
 
+constexpr std::string_view kSchema = "supple.keymap/1.0";
 constexpr unsigned kShift = 1, kCtrl = 2, kAlt = 4, kSuper = 8;
 
 json::Value bindingJson(const Binding& b) {
@@ -190,41 +188,33 @@ std::filesystem::path Keymap::defaultFile(std::string_view slug) {
     return {};
 }
 
-Result<Keymap> Keymap::load(const std::filesystem::path& file) {
-    Keymap k = defaults();
-    if (file.empty()) return k;
-    std::error_code ec;
-    if (!std::filesystem::exists(file, ec) && !ec) return k;
-    auto bytes = readFile(file);
-    if (!bytes) return std::move(bytes).error();
-    auto doc =
-        json::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-    if (!doc) return std::move(doc).error();
-    const json::Value* schema = doc->isObject() ? doc->find("schema") : nullptr;
-    if (!schema || !schema->isString() || schema->asString() != "supple.keymap/1.0")
-        return Error("keymap.schema", file.string() + " is not a supple.keymap/1.0 document",
-                     "/schema");
-    for (const char* list : {"unbind", "bind"}) {
-        const json::Value* items = doc->find(list);
-        if (!items) continue;
-        if (!items->isArray())
-            return Error("keymap.list", std::string(list) + " must be an array",
-                         std::string("/") + list);
-        for (std::size_t i = 0; i < items->asArray().size(); ++i) {
-            auto b =
-                bindingFrom(items->asArray()[i], std::string("/") + list + "/" + std::to_string(i));
-            if (!b) return std::move(b).error();
-            if (std::string_view(list) == "bind")
-                k.bind(*b);
-            else
-                k.unbind(*b);
-        }
-    }
-    return k;
+json::Loaded<Keymap> Keymap::load(const std::filesystem::path& file) {
+    return json::loadConfig(
+        file, kSchema, defaults(),
+        [](const json::Value& doc, Keymap& k, std::vector<Error>& problems) {
+            for (const std::string list : {"unbind", "bind"}) {
+                const json::Value* items = doc.find(list);
+                if (!items) continue;
+                if (!items->isArray()) {
+                    problems.push_back(
+                        Error("keymap.list", list + " must be an array", "/" + list));
+                    continue;
+                }
+                for (std::size_t i = 0; i < items->asArray().size(); ++i) {
+                    auto b = bindingFrom(items->asArray()[i], "/" + list + "/" + std::to_string(i));
+                    if (!b)
+                        problems.push_back(std::move(b).error());
+                    else if (list == "bind")
+                        k.bind(std::move(*b));
+                    else
+                        k.unbind(*b);
+                }
+            }
+        });
 }
 
 Status Keymap::save(const std::filesystem::path& file) const {
-    auto doc = json::Value::object({{"schema", "supple.keymap/1.0"}});
+    auto doc = json::Value::object({{"schema", std::string(kSchema)}});
     json::Value bind = json::Value::array(), unbind = json::Value::array();
     for (const Binding& b : bindings_)
         if (std::find(defaults_.begin(), defaults_.end(), b) == defaults_.end())
@@ -234,9 +224,7 @@ Status Keymap::save(const std::filesystem::path& file) const {
             unbind.push_back(bindingJson(b));
     doc["bind"] = std::move(bind);
     doc["unbind"] = std::move(unbind);
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    return writeFileAtomic(file, json::writeCanonical(doc) + "\n");
+    return json::saveConfig(file, doc);
 }
 
 void Keymap::bind(Binding b) {

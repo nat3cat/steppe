@@ -108,3 +108,23 @@ TEST_CASE("UI commands: modulation routes that go with an edit are said when it 
         CHECK(f.said.front().find("Bass") == std::string::npos);
     }
 }
+
+TEST_CASE("notices: settings that could not be used are logged, and said in one line") {
+    gui::Notices notices;
+    std::vector<std::string> logged;
+    notices.onLog = [&](const std::string& text) { logged.push_back(text); };
+    CHECK(notices.settings(json::Loaded<int>{4, {}, {}}) == 4);
+    CHECK(notices.settingsNotice().empty());
+    CHECK(notices.settings(json::Loaded<int>{
+              5,
+              {Error("keymap.key", "keymap.json: unknown key Ctrl+Nope", "/bind/0/keys"),
+               Error("keymap.key", "keymap.json: unknown key Meow", "/bind/3/keys")},
+              "/config/keymap.json.bak"}) == 5);
+    CHECK(notices.settings(json::Loaded<int>{
+              6, {Error("config.read", "mouse.json: cannot be opened")}, {}}) == 6);
+    CHECK(notices.settingsNotice() ==
+          "Settings not used: keymap.json: unknown key Ctrl+Nope, and 1 more. The file is kept as "
+          "keymap.json.bak. Settings not used: mouse.json: cannot be opened.");
+    REQUIRE(logged.size() == 3);
+    CHECK(logged[1].find("/bind/3/keys") != std::string::npos);  // each in full
+}

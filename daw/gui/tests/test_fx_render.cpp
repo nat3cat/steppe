@@ -2250,8 +2250,9 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     f.click("browser.fav");
     const auto favFile = gui::Favourites::defaultFile(gui::test::slug());
     CHECK(std::filesystem::exists(favFile));
-    auto loaded = requireValue(gui::Favourites::load(favFile));
-    CHECK(loaded.has(hickory));
+    const auto loaded = gui::Favourites::load(favFile);
+    REQUIRE(loaded);
+    CHECK(loaded->has(hickory));
     CHECK(f.fx->browser().favourites().has(hickory));
     f.key("Escape");  // close the browser
     CHECK_FALSE(f.fx->browser().isOpen());

@@ -7,14 +7,12 @@
 #include <array>
 #include <cstdlib>
 
-#include "supple/base/files.h"
-#include "supple/json/parse.h"
-#include "supple/json/write.h"
 #include "supple/ui/node.h"
 
 namespace supple::views {
 namespace {
 
+constexpr std::string_view kSchema = "supple.mouse/1.0";
 constexpr unsigned kMods = ui::kShift | ui::kCtrl | ui::kAlt;
 
 const std::vector<MouseMap::Context>& table() {
@@ -170,7 +168,7 @@ Status MouseMap::set(std::string_view context, unsigned mods, std::string_view b
 json::Value MouseMap::toJson() const {
     const MouseMap defaults;
     json::Value doc = json::Value::object(), ctxs = json::Value::object();
-    doc["schema"] = "supple.mouse/1.0";
+    doc["schema"] = std::string(kSchema);
     for (const Context& c : table()) {
         json::Value entry = json::Value::object();
         for (unsigned combo : kCombos) {
@@ -186,61 +184,53 @@ json::Value MouseMap::toJson() const {
     return doc;
 }
 
-Result<MouseMap> MouseMap::fromJson(const json::Value& doc) {
-    const json::Value* schema = doc.isObject() ? doc.find("schema") : nullptr;
-    if (!schema || !schema->isString() || schema->asString() != "supple.mouse/1.0")
-        return Error("mouse.schema", "not a supple.mouse/1.0 document", "/schema");
-    MouseMap m;
-    const json::Value* ctxs = doc.find("contexts");
-    if (!ctxs) return m;
-    if (!ctxs->isObject())
-        return Error("mouse.contexts", "contexts maps a context to its combinations", "/contexts");
-    for (const auto& [id, entry] : ctxs->asObject()) {
-        // Retired: the wheel zoom's anchor now goes with the follow mode
-        // (gui.md §4.3); an old file's setting is dropped.
-        if (id == "wheel.zoom") continue;
-        if (!entry.isObject())
-            return Error("mouse.context", "a context maps combinations to behaviours",
-                         "/contexts/" + id);
-        for (const auto& [combo, value] : entry.asObject()) {
-            const auto mods = comboFrom(combo);
-            if (!mods)
-                return Error("mouse.combo", "unknown modifier combination \"" + combo + "\"",
-                             "/contexts/" + id + "/" + combo,
-                             "\"\", shift, ctrl, alt, ctrl+shift, alt+shift, ctrl+alt or "
-                             "ctrl+alt+shift");
-            if (!value.isString())
-                return Error("mouse.behaviour", "a behaviour is a string",
-                             "/contexts/" + id + "/" + combo);
-            // Retired proportional height zoom falls back to the current default.
-            if (id == "tcp.wheel" && value.asString() == "zoom_height") continue;
-            if (auto r = m.set(id, *mods, value.asString()); !r) {
-                Error e = r.error();
-                e.path = "/contexts/" + id + "/" + combo;
-                return e;
+json::Loaded<MouseMap> MouseMap::load(const std::filesystem::path& file) {
+    return json::loadConfig(
+        file, kSchema, MouseMap{},
+        [](const json::Value& doc, MouseMap& map, std::vector<Error>& problems) {
+            const json::Value* contexts = doc.find("contexts");
+            if (!contexts) return;
+            if (!contexts->isObject()) {
+                problems.push_back(Error(
+                    "mouse.contexts", "contexts maps a context to its combinations", "/contexts"));
+                return;
             }
-        }
-    }
-    return m;
-}
-
-Result<MouseMap> MouseMap::load(const std::filesystem::path& file) {
-    if (file.empty()) return MouseMap{};
-    std::error_code ec;
-    if (!std::filesystem::exists(file, ec) && !ec) return MouseMap{};
-    auto bytes = readFile(file);
-    if (!bytes) return std::move(bytes).error();
-    auto doc =
-        json::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-    if (!doc) return std::move(doc).error();
-    return fromJson(*doc);
+            for (const auto& [id, entry] : contexts->asObject()) {
+                // Earlier versions set the wheel zoom's anchor here; it goes with the
+                // follow mode (gui.md §4.3).
+                if (id == "wheel.zoom") continue;
+                const std::string at = "/contexts/" + id;
+                if (!entry.isObject()) {
+                    problems.push_back(
+                        Error("mouse.context", "a context maps combinations to behaviours", at));
+                    continue;
+                }
+                for (const auto& [combo, value] : entry.asObject()) {
+                    // Earlier versions had a proportional height zoom: the default stands in.
+                    if (id == "tcp.wheel" && value.isString() && value.asString() == "zoom_height")
+                        continue;
+                    auto set = [&]() -> Status {
+                        const auto mods = comboFrom(combo);
+                        if (!mods)
+                            return Error(
+                                "mouse.combo", "unknown modifier combination \"" + combo + "\"", {},
+                                "\"\", shift, ctrl, alt, ctrl+shift, alt+shift, ctrl+alt or "
+                                "ctrl+alt+shift");
+                        if (!value.isString())
+                            return Error("mouse.behaviour", "a behaviour is a string");
+                        return map.set(id, *mods, value.asString());
+                    }();
+                    if (set) continue;
+                    Error e = std::move(set).error();
+                    e.path = at + "/" + combo;
+                    problems.push_back(std::move(e));
+                }
+            }
+        });
 }
 
 Status MouseMap::save(const std::filesystem::path& file) const {
-    if (file.empty()) return {};
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    return writeFileAtomic(file, json::writeCanonical(toJson()) + "\n");
+    return json::saveConfig(file, toJson());
 }
 
 std::filesystem::path MouseMap::defaultFile(std::string_view slug) {

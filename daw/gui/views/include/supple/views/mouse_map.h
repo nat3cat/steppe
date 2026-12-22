@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Contextual mouse modifiers (gap log #37): what a press or the wheel does in
+// Contextual mouse modifiers: what a press or the wheel does in
 // each context (the arrange view's, the mixer's, the MIDI editor's) for each
 // modifier combination. The defaults are the
 // built-in gestures; <config>/<slug>/mouse.json (supple.mouse/1.0) overrides
@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "supple/base/result.h"
+#include "supple/json/config.h"
 #include "supple/json/value.h"
 
 namespace supple::views {
@@ -49,8 +50,8 @@ class MouseMap {
     bool bound(std::string_view context, unsigned mods) const;
 
     json::Value toJson() const;  // only what differs from the defaults
-    static Result<MouseMap> fromJson(const json::Value& doc);
-    static Result<MouseMap> load(const std::filesystem::path& file);  // defaults when absent
+    // supple.mouse/1.0 over the defaults.
+    static json::Loaded<MouseMap> load(const std::filesystem::path& file);
     Status save(const std::filesystem::path& file) const;
     static std::filesystem::path defaultFile(std::string_view slug);
 

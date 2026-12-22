@@ -6,14 +6,18 @@
 // the code, path and hint in the log.
 #pragma once
 
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "supple/base/result.h"
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
+#include "supple/json/config.h"
 #include "supple/json/value.h"
 
 namespace supple::gui {
@@ -29,6 +33,21 @@ struct Notices {
     // A refusal. `what` names the action: "Paste: the track is frozen".
     void error(const Error& error, std::string_view what = {}) const;
     void error(const std::string& text) const;  // already in words
+
+    // What a settings file gave. What it holds that could not be used is
+    // logged, and gathered for settingsNotice().
+    template <class T>
+    T settings(json::Loaded<T> loaded) {
+        if (!loaded) unusedSettings(loaded.problems, loaded.copy);
+        return std::move(loaded.value);
+    }
+    // The settings files that were not wholly used and where each was kept,
+    // for the status line; empty when all were.
+    const std::string& settingsNotice() const { return settingsNotice_; }
+
+  private:
+    void unusedSettings(const std::vector<Error>& problems, const std::filesystem::path& copy);
+    std::string settingsNotice_;
 };
 
 // The dispatcher as the GUI uses it. A refusal is in the GUI's words

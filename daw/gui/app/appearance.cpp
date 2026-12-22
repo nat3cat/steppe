@@ -7,19 +7,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <string>
 #include <utility>
 
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
 #include "supple/ui/widgets.h"
 
-#include "supple/base/files.h"
-#include "supple/json/parse.h"
-#include "supple/json/write.h"
-
 namespace supple::gui {
 
 namespace {
+
+constexpr std::string_view kSchema = "supple.appearance/2.1";
 
 class DesignButton final : public ui::Button {
   public:
@@ -191,33 +191,38 @@ std::filesystem::path Appearance::defaultFile(std::string_view slug) {
     return {};
 }
 
-Appearance Appearance::load(const std::filesystem::path& file) {
-    Appearance a;
-    std::error_code ec;
-    if (file.empty() || !std::filesystem::exists(file, ec)) return a;
-    auto bytes = readFile(file);
-    if (!bytes) return a;
-    auto doc =
-        json::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-    if (!doc || !doc->isObject()) return a;
-    const auto* schema = doc->find("schema");
-    if (!schema || !schema->isString()) return a;
-    if (schema->asString() != "supple.appearance/2.1") return a;
-    if (const auto* design = doc->find("design"); design && design->isString())
-        a.design = ui::designFrom(design->asString()).value_or(ui::Design::Slate);
-    if (const auto* position = doc->find("transport"); position && position->isString())
-        a.transportAtBottom = position->asString() == "bottom";
-    return a;
+json::Loaded<Appearance> Appearance::load(const std::filesystem::path& file) {
+    return json::loadConfig(
+        file, kSchema, Appearance{},
+        [](const json::Value& doc, Appearance& look, std::vector<Error>& problems) {
+            auto text = [&](const char* key) -> std::optional<std::string> {
+                const json::Value* v = doc.find(key);
+                if (!v) return std::nullopt;
+                return v->isString() ? v->asString() : std::string();
+            };
+            if (const auto name = text("design")) {
+                if (const auto design = ui::designFrom(*name))
+                    look.design = *design;
+                else
+                    problems.push_back(Error("appearance.design",
+                                             "unknown design \"" + *name + "\"", "/design",
+                                             "slate, linen, ion or ochre"));
+            }
+            if (const auto place = text("transport")) {
+                look.transportAtBottom = *place == "bottom";
+                if (*place != "bottom" && *place != "top")
+                    problems.push_back(
+                        Error("appearance.transport", "transport is top or bottom", "/transport"));
+            }
+        });
 }
 
 Status Appearance::save(const std::filesystem::path& file) const {
     if (file.empty()) return Error("appearance.file", "no config directory (HOME is not set)");
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    auto doc = json::Value::object({{"schema", "supple.appearance/2.1"},
-                                    {"design", std::string(ui::designName(design))},
-                                    {"transport", transportAtBottom ? "bottom" : "top"}});
-    return writeFileAtomic(file, json::writeCanonical(doc) + "\n");
+    return json::saveConfig(
+        file, json::Value::object({{"schema", std::string(kSchema)},
+                                   {"design", std::string(ui::designName(design))},
+                                   {"transport", transportAtBottom ? "bottom" : "top"}}));
 }
 
 }  // namespace supple::gui

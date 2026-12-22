@@ -603,20 +603,8 @@ AppActions::AppActions(const cmd::Registry& registry, UiCommands& commands, UiSt
         },
         actions::SoftTakeover::Always);
 
-    if (auto loadedControls = ControlMap::load(controlsFile_); loadedControls)
-        controls_ = std::move(*loadedControls);
-    else
-        std::fprintf(stderr, "controls: %s (none bound)\n",
-                     loadedControls.error().toString().c_str());
-
-    auto loaded = actions::Keymap::load(keymapFile_);
-    if (loaded) {
-        keymap_ = std::move(*loaded);
-    } else {
-        std::fprintf(stderr, "keymap: %s (using the defaults)\n",
-                     loaded.error().toString().c_str());
-        keymap_ = actions::Keymap::defaults();
-    }
+    controls_ = commands_.notices().settings(ControlMap::load(controlsFile_));
+    keymap_ = commands_.notices().settings(actions::Keymap::load(keymapFile_));
 }
 
 AppActions::~AppActions() {

@@ -18,6 +18,7 @@
 
 #include "supple/base/result.h"
 #include "supple/cmd/bus.h"
+#include "supple/json/config.h"
 #include "supple/json/value.h"
 
 namespace supple::actions {
@@ -148,7 +149,7 @@ class Keymap {
   public:
     static Keymap defaults();
     // Defaults with the user's changes (supple.keymap/1.0: "bind", "unbind").
-    static Result<Keymap> load(const std::filesystem::path& file);
+    static json::Loaded<Keymap> load(const std::filesystem::path& file);
     Status save(const std::filesystem::path& file) const;  // only the changes
     static std::filesystem::path defaultFile(std::string_view slug);
 

@@ -116,7 +116,7 @@ void MouseDialog::refresh() {
 
 void MouseDialog::set(const std::string& context, unsigned mods, const std::string& behaviour) {
     if (auto r = map_.set(context, mods, behaviour); !r) {
-        if (onError) onError(r.error().toString());
+        notices_.error(r.error());
         return;
     }
     save();
@@ -135,7 +135,8 @@ void MouseDialog::resetContext(const std::string& context) {
 }
 
 void MouseDialog::save() {
-    if (auto r = map_.save(file_); !r && onError) onError("mouse: " + r.error().toString());
+    if (auto saved = map_.save(file_); !saved)
+        notices_.error(saved.error(), "The mouse modifiers could not be saved");
 }
 
 }  // namespace supple::gui

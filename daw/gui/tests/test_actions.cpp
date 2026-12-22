@@ -239,15 +239,20 @@ TEST_CASE("keymaps save only the user's changes and load them over the defaults"
     const std::string s(text.begin(), text.end());
     CHECK(s.find("\"P\"") != std::string::npos);
     CHECK(s.find("history.undo") == std::string::npos);  // defaults are not written
-    auto loaded = requireValue(Keymap::load(file));
-    CHECK(loaded.bindingsFor("transport.loop.toggle").size() == 1);
-    CHECK(loaded.bindingsFor("transport.loop.toggle")[0].keys[0] == *parseChord("P"));
-    CHECK_FALSE(loaded.press(*parseChord("L"), {"global"}));
+    auto loaded = Keymap::load(file);
+    REQUIRE(loaded);
+    CHECK(loaded->bindingsFor("transport.loop.toggle").size() == 1);
+    CHECK(loaded->bindingsFor("transport.loop.toggle")[0].keys[0] == *parseChord("P"));
+    CHECK_FALSE(loaded->press(*parseChord("L"), {"global"}));
     REQUIRE(writeFileAtomic(
         file,
         std::string(
-            R"({"schema": "supple.keymap/1.0", "bind": [{"keys": ["Ctrl+Nope"], "action": "x"}]})")));
-    auto bad = requireError(Keymap::load(file));
-    CHECK(bad.path == "/bind/0/keys");
+            R"({"schema": "supple.keymap/1.0", "bind": [{"keys": ["Ctrl+Nope"], "action": "x"},)"
+            R"( {"keys": ["P"], "action": "transport.loop.toggle"}]})")));
+    // A key it does not know is named and skipped; the others are bound.
+    const auto partly = Keymap::load(file);
+    REQUIRE(partly.problems.size() == 1);
+    CHECK(partly.error().path == "/bind/0/keys");
+    CHECK(partly->bindingsFor("transport.loop.toggle").size() == 2);
     std::filesystem::remove_all(file.parent_path());
 }

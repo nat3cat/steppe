@@ -9,14 +9,13 @@
 #include <set>
 #include <utility>
 
-#include "supple/base/files.h"
-#include "supple/json/parse.h"
-#include "supple/json/write.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/widgets.h"
 
 namespace supple::gui {
 namespace {
+
+constexpr std::string_view kSchema = "supple.menus/1.0";
 
 // A flat menu-bar title: opens its menu on press.
 class MenuTitle : public ui::Node {
@@ -323,93 +322,39 @@ std::filesystem::path ChromeLayout::defaultFile(std::string_view slug) {
     return {};
 }
 
-Result<ChromeLayout> ChromeLayout::load(const std::filesystem::path& file) {
-    ChromeLayout l = defaults();
-    if (file.empty()) return l;
-    std::error_code ec;
-    if (!std::filesystem::exists(file, ec) && !ec) return l;
-    auto bytes = readFile(file);
-    if (!bytes) return std::move(bytes).error();
-    auto doc =
-        json::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-    if (!doc) return std::move(doc).error();
-    const json::Value* schema = doc->isObject() ? doc->find("schema") : nullptr;
-    if (!schema || !schema->isString() || schema->asString() != "supple.menus/1.0")
-        return Error("menus.schema", file.string() + " is not a supple.menus/1.0 document",
-                     "/schema");
-    auto strings = [](const json::Value& v,
-                      const std::string& path) -> Result<std::vector<std::string>> {
-        if (!v.isArray()) return Error("menus.list", "expected an array of action ids", path);
-        std::vector<std::string> out;
-        for (const json::Value& s : v.asArray()) {
-            if (!s.isString()) return Error("menus.item", "expected an action id", path);
-            out.push_back(s.asString());
-        }
-        return out;
-    };
-    if (const json::Value* menus = doc->find("menus")) {
-        if (!menus->isArray()) return Error("menus.list", "menus must be an array", "/menus");
-        l.menus.clear();
-        for (std::size_t i = 0; i < menus->asArray().size(); ++i) {
-            const json::Value& m = menus->asArray()[i];
-            const std::string path = "/menus/" + std::to_string(i);
-            const json::Value* title = m.isObject() ? m.find("title") : nullptr;
-            const json::Value* items = m.isObject() ? m.find("items") : nullptr;
-            if (!title || !title->isString() || !items)
-                return Error("menus.menu", "a menu is {title, items}", path);
-            auto ids = strings(*items, path + "/items");
-            if (!ids) return std::move(ids).error();
-            l.menus.push_back({title->asString(), std::move(*ids)});
-        }
-    }
-    if (const json::Value* toolbar = doc->find("toolbar")) {
-        auto ids = strings(*toolbar, "/toolbar");
-        if (!ids) return std::move(ids).error();
-        l.toolbar = std::move(*ids);
-    }
-    // A customized bar keeps one route to Appearance in the first position
-    // previously occupied by a theme command.
-    auto upgrade = [](std::vector<std::string>& ids) {
-        bool seen = false;
-        for (auto& id : ids) {
-            if (id == "ui.theme.palette" || id == "ui.theme.accent" || id == "ui.theme.mode")
-                id = "ui.theme";
-        }
-        std::erase_if(ids, [&](const std::string& id) {
-            return id == "ui.theme" && std::exchange(seen, true);
-        });
-    };
-    for (Menu& m : l.menus) upgrade(m.items);
-    upgrade(l.toolbar);
-    // Defaults added since the file was saved take their default places.
-    std::set<std::string, std::less<>> known;
-    if (const json::Value* k = doc->find("known"); k && k->isArray()) {
-        for (const json::Value& id : k->asArray())
-            if (id.isString()) known.insert(id.asString());
-    } else {
-        known = defaultIds();
-        for (const auto& id : addedSinceKnown()) known.erase(id);
-    }
-    const ChromeLayout fresh = defaults();
+namespace {
+
+// Commands an older file names under ids since replaced.
+void renameCommands(std::vector<std::string>& ids) {
+    bool seen = false;
+    for (std::string& id : ids)
+        if (id == "ui.theme.palette" || id == "ui.theme.accent" || id == "ui.theme.mode")
+            id = "ui.theme";
+    std::erase_if(
+        ids, [&](const std::string& id) { return id == "ui.theme" && std::exchange(seen, true); });
+}
+
+// Defaults added since the file was saved take their default places.
+void addNewDefaults(ChromeLayout& l, const std::set<std::string, std::less<>>& known) {
+    const ChromeLayout fresh = ChromeLayout::defaults();
     for (const std::string& id : fresh.known) {
         if (known.contains(id)) continue;
-        for (const Menu& d : fresh.menus)
+        for (const auto& d : fresh.menus)
             if (std::find(d.items.begin(), d.items.end(), id) != d.items.end())
-                for (Menu& m : l.menus)
+                for (auto& m : l.menus)
                     if (m.title == d.title) placeLikeDefault(m.items, d.items, id);
         if (std::find(fresh.toolbar.begin(), fresh.toolbar.end(), id) != fresh.toolbar.end())
             placeLikeDefault(l.toolbar, fresh.toolbar, id);
     }
-    l.known = std::move(known);
-    l.known.insert(fresh.known.begin(), fresh.known.end());
-    // Older saved layouts must retain a route to onboarding. Preserve an
-    // explicitly customized Help menu, but append it when the file predates Help.
+    // A file from before the Help menu; one the user edited stays as it is.
     if (std::none_of(l.menus.begin(), l.menus.end(),
-                     [](const Menu& m) { return m.title == "Help"; }))
-        l.menus.push_back(defaults().menus.back());
-    // The Item menu's entries are built now (gui.md §6): an older file's
-    // item ids (and New MIDI item, gone) would repeat or reappear there. The
-    // Track menu left a track's own edits to its right-click menu.
+                     [](const auto& m) { return m.title == "Help"; }))
+        l.menus.push_back(fresh.menus.back());
+}
+
+// The Item menu's entries are built when it opens (gui.md §6), and a track's
+// own edits are in its right-click menu: an older file's ids would repeat them.
+void dropBuiltEntries(ChromeLayout& l) {
     static const std::set<std::string, std::less<>> builtIn = {
         "ui.midi.new",         "ui.item.cut",          "ui.item.copy",         "ui.item.paste",
         "ui.item.duplicate",   "ui.item.merge",        "ui.item.consolidate",  "ui.item.heal",
@@ -418,7 +363,7 @@ Result<ChromeLayout> ChromeLayout::load(const std::filesystem::path& file) {
     static const std::set<std::string, std::less<>> trackEdits = {
         "ui.track.color", "ui.track.channels", "ui.fx.add", "track.duplicate:selected",
         "track.remove:selected"};
-    for (Menu& m : l.menus) {
+    for (auto& m : l.menus) {
         if (m.title != "Item" && m.title != "Track") continue;
         const auto& dropped = m.title == "Item" ? builtIn : trackEdits;
         std::vector<std::string> kept;
@@ -428,48 +373,98 @@ Result<ChromeLayout> ChromeLayout::load(const std::filesystem::path& file) {
         if (!kept.empty() && kept.back() == "-") kept.pop_back();
         m.items = std::move(kept);
     }
-    // A saved toolbar that still matches a previous default moves to the
-    // current one (Add channel and Racks moved to the track panel's header);
-    // any other saved toolbar is the user's own and stays as it is.
-    static const std::vector<std::string> kPrevDefaultToolbar = {
-        "history.undo", "history.redo", "track.add:channel", "ui.rack", "ui.actions"};
-    static const std::vector<std::string> kPreRackDefaultToolbar = {
-        "history.undo", "history.redo", "track.add:channel", "ui.actions"};
-    if (l.toolbar == kPrevDefaultToolbar || l.toolbar == kPreRackDefaultToolbar)
-        l.toolbar = fresh.toolbar;
-    return l;
+}
+
+// A saved toolbar that is an earlier default moves to the current one; any
+// other is the user's own.
+void renewToolbar(ChromeLayout& l) {
+    static const std::vector<std::vector<std::string>> earlier = {
+        {"history.undo", "history.redo", "track.add:channel", "ui.rack", "ui.actions"},
+        {"history.undo", "history.redo", "track.add:channel", "ui.actions"}};
+    if (std::find(earlier.begin(), earlier.end(), l.toolbar) != earlier.end())
+        l.toolbar = ChromeLayout::defaults().toolbar;
+}
+
+void readLayout(const json::Value& doc, ChromeLayout& l, std::vector<Error>& problems) {
+    auto ids = [&](const json::Value& v, const std::string& at) {
+        std::vector<std::string> out;
+        if (!v.isArray()) {
+            problems.push_back(Error("menus.list", "expected an array of action ids", at));
+            return out;
+        }
+        for (std::size_t i = 0; i < v.asArray().size(); ++i) {
+            if (v.asArray()[i].isString())
+                out.push_back(v.asArray()[i].asString());
+            else
+                problems.push_back(
+                    Error("menus.item", "expected an action id", at + "/" + std::to_string(i)));
+        }
+        return out;
+    };
+    const json::Value* menus = doc.find("menus");
+    if (menus && !menus->isArray()) {
+        problems.push_back(Error("menus.list", "menus must be an array", "/menus"));
+    } else if (menus) {
+        l.menus.clear();
+        for (std::size_t i = 0; i < menus->asArray().size(); ++i) {
+            const json::Value& m = menus->asArray()[i];
+            const std::string at = "/menus/" + std::to_string(i);
+            const json::Value* title = m.isObject() ? m.find("title") : nullptr;
+            const json::Value* items = m.isObject() ? m.find("items") : nullptr;
+            if (title && title->isString() && items)
+                l.menus.push_back({title->asString(), ids(*items, at + "/items")});
+            else
+                problems.push_back(Error("menus.menu", "a menu is {title, items}", at));
+        }
+    }
+    const json::Value* toolbar = doc.find("toolbar");
+    if (toolbar && !toolbar->isArray())
+        problems.push_back(Error("menus.list", "expected an array of action ids", "/toolbar"));
+    else if (toolbar)
+        l.toolbar = ids(*toolbar, "/toolbar");
+
+    std::set<std::string, std::less<>> known;
+    if (const json::Value* k = doc.find("known"); k && k->isArray()) {
+        for (const json::Value& id : k->asArray())
+            if (id.isString()) known.insert(id.asString());
+    } else {
+        known = ChromeLayout::defaultIds();
+        for (const auto& id : addedSinceKnown()) known.erase(id);
+    }
+    for (auto& m : l.menus) renameCommands(m.items);
+    renameCommands(l.toolbar);
+    addNewDefaults(l, known);
+    dropBuiltEntries(l);
+    renewToolbar(l);
+    l.known.merge(known);
+}
+
+}  // namespace
+
+json::Loaded<ChromeLayout> ChromeLayout::load(const std::filesystem::path& file) {
+    return json::loadConfig(file, kSchema, defaults(), readLayout);
 }
 
 json::Value ChromeLayout::toJson() const {
-    json::Value doc = json::Value::object(), menuList = json::Value::array(),
-                tools = json::Value::array();
-    doc["schema"] = "supple.menus/1.0";
-    for (const Menu& m : menus) {
-        json::Value menu = json::Value::object(), items = json::Value::array();
-        menu["title"] = m.title;
-        for (const std::string& id : m.items) items.push_back(id);
-        menu["items"] = std::move(items);
-        menuList.push_back(std::move(menu));
-    }
-    for (const std::string& id : toolbar) tools.push_back(id);
+    auto doc = json::Value::object({{"schema", std::string(kSchema)}});
+    auto strings = [](const auto& ids) {
+        json::Value list = json::Value::array();
+        for (const std::string& id : ids) list.push_back(id);
+        return list;
+    };
+    json::Value menuList = json::Value::array();
+    for (const Menu& m : menus)
+        menuList.push_back(json::Value::object({{"title", m.title}, {"items", strings(m.items)}}));
     doc["menus"] = std::move(menuList);
-    doc["toolbar"] = std::move(tools);
-    json::Value seen = json::Value::array();
+    doc["toolbar"] = strings(toolbar);
     auto all = known;
-    const auto ids = defaultIds();
-    all.insert(ids.begin(), ids.end());
-    for (const std::string& id : all) seen.push_back(id);
-    doc["known"] = std::move(seen);
+    all.merge(defaultIds());
+    doc["known"] = strings(all);
     return doc;
 }
 
 Status ChromeLayout::save(const std::filesystem::path& file) const {
-    if (file.empty()) return {};
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    auto text = json::write(toJson());
-    if (!text) return std::move(text).error();
-    return writeFileAtomic(file, *text + "\n");
+    return json::saveConfig(file, toJson());
 }
 
 namespace {
@@ -615,8 +610,8 @@ void Chrome::showReadout() {
 
 void Chrome::changed() {
     fill();
-    if (auto saved = layout_.save(file_); !saved && onError)
-        onError("menus: " + saved.error().toString());
+    if (auto saved = layout_.save(file_); !saved)
+        actions_.commands().notices().error(saved.error(), "The menus could not be saved");
 }
 
 bool Chrome::inToolbar(const std::string& id) const {

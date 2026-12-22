@@ -7,9 +7,6 @@
 #include <cctype>
 #include <cstdio>
 
-#include "supple/base/files.h"
-#include "supple/json/parse.h"
-#include "supple/json/write.h"
 #include "supple/product.h"
 #include "supple/ui/list.h"
 #include "supple/ui/root.h"
@@ -30,6 +27,8 @@ std::string lower(std::string_view s) {
 bool contains(std::string_view haystack, std::string_view needle) {
     return lower(haystack).find(lower(needle)) != std::string::npos;
 }
+
+constexpr std::string_view kFavouritesSchema = "supple.favourites/1.0";
 
 const char* kFavMark = "*";  // ASCII: Inter has no visible U+2605
 
@@ -54,40 +53,34 @@ std::filesystem::path Favourites::defaultFile(std::string_view slug) {
     return {};
 }
 
-Result<Favourites> Favourites::load(const std::filesystem::path& file) {
-    Favourites out;
-    if (file.empty()) return out;
-    std::error_code ec;
-    if (!std::filesystem::exists(file, ec) && !ec) return out;
-    auto bytes = readFile(file);
-    if (!bytes) return std::move(bytes).error();
-    auto doc =
-        json::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-    if (!doc) return std::move(doc).error();
-    const json::Value* schema = doc->isObject() ? doc->find("schema") : nullptr;
-    if (!schema || !schema->isString() || schema->asString() != "supple.favourites/1.0")
-        return Error("favourites.schema",
-                     file.string() + " is not a supple.favourites/1.0 document", "/schema");
-    const json::Value* list = doc->find("favourites");
-    if (!list) return out;
-    if (!list->isArray())
-        return Error("favourites.list", "favourites must be an array of plugin ids", "/favourites");
-    for (const json::Value& id : list->asArray()) {
-        if (!id.isString())
-            return Error("favourites.id", "every favourite is a plugin id", "/favourites");
-        out.ids.push_back(id.asString());
-    }
-    return out;
+json::Loaded<Favourites> Favourites::load(const std::filesystem::path& file) {
+    return json::loadConfig(
+        file, kFavouritesSchema, Favourites{},
+        [](const json::Value& doc, Favourites& out, std::vector<Error>& problems) {
+            const json::Value* list = doc.find("favourites");
+            if (!list) return;
+            if (!list->isArray()) {
+                problems.push_back(Error(
+                    "favourites.list", "favourites must be an array of plugin ids", "/favourites"));
+                return;
+            }
+            for (std::size_t i = 0; i < list->asArray().size(); ++i) {
+                const json::Value& id = list->asArray()[i];
+                if (id.isString())
+                    out.ids.push_back(id.asString());
+                else
+                    problems.push_back(Error("favourites.id", "every favourite is a plugin id",
+                                             "/favourites/" + std::to_string(i)));
+            }
+        });
 }
 
 Status Favourites::save(const std::filesystem::path& file) const {
-    auto doc = json::Value::object({{"schema", "supple.favourites/1.0"}});
+    auto doc = json::Value::object({{"schema", std::string(kFavouritesSchema)}});
     json::Value list = json::Value::array();
     for (const std::string& id : ids) list.push_back(id);
     doc["favourites"] = std::move(list);
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    return writeFileAtomic(file, json::writeCanonical(doc) + "\n");
+    return json::saveConfig(file, doc);
 }
 
 bool Favourites::has(std::string_view id) const {
@@ -108,12 +101,10 @@ bool Favourites::toggle(std::string_view id) {
 
 PluginBrowser::PluginBrowser(engine::EngineApp&, cmd::Dispatcher& dispatcher, ui::Root& root,
                              std::filesystem::path favouritesFile)
-    : dispatcher_(dispatcher), root_(root), favouritesFile_(std::move(favouritesFile)) {
-    if (auto loaded = Favourites::load(favouritesFile_))
-        favourites_ = std::move(*loaded);
-    else
-        std::fprintf(stderr, "favourites: %s\n", loaded.error().toString().c_str());
-}
+    : dispatcher_(dispatcher),
+      root_(root),
+      favouritesFile_(std::move(favouritesFile)),
+      favourites_(Favourites::load(favouritesFile_).value) {}
 
 std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
     auto id = [this](const char* name) { return prefix_ + "." + name; };
@@ -253,12 +244,7 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
         if (!row || *row >= rows_.size()) return;
         const std::string plugin = rows_[*row].entry->id;
         // Another open browser may have saved since this one was opened.
-        auto latest = Favourites::load(favouritesFile_);
-        if (!latest) {
-            setStatus("favourites: " + latest.error().message);
-            return;
-        }
-        favourites_ = std::move(*latest);
+        favourites_ = Favourites::load(favouritesFile_).value;  // another browser's change
         const bool now = favourites_.toggle(plugin);
         if (auto saved = favourites_.save(favouritesFile_); !saved)
             setStatus("favourites: " + saved.error().message);
@@ -309,7 +295,7 @@ std::unique_ptr<ui::Node> PluginBrowser::buildEmbedded(
 }
 
 void PluginBrowser::reload() {
-    if (auto loaded = Favourites::load(favouritesFile_)) favourites_ = std::move(*loaded);
+    favourites_ = Favourites::load(favouritesFile_).value;
     refresh();
 }
 
@@ -364,7 +350,7 @@ void PluginBrowser::updateDetail() {
 }
 
 void PluginBrowser::open(std::function<void(const std::string&)> onAdd, std::string title) {
-    if (auto loaded = Favourites::load(favouritesFile_)) favourites_ = std::move(*loaded);
+    favourites_ = Favourites::load(favouritesFile_).value;
     onAdd_ = std::move(onAdd);
     titleText_ = title.empty() ? std::string("Add plugin") : std::move(title);
     if (page_) {  // already open: raise it

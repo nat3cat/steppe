@@ -403,7 +403,7 @@ int frontendMain(int argc, char** argv) {
     eventShell = &shell;
     peaks.onReady = [&](const std::string&) { shell.arrange()->lanes().invalidate(); };
     const fs::path appearanceFile = gui::Appearance::defaultFile(product::kSlug);
-    gui::Appearance look = gui::Appearance::load(appearanceFile);
+    gui::Appearance look = notices.settings(gui::Appearance::load(appearanceFile));
     // A one-run design override must not become permanent when the user
     // moves the transport. Keep the saved pair apart from the live theme.
     ui::Root root(**window, *fonts, ui::Theme::builtIn(o.design.value_or(look.design)));
@@ -436,15 +436,10 @@ int frontendMain(int argc, char** argv) {
                                    : map.beatOfBar(bar + 1) - map.beatOfBar(bar);
         return std::pair{from, length};
     };
-    auto chromeLayout = gui::ChromeLayout::load(gui::ChromeLayout::defaultFile(product::kSlug));
-    if (!chromeLayout)
-        std::fprintf(stderr, "menus: %s (using the defaults)\n",
-                     chromeLayout.error().toString().c_str());
     // Toolbar and menu edits from the GUI are saved there (not in offscreen runs).
-    gui::Chrome chrome(root, appActions,
-                       chromeLayout ? *chromeLayout : gui::ChromeLayout::defaults(),
-                       o.offscreen ? fs::path{} : gui::ChromeLayout::defaultFile(product::kSlug));
-    chrome.onError = [&](const std::string& message) { notices.error(message); };
+    const fs::path menusFile = gui::ChromeLayout::defaultFile(product::kSlug);
+    gui::Chrome chrome(root, appActions, notices.settings(gui::ChromeLayout::load(menusFile)),
+                       o.offscreen ? fs::path{} : menusFile);
     // The engine readout, which the transport bar reads, is shown in the top bar.
     shell.onEngineReadout = [&chrome](const gui::EngineReadout& readout) {
         chrome.setEngineReadout(readout.format, readout.problems);
@@ -492,7 +487,9 @@ int frontendMain(int argc, char** argv) {
     musicEditor.showModule = [&](model::Id module) { return racks.showModule(module); };
     racks.editVoice = [&](model::Id fx) { return musicEditor.fromInstrument(fx); };
     racks.spaceTap = [&] { (void)appActions.run("transport.toggle"); };
-    racks.favouritesFile = gui::Favourites::defaultFile(product::kSlug);
+    const fs::path favouritesFile = gui::Favourites::defaultFile(product::kSlug);
+    (void)notices.settings(gui::Favourites::load(favouritesFile));  // each browser reads it again
+    racks.favouritesFile = favouritesFile;
     gui::Mixer mixer(root, appActions, dispatcher, **app, meterFeed);
     mixer.onAddStrip = [&shell](const std::string& type) { shell.addStrip(type); };
     mixer.trackNumber = [&shell](model::Id id) -> std::size_t {
@@ -572,7 +569,7 @@ int frontendMain(int argc, char** argv) {
                 return gui::modRouteItems(appActions, (*app)->head(), catalog.get(), target);
             },
             [&](model::Id fx) { return musicEditor.fromInstrument(fx); }},
-        gui::Favourites::defaultFile(product::kSlug));
+        favouritesFile);
     // A plugin dragged out of the browser lands on the strip or the track
     // row under the pointer (gui.md §4.14).
     gui::PluginDrag pluginDrag(root, dispatcher);
@@ -690,7 +687,7 @@ int frontendMain(int argc, char** argv) {
     }
     // Arrange editing gestures (P5.6): one transaction per gesture; a later
     // step may use an earlier one's result ("$step0.track").
-    // Mouse modifiers (gap log #37): the arrange view's map, from the user's file.
+    // Mouse modifiers: the arrange view's map, from the user's file.
     // The MIDI editor takes its wheel bindings from it too.
     const fs::path mouseFile = views::MouseMap::defaultFile(product::kSlug);
     midiEditor.setMouseMap(&shell.arrange()->gestures().mouse);
@@ -698,9 +695,8 @@ int frontendMain(int argc, char** argv) {
     // bands and live values, as the timeline's.
     midiEditor.setModulation(&shell.arrange()->trackLayout().unipolarSource,
                              &shell.arrange()->trackLayout().liveOffsets);
-    gui::MouseDialog mouseDialog(root, shell.arrange()->gestures().mouse,
+    gui::MouseDialog mouseDialog(root, shell.arrange()->gestures().mouse, notices,
                                  o.offscreen ? fs::path{} : mouseFile);
-    mouseDialog.onError = [&](const std::string& message) { notices.error(message); };
     appActions.addUi("ui.mouse", "Edit: mouse modifiers…", [&] { mouseDialog.open(); });
     // Preferences (Edit menu): the default monitoring of new channels, a way
     // into the mouse modifiers.
@@ -822,11 +818,7 @@ int frontendMain(int argc, char** argv) {
         };
         g.onExport = [&](model::Id item) { fileActions.exportItem(item); };
         g.pinVersion = [&app](std::uint64_t version) { return (*app)->versions().pin(version); };
-        if (auto mouse = views::MouseMap::load(mouseFile))
-            g.mouse = std::move(*mouse);
-        else
-            std::fprintf(stderr, "mouse: %s (using the defaults)\n",
-                         mouse.error().toString().c_str());
+        g.mouse = notices.settings(views::MouseMap::load(mouseFile));
         g.run = [&commands, &app](
                     const std::string& label,
                     const std::vector<views::EditStep>& steps) -> Result<json::Value> {
@@ -1197,6 +1189,10 @@ int frontendMain(int argc, char** argv) {
 
     if (notOpened && !o.offscreen && o.frames == 0)
         fileActions.showOpenFailed(o.project, *notOpened);
+    if (const std::string& unused = notices.settingsNotice(); !unused.empty()) {
+        preferences.fileNotice = unused;
+        notices.say(unused);
+    }
 
     // Per-project UI state (gui.md §1.2).
     gui::UiPersistence uiFile([&loop] { loop.post([] {}); });
