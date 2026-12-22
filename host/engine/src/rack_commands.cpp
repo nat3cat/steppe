@@ -144,14 +144,9 @@ Result<json::Value> rackAdd(const RackAdd& a, Context& ctx) {
                          "a rack's Out feeds a channel: pick a channel or leave out track");
         track = *id;
     } else {
-        model::Track tr;
-        tr.record.monitor = e.defaultMonitor();
-        tr.name = a.name.value_or(model::nextTrackName(s, model::StripType::Channel));
-        tr.color = model::nextTrackColor(s);  // as track.add colours a new channel
-        tr.parent = model::kMaster;
-        track = t.create(tr);
-        t.modify<model::Track>(model::kMaster,
-                               [&](model::Track& m) { m.children.push_back(track); });
+        model::Track strip = newStrip(e);
+        strip.name = a.name.value_or("");
+        track = model::addTrack(t, std::move(strip));
     }
     const Id rack = t.create(model::Rack{track, a.track ? a.name.value_or("") : ""});
     model::RackModule out;
@@ -161,26 +156,9 @@ Result<json::Value> rackAdd(const RackAdd& a, Context& ctx) {
     out.x = 640;
     out.y = 40;
     const Id outId = t.create(out);
-    const model::Track& home = *t.get<model::Track>(track);
-    // Adding a rack chooses its Out as the channel's sole input.
-    const auto audioInput = home.record.input ? home.record.input : home.record.midiInput;
-    t.modify<model::Track>(track, [&](auto& x) {
-        x.record.input = audioInput;
-        x.record.midiInput.reset();
-    });
-    if (audioInput && t.get<model::Route>(*audioInput)) {
-        t.modify<model::Route>(*audioInput, [&](model::Route& r) {
-            r.from = model::RouteEnd{};
-            r.from.module = outId;
-            r.midi.reset();
-        });
-    } else {
-        model::Route r;
-        r.from.module = outId;
-        r.to.track = track;
-        const Id route = t.create(r);
-        t.modify<model::Track>(track, [&](model::Track& x) { x.record.input = route; });
-    }
+    model::RouteEnd from;
+    from.module = outId;
+    model::setRecordInput(t, track, from);
     return json::Value::object(
         {{"rack", rack.str()}, {"track", track.str()}, {"out", outId.str()}});
 }

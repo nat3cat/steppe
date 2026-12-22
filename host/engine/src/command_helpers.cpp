@@ -252,6 +252,16 @@ Result<std::pair<model::MidiSource, double>> compileNotation(const model::Sessio
     return std::pair{std::move(full->source), full->beats};
 }
 
+model::Track newStrip(EngineApp& app, model::StripType type) {
+    model::Track strip;
+    strip.type = type;
+    if (type == model::StripType::Master) return strip;
+    strip.parent = model::kMaster;
+    strip.color = model::nextTrackColor(app.view());
+    if (type == model::StripType::Channel) strip.record.monitor = app.defaultMonitor();
+    return strip;
+}
+
 schema::Schema<IdResult> idResultSchema() {
     static const auto result =
         schema::object<IdResult>("created_id").field("id", &IdResult::id).build();
