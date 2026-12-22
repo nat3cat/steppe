@@ -20,6 +20,7 @@
 #include "../../../tests/file_platform.h"
 #include "../../../tests/wav_stream_test_support.h"
 #if defined(_WIN32)
+#include <io.h>
 #include <windows.h>
 #include <winioctl.h>
 #else

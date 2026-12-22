@@ -4,6 +4,7 @@
 # winsock2.h, which includes it, or a first-party header that includes either).
 # clang-format sorts a block of includes, so one put in the same block as
 # windows.h can land above it; keep such headers in a later block.
+# A file that calls the C runtime's descriptor functions includes <io.h> itself.
 # Usage: tools/ci/windows_includes.py FILE...   (exit 1 on a violation)
 import re
 import sys
@@ -14,6 +15,8 @@ NEEDS = re.compile(
     r"shellapi|dbghelp|tlhelp32|mmdeviceapi|audioclient|timeapi|processthreadsapi|synchapi|"
     r"knownfolders|commdlg|setupapi|powrprof|wtsapi32|userenv|shlwapi)\.h>")
 BASE = re.compile(r"#\s*include\s*<(windows|winsock2)\.h>")
+IO_CALL = re.compile(r"\b_(get_osfhandle|open_osfhandle|setmode|isatty|dup2?|chsize(_s)?|locking|pipe)\s*\(")
+IO_H = re.compile(r"^\s*#\s*include\s*<io\.h>", re.MULTILINE)
 QUOTED = re.compile(r'#\s*include\s*"([^"]+)"')
 known = {}
 
@@ -41,8 +44,11 @@ bad = False
 for name in sys.argv[1:]:
     path = Path(name)
     have = False
-    for number, line in enumerate(
-            path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+    source = path.read_text(encoding="utf-8", errors="replace")
+    if (call := IO_CALL.search(source)) and not IO_H.search(source):
+        print(f"{name}:{source.count(chr(10), 0, call.start()) + 1}: _{call[1]} needs <io.h>", file=sys.stderr)
+        bad = True
+    for number, line in enumerate(source.splitlines(), 1):
         text = line.strip()
         if BASE.match(text):
             have = True
