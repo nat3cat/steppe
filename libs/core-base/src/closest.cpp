@@ -2,20 +2,15 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/base/closest.h>
 #include <algorithm>
-#include <cctype>
 #include <vector>
+#include "supple/base/ascii.h"
 namespace supple {
 std::string closestMatch(std::string_view input, std::span<const std::string_view> choices) {
-    auto lower = [](std::string_view s) {
-        std::string r(s);
-        for (char& c : r) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return r;
-    };
-    auto a = lower(input);
+    const auto a = ascii::lower(input);
     int best = 100000;
     std::string out;
     for (auto choice : choices) {
-        auto b = lower(choice);
+        const auto b = ascii::lower(choice);
         const bool prefix = a.starts_with(b) || b.starts_with(a);
         const auto lengthDifference =
             a.size() > b.size() ? a.size() - b.size() : b.size() - a.size();

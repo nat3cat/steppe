@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <iterator>
 #include <sstream>
+#include "supple/base/ascii.h"
 #include "supple/base/chars.h"
 namespace supple::units {
 namespace {
@@ -29,12 +30,6 @@ constexpr Alias aliases[] = {
     {"beats", Unit::beats, 1},  {"qn", Unit::beats, 1},  {"samples", Unit::samples, 1},
     {"smp", Unit::samples, 1},  {"m", Unit::m, 1},       {"meters", Unit::m, 1},
     {"metres", Unit::m, 1},     {"cm", Unit::m, .01},    {"ft", Unit::m, .3048}};
-std::string lower(std::string_view s) {
-    std::string o(s);
-    for (char& c : o)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    return o;
-}
 constexpr std::string_view kUnitNames[] = {"Hz",  "ms",    "dB",      "LUFS",  "LU",  "st",
                                            "ct",  "oct",   "%",       "ratio", "x",   "deg",
                                            "bpm", "beats", "samples", "m",     "none"};
@@ -55,10 +50,7 @@ std::string_view dimensionName(Unit u) {
     return names[static_cast<std::size_t>(u)];
 }
 Result<double> parseQuantity(std::string_view text, Unit fieldUnit) {
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
-        text.remove_prefix(1);
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
-        text.remove_suffix(1);
+    text = ascii::trim(text);
     if (text.empty())
         return Error("schema.unit", "empty quantity", {},
                      "use a number and " + std::string(unitName(fieldUnit)));
@@ -68,11 +60,9 @@ Result<double> parseQuantity(std::string_view text, Unit fieldUnit) {
     if (ec != std::errc{} || p == text.data() || !std::isfinite(value))
         return Error("schema.unit", "invalid quantity number", {},
                      "use a finite number and " + std::string(unitName(fieldUnit)));
-    std::string_view suffix(p, static_cast<std::size_t>(text.data() + text.size() - p));
-    while (!suffix.empty() && std::isspace(static_cast<unsigned char>(suffix.front())))
-        suffix.remove_prefix(1);
+    const auto suffix = ascii::trim({p, static_cast<std::size_t>(text.data() + text.size() - p)});
     if (suffix.empty()) return value;
-    auto norm = lower(suffix);
+    const auto norm = ascii::lower(suffix);
     for (const auto& a : aliases)
         if (a.name == norm) {
             if (a.unit != fieldUnit)

@@ -110,7 +110,8 @@ kit_files("${CMAKE_CURRENT_SOURCE_DIR}" suite runtime semantic/include semantic/
           glue tools suite.cmake LICENSE VERSION.txt)
 kit_files("${CMAKE_CURRENT_SOURCE_DIR}/export" files .)
 kit_files("${CMAKE_SOURCE_DIR}/libs/core-base" suite/base
-          include/supple/base/chars.h include/supple/base/result.h src/chars.cpp LICENSE)
+          include/supple/base/ascii.h include/supple/base/chars.h
+          include/supple/base/result.h src/chars.cpp LICENSE)
 kit_files("${CMAKE_SOURCE_DIR}/libs/core-json" suite/json include src LICENSE)
 kit_files("${CMAKE_SOURCE_DIR}/third_party" suite/third_party fast_float)
 file(GENERATE OUTPUT "${stage}" CONTENT "${copy}")

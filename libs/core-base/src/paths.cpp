@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/base/paths.h"
 #include <cstdlib>
+#include "supple/base/ascii.h"
 #include "supple/base/sha256.h"
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -141,11 +142,8 @@ std::string legacyIdFolder(std::string_view id) {
 
 bool extensionIs(const std::filesystem::path& path, std::string_view extension) {
     const auto suffix = path.extension().u8string();
-    if (suffix.size() != extension.size()) return false;
-    const auto lower = [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
-    for (std::size_t i = 0; i < suffix.size(); ++i)
-        if (lower(suffix[i]) != lower(static_cast<unsigned char>(extension[i]))) return false;
-    return true;
+    return ascii::equalsIgnoreCase({reinterpret_cast<const char*>(suffix.data()), suffix.size()},
+                                   extension);
 }
 
 std::string idFolder(std::string_view id) {

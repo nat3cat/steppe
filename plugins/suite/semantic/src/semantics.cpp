@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 #include "supple/suite/semantics.h"
+#include "supple/base/ascii.h"
 #include "supple/base/chars.h"
 
 #include <algorithm>
@@ -292,18 +293,6 @@ constexpr Alias kAliases[] = {
     {"metres", "m", 1},     {"cm", "m", 0.01},      {"ft", "m", 0.3048},
 };
 
-std::string lower(std::string_view s) {
-    std::string out(s);
-    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return out;
-}
-
-std::string trim(std::string_view s) {
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
-    return std::string(s);
-}
-
 size_t editDistance(std::string_view a, std::string_view b) {
     std::vector<size_t> row(b.size() + 1);
     for (size_t j = 0; j <= b.size(); ++j) row[j] = j;
@@ -324,7 +313,7 @@ std::string closest(std::string_view word, const std::vector<std::string>& candi
     std::string best;
     size_t bestDistance = std::string::npos;
     for (const std::string& c : candidates) {
-        const size_t d = editDistance(lower(word), lower(c));
+        const size_t d = editDistance(ascii::lower(word), ascii::lower(c));
         if (d < bestDistance) bestDistance = d, best = c;
     }
     return best;
@@ -383,13 +372,13 @@ bool readAmount(const json::Value& v, const char* unit, double& amount) {
         return std::isfinite(amount);
     }
     if (!v.isString()) return false;
-    const std::string text = lower(trim(v.asString()));
+    const std::string text = ascii::lower(ascii::trim(v.asString()));
     const char* first = text.data();
     const char* last = text.data() + text.size();
     if (first != last && *first == '+') ++first;
     const auto r = ::supple::fromChars(first, last, amount);
     if (r.ec != std::errc() || !std::isfinite(amount)) return false;
-    const std::string suffix = trim(std::string_view(r.ptr, static_cast<size_t>(last - r.ptr)));
+    const std::string suffix(ascii::trim({r.ptr, static_cast<size_t>(last - r.ptr)}));
     if (suffix.empty()) return true;
     const Alias* alias = nullptr;
     for (const Alias& a : kAliases)
@@ -946,8 +935,9 @@ bool PatchCodec::readValue(size_t index, const json::Value& v, const std::string
             on = v.asBool();
         else if (v.isNumber() && (v.asDouble() == 0.0 || v.asDouble() == 1.0))
             on = v.asDouble() == 1.0;
-        else if (v.isString() && (lower(v.asString()) == "on" || lower(v.asString()) == "off"))
-            on = lower(v.asString()) == "on";
+        else if (v.isString() && (ascii::equalsIgnoreCase(v.asString(), "on") ||
+                                  ascii::equalsIgnoreCase(v.asString(), "off")))
+            on = ascii::equalsIgnoreCase(v.asString(), "on");
         else
             return typeError("true or false");
         host = toHost(p, on ? 1.0 : 0.0);
@@ -956,9 +946,9 @@ bool PatchCodec::readValue(size_t index, const json::Value& v, const std::string
     if (p.kind == ParamKind::Choice) {
         int chosen = -1;
         if (v.isString()) {
-            const std::string want = lower(trim(v.asString()));
+            const std::string want = ascii::lower(ascii::trim(v.asString()));
             for (size_t k = 0; k < pm.choiceKeys.size(); ++k)
-                if (pm.choiceKeys[k] == want || (p.labels && lower(p.labels[k]) == want))
+                if (pm.choiceKeys[k] == want || (p.labels && ascii::lower(p.labels[k]) == want))
                     chosen = static_cast<int>(k);
         } else if (v.isInt() && v.asInt() >= 0 &&
                    v.asInt() < static_cast<long long>(pm.choiceKeys.size())) {
@@ -983,7 +973,7 @@ bool PatchCodec::readValue(size_t index, const json::Value& v, const std::string
     if (v.isNumber()) {
         physical = v.asDouble();
     } else if (v.isString()) {
-        const std::string text = lower(trim(v.asString()));
+        const std::string text = ascii::lower(ascii::trim(v.asString()));
         if (p.is(pflag::kOffAtMin) && (text == "off" || text == "-inf" || text == "-inf db")) {
             host = toHost(p, p.min);
             return true;
@@ -997,7 +987,7 @@ bool PatchCodec::readValue(size_t index, const json::Value& v, const std::string
                                  ? "a number of " + std::string(unit.name) + ", e.g. " +
                                        quantity(this->physical(index, p.def), p)
                                  : "a number, e.g. " + quantity(this->physical(index, p.def), p));
-        const std::string suffix = trim(std::string_view(r.ptr, static_cast<size_t>(last - r.ptr)));
+        const std::string suffix(ascii::trim({r.ptr, static_cast<size_t>(last - r.ptr)}));
         if (!suffix.empty()) {
             const Alias* alias = nullptr;
             for (const Alias& a : kAliases)
@@ -1047,9 +1037,7 @@ bool hasExtension(const std::string& path, std::string_view extensions) {
     const size_t dot = path.find_last_of('.');
     const size_t slash = path.find_last_of("/\\");
     if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return false;
-    std::string ext;
-    for (char c : path.substr(dot + 1))
-        ext += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const std::string ext = ascii::lower(path.substr(dot + 1));
     size_t at = 0;
     while (at < extensions.size()) {
         size_t end = extensions.find(' ', at);

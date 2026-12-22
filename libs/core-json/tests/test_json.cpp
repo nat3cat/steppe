@@ -369,3 +369,26 @@ TEST_CASE("keys that write the same once repaired are refused, or the first kept
     REQUIRE(write(distinct));
     CHECK(parse(*write(distinct))->asObject().size() == 2);
 }
+TEST_CASE("lenient getters give the fallback for anything but the expected type") {
+    const auto v = requireValue(
+        parse(R"({"s":"x","b":true,"i":3,"d":3.0,"f":2.5,"n":null,"a":[1,2],"big":1e300})"));
+    CHECK(text(v, "s") == "x");
+    CHECK(text(v, "i", "none") == "none");
+    CHECK(text(v, "missing") == "");
+    CHECK(flag(v, "b"));
+    CHECK(flag(v, "s", true));
+    CHECK_FALSE(flag(v, "n"));
+    CHECK(number(v, "i") == 3.0);
+    CHECK(number(v, "f") == 2.5);
+    CHECK(number(v, "s", -1) == -1.0);
+    CHECK(integer(v, "i") == 3);
+    CHECK(integer(v, "d") == 3);
+    CHECK(integer(v, "f", 7) == 7);
+    CHECK(integer(v, "missing", 9) == 9);
+    CHECK(items(v, "a").size() == 2);
+    CHECK(items(v, "s").empty());
+    for (const Value& other : {Value(), Value("s"), Value(1), Value::array()}) {
+        CHECK(text(other, "s", "none") == "none");
+        CHECK(items(other, "a").empty());
+    }
+}

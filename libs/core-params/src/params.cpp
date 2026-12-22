@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "supple/base/ascii.h"
 #include "supple/base/closest.h"
 #include "supple/json/pointer.h"
 #include "supple/json/write.h"
@@ -58,19 +59,6 @@ bool validChoiceKey(std::string_view key) {
 // The canonical unit of each dimension (core-base rule): every Unit value is
 // canonical except none, which is only valid for Bool/Enum/dimensionless.
 bool isInteger(double v) { return std::isfinite(v) && std::floor(v) == v; }
-
-std::string lower(std::string_view s) {
-    std::string out(s);
-    for (char& c : out)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    return out;
-}
-
-std::string_view trim(std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
-    return s;
-}
 
 std::string fixed(double v, int decimals) {
     char buf[64];
@@ -400,14 +388,14 @@ std::string formatCompact(const ParamSpec& p, double physical) {
 }
 
 Result<double> parse(const ParamSpec& p, std::string_view text) {
-    const std::string_view t = trim(text);
-    const std::string low = lower(t);
+    const std::string_view t = ascii::trim(text);
+    const std::string low = ascii::lower(t);
     if (t.empty())
         return Error("params.parse", std::string(p.key) + ": empty value", {},
                      "e.g. \"" + exampleText(p) + "\"");
     if (p.type == Type::Enum) {
         for (std::size_t i = 0; i < p.choices.size(); ++i)
-            if (low == lower(p.choices[i].key) || low == lower(p.choices[i].label))
+            if (low == ascii::lower(p.choices[i].key) || low == ascii::lower(p.choices[i].label))
                 return static_cast<double>(i);
         std::size_t index = 0;
         auto [end, ec] = std::from_chars(t.data(), t.data() + t.size(), index);

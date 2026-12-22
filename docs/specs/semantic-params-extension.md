@@ -106,7 +106,7 @@ preserve the established CLAP `set_patch` parse error codes and locations on
 ambiguous syntax (`docs/specs/core-json.md` §A.2); and `patchErrors()` emits
 `std::vector<supple::Error>` as the compact error array (§3.3).
 `script-export-kit` (`plugins/suite/CMakeLists.txt`) and `plugins/suite/suite.cmake`
-bundle `libs/core-json` and `libs/core-base` (`chars.h`, `chars.cpp`, `result.h`
+bundle `libs/core-json` and `libs/core-base` (`ascii.h`, `chars.h`, `chars.cpp`, `result.h`
 and MIT `LICENSE` files) with `fast_float` so standalone exports build offline
 with the same codec.
 
