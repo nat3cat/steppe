@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build the pinned development-only CLAP validator in a user-space cache.
-# Prints the binary path. Once built, this works without network access.
+# Build the pinned development-only CLAP validator in a user-space cache and
+# print the binary's path (--path: print it only). Once built, no network access.
 set -euo pipefail
 
 tag=0.4.1
@@ -23,7 +23,7 @@ case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*)
 esac
 binary="${cache_base}/target/release/clap-validator${exe}"
 
-if [[ -x "${binary}" ]]; then
+if [[ -x "${binary}" || "${1:-}" == --path ]]; then
   printf '%s\n' "${binary}"
   exit 0
 fi

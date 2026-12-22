@@ -162,7 +162,7 @@ function(stock_tests name id knob)
   if(NOT SUPPLE_SANITIZE AND SUPPLE_BASH)
     # The pinned validator deadlocks in factory preset discovery.
     add_test(NAME ${t}.validator COMMAND "${SUPPLE_BASH}" "${PROJECT_SOURCE_DIR}/tools/validator/run.sh"
-      --exclude "^preset-discovery-(crawl|load)$" "${clap}")
+      --exclude "^preset-discovery-(crawl|load)$" --output "${CMAKE_BINARY_DIR}/validator" "${clap}")
     set_tests_properties(${t}.validator PROPERTIES LABELS slow SKIP_RETURN_CODE 77 TIMEOUT 1500)
   endif()
   if(name STREQUAL "player")

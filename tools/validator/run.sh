@@ -1,32 +1,36 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Run the pinned validator headlessly and retain its complete JSON and text summary.
+# Run the pinned validator headlessly and keep its complete JSON and text summary.
 set -euo pipefail
 
-# --exclude REGEX skips the tests it matches (clap-validator's own option).
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+# --exclude REGEX skips the tests it matches (clap-validator's own option); --output DIR
+# is where the reports go.
 exclude=()
-if [[ "${1:-}" == --exclude && $# -ge 2 ]]; then
-  exclude=(--exclude "$2")
+output="${root}/build/validator"
+while [[ $# -ge 2 ]]; do
+  case "$1" in
+    --exclude) exclude=(--exclude "$2") ;;
+    --output) output="$2" ;;
+    *) break ;;
+  esac
   shift 2
-fi
+done
 if [[ $# -eq 0 ]]; then
-  echo 'usage: tools/validator/run.sh [--exclude REGEX] <plugin.clap>...' >&2
+  echo 'usage: tools/validator/run.sh [--exclude REGEX] [--output DIR] <plugin.clap>...' >&2
   exit 2
 fi
 
-root="$(cd "$(dirname "$0")/../.." && pwd)"
-slug=$(sed -n 's/^set(PRODUCT_SLUG "\(.*\)").*/\1/p' "$root/cmake/Product.cmake")
-# Windows (Git Bash) names the binary .exe and has `python`, not `python3`.
-exe=""
+# Windows (Git Bash) has `python`, not `python3`.
 python=python3
-case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) exe=.exe python=python ;; esac
-binary="${CLAP_VALIDATOR_BIN:-${XDG_CACHE_HOME:-${HOME}/.cache}/${slug}-tools/clap-validator/0.4.1/target/release/clap-validator${exe}}"
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) python=python ;; esac
+binary="${CLAP_VALIDATOR_BIN:-$("${root}/tools/validator/build.sh" --path)}"
 if [[ ! -x "${binary}" ]]; then
-  echo "SKIP: clap-validator 0.4.1 is absent; run ${root}/tools/validator/build.sh" >&2
+  echo "SKIP: ${binary} is absent; run ${root}/tools/validator/build.sh" >&2
   exit 77
 fi
 
-mkdir -p "${root}/build/validator"
+mkdir -p "${output}"
 result=0
 for input in "$@"; do
   if [[ ! -e "${input}" ]]; then  # a macOS .clap is a bundle, a folder
@@ -36,12 +40,12 @@ for input in "$@"; do
   fi
   plugin="$(realpath "${input}")"
   name="$(basename "${plugin}" .clap)"
-  json="${root}/build/validator/${name}.json"
-  report="${root}/build/validator/${name}.txt"
-  stderr="${root}/build/validator/${name}.stderr"
+  json="${output}/${name}.json"
+  report="${output}/${name}.txt"
+  stderr="${output}/${name}.stderr"
 
-  # The validator's subprocess timeout helper is blocked by the Codex sandbox.
-  # In-process mode still runs every headless validation check.
+  # Some sandboxes block the validator's subprocess timeout helper; in-process
+  # mode runs every headless check.
   code=0
   "${binary}" validate --json --in-process "${exclude[@]}" "${plugin}" >"${json}" 2>"${stderr}" || code=$?
   summary=0

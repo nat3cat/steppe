@@ -49,6 +49,6 @@ for name in sys.argv[1:]:
         elif (q := QUOTED.match(text)) and provides(path.parent / q.group(1)):
             have = True
         elif NEEDS.match(text) and not have:
-            print(f"{name}:{number}: {text[text.index('<'):]} comes before <windows.h>")
+            print(f"{name}:{number}: {text[text.index('<'):]} comes before <windows.h>", file=sys.stderr)
             bad = True
 sys.exit(1 if bad else 0)
