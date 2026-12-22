@@ -69,7 +69,7 @@ if(SUPPLE_BUILD_TESTS)
   supple_target_defaults(host-child-fixture)
   # Hermetic CLAP fixtures for the host tests.
   add_library(clap-host-fixtures MODULE tests/fixture_plugins.cpp tests/shared_page.cpp)
-  target_link_libraries(clap-host-fixtures PRIVATE supple::core-params supple::core-patch
+  target_link_libraries(clap-host-fixtures PRIVATE supple::core-params
                         supple::semantic-params-abi)
   if(WIN32)
     target_link_libraries(clap-host-fixtures PRIVATE User32)

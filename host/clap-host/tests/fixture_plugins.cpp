@@ -6,7 +6,7 @@
 //   com.suppleaudio.test.gain  — stereo effect; params "gain" (dB, ADR-0010
 //     normalized CLAP value, modulatable by param_mod) and "latency" (0/64 samples, stepped;
 //     changing it while active requests a restart); versioned state; the semantic-params extension
-//     implemented with core-params + core-patch. With SUPPLE_TEST_LIFECYCLE_GATE set when it
+//     on core-params. With SUPPLE_TEST_LIFECYCLE_GATE set when it
 //     is made, one of its calls waits on a gate shared with the test (lifecycle_gate.h).
 //   com.suppleaudio.test.sine  — instrument; 0 inputs, stereo output, CLAP and
 //     MIDI note dialects; one sine voice per key at velocity * 0.25, stops at
@@ -57,6 +57,7 @@
 #include <exception>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -67,7 +68,6 @@
 #include "supple/clap/semantic_params.h"
 #include "supple/json/json.h"
 #include "supple/params/params.h"
-#include "supple/patch/patch.h"
 
 namespace {
 // A test can ask to be told, from inside the plug-in, which callback is running
@@ -102,7 +102,6 @@ constexpr params::ParamSpec kGainTable[] = {
      .max = 12,
      .def = 0,
      .digits = 2,
-     .description = "Output gain.",
      .flags = params::kAutomatable | params::kModulatable | params::kOffAtMin},
     {.id = 1,
      .key = "latency",
@@ -111,14 +110,71 @@ constexpr params::ParamSpec kGainTable[] = {
      .max = 1,
      .def = 0,
      .choices = kLatencyChoices,
-     .description = "Adds a fixed delay (restart required).",
      .flags = params::kAutomatable},
 };
-constexpr params::Table kGainT{kGainTable};
 
-const patch::FlatPatchType& gainPatchType() {
-    static const patch::FlatPatchType t("test-gain", 1, 0, kGainT, false);
-    return t;
+const params::ParamSpec* gainParam(clap_id id) {
+    return id < std::size(kGainTable) ? &kGainTable[id] : nullptr;
+}
+
+// What its semantic schema says of them.
+constexpr const char* kGainDescriptions = R"({
+  "gain": {"id": 0, "name": "Gain", "type": "float", "unit": "dB", "min": -60.0, "max": 12.0,
+           "default": 0.0, "curve": "linear", "description": "Output gain.",
+           "flags": ["automatable", "modulatable", "off_at_min"]},
+  "latency": {"id": 1, "name": "Latency", "type": "enum", "choices": ["none", "short"],
+              "default": "none", "description": "Adds a fixed delay (restart required).",
+              "flags": ["automatable"]}
+})";
+
+// Its patch: {"schema": kGainPatch, "params": {"gain": -6.0, "latency": "short"}}. A missing
+// value is its default, which both parameters have at 0.
+constexpr const char* kGainPatch = "supple.test-gain-patch/1.0";
+using GainValues = std::array<double, std::size(kGainTable)>;
+
+json::Value gainPatch(const GainValues& values, bool changedOnly) {
+    auto patch = json::Value::object({{"schema", kGainPatch}, {"params", json::Value::object()}});
+    for (std::size_t i = 0; i < values.size(); ++i)
+        if (!changedOnly || values[i] != kGainTable[i].def)
+            patch["params"][kGainTable[i].key] = params::toJson(kGainTable[i], values[i]);
+    return patch;
+}
+
+// Refuses what it does not know, all of it at once, as the stock plug-ins do.
+Result<GainValues> readGainPatch(const json::Value& patch) {
+    if (json::text(patch, "schema") != kGainPatch)
+        return Error("patch.wrong_type", "this is not a patch of the test gain", "/schema",
+                     std::string("use ") + kGainPatch);
+    GainValues values{};
+    std::vector<Error> errors;
+    constexpr std::array<std::string_view, 6> kMembers = {"schema", "params", "name",
+                                                          "author", "tags",   "notes"};
+    for (const auto& [key, value] : patch.asObject())
+        if (std::find(kMembers.begin(), kMembers.end(), key) == kMembers.end())
+            errors.emplace_back("patch.unknown_member", "\"" + key + "\" is not part of this patch",
+                                "/" + key,
+                                "a patch has \"params\" and name, author, tags and notes");
+    if (const json::Value* given = patch.find("params"); given && given->isObject())
+        for (const auto& [key, value] : given->asObject()) {
+            const std::string path = "/params/" + key;
+            const auto* p = std::find_if(std::begin(kGainTable), std::end(kGainTable),
+                                         [&](const params::ParamSpec& s) { return s.key == key; });
+            if (p == std::end(kGainTable)) {
+                errors.emplace_back("params.unknown_key", "unknown parameter \"" + key + "\"", path,
+                                    "valid keys: gain latency");
+                continue;
+            }
+            auto read = params::fromJson(*p, value);
+            if (read)
+                values[static_cast<std::size_t>(p - kGainTable)] = *read;
+            else
+                errors.push_back(std::move(read).error().at(path));
+        }
+    if (errors.empty()) return values;
+    if (errors.size() == 1) return std::move(errors.front());
+    Error all("patch.invalid", std::to_string(errors.size()) + " problems in the patch");
+    all.details = std::move(errors);
+    return all;
 }
 
 const clap_plugin_descriptor_t* gainDescriptor() {
@@ -291,7 +347,7 @@ struct Gain {
 
     void applyParam(clap_id id, double clapValue) {
         ++hostDeliveries;
-        if (const auto* p = params::findById(kGainT, id)) {
+        if (const auto* p = gainParam(id)) {
             const double v = params::fromClap(*p, clapValue);
             if (id == 0) gainDb = v;
             if (id == 1 && static_cast<int>(v) != latencyChoice.load()) {
@@ -302,11 +358,8 @@ struct Gain {
     }
     static double dbToGain(double db) { return db <= -60 ? 0.0 : std::pow(10.0, db / 20.0); }
 
-    patch::Patch<patch::FlatBody> current() const {
-        auto p = gainPatchType().defaults();
-        p.body.values[0] = gainDb.load();
-        p.body.values[1] = latencyChoice.load();
-        return p;
+    GainValues current() const {
+        return {gainDb.load(), static_cast<double>(latencyChoice.load())};
     }
 };
 
@@ -328,7 +381,9 @@ bool CLAP_ABI gainParamInfo(const clap_plugin_t* pl, uint32_t index, clap_param_
     const auto& p = kGainTable[index];
     std::memset(info, 0, sizeof(*info));
     info->id = p.id;
-    info->flags = params::clapFlags(p);
+    info->flags =
+        CLAP_PARAM_IS_AUTOMATABLE |
+        (index == 0 ? CLAP_PARAM_IS_MODULATABLE : CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM);
     if (G(pl)->noModulation)
         info->flags &= ~static_cast<clap_param_info_flags>(CLAP_PARAM_IS_MODULATABLE);
     if (G(pl)->noAutomation && index == 0)
@@ -357,13 +412,13 @@ bool CLAP_ABI gainParamValue(const clap_plugin_t* pl, clap_id id, double* out) {
 }
 bool CLAP_ABI gainValueToText(const clap_plugin_t*, clap_id id, double v, char* out,
                               uint32_t size) {
-    const auto* p = params::findById(kGainT, id);
+    const auto* p = gainParam(id);
     if (!p) return false;
     std::snprintf(out, size, "%s", params::format(*p, params::fromClap(*p, v)).c_str());
     return true;
 }
 bool CLAP_ABI gainTextToValue(const clap_plugin_t*, clap_id id, const char* text, double* out) {
-    const auto* p = params::findById(kGainT, id);
+    const auto* p = gainParam(id);
     if (!p) return false;
     auto v = params::parse(*p, text);
     if (!v) return false;
@@ -432,27 +487,24 @@ const clap_plugin_latency_t kGainLatency = {gainLatency};
 
 bool CLAP_ABI gainStateSave(const clap_plugin_t* pl, const clap_ostream_t* os) {
     observe("state_save");
-    const std::string doc = gainPatchType().serialize(G(pl)->current());
-    auto bytes = patch::encodeState(doc, 0x54474e31);  // "TGN1"
-    if (!bytes) return false;
-    return os->write(os, bytes->data(), bytes->size()) == static_cast<int64_t>(bytes->size());
+    const std::string doc = json::writeCanonical(gainPatch(G(pl)->current(), false));
+    return os->write(os, doc.data(), doc.size()) == static_cast<int64_t>(doc.size());
 }
 bool CLAP_ABI gainStateLoad(const clap_plugin_t* pl, const clap_istream_t* is) {
     observe("state_load");
-    std::vector<std::uint8_t> buf;
-    std::uint8_t tmp[512];
+    std::string text;
+    char tmp[512];
     for (;;) {
         const int64_t n = is->read(is, tmp, sizeof(tmp));
         if (n < 0) return false;
         if (n == 0) break;
-        buf.insert(buf.end(), tmp, tmp + n);
+        text.append(tmp, static_cast<std::size_t>(n));
     }
-    auto text = patch::decodeState(buf, 0x54474e31);
-    if (!text) return false;
-    auto p = gainPatchType().parse(*text);
-    if (!p) return false;
-    G(pl)->gainDb = p->body.values[0];
-    G(pl)->latencyChoice = static_cast<int>(p->body.values[1]);
+    const auto doc = json::parse(text);
+    const auto values = doc ? readGainPatch(*doc) : Result<GainValues>(doc.error());
+    if (!values) return false;
+    G(pl)->gainDb = (*values)[0];
+    G(pl)->latencyChoice = static_cast<int>((*values)[1]);
     return true;
 }
 const clap_plugin_state_t kGainState = {gainStateSave, gainStateLoad};
@@ -500,24 +552,22 @@ bool CLAP_ABI semSchema(const clap_plugin_t* pl, const clap_ostream_t* out) {
     json::Value doc = json::Value::object();
     doc["schema"] = "supple.semantic-schema/1.0";
     doc["plugin"]["id"] = pl->desc->id;
-    doc["patch_type"] = gainPatchType().schemaId();
-    doc["params"] = *params::describeTable(kGainT).find("params");
+    doc["patch_type"] = kGainPatch;
+    doc["params"] = json::parse(kGainDescriptions).value();
     if (G(pl)->mismatchedId) doc["params"]["gain"]["id"] = 42;
     if (G(pl)->malformedSchema) doc["params"]["gain"]["min"] = "bad";
     if (G(pl)->badCurve) doc["params"]["gain"]["curve"] = "pow:invalid";
-    doc["patch"] = gainPatchType().jsonSchema();
+    doc["patch"]["type"] = "object";
     return writeString(out, json::writeCompact(doc));
 }
 bool CLAP_ABI semGetPatch(const clap_plugin_t* pl, uint32_t detail, const clap_ostream_t* out) {
     if (G(pl)->missingValue) {
-        auto doc = json::parse(gainPatchType().serialize(G(pl)->current())).value();
+        auto doc = gainPatch(G(pl)->current(), false);
         doc["params"] = json::Value::object();
         return writeString(out, json::writeCompact(doc));
     }
-    return writeString(
-        out, gainPatchType().serialize(G(pl)->current(), detail == CLAP_SUPPLE_PATCH_DETAIL_CHANGED
-                                                             ? patch::Detail::Changed
-                                                             : patch::Detail::Full));
+    return writeString(out, json::writeCanonical(gainPatch(
+                                G(pl)->current(), detail == CLAP_SUPPLE_PATCH_DETAIL_CHANGED)));
 }
 bool CLAP_ABI semSetPatch(const clap_plugin_t* pl, uint32_t mode, const char* text, uint32_t size,
                           const clap_ostream_t* errors) {
@@ -536,16 +586,18 @@ bool CLAP_ABI semSetPatch(const clap_plugin_t* pl, uint32_t mode, const char* te
         if (errors) writeString(errors, errorsJson(doc.error()));
         return false;
     }
-    auto result = mode == CLAP_SUPPLE_SET_REPLACE ? gainPatchType().fromJson(*doc)
-                                                  : gainPatchType().merge(G(pl)->current(), *doc);
+    const auto result =
+        readGainPatch(mode == CLAP_SUPPLE_SET_REPLACE
+                          ? *doc
+                          : json::mergePatch(gainPatch(G(pl)->current(), false), *doc));
     if (!result) {
         if (errors) writeString(errors, errorsJson(result.error()));
         return false;
     }
     if (mode == CLAP_SUPPLE_SET_VALIDATE_ONLY) return true;
     ++G(pl)->hostDeliveries;
-    G(pl)->gainDb = result->body.values[0];
-    const int latency = static_cast<int>(result->body.values[1]);
+    G(pl)->gainDb = (*result)[0];
+    const int latency = static_cast<int>((*result)[1]);
     if (latency != G(pl)->latencyChoice.exchange(latency) && G(pl)->host->request_restart)
         G(pl)->host->request_restart(G(pl)->host);
     if (G(pl)->patchRescan) {
@@ -576,11 +628,13 @@ bool CLAP_ABI semSetPatch(const clap_plugin_t* pl, uint32_t mode, const char* te
     return true;
 }
 bool CLAP_ABI semDescribe(const clap_plugin_t* pl, uint32_t detail, const clap_ostream_t* out) {
-    return writeString(out,
-                       "Gain: " + patch::describeFlat(gainPatchType(), G(pl)->current(),
-                                                      detail == CLAP_SUPPLE_PATCH_DETAIL_CHANGED
-                                                          ? patch::Detail::Changed
-                                                          : patch::Detail::Full));
+    std::string text;
+    const GainValues values = G(pl)->current();
+    for (std::size_t i = 0; i < values.size(); ++i)
+        if (detail != CLAP_SUPPLE_PATCH_DETAIL_CHANGED || values[i] != kGainTable[i].def)
+            text += (text.empty() ? "" : "; ") + std::string(kGainTable[i].name) + " " +
+                    params::format(kGainTable[i], values[i]);
+    return writeString(out, "Gain: " + (text.empty() ? "default settings" : text));
 }
 const clap_plugin_supple_semantic_params_t kGainSemantic = {
     offsetof(clap_plugin_supple_semantic_params_t, get_factory_patches),

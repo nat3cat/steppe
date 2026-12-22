@@ -50,8 +50,7 @@ such as opening dialogs are not all engine commands.
 | base | `libs/core-base` | `Error`, `Result<T>`, `SUPPLE_RT`, RT primitives | ADR-0003, `docs/specs/core-base.md` |
 | data | `libs/core-json` | JSON value, precise-error parser, canonical writer, JSON Pointer, merge patch | ADR-0009, `docs/specs/core-json.md` |
 | data | `libs/core-schema` | typed schema DSL: JSON ⇄ C++ binding, validation with hints, JSON Schema export | `docs/specs/core-json.md` |
-| params | `libs/core-params` | semantic parameter definitions, units, curves, text I/O, normalization | ADR-0010, `docs/specs/core-params.md` |
-| patch | `libs/core-patch` | patch/preset documents: schema, validate, merge, canonical form, prose describe | ADR-0009, `docs/specs/core-patch.md` |
+| params | `libs/core-params` | a plug-in's parameter in the host: read from its schema, converted, shown and read | ADR-0010, `docs/specs/core-params.md` |
 | music | `libs/midi`, `libs/harmony`, `libs/notation` | MIDI model + SMF I/O; keys, scales, chords and pitch spelling (MIT); the text notation compiler/decompiler | `docs/specs/notation.md`, `docs/specs/harmony.md` |
 | time | `libs/timeline` | tempo and meter maps, ramps, bar/beat conversion | `docs/specs/session-model.md` |
 | sync | `libs/sync` (vendored libltc, LGPL, DAW-only) | timecode; MIDI clock/SPP and MTC generators and receivers; LTC encode/decode; the chase tracker that turns external positions into a master playrate | ADR-0070, `docs/specs/sync.md` |
@@ -355,7 +354,7 @@ editor layer. The script compiler generates native catalogs and audio reset
 routines. The MIT framework in `plugins/template/` is also what a source
 export builds from (ADR-0109, ADR-0113).
 
-Each stock plugin exposes a core-params parameter table (physical units, curves and tags), a core-patch JSON patch format, the `com.suppleaudio.semantic-params` extension alongside standard CLAP parameters and state, seeded randomness, real-time and denormal safety, a patch-driven GUI and a compact prose `describe()` summary.
+Each stock plugin has the `com.suppleaudio.semantic-params` extension (parameters in physical units, and its whole setting as a JSON patch) alongside standard CLAP parameters and state, seeded randomness, real-time and denormal safety, a patch-driven GUI and a compact prose `describe()` summary.
 
 Value domains follow ADR-0010, with physical units on the bus and in patches, normalized curve positions as CLAP values for generic hosts, and DSP values inside. `core-params` owns every conversion.
 

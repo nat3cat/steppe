@@ -50,7 +50,7 @@ One file per part. The last column is the length to aim for, in lines.
 | `stock-plugins` | [design of the effects](specs/effects.md) and what their [DSP](specs/stock-effects.md) promises | `plugins` | 550 |
 | [marram](specs/marram.md), [coppice](specs/coppice.md), [pollard](specs/pollard.md), [drumlin](specs/drumlin.md), [alder](specs/alder.md), [rowan](specs/rowan.md), [larch](specs/larch.md), [spruce](specs/spruce.md) | one instrument each: what is modelled and why | `plugins` | 150 each |
 | [fitting](specs/fitting.md) | fitting an instrument to recordings | `plugins` | 200 |
-| [core-base](specs/core-base.md), [core-json](specs/core-json.md), [core-params](specs/core-params.md), [core-patch](specs/core-patch.md), [core-analysis](specs/core-analysis.md) | the MIT libraries | `libs` | 120 to 250 |
+| [core-base](specs/core-base.md), [core-json](specs/core-json.md), [core-params](specs/core-params.md), [core-analysis](specs/core-analysis.md) | the MIT libraries | `libs` | 120 to 250 |
 | [semantic-params](specs/semantic-params-extension.md), [plugin-status](specs/plugin-status-extension.md), [editor-picture](specs/editor-picture-extension.md), [trace](specs/trace-extension.md) | our CLAP extensions, for other hosts and plug-ins | `plugins/suite/semantic` | as they are |
 | [distribution](specs/distribution.md) | what the packages contain and promise | `tools/package`, `cmake` | 80 |
 

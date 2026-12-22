@@ -6,7 +6,7 @@
 # walks the link graph of every library built there and fails when it reaches a target
 # that is not on this side of the boundary. tools/license-check/check.py reads the same
 # list and checks the includes.
-set(SUPPLE_MIT_LIBRARIES core-base core-json core-schema core-params core-patch core-dsp
+set(SUPPLE_MIT_LIBRARIES core-base core-json core-schema core-params core-dsp
                          core-analysis harmony)
 
 # Every target created in `directory` and below.

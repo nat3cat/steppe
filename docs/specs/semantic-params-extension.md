@@ -38,8 +38,8 @@ host.
 }
 ```
 
-`params` has the ids, names and ranges of `clap.params`, as [core-params](core-params.md) describes a table. If the ids
-don't match, our host ignores the extension for that plug-in and says so in the log.
+`params` has the ids, names and ranges of `clap.params`; [core-params](core-params.md#a-description) has every member. If
+the ids don't match, our host ignores the extension for that plug-in and says so in the log.
 
 **A parameter that applies only sometimes** has `active_when`: conditions that must all hold. Each names an earlier
 parameter and its values (`in`), or limits it must lie strictly between (`above`, `below`). It can also be `"active": false`
@@ -54,7 +54,26 @@ the unit of the amount and, if wider than the parameter's own, the range.
 
 ## The patch
 
-As in [core-patch](core-patch.md), with these members of the plug-in:
+A patch is the plug-in's whole setting as text. Agents read, change and compare it, a preset is a file with one, and it is
+the plug-in's state in every host.
+
+```json
+{
+  "schema": "supple.yarrow-patch/1.0",
+  "name": "Vocal cleanup",
+  "tags": ["vocal"],
+  "params": { "band1.type": "high_pass", "band1.freq": 90.0, "band2.gain": -3.0 }
+}
+```
+
+- `schema`, `name`, `author`, `tags` and `notes` belong to every patch. The rest is the plug-in's, as below.
+- **A missing value is the default**, so a patch with only the changes is complete. In a merge, what is missing stays.
+- A member or a key the plug-in doesn't have is an error, with the closest one as a hint. A value out of range is an error
+  too, never clamped. Paths in errors refer to the merged document.
+- Values that only report, such as meters, are never in a patch.
+- Members a newer minor version added are ignored. Another major version is refused (`patch.too_new`, `patch.too_old`).
+
+The plug-in's members:
 
 - **`params`**: values by key. A plug-in with a deeper structure also accepts this flat form in a merge, so a host can set any
   parameter by key.

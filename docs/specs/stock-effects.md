@@ -4,18 +4,16 @@
 `docs/specs/effects.md` holds the implementation notes.
 **Common rules:** ADR-0010 (semantic params, value domains), ADR-0011
 (template instantiation), ADR-0047 (stock plugins written as DSP scripts),
-`docs/specs/core-params.md`, `core-patch.md`,
-`semantic-params-extension.md`.
+`docs/specs/semantic-params-extension.md`.
 
 ## 0. Conventions shared by every stock effect
 
-- **Enum keys** start with a lowercase letter (core-params validation):
+- **Enum keys** start with a lowercase letter (as in a script's `.keys()`):
   numeric choices take a unit prefix — `db12`, `ms5`, `x4` — while their
   display labels keep the numbers ("12 dB/oct", "5 ms", "4x"). Tables below
   that still show digit-led keys mean these prefixed forms. A scripted stock
   plugin names them with `.keys({...})` (ADR-0047).
-- **Patch form:** flat (core-patch `FlatPatchType`): `"params": {"<key>":
-  value}` with dotted keys (`band2.freq`). One form for every effect, so an
+- **Patch form:** `"params": {"<key>": value}` with dotted keys (`band2.freq`). One form for every effect, so an
   agent learns it once. Keys and units are the parameter table.
 - **Names:** the template plugins carry craft nouns; their scripted
   replacements are named after plants and the natural world (ADR-0047).
