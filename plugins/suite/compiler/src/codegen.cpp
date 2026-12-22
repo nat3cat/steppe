@@ -1348,11 +1348,7 @@ MIR_op_t Codegen::call(CallExpr* c) {
         }
         ops.push_back(reg(ctxReg_));
         if (f->owner) {
-            MIR_reg_t self = c->object ? aggregate(c->object) : selfReg_;
-            if (c->object && c->object->kind != ExprKind::This) {
-                // keep it
-            }
-            ops.push_back(reg(self));
+            ops.push_back(reg(c->object ? aggregate(c->object) : selfReg_));
         }
         for (size_t i = 0; i < f->params.size(); ++i) {
             VarDecl* p = f->params[i];
@@ -1896,6 +1892,10 @@ bool Codegen::generateProgram() {
     ctx_ = MIR_init();
     d.mir = ctx_;
     if (setjmp(jump)) {
+        // MIR stopped half way through changing its context: leave it, since
+        // finishing it could fail again with nowhere to report it.
+        d.mir = nullptr;
+        d.generator = false;
         diags_.error(Loc{}, "script.internal",
                      std::string("internal error in code generation: ") + tMirError,
                      "please report it, with the script");

@@ -231,8 +231,7 @@ struct NullLitExpr : Expr {
 };
 
 struct NameExpr : Expr {
-    std::vector<std::string> path;               // {"Oscillator", "Shape", "Saw"}, {"x"}
-    std::vector<struct TypeSpec*> templateArgs;  // a template-id used as a value (rare)
+    std::vector<std::string> path;  // {"Oscillator", "Shape", "Saw"}, {"x"}
     // Sema.
     RefKind ref = RefKind::None;
     VarDecl* var = nullptr;
@@ -241,7 +240,6 @@ struct NameExpr : Expr {
     std::vector<const BuiltinFunction*> builtins;  // the overload set
     const BuiltinFunction* builtin = nullptr;      // the one chosen
     int enumValue = 0;
-    const Type* namedType = nullptr;  // RefKind::Type
     explicit NameExpr(Loc l) : Expr(ExprKind::Name, l) {}
 };
 
