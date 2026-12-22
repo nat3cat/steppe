@@ -4,6 +4,9 @@ supple_add_library(music-code
   SOURCES
     src/budget.cpp
     src/buffer.cpp
+    src/buffer_math.cpp
+    src/buffer_shape.cpp
+    src/buffer_transform.cpp
     src/compile.cpp
     src/component.cpp
     src/component_lua.cpp
