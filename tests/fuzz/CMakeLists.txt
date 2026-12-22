@@ -36,7 +36,8 @@ add_test(NAME command-bus.fuzz-smoke
   COMMAND command-bus.fuzz -runs=100 ${CMAKE_CURRENT_BINARY_DIR}/bus-corpus)
 set_tests_properties(command-bus.fuzz-smoke PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
 
-add_library(notation-fuzzlib STATIC ${PROJECT_SOURCE_DIR}/libs/notation/src/notation.cpp)
+add_library(notation-fuzzlib STATIC ${PROJECT_SOURCE_DIR}/libs/notation/src/vocabulary.cpp
+  ${PROJECT_SOURCE_DIR}/libs/notation/src/parse.cpp ${PROJECT_SOURCE_DIR}/libs/notation/src/compile.cpp)
 target_include_directories(notation-fuzzlib PUBLIC ${PROJECT_SOURCE_DIR}/libs/notation/include
   PRIVATE ${PROJECT_SOURCE_DIR}/libs/notation/src)
 target_link_libraries(notation-fuzzlib PUBLIC supple::midi supple::core-base)
