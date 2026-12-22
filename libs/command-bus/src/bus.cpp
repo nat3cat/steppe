@@ -2098,27 +2098,36 @@ std::string luaStubs(const Registry& registry) {
         if (info->name == "batch") continue;
         if (registry.find(info->name) != info) continue;
         const auto dot = info->name.rfind('.');
-        if (dot == std::string::npos)
+        if (dot == std::string::npos) {
             roots.push_back(info);
-        else
-            namespaces[info->name.substr(0, dot)].push_back(info);
+            continue;
+        }
+        const std::string path = info->name.substr(0, dot);
+        namespaces[path].push_back(info);
+        // A namespace that holds only other namespaces is a class as well.
+        for (auto at = path.rfind('.'); at != std::string::npos; at = path.rfind('.', at - 1))
+            namespaces.try_emplace(path.substr(0, at));
     }
+    // The namespaces directly below `parent` ("" for q itself) as fields.
+    const auto nested = [&](const std::string& parent) {
+        std::string fields;
+        const std::string prefix = parent.empty() ? "" : parent + ".";
+        for (const auto& [path, commands] : namespaces)
+            if (path.starts_with(prefix) && path.find('.', prefix.size()) == std::string::npos &&
+                path != parent)
+                fields += "---@field " + luaFieldName(path.substr(prefix.size())) + " " +
+                          kLuaNamespace + "." + path + " Commands named " + path + ".*\n";
+        return fields;
+    };
     for (const auto& [path, commands] : namespaces) {
         text += "---@class " + kLuaNamespace + "." + path + "\n";
         for (const auto* info : commands)
             text += "---@field " + luaFieldName(info->name.substr(info->name.rfind('.') + 1)) +
                     " " + luaSignature(*info) + " " + oneLine(info->summary) + "\n";
-        text += "\n";
+        text += nested(path) + "\n";
     }
 
-    text += "---@class " + kLuaNamespace + "\n";
-    for (const auto& [path, commands] : namespaces) {
-        (void)commands;
-        const auto dot = path.find('.');
-        if (dot != std::string::npos) continue;  // only the top level is a field of q
-        text += "---@field " + luaFieldName(path) + " " + kLuaNamespace + "." + path +
-                " Commands named " + path + ".*\n";
-    }
+    text += "---@class " + kLuaNamespace + "\n" + nested("");
     for (const auto* info : roots)
         text += "---@field " + luaFieldName(info->name) + " " + luaSignature(*info) + " " +
                 oneLine(info->summary) + "\n";
