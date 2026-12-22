@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "playrate_range.h"
+#include "supple/base/chars.h"
 #include "supple/time/timeline.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/controls.h"
@@ -614,7 +615,9 @@ void TransportBar::openTempoForm() {
     body.emplace<ui::Label>("tempo.info", "At the start of the song", ui::Font::Ui, "small",
                             "ink-quiet");
     auto& row = body.emplace<ui::CommandRow>("tempo.buttons", 38);
-    auto& field = row.emplace<ui::TextField>("tempo.field", bpmText(*app_.head().timeMap));
+    // The exact tempo: Enter on an unchanged field must not round it.
+    auto& field =
+        row.emplace<ui::TextField>("tempo.field", numberText(app_.head().timeMap->bpmAt(0)));
     field.layout.height = ui::SizeRule::fixed(34);
     field.layout.width = ui::SizeRule::fraction();
     row.emplace<ui::Label>("tempo.unit", "BPM", ui::Font::UiBold, "small", "ink-quiet")
@@ -625,8 +628,8 @@ void TransportBar::openTempoForm() {
     tap.layout.width = ui::SizeRule::fixed(104);
     tap.hint.name = "Tap in time to set the tempo";
     auto apply = [this, &field] {
-        const double bpm = std::atof(field.text().c_str());
-        if (!(bpm >= 1.0 && bpm <= 1000.0)) {
+        const auto bpm = parseNumber(field.text());
+        if (!bpm || *bpm < 1.0 || *bpm > 1000.0) {
             if (actions_.onError) actions_.onError("tempo: 1..1000 BPM");
             return;
         }
@@ -635,7 +638,7 @@ void TransportBar::openTempoForm() {
         bool first = true;
         for (const time::TempoPoint& p : app_.head().timeMap->tempo()) {
             auto point = json::Value::object({{"beat", p.beat},
-                                              {"bpm", first ? bpm : p.bpm},
+                                              {"bpm", first ? *bpm : p.bpm},
                                               {"ramp", p.shape == time::TempoShape::Ramp}});
             points.push_back(std::move(point));
             first = false;

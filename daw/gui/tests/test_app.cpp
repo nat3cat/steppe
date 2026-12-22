@@ -2873,6 +2873,30 @@ TEST_CASE("tap tempo fills the tempo form and applies only on Set or Enter") {
     CHECK(a.root->find("tempo.form") == nullptr);
 }
 
+TEST_CASE("the tempo form keeps the exact tempo and refuses what is not one") {
+    App a;
+    REQUIRE(a.ok);
+    REQUIRE(a.exec("tempo.set", R"({"points":[{"beat":0,"bpm":128.256}]})").isObject());
+    std::string error;
+    a.actions->onError = [&](const std::string& e) { error = e; };
+    gui::TransportBar bar(*a.app, *a.actions, *a.dispatcher, *a.root);
+    a.root->setContent(bar.build());
+    a.root->frame(false);
+    REQUIRE(a.root->click("transport.tempo"));
+    a.root->frame(false);
+    auto* field = dynamic_cast<ui::TextField*>(a.root->find("tempo.field"));
+    REQUIRE(field);
+    CHECK(field->text() == "128.256");
+    field->setText("90 or so");
+    a.root->key(SDLK_RETURN, 0);
+    CHECK(error == "tempo: 1..1000 BPM");
+    CHECK(a.app->head().timeMap->bpmAt(0) == 128.256);
+    field->setText("128.256");
+    a.root->key(SDLK_RETURN, 0);
+    CHECK(a.root->find("tempo.form") == nullptr);
+    CHECK(a.app->head().timeMap->bpmAt(0) == 128.256);
+}
+
 TEST_CASE("transport: the engine readout is in words and warns only of what happened") {
     engine::EngineStatus st;
     // Stopped: one warning, no format.

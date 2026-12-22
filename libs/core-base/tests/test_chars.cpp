@@ -108,3 +108,17 @@ TEST_CASE("chars: halfway decimal values round to nearest even") {
         std::errc{});
     CHECK(f == 1.0f);
 }
+
+TEST_CASE("chars: a typed number is the whole text, and numbers print so they read back") {
+    using supple::parseNumber;
+    CHECK(parseNumber("128.25") == 128.25);
+    CHECK(parseNumber("  -3 ") == -3.0);
+    CHECK(parseNumber("+6") == 6.0);
+    for (const auto text : {"", "  ", "fast", "120 bpm", "1,5", "+-1", "inf", "nan"}) {
+        INFO(text);
+        CHECK_FALSE(parseNumber(text));
+    }
+    for (const double value : {120.0, 128.25, 97.375, 0.1, -1.0 / 3.0})
+        CHECK(parseNumber(supple::numberText(value)) == value);
+    CHECK(supple::numberText(120) == "120");
+}
