@@ -10,6 +10,7 @@
 
 #include <filesystem>
 
+#include "module_catalog.h"
 #include "module_library.h"
 #include "music_library.h"
 #include "rack_commands.h"
@@ -17,11 +18,6 @@
 #include "supple/time/timeline.h"
 
 namespace supple::engine {
-
-// From module_commands.cpp and rack_commands.cpp.
-Result<json::Value> saveLibraryModule(EngineApp& e, const std::string& name,
-                                      const std::string& source, const char* path);
-json::Value describeModuleType(const rack::ModuleType& t);
 
 namespace music_code {
 namespace {

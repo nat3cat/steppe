@@ -107,3 +107,19 @@ struct Wobble : Module {
 )";
 
 }  // namespace supple::engine::detail
+
+namespace supple::engine {
+class EngineApp;
+
+// A library name for a type id: its last part, in library characters.
+std::string libraryNameFor(const std::string& id);
+// The library's type of that name, if one compiled.
+std::shared_ptr<const rack::ModuleType> libraryType(const rack::Catalog& catalog,
+                                                    const std::string& name);
+// Saves `source` as the library's `name` and, when it compiles, puts its type
+// in the catalog racks use (a broken version leaves the last good one there).
+// `path` places its errors.
+Result<json::Value> saveLibraryModule(EngineApp& app, const std::string& name,
+                                      const std::string& source, const char* path);
+
+}  // namespace supple::engine

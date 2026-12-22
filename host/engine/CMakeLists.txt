@@ -19,6 +19,7 @@ supple_add_library(engine
     src/audition.cpp
     src/audition_commands.cpp
     src/buffer_pool.cpp
+    src/cable_commands.cpp
     src/chain_commands.cpp
     src/clip_context.cpp
     src/clip_follow.cpp
@@ -73,8 +74,12 @@ supple_add_library(engine
     src/mix_commands.cpp
     src/mix_runtime.cpp
     src/modulation_commands.cpp
+    src/module_catalog.cpp
     src/module_commands.cpp
+    src/module_edit_commands.cpp
     src/module_library.cpp
+    src/module_params.cpp
+    src/module_reference.cpp
     src/music_automation.cpp
     src/music_commands.cpp
     src/music_examples.cpp
@@ -120,9 +125,14 @@ supple_add_library(engine
     src/rack_clip_commands.cpp
     src/rack_commands.cpp
     src/rack_graph.cpp
+    src/rack_layout.cpp
     src/rack_level_commands.cpp
     src/rack_links.cpp
     src/rack_midi.cpp
+    src/rack_patch_commands.cpp
+    src/rack_preset.cpp
+    src/rack_preset_commands.cpp
+    src/rack_preset_load.cpp
     src/rack_probe.cpp
     src/rack_runtime.cpp
     src/rate_runtime.cpp

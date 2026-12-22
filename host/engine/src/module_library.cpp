@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <set>
 
+#include "module_catalog.h"
 #include "supple/base/files.h"
+#include "supple/engine/app.h"
 #include "supple/script_compiler.hpp"
 #include "supple/script_program.hpp"
 
@@ -210,4 +212,95 @@ json::Value diagnosticsJson(const std::vector<ModuleDiagnostic>& diagnostics) {
     return out;
 }
 
+Status checkModuleId(const rack::Catalog& catalog, const std::string& name, const std::string& id,
+                     const char* path) {
+    for (const auto* entry :
+         {catalog.find(id, rack::Origin::Host), catalog.find(id, rack::Origin::Stock)})
+        if (entry)
+            return Error("module.id_taken",
+                         "the built-in module " + entry->type->info().name + " has the id " + id +
+                             "; not saved",
+                         path,
+                         "give ModuleInfo.id your own id (\"com.<you>.<name>\"); module.fork "
+                         "copies a built-in module under a new id");
+    if (const auto* entry = catalog.find(id, rack::Origin::Library);
+        entry && moduleName(*entry->type) != name)
+        return Error("module.id_taken",
+                     "the library's " + moduleName(*entry->type) + " already has the id " + id +
+                         "; not saved",
+                     path, "give ModuleInfo.id a value no other library module has");
+    return {};
+}
+
 }  // namespace supple::engine::detail
+
+namespace supple::engine {
+namespace fs = std::filesystem;
+
+std::string libraryNameFor(const std::string& id) {
+    const auto dot = id.rfind('.');
+    std::string out;
+    for (char ch : id.substr(dot == std::string::npos ? 0 : dot + 1)) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        out += (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' ? ch : '_';
+    }
+    if (out.empty() || out[0] < 'a' || out[0] > 'z') out = "m" + out;
+    return out.substr(0, 64);
+}
+
+std::shared_ptr<const rack::ModuleType> libraryType(const rack::Catalog& c,
+                                                    const std::string& name) {
+    for (const auto* e : c.list())
+        if (e->type->origin() == rack::Origin::Library && detail::moduleName(*e->type) == name)
+            return e->type;
+    return nullptr;
+}
+
+namespace {
+
+std::size_t modulesPlaying(const model::Session& s, const std::string& id) {
+    std::size_t n = 0;
+    for (const auto& m : s.modules) n += m.value->type == id;
+    return n;
+}
+
+}  // namespace
+
+Result<json::Value> saveLibraryModule(EngineApp& e, const std::string& name,
+                                      const std::string& source, const char* path) {
+    SUPPLE_TRY(detail::validModuleName(name, "/name"));
+    if (source.size() > detail::kMaxModuleBytes)
+        return Error("module.size",
+                     "the module is " + std::to_string(source.size()) + " bytes, more than 1 MiB",
+                     path, "split it into smaller modules");
+    const fs::path file = detail::modulePath(e.moduleDir(), name);
+    detail::CompiledModule compiled = detail::compileModule(source, rack::Origin::Library, file);
+    const rack::Catalog& catalog = *e.modules();
+    const auto before = libraryType(catalog, name);
+    if (compiled.type) SUPPLE_TRY(detail::checkModuleId(catalog, name, compiled.type->id(), path));
+    SUPPLE_TRY(writeFileAtomic(file, source));
+    auto out =
+        json::Value::object({{"name", name},
+                             {"path", file.string()},
+                             {"ok", compiled.type != nullptr},
+                             {"diagnostics", detail::diagnosticsJson(compiled.diagnostics)}});
+    if (compiled.type) {
+        auto next = std::make_shared<rack::Catalog>(catalog);
+        if (before && before->id() != compiled.type->id())
+            next->remove(before->id(), rack::Origin::Library);
+        if (std::string problems = next->add(compiled.type); !problems.empty())
+            return Error("module.description", problems, path, "fix what it names");
+        // A project's copy of it gives way: the edit is what plays, and the
+        // project's next save copies it.
+        next->remove(compiled.type->id(), rack::Origin::Project);
+        const std::string id = compiled.type->id();
+        out["type"] = describeModuleType(*compiled.type);
+        e.setModules(std::move(next));
+        out["reloaded"] = static_cast<std::int64_t>(modulesPlaying(e.view(), id));
+    } else if (before) {
+        out["playing"] = before->id() + ": racks keep the last version that compiled";
+    }
+    return out;
+}
+
+}  // namespace supple::engine
