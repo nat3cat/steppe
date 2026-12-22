@@ -8,9 +8,19 @@
 #include <utility>
 
 #include "midi_message.h"
+#include "supple/base/ascii.h"
 #include "time_sort.h"
 
 namespace supple::engine {
+
+std::uint64_t midiPortMask(const std::vector<std::string>& ports, std::string_view device) {
+    std::uint64_t mask = 0;
+    for (std::size_t i = 0; i < ports.size() && i < 64; ++i)
+        if (device == "*" || ascii::containsIgnoreCase(ports[i], device))
+            mask |= std::uint64_t{1} << i;
+    return mask;
+}
+
 namespace {
 
 // The messages of a period, given out block by block with frames from the block's start.

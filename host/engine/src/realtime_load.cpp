@@ -5,7 +5,6 @@
 #include "engine_impl.h"
 
 #include <algorithm>
-#include <cctype>
 
 #include "clip_launch.h"
 #include "hardware_midi.h"
@@ -18,20 +17,6 @@
 #include "recorder.h"
 
 namespace supple::engine {
-
-std::uint64_t midiPortMask(const std::vector<std::string>& ports, std::string_view device) {
-    auto lower = [](std::string_view v) {
-        std::string out(v);
-        for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return out;
-    };
-    const std::string want = lower(device);
-    std::uint64_t mask = 0;
-    for (std::size_t i = 0; i < ports.size() && i < 64; ++i)
-        if (want.empty() || want == "*" || lower(ports[i]).find(want) != std::string::npos)
-            mask |= std::uint64_t{1} << i;
-    return mask;
-}
 
 std::uint64_t Engine::Impl::buffersReused() const {
     return control().bufferPool_ ? control().bufferPool_->reused() : 0;
