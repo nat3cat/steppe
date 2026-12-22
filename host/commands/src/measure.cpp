@@ -7,6 +7,8 @@
 #include <complex>
 #include <numbers>
 
+#include "supple/dsp/kernels.h"
+
 namespace supple::dsp_commands::test {
 
 double toDb(double amplitude) { return amplitude > 1e-10 ? 20.0 * std::log10(amplitude) : -200.0; }
@@ -65,12 +67,10 @@ std::optional<std::pair<double, double>> pitchOf(const std::vector<float>& x, st
 double toneAmplitude(const std::vector<float>& x, std::size_t begin, std::size_t end, double hz,
                      double rate) {
     if (end <= begin + 1) return 0.0;
-    const double n = static_cast<double>(end - begin);
     std::complex<double> acc = 0.0;
     double weights = 0.0;
     for (std::size_t i = begin; i < end; ++i) {
-        const double t = static_cast<double>(i - begin);
-        const double w = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * t / (n - 1.0));
+        const double w = dsp::kernel::hann(i - begin, end - begin);
         acc += w * static_cast<double>(x[i]) *
                std::polar(1.0, -2.0 * std::numbers::pi * hz * static_cast<double>(i) / rate);
         weights += w;
