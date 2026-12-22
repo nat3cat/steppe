@@ -20,6 +20,8 @@
 #include "app/left_sessions.h"
 #include "app/plan_media.h"
 #include "app/recording_check.h"
+#include "app/recording_hashes.h"
+#include "app/scratch_session.h"
 #include "app_internal.h"
 #include "media_files.h"
 #include "rack_runtime.h"
@@ -101,75 +103,30 @@ Status EngineApp::mediaInsideProject() {
 }
 
 fs::path EngineApp::recoveryRoot() const {
-    return file_.path.empty() ? options_.scratchDir : fs::path();
+    return file_.path.empty() ? scratchSession_->folder() : fs::path();
 }
 
 fs::path EngineApp::projectDir() const {
-    return file_.path.empty() ? options_.scratchDir : file_.path.parent_path();
+    return file_.path.empty() ? scratchSession_->folder() : file_.path.parent_path();
 }
-
-namespace {
-bool within(const fs::path& inner, const fs::path& outer) {
-    std::error_code ec;
-    const fs::path a = fs::weakly_canonical(inner, ec), b = fs::weakly_canonical(outer, ec);
-    const auto rel = a.lexically_relative(b);
-    return !rel.empty() && *rel.begin() != "..";
-}
-}  // namespace
 
 void EngineApp::clearScratch() {
-    const fs::path& scratch = options_.scratchDir;
-    // Only an unsaved project's: once saved, its recordings moved beside the
-    // file (or, if that failed, are still here and must stay).
-    if (!file_.path.empty() || scratch.empty() || scratch == scratch.root_path()) return;
-    if (within(options_.workdir, scratch)) return;
-    if (scratchLock_) {
-        scratchLock_->releaseAndRemove();
-        scratchLock_.reset();
-    }
-    std::error_code ec;
-    fs::remove_all(scratch, ec);
-}
-
-// --- unsaved projects left behind (ADR-0078) --------------------------------------------------
-
-void EngineApp::holdScratch() {
-    const fs::path& scratch = options_.scratchDir;
-    if (scratch.empty() || scratchLock_) return;
-    // Another run may hold the lock for a moment while it looks at this
-    // folder (recoverableSessions()): try again briefly.
-    for (int attempt = 0; attempt < 40 && !scratchLock_; ++attempt) {
-        if (attempt) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        std::error_code ec;
-        fs::create_directories(scratch, ec);
-        if (auto lock = detail::SessionLock::tryAcquire(scratch))
-            scratchLock_ = std::make_unique<detail::SessionLock>(std::move(*lock));
-    }
-}
-
-void EngineApp::releaseScratch() {
-    const fs::path& scratch = options_.scratchDir;
-    if (scratch.empty()) return;
-    std::error_code ec;
-    for (const fs::path& f : autosavesIn(scratch)) fs::remove(f, ec);
-    if (scratchLock_) {
-        scratchLock_->releaseAndRemove();
-        scratchLock_.reset();
-    }
-    fs::remove(scratch, ec);  // only when empty: media whose move failed stay
+    // Once saved, the recordings moved beside the file or, if that failed, are still here and must
+    // stay.
+    if (file_.path.empty()) scratchSession_->discard();
 }
 
 std::vector<RecoverableSession> EngineApp::recoverableSessions(
     std::vector<RecordingWarning>* warnings) const {
-    return leftSessions(options_.scratchDir, warnings);
+    return leftSessions(scratchSession_->folder(), warnings);
 }
 
 std::int64_t EngineApp::recoverableSessionCount() const {
-    return leftSessionCount(options_.scratchDir);
+    return leftSessionCount(scratchSession_->folder());
 }
 
 Status EngineApp::deleteSession(const std::string& session) {
-    return deleteLeftSession(options_.scratchDir, session);
+    return deleteLeftSession(scratchSession_->folder(), session);
 }
 
 Result<std::vector<EngineApp::ProjectFile::Keep>> EngineApp::keepForFirstSave(
@@ -355,7 +312,7 @@ Result<SessionRecovery> EngineApp::recoverAutosave(const std::string& name) {
 }
 
 Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
-    auto folder = leftSessionFolder(options_.scratchDir, session);
+    auto folder = leftSessionFolder(scratchSession_->folder(), session);
     if (!folder) return std::move(folder).error();
     auto lock = detail::SessionLock::tryAcquire(*folder);
     if (!lock)
@@ -404,15 +361,13 @@ Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
     // would delete the only source of what this cannot restore.
     auto kept = keepForFirstSave(*folder, found.keep, "/session");
     if (!kept) return std::move(kept).error();
-    auto held = std::make_unique<detail::SessionLock>(std::move(*lock));
     std::vector<schema::Warning> replaced;
     Status replacing = (replaceProject(
         std::move(*store), {},
         [&]() -> Status {
             // The left-behind folder becomes this run's: its media resolve
             // there, autosaves continue its numbering.
-            options_.scratchDir = *folder;
-            scratchLock_ = std::move(held);
+            scratchSession_->adopt(*folder, std::move(*lock));
             return okStatus();
         },
         &replaced));
@@ -452,7 +407,7 @@ Result<EngineApp::ProjectPlugins> EngineApp::recoverPlugins(
     ProjectPlugins out;
     if (!session.empty()) {
         // What recoverSession reads: the folder's autosaves, newest first, the first that opens.
-        auto found = leftSessionFolder(options_.scratchDir, session);
+        auto found = leftSessionFolder(scratchSession_->folder(), session);
         if (!found) return std::move(found).error();
         folder = *found;
         if (!sessionContent(folder))
@@ -495,237 +450,21 @@ Result<EngineApp::ProjectPlugins> EngineApp::recoverPlugins(
     return out;
 }
 
-// First save: stage and verify copies while the scratch originals remain.
-// Failed relocation/publication removes only files this operation created.
 void EngineApp::addScratchReader(ScratchReader reader) {
-    std::lock_guard guard(scratchReadersMutex_);
-    scratchReaders_.push_back(std::move(reader));
+    scratchSession_->addReader(std::move(reader));
 }
 
-Status EngineApp::moveScratchMedia(const fs::path& dest, const std::function<Status()>& publish,
+Status EngineApp::moveScratchMedia(const fs::path& to, const std::function<Status()>& publish,
                                    std::vector<schema::Warning>* warnings) {
-    std::lock_guard lock(recordingFinalizeMutex_);
-    const fs::path from = options_.scratchDir / head().project->mediaDir;
-    std::error_code ec;
-    if (!fs::exists(from, ec))
-        return ec ? Status{Error("project.media_move", ec.message(), {},
-                                 "save to a writable project directory with sufficient space and "
-                                 "keep all scratch media readable during the save")}
-                  : publish();
-    if (fs::equivalent(from, dest, ec)) return publish();
-    ec.clear();
-    // What an earlier project's first save could not remove is not this project's, unless a
-    // version of this project names it (media imported in place, say): that is copied.
-    std::set<std::string> referenced;
+    std::set<std::string> named;
     versions().forEachVersion([&](const model::Version& v) {
         for (const auto& e : v.session->media) {
-            const fs::path named = e.value->path;
-            referenced.insert(named.is_absolute() ? named.lexically_normal().generic_string()
-                                                  : named.generic_string());
+            const fs::path path = e.value->path;
+            named.insert((path.is_absolute() ? path.lexically_normal() : path).generic_string());
         }
     });
-    auto leftover = [&](const fs::path& file) {
-        if (referenced.count(file.lexically_relative(from).generic_string()) ||
-            referenced.count(file.lexically_normal().generic_string()))
-            return false;
-        std::error_code error;
-        const auto size = fs::file_size(file, error);
-        const auto time = fs::last_write_time(file, error);
-        return !error && std::any_of(scratchLeftovers_.begin(), scratchLeftovers_.end(),
-                                     [&](const ScratchLeftover& old) {
-                                         return old.file == file && old.size == size &&
-                                                old.time == time;
-                                     });
-    };
-    std::vector<fs::path> files;
-    for (auto it = fs::recursive_directory_iterator(from, ec); !ec && it != fs::end(it);
-         it.increment(ec)) {
-        const auto status = it->symlink_status(ec);
-        if (ec) break;
-        if (fs::is_symlink(status))
-            return Error("project.media_move", "scratch media contains a symlink",
-                         it->path().string(),
-                         "replace the scratch-media symlink with its actual media file, or save "
-                         "into another project directory");
-        if (fs::is_regular_file(status) && !leftover(it->path()))
-            files.push_back(it->path().lexically_relative(from));
-    }
-    if (ec)
-        return Error("project.media_move", ec.message(), from.string(),
-                     "save to a writable project directory with sufficient space and keep all "
-                     "scratch media readable during the save");
-    std::sort(files.begin(), files.end());
-    for (const auto& rel : files) {
-        const auto status = fs::symlink_status(dest / rel, ec);
-        if (ec && ec != std::errc::no_such_file_or_directory)
-            return Error("project.media_move", ec.message(), {},
-                         "save to a writable project directory with sufficient space and keep all "
-                         "scratch media readable during the save");
-        if (fs::exists(status))
-            return Error("project.media_exists", (dest / rel).string() + " already exists", {},
-                         "save into another folder; scratch media is unchanged");
-        ec.clear();
-    }
-    fs::create_directories(dest, ec);
-    if (ec)
-        return Error("project.media_move", ec.message(), dest.string(),
-                     "save to a writable project directory with sufficient space and keep all "
-                     "scratch media readable during the save");
-    static std::atomic<std::uint64_t> nextStage{0};
-    fs::path stage;
-    for (;;) {
-        stage = dest / (".save-stage-" + std::to_string(clockMs()) + "-" +
-                        std::to_string(nextStage.fetch_add(1)));
-        if (fs::create_directory(stage, ec)) break;
-        if (ec)
-            return Error("project.media_move", ec.message(), stage.string(),
-                         "save to a writable project directory with sufficient space and keep all "
-                         "scratch media readable during the save");
-    }
-    std::vector<fs::path> placed;
-    bool published = false;
-    struct Cleanup {
-        fs::path stage;
-        std::vector<fs::path>& placed;
-        bool& published;
-        ~Cleanup() {
-            std::error_code ignored;
-            if (!published)
-                for (const auto& path : placed) fs::remove(path, ignored);
-            fs::remove_all(stage, ignored);
-        }
-    } cleanup{stage, placed, published};
-    for (const auto& rel : files) {
-        const auto staged = stage / rel;
-        fs::create_directories(staged.parent_path(), ec);
-        if (!ec) fs::copy_file(from / rel, staged, fs::copy_options::none, ec);
-#if defined(_WIN32)
-        if (!ec) fs::permissions(staged, fs::perms::owner_write, fs::perm_options::add, ec);
-#endif
-        if (ec)
-            return Error("project.media_move", ec.message(), (from / rel).string(),
-                         "save to a writable project directory with sufficient space and keep all "
-                         "scratch media readable during the save");
-        auto original = sha256File(from / rel), copied = sha256File(staged);
-        if (!original || !copied || *original != *copied)
-            return Error("project.media_move", "staged media verification failed", rel.string(),
-                         "keep source media unchanged during the save and save into a directory "
-                         "with reliable writable storage");
-        SUPPLE_TRY(syncFile(staged));
-    }
-    for (const auto& rel : files) {
-        const auto target = dest / rel;
-        fs::create_directories(target.parent_path(), ec);
-        const auto moved = moveFileNew(stage / rel, target);
-        if (!moved)
-            return Error("project.media_move", moved.error().message, target.string(),
-                         "save to a writable project directory with sufficient space and keep all "
-                         "scratch media readable during the save");
-        placed.push_back(target);
-        SUPPLE_TRY(syncParentDirectories(target));
-    }
-    auto saved = publish();
-    if (!saved) {
-        // Publication may already have replaced the file. Keep its audio
-        // as well as the originals; rollback must never strand that project.
-        if (saved.error().code == "project.sync") published = true;
-        return saved;
-    }
-    published = true;
-    // The hash workers that read these files let go of them now (a file that is open cannot be
-    // removed on Windows) and read the copies instead, once this function is done.
-    struct Readers {
-        std::vector<std::pair<std::shared_ptr<detail::HashRead>, fs::path>> held;
-        PlanMedia* preparation = nullptr;
-        std::vector<std::function<void()>> outside;  // what the outside readers gave back
-        ~Readers() {
-            for (auto& resume : outside)
-                if (resume) resume();
-            if (preparation) preparation->resume();
-            for (auto& [reader, now] : held) {
-                std::lock_guard guard(reader->mutex);
-                reader->path = now;
-                reader->held = false;
-                ++reader->generation;
-                reader->wake.notify_all();
-            }
-        }
-    } readers;
-    // So does the worker that decodes the media for the plan: it stops reading the old files and
-    // is asked again, for the new place, when the save has changed the head.
-    planMedia_->pause();
-    readers.preparation = planMedia_.get();
-    audition_.releaseFile();
-    // And the readers outside the engine (the GUI's waveform worker), each of which returns when it
-    // has let go of the files under the folder.
-    {
-        std::lock_guard guard(scratchReadersMutex_);
-        for (const auto& reader : scratchReaders_) readers.outside.push_back(reader(from));
-    }
-    for (const auto& weak : hashReads_)
-        if (auto reader = weak.lock()) {
-            std::lock_guard guard(reader->mutex);
-            if (!within(reader->path, from)) continue;
-            reader->in.close();
-            reader->held = true;
-            readers.held.emplace_back(reader, dest / reader->path.lexically_relative(from));
-        }
-    // What stays is said, not ignored: the project already points at the copies.
-    std::vector<ScratchLeftover> fresh;
-    std::vector<fs::path> emptyDirs;
-    for (const auto& rel : files) {
-        ec.clear();
-        fs::remove(from / rel, ec);
-        if (ec && ec != std::errc::no_such_file_or_directory) {
-            std::error_code stat;
-            fresh.push_back({from / rel, fs::file_size(from / rel, stat),
-                             fs::last_write_time(from / rel, stat)});
-            if (warnings)
-                warnings->push_back(
-                    {"project.media_leftover",
-                     "the recording was copied to " + (dest / rel).string() +
-                         ", which the project uses, but its scratch copy could not be removed: " +
-                         ec.message() + "; delete it by hand",
-                     (from / rel).string()});
-        }
-        for (auto parent = (from / rel).parent_path(); parent != from && within(parent, from);
-             parent = parent.parent_path())
-            emptyDirs.push_back(parent);
-    }
-    // Files an earlier first save could not remove: tried again, silently (they were reported).
-    for (auto old = scratchLeftovers_.begin(); old != scratchLeftovers_.end();) {
-        ec.clear();
-        fs::remove(old->file, ec);
-        if (!ec || ec == std::errc::no_such_file_or_directory) {
-            for (auto parent = old->file.parent_path(); parent != from && within(parent, from);
-                 parent = parent.parent_path())
-                emptyDirs.push_back(parent);
-            old = scratchLeftovers_.erase(old);
-        } else {
-            ++old;
-        }
-    }
-    scratchLeftovers_.insert(scratchLeftovers_.end(), fresh.begin(), fresh.end());
-    std::sort(emptyDirs.begin(), emptyDirs.end(),
-              [](const auto& a, const auto& b) { return a.native().size() > b.native().size(); });
-    emptyDirs.erase(std::unique(emptyDirs.begin(), emptyDirs.end()), emptyDirs.end());
-    auto holdsLeftover = [&](const fs::path& dir) {
-        return std::any_of(scratchLeftovers_.begin(), scratchLeftovers_.end(),
-                           [&](const ScratchLeftover& old) { return within(old.file, dir); });
-    };
-    for (const auto& dir : emptyDirs) {
-        ec.clear();
-        fs::remove(dir, ec);
-        if (ec && ec != std::errc::no_such_file_or_directory && !holdsLeftover(dir) && warnings)
-            warnings->push_back({"project.media_leftover",
-                                 "the scratch folder could not be removed: " + ec.message(),
-                                 dir.string()});
-    }
-    ec.clear();
-    fs::remove(from, ec);
-    ec.clear();
-    fs::remove(options_.scratchDir, ec);  // only when empty
-    return {};
+    std::lock_guard sidecars(hashes_->sidecars());
+    return scratchSession_->moveMedia(head().project->mediaDir, to, named, publish, warnings);
 }
 
 namespace {

@@ -6,6 +6,7 @@
 #include <ctime>
 #include <numbers>
 #include <string_view>
+#include "app/scratch_session.h"
 #include "module_library.h"
 #include "rack_runtime.h"
 #include "recording_files.h"
@@ -96,7 +97,7 @@ void EngineApp::setupFixture(cmd::Dispatcher& d, std::string_view fixture) {
     // never committed (ADR-0078).
     if (fixture == "session_left_behind") {
         const fs::path unsaved = options_.workdir / "unsaved";
-        options_.scratchDir = unsaved / "20261114-090000-4242";
+        scratchSession_->adopt(unsaved / "20261114-090000-4242");
         model::Project sketch;
         sketch.name = "Sketch";
         auto st = newProject(std::move(sketch));
@@ -104,8 +105,7 @@ void EngineApp::setupFixture(cmd::Dispatcher& d, std::string_view fixture) {
         run("track.add", R"({"name": "Vocal"})");
         autosave();
         setupFixture(d, "recording_take_file");
-        scratchLock_.reset();  // the run ends without discarding its folder
-        options_.scratchDir = unsaved / "20261114-100000-1";
+        scratchSession_->adopt(unsaved / "20261114-100000-1");  // leaves the first one behind
         st = newProject(model::Project{});
         assert(st && "fixture project failed");
         (void)st;

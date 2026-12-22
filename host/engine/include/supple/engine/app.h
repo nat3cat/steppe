@@ -56,11 +56,10 @@
 namespace supple::engine {
 struct RackClip;
 class PlanMedia;
+class RecordingHashes;
+class ScratchSession;
 
-namespace detail {
-class SessionLock;
-struct HashRead;
-}  // namespace detail
+namespace detail {}  // namespace detail
 
 // A failed FX as fx.failed reported it, kept current while it stays failed.
 struct FxFailure {
@@ -146,22 +145,7 @@ class EngineApp : public cmd::Host,
     // discarded (quit, new, open). Does nothing once the project is saved,
     // and never touches a folder holding the work directory.
     void clearScratch();
-    // Readers outside the engine that open scratch media by path on their own
-    // thread (the GUI's waveform worker). A first save calls each, on the
-    // thread that saves, with the scratch media folder it is about to empty,
-    // after the project points at the copies and before it removes the files:
-    // the reader lets go of every file under that folder (a file that is open
-    // cannot be removed on Windows) and returns what the save calls when it is
-    // done with them.
-    // - Register every reader before the first save. A save holds the list's
-    //   mutex while it calls them, so registering from inside a reader (or
-    //   during a save) deadlocks; there is no removal.
-    // - The save calls the reader, and later what it returned, on the model
-    //   thread. In the GUI that is the main loop's thread, which also destroys
-    //   the reader's owner: a reader that checks whether its owner is still
-    //   there before using it relies on that, and would race if saves ran on
-    //   another thread.
-    using ScratchReader = std::function<std::function<void()>(const std::filesystem::path& folder)>;
+    // Kept for the app's life, so register every reader before the first save.
     void addScratchReader(ScratchReader reader);
     // Unsaved projects earlier runs left behind (ADR-0078), oldest first:
     // folders beside the scratch folder whose lock no running app holds and
@@ -707,8 +691,6 @@ class EngineApp : public cmd::Host,
   private:
     std::shared_ptr<const RackClip> rackClipboard_;
     model::Monitor defaultMonitor_ = model::Monitor::On;
-    void finalizeRecordingHash(model::Id source, model::MediaSource expected, RecordedTake take,
-                               std::string hash, std::string branch, std::uint64_t generation);
     explicit EngineApp(AppOptions options);
     Result<host::Instance*> scratch(const model::FxInstance& fx);
     Result<host::Instance*> scratch(const host::PluginInfo& info, std::string key);
@@ -796,22 +778,6 @@ class EngineApp : public cmd::Host,
         std::shared_ptr<std::atomic<bool>> finished;
     };
     std::vector<JobThread> jobs_;
-    std::mutex recordingFinalizeMutex_;  // sidecar publication vs scratch relocation, never RT
-    // The readers of the hash workers of recordings (a worker has its file open while it reads).
-    // Model thread only. A first save closes those of the scratch files it removes, and has them
-    // go on at the files' new place: Windows cannot remove an open file.
-    std::vector<std::weak_ptr<detail::HashRead>> hashReads_;
-    std::mutex scratchReadersMutex_;
-    std::vector<ScratchReader> scratchReaders_;
-    // Scratch files a first save of this run could not remove (project.media_leftover), as they
-    // were (size and time). A later first save in the same scratch folder, of another project,
-    // leaves them out and tries to remove them again; one rewritten since is not one of them.
-    struct ScratchLeftover {
-        std::filesystem::path file;
-        std::uintmax_t size = 0;
-        std::filesystem::file_time_type time;
-    };
-    std::vector<ScratchLeftover> scratchLeftovers_;  // model thread only
     std::map<std::string, std::unique_ptr<host::Instance>> scratch_;
     LoadOverrides overrides_;
     std::uint64_t overridesVersion_ = 0;
@@ -830,8 +796,7 @@ class EngineApp : public cmd::Host,
     void warnSuspects(const std::vector<ProjectPlugin>& plugins,
                       std::vector<schema::Warning>* warnings);
     void harvestRan();
-    Status moveScratchMedia(const std::filesystem::path& dest,
-                            const std::function<Status()>& publish,
+    Status moveScratchMedia(const std::filesystem::path& to, const std::function<Status()>& publish,
                             std::vector<schema::Warning>* warnings);
     std::unique_ptr<PlanMedia> planMedia_;
     AuditionPlayer audition_{env_};
@@ -957,11 +922,8 @@ class EngineApp : public cmd::Host,
                                       const std::vector<std::filesystem::path>& files,
                                       const std::string& path,
                                       std::vector<RecordingWarning>& warnings);
-    // The OS lock on the scratch folder while an unsaved project uses it
-    // (ADR-0078).
-    std::unique_ptr<detail::SessionLock> scratchLock_;
-    void holdScratch();     // creates the scratch folder and takes its lock
-    void releaseScratch();  // after the first save: autosaves, lock, empty folder go
+    std::unique_ptr<ScratchSession> scratchSession_;
+    std::unique_ptr<RecordingHashes> hashes_;
 };
 
 // Registers the engine's command catalogue (session-model §7): project.*,

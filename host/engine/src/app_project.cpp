@@ -12,6 +12,7 @@
 #include <string_view>
 #include "app/autosaves.h"
 #include "app/midi_learn.h"
+#include "app/scratch_session.h"
 #include "app_internal.h"
 #include "media_files.h"
 #include "midi_turns.h"
@@ -116,7 +117,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     autosaveMs_ = serviceClockMs();
     autosaveHeads_ = file_.heads;
     const Status prepared = prepare ? prepare() : Status{};
-    if (file_.path.empty()) holdScratch();  // an unsaved project's folder is this run's
+    if (file_.path.empty()) scratchSession_->hold();  // an unsaved project's folder is this run's
     const Status playing = host_.resume();
     if (first)
         headChanged();  // no one follows the events yet
@@ -201,8 +202,8 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     captureFxStates(running, warnings);
     SUPPLE_TRY(model::checkInvariants(head()));
     SUPPLE_TRY(checkpointRecordingJournals());
-    const bool relocated = !file_.path.empty() || !options_.scratchDir.empty();
-    const bool fromScratch = file_.path.empty() && !options_.scratchDir.empty();
+    const bool relocated = !file_.path.empty() || !scratchSession_->folder().empty();
+    const bool fromScratch = file_.path.empty() && !scratchSession_->folder().empty();
     if (fromScratch && engine() && engine()->recording())
         return Error("project.recording", "a recording is running", {},
                      "stop it before the project's first save (its files move then)");
@@ -319,7 +320,8 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     }
     file_.journals = std::move(retire);
     dropSavedRecordingJournals();
-    if (fromScratch) releaseScratch();  // its media moved; its autosaves are older than the file
+    if (fromScratch)
+        scratchSession_->release();  // its media moved; its autosaves are older than the file
     if (fromScratch && engine()) headChanged();  // plays the media from where they are now
     autosaveMarked_ = true;                      // the file itself is the newest copy
     autosaveMs_ = serviceClockMs();
@@ -675,7 +677,7 @@ Status EngineApp::openTemplate(const fs::path& where, std::vector<schema::Warnin
     if (!s) return std::move(s).error();
     if (!folder) return replaceProject(std::move(*s), {});  // an older template: absolute paths
     const fs::path from = path / s->project->mediaDir;
-    if (options_.scratchDir.empty()) {
+    if (scratchSession_->folder().empty()) {
         // No folder for an unsaved project (a headless engine): the copies go
         // to <workdir>/media, named absolutely.
         const fs::path to = options_.workdir / "media";

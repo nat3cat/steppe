@@ -801,7 +801,7 @@ TEST_CASE("an unsaved project a run left behind is listed, recovered and deleted
     CHECK(app->projectPath().empty());  // still unsaved
     CHECK(app->head().project->name == "Sketch");
     CHECK(app->head().items.size() == 1);
-    CHECK(app->options().scratchDir == u.folder(left));
+    CHECK(app->mediaDir().parent_path() == u.folder(left));
     CHECK_FALSE(fs::exists(u.folder("20261114-100000-1")));  // this run's own, unused
     REQUIRE(app->history().undo());  // the recordings came back as their own step
     CHECK(app->head().items.size() == 0);

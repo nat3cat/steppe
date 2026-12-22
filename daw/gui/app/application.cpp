@@ -259,7 +259,7 @@ Application::Application(Options given, MainWindow window,
           }) {
     (void)notices.settings(Favourites::load(favouritesFile));  // each browser reads them again
     app->attachCommands(dispatcher);
-    app->addScratchReader([this, alive = peaksAlive.flag](const fs::path& folder) {
+    app->addScratchReader([this, alive = peaksAlive.flag](const fs::path& folder, const fs::path&) {
         return alive->load() ? peaks.holdUnder(folder) : std::function<void()>{};
     });
     peaks.onReady = [this](const std::string&) {

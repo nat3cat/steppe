@@ -9,12 +9,13 @@
 #include "app/left_sessions.h"
 #include "app/midi_learn.h"
 #include "app/plan_media.h"
+#include "app/recording_hashes.h"
+#include "app/scratch_session.h"
 #include "app_internal.h"
 #include "app_library.h"
 #include "module_library.h"
 #include "rack_runtime.h"
 #include "scene_launch.h"
-#include "session_lock.h"
 #include "supple/base/files.h"
 #include "supple/commands/script_library.h"
 #include "supple/model/freeze.h"
@@ -36,6 +37,27 @@ EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
     // way, and the registry's examples exercise exactly that.
     scripts_ = std::make_unique<lua::Runtime>();
     planMedia_ = std::make_unique<PlanMedia>(env_, media_);
+    scratchSession_ = std::make_unique<ScratchSession>(options_.scratchDir, options_.workdir);
+    hashes_ = std::make_unique<RecordingHashes>(
+        env_, history_,
+        RecordingHashes::App{[this](auto work) { startJob(std::move(work)); },
+                             [this](std::string name, auto work) {
+                                 commands_->post(std::move(name), std::move(work));
+                             },
+                             [this] { return projectGeneration(); },
+                             [this](const model::Session& session) {
+                                 const fs::path folder =
+                                     projectDir().empty() ? options_.workdir : projectDir();
+                                 return folder / session.project->mediaDir;
+                             }});
+    // What reads an unsaved project's media lets go of it when a first save moves it.
+    scratchSession_->addReader(
+        [this](const fs::path& from, const fs::path& to) { return hashes_->letGo(from, to); });
+    scratchSession_->addReader([this](const fs::path&, const fs::path&) {
+        planMedia_->pause();
+        audition_.releaseFile();
+        return [this] { planMedia_->resume(); };
+    });
     learn_ = std::make_unique<MidiLearn>(*this);
 }
 
@@ -74,7 +96,7 @@ Result<std::unique_ptr<EngineApp>> EngineApp::create(AppOptions options, model::
     app->modules_ = detail::loadModuleLibrary(detail::builtinModuleCatalog(), app->moduleDir());
     app->pool_->racks().setCatalog(app->modules_);
     SUPPLE_TRY(app->newProject(std::move(project)));
-    pruneEmptySessions(app->options_.scratchDir);
+    pruneEmptySessions(app->scratchSession_->folder());
     return app;
 }
 

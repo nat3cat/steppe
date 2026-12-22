@@ -14,6 +14,7 @@
 #include <string_view>
 #include <tuple>
 #include "app/recording_check.h"
+#include "app/recording_hashes.h"
 #include "app_internal.h"
 #include "music_midi.h"
 #include "rack_runtime.h"
@@ -834,71 +835,7 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
             file_.journals.push_back(r.file);
         else if (!r.isMidi && !r.journal.empty())
             file_.journals.push_back(r.journal);
-    for (auto& [source, pendingTake] : pendingHashes) {
-        // The worker opens the file and reads it; a first save closes the stream while it
-        // moves the file, and the worker goes on from the new place (detail::HashRead).
-        auto reader = std::make_shared<detail::HashRead>(pendingTake.file);
-        std::erase_if(hashReads_, [](const auto& weak) { return weak.expired(); });
-        hashReads_.push_back(reader);
-        const model::MediaSource expected = *head().media.find(source);
-        pendingTake.sampleRate = expected.sampleRate;
-        const auto generation = projectGeneration();
-        const auto branch = versions().branch();
-        auto* dispatcher = commands_;
-        const std::size_t chunk = options_.hashChunkBytes ? options_.hashChunkBytes : 65536;
-        startJob([this, dispatcher, source, expected, take = std::move(pendingTake), reader,
-                  generation, branch, chunk,
-                  chunkHook = options_.hashChunkHook](supple::StopToken stop) mutable {
-            Result<std::string> result =
-                Error("file.open", "cannot open recording for hashing", take.file.string(),
-                      "restore a readable file and reimport it to retry hashing");
-            Sha256 digest;
-            std::vector<std::uint8_t> buffer(chunk);
-            std::uint64_t seen = 0, chunks = 0;
-            for (;;) {
-                if (chunks++ > 0 && chunkHook) chunkHook();
-                std::unique_lock lock(reader->mutex);
-                reader->wake.wait(lock, [&] { return !reader->held; });
-                if (stop.stop_requested()) {
-                    reader->in.close();
-                    return;
-                }
-                if (seen != reader->generation) {  // first time, or the file moved
-                    seen = reader->generation;
-                    digest = Sha256();
-                    reader->in.close();
-                    reader->in.clear();
-                    reader->in.open(reader->path, std::ios::binary);
-                    if (!reader->in) break;  // result stays the open error
-                }
-                reader->in.read(reinterpret_cast<char*>(buffer.data()), buffer.size());
-                digest.update(
-                    std::span(buffer.data(), static_cast<std::size_t>(reader->in.gcount())));
-                if (reader->in.eof()) {
-                    result = "sha256:" + sha256Hex(digest.finish());
-                    reader->in.close();
-                    break;
-                }
-                if (!reader->in) {
-                    result =
-                        Error("file.read", "cannot read recording for hashing", take.file.string(),
-                              "restore a readable file and reimport it to retry hashing");
-                    reader->in.close();
-                    break;
-                }
-            }
-            if (stop.stop_requested()) return;
-            dispatcher->post("record.hash",
-                             [this, source, expected, take = std::move(take),
-                              result = std::move(result), generation, branch]() mutable -> Status {
-                                 if (projectGeneration() != generation) return {};
-                                 if (!result) return std::move(result).error();
-                                 finalizeRecordingHash(source, expected, std::move(take),
-                                                       std::move(*result), branch, generation);
-                                 return {};
-                             });
-        });
-    }
+    for (auto& [source, take] : pendingHashes) hashes_->start(source, std::move(take));
     return out;
 }
 
@@ -1097,66 +1034,6 @@ Result<std::vector<RecordedInfo>> EngineApp::placeTakes(
         }
     }
     return out;
-}
-
-// On the model thread: resolve the current location before the worker
-// finalizes the sidecar. A save can relocate scratch files while hashing.
-void EngineApp::finalizeRecordingHash(Id source, model::MediaSource expected, RecordedTake take,
-                                      std::string hash, std::string branch,
-                                      std::uint64_t generation) {
-    const auto current = versions().head(branch);
-    if (!current || !current->media.find(source)) return;
-    const fs::path base = projectDir().empty() ? options_.workdir : projectDir();
-    const fs::path path = fs::path(expected.path).is_absolute()
-                              ? fs::path(expected.path)
-                              : base / current->project->mediaDir / expected.path;
-    auto* dispatcher = commands_;
-    startJob([this, dispatcher, source, expected, take = std::move(take), hash = std::move(hash),
-              branch = std::move(branch), generation, path](supple::StopToken stop) mutable {
-        if (stop.stop_requested()) return;
-        detail::RecordingInfo side{take.track,    take.startSample, take.sampleRate,
-                                   take.segments, take.loop.start,  take.loop.end,
-                                   hash};
-        side.frames = take.frames;
-        side.punch = take.punch;
-        Status finalized;
-        {
-            std::lock_guard lock(recordingFinalizeMutex_);
-            std::error_code ec;
-            finalized =
-                fs::is_regular_file(path, ec)
-                    ? detail::writeSidecar(path, side)
-                    : Status{Error("file.open", "recording moved or disappeared", path.string(),
-                                   "restore the recording WAV at the reported path before "
-                                   "finalizing its hash or recovering it")};
-        }
-        if (stop.stop_requested()) return;
-        dispatcher->post(
-            "record.finalize",
-            [this, source, expected, take = std::move(take), hash = std::move(hash),
-             branch = std::move(branch), generation, path,
-             finalized = std::move(finalized)]() mutable -> Status {
-                if (projectGeneration() != generation) return {};
-                const auto latest = versions().head(branch);
-                if (!latest || !latest->media.find(source)) return {};
-                const fs::path folder = projectDir().empty() ? options_.workdir : projectDir();
-                const fs::path now = fs::path(expected.path).is_absolute()
-                                         ? fs::path(expected.path)
-                                         : folder / latest->project->mediaDir / expected.path;
-                if (now != path) {
-                    finalizeRecordingHash(source, expected, std::move(take), std::move(hash),
-                                          branch, generation);
-                    return {};
-                }
-                SUPPLE_TRY(finalized);
-                if (history_.store().updateMediaHash(source, expected, hash, branch)) {
-                    auto event = json::Value::object(
-                        {{"version", versions().headVersion(branch)}, {"branch", branch}});
-                    emit("session.changed", std::move(event));
-                }
-                return {};
-            });
-    });
 }
 
 }  // namespace supple::engine

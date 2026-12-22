@@ -26,7 +26,9 @@ supple_add_library(engine
     src/app/plan_media.cpp
     src/app/record_targets.cpp
     src/app/recording_check.cpp
+    src/app/recording_hashes.cpp
     src/app/render_registry.cpp
+    src/app/scratch_session.cpp
     src/app/sync_follower.cpp
     src/app/transport_control.cpp
     src/app_autosave.cpp
@@ -431,6 +433,7 @@ set(_engine_test_sources
   tests/test_render_performance.cpp
   tests/test_render_registry.cpp
   tests/test_scene_section.cpp
+  tests/test_scratch_session.cpp
   tests/test_scripts.cpp
   tests/test_signal_safety.cpp
   tests/test_strips.cpp

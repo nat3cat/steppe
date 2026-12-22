@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <string_view>
 #include "supple/engine/app_options.h"
@@ -18,4 +19,12 @@ struct AppEnv {
     std::function<void()> wake;
     std::function<void(std::string_view topic, json::Value payload)> emit;
 };
+
+// Something outside the engine that opens the media of an unsaved project by path on a thread of
+// its own (the GUI's waveform worker). A first save calls it, on the model thread, after the
+// project points at the copies under `to` and before the files under `from` are removed: it lets go
+// of every file there (Windows cannot remove an open file) and returns what the save calls when it
+// is done with them. The save holds the list of readers meanwhile, so a reader must not add one.
+using ScratchReader = std::function<std::function<void()>(const std::filesystem::path& from,
+                                                          const std::filesystem::path& to)>;
 }  // namespace supple::engine

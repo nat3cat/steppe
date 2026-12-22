@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <string_view>
 #include "app/autosaves.h"
+#include "app/scratch_session.h"
 #include "app_internal.h"
 #include "rack_runtime.h"
 #include "recording_files.h"
@@ -20,7 +21,7 @@ namespace fs = std::filesystem;
 using model::Id;
 
 fs::path EngineApp::autosaveDir() const {
-    if (file_.path.empty()) return options_.scratchDir;  // an unsaved project's (ADR-0078)
+    if (file_.path.empty()) return scratchSession_->folder();  // an unsaved project's (ADR-0078)
     return file_.path.parent_path() / (file_.path.filename().string() + "-data");
 }
 
@@ -121,14 +122,14 @@ void EngineApp::autosave() {
 }
 
 Status EngineApp::writeAutosave() {
-    if (file_.path.empty()) holdScratch();
+    if (file_.path.empty()) scratchSession_->hold();
     const fs::path dir = autosaveDir();
     std::vector<fs::path> kept = autosavesIn(dir);
     // Numbered above every autosave here and every one the project file holds, even when those
     // are gone: a number says which is newer.
-    const std::uint64_t last = std::max(
-        kept.empty() ? 0 : autosaveIndex(kept.front().filename().string()).value_or(0),
-        file_.path.empty() ? 0 : file_.through.value_or(0));
+    const std::uint64_t last =
+        std::max(kept.empty() ? 0 : autosaveIndex(kept.front().filename().string()).value_or(0),
+                 file_.path.empty() ? 0 : file_.through.value_or(0));
     if (last >= model::kAutosaveNumberMax)
         return Error("autosave.index", "autosave numbering is exhausted", dir.string(),
                      "move the highest numbered autosave to a backup name, or save the project "

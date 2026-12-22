@@ -1381,7 +1381,7 @@ TEST_CASE("a first save asks the readers outside the engine to let go of the scr
     if (!hold.usable()) return;
     fs::path asked;
     bool copiedFirst = false, resumed = false, goneAtResume = false;
-    app->addScratchReader([&](const fs::path& folder) -> std::function<void()> {
+    app->addScratchReader([&](const fs::path& folder, const fs::path&) -> std::function<void()> {
         asked = folder;
         copiedFirst = fs::exists(moved) && fs::exists(scratchFile);
         hold.release();
