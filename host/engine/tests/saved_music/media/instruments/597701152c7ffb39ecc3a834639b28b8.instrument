@@ -1,0 +1,7 @@
+{
+  "schema": "supple.instrument/1.0",
+  "language": "lua/1",
+  "instrument": "Comb",
+  "source": "local processor = component \"struct Delay : Processor {\\n    double process(double signal, double seconds, double feedback) {\\n        return delay(signal, seconds, 0.04, feedback);\\n    }\\n};\\n\"\nlocal dialFeedback = knob(\"Feedback\", 0.6, 0, 0.9)\nlocal signal = saw(pitch) * decay(0.04)\nlocal signal2 = signal + processor(signal, 1 / pitch, dialFeedback)\nlocal voice = instrument(\"Comb\", ((signal2 * adsr(0.002, 0.05, 0.7, 0.05)) * velocity) * 0.3)\n",
+  "seed": 1
+}

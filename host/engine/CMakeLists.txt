@@ -68,7 +68,7 @@ set(_engine_test_sources
   tests/test_automation_write.cpp tests/test_recording_commit.cpp
   tests/test_music_rack.cpp tests/test_project_media_collect.cpp tests/test_music_module.cpp
   tests/test_project_collect.cpp tests/test_rack_capture_signal.cpp
-  tests/test_commands.cpp tests/test_music_commands.cpp tests/test_music_part.cpp tests/test_music_part_history.cpp tests/test_music_controllers.cpp tests/test_music_edits.cpp tests/test_music_automation_history.cpp tests/test_music_history.cpp tests/test_music_instrument.cpp tests/test_music_rack_instrument.cpp tests/test_music_word_edit.cpp tests/test_music_stage_edit.cpp tests/test_music_voice_file.cpp tests/test_music_component.cpp tests/test_music_transfer.cpp tests/test_music_library.cpp tests/test_music_list.cpp tests/test_music_answers.cpp tests/test_music_results.cpp tests/test_paste_history.cpp tests/test_music_processing.cpp tests/test_music_revise.cpp tests/test_context_commands.cpp tests/test_clip_launcher.cpp
+  tests/test_commands.cpp tests/test_music_commands.cpp tests/test_music_part.cpp tests/test_music_part_history.cpp tests/test_music_controllers.cpp tests/test_music_edits.cpp tests/test_music_automation_history.cpp tests/test_music_history.cpp tests/test_music_instrument.cpp tests/test_music_rack_instrument.cpp tests/test_music_word_edit.cpp tests/test_music_stage_edit.cpp tests/test_music_voice_file.cpp tests/test_music_component.cpp tests/test_music_transfer.cpp tests/test_music_library.cpp tests/test_music_list.cpp tests/test_music_answers.cpp tests/test_music_results.cpp tests/test_paste_history.cpp tests/test_music_processing.cpp tests/test_music_revise.cpp tests/test_music_saved.cpp tests/test_context_commands.cpp tests/test_clip_launcher.cpp
   tests/test_clip_player.cpp tests/test_clip_player_live.cpp tests/test_clip_player_rack.cpp
   tests/test_clip_player_first_note.cpp tests/test_clip_player_fade_out.cpp
   tests/test_launch_unheard.cpp tests/test_launch_sequence.cpp
@@ -147,6 +147,7 @@ if(SUPPLE_BUILD_TESTS)
                              STOCK_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
                              SUPPLE_SCRIPT_EXAMPLES="${PROJECT_SOURCE_DIR}/plugins/suite/examples"
                              SUPPLE_RACK_RECIPES="${PROJECT_SOURCE_DIR}/docs/guides/rack-recipes.md"
+                             SAVED_MUSIC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/saved_music"
                              SUPPLE_EDITORS=$<BOOL:${SUPPLE_BUILD_GUI}>)
   # Only Linux builds locally: this catches a POSIX-only header or call, or the
   # JACK fixtures, outside a conditional in the portable list before native CI.

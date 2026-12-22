@@ -6,6 +6,7 @@
 #include <supple/test/result.h>
 #include <algorithm>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -173,12 +174,68 @@ TEST_CASE("music voice source: every family of signal survives") {
     )"));
 }
 
-TEST_CASE("music voice source: generation one can reopen installed voices") {
-    // Changing the emitted bytes changes a library id. Keep these identities
-    // readable when introducing a new generator for future installations.
+TEST_CASE("music voice source: a voice writes the same script as when it was installed") {
+    // A song names its players by the digest of their scripts, and collected
+    // or portable voices carry only their code. One changed byte in what a
+    // signal writes would leave every saved song that uses it without a player.
     Rig r;
     r.context.seed = 7;
-    auto voice = [&](const char* code) { return requireValue(music::instrument(r.program(code))); };
+    const auto p = r.program(R"lua(local tone = knob("Tone", 900, 100, 8000)
+local depth = knob("Depth", .3, 0, 1)
+local x = sine(pitch)
+instrument("Waves", saw(pitch) * .1 + triangle(2 * pitch) * .2 - square(pitch / 2) * .3)
+instrument("Math", (sin(x) - cos(x) / 3) * exp(-t) + abs(x) ^ 1.5 + tanh(-x))
+instrument("Bounds", min(x, .4) + max(x, velocity) + 1 / (1 + pressure), {voices = 5})
+instrument("Contours", attack(.002) * x + decay(.02) * x * adsr(.001, .01, .4, .03) * oneshot(.02))
+instrument("Filters", lowpass(saw(pitch), tone) + highpass(saw(pitch), 70) + bandpass(saw(pitch), 600)
+    + lowpass(saw(pitch), 1800 + 200 * x, 4) + highpass(saw(pitch), 300, .8) + bandpass(saw(pitch), 500, 12))
+instrument("Voice", formant(pitch, tone, 120) + .2 * formant(pitch, 2400, 300) * depth)
+instrument("Bars", harmonics(pitch, {1, .5, 0, .25, .125}) * velocity)
+instrument("Tape", wrap(travel(pitch / 440) * 3 + depth) * sine(pitch * (1 + .01 * drift(4))) + noise() * .02)
+instrument("Rung", resonate(noise() * decay(.01), pitch, .4, .2) + resonate(x * .1, pitch * 2.7, .2))
+instrument("Kit", sine(by_key({C2 = 55, D2 = 180, [42] = 4000}) * (1 + 3 * decay(.02))) * oneshot(by_key({C2 = .2, D2 = .1, [42] = .05})))
+instrument("Wide", pan(saw(pitch), depth * sine(3)) + stereo(lowpass(saw(pitch), 700), saw(pitch * 1.01)) * .5)
+instrument("Echoed", (x + delay(x, .03, {max = .05, feedback = .4}) + delay(x, .01)) * decay(.1))
+instrument("Long echo", (x + delay(x, .4 * depth, {max = 1, feedback = .4})) * decay(.1), {voices = 6})
+local fold = component [[
+struct Fold : Processor {
+    double held = .25;
+    double process(double in, double drive) {
+        const double y = tanh(in * (1 + drive)) - .3 * held;
+        held = lerp(held, y, .4);
+        return y + .2 * delay(in, .002, .02, .5);
+    }
+};]]
+instrument("Folded", fold(saw(pitch), depth) * decay(.3) * velocity, {words = {hard = {Depth = .6}, soft = {Depth = -.2}},
+    gain = .4, dynamics = "level"})
+instrument("Folded wide", stereo(fold(x, 1), fold(x, 2)) * velocity, {voices = 12, articulation = .7})
+)lua");
+    const std::map<std::string, std::string> installed = {
+        {"Waves", "music_cb98bd1f74a071681e49c1946ea73bf0"},
+        {"Math", "music_3b2cd7a72fd0e101c738039e5dd035d9"},
+        {"Bounds", "music_a97366c8a24c8a5600f753158ec988b2"},
+        {"Contours", "music_ea1055b3b300d27cf44241b457454775"},
+        {"Filters", "music_73e4833477d4dd321c542861f4937fcc"},
+        {"Voice", "music_fb09566886e87224c92f8caa4abe419d"},
+        {"Bars", "music_00d328e774676d546e065cd19bbfce68"},
+        {"Tape", "music_371792b370906c05b6b4e16de62ae739"},
+        {"Rung", "music_fed2a8a8013ee03a1153447d1c3f8fca"},
+        {"Kit", "music_d06353a5ce6caa88b01f5bef6541a3e9"},
+        {"Wide", "music_f21dd115848d45e67526c15a6933ed09"},
+        {"Echoed", "music_dcb998973498a92b027e8418eda92ebe"},
+        {"Long echo", "music_7b728a7d05cdcf14358373fe5cee97dc"},
+        {"Folded", "music_0c1590c7b1aa74a352ae78633289499b"},
+        {"Folded wide", "music_14a8bd814b0aa61354f1f37a24e276dc"},
+    };
+    REQUIRE(p.score().instruments.size() == installed.size());
+    for (const auto& [name, script] : installed) {
+        CAPTURE(name);
+        CHECK(requireValue(music::instrument(p, name)).script == script);
+    }
+
+    const auto voice = [&](const char* code) {
+        return requireValue(music::instrument(r.program(code)));
+    };
     const auto noise = voice("instrument('N',noise()*decay(.2))");
     const auto drift = voice("instrument('M',sine(pitch)*drift(40))");
     const auto key = voice("instrument('T Key',sine(pitch)*velocity*knob('Test',.55,0,1))");
@@ -188,18 +245,6 @@ TEST_CASE("music voice source: generation one can reopen installed voices") {
     CHECK(noise.randomSeed == 7);
     CHECK(drift.randomSeed == 7);
     CHECK_FALSE(key.randomSeed);
-    // The voice fingerprint is pinned the same way, under its own version.
-    CHECK(noise.generator == 1);
-    CHECK(noise.fingerprint ==
-          "music-voice-1:1596543f893bad04470778ae627334def160b949a5fe9de8155fe7562a118a85");
-    CHECK(drift.fingerprint ==
-          "music-voice-1:cc3d522ef943101f53cc9a2840a7f4013a686fe2c03b977efa9f4f4596178cf4");
-    CHECK(key.fingerprint ==
-          "music-voice-1:cdd63dd2f59e0bc9da57073ad7eb54564bc1ca8a628bb73a1939ef11309a3bab");
-    for (const auto* v : {&noise, &drift, &key}) {
-        CHECK(requireValue(music::scriptGenerator(v->source)) == 1);
-        CHECK(v->source.starts_with("#include <supple/script.h>\n\n// Generated from"));
-    }
 }
 
 TEST_CASE("music voice source: the fingerprint names the voice, not its spelling") {

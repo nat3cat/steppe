@@ -1,0 +1,7 @@
+{
+  "schema": "supple.instrument/1.0",
+  "language": "lua/1",
+  "instrument": "Tail",
+  "source": "local processor = component \"struct Delay : Processor {\\n    double process(double signal, double seconds, double feedback) {\\n        return delay(signal, seconds, 0.9, feedback);\\n    }\\n};\\n\"\nlocal dialMix = knob(\"Mix\", 0.4, 0, 1)\nlocal signal = triangle(pitch) * decay(0.05)\nlocal signal2 = signal + (dialMix * processor(signal, 0.11, 0.4))\nlocal voice = instrument(\"Tail\", ((signal2 * adsr(0.002, 0.05, 0.7, 0.2)) * velocity) * 0.3,\n    {voices = 4})\n",
+  "seed": 1
+}

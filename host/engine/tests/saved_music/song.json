@@ -1,0 +1,671 @@
+{
+  "schema": "supple.project/2.29",
+  "project": {
+    "next_ids": {
+      "tr": 11,
+      "it": 10,
+      "tk": 10,
+      "md": 4,
+      "mi": 7,
+      "fx": 6,
+      "sd": 2,
+      "en": 2,
+      "ai": 2,
+      "mk": 1,
+      "rg": 1,
+      "tp": 3,
+      "ts": 2,
+      "gr": 1,
+      "ln": 1,
+      "rj": 1,
+      "rk": 2,
+      "mo": 5,
+      "cb": 6
+    }
+  },
+  "tempo": {
+    "points": {
+      "tp_2": {
+        "beat": 0.0,
+        "bpm": 240.0
+      }
+    },
+    "meters": {
+      "ts_1": {
+        "bar": 1,
+        "numerator": 4,
+        "denominator": 4
+      }
+    }
+  },
+  "rulers": {
+    "markers": {},
+    "regions": {}
+  },
+  "tracks": {
+    "tr_0": {
+      "type": "master",
+      "name": "Master",
+      "children": ["tr_1", "tr_2", "tr_3", "tr_4", "tr_5", "tr_6", "tr_7", "tr_8", "tr_9", "tr_10"]
+    },
+    "tr_1": {
+      "name": "Take",
+      "color": "red",
+      "parent": "tr_0",
+      "record": {
+        "armed": false,
+        "monitor": "on",
+        "mode": "input"
+      }
+    },
+    "tr_2": {
+      "name": "Large",
+      "color": "orange",
+      "parent": "tr_0",
+      "record": {
+        "armed": false,
+        "monitor": "on",
+        "mode": "input"
+      }
+    },
+    "tr_3": {
+      "name": "Part",
+      "color": "yellow",
+      "parent": "tr_0",
+      "record": {
+        "armed": false,
+        "monitor": "on",
+        "mode": "input"
+      }
+    },
+    "tr_4": {
+      "name": "Answer",
+      "color": "green",
+      "parent": "tr_0",
+      "record": {
+        "armed": false,
+        "monitor": "on",
+        "mode": "input"
+      }
+    },
+    "tr_5": {
+      "name": "Lane",
+      "color": "teal",
+      "parent": "tr_0",
+      "record": {
+        "armed": false,
+        "monitor": "on",
+        "mode": "input"
+      }
+    },
+    "tr_6": {
+      "name": "Comb",
+      "color": "blue",
+      "parent": "tr_0",
+      "record": {
+        "armed": false,
+        "monitor": "on",
+        "mode": "input"
+      },
+      "chain": ["fx_1"]
+    },
+    "tr_7": {
+      "name": "Tail",
+      "color": "violet",
+      "parent": "tr_0",
+      "record": {
+        "armed": false,
+        "monitor": "on",
+        "mode": "input"
+      },
+      "chain": ["fx_2"]
+    },
+    "tr_8": {
+      "name": "Vowel",
+      "color": "red",
+      "parent": "tr_0",
+      "record": {
+        "armed": false,
+        "monitor": "on",
+        "mode": "input"
+      },
+      "chain": ["fx_3"]
+    },
+    "tr_9": {
+      "name": "Grab",
+      "color": "orange",
+      "parent": "tr_0",
+      "record": {
+        "armed": false,
+        "monitor": "on",
+        "mode": "input"
+      },
+      "chain": ["fx_4"]
+    },
+    "tr_10": {
+      "name": "Rack",
+      "color": "yellow",
+      "parent": "tr_0",
+      "record": {
+        "armed": false,
+        "input": "sd_1",
+        "monitor": "on",
+        "mode": "input"
+      }
+    }
+  },
+  "items": {
+    "it_1": {
+      "track": "tr_1",
+      "position": 0.0,
+      "length": 0.5,
+      "takes": ["tk_1"],
+      "active_take": "tk_1"
+    },
+    "it_2": {
+      "track": "tr_2",
+      "position": 0.0,
+      "length": 0.5,
+      "takes": ["tk_2"],
+      "active_take": "tk_2"
+    },
+    "it_3": {
+      "track": "tr_3",
+      "position": 0.0,
+      "length": 2.0,
+      "takes": ["tk_3"],
+      "active_take": "tk_3"
+    },
+    "it_4": {
+      "track": "tr_4",
+      "position": 0.0,
+      "length": 0.5,
+      "takes": ["tk_4"],
+      "active_take": "tk_4"
+    },
+    "it_5": {
+      "track": "tr_6",
+      "position": 0.0,
+      "length": 4.0,
+      "takes": ["tk_5"],
+      "active_take": "tk_5"
+    },
+    "it_6": {
+      "track": "tr_7",
+      "position": 0.0,
+      "length": 4.0,
+      "takes": ["tk_6"],
+      "active_take": "tk_6"
+    },
+    "it_7": {
+      "track": "tr_8",
+      "position": 0.0,
+      "length": 4.0,
+      "takes": ["tk_7"],
+      "active_take": "tk_7"
+    },
+    "it_8": {
+      "track": "tr_9",
+      "position": 0.0,
+      "length": 4.0,
+      "takes": ["tk_8"],
+      "active_take": "tk_8"
+    },
+    "it_9": {
+      "track": "tr_10",
+      "position": 0.0,
+      "length": 2.0,
+      "takes": ["tk_9"],
+      "active_take": "tk_9"
+    }
+  },
+  "takes": {
+    "tk_1": {
+      "name": "Take",
+      "source": "md_1",
+      "music": {
+        "language": "lua/1",
+        "source": "local tone = inlet(\"Tone\", 200, 6000, 1800)\nlocal soft = component [[\nstruct OnePole : Processor {\n    double y = 0;\n    double process(double in, double hz) {\n        const double g = 1 - exp(-6.283185307179586 * clamp(hz, 1, 0.49 * rate) / rate);\n        y += g * (in - y);\n        return y;\n    }\n};]]\nlocal pluck = instrument(\"Pluck\",\n    soft(saw(pitch) + delay(saw(pitch), .006, .5, .01), tone) * decay(.05) * adsr(.002, .02, .6, .02))\nplay(pluck, 0, \"A3\", .2, {gain = .4, pan = -.3})\nplay(pluck, .25, \"E4\", .2, {gain = .3, turn = {Tone = 900}})\n",
+        "seed": 1,
+        "length": 0.5,
+        "controls": [
+          {
+            "name": "Tone",
+            "initial": 1800.0,
+            "minimum": 200.0,
+            "maximum": 6000.0,
+            "value": 2400.0,
+            "signal": true
+          }
+        ],
+        "tempo": [
+          {
+            "beat": 0.0,
+            "bpm": 240.0
+          }
+        ],
+        "output_hash": "sha256:3135442ab4c32f30e54748abee230ffe42cc7d7815b9435c15c0d99c749fa100"
+      }
+    },
+    "tk_2": {
+      "name": "Large",
+      "source": "md_2",
+      "music": {
+        "language": "lua/1",
+        "source": "local x = 0\nfor i = 1, 3000000 do x = (x * 5 + i) % 97 end\nlocal ring = control(\"Ring\", .06, .01, .2)\nemit(sine(220 + x) * decay(ring), 0, .5)\n",
+        "seed": 1,
+        "length": 0.5,
+        "controls": [
+          {
+            "name": "Ring",
+            "initial": 0.06,
+            "minimum": 0.01,
+            "maximum": 0.2,
+            "value": 0.06
+          }
+        ],
+        "tempo": [
+          {
+            "beat": 0.0,
+            "bpm": 240.0
+          }
+        ],
+        "profile": "background",
+        "output_hash": "sha256:23cf3ecb7205a5e6b7aadca3fd3f61957ccf31d9bb3256b7c59b97dc26d72be4"
+      }
+    },
+    "tk_3": {
+      "name": "Part",
+      "source": "mi_1",
+      "music": {
+        "language": "lua/1",
+        "source": "local lift = control(\"Lift\", 1.5, .5, 2)\nnote(0, \"C4\", .5, 80)\nnote(.5, \"E4\", .5, 90)\nnote(1, \"G4\", 1, 100)\npedal(0, lift)\n",
+        "seed": 1,
+        "length": 2.0,
+        "controls": [
+          {
+            "name": "Lift",
+            "initial": 1.5,
+            "minimum": 0.5,
+            "maximum": 2.0,
+            "value": 1.5
+          }
+        ],
+        "output_hash": "sha256:88ead4cccda617e90db149522c8c81f47b139dd1eb5cbd3cc5bfa0ba3d174913"
+      }
+    },
+    "tk_4": {
+      "name": "Answer",
+      "source": "md_3",
+      "music": {
+        "language": "lua/1",
+        "source": "local hit = instrument(\"Hit\", sample(t * pitch / 440) * adsr(.001, .01, .8, .01))\nfor _, n in ipairs(part()) do play(hit, n.beat / 4, n.key, .1, {gain = n.velocity / 254}) end\n",
+        "seed": 1,
+        "length": 0.5,
+        "tempo": [
+          {
+            "beat": 0.0,
+            "bpm": 240.0
+          }
+        ],
+        "input": {
+          "hash": "sha256:3135442ab4c32f30e54748abee230ffe42cc7d7815b9435c15c0d99c749fa100",
+          "first_frame": 0,
+          "frames": 6000,
+          "item": "it_1"
+        },
+        "part": {
+          "item": "it_3",
+          "sequence": {
+            "ppq": 960,
+            "length": 1920,
+            "notes": [
+              [0, 480, 1, 60, 80, 0],
+              [480, 480, 1, 64, 90, 0],
+              [960, 960, 1, 67, 100, 0],
+              [1440, 240, 1, 71, 70, 0]
+            ],
+            "controls": [
+              [0, "cc", 1, 64, 127],
+              [1440, "cc", 1, 64, 0]
+            ]
+          }
+        },
+        "output_hash": "sha256:e34d08e22dae6c4f39feeb88fefed7cd4908e2d810008aec78f845baf19c488b"
+      }
+    },
+    "tk_5": {
+      "source": "mi_2"
+    },
+    "tk_6": {
+      "source": "mi_3"
+    },
+    "tk_7": {
+      "source": "mi_4"
+    },
+    "tk_8": {
+      "source": "mi_5"
+    },
+    "tk_9": {
+      "name": "Rack notes",
+      "source": "mi_6",
+      "music": {
+        "language": "lua/1",
+        "source": "local lift = control(\"Lift\", 1.5, .5, 2)\nnote(0, \"C4\", .5, 80)\nnote(.5, \"E4\", .5, 90)\nnote(1, \"G4\", 1, 100)\npedal(0, lift)\n",
+        "seed": 1,
+        "length": 2.0,
+        "controls": [
+          {
+            "name": "Lift",
+            "initial": 1.5,
+            "minimum": 0.5,
+            "maximum": 2.0,
+            "value": 1.5
+          }
+        ],
+        "output_hash": "sha256:88ead4cccda617e90db149522c8c81f47b139dd1eb5cbd3cc5bfa0ba3d174913"
+      }
+    }
+  },
+  "fx": {
+    "fx_1": {
+      "plugin": {
+        "format": "clap",
+        "id": "com.suppleaudio.music.597701152c7ffb39ecc3a834639b28b8",
+        "name": "Comb",
+        "version": "1.0.0"
+      }
+    },
+    "fx_2": {
+      "plugin": {
+        "format": "clap",
+        "id": "com.suppleaudio.music.5a71542946ccaa70bf2578351c78c724",
+        "name": "Tail",
+        "version": "1.0.0"
+      }
+    },
+    "fx_3": {
+      "plugin": {
+        "format": "clap",
+        "id": "com.suppleaudio.music.d0ff40b47054a6b0bc5a1d55542f9191",
+        "name": "Vowel",
+        "version": "1.0.0"
+      }
+    },
+    "fx_4": {
+      "plugin": {
+        "format": "clap",
+        "id": "com.suppleaudio.music.18d0c74c49128e71898801cca232ae96",
+        "name": "Grab",
+        "version": "1.0.0"
+      },
+      "patch": {
+        "schema": "supple.grab-patch/1.0",
+        "params": {
+          "tune": 1.0,
+          "key_dynamics": "both",
+          "articulation": 1.0,
+          "voice_limit": 8,
+          "output_gain": 0.25
+        },
+        "routes": {},
+        "properties": {
+          "material": "sample:18d0c74c49128e71898801cca232ae96:3135442ab4c32f30e54748abee230ffe42cc7d7815b9435c15c0d99c749fa100"
+        }
+      }
+    },
+    "fx_5": {
+      "plugin": {
+        "format": "clap",
+        "id": "com.suppleaudio.music.597701152c7ffb39ecc3a834639b28b8",
+        "name": "Comb",
+        "version": "1.0.0"
+      }
+    }
+  },
+  "sources": {
+    "media": {
+      "md_1": {
+        "path": "music-3135442ab4c32f30e54748abee230ffe42cc7d7815b9435c15c0d99c749fa100.wav",
+        "hash": "sha256:3135442ab4c32f30e54748abee230ffe42cc7d7815b9435c15c0d99c749fa100",
+        "format": "wav",
+        "sample_rate": 48000.0,
+        "channels": 2,
+        "frames": 6000
+      },
+      "md_2": {
+        "path": "music-23cf3ecb7205a5e6b7aadca3fd3f61957ccf31d9bb3256b7c59b97dc26d72be4.wav",
+        "hash": "sha256:23cf3ecb7205a5e6b7aadca3fd3f61957ccf31d9bb3256b7c59b97dc26d72be4",
+        "format": "wav",
+        "sample_rate": 48000.0,
+        "channels": 2,
+        "frames": 6000
+      },
+      "md_3": {
+        "path": "music-e34d08e22dae6c4f39feeb88fefed7cd4908e2d810008aec78f845baf19c488b.wav",
+        "hash": "sha256:e34d08e22dae6c4f39feeb88fefed7cd4908e2d810008aec78f845baf19c488b",
+        "format": "wav",
+        "sample_rate": 48000.0,
+        "channels": 2,
+        "frames": 6000
+      }
+    },
+    "midi": {
+      "mi_1": {
+        "sequence": {
+          "ppq": 960,
+          "length": 1920,
+          "notes": [
+            [0, 480, 1, 60, 80, 0],
+            [480, 480, 1, 64, 90, 0],
+            [960, 960, 1, 67, 100, 0],
+            [1440, 240, 1, 71, 70, 0]
+          ],
+          "controls": [
+            [0, "cc", 1, 64, 127],
+            [1440, "cc", 1, 64, 0]
+          ]
+        },
+        "music_base": {
+          "ppq": 960,
+          "length": 1920,
+          "notes": [
+            [0, 480, 1, 60, 80, 0],
+            [480, 480, 1, 64, 90, 0],
+            [960, 960, 1, 67, 100, 0]
+          ],
+          "controls": [
+            [0, "cc", 1, 64, 127],
+            [1440, "cc", 1, 64, 0]
+          ]
+        }
+      },
+      "mi_2": {
+        "sequence": {
+          "ppq": 960,
+          "length": 3840,
+          "notes": [
+            [0, 480, 1, 69, 96, 0],
+            [480, 480, 1, 64, 96, 0],
+            [960, 960, 1, 72, 96, 0]
+          ]
+        }
+      },
+      "mi_3": {
+        "sequence": {
+          "ppq": 960,
+          "length": 3840,
+          "notes": [
+            [0, 480, 1, 69, 96, 0],
+            [480, 480, 1, 64, 96, 0],
+            [960, 960, 1, 72, 96, 0]
+          ]
+        }
+      },
+      "mi_4": {
+        "sequence": {
+          "ppq": 960,
+          "length": 3840,
+          "notes": [
+            [0, 480, 1, 69, 96, 0],
+            [480, 480, 1, 64, 96, 0],
+            [960, 960, 1, 72, 96, 0]
+          ]
+        }
+      },
+      "mi_5": {
+        "sequence": {
+          "ppq": 960,
+          "length": 3840,
+          "notes": [
+            [0, 480, 1, 69, 96, 0],
+            [480, 480, 1, 64, 96, 0],
+            [960, 960, 1, 72, 96, 0]
+          ]
+        }
+      },
+      "mi_6": {
+        "sequence": {
+          "ppq": 960,
+          "length": 1920,
+          "notes": [
+            [0, 480, 1, 60, 80, 0],
+            [480, 480, 1, 64, 90, 0],
+            [960, 960, 1, 67, 100, 0]
+          ],
+          "controls": [
+            [0, "cc", 1, 64, 127],
+            [1440, "cc", 1, 64, 0]
+          ]
+        }
+      }
+    }
+  },
+  "routes": {
+    "sd_1": {
+      "from": {
+        "module": "mo_1"
+      },
+      "to": {
+        "track": "tr_10"
+      }
+    }
+  },
+  "envelopes": {
+    "en_1": {
+      "target": {
+        "object": "tr_5",
+        "param": "volume"
+      },
+      "points": [
+        {
+          "pos": 0.0,
+          "value": -6.0
+        }
+      ],
+      "items": ["ai_1"]
+    }
+  },
+  "automation_items": {
+    "ai_1": {
+      "envelope": "en_1",
+      "position": 0.0,
+      "length": 2.0,
+      "source_length": 2.0,
+      "points": [
+        {
+          "pos": 0.0,
+          "value": -6.0,
+          "shape": "slow"
+        },
+        {
+          "pos": 1.0,
+          "value": -3.0
+        },
+        {
+          "pos": 2.0,
+          "value": -6.0
+        }
+      ],
+      "name": "Swell",
+      "music": {
+        "language": "lua/1",
+        "source": "local top = control(\"Top\", -3, -24, 6)\ncurve(0, base(0), \"slow\")\ncurve(1, top)\ncurve(2, base(2))\n",
+        "seed": 1,
+        "length": 2.0,
+        "controls": [
+          {
+            "name": "Top",
+            "initial": -3.0,
+            "minimum": -24.0,
+            "maximum": 6.0,
+            "value": -3.0
+          }
+        ],
+        "output_hash": "sha256:9c09f87141f840f84fb05cc18e1d3c22ac60bdf3de7854d5e2151ccb67917827"
+      }
+    }
+  },
+  "racks": {
+    "rk_1": {
+      "track": "tr_10"
+    }
+  },
+  "modules": {
+    "mo_1": {
+      "rack": "rk_1",
+      "type": "com.suppleaudio.rack.out",
+      "version": "1.0.0",
+      "x": 640.0,
+      "y": 40.0
+    },
+    "mo_2": {
+      "rack": "rk_1",
+      "type": "com.suppleaudio.rack.plugin",
+      "version": "1.0.0",
+      "label": "Comb",
+      "x": 744.0,
+      "y": 40.0,
+      "fx": "fx_5"
+    },
+    "mo_3": {
+      "rack": "rk_1",
+      "type": "com.suppleaudio.rack.notes",
+      "version": "1.0.0",
+      "x": 848.0,
+      "y": 40.0
+    },
+    "mo_4": {
+      "rack": "rk_1",
+      "type": "com.suppleaudio.music-module.bend",
+      "version": "1.0.0",
+      "x": 968.0,
+      "y": 40.0
+    }
+  },
+  "cables": {
+    "cb_1": {
+      "from": "mo_3.pitch",
+      "to": "mo_2.pitch"
+    },
+    "cb_2": {
+      "from": "mo_3.gate",
+      "to": "mo_2.gate"
+    },
+    "cb_3": {
+      "from": "mo_3.velocity",
+      "to": "mo_2.velocity"
+    },
+    "cb_4": {
+      "from": "mo_2.out_l",
+      "to": "mo_1.l"
+    },
+    "cb_5": {
+      "from": "mo_2.out_r",
+      "to": "mo_1.r"
+    }
+  },
+  "blobs": {},
+  "autosaved_through": 0
+}
+

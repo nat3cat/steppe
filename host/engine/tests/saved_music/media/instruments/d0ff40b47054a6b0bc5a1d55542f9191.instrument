@@ -1,0 +1,7 @@
+{
+  "schema": "supple.instrument/1.0",
+  "language": "lua/1",
+  "instrument": "Vowel",
+  "source": "local processor = component \"struct Soft : Processor {\\n    double y = 0.0;\\n    double process(double in, double drive) {\\n        y += 0.2 * (tanh(in * drive) - y);\\n        return y;\\n    }\\n};\\n\"\nlocal dialDrive = knob(\"Drive\", 2, 1, 8)\nlocal dialOpen = knob(\"Open\", 1200, 200, 8000)\nlocal processed = processor(lowpass(saw(pitch) + (noise() * 0.05), dialOpen), dialDrive)\nlocal voice = instrument(\"Vowel\", ((processed * adsr(0.004, 0.05, 0.7, 0.06)) * velocity) * 0.3,\n    {words = {\n        [\"bite\"] = {[\"Drive\"] = 3, [\"Open\"] = 2500},\n        [\"hush\"] = {[\"Open\"] = -700},\n    }})\n",
+  "seed": 1
+}
