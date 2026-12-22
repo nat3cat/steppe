@@ -161,7 +161,26 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     grip.size = [this] { return panel_->bounds().h; };
     grip.resize = [this](float h) { setHeight(h); };
     grip.reset = [this] { setHeight(kDefaultHeight); };
-    auto& header = panel->emplace<EditorCommands>();
+    buildHeader(*panel);
+    auto& body = panel->emplace<EditorBody>();
+    body.layout.dir = ui::Layout::Dir::Row;
+    body.layout.height = ui::SizeRule::fraction();
+    buildRollPane(body);
+    eventList_ = std::make_unique<MidiEventList>(root_, *this, app_);
+    auto listPane = eventList_->build();
+    listPane_ = listPane.get();
+    body.add(std::move(listPane));
+    buildNotationPane(body);
+    body.notation = notationPane_;
+
+    auto overlay = std::make_unique<RollPlayhead>(state_, roll_);
+    playhead_ = overlay.get();
+    playheadHandle_ = root_.addOverlay(std::move(overlay));
+    return panel;
+}
+
+void MidiEditor::buildHeader(ui::Node& panel) {
+    auto& header = panel.emplace<EditorCommands>();
     title_ = &header.emplace<EditorTitle>(state_);
     scores_ = &header.emplace<ui::Button>("midi.scores", "Scores…", [this] {
         if (state_.clip || app_.projectGeneration() != projectGeneration_) return;
@@ -198,6 +217,34 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     quantizeButton.icon = ui::Icon::Grid;
     quantizeButton.hint = {"Quantize", {}};
     midiOnly_.push_back(&quantizeButton);
+    buildPitchButtons(header);
+    // One menu owns every lane under the roll (gui.md §4.7).
+    lanesButton_ = &header.emplace<ui::Button>("midi.lanes", "Lanes", [this] { openLanesMenu(); });
+    auto& notation = header.emplace<ui::Button>("midi.notation.toggle", "Notation", [this] {
+        showPart(notationPane_, !notationPane_->visible);
+    });
+    auto& events = header.emplace<ui::Button>("midi.list.toggle", "List", [this] {
+        const bool list = !listPane_->visible;
+        showPart(listPane_, list);
+        showPart(rollPane_, !list);
+        showPart(roll_, !list);
+        eventList_->activate(list);
+        if (!list) root_.focus(roll_);
+    });
+    lanesButton_->icon = ui::Icon::Automation;
+    lanesButton_->hint = {"Edit lanes", {}};
+    midiOnly_.push_back(&notation);
+    midiOnly_.push_back(&events);
+    notation.icon = ui::Icon::Code;
+    notation.hint = {"Notation", {}};
+    events.icon = ui::Icon::Track;
+    events.hint = {"Event list", {}};
+    auto& dismiss = header.emplace<ui::Button>("midi.close", "Close", [this] { close(); });
+    dismiss.symbol(ui::Icon::Close).hint = {"Close editor", {}};
+}
+
+// The buttons that say how pitches are read.
+void MidiEditor::buildPitchButtons(ui::Node& header) {
     // A following take (gui.md §4.7): Written shows the written pitches, the
     // sounding ones outlined; Pass picks which pass of a looped item whose
     // passes sound differently the roll shows. Each only while it applies.
@@ -227,33 +274,9 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     keyButton_->textSize = "small";  // as the header's buttons
     keyButton_->offInk = "ink";
     keyButton_->enabled = false;
-    // One menu owns every lane under the roll (gui.md §4.7).
-    lanesButton_ = &header.emplace<ui::Button>("midi.lanes", "Lanes", [this] { openLanesMenu(); });
-    auto& notation = header.emplace<ui::Button>("midi.notation.toggle", "Notation", [this] {
-        showPart(notationPane_, !notationPane_->visible);
-    });
-    auto& events = header.emplace<ui::Button>("midi.list.toggle", "List", [this] {
-        const bool list = !listPane_->visible;
-        showPart(listPane_, list);
-        showPart(rollPane_, !list);
-        showPart(roll_, !list);
-        eventList_->activate(list);
-        if (!list) root_.focus(roll_);
-    });
-    lanesButton_->icon = ui::Icon::Automation;
-    lanesButton_->hint = {"Edit lanes", {}};
-    midiOnly_.push_back(&notation);
-    midiOnly_.push_back(&events);
-    notation.icon = ui::Icon::Code;
-    notation.hint = {"Notation", {}};
-    events.icon = ui::Icon::Track;
-    events.hint = {"Event list", {}};
-    auto& dismiss = header.emplace<ui::Button>("midi.close", "Close", [this] { close(); });
-    dismiss.symbol(ui::Icon::Close).hint = {"Close editor", {}};
+}
 
-    auto& body = panel->emplace<EditorBody>();
-    body.layout.dir = ui::Layout::Dir::Row;
-    body.layout.height = ui::SizeRule::fraction();
+void MidiEditor::buildRollPane(ui::Node& body) {
     auto& left = body.emplace<ui::Node>("midi.left");
     rollPane_ = &left;
     left.layout.dir = ui::Layout::Dir::Column;
@@ -276,15 +299,14 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     auto& rollRow = left.emplace<ui::Node>("midi.rollrow");
     rollRow.layout.dir = ui::Layout::Dir::Row;
     rollRow.layout.height = ui::SizeRule::fraction();
-    auto& keys = rollRow.emplace<Keys>(state_, *this);
-    keys_ = &keys;
-    auto& roll = rollRow.emplace<Roll>(state_, *this);
-    roll_ = &roll;
-    auto& lanes = left.emplace<LaneView>(*bars_).content();
-    auto& vel = lanes.emplace<VelocityLane>(state_, *this, roll_);
-    velocity_ = &vel;
-    auto& turn = lanes.emplace<TurnLane>(state_, *this, roll_);
-    turnLane_ = &turn;
+    keys_ = &rollRow.emplace<Keys>(state_, *this);
+    roll_ = &rollRow.emplace<Roll>(state_, *this);
+    buildLanes(left.emplace<LaneView>(*bars_).content());
+}
+
+void MidiEditor::buildLanes(ui::Node& lanes) {
+    velocity_ = &lanes.emplace<VelocityLane>(state_, *this, roll_);
+    turnLane_ = &lanes.emplace<TurnLane>(state_, *this, roll_);
     ccLane_ = &lanes.emplace<CcLane>(state_, *this, roll_);
     pressureLane_ = &lanes.emplace<PressureLane>(state_, *this, roll_);
     pressureLane_->layout.dir = ui::Layout::Dir::Row;
@@ -300,14 +322,11 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     envColumn_->layout.dir = ui::Layout::Dir::Column;
     envColumn_->layout.height = ui::SizeRule::content();
     applyLanes();
+}
 
-    eventList_ = std::make_unique<MidiEventList>(root_, *this, app_);
-    auto listPane = eventList_->build();
-    listPane_ = listPane.get();
-    body.add(std::move(listPane));
-
+void MidiEditor::buildNotationPane(ui::Node& body) {
     auto& pane = body.emplace<ui::Node>("midi.notation");
-    body.notation = notationPane_ = &pane;
+    notationPane_ = &pane;
     pane.layout.dir = ui::Layout::Dir::Column;
     pane.layout.width = ui::SizeRule::fixed(380);
     pane.layout.padding = ui::Insets{12, 8, 10, 10};
@@ -329,11 +348,6 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     diagnostics_ = &pane.emplace<ui::TextBlock>("midi.notation.diagnostics", "", ui::Font::Mono,
                                                 "caption", "ink-quiet");
     diagnostics_->layout.height = ui::SizeRule::content();
-
-    auto overlay = std::make_unique<RollPlayhead>(state_, roll_);
-    playhead_ = overlay.get();
-    playheadHandle_ = root_.addOverlay(std::move(overlay));
-    return panel;
 }
 
 Status MidiEditor::open(const std::string& item) {

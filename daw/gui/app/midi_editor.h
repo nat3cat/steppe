@@ -334,6 +334,11 @@ class MidiEditor {
     void addEnvLaneRows(std::vector<ui::MenuItem>& items);
     void showController(int number);  // in the CC lane; 0 hides it
     bool canTryWords() const { return !wordLayers_.empty() || !wordPathIssue_.empty(); }
+    void buildHeader(ui::Node& panel);
+    void buildPitchButtons(ui::Node& header);
+    void buildRollPane(ui::Node& body);
+    void buildLanes(ui::Node& lanes);
+    void buildNotationPane(ui::Node& body);
     void applyLanes();       // the lanes' visibility from the state
     void refreshEnvLanes();  // the clip-time lanes' nodes from state_.envLanes
     // A command on the open item or clip, then a reload; a refusal goes to
