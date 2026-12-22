@@ -31,6 +31,12 @@ TEST_CASE("trim removes white space at both ends only") {
     CHECK(ascii::trim("") == "");
 }
 
+TEST_CASE("a label's key is its words in lower case") {
+    CHECK(ascii::labelKey("High Cut (Hz)") == "high_cut_hz");
+    CHECK(ascii::labelKey("12 dB/oct") == "p12_db_oct");
+    CHECK(ascii::labelKey(" é ") == "");
+}
+
 TEST_CASE("FNV-1a gives the published 64-bit values") {
     CHECK(fnv1a("") == 0xcbf29ce484222325u);
     CHECK(fnv1a("a") == 0xaf63dc4c8601ec8cu);

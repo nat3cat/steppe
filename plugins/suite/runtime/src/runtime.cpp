@@ -39,6 +39,7 @@
 #include "dsp/Oversampler.h"
 #undef Oversampler
 #include "dsp/Stft.h"
+#include "supple/base/ascii.h"
 #include "supple/script.h"
 #include "supple/script_code.h"
 #include "supple/script_files.h"
@@ -77,21 +78,6 @@ Patches& Patches::file(const Convolver& file, const char* factoryFile) {
 
 namespace detail {
 
-std::string labelKey(std::string_view label) {
-    std::string key;
-    bool gap = false;
-    for (unsigned char c : label) {
-        if (std::isalnum(c)) {
-            if (gap && !key.empty()) key += '_';
-            gap = false;
-            key += static_cast<char>(std::tolower(c));
-        } else
-            gap = true;
-    }
-    if (!key.empty() && std::isdigit(static_cast<unsigned char>(key.front()))) key = "p" + key;
-    return key;
-}
-
 bool factoryFileName(std::string_view reference) {
     constexpr std::string_view prefix = "factory:";
     if (reference.size() <= prefix.size() || reference.size() > 128 ||
@@ -103,7 +89,7 @@ bool factoryFileName(std::string_view reference) {
 
 std::string choiceKey(const ParamModel& param, size_t k) {
     if (k < param.choiceKeys.size()) return param.choiceKeys[k];
-    return k < param.choices.size() ? labelKey(param.choices[k]) : std::string();
+    return k < param.choices.size() ? ascii::labelKey(param.choices[k]) : std::string();
 }
 
 std::optional<size_t> findChoice(const ParamModel& param, std::string_view text) {
@@ -542,7 +528,7 @@ class GroupRegistrar final : public ParamRegistrar {
         // whoever collects these knows.
         std::string key;
         if (*spec.key)
-            key = (*spec_.key ? spec_.key : labelKey(spec_.name)) + number + "." + spec.key;
+            key = (*spec_.key ? spec_.key : ascii::labelKey(spec_.name)) + number + "." + spec.key;
         const std::string path = *spec.group ? group + "/" + spec.group : group;
         element.name = name.c_str();
         element.key = key.c_str();

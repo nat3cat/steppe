@@ -6,14 +6,16 @@
 # source exports need.
 
 set(SUPPLE_TEMPLATE_FRAMEWORK ${CMAKE_SOURCE_DIR}/plugins/template/framework)
+include(${CMAKE_CURRENT_SOURCE_DIR}/Sources.cmake)
 
 # The runtime: <supple/script.h> and its implementation over the framework's
 # DSP library.
-add_library(script-runtime STATIC runtime/src/runtime.cpp)
+add_library(script-runtime STATIC ${SUPPLE_SUITE_RUNTIME_SOURCES})
 target_include_directories(script-runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/runtime/include)
 target_include_directories(script-runtime SYSTEM PRIVATE ${SUPPLE_TEMPLATE_FRAMEWORK})
+target_link_libraries(script-runtime PUBLIC supple::core-base)
 supple_target_defaults(script-runtime)
-supple_hot_sources(runtime/src/runtime.cpp)
+supple_hot_sources(${SUPPLE_SUITE_RUNTIME_SOURCES})
 add_library(supple::script-runtime ALIAS script-runtime)
 
 # The compiler: front end and MIR code generation (supple/script_compiler.hpp).
@@ -34,7 +36,7 @@ supple_hot_sources(${SUPPLE_TEMPLATE_FRAMEWORK}/core/Definition.cpp)
 # The semantic layer's documents: JSON, meaning, patches, schemas.
 # Self-contained, as exports carry it. (The layer itself, semantic_layer.cpp,
 # is built with the plugin that uses it.)
-add_library(suite-semantic STATIC semantic/src/semantics.cpp)
+add_library(suite-semantic STATIC ${SUPPLE_SUITE_SEMANTIC_SOURCES})
 target_include_directories(suite-semantic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/semantic/include)
 target_link_libraries(suite-semantic PUBLIC suite-framework-core supple::core-json)
 set_target_properties(script-compiler script-runtime suite-framework-core suite-semantic PROPERTIES
@@ -126,7 +128,7 @@ macro(kit_files root dest)
 endmacro()
 kit_files("${CMAKE_SOURCE_DIR}/plugins/template" template framework CMakeLists.txt CMakePresets.json .gitignore)
 kit_files("${CMAKE_CURRENT_SOURCE_DIR}" suite runtime semantic/include semantic/src
-          glue suite.cmake LICENSE)
+          glue suite.cmake Sources.cmake LICENSE)
 kit_files("${CMAKE_CURRENT_SOURCE_DIR}/export" files .)
 kit_files("${CMAKE_SOURCE_DIR}/libs/core-base" suite/base
           include/supple/base/ascii.h include/supple/base/chars.h

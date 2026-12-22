@@ -33,6 +33,7 @@
 #include <utility>
 #include <vector>
 
+#include "supple/base/ascii.h"
 #include "supple/script.h"
 #include "supple/script_code.h"
 #include "supple/script_runtime.h"
@@ -257,7 +258,7 @@ void bindMembers(const T& object, const NamedMembers& named, const std::vector<M
             if (!m.key.empty()) break;
             m.key = n.keyOf(member);
         }
-        if (m.key.empty()) m.key = labelKey(m.name);
+        if (m.key.empty()) m.key = ascii::labelKey(m.name);
         if constexpr (requires { m.id; }) {
             if (m.id == 0) m.id = keyId(m.key);
         }

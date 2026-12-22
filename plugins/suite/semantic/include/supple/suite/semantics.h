@@ -168,8 +168,6 @@ class SemanticDefinition : public Definition {
     Meaning meaning_;
 };
 
-// Lower snake case of any text: "High Cut" -> "high_cut", "Mix %" -> "mix".
-std::string snakeCase(std::string_view text);
 // A Definition's meaning: its own, or one derived from its names (a key from
 // the group and the name, choice keys from the labels, the patch type from
 // the plugin's name).
@@ -266,6 +264,16 @@ class PatchCodec {
     // text a snapshot holds.
     json::Value routesJson(const std::string& text) const;
     const std::string& routesOf(const state::Snapshot& snapshot) const;
+    json::Value conditions(const ParamMeaning& meaning) const;
+    bool readType(const json::Value& document, bool& newer, std::vector<Error>& errors) const;
+    void refuseUnknownMembers(const json::Value& document, std::vector<Error>& errors) const;
+    // A member of "params" or of "properties": which one it is, and its value
+    // where it may have it. False with an error otherwise. `current` is what
+    // the plugin holds now, which a value may repeat as it stands.
+    bool readParam(const json::Member& m, const state::Snapshot& current, size_t& index,
+                   double& host, std::vector<Error>& errors) const;
+    bool readProperty(const json::Member& m, const state::Snapshot& current, bool checkFile,
+                      size_t& index, std::vector<Error>& errors) const;
     bool readValue(size_t index, const json::Value& v, const std::string& path, double& host,
                    std::vector<Error>& errors) const;
     bool fileUsable(size_t index, const std::string& path, const state::Snapshot& current,

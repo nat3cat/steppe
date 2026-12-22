@@ -72,6 +72,7 @@ find_package(Threads REQUIRED)
 
 set(fw "${SUPPLE_FRAMEWORK}")
 include("${fw}/cmake/Sources.cmake")
+include("${SUPPLE_SUITE}/Sources.cmake")
 add_library(product-core STATIC
   ${fw}/core/Catalog.cpp
   ${fw}/core/Files.cpp
@@ -81,7 +82,7 @@ target_include_directories(product-core PUBLIC ${fw} ${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(product-core PUBLIC supple-drlibs Threads::Threads)
 supple_defaults(product-core)
 supple_hot_sources(${fw}/core/Definition.cpp
-  ${SUPPLE_SUITE}/glue/src/script_files.cpp ${SUPPLE_SUITE}/runtime/src/runtime.cpp)
+  ${SUPPLE_SUITE}/glue/src/script_files.cpp ${SUPPLE_SUITE_RUNTIME_SOURCES})
 add_library(product-impl STATIC ${SUPPLE_PLUGIN_SOURCES})
 target_link_libraries(product-impl PUBLIC product-core clap)
 target_include_directories(product-impl PRIVATE ${clap-wrapper_SOURCE_DIR}/include)

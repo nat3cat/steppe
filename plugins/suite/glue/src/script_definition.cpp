@@ -130,7 +130,7 @@ std::shared_ptr<const ScriptDefinition> makeScriptDefinition(
     if (info.instrument()) info.noteExpressions = 0x7F;
 
     Meaning meaning;
-    std::string slug = snakeCase(i.name.empty() ? i.id : i.name);
+    std::string slug = ascii::labelKey(i.name.empty() ? i.id : i.name);
     for (char& c : slug)
         if (c == '_') c = '-';
     meaning.patchType = "supple." + slug + "-patch/1.0";

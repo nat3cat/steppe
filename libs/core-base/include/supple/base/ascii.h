@@ -39,4 +39,24 @@ constexpr std::string_view trim(std::string_view text) {
     while (!text.empty() && isSpace(text.back())) text.remove_suffix(1);
     return text;
 }
+
+constexpr bool isDigit(char c) { return c >= '0' && c <= '9'; }
+constexpr bool isAlnum(char c) { return isDigit(c) || (lower(c) >= 'a' && lower(c) <= 'z'); }
+
+// The key a label gives: "High Cut" -> high_cut, "12 dB/oct" -> p12_db_oct.
+inline std::string labelKey(std::string_view label) {
+    std::string key;
+    bool gap = false;
+    for (char c : label) {
+        if (isAlnum(c)) {
+            if (gap && !key.empty()) key += '_';
+            gap = false;
+            key += lower(c);
+        } else {
+            gap = true;
+        }
+    }
+    if (!key.empty() && isDigit(key[0])) key.insert(0, 1, 'p');
+    return key;
+}
 }  // namespace supple::ascii

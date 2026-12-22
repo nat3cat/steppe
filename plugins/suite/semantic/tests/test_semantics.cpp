@@ -87,7 +87,6 @@ TEST_CASE("a definition's meaning comes from its names when it states none") {
     CHECK(m.params[2].choiceKeys == std::vector<std::string>{"low_pass", "high_pass"});
     CHECK(m.properties[0].key == "label");
     CHECK(meaningProblems(*d, m).empty());
-    CHECK(snakeCase("High Cut (Hz)") == "high_cut_hz");
     // A linear continuous parameter whose CLAP value is plain is not what a
     // semantic host expects.
     const auto plain = fixture(false);

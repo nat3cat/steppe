@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "sema.h"
+#include "supple/base/ascii.h"
 #include "supple/script.h"
 
 namespace supple::scriptc {
@@ -257,8 +258,7 @@ class Reader {
         Constant c;
         c.kind = Kind::Group;
         c.stringValue = args[0].stringValue;
-        c.groupKey =
-            args.size() == 2 ? args[1].stringValue : script::detail::labelKey(args[0].stringValue);
+        c.groupKey = args.size() == 2 ? args[1].stringValue : ascii::labelKey(args[0].stringValue);
         return c;
     }
 

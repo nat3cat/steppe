@@ -6,6 +6,8 @@
 # added to the product's targets. The player adds the script compiler; a
 # source export adds its script.
 
+include(${CMAKE_CURRENT_LIST_DIR}/Sources.cmake)
+
 # In-tree builds can reuse the runtime, compiler and semantic layer. Standalone
 # products carry their own MIT sources and link no libraries from the host.
 if (NOT TARGET suite-runtime)
@@ -13,8 +15,8 @@ if (NOT TARGET suite-runtime)
     set(suite_json ${SUPPLE_SUITE}/json)
     set(suite_fast_float ${SUPPLE_SUITE}/third_party/fast_float)
 
-    add_library(suite-runtime STATIC ${SUPPLE_SUITE}/runtime/src/runtime.cpp)
-    target_include_directories(suite-runtime PUBLIC ${SUPPLE_SUITE}/runtime/include)
+    add_library(suite-runtime STATIC ${SUPPLE_SUITE_RUNTIME_SOURCES})
+    target_include_directories(suite-runtime PUBLIC ${SUPPLE_SUITE}/runtime/include ${suite_base}/include)
     target_include_directories(suite-runtime SYSTEM PRIVATE ${SUPPLE_FRAMEWORK})
     # Arithmetic as the script compiler's code does it: no fused multiply-adds.
     # clang-cl ignores the GNU spelling, so it takes it through /clang:.
@@ -32,7 +34,7 @@ if (NOT TARGET suite-runtime)
         ${suite_json}/src/write.cpp
         ${suite_json}/src/merge.cpp
         ${suite_json}/src/pointer.cpp
-        ${SUPPLE_SUITE}/semantic/src/semantics.cpp)
+        ${SUPPLE_SUITE_SEMANTIC_SOURCES})
     target_include_directories(product-core PUBLIC ${SUPPLE_SUITE}/semantic/include
                                                   ${suite_base}/include ${suite_json}/include)
     target_include_directories(product-core SYSTEM PRIVATE ${suite_fast_float}/include)
