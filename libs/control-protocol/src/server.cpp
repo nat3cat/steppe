@@ -10,6 +10,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -21,6 +22,17 @@
 namespace supple::rpc {
 using detail::line;
 using detail::validId;
+
+namespace {
+json::Value idTooLong() {
+    return errorReply(nullptr, -32600, "Invalid Request",
+                      Error("rpc.id_size", "request ID exceeds 1024 serialized bytes", "/id",
+                            "use a shorter request ID"));
+}
+json::Value badParams(const json::Value& id, Error error) {
+    return errorReply(id, -32602, "Invalid params", std::move(error));
+}
+}  // namespace
 
 struct Server::Impl : std::enable_shared_from_this<Impl> {
     static constexpr std::size_t kPeerBytes = 32 * 1024 * 1024;
@@ -123,10 +135,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
             return;
         }
         if (id && validId(*id) && !requestIdFits(*id)) {
-            enqueue(peer,
-                    errorReply(nullptr, -32600, "Invalid Request",
-                               Error("rpc.id_size", "request ID exceeds 1024 serialized bytes",
-                                     "/id", "use a shorter request ID")));
+            enqueue(peer, idTooLong());
             return;
         }
         enqueue(peer, errorReply(id && requestIdFits(*id) ? *id : json::Value(nullptr), -32000,
@@ -156,11 +165,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
                 Error("rpc.response_too_large", "outbound queue is full", "", "narrow the query")));
         }
         // Recheck the final fallback too, not just the original response.
-        if (!event && message.size() > kMaxMessageBytes)
-            message =
-                line(errorReply(nullptr, -32600, "Invalid Request",
-                                Error("rpc.id_size", "request ID exceeds 1024 serialized bytes",
-                                      "/id", "use a shorter request ID")));
+        if (!event && message.size() > kMaxMessageBytes) message = line(idTooLong());
         peer->outputBytes += message.size();
         peer->output.push_back(std::move(message));
         if (peer->output.size() == 1) peer->wake.notify();
@@ -176,154 +181,112 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
         peer->outputBytes += message.size();
         peer->output.push_back(std::move(message));
     }
-    void process(const std::shared_ptr<Peer>& peer, const std::string& frame) {
+    // The answer to one frame, or none for a client's notification. Model thread.
+    std::optional<json::Value> respond(Peer& peer, const std::string& frame) {
         auto parsed =
             json::parse(frame, {.maxBytes = kMaxMessageBytes, .maxValues = kMaxFrameValues});
-        if (!parsed) {
-            enqueue(peer, errorReply(nullptr, -32700, "Parse error", parsed.error()));
-            return;
-        }
+        if (!parsed) return errorReply(nullptr, -32700, "Parse error", parsed.error());
         auto& request = *parsed;
-        if (request.isArray()) {
-            enqueue(peer, errorReply(nullptr, -32600, "Invalid Request",
-                                     Error("rpc.batch", "JSON-RPC arrays are unsupported", "",
-                                           "use the atomic batch command")));
-            return;
-        }
-        if (!request.isObject()) {
-            enqueue(peer, errorReply(nullptr, -32600, "Invalid Request",
-                                     Error("rpc.invalid_request", "expected a request object")));
-            return;
-        }
-        auto* id = request.find("id");
-        if (id && validId(*id) && !requestIdFits(*id)) {
-            enqueue(peer,
-                    errorReply(nullptr, -32600, "Invalid Request",
-                               Error("rpc.id_size", "request ID exceeds 1024 serialized bytes",
-                                     "/id", "use a shorter request ID")));
-            return;
-        }
-        json::Value idValue = id && validId(*id) ? *id : json::Value(nullptr);
-        // Notifications are ignored and recorded without a response.
-        if (!id) {
+        if (request.isArray())
+            return errorReply(nullptr, -32600, "Invalid Request",
+                              Error("rpc.batch", "JSON-RPC arrays are unsupported", "",
+                                    "use the atomic batch command"));
+        if (!request.isObject())
+            return errorReply(nullptr, -32600, "Invalid Request",
+                              Error("rpc.invalid_request", "expected a request object"));
+        const auto* found = request.find("id");
+        if (!found) {
             std::fprintf(stderr, "rpc: rejected client notification\n");
-            return;
+            return std::nullopt;
         }
-        auto* version = request.isObject() ? request.find("jsonrpc") : nullptr;
-        auto* method = request.isObject() ? request.find("method") : nullptr;
-        auto* params = request.isObject() ? request.find("params") : nullptr;
-        if (!validId(*id) || !version || !version->isString() || version->asString() != "2.0" ||
-            !method || !method->isString()) {
-            enqueue(peer, errorReply(idValue, -32600, "Invalid Request",
-                                     Error("rpc.invalid_request", "expected JSON-RPC 2.0 request",
-                                           "", "use an object with id, method and object params")));
-            return;
-        }
-        if (params && !params->isObject()) {
-            enqueue(peer, errorReply(idValue, -32602, "Invalid params",
-                                     Error("rpc.invalid_params", "params must be an object",
-                                           "/params", "send an object of named arguments")));
-            return;
-        }
-        const auto& name = method->asString();
+        if (validId(*found) && !requestIdFits(*found)) return idTooLong();
+        const json::Value id = validId(*found) ? *found : json::Value(nullptr);
+        const auto* version = request.find("jsonrpc");
+        const auto* method = request.find("method");
+        const auto* params = request.find("params");
+        if (!validId(*found) || !version || !version->isString() || version->asString() != "2.0" ||
+            !method || !method->isString())
+            return errorReply(id, -32600, "Invalid Request",
+                              Error("rpc.invalid_request", "expected JSON-RPC 2.0 request", "",
+                                    "use an object with id, method and object params"));
+        if (params && !params->isObject())
+            return badParams(id, Error("rpc.invalid_params", "params must be an object", "/params",
+                                       "send an object of named arguments"));
+        const std::string name = method->asString();
         json::Value args = params ? std::move(request["params"]) : json::Value::object();
-        if (name == "rpc.hello") {
-            auto* client = args.find("client");
-            auto* protocol = args.find("protocol");
-            auto* agent = args.find("agent");
-            auto* mcp = args.find("mcp");
-            if (!client || !client->isString() || !protocol || !protocol->isInt() ||
-                protocol->asInt() != 1 || (agent && !agent->isString()) ||
-                (mcp && !mcp->isBool())) {
-                enqueue(peer, errorReply(idValue, -32602, "Invalid params",
-                                         Error("rpc.hello", "unsupported or incomplete handshake",
-                                               "/params", "send client and protocol 1")));
-                return;
-            }
-            peer->greeted = true;
-            peer->origin = {mcp && mcp->asBool() ? cmd::Origin::Type::Mcp : cmd::Origin::Type::Rpc,
-                            client->asString(), agent ? agent->asString() : std::string{}};
-            auto result = json::Value::object(
-                {{"server", std::string(product::kSlug)},
-                 {"product", std::string(product::kName)},
-                 {"version", std::string(product::kVersion)},
-                 {"protocol", 1},
-                 {"commands", static_cast<std::uint64_t>(registry.all().size())}});
-            enqueue(peer, reply(idValue, std::move(result)));
-            return;
+        if (name == "rpc.hello") return hello(peer, id, args);
+        if (!peer.greeted)
+            return errorReply(id, -32000, "Handshake required",
+                              Error("rpc.handshake", "rpc.hello is required first", "",
+                                    "call rpc.hello with protocol 1"));
+        if (name == "rpc.subscribe") return subscribe(peer, id, args);
+        if (name == "rpc.unsubscribe") return unsubscribe(peer, id, args);
+        return run(peer, id, name, std::move(args));
+    }
+    json::Value hello(Peer& peer, const json::Value& id, const json::Value& args) {
+        const auto* client = args.find("client");
+        const auto* protocol = args.find("protocol");
+        const auto* agent = args.find("agent");
+        const auto* mcp = args.find("mcp");
+        if (!client || !client->isString() || !protocol || !protocol->isInt() ||
+            protocol->asInt() != 1 || (agent && !agent->isString()) || (mcp && !mcp->isBool()))
+            return badParams(id, Error("rpc.hello", "unsupported or incomplete handshake",
+                                       "/params", "send client and protocol 1"));
+        peer.greeted = true;
+        peer.origin = {mcp && mcp->asBool() ? cmd::Origin::Type::Mcp : cmd::Origin::Type::Rpc,
+                       client->asString(), agent ? agent->asString() : std::string{}};
+        return reply(id, json::Value::object(
+                             {{"server", std::string(product::kSlug)},
+                              {"product", std::string(product::kName)},
+                              {"version", std::string(product::kVersion)},
+                              {"protocol", 1},
+                              {"commands", static_cast<std::uint64_t>(registry.all().size())}}));
+    }
+    json::Value subscribe(Peer& peer, const json::Value& id, const json::Value& args) {
+        const auto* topics = args.find("topics");
+        const auto* filter = args.find("filter");
+        if (!topics || !topics->isArray())
+            return badParams(id,
+                             Error("rpc.subscribe", "topics must be an array", "/params/topics"));
+        if (filter && !filter->isObject())
+            return badParams(id,
+                             Error("rpc.subscribe", "filter must be an object", "/params/filter"));
+        if (peer.subscriptions.size() >= 64)
+            return errorReply(
+                id, -32000, "Subscription limit",
+                Error("rpc.subscriptions", "at most 64 subscriptions per peer", "/params/topics",
+                      "unsubscribe an existing subscription before retrying"));
+        Subscription sub;
+        for (const auto& topic : topics->asArray()) {
+            if (!topic.isString())
+                return badParams(
+                    id, Error("rpc.subscribe", "topic must be a string", "/params/topics"));
+            sub.topics.push_back(topic.asString());
         }
-        if (!peer->greeted) {
-            enqueue(peer, errorReply(idValue, -32000, "Handshake required",
-                                     Error("rpc.handshake", "rpc.hello is required first", "",
-                                           "call rpc.hello with protocol 1")));
-            return;
-        }
-        if (name == "rpc.subscribe") {
-            auto* topics = args.find("topics");
-            auto* filter = args.find("filter");
-            if (!topics || !topics->isArray() || (filter && !filter->isObject())) {
-                enqueue(peer, errorReply(idValue, -32602, "Invalid params",
-                                         Error("rpc.subscribe", "topics must be an array",
-                                               "/params/topics")));
-                return;
-            }
-            if (peer->subscriptions.size() >= 64) {
-                enqueue(peer,
-                        errorReply(idValue, -32000, "Subscription limit",
-                                   Error("rpc.subscriptions", "at most 64 subscriptions per peer",
-                                         "/params/topics",
-                                         "unsubscribe an existing subscription before retrying")));
-                return;
-            }
-            Subscription sub;
-            sub.id = "sub_" + std::to_string(peer->nextSubscription++);
-            for (const auto& topic : topics->asArray()) {
-                if (!topic.isString()) {
-                    enqueue(peer, errorReply(idValue, -32602, "Invalid params",
-                                             Error("rpc.subscribe", "topic must be a string",
-                                                   "/params/topics")));
-                    return;
-                }
-                sub.topics.push_back(topic.asString());
-            }
-            if (filter) sub.filter = *filter;
-            auto subId = sub.id;
-            peer->subscriptions.push_back(std::move(sub));
-            auto result = json::Value::object({{"subscription", subId}});
-            enqueue(peer, reply(idValue, std::move(result)));
-            return;
-        }
-        if (name == "rpc.unsubscribe") {
-            auto* sub = args.find("subscription");
-            if (!sub || !sub->isString()) {
-                enqueue(peer, errorReply(idValue, -32602, "Invalid params",
-                                         Error("rpc.unsubscribe", "subscription must be a string",
-                                               "/params/subscription")));
-                return;
-            }
-            auto& subscriptions = peer->subscriptions;
-            subscriptions.erase(std::remove_if(subscriptions.begin(), subscriptions.end(),
-                                               [&](const Subscription& item) {
-                                                   return item.id == sub->asString();
-                                               }),
-                                subscriptions.end());
-            enqueue(peer, reply(idValue, json::Value::object()));
-            return;
-        }
-        auto result = dispatcher.execute({name, args, peer->origin});
-        if (result)
-            enqueue(peer, reply(idValue, std::move(*result)));
-        else {
-            auto error = result.error();
-            int code = error.code == "command.unknown" || error.code == "command.version" ? -32601
-                       : error.code == "command.invalid_args"                             ? -32602
-                                                                                          : -32000;
-            enqueue(peer, errorReply(idValue, code,
-                                     code == -32601   ? "Method not found"
-                                     : code == -32602 ? "Invalid params"
-                                                      : "Command error",
-                                     std::move(error)));
-        }
+        if (filter) sub.filter = *filter;
+        sub.id = "sub_" + std::to_string(peer.nextSubscription++);
+        auto result = json::Value::object({{"subscription", sub.id}});
+        peer.subscriptions.push_back(std::move(sub));
+        return reply(id, std::move(result));
+    }
+    json::Value unsubscribe(Peer& peer, const json::Value& id, const json::Value& args) {
+        const auto* sub = args.find("subscription");
+        if (!sub || !sub->isString())
+            return badParams(id, Error("rpc.unsubscribe", "subscription must be a string",
+                                       "/params/subscription"));
+        std::erase_if(peer.subscriptions,
+                      [&](const Subscription& item) { return item.id == sub->asString(); });
+        return reply(id, json::Value::object());
+    }
+    json::Value run(Peer& peer, const json::Value& id, const std::string& command,
+                    json::Value args) {
+        auto result = dispatcher.execute({command, std::move(args), peer.origin});
+        if (result) return reply(id, std::move(*result));
+        const auto& code = result.error().code;
+        if (code == "command.unknown" || code == "command.version")
+            return errorReply(id, -32601, "Method not found", result.error());
+        if (code == "command.invalid_args") return badParams(id, result.error());
+        return errorReply(id, -32000, "Command error", result.error());
     }
     void io(const std::shared_ptr<Peer>& peer) {
         char bytes[8192];
@@ -367,7 +330,8 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
                     post([weak, admission] {
                         admission->begin();
                         if (auto self = weak.lock(); self && self->running)
-                            self->process(admission->peer, admission->frame);
+                            if (auto answer = self->respond(*admission->peer, admission->frame))
+                                self->enqueue(admission->peer, std::move(*answer));
                         admission->finish();
                     });
                 }

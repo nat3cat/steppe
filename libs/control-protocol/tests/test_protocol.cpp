@@ -26,6 +26,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include "protocol_fixture.h"
 
 using namespace supple;
@@ -203,6 +204,19 @@ TEST_CASE("socket JSON-RPC handshake, dispatch, errors, events and permissions")
         CHECK(invalidParams.find("error")->find("code")->asInt() == -32602);
         CHECK(invalidParams.find("error")->find("data")->find("code")->asString() ==
               "rpc.invalid_params");
+    }
+    const std::pair<const char*, const char*> badSubscriptions[]{
+        {R"({"topics":"session.changed"})", "/params/topics"},
+        {R"({"topics":[7]})", "/params/topics"},
+        {R"({"topics":["session.changed"],"filter":"main"})", "/params/filter"},
+    };
+    for (const auto& [params, at] : badSubscriptions) {
+        CAPTURE(params);
+        auto refused = exchange(
+            fd, std::string(R"({"jsonrpc":"2.0","id":8,"method":"rpc.subscribe","params":)") +
+                    params + "}");
+        CHECK(refused.find("error")->find("code")->asInt() == -32602);
+        CHECK(refused.find("error")->find("data")->find("path")->asString() == at);
     }
     auto sub = exchange(
         fd,
