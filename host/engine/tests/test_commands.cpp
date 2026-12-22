@@ -2671,6 +2671,10 @@ TEST_CASE("plugin.scan in the background returns at once and installs the catalo
     auto& app = *opened;
     EngineRegistry registry;
     cmd::Dispatcher bus(registry, app);
+    // Before the first scan there is nothing to list, and the reply does not wait for one.
+    const auto first = run(bus, "plugin.scan", R"({"wait": false})");
+    CHECK(first.find("plugins")->asArray().empty());
+    CHECK(first.find("job"));
     const auto before = run(bus, "plugin.list", "{}")["plugins"].size();
     REQUIRE(before > 0);
     auto started = run(bus, "plugin.scan", R"({"wait": false})");

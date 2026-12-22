@@ -488,6 +488,11 @@ class EngineApp : public cmd::Host {
     // --- plugins ----------------------------------------------------------------
     const host::ScanReport& pluginScanReport() const { return scanReport_; }
     Result<std::span<const host::PluginInfo>> plugins(bool rescan = false);
+    // The catalogue as it stands, never a scan: empty before the first one.
+    std::span<const host::PluginInfo> knownPlugins() const {
+        return catalogue_ ? std::span<const host::PluginInfo>(*catalogue_)
+                          : std::span<const host::PluginInfo>();
+    }
     // A finished background scan (plugin.scan {wait: false}), on the model thread.
     void installPlugins(std::vector<host::PluginInfo> list, host::ScanReport report);
     std::string& pluginScanJob() { return pluginScanJob_; }  // the running one, if any

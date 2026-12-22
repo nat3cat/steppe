@@ -122,7 +122,8 @@ void registerPluginCommands(cmd::Registry& registry) {
         c.summary = "Rescan configured plugin paths and return the available plugins.";
         c.description =
             "wait: false scans in the background (every module through the supervised "
-            "scanner) and returns at once with the current list and the scan's job; the "
+            "scanner) and returns at once with the current list (empty before the first "
+            "scan) and the scan's job; the "
             "catalogue changes when the job is done. A background scan already running is "
             "returned instead of a second one.";
         c.tags = {"plugin"};
@@ -170,9 +171,10 @@ void registerPluginCommands(cmd::Registry& registry) {
                 }
                 job = running;
             }
-            auto found = engine.plugins(wait);
-            if (!found) return std::move(found).error();
-            auto out = pluginList(Listing::Scan, *found, engine.pluginScanReport());
+            if (wait)
+                if (auto scanned = engine.plugins(true); !scanned)
+                    return std::move(scanned).error();
+            auto out = pluginList(Listing::Scan, engine.knownPlugins(), engine.pluginScanReport());
             out.job = std::move(job);
             return out;
         };
