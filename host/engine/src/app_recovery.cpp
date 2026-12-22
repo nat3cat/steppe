@@ -19,6 +19,7 @@
 #include "app/autosaves.h"
 #include "app/left_sessions.h"
 #include "app/plan_media.h"
+#include "app/plugin_suspects.h"
 #include "app/recording_check.h"
 #include "app/recording_hashes.h"
 #include "app/scratch_session.h"
@@ -270,7 +271,7 @@ EngineApp::RecoveredAutosave EngineApp::readForRecovery(const fs::path& folder,
     }
     // A plug-in a crash report points at, before anything of it loads.
     std::vector<schema::Warning> suspects;
-    warnStoreSuspects(read->project.store, &suspects);
+    suspects_->warnOf(read->project.store, &suspects);
     warn(suspects);
     out.store = std::move(read->project.store);
     return out;
@@ -399,9 +400,9 @@ Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
     return out;
 }
 
-Result<EngineApp::ProjectPlugins> EngineApp::recoverPlugins(
-    const std::string& session, const std::string& autosaveFile,
-    std::vector<schema::Warning>* warnings) {
+Result<ProjectPlugins> EngineApp::recoverPlugins(const std::string& session,
+                                                 const std::string& autosaveFile,
+                                                 std::vector<schema::Warning>* warnings) {
     fs::path folder;
     std::vector<fs::path> candidates;
     ProjectPlugins out;
@@ -432,11 +433,8 @@ Result<EngineApp::ProjectPlugins> EngineApp::recoverPlugins(
         out.autosave = read->file.filename().string();
         out.hash = "sha256:" + sha256Hex(read->text);
         const model::VersionStore& store = read->project.store;
-        std::vector<NamedHead> heads;
-        for (const auto& name : store.branches())
-            if (auto head = store.head(name)) heads.emplace_back(name, std::move(head));
-        out.plugins = gatherPlugins(heads, store.branch());
-        annotateSuspects(out.plugins);
+        out.plugins = suspects_->list(headsOf(store), store.branch());
+        suspects_->annotate(out.plugins);
         return out;
     }
     // As project.recover answers: an autosave nothing could read is "no autosave"; a session

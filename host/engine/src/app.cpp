@@ -9,6 +9,7 @@
 #include "app/left_sessions.h"
 #include "app/midi_learn.h"
 #include "app/plan_media.h"
+#include "app/plugin_suspects.h"
 #include "app/recording_hashes.h"
 #include "app/scratch_session.h"
 #include "app_internal.h"
@@ -37,6 +38,9 @@ EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
     // way, and the registry's examples exercise exactly that.
     scripts_ = std::make_unique<lua::Runtime>();
     planMedia_ = std::make_unique<PlanMedia>(env_, media_);
+    suspects_ = std::make_unique<PluginSuspects>(
+        plugins_, [this](const host::PluginInfo& info) { return pool_ && pool_->isStock(info); },
+        diagnosticsDir(), options_.warnSuspectsOnStderr);
     scratchSession_ = std::make_unique<ScratchSession>(options_.scratchDir, options_.workdir);
     hashes_ = std::make_unique<RecordingHashes>(
         env_, history_,

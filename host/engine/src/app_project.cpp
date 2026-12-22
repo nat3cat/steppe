@@ -12,6 +12,7 @@
 #include <string_view>
 #include "app/autosaves.h"
 #include "app/midi_learn.h"
+#include "app/plugin_suspects.h"
 #include "app/scratch_session.h"
 #include "app_internal.h"
 #include "media_files.h"
@@ -24,7 +25,6 @@
 #include "supple/engine/app.h"
 #include "supple/model/project_file.h"
 #include "supple/model/schemas.h"
-#include "suspects.h"
 
 namespace supple::engine {
 
@@ -93,7 +93,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
         }
         warnings->push_back({"project.modules", std::move(message), moduleFolder.string()});
     }
-    harvestRan();  // what this project ran in process counts for the run
+    if (pool_) suspects_->noteRan(pool_->ranInProcess());
     observedFx_ = {};
     pool_ = plugins_.makePool();
     pool_->racks().setCatalog(modules_);
@@ -328,112 +328,15 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
 
 // --- crash safe-load (topic 7d) ---------------------------------------------------------
 
-std::vector<EngineApp::ProjectPlugin> EngineApp::gatherPlugins(const std::vector<NamedHead>& heads,
-                                                               const std::string& current) const {
-    using Key = std::pair<std::string, std::string>;
-    std::map<Key, ProjectPlugin> byKey;
-    for (const auto& [branch, session] : heads)
-        for (const auto& entry : session->fx) {
-            const model::PluginRef& ref = entry.value->plugin;
-            std::optional<host::PluginInfo> resolved;
-            if (const auto found = PluginLibrary::find(plugins_.known(), ref.id))
-                resolved = std::move(*found);
-            const Key key =
-                resolved ? Key(resolved->format, resolved->id) : Key(ref.format, ref.id);
-            auto [it, added] = byKey.try_emplace(key);
-            ProjectPlugin& p = it->second;
-            if (added) {
-                p.format = key.first;
-                p.id = key.second;
-                p.name = ref.name.empty() && resolved ? resolved->name : ref.name;
-                p.vendor = ref.vendor.empty() && resolved ? resolved->vendor : ref.vendor;
-                p.version = ref.version.empty() && resolved ? resolved->version : ref.version;
-                p.resolved = std::move(resolved);
-                p.mode = plugins_.overrides().mode(key.first, key.second);
-                p.stock = p.resolved && pool_ && pool_->isStock(*p.resolved);
-                p.bridgeable = p.resolved && !p.stock && !host::bridgeExecutable().empty();
-            }
-            if (branch == current) ++p.uses;
-            if (std::ranges::find(p.branches, branch) == p.branches.end())
-                p.branches.push_back(branch);
-        }
-    std::vector<ProjectPlugin> out;
-    for (auto& [key, p] : byKey) out.push_back(std::move(p));
-    return out;
-}
-
-EngineApp::ProjectPlugins EngineApp::currentPlugins() const {
+ProjectPlugins EngineApp::currentPlugins() const {
     ProjectPlugins report;
     report.catalogueEmpty = plugins_.known().empty();
-    std::vector<NamedHead> heads;
-    for (const auto& name : versions().branches())
-        if (auto head = versions().head(name)) heads.emplace_back(name, std::move(head));
-    report.plugins = gatherPlugins(heads, versions().branch());
+    report.plugins = suspects_->list(headsOf(versions()), versions().branch());
     return report;
 }
 
-void EngineApp::annotateSuspects(std::vector<ProjectPlugin>& plugins) {
-    auto found = diagnostics::suspects(diagnosticsDir());
-    if (!found || found->empty()) return;
-    detail::SuspectCheck check(std::move(*found));
-    for (auto& p : plugins) {
-        if (!p.resolved) continue;  // not installed: nothing to load, nothing to protect
-        const auto verdict = check.check(*p.resolved);
-        if (!verdict.applies()) continue;
-        p.suspectBuild = std::string(detail::buildName(verdict.build));
-        p.attribution = verdict.attribution;
-        p.incidents = verdict.incidents;
-    }
-}
-
-void EngineApp::warnSuspects(const std::vector<ProjectPlugin>& plugins,
-                             std::vector<schema::Warning>* warnings) {
-    for (const auto& p : plugins) {
-        // A bridge or a disable already protects this run; a settled one is not a suspect.
-        if (p.suspectBuild.empty() || p.mode != LoadMode::Normal) continue;
-        const std::string who = (p.name.empty() ? p.id : p.name) + " (" + p.id + ")";
-        const std::string how = p.suspectBuild == "unreadable"
-                                    ? ", and the installed file could not be checked against it"
-                                : p.suspectBuild == "version" ? ", for the version installed"
-                                                              : ", for the build installed";
-        const std::string remedy =
-            p.stock ? "it looks like a product fault, so only disabling it is offered: "
-                      "plugin.override {plugin, mode: \"disable\"}"
-                    : (p.bridgeable ? "plugin.override {plugin, mode: \"bridge\" or \"disable\"}"
-                                    : "plugin.override {plugin, mode: \"disable\"}") +
-                          std::string(" before opening protects this run");
-        std::string message = who + " may crash: crash report " + p.incidents.front() +
-                              " points at it (" + p.attribution + how +
-                              "); it loads normally here. " + remedy +
-                              "; crash.settle the report once the plug-in is trusted.";
-        if (options_.warnSuspectsOnStderr && suspectsWarned_.insert(p.format + "/" + p.id).second)
-            std::fprintf(stderr, "%s\n", message.c_str());
-        if (warnings)
-            warnings->push_back({"project.suspect_plugin", std::move(message), "/plugins/" + p.id});
-    }
-}
-
-void EngineApp::warnStoreSuspects(const model::VersionStore& store,
-                                  std::vector<schema::Warning>* out) {
-    auto suspected = diagnostics::suspects(diagnosticsDir());
-    if (!suspected || suspected->empty()) return;
-    std::vector<NamedHead> heads;
-    bool holdsPlugins = false;
-    for (const auto& name : store.branches())
-        if (auto head = store.head(name)) {
-            holdsPlugins = holdsPlugins || !head->fx.empty();
-            heads.emplace_back(name, std::move(head));
-        }
-    if (!holdsPlugins) return;
-    // The load scans the catalogue for these plug-ins anyway; the check needs it first.
-    (void)plugins_.catalogue();
-    auto list = gatherPlugins(heads, store.branch());
-    annotateSuspects(list);
-    warnSuspects(list, out);
-}
-
-Result<EngineApp::ProjectPlugins> EngineApp::projectPlugins(
-    const fs::path& where, bool asTemplate, std::vector<schema::Warning>* warnings) {
+Result<ProjectPlugins> EngineApp::projectPlugins(const fs::path& where, bool asTemplate,
+                                                 std::vector<schema::Warning>* warnings) {
     const fs::path path = resolve(where);
     std::error_code ec;
     const fs::path file = asTemplate && fs::is_directory(path, ec) ? path / "project.json" : path;
@@ -443,59 +346,24 @@ Result<EngineApp::ProjectPlugins> EngineApp::projectPlugins(
     out.path = file.string();
     out.hash = "sha256:" + sha256Hex(*text);
     out.source = asTemplate ? "template" : "file";
-    std::vector<NamedHead> heads;
-    std::string current = "main";
     if (asTemplate) {
         auto session = model::parseProject(*text, warnings);
         if (!session) return std::move(session).error();
-        heads.emplace_back(current, std::make_shared<const model::Session>(std::move(*session)));
+        out.plugins = suspects_->list(
+            {{"main", std::make_shared<const model::Session>(std::move(*session))}}, "main");
     } else {
         auto opened = model::parseProjectFile(*text, warnings, replayableStep);
         if (!opened) return std::move(opened).error();
-        current = opened->store.branch();
-        for (const auto& name : opened->store.branches())
-            if (auto head = opened->store.head(name)) heads.emplace_back(name, std::move(head));
+        out.plugins = suspects_->list(headsOf(opened->store), opened->store.branch());
     }
     out.catalogueEmpty = plugins_.known().empty();
-    out.plugins = gatherPlugins(heads, current);
-    annotateSuspects(out.plugins);
+    suspects_->annotate(out.plugins);
     return out;
 }
 
-void EngineApp::harvestRan() {
-    if (!pool_) return;
-    for (auto& ran : pool_->ranInProcess()) {
-        // An earlier project of the run may have run it already: the first sighting stands.
-        auto known = std::ranges::find_if(ranBefore_, [&](const InstancePool::Ran& seen) {
-            return seen.info.format == ran.info.format && seen.info.id == ran.info.id;
-        });
-        if (known == ranBefore_.end())
-            ranBefore_.push_back(std::move(ran));
-        else if (ran.since < known->since)
-            known->since = ran.since;
-    }
-}
-
 void EngineApp::settleCleanSuspects() {
-    harvestRan();
-    if (ranBefore_.empty()) return;
-    auto found = diagnostics::suspects(diagnosticsDir());
-    if (!found || found->empty()) return;
-    detail::SuspectCheck check(std::move(*found));
-    for (const auto& ran : ranBefore_) {
-        // Only the build the report named, or the version when it named none: a plug-in whose
-        // file could not be checked ran fine, but is not known to be the one that crashed.
-        const auto verdict = check.check(ran.info);
-        if (verdict.build != detail::SuspicionVerdict::Build::Same &&
-            verdict.build != detail::SuspicionVerdict::Build::Version)
-            continue;
-        // Only a report older than this run's first sight of the plug-in active: another process
-        // sharing the folder may have crashed in it since, and a clean run here cannot clear that.
-        for (std::size_t i = 0; i < verdict.incidents.size(); ++i)
-            if (verdict.incidentTimes[i] < ran.since)
-                (void)diagnostics::settle(verdict.incidents[i], diagnosticsDir());
-    }
-    ranBefore_.clear();
+    suspects_->noteRan(pool_->ranInProcess());
+    suspects_->settleClean();
 }
 
 // Envelopes and routes store a plug-in parameter by its canonical reference
@@ -596,7 +464,7 @@ Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warn
     // A plug-in an earlier crash report points at is warned of, never refused or changed here:
     // the engine does not prompt and does not override itself (the frontend or the agent asked
     // first with project.plugins, and plugin.override).
-    warnStoreSuspects(opened->store, warnings);
+    suspects_->warnOf(opened->store, warnings);
     if (opened->branchesDropped && warnings) {
         const Error& why = *opened->branchesDropped;
         warnings->push_back({"project.history",

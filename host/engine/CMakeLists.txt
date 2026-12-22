@@ -26,6 +26,7 @@ supple_add_library(engine
     src/app/midi_learn.cpp
     src/app/plan_media.cpp
     src/app/plugin_library.cpp
+    src/app/plugin_suspects.cpp
     src/app/record_targets.cpp
     src/app/recording_check.cpp
     src/app/recording_hashes.cpp

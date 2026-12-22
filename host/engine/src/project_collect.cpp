@@ -33,7 +33,7 @@ struct ProjectPart {
         std::set<std::string> hashes, branches;
     };
     std::map<std::pair<fs::path, std::string>, MediaUse> mediaUses;
-    std::vector<EngineApp::ProjectPlugin> plugins;
+    std::vector<ProjectPlugin> plugins;
     bool catalogueEmpty = false;
     // Filled by the check and guarded on publication.
     Files files;  // every file the plan relied on: identity, or "" when absent

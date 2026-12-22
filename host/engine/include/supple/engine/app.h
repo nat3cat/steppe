@@ -48,6 +48,7 @@
 #include "supple/engine/midi_ports.h"
 #include "supple/engine/offline.h"
 #include "supple/engine/plugin_library.h"
+#include "supple/engine/project_plugins.h"
 #include "supple/engine/realtime.h"
 #include "supple/engine/render_registry.h"
 #include "supple/engine/sync_follower.h"
@@ -58,6 +59,7 @@
 namespace supple::engine {
 struct RackClip;
 class PlanMedia;
+class PluginSuspects;
 class RecordingHashes;
 class ScratchSession;
 
@@ -186,28 +188,6 @@ class EngineApp : public cmd::Host,
     // rack silence). Returns whether anything changed.
     Result<bool> setLoadOverride(const host::PluginInfo& info, LoadMode mode);
     // --- crash safe-load (topic 7d) -----------------------------------------------------
-    // One plug-in a project names, as project.plugins reports it.
-    struct ProjectPlugin {
-        std::string format, id, name, vendor, version;  // as the file names it (id: as resolved)
-        std::int64_t uses = 0;                          // its fx in the saved (current) branch
-        std::vector<std::string> branches;              // the branches whose head uses it
-        std::optional<host::PluginInfo> resolved;       // the catalogue as it stands, never a scan
-        LoadMode mode = LoadMode::Normal;               // this run's override
-        bool stock = false, bridgeable = false;
-        // A crash report points at it and the installed file is that build (or that version
-        // when the report names no build, or it could not be checked): which, and why.
-        std::string suspectBuild;  // "", same, version or unreadable
-        std::string attribution;   // fault_in_image or active_token
-        std::vector<std::string> incidents;
-    };
-    struct ProjectPlugins {
-        std::string path, hash;  // hash: "sha256:" of the bytes read, for open's expectHash
-        // What was read: "file", "template", "session" or "autosave" (project.recover's two
-        // sources); `autosave` is the autosave file it read ("" when a session has none).
-        std::string source = "file", autosave;
-        bool catalogueEmpty = false;
-        std::vector<ProjectPlugin> plugins;
-    };
     // The same catalogue check for the open song, including unsaved edits.
     ProjectPlugins currentPlugins() const;
     // The plug-ins a project file names, without loading any: every branch's head, not the
@@ -686,20 +666,7 @@ class EngineApp : public cmd::Host,
         std::shared_ptr<std::atomic<bool>> finished;
     };
     std::vector<JobThread> jobs_;
-    // Topic 7d. The plug-ins earlier projects of this run ran in process (the pool that made
-    // them is replaced with the project), and the ones this run already said it suspects.
-    std::vector<InstancePool::Ran> ranBefore_;
-    std::set<std::string> suspectsWarned_;
-    using NamedHead = std::pair<std::string, std::shared_ptr<const model::Session>>;
-    std::vector<ProjectPlugin> gatherPlugins(const std::vector<NamedHead>& heads,
-                                             const std::string& current) const;
-    void annotateSuspects(std::vector<ProjectPlugin>& plugins);
-    // The suspect warnings for a project about to be loaded (open and both recoveries).
-    void warnStoreSuspects(const model::VersionStore& store, std::vector<schema::Warning>* out);
     Result<std::vector<std::filesystem::path>> autosaveCandidates(const std::string& name) const;
-    void warnSuspects(const std::vector<ProjectPlugin>& plugins,
-                      std::vector<schema::Warning>* warnings);
-    void harvestRan();
     Status moveScratchMedia(const std::filesystem::path& to, const std::function<Status()>& publish,
                             std::vector<schema::Warning>* warnings);
     std::unique_ptr<PlanMedia> planMedia_;
@@ -826,6 +793,7 @@ class EngineApp : public cmd::Host,
                                       const std::vector<std::filesystem::path>& files,
                                       const std::string& path,
                                       std::vector<RecordingWarning>& warnings);
+    std::unique_ptr<PluginSuspects> suspects_;
     std::unique_ptr<ScratchSession> scratchSession_;
     std::unique_ptr<RecordingHashes> hashes_;
 };
