@@ -214,7 +214,6 @@ class RackSpace : public ui::Node {
     // How strong `src`'s output `out` is, 0..1, from its telemetry or, out of
     // view, its measured level.
     double outputLevel(const RackScene::Module& src, int out) const;
-    bool connected(const RackScene::Module& m, const rack::PanelItem& item) const;
     model::CableEnd endOf(const RackScene::Module& m, const rack::PanelItem& item) const;
     void endDrag(bool commit);
     void hover(std::optional<model::Id> module);

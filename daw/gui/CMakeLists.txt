@@ -237,6 +237,7 @@ add_library(gui-app STATIC
   app/rack_search.cpp
   app/rack_source.cpp
   app/rack_space.cpp
+  app/rack_space_paint.cpp
   app/rack_tabs.cpp
   app/rack_window.cpp
   app/recovery.cpp
