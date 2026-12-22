@@ -304,7 +304,7 @@ Result<Render> prepare(EngineApp& e, const model::Session& s, const model::RackC
             catalogue.assign(plugins->begin(), plugins->end());
         }
         resolver = [catalogue = std::move(catalogue)](const model::PluginRef& ref) {
-            return PluginLibrary::find(catalogue, ref.id);
+            return host::requirePlugin(catalogue, ref.id, "plugin.unknown");
         };
     }
     return Render([copy = std::move(*copy), resolver = std::move(resolver),

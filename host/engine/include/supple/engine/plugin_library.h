@@ -14,8 +14,8 @@
 #include "supple/engine/app_env.h"
 #include "supple/engine/instance_pool.h"
 #include "supple/engine/load_overrides.h"
+#include "supple/host/catalogue.h"
 #include "supple/host/instance.h"
-#include "supple/host/scan.h"
 
 namespace supple::engine {
 
@@ -28,15 +28,14 @@ class PluginLibrary {
 
     // --- catalogue ---------------------------------------------------------------------
     // Scans the search path on the first call, and when `rescan` asks for it.
-    Result<std::span<const host::PluginInfo>> catalogue(host::Rescan rescan = host::Rescan::No);
-    // As it stands, never a scan: empty before the first one.
-    std::span<const host::PluginInfo> known() const {
-        return catalogue_ ? std::span<const host::PluginInfo>(*catalogue_)
-                          : std::span<const host::PluginInfo>();
+    Result<std::span<const host::PluginInfo>> catalogue(host::Rescan rescan = host::Rescan::No) {
+        return catalogue_.plugins(rescan);
     }
+    // As it stands, never a scan: empty before the first one.
+    std::span<const host::PluginInfo> known() const { return catalogue_.known(); }
     // What a background scan (plugin.scan {wait: false}) found.
     void install(std::vector<host::PluginInfo> list, host::ScanReport report);
-    const host::ScanReport& scanReport() const { return scanReport_; }
+    const host::ScanReport& scanReport() const { return catalogue_.report(); }
     std::string& scanJob() { return scanJob_; }  // the background scan that runs, or ""
 
     // --- DSP scripts -------------------------------------------------------------------
@@ -47,11 +46,8 @@ class PluginLibrary {
     // that changes what a catalogue already read would say.
     Status setScriptFolders(std::vector<std::filesystem::path> folders);
 
-    // By id (exact, then whatever the case) or display name: "plugin.unknown", with the closest id.
-    static Result<host::PluginInfo> find(std::span<const host::PluginInfo> catalogue,
-                                         std::string_view idOrName);
-    // The same in this catalogue, for a plug-in to load: "plugin.disabled" when an override
-    // disables it.
+    // By id or display name (host::findPlugin), for a plug-in to load: "plugin.unknown" with the
+    // closest id, "plugin.disabled" when an override disables it.
     Result<host::PluginInfo> find(std::string_view idOrName);
     // The same, disabled or not.
     Result<host::PluginInfo> lookup(std::string_view idOrName);
@@ -88,12 +84,9 @@ class PluginLibrary {
     std::unique_ptr<InstancePool> makePool();
 
   private:
-    void accept(std::vector<host::PluginInfo> list, host::ScanReport report);
-
     const AppEnv& env_;
     MainThreadWake& wake_;
-    std::optional<std::vector<host::PluginInfo>> catalogue_;
-    host::ScanReport scanReport_;
+    host::Catalogue catalogue_;
     std::string scanJob_;
     std::vector<std::filesystem::path> scriptFolders_;
     bool scriptsChanged_ = false;  // since the background scan started

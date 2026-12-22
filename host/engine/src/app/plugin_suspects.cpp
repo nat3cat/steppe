@@ -34,8 +34,7 @@ std::vector<ProjectPlugin> PluginSuspects::list(const NamedHeads& heads,
         for (const auto& entry : session->fx) {
             const model::PluginRef& ref = entry.value->plugin;
             std::optional<host::PluginInfo> resolved;
-            if (const auto found = PluginLibrary::find(library_.known(), ref.id))
-                resolved = std::move(*found);
+            if (const auto* found = host::findPlugin(library_.known(), ref.id)) resolved = *found;
             const Key key =
                 resolved ? Key(resolved->format, resolved->id) : Key(ref.format, ref.id);
             auto [it, added] = byKey.try_emplace(key);

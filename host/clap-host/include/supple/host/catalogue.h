@@ -24,6 +24,8 @@ class Catalogue {
     Result<std::span<const PluginInfo>> plugins(Rescan rescan = Rescan::No);
     // Those of the last scan, without scanning.
     std::span<const PluginInfo> known() const;
+    // Whether there was one. It may have found nothing.
+    bool scanned() const { return plugins_.has_value(); }
     const ScanReport& report() const { return report_; }
     // The outcome of a scan made elsewhere, on a worker.
     void install(std::vector<PluginInfo> plugins, ScanReport report);

@@ -2602,8 +2602,8 @@ TEST_CASE(
     plugin.id = "com.example.effect";
     plugin.name = "Some Effect";
     const std::vector<host::PluginInfo> catalogue{plugin};
-    REQUIRE(PluginLibrary::find(catalogue, "COM.EXAMPLE.EFFECT"));
-    REQUIRE(PluginLibrary::find(catalogue, "some effect"));
+    REQUIRE(host::findPlugin(catalogue, "COM.EXAMPLE.EFFECT"));
+    REQUIRE(host::findPlugin(catalogue, "some effect"));
 }
 
 TEST_CASE("rack inputs: MIDI and rack replace each other in either order and across reopen") {

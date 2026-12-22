@@ -75,7 +75,7 @@ std::vector<std::string> fxOf(EngineApp& app, const host::PluginInfo& info) {
         const auto& ref = entry.value->plugin;
         bool same = ref.id == info.id;
         if (!same && plugins)
-            if (auto found = PluginLibrary::find(*plugins, ref.id))
+            if (const auto* found = host::findPlugin(*plugins, ref.id))
                 same = found->id == info.id && found->format == info.format;
         if (same) out.push_back(entry.id.str());
     }
