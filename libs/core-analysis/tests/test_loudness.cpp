@@ -96,7 +96,9 @@ TEST_CASE("Tech 3341 integrated, M and S cases 1-6, 9, 10, 12, 13") {
     for (double rate : {44100.0, 48000.0, 96000.0}) {
         auto c1 = measure(rate, Layout::Stereo, {{20, -23}});
         print("1 I", rate, c1.i, -23);
-        check(c1.i, -23, 0.1);
+        // Tech 3341 allows 0.1. BS.1770's own tone is 997 Hz at 48 kHz, where
+        // this 1 kHz one reads 0.007 dB high.
+        check(c1.i, -23, rate == 48000 ? 0.01 : 0.02);
         check(c1.m, -23, 0.1);
         check(c1.s, -23, 0.1);
         auto c3 = measure(rate, Layout::Stereo, {{10, -36}, {60, -23}, {10, -36}});
@@ -207,7 +209,11 @@ TEST_CASE("silence remains undefined and K response follows analog prototype") {
         const auto analogShelf = (vh * jw * jw + vb * ws / 0.7071752369554196 * jw + ws * ws) /
                                  (jw * jw + ws / 0.7071752369554196 * jw + ws * ws);
         const auto analogHp = jw * jw / (jw * jw + wh / 0.5003270373238773 * jw + wh * wh);
-        const double expected = 20 * std::log10(std::abs(analogShelf * analogHp));
+        // BS.1770's high-pass numerator is 1, -2, 1, so its passband sits a
+        // constant 0.043 dB above the prototype's.
+        const double w = std::tan(wh / 2 / 48000);
+        const double lift = 1 + w / 0.5003270373238773 + w * w;
+        const double expected = 20 * std::log10(std::abs(analogShelf * analogHp) * lift);
         CHECK(std::abs(measured - expected) < 0.01);
     }
 }

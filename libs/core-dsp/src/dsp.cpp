@@ -71,7 +71,8 @@ Coefficients kShelf(double fs) {
 Coefficients kHighpass(double fs) {
     constexpr double f = 38.13547087602444, q = 0.5003270373238773;
     const double k = std::tan(pi * f / fs), d = 1 + k / q + k * k;
-    return {1 / d, -2 / d, 1 / d, 2 * (k * k - 1) / d, (1 - k / q + k * k) / d};
+    // BS.1770 publishes the numerator 1, -2, 1, not divided by d.
+    return {1, -2, 1, 2 * (k * k - 1) / d, (1 - k / q + k * k) / d};
 }
 
 double hann(std::size_t i, std::size_t n) { return kernel::hann(i, n); }

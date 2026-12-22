@@ -7,13 +7,13 @@
     "layout": "stereo"
   },
   "loudness": {
-    "integrated_lufs": -18.2,
+    "integrated_lufs": -18.1,
     "lra_lu": 0.0,
     "max_momentary_lufs": -17.1,
     "max_short_term_lufs": -18.1,
     "true_peak_dbtp": -3.3,
     "sample_peak_dbfs": -3.3,
-    "plr_lu": 14.9
+    "plr_lu": 14.8
   },
   "spectral": {
     "centroid_hz": {

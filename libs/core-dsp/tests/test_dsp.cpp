@@ -13,6 +13,7 @@
 #include "supple/dsp/dsp.h"
 
 using namespace supple::dsp;
+// The tables BS.1770-5 publishes for its two filters (Annex 1, tables 1 and 2).
 TEST_CASE("BS.1770 coefficients at 48 kHz") {
     auto s = kShelf(48000);
     CHECK(s.b0 == doctest::Approx(1.53512485958697).epsilon(1e-12));
@@ -21,11 +22,11 @@ TEST_CASE("BS.1770 coefficients at 48 kHz") {
     CHECK(s.a1 == doctest::Approx(-1.69065929318241).epsilon(1e-12));
     CHECK(s.a2 == doctest::Approx(0.73248077421585).epsilon(1e-12));
     auto h = kHighpass(48000);
-    CHECK(
-        h.b0 ==
-        doctest::Approx(
-            1.0 / (1 + std::tan(std::numbers::pi * 38.13547087602444 / 48000) / 0.5003270373238773 +
-                   std::pow(std::tan(std::numbers::pi * 38.13547087602444 / 48000), 2))));
+    CHECK(h.b0 == 1.0);
+    CHECK(h.b1 == -2.0);
+    CHECK(h.b2 == 1.0);
+    CHECK(h.a1 == doctest::Approx(-1.99004745483398).epsilon(1e-12));
+    CHECK(h.a2 == doctest::Approx(0.99007225036621).epsilon(1e-12));
 }
 TEST_CASE("DSP processing can run on RT thread") {
     DenormalGuard denormals;

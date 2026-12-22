@@ -9,7 +9,7 @@
   "loudness": {
     "integrated_lufs": -16.3,
     "lra_lu": 1.5,
-    "max_momentary_lufs": -14.2,
+    "max_momentary_lufs": -14.1,
     "max_short_term_lufs": -15.9,
     "true_peak_dbtp": -7.5,
     "sample_peak_dbfs": -7.5,
