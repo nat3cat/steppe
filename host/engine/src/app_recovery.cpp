@@ -2,24 +2,13 @@
 // Copyright (c) 2026 Supple Audio
 // Recordings left by a crash, unsaved sessions left behind (ADR-0078) and scratch media.
 #include <algorithm>
-#include <cctype>
-#include <charconv>
-#include <chrono>
-#include <condition_variable>
-#include <cstdlib>
-#include <ctime>
-#include <fstream>
 #include <functional>
 #include <iterator>
 #include <mutex>
 #include <set>
-#include <string_view>
-#include <thread>
-#include <tuple>
 #include "app/autosave_recovery.h"
 #include "app/autosaves.h"
 #include "app/left_sessions.h"
-#include "app/plan_media.h"
 #include "app/plugin_suspects.h"
 #include "app/recording_check.h"
 #include "app/recording_hashes.h"
@@ -29,7 +18,6 @@
 #include "recording_files.h"
 #include "session_lock.h"
 #include "supple/audio/wav_stream.h"
-#include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/engine/app.h"
 #include "supple/model/project_file.h"

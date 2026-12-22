@@ -4,27 +4,16 @@
 #include "app/midi_learn.h"
 #include "app/plan_media.h"
 #include "app_internal.h"
-#include "launch_commit.h"
+#include "meters.h"
 #include "supple/engine/app.h"
-#include "supple/engine/dummy_backend.h"
 #include "supple/model/numeric.h"
 
 #if !defined(_WIN32)
 #include <poll.h>
 #endif
 #include <algorithm>
-#include <cctype>
 #include <chrono>
-#include <cmath>
-#include <cstdlib>
-#include <ctime>
 #include <optional>
-#include <set>
-#include <string_view>
-#include <tuple>
-#include "meters.h"
-#include "recording_files.h"
-#include "supple/audio/audio_file.h"
 
 namespace supple::engine {
 

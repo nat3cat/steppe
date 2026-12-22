@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/engine/app.h"
-#include <algorithm>
 #include <chrono>
 #include <functional>
-#include <mutex>
 #include <string_view>
 #include "app/left_sessions.h"
 #include "app/midi_learn.h"

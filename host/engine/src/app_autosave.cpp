@@ -2,13 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 // EngineApp's autosaves, and running plug-ins' states.
 #include <algorithm>
-#include <string_view>
 #include "app/autosaves.h"
 #include "app/project_file.h"
 #include "app/scratch_session.h"
 #include "app_internal.h"
-#include "recording_files.h"
-#include "supple/audio/wav_stream.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/engine/app.h"

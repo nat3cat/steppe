@@ -2,11 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // EngineApp's project files: save, open, templates, crash safe-load and branches.
 #include <algorithm>
-#include <cstdlib>
-#include <ctime>
 #include <functional>
-#include <iterator>
-#include <mutex>
 #include <set>
 #include <string_view>
 #include "app/autosaves.h"
@@ -22,7 +18,6 @@
 #include "rack_pool.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
-#include "supple/diagnostics/reports.h"
 #include "supple/engine/app.h"
 #include "supple/model/project_file.h"
 #include "supple/model/schemas.h"

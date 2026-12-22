@@ -7,7 +7,6 @@
 #include <string_view>
 #include <tuple>
 #include "app/project_file.h"
-#include "app/recording_check.h"
 #include "app/recording_hashes.h"
 #include "app/take_placement.h"
 #include "app_internal.h"
