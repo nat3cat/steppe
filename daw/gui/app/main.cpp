@@ -315,12 +315,19 @@ int frontendMain(int argc, char** argv) {
     }
     // Leaving an unsaved project discards it: its recordings go with it.
     std::shared_ptr<void> discardUnsaved(nullptr, [&](void*) { (*app)->clearScratch(); });
-    if (!o.project.empty() && fs::exists(o.project)) {
-        auto opened = (*app)->open(o.project);
-        if (!opened) {
-            std::fprintf(stderr, "%s\n", opened.error().toString().c_str());
-            return 1;
-        }
+    // A project that cannot be opened: a file manager's double-click shows no
+    // stderr, so an interactive run opens its window and says so there.
+    std::optional<Error> notOpened;
+    if (!o.project.empty()) {
+        std::error_code ec;
+        if (!fs::exists(o.project, ec))
+            notOpened = Error("project.open", "there is no such file");
+        else if (auto opened = (*app)->open(o.project); !opened)
+            notOpened = opened.error();
+        if (notOpened)
+            std::fprintf(stderr, "%s: %s\n", o.project.string().c_str(),
+                         notOpened->toString().c_str());
+        if (notOpened && fs::exists(o.project, ec) && (o.offscreen || o.frames > 0)) return 1;
     }
     auto registry = engine::engineCommands();
     gui::UiState uiState;
@@ -1291,6 +1298,9 @@ int frontendMain(int argc, char** argv) {
         // which says why and offers the others.
         if (!audioDevice.lastError().empty()) audioDevice.open();
     }
+
+    if (notOpened && !o.offscreen && o.frames == 0)
+        fileActions.showOpenFailed(o.project, *notOpened);
 
     // Per-project UI state (gui.md §1.2).
     gui::UiPersistence uiFile([&loop] { loop.post([] {}); });

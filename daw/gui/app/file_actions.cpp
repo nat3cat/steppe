@@ -660,6 +660,11 @@ void FileActions::openPath(const std::filesystem::path& path) {
     });
 }
 
+void FileActions::showOpenFailed(const std::filesystem::path& path, const Error& error) {
+    showNotice("file.openfailed", ui::Icon::Warning, "The project could not be opened",
+               path.string() + "\n" + error.message + "\nA new project is open instead.");
+}
+
 std::filesystem::path projectFolderPath(std::filesystem::path chosen,
                                         const std::filesystem::path& current) {
     namespace fs = std::filesystem;

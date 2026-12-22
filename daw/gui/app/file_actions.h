@@ -79,7 +79,6 @@ class FileActions {
     // changed revisions require a fresh discard decision before delivery.
     std::function<void(DialogLifetime::Paths)> guardDialog(
         std::function<void(DialogLifetime::Paths)> done, bool opening = false);
-    // For tests: what a dialog would have returned.
     // Before a project, a recovery or a template loads, ask about the plug-ins a crash report
     // points at (safe-load, topic 7d). Without one nothing is asked.
     void setSafeLoad(SafeLoad* safeLoad) { safeLoad_ = safeLoad; }
@@ -93,6 +92,8 @@ class FileActions {
     // must outlive this.
     void setMusicDraft(std::function<std::string()> token) { musicDraft_ = std::move(token); }
     void openPath(const std::filesystem::path& path);
+    // The project named at start could not be opened, and why.
+    void showOpenFailed(const std::filesystem::path& path, const Error& error);
     // In projectFolderPath(); `history` keeps main's undo history too.
     void saveAs(const std::filesystem::path& path, bool history = false);
     // One file: onto the selected track (or a new one) at the playhead.
