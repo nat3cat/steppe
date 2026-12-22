@@ -38,6 +38,8 @@ void Application::addWindowActions() {
         side.toggle("browser");
         if (side.showing("browser")) browser.focusSearch();
     });
+    actions.addUi("ui.history", "View: history and command log",
+                  [this] { side.toggle("history"); });
     actions.addUi("ui.mouse", "Edit: mouse modifiers…", [this] { mouseDialog.open(); });
     actions.addUi("ui.preferences", "Edit: preferences…",
                   [this] { preferencesDialog.open(&workspace); });

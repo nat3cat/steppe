@@ -2039,17 +2039,16 @@ TEST_CASE("mixer: grouped strips, a fader drag is one undo step, toggles, pan, C
     f.snapshot("mixer.png");
 }
 
-TEST_CASE(
-    "history dock: versions, jump back, redo, branches, the command log with agents attributed") {
+TEST_CASE("history: versions, jump back, redo, branches, the command log with agents attributed") {
     Fixture f;
     if (!f.ok) return;
-    gui::HistoryPanel history(*f.root, *f.actions);
+    gui::HistoryPanel history(*f.root, *f.commands);
     f.editor->close();
-    {  // the app's layout: the dock is a full-height column on the right
+    {  // the app's layout: a full-height column on the right
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Row;
         frame->emplace<ui::Node>("arrange").layout.width = ui::SizeRule::fraction();
-        frame->add(history.build());
+        frame->add(history.build()).layout.width = ui::SizeRule::fixed(360);
         f.root->setContent(std::move(frame));
     }
     history.setVisible(true);

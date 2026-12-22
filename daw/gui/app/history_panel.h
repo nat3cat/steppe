@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The command log and history dock (docs/specs/gui.md §4.10): the current
+// The side panel's History tab (docs/specs/gui.md §4.10): the current
 // branch's versions (undo, redo, jump to a version), the branches (switch,
 // create, merge into main, delete), and the command log — every command with
 // its origin, arguments and outcome, agent commands visibly attributed.
 #pragma once
 
-#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
-#include "app_actions.h"
 #include "supple/ui/root.h"
+#include "ui_commands.h"
 
 namespace supple::ui {
 class Label;
@@ -24,14 +24,8 @@ namespace supple::gui {
 
 class HistoryPanel {
   public:
-    HistoryPanel(ui::Root& root, AppActions& actions);
-    // Set before build() when the side panel holds this panel as a tab
-    // (gui.md §4.14): `toggle` then asks the host, which shows and hides the
-    // panel with setVisible, and the panel leaves out its own title row and
-    // width.
-    std::function<void()> host;
-    std::unique_ptr<ui::Node> build();  // hidden until toggled
-    void toggle();
+    HistoryPanel(ui::Root& root, UiCommands& commands);
+    std::unique_ptr<ui::Node> build();  // hidden until setVisible
     void setVisible(bool visible);
     bool visible() const;
     void sync();  // every loop pass
@@ -59,7 +53,6 @@ class HistoryPanel {
     void pollLog();
     void showEntry(std::size_t row);
     ui::Root& root_;
-    AppActions& actions_;
     UiCommands& commands_;
     engine::EngineApp& app_;
     ui::Node* panel_ = nullptr;

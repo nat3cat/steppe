@@ -609,10 +609,10 @@ TEST_CASE("an action binds the selected tracks ($selection.track)") {
     CHECK(a.app->head().tracks.find(*model::Id::parse(track)) == nullptr);
 }
 
-TEST_CASE("audit3: history notices branches that share the current head") {
+TEST_CASE("history notices branches that share the current head") {
     App a;
     REQUIRE(a.ok);
-    gui::HistoryPanel panel(*a.root, *a.actions);
+    gui::HistoryPanel panel(*a.root, *a.commands);
     a.root->setContent(panel.build());
     panel.setVisible(true);
     panel.sync();

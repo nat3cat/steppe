@@ -78,11 +78,12 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
             registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
-        history = std::make_unique<gui::HistoryPanel>(*root, *actions);
+        history = std::make_unique<gui::HistoryPanel>(*root, *commands);
         inspector = std::make_unique<gui::Inspector>(*root, *actions);
         side = std::make_unique<gui::SidePanel>(*root);
         side->addToggleAction(*actions);
-        history->host = [this] { side->toggle("history"); };
+        actions->addUi("ui.history", "View: history and command log",
+                       [this] { side->toggle("history"); });
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Row;
         if (withChrome) {
@@ -249,9 +250,6 @@ TEST_CASE("side panel: its width drags, clamps and resets; its state saves and r
 TEST_CASE("side panel: the history is a tab; its action opens the panel on it") {
     Fixture f;
     if (!f.ok) return;
-    // In the panel the history has no title row or Close of its own.
-    CHECK(f.root->find("history.title") == nullptr);
-    CHECK(f.root->find("history.close") == nullptr);
     f.exec("track.add", R"({"name":"Bass"})");
     REQUIRE(f.actions->run("ui.history"));
     f.pass();

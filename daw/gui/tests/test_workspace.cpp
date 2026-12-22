@@ -38,7 +38,7 @@ using gui::test::AppShell;
 TEST_CASE("hidden docks release their own focus and preserve focus elsewhere") {
     App a;
     if (!a.ok) return;
-    gui::HistoryPanel history(*a.root, *a.actions);
+    gui::HistoryPanel history(*a.root, *a.commands);
     gui::MeterFeed feed;
     gui::Mixer mixer(*a.root, *a.actions, *a.dispatcher, *a.app, feed);
     auto frame = std::make_unique<ui::Node>("window");

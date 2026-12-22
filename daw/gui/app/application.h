@@ -147,7 +147,7 @@ class Application {
     MidiEditor midi{root, actions, dispatcher, *app, selection};
     RoutingMatrix routing{routingPanel, actions, dispatcher, *app};
     Mixer mixer{root, actions, dispatcher, *app, meters};
-    HistoryPanel history{root, actions};
+    HistoryPanel history{root, commands};
     SidePanel side{root};
     Inspector inspector{root, actions};
     const NativeDialogs::Post later = [this](auto work) { modelLoop.post(std::move(work)); };

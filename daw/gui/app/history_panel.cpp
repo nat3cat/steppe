@@ -28,16 +28,13 @@ bool agentOrigin(const std::string& o) {
 
 }  // namespace
 
-HistoryPanel::HistoryPanel(ui::Root& root, AppActions& actions)
-    : root_(root), actions_(actions), commands_(actions.commands()), app_(actions.app()) {
-    actions_.addUi("ui.history", "View: history and command log", [this] { toggle(); });
-}
+HistoryPanel::HistoryPanel(ui::Root& root, UiCommands& commands)
+    : root_(root), commands_(commands), app_(commands.app()) {}
 
 std::unique_ptr<ui::Node> HistoryPanel::build() {
     auto panel = std::make_unique<ui::Node>("history");
     panel_ = panel.get();
     panel->layout.dir = ui::Layout::Dir::Column;
-    if (!host) panel->layout.width = ui::SizeRule::fixed(360);
     panel->layout.padding = ui::Insets::all(12);
     panel->layout.gap = 6;
     panel->visible = false;
@@ -49,13 +46,6 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
         r.layout.align = ui::Layout::Align::Center;
         return r;
     };
-    if (!host) {  // the side panel's tab bar names and closes it otherwise
-        auto& header = row(*panel, "history.header");
-        auto& title = header.emplace<ui::Heading>("history.title", ui::Icon::History, "History");
-        title.layout.width = ui::SizeRule::fraction();
-        header.emplace<ui::Button>("history.close", "Close", [this] { setVisible(false); });
-    }
-
     // Branches.
     auto& branchRow = row(*panel, "history.branchrow");
     branchLabel_ = &branchRow.emplace<ui::Heading>("history.branch", ui::Icon::Branch, "main");
@@ -163,12 +153,6 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
     return panel;
 }
 
-void HistoryPanel::toggle() {
-    if (host)
-        host();
-    else
-        setVisible(!visible());
-}
 bool HistoryPanel::visible() const { return panel_ && panel_->visible; }
 
 void HistoryPanel::setVisible(bool visible) {

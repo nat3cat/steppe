@@ -366,7 +366,6 @@ void Application::joinWindows() {
     racks.enableFx = [this](model::Id id) { actions.run("ui.fx.enable", fxArgument(id)); };
     racks.spaceTap = [this] { actions.run("transport.toggle"); };
     racks.favouritesFile = favouritesFile;
-    history.host = [this] { side.toggle("history"); };
 
     // A plug-in dragged out of the browser lands on the strip or the track row
     // under the pointer (gui.md §4.14); a file lands as one dropped from
