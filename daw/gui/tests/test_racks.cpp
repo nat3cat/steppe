@@ -3109,9 +3109,9 @@ TEST_CASE("modulation: the GUI's signal range agrees with modulation.list on rea
 }
 
 namespace {
-// A track whose volume an LFO rack modulates (Alpha), two more channels,
-// and the rack's window: the Notes gestures that would make a MIDI send
-// from Alpha reach the rack close a modulation cycle (round 199 F1).
+// A track whose volume an LFO rack modulates (Alpha), two more channels, and
+// the rack's window: the Notes gestures that would make a MIDI send from Alpha
+// reach the rack close a modulation cycle.
 struct NotesLoop {
     Fixture f;
     std::string a, b, c, rack, home;
@@ -3153,11 +3153,10 @@ struct NotesLoop {
 }  // namespace
 
 TEST_CASE("racks: a Notes gesture that would loop a modulation is refused in the GUI's words") {
-    // gui.md §2 (round 199 F1, round 200): module.set's source and
-    // source_sends, module.add (a Notes module playing its home), rack.set's
-    // track, rack.paste and rack.preset.load each answer modulation.cycle at
-    // their argument; the rack window says which, in the GUI's words,
-    // through its own menus.
+    // gui.md §2: module.set's source and source_sends, module.add (a Notes
+    // module playing its home), rack.set's track, rack.paste and
+    // rack.preset.load each answer modulation.cycle at their argument; the
+    // rack window says which, in the GUI's words, through its own menus.
     {
         NotesLoop p;  // Plays track > Charlie, which hears Alpha's MIDI send
         if (!p.ok) return;

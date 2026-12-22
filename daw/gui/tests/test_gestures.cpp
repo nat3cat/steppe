@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The arrange view's editing gestures (P5.6), driven like a user: pointer
-// events through the root; the model read back; one history entry each.
+// The arrange view's editing gestures, driven like a user: pointer events
+// through the root; the model read back; one history entry each.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include "gui_fixture.h"
@@ -608,7 +608,7 @@ TEST_CASE("automation lanes: items inserted, edited inside, moved, resized, pool
     CHECK(f.app->head().version == version);
 }
 
-TEST_CASE("arrange gestures: the mouse map rebinds modifiers per context (gap log #37)") {
+TEST_CASE("arrange gestures: the mouse map rebinds modifiers per context") {
     Fixture f;
     if (!f.ok) return;
     auto& g = f.view->gestures();
@@ -1784,10 +1784,10 @@ TEST_CASE("a seam dragged against the next one: the comp is still one comp from 
     }
 }
 
-// comp-seams (round 137): a seam drag and a lane click send take.comp with no
-// crossfade, so a seam set by hand elsewhere (an agent's item.set on the two
-// pieces beside it) stays as stored, byte for byte. Only the crossfade handle
-// sends a crossfade, which rebuilds every seam.
+// comp-seams: a seam drag and a lane click send take.comp with no crossfade,
+// so a seam set by hand elsewhere (an agent's item.set on the two pieces
+// beside it) stays as stored, byte for byte. Only the crossfade handle sends a
+// crossfade, which rebuilds every seam.
 TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
     Fixture f;
     if (!f.ok) return;
@@ -1907,8 +1907,8 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
     CHECK(f.item(pieces[0]).fadeOut.shape == model::FadeShape::Cos);
 }
 
-// Round 119 G1: the badge switches a comp piece as a lane click does, with
-// take.comp; take.activate would leave its seam fades over one source.
+// The badge switches a comp piece as a lane click does, with take.comp;
+// take.activate would leave its seam fades over one source.
 TEST_CASE("a comp piece's take badge switches it with take.comp, joining its neighbours") {
     Fixture f;
     if (!f.ok) return;
@@ -1950,8 +1950,8 @@ TEST_CASE("a comp piece's take badge switches it with take.comp, joining its nei
     CHECK(heardOf(f.item(whole)) == 1 - heard);
 }
 
-// Round 119 G2: take.comp refuses a looped item, so a swipe on one splits it
-// and hears the take there, with hard cuts, as before take.comp.
+// take.comp refuses a looped item, so a swipe on one splits it and hears the
+// take there, with hard cuts, as before take.comp.
 TEST_CASE("a swipe on a looped item splits it and switches the middle, with hard cuts") {
     Fixture f;
     if (!f.ok) return;
@@ -1978,7 +1978,7 @@ TEST_CASE("a swipe on a looped item splits it and switches the middle, with hard
     CHECK(pieces[0]->fadeOut.length == 0);  // hard cuts
     CHECK(pieces[1]->fadeIn.length == 0);
     CHECK(pieces[1]->loop);
-    // No comp there either (round 122 H1): no seams, and the boundary trims.
+    // No comp there either: no seams, and the boundary trims.
     CHECK(f.view->lanes().compSeams(*f.view->trackLayout().indexOf(track)).empty());
     model::Id second{};
     for (const auto& e : f.app->head().items)
@@ -1989,9 +1989,9 @@ TEST_CASE("a swipe on a looped item splits it and switches the middle, with hard
     CHECK(edge->zone == views::ItemGestures::Zone::TrimLeft);
 }
 
-// Round 119 G3: take.comp refuses an item edited with a group (comp.linked),
-// so on an edit-grouped track the swipe keeps its older path: item.split,
-// which splits the group's items too, and take.activate of the middle.
+// take.comp refuses an item edited with a group (comp.linked), so on an
+// edit-grouped track the swipe keeps its older path: item.split, which splits
+// the group's items too, and take.activate of the middle.
 namespace {
 // The lanes' read-back (the shell gives the app's): take.comp.get on the bus.
 void wireCompQuery(Fixture& f) {
@@ -2240,9 +2240,9 @@ std::size_t itemsOn(Fixture& f, model::Id track) {
 
 }  // namespace
 
-// Round 129: a one-take member (a bass beside drum takes) is passed over by the
-// group's take.comp (skipped_tracks, one_take), so the drums comp without Alt
-// and the bass is left as it was.
+// A one-take member (a bass beside drum takes) is passed over by the group's
+// take.comp (skipped_tracks, one_take), so the drums comp without Alt and the
+// bass is left as it was.
 TEST_CASE("a grouped comp passes over a one-take member: the drums comp without Alt") {
     Fixture f;
     if (!f.ok) return;
@@ -2328,9 +2328,9 @@ TEST_CASE("a grouped comp a track cannot follow is refused and names Alt; Alt co
     CHECK(f.view->lanes().compSeams(row).size() == 2);
 }
 
-// Round 119 G4: take.comp's warnings reach the status line's note, and the
-// left piece's take badge keeps its press when a long crossfade brings it
-// within the seam's reach.
+// take.comp's warnings reach the status line's note, and the left piece's take
+// badge keeps its press when a long crossfade brings it within the seam's
+// reach.
 TEST_CASE("a comp's warnings go to the status note; the badge wins over a seam beside it") {
     Fixture f;
     if (!f.ok) return;

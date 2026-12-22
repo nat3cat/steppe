@@ -2051,7 +2051,7 @@ TEST_CASE("audit3: hiding a mixer ends its captured fader gesture") {
     CHECK(f.track(t).volumeDb == before);
 }
 
-TEST_CASE("audit3: mixer resnapshots identical IDs and versions in a replacement project") {
+TEST_CASE("mixer: a replacement project with the same ids and versions is read again") {
     Fixture f;
     REQUIRE(f.ok);
     const auto addVca = [&] {
@@ -2346,8 +2346,8 @@ TEST_CASE("mixer: a pan's parameter menu sets its mode and law; its bars follow 
 }
 
 TEST_CASE("mixer: Show and Hide lane follow whatever holds the lane, a route or the envelope") {
-    // Review round 56 F2: a route with lane true keeps the target's lane
-    // (gui.md §4.3), so the menu reads and writes the routes' lane too.
+    // A route with lane true keeps the target's lane (gui.md §4.3), so the
+    // menu reads and writes the routes' lane too.
     Fixture f;
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A");

@@ -1501,7 +1501,7 @@ TEST_CASE("item bodies draw from a take and a content window, without an item") 
           100);
 }
 
-// --- the track control panel (P5.5) -------------------------------------------------
+// --- the track control panel -------------------------------------------------
 
 namespace {
 
@@ -2250,7 +2250,7 @@ TEST_CASE("the meters repaint only themselves, not the arrange content") {
     (void)meterRect;
 }
 
-TEST_CASE("the strip's input button names the ports and hands the anchor to the app (P5.13)") {
+TEST_CASE("the strip's input button names the ports and hands the anchor to the app") {
     Gl& g = gl();
     if (!g.ok) return;
     Session& s = session6();
@@ -2894,7 +2894,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("audit3: arrange and layout ignore version deltas across generations") {
+TEST_CASE("arrange and layout ignore version deltas across generations") {
     Gl& g = gl();
     REQUIRE(g.ok);
     Session s;
@@ -3341,10 +3341,10 @@ TEST_CASE("modulated targets have lanes keyed by target, with or without an enve
 }
 
 TEST_CASE("a plug-in lane's modulation band follows the parameter's curve (CLAP domain)") {
-    // Review round 56 F1: the engine adds depth x the CLAP range to the CLAP
-    // value (ADR-0096), which for a stock plug-in's float parameter is its
-    // position on the curve. A log cutoff at 1 kHz, depth 0.1 bipolar, moves
-    // 0.1 of the travel each way: 0.3 decades, 501 Hz to 1995 Hz.
+    // The engine adds depth x the CLAP range to the CLAP value (ADR-0096),
+    // which for a stock plug-in's float parameter is its position on the
+    // curve. A log cutoff at 1 kHz, depth 0.1 bipolar, moves 0.1 of the travel
+    // each way: 0.3 decades, 501 Hz to 1995 Hz.
     model::EditTxn txn(model::Session::create(), 1);
     model::FxInstance fx;
     fx.plugin.id = "log-cutoff-test";

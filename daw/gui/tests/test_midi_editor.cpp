@@ -2389,7 +2389,7 @@ TEST_CASE("routing matrix clamps scrolling when channel rows are deleted") {
           ui::Cursor::Arrow);  // a label
 }
 
-TEST_CASE("audit3: empty event-list double-click never edits the old selection") {
+TEST_CASE("event list: a double-click on empty space never edits the old selection") {
     Fixture f;
     REQUIRE(f.ok);
     showEventList(f);
@@ -2409,7 +2409,7 @@ TEST_CASE("audit3: empty event-list double-click never edits the old selection")
     CHECK(f.root->find("midi.list.edit")->valueText() == f.editor->eventList()->rowText(1)[0]);
 }
 
-TEST_CASE("audit3: fast take snapped drag reaches its exact source tick") {
+TEST_CASE("MIDI editor: a snapped drag on a fast take reaches its exact source tick") {
     Fixture f;
     REQUIRE(f.ok);
     auto id = *model::Id::parse(f.item);
@@ -2430,7 +2430,7 @@ TEST_CASE("audit3: fast take snapped drag reaches its exact source tick") {
         if (n.pitch == 60) CHECK(n.start == 3840);  // exact quarter-beat grid is 3840 ticks
 }
 
-TEST_CASE("audit3: MIDI and event-list snapshots refresh across equal-version projects") {
+TEST_CASE("MIDI editor: the roll and the event list refresh across equal-version projects") {
     Fixture f;
     REQUIRE(f.ok);
     auto old = f.dir / "old.json", next = f.dir / "next.json";
@@ -3643,10 +3643,10 @@ TEST_CASE("MIDI editor: a clip's roll marks its end as an audio clip's pane does
 }
 
 TEST_CASE("MIDI editor: a clip in another key than the project's: degrees preview what commits") {
-    // Review round 73, F4: the preview read the project's key while the
-    // engine commits by the clip's own. Here the project is in C major and
-    // the clip in Eb major: D4 dragged one row up, to Eb4, is one degree in
-    // Eb major, and none in C major (Eb4 is as near D4 as E4 there).
+    // The preview counts by the clip's own key, as the engine commits. Here
+    // the project is in C major and the clip in Eb major: D4 dragged one row
+    // up, to Eb4, is one degree in Eb major, and none in C major (Eb4 is as
+    // near D4 as E4 there).
     Fixture f;
     if (!f.ok) return;
     f.exec("key.set", R"({"at":0,"tonic":"C","scale":"major"})");
@@ -3699,11 +3699,11 @@ TEST_CASE("MIDI editor: a clip in another key than the project's: degrees previe
     CHECK(said[0].find("the clip has no key") != std::string::npos);
 }
 
-// A looped clip plays its loop window of the content, so its context (in
-// clip beats) is read through the window: review round 77, L1. Its context:
-// C major and C at clip beat 0, Eb major and Eb at clip beat 1; it is two
-// beats long and loops content beats 2 to 4, so a D4 at content beat 2.5
-// sounds at clip beat 0.5, in C, and one at 3.5 at clip beat 1.5, in Eb.
+// A looped clip plays its loop window of the content, so its context (in clip
+// beats) is read through the window. Its context: C major and C at clip beat
+// 0, Eb major and Eb at clip beat 1; it is two beats long and loops content
+// beats 2 to 4, so a D4 at content beat 2.5 sounds at clip beat 0.5, in C, and
+// one at 3.5 at clip beat 1.5, in Eb.
 static std::string loopedClip(Fixture& f) {
     f.exec("key.set", R"({"at":0,"tonic":"A","scale":"minor"})");
     f.exec("scene.add", R"({"name":"Verse"})");
@@ -3874,8 +3874,8 @@ TEST_CASE("clip context axis: the roll reads each note's key where midi.edit doe
     CHECK(sixtyThree < 16);
 }
 
-// An audio clip for the pane (gui.md §4.7, mock 93): eight decaying hits
-// over two seconds, as a drum break, in the Verse scene on the Keys.
+// An audio clip for the pane (gui.md §4.7): eight decaying hits over two
+// seconds, as a drum break, in the Verse scene on the Keys.
 static std::string audioClip(Fixture& f) {
     audio::AudioData hits;
     hits.sampleRate = 48000;
@@ -3964,10 +3964,9 @@ TEST_CASE("MIDI editor: an audio clip opens as its take's waveform in seconds, i
 }
 
 TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band and live value") {
-    // gui.md §4.7 (ADR-0096 M5): a route's lane on a clip's take FX is in
-    // clip time, as its envelopes are; without an envelope it draws the
-    // parameter's value and the band, takes no press, and hides with its
-    // header.
+    // gui.md §4.7 (ADR-0096): a route's lane on a clip's take FX is in clip
+    // time, as its envelopes are; without an envelope it draws the parameter's
+    // value and the band, takes no press, and hides with its header.
     Fixture f({SUPPLE_CLAP_DIR});  // the stock plug-ins only
     if (!f.ok) return;
     f.exec("scene.add", R"({"name":"Verse"})");
@@ -5272,11 +5271,11 @@ TEST_CASE("MIDI editor: a looped item's roll wraps start_offset: a split loop an
 }
 
 TEST_CASE("MIDI editor: a looped item's roll wraps start_offset at playrate 2: CC lane and paste") {
-    // gui.md §4.7, the roll's axis (review round 93, Q3): at playrate 2 the
-    // fixture's one-bar loop lasts two song beats, so a split two beats into
-    // the loop starts its take one loop (4 source beats) in, and the frame
-    // shift is that loop over the playrate: 2 beats, not 4. The CC lane's
-    // writes and a paste land where the roll draws them.
+    // gui.md §4.7, the roll's axis: at playrate 2 the fixture's one-bar loop
+    // lasts two song beats, so a split two beats into the loop starts its take
+    // one loop (4 source beats) in, and the frame shift is that loop over the
+    // playrate: 2 beats, not 4. The CC lane's writes and a paste land where
+    // the roll draws them.
     Fixture f;
     if (!f.ok) return;
     const auto take = f.app->head().items.find(*model::Id::parse(f.item))->activeTake->str();
@@ -5348,10 +5347,10 @@ TEST_CASE("MIDI editor: a looped item's roll wraps start_offset at playrate 2: C
 }
 
 TEST_CASE("MIDI editor: the event list of a split loop shows and edits the roll's positions") {
-    // Review round 93, Q1: the List's Position column is a song position on
-    // the roll's axis. The fixture's one-bar item (bar 2) looped over three
-    // bars and split at bar 3: the right part plays C4 E4 G4 C5 on the beats
-    // of bar 3, and a position typed there moves the note within the loop.
+    // The List's Position column is a song position on the roll's axis. The
+    // fixture's one-bar item (bar 2) looped over three bars and split at bar
+    // 3: the right part plays C4 E4 G4 C5 on the beats of bar 3, and a
+    // position typed there moves the note within the loop.
     Fixture f;
     if (!f.ok) return;
     f.exec("item.set", R"({"item":")" + f.item + R"(","length":12,"loop":true})");
@@ -5458,7 +5457,7 @@ TEST_CASE("a following take's roll: a degree drag steps the written pitch as it 
     REQUIRE(s.following);
     std::vector<std::string> notices;
     f.actions->onNotice = [&](const std::string& n) { notices.push_back(n); };
-    // Degrees count in the take's own key, as midi.edit does (X4d).
+    // Degrees count in the take's own key, as midi.edit does.
     REQUIRE(f.editor->keyButton()->enabled);
     REQUIRE(f.root->click("midi.key"));
     f.frame();
@@ -5537,7 +5536,7 @@ std::vector<std::string> getNames(Fixture& f, const std::string& id, bool soundi
     return out;
 }
 // Chords E | Ab | E over C major, and an item "E4 Ab4 B4 | Ab4 C5" at bar 1:
-// G# under E, Ab under Ab (the engine's midi.get cases, round 108 S1).
+// G# under E, Ab under Ab (the engine's midi.get cases).
 struct Chorded {
     Fixture& f;
     std::string item, take;

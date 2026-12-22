@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip launcher pane (gui.md §4.15; ADR-0097 step L3), driven through the
-// same pointer paths as the app.
+// The clip launcher pane (gui.md §4.15; ADR-0097), driven through the same
+// pointer paths as the app.
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
@@ -1146,7 +1146,7 @@ TEST_CASE("launcher: refusals name clips, tracks and scenes, never their ids") {
     // another name, and keeps both.
     CHECK(views::objectNames(s, "Sub Bass (tr_2) is frozen") == "Sub Bass (Bass) is frozen");
     CHECK(views::objectNames(s, "SubBass (tr_2)") == "SubBass (Bass)");
-    // Joined by a hyphen, dot or slash: another, longer name (second re-check F3).
+    // Joined by a hyphen, dot or slash: another, longer name.
     CHECK(views::objectNames(s, "Sub-Bass (tr_2) is frozen") == "Sub-Bass (Bass) is frozen");
     CHECK(views::objectNames(s, "Sub.Bass (tr_2)") == "Sub.Bass (Bass)");
     CHECK(views::objectNames(s, "Sub/Bass (tr_2)") == "Sub/Bass (Bass)");
@@ -2263,8 +2263,8 @@ TEST_CASE(
 }
 
 namespace {
-// The pane against the engine (step E): the clips drawn dimmed and the scenes
-// whose ▶ is dimmed are exactly those a press would be refused for now
+// The pane against the engine: the clips drawn dimmed and the scenes whose ▶
+// is dimmed are exactly those a press would be refused for now
 // (EngineApp::launchRefusal, sceneLaunchRefusal), each clip by the code the
 // view holds. The refused clips' ids.
 std::set<model::Id> agreeWithEngine(LauncherFixture& f, const char* when) {
@@ -2417,13 +2417,13 @@ TEST_CASE("launcher: a take with audio played time-stretched says so as it is co
 }
 
 TEST_CASE("launcher: the pane dims what a press would be refused for, as the engine answers") {
-    // Step E: the pane no longer copies the engine's rule; it asks
+    // The pane no longer copies the engine's rule; it asks
     // EngineApp::launchRefusal and sceneLaunchRefusal, again whenever
     // launchRefusalGeneration moves. Audio clips launch under a pitch-keeping
     // playrate, one read through a take chain (here a take envelope) too
     // (ADR-0097, revision 2026-11-29). A frozen track's clips are refused
-    // (track.frozen), engine or not; a scene left with nothing to play
-    // answers launch.scene.
+    // (track.frozen), engine or not; a scene left with nothing to play answers
+    // launch.scene.
     LauncherFixture f;
     f.song();
     using model::Id;
@@ -3418,11 +3418,10 @@ TEST_CASE("launcher: a fader drag asks for the refusals once a frame while shown
 
 TEST_CASE(
     "launcher: a copy or a move that would loop a clip's modulation says so in the GUI's words") {
-    // gui.md §2, "Modulation words" (ADR-0096 M5): onto the track a
-    // follower modulating the clip's take FX hears, a copy goes ahead
-    // without the route (modulation.not_copied, a note) and a move is
-    // refused (modulation.cycle), each in the GUI's words through
-    // runLauncher.
+    // gui.md §2, "Modulation words" (ADR-0096): onto the track a follower
+    // modulating the clip's take FX hears, a copy goes ahead without the route
+    // (modulation.not_copied, a note) and a move is refused
+    // (modulation.cycle), each in the GUI's words through runLauncher.
     LauncherFixture f;
     f.song();
     REQUIRE(f.view->launcherShown());

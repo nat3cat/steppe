@@ -2938,7 +2938,7 @@ TEST_CASE("a responsive panel releases a hidden control after layout, including 
     CHECK(clicks == 1);
 }
 
-TEST_CASE("audit3: subtree release cancels capture without clicking and preserves outside focus") {
+TEST_CASE("subtree release cancels capture without clicking and preserves outside focus") {
     REQUIRE_GL();
     auto& f = fixture();
     Root root(*f.window, f.fonts, Theme::dark());
@@ -2982,7 +2982,7 @@ TEST_CASE("audit3: subtree release cancels capture without clicking and preserve
     root.releaseWithin(&dock);
     CHECK(ends == 1);
 }
-TEST_CASE("audit3: popup restoration refuses hidden or disabled prior focus") {
+TEST_CASE("popup restoration refuses hidden or disabled prior focus") {
     REQUIRE_GL();
     auto& f = fixture();
     Root root(*f.window, f.fonts, Theme::dark());
@@ -3006,7 +3006,7 @@ TEST_CASE("audit3: popup restoration refuses hidden or disabled prior focus") {
     }
 }
 
-TEST_CASE("audit3: popup close cannot restore focus into a hidden dock") {
+TEST_CASE("popup close cannot restore focus into a hidden dock") {
     REQUIRE_GL();
     auto& f = fixture();
     Root root(*f.window, f.fonts, Theme::dark());
