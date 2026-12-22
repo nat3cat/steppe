@@ -69,7 +69,7 @@ std::uint64_t Engine::Impl::relocate(std::uint64_t previous, TransportSnapshot& 
     LeaveArgs args{.executor = Executor::Renderer, .left = previous, .undos = undos};
     if (t.seekSeq != rx.seekSeen_) {
         if (undos && start_.midiSource_->ownsThread() &&
-            !shared_.testHooks.rendererLeaveLateForTests_.load(std::memory_order_relaxed))
+            !shared_.launch.testHooks.rendererLeavesLate.load(std::memory_order_relaxed))
             awaitEntered(rendererSafetyTimeout());
     } else {
         // Paused: resume where the listener is. Once the callback has seen
@@ -92,12 +92,12 @@ std::uint64_t Engine::Impl::relocate(std::uint64_t previous, TransportSnapshot& 
     // what it consumed is final already. Unknown (the wait timed out, or the
     // test hook): settled once the callback's end is known, nothing applied
     // or taken back until then (settleLeave; round 201 F2).
-    if (shared_.testHooks.rendererLeaveLateForTests_.load(std::memory_order_relaxed))
+    if (shared_.launch.testHooks.rendererLeavesLate.load(std::memory_order_relaxed))
         args.heard = std::nullopt;
     else if (!start_.midiSource_->ownsThread())
         args.heard = playedStream(previous);
     else
-        args.heard = heardEnd(previous);
+        args.heard = shared_.launch.heardEnd(previous);
     leaveEpoch(rx, t, args);
     return epoch;
 }
@@ -216,7 +216,7 @@ void Engine::Impl::rendererLoop(std::uint64_t seen) {
         // Held only while its leave is pending and it waits below: a wake
         // (awaitRendered's) leaves it held until it renders or relocates,
         // and a settled leave (a stop, a relocation) ends it (round 211).
-        if (render().launchLeavePending_ == UINT64_MAX)
+        if (!shared_.launch.pending())
             shared_.rendered.rendererLaunchHeld_.store(false, std::memory_order_release);
         shared_.rendered.rendererAgainHeld_.store(false, std::memory_order_release);
         if (rx.playing_ && rx.plan_ && rx.plan_->split && !rx.plan_->feedsCallback()) {
@@ -239,7 +239,8 @@ void Engine::Impl::rendererLoop(std::uint64_t seen) {
                     rx.loop_, NodeClass::Rendered);
                 // The launch queue still hears from this executor: its
                 // horizon, and that it has nothing of an applied launch.
-                k = launchesAt(*rx.plan_, NodeClass::Rendered, seen, rx.stream_, k, Side::Renderer);
+                k = shared_.launch.switchesAt(*rx.plan_, NodeClass::Rendered, seen, rx.stream_, k,
+                                              Side::Renderer);
                 rx.pos_ = rx.plan_->rateEnabled ? rx.pos_ + k : rx.loop_.next(rx.pos_, rx.pos_ + k);
                 rx.stream_ += k;
                 left -= k;
@@ -388,9 +389,8 @@ void Engine::Impl::rendererLoop(std::uint64_t seen) {
         // not as heard); the launch still switches at its frame.
         // (Read before it decides: an entry after this read either settles
         // the leave below or makes awaitRendered wait for another look.)
-        const std::uint64_t entered =
-            shared_.played.heardEndsEntered_.load(std::memory_order_acquire);
-        if (launchHeldByLeave(*rx.plan_, seen, rx.stream_, rx.stream_ + block)) {
+        const std::uint64_t entered = shared_.launch.entered();
+        if (shared_.launch.heldByLeave(*rx.plan_, seen, rx.stream_, rx.stream_ + block)) {
             shared_.rendered.rendererHeldEntered_.store(entered, std::memory_order_release);
             shared_.rendered.rendererLaunchHeld_.store(true, std::memory_order_release);
             rt::waitUntil(shared_.rendered.rendererEvent_, event,
@@ -403,7 +403,7 @@ void Engine::Impl::rendererLoop(std::uint64_t seen) {
         // held before its first frame until it is placed there, while the
         // callback still has rendered frames to play (it wakes this as it
         // plays them all); else given up, counted, and placed later.
-        if (launchHeldForAgain(*rx.plan_, seen, rx.stream_ + block, false)) {
+        if (shared_.launch.heldForAgain(*rx.plan_, seen, rx.stream_ + block, false)) {
             if (rx.stream_ > 0 && playedStream(seen) < rx.stream_) {
                 // Held first, then armed (awaitRendered reads them the other
                 // way round), with the callback's wake at what it has left.
@@ -418,7 +418,7 @@ void Engine::Impl::rendererLoop(std::uint64_t seen) {
                 }
                 shared_.rendered.rendererAgainHeld_.store(false);
             }
-            (void)launchHeldForAgain(*rx.plan_, seen, rx.stream_ + block, true);
+            (void)shared_.launch.heldForAgain(*rx.plan_, seen, rx.stream_ + block, true);
         }
         shared_.rendered.rendererAgainHeld_.store(false, std::memory_order_release);
         auto renderFrames = block;
@@ -430,8 +430,8 @@ void Engine::Impl::rendererLoop(std::uint64_t seen) {
             renderFrames = std::min(renderFrames, static_cast<std::uint32_t>(64 - rx.stream_ % 64));
         std::uint32_t n = detail::rateUntil(*rx.plan_, rx.pos_, renderFrames, rx.loop_,
                                             NodeClass::Rendered);  // no chunk crosses a loop wrap
-        n = launchesAt(*rx.plan_, NodeClass::Rendered, seen, rx.stream_, n,
-                       Side::Renderer);  // or a launch
+        n = shared_.launch.switchesAt(*rx.plan_, NodeClass::Rendered, seen, rx.stream_, n,
+                                      Side::Renderer);  // or a launch
         const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
         const bool ok = [&] {
             BenchProbe::Timer timer(start_.options_.benchProbe, false, n);

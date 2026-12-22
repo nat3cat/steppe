@@ -65,7 +65,7 @@ struct EngineTestAccess {
     }
     static std::size_t plans(const Engine& e) { return e.impl_->control_.plans_.size(); }
     static std::uint32_t launchesQueued(const Engine& e) {
-        return e.impl_->shared_.launch.launchesQueued_.load();
+        return e.impl_->shared_.launch.queued();
     }
     static void beforeLaunchCommit(Engine& e, void (*hook)(void*), void* context) {
         e.impl_->control_.launchCommitForTests_ = hook;
@@ -147,8 +147,7 @@ struct EngineTestAccess {
     // Whether the renderer's leave of an epoch still waits for the callback's
     // end (settleLeave; round 201 F2).
     static bool leavePending(const Engine& e) {
-        return e.impl_->shared_.testHooks.rendererLeavePendingForTests_.load(
-            std::memory_order_acquire);
+        return e.impl_->shared_.launch.testHooks.leavePending.load(std::memory_order_acquire);
     }
     // The launch slots a new launch could not take (round 205): waiting, or
     // applied and not yet known heard.
@@ -156,7 +155,7 @@ struct EngineTestAccess {
         const std::uint64_t current = e.impl_->shared_.xport.epoch_.load();
         const detail::Plan* plan = e.impl_->shared_.handoff.latestPlan_.load();
         std::size_t n = 0;
-        for (const Engine::Impl::LaunchSlot& s : *e.impl_->shared_.launch.launchSlots_)
+        for (const detail::LaunchSlot& s : e.impl_->shared_.launch.slots())
             n += !e.impl_->slotReusable(s, s.state.load(), current, plan);
         return n;
     }
@@ -165,10 +164,9 @@ struct EngineTestAccess {
     static bool appliedAhead(const Engine& e, std::uint32_t track) {
         const std::uint64_t current = e.impl_->shared_.xport.epoch_.load();
         const detail::Plan* plan = e.impl_->shared_.handoff.latestPlan_.load();
-        for (const Engine::Impl::LaunchSlot& s : *e.impl_->shared_.launch.launchSlots_)
-            if ((s.state.load() & 7) == Engine::Impl::LaunchSlot::kApplied &&
-                s.track.load() == track && s.epoch.load() == current &&
-                e.impl_->slotKey(s, plan) >= e.playedStream(current))
+        for (const detail::LaunchSlot& s : e.impl_->shared_.launch.slots())
+            if ((s.state.load() & 7) == detail::LaunchSlot::kApplied && s.track.load() == track &&
+                s.epoch.load() == current && detail::slotKey(s, plan) >= e.playedStream(current))
                 return true;
         return false;
     }
@@ -179,12 +177,12 @@ struct EngineTestAccess {
         const detail::Plan* plan = e.impl_->shared_.handoff.latestPlan_.load();
         const std::int64_t played = e.playedStream(current);
         std::size_t n = 0;
-        for (const Engine::Impl::LaunchSlot& s : *e.impl_->shared_.launch.launchSlots_) {
+        for (const detail::LaunchSlot& s : e.impl_->shared_.launch.slots()) {
             const std::uint64_t status = s.state.load() & 7;
-            n += status == Engine::Impl::LaunchSlot::kPending ||
-                 status == Engine::Impl::LaunchSlot::kCommitted ||
-                 (status == Engine::Impl::LaunchSlot::kApplied && s.epoch.load() == current &&
-                  e.impl_->slotKey(s, plan) >= played);
+            n += status == detail::LaunchSlot::kPending ||
+                 status == detail::LaunchSlot::kCommitted ||
+                 (status == detail::LaunchSlot::kApplied && s.epoch.load() == current &&
+                  detail::slotKey(s, plan) >= played);
         }
         return n;
     }
@@ -195,7 +193,7 @@ struct EngineTestAccess {
         const detail::Plan* plan = e.impl_->shared_.handoff.latestPlan_.load();
         std::string out = "epoch " + std::to_string(current) + ", played " +
                           std::to_string(e.playedStream(current)) + ":";
-        for (const Engine::Impl::LaunchSlot& s : *e.impl_->shared_.launch.launchSlots_) {
+        for (const detail::LaunchSlot& s : e.impl_->shared_.launch.slots()) {
             const std::uint64_t st = s.state.load();
             if (e.impl_->slotReusable(s, st, current, plan)) continue;
             out += " [status " + std::to_string(st & 7) + " gen " + std::to_string(st >> 3) +
@@ -212,11 +210,11 @@ struct EngineTestAccess {
     }
     // The epoch a late renderer leave went on in (UINT64_MAX: none yet).
     static std::uint64_t launchLateEpoch(const Engine& e) {
-        return e.impl_->shared_.launch.launchLateEpoch_.load();
+        return e.impl_->shared_.launch.lateEpoch_.load();
     }
     // Where in that epoch's stream the renderer settled (INT64_MAX: not yet).
     static std::int64_t launchLateEnd(const Engine& e) {
-        return e.impl_->shared_.launch.launchLateEnd_.load();
+        return e.impl_->shared_.launch.lateEnd_.load();
     }
     static std::uint64_t rtEpoch(const Engine& e) { return e.impl_->callback_.rtEpoch_; }
     // The epoch of the last frame the callback played, and the frames it
@@ -373,7 +371,7 @@ struct EngineTestAccess {
     // An ack drained late, as the callback's can be behind the renderer's
     // (only between manual blocks: the callback is the ring's producer).
     static void drainedLate(Engine& e, const LaunchLogEntry& x) {
-        Engine::Impl::LaunchAck a;
+        detail::LaunchAck a;
         a.track = x.track.n;
         a.clip = x.clip.n;
         a.epoch = x.epoch;
@@ -382,26 +380,26 @@ struct EngineTestAccess {
         a.anchorSample = x.anchorSample;
         a.songFrame = x.songFrame;
         a.anchorBeat = x.anchorBeat;
-        (void)e.impl_->shared_.launch.callbackLaunchAcks_->push(a);
+        (void)e.impl_->shared_.launch.acks_[Side::Callback]->push(a);
     }
     static std::uint64_t returnAcksDropped(const Engine& e) {
-        return e.impl_->shared_.launch.returnAcksDropped_.load();
+        return e.impl_->shared_.launch.faults.returnsDropped.load();
     }
     static std::uint64_t returnAcksDuplicated(const Engine& e) {
         return e.impl_->control_.returnAcksDuplicated_;
     }
     static std::uint64_t launchAcksDropped(const Engine& e) {
-        return e.impl_->shared_.launch.launchAcksDropped_.load();
+        return e.impl_->shared_.launch.faults.acksDropped.load();
     }
     // The renderer's launch acks dropped as by a full ring (ADR-0097, dated
     // 2026-11-26: judged once their switch is known to be heard).
     static void dropRendererAcks(Engine& e, bool on) {
-        e.impl_->shared_.testHooks.dropRendererAcksForTests_.store(on);
+        e.impl_->shared_.launch.testHooks.dropRendererAcks.store(on);
     }
     // Released, the renderer is woken: a hold on the leave (round 209) is
     // looked at again at once, not at its safety timeout.
     static void rendererLeaveLate(Engine& e, bool on) {
-        e.impl_->shared_.testHooks.rendererLeaveLateForTests_.store(on);
+        e.impl_->shared_.launch.testHooks.rendererLeavesLate.store(on);
         if (!on) {
             e.impl_->shared_.rendered.rendererLaunchHeld_.store(false);
             e.impl_->wakeRenderer();
@@ -423,7 +421,7 @@ struct EngineTestAccess {
         return e.impl_->shared_.rendered.rendererAgainHeld_.load();
     }
     static std::uint64_t launchAgainOutlasted(const Engine& e) {
-        return e.impl_->shared_.launch.launchAgainOutlasted_.load();
+        return e.impl_->shared_.launch.faults.againOutlasted.load();
     }
     // By cause: given up, passed, no frame (Engine::Impl::kLater*).
     static std::array<std::uint64_t, 3> launchPlacedLater(const Engine& e) {
@@ -439,18 +437,18 @@ struct EngineTestAccess {
     // on every path (round 214).
     static std::uint64_t passedPending(const Engine& e) {
         std::uint64_t n = 0;
-        for (const auto& c : e.impl_->shared_.launch.launchPassedPending_) n += c.load();
+        for (const auto& c : e.impl_->shared_.launch.faults.passedPending) n += c.load();
         return n;
     }
     static std::uint64_t playStartMissed(const Engine& e) {
         std::uint64_t n = 0;
-        for (const auto& c : e.impl_->shared_.launch.launchPlayStartMissed_) n += c.load();
+        for (const auto& c : e.impl_->shared_.launch.faults.playStartMissed) n += c.load();
         return n;
     }
     // A track's channel's shift in the latest plan (its launches' switch
     // frame is their target plus it).
     static std::int64_t launchShift(const Engine& e, model::Id track) {
-        return Engine::Impl::launchShift(e.impl_->shared_.handoff.latestPlan_.load(), track);
+        return detail::launchShift(e.impl_->shared_.handoff.latestPlan_.load(), track);
     }
     // The in-callback executor's ack ring made full with filler, as if it
     // were tiny (the test thread runs the Manual backend's cycles, so
@@ -458,13 +456,13 @@ struct EngineTestAccess {
     // before the main thread drains it.
     static std::size_t fillLaunchRing(Engine& e) {
         std::size_t n = 0;
-        while (e.impl_->shared_.launch.callbackLaunchAcks_->push(Engine::Impl::LaunchAck{})) ++n;
+        while (e.impl_->shared_.launch.acks_[Side::Callback]->push(detail::LaunchAck{})) ++n;
         return n;
     }
     static std::size_t emptyLaunchRing(Engine& e) {
         std::size_t n = 0;
-        Engine::Impl::LaunchAck a;
-        while (e.impl_->shared_.launch.callbackLaunchAcks_->pop(a)) ++n;
+        detail::LaunchAck a;
+        while (e.impl_->shared_.launch.acks_[Side::Callback]->pop(a)) ++n;
         return n;
     }
     // The returns the log holds (an executor's ack, or the fallback for a
@@ -480,17 +478,17 @@ struct EngineTestAccess {
     // return acks waiting are lost and counted (the test thread runs the
     // Manual backend's cycles, so nothing pushes meanwhile).
     static std::size_t loseReturnAcks(Engine& e) {
-        std::vector<Engine::Impl::LaunchAck> keep;
+        std::vector<detail::LaunchAck> keep;
         std::size_t lost = 0;
-        Engine::Impl::LaunchAck a;
-        while (e.impl_->shared_.launch.callbackLaunchAcks_->pop(a)) {
+        detail::LaunchAck a;
+        while (e.impl_->shared_.launch.acks_[Side::Callback]->pop(a)) {
             if (a.returned)
                 ++lost;
             else
                 keep.push_back(a);
         }
-        for (const auto& k : keep) (void)e.impl_->shared_.launch.callbackLaunchAcks_->push(k);
-        e.impl_->shared_.launch.returnAcksDropped_.fetch_add(lost);
+        for (const auto& k : keep) (void)e.impl_->shared_.launch.acks_[Side::Callback]->push(k);
+        e.impl_->shared_.launch.faults.returnsDropped.fetch_add(lost);
         return lost;
     }
     static void enqueueOutput(Engine& e, model::Id fx, std::uint32_t param,

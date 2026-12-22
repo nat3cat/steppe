@@ -209,4 +209,11 @@ void addRetiring(Plan& to, const Plan& from);
 // retiring player while the switch fade runs (`pos`: the block's sample).
 void retiringIntoPrint(const Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT;
 
+// What a launch's action does to a channel.
+constexpr LaunchState::Kind launchKind(LaunchLogEntry::Action action) {
+    return action == LaunchLogEntry::Action::Clip   ? LaunchState::Kind::Clip
+           : action == LaunchLogEntry::Action::Stop ? LaunchState::Kind::Stopped
+                                                    : LaunchState::Kind::Arrangement;
+}
+
 }  // namespace supple::engine::detail

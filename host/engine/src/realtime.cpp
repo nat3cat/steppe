@@ -1412,7 +1412,7 @@ bool Engine::Impl::awaitRendered(std::int64_t frames, double timeoutSeconds) {
                                              shared_.rendered.rendererEvent_.load()) ||
                 (shared_.rendered.rendererLaunchHeld_.load(std::memory_order_acquire) &&
                  shared_.rendered.rendererHeldEntered_.load(std::memory_order_acquire) ==
-                     shared_.played.heardEndsEntered_.load(std::memory_order_acquire)))
+                     shared_.launch.entered()))
                 return true;
         }
         if (std::chrono::steady_clock::now() > deadline) return false;
@@ -2553,8 +2553,8 @@ void Engine::Impl::cycleBody(const float* const* in, float* const* out, std::uin
     for (std::uint32_t done = 0; ok && done < frames;) {
         std::uint32_t k = detail::rateUntil(*plan, cx.pos_, frames - done, callback().loopC_,
                                             NodeClass::All);  // split at a loop wrap
-        k = launchesAt(*plan, NodeClass::All, callback().rtEpoch_, meterStream, k,
-                       Side::Callback);  // and at a launch
+        k = shared_.launch.switchesAt(*plan, NodeClass::All, callback().rtEpoch_, meterStream, k,
+                                      Side::Callback);  // and at a launch
         for (std::uint32_t c = 0; c < start_.deviceInputs_ && c < inAt.size(); ++c)
             inAt[c] = in && in[c] ? in[c] + done : nullptr;
         const float* const* ins = in ? inAt.data() : nullptr;
@@ -2998,9 +2998,11 @@ void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Pla
     // returns; the renderer's before the callback can see the plan. (Only a
     // carry marks a return, carryLaunch, so a first plan has none.)
     if (args.executor == Executor::Live && previous)
-        ackClassMoves(*previous, args.skipped, next, next.liveCarried, args.epoch, args.stream);
-    ackReturns(next, args.returnsOf(), args.handsOff() ? Side::Renderer : Side::Callback,
-               args.epoch, args.handsOff() ? x.stream_ : args.stream);
+        shared_.launch.ackClassMoves(*previous, args.skipped, next, next.liveCarried, args.epoch,
+                                     args.stream);
+    shared_.launch.ackReturns(next, args.returnsOf(),
+                              args.handsOff() ? Side::Renderer : Side::Callback, args.epoch,
+                              args.handsOff() ? x.stream_ : args.stream);
     // (f) Publish its generation. The renderer queues the plan for the
     // callback before it reports the adoption, so a caller of awaitPlan()
     // knows the callback's next cycle takes it.
@@ -3020,35 +3022,15 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
                               const LeaveArgs& args) SUPPLE_RT {
     assert(&x == &exec_[static_cast<std::size_t>(args.executor)]);
     const NodeClass cls = nodeClass(args.executor);
-    // (b) The leave bookkeeping.
-    if (args.executor == Executor::Renderer && render().launchLeavePending_ != UINT64_MAX) {
-        // Still waiting for an earlier leave's verdicts: it applied nothing
-        // since, so its records are that epoch's (settled first). It left
-        // this one too, having applied nothing there (round 205 F3); the
-        // late span moves on to the epoch it goes on in, once it renders
-        // there before the leave settles (launchesAt; round 209).
-        markLeft(kRendererBit, args.left, t.epoch);
-        render().launchLeaveUndos_ = true;  // marked as before, whatever it left behind
-    } else if (args.heard) {
-        // The slots' verdicts (the callback's), written before the end is
-        // published (a renderer settling by it reads them), then what it
-        // applied there and was not heard goes back, here at the leave
-        // (round 203 F1).
-        leaveLaunchEpoch(args.mask(), x.plan_, args.left, *args.heard, args.judges(), t.epoch);
-        if (args.judges()) noteHeardEnd(args.left, t.epoch, *args.heard);
-        shared_.launch.launchLeftEpoch_[args.side()] = args.left;
-        shared_.launch.launchLeftEnd_[args.side()] = *args.heard;
-        if (x.plan_) takeBackNodes(*x.plan_, cls, args.left, *args.heard);
-        markLeft(args.mask(), args.left, t.epoch);
-    } else {
-        render().launchLeavePending_ = args.left;
-        // What it renders before the leave settles may still hold a switch
-        // that was not heard: a capture over those frames is not as heard
-        // (marked as it renders them, launchesAt: a leave that settles first,
-        // as at a play start the renderer holds for, renders none; round 209).
-        render().launchLeaveUndos_ = args.undos;
-        shared_.testHooks.rendererLeavePendingForTests_.store(true, std::memory_order_release);
-    }
+    // (b) The leave bookkeeping: what it applied there and the listener did not
+    // hear goes back, here at the leave.
+    if (args.executor == Executor::Renderer && shared_.launch.pending())
+        shared_.launch.leaveAgain(args.left, t.epoch);
+    else if (args.heard)
+        shared_.launch.leave(args.mask(), cls, x.plan_, args.left, t.epoch, *args.heard,
+                             args.judges());
+    else
+        shared_.launch.leavePending(args.left, args.undos);
     // (c) Relocate: to the seek's sample, or where the listener is. The
     // live region places itself once the renderer has placed the epoch
     // (liveRender, afresh: locateClass and resetOwned at the heard
@@ -3167,7 +3149,7 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
             if (oldEpoch && hand->rateEnabled) {
                 // Skipped, never adopted: a node it took into the live region
                 // is lost there (round 178 F2, round 180 F1).
-                ackSkipped(*hand);
+                shared_.launch.ackSkipped(exec(Executor::Live).plan_, callback().classBase_, *hand);
                 callback().classBase_ = hand;
                 shared_.handoff.planHandoffs_.consume();
                 continue;
@@ -3208,7 +3190,8 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
             // callback: its horizon, and that it has nothing of an applied
             // launch (else the slot would never be free again).
             if (playing && lx.plan_)
-                (void)launchesAt(*lx.plan_, NodeClass::Live, e, playedStream(e), k, Side::Callback);
+                (void)shared_.launch.switchesAt(*lx.plan_, NodeClass::Live, e, playedStream(e), k,
+                                                Side::Callback);
             const Pulled played = pullAhead(outAt.data(), k);
             if (played.wrapped) k = played.frames;  // the rest continues at the loop start
             // What it played is program audio, the rest pre-roll or a gap.
@@ -3293,8 +3276,8 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
         k = detail::rateUntil(p, lx.pos_, k, callback().loopC_,
                               NodeClass::Live);  // stop at a loop wrap
     if (playing)
-        k = launchesAt(p, NodeClass::Live, callback().rtEpoch_, lx.stream_, k,
-                       Side::Callback);  // or a launch
+        k = shared_.launch.switchesAt(p, NodeClass::Live, callback().rtEpoch_, lx.stream_, k,
+                                      Side::Callback);  // or a launch
     // Pre-roll until a whole render block of the epoch is rendered (ADR-0012).
     // Its rings let go of older epochs' chunks meanwhile: the renderer may
     // be waiting for that room.

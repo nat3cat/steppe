@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// The clip launcher's exchange between the main thread and the executors
+// (ADR-0097, engine.md §1.4.2): the main thread (LaunchControl) publishes
+// slots, the executors apply them to their plan's nodes and acknowledge them,
+// and where each epoch's hearing ended decides what is taken back.
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+
+#include "executors.h"
+#include "supple/base/main_thread_wake.h"
+#include "supple/base/rt.h"
+#include "supple/base/spsc.h"
+#include "supple/engine/launch.h"
+#include "supple/model/objects.h"
+
+namespace supple::engine {
+struct EngineTestAccess;
+}
+
+namespace supple::engine::detail {
+struct Plan;
+
+// One launch of one track. `state` is generation << 3 | status, so an
+// executor's compare-and-swap fails if the main thread rewrote the slot
+// meanwhile (a seqlock); the fields are relaxed atomics for the same reason.
+//
+// A launch has several targets: its track's channel and every rack Notes feed
+// whose source is that track, each switched at the target stream plus its own
+// node's timeline shift, by whichever executor runs that node. Whether it is
+// taken is decided once for all of them:
+// - kPending: published, undecided. An executor that reaches one of its frames
+//   (or is past one) marks it kMissed; the main thread places it again.
+// - kCommitted: the main thread found, after publishing, every executor's
+//   horizon at or before the target (LaunchQueue::horizon), so each will read
+//   the slot before it passes its frames.
+// - kApplied: the first target switched (compare-and-swap from kCommitted,
+//   against kVoided). Every other target follows at its frame, or, if its
+//   executor relocated first, at its next block. `done` gathers the executor
+//   classes finished with it; the slot is free once `done` covers `required`.
+// - kVoided: committed, but its epoch ended before any target switched; placed
+//   again, as kMissed.
+struct LaunchSlot {
+    enum : std::uint64_t {
+        kFree = 0,
+        kPending = 1,
+        kApplied = 2,
+        kMissed = 3,
+        kCommitted = 4,
+        kVoided = 5
+    };
+    static constexpr std::uint64_t kStatusMask = 7;
+    static constexpr std::uint64_t status(std::uint64_t state) { return state & kStatusMask; }
+    static constexpr std::uint64_t with(std::uint64_t state, std::uint64_t s) {
+        return (state & ~kStatusMask) | s;
+    }
+    static constexpr std::uint64_t next(std::uint64_t state, std::uint64_t s) {
+        return ((state >> 3) + 1) << 3 | s;
+    }
+    static constexpr std::uint64_t generation(std::uint64_t state) { return state >> 3; }
+
+    std::atomic<std::uint64_t> state{0};
+    std::atomic<std::uint64_t> track{0}, clip{0}, epoch{0};
+    std::atomic<std::uint64_t> scene{0};  // a scene launch's scene id number; 0: none
+    std::atomic<std::uint8_t> action{0};
+    AtomicExecutorMask done, required;
+    std::atomic<std::int64_t> target{0}, anchorSample{0}, songFrame{0};
+    std::atomic<double> anchorBeat{0};
+    // Its switch frame as heard (target plus the channel's shift), set once by
+    // the first executor to apply it (INT64_MIN until then): the one key every
+    // executor records and the main thread judges.
+    std::atomic<std::int64_t> key{INT64_MIN};
+    // `key` is the switch's own: an early half sets it from its plan's shift,
+    // the first switch sets it again from the shift it switches with, and a
+    // later switch of the other executor that finds another shift marks the
+    // capture.
+    std::atomic<bool> keyAtSwitch{false};
+    // Its verdict, written once by the callback as it leaves the slot's epoch
+    // (an epoch it skipped: unheard). The executors' take-backs read it.
+    enum : std::uint8_t { kNoVerdict = 0, kHeard = 1, kUnheard = 2 };
+    std::atomic<std::uint8_t> verdict{kNoVerdict};
+    // The executors that have left its epoch and taken back by its verdict: it
+    // is voided and placed again only after all of them.
+    AtomicExecutorMask left;
+    // Placed while stopped, for the play start: never missed there; a path that
+    // misses it anyway is counted and marks the capture.
+    std::atomic<bool> playStart{false};
+    // Applied in an epoch a relocation ended, before it was known heard: where
+    // it is placed again in the epoch that relocation began (againEpoch;
+    // UINT64_MAX: none), worked out by the main thread as it relocated, with
+    // the clock of that epoch's start (the frame the callback's executor lands
+    // it on). The renderer holds before it until the launch is placed again.
+    std::atomic<std::uint64_t> againEpoch{UINT64_MAX};
+    std::atomic<std::int64_t> againAt{0};
+
+    // Main thread only.
+    LaunchRequest request;  // what to place again after a miss or a new epoch
+    LaunchPlaced again;     // the placement againAt is the stream of
+    // Taken back at a relocation that keeps the song going (a seek while
+    // playing, a loop change, a recovery seek) while applied ahead and not
+    // heard: whether a frame was worked out for it, and the boundary it was
+    // queued for (LaunchControl::placedLater).
+    enum class Again : std::int8_t { None, Frame, NoFrame };
+    Again againWhy = Again::None;
+    std::int64_t queuedAnchor = 0;
+    model::LaunchQuantize quantize = model::LaunchQuantize::Bar;
+    // The order its launch was made in (placed again, it keeps it), against
+    // the track's newest.
+    std::uint64_t order = 0;
+};
+
+// An executor's word that it switched a launch, or (`returned`) that a track
+// went back to the arrangement as it adopted plan `generation` without the
+// track's clip, at `stream`: the main thread works out the song frame.
+struct LaunchAck {
+    std::uint64_t track = 0, clip = 0, epoch = 0, scene = 0;
+    std::uint8_t action = 0;
+    std::int64_t stream = 0, anchorSample = 0, songFrame = 0;
+    std::int64_t key = 0;  // its switch frame as heard (LaunchSlot::key)
+    int slot = -1;         // the slot it applied (none: a return)
+    std::uint64_t slotGeneration = 0;
+    double anchorBeat = 0;
+    bool returned = false;
+    std::uint64_t generation = 0;
+};
+
+// What the exchange could not do exactly, counted by the threads that met it;
+// the main thread warns, and marks captures.
+struct LaunchFaults {
+    std::atomic<std::uint64_t> acksDropped{0};     // a full ring lost a launch's ack
+    std::atomic<std::uint64_t> returnsDropped{0};  // or a return's: the main thread guesses it
+    // A dropped ack a full ring could not even note for judging.
+    std::atomic<std::uint64_t> dropsUnknown{0};
+    // A verdict came late or had to be taken as unheard (a renderer that went
+    // on before the callback left the epoch, an end reused before it was read):
+    // a capture over it is not as heard.
+    mutable std::atomic<std::uint64_t> unsettled{0};
+    std::atomic<std::uint64_t> undoLost{0};        // a take-back needed a record already dropped
+    std::atomic<std::uint64_t> againOutlasted{0};  // the renderer gave up holding for a launch
+
+    // Unreachable as far as known (the renderer holds before a launch it has
+    // not switched, and the callback plays only what it rendered): a path that
+    // gets there is counted and marks the capture.
+    // A launch placed at a play start and missed all the same: its publication
+    // found a horizon past it, or an executor passed it undecided or committed.
+    enum class PlayStartMiss : std::uint8_t { Publishing, PassedPending, PassedCommitted };
+    std::array<std::atomic<std::uint64_t>, 3> playStartMissed{};
+    // A launch of the renderer's epoch passed while its leave was pending: it
+    // rendered past the launch's frame on a target of its own, or switched late
+    // one the callback applied first.
+    enum class PassedPending : std::uint8_t { RenderedPast, SwitchedLate };
+    std::array<std::atomic<std::uint64_t>, 2> passedPending{};
+};
+
+class LaunchQueue {
+  public:
+    static constexpr std::size_t kSlots = 256;
+    using Slots = std::array<LaunchSlot, kSlots>;
+
+    // Main thread before the executors run; the wake outlives them.
+    void setMainThreadWake(MainThreadWake* wake) { wake_ = wake; }
+
+    // --- Executors ---
+    // Applies the launches due at `stream` to the nodes of `cls` in `p`, marks
+    // those already past as missed, and returns the frames until the next one
+    // (at most `k`).
+    std::uint32_t switchesAt(Plan& p, NodeClass cls, std::uint64_t epoch, std::int64_t stream,
+                             std::uint32_t k, Side side) SUPPLE_RT;
+    // An executor (`mine`) leaving epoch `left` for `entered`, heard up to
+    // `end`: what it applied there and the listener did not hear is taken back,
+    // while stopped too, so the main thread can place it again. With `judge`
+    // (the callback, which plays the frames) it first writes the verdict of
+    // every slot of `left`, by `end`, and as unheard of the epochs it skipped.
+    // `p`: its plan, if any.
+    void leave(ExecutorMask mine, NodeClass cls, Plan* p, std::uint64_t left, std::uint64_t entered,
+               std::int64_t end, bool judge) SUPPLE_RT;
+    // Where `epoch`'s hearing ended: the frames [0, end) of it reached the
+    // device. Absent while the callback is still in it, or once its entry was
+    // reused (kHeardEnds epochs on). Any thread.
+    std::optional<std::int64_t> heardEnd(std::uint64_t epoch) const SUPPLE_RT;
+    std::uint64_t entered() const SUPPLE_RT {  // the newest epoch the callback entered
+        return entered_.load(std::memory_order_acquire);
+    }
+
+    // The renderer leaving `left` before the callback had: its hearing's end is
+    // not known, so its leave stays pending until it is. `undos`: it rendered
+    // applied launches of its own there, so what it renders until then is not
+    // as heard.
+    void leavePending(std::uint64_t left, bool undos) SUPPLE_RT;
+    // The renderer relocating again with a leave pending: that one still
+    // settles first, and nothing of `left` applied.
+    void leaveAgain(std::uint64_t left, std::uint64_t entered) SUPPLE_RT;
+    bool pending() const SUPPLE_RT { return pendingLeave_ != UINT64_MAX; }
+    // Whether the renderer holds before rendering [stream, end) of `epoch`: its
+    // leave is pending and a launch of the epoch it has not switched has a
+    // frame there. It waits for the callback's next cycle, which records the
+    // end it needs and wakes it.
+    bool heldByLeave(Plan& p, std::uint64_t epoch, std::int64_t stream, std::int64_t end) SUPPLE_RT;
+    // Whether a launch waiting to be placed again in `epoch` (againAt) has its
+    // first frame on the renderer's targets before `end`; with `giveUp`, such
+    // launches are given up instead: placed later by the usual rule, counted.
+    bool heldForAgain(Plan& p, std::uint64_t epoch, std::int64_t end, bool giveUp) SUPPLE_RT;
+
+    // Returns to the arrangement (LaunchAck::returned). The executor adopting
+    // `next`: one ack per node of `cls` that carryLaunch returned, at `stream`
+    // of `epoch`.
+    void ackReturns(Plan& next, NodeClass cls, Side side, std::uint64_t epoch,
+                    std::int64_t stream) SUPPLE_RT;
+    // The callback adopting `next` from `old`, its own previous plan (the
+    // anticipative executor's handoff): a node that changed class without a
+    // carry (while stopped, or a late handoff) restarts on the arrangement; one
+    // whose state before was not the arrangement is acked as a return. By the
+    // node's class in `old`: one live there is the callback's own, which its
+    // adoption carries on, so only `next` rendering it is a move. One rendered
+    // there is the renderer's, judged in its chain: `skipped` is the last
+    // handoff skipped since (null: none), whose live nodes were acked at that
+    // skip; else a join is a move unless the renderer carried it (`carried`).
+    void ackClassMoves(const Plan& old, const Plan* skipped, const Plan& next, bool carried,
+                       std::uint64_t epoch, std::int64_t stream) SUPPLE_RT;
+    // The callback, running `live`'s live region, skipping `skipped` (an
+    // old-epoch rate plan, never adopted) after `base`, the last one it skipped
+    // since its adoption: a node rendered before that it would run live for the
+    // first time is acked there whatever the renderer carried (nobody plays a
+    // skipped plan's live region), and marked (Node::skipLive) so that nothing
+    // more is acked for it.
+    void ackSkipped(const Plan* live, const Plan* base, Plan& skipped) SUPPLE_RT;
+
+    // --- Main thread ---
+    Slots& slots() { return *slots_; }
+    const Slots& slots() const { return *slots_; }
+    // How far each executor may have read: the epoch and the stream its current
+    // block may reach, stored before it reads the queue (sequentially
+    // consistent, against the main thread's publish then read).
+    struct Horizon {
+        std::atomic<std::uint64_t> epoch{0};
+        std::atomic<std::int64_t> end{0};
+    };
+    const Horizon& horizon(Side s) const { return horizon_[s]; }
+    // Slots the executors still act on (pending, committed, or applied and not
+    // yet done): they skip the queue at 0.
+    std::uint32_t queued() const { return queued_.load(); }
+    void addQueued() { queued_.fetch_add(1); }
+    void dropQueued() { queued_.fetch_sub(1); }
+    bool popAck(Side side, LaunchAck& out) { return acks_[side]->pop(out); }
+    // A launch ack a full ring dropped: its epoch and switch frame, so that it
+    // counts as unlogged only once the switch is known to have been heard.
+    struct AckDrop {
+        std::uint64_t epoch = 0;
+        std::int64_t frame = 0;
+    };
+    bool popAckDrop(Side side, AckDrop& out) { return ackDrops_[side]->pop(out); }
+    // Whether a capture begun at `stream` of `epoch` begins over frames the
+    // renderer rendered after a late leave, before it settled, which may still
+    // hold an unheard switch.
+    bool overLateSpan(std::uint64_t epoch, std::int64_t stream) const {
+        return epoch == lateEpoch_.load(std::memory_order_acquire) &&
+               stream < lateEnd_.load(std::memory_order_acquire);
+    }
+    void playStartMissed(LaunchFaults::PlayStartMiss path) SUPPLE_RT;
+
+    LaunchFaults faults;
+
+    // Test hooks the executors read.
+    struct TestHooks {
+        std::atomic<bool> dropRendererAcks{false};  // as by a full ring
+        // The renderer's leave of an epoch acts as when its wait for the
+        // callback timed out, without a clock.
+        std::atomic<bool> rendererLeavesLate{false};
+        // The renderer's leave is pending: the test driver runs meanwhile.
+        std::atomic<bool> leavePending{false};
+    };
+    TestHooks testHooks;
+
+  private:
+    friend struct ::supple::engine::EngineTestAccess;
+    static constexpr std::size_t kHeardEnds = 64, kAcks = 1024, kAckDrops = 64;
+    struct HeardEnd {
+        std::atomic<std::uint64_t> epoch{UINT64_MAX};
+        std::atomic<std::int64_t> end{0};
+    };
+    // One executor's own, by side.
+    struct SideState {
+        // Its last switchesAt, so that once relocated it knows which of its
+        // targets of an applied launch it switched before leaving the epoch.
+        std::uint64_t lastEpoch = 0;
+        std::int64_t lastStream = 0;
+        bool lastValid = false;
+    };
+    void notifyMain() SUPPLE_RT {
+        if (wake_) wake_->notify();
+    }
+    void noteHeardEnd(std::uint64_t left, std::uint64_t entered, std::int64_t end) SUPPLE_RT;
+    void done(LaunchSlot& slot, ExecutorMask mine) SUPPLE_RT;
+    bool settleLeave(Plan& p, std::uint64_t epoch, std::int64_t stream) SUPPLE_RT;
+    void markLateSpan(std::uint64_t epoch) SUPPLE_RT;
+    void passedPending(LaunchFaults::PassedPending path) SUPPLE_RT;
+    bool slotHeard(const LaunchSlot& s, const Plan* plan, std::int64_t end) const SUPPLE_RT;
+    void leaveSlots(ExecutorMask mine, const Plan* plan, std::uint64_t left, std::int64_t end,
+                    bool judge = false, std::uint64_t entered = 0) SUPPLE_RT;
+    void takeBackNodes(Plan& p, NodeClass cls, std::uint64_t epoch, std::int64_t end) SUPPLE_RT;
+    void markLeft(ExecutorMask mine, std::uint64_t left, std::uint64_t entered) SUPPLE_RT;
+
+    std::unique_ptr<Slots> slots_ = std::make_unique<Slots>();
+    std::atomic<std::uint32_t> queued_{0};
+    PerSide<Horizon> horizon_{};
+    PerSide<std::unique_ptr<SpscRing<LaunchAck, kAcks>>> acks_{
+        {std::make_unique<SpscRing<LaunchAck, kAcks>>(),
+         std::make_unique<SpscRing<LaunchAck, kAcks>>()}};
+    PerSide<std::unique_ptr<SpscRing<AckDrop, kAckDrops>>> ackDrops_{
+        {std::make_unique<SpscRing<AckDrop, kAckDrops>>(),
+         std::make_unique<SpscRing<AckDrop, kAckDrops>>()}};
+    // Where each epoch's hearing ended, by epoch number modulo the size,
+    // written by the callback as it leaves the epoch (one it skipped: 0).
+    std::array<HeardEnd, kHeardEnds> heardEnds_{};
+    std::atomic<std::uint64_t> entered_{0};
+    PerSide<SideState> side_{};
+    // The renderer's: the epoch whose leave is pending (UINT64_MAX: none);
+    // whether it left switches of its own behind there; and the epoch in which
+    // it last counted a launch it passed meanwhile.
+    std::uint64_t pendingLeave_ = UINT64_MAX;
+    bool pendingUndos_ = false;
+    std::uint64_t passedEpoch_ = UINT64_MAX;
+    // The renderer's span after a late leave, until its settle: the epoch it
+    // went on in and the stream where it settled (INT64_MAX until then, and for
+    // good when that epoch ended first).
+    std::atomic<std::uint64_t> lateEpoch_{UINT64_MAX};
+    std::atomic<std::int64_t> lateEnd_{INT64_MAX};
+    MainThreadWake* wake_ = nullptr;
+};
+
+// The switch frame of `track`'s launches in `plan` is its target plus this,
+// the channel's shift.
+std::int64_t launchShift(const Plan* plan, model::Id track) SUPPLE_RT;
+// A slot's key, or, before any executor set it, its target plus the channel's
+// shift in `plan`.
+std::int64_t slotKey(const LaunchSlot& s, const Plan* plan) SUPPLE_RT;
+
+// The frame a target takes a launch at `at` with lead `lead`. One before the
+// epoch's first frame (a launch placed while stopped targets the play start) is
+// that first frame, where the offline replay applies it too: the chain warms up
+// through its first frames. Else it would count as passed, and the launch would
+// be placed again a bar later.
+constexpr std::int64_t earlyFrame(std::int64_t at, std::int64_t lead) {
+    return at - lead > 0 ? at - lead : 0;
+}
+
+}  // namespace supple::engine::detail

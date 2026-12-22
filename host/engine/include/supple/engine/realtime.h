@@ -394,7 +394,6 @@ class Engine {
     // Main thread: the clips the running plan left out of the memory
     // budget (they cannot be launched; launch.memory).
     std::vector<model::Id> clipsSkipped() const;
-    static constexpr std::size_t kLaunchSlots = 256;
     // Main thread: starts a capture at the heard position (stopped: the
     // play position, where playing starts), or ends the running one. With
     // no quantize, or None, or stopped, it ends at the heard position;

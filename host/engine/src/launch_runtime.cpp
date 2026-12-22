@@ -30,29 +30,6 @@ struct Engine::Impl::LaunchClock {
 
 namespace {
 
-constexpr std::uint64_t kStatusMask = 7;
-
-std::uint64_t status(std::uint64_t state) { return state & kStatusMask; }
-std::uint64_t with(std::uint64_t state, std::uint64_t s) { return (state & ~kStatusMask) | s; }
-std::uint64_t next(std::uint64_t state, std::uint64_t s) { return ((state >> 3) + 1) << 3 | s; }
-
-// The frame a target's clip chains take a launch at `at` with lead `lead`
-// (prelaunch). One before the epoch's first frame (a launch placed while
-// stopped targets the play start) is that first frame, where the offline
-// replay applies it too: the chain warms up through its first frames, as
-// when a swap raises the lead (ADR-0097, amended 2026-11-20). Else it would
-// count as passed, and the launch would be placed again a bar later.
-std::int64_t earlyFrame(std::int64_t at, std::int64_t lead) {
-    return std::max<std::int64_t>(at - lead, 0);
-}
-
-// What a launch's action does to a channel.
-detail::LaunchState::Kind launchKind(LaunchLogEntry::Action action) {
-    return action == LaunchLogEntry::Action::Clip   ? detail::LaunchState::Kind::Clip
-           : action == LaunchLogEntry::Action::Stop ? detail::LaunchState::Kind::Stopped
-                                                    : detail::LaunchState::Kind::Arrangement;
-}
-
 // The song position `d` stream frames after `from`, the loop folding.
 std::int64_t songAfter(const LoopRange& loop, std::int64_t from, std::int64_t d) {
     const std::int64_t x = from + d;
@@ -174,14 +151,14 @@ Result<LaunchPlaced> Engine::Impl::placeLaunch(std::span<const LaunchRequest> re
                                    std::max(start_.options_.renderBlock, start_.config_.blockSize)
                              : clock.stream + start_.config_.blockSize;
                 // Never before where that executor's block may already reach.
-                const LaunchHorizon& h =
-                    shared_.launch.launchHorizon_[rendered ? Side::Renderer : Side::Callback];
+                const detail::LaunchQueue::Horizon& h =
+                    shared_.launch.horizon(rendered ? Side::Renderer : Side::Callback);
                 const std::int64_t end = h.end.load();
                 if (h.epoch.load() == clock.epoch) at = std::max(at, end);
                 // Its clip chains' input takes the launch its lead earlier
                 // (ADR-0097, amended 2026-11-20), and an audio clip on a
                 // pitch-keeping plan its warm-up (S3 step D); nothing else.
-                const auto kind = launchKind(r.action);
+                const auto kind = detail::launchKind(r.action);
                 const int player = n.id == r.track && kind == detail::LaunchState::Kind::Clip
                                        ? detail::playerOf(n, r.clip)
                                        : -1;
@@ -193,13 +170,13 @@ Result<LaunchPlaced> Engine::Impl::placeLaunch(std::span<const LaunchRequest> re
                 // is done, reader 2 warming one launch at a time.
                 const bool warms = detail::launchWarms(n, kind, player);
                 if (n.id == r.track && n.launchWarm > 0)
-                    for (const LaunchSlot& s : *shared_.launch.launchSlots_) {
-                        if (status(s.state.load()) != LaunchSlot::kApplied ||
+                    for (const LaunchSlot& s : shared_.launch.slots()) {
+                        if (LaunchSlot::status(s.state.load()) != LaunchSlot::kApplied ||
                             s.track.load() != r.track.n || s.epoch.load() != clock.epoch ||
                             s.target.load() < clock.stream)
                             continue;
-                        const auto was =
-                            launchKind(static_cast<LaunchLogEntry::Action>(s.action.load()));
+                        const auto was = detail::launchKind(
+                            static_cast<LaunchLogEntry::Action>(s.action.load()));
                         const int wasPlayer =
                             was == detail::LaunchState::Kind::Clip
                                 ? detail::playerOf(n, {model::Kind::Clip,
@@ -386,13 +363,15 @@ void Engine::Impl::voidRateLaunches(std::int64_t device) {
     const std::uint64_t epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
     if (published.epoch != epoch) return;
     const std::int64_t toDevice = published.device - published.stream;
-    for (LaunchSlot& s : *shared_.launch.launchSlots_) {
+    for (LaunchSlot& s : shared_.launch.slots()) {
         std::uint64_t st = s.state.load(std::memory_order_acquire);
-        if (status(st) != LaunchSlot::kPending && status(st) != LaunchSlot::kCommitted) continue;
+        if (LaunchSlot::status(st) != LaunchSlot::kPending &&
+            LaunchSlot::status(st) != LaunchSlot::kCommitted)
+            continue;
         if (s.epoch.load() != epoch || s.target.load(std::memory_order_relaxed) + toDevice < device)
             continue;
-        if (s.state.compare_exchange_strong(st, with(st, LaunchSlot::kVoided)))
-            shared_.launch.launchesQueued_.fetch_sub(1);
+        if (s.state.compare_exchange_strong(st, LaunchSlot::with(st, LaunchSlot::kVoided)))
+            shared_.launch.dropQueued();
     }
 }
 
@@ -414,15 +393,16 @@ Result<LaunchPlaced> Engine::Impl::queueLaunches(std::span<const LaunchRequest> 
     // Prefer the frame computed when this relocation began. If a later
     // relocation superseded it, there is no deadline to charge as missed.
     const LaunchPlaced* again = nullptr;
-    int why = -1;
+    using Again = LaunchSlot::Again;
+    Again why = Again::None;
     std::int64_t wanted = 0;
     if (into) {
         const auto epoch = batch ? batch->epoch : shared_.xport.epoch_.load();
         const auto forEpoch = into->againEpoch.load(std::memory_order_acquire);
         if (forEpoch == epoch) again = &into->again;
-        why = std::exchange(into->againWhy, -1);
-        if (why == kAgainFrame && !again && forEpoch != UINT64_MAX) why = -1;
-        wanted = why == kAgainFrame ? into->again.anchorSample : into->queuedAnchor;
+        why = std::exchange(into->againWhy, Again::None);
+        if (why == Again::Frame && !again && forEpoch != UINT64_MAX) why = Again::None;
+        wanted = why == Again::Frame ? into->again.anchorSample : into->queuedAnchor;
     }
     // Publication still checks the live horizons. If they have passed the
     // entire request, place it again with a fresh clock, reusing its slots.
@@ -434,10 +414,10 @@ Result<LaunchPlaced> Engine::Impl::queueLaunches(std::span<const LaunchRequest> 
         const auto accepted = publishLaunch(requests, quantize, *placed, into);
         if (!accepted) return accepted.error();
         if (!*accepted && attempt < 2) continue;
-        if (why >= 0 && placed->anchorSample != wanted)
-            ++control().launchPlacedLater_[why == kAgainNoFrame ? kLaterNoFrame
-                                           : again              ? kLaterPassed
-                                                                : kLaterGivenUp];
+        if (why != Again::None && placed->anchorSample != wanted)
+            ++control().launchPlacedLater_[why == Again::NoFrame ? kLaterNoFrame
+                                           : again               ? kLaterPassed
+                                                                 : kLaterGivenUp];
         return placed;
     }
 }
@@ -480,11 +460,12 @@ std::optional<Error> Engine::Impl::launchRefusal(const LaunchRequest& request) c
 // not heard is voided and placed again instead (takeBackUnheard).
 bool Engine::Impl::slotReusable(const LaunchSlot& s, std::uint64_t st, std::uint64_t current,
                                 const detail::Plan* plan) const {
-    if (status(st) == LaunchSlot::kFree) return true;
+    if (LaunchSlot::status(st) == LaunchSlot::kFree) return true;
     const ExecutorMask need = s.required.load();
-    if (status(st) != LaunchSlot::kApplied || !s.done.load().contains(need)) return false;
+    if (LaunchSlot::status(st) != LaunchSlot::kApplied || !s.done.load().contains(need))
+        return false;
     const std::uint64_t e = s.epoch.load();
-    if (e == current) return playedStream(e) > slotKey(s, plan);
+    if (e == current) return playedStream(e) > detail::slotKey(s, plan);
     return e < current && s.verdict.load(std::memory_order_acquire) == 1;
 }
 
@@ -495,10 +476,11 @@ bool Engine::Impl::replaced(const LaunchSlot& s) const {
 
 void Engine::Impl::freeLaunchSlot(LaunchSlot& s, std::uint64_t st) {
     s.againEpoch.store(UINT64_MAX, std::memory_order_release);  // not placed again: not held for
-    s.againWhy = -1;
-    if (s.state.compare_exchange_strong(st, next(st, LaunchSlot::kFree)) &&
-        (status(st) == LaunchSlot::kPending || status(st) == LaunchSlot::kCommitted))
-        shared_.launch.launchesQueued_.fetch_sub(1);
+    s.againWhy = LaunchSlot::Again::None;
+    if (s.state.compare_exchange_strong(st, LaunchSlot::next(st, LaunchSlot::kFree)) &&
+        (LaunchSlot::status(st) == LaunchSlot::kPending ||
+         LaunchSlot::status(st) == LaunchSlot::kCommitted))
+        shared_.launch.dropQueued();
 }
 
 Result<bool> Engine::Impl::publishLaunch(std::span<const LaunchRequest> requests,
@@ -512,7 +494,7 @@ Result<bool> Engine::Impl::publishLaunch(std::span<const LaunchRequest> requests
     readLaunchAcks();
     if (!into) takeBackUnheard();
     const std::uint64_t current = shared_.xport.epoch_.load(std::memory_order_acquire);
-    auto& slots = *shared_.launch.launchSlots_;
+    auto& slots = shared_.launch.slots();
     const ExecutorMask required = start_.options_.anticipative ? kBothBits : kLiveBit;
     std::vector<std::pair<LaunchSlot*, std::uint64_t>> published;
     published.reserve(requests.size());
@@ -521,7 +503,7 @@ Result<bool> Engine::Impl::publishLaunch(std::span<const LaunchRequest> requests
         // done with. Taking it (a new generation) fails if an executor
         // decided it meanwhile: then look again.
         const auto waiting = [](std::uint64_t st) {
-            const auto s = status(st);
+            const auto s = LaunchSlot::status(st);
             return s == LaunchSlot::kPending || s == LaunchSlot::kMissed ||
                    s == LaunchSlot::kCommitted || s == LaunchSlot::kVoided;
         };
@@ -532,7 +514,8 @@ Result<bool> Engine::Impl::publishLaunch(std::span<const LaunchRequest> requests
         std::uint64_t st = 0;
         if (into) {  // placed again: its own slot
             st = into->state.load();
-            if (into->state.compare_exchange_strong(st, next(st, LaunchSlot::kFree))) slot = into;
+            if (into->state.compare_exchange_strong(st, LaunchSlot::next(st, LaunchSlot::kFree)))
+                slot = into;
         }
         for (int tries = 0; !into && !slot && tries < 16; ++tries) {
             LaunchSlot* pick = nullptr;
@@ -553,9 +536,10 @@ Result<bool> Engine::Impl::publishLaunch(std::span<const LaunchRequest> requests
                 }
             }
             if (!pick) break;
-            if (pick->state.compare_exchange_strong(st, next(st, LaunchSlot::kFree))) slot = pick;
+            if (pick->state.compare_exchange_strong(st, LaunchSlot::next(st, LaunchSlot::kFree)))
+                slot = pick;
         }
-        if (slot && status(st) == LaunchSlot::kApplied) {
+        if (slot && LaunchSlot::status(st) == LaunchSlot::kApplied) {
             // Heard (spent): its entries are judged, once.
             const int index = static_cast<int>(slot - &slots[0]);
             for (LogMeta& m : control().launchMeta_)
@@ -564,8 +548,9 @@ Result<bool> Engine::Impl::publishLaunch(std::span<const LaunchRequest> requests
         if (!slot)
             return Error("launch.queue", "too many launches are waiting", "",
                          "wait for the queued launches to play");
-        if (status(st) == LaunchSlot::kPending || status(st) == LaunchSlot::kCommitted)
-            shared_.launch.launchesQueued_.fetch_sub(1);
+        if (LaunchSlot::status(st) == LaunchSlot::kPending ||
+            LaunchSlot::status(st) == LaunchSlot::kCommitted)
+            shared_.launch.dropQueued();
         if (!into) {
             // The track's newest; any other launch still waiting on it is
             // replaced, as its waiting slot is (round 207 F1).
@@ -574,19 +559,19 @@ Result<bool> Engine::Impl::publishLaunch(std::span<const LaunchRequest> requests
             for (LaunchSlot& other : slots) {
                 if (&other == slot || other.track.load() != r.track.n) continue;
                 const std::uint64_t now = other.state.load();
-                const auto o = status(now);
+                const auto o = LaunchSlot::status(now);
                 if (o == LaunchSlot::kPending || o == LaunchSlot::kMissed ||
                     o == LaunchSlot::kCommitted || o == LaunchSlot::kVoided)
                     freeLaunchSlot(other, now);
                 // One applied and waiting to be placed again (round 227): not
                 // placed again now, so nothing holds for it.
                 other.againEpoch.store(UINT64_MAX, std::memory_order_release);
-                other.againWhy = -1;
+                other.againWhy = LaunchSlot::Again::None;
             }
         }
         slot->request = r;
         slot->quantize = quantize;
-        if (!into) slot->againWhy = -1;
+        if (!into) slot->againWhy = LaunchSlot::Again::None;
         slot->track.store(r.track.n, std::memory_order_relaxed);
         slot->clip.store(r.clip.n, std::memory_order_relaxed);
         slot->scene.store(r.scene ? r.scene->n : 0, std::memory_order_relaxed);
@@ -607,8 +592,8 @@ Result<bool> Engine::Impl::publishLaunch(std::span<const LaunchRequest> requests
             std::memory_order_relaxed);
         if (control().launchWrittenForTests_)
             control().launchWrittenForTests_(control().launchWrittenContext_);
-        shared_.launch.launchesQueued_.fetch_add(1);
-        const std::uint64_t pending = next(slot->state.load(), LaunchSlot::kPending);
+        shared_.launch.addQueued();
+        const std::uint64_t pending = LaunchSlot::next(slot->state.load(), LaunchSlot::kPending);
         slot->state.store(pending);  // sequentially consistent: before the horizons below
         // Its frame to be placed again at no longer held for: pending in its
         // epoch now, it is the executors' as any launch (cleared only after,
@@ -626,12 +611,14 @@ Result<bool> Engine::Impl::publishLaunch(std::span<const LaunchRequest> requests
         const bool allow = launchHorizonsAllow(*plan, slot->request, placed.epoch, placed.stream);
         std::uint64_t expect = st;
         if (allow) {
-            (void)slot->state.compare_exchange_strong(expect, with(st, LaunchSlot::kCommitted));
+            (void)slot->state.compare_exchange_strong(expect,
+                                                      LaunchSlot::with(st, LaunchSlot::kCommitted));
             accepted = true;
-        } else if (slot->state.compare_exchange_strong(expect, with(st, LaunchSlot::kMissed))) {
-            shared_.launch.launchesQueued_.fetch_sub(1);
+        } else if (slot->state.compare_exchange_strong(expect,
+                                                       LaunchSlot::with(st, LaunchSlot::kMissed))) {
+            shared_.launch.dropQueued();
             if (slot->playStart.load(std::memory_order_relaxed))
-                playStartMissed(PlayStartMiss::Publishing);
+                shared_.launch.playStartMissed(detail::LaunchFaults::PlayStartMiss::Publishing);
         }
     }
     if (!into) wakeRenderer();  // placeLaunchesAgain wakes once for the batch
@@ -641,7 +628,7 @@ Result<bool> Engine::Impl::publishLaunch(std::span<const LaunchRequest> requests
 bool Engine::Impl::launchHorizonsAllow(const detail::Plan& plan, const LaunchRequest& r,
                                        std::uint64_t epoch, std::int64_t target) const {
     const model::Id track = r.track;
-    const auto kind = launchKind(r.action);
+    const auto kind = detail::launchKind(r.action);
     for (const detail::Node& n : plan.nodes) {
         const bool owns = (n.id == track && !n.players.empty()) ||
                           (n.rack && std::any_of(n.rack->notes.begin(), n.rack->notes.end(),
@@ -649,9 +636,8 @@ bool Engine::Impl::launchHorizonsAllow(const detail::Plan& plan, const LaunchReq
                                                      return f.follows && f.source == track;
                                                  }));
         if (!owns) continue;
-        const LaunchHorizon& h =
-            shared_.launch.launchHorizon_[start_.options_.anticipative && !n.live ? Side::Renderer
-                                                                                  : Side::Callback];
+        const detail::LaunchQueue::Horizon& h = shared_.launch.horizon(
+            start_.options_.anticipative && !n.live ? Side::Renderer : Side::Callback);
         // The end, then the epoch: an executor stores them the other way.
         const std::int64_t end = h.end.load();
         const std::uint64_t e = h.epoch.load();
@@ -659,7 +645,7 @@ bool Engine::Impl::launchHorizonsAllow(const detail::Plan& plan, const LaunchReq
         const int player = n.id == track && kind == detail::LaunchState::Kind::Clip
                                ? detail::playerOf(n, r.clip)
                                : -1;
-        if (e == epoch && end > earlyFrame(target, detail::launchEarly(n, kind, player)))
+        if (e == epoch && end > detail::earlyFrame(target, detail::launchEarly(n, kind, player)))
             return false;  // its early half too
     }
     return true;
@@ -667,12 +653,12 @@ bool Engine::Impl::launchHorizonsAllow(const detail::Plan& plan, const LaunchReq
 
 std::vector<LaunchPending> Engine::Impl::launchesPending() const {
     std::vector<LaunchPending> out;
-    for (const LaunchSlot& s : *shared_.launch.launchSlots_) {
+    for (const LaunchSlot& s : shared_.launch.slots()) {
         // Waiting to switch: pending or committed, missed or voided (placed
         // again at the next play), or applied in an ended epoch past where
         // its hearing ended, to be taken back (ADR-0097, revision
         // 2026-11-26: launch.state says such a launch is queued).
-        const auto st = status(s.state.load(std::memory_order_acquire));
+        const auto st = LaunchSlot::status(s.state.load(std::memory_order_acquire));
         // (An applied launch an executor has yet to switch is not listed: the
         // renderer holds before a launch it has targets of, and the callback
         // plays only what it rendered (round 209), so none is heard first;
@@ -693,620 +679,14 @@ std::vector<LaunchPending> Engine::Impl::launchesPending() const {
     return out;
 }
 
-namespace {
-
-// A launch's targets in `p` that an executor class runs: its track's channel, when it has clips,
-// and each rack Notes feed that follows the track (ADR-0097, dated revision 2026-11-20).
-template <class F>
-void forEachTarget(detail::Plan& p, NodeClass cls, model::Id track, F&& f) SUPPLE_RT {
-    for (detail::Node& n : p.nodes) {
-        if (!inClass(cls, n.live)) continue;
-        if (n.id == track && !n.players.empty()) f(n, static_cast<detail::NotesFeed*>(nullptr));
-        if (n.rack)
-            for (detail::NotesFeed& feed : n.rack->notes)
-                if (feed.follows && feed.source == track) f(n, &feed);
-    }
-}
-
-}  // namespace
-
-std::int64_t Engine::Impl::launchShift(const detail::Plan* plan, model::Id track) {
-    if (!plan) return 0;
-    for (const detail::Node& n : plan->nodes)
-        if (n.id == track && !n.players.empty()) return n.timelineShift;
-    return 0;
-}
-
-void Engine::Impl::noteHeardEnd(std::uint64_t left, std::uint64_t entered,
-                                std::int64_t end) SUPPLE_RT {
-    // The epoch left, and each one skipped since (never played: nothing heard).
-    for (std::uint64_t e = left; e < entered && e - left < shared_.played.heardEnds_.size(); ++e) {
-        HeardEnd& h = shared_.played.heardEnds_[e % shared_.played.heardEnds_.size()];
-        h.epoch.store(UINT64_MAX, std::memory_order_release);  // being written
-        h.end.store(e == left ? end : 0, std::memory_order_release);
-        h.epoch.store(e, std::memory_order_release);
-    }
-    shared_.played.heardEndsEntered_.store(entered, std::memory_order_release);
-}
-
-std::optional<std::int64_t> Engine::Impl::heardEnd(std::uint64_t epoch) const SUPPLE_RT {
-    const HeardEnd& h = shared_.played.heardEnds_[epoch % shared_.played.heardEnds_.size()];
-    if (h.epoch.load(std::memory_order_acquire) != epoch) return std::nullopt;
-    const std::int64_t end = h.end.load(std::memory_order_acquire);
-    if (h.epoch.load(std::memory_order_acquire) != epoch) return std::nullopt;  // rewritten
-    return end;
-}
-
-void Engine::Impl::takeBackNodes(detail::Plan& p, NodeClass cls, std::uint64_t epoch,
-                                 std::int64_t end) SUPPLE_RT {
-    for (detail::Node& n : p.nodes) {
-        if (!inClass(cls, n.live)) continue;
-        if (!n.launchUndos || n.launchUndos->count == 0) continue;
-        // Each record judged once, here: by its slot's verdict, or, applied
-        // as a relocation in this epoch, by its frame against the end.
-        for (std::size_t i = 0; i < n.launchUndos->count; ++i) {
-            detail::LaunchUndo& u = n.launchUndos->records[i];
-            if (u.epoch != epoch) continue;
-            // A slot reused since was spent heard (a launch's lifetime rule:
-            // its slot is free again only once its switch is known heard), so
-            // its record stays, whatever the end says (round 209: an end
-            // unknown after more epochs than the ring holds took back a
-            // heard switch, and the node played what the log did not).
-            const LaunchSlot* slot =
-                u.slot >= 0 && std::size_t(u.slot) < shared_.launch.launchSlots_->size()
-                    ? &(*shared_.launch.launchSlots_)[std::size_t(u.slot)]
-                    : nullptr;
-            if (u.relocated || !slot)
-                u.undo = u.key >= end;
-            else if ((slot->state.load(std::memory_order_acquire) >> 3) != u.generation)
-                u.undo = false;
-            else
-                u.undo = !slotHeard(*slot, &p, end);
-        }
-        bool inexact = false;
-        if (detail::takeBackLaunches(n, epoch, end, &inexact) && inexact) {
-            shared_.launch.launchUndoLost_.fetch_add(1, std::memory_order_relaxed);
-            notifyMain();
-        }
-    }
-}
-
-void Engine::Impl::markLeft(ExecutorMask mine, std::uint64_t left,
-                            std::uint64_t entered) SUPPLE_RT {
-    bool marked = false;
-    for (LaunchSlot& s : *shared_.launch.launchSlots_) {
-        if (status(s.state.load(std::memory_order_acquire)) != LaunchSlot::kApplied) continue;
-        const std::uint64_t e = s.epoch.load(std::memory_order_relaxed);
-        if (e >= left && e < std::max(entered, left + 1)) {
-            s.left.fetchOr(mine, std::memory_order_acq_rel);
-            marked = true;
-        }
-    }
-    if (marked) notifyMain();
-}
-
-bool Engine::Impl::slotHeard(const LaunchSlot& s, const detail::Plan* plan,
-                             std::int64_t end) const SUPPLE_RT {
-    const std::uint8_t verdict = s.verdict.load(std::memory_order_acquire);
-    if (verdict != 0) return verdict == 1;
-    return slotKey(s, plan) < end;
-}
-
-void Engine::Impl::leaveLaunchEpoch(ExecutorMask mine, const detail::Plan* plan, std::uint64_t left,
-                                    std::int64_t end, bool judge, std::uint64_t entered) SUPPLE_RT {
-    for (LaunchSlot& s : *shared_.launch.launchSlots_) {
-        if (status(s.state.load(std::memory_order_acquire)) != LaunchSlot::kApplied) continue;
-        const std::uint64_t e = s.epoch.load(std::memory_order_relaxed);
-        if (judge && e >= left && (e == left || e < entered)) {
-            // The verdict, once (round 203 F1): by the end where the callback
-            // played, unheard in an epoch it skipped.
-            std::uint8_t none = 0;
-            const std::uint8_t v = e == left && slotKey(s, plan) < end ? 1 : 2;
-            (void)s.verdict.compare_exchange_strong(none, v, std::memory_order_acq_rel);
-        }
-        if (e != left) continue;
-        if (!slotHeard(s, plan, end)) launchDone(s, mine);
-    }
-}
-
-std::int64_t Engine::Impl::slotKey(const LaunchSlot& s, const detail::Plan* plan) SUPPLE_RT {
-    if (const std::int64_t key = s.key.load(std::memory_order_acquire); key != INT64_MIN)
-        return key;
-    const model::Id track{model::Kind::Track,
-                          static_cast<std::uint32_t>(s.track.load(std::memory_order_relaxed))};
-    return s.target.load(std::memory_order_relaxed) + launchShift(plan, track);
-}
-
-bool Engine::Impl::settleLeave(detail::Plan& p, NodeClass cls, std::uint64_t epoch,
-                               std::int64_t stream) SUPPLE_RT {
-    // The test hook holds the leave late: the callback's end not known yet.
-    if (shared_.testHooks.rendererLeaveLateForTests_.load(std::memory_order_relaxed)) return false;
-    const std::uint64_t left = render().launchLeavePending_;
-    if (shared_.played.heardEndsEntered_.load(std::memory_order_acquire) <= left)
-        return false;  // not yet
-    // The slots' verdicts are in; the end serves the relocations' records.
-    auto end = heardEnd(left);
-    if (!end) {
-        end = INT64_MIN;  // reused before read: unheard, counted
-        shared_.launch.launchUnsettled_.fetch_add(1, std::memory_order_relaxed);
-    }
-    render().launchLeavePending_ = UINT64_MAX;
-    render().launchLeaveUndos_ = false;
-    shared_.launch.launchLeftEpoch_[Side::Renderer] = left;
-    shared_.launch.launchLeftEnd_[Side::Renderer] = *end;
-    leaveLaunchEpoch(kRendererBit, &p, left, *end);
-    takeBackNodes(p, cls, left, *end);
-    markLeft(kRendererBit, left, left + 1);
-    // The late span's end, where it is in this epoch. A span of an earlier
-    // epoch ended with that epoch, all of it rendered before the settle:
-    // a leave settling here, at this epoch's first frame for one, is not its
-    // end (round 225: it once took the span's end over, so a capture of
-    // that epoch read afterwards lost launch_unsettled).
-    if (shared_.launch.launchLateEpoch_.load(std::memory_order_relaxed) == epoch)
-        shared_.launch.launchLateEnd_.store(stream, std::memory_order_release);
-    // (No locate here: takeBackLaunches relocates each node it restores, and
-    // a renderer settling before it rendered anything since its locate, as
-    // at a play start it held for, has nothing else to clear; round 211 F2.)
-    shared_.testHooks.rendererLeavePendingForTests_.store(false, std::memory_order_release);
-    return true;
-}
-
-void Engine::Impl::passedPending(PassedPending path) SUPPLE_RT {
-    shared_.launch.launchPassedPending_[std::size_t(path)].fetch_add(1, std::memory_order_relaxed);
-    shared_.launch.launchUnsettled_.fetch_add(
-        1, std::memory_order_relaxed);  // the capture is not as heard
-    notifyMain();
-}
-
-void Engine::Impl::playStartMissed(PlayStartMiss path) SUPPLE_RT {
-    shared_.launch.launchPlayStartMissed_[std::size_t(path)].fetch_add(1,
-                                                                       std::memory_order_relaxed);
-    shared_.launch.launchUnsettled_.fetch_add(
-        1, std::memory_order_relaxed);  // the capture is not as heard
-    notifyMain();
-}
-
-bool Engine::Impl::launchHeldByLeave(detail::Plan& p, std::uint64_t epoch, std::int64_t stream,
-                                     std::int64_t end) SUPPLE_RT {
-    if (render().launchLeavePending_ == UINT64_MAX ||
-        settleLeave(p, NodeClass::Rendered, epoch, stream))
-        return false;
-    if (shared_.launch.launchesQueued_.load() == 0) return false;
-    for (const LaunchSlot& slot : *shared_.launch.launchSlots_) {
-        const std::uint64_t was = status(slot.state.load());
-        if ((was != LaunchSlot::kPending && was != LaunchSlot::kCommitted &&
-             was != LaunchSlot::kApplied) ||
-            slot.epoch.load(std::memory_order_relaxed) != epoch ||
-            slot.done.load(std::memory_order_acquire).contains(kRendererBit))
-            continue;
-        const model::Id track{model::Kind::Track, static_cast<std::uint32_t>(
-                                                      slot.track.load(std::memory_order_relaxed))};
-        const model::Id clip{model::Kind::Clip,
-                             static_cast<std::uint32_t>(slot.clip.load(std::memory_order_relaxed))};
-        const auto kind = launchKind(
-            static_cast<LaunchLogEntry::Action>(slot.action.load(std::memory_order_relaxed)));
-        const std::int64_t target = slot.target.load(std::memory_order_relaxed);
-        bool held = false;
-        // Its first frame on this executor's targets, its early halves
-        // included (as launchesAt finds it).
-        forEachTarget(p, NodeClass::Rendered, track, [&](detail::Node& n, detail::NotesFeed* feed) {
-            const int player =
-                kind == detail::LaunchState::Kind::Clip ? detail::playerOf(n, clip) : -1;
-            const std::int64_t at = target + n.timelineShift;
-            const std::int64_t first =
-                std::min(earlyFrame(at, feed ? 0 : detail::launchEarly(n, kind, player)),
-                         earlyFrame(at, feed ? 0 : n.launchLead));
-            if (first < end) held = true;
-        });
-        if (held) return true;
-    }
-    return false;
-}
-
-bool Engine::Impl::launchHeldForAgain(detail::Plan& p, std::uint64_t epoch, std::int64_t end,
-                                      bool giveUp) SUPPLE_RT {
-    bool held = false;
-    for (LaunchSlot& slot : *shared_.launch.launchSlots_) {
-        const std::uint64_t st = slot.state.load();
-        const auto was = status(st);
-        // (Free or pending too while the main thread places it again: held
-        // for until it is pending in this epoch. A free slot's epoch is not
-        // read: publishLaunch writes the new epoch into the slot before it
-        // turns pending, and a renderer that took that for placed rendered
-        // past the frame, so the placement found the horizon passed and the
-        // launch went to a later boundary.)
-        if ((was != LaunchSlot::kApplied && was != LaunchSlot::kVoided &&
-             was != LaunchSlot::kFree && was != LaunchSlot::kPending) ||
-            slot.againEpoch.load(std::memory_order_acquire) != epoch ||
-            (was != LaunchSlot::kFree &&
-             slot.epoch.load(std::memory_order_relaxed) >= epoch) ||  // placed again already
-            (was == LaunchSlot::kApplied &&
-             slot.verdict.load(std::memory_order_acquire) == 1))  // heard: not placed again
-            continue;
-        const model::Id track{model::Kind::Track, static_cast<std::uint32_t>(
-                                                      slot.track.load(std::memory_order_relaxed))};
-        const model::Id clip{model::Kind::Clip,
-                             static_cast<std::uint32_t>(slot.clip.load(std::memory_order_relaxed))};
-        const auto kind = launchKind(
-            static_cast<LaunchLogEntry::Action>(slot.action.load(std::memory_order_relaxed)));
-        const std::int64_t target = slot.againAt.load(std::memory_order_relaxed);
-        bool reaches = false;
-        // Its first frame on this executor's targets there, early halves
-        // included (as launchHeldByLeave), and the frame placing it checks
-        // the horizon against (launchHorizonsAllow: the target, no shift).
-        forEachTarget(p, NodeClass::Rendered, track, [&](detail::Node& n, detail::NotesFeed* feed) {
-            const int player =
-                kind == detail::LaunchState::Kind::Clip ? detail::playerOf(n, clip) : -1;
-            const std::int64_t early = feed ? 0 : detail::launchEarly(n, kind, player);
-            const std::int64_t at = target + n.timelineShift;
-            const std::int64_t first =
-                std::min({earlyFrame(at, early), earlyFrame(at, feed ? 0 : n.launchLead),
-                          earlyFrame(target, detail::launchEarly(n, kind, player))});
-            if (first < end) reaches = true;
-        });
-        if (!reaches) continue;
-        if (!giveUp) return true;
-        std::uint64_t expect = epoch;
-        if (slot.againEpoch.compare_exchange_strong(expect, UINT64_MAX)) {
-            shared_.launch.launchAgainOutlasted_.fetch_add(1, std::memory_order_relaxed);
-            shared_.launch.launchUnsettled_.fetch_add(1,
-                                                      std::memory_order_relaxed);  // not as heard
-            held = true;
-        }
-    }
-    if (held) notifyMain();
-    return false;
-}
-
-void Engine::Impl::launchDone(LaunchSlot& slot, ExecutorMask mine) SUPPLE_RT {
-    const ExecutorMask required = slot.required.load(std::memory_order_relaxed);
-    const ExecutorMask was = slot.done.fetchOr(mine, std::memory_order_acq_rel);
-    if (!was.contains(required) && (was | mine).contains(required)) {
-        shared_.launch.launchesQueued_.fetch_sub(1, std::memory_order_acq_rel);
-        notifyMain();
-    }
-}
-
-std::uint32_t Engine::Impl::launchesAt(detail::Plan& p, NodeClass cls, std::uint64_t epoch,
-                                       std::int64_t stream, std::uint32_t k, Side side) SUPPLE_RT {
-    const bool renderer = side == Side::Renderer;
-    const ExecutorMask mine = cls == NodeClass::All ? kBothBits
-                              : renderer            ? kRendererBit
-                                                    : kLiveBit;
-    // The horizon before the queue (sequentially consistent): the main
-    // thread publishes a slot, then reads this; so either it sees how far
-    // this block may go, or this executor sees the slot (LaunchSlot).
-    shared_.launch.launchHorizon_[side].epoch.store(epoch);
-    shared_.launch.launchHorizon_[side].end.store(stream + k);
-    // The renderer's leave of an epoch the callback had not left (its wait
-    // timed out) waits for the callback's end: until then nothing applies
-    // and nothing is taken back (round 201 F2), and such a block does not
-    // count as run (what it passed it did not switch: round 207). Since
-    // round 209 the renderer holds before the first frame of any launch of
-    // its epoch it has targets of and has not switched (launchHeldByLeave),
-    // and the callback, playing only what was rendered, cannot apply one
-    // before it; a passed launch is counted (launchPassedPending_) and marks
-    // the capture (round 214).
-    if (renderer && render().launchLeavePending_ != UINT64_MAX &&
-        !settleLeave(p, cls, epoch, stream)) {
-        // Rendering with switches the listener may not have heard still in
-        // place: these frames are not as heard (round 209: marked here, as
-        // they are rendered, not at the relocation).
-        if (render().launchLeaveUndos_ &&
-            shared_.launch.launchLateEpoch_.load(std::memory_order_relaxed) != epoch) {
-            shared_.launch.launchLateEnd_.store(INT64_MAX, std::memory_order_release);
-            shared_.launch.launchLateEpoch_.store(epoch, std::memory_order_release);
-            shared_.launch.launchUnsettled_.fetch_add(1, std::memory_order_relaxed);
-            notifyMain();
-        }
-        // Passing a launch of this epoch it has not switched, on a target of
-        // its own: these frames lack it (switched once settled, late), so a
-        // capture over them is not as heard (round 207). Unreachable since
-        // the hold (round 209): counted should a path reach it (round 214).
-        if (shared_.launch.launchesQueued_.load() != 0 && render().launchPassedEpoch_ != epoch)
-            for (const LaunchSlot& slot : *shared_.launch.launchSlots_) {
-                const std::uint64_t was = status(slot.state.load());
-                if ((was != LaunchSlot::kCommitted && was != LaunchSlot::kApplied) ||
-                    slot.epoch.load(std::memory_order_relaxed) != epoch ||
-                    slot.done.load(std::memory_order_acquire).contains(mine))
-                    continue;
-                const model::Id track{
-                    model::Kind::Track,
-                    static_cast<std::uint32_t>(slot.track.load(std::memory_order_relaxed))};
-                const std::int64_t target = slot.target.load(std::memory_order_relaxed);
-                bool passing = false;
-                forEachTarget(p, cls, track, [&](detail::Node& n, detail::NotesFeed*) {
-                    if (target + n.timelineShift < stream + k) passing = true;
-                });
-                if (!passing) continue;
-                render().launchPassedEpoch_ = epoch;
-                shared_.launch.launchLateEnd_.store(INT64_MAX, std::memory_order_release);
-                shared_.launch.launchLateEpoch_.store(epoch, std::memory_order_release);
-                passedPending(PassedPending::RenderedPast);
-                break;
-            }
-        return k;
-    }
-    const bool lastValid = shared_.launch.launchLastValid_[side];
-    const std::uint64_t lastEpoch = shared_.launch.launchLastEpoch_[side];
-    const std::int64_t lastStream = shared_.launch.launchLastStream_[side];
-    // A call again at the same stream (a block that did not advance) has
-    // switched what was due there already.
-    const bool repeat = lastValid && lastEpoch == epoch && lastStream == stream;
-    shared_.launch.launchLastValid_[side] = true;
-    shared_.launch.launchLastEpoch_[side] = epoch;
-    shared_.launch.launchLastStream_[side] = stream;
-    // A new epoch for this executor: what it applied in the one it left and
-    // the listener did not hear goes back (ADR-0097, dated 2026-11-26).
-    // (Each executor takes back at its leave of an epoch: round 203 F1.)
-    if (shared_.launch.launchesQueued_.load() == 0) return k;
-    std::int64_t soonest = INT64_MAX;
-    for (LaunchSlot& slot : *shared_.launch.launchSlots_) {
-        std::uint64_t st = slot.state.load();
-        const std::uint64_t was = status(st);
-        if (was != LaunchSlot::kPending && was != LaunchSlot::kCommitted &&
-            was != LaunchSlot::kApplied)
-            continue;
-        if (was == LaunchSlot::kApplied && slot.done.load(std::memory_order_acquire).contains(mine))
-            continue;
-        const std::uint64_t slotEpoch = slot.epoch.load(std::memory_order_relaxed);
-        const model::Id track{model::Kind::Track, static_cast<std::uint32_t>(
-                                                      slot.track.load(std::memory_order_relaxed))};
-        const model::Id clip{model::Kind::Clip,
-                             static_cast<std::uint32_t>(slot.clip.load(std::memory_order_relaxed))};
-        const std::uint64_t scene = slot.scene.load(std::memory_order_relaxed);
-        const auto action =
-            static_cast<LaunchLogEntry::Action>(slot.action.load(std::memory_order_relaxed));
-        const detail::LaunchState::Kind kind = launchKind(action);
-        const std::int64_t target = slot.target.load(std::memory_order_relaxed);
-        const std::int64_t anchorSample = slot.anchorSample.load(std::memory_order_relaxed);
-        const double anchorBeat = slot.anchorBeat.load(std::memory_order_relaxed);
-        const std::int64_t songFrame = slot.songFrame.load(std::memory_order_relaxed);
-        // Its switch frame, as heard (the track's channel's shift): what each
-        // target records to take back an unheard switch (LaunchUndo::key),
-        // set in the slot by the first executor to apply it and read by all
-        // (round 201 F2).
-        std::int64_t key = slotKey(slot, &p);
-        const int slotIndex = static_cast<int>(&slot - &(*shared_.launch.launchSlots_)[0]);
-        // Switches this class's targets that `when` accepts. `relocated`: at
-        // its first block after leaving the slot's epoch, as a relocation.
-        const auto apply = [&](auto when, bool relocated) SUPPLE_RT {
-            // The key as of the switch (round 203 F3): set again from the
-            // shift this executor switches with; another found by the other
-            // executor's switch marks the capture.
-            if (!relocated && when(target + launchShift(&p, track))) {
-                const std::int64_t atSwitch = target + launchShift(&p, track);
-                if (!slot.keyAtSwitch.exchange(true, std::memory_order_acq_rel)) {
-                    // An early half under another shift took it at a frame
-                    // this switch does not match: not called heard exactly.
-                    if (const std::int64_t early =
-                            slot.key.exchange(atSwitch, std::memory_order_acq_rel);
-                        early != INT64_MIN && early != atSwitch) {
-                        shared_.launch.launchUnsettled_.fetch_add(1, std::memory_order_relaxed);
-                        notifyMain();
-                    }
-                } else if (slot.key.load(std::memory_order_acquire) != atSwitch) {
-                    shared_.launch.launchUnsettled_.fetch_add(1, std::memory_order_relaxed);
-                    notifyMain();
-                }
-                key = slot.key.load(std::memory_order_acquire);
-            }
-            // A relocation's record is judged by where it applied in this
-            // epoch (its first frame here).
-            const std::int64_t recordKey = relocated ? stream : key;
-            const auto note = [&](detail::Node& n, int feedIndex) SUPPLE_RT {
-                detail::LaunchUndo* u =
-                    detail::noteLaunchUndo(n, feedIndex, recordKey, epoch, slotIndex);
-                if (u) {
-                    u->relocated = relocated;
-                    u->generation = slot.state.load(std::memory_order_acquire) >> 3;
-                }
-                return u;
-            };
-            forEachTarget(p, cls, track, [&](detail::Node& n, detail::NotesFeed* feed) {
-                if (!when(target + n.timelineShift)) return;
-                if (feed) {
-                    (void)note(n, static_cast<int>(feed - n.rack->notes.data()));
-                    detail::applyFeedLaunch(*feed, kind, clip, anchorSample, anchorBeat);
-                    if (relocated) {
-                        feed->launch.unanchored = true;
-                        feed->launchFresh = false;
-                    }
-                    return;
-                }
-                detail::LaunchAction a;
-                a.kind = kind;
-                a.player = kind == detail::LaunchState::Kind::Clip ? detail::playerOf(n, clip) : -1;
-                // A plan without the clip (only while an edit that removed it
-                // reaches this executor): the other targets switch alone.
-                if (kind == detail::LaunchState::Kind::Clip && a.player < 0) return;
-                a.anchorSample = anchorSample;
-                a.anchorBeat = anchorBeat;
-                detail::LaunchUndo* undo = note(n, -1);
-                if (undo) undo->rotated = true;
-                detail::applyLaunch(n, a, undo ? &undo->warmSwapped : nullptr);
-                if (relocated) detail::launchRelocated(n);
-                LaunchAck ack;
-                ack.track = track.n;
-                ack.clip = clip.n;
-                ack.scene = scene;
-                ack.epoch = slotEpoch;
-                ack.action = static_cast<std::uint8_t>(action);
-                ack.stream = target;
-                ack.anchorSample = anchorSample;
-                ack.anchorBeat = anchorBeat;
-                ack.songFrame = songFrame;
-                ack.key = key;
-                ack.slot = slotIndex;
-                ack.slotGeneration = slot.state.load(std::memory_order_acquire) >> 3;
-                if ((renderer &&
-                     shared_.testHooks.dropRendererAcksForTests_.load(std::memory_order_relaxed)) ||
-                    !(renderer ? shared_.launch.rendererLaunchAcks_
-                               : shared_.launch.callbackLaunchAcks_)
-                         ->push(ack)) {
-                    shared_.launch.launchAcksDropped_.fetch_add(1, std::memory_order_relaxed);
-                    // Judged by the main thread once it knows whether the
-                    // switch was heard (judgeAckDrops).
-                    if (!shared_.launch.launchAckDrops_[side]->push({slotEpoch, key}))
-                        shared_.launch.launchAckDropsUnknown_.fetch_add(1,
-                                                                        std::memory_order_relaxed);
-                }
-                notifyMain();
-            });
-        };
-        if (slotEpoch != epoch) {
-            // Applied in an epoch this executor has left, or never ran: what
-            // it had not switched there switches now.
-            if (was == LaunchSlot::kApplied && slotEpoch < epoch) {
-                // Unless its switch was not heard: then this executor took
-                // back what it had applied (takeBackNodes), and the main
-                // thread places it again (ADR-0097, dated 2026-11-26).
-                // By its verdict (round 203 F1), which the callback wrote
-                // as it left that epoch; the renderer, ahead of it, waits.
-                const std::uint8_t verdict = slot.verdict.load(std::memory_order_acquire);
-                if (verdict == 0 && renderer) continue;
-                if (verdict != 1) {
-                    launchDone(slot, mine);
-                    continue;
-                }
-                const bool ran = lastValid && lastEpoch == slotEpoch;
-                apply([&](std::int64_t at) { return !ran || at > lastStream; }, true);
-                launchDone(slot, mine);
-            }
-            continue;  // pending or committed: the main thread places it again
-        }
-        bool any = false, passed = false, due = false, lacking = false, allPassed = true;
-        std::int64_t first = INT64_MAX, after = INT64_MAX;
-        forEachTarget(p, cls, track, [&](detail::Node& n, detail::NotesFeed* feed) {
-            const std::int64_t at = target + n.timelineShift;
-            if (at >= stream) allPassed = false;
-            // A channel with clip chains takes it its lead early as well
-            // (prelaunch), and a pitch-keeping one its warm-up early
-            // (prewarm, S3 step D): the first of them decides it.
-            const int player =
-                kind == detail::LaunchState::Kind::Clip ? detail::playerOf(n, clip) : -1;
-            const std::int64_t early =
-                earlyFrame(at, feed ? 0 : detail::launchEarly(n, kind, player));
-            const std::int64_t chain = earlyFrame(at, feed ? 0 : n.launchLead);
-            // A modulated clip chain's entry (ADR-0096 M5, G1).
-            const std::int64_t entry =
-                !feed && n.modClipChain && kind == detail::LaunchState::Kind::Clip
-                    ? earlyFrame(at, detail::launchEntryLead(n))
-                    : at;
-            any = true;
-            first = std::min(first, early);
-            if (early < stream) passed = true;  // (consulted only while undecided)
-            if (early == stream || chain == stream || entry == stream || at == stream) {
-                due = true;
-                lacking = lacking || (!feed && kind == detail::LaunchState::Kind::Clip &&
-                                      detail::playerOf(n, clip) < 0);
-            }
-            for (const std::int64_t f : {early, chain, entry, at})
-                if (f > stream) after = std::min(after, f);
-        });
-        if (!any) {  // nothing of it runs here
-            if (was == LaunchSlot::kApplied) launchDone(slot, mine);
-            continue;
-        }
-        // Applied by the other executor while this one passed its frames
-        // without looking (the renderer, its leave of the epoch before held
-        // late until the callback's end is known): switched now, at this
-        // block, as a relocation switches (playing by its phase from here,
-        // as the other executor's targets do), so no target of it is left
-        // behind (round 207). Unreachable since the hold (round 209):
-        // counted, and the capture marked (round 214).
-        if (was == LaunchSlot::kApplied && allPassed && !due) {
-            apply([&](std::int64_t at) { return at < stream; }, true);
-            launchDone(slot, mine);
-            passedPending(PassedPending::SwitchedLate);
-            continue;
-        }
-        if (was == LaunchSlot::kPending) {
-            // Undecided at (or past) a frame of its: never taken there.
-            if ((passed || due) &&
-                slot.state.compare_exchange_strong(st, with(st, LaunchSlot::kMissed))) {
-                shared_.launch.launchesQueued_.fetch_sub(1, std::memory_order_acq_rel);
-                if (slot.playStart.load(std::memory_order_relaxed))
-                    playStartMissed(PlayStartMiss::PassedPending);
-                notifyMain();
-            }
-            if (!passed && !due) soonest = std::min(soonest, first);
-            continue;
-        }
-        if (was == LaunchSlot::kCommitted) {
-            if (!passed && !due) {
-                soonest = std::min(soonest, first);
-                continue;
-            }
-            // Past a frame (the horizons rule it out) or the track's plan
-            // lacks the clip: voided before anything switched, placed again.
-            if (passed || lacking) {
-                if (slot.state.compare_exchange_strong(st, with(st, LaunchSlot::kVoided))) {
-                    shared_.launch.launchesQueued_.fetch_sub(1, std::memory_order_acq_rel);
-                    if (passed && slot.playStart.load(std::memory_order_relaxed))
-                        playStartMissed(PlayStartMiss::PassedCommitted);
-                    notifyMain();
-                }
-                continue;
-            }
-            // The first target to switch decides for all of them.
-            if (!slot.state.compare_exchange_strong(st, with(st, LaunchSlot::kApplied)) &&
-                status(st) != LaunchSlot::kApplied)
-                continue;  // voided, or rewritten
-        }
-        if (due && !repeat) {
-            // The first executor to apply it sets the key all record.
-            std::int64_t unset = INT64_MIN;
-            if (!slot.key.compare_exchange_strong(unset, key, std::memory_order_acq_rel))
-                key = unset;
-            forEachTarget(p, cls, track, [&](detail::Node& n, detail::NotesFeed* feed) {
-                if (feed) return;
-                const std::int64_t at = target + n.timelineShift;
-                detail::LaunchAction a;
-                a.kind = kind;
-                a.player = kind == detail::LaunchState::Kind::Clip ? detail::playerOf(n, clip) : -1;
-                if (kind == detail::LaunchState::Kind::Clip && a.player < 0) return;
-                const bool chain = n.launchLead > 0 && earlyFrame(at, n.launchLead) == stream;
-                const bool warm =
-                    detail::launchWarms(n, kind, a.player) &&
-                    earlyFrame(at, detail::launchWarmLead(n, kind, a.player)) == stream;
-                // The incoming clip chain's entry, one grid interval before
-                // its input switches (ADR-0096 M5, G1).
-                const bool enter = n.modClipChain && kind == detail::LaunchState::Kind::Clip &&
-                                   earlyFrame(at, detail::launchEntryLead(n)) == stream;
-                if (!chain && !warm && !enter) return;
-                a.anchorSample = anchorSample;
-                a.anchorBeat = anchorBeat;
-                // Taken back unheard: only what this early half sets (the
-                // entry, the input switch, the warm-up).
-                if (detail::LaunchUndo* undo =
-                        detail::noteLaunchUndo(n, -1, key, epoch, slotIndex)) {
-                    undo->early = true;
-                    undo->generation = slot.state.load(std::memory_order_acquire) >> 3;
-                }
-                if (enter) detail::preenter(n, a, key);
-                if (chain) detail::prelaunch(n, a, key);
-                if (warm) detail::prewarm(n, a, target, key);
-            });
-            apply([&](std::int64_t at) { return at == stream; }, false);
-        }
-        if (after != INT64_MAX)
-            soonest = std::min(soonest, after);
-        else
-            launchDone(slot, mine);
-    }
-    if (soonest != INT64_MAX)
-        k = static_cast<std::uint32_t>(std::min<std::int64_t>(k, soonest - stream));
-    return k;
-}
-
 void Engine::Impl::readHeardEnds() const {
     // Each epoch the callback has left, once (round 203 F1): its end as the
     // ring holds it, or none when the ring entry was reused before a service
     // read it.
-    const std::uint64_t entered = shared_.played.heardEndsEntered_.load(std::memory_order_acquire);
+    const std::uint64_t entered = shared_.launch.entered();
     for (; control().judgedUpTo_ < entered; ++control().judgedUpTo_)
-        control().judgedEnds_[control().judgedUpTo_] = heardEnd(control().judgedUpTo_);
+        control().judgedEnds_[control().judgedUpTo_] =
+            shared_.launch.heardEnd(control().judgedUpTo_);
 }
 
 std::optional<std::optional<std::int64_t>> Engine::Impl::judgedEnd(std::uint64_t epoch) const {
@@ -1317,7 +697,7 @@ std::optional<std::optional<std::int64_t>> Engine::Impl::judgedEnd(std::uint64_t
 }
 
 bool Engine::Impl::unheardApplied(const LaunchSlot& s) const {
-    if (status(s.state.load()) != LaunchSlot::kApplied) return false;
+    if (LaunchSlot::status(s.state.load()) != LaunchSlot::kApplied) return false;
     const std::uint64_t e = s.epoch.load();
     if (e >= shared_.xport.epoch_.load(std::memory_order_acquire))
         return false;  // its epoch runs on
@@ -1332,7 +712,7 @@ std::optional<bool> Engine::Impl::entryHeard(std::size_t i) const {
     // still holds it (it is not reused before its entries are judged:
     // launch's `spent`).
     if (m.slot >= 0) {
-        const LaunchSlot& slot = (*shared_.launch.launchSlots_)[std::size_t(m.slot)];
+        const LaunchSlot& slot = shared_.launch.slots()[std::size_t(m.slot)];
         if ((slot.state.load(std::memory_order_acquire) >> 3) == m.generation) {
             const std::uint8_t verdict = slot.verdict.load(std::memory_order_acquire);
             if (verdict == 0) return std::nullopt;
@@ -1344,7 +724,7 @@ std::optional<bool> Engine::Impl::entryHeard(std::size_t i) const {
     const auto judged = judgedEnd(control().launchLog_[i].epoch);
     if (!judged) return std::nullopt;
     if (!*judged) {
-        shared_.launch.launchUnsettled_.fetch_add(1, std::memory_order_relaxed);
+        shared_.launch.faults.unsettled.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
     return m.key < **judged;
@@ -1387,7 +767,7 @@ void Engine::Impl::takeBackUnheard() {
         const auto placed = placeLaunch(std::span(&back, 1), model::LaunchQuantize::None);
         if (!placed) continue;
         LaunchLogEntry r;
-        r.runningFrame = -launchShift(plan, track);
+        r.runningFrame = -detail::launchShift(plan, track);
         r.track = track;
         r.action = LaunchLogEntry::Action::Arrangement;
         r.anchorSample = placed->anchorSample;
@@ -1412,16 +792,16 @@ void Engine::Impl::takeBackUnheard() {
     // The slots: voided once every executor is done with them (each took
     // back its own targets), then placed again in the epoch running now, as
     // a launch committed and not applied is (placeLaunchesAgain).
-    for (LaunchSlot& s : *shared_.launch.launchSlots_) {
+    for (LaunchSlot& s : shared_.launch.slots()) {
         std::uint64_t st = s.state.load(std::memory_order_acquire);
-        if (status(st) != LaunchSlot::kApplied || !unheardApplied(s)) continue;
+        if (LaunchSlot::status(st) != LaunchSlot::kApplied || !unheardApplied(s)) continue;
         if (s.verdict.load(std::memory_order_acquire) == 0) continue;  // undecided yet
         const ExecutorMask need = s.required.load();
         if (!s.done.load(std::memory_order_acquire).contains(need)) continue;  // next service
         // Nor reused before every executor has left its epoch and taken
         // back by its verdict (a renderer's late leave settles later).
         if (!s.left.load(std::memory_order_acquire).contains(need)) continue;
-        (void)s.state.compare_exchange_strong(st, with(st, LaunchSlot::kVoided));
+        (void)s.state.compare_exchange_strong(st, LaunchSlot::with(st, LaunchSlot::kVoided));
     }
 }
 
@@ -1435,14 +815,14 @@ void Engine::Impl::judgeAckDrops() {
     // the span's record had moved on, and no test pins the placement alone
     // (round 225's subcase "a late span of its own" passes either way while
     // this marks ended captures).
-    if (const auto unsettled = shared_.launch.launchUnsettled_.load(std::memory_order_relaxed);
+    if (const auto unsettled = shared_.launch.faults.unsettled.load(std::memory_order_relaxed);
         unsettled != control().launchUnsettledSeen_) {
         control().launchUnsettledSeen_ = unsettled;
         if (control().capture_.any) control().capture_.facts.launchUnsettled = true;
     }
-    for (auto& ring : shared_.launch.launchAckDrops_) {
+    for (const Side side : {Side::Renderer, Side::Callback}) {
         AckDrop d;
-        while (ring->pop(d)) control().launchAckDropsWaiting_.push_back(d);
+        while (shared_.launch.popAckDrop(side, d)) control().launchAckDropsWaiting_.push_back(d);
     }
     const std::uint64_t current = shared_.xport.epoch_.load(std::memory_order_acquire);
     const auto heard = [&](const AckDrop& d) -> std::optional<bool> {
@@ -1462,7 +842,7 @@ void Engine::Impl::judgeAckDrops() {
         lost = lost || *h;
         return true;
     });
-    if (const auto unknown = shared_.launch.launchAckDropsUnknown_.load(std::memory_order_relaxed);
+    if (const auto unknown = shared_.launch.faults.dropsUnknown.load(std::memory_order_relaxed);
         unknown != control().launchAckDropsUnknownSeen_) {
         control().launchAckDropsUnknownSeen_ = unknown;
         lost = true;
@@ -1490,12 +870,13 @@ void Engine::Impl::voidOldTrajectory(const detail::Plan& plan) {
     if (controls == control().launchRateControls_) return;
     control().launchRateControls_ = std::move(controls);
     const std::uint64_t epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
-    for (LaunchSlot& s : *shared_.launch.launchSlots_) {
+    for (LaunchSlot& s : shared_.launch.slots()) {
         std::uint64_t st = s.state.load(std::memory_order_acquire);
-        if ((status(st) == LaunchSlot::kPending || status(st) == LaunchSlot::kCommitted) &&
+        if ((LaunchSlot::status(st) == LaunchSlot::kPending ||
+             LaunchSlot::status(st) == LaunchSlot::kCommitted) &&
             s.epoch.load() == epoch && s.target.load() >= plan.handAt &&
-            s.state.compare_exchange_strong(st, with(st, LaunchSlot::kVoided)))
-            shared_.launch.launchesQueued_.fetch_sub(1);
+            s.state.compare_exchange_strong(st, LaunchSlot::with(st, LaunchSlot::kVoided)))
+            shared_.launch.dropQueued();
     }
 }
 
@@ -1510,10 +891,9 @@ void Engine::Impl::serviceLaunches() {
 void Engine::Impl::readLaunchAcks() {
     const auto logged = control().launchLog_.size();
     bool added = false;
-    for (auto* ring :
-         {shared_.launch.rendererLaunchAcks_.get(), shared_.launch.callbackLaunchAcks_.get()}) {
+    for (const Side side : {Side::Renderer, Side::Callback}) {
         LaunchAck ack;
-        while (ring->pop(ack)) {
+        while (shared_.launch.popAck(side, ack)) {
             if (ack.returned) {  // where an executor returned the track
                 logReturn(ack);
                 added = true;
@@ -1544,7 +924,7 @@ void Engine::Impl::readLaunchAcks() {
 }
 
 void Engine::Impl::serviceLaunchesRest() {
-    if (const auto n = shared_.launch.launchUndoLost_.load(std::memory_order_relaxed);
+    if (const auto n = shared_.launch.faults.undoLost.load(std::memory_order_relaxed);
         n != control().launchUndoLostSeen_) {
         control().launchUndoLostSeen_ = n;
         control().warnings_.push_back(
@@ -1590,13 +970,13 @@ void Engine::Impl::serviceLaunchesRest() {
     // (launch_unlogged). One for a launch not heard is nothing lost: that
     // launch is taken back (ADR-0097, dated 2026-11-26).
     control().launchAcksDropSeen_ =
-        shared_.launch.launchAcksDropped_.load(std::memory_order_relaxed);
+        shared_.launch.faults.acksDropped.load(std::memory_order_relaxed);
     judgeAckDrops();
     // A return ack lost to a full ring: each track the latest plan cannot
     // play is logged as returned where an immediate launch.arrangement
     // would land (the bound the control thread had before the acks), and a
     // capture running is not as heard (edited_during).
-    if (const auto dropped = shared_.launch.returnAcksDropped_.load(std::memory_order_relaxed);
+    if (const auto dropped = shared_.launch.faults.returnsDropped.load(std::memory_order_relaxed);
         dropped != control().returnAcksDropSeen_) {
         control().returnAcksDropSeen_ = dropped;
         if (control().capture_.on && !control().capture_.pending && !control().capture_.closed)
@@ -1616,7 +996,7 @@ void Engine::Impl::serviceLaunchesRest() {
             r.epoch = placed->epoch;
             control().launchLog_.push_back(r);
             control().launchMeta_.push_back(
-                {.isReturn = true, .key = r.runningFrame + launchShift(plan, track)});
+                {.isReturn = true, .key = r.runningFrame + detail::launchShift(plan, track)});
             noteReturnGuess(r.epoch, r.songFrame);
         }
         sortLaunchLog(logged);
@@ -1624,10 +1004,12 @@ void Engine::Impl::serviceLaunchesRest() {
             "launch: the audio path's report of a return to the arrangement was lost (its queue "
             "was full): placed where an immediate launch.arrangement would land");
     }
-    for (LaunchSlot& s : *shared_.launch.launchSlots_) {
+    for (LaunchSlot& s : shared_.launch.slots()) {
         std::uint64_t st = s.state.load(std::memory_order_acquire);
-        if (status(st) != LaunchSlot::kPending && status(st) != LaunchSlot::kMissed &&
-            status(st) != LaunchSlot::kCommitted && status(st) != LaunchSlot::kVoided)
+        if (LaunchSlot::status(st) != LaunchSlot::kPending &&
+            LaunchSlot::status(st) != LaunchSlot::kMissed &&
+            LaunchSlot::status(st) != LaunchSlot::kCommitted &&
+            LaunchSlot::status(st) != LaunchSlot::kVoided)
             continue;
         const LaunchRequest& r = s.request;
         const detail::Node* n = plan ? detail::findNode(*plan, r.track) : nullptr;
@@ -1636,12 +1018,14 @@ void Engine::Impl::serviceLaunchesRest() {
             (r.action != LaunchLogEntry::Action::Clip || detail::playerOf(*n, r.clip) >= 0);
         if (playable) continue;
         const std::uint64_t again = s.againEpoch.exchange(UINT64_MAX);  // not held for (round 227)
-        if (!s.state.compare_exchange_strong(st, next(st, LaunchSlot::kFree))) {  // applied
+        if (!s.state.compare_exchange_strong(st,
+                                             LaunchSlot::next(st, LaunchSlot::kFree))) {  // applied
             s.againEpoch.store(again);
             continue;
         }
-        if (status(st) == LaunchSlot::kPending || status(st) == LaunchSlot::kCommitted)
-            shared_.launch.launchesQueued_.fetch_sub(1);
+        if (LaunchSlot::status(st) == LaunchSlot::kPending ||
+            LaunchSlot::status(st) == LaunchSlot::kCommitted)
+            shared_.launch.dropQueued();
         control().warnings_.push_back(
             "launch: " + r.track.str() +
             "'s queued launch was dropped: the edit left nothing to play");
@@ -1658,10 +1042,10 @@ void Engine::Impl::placeLaunchesAgain() {
     // In the order they were placed (epoch, then switch frame): a later
     // launch taken back with an earlier one on its track replaces it again,
     // as it did when it was published (ADR-0097, dated 2026-11-26).
-    std::array<LaunchSlot*, kLaunchSlots> order;
+    std::array<LaunchSlot*, detail::LaunchQueue::kSlots> order;
     auto end = order.begin();
-    for (auto& slot : *shared_.launch.launchSlots_) {
-        const auto state = status(slot.state.load());
+    for (auto& slot : shared_.launch.slots()) {
+        const auto state = LaunchSlot::status(slot.state.load());
         if (state != LaunchSlot::kFree && state != LaunchSlot::kApplied) *end++ = &slot;
     }
     std::stable_sort(order.begin(), end, [](const LaunchSlot* a, const LaunchSlot* b) {
@@ -1677,13 +1061,15 @@ void Engine::Impl::placeLaunchesAgain() {
         std::uint64_t st = s.state.load(std::memory_order_acquire);
         // A committed launch of an ended epoch that nothing has switched yet
         // is voided here, against an executor applying it there.
-        if (status(st) == LaunchSlot::kCommitted && s.epoch.load() != epoch &&
-            s.state.compare_exchange_strong(st, with(st, LaunchSlot::kVoided))) {
-            shared_.launch.launchesQueued_.fetch_sub(1);
-            st = with(st, LaunchSlot::kVoided);
+        if (LaunchSlot::status(st) == LaunchSlot::kCommitted && s.epoch.load() != epoch &&
+            s.state.compare_exchange_strong(st, LaunchSlot::with(st, LaunchSlot::kVoided))) {
+            shared_.launch.dropQueued();
+            st = LaunchSlot::with(st, LaunchSlot::kVoided);
         }
-        const bool missed = status(st) == LaunchSlot::kMissed || status(st) == LaunchSlot::kVoided;
-        const bool stale = status(st) == LaunchSlot::kPending && s.epoch.load() != epoch;
+        const bool missed = LaunchSlot::status(st) == LaunchSlot::kMissed ||
+                            LaunchSlot::status(st) == LaunchSlot::kVoided;
+        const bool stale =
+            LaunchSlot::status(st) == LaunchSlot::kPending && s.epoch.load() != epoch;
         if (!missed && !stale) continue;
         // Replaced by a newer launch on its track: dropped (round 207 F1).
         if (replaced(s)) {
@@ -1696,11 +1082,12 @@ void Engine::Impl::placeLaunchesAgain() {
         if (!placed) {
             // Its track can no longer play it: dropped (not held for).
             s.againEpoch.store(UINT64_MAX, std::memory_order_release);
-            s.againWhy = -1;
+            s.againWhy = LaunchSlot::Again::None;
             std::uint64_t now = s.state.load();
-            if (s.state.compare_exchange_strong(now, next(now, LaunchSlot::kFree)) &&
-                (status(now) == LaunchSlot::kPending || status(now) == LaunchSlot::kCommitted))
-                shared_.launch.launchesQueued_.fetch_sub(1);
+            if (s.state.compare_exchange_strong(now, LaunchSlot::next(now, LaunchSlot::kFree)) &&
+                (LaunchSlot::status(now) == LaunchSlot::kPending ||
+                 LaunchSlot::status(now) == LaunchSlot::kCommitted))
+                shared_.launch.dropQueued();
             control().warnings_.push_back("launch: " + r.track.str() + ": " +
                                           placed.error().message);
         }
@@ -1718,10 +1105,11 @@ void Engine::Impl::markNoFrame() {
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!shared_.xport.wantPlaying_.load(std::memory_order_acquire) || !plan) return;
     const std::uint64_t ending = shared_.xport.epoch_.load(std::memory_order_acquire);
-    for (LaunchSlot& s : *shared_.launch.launchSlots_) {
-        if (status(s.state.load()) != LaunchSlot::kApplied) continue;
+    for (LaunchSlot& s : shared_.launch.slots()) {
+        if (LaunchSlot::status(s.state.load()) != LaunchSlot::kApplied) continue;
         const bool waiting = s.againEpoch.load(std::memory_order_relaxed) == ending;
-        if (!waiting && (s.epoch.load() != ending || playedStream(ending) > slotKey(s, plan)))
+        if (!waiting &&
+            (s.epoch.load() != ending || playedStream(ending) > detail::slotKey(s, plan)))
             continue;
         if (waiting) {
             // Its frame was for the epoch this ends: kept as the boundary.
@@ -1730,7 +1118,7 @@ void Engine::Impl::markNoFrame() {
         } else {
             s.queuedAnchor = s.anchorSample.load(std::memory_order_relaxed);
         }
-        s.againWhy = kAgainNoFrame;
+        s.againWhy = LaunchSlot::Again::NoFrame;
     }
 }
 
@@ -1749,24 +1137,25 @@ void Engine::Impl::placeForRelocation(std::uint64_t epoch, std::int64_t pos) {
     // renderer meanwhile (launchHeldForAgain).
     // (And one taken back at an earlier relocation, still waiting for its
     // verdict or a service: worked out again for this epoch.)
-    for (LaunchSlot& s : *shared_.launch.launchSlots_) {
-        if (status(s.state.load()) != LaunchSlot::kApplied || replaced(s)) continue;
+    for (LaunchSlot& s : shared_.launch.slots()) {
+        if (LaunchSlot::status(s.state.load()) != LaunchSlot::kApplied || replaced(s)) continue;
         const bool waiting = s.againEpoch.load(std::memory_order_relaxed) == ending;
         if (waiting && s.verdict.load(std::memory_order_acquire) == 1) {
             s.againEpoch.store(UINT64_MAX, std::memory_order_relaxed);  // heard after all
-            s.againWhy = -1;
+            s.againWhy = LaunchSlot::Again::None;
             continue;
         }
-        if (!waiting && (s.epoch.load() != ending || playedStream(ending) > slotKey(s, plan)))
+        if (!waiting &&
+            (s.epoch.load() != ending || playedStream(ending) > detail::slotKey(s, plan)))
             continue;
         auto placed = placeLaunch(std::span(&s.request, 1), s.quantize);
         if (!placed) {  // placed again later, by the usual rule
             s.againEpoch.store(UINT64_MAX, std::memory_order_relaxed);
-            s.againWhy = -1;
+            s.againWhy = LaunchSlot::Again::None;
             continue;
         }
         s.again = *placed;
-        s.againWhy = kAgainFrame;
+        s.againWhy = LaunchSlot::Again::Frame;
         s.againAt.store(placed->stream, std::memory_order_relaxed);
         s.againEpoch.store(epoch, std::memory_order_release);
     }
@@ -1965,8 +1354,7 @@ void Engine::Impl::placeCapture() {
     // already rendered, and kept (round 225: read later, the span's record
     // could belong to a later epoch). The renderer stores the span's end
     // before it renders past it, and its epoch after an end of INT64_MAX.
-    if (clock.epoch == shared_.launch.launchLateEpoch_.load(std::memory_order_acquire) &&
-        stream < shared_.launch.launchLateEnd_.load(std::memory_order_acquire))
+    if (shared_.launch.overLateSpan(clock.epoch, stream))
         control().capture_.facts.launchUnsettled = true;
     control().capture_.inNoteJudged = false;
     judgeCaptureInNote(false);
@@ -1988,8 +1376,8 @@ void Engine::Impl::judgeCaptureInNote(bool now) {
     // frame later in the stream, after the capture may have been placed
     // (seed 8, round 220). Its end judges it with what is known.
     if (control().capture_.startStream != 0 && !now)
-        for (const LaunchSlot& s : *shared_.launch.launchSlots_) {
-            const std::uint64_t st = status(s.state.load(std::memory_order_acquire));
+        for (const LaunchSlot& s : shared_.launch.slots()) {
+            const std::uint64_t st = LaunchSlot::status(s.state.load(std::memory_order_acquire));
             if (s.epoch.load(std::memory_order_relaxed) != control().capture_.epoch ||
                 s.songFrame.load(std::memory_order_relaxed) >= control().capture_.startSong)
                 continue;
@@ -2070,7 +1458,7 @@ CaptureFacts Engine::Impl::captureFacts() const {
     // whose switch is not known yet to have been heard (ADR-0097, dated
     // 2026-11-26): counted until it is judged.
     f.launchUnlogged = f.launchUnlogged ||
-                       shared_.launch.launchAcksDropped_.load(std::memory_order_relaxed) !=
+                       shared_.launch.faults.acksDropped.load(std::memory_order_relaxed) !=
                            control().launchAcksDropSeen_ ||
                        !control().launchAckDropsWaiting_.empty();
     return f;
@@ -2333,98 +1721,6 @@ std::optional<LaunchCapture> Engine::Impl::launchCapture() {
                          return a.runningFrame < b.runningFrame;
                      });
     return out;
-}
-
-void Engine::Impl::ackReturns(detail::Plan& next, NodeClass cls, Side side, std::uint64_t epoch,
-                              std::int64_t stream) SUPPLE_RT {
-    bool any = false;
-    for (detail::Node& n : next.nodes) {
-        if (!n.launchReturned || !inClass(cls, n.live)) continue;
-        n.launchReturned = false;
-        LaunchAck ack;
-        ack.track = n.id.n;
-        ack.epoch = epoch;
-        ack.action = static_cast<std::uint8_t>(LaunchLogEntry::Action::Arrangement);
-        // On the node's timeline, as a launch's target is (a latency-delayed
-        // node switches its input timelineShift frames behind the stream:
-        // round 176 F2).
-        ack.stream = stream - n.timelineShift;
-        ack.key = ack.stream + n.timelineShift;  // as heard (LaunchSlot::key)
-        ack.returned = true;
-        ack.generation = next.generation;
-        if (!(side == Side::Renderer ? shared_.launch.rendererLaunchAcks_
-                                     : shared_.launch.callbackLaunchAcks_)
-                 ->push(ack))
-            shared_.launch.returnAcksDropped_.fetch_add(1, std::memory_order_relaxed);
-        any = true;
-    }
-    if (any) notifyMain();
-}
-
-void Engine::Impl::ackClassMoves(const detail::Plan& old, const detail::Plan* skipped,
-                                 const detail::Plan& next, bool carried, std::uint64_t epoch,
-                                 std::int64_t stream) SUPPLE_RT {
-    // `old` is the callback's previous plan: its live nodes are the
-    // callback's own, and the renderer left its rendered ones (and those of
-    // a skipped plan) when it adopted a newer plan, before this handoff was
-    // published.
-    bool any = false;
-    for (const detail::Node& n : next.nodes) {
-        const detail::Node* o = detail::findNode(old, n.id);
-        if (!o) continue;
-        const detail::Node* before = o;  // the state that restarts
-        if (o->live) {
-            if (n.live) continue;  // adopt() carries the callback's own on
-        } else {
-            if (skipped) {
-                before = detail::findNode(*skipped, n.id);
-                if (!before || before->skipLive) continue;  // ackSkipped judged it
-            }
-            if (!n.live) continue;  // the renderer's, rendered throughout
-            if (carried) continue;  // the renderer carried it (round 178 F1)
-        }
-        if (before->launch.now.kind == detail::LaunchState::Kind::Arrangement) continue;
-        LaunchAck ack;
-        ack.track = n.id.n;
-        ack.epoch = epoch;
-        ack.action = static_cast<std::uint8_t>(LaunchLogEntry::Action::Arrangement);
-        ack.stream = stream - n.timelineShift;
-        ack.key = ack.stream + n.timelineShift;  // as heard (LaunchSlot::key)
-        ack.returned = true;
-        ack.generation = next.generation;
-        if (!shared_.launch.callbackLaunchAcks_->push(ack))
-            shared_.launch.returnAcksDropped_.fetch_add(1, std::memory_order_relaxed);
-        any = true;
-    }
-    if (any) notifyMain();
-}
-
-void Engine::Impl::ackSkipped(detail::Plan& skipped) SUPPLE_RT {
-    ExecutorState& lx = exec(Executor::Live);
-    // Only skipLive is written here: the renderer may still read the rest
-    // of the plan.
-    bool any = false;
-    for (detail::Node& n : skipped.nodes) {
-        const detail::Node* o = lx.plan_ ? detail::findNode(*lx.plan_, n.id) : nullptr;
-        const detail::Node* before =
-            callback().classBase_ ? detail::findNode(*callback().classBase_, n.id) : o;
-        const bool judged = callback().classBase_ && before && before->skipLive;
-        n.skipLive = n.live || judged;
-        if (!o || o->live || !n.live || judged || !before) continue;
-        if (before->launch.now.kind == detail::LaunchState::Kind::Arrangement) continue;
-        LaunchAck ack;
-        ack.track = n.id.n;
-        ack.epoch = skipped.handEpoch;
-        ack.action = static_cast<std::uint8_t>(LaunchLogEntry::Action::Arrangement);
-        ack.stream = skipped.handAt - n.timelineShift;
-        ack.key = ack.stream + n.timelineShift;  // as heard (LaunchSlot::key)
-        ack.returned = true;
-        ack.generation = skipped.generation;
-        if (!shared_.launch.callbackLaunchAcks_->push(ack))
-            shared_.launch.returnAcksDropped_.fetch_add(1, std::memory_order_relaxed);
-        any = true;
-    }
-    if (any) notifyMain();
 }
 
 void Engine::Impl::noteReturnGuess(std::uint64_t epoch, std::int64_t song) {

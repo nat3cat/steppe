@@ -73,6 +73,7 @@ supple_add_library(engine
     src/known_hashes.cpp
     src/launch_commands.cpp
     src/launch_commit.cpp
+    src/launch_queue.cpp
     src/launch_runtime.cpp
     src/launcher_args.cpp
     src/lead_sheet.cpp
