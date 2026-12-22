@@ -43,9 +43,9 @@ stock plugins, DSP scripting suite and plug-in framework).
 
 ## Specs and checks
 
-Contracts: `docs/specs/stock-effects.md`, `docs/specs/marram.md`, per-instrument
-specs in `docs/specs/`, `docs/specs/fitting.md` (reference-fitted instruments),
-and `docs/specs/semantic-params-extension.md`.
+Contracts: `docs/specs/stock-plugins.md`, a spec for each instrument in
+`docs/specs/`, `docs/specs/fitting.md` (instruments fitted to recordings) and
+`docs/specs/semantic-params-extension.md`.
 
 ```sh
 cmake --build build/dev --target plugin-<name>

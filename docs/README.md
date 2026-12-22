@@ -51,15 +51,15 @@ One file per part. The last column is the length to aim for, in lines.
 | [notation](specs/notation.md) | the text format for MIDI | `libs/notation`, `libs/midi` | 130 |
 | [harmony](specs/harmony.md) | keys, scales, chords, spelling, following | `libs/harmony` | 100 |
 | [dsp-scripts](specs/dsp-scripts.md) | the C++ subset, compiler, runtime, Script Player, export | `plugins/suite` | 350 |
-| `stock-plugins` | [design of the effects](specs/effects.md) and what their [DSP](specs/stock-effects.md) promises | `plugins` | 550 |
-| [marram](specs/marram.md), [coppice](specs/coppice.md), [pollard](specs/pollard.md), [drumlin](specs/drumlin.md), [alder](specs/alder.md), [rowan](specs/rowan.md), [larch](specs/larch.md), [spruce](specs/spruce.md) | one instrument each: what is modelled and why | `plugins` | 150 each |
-| [fitting](specs/fitting.md) | fitting an instrument to recordings | `plugins` | 200 |
+| [stock-plugins](specs/stock-plugins.md) | what all 24 promise, and the design of the sixteen effects | `plugins` | 450 |
+| [marram](specs/marram.md), [coppice](specs/coppice.md), [pollard](specs/pollard.md), [drumlin](specs/drumlin.md), [alder](specs/alder.md), [rowan](specs/rowan.md), [larch](specs/larch.md), [spruce](specs/spruce.md) | one instrument each: what is modelled and why | `plugins` | 60 to 120 each |
+| [fitting](specs/fitting.md) | fitting an instrument to recordings | `plugins` | 120 |
 | [core-base](specs/core-base.md), [core-json](specs/core-json.md), [core-params](specs/core-params.md), [core-analysis](specs/core-analysis.md) | the MIT libraries | `libs` | 120 to 250 |
 | [semantic-params](specs/semantic-params-extension.md), [plugin-status](specs/plugin-status-extension.md), [editor-picture](specs/editor-picture-extension.md), [trace](specs/trace-extension.md) | our CLAP extensions, for other hosts and plug-ins | `plugins/suite/semantic` | as they are |
 | [distribution](specs/distribution.md) | what the packages contain and promise | `tools/package`, `cmake` | 80 |
 
 A name without a link is a file still to be split out of
-[engine](specs/engine.md), [effects](specs/effects.md); until then the old file holds it.
+[engine](specs/engine.md); until then the old file holds it.
 
 ## How we write docs
 

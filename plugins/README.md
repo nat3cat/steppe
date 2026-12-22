@@ -2,7 +2,7 @@
 
 Each stock plug-in is one [DSP script](../skill/guides/dsp-language.md), compiled natively together with
 Script Player ([why](../docs/decisions/0011-stock-plugins-from-template.md)). `plugins/stock/CMakeLists.txt`
-lists them; [effects](../docs/specs/effects.md) has their ids and the instruments' specs.
+lists them, and [their spec](../docs/specs/stock-plugins.md) says what they promise.
 
 | Folder | Holds |
 |---|---|

@@ -3,9 +3,9 @@
 // clap-block-check <plugin.clap> [plugin-id]
 //
 // The engine's real-time output is bit-identical to its offline render only
-// for plugins whose output does not depend on the host's block size
-// (docs/specs/engine.md, docs/specs/effects.md §1.7): the device decides the
-// block, and the engine splits blocks at its own boundaries too. A plugin
+// for plugins whose output does not depend on the host's block size: the
+// device decides the block, and the engine splits blocks at its own
+// boundaries too (docs/specs/stock-plugins.md). A plugin
 // that works out something once per process() call (an LFO stepped per
 // block, a smoother advanced per call, coefficients from the block's length)
 // breaks that.

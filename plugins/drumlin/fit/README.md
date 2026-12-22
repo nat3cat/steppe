@@ -10,7 +10,7 @@ Two tools live here:
   as C++, so what it fits and scores is sample-for-sample what the plugin
   plays. Build it optimized (`cmake --build build/release --target drumlin-fit`).
   It is built with the test tree and never run by CTest: reference
-  recordings stay outside the repository (`docs/specs/fitting.md` §1).
+  recordings stay outside the repository (`docs/specs/fitting.md`).
 - **`analyze.py`** — numpy-only Python analyzer implementing the same
   recording/render measurements and `score` metric for side-by-side
   dissection and closed-loop calibration checks.
@@ -91,7 +91,7 @@ at its recordings' own level.
   6 s) across four stress scenes (busy bar of all pieces, all pieces at
   once, six pieces twice a second, and both rides' bow/bell/edge with kick,
   snare and hat). Run on Debug (`build/dev`) on an idle machine; the
-  built plugin's own check is `clap-worstblock` (`docs/specs/fitting.md` §3.2).
+  built plugin's own check is `clap-worstblock` (`docs/specs/fitting.md`).
 
 ### `analyze.py`
 
@@ -420,4 +420,4 @@ and `<name>_ref.wav`; `--verbose 1` prints every `BAND` and `MODE` line.
 1. Write the emitted code to `plugins/drumlin/script/kit_data.h`.
 2. Run `tools/ci/format.sh`, rebuild `drumlin-fit` and `plugin-drumlin`.
 3. Run `drumlin-fit sheet-check` and `drumlin-fit cuts`, then the plugin's
-   `dev`, `gcc` and `rtsan` CTest suites (`docs/specs/fitting.md` §7).
+   `dev`, `gcc` and `rtsan` CTest suites.
