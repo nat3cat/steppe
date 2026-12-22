@@ -490,8 +490,7 @@ TEST_CASE("rack window: the wheel under a drag leaves what is in hand under the 
         CHECK_FALSE(f.r().find("rack.module.menu"));
         CHECK(shown().y == origin.y);
         f.pointer(T::Up, to);
-        CHECK(f.app->head().modules.find(vca)->y ==
-              doctest::Approx(static_cast<double>(origin.y)));
+        CHECK(f.app->head().modules.find(vca)->y == doctest::Approx(static_cast<double>(origin.y)));
     }
     // A pan holds the place it took, through a zoom too.
     const ui::Rect b = space.bounds();

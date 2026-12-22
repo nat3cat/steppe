@@ -2308,8 +2308,7 @@ void ArrangeView::noteDrag(const ui::PointerEvent& e, bool ruler) {
     using T = ui::PointerEvent::Type;
     // The drag's own node says when it ends; an event of the other one
     // (a wheel turn over it) leaves it alone.
-    const bool ends =
-        !(ruler ? ruler_->dragging() : gestures_->dragging());
+    const bool ends = !(ruler ? ruler_->dragging() : gestures_->dragging());
     if (ends && held_ && held_->ruler == ruler) held_.reset();
     if (ends || (e.type != T::Down && e.type != T::Move)) return;
     held_ = HeldDrag{.ruler = ruler, .last = e};

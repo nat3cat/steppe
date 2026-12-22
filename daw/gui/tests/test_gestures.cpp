@@ -3765,9 +3765,9 @@ TEST_CASE("automation item drags reject concurrent transform and geometry edits"
             REQUIRE(lane);
             const auto rect = f.view->rowRect(*lane);
             const auto area = views::Lanes::envArea(rect);
-            const ui::Point press{f.view->xAt(f.app->head().timeMap->secondsAt(
-                                      zone == Zone::Length ? 12 : 8)),
-                                  zone == Zone::Header ? rect.y + 3 : area.y + area.h * 0.6f};
+            const ui::Point press{
+                f.view->xAt(f.app->head().timeMap->secondsAt(zone == Zone::Length ? 12 : 8)),
+                zone == Zone::Header ? rect.y + 3 : area.y + area.h * 0.6f};
             f.pointer(ui::PointerEvent::Type::Down, press);
             REQUIRE(f.view->gestures().dragInfo().autoItem == model::Id::parse(id));
             const ui::Point release{press.x + (zone != Zone::Points ? 16 : 0), press.y};
