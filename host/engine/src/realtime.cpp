@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-#include "supple/engine/realtime.h"
 #include "clip_launch.h"
+#include "engine_impl.h"
 #include "plan_carry.h"
 #include "plan_compile.h"
 #include "plan_process.h"
@@ -107,7 +107,7 @@ std::uint64_t midiPortMask(const std::vector<std::string>& ports, std::string_vi
 
 // --- engine --------------------------------------------------------------------------
 
-Engine::Engine(InstancePool& plugins, MediaCache& media, EngineOptions options)
+Engine::Impl::Impl(InstancePool& plugins, MediaCache& media, EngineOptions options)
     : plugins_(plugins),
       media_(media),
       shared_{.outputs = {.rendererOutputs_ = std::make_unique<OutputQueue>(),
@@ -125,12 +125,12 @@ Engine::Engine(InstancePool& plugins, MediaCache& media, EngineOptions options)
     }
 }
 
-Engine::~Engine() { stop(); }
+Engine::Impl::~Impl() { stop(); }
 
-DeadlineReport Engine::deadlines() const { return shared_.counters.deadlines_->snapshot(); }
+DeadlineReport Engine::Impl::deadlines() const { return shared_.counters.deadlines_->snapshot(); }
 
 #if SUPPLE_ENGINE_OWNER_CHECKS
-void Engine::checkOwner(Owner owner) const noexcept {
+void Engine::Impl::checkOwner(Owner owner) const noexcept {
     const std::thread::id me = std::this_thread::get_id();
     const std::thread::id cycle = owners_.cycle.load(std::memory_order_relaxed);
     const std::thread::id renderer = owners_.renderer.load(std::memory_order_relaxed);
@@ -155,42 +155,44 @@ void Engine::checkOwner(Owner owner) const noexcept {
     std::abort();
 }
 
-Engine::CycleOwner::CycleOwner(OwnerThreads& o) noexcept
+Engine::Impl::CycleOwner::CycleOwner(OwnerThreads& o) noexcept
     : owners(o), previous(o.cycle.load(std::memory_order_relaxed)) {
     owners.cycle.store(std::this_thread::get_id(), std::memory_order_relaxed);
 }
-Engine::CycleOwner::~CycleOwner() { owners.cycle.store(previous, std::memory_order_relaxed); }
+Engine::Impl::CycleOwner::~CycleOwner() { owners.cycle.store(previous, std::memory_order_relaxed); }
 #endif
 
-std::uint64_t Engine::buffersReused() const {
+std::uint64_t Engine::Impl::buffersReused() const {
     return control().bufferPool_ ? control().bufferPool_->reused() : 0;
 }
-std::uint64_t Engine::buffersMade() const {
+std::uint64_t Engine::Impl::buffersMade() const {
     return control().bufferPool_ ? control().bufferPool_->made() : 0;
 }
 
-void Engine::setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs) {
+void Engine::Impl::setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs) {
     control().midiInputsPreferences_ = std::move(inputs);
     control().midiOutputsPreferences_ = std::move(outputs);
     control().midiSettingsDirty_ = true;
 }
-std::uint32_t Engine::midiLeadFrames() const {
+std::uint32_t Engine::Impl::midiLeadFrames() const {
     return start_.hardwareMidi_ ? start_.hardwareMidi_->lead() : 0;
 }
-std::uint32_t Engine::midiLeadForOffset(std::size_t port, double offsetMs) const {
+std::uint32_t Engine::Impl::midiLeadForOffset(std::size_t port, double offsetMs) const {
     const auto* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     return plan ? static_cast<std::uint32_t>(detail::hardwareMidiLead(*plan, port, offsetMs)) : 0;
 }
-std::uint32_t Engine::outputLatency() const { return control().outputLatency_ + midiLeadFrames(); }
-std::uint64_t Engine::midiPortDropped(bool output, std::size_t port) const {
+std::uint32_t Engine::Impl::outputLatency() const {
+    return control().outputLatency_ + midiLeadFrames();
+}
+std::uint64_t Engine::Impl::midiPortDropped(bool output, std::size_t port) const {
     return start_.hardwareMidi_ ? start_.hardwareMidi_->dropped(output, port) : 0;
 }
 
-unsigned Engine::liveHelpers() const {
+unsigned Engine::Impl::liveHelpers() const {
     return start_.liveWorkers_ ? start_.liveWorkers_->helpers() : 0;
 }
 
-std::vector<std::thread::native_handle_type> Engine::deadlineThreads() {
+std::vector<std::thread::native_handle_type> Engine::Impl::deadlineThreads() {
     std::vector<std::thread::native_handle_type> out;
     if (start_.liveWorkers_) out = start_.liveWorkers_->handles();
     const auto callback = shared_.played.callbackThread_.load(std::memory_order_relaxed);
@@ -198,7 +200,7 @@ std::vector<std::thread::native_handle_type> Engine::deadlineThreads() {
     return out;
 }
 
-Status Engine::start(Backend& backend, const BackendConfig& config) {
+Status Engine::Impl::start(Backend& backend, const BackendConfig& config) {
     if (control().backend_)
         return Error("engine.running", "the engine is already running", {},
                      "use engine.stop before changing the backend or starting another engine");
@@ -351,7 +353,7 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
 
 // The background pool and the renderer, the callback already running. Throws
 // std::system_error when a thread cannot be created.
-void Engine::startRenderer(Backend& backend) {
+void Engine::Impl::startRenderer(Backend& backend) {
     const auto backgroundHelpers =
         start_.options_.workers < 0 ? detail::Workers::defaultHelpers()
                                     : static_cast<unsigned>(std::min(start_.options_.workers, 64));
@@ -428,7 +430,7 @@ void Engine::startRenderer(Backend& backend) {
     scheduleBackground();
 }
 
-void Engine::publishLiveWorkers(Backend& backend) {
+void Engine::Impl::publishLiveWorkers(Backend& backend) {
     auto& pool = start_.liveWorkers_;
     auto& scheduling = control().scheduling_;
     const bool automatic = start_.options_.workers < 0;
@@ -453,7 +455,7 @@ void Engine::publishLiveWorkers(Backend& backend) {
     shared_.handoff.liveWorkersReady_.store(pool.get(), std::memory_order_release);
 }
 
-Engine::BackgroundRequest Engine::backgroundRequest(unsigned helpers) const {
+Engine::Impl::BackgroundRequest Engine::Impl::backgroundRequest(unsigned helpers) const {
     using Kind = ThreadPolicy::Kind;
     using Background = EngineOptions::Background;
     const ThreadPolicy callback = control().scheduling_.callback;
@@ -491,7 +493,7 @@ Engine::BackgroundRequest Engine::backgroundRequest(unsigned helpers) const {
     return request;
 }
 
-void Engine::scheduleBackground() {
+void Engine::Impl::scheduleBackground() {
     using Kind = ThreadPolicy::Kind;
     if (control().backend_->nativeThreadPolicy()) {
         control().scheduling_.background = start_.workers_->policy();
@@ -524,14 +526,14 @@ void Engine::scheduleBackground() {
     host::setBridgeAudioPolicy(control().scheduling_.renderer);
 }
 
-void Engine::sayFarewell() SUPPLE_RT {
+void Engine::Impl::sayFarewell() SUPPLE_RT {
     if (!callback().syncRt_) return;
     callback().syncRt_->farewell(start_.midiSource_, shared_.sync.syncOutSent_.data(),
                                  shared_.sync.syncOutDropped_.data());
     shared_.sync.syncTransportRunning_.store(false, std::memory_order_relaxed);
 }
 
-void Engine::stop() {
+void Engine::Impl::stop() {
     if (!control().backend_) return;
     // A MIDI output's slave is playing: Stop goes out in a running cycle,
     // then has the device's latency to leave (bounded like the native
@@ -668,7 +670,7 @@ void Engine::stop() {
 Status (*detail::planCheckForTests)(std::unique_ptr<Plan>&, const Recompile&,
                                     const InstancePool&) = nullptr;
 
-Status Engine::load(const model::Session& session, const std::filesystem::path& projectDir) {
+Status Engine::Impl::load(const model::Session& session, const std::filesystem::path& projectDir) {
     const std::shared_ptr<const model::Session> before = control().latest_;
     auto loaded = loadNow(session, projectDir);
     if (loaded && before) captureEdit(*before, session);  // a render's as_heard
@@ -687,7 +689,8 @@ Status Engine::load(const model::Session& session, const std::filesystem::path& 
     return loaded;
 }
 
-Status Engine::loadNow(const model::Session& session, const std::filesystem::path& projectDir) {
+Status Engine::Impl::loadNow(const model::Session& session,
+                             const std::filesystem::path& projectDir) {
     if (recording()) SUPPLE_TRY(model::validateRecordingPlayrate(session));
     if (!control().midiSettingsDirty_ && !releasesStaleCurve() &&
         tryLiveEdit(session, projectDir)) {
@@ -1031,7 +1034,7 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
 }
 
 template <class F>
-void Engine::publishTransport(F&& change) {
+void Engine::Impl::publishTransport(F&& change) {
     const std::uint64_t seq = shared_.xport.xportSeq_.load(std::memory_order_relaxed);
     shared_.xport.xportSeq_.store(seq + 1, std::memory_order_relaxed);  // odd: being written
     std::atomic_thread_fence(std::memory_order_release);
@@ -1042,7 +1045,7 @@ void Engine::publishTransport(F&& change) {
 }
 
 template <class F>
-void Engine::writeTransport(F&& change) {
+void Engine::Impl::writeTransport(F&& change) {
     captureRelocating();  // ADR-0097 L4: a capture ends at a relocation
     publishTransport([&] {
         change();
@@ -1051,7 +1054,7 @@ void Engine::writeTransport(F&& change) {
     });
 }
 
-Status Engine::preparePlay() {
+Status Engine::Impl::preparePlay() {
     const auto* prepared = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     const bool preparedSeek =
         !control().preparedSeekStale_ && prepared && prepared->rateSeekSequence != 0 &&
@@ -1074,9 +1077,9 @@ Status Engine::preparePlay() {
     return {};
 }
 
-void Engine::play() { startPlay(nullptr); }
+void Engine::Impl::play() { startPlay(nullptr); }
 
-void Engine::startPlay(const CountRequest* count) {
+void Engine::Impl::startPlay(const CountRequest* count) {
     if (const auto ready = preparePlay(); !ready) {
         control().warnings_.push_back(ready.error().toString());
         notifyMain();
@@ -1096,7 +1099,7 @@ void Engine::startPlay(const CountRequest* count) {
     });
 }
 
-void Engine::pause() {
+void Engine::Impl::pause() {
     writeTransport([&] {
         // Cancel a count even if play() follows before the next device cycle.
         shared_.count.countFrames_.store(0, std::memory_order_relaxed);
@@ -1104,7 +1107,7 @@ void Engine::pause() {
         shared_.xport.wantPlaying_.store(false, std::memory_order_release);
     });
 }
-void Engine::seek(double seconds) {
+void Engine::Impl::seek(double seconds) {
     auto ready = prepareSeek(seconds);
     if (!ready) {
         control().warnings_.push_back(ready.error().toString());
@@ -1112,7 +1115,7 @@ void Engine::seek(double seconds) {
     }
 }
 
-Status Engine::prepareSeek(double seconds) {
+Status Engine::Impl::prepareSeek(double seconds) {
     if (shared_.rate.rateScheduling_.load(std::memory_order_acquire) && control().latest_) {
         // The sample the transport lands on (seekSample_ below), as an
         // offline render from these seconds starts on: a fractional frame
@@ -1147,7 +1150,7 @@ Status Engine::prepareSeek(double seconds) {
     return {};
 }
 
-void Engine::setLoop(double startSeconds, double endSeconds, bool on) {
+void Engine::Impl::setLoop(double startSeconds, double endSeconds, bool on) {
     if (shared_.rate.rateScheduling_.load(std::memory_order_acquire) && control().latest_) {
         control().rateLoopTarget_ =
             LoopRange{time::samplesAt(std::max(0., startSeconds), start_.config_.sampleRate),
@@ -1172,7 +1175,7 @@ void Engine::setLoop(double startSeconds, double endSeconds, bool on) {
     });
 }
 
-bool Engine::readTransport(TransportSnapshot& out, int tries) const SUPPLE_RT {
+bool Engine::Impl::readTransport(TransportSnapshot& out, int tries) const SUPPLE_RT {
     for (int i = 0; i < tries; ++i) {
         const std::uint64_t seq = shared_.xport.xportSeq_.load(std::memory_order_acquire);
         if (seq & 1) continue;
@@ -1198,19 +1201,19 @@ bool Engine::readTransport(TransportSnapshot& out, int tries) const SUPPLE_RT {
     return false;
 }
 
-Engine::TransportSnapshot Engine::transportSnapshot() const {
+Engine::Impl::TransportSnapshot Engine::Impl::transportSnapshot() const {
     TransportSnapshot t;
     while (!readTransport(t, 64)) std::this_thread::yield();
     return t;
 }
 
-std::int64_t Engine::playedPosition(std::uint64_t epoch, std::int64_t epochStart) const {
+std::int64_t Engine::Impl::playedPosition(std::uint64_t epoch, std::int64_t epochStart) const {
     return shared_.played.rtPosEpoch_.load(std::memory_order_acquire) == epoch
                ? shared_.played.rtPos_.load()
                : epochStart;
 }
 
-std::int64_t Engine::anticipativePosition(std::uint64_t epoch) const {
+std::int64_t Engine::Impl::anticipativePosition(std::uint64_t epoch) const {
     // Until the renderer has relocated for `epoch` (review round 70 P3: a
     // pause and a launch or capture in one main-thread turn), the position
     // relocate() will take: a seek's sample when a seek opened an epoch it
@@ -1225,7 +1228,7 @@ std::int64_t Engine::anticipativePosition(std::uint64_t epoch) const {
     return playedPosition(epoch, shared_.rendered.epochStart_.load());
 }
 
-std::int64_t Engine::callbackPosition(std::uint64_t epoch) const {
+std::int64_t Engine::Impl::callbackPosition(std::uint64_t epoch) const {
     // As anticipativePosition, for the callback's executor: until its next
     // cycle takes `epoch` (it publishes rtPosEpoch_ there, stopped or
     // playing), the seek's sample when a seek opened an epoch it has not
@@ -1240,12 +1243,12 @@ std::int64_t Engine::callbackPosition(std::uint64_t epoch) const {
     return shared_.played.reportedPos_.load();
 }
 
-std::int64_t Engine::playedStream(std::uint64_t epoch) const {
+std::int64_t Engine::Impl::playedStream(std::uint64_t epoch) const {
     const auto stream = shared_.played.rtStream_.load();  // consumption/renderer-arm handshake
     return shared_.played.rtPosEpoch_.load(std::memory_order_acquire) == epoch ? stream : 0;
 }
 
-TransportState Engine::transport() const {
+TransportState Engine::Impl::transport() const {
     TransportState t;
     t.playing = shared_.played.reportedPlaying_.load();
     t.countingIn = shared_.count.counting_.load(std::memory_order_relaxed);
@@ -1269,7 +1272,7 @@ TransportState Engine::transport() const {
     return t;
 }
 
-Engine::MeterClock Engine::meterClock() const {
+Engine::MeterClock Engine::Impl::meterClock() const {
     MeterClock clock;
     clock.epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
     if (!shared_.xport.wantPlaying_.load(std::memory_order_acquire) ||
@@ -1324,7 +1327,7 @@ void setAwaitSeconds(double seconds) {
                         std::memory_order_relaxed);
 }
 
-Status Engine::awaitTransport(double timeoutSeconds) {
+Status Engine::Impl::awaitTransport(double timeoutSeconds) {
     if (!control().backend_) return okStatus();
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::duration<double>(timeoutSeconds);
@@ -1361,7 +1364,7 @@ Status Engine::awaitTransport(double timeoutSeconds) {
                  "device does not recover");
 }
 
-bool Engine::awaitPlan(double timeoutSeconds) {
+bool Engine::Impl::awaitPlan(double timeoutSeconds) {
     if (!start_.ring_) return true;
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::duration<double>(timeoutSeconds);
@@ -1373,7 +1376,7 @@ bool Engine::awaitPlan(double timeoutSeconds) {
     return true;
 }
 
-bool Engine::awaitRendered(std::int64_t frames, double timeoutSeconds) {
+bool Engine::Impl::awaitRendered(std::int64_t frames, double timeoutSeconds) {
     if (!start_.ring_) return true;
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::duration<double>(timeoutSeconds);
@@ -1425,7 +1428,7 @@ bool Engine::awaitRendered(std::int64_t frames, double timeoutSeconds) {
     }
 }
 
-std::int64_t Engine::renderedAhead() const {
+std::int64_t Engine::Impl::renderedAhead() const {
     if (!start_.ring_) return INT64_MAX;
     const std::uint64_t e = shared_.xport.epoch_.load();
     if (shared_.rendered.epochDone_.load() != e)
@@ -1434,7 +1437,7 @@ std::int64_t Engine::renderedAhead() const {
         0, shared_.rendered.renderedStream_.load(std::memory_order_acquire) - playedStream(e));
 }
 
-bool Engine::awaitRendererHeld(double timeoutSeconds) {
+bool Engine::Impl::awaitRendererHeld(double timeoutSeconds) {
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::duration<double>(timeoutSeconds);
     while (!shared_.rendered.holdSeen_.load(std::memory_order_acquire)) {
@@ -1444,14 +1447,14 @@ bool Engine::awaitRendererHeld(double timeoutSeconds) {
     return true;
 }
 
-std::uint64_t Engine::oldestInUse() const {
+std::uint64_t Engine::Impl::oldestInUse() const {
     const std::uint64_t rendered = shared_.handoff.stoppedGen_.load(std::memory_order_acquire);
     return start_.options_.anticipative
                ? std::min(rendered, shared_.handoff.callbackGen_.load(std::memory_order_acquire))
                : rendered;
 }
 
-void Engine::recycleRings(std::uint64_t oldest) {
+void Engine::Impl::recycleRings(std::uint64_t oldest) {
     if (control().plans_.empty()) return;
     for (const auto& p : control().plans_) {
         // As collectPlans retires plans: no executor reaches these rings again.
@@ -1473,7 +1476,8 @@ void Engine::recycleRings(std::uint64_t oldest) {
                 static_cast<std::ptrdiff_t>(control().ringPool_.size() - keep));
 }
 
-std::unique_ptr<detail::ChunkRing> Engine::takeRing(std::size_t capacity, std::uint32_t frames) {
+std::unique_ptr<detail::ChunkRing> Engine::Impl::takeRing(std::size_t capacity,
+                                                          std::uint32_t frames) {
     for (auto it = control().ringPool_.rbegin(); it != control().ringPool_.rend(); ++it)
         if ((*it)->fits(capacity, frames)) {
             auto ring = std::move(*it);
@@ -1484,7 +1488,7 @@ std::unique_ptr<detail::ChunkRing> Engine::takeRing(std::size_t capacity, std::u
     return std::make_unique<detail::ChunkRing>(capacity, frames);
 }
 
-std::uint64_t Engine::collectPlans() {
+std::uint64_t Engine::Impl::collectPlans() {
     // One reading decides both the rings recycled and the plans freed.
     const std::uint64_t oldest = oldestInUse();
     recycleRings(oldest);
@@ -1518,11 +1522,11 @@ std::uint64_t Engine::collectPlans() {
     return oldest;
 }
 
-std::vector<model::Id> Engine::takeDirtyStates() {
+std::vector<model::Id> Engine::Impl::takeDirtyStates() {
     return std::exchange(control().dirtyStates_, {});
 }
 
-void Engine::armOutputWake(std::uint64_t epoch, std::int64_t stream) {
+void Engine::Impl::armOutputWake(std::uint64_t epoch, std::int64_t stream) {
     shared_.outputs.outputWakeEpoch_.store(epoch, std::memory_order_relaxed);
     shared_.outputs.outputWakeAt_.store(stream, std::memory_order_relaxed);
     // Paired SC operations with the callback's stream store and serial load:
@@ -1530,7 +1534,7 @@ void Engine::armOutputWake(std::uint64_t epoch, std::int64_t stream) {
     shared_.outputs.outputWakeSerial_.fetch_add(1);
     if (stream != INT64_MAX && playedStream(epoch) >= stream) notifyMain();
 }
-void Engine::wakeOutputConsumed() SUPPLE_RT {
+void Engine::Impl::wakeOutputConsumed() SUPPLE_RT {
     const auto serial = shared_.outputs.outputWakeSerial_.load();
     if (serial == callback().outputWakeSeen_) return;
     const auto epoch = shared_.outputs.outputWakeEpoch_.load(std::memory_order_relaxed);
@@ -1546,7 +1550,8 @@ void Engine::wakeOutputConsumed() SUPPLE_RT {
     }
 }
 
-std::optional<RackLatencyInfo> Engine::rackLatencies(model::Id id, std::uint64_t version) const {
+std::optional<RackLatencyInfo> Engine::Impl::rackLatencies(model::Id id,
+                                                           std::uint64_t version) const {
     const auto* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!plan || plan->sessionVersion != version) return {};
     for (const auto& node : plan->nodes)
@@ -1561,7 +1566,7 @@ std::optional<RackLatencyInfo> Engine::rackLatencies(model::Id id, std::uint64_t
     return {};
 }
 
-void Engine::service(const BackendStatus* device) {
+void Engine::Impl::service(const BackendStatus* device) {
     // The device's period and latencies now: a JACK period or latency may
     // move while the engine runs (the backend wakes the main thread).
     if (control().backend_) takeDevice(device ? *device : control().backend_->status());
@@ -1751,7 +1756,7 @@ void Engine::service(const BackendStatus* device) {
     }
 }
 
-PluginOutputs Engine::takePluginOutputs() {
+PluginOutputs Engine::Impl::takePluginOutputs() {
     PluginOutputs out;
     out.events = std::move(control().idleOutputs_);
     control().idleOutputs_.clear();
@@ -1782,7 +1787,7 @@ PluginOutputs Engine::takePluginOutputs() {
     return out;
 }
 
-void Engine::noteDroppedFx(model::Id fx) SUPPLE_RT {
+void Engine::Impl::noteDroppedFx(model::Id fx) SUPPLE_RT {
     const std::uint64_t v = (static_cast<std::uint64_t>(fx.kind) + 1) << 32 | fx.n;
     const auto known =
         std::min<std::uint32_t>(shared_.outputs.droppedFxCount_.load(std::memory_order_acquire),
@@ -1796,9 +1801,9 @@ void Engine::noteDroppedFx(model::Id fx) SUPPLE_RT {
         shared_.outputs.droppedFxAll_.store(true, std::memory_order_release);
 }
 
-void Engine::publishPluginOutputs(detail::Plan& p, bool renderer, std::uint64_t epoch,
-                                  std::int64_t pos, std::int64_t stream,
-                                  std::uint64_t patchSequence) SUPPLE_RT {
+void Engine::Impl::publishPluginOutputs(detail::Plan& p, bool renderer, std::uint64_t epoch,
+                                        std::int64_t pos, std::int64_t stream,
+                                        std::uint64_t patchSequence) SUPPLE_RT {
     auto& queue = renderer ? *shared_.outputs.rendererOutputs_ : *shared_.outputs.callbackOutputs_;
     bool changed = false;
     for (auto& node : p.nodes) {
@@ -1870,9 +1875,9 @@ void locateOwn(detail::Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
 }
 }  // namespace
 
-void Engine::adoptShare(std::vector<host::Instance*>& owned,
-                        const std::vector<host::Instance*>* next, const void* self,
-                        const std::vector<host::Instance*>* handed) SUPPLE_RT {
+void Engine::Impl::adoptShare(std::vector<host::Instance*>& owned,
+                              const std::vector<host::Instance*>* next, const void* self,
+                              const std::vector<host::Instance*>* handed) SUPPLE_RT {
     // Stop what the new plan no longer gives this executor, keep the rest
     // (lists are sorted; capacity was reserved and checked in load()).
     std::size_t kept = 0;
@@ -1897,8 +1902,8 @@ void Engine::adoptShare(std::vector<host::Instance*>& owned,
     startFree(owned, next, self);
 }
 
-void Engine::startFree(std::vector<host::Instance*>& owned,
-                       const std::vector<host::Instance*>* next, const void* self) SUPPLE_RT {
+void Engine::Impl::startFree(std::vector<host::Instance*>& owned,
+                             const std::vector<host::Instance*>* next, const void* self) SUPPLE_RT {
     if (!next) return;
     for (host::Instance* in : *next) {
         // Ours already, quarantined, refused, or still owned by the other
@@ -1932,7 +1937,7 @@ void Engine::startFree(std::vector<host::Instance*>& owned,
     }
 }
 
-void Engine::releaseQuarantined(ExecutorState& x) SUPPLE_RT {
+void Engine::Impl::releaseQuarantined(ExecutorState& x) SUPPLE_RT {
     // The count before the faults: a quarantine's count is published after
     // its fault, so one counted after this read is looked at next time.
     const auto errors = shared_.counters.processErrors_.load(std::memory_order_acquire);
@@ -1974,7 +1979,7 @@ void resetInProcess(void* context, std::uint32_t) SUPPLE_RT {
 }
 }  // namespace
 
-void Engine::resetOwned(ExecutorState& x, NodeClass cls) SUPPLE_RT {
+void Engine::Impl::resetOwned(ExecutorState& x, NodeClass cls) SUPPLE_RT {
     const auto& owned = x.processing_;
     detail::Plan* plan = x.plan_;
     PoolResets job{owned, plan && cls != NodeClass::All ? &ownInstances(*plan, cls) : nullptr};
@@ -2023,17 +2028,18 @@ void Engine::resetOwned(ExecutorState& x, NodeClass cls) SUPPLE_RT {
     }
 }
 
-void Engine::cycle(const float* const* in, float* const* out, std::uint32_t frames) SUPPLE_RT {
+void Engine::Impl::cycle(const float* const* in, float* const* out,
+                         std::uint32_t frames) SUPPLE_RT {
 #if SUPPLE_ENGINE_OWNER_CHECKS
     const CycleOwner owner(owners_);  // first, so that it ends last
 #endif
     struct InCycle {
-        Engine& engine;
+        Impl& engine;
         std::uint64_t errors, misses, generation, stopped, epoch;
         bool playing;
         float* const* out;
         std::uint32_t frames;
-        explicit InCycle(Engine& e, float* const* output, std::uint32_t count)
+        explicit InCycle(Impl& e, float* const* output, std::uint32_t count)
             : engine(e),
               errors(e.shared_.counters.processErrors_.load()),
               misses(e.shared_.counters.misses_.load()),
@@ -2080,13 +2086,13 @@ void Engine::cycle(const float* const* in, float* const* out, std::uint32_t fram
     // may still read the requested rate, and that cycle's deadline is off by
     // the requested-to-granted ratio. Later cycles read the granted rate.
     struct BridgeCycle {
-        Engine& engine;
+        Impl& engine;
         std::uint64_t late = host::bridgeLateCalls();
         host::BridgeWaits waits = host::bridgeLiveWaits();
         std::int64_t start = host::steadyNanoseconds();
         std::int64_t period;
         host::LiveBridgeDeadline deadline;
-        BridgeCycle(Engine& e, std::uint32_t count)
+        BridgeCycle(Impl& e, std::uint32_t count)
             : engine(e),
               period(static_cast<std::int64_t>(
                   count * 1e9 / e.start_.deviceRate_.load(std::memory_order_relaxed))),
@@ -2208,8 +2214,8 @@ void Engine::cycle(const float* const* in, float* const* out, std::uint32_t fram
         shared_.counters.deadlines_->scrubbed(n);
 }
 
-void Engine::cycleTransport(const float* const* in, float* const* out,
-                            std::uint32_t frames) SUPPLE_RT {
+void Engine::Impl::cycleTransport(const float* const* in, float* const* out,
+                                  std::uint32_t frames) SUPPLE_RT {
     // A concurrent write leaves this cycle on the last complete request.
     auto& xport = callback().xport_;
     if (shared_.xport.xportSeq_.load(std::memory_order_acquire) != xport.sequence)
@@ -2246,9 +2252,9 @@ void Engine::cycleTransport(const float* const* in, float* const* out,
 // External sync (ADR-0071): after the transport's work, so the LTC output
 // replaces its channel after the masters are written, and the tracker sees
 // the timeline this cycle played.
-void Engine::runSync(const float* const* in, float* const* out, std::uint32_t frames,
-                     double timelineBefore, std::uint64_t epochBefore,
-                     bool playingBefore) SUPPLE_RT {
+void Engine::Impl::runSync(const float* const* in, float* const* out, std::uint32_t frames,
+                           double timelineBefore, std::uint64_t epochBefore,
+                           bool playingBefore) SUPPLE_RT {
     detail::SyncRuntime* rt = callback().syncRt_;
     if (!rt) return;
     const double rate = start_.deviceRate_.load(std::memory_order_relaxed);
@@ -2302,7 +2308,7 @@ void Engine::runSync(const float* const* in, float* const* out, std::uint32_t fr
 static_assert(std::is_trivially_copyable_v<SyncStatus>);
 static_assert(std::atomic<double>::is_always_lock_free);  // deviceRate_, read by the callback
 
-void Engine::publishSyncStatus(const SyncStatus& status) SUPPLE_RT {
+void Engine::Impl::publishSyncStatus(const SyncStatus& status) SUPPLE_RT {
     std::array<std::uint64_t, kSyncWords> words{};
     std::memcpy(words.data(), &status, sizeof status);
     const auto seq = shared_.sync.syncSeq_.load(std::memory_order_relaxed);
@@ -2313,7 +2319,7 @@ void Engine::publishSyncStatus(const SyncStatus& status) SUPPLE_RT {
     shared_.sync.syncSeq_.store(seq + 2, std::memory_order_release);
 }
 
-SyncStatus Engine::syncStatus() const {
+SyncStatus Engine::Impl::syncStatus() const {
     SyncStatus status;
     if (!control().backend_ || !shared_.sync.syncAdopted_.load(std::memory_order_acquire))
         return status;
@@ -2334,7 +2340,7 @@ SyncStatus Engine::syncStatus() const {
     return status;
 }
 
-Status Engine::startSync() {
+Status Engine::Impl::startSync() {
     // Always a runtime, "off" included: the callback adopts in publication
     // order, so service() frees those before the adopted one.
     auto rt = detail::SyncRuntime::create(control().syncConfig_, start_.config_.sampleRate,
@@ -2345,7 +2351,7 @@ Status Engine::startSync() {
     return {};
 }
 
-Status Engine::setSync(const SyncConfig& config) {
+Status Engine::Impl::setSync(const SyncConfig& config) {
     if (config == control().syncConfig_) return {};
     // The plan changes when listening starts or stops, or the rate path does.
     const bool planChanged = config.listens() != control().syncConfig_.listens() ||
@@ -2370,7 +2376,7 @@ Status Engine::setSync(const SyncConfig& config) {
 }
 
 // Each callback's device control messages, once, for MIDI learn (ADR-0027).
-void Engine::pushControlMidi() SUPPLE_RT {
+void Engine::Impl::pushControlMidi() SUPPLE_RT {
     if (!start_.midiSource_) return;
     bool changed = false;
     for (const MidiInputEvent& e : callback().deviceMidi_) {
@@ -2387,13 +2393,13 @@ void Engine::pushControlMidi() SUPPLE_RT {
     if (changed) notifyMain();
 }
 
-void Engine::takeControlMidi(std::vector<ControlMidiEvent>& out) {
+void Engine::Impl::takeControlMidi(std::vector<ControlMidiEvent>& out) {
     ControlMidiEvent e;
     while (shared_.outputs.controlMidi_->pop(e)) out.push_back(e);
 }
 
-void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t frames,
-                       std::uint32_t midiBase) SUPPLE_RT {
+void Engine::Impl::cycleBody(const float* const* in, float* const* out, std::uint32_t frames,
+                             std::uint32_t midiBase) SUPPLE_RT {
     if (start_.ring_) {  // anticipative: the renderer has done most of the work
         anticipativeCycle(in, out, frames, midiBase);
         wakeRendererConsumed();
@@ -2616,36 +2622,37 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
 
 // --- anticipation (ADR-0012) -----------------------------------------------------------------
 
-void Engine::silence(float* const* out, std::uint32_t offset, std::uint32_t k) const SUPPLE_RT {
+void Engine::Impl::silence(float* const* out, std::uint32_t offset,
+                           std::uint32_t k) const SUPPLE_RT {
     for (std::uint32_t c = 0; c < start_.deviceOutputs_; ++c) std::fill_n(out[c] + offset, k, 0.0f);
 }
 
-void Engine::writeDevice(const detail::Plan& p, float* const* out, std::uint32_t offset,
-                         std::uint32_t k) const SUPPLE_RT {
+void Engine::Impl::writeDevice(const detail::Plan& p, float* const* out, std::uint32_t offset,
+                               std::uint32_t k) const SUPPLE_RT {
     detail::writeOutputs(p, out, start_.deviceOutputs_, offset, k);
 }
 
-void Engine::smoothDevice(const detail::Plan* p, float* const* out, std::uint32_t offset,
-                          std::uint32_t k, std::uint32_t valid) SUPPLE_RT {
+void Engine::Impl::smoothDevice(const detail::Plan* p, float* const* out, std::uint32_t offset,
+                                std::uint32_t k, std::uint32_t valid) SUPPLE_RT {
     callback().smoother_->apply(out, start_.deviceOutputs_, offset, k, valid,
                                 p ? p->monitoredOutputs : 0,
                                 start_.deviceRate_.load(std::memory_order_relaxed));
 }
 
-void Engine::smoothCut() SUPPLE_RT { callback().smoother_->cut(); }
+void Engine::Impl::smoothCut() SUPPLE_RT { callback().smoother_->cut(); }
 
-void Engine::smoothDrop() SUPPLE_RT {
+void Engine::Impl::smoothDrop() SUPPLE_RT {
     callback().smoother_->drop(start_.deviceOutputs_,
                                start_.deviceRate_.load(std::memory_order_relaxed));
 }
 
-std::array<float*, 64> Engine::advanced(float* const* out, std::uint32_t by) const SUPPLE_RT {
+std::array<float*, 64> Engine::Impl::advanced(float* const* out, std::uint32_t by) const SUPPLE_RT {
     std::array<float*, 64> at{};
     for (std::uint32_t c = 0; c < start_.deviceOutputs_; ++c) at[c] = out[c] + by;
     return at;
 }
 
-Engine::Pulled Engine::pullAhead(float* const* out, std::uint32_t frames) SUPPLE_RT {
+Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t frames) SUPPLE_RT {
     ExecutorState& lx = exec(Executor::Live);
     std::int64_t first = kNothingPlayed, firstStream = 0;
     const std::uint64_t e = callback().rtEpoch_;  // anticipativeCycle took it with its loop
@@ -2746,7 +2753,7 @@ Engine::Pulled Engine::pullAhead(float* const* out, std::uint32_t frames) SUPPLE
     return {first, done, firstStream, false};
 }
 
-bool Engine::primeReady(std::uint64_t epoch, std::uint32_t frames) const SUPPLE_RT {
+bool Engine::Impl::primeReady(std::uint64_t epoch, std::uint32_t frames) const SUPPLE_RT {
     const ExecutorState& lx = exec(Executor::Live);
     if (shared_.rendered.epochDone_.load(std::memory_order_acquire) != epoch) return false;
     if (shared_.rendered.renderedStream_.load(std::memory_order_acquire) - playedStream(epoch) >=
@@ -2775,7 +2782,7 @@ bool Engine::primeReady(std::uint64_t epoch, std::uint32_t frames) const SUPPLE_
     return full(p && p->rateOutput ? *p->rateOutput : *start_.ring_);
 }
 
-std::int64_t Engine::prerollFrames(std::uint32_t frames) const SUPPLE_RT {
+std::int64_t Engine::Impl::prerollFrames(std::uint32_t frames) const SUPPLE_RT {
     const std::int64_t want =
         std::max<std::int64_t>({start_.options_.renderBlock, frames,
                                 shared_.rendered.primePeriod_.load(std::memory_order_relaxed)});
@@ -2784,7 +2791,7 @@ std::int64_t Engine::prerollFrames(std::uint32_t frames) const SUPPLE_RT {
 
 // --- device timing (main thread) -----------------------------------------------------------
 
-void Engine::takeDevice(const BackendStatus& device, bool starting) {
+void Engine::Impl::takeDevice(const BackendStatus& device, bool starting) {
     if (start_.ring_ && (starting || device.period != control().device_.period))
         setHorizon(device.period);
     if (starting || device.outputLatency != control().device_.outputLatency)
@@ -2798,7 +2805,7 @@ void Engine::takeDevice(const BackendStatus& device, bool starting) {
         std::memory_order_relaxed);
 }
 
-bool Engine::deviceLatencyMoved() {
+bool Engine::Impl::deviceLatencyMoved() {
     // A plan that placed audio or MIDI by the device's output latency (the
     // playrate heard at the device, hardware MIDI's lead) carries it; one
     // compiled with another latency is compiled again, once a latency.
@@ -2815,7 +2822,7 @@ bool Engine::deviceLatencyMoved() {
     return true;
 }
 
-std::int64_t Engine::horizonFor(std::uint32_t period) const {
+std::int64_t Engine::Impl::horizonFor(std::uint32_t period) const {
     const auto block = static_cast<std::int64_t>(start_.options_.renderBlock);
     // A backend may run a period's blocks back to back (JACK splits a period
     // larger than the engine's block into callbacks that come at once): the
@@ -2826,13 +2833,13 @@ std::int64_t Engine::horizonFor(std::uint32_t period) const {
                                                start_.config_.sampleRate)});
 }
 
-std::size_t Engine::ringChunks(std::uint32_t quantum) const {
+std::size_t Engine::Impl::ringChunks(std::uint32_t quantum) const {
     // Two more than the room: the chunk the callback is part way through,
     // and the one the renderer may start while just short of the horizon.
     return static_cast<std::size_t>((start_.roomFrames_ + quantum - 1) / quantum) + 2;
 }
 
-void Engine::setHorizon(std::uint32_t period) {
+void Engine::Impl::setHorizon(std::uint32_t period) {
     const std::int64_t want = horizonFor(period);
     const std::int64_t ahead = std::min(want, start_.roomFrames_);
     const std::int64_t before = shared_.rendered.primeAhead_.load(std::memory_order_relaxed);
@@ -2885,13 +2892,13 @@ void restartJoined(detail::Plan& plan, detail::Node& n, std::int64_t pos,
 
 }  // namespace
 
-void Engine::adopt(ExecutorState& x, detail::Plan* next, const AdoptArgs& args) SUPPLE_RT {
+void Engine::Impl::adopt(ExecutorState& x, detail::Plan* next, const AdoptArgs& args) SUPPLE_RT {
     detail::Plan* const previous = adoptSwap(x, next, args);
     if (next) adoptSettle(x, *next, previous, args);
 }
 
-detail::Plan* Engine::adoptSwap(ExecutorState& x, detail::Plan* next,
-                                const AdoptArgs& args) SUPPLE_RT {
+detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
+                                      const AdoptArgs& args) SUPPLE_RT {
     assert(&x == &exec_[static_cast<std::size_t>(args.executor)]);
     const NodeClass cls = nodeClass(args.executor);
     detail::Plan* const previous = x.plan_;
@@ -2936,8 +2943,8 @@ detail::Plan* Engine::adoptSwap(ExecutorState& x, detail::Plan* next,
     return previous;
 }
 
-void Engine::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* previous,
-                         const AdoptArgs& args) SUPPLE_RT {
+void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* previous,
+                               const AdoptArgs& args) SUPPLE_RT {
     // (d) Locate at the continuation, or leave it to the region's first block.
     if (args.executor == Executor::Callback) {
         detail::locate(next, x.pos_, false);  // every node
@@ -3009,8 +3016,8 @@ void Engine::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* pre
     }
 }
 
-void Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
-                        const LeaveArgs& args) SUPPLE_RT {
+void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
+                              const LeaveArgs& args) SUPPLE_RT {
     assert(&x == &exec_[static_cast<std::size_t>(args.executor)]);
     const NodeClass cls = nodeClass(args.executor);
     // (b) The leave bookkeeping.
@@ -3109,7 +3116,7 @@ void Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
     }
 }
 
-void Engine::transition(ExecutorState& x, bool want) SUPPLE_RT {
+void Engine::Impl::transition(ExecutorState& x, bool want) SUPPLE_RT {
     x.playing_ = want;
     // Its non-live nodes: on the in-callback executor, which runs every
     // node, the rendered class (monitored strips play on); the renderer owns
@@ -3121,8 +3128,8 @@ void Engine::transition(ExecutorState& x, bool want) SUPPLE_RT {
     }
 }
 
-void Engine::anticipativeCycle(const float* const* in, float* const* out, std::uint32_t frames,
-                               std::uint32_t midiBase) SUPPLE_RT {
+void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
+                                     std::uint32_t frames, std::uint32_t midiBase) SUPPLE_RT {
     ExecutorState& lx = exec(Executor::Live);
     // The epoch cycleTransport read with the play request (a write in
     // progress: the one before, until a later cycle reads it whole).
@@ -3233,8 +3240,8 @@ void Engine::anticipativeCycle(const float* const* in, float* const* out, std::u
     }
 }
 
-std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std::uint32_t k,
-                                 std::uint32_t offset) SUPPLE_RT {
+std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out, std::uint32_t k,
+                                       std::uint32_t offset) SUPPLE_RT {
     ExecutorState& lx = exec(Executor::Live);
     detail::Plan& p = *lx.plan_;
     if (k > p.block) {  // as in the in-callback executor (cycleBody): silent, time holds

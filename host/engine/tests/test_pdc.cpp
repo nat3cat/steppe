@@ -11,6 +11,7 @@
 #include "plan_process.h"
 #include "playback_fixture.h"
 #include "supple/audio/audio_file.h"
+#include "supple/engine/offline.h"
 #include "supple/engine/realtime.h"
 
 using namespace supple;

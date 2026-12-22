@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "executors.h"
 #include "live_workers.h"
 #include "plan.h"
 #include "workers.h"

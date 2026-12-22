@@ -2,11 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 // The engine's renderer thread (ADR-0012, supple/engine/realtime.h): epoch
 // relocation, its wakes and deadlines, plan adoption and its loop.
+#include "engine_impl.h"
 #include "plan_process.h"
 #include "rate_sources.h"
 #include "realtime_internal.h"
 #include "supple/engine/bench_probe.h"
-#include "supple/engine/realtime.h"
 
 #include <algorithm>
 #include <array>
@@ -21,7 +21,7 @@
 
 namespace supple::engine {
 
-std::uint64_t Engine::relocate(std::uint64_t previous, TransportSnapshot& t) {
+std::uint64_t Engine::Impl::relocate(std::uint64_t previous, TransportSnapshot& t) {
     ExecutorState& rx = exec(Executor::Renderer);
     // The newest epoch with its own seek, loop and play request (never a
     // loop, seek or stop of a later epoch paired with this one). Bounded like
@@ -102,13 +102,13 @@ std::uint64_t Engine::relocate(std::uint64_t previous, TransportSnapshot& t) {
     return epoch;
 }
 
-void Engine::wakeRenderer() SUPPLE_RT {
+void Engine::Impl::wakeRenderer() SUPPLE_RT {
     if (!start_.options_.anticipative) return;
     shared_.rendered.rendererEvent_.fetch_add(1, std::memory_order_release);
     rt::wake(shared_.rendered.rendererEvent_);
 }
 
-void Engine::wakeRendererConsumed() SUPPLE_RT {
+void Engine::Impl::wakeRendererConsumed() SUPPLE_RT {
     // Publish even unchanged consumption: this callback may have freed only
     // obsolete chunks while stopped or prerolling. Those slots must participate
     // in the same seq-cst store/load handshake as played frames.
@@ -120,20 +120,20 @@ void Engine::wakeRendererConsumed() SUPPLE_RT {
         wakeRenderer();
 }
 
-std::chrono::steady_clock::time_point Engine::rendererDeadline(
+std::chrono::steady_clock::time_point Engine::Impl::rendererDeadline(
     std::chrono::steady_clock::time_point now, std::chrono::steady_clock::time_point idleNext,
     bool idleWork, std::chrono::steady_clock::duration safetyTimeout) {
     const auto safety = now + safetyTimeout;
     return idleWork ? std::min(idleNext, safety) : safety;
 }
 
-std::chrono::steady_clock::time_point Engine::stoppedRenderDeadline(
+std::chrono::steady_clock::time_point Engine::Impl::stoppedRenderDeadline(
     std::chrono::steady_clock::time_point next, std::chrono::steady_clock::time_point last,
     bool requested) {
     return requested ? std::min(next, last + std::chrono::milliseconds(1)) : next;
 }
 
-std::chrono::steady_clock::duration Engine::rendererSafetyTimeout() const {
+std::chrono::steady_clock::duration Engine::Impl::rendererSafetyTimeout() const {
     const ExecutorState& rx = exec(Executor::Renderer);
     if (rx.playing_ && rx.plan_ && !shared_.rendered.hold_.load(std::memory_order_acquire) &&
         (!rx.plan_->split || rx.plan_->feedsCallback()))
@@ -145,7 +145,7 @@ std::chrono::steady_clock::duration Engine::rendererSafetyTimeout() const {
     return std::chrono::seconds(1);
 }
 
-std::int64_t Engine::rendererSpaceTarget(std::uint64_t epoch) const {
+std::int64_t Engine::Impl::rendererSpaceTarget(std::uint64_t epoch) const {
     const ExecutorState& rx = exec(Executor::Renderer);
     if (!rx.playing_ || !rx.plan_ || shared_.rendered.hold_.load(std::memory_order_acquire) ||
         rx.stream_ >= shared_.rendered.holdFrom_.load(std::memory_order_acquire) ||
@@ -170,7 +170,7 @@ std::int64_t Engine::rendererSpaceTarget(std::uint64_t epoch) const {
     return target;
 }
 
-bool Engine::rendererHasRoom(std::uint64_t epoch) const {
+bool Engine::Impl::rendererHasRoom(std::uint64_t epoch) const {
     const ExecutorState& rx = exec(Executor::Renderer);
     // Read consumption first, including after arming a callback wake.
     const auto played = playedStream(epoch);
@@ -189,7 +189,7 @@ bool Engine::rendererHasRoom(std::uint64_t epoch) const {
     return (rx.plan_->rateOutput ? rx.plan_->rateOutput->slot() : start_.ring_->slot()) != nullptr;
 }
 
-void Engine::rendererLoop(std::uint64_t seen) {
+void Engine::Impl::rendererLoop(std::uint64_t seen) {
     ExecutorState& rx = exec(Executor::Renderer);
     const std::uint32_t block = start_.options_.renderBlock;
     const auto blockTime = std::chrono::duration_cast<std::chrono::steady_clock::duration>(

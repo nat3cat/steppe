@@ -3,6 +3,7 @@
 // RT/offline equivalence through the bridges (shared and dedicated), run with
 // the native headless engine; the in-process contract is test_realtime.cpp's.
 #include "realtime_common.h"
+#include "supple/engine/offline.h"
 
 TEST_CASE("native isolated engine output equals offline through shared and dedicated bridges") {
     host::setBridgeExecutable(BRIDGE_PATH);

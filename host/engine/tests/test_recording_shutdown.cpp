@@ -13,6 +13,7 @@
 #include "../../../tests/wav_stream_test_support.h"
 #include "app_rig.h"
 #include "engine_fixture.h"
+#include "engine_test_access.h"
 #include "recording.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
@@ -47,10 +48,10 @@ struct RecordingErrorTestAccess {
             recorder.writerPasses_.wait(at);
         }
     }
-    static void passes(Engine& engine) { passes(*engine.control_.recorderOwned_); }
+    static void passes(Engine& engine) { passes(EngineTestAccess::recorder(engine)); }
     struct WriterStall {
         detail::Recorder* recorder = nullptr;
-        explicit WriterStall(Engine& engine) : recorder(engine.control_.recorderOwned_.get()) {
+        explicit WriterStall(Engine& engine) : recorder(&EngineTestAccess::recorder(engine)) {
             REQUIRE(recorder);
             recorder->writerStalled_.store(true, std::memory_order_release);
             while (!recorder->writerStallAck_.load(std::memory_order_acquire))
@@ -68,11 +69,11 @@ struct RecordingErrorTestAccess {
     };
     static void failNextAudioWrite(Engine& engine, audio::WavStreamWriterTestAccess::Fault& fault) {
         WriterStall stall(engine);
-        audio::WavStreamWriterTestAccess::inject(engine.control_.recorderOwned_->tracks_[0]->writer,
-                                                 fault);
+        audio::WavStreamWriterTestAccess::inject(
+            EngineTestAccess::recorder(engine).tracks_[0]->writer, fault);
     }
     static void awaitError(Engine& engine) {
-        auto& pending = engine.control_.recorderOwned_->tracks_[0]->errorPending;
+        auto& pending = EngineTestAccess::recorder(engine).tracks_[0]->errorPending;
         while (!pending.load()) pending.wait(false);
     }
 };

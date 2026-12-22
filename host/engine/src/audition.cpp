@@ -8,11 +8,11 @@
 #include <cmath>
 #include <limits>
 
-#include "supple/engine/realtime.h"
+#include "engine_impl.h"
 
 namespace supple::engine {
 
-std::uint64_t Engine::audition(std::shared_ptr<const AuditionVoice> voice) {
+std::uint64_t Engine::Impl::audition(std::shared_ptr<const AuditionVoice> voice) {
     auto request = std::make_unique<AuditionRequest>();
     if (voice && voice->frames() > 0) request->voice = std::move(voice);
     request->serial = ++control().auditionSerial_;
@@ -23,7 +23,7 @@ std::uint64_t Engine::audition(std::shared_ptr<const AuditionVoice> voice) {
     return published->voice ? published->serial : 0;
 }
 
-AuditionState Engine::auditionState() const {
+AuditionState Engine::Impl::auditionState() const {
     AuditionState s;
     s.serial = shared_.audition.auditionPlaying_.load(std::memory_order_acquire);
     s.position = shared_.audition.auditionPosition_.load(std::memory_order_relaxed);
@@ -32,7 +32,7 @@ AuditionState Engine::auditionState() const {
     return s;
 }
 
-void Engine::reclaimAuditions() {
+void Engine::Impl::reclaimAuditions() {
     // Every request below the smallest serial the callback may still read,
     // except the newest (published, perhaps not yet seen).
     const std::uint64_t keep = shared_.audition.auditionKeep_.load(std::memory_order_acquire);
@@ -40,7 +40,7 @@ void Engine::reclaimAuditions() {
         control().auditionOwned_.pop_front();
 }
 
-void Engine::resetAuditions() {
+void Engine::Impl::resetAuditions() {
     // No callback runs (before start, after stop): what was published goes.
     shared_.audition.auditionNext_.store(nullptr, std::memory_order_release);
     callback().auditionSeen_ = nullptr;
@@ -54,7 +54,7 @@ void Engine::resetAuditions() {
     control().auditionOwned_.clear();
 }
 
-void Engine::mixAudition(float* const* out, std::uint32_t frames) SUPPLE_RT {
+void Engine::Impl::mixAudition(float* const* out, std::uint32_t frames) SUPPLE_RT {
     if (const AuditionRequest* next =
             shared_.audition.auditionNext_.load(std::memory_order_acquire);
         next != callback().auditionSeen_) {
@@ -71,7 +71,7 @@ void Engine::mixAudition(float* const* out, std::uint32_t frames) SUPPLE_RT {
         if (next && next->voice) callback().auditionPlay_ = {next->voice.get(), 0, next->serial};
     }
     // The engine has fewer than two outputs only if it never started
-    // (Engine::start refuses); a stopping engine is silent from here.
+    // (Engine::Impl::start refuses); a stopping engine is silent from here.
     const bool audible = start_.deviceOutputs_ >= 2 &&
                          !shared_.shutdown.shutdownRequested_.load(std::memory_order_acquire);
     // Frames left to play: a loop has no end. A voice is never empty

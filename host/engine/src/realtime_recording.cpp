@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The engine's recording control (ADR-0014, supple/engine/realtime.h).
-#include "supple/engine/realtime.h"
+#include "engine_impl.h"
 
 #include <algorithm>
 #include <array>
@@ -19,12 +19,12 @@ namespace supple::engine {
 
 // --- recording (ADR-0014) --------------------------------------------------------------------
 
-Status Engine::setRecordingPunch(RecordedPunch punch) {
+Status Engine::Impl::setRecordingPunch(RecordedPunch punch) {
     SUPPLE_TRY(detail::validateRecordingPunch(punch));
     return control().recorderOwned_ ? control().recorderOwned_->setPunch(punch) : okStatus();
 }
 
-Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch punch) {
+Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedPunch punch) {
     if (!control().backend_)
         return Error("engine.stopped", "start the engine first", {},
                      "call engine.start with a valid backend before loading or recording");
@@ -127,7 +127,7 @@ Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch p
     return okStatus();
 }
 
-Result<std::vector<RecordedTake>> Engine::stopRecording() {
+Result<std::vector<RecordedTake>> Engine::Impl::stopRecording() {
     if (!control().recorderOwned_) {
         if (!control().stoppedTakes_.empty()) return std::exchange(control().stoppedTakes_, {});
         return Error(
@@ -154,7 +154,7 @@ Result<std::vector<RecordedTake>> Engine::stopRecording() {
     return std::exchange(control().stoppedTakes_, {});
 }
 
-std::vector<RecordingError> Engine::takeRecordingErrors() {
+std::vector<RecordingError> Engine::Impl::takeRecordingErrors() {
     return control().recorderOwned_ ? control().recorderOwned_->takeErrors()
                                     : std::vector<RecordingError>{};
 }

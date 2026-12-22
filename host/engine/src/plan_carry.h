@@ -8,6 +8,7 @@
 #include <limits>
 #include <span>
 
+#include "executors.h"
 #include "plan.h"
 
 namespace supple::engine::detail {

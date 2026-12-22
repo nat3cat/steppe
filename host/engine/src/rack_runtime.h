@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "executors.h"
 #include "param_ref.h"
 #include "plan.h"
 #include "supple/engine/racks.h"

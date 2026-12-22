@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The engine's metronome and count-in clicks (supple/engine/realtime.h).
-#include "supple/engine/realtime.h"
+#include "engine_impl.h"
 
 #include <algorithm>
 #include <array>
@@ -16,13 +16,13 @@ namespace supple::engine {
 
 // --- metronome --------------------------------------------------------------------------------
 
-void Engine::setMetronome(bool on, double gainDb) {
+void Engine::Impl::setMetronome(bool on, double gainDb) {
     shared_.count.metroGain_.store(static_cast<float>(std::pow(10.0, gainDb / 20.0)),
                                    std::memory_order_relaxed);
     shared_.count.metroOn_.store(on, std::memory_order_release);
 }
 
-void Engine::playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar) {
+void Engine::Impl::playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar) {
     // As play(), with its re-place (review round 81 E3), and the count in the
     // same transport write as the play request.
     const CountRequest count{.frames = std::max<std::int64_t>(0, frames),
@@ -31,7 +31,7 @@ void Engine::playCountIn(std::int64_t frames, std::int64_t beatFrames, int beats
     startPlay(&count);
 }
 
-void Engine::startClick(bool accent, double rate) SUPPLE_RT {  // a 40 ms decaying sine
+void Engine::Impl::startClick(bool accent, double rate) SUPPLE_RT {  // a 40 ms decaying sine
     callback().clickAge_ = 0;
     callback().clickLength_ = static_cast<std::int64_t>(0.04 * rate);
     callback().clickPhase_ = 0;
@@ -41,7 +41,7 @@ void Engine::startClick(bool accent, double rate) SUPPLE_RT {  // a 40 ms decayi
     callback().clickDecay_ = static_cast<float>(std::exp(-1.0 / (0.008 * rate)));
 }
 
-float Engine::clickSample() SUPPLE_RT {
+float Engine::Impl::clickSample() SUPPLE_RT {
     if (callback().clickAge_ < 0) return 0.0f;
     const float v = callback().clickAmp_ * callback().clickEnv_ *
                     static_cast<float>(std::sin(callback().clickPhase_));
@@ -51,7 +51,7 @@ float Engine::clickSample() SUPPLE_RT {
     return v;
 }
 
-void Engine::countClicks(float* const* out, std::uint32_t k) SUPPLE_RT {
+void Engine::Impl::countClicks(float* const* out, std::uint32_t k) SUPPLE_RT {
     const float gain = shared_.count.metroGain_.load(std::memory_order_relaxed);
     for (std::uint32_t i = 0; i < k; ++i, ++callback().countPos_) {
         if (callback().countPos_ % callback().xport_.countBeat == 0)
@@ -65,8 +65,8 @@ void Engine::countClicks(float* const* out, std::uint32_t k) SUPPLE_RT {
     }
 }
 
-void Engine::addClicks(const detail::Plan& p, float* const* out, std::uint32_t offset,
-                       std::int64_t pos, std::uint32_t k) SUPPLE_RT {
+void Engine::Impl::addClicks(const detail::Plan& p, float* const* out, std::uint32_t offset,
+                             std::int64_t pos, std::uint32_t k) SUPPLE_RT {
     const bool on = shared_.count.metroOn_.load(std::memory_order_acquire);
     if ((!on && callback().clickAge_ < 0) || k == 0 || !p.timeMap) return;
     const time::TimeMap& tm = *p.timeMap;

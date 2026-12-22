@@ -6,11 +6,11 @@
 #include <algorithm>
 #include <tuple>
 
+#include "engine_impl.h"
 #include "plan.h"
 #include "plan_compile.h"
 #include "plan_mix.h"
 #include "rack_runtime.h"
-#include "supple/engine/realtime.h"
 #include "supple/model/freeze.h"
 
 namespace supple::engine {
@@ -187,7 +187,7 @@ bool classify(const model::Session& a, const model::Session& b, const detail::Pl
 
 // Every shortcut shares the same eligibility check. In particular, latest_
 // can be the deferred edit itself until a replacement plan is published.
-bool Engine::tryLiveEdit(const model::Session& session, const std::filesystem::path& dir) {
+bool Engine::Impl::tryLiveEdit(const model::Session& session, const std::filesystem::path& dir) {
     auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!control().backend_ || !control().latest_ || !p || control().rateSeekTarget_ ||
         control().rateLoopTarget_ || control().notificationReload_ || control().rateDeferred_ ||
@@ -214,7 +214,8 @@ bool Engine::tryLiveEdit(const model::Session& session, const std::filesystem::p
     return true;
 }
 
-bool Engine::applyPatches(const model::Session& session, const std::vector<model::Id>& changed) {
+bool Engine::Impl::applyPatches(const model::Session& session,
+                                const std::vector<model::Id>& changed) {
     // A compile resends every automated value at the new plan's first block
     // and lets automation the plug-in cleared play again (resetAutomation):
     // an FX with automation, or any cleared automation, compiles as before.
@@ -262,7 +263,7 @@ bool Engine::applyPatches(const model::Session& session, const std::vector<model
     return true;
 }
 
-bool Engine::applyMixValues(detail::Plan& plan, const model::Session& session) {
+bool Engine::Impl::applyMixValues(detail::Plan& plan, const model::Session& session) {
     // Editing a route into an FX whose routes a latency change turned off
     // turns them on again (ADR-0096, M-d): that takes a compile.
     if (!control().latest_->modulations.sameStorage(session.modulations))
@@ -298,7 +299,7 @@ bool Engine::applyMixValues(detail::Plan& plan, const model::Session& session) {
     return true;
 }
 
-std::map<model::Id, double> Engine::modulationOffsets() const {
+std::map<model::Id, double> Engine::Impl::modulationOffsets() const {
     std::map<model::Id, double> out;
     const auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!p || !p->modOffsets) return out;
@@ -309,12 +310,12 @@ std::map<model::Id, double> Engine::modulationOffsets() const {
     return out;
 }
 
-bool Engine::releasesStaleCurve() const {
+bool Engine::Impl::releasesStaleCurve() const {
     return std::any_of(control().staleCurves_.begin(), control().staleCurves_.end(),
                        [&](const auto& t) { return !contains(control().writeHolds_, t); });
 }
 
-void Engine::applyPendingHolds() {
+void Engine::Impl::applyPendingHolds() {
     auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!control().holdsPending_ || !p || !control().latest_ || control().rateDeferred_) return;
     detail::publishMix(*p, *control().latest_, control().writeHolds_, control().releasedHolds_);
@@ -322,7 +323,7 @@ void Engine::applyPendingHolds() {
     control().holdsPending_ = false;
 }
 
-bool Engine::setWriteHolds(std::vector<model::EnvTarget> holds, bool apply) {
+bool Engine::Impl::setWriteHolds(std::vector<model::EnvTarget> holds, bool apply) {
     if (holds == control().writeHolds_) return false;
     // Kept until a publication takes them, so a re-hold before then still
     // releases the lane's latch.

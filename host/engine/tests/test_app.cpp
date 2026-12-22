@@ -4135,28 +4135,7 @@ TEST_CASE_FIXTURE(
 }
 
 // Round 23 reproductions (review-builds/round23/sweep_probe.cpp).
-namespace supple::engine {
-struct OutputTestAccess {
-    static void enqueue(Engine& e, model::Id fx, std::uint32_t param, host::OutputEvent::Kind kind,
-                        double value = 0) {
-        PluginOutput p;
-        p.fx = fx;
-        p.planGeneration = e.planGeneration();
-        p.epoch = e.meterClock().epoch;
-        p.idle = true;
-        p.event.kind = kind;
-        p.event.paramId = param;
-        p.event.value = value;
-        REQUIRE(e.shared_.outputs.callbackOutputs_->push(p));
-    }
-    // The two halves of a counted, named drop, to order them as a preempted
-    // callback could (round 23).
-    static void countDrop(Engine& e) {
-        e.shared_.outputs.outputDrops_.fetch_add(1, std::memory_order_relaxed);
-    }
-    static void nameDrop(Engine& e, model::Id fx) { e.noteDroppedFx(fx); }
-};
-}  // namespace supple::engine
+namespace supple::engine {}  // namespace supple::engine
 namespace {
 void addGains(cmd::Dispatcher& bus, unsigned n) {
     REQUIRE(bus.execute({"track.add", j(R"({"name":"Gains"})"), kTest}));
@@ -4192,14 +4171,14 @@ TEST_CASE_FIXTURE(
     backend.run(1);
     app->tick();
     lowerGain(*app, backend, fx);
-    OutputTestAccess::countDrop(*app->engine());  // callback is preempted here
+    EngineTestAccess::countOutputDrop(*app->engine());  // callback is preempted here
     app->tick();
-    OutputTestAccess::nameDrop(*app->engine(), fx);  // callback finishes publication
+    EngineTestAccess::nameOutputDrop(*app->engine(), fx);  // callback finishes publication
     app->tick();
     app->tick();
     CHECK(savedGain(*app, fx) == -60);
     // The missing value becomes recoverable only after another counted loss.
-    OutputTestAccess::countDrop(*app->engine());
+    EngineTestAccess::countOutputDrop(*app->engine());
     app->tick();
     CHECK(savedGain(*app, fx) == -60);
     app->stopEngine();
@@ -4216,18 +4195,20 @@ TEST_CASE_FIXTURE(AppRig,
     lowerGain(*app, backend, target);
     for (unsigned n = 1; n <= 64; ++n)
         for (unsigned param = 0; param < 2; ++param)
-            OutputTestAccess::enqueue(*app->engine(), {model::Kind::Fx, n}, param,
-                                      host::OutputEvent::Kind::GestureBegin);
-    OutputTestAccess::enqueue(*app->engine(), target, 0, host::OutputEvent::Kind::GestureBegin);
-    OutputTestAccess::enqueue(*app->engine(), target, 0, host::OutputEvent::Kind::ParamValue, 0);
+            EngineTestAccess::enqueueOutput(*app->engine(), {model::Kind::Fx, n}, param,
+                                            host::OutputEvent::Kind::GestureBegin);
+    EngineTestAccess::enqueueOutput(*app->engine(), target, 0,
+                                    host::OutputEvent::Kind::GestureBegin);
+    EngineTestAccess::enqueueOutput(*app->engine(), target, 0, host::OutputEvent::Kind::ParamValue,
+                                    0);
     app->tick();
     app->tick();
     app->tick();
     CHECK(savedGain(*app, target) == -60);
     // A full identity table is the documented conservative fallback.
     for (unsigned n = 1; n <= 513; ++n) {
-        OutputTestAccess::countDrop(*app->engine());
-        OutputTestAccess::nameDrop(*app->engine(), {model::Kind::Fx, n});
+        EngineTestAccess::countOutputDrop(*app->engine());
+        EngineTestAccess::nameOutputDrop(*app->engine(), {model::Kind::Fx, n});
     }
     app->tick();
     CHECK(savedGain(*app, target) == -60);

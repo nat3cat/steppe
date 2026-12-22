@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-#include "supple/engine/realtime.h"
+#include "engine_impl.h"
 
 #include <algorithm>
 #include <bit>
@@ -19,7 +19,7 @@ using Timeline = detail::PlayrateTimeline;
 using Played = detail::PlayedRateClock;
 }  // namespace
 
-Played Engine::readRateClock() const {
+Played Engine::Impl::readRateClock() const {
     Played::Words words{};
     static_assert(std::tuple_size_v<decltype(shared_.played.rateClockWords_)> ==
                   std::tuple_size_v<Played::Words>);
@@ -37,8 +37,8 @@ Played Engine::readRateClock() const {
     }
 }
 
-void Engine::publishRateClock(detail::Plan& p, std::int64_t device, std::int64_t stream,
-                              std::uint64_t epoch, bool live) SUPPLE_RT {
+void Engine::Impl::publishRateClock(detail::Plan& p, std::int64_t device, std::int64_t stream,
+                                    std::uint64_t epoch, bool live) SUPPLE_RT {
     if (p.rateEnabled && (p.timelines[0]->scalarLate.load(std::memory_order_acquire) ||
                           p.timelines[1]->scalarLate.load(std::memory_order_acquire)))
         notifyMain();
@@ -78,7 +78,7 @@ void Engine::publishRateClock(detail::Plan& p, std::int64_t device, std::int64_t
     shared_.played.rateClockSequence_.store(seq + 2, std::memory_order_release);
 }
 
-double Engine::effectivePlayrate() const {
+double Engine::Impl::effectivePlayrate() const {
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (plan && plan->rateEnabled && !plan->syncRate && plan->timelines[0]->points().empty() &&
         !shared_.xport.wantPlaying_.load(std::memory_order_acquire))
@@ -86,7 +86,7 @@ double Engine::effectivePlayrate() const {
     return shared_.played.effectivePlayrate_.load(std::memory_order_relaxed);
 }
 
-bool Engine::applyScalarRate(detail::Plan& plan, double saved) {
+bool Engine::Impl::applyScalarRate(detail::Plan& plan, double saved) {
     // A chasing sync plan plays the saved rate times the chase scale (ADR-0071).
     const auto value = plan.syncRate ? std::clamp(saved * control().syncScale_, .25, 4.) : saved;
     // A rate-enabled plan glides through exactly 1.0 like any other value (a
@@ -194,7 +194,7 @@ bool Engine::applyScalarRate(detail::Plan& plan, double saved) {
     return true;
 }
 
-void Engine::setSyncRate(double scale) {
+void Engine::Impl::setSyncRate(double scale) {
     scale = std::isfinite(scale) ? std::clamp(scale, .25, 4.) : 1.;
     if (scale == control().syncScale_) return;
     control().syncScale_ = scale;
@@ -209,7 +209,7 @@ void Engine::setSyncRate(double scale) {
     if (!tryLiveEdit(*session, dir)) control().scalarPending_ = false;
 }
 
-Status Engine::prepareRatePlan(detail::Plan& p) {
+Status Engine::Impl::prepareRatePlan(detail::Plan& p) {
     const auto transport = transportSnapshot();
     p.handEpoch = transport.epoch + (control().rateSeekTarget_ ? 1 : 0);
     p.rateSeekSequence = control().rateSeekTarget_ ? transport.seekSeq + 1 : 0;

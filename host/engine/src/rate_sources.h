@@ -6,6 +6,7 @@
 
 #include <cstdint>
 
+#include "executors.h"
 #include "plan.h"
 
 namespace supple::engine::detail {

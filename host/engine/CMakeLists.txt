@@ -50,6 +50,7 @@ supple_add_library(engine
     src/cycle_refusals.cpp
     src/describe_session.cpp
     src/device_commands.cpp
+    src/engine.cpp
     src/envelope_capture.cpp
     src/envelope_commands.cpp
     src/export_commands.cpp

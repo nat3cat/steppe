@@ -7,6 +7,7 @@
 #include <initializer_list>
 #include <span>
 
+#include "executors.h"
 #include "mix_slots.h"
 #include "plan.h"
 
