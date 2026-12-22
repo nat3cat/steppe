@@ -1168,8 +1168,7 @@ Result<Session> EditTxn::commit(Source source) {
     if (source == Source::Command) SUPPLE_TRY(validateStripRules(draft_));
     SUPPLE_TRY(updateViews());
     SUPPLE_TRY(checkStructure(draft_, editValidated_, source));
-    SUPPLE_TRY(validateFrozenState(draft_));
-    SUPPLE_TRY(validateFrozenTransition(base_, draft_));
+    SUPPLE_TRY(validateFrozenEdit(base_, draft_));
     return draft_;
 }
 
@@ -1177,37 +1176,51 @@ Result<Session> EditTxn::commit(Source source) {
 
 namespace {
 
-template <class T>
-void diffMap(const IdMap<T>& a, const IdMap<T>& b, std::vector<ObjectDiff>& out) {
+// Calls `changed(op, id, before, after)` for each entry the two maps do not
+// share, in ID order; the missing side of an add or a remove is null.
+template <class T, class F>
+void walkChanges(const IdMap<T>& a, const IdMap<T>& b, F&& changed) {
     if (a.sameStorage(b)) return;
     auto ia = a.begin(), ib = b.begin();
     while (ia != a.end() || ib != b.end()) {
         if (ib == b.end() || (ia != a.end() && ia->id < ib->id)) {
-            out.push_back({Change::Op::Remove, ia->id, {}});
+            changed(Change::Op::Remove, ia->id, ia->value.get(), nullptr);
             ++ia;
         } else if (ia == a.end() || ib->id < ia->id) {
-            out.push_back({Change::Op::Add, ib->id, {}});
+            changed(Change::Op::Add, ib->id, nullptr, ib->value.get());
             ++ib;
         } else {
-            if (ia->value != ib->value) {
-                const json::Value ja = toJson(*ia->value), jb = toJson(*ib->value);
-                if (!(ja == jb)) {
-                    std::vector<std::string> fields;
-                    std::set<std::string> keys;
-                    for (const auto& m : ja.asObject()) keys.insert(m.key);
-                    for (const auto& m : jb.asObject()) keys.insert(m.key);
-                    for (const auto& k : keys) {
-                        const json::Value* x = ja.find(k);
-                        const json::Value* y = jb.find(k);
-                        if (!x || !y || !(*x == *y)) fields.push_back(k);
-                    }
-                    out.push_back({Change::Op::Update, ia->id, std::move(fields)});
-                }
-            }
+            if (ia->value != ib->value)
+                changed(Change::Op::Update, ia->id, ia->value.get(), ib->value.get());
             ++ia;
             ++ib;
         }
     }
+}
+
+// The members of two JSON objects that differ, in name order.
+std::vector<std::string> differingFields(const json::Value& a, const json::Value& b) {
+    std::set<std::string> keys;
+    for (const auto* v : {&a, &b})
+        for (const auto& m : v->asObject()) keys.insert(m.key);
+    std::vector<std::string> fields;
+    for (const auto& k : keys) {
+        const json::Value *x = a.find(k), *y = b.find(k);
+        if (!x || !y || *x != *y) fields.push_back(k);
+    }
+    return fields;
+}
+
+template <class T>
+void diffMap(const IdMap<T>& a, const IdMap<T>& b, std::vector<ObjectDiff>& out) {
+    walkChanges(a, b, [&](Change::Op op, Id id, const T* before, const T* after) {
+        std::vector<std::string> fields;
+        if (op == Change::Op::Update) {
+            fields = differingFields(toJson(*before), toJson(*after));
+            if (fields.empty()) return;
+        }
+        out.push_back({op, id, std::move(fields)});
+    });
 }
 
 // Where a kind's objects sit in a diff (the spec's "kind order as in section 1"). Every
@@ -1266,6 +1279,16 @@ int diffRank(Kind k) {
 }
 
 }  // namespace
+
+std::vector<Id> changedObjects(const Session& a, const Session& b) {
+    std::vector<Id> out;
+    if (a.project != b.project) out.push_back(kProject);
+    forEachCollection(a, [&]<class T>(const IdMap<T>& before) {
+        walkChanges(before, Traits<T>::map(b),
+                    [&](Change::Op, Id id, const T*, const T*) { out.push_back(id); });
+    });
+    return out;
+}
 
 std::vector<ObjectDiff> diff(const Session& a, const Session& b) {
     std::vector<ObjectDiff> out;

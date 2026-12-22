@@ -3,6 +3,7 @@
 #include "supple/model/freeze.h"
 #include <algorithm>
 #include <set>
+#include <span>
 #include <vector>
 #include "supple/base/sha256.h"
 #include "supple/model/schemas.h"
@@ -10,53 +11,115 @@
 
 namespace supple::model {
 namespace {
-std::set<Id> dependencies(const Session& s, Id track) {
-    std::set<Id> ids{track};
-    const auto* t = s.tracks.find(track);
-    if (!t) return ids;
-    ids.insert(t->chain.begin(), t->chain.end());
-    ids.insert(t->inputChain.begin(), t->inputChain.end());
+using Holding = std::pair<Id, Id>;  // object, the track that needs it
+
+void sortUnique(std::vector<Holding>& v) {
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+}
+auto held(const std::vector<Holding>& v, Id object) {
+    return std::equal_range(v.begin(), v.end(), Holding{object, {}},
+                            [](const Holding& a, const Holding& b) { return a.first < b.first; });
+}
+// Appends to `out`, for every object of `map` whose `target` is held, that it
+// is held by the same tracks.
+template <class T, class Target>
+void follow(const IdMap<T>& map, const std::vector<Holding>& holders, Target&& target,
+            std::vector<Holding>& out) {
+    for (const auto& e : map) {
+        const auto [first, last] = held(holders, target(*e.value));
+        for (auto it = first; it != last; ++it) out.push_back({e.id, it->second});
+    }
+}
+
+std::vector<Id> frozenTracks(const Session& s) {
+    std::vector<Id> out;
+    for (const auto& e : s.tracks)
+        if (e.value->freeze) out.push_back(e.id);
+    return out;
+}
+
+// What each track's print is made from: its chains, items, takes, sources and
+// take FX, and the envelopes, automation items and modulations on them. The
+// track's own envelopes and modulations act after the print. `tracks` is sorted.
+std::vector<Holding> printObjects(const Session& s, std::span<const Id> tracks) {
+    std::vector<Holding> out;
+    for (Id track : tracks) {
+        out.push_back({track, track});
+        const auto* t = s.tracks.find(track);
+        if (!t) continue;
+        for (const auto* chain : {&t->chain, &t->inputChain})
+            for (Id fx : *chain) out.push_back({fx, track});
+    }
     for (const auto& item : s.items) {
-        if (item.value->track != track) continue;
-        ids.insert(item.id);
+        const Id track = item.value->track;
+        if (!std::binary_search(tracks.begin(), tracks.end(), track)) continue;
+        out.push_back({item.id, track});
         for (Id takeId : item.value->takes) {
-            ids.insert(takeId);
-            if (const auto* take = s.takes.find(takeId)) {
-                if (take->source) ids.insert(*take->source);
-                ids.insert(take->chain.begin(), take->chain.end());
-            }
+            out.push_back({takeId, track});
+            const auto* take = s.takes.find(takeId);
+            if (!take) continue;
+            if (take->source) out.push_back({*take->source, track});
+            for (Id fx : take->chain) out.push_back({fx, track});
         }
     }
-    for (const auto& env : s.envelopes)
-        if ((ids.count(env.value->target.object) && env.value->target.object != track) ||
-            (env.value->target.object == kMaster && env.value->target.param == "playrate"))
-            ids.insert(env.id);
-    for (const auto& item : s.autoItems)
-        if (ids.count(item.value->envelope)) ids.insert(item.id);
-    // Modulation of its plug-ins (ADR-0096); its fader acts after the print.
-    for (const auto& m : s.modulations)
-        if (ids.count(m.value->target.object) && m.value->target.object != track) ids.insert(m.id);
-    return ids;
-}
-// What a channel's racks sound like (ADR-0075): their modules, cables,
-// plugin modules' plug-ins, and the envelopes and automation items on them.
-std::set<Id> rackDependencies(const Session& s, Id track) {
-    std::set<Id> racks, ids;
-    for (const auto& r : s.racks)
-        if (r.value->track == track) racks.insert(r.id);
-    if (racks.empty()) return ids;
-    for (const auto& m : s.modules)
-        if (racks.count(m.value->rack)) {
-            ids.insert(m.id);
-            if (m.value->fx) ids.insert(*m.value->fx);
+    sortUnique(out);
+    std::vector<Holding> envelopes, rest;
+    for (const auto& env : s.envelopes) {
+        const auto& target = env.value->target;
+        if (target.object == kMaster && target.param == "playrate")
+            for (Id track : tracks) envelopes.push_back({env.id, track});
+        else if (target.object.kind != Kind::Track) {
+            const auto [first, last] = held(out, target.object);
+            for (auto it = first; it != last; ++it) envelopes.push_back({env.id, it->second});
         }
+    }
+    sortUnique(envelopes);
+    follow(s.autoItems, envelopes, [](const auto& item) { return item.envelope; }, rest);
+    for (const auto& m : s.modulations) {
+        const Id target = m.value->target.object;
+        if (target.kind == Kind::Track) continue;
+        const auto [first, last] = held(out, target);
+        for (auto it = first; it != last; ++it) rest.push_back({m.id, it->second});
+    }
+    out.insert(out.end(), envelopes.begin(), envelopes.end());
+    out.insert(out.end(), rest.begin(), rest.end());
+    sortUnique(out);
+    return out;
+}
+
+// What the racks homed on each track sound like (ADR-0075): their modules,
+// cables, plugin modules' plug-ins, and the envelopes and automation items on
+// them.
+std::vector<Holding> rackObjects(const Session& s, std::span<const Id> tracks) {
+    std::vector<Holding> racks, out;
+    for (const auto& r : s.racks)
+        if (std::binary_search(tracks.begin(), tracks.end(), r.value->track))
+            racks.push_back({r.id, r.value->track});
+    if (racks.empty()) return out;
+    for (const auto& m : s.modules) {
+        const auto [first, last] = held(racks, m.value->rack);
+        if (first == last) continue;
+        out.push_back({m.id, first->second});
+        if (m.value->fx) out.push_back({*m.value->fx, first->second});
+    }
+    sortUnique(out);
+    std::vector<Holding> cables, envelopes, items;
     for (const auto& c : s.cables)
-        if (const auto rack = rackOfEnd(s, c.value->from); rack && racks.count(*rack))
-            ids.insert(c.id);
-    for (const auto& env : s.envelopes)
-        if (ids.count(env.value->target.object)) ids.insert(env.id);
-    for (const auto& item : s.autoItems)
-        if (ids.count(item.value->envelope)) ids.insert(item.id);
+        if (const auto rack = rackOfEnd(s, c.value->from))
+            if (const auto [first, last] = held(racks, *rack); first != last)
+                cables.push_back({c.id, first->second});
+    follow(s.envelopes, out, [](const auto& env) { return env.target.object; }, envelopes);
+    follow(s.autoItems, envelopes, [](const auto& item) { return item.envelope; }, items);
+    for (const auto* more : {&cables, &envelopes, &items})
+        out.insert(out.end(), more->begin(), more->end());
+    sortUnique(out);
+    return out;
+}
+
+std::set<Id> objectsOf(const std::vector<Holding>& holdings) {
+    std::set<Id> ids;
+    for (const auto& [object, track] : holdings) ids.insert(object);
     return ids;
 }
 template <class T>
@@ -85,10 +148,10 @@ json::Value timing(const Session& s) {
 
 namespace {
 std::string dependencyHash(const Session& s, Id track, const std::set<Id>& leaveOut) {
-    auto ids = dependencies(s, track);
+    auto ids = objectsOf(printObjects(s, {&track, 1}));
     for (Id id : leaveOut) ids.erase(id);
     // The racks homed here are locked too, though not owned (ADR-0075).
-    const auto rack = rackDependencies(s, track);
+    const auto rack = objectsOf(rackObjects(s, {&track, 1}));
     ids.insert(rack.begin(), rack.end());
     std::map<Id, Id> remap;
     Counters counters;
@@ -163,21 +226,40 @@ std::string freezeDependencyHash(const Session& s, Id track) {
 
 std::vector<Id> freezeFxIds(const Session& s, Id track) {
     std::vector<Id> out;
-    for (Id id : dependencies(s, track))
+    for (Id id : objectsOf(printObjects(s, {&track, 1})))
         if (id.kind == Kind::Fx) out.push_back(id);
     return out;
 }
 
+FrozenObjects::FrozenObjects(const Session& s)
+    : tracks_(frozenTracks(s)),
+      owned_(tracks_.empty() ? std::vector<Holding>{} : printObjects(s, tracks_)),
+      racks_(tracks_.empty() ? std::vector<Holding>{} : rackObjects(s, tracks_)) {}
+
+namespace {
+std::optional<Id> firstHolder(const std::vector<Holding>& holdings, Id object) {
+    const auto [first, last] = held(holdings, object);
+    return first == last ? std::nullopt : std::optional(first->second);
+}
+}  // namespace
+
+std::optional<Id> FrozenObjects::owner(Id object) const { return firstHolder(owned_, object); }
+std::optional<Id> FrozenObjects::rackHome(Id object) const { return firstHolder(racks_, object); }
+
+bool FrozenObjects::prints(Id track, Id object) const {
+    return std::binary_search(owned_.begin(), owned_.end(), Holding{object, track});
+}
+bool FrozenObjects::locks(Id track, Id object) const {
+    return prints(track, object) ||
+           std::binary_search(racks_.begin(), racks_.end(), Holding{object, track});
+}
+
 std::optional<Id> frozenOwner(const Session& s, Id object) {
-    for (const auto& e : s.tracks)
-        if (e.value->freeze && dependencies(s, e.id).count(object)) return e.id;
-    return std::nullopt;
+    return FrozenObjects(s).owner(object);
 }
 
 std::optional<Id> frozenRackHome(const Session& s, Id object) {
-    for (const auto& e : s.tracks)
-        if (e.value->freeze && rackDependencies(s, e.id).count(object)) return e.id;
-    return std::nullopt;
+    return FrozenObjects(s).rackHome(object);
 }
 
 Error frozenError(const Session& s, Id track, std::string path) {
@@ -185,10 +267,12 @@ Error frozenError(const Session& s, Id track, std::string path) {
                  std::move(path), "unfreeze with track.unfreeze {track: \"" + track.str() + "\"}");
 }
 
-Status validateFreezeInput(const Session& s, Id track) {
+namespace {
+// `plays(fx)`: whether the track's print goes through that plug-in.
+template <class Plays>
+Status checkFreezeInput(const Session& s, Id track, Plays&& plays) {
     const auto* t = s.tracks.find(track);
     if (!t) return Error("track.unknown", "track does not exist", "/track", "use track.list");
-    const auto ids = dependencies(s, track);
     auto unsupported = [&](std::string message) -> Status {
         return Error("freeze.unsupported", std::move(message), "/track",
                      "use an unarmed channel with no external inputs and unity master playrate");
@@ -200,7 +284,7 @@ Status validateFreezeInput(const Session& s, Id track) {
         return unsupported("freeze requires unity master playrate with no active rate envelope");
     for (const auto& e : s.routes) {
         const auto& r = *e.value;
-        if (r.to.track != track && !(r.to.fx && ids.count(*r.to.fx))) continue;
+        if (r.to.track != track && !(r.to.fx && plays(*r.to.fx))) continue;
         // An unarmed hardware record route is configuration, not a signal source.
         if ((t->record.input == e.id || t->record.midiInput == e.id) && !r.from.track) continue;
         return unsupported("external audio, MIDI or key input " + e.id.str() + " feeds this track");
@@ -208,10 +292,10 @@ Status validateFreezeInput(const Session& s, Id track) {
     return {};
 }
 
-Status validateFrozenState(const Session& s) {
+Status checkFrozenState(const Session& s, const FrozenObjects& frozen) {
     for (const auto& e : s.tracks) {
         if (!e.value->freeze) continue;
-        SUPPLE_TRY(validateFreezeInput(s, e.id));
+        SUPPLE_TRY(checkFreezeInput(s, e.id, [&](Id fx) { return frozen.prints(e.id, fx); }));
         const auto& f = *e.value->freeze;
         const auto* media = s.media.find(f.source);
         if (!media || f.contentFrames <= 0 || f.tailFrames < 0 || f.latencyFrames < 0 ||
@@ -227,7 +311,39 @@ Status validateFrozenState(const Session& s) {
     return {};
 }
 
-Status validateFrozenTransition(const Session& before, const Session& after) {
+// The tracks frozen before and after the edit whose print or racks a changed
+// object belongs to, on either side.
+std::vector<Id> touchedTracks(const Session& before, const Session& after, const FrozenObjects& was,
+                              const FrozenObjects& is, std::span<const Id> changed,
+                              const std::vector<Id>& frozen) {
+    const bool reseeded = before.project->seed != after.project->seed;
+    std::vector<Id> out;
+    for (Id track : frozen)
+        if (reseeded || std::any_of(changed.begin(), changed.end(), [&](Id id) {
+                if (was.locks(track, id) || is.locks(track, id)) return true;
+                if (id.kind != Kind::Rack) return false;
+                // Moving a rack changes what its old and new homes hold.
+                const auto homed = [&](const Session& s) {
+                    const Rack* rack = s.racks.find(id);
+                    return rack && rack->track == track;
+                };
+                return homed(before) || homed(after);
+            }))
+            out.push_back(track);
+    return out;
+}
+}  // namespace
+
+Status validateFreezeInput(const Session& s, Id track) {
+    const auto ids = objectsOf(printObjects(s, {&track, 1}));
+    return checkFreezeInput(s, track, [&](Id fx) { return ids.contains(fx); });
+}
+
+Status validateFrozenState(const Session& s) { return checkFrozenState(s, FrozenObjects(s)); }
+
+Status validateFrozenEdit(const Session& before, const Session& after) {
+    const FrozenObjects is(after);
+    SUPPLE_TRY(checkFrozenState(after, is));
     std::vector<Id> frozen;
     for (const auto& e : before.tracks) {
         if (!e.value->freeze) continue;
@@ -235,7 +351,11 @@ Status validateFrozenTransition(const Session& before, const Session& after) {
         if (next && next->freeze) frozen.push_back(e.id);
     }
     if (frozen.empty()) return {};
-    if (timing(before) != timing(after)) {
+    const auto changed = changedObjects(before, after);
+    const bool timed = std::any_of(changed.begin(), changed.end(), [](Id id) {
+        return id.kind == Kind::Project || id.kind == Kind::TempoPoint || id.kind == Kind::Meter;
+    });
+    if (timed && timing(before) != timing(after)) {
         std::string labels;
         for (Id id : frozen) {
             if (!labels.empty()) labels += ", ";
@@ -250,11 +370,10 @@ Status validateFrozenTransition(const Session& before, const Session& after) {
     for (const auto& m : before.modulations)
         if (!after.modulations.find(m.id) && !after.modules.find(m.value->source.module))
             sourceGone.insert(m.id);
-    for (Id id : frozen) {
-        if (dependencyHash(before, id, sourceGone) != freezeDependencyHash(after, id) ||
-            !validateFreezeInput(after, id))
+    const FrozenObjects was(before);
+    for (Id id : touchedTracks(before, after, was, is, changed, frozen))
+        if (dependencyHash(before, id, sourceGone) != freezeDependencyHash(after, id))
             return frozenError(before, id, "/tracks/" + id.str());
-    }
     return {};
 }
 }  // namespace supple::model

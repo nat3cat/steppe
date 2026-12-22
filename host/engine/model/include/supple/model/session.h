@@ -525,5 +525,8 @@ struct ObjectDiff {
     std::vector<std::string> fields;
 };
 std::vector<ObjectDiff> diff(const Session& a, const Session& b);
+// The objects the two sessions do not share, by identity: a superset of
+// diff()'s, without comparing any contents.
+std::vector<Id> changedObjects(const Session& a, const Session& b);
 
 }  // namespace supple::model

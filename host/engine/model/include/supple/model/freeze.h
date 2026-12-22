@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "supple/model/session.h"
 
 namespace supple::model {
@@ -14,10 +19,29 @@ std::optional<Id> frozenOwner(const Session&, Id object);
 // The freeze locks them (their edits fail with track.frozen) but does not
 // own them: the rack keeps running for its rack sends.
 std::optional<Id> frozenRackHome(const Session&, Id object);
+// Every frozen track's objects, found in one pass, for code that asks about
+// many. It answers as frozenOwner and frozenRackHome do: an object several
+// frozen tracks share (a pooled source) belongs to the first of them.
+class FrozenObjects {
+  public:
+    explicit FrozenObjects(const Session&);
+    bool empty() const { return tracks_.empty(); }
+    std::optional<Id> owner(Id object) const;
+    std::optional<Id> rackHome(Id object) const;
+    bool prints(Id track, Id object) const;
+    // Whether freezing `track` locks `object`: it is in the track's print or racks.
+    bool locks(Id track, Id object) const;
+
+  private:
+    std::vector<Id> tracks_;
+    std::vector<std::pair<Id, Id>> owned_, racks_;  // sorted {object, track}
+};
 Error frozenError(const Session&, Id track, std::string path = {});
 Status validateFreezeInput(const Session&, Id track);
 Status validateFrozenState(const Session&);
-// Checks locks across the edit. Call validateFrozenState separately so a
-// malformed saved project can report the bad input before a lock violation.
-Status validateFrozenTransition(const Session& before, const Session& after);
+// The frozen state of `after`, then the locks across the edit: only a track
+// that a changed object belongs to is compared, so an edit elsewhere costs no
+// hashing. A malformed saved project reports the bad state before a lock
+// violation.
+Status validateFrozenEdit(const Session& before, const Session& after);
 }  // namespace supple::model

@@ -994,7 +994,7 @@ wraps each handler after selector resolution.
    `before.modulations` is non-empty (`modulation.cycle` pinned to the
    offending argument path and hint), cascade-removes orphaned or unfit
    modulations (`modulation.removed` warnings), and runs
-   `validateFrozenTransition(before, after)` before `validateFrozenState(after)`
+   `validateFrozenEdit(before, after)`
    so interactive edits surface lock violations first. On the final step it
    calls `EditTxn::validateEdit(playbackRate, *finalArgs)`.
 4. **Scoped commit (`EditTxn::validateEdit` and `EditTxn::commit`).**
@@ -1013,9 +1013,11 @@ wraps each handler after selector resolution.
    `validateStripRules` first so strip errors keep `track.strip_type` and
    `route.strip_type`. Commit refreshes views, checks `validateAudioWarp` and
    structural invariants, skips repeating numeric and group checks when
-   `editValidated_` is set, and runs `validateFrozenState(draft_)` before
-   `validateFrozenTransition(base_, draft_)` so malformed saved projects report
-   invalid freeze state ahead of lock violations.
+   `editValidated_` is set, and runs `validateFrozenEdit(base_, draft_)`, which
+   checks the draft's freeze state before locks, so malformed saved projects
+   report invalid freeze state ahead of lock violations. It hashes again only
+   the frozen tracks the edit reaches (`changedObjects(base_, draft_)`), so an
+   edit elsewhere costs nothing per frozen track.
 
 ## 4. Diff and describe
 

@@ -368,7 +368,7 @@ TEST_CASE("whatever a patch changes that a plan holds makes the edit a compile (
     // Each case trips one guard of loadPatches alone. The gain's test control
     // makes the next patch do something besides its values. Two guards have
     // no case: a frozen owner (a commit never changes what a frozen track
-    // depends on, validateFrozenTransition) and changed ports (an instance's
+    // depends on, validateFrozenEdit) and changed ports (an instance's
     // ports change only with a restart or an activation, guarded here).
     enum class Trip { Latency = 1, Clear, Activation, RestartError, ProjectFolder };
     const Patched p = patchedSession(false);

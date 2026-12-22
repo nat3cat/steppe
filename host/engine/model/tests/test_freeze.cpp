@@ -101,3 +101,110 @@ TEST_CASE("freeze model: outgoing MIDI sends leave the audio dependency hash unc
     input.create(route);
     CHECK_FALSE(input.commit());
 }
+
+TEST_CASE("freeze model: a frozen track locks what an edit adds to it, takes from it or shares") {
+    // Two frozen channels, a free one, and a plug-in with a lane on the first.
+    auto s = frozenSession();
+    const Id first{Kind::Track, 1};
+    EditTxn build(s, 3);
+    build.modify<Track>(first, [](auto& t) { t.freeze.reset(); });
+    Track plain;
+    plain.parent = kMaster;
+    const Id second = build.create(plain), free = build.create(plain);
+    build.modify<Track>(kMaster, [&](auto& master) {
+        master.children.insert(master.children.end(), {second, free});
+    });
+    FxInstance plugin;
+    plugin.plugin.id = "example.fx";
+    const Id fx = build.create(plugin);
+    build.modify<Track>(first, [&](auto& t) { t.chain = {fx}; });
+    Envelope lane;
+    lane.target = {fx, "gain"};
+    lane.points = {{0, 1}};
+    const Id env = build.create(lane);
+    const Id pooled = build.create(
+        MediaSource{"loop.wav", "sha256:" + std::string(64, '2'), "wav", 48000, 2, 48000});
+    std::vector<Id> items;
+    for (Id track : {first, second, free}) {
+        const Id take = build.create(Take{.source = pooled});
+        Item item;
+        item.track = track;
+        item.length = 1;
+        item.takes = {take};
+        item.activeTake = take;
+        items.push_back(build.create(item));
+    }
+    s = requireValue(build.commit());
+    EditTxn freeze(s, 4);
+    for (Id track : {first, second})
+        freeze.modify<Track>(track, [&](auto& t) {
+            t.freeze =
+                TrackFreeze{{Kind::Media, 1}, 48000, 48000, 0, freezeDependencyHash(s, track)};
+        });
+    s = requireValue(freeze.commit());
+
+    const FrozenObjects frozen(s);
+    for (const auto& [object, owner] : std::vector<std::pair<Id, std::optional<Id>>>{
+             {fx, first},
+             {env, first},
+             {items[0], first},
+             {items[1], second},
+             {pooled, first},  // shared: the first frozen track's
+             {items[2], std::nullopt},
+             {free, std::nullopt}}) {
+        INFO(object.str());
+        CHECK(frozen.owner(object) == owner);
+        CHECK(frozenOwner(s, object) == owner);
+    }
+    CHECK(frozen.locks(second, pooled));
+
+    const auto refused = [&](const std::function<void(EditTxn&)>& change, Id track) {
+        EditTxn edit(s, 5);
+        change(edit);
+        const auto error = requireError(edit.commit());
+        CHECK(error.code == "track.frozen");
+        CHECK(error.path == "/tracks/" + track.str());
+    };
+    refused([&](auto& t) { t.template modify<Item>(items[1], [](auto& i) { i.position = 4; }); },
+            second);
+    refused([&](auto& t) { t.template modify<Item>(items[1], [&](auto& i) { i.track = free; }); },
+            second);
+    refused([&](auto& t) { t.template modify<Item>(items[2], [&](auto& i) { i.track = second; }); },
+            second);
+    refused(
+        [&](auto& t) { t.template modify<Envelope>(env, [](auto& e) { e.points[0].value = 0; }); },
+        first);
+    refused(
+        [&](auto& t) {
+            auto project = t.project();
+            project.seed = 7;
+            t.setProject(project);
+        },
+        first);
+    EditTxn elsewhere(s, 5);
+    elsewhere.modify<Item>(items[2], [](auto& i) { i.position = 4; });
+    elsewhere.modify<Track>(free, [](auto& t) { t.volumeDb = -6; });
+    CHECK(elsewhere.commit());
+}
+
+TEST_CASE("freeze model: moving a rack to or from a frozen channel is locked") {
+    auto s = frozenSession();
+    const Id frozen{Kind::Track, 1};
+    EditTxn build(s, 3);
+    Track plain;
+    plain.parent = kMaster;
+    const Id free = build.create(plain);
+    build.modify<Track>(kMaster, [&](auto& master) { master.children.push_back(free); });
+    const Id rack = build.create(Rack{.track = free});
+    RackModule module;
+    module.rack = rack;
+    module.type = "example.module";
+    build.create(module);
+    s = requireValue(build.commit());
+    EditTxn move(s, 4);
+    move.modify<Rack>(rack, [&](auto& r) { r.track = frozen; });
+    CHECK(requireError(move.commit()).code == "track.frozen");
+    EditTxn rename(s, 4);
+    rename.modify<Rack>(rack, [&](auto& r) { r.name = "Free"; });
+    CHECK(rename.commit());
+}

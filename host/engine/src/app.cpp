@@ -255,8 +255,9 @@ void EngineApp::headChanged() {
         observedFx_ = head().fx;
         if (replaced && !engine_) pool_->prune(head());
     }
-    for (const auto& e : head().fx)
-        if (model::frozenOwner(head(), e.id)) scratch_.erase(e.value->plugin.id);
+    if (const model::FrozenObjects frozen(head()); !frozen.empty())
+        for (const auto& e : head().fx)
+            if (frozen.owner(e.id)) scratch_.erase(e.value->plugin.id);
     playrateEnvelope_ = model::activePlayrateEnvelope(head());
     playratePoints_.clear();
     if (playrateEnvelope_) {

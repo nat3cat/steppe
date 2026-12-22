@@ -648,10 +648,10 @@ void InstancePool::pruneInactiveTakes(const Session& session) {
 
 void InstancePool::prune(const Session& session, std::uint64_t liveGeneration) {
     pruneInactiveTakes(session);
+    const model::FrozenObjects frozen(session);
     for (auto it = instances_.begin(); it != instances_.end();)
-        it = session.fx.contains(it->first) && !model::frozenOwner(session, it->first)
-                 ? std::next(it)
-                 : instances_.erase(it);
+        it = session.fx.contains(it->first) && !frozen.owner(it->first) ? std::next(it)
+                                                                        : instances_.erase(it);
     std::erase_if(retired_, [&](const auto& r) { return r.first <= liveGeneration; });
     racks_->prune(session, liveGeneration);
 }

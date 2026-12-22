@@ -319,7 +319,7 @@ void declareEditErrors(std::string_view name, std::vector<cmd::ErrorSpec>& error
 Status checkFrozen(std::string_view name, const model::Session& before, const Fields& arguments) {
     // Scenes and clips are outside a frozen track's print (ADR-0097):
     // they stay editable, and copying a frozen item into a clip
-    // leaves it as it is (validateFrozenTransition still checks).
+    // leaves it as it is (validateFrozenEdit still checks).
     // launch.* answer for a frozen track themselves (launch.stop and
     // launch.arrangement change nothing, launch.clip refuses).
     if (name != "track.unfreeze" && name != "track.freeze.commit" && name != "track.remove" &&
@@ -477,8 +477,7 @@ Status finishEdit(std::string_view name, bool edit, const model::Session& before
         if (!stranded.empty()) after = app.view();
     }
     if (!edit) return {};
-    SUPPLE_TRY(model::validateFrozenTransition(before, after));
-    SUPPLE_TRY(model::validateFrozenState(after));
+    SUPPLE_TRY(model::validateFrozenEdit(before, after));
     if (!finalArgs) return {};
     const auto* engine = app.engine();
     return app.txn().validateEdit(engine ? engine->config().sampleRate : 0, *finalArgs);
