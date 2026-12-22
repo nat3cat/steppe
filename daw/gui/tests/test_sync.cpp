@@ -4,9 +4,8 @@
 // the tempo button's sync menu and state, and the sync settings dialog.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
-#include "gui_fixture.h"
+#include "dialog_fixture.h"
 #include "product_fixture.h"
-#include "test_support.h"
 
 #include <filesystem>
 #include <memory>
@@ -30,45 +29,14 @@ using namespace supple;
 
 namespace {
 
-const cmd::Origin kTest{cmd::Origin::Type::Test, "sync-test", {}};
-
-struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
-    std::filesystem::path dir;
-    std::unique_ptr<ui::Root> root;
+struct Fixture : gui::test::DialogFixture {
     views::Selection selection;
     std::unique_ptr<gui::AppActions> actions;
-    bool ok = false;
 
-    Fixture() {
-        dir = gui::test::freshConfigDir("sync");
-        if (!openWindow("sync-test", 1200, 800)) return;
-        engine::AppOptions options;
-        options.workdir = dir;
-        startEngine(std::move(options), gui::test::Attach::No);
-        root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
+    Fixture() : DialogFixture("sync", 1200, 800) {
+        if (!ok) return;
         actions = std::make_unique<gui::AppActions>(
             registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
-        auto frame = std::make_unique<ui::Node>("window");
-        frame->layout.dir = ui::Layout::Dir::Column;
-        frame->emplace<ui::Node>("arrange").layout.height = ui::SizeRule::fraction();
-        root->setContent(std::move(frame));
-        root->frame(false);
-        ok = true;
-    }
-    ~Fixture() {
-        actions.reset();
-        root.reset();
-        dispatcher.reset();
-        app.reset();
-        std::filesystem::remove_all(dir);
-    }
-    json::Value exec(const std::string& command, const std::string& args) {
-        return requireValue(dispatcher->execute({command, json::parse(args).value(), kTest}));
-    }
-    ui::Node* node(const std::string& id) {
-        ui::Node* n = root->find(id);
-        REQUIRE_MESSAGE(n, id);
-        return n;
     }
     const sync::TimecodeMapping& timecode() { return app->head().project->timecode; }
 };

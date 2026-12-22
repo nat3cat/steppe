@@ -318,6 +318,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_app.cpp
     tests/test_app_help.cpp
     tests/test_application.cpp
+    tests/test_audio_device.cpp
     tests/test_crash_viewer.cpp
     tests/test_file_actions.cpp
     tests/test_fx_render.cpp
@@ -330,6 +331,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_music_editor.cpp
     tests/test_native_dialogs.cpp
     tests/test_plugin_windows.cpp
+    tests/test_preferences.cpp
     tests/test_racks.cpp
     tests/test_render_settings.cpp
     tests/test_ruler.cpp
