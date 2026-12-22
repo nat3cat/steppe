@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "application.h"
+#include "supple/json/get.h"
 
 namespace supple::gui {
 namespace {
@@ -59,10 +60,7 @@ json::Value Application::saveWindows() {
                                   {"rack", rackPanel.saveLayout()},
                                   {"music", musicPanel.saveLayout()}});
     v["routing"]["audio_splits"] = routing.saveAudioSplits();
-    v["routing"]["mode"] = routing.hardwareAudioMode()  ? "hardware_audio"
-                           : routing.hardwareMidiMode() ? "hardware_midi"
-                           : routing.midiMode()         ? "midi"
-                                                        : "audio";
+    v["routing"]["mode"] = routingModeName(routing.mode());
     return v;
 }
 
@@ -72,11 +70,7 @@ void Application::loadWindows(const json::Value& saved) {
     musicPanel.loadLayout(memberOf(saved, "music"));
     const json::Value matrix = memberOf(saved, "routing");
     routingPanel.loadLayout(matrix);
-    if (const json::Value mode = memberOf(matrix, "mode"); mode.isString()) {
-        routing.setMidiMode(mode.asString() == "midi");
-        if (mode.asString() == "hardware_midi") routing.setHardwareMidiMode();
-        if (mode.asString() == "hardware_audio") routing.setHardwareAudioMode();
-    }
+    if (const auto mode = routingModeOf(json::text(matrix, "mode"))) routing.setMode(*mode);
     routing.loadAudioSplits(memberOf(matrix, "audio_splits"));
 }
 

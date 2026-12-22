@@ -3,15 +3,13 @@
 #include "routing_matrix.h"
 
 #include <algorithm>
-#include <cctype>
-#include <cmath>
+#include <array>
 #include <cstdio>
+#include <iterator>
 
 #include "routing_grid.h"
 #include "strip_learn.h"
-#include "supple/ui/dialog.h"
 #include "supple/ui/popup.h"
-#include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
 #include "supple/views/modulation_words.h"
 
@@ -32,200 +30,67 @@ class ControlRow : public ui::Node {
     }
 };
 
-std::string fmt(double v, int decimals) {
+// Where in the source's strip a send taps, and what the button says.
+struct Tap {
+    const char* id;
+    const char* value;
+    const char* audio;
+    const char* midi;
+};
+constexpr std::array kTaps = {Tap{"routing.tap.post", "post_fader", "Post", "Post-fader"},
+                              Tap{"routing.tap.pre", "pre_fader", "Pre", "Post-FX"},
+                              Tap{"routing.tap.prefx", "pre_fx", "Pre-FX", "Pre-FX"}};
+
+std::string levelText(double db) {
+    if (db <= ui::kFaderSilenceDb) return "-inf dB";
     char buf[32];
-    std::snprintf(buf, sizeof buf, "%.*f", decimals, v);
+    std::snprintf(buf, sizeof buf, "%.1f dB", db);
     return buf;
 }
 
-std::string levelText(double db) {
-    return db <= ui::kFaderSilenceDb ? std::string("-inf dB") : fmt(db, 1) + " dB";
+std::string counted(std::size_t n, const char* what) {
+    return std::to_string(n) + " " + what + (n == 1 ? "" : "s");
+}
+
+void append(std::string& list, const std::string& item) {
+    if (!item.empty()) list += (list.empty() ? "" : "; ") + item;
+}
+
+json::Value channelMap(const std::vector<int>& from, const std::vector<int>& to) {
+    auto list = [](const std::vector<int>& channels) {
+        json::Value out = json::Value::array();
+        for (int n : channels) out.push_back(static_cast<std::int64_t>(n));
+        return out;
+    };
+    return json::Value::object({{"from", list(from)}, {"to", list(to)}});
 }
 
 }  // namespace
 
-ui::Node* RoutingMatrix::grid() const { return grid_; }
-
-ui::Point RoutingMatrix::cellCentre(std::size_t row, std::size_t column) const {
-    return grid_ ? grid_->centre(row, column) : ui::Point{};
-}
+// --- the window ----------------------------------------------------------------------
 
 RoutingMatrix::RoutingMatrix(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& dispatcher,
                              engine::EngineApp& app)
     : panel_(panel), actions_(actions), dispatcher_(dispatcher), app_(app) {
     actions_.addUi("ui.routing", "View: routing matrix", [this] { open(); });
-    actions_.addUi("ui.routing.hardware", "View: hardware MIDI routing matrix", [this] {
-        setHardwareMidiMode();
-        open();
-    });
-    actions_.addUi("ui.routing.hardware_audio", "View: hardware audio routing matrix", [this] {
-        setHardwareAudioMode();
-        open();
-    });
-    actions_.addUi("ui.routing.midi", "View: MIDI routing matrix", [this] {
-        setMidiMode(true);
-        open();
-    });
+    const std::tuple<const char*, const char*, RoutingMode> views[] = {
+        {"ui.routing.hardware", "View: hardware MIDI routing matrix", RoutingMode::HardwareMidi},
+        {"ui.routing.hardware_audio", "View: hardware audio routing matrix",
+         RoutingMode::HardwareAudio},
+        {"ui.routing.midi", "View: MIDI routing matrix", RoutingMode::Midi}};
+    for (const auto& [id, title, mode] : views)
+        actions_.addUi(id, title, [this, mode] {
+            setMode(mode);
+            open();
+        });
 }
 
 RoutingMatrix::~RoutingMatrix() { close(); }
 
-Result<json::Value> RoutingMatrix::exec(const std::string& command, json::Value args,
-                                        const cmd::Origin* origin) {
-    auto r = dispatcher_.execute({command, std::move(args), origin ? *origin : kOrigin});
-    if (!r && status_) {
-        // A send that would loop a modulation, in the GUI's words (gui.md §2).
-        if (const auto words = views::modulationRefusalWords(app_.head(), command, r.error()))
-            status_->setText(*words);
-        else
-            status_->setText(command + ": " + r.error().message);
-    }
-    return r;
-}
+ui::Node* RoutingMatrix::grid() const { return grid_; }
 
-Status RoutingMatrix::reload() {
-    if (hardwareAudioMode_) return reloadHardwareAudio();
-    auto args = json::Value::object({{"mode", hardwareMidiMode_ ? "hardware_midi"
-                                              : midiMode_       ? "midi"
-                                                                : "audio"}});
-    auto m = dispatcher_.execute({"route.matrix", std::move(args), kOrigin});
-    if (!m) return std::move(m).error();
-    auto list = dispatcher_.execute({"route.list", json::Value::object(), kOrigin});
-    if (!list) return std::move(list).error();
-    MatrixModel next;
-    next.midi = midiMode_;
-    auto str = [](const json::Value& v, const char* k) {
-        const json::Value* x = v.find(k);
-        return x && x->isString() ? x->asString() : std::string();
-    };
-    for (const auto& s : m->find("sources")->asArray()) {
-        MatrixModel::Source src;
-        src.id = str(s, "id");
-        src.name = str(s, "name");
-        src.type = str(s, "type");
-        src.parent = str(s, "parent");
-        src.depth = static_cast<int>(s.find("depth")->asInt());
-        if (const auto* ps = s.find("parent_send")) src.parentSend = ps->asBool();
-        if (const auto* rule = s.find("rule")) src.rule = str(*rule, "message");
-        if (src.type == "rack_out") src.track = str(s, "track");
-        const int channels = s.find("channels") ? static_cast<int>(s.find("channels")->asInt()) : 2;
-        const json::Value* names = s.find("channel_names");
-        // A row per auxiliary pair under the strip's own (ADR-0021).
-        std::vector<MatrixModel::Source> pairs;
-        for (int c = 3; c <= channels; c += 2) {
-            MatrixModel::Source aux = src;
-            aux.pair = c;
-            aux.width = c + 1 <= channels ? 2 : 1;
-            aux.strip = src.name.empty() ? src.id : src.name;
-            aux.name = MatrixModel::pairText(c, aux.width);
-            if (const json::Value* n = names ? names->find(std::to_string(c)) : nullptr;
-                n && n->isString())
-                aux.name += "  " + n->asString();
-            aux.depth = src.depth + 1;
-            pairs.push_back(std::move(aux));
-        }
-        next.sources.push_back(std::move(src));
-        for (auto& aux : pairs) next.sources.push_back(std::move(aux));
-    }
-    for (const auto& d : m->find("destinations")->asArray()) {
-        MatrixModel::Destination dst;
-        dst.id = str(d, "id");
-        dst.name = str(d, "name");
-        dst.kind = str(d, "kind");
-        dst.type = str(d, "type");
-        dst.track = str(d, "track");
-        if (const auto* clock = d.find("clock"); clock && clock->isBool())
-            dst.clock = clock->asBool();
-        if (const auto* rule = d.find("rule")) dst.rule = str(*rule, "message");
-        next.destinations.push_back(std::move(dst));
-    }
-    for (const auto& c : m->find("cycles")->asArray()) {
-        next.cyclePairs.emplace_back(str(c, "from"), str(c, "to"));
-        next.cyclePaths.push_back(str(c, "names"));  // the path, by name
-    }
-    for (const auto& r : list->find("routes")->asArray()) {
-        // Only sends from a strip are the matrix's. A channel's hardware or
-        // MIDI input has no source strip, and a rack's Out (a channel's input)
-        // and Note Out are not strip sends.
-        std::string from = str(r, "from"), to = str(r, "to");
-        const auto input = str(r, "from_midi"), output = str(r, "to_midi");
-        if (hardwareMidiMode_ && r.find("from_midi") && r.find("from_midi")->isString())
-            from = "midi_in:" + input;
-        if (hardwareMidiMode_ && !output.empty()) to = "midi_out:" + output;
-        auto samePort = [](const std::string& x, const std::string& y) {
-            return x.size() == y.size() &&
-                   std::equal(x.begin(), x.end(), y.begin(), [](unsigned char a, unsigned char b) {
-                       return std::tolower(a) == std::tolower(b);
-                   });
-        };
-        if (hardwareMidiMode_) {
-            for (const auto& s : next.sources)
-                if (s.type == "midi_input" && samePort(s.name, input)) from = s.id;
-            for (const auto& d : next.destinations)
-                if (d.kind == "midi_output" && samePort(d.name, output)) to = d.id;
-        }
-        const auto* midi = r.find("midi");
-        // A rack's Out appears only as a rack send, to a buss or master
-        // (ADR-0075); as a channel's input it is not a send.
-        const bool rackSend = std::any_of(
-            next.destinations.begin(), next.destinations.end(),
-            [&](const auto& d) { return d.id == to && d.kind == "track" && d.type != "channel"; });
-        if (from.empty() || to.empty() || bool(midi && !midi->isNull()) != midiMode_ ||
-            (!midiMode_ && from.starts_with("mo_") && !rackSend))
-            continue;
-        MatrixModel::Send x;
-        x.id = str(r, "id");
-        x.allInputs = hardwareMidiMode_ && r.find("from_midi") && r.find("from_midi")->isString() &&
-                      (input.empty() || input == "*");
-        x.from = from;
-        x.to = str(r, "fx").empty() ? to : str(r, "fx");
-        x.tap = str(r, "tap");
-        if (midi && midi->isObject()) {
-            if (const auto* channel = midi->find("from_channel"))
-                x.midiFrom = static_cast<int>(channel->asDouble());
-            if (const auto* channel = midi->find("to_channel"))
-                x.midiTo = static_cast<int>(channel->asDouble());
-        }
-        if (const auto* v = r.find("volume_db"); v && v->isNumber()) x.volumeDb = v->asDouble();
-        if (const auto* v = r.find("pan"); v && v->isNumber()) x.pan = v->asDouble();
-        if (const auto* v = r.find("mute"); v && v->isBool()) x.mute = v->asBool();
-        if (const auto* v = r.find("mono"); v && v->isBool()) x.mono = v->asBool();
-        if (const auto* v = r.find("phase_invert"); v && v->isBool()) x.phaseInvert = v->asBool();
-        if (const auto* ch = r.find("channels"); ch && ch->isObject()) {
-            for (const char* side : {"from", "to"})
-                if (const auto* ids = ch->find(side); ids && ids->isArray())
-                    for (const auto& n : ids->asArray())
-                        if (n.isNumber())
-                            (side[0] == 'f' ? x.mapFrom : x.mapTo)
-                                .push_back(static_cast<int>(n.asDouble()));
-        }
-        if (hardwareMidiMode_) {
-            for (const auto& send : m->find("sends")->asArray())
-                if (str(send, "id") == x.id) {
-                    auto copy = x;
-                    copy.from = str(send, "from");
-                    copy.to = str(send, "to");
-                    next.sends.push_back(std::move(copy));
-                }
-        } else
-            next.sends.push_back(std::move(x));
-    }
-    return adoptModel(std::move(next));
-}
-
-Status RoutingMatrix::adoptModel(MatrixModel next) {
-    next.index();
-    model_ = std::move(next);
-    if (grid_) grid_->modelChanged();
-    projectGeneration_ = app_.projectGeneration();
-    version_ = app_.head().version;
-    midiPreferencesRevision_ = app_.midiPreferencesRevision();
-    // Cells whose strips went go from the selection.
-    std::erase_if(selection_, [&](const Cell& c) { return !locate(c); });
-    if (anchor_ && !locate(*anchor_)) anchor_.reset();
-    refresh();
-    if (status_) status_->setText(status());
-    return {};
+ui::Point RoutingMatrix::cellCentre(std::size_t row, std::size_t column) const {
+    return grid_ ? grid_->centre(row, column) : ui::Point{};
 }
 
 void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
@@ -242,47 +107,68 @@ void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
     panel->layout.width = ui::SizeRule::fraction();
     panel->layout.height = ui::SizeRule::fraction();
     panel->layout.gap = 6;
-    auto& header = panel->emplace<ui::PanelBar>("routing.header", 46);
+    addHeader(*panel);
+    addGrid(*panel);
+    addDetails(*panel);
+    status_ = &panel->emplace<ui::Label>("routing.status", "", ui::Font::Ui, "small", "ink-quiet");
+    status_->layout.height = ui::SizeRule::fixed(25);
+    status_->layout.width = ui::SizeRule::fraction();
+    status_->layout.padding = {12, 0, 12, 6};
+    panel_.open(
+        std::move(panel),
+        [this] {
+            grid_ = nullptr;
+            details_ = controls_ = nullptr;
+            status_ = sendTitle_ = volumeText_ = panText_ = nullptr;
+            volume_ = nullptr;
+            pan_ = nullptr;
+            splitAudio_ = add_ = remove_ = nullptr;
+            channels_ = midiFrom_ = midiTo_ = phase_ = mute_ = nullptr;
+            tabs_.clear();
+            taps_.clear();
+            clearSelection();
+        },
+        anchor);
+    if (auto loaded = reload(); !loaded) say(loaded.error().message);
+    root().focus(grid_);
+}
+
+void RoutingMatrix::addHeader(ui::Node& panel) {
+    auto& header = panel.emplace<ui::PanelBar>("routing.header", 46);
     header.layout.gap = 4;
     auto& title = header.emplace<ui::Heading>("routing.title", ui::Icon::Routing, "Routing");
     title.layout.width = ui::SizeRule::fraction();
     panel_.setTitle(title.text());
     // A click on the lit tab keeps it lit: the switch always shows one mode.
-    audioMode_ = &header.emplace<ui::Toggle>("routing.mode.audio", "Audio", "accent",
-                                             [this](bool) { setMidiMode(false); });
-    midiModeButton_ = &header.emplace<ui::Toggle>("routing.mode.midi", "MIDI", "accent",
-                                                  [this](bool) { setMidiMode(true); });
-    audioMode_->layout.width = midiModeButton_->layout.width = ui::SizeRule::fixed(86);
-    hardwareModeButton_ =
-        &header.emplace<ui::Toggle>("routing.mode.hardware", "Hardware MIDI", "accent",
-                                    [this](bool) { setHardwareMidiMode(); });
-    hardwareModeButton_->layout.width = ui::SizeRule::fixed(150);
-    hardwareAudioButton_ =
-        &header.emplace<ui::Toggle>("routing.mode.hardware_audio", "Hardware Audio", "accent",
-                                    [this](bool) { setHardwareAudioMode(); });
-    hardwareAudioButton_->layout.width = ui::SizeRule::fixed(150);
-    for (auto* button : {audioMode_, midiModeButton_, hardwareModeButton_, hardwareAudioButton_}) {
-        button->tab = true;
-        button->layout.height = ui::SizeRule::fixed(30);
-    }
-    audioMode_->icon = ui::Icon::Audio;
-    midiModeButton_->icon = ui::Icon::Midi;
-    hardwareModeButton_->icon = ui::Icon::Cable;
-    hardwareAudioButton_->icon = ui::Icon::Listen;
-    hardwareAudioButton_->setOn(hardwareAudioMode_);
-    hardwareModeButton_->setOn(hardwareMidiMode_);
-    audioMode_->setOn(!midiMode_ && !hardwareAudioMode_);
-    midiModeButton_->setOn(midiMode_ && !hardwareMidiMode_);
+    auto tab = [&](RoutingMode mode, const char* id, const char* label, ui::Icon icon,
+                   float width) {
+        auto& button =
+            header.emplace<ui::Toggle>(id, label, "accent", [this, mode](bool) { setMode(mode); });
+        button.tab = true;
+        button.icon = icon;
+        button.layout.width = ui::SizeRule::fixed(width);
+        button.layout.height = ui::SizeRule::fixed(30);
+        button.setOn(mode == mode_);
+        tabs_.emplace_back(mode, &button);
+    };
+    tab(RoutingMode::Audio, "routing.mode.audio", "Audio", ui::Icon::Audio, 86);
+    tab(RoutingMode::Midi, "routing.mode.midi", "MIDI", ui::Icon::Midi, 86);
+    tab(RoutingMode::HardwareMidi, "routing.mode.hardware", "Hardware MIDI", ui::Icon::Cable, 150);
+    tab(RoutingMode::HardwareAudio, "routing.mode.hardware_audio", "Hardware Audio",
+        ui::Icon::Listen, 150);
     header.emplace<ui::Button>("routing.close", "Close", [this] { close(); })
         .symbol(ui::Icon::Close);
+}
+
+void RoutingMatrix::addGrid(ui::Node& panel) {
     GridHooks hooks;
-    hooks.cell = [this](std::size_t row, std::size_t col, unsigned mods) {
-        (void)clickCell(row, col, mods);
-    };
     hooks.tint = [this](const ui::Theme& t, const std::string& id) -> std::optional<ui::Color> {
-        auto key = model::Id::parse(id);
+        const auto key = model::Id::parse(id);
         const auto* track = key ? app_.head().tracks.find(*key) : nullptr;
         return track ? t.trackColor(track->color) : std::nullopt;
+    };
+    hooks.cell = [this](std::size_t row, std::size_t col, unsigned mods) {
+        (void)clickCell(row, col, mods);
     };
     hooks.doubleCell = [this](std::size_t row, std::size_t col) {
         (void)doubleClickCell(row, col);
@@ -290,50 +176,39 @@ void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
     hooks.row = [this](std::size_t row, unsigned mods) { clickRow(row, mods); };
     hooks.column = [this](std::size_t col, unsigned mods) { clickColumn(col, mods); };
     hooks.rowContext = [this](std::size_t row, ui::Point p) {
-        const auto& s = model_.sources[row];
-        if (hardwareAudioMode_) {
+        if (model_.hardwareAudio())
             root().openMenu("routing.audio.signal", audioSignalMenu(true, row), {p.x, p.y, 1, 1});
-        } else if (s.type == "midi_input")
+        else if (const auto& s = model_.sources[row]; s.type == "midi_input")
             portContext(false, s.name, p);
     };
     hooks.columnContext = [this](std::size_t col, ui::Point p) {
-        const auto& d = model_.destinations[col];
-        if (hardwareAudioMode_) {
+        if (model_.hardwareAudio())
             root().openMenu("routing.audio.signal", audioSignalMenu(false, col), {p.x, p.y, 1, 1});
-        } else if (d.kind == "midi_output")
+        else if (const auto& d = model_.destinations[col]; d.kind == "midi_output")
             portContext(true, d.name, p);
     };
     hooks.all = [this] { selectAll(); };
     hooks.remove = [this] { (void)removeSelected(); };
     hooks.selected = [this](std::size_t row, std::size_t col) { return isSelected(row, col); };
-    hooks.hover = [this](std::optional<std::pair<std::size_t, std::size_t>> cell) {
-        if (!status_) return;
-        if (!cell) {
-            status_->setText(status());
-            return;
-        }
-        status_->setText(hoverText(cell->first, cell->second));
+    hooks.hover = [this](std::optional<MatrixModel::At> cell) {
+        status_->setText(cell ? hoverText(cell->row, cell->col) : status());
     };
-    auto& grid = panel->emplace<RoutingGrid>(model_, std::move(hooks));
-    grid_ = &grid;
-    details_ = &panel->emplace<ui::Node>("routing.details");
+    grid_ = &panel.emplace<RoutingGrid>(model_, std::move(hooks));
+}
+
+void RoutingMatrix::addDetails(ui::Node& panel) {
+    details_ = &panel.emplace<ui::Node>("routing.details");
     details_->layout.dir = ui::Layout::Dir::Column;
     details_->layout.height = ui::SizeRule::fixed(62);
     details_->layout.gap = 6;
     details_->layout.padding = ui::Insets::xy(12, 0);
     // First row: what is selected, and Add / Remove.
     auto& top = details_->emplace<ui::Node>("routing.details.top");
-    top.layout.dir = ui::Layout::Dir::Row;
-    top.layout.height = ui::SizeRule::fixed(28);
-    top.layout.gap = 6;
-    top.layout.align = ui::Layout::Align::Center;
     sendTitle_ = &top.emplace<ui::Label>("routing.send", "", ui::Font::UiBold, "small");
     sendTitle_->layout.width = ui::SizeRule::fraction();
     splitAudio_ = &top.emplace<ui::Button>("routing.audio.split", "Split all into L/R", [this] {
-        bool split = false;
-        for (const auto& s : model_.sources) split = split || (s.width == 2 && s.side == 0);
-        for (const auto& d : model_.destinations) split = split || (d.width == 2 && d.side == 0);
-        splitAllAudio(split);
+        splitAllAudio(std::ranges::any_of(model_.sources, &MatrixModel::Source::joined) ||
+                      std::ranges::any_of(model_.destinations, &MatrixModel::Destination::joined));
     });
     splitAudio_->layout.width = ui::SizeRule::fixed(140);
     add_ = &top.emplace<ui::Button>("routing.add", "Add", [this] { (void)addSelected(); });
@@ -345,236 +220,104 @@ void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
     // MIDI control for it on every selected send (ADR-0058).
     auto& row = details_->emplace<ControlRow>("routing.details.controls");
     row.onContext = [this](ui::Point p) { return learnAt(p); };
-    row.layout.dir = ui::Layout::Dir::Row;
-    row.layout.height = ui::SizeRule::fixed(28);
-    row.layout.gap = 6;
-    row.layout.align = ui::Layout::Align::Center;
-    for (auto [id, label, tap] : {std::tuple{"routing.tap.post", "Post", "post_fader"},
-                                  {"routing.tap.pre", "Pre", "pre_fader"},
-                                  {"routing.tap.prefx", "Pre-FX", "pre_fx"}}) {
-        const std::string value = tap;
-        taps_.push_back(&row.emplace<ui::Button>(id, label, [this, value] {
-            (void)setSends("Send tap", [&](const MatrixModel::Send&) -> std::optional<json::Value> {
+    controls_ = &row;
+    addControls(row);
+    for (ui::Node* line : {static_cast<ui::Node*>(&top), controls_}) {
+        line->layout.dir = ui::Layout::Dir::Row;
+        line->layout.height = ui::SizeRule::fixed(28);
+        line->layout.gap = 6;
+        line->layout.align = ui::Layout::Align::Center;
+    }
+}
+
+void RoutingMatrix::addControls(ui::Node& row) {
+    for (const Tap& tap : kTaps)
+        taps_.push_back(&row.emplace<ui::Button>(tap.id, tap.audio, [this, value = tap.value] {
+            (void)setSends("Send tap", [&](const MatrixModel::Send&) {
                 return json::Value::object({{"tap", value}});
             });
         }));
-    }
     // Level and pan: the strip's fader and pan control (a drag is one undo
     // step and records automation like the fader's, gui.md §4.6).
     volume_ = &row.emplace<ui::Fader>("routing.volume", ui::Fader::Orientation::Horizontal);
     volume_->layout.width = ui::SizeRule::fixed(150);
     volume_->layout.height = ui::SizeRule::fixed(20);
-    volume_->onChange = [this](double db, ui::Gesture g) { level(db, g); };
+    volume_->onChange = [this](double db, ui::Gesture g) { adjust(true, db, g); };
     volumeText_ =
         &row.emplace<ui::Label>("routing.volume.value", "", ui::Font::Mono, "caption", "ink-quiet");
     volumeText_->layout.width = ui::SizeRule::fixed(58);
     pan_ = &row.emplace<ui::PanControl>("routing.pan");
     pan_->layout.width = ui::SizeRule::fixed(90);
     pan_->layout.height = ui::SizeRule::fixed(18);
-    pan_->onChange = [this](double pan, ui::Gesture g) { panTo(pan, g); };
+    pan_->onChange = [this](double pan, ui::Gesture g) { adjust(false, pan, g); };
     panText_ =
         &row.emplace<ui::Label>("routing.pan.value", "", ui::Font::Mono, "caption", "ink-quiet");
     panText_->layout.width = ui::SizeRule::fixed(40);
-    // Channels: how each send's output lands on its destination (route.set
-    // {channels, mono}); a menu of the stereo choices.
-    channels_ = &row.emplace<ui::Button>("routing.channels", "L/R", [this] {
-        const MatrixModel::Send* shown = sendById(selectedSend().value_or(""));
-        if (!shown || !channels_) return;
-        auto channelsOf = [&](const std::string& id) {
-            const auto tid = model::Id::parse(id);
-            const model::Track* t = tid ? app_.head().tracks.find(*tid) : nullptr;
-            return t ? std::max(2, t->channels) : 2;
-        };
-        struct Choice {
-            std::string label;
-            std::vector<int> from, to;
-            bool mono;
-            int toPair = 0;  // a pair of the destination's: `from` is each send's own pair
-        };
-        static const Choice kChoices[] = {{"L/R → L/R", {}, {}, false},
-                                          {"Swap: L/R → R/L", {1, 2}, {2, 1}, false},
-                                          {"Left to both", {1, 1}, {1, 2}, false},
-                                          {"Right to both", {2, 2}, {1, 2}, false},
-                                          {"Left only", {1}, {1}, false},
-                                          {"Right only", {2}, {2}, false},
-                                          {"Mono (sum)", {}, {}, true}};
-        // The pair a send leaves from stays (its row, ADR-0021): the stereo
-        // choices for the main pair, then the destination's pairs as far as
-        // the shown send's has them (its auxiliary channels, ADR-0020). Each
-        // choice goes to the selected sends from the same pair whose
-        // destinations have those channels.
-        const int a = MatrixModel::sourcePair(*shown);
-        const int width = a + 1 <= channelsOf(shown->from) ? 2 : 1;
-        std::vector<Choice> choices;
-        if (a == 1) choices.assign(std::begin(kChoices), std::end(kChoices));
-        for (int b = 1; b + 1 <= channelsOf(shown->to); b += 2) {
-            if (a == 1 && b == 1) continue;
-            choices.push_back(
-                {MatrixModel::pairText(a, width) + " → " + MatrixModel::pairText(b, 2),
-                 {},
-                 {b, b + 1},
-                 false,
-                 b});
-        }
-        std::vector<ui::MenuItem> items;
-        for (const Choice& c : choices) {
-            ui::MenuItem m;
-            m.label = c.label;
-            m.run = [this, c, a, channelsOf] {
-                (void)setSends(
-                    "Send channels", [&](const MatrixModel::Send& x) -> std::optional<json::Value> {
-                        if (MatrixModel::sourcePair(x) != a) return std::nullopt;
-                        std::vector<int> from = c.from, to = c.to;
-                        if (c.toPair) {
-                            if (c.toPair + 1 > channelsOf(x.to)) return std::nullopt;
-                            from = a + 1 <= channelsOf(x.from) ? std::vector<int>{a, a + 1}
-                                                               : std::vector<int>{a, a};
-                        }
-                        json::Value v = json::Value::object(), map = json::Value::object(),
-                                    f = json::Value::array(), t = json::Value::array();
-                        for (int n : from) f.push_back(static_cast<std::int64_t>(n));
-                        for (int n : to) t.push_back(static_cast<std::int64_t>(n));
-                        map["from"] = std::move(f);
-                        map["to"] = std::move(t);
-                        v["channels"] = std::move(map);
-                        v["mono"] = c.mono;
-                        return v;
-                    });
-            };
-            items.push_back(std::move(m));
-        }
-        const ui::Rect b = channels_->bounds();
-        root().openMenu("routing.channels.menu", std::move(items), b);
-    });
+    channels_ = &row.emplace<ui::Button>("routing.channels", "L/R", [this] { channelsMenu(); });
     channels_->layout.width = ui::SizeRule::fixed(96);
     midiFrom_ = &row.emplace<ui::Button>("routing.midi.from", "From channel: All",
                                          [this] { midiChannelMenu(true); });
     midiTo_ = &row.emplace<ui::Button>("routing.midi.to", "To channel: Original",
                                        [this] { midiChannelMenu(false); });
-    // Polarity and mute: on for all unless all are on, then off for all.
     phase_ = &row.emplace<ui::Button>("routing.phase", "ø", [this] {
-        bool all = true;
-        for (const auto& id : selectedSends())
-            if (const auto* x = sendById(id)) all = all && x->phaseInvert;
-        (void)setSends("Send polarity",
-                       [&](const MatrixModel::Send&) -> std::optional<json::Value> {
-                           return json::Value::object({{"phase_invert", !all}});
-                       });
+        toggleSends("Send polarity", "phase_invert", &MatrixModel::Send::phaseInvert);
     });
     phase_->layout.width = ui::SizeRule::fixed(44);
     mute_ = &row.emplace<ui::Button>("routing.mute", "Mute", [this] {
-        bool all = true;
-        for (const auto& id : selectedSends())
-            if (const auto* x = sendById(id)) all = all && x->mute;
-        (void)setSends("Send mute", [&](const MatrixModel::Send&) -> std::optional<json::Value> {
-            return json::Value::object({{"mute", !all}});
-        });
+        toggleSends("Send mute", "mute", &MatrixModel::Send::mute);
     });
-    status_ = &panel->emplace<ui::Label>("routing.status", "", ui::Font::Ui, "small", "ink-quiet");
-    status_->layout.height = ui::SizeRule::fixed(25);
-    status_->layout.width = ui::SizeRule::fraction();
-    status_->layout.padding = {12, 0, 12, 6};
-    panel_.open(
-        std::move(panel),
-        [this] {
-            grid_ = nullptr;
-            status_ = sendTitle_ = volumeText_ = panText_ = nullptr;
-            details_ = nullptr;
-            volume_ = nullptr;
-            pan_ = nullptr;
-            add_ = remove_ = mute_ = nullptr;
-            channels_ = phase_ = splitAudio_ = nullptr;
-            hardwareAudioButton_ = nullptr;
-            midiFrom_ = midiTo_ = nullptr;
-            audioMode_ = midiModeButton_ = hardwareModeButton_ = nullptr;
-            taps_.clear();
-            selection_.clear();
-            anchor_.reset();
-            anchorRow_.reset();
-            anchorCol_.reset();
-        },
-        anchor);
-    const auto loaded = reload();
-    if (status_) status_->setText(loaded ? status() : loaded.error().message);
-    root().focus(grid_);
 }
 
-std::string RoutingMatrix::channelsText(const MatrixModel::Send& x) {
-    if (x.mono) return "Mono";
-    using V = std::vector<int>;
-    if (x.mapFrom.empty()) return "L/R";
-    if (x.mapFrom == V{1, 2} && x.mapTo == V{2, 1}) return "Swap R/L";
-    if (x.mapFrom == V{1, 1} && x.mapTo == V{1, 2}) return "L to both";
-    if (x.mapFrom == V{2, 2} && x.mapTo == V{1, 2}) return "R to both";
-    if (x.mapFrom == V{1} && x.mapTo == V{1}) return "L only";
-    if (x.mapFrom == V{2} && x.mapTo == V{2}) return "R only";
-    if (x.mapFrom.size() == 2 && x.mapTo.size() == 2 && x.mapFrom[1] == x.mapFrom[0] + 1 &&
-        x.mapTo[1] == x.mapTo[0] + 1)  // a pair to a pair (auxiliary channels, ADR-0020)
-        return std::to_string(x.mapFrom[0]) + "/" + std::to_string(x.mapFrom[1]) + "\u2192" +
-               std::to_string(x.mapTo[0]) + "/" + std::to_string(x.mapTo[1]);
-    if (x.mapFrom.size() == 2 && x.mapTo.size() == 2 && x.mapFrom[0] == x.mapFrom[1] &&
-        x.mapTo[1] == x.mapTo[0] + 1)  // one channel to a pair (a last odd output)
-        return std::to_string(x.mapFrom[0]) + "\u2192" + std::to_string(x.mapTo[0]) + "/" +
-               std::to_string(x.mapTo[1]);
-    return "Custom map";
+void RoutingMatrix::setMode(RoutingMode mode) {
+    const bool changed = std::exchange(mode_, mode) != mode;
+    for (const auto& [m, tab] : tabs_) tab->setOn(m == mode);
+    if (!changed) return;
+    clearSelection();
+    message_.clear();
+    if (!isOpen()) return;
+    if (auto loaded = reload(); !loaded) say(loaded.error().message);
 }
 
-std::string RoutingMatrix::hoverText(std::size_t row, std::size_t col) const {
-    const auto& s = model_.sources[row];
-    const auto& d = model_.destinations[col];
-    const std::string from =
-        s.pair != 1 ? s.strip + " " + s.name : (s.name.empty() ? s.id : s.name);
-    const std::string pair = from + " → " + (d.name.empty() ? d.id : d.name);
-    // A rack send follows its home channel's mute and solo (ADR-0075).
-    std::string home;
-    if (s.type == "rack_out" && !s.track.empty()) {
-        home = s.track;
-        for (const auto& x : model_.sources)
-            if (x.id == s.track && x.pair == 1 && !x.name.empty()) home = x.name;
-        home = "; follows " + home + "'s mute and solo";
-    }
-    const auto sends = model_.sendsAt(row, col);
-    if (hardwareAudioMode_) {
-        const auto why = model_.blocked(row, col);
-        const auto replacement =
-            sends.empty() || !sends.front()->matchesCell ? inputReplacement(s, d) : std::string();
-        std::string assigned;
-        if (!sends.empty()) {
-            assigned = sends.front()->audioDescription.empty() ? "assigned"
-                                                               : sends.front()->audioDescription;
-            if (!sends.front()->warning.empty()) assigned += "; " + sends.front()->warning;
-            if (!sends.front()->matchesCell) assigned += "; double-click to assign the pair";
-        }
-        return pair + ": " +
-               (!assigned.empty() ? assigned
-                : !why.empty()    ? "not allowed — " + why
-                                  : "double-click to assign") +
-               (replacement.empty() ? "" : "; " + replacement) +
-               (sends.empty() && s.type == "master" && !s.side && d.deviceChannels.size() == 1
-                    ? "; mono output (L+R)/2"
-                    : "") +
-               (sends.empty() && s.type == "audio_input" && !d.side && s.deviceChannels.size() == 1
-                    ? "; mono input feeds both L and R"
-                    : "");
-    }
-    if (!sends.empty() && sends.front()->allInputs)
-        return pair + ": All inputs (*) — one shared assignment";
-    if (!sends.empty())
-        return pair + ": " + levelText(sends.front()->volumeDb) +
-               (home.empty() ? ", " + sends.front()->tap : std::string()) +
-               (sends.front()->mute ? ", muted" : "") + home + " — click to select";
-    if (const std::string why = model_.blocked(row, col); !why.empty())
-        return pair + ": not allowed — " + why;
-    if (parentCell(row, col))
-        return pair + (s.parentSend ? ": the parent send, on — double-click to turn it off"
-                                    : ": the parent send, off — double-click to turn it on");
-    return pair + ": double-click to send" + home +
-           (inputReplacement(s, d).empty() ? "" : "; " + inputReplacement(s, d));
+Status RoutingMatrix::reload() {
+    // The hardware audio view is of tracks: route.matrix gives it their order.
+    const char* view =
+        routingModeName(mode_ == RoutingMode::HardwareAudio ? RoutingMode::Audio : mode_);
+    auto matrix =
+        dispatcher_.execute({"route.matrix", json::Value::object({{"mode", view}}), kOrigin});
+    if (!matrix) return std::move(matrix).error();
+    const char* other = mode_ == RoutingMode::HardwareAudio ? "engine.inputs" : "route.list";
+    auto rest = dispatcher_.execute({other, json::Value::object(), kOrigin});
+    if (!rest) return std::move(rest).error();
+    audioDevice_ = audioDevice();
+    model_ = mode_ == RoutingMode::HardwareAudio
+                 ? readHardwareAudio(app_.view(), *matrix, *rest, audioDevice_, audioSplits_)
+                 : readSends(mode_, *matrix, *rest);
+    projectGeneration_ = app_.projectGeneration();
+    version_ = app_.head().version;
+    midiPreferencesRevision_ = app_.midiPreferencesRevision();
+    // Cells whose strips went go from the selection.
+    std::erase_if(selection_, [&](const Cell& c) { return !locate(c); });
+    if (anchor_ && !locate(*anchor_)) anchor_.reset();
+    if (!isOpen()) return {};
+    grid_->modelChanged();
+    refresh();
+    status_->setText(status());
+    return {};
 }
+
+void RoutingMatrix::sync() {
+    if (!isOpen()) return;
+    if (app_.projectGeneration() != projectGeneration_ || app_.head().version != version_ ||
+        app_.midiPreferencesRevision() != midiPreferencesRevision_ ||
+        (mode_ == RoutingMode::HardwareAudio && audioDevice() != audioDevice_))
+        (void)reload();
+}
+
+// --- what it says --------------------------------------------------------------------
 
 std::string RoutingMatrix::status() const {
-    if (!statusMessage_.empty()) return statusMessage_;
-    if (hardwareAudioMode_)
+    if (!message_.empty()) return message_;
+    if (mode_ == RoutingMode::HardwareAudio)
         return "Hardware inputs → channel input · masters → hardware outputs · right-click headers "
                "to split/join";
     return std::to_string(model_.sends.size()) +
@@ -582,22 +325,172 @@ std::string RoutingMatrix::status() const {
            "double-click to send";
 }
 
+void RoutingMatrix::say(std::string message) {
+    message_ = std::move(message);
+    if (status_) status_->setText(status());
+}
+
+std::string RoutingMatrix::channelsText(const MatrixModel::Send& x) {
+    if (x.mono) return "Mono";
+    if (x.mapFrom.empty()) return "L/R";
+    using V = std::vector<int>;
+    const V &from = x.mapFrom, &to = x.mapTo;
+    if (from == V{1, 2} && to == V{2, 1}) return "Swap R/L";
+    if (from == V{1, 1} && to == V{1, 2}) return "L to both";
+    if (from == V{2, 2} && to == V{1, 2}) return "R to both";
+    if (from == V{1} && to == V{1}) return "L only";
+    if (from == V{2} && to == V{2}) return "R only";
+    // Auxiliary channels (ADR-0020): a pair to a pair, or a last odd one.
+    if (from.size() == 2 && to.size() == 2 && to[1] == to[0] + 1 &&
+        (from[1] == from[0] + 1 || from[1] == from[0]))
+        return MatrixModel::pairText(from[0], from[1] == from[0] ? 1 : 2) + "→" +
+               MatrixModel::pairText(to[0], 2);
+    return "Custom map";
+}
+
+std::string RoutingMatrix::hoverText(std::size_t row, std::size_t col) const {
+    const auto& s = model_.sources[row];
+    const auto& d = model_.destinations[col];
+    const std::string pair = (s.pair != 1 ? s.strip + " " + s.name : s.label()) + " → " + d.label();
+    const auto sends = model_.sendsAt(row, col);
+    const MatrixModel::Send* send = sends.empty() ? nullptr : sends.front();
+    const std::string& why = model_.blocked(row, col);
+    if (model_.hardwareAudio()) {
+        std::string text = "double-click to assign";
+        if (send) {
+            text = send->audioDescription.empty() ? "assigned" : send->audioDescription;
+            append(text, send->warning);
+            if (!send->matchesCell) append(text, "double-click to assign the pair");
+        } else if (!why.empty()) {
+            text = "not allowed — " + why;
+        }
+        if (!send || !send->matchesCell) append(text, inputReplacement(s, d));
+        if (!send && s.type == "master" && !s.side && d.deviceChannels.size() == 1)
+            append(text, "mono output (L+R)/2");
+        if (!send && s.type == "audio_input" && !d.side && s.deviceChannels.size() == 1)
+            append(text, "mono input feeds both L and R");
+        return pair + ": " + text;
+    }
+    // A rack send follows its home channel's mute and solo (ADR-0075).
+    std::string home;
+    if (s.type == "rack_out" && !s.track.empty()) {
+        home = s.track;
+        for (const auto& x : model_.sources)
+            if (x.id == s.track && x.pair == 1) home = x.label();
+        home = "; follows " + home + "'s mute and solo";
+    }
+    if (send && send->allInputs) return pair + ": All inputs (*) — one shared assignment";
+    if (send)
+        return pair + ": " + levelText(send->volumeDb) + (home.empty() ? ", " + send->tap : "") +
+               (send->mute ? ", muted" : "") + home + " — click to select";
+    if (!why.empty()) return pair + ": not allowed — " + why;
+    if (model_.parentAt(row, col))
+        return pair + (s.parentSend ? ": the parent send, on — double-click to turn it off"
+                                    : ": the parent send, off — double-click to turn it on");
+    std::string text = "double-click to send" + home;
+    append(text, inputReplacement(s, d));
+    return pair + ": " + text;
+}
+
+void RoutingMatrix::refresh() {
+    grid_->invalidate();
+    const bool device = model_.hardwareAudio(), midi = model_.midi();
+    bool addable = false, removable = !chosen().empty();
+    for (const Cell& c : selection_)
+        if (const auto at = locate(c)) {
+            const bool parent = model_.parentAt(at->row, at->col);
+            const bool on = model_.sources[at->row].parentSend;
+            addable = addable || (model_.sendsAt(at->row, at->col).empty() &&
+                                  (parent ? !on : model_.blocked(at->row, at->col).empty()));
+            removable = removable || (parent && on);
+        }
+    add_->enabled = add_->primary = addable;
+    remove_->enabled = removable;
+    splitAudio_->visible = device;
+    splitAudio_->enabled = model_.hasStereoSignals();
+    splitAudio_->setText(
+        std::ranges::none_of(model_.sources, &MatrixModel::Source::joined) &&
+                std::ranges::none_of(model_.destinations, &MatrixModel::Destination::joined)
+            ? "Join all"
+            : "Split all into L/R");
+    details_->layout.height = ui::SizeRule::fixed(device ? 28 : 62);
+    controls_->visible = !device;
+    for (ui::Node* widget :
+         std::initializer_list<ui::Node*>{volume_, pan_, volumeText_, panText_, channels_, phase_})
+        widget->visible = !midi && !device;
+    midiFrom_->visible = midiTo_->visible = midi;
+    showTitle();
+    showSend();
+    root().relayout();
+}
+
+void RoutingMatrix::showTitle() {
+    auto nameOf = [&](const std::string& id) {
+        for (const auto& s : model_.sources)
+            if (s.id == id) return s.label();
+        for (const auto& d : model_.destinations)
+            if (d.id == id) return d.label();
+        return id;
+    };
+    const std::string cells = counted(selection_.size(), "cell") + " selected";
+    const auto sends = chosen().size();
+    const auto* x = shown();
+    if (model_.hardwareAudio())
+        return sendTitle_->setText(selection_.empty() ? "Select input/output assignments" : cells);
+    if (selection_.empty())
+        return sendTitle_->setText("Select a route to adjust its level, pan and channels");
+    if (selection_.size() == 1 && !x) {
+        const Cell& c = *selection_.begin();
+        return sendTitle_->setText(nameOf(c.source) + " → " + nameOf(c.destination) +
+                                   ": no send (double-click or Add)");
+    }
+    if (sends != 1) return sendTitle_->setText(cells + ", " + counted(sends, "send"));
+    std::string from = nameOf(x->from);
+    for (const auto& s : model_.sources)  // an auxiliary pair's send: its row's name
+        if (s.id == x->from && s.pair != 1 && s.pair == x->sourcePair())
+            from = s.strip + " " + s.name;
+    sendTitle_->setText(from + " → " + nameOf(x->to) + (x->mute ? " (muted)" : ""));
+}
+
+// The shown send's values; what several sends share is marked only when they
+// all do.
+void RoutingMatrix::showSend() {
+    const auto sends = chosen();
+    const auto* x = shown();
+    auto all = [&](auto is) { return x && std::ranges::all_of(sends, is); };
+    for (const auto& n : controls_->children()) n->enabled = x != nullptr;
+    // A rack send has level and mute only (ADR-0075).
+    if (!model_.midi() && std::ranges::any_of(sends, &MatrixModel::Send::ofRack)) {
+        for (ui::Node* widget : std::initializer_list<ui::Node*>{pan_, channels_, phase_})
+            widget->enabled = false;
+        for (ui::Button* tap : taps_) tap->enabled = false;
+    }
+    for (std::size_t i = 0; i < taps_.size(); ++i) {
+        const Tap& tap = kTaps[i];
+        const bool marked = all([&](const auto* y) { return y->tap == tap.value; });
+        taps_[i]->setText(std::string(marked ? "• " : "") + (model_.midi() ? tap.midi : tap.audio));
+    }
+    if (!volume_->dragging()) {
+        volume_->setValue(x ? x->volumeDb : 0);
+        volumeText_->setText(x ? levelText(x->volumeDb) : "");
+    }
+    pan_->setValue(x ? x->pan : 0);
+    panText_->setText(x ? ui::panText(x->pan) : "");
+    channels_->setText(x ? channelsText(*x) : "L/R");
+    midiFrom_->setText("From channel: " + (x && x->midiFrom ? std::to_string(x->midiFrom) : "All"));
+    midiTo_->setText("To channel: " + (x && x->midiTo ? std::to_string(x->midiTo) : "Original"));
+    phase_->setText(all(&MatrixModel::Send::phaseInvert) ? "ø on" : "ø");
+    mute_->setText(all(&MatrixModel::Send::mute) ? "Unmute" : "Mute");
+}
+
+// --- the selection -------------------------------------------------------------------
+
 RoutingMatrix::Cell RoutingMatrix::cellAt(std::size_t row, std::size_t col) const {
     return {model_.sources[row].id, model_.sources[row].pair, model_.destinations[col].id};
 }
 
-std::optional<std::pair<std::size_t, std::size_t>> RoutingMatrix::locate(const Cell& c) const {
-    const auto row = model_.sourceIndex.find({c.source, c.pair});
-    const auto col = model_.destinationIndex.find(c.destination);
-    if (row == model_.sourceIndex.end() || col == model_.destinationIndex.end())
-        return std::nullopt;
-    return std::pair{row->second, col->second};
-}
-
-bool RoutingMatrix::parentCell(std::size_t row, std::size_t col) const {
-    return !midiMode_ && !hardwareAudioMode_ && model_.destinations[col].kind == "track" &&
-           model_.sources[row].pair == 1 &&
-           model_.sources[row].parent == model_.destinations[col].id;
+std::optional<MatrixModel::At> RoutingMatrix::locate(const Cell& c) const {
+    return model_.find(c.source, c.pair, c.destination);
 }
 
 bool RoutingMatrix::isSelected(std::size_t row, std::size_t col) const {
@@ -605,55 +498,63 @@ bool RoutingMatrix::isSelected(std::size_t row, std::size_t col) const {
            selection_.contains(cellAt(row, col));
 }
 
-const MatrixModel::Send* RoutingMatrix::sendById(const std::string& id) const {
-    for (const auto& x : model_.sends)
-        if (x.id == id) return &x;
-    return nullptr;
+std::vector<const MatrixModel::Send*> RoutingMatrix::chosen() const {
+    std::vector<const MatrixModel::Send*> out;
+    for (const Cell& c : selection_)
+        if (const auto at = locate(c))
+            for (const auto* x : model_.sendsAt(at->row, at->col))
+                if (std::ranges::find(out, x->id, &MatrixModel::Send::id) == out.end())
+                    out.push_back(x);
+    return out;
+}
+
+const MatrixModel::Send* RoutingMatrix::shown() const {
+    if (anchor_ && selection_.contains(*anchor_))
+        if (const auto at = locate(*anchor_))
+            if (const auto sends = model_.sendsAt(at->row, at->col); !sends.empty())
+                return sends.front();
+    const auto all = chosen();
+    return all.empty() ? nullptr : all.front();
 }
 
 std::vector<std::string> RoutingMatrix::selectedSends() const {
     std::vector<std::string> out;
-    for (const Cell& c : selection_)
-        if (const auto at = locate(c))
-            for (const auto* x : model_.sendsAt(at->first, at->second))
-                if (std::find(out.begin(), out.end(), x->id) == out.end()) out.push_back(x->id);
+    for (const auto* x : chosen()) out.push_back(x->id);
     return out;
 }
 
 std::optional<std::string> RoutingMatrix::selectedSend() const {
-    if (anchor_ && selection_.contains(*anchor_))
-        if (const auto at = locate(*anchor_))
-            if (const auto sends = model_.sendsAt(at->first, at->second); !sends.empty())
-                return sends.front()->id;
-    const auto all = selectedSends();
-    if (all.empty()) return std::nullopt;
-    return all.front();
+    const auto* x = shown();
+    return x ? std::optional(x->id) : std::nullopt;
 }
 
 void RoutingMatrix::select(std::set<Cell> cells, std::optional<Cell> anchor) {
-    statusMessage_.clear();
+    message_.clear();
     selection_ = std::move(cells);
     if (anchor) anchor_ = std::move(anchor);
-    refresh();
+    if (isOpen()) refresh();
+}
+
+void RoutingMatrix::clearSelection() {
+    selection_.clear();
+    anchor_.reset();
+    anchorLine_.reset();
 }
 
 Status RoutingMatrix::clickCell(std::size_t row, std::size_t col, unsigned mods) {
     if (row >= model_.sources.size() || col >= model_.destinations.size())
         return Error("gui.routing", "no such cell");
     const Cell c = cellAt(row, col);
-    anchorRow_.reset();
-    anchorCol_.reset();
+    anchorLine_.reset();
     std::set<Cell> next = mods & ui::kCtrl ? selection_ : std::set<Cell>{};
-    if ((mods & ui::kShift) && anchor_) {
-        // The rectangle from the anchor to here.
-        if (const auto from = locate(*anchor_)) {
-            for (std::size_t r = std::min(from->first, row); r <= std::max(from->first, row); ++r)
-                for (std::size_t k = std::min(from->second, col); k <= std::max(from->second, col);
-                     ++k)
-                    next.insert(cellAt(r, k));
-            select(std::move(next), std::nullopt);
-            return {};
-        }
+    const auto from = (mods & ui::kShift) && anchor_ ? locate(*anchor_) : std::nullopt;
+    if (from) {  // the rectangle from the anchor to here
+        const auto [top, bottom] = std::minmax(from->row, row);
+        const auto [left, right] = std::minmax(from->col, col);
+        for (std::size_t r = top; r <= bottom; ++r)
+            for (std::size_t k = left; k <= right; ++k) next.insert(cellAt(r, k));
+        select(std::move(next), std::nullopt);
+        return {};
     }
     if ((mods & ui::kCtrl) && selection_.contains(c))
         next.erase(c);
@@ -663,236 +564,187 @@ Status RoutingMatrix::clickCell(std::size_t row, std::size_t col, unsigned mods)
     return {};
 }
 
-void RoutingMatrix::clickRow(std::size_t row, unsigned mods) {
-    if (row >= model_.sources.size()) return;
-    std::set<Cell> next = mods & ui::kCtrl ? selection_ : std::set<Cell>{};
-    std::size_t first = row, last = row;
-    if ((mods & ui::kShift) && anchorRow_) {
-        first = std::min(*anchorRow_, row);
-        last = std::max(*anchorRow_, row);
-    } else {
-        anchorRow_ = row;
-    }
-    anchorCol_.reset();
-    bool all = (mods & ui::kCtrl) && !(mods & ui::kShift);  // Ctrl on a whole row: off
-    for (std::size_t k = 0; k < model_.destinations.size(); ++k)
-        all = all && selection_.contains(cellAt(row, k));
-    for (std::size_t r = first; r <= last; ++r)
-        for (std::size_t k = 0; k < model_.destinations.size(); ++k) {
-            if (all)
-                next.erase(cellAt(r, k));
-            else
-                next.insert(cellAt(r, k));
-        }
-    select(std::move(next),
-           model_.destinations.empty() ? std::nullopt : std::optional(cellAt(row, 0)));
-}
+void RoutingMatrix::clickRow(std::size_t row, unsigned mods) { clickLine(true, row, mods); }
 
-void RoutingMatrix::clickColumn(std::size_t col, unsigned mods) {
-    if (col >= model_.destinations.size()) return;
-    std::set<Cell> next = mods & ui::kCtrl ? selection_ : std::set<Cell>{};
-    std::size_t first = col, last = col;
-    if ((mods & ui::kShift) && anchorCol_) {
-        first = std::min(*anchorCol_, col);
-        last = std::max(*anchorCol_, col);
-    } else {
-        anchorCol_ = col;
-    }
-    anchorRow_.reset();
-    bool all = (mods & ui::kCtrl) && !(mods & ui::kShift);
-    for (std::size_t r = 0; r < model_.sources.size(); ++r)
-        all = all && selection_.contains(cellAt(r, col));
-    for (std::size_t k = first; k <= last; ++k)
-        for (std::size_t r = 0; r < model_.sources.size(); ++r) {
-            if (all)
-                next.erase(cellAt(r, k));
+void RoutingMatrix::clickColumn(std::size_t col, unsigned mods) { clickLine(false, col, mods); }
+
+// A row's or a column's name: Shift takes the lines from the last one clicked,
+// Ctrl adds the line, or takes it off when all of it is selected.
+void RoutingMatrix::clickLine(bool row, std::size_t line, unsigned mods) {
+    const std::size_t lines = row ? model_.sources.size() : model_.destinations.size();
+    const std::size_t cells = row ? model_.destinations.size() : model_.sources.size();
+    if (line >= lines) return;
+    const bool ctrl = mods & ui::kCtrl, shift = mods & ui::kShift;
+    std::size_t from = line;
+    if (shift && anchorLine_ && anchorLine_->row == row)
+        from = std::min(anchorLine_->index, lines - 1);
+    else
+        anchorLine_ = Line{row, line};
+    auto cell = [&](std::size_t l, std::size_t k) { return row ? cellAt(l, k) : cellAt(k, l); };
+    bool off = ctrl && !shift;
+    for (std::size_t k = 0; k < cells; ++k) off = off && selection_.contains(cell(line, k));
+    std::set<Cell> next = ctrl ? selection_ : std::set<Cell>{};
+    const auto [first, last] = std::minmax(from, line);
+    for (std::size_t l = first; l <= last; ++l)
+        for (std::size_t k = 0; k < cells; ++k) {
+            if (off)
+                next.erase(cell(l, k));
             else
-                next.insert(cellAt(r, k));
+                next.insert(cell(l, k));
         }
-    select(std::move(next), model_.sources.empty() ? std::nullopt : std::optional(cellAt(0, col)));
+    select(std::move(next), cells ? std::optional(cell(line, 0)) : std::nullopt);
 }
 
 void RoutingMatrix::selectAll() {
     std::set<Cell> next;
     for (std::size_t r = 0; r < model_.sources.size(); ++r)
         for (std::size_t k = 0; k < model_.destinations.size(); ++k) next.insert(cellAt(r, k));
-    anchorRow_.reset();
-    anchorCol_.reset();
+    anchorLine_.reset();
     select(std::move(next), std::nullopt);
 }
 
-namespace {
+// --- edits ---------------------------------------------------------------------------
 
-// route.add's arguments for a cell's pair to its destination.
-json::Value addArgs(const MatrixModel::Source& s, const MatrixModel::Destination& d, bool midi) {
-    auto args = json::Value::object({{"from", s.id}});
-    if (midi) args["midi"] = json::Value::object();
-    args[d.kind == "midi_output" ? "to_midi"
-         : d.kind == "key"       ? "fx"
-                                 : "to"] = d.kind == "midi_output" ? d.name : d.id;
-    if (s.pair != 1) {  // an auxiliary pair to the destination's main pair (ADR-0021)
-        json::Value map = json::Value::object(), from = json::Value::array(),
-                    to = json::Value::array();
-        from.push_back(static_cast<std::int64_t>(s.pair));
-        from.push_back(static_cast<std::int64_t>(s.width == 2 ? s.pair + 1 : s.pair));
-        to.push_back(std::int64_t{1});
-        to.push_back(std::int64_t{2});
-        map["from"] = std::move(from);
-        map["to"] = std::move(to);
-        args["channels"] = std::move(map);
-    }
-    return args;
+Result<json::Value> RoutingMatrix::exec(const std::string& command, json::Value args,
+                                        const std::string& step) {
+    cmd::Origin origin = kOrigin;
+    origin.gesture = step;
+    auto r = dispatcher_.execute({command, std::move(args), origin});
+    // A send that would loop a modulation, in the GUI's words (gui.md §2).
+    if (!r)
+        say(views::modulationRefusalWords(app_.head(), command, r.error())
+                .value_or(command + ": " + r.error().message));
+    return r;
 }
-
-}  // namespace
 
 std::string RoutingMatrix::inputReplacement(const MatrixModel::Source& source,
                                             const MatrixModel::Destination& dest) const {
-    if (source.type == "audio_input" && dest.kind == "track") {
-        const auto id = model::Id::parse(dest.signal);
-        const auto session = app_.view();
-        const auto* track = id ? session.tracks.find(*id) : nullptr;
-        if (!track) return {};
-        if (const auto* midi = model::midiInputRoute(session, *id); midi && midi->from.midiDevice)
-            return dest.name + ": replaces MIDI input " +
-                   (midi->from.midiDevice->empty() ? "*" : *midi->from.midiDevice);
-        if (track->record.input)
-            if (const auto* input = session.routes.find(*track->record.input)) {
-                if (input->from.module)
-                    return dest.name + ": replaces " +
-                           model::moduleLabel(session, *input->from.module);
-                if (input->from.hwChannels && *input->from.hwChannels != source.deviceChannels &&
-                    !dest.side)
-                    return dest.name + ": replaces the current audio input";
-            }
-        return {};
-    }
-    if (source.type != "midi_input" || dest.kind != "track") return {};
-    const auto id = model::Id::parse(dest.id);
-    if (!id) return {};
+    const bool audio = source.type == "audio_input";
+    if (dest.kind != "track" || (!audio && source.type != "midi_input")) return {};
+    const auto id = model::Id::parse(audio ? dest.signal : dest.id);
     const auto session = app_.view();
-    const auto* track = session.tracks.find(*id);
+    const auto* track = id ? session.tracks.find(*id) : nullptr;
     if (!track) return {};
-    const auto selected = track->record.input ? track->record.input : track->record.midiInput;
-    const auto* input = selected ? session.routes.find(*selected) : nullptr;
-    if (!input) return {};
+    auto device = [](const std::string& name) { return name.empty() ? "*" : name; };
+    const auto* recorded =
+        track->record.input ? session.routes.find(*track->record.input) : nullptr;
+    const auto* played =
+        track->record.midiInput ? session.routes.find(*track->record.midiInput) : nullptr;
     std::string previous;
-    if (input->from.midiDevice) {
-        if (*input->from.midiDevice == source.name) return {};
-        previous = input->from.midiDevice->empty() ? "*" : *input->from.midiDevice;
-    } else if (input->from.module)
-        previous = model::moduleLabel(session, *input->from.module);
-    else if (input->from.hwChannels)
-        previous = "audio input";
+    if (audio) {
+        if (const auto* midi = model::midiInputRoute(session, *id); midi && midi->from.midiDevice)
+            previous = "MIDI input " + device(*midi->from.midiDevice);
+        else if (recorded && recorded->from.module)
+            previous = model::moduleLabel(session, *recorded->from.module);
+        else if (recorded && recorded->from.hwChannels && !dest.side &&
+                 *recorded->from.hwChannels != source.deviceChannels)
+            previous = "the current audio input";
+    } else if (const auto* input = track->record.input ? recorded : played) {
+        if (input->from.midiDevice && *input->from.midiDevice != source.name)
+            previous = device(*input->from.midiDevice);
+        else if (!input->from.midiDevice && input->from.module)
+            previous = model::moduleLabel(session, *input->from.module);
+        else if (!input->from.midiDevice && input->from.hwChannels)
+            previous = "audio input";
+    }
     return previous.empty() ? "" : dest.name + ": replaces " + previous;
 }
+
+RoutingMatrix::Edit RoutingMatrix::parentSend(const MatrixModel::Source& s, bool on) const {
+    return {"track.set", json::Value::object({{"track", s.id}, {"parent_send", on}})};
+}
+
+RoutingMatrix::Edit RoutingMatrix::connection(const MatrixModel::Source& s,
+                                              const MatrixModel::Destination& d) const {
+    if (s.type == "midi_input")
+        return {"track.set", json::Value::object({{"track", d.id}, {"record_midi", s.name}})};
+    auto args = json::Value::object({{"from", s.id}});
+    if (model_.midi()) args["midi"] = json::Value::object();
+    if (d.kind == "midi_output")
+        args["to_midi"] = d.name;
+    else
+        args[d.kind == "key" ? "fx" : "to"] = d.id;
+    if (s.pair != 1)  // an auxiliary pair to the destination's main pair (ADR-0021)
+        args["channels"] = channelMap({s.pair, s.width == 2 ? s.pair + 1 : s.pair}, {1, 2});
+    return {"route.add", std::move(args)};
+}
+
 Status RoutingMatrix::doubleClickCell(std::size_t row, std::size_t col) {
     if (row >= model_.sources.size() || col >= model_.destinations.size())
         return Error("gui.routing", "no such cell");
     select({cellAt(row, col)}, cellAt(row, col));
-    if (hardwareAudioMode_) return editHardwareAudio(false, true);
+    if (model_.hardwareAudio()) return editHardwareAudio(false, true);
     // A cell with a send: selected, as in either mode (Remove or Delete removes).
     if (!model_.sendsAt(row, col).empty()) return {};
-    // The parent's cell is the implicit parent send: on or off.
-    if (parentCell(row, col)) {
-        auto args = json::Value::object(
-            {{"track", model_.sources[row].id}, {"parent_send", !model_.sources[row].parentSend}});
-        auto r = exec("track.set", std::move(args));
-        if (!r) return std::move(r).error();
-        return reload();
-    }
-    if (const std::string why = model_.blocked(row, col); !why.empty()) {
-        if (status_) status_->setText("Not allowed: " + why);
-        return Error("route.strip_type", why);
-    }
     const auto& source = model_.sources[row];
     const auto& dest = model_.destinations[col];
-    const auto replacement = inputReplacement(source, dest);
-    auto input = json::Value::object({{"track", dest.id}, {"record_midi", source.name}});
-    auto r = source.type == "midi_input" ? exec("track.set", std::move(input))
-                                         : exec("route.add", addArgs(source, dest, midiMode_));
-    if (!r) return std::move(r).error();
+    const bool parent = model_.parentAt(row, col);
+    if (const std::string& why = model_.blocked(row, col); !parent && !why.empty()) {
+        say("Not allowed: " + why);
+        return Error("route.strip_type", why);
+    }
+    const std::string replaced = parent ? std::string() : inputReplacement(source, dest);
+    auto [command, args] =
+        parent ? parentSend(source, !source.parentSend) : connection(source, dest);
+    if (auto r = exec(command, std::move(args)); !r) return std::move(r).error();
     SUPPLE_TRY(reload());
-    statusMessage_ = replacement;
-    if (status_) status_->setText(status());
+    say(replaced);
     return {};
 }
 
 Status RoutingMatrix::addSelected() {
-    if (hardwareAudioMode_) return editHardwareAudio(false);
-    std::string replacements;
-    std::vector<std::pair<std::string, json::Value>> edits;
+    if (model_.hardwareAudio()) return editHardwareAudio(false);
+    std::string replaced;
+    std::vector<Edit> edits;
     for (const Cell& c : selection_) {
         const auto at = locate(c);
-        if (!at || !model_.sendsAt(at->first, at->second).empty()) continue;
-        const auto& s = model_.sources[at->first];
-        if (parentCell(at->first, at->second)) {
-            if (s.parentSend) continue;
-            auto args = json::Value::object({{"track", s.id}, {"parent_send", true}});
-            edits.emplace_back("track.set", std::move(args));
-        } else if (model_.blocked(at->first, at->second).empty()) {
-            const auto& d = model_.destinations[at->second];
-            if (s.type == "midi_input") {
-                const auto replacement = inputReplacement(s, d);
-                if (!replacement.empty())
-                    replacements += (replacements.empty() ? "" : "; ") + replacement;
-                auto input = json::Value::object({{"track", d.id}, {"record_midi", s.name}});
-                edits.emplace_back("track.set", std::move(input));
-            } else
-                edits.emplace_back("route.add", addArgs(s, d, midiMode_));
+        if (!at || !model_.sendsAt(at->row, at->col).empty()) continue;
+        const auto& s = model_.sources[at->row];
+        const auto& d = model_.destinations[at->col];
+        if (model_.parentAt(at->row, at->col)) {
+            if (!s.parentSend) edits.push_back(parentSend(s, true));
+        } else if (model_.blocked(at->row, at->col).empty()) {
+            append(replaced, inputReplacement(s, d));
+            edits.push_back(connection(s, d));
         }
     }
     if (edits.empty()) return {};
     auto r = dispatcher_.transact(edits.size() == 1 ? "Add send" : "Add sends", kOrigin,
                                   [&]() -> Result<json::Value> {
                                       for (auto& [command, args] : edits)
-                                          if (auto e = exec(command, args); !e) return e;
+                                          SUPPLE_TRY(exec(command, args));
                                       return json::Value::object();
                                   });
     if (!r) return std::move(r).error();
     SUPPLE_TRY(reload());
-    statusMessage_ = replacements;
-    if (status_) status_->setText(status());
+    say(replaced);
     return {};
 }
 
 Status RoutingMatrix::removeSelected() {
-    if (hardwareAudioMode_) return editHardwareAudio(true);
-    for (const auto& id : selectedSends())
-        if (const auto* send = sendById(id); send && send->allInputs) {
-            bool whole = true;
+    if (model_.hardwareAudio()) return editHardwareAudio(true);
+    std::vector<Edit> edits;
+    for (const auto* send : chosen()) {
+        if (send->allInputs)
             for (std::size_t row = 0; row < model_.sources.size(); ++row)
                 for (std::size_t col = 0; col < model_.destinations.size(); ++col)
-                    for (const auto* cell : model_.sendsAt(row, col))
-                        if (cell->id == id && !isSelected(row, col)) whole = false;
-            if (!whole) {
-                statusMessage_ =
-                    "All inputs (*) is one assignment; select all its cells for this channel, or "
-                    "replace its input";
-                if (status_) status_->setText(status());
-                return Error("gui.routing_all_inputs", statusMessage_, "/selection",
-                             "select all wildcard cells in the channel column");
-            }
-        }
-    std::vector<std::pair<std::string, json::Value>> edits;
-    for (const auto& id : selectedSends()) {
-        json::Value args = json::Value::object();
-        const auto* send = sendById(id);
-        if (send && send->from.starts_with("midi_in:")) {
-            args["track"] = send->to;
-            args["record_midi"] = nullptr;
-            edits.emplace_back("track.set", std::move(args));
-        } else {
-            args["route"] = id;
-            edits.emplace_back("route.remove", std::move(args));
-        }
+                    for (const auto* x : model_.sendsAt(row, col))
+                        if (x->id == send->id && !isSelected(row, col)) {
+                            say("All inputs (*) is one assignment; select all its cells for this "
+                                "channel, or replace its input");
+                            return Error("gui.routing_all_inputs", message_, "/selection",
+                                         "select all wildcard cells in the channel column");
+                        }
+        if (send->from.starts_with("midi_in:"))
+            edits.emplace_back(
+                "track.set", json::Value::object({{"track", send->to}, {"record_midi", nullptr}}));
+        else
+            edits.emplace_back("route.remove", json::Value::object({{"route", send->id}}));
     }
     for (const Cell& c : selection_)
-        if (const auto at = locate(c);
-            at && parentCell(at->first, at->second) && model_.sources[at->first].parentSend) {
-            auto args = json::Value::object({{"track", c.source}, {"parent_send", false}});
-            edits.emplace_back("track.set", std::move(args));
-        }
+        if (const auto at = locate(c); at && model_.parentAt(at->row, at->col))
+            if (const auto& s = model_.sources[at->row]; s.parentSend)
+                edits.push_back(parentSend(s, false));
     if (edits.empty()) return {};
     const model::Session before = app_.head();  // names a route that goes with them
     json::Value warnings = json::Value::object();
@@ -907,298 +759,198 @@ Status RoutingMatrix::removeSelected() {
                                   });
     if (!r) return std::move(r).error();
     SUPPLE_TRY(reload());
-    // The modulation routes into a removed send's level (ADR-0096 M5),
-    // after the reload, which rewrites the status.
-    if (const std::string note = views::modulationNote(before, "route.remove", warnings);
-        !note.empty()) {
-        if (status_) status_->setText(note);
-        if (actions_.onNotice) actions_.onNotice(note);
-    }
+    // The modulation routes into a removed send's level (ADR-0096).
+    const std::string note = views::modulationNote(before, "route.remove", warnings);
+    say(note);
+    if (!note.empty() && actions_.onNotice) actions_.onNotice(note);
     return {};
 }
 
-Status RoutingMatrix::setSends(
-    const std::string& label,
-    const std::function<std::optional<json::Value>(const MatrixModel::Send&)>& each,
-    const std::string& gesture) {
-    cmd::Origin origin = kOrigin;
-    origin.gesture = gesture;
+Status RoutingMatrix::editSends(const std::string& label, const SendEdit& each,
+                                const std::string& step) {
     std::vector<json::Value> edits;
-    for (const auto& id : selectedSends())
-        if (const auto* x = sendById(id))
-            if (auto args = each(*x)) {
-                (*args)["route"] = id;
-                edits.push_back(std::move(*args));
-            }
+    for (const auto* x : chosen())
+        if (auto args = each(*x)) {
+            (*args)["route"] = x->id;
+            edits.push_back(std::move(*args));
+        }
     if (edits.empty()) return {};
     auto apply = [&]() -> Result<json::Value> {
-        for (auto& args : edits)
-            if (auto e = exec("route.set", args, &origin); !e) return e;
+        for (auto& args : edits) SUPPLE_TRY(exec("route.set", args, step));
         return json::Value::object();
     };
+    cmd::Origin origin = kOrigin;
+    origin.gesture = step;
     auto r = edits.size() == 1 ? apply() : dispatcher_.transact(label, origin, apply);
     if (!r) return std::move(r).error();
+    message_.clear();
+    return {};
+}
+
+Status RoutingMatrix::setSends(const std::string& label, const SendEdit& each) {
+    SUPPLE_TRY(editSends(label, each, {}));
     return reload();
 }
 
+// On for all unless all are on, then off for all.
+void RoutingMatrix::toggleSends(const char* label, const char* field,
+                                bool MatrixModel::Send::* flag) {
+    const bool on = !std::ranges::all_of(chosen(), flag);
+    (void)setSends(label,
+                   [&](const MatrixModel::Send&) { return json::Value::object({{field, on}}); });
+}
+
+void RoutingMatrix::adjust(bool level, double to, ui::Gesture g) {
+    if (level)
+        volumeText_->setText(levelText(to));
+    else
+        panText_->setText(ui::panText(to));
+    if (g == ui::Gesture::Begin) {
+        ++steps_;
+        dragStart_.clear();
+        for (const auto* x : chosen()) dragStart_[x->id] = level ? x->volumeDb : x->pan;
+        return;
+    }
+    if (g == ui::Gesture::End) {
+        dragStart_.clear();
+        (void)reload();
+        return;
+    }
+    const auto* lead = shown();
+    if (!lead) return;
+    if (auto id = model::Id::parse(lead->id))
+        actions_.controls().touchSend(*id, level ? "volume" : "pan");
+    if (g == ui::Gesture::Move && dragStart_.contains(lead->id)) return dragSends(level, to, *lead);
+    (void)setSends(level ? "Send level" : "Send pan", [&](const MatrixModel::Send&) {
+        return json::Value::object({{level ? "volume_db" : "pan", to}});
+    });
+}
+
+// A drag moves each send by as much as the shown one from where it began. A
+// silent send stays silent, and all follow the shown one into silence.
+void RoutingMatrix::dragSends(bool level, double to, const MatrixModel::Send& lead) {
+    const double by = to - dragStart_.at(lead.id);
+    const double silence = ui::kFaderSilenceDb;
+    std::map<std::string, double> values;
+    for (const auto* x : chosen()) {
+        const auto start = dragStart_.find(x->id);
+        double& value = values[x->id] = to;
+        if (x->id == lead.id || start == dragStart_.end()) continue;
+        if (!level)
+            value = std::clamp(start->second + by, -100.0, 100.0);
+        else if (to > silence)
+            value = dragStart_.at(lead.id) <= silence || start->second <= silence
+                        ? start->second
+                        : std::clamp(start->second + by, silence, 12.0);
+    }
+    auto edit = [&](const MatrixModel::Send& x) {
+        return json::Value::object({{level ? "volume_db" : "pan", values.at(x.id)}});
+    };
+    const std::string step = (level ? "routing.volume:" : "routing.pan:") + std::to_string(steps_);
+    if (!editSends(level ? "Send level" : "Send pan", edit, step)) return;
+    // Only these values changed: the matrix is read again when the drag ends.
+    for (auto& x : model_.sends)
+        if (const auto value = values.find(x.id); value != values.end())
+            (level ? x.volumeDb : x.pan) = value->second;
+    version_ = app_.head().version;
+    showSend();
+}
+
+// How each send's output lands on its destination (route.set {channels,
+// mono}).
+void RoutingMatrix::channelsMenu() {
+    const MatrixModel::Send* send = shown();
+    if (!send) return;
+    auto channelsOf = [this](const std::string& id) {
+        const auto tid = model::Id::parse(id);
+        const model::Track* t = tid ? app_.head().tracks.find(*tid) : nullptr;
+        return t ? std::max(2, t->channels) : 2;
+    };
+    // The pair a send leaves from stays (its row, ADR-0021): the stereo
+    // choices for the main pair, then the destination's pairs as far as the
+    // shown send's has them (its auxiliary channels, ADR-0020). A choice goes
+    // to the selected sends from the same pair whose destinations have those
+    // channels.
+    const int pair = send->sourcePair();
+    std::vector<ui::MenuItem> items;
+    auto add = [&](const std::string& label, SendEdit edit) {
+        items.push_back({.label = label, .run = [this, pair, edit = std::move(edit)] {
+                             (void)setSends("Send channels", [&](const MatrixModel::Send& x) {
+                                 return x.sourcePair() == pair ? edit(x) : std::nullopt;
+                             });
+                         }});
+    };
+    struct Choice {
+        const char* label;
+        std::vector<int> from, to;
+        bool mono = false;
+    };
+    if (pair == 1)
+        for (const Choice& c :
+             {Choice{"L/R → L/R", {}, {}}, Choice{"Swap: L/R → R/L", {1, 2}, {2, 1}},
+              Choice{"Left to both", {1, 1}, {1, 2}}, Choice{"Right to both", {2, 2}, {1, 2}},
+              Choice{"Left only", {1}, {1}}, Choice{"Right only", {2}, {2}},
+              Choice{"Mono (sum)", {}, {}, true}})
+            add(c.label, [c](const MatrixModel::Send&) {
+                return json::Value::object(
+                    {{"channels", channelMap(c.from, c.to)}, {"mono", c.mono}});
+            });
+    const std::string from =
+        MatrixModel::pairText(pair, pair + 1 <= channelsOf(send->from) ? 2 : 1);
+    for (int b = pair == 1 ? 3 : 1; b + 1 <= channelsOf(send->to); b += 2)
+        add(from + " → " + MatrixModel::pairText(b, 2),
+            [pair, b, channelsOf](const MatrixModel::Send& x) -> std::optional<json::Value> {
+                if (b + 1 > channelsOf(x.to)) return std::nullopt;
+                const int last = pair + 1 <= channelsOf(x.from) ? pair + 1 : pair;
+                return json::Value::object(
+                    {{"channels", channelMap({pair, last}, {b, b + 1})}, {"mono", false}});
+            });
+    root().openMenu("routing.channels.menu", std::move(items), channels_->bounds());
+}
+
+void RoutingMatrix::midiChannelMenu(bool from) {
+    const auto* send = shown();
+    if (!send) return;
+    const int current = from ? send->midiFrom : send->midiTo;
+    std::vector<ui::MenuItem> items;
+    for (int channel = 0; channel <= 16; ++channel)
+        items.push_back(
+            {.label = channel ? std::to_string(channel)
+                      : from  ? "All"
+                              : "Original",
+             .run =
+                 [this, from, channel] {
+                     (void)setSends("MIDI send channel", [&](const MatrixModel::Send& x) {
+                         auto midi =
+                             json::Value::object({{"from_channel", from ? channel : x.midiFrom},
+                                                  {"to_channel", from ? x.midiTo : channel}});
+                         return json::Value::object({{"midi", std::move(midi)}});
+                     });
+                 },
+             .checked = channel == current});
+    root().openMenu("routing.midi.channels", std::move(items),
+                    (from ? midiFrom_ : midiTo_)->bounds());
+}
+
 bool RoutingMatrix::learnAt(ui::Point p) {
-    std::vector<std::pair<const ui::Node*, std::string>> controls = {
-        {volume_, "volume"}, {pan_, "pan"}, {mute_, "mute"}, {phase_, "phase_invert"}};
-    const char* taps[] = {"tap:post_fader", "tap:pre_fader", "tap:pre_fx"};
-    for (std::size_t i = 0; i < taps_.size() && i < 3; ++i) controls.push_back({taps_[i], taps[i]});
-    if (midiMode_) controls = {{mute_, "mute"}};
+    std::vector<std::pair<const ui::Node*, std::string>> controls = {{mute_, "mute"}};
+    if (!model_.midi()) {
+        controls.insert(controls.end(),
+                        {{volume_, "volume"}, {pan_, "pan"}, {phase_, "phase_invert"}});
+        for (std::size_t i = 0; i < taps_.size(); ++i)
+            controls.emplace_back(taps_[i], std::string("tap:") + kTaps[i].value);
+    }
     StripControl control;
-    for (const auto& id : selectedSends())
-        if (auto parsed = model::Id::parse(id)) control.objects.push_back(*parsed);
+    for (const auto* x : chosen())
+        if (auto id = model::Id::parse(x->id)) control.objects.push_back(*id);
     if (control.objects.empty()) return false;
     for (const auto& [node, param] : controls)
-        if (node && node->bounds().contains(p)) {
+        if (node->bounds().contains(p)) {
             control.param = param;
             openStripLearnMenu(root(), actions_, std::move(control), {p.x, p.y, 1, 1});
             return true;
         }
     return false;
-}
-
-void RoutingMatrix::level(double db, ui::Gesture g) {
-    if (volumeText_) volumeText_->setText(levelText(db));
-    const auto shown = selectedSend();
-    if (g == ui::Gesture::Begin) {
-        ++gesture_;
-        dragStart_.clear();
-        for (const auto& id : selectedSends())
-            if (const auto* x = sendById(id)) dragStart_[id] = {x->volumeDb, x->pan};
-        return;
-    }
-    if (g == ui::Gesture::End || !shown) return;
-    if (auto id = model::Id::parse(*shown)) actions_.controls().touchSend(*id, "volume");
-    // A drag moves each send by the same dB from where it began (silence
-    // stays put unless the shown send goes there); a one-shot sets them all.
-    const bool drag = g == ui::Gesture::Move && dragStart_.contains(*shown);
-    const double ref = drag ? dragStart_.at(*shown).first : 0;
-    (void)setSends(
-        "Send level",
-        [&](const MatrixModel::Send& x) -> std::optional<json::Value> {
-            json::Value v = json::Value::object();
-            double to = db;
-            if (drag && dragStart_.contains(x.id) && x.id != *shown && db > ui::kFaderSilenceDb) {
-                const double start = dragStart_.at(x.id).first;
-                to = ref <= ui::kFaderSilenceDb || start <= ui::kFaderSilenceDb
-                         ? start
-                         : std::clamp(start + db - ref, ui::kFaderSilenceDb, 12.0);
-            }
-            v["volume_db"] = to;
-            return v;
-        },
-        drag ? "routing.volume:" + std::to_string(gesture_) : "");
-}
-
-void RoutingMatrix::panTo(double pan, ui::Gesture g) {
-    if (panText_) panText_->setText(ui::panText(pan));
-    const auto shown = selectedSend();
-    if (g == ui::Gesture::Begin) {
-        ++gesture_;
-        dragStart_.clear();
-        for (const auto& id : selectedSends())
-            if (const auto* x = sendById(id)) dragStart_[id] = {x->volumeDb, x->pan};
-        return;
-    }
-    if (g == ui::Gesture::End || !shown) return;
-    if (auto id = model::Id::parse(*shown)) actions_.controls().touchSend(*id, "pan");
-    const bool drag = g == ui::Gesture::Move && dragStart_.contains(*shown);
-    const double ref = drag ? dragStart_.at(*shown).second : 0;
-    (void)setSends(
-        "Send pan",
-        [&](const MatrixModel::Send& x) -> std::optional<json::Value> {
-            json::Value v = json::Value::object();
-            v["pan"] = drag && dragStart_.contains(x.id)
-                           ? std::clamp(dragStart_.at(x.id).second + pan - ref, -100.0, 100.0)
-                           : pan;
-            return v;
-        },
-        drag ? "routing.pan:" + std::to_string(gesture_) : "");
-}
-
-void RoutingMatrix::refresh() {
-    if (grid_) grid_->invalidate();
-    if (!details_) return;
-    splitAudio_->visible = hardwareAudioMode_;
-    details_->children().back()->visible = !hardwareAudioMode_;
-    details_->layout.height = ui::SizeRule::fixed(hardwareAudioMode_ ? 28 : 62);
-    bool allSplit = true;
-    for (const auto& s : model_.sources) allSplit = allSplit && (s.width != 2 || s.side != 0);
-    for (const auto& d : model_.destinations) allSplit = allSplit && (d.width != 2 || d.side != 0);
-    splitAudio_->setText(allSplit ? "Join all" : "Split all into L/R");
-    splitAudio_->enabled = model_.hasStereoSignals();
-    hardwareAudioButton_->setOn(hardwareAudioMode_);
-    const auto sends = selectedSends();
-    const MatrixModel::Send* x = sendById(selectedSend().value_or(""));
-    bool addable = false, removable = !sends.empty();
-    for (const Cell& c : selection_)
-        if (const auto at = locate(c)) {
-            const bool parent = parentCell(at->first, at->second);
-            const bool on = model_.sources[at->first].parentSend;
-            if (model_.sendsAt(at->first, at->second).empty() &&
-                (parent ? !on : model_.blocked(at->first, at->second).empty()))
-                addable = true;
-            if (parent && on) removable = true;
-        }
-    add_->enabled = addable;
-    add_->primary = addable;
-    remove_->enabled = removable;
-    for (const auto& n : details_->children().back()->children())  // the controls' row
-        n->enabled = x != nullptr;
-    // A rack send has level and mute only (ADR-0075).
-    const bool rackSend = !midiMode_ && std::any_of(sends.begin(), sends.end(), [&](auto& id) {
-        const auto* y = sendById(id);
-        return y && y->from.starts_with("mo_");
-    });
-    if (rackSend)
-        for (ui::Node* widget : {static_cast<ui::Node*>(pan_), static_cast<ui::Node*>(channels_),
-                                 static_cast<ui::Node*>(phase_)})
-            widget->enabled = false;
-    for (ui::Button* tap : taps_)
-        if (rackSend) tap->enabled = false;
-    auto nameOf = [&](const std::string& id) {
-        for (const auto& s : model_.sources)
-            if (s.id == id) return s.name.empty() ? id : s.name;
-        for (const auto& d : model_.destinations)
-            if (d.id == id) return d.name.empty() ? id : d.name;
-        return id;
-    };
-    if (hardwareAudioMode_) {
-        sendTitle_->setText(selection_.empty() ? "Select input/output assignments"
-                                               : std::to_string(selection_.size()) +
-                                                     (selection_.size() == 1 ? " cell selected"
-                                                                             : " cells selected"));
-    } else if (selection_.empty())
-        sendTitle_->setText("Select a route to adjust its level, pan and channels");
-    else if (selection_.size() == 1 && !x) {
-        const Cell& c = *selection_.begin();
-        sendTitle_->setText(nameOf(c.source) + " → " + nameOf(c.destination) +
-                            ": no send (double-click or Add)");
-    } else if (sends.size() <= 1 && x) {
-        std::string from = nameOf(x->from);
-        for (const auto& s : model_.sources)  // an auxiliary pair's send: its row's name
-            if (s.id == x->from && s.pair != 1 && s.pair == MatrixModel::sourcePair(*x))
-                from = s.strip + " " + s.name;
-        sendTitle_->setText(from + " → " + nameOf(x->to) + (x->mute ? " (muted)" : ""));
-    } else {
-        sendTitle_->setText(std::to_string(selection_.size()) + " cells selected, " +
-                            std::to_string(sends.size()) + " sends");
-    }
-    for (ui::Node* widget : {static_cast<ui::Node*>(volume_), static_cast<ui::Node*>(pan_),
-                             static_cast<ui::Node*>(volumeText_), static_cast<ui::Node*>(panText_),
-                             static_cast<ui::Node*>(channels_), static_cast<ui::Node*>(phase_)})
-        widget->visible = !midiMode_ && !hardwareAudioMode_;
-    midiFrom_->visible = midiTo_->visible = midiMode_;
-    audioMode_->setOn(!midiMode_ && !hardwareAudioMode_);
-    midiModeButton_->setOn(midiMode_ && !hardwareMidiMode_);
-    hardwareModeButton_->setOn(hardwareMidiMode_);
-    midiFrom_->setText("From channel: " + (x && x->midiFrom ? std::to_string(x->midiFrom) : "All"));
-    midiTo_->setText("To channel: " + (x && x->midiTo ? std::to_string(x->midiTo) : "Original"));
-    root().relayout();
-    if (!x) {  // nothing to edit: neutral controls
-        volume_->setValue(0);
-        pan_->setValue(0);
-        volumeText_->setText("");
-        panText_->setText("");
-        const char* plain[] = {"Post", "Pre", "Pre-FX"};
-        for (std::size_t i = 0; i < taps_.size(); ++i)
-            taps_[i]->setText(midiMode_ ? (i == 0   ? "Post-fader"
-                                           : i == 1 ? "Post-FX"
-                                                    : "Pre-FX")
-                                        : plain[i]);
-        mute_->setText("Mute");
-        channels_->setText("L/R");
-        phase_->setText("\u00f8");
-        return;
-    }
-    // The shown send's values; the tap marked when every selected send has it.
-    const char* names[] = {"post_fader", "pre_fader", "pre_fx"};
-    const char* labels[] = {"Post", "Pre", "Pre-FX"};
-    bool allMuted = true, allInverted = true;
-    for (const auto& id : sends)
-        if (const auto* y = sendById(id)) {
-            allMuted = allMuted && y->mute;
-            allInverted = allInverted && y->phaseInvert;
-        }
-    for (std::size_t i = 0; i < taps_.size(); ++i) {
-        bool every = true;
-        for (const auto& id : sends)
-            if (const auto* y = sendById(id)) every = every && y->tap == names[i];
-        taps_[i]->setText(std::string(every ? "• " : "") + (midiMode_ ? (i == 0   ? "Post-fader"
-                                                                         : i == 1 ? "Post-FX"
-                                                                                  : "Pre-FX")
-                                                                      : labels[i]));
-    }
-    if (!volume_->dragging()) {
-        volume_->setValue(x->volumeDb);
-        volumeText_->setText(levelText(x->volumeDb));
-    }
-    pan_->setValue(x->pan);
-    panText_->setText(ui::panText(x->pan));
-    mute_->setText(allMuted ? "Unmute" : "Mute");
-    channels_->setText(channelsText(*x));
-    phase_->setText(allInverted ? "ø on" : "ø");
-}
-
-void RoutingMatrix::setMode(bool midi, bool hardwareMidi, bool hardwareAudio) {
-    const bool changed = midiMode_ != midi || hardwareMidiMode_ != hardwareMidi ||
-                         hardwareAudioMode_ != hardwareAudio;
-    midiMode_ = midi;
-    hardwareMidiMode_ = hardwareMidi;
-    hardwareAudioMode_ = hardwareAudio;
-    if (audioMode_) audioMode_->setOn(!midi && !hardwareAudio);
-    if (midiModeButton_) midiModeButton_->setOn(midi && !hardwareMidi);
-    if (hardwareModeButton_) hardwareModeButton_->setOn(hardwareMidi);
-    if (hardwareAudioButton_) hardwareAudioButton_->setOn(hardwareAudio);
-    if (!changed) return;
-    selection_.clear();
-    anchor_.reset();
-    anchorRow_.reset();
-    anchorCol_.reset();
-    if (isOpen()) {
-        if (auto result = reload(); !result && status_) status_->setText(result.error().message);
-    }
-}
-
-void RoutingMatrix::setMidiMode(bool midi) { setMode(midi, false, false); }
-
-void RoutingMatrix::setHardwareMidiMode() { setMode(true, true, false); }
-
-void RoutingMatrix::midiChannelMenu(bool from) {
-    const auto* shown = sendById(selectedSend().value_or(""));
-    if (!shown) return;
-    const int selected = from ? shown->midiFrom : shown->midiTo;
-    std::vector<ui::MenuItem> items;
-    for (int channel = 0; channel <= 16; ++channel) {
-        const std::string label = channel ? std::to_string(channel) : from ? "All" : "Original";
-        items.push_back(
-            {label, "",
-             [this, from, channel] {
-                 (void)setSends(
-                     "MIDI send channel",
-                     [from, channel](const MatrixModel::Send& send) -> std::optional<json::Value> {
-                         auto edit = json::Value::object(), midi = json::Value::object();
-                         midi["from_channel"] = from ? channel : send.midiFrom;
-                         midi["to_channel"] = from ? send.midiTo : channel;
-                         edit["midi"] = std::move(midi);
-                         return edit;
-                     });
-             },
-             true, false, channel == selected});
-    }
-    root().openMenu("routing.midi.channels", std::move(items),
-                    (from ? midiFrom_ : midiTo_)->bounds());
-}
-
-void RoutingMatrix::sync() {
-    if (isOpen() &&
-        (app_.projectGeneration() != projectGeneration_ || app_.head().version != version_ ||
-         app_.midiPreferencesRevision() != midiPreferencesRevision_ ||
-         (hardwareAudioMode_ && hardwareAudioChanged())))
-        (void)reload();
 }
 
 }  // namespace supple::gui

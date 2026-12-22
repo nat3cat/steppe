@@ -42,12 +42,8 @@ class RoutingMatrix {
     void close() { panel_.close(); }
     void open(std::optional<ui::Rect> anchor = std::nullopt);
     bool isOpen() const { return grid_ != nullptr; }
-    void setMidiMode(bool midi);
-    bool midiMode() const { return midiMode_; }
-    void setHardwareMidiMode();
-    bool hardwareMidiMode() const { return hardwareMidiMode_; }
-    void setHardwareAudioMode();
-    bool hardwareAudioMode() const { return hardwareAudioMode_; }
+    void setMode(RoutingMode mode);
+    RoutingMode mode() const { return mode_; }
     // View state only: project UI sidecar, never the engine/project model.
     json::Value saveAudioSplits() const;
     void loadAudioSplits(const json::Value& value);
@@ -96,74 +92,101 @@ class RoutingMatrix {
     std::string hoverText(std::size_t row, std::size_t col) const;
 
   private:
-    std::string inputReplacement(const MatrixModel::Source&, const MatrixModel::Destination&) const;
-    std::string statusMessage_;
-    void midiChannelMenu(bool from);
-    void setMode(bool midi, bool hardwareMidi, bool hardwareAudio);
+    // --- the window
+    void addHeader(ui::Node& panel);
+    void addGrid(ui::Node& panel);
+    void addDetails(ui::Node& panel);
+    void addControls(ui::Node& row);
     Status reload();
-    Status adoptModel(MatrixModel next);
-    Status reloadHardwareAudio();
-    Status editHardwareAudio(bool remove, bool replace = false);
-    bool hardwareAudioChanged() const;
-    std::set<std::string> audioSplits_;
-    const engine::Backend* audioBackend_ = nullptr;
-    unsigned audioInputs_ = 0, audioOutputs_ = 0;
-    int ltcOutput_ = 0;
-    void refresh();  // the controls, from the selection
-    void select(std::set<Cell> cells, std::optional<Cell> anchor);
-    Cell cellAt(std::size_t row, std::size_t col) const;
-    std::optional<std::pair<std::size_t, std::size_t>> locate(const Cell& c) const;
-    bool parentCell(std::size_t row, std::size_t col) const;
-    const MatrixModel::Send* sendById(const std::string& id) const;
+    AudioDeviceView audioDevice() const;
+    // The buttons and controls, from the selection.
+    void refresh();
+    void showTitle();
+    void showSend();
+    void say(std::string message);  // in the status line until the next click
     Result<json::Value> exec(const std::string& command, json::Value args,
-                             const cmd::Origin* origin = nullptr);
-    // route.set on every selected send, one undo step; `field` from `each`.
-    Status setSends(const std::string& label,
-                    const std::function<std::optional<json::Value>(const MatrixModel::Send&)>& each,
-                    const std::string& gesture = {});
-    void level(double db, ui::Gesture g);
+                             const std::string& step = {});
+
+    // --- the selection
+    void select(std::set<Cell> cells, std::optional<Cell> anchor);
+    void clearSelection();
+    void clickLine(bool row, std::size_t line, unsigned mods);
+    Cell cellAt(std::size_t row, std::size_t col) const;
+    std::optional<MatrixModel::At> locate(const Cell& c) const;
+    std::vector<const MatrixModel::Send*> chosen() const;  // the sends at the selected cells
+    const MatrixModel::Send* shown() const;                // the one the controls show
+
+    // --- edits
+    // What an input assigned to `dest` takes the place of ("" for nothing).
+    std::string inputReplacement(const MatrixModel::Source& source,
+                                 const MatrixModel::Destination& dest) const;
+    using Edit = std::pair<std::string, json::Value>;  // a command and its arguments
+    Edit connection(const MatrixModel::Source& s, const MatrixModel::Destination& d) const;
+    Edit parentSend(const MatrixModel::Source& s, bool on) const;
+    // A device's channels to the selected cells, or away from them; `replace`:
+    // also where another is.
+    Status editHardwareAudio(bool remove, bool replace = false);
+    void splitAudio(const std::string& signal, bool split);
+    // route.set on every selected send, one undo step; the fields from `each`.
+    using SendEdit = std::function<std::optional<json::Value>(const MatrixModel::Send&)>;
+    Status editSends(const std::string& label, const SendEdit& each, const std::string& step);
+    Status setSends(const std::string& label, const SendEdit& each);  // and shows them
+    void toggleSends(const char* label, const char* field, bool MatrixModel::Send::* flag);
+    // The level (`level`) or the pan of the selected sends.
+    void adjust(bool level, double to, ui::Gesture g);
+    void dragSends(bool level, double to, const MatrixModel::Send& lead);
+    void channelsMenu();
+    void midiChannelMenu(bool from);
     // A right-click at `p` on a send control: its MIDI learn menu for the
     // selected sends (false: no control there, or no send selected).
     bool learnAt(ui::Point p);
-    void panTo(double pan, ui::Gesture g);
+    void portContext(bool output, const std::string& port, ui::Point at);
+    void portOffset(bool output, const std::string& port);
+
     ui::Root& root() const { return panel_.root(); }
     FloatingPanel& panel_;
     AppActions& actions_;
     cmd::Dispatcher& dispatcher_;
     engine::EngineApp& app_;
+    RoutingMode mode_ = RoutingMode::Audio;
     MatrixModel model_;
-    void portContext(bool output, const std::string& port, ui::Point at);
-    void portOffset(bool output, const std::string& port);
-    bool midiMode_ = false, hardwareMidiMode_ = false, hardwareAudioMode_ = false;
-    std::uint64_t midiPreferencesRevision_ = 0;
-    // The mode switch: two latching tabs, the active one lit (as the render
-    // dialog's output tabs).
-    ui::Toggle *audioMode_ = nullptr, *midiModeButton_ = nullptr, *hardwareModeButton_ = nullptr;
-    ui::Toggle* hardwareAudioButton_ = nullptr;
-    ui::Button* splitAudio_ = nullptr;
-    ui::Button *midiFrom_ = nullptr, *midiTo_ = nullptr;
+    std::set<std::string> audioSplits_;  // the signals shown as an L and an R
+    // What the model was read at.
     std::uint64_t version_ = 0;
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
+    std::uint64_t midiPreferencesRevision_ = 0;
+    AudioDeviceView audioDevice_;
+
     std::set<Cell> selection_;
     std::optional<Cell> anchor_;
-    std::optional<std::size_t> anchorRow_, anchorCol_;  // Shift on a row's / column's name
+    struct Line {
+        bool row = false;
+        std::size_t index = 0;
+    };
+    std::optional<Line> anchorLine_;  // Shift on a row's or a column's name
+    std::string message_;             // say()'s
     // A drag of the level or pan: each send's value when it began.
-    int gesture_ = 0;
-    std::map<std::string, std::pair<double, double>> dragStart_;
+    int steps_ = 0;
+    std::map<std::string, double> dragStart_;
+
     RoutingGrid* grid_ = nullptr;
     ui::Label* status_ = nullptr;
-    ui::Label* sendTitle_ = nullptr;
+    std::vector<std::pair<RoutingMode, ui::Toggle*>> tabs_;  // the active one lit
     ui::Node* details_ = nullptr;
+    ui::Label* sendTitle_ = nullptr;
+    ui::Button* splitAudio_ = nullptr;
+    ui::Button* add_ = nullptr;
+    ui::Button* remove_ = nullptr;
+    ui::Node* controls_ = nullptr;  // the selected sends'
+    std::vector<ui::Button*> taps_;
     ui::Fader* volume_ = nullptr;
     ui::Label* volumeText_ = nullptr;
     ui::PanControl* pan_ = nullptr;
     ui::Label* panText_ = nullptr;
-    ui::Button* add_ = nullptr;
-    ui::Button* remove_ = nullptr;
-    ui::Button* mute_ = nullptr;
     ui::Button* channels_ = nullptr;  // the channel map (a menu)
+    ui::Button *midiFrom_ = nullptr, *midiTo_ = nullptr;
     ui::Button* phase_ = nullptr;
-    std::vector<ui::Button*> taps_;
+    ui::Button* mute_ = nullptr;
 };
 
 }  // namespace supple::gui

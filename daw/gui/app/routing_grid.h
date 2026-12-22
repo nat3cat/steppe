@@ -27,7 +27,7 @@ struct GridHooks {
     std::function<void()> all;
     std::function<void()> remove;
     std::function<bool(std::size_t, std::size_t)> selected;
-    std::function<void(std::optional<std::pair<std::size_t, std::size_t>>)> hover;
+    std::function<void(std::optional<MatrixModel::At>)> hover;
 };
 
 class RoutingGrid : public ui::Node {
@@ -40,7 +40,7 @@ class RoutingGrid : public ui::Node {
         modelChanged();
     }
 
-    std::optional<std::pair<std::size_t, std::size_t>> cellAt(ui::Point p) const;
+    std::optional<MatrixModel::At> cellAt(ui::Point p) const;
     std::optional<std::size_t> rowAt(float py) const;
     std::optional<std::size_t> columnAt(float px) const;
 
@@ -58,7 +58,7 @@ class RoutingGrid : public ui::Node {
   private:
     const MatrixModel& m_;
     GridHooks hooks_;
-    std::optional<std::pair<std::size_t, std::size_t>> hovered_;
+    std::optional<MatrixModel::At> hovered_;
     float scrollX_ = 0, scrollY_ = 0, cellSize_ = 22;
 };
 

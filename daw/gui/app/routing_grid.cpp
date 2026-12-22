@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 #include "supple/ui/design.h"
 
@@ -42,11 +43,11 @@ void RoutingGrid::modelChanged() {
     invalidate();
 }
 
-std::optional<std::pair<std::size_t, std::size_t>> RoutingGrid::cellAt(ui::Point p) const {
+std::optional<MatrixModel::At> RoutingGrid::cellAt(ui::Point p) const {
     const auto r = rowAt(p.y);
     const auto c = columnAt(p.x);
     if (!r || !c || p.x < bounds().x + kLabelW || p.y < bounds().y + kHeaderH) return std::nullopt;
-    return std::pair{*r, *c};
+    return MatrixModel::At{*r, *c};
 }
 
 std::optional<std::size_t> RoutingGrid::rowAt(float py) const {
@@ -69,7 +70,7 @@ void RoutingGrid::paint(ui::Canvas& c) {
     c.fillRect(b, t.color("panel"));
     const float gx = b.x + kLabelW - scrollX_, gy = b.y + kHeaderH - scrollY_;
     const ui::Rect cells{b.x + kLabelW, b.y + kHeaderH, b.w - kLabelW, b.h - kHeaderH};
-    const auto signal = t.color(m_.midi ? "midi-send" : "accent");
+    const auto signal = t.color(m_.midi() ? "midi-send" : "accent");
     c.fillRect(cells, t.color("ground"));
     c.fillRect({b.x, b.y, kLabelW, kHeaderH}, t.color("deck"));
     // The frozen corner labels the axes and doubles as the key.
@@ -82,9 +83,9 @@ void RoutingGrid::paint(ui::Canvas& c) {
            ui::Font::UiBold, t.type("small"), t.color("ink"));
     c.fillRect({x0, y0 + 50, kLabelW - 32, 1}, t.color("rule"));
     c.fillCircle({x0 + 7, y0 + 73}, 5, signal);
-    c.text({x0 + 21, y0 + 62, 64, 22}, m_.hardwareAudio ? "Assigned" : "Send", ui::Font::Ui,
+    c.text({x0 + 21, y0 + 62, 64, 22}, m_.hardwareAudio() ? "Assigned" : "Send", ui::Font::Ui,
            t.type("caption"), t.color("ink-quiet"));
-    const bool parents = !m_.hardwareAudio && !m_.midi;
+    const bool parents = !m_.hardwareAudio() && !m_.midi();
     if (parents)
         c.strokeRound({x0 + 81, y0 + 67, 12, 12}, 3, t.color("ink-quiet"), 1.5f);
     else
@@ -108,7 +109,7 @@ void RoutingGrid::paint(ui::Canvas& c) {
         const auto& d = m_.destinations[col];
         const float x = gx + static_cast<float>(col) * cellSize_;
         if (x + cellSize_ < cells.x || x > cells.right()) continue;
-        if (hovered_ && hovered_->second == col)
+        if (hovered_ && hovered_->col == col)
             c.fillRect({x, b.y, cellSize_, kHeaderH}, t.color("selection"));
         // A master's mark is heavier (its spine, gui.md §7).
         const float mark = d.type == "master" ? 5.0f : 3.0f;
@@ -116,10 +117,10 @@ void RoutingGrid::paint(ui::Canvas& c) {
         // type uses.
         if (d.kind == "midi_output" || d.kind == "audio_output") {
             c.strokeCircle({x + cellSize_ / 2, b.y + kHeaderH - 6}, 4,
-                           t.color(m_.hardwareAudio ? "signal-audio" : "midi-send"), 1.5f);
+                           t.color(m_.hardwareAudio() ? "signal-audio" : "midi-send"), 1.5f);
             c.line({x + cellSize_ / 2 - 2, b.y + kHeaderH - 6},
                    {x + cellSize_ / 2 + 2, b.y + kHeaderH - 6},
-                   t.color(m_.hardwareAudio ? "signal-audio" : "midi-send"));
+                   t.color(m_.hardwareAudio() ? "signal-audio" : "midi-send"));
         } else
             c.fillRect({x + 4, b.y + kHeaderH - 3 - mark, cellSize_ - 8, mark},
                        d.kind == "key"      ? t.color("agent")
@@ -127,7 +128,7 @@ void RoutingGrid::paint(ui::Canvas& c) {
                                             : typeColor(d.type, d.id));
         nvgSave(vg);
         nvgTranslate(vg, x + cellSize_ / 2, b.y + kHeaderH - 13);
-        nvgRotate(vg, -static_cast<float>(M_PI) / 2);
+        nvgRotate(vg, -std::numbers::pi_v<float> / 2);
         if (d.clock) {
             c.strokeCircle({5, 0}, 4, t.color("ink"));
             c.line({5, -3}, {5, 0}, t.color("ink"));
@@ -146,7 +147,7 @@ void RoutingGrid::paint(ui::Canvas& c) {
         const auto& s = m_.sources[row];
         const float y = gy + static_cast<float>(row) * cellSize_;
         if (y + cellSize_ < cells.y || y > cells.bottom()) continue;
-        if (hovered_ && hovered_->first == row)
+        if (hovered_ && hovered_->row == row)
             c.fillRect({b.x, y, kLabelW, cellSize_}, t.color("selection"));
         else if (row % 2 == 1)
             c.fillRect({b.x, y, kLabelW, cellSize_}, t.color("deck"));
@@ -159,9 +160,9 @@ void RoutingGrid::paint(ui::Canvas& c) {
         const float mark = s.type == "master" ? 5.0f : 3.0f;
         if (s.type == "midi_input" || s.type == "audio_input") {
             c.strokeCircle({b.x + indent - 3, y + cellSize_ / 2}, 3.5f,
-                           t.color(m_.hardwareAudio ? "signal-audio" : "midi-send"), 1.5f);
+                           t.color(m_.hardwareAudio() ? "signal-audio" : "midi-send"), 1.5f);
             c.line({b.x + indent - 5, y + cellSize_ / 2}, {b.x + indent - 1, y + cellSize_ / 2},
-                   t.color(m_.hardwareAudio ? "signal-audio" : "midi-send"));
+                   t.color(m_.hardwareAudio() ? "signal-audio" : "midi-send"));
         } else
             c.fillRound({b.x + indent - 6 - mark, y + 5, mark, cellSize_ - 10}, 1,
                         typeColor(s.type, s.id));
@@ -194,9 +195,9 @@ void RoutingGrid::paint(ui::Canvas& c) {
             const ui::Rect r{x + 1, y + 1, cellSize_ - 2, cellSize_ - 2};
             const auto sends = m_.sendsAt(row, col);
             const bool blocked = sends.empty() && !m_.blocked(row, col).empty();
-            const bool hovered = hovered_ && hovered_->first == row && hovered_->second == col;
+            const bool hovered = hovered_ && hovered_->row == row && hovered_->col == col;
             const bool sel = hooks_.selected(row, col);
-            const bool crossed = hovered_ && (hovered_->first == row || hovered_->second == col);
+            const bool crossed = hovered_ && (hovered_->row == row || hovered_->col == col);
             const auto tile = t.color(blocked ? "lane" : "key");
             const auto radius = t.radius("s");
             c.fillRound(r, radius,
@@ -210,9 +211,10 @@ void RoutingGrid::paint(ui::Canvas& c) {
                 ui::drawIcon(c, ui::Icon::Plus, r, signal, 14);
             if (!sends.empty()) {
                 const auto dot = r.inset(std::max(4.f, (r.w - 15) / 2));
-                const auto colour = sends.front()->mute ? t.color("ink-faint")
-                                                        : t.color(m_.midi ? "midi-send" : "accent");
-                if (m_.hardwareAudio && sends.front()->mono) {
+                const auto colour = sends.front()->mute
+                                        ? t.color("ink-faint")
+                                        : t.color(m_.midi() ? "midi-send" : "accent");
+                if (m_.hardwareAudio() && sends.front()->mono) {
                     c.strokeRound(dot, 3, colour);
                     c.text(dot, "M", ui::Font::UiBold, t.type("caption"), colour,
                            ui::kCenter | ui::kMiddle);
@@ -230,8 +232,7 @@ void RoutingGrid::paint(ui::Canvas& c) {
             }
             if (sel) c.strokeRound({r.x + 1, r.y + 1, r.w - 2, r.h - 2}, 3, t.color("focus"), 2);
             // The implicit parent send: outlined when on, a faint corner mark when off.
-            if (!m_.midi && m_.destinations[col].kind == "track" && m_.sources[row].pair == 1 &&
-                m_.sources[row].parent == m_.destinations[col].id) {
+            if (m_.parentAt(row, col)) {
                 if (m_.sources[row].parentSend)
                     c.strokeRound(r.inset(3), 3, t.color("ink-quiet"), 1.4f);
                 else
@@ -246,9 +247,8 @@ void RoutingGrid::paint(ui::Canvas& c) {
 
 ui::Cursor RoutingGrid::cursorAt(ui::Point p) const {
     const auto cell = cellAt(p);
-    if (!cell || !m_.sendsAt(cell->first, cell->second).empty()) return ui::Cursor::Arrow;
-    return m_.blocked(cell->first, cell->second).empty() ? ui::Cursor::Arrow
-                                                         : ui::Cursor::NotAllowed;
+    if (!cell || !m_.sendsAt(cell->row, cell->col).empty()) return ui::Cursor::Arrow;
+    return m_.blocked(cell->row, cell->col).empty() ? ui::Cursor::Arrow : ui::Cursor::NotAllowed;
 }
 
 bool RoutingGrid::onPointer(const ui::PointerEvent& e) {
@@ -288,9 +288,9 @@ bool RoutingGrid::onPointer(const ui::PointerEvent& e) {
             if (auto col = columnAt(e.pos.x)) hooks_.column(*col, e.mods);
         } else if (auto cell = cellAt(e.pos)) {
             if (e.clicks >= 2)
-                hooks_.doubleCell(cell->first, cell->second);
+                hooks_.doubleCell(cell->row, cell->col);
             else
-                hooks_.cell(cell->first, cell->second, e.mods);
+                hooks_.cell(cell->row, cell->col, e.mods);
         }
         invalidate();
         return true;

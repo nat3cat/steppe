@@ -2561,7 +2561,7 @@ TEST_CASE("routing matrix: MIDI mode exposes channels and note modules with MIDI
     routing.open();
     REQUIRE(routing.root().click("routing.mode.midi"));
     routing.root().frame(false);
-    REQUIRE(matrix.midiMode());
+    REQUIRE(matrix.mode() == gui::RoutingMode::Midi);
     // The switch shows the mode: the MIDI tab lit, the Audio tab not.
     const auto tab = [&](const char* id) {
         return static_cast<const ui::Toggle*>(routing.root().find(id))->on();
@@ -2570,7 +2570,7 @@ TEST_CASE("routing matrix: MIDI mode exposes channels and note modules with MIDI
     CHECK_FALSE(tab("routing.mode.audio"));
     REQUIRE(routing.root().click("routing.mode.midi"));  // the lit tab stays lit
     CHECK(tab("routing.mode.midi"));
-    CHECK(matrix.midiMode());
+    CHECK(matrix.mode() == gui::RoutingMode::Midi);
     const auto& model = matrix.model();
     bool hasOutput = false, hasNotes = false;
     std::size_t row = 0, col = 0;
@@ -2616,15 +2616,15 @@ TEST_CASE("routing matrix: MIDI mode exposes channels and note modules with MIDI
     REQUIRE(routing.root().click("routing.remove"));
     CHECK(model.sendsAt(row, col).empty());
     REQUIRE(routing.root().click("routing.mode.audio"));
-    CHECK_FALSE(matrix.midiMode());
+    CHECK(matrix.mode() == gui::RoutingMode::Audio);
     CHECK(tab("routing.mode.audio"));
     CHECK_FALSE(tab("routing.mode.midi"));
     f.snapshot("routing-audio.png", &routing.root());
     CHECK(matrix.volumeControl()->visible);
-    matrix.setMidiMode(true);
+    matrix.setMode(gui::RoutingMode::Midi);
     matrix.close();
     matrix.open();
-    CHECK(matrix.midiMode());
+    CHECK(matrix.mode() == gui::RoutingMode::Midi);
 }
 
 TEST_CASE("routing matrix: hardware ports share input assignments and output menus") {
@@ -2639,8 +2639,7 @@ TEST_CASE("routing matrix: hardware ports share input assignments and output men
     routing.open();
     REQUIRE(routing.root().click("routing.mode.hardware"));
     routing.root().frame(false);
-    REQUIRE(matrix.hardwareMidiMode());
-    CHECK(matrix.midiMode());
+    REQUIRE(matrix.mode() == gui::RoutingMode::HardwareMidi);
     const auto& model = matrix.model();
     REQUIRE(model.sources.front().type == "midi_input");
     std::size_t row = 0, col = 0, out = 0;
@@ -2697,10 +2696,10 @@ TEST_CASE("routing matrix: hardware ports share input assignments and output men
     f.snapshot("routing-hardware-midi.png", &routing.root());
     matrix.close();
     matrix.open();
-    CHECK(matrix.hardwareMidiMode());
+    CHECK(matrix.mode() == gui::RoutingMode::HardwareMidi);
     routing.root().frame(false);
     REQUIRE(routing.root().click("routing.mode.midi"));
-    CHECK_FALSE(matrix.hardwareMidiMode());
+    CHECK(matrix.mode() == gui::RoutingMode::Midi);
 }
 
 TEST_CASE("routing matrix: wildcard input removal is atomic and replacements are explicit") {
@@ -2712,7 +2711,7 @@ TEST_CASE("routing matrix: wildcard input removal is atomic and replacements are
     f.exec("track.set", R"({"track":")" + channel + R"(","record_midi":"*"})");
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareMidiMode();
+    matrix.setMode(gui::RoutingMode::HardwareMidi);
     routing.open();
     const auto& model = matrix.model();
     const std::size_t col = routing.col(channel);
@@ -2745,7 +2744,7 @@ TEST_CASE("routing matrix: output offset previews the prepared shared audio lead
     f.exec("route.add", R"({"from":")" + source + R"(","to_midi":"Synth","midi":{}})");
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareMidiMode();
+    matrix.setMode(gui::RoutingMode::HardwareMidi);
     routing.open();
     auto menu = matrix.midiPortMenu(true, "Synth");
     REQUIRE(menu.back().label == "Timing offset…");
@@ -2771,7 +2770,7 @@ TEST_CASE("routing matrix: an output header's menu sets clock output, its mark s
                                {.anticipative = false, .workers = 0}));
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareMidiMode();
+    matrix.setMode(gui::RoutingMode::HardwareMidi);
     routing.open();
     auto column = [&](const std::string& name) {
         for (const auto& d : matrix.model().destinations)
@@ -2841,7 +2840,7 @@ TEST_CASE("routing matrix: a single wildcard input cell can be removed") {
     f.exec("track.set", R"({"track":")" + channel + R"(","record_midi":"*"})");
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareMidiMode();
+    matrix.setMode(gui::RoutingMode::HardwareMidi);
     routing.open();
     const auto& model = matrix.model();
     const std::size_t col = routing.col(channel);
@@ -2906,9 +2905,7 @@ TEST_CASE("Hardware Audio: assignments replace inputs, edit masters and warn abo
     auto& matrix = routing.matrix;
     REQUIRE(f.actions->run("ui.routing.hardware_audio"));
     routing.root().frame(false);
-    REQUIRE(matrix.hardwareAudioMode());
-    CHECK_FALSE(matrix.hardwareMidiMode());
-    CHECK_FALSE(matrix.midiMode());
+    REQUIRE(matrix.mode() == gui::RoutingMode::HardwareAudio);
     CHECK_FALSE(matrix.volumeControl()->visible);
     const auto in = audioRow(matrix, "audio_in:1");
     const auto col = audioCol(matrix, channel);
@@ -2964,20 +2961,18 @@ TEST_CASE("Hardware Audio: assignments replace inputs, edit masters and warn abo
     CHECK(audioOutput(f).empty());
     matrix.close();
     matrix.open();
-    CHECK(matrix.hardwareAudioMode());
+    CHECK(matrix.mode() == gui::RoutingMode::HardwareAudio);
     routing.root().frame(false);
     REQUIRE(routing.root().click("routing.mode.hardware"));
-    CHECK_FALSE(matrix.hardwareAudioMode());
-    CHECK(matrix.hardwareMidiMode());
+    CHECK(matrix.mode() == gui::RoutingMode::HardwareMidi);
     REQUIRE(routing.root().click("routing.mode.hardware_audio"));
-    CHECK(matrix.hardwareAudioMode());
-    CHECK_FALSE(matrix.hardwareMidiMode());
+    CHECK(matrix.mode() == gui::RoutingMode::HardwareAudio);
     REQUIRE(matrix.clickCell(audioRow(matrix, "audio_in:1"), audioCol(matrix, channel)));
     REQUIRE(routing.root().click("routing.mode.hardware_audio"));
     CHECK(matrix.selectedCells() == 1);
     CHECK(static_cast<ui::Toggle*>(routing.root().find("routing.mode.hardware_audio"))->on());
     REQUIRE(routing.root().click("routing.mode.audio"));
-    CHECK_FALSE(matrix.hardwareAudioMode());
+    CHECK(matrix.mode() == gui::RoutingMode::Audio);
     CHECK(matrix.selectedCells() == 0);
 }
 
@@ -2988,7 +2983,7 @@ TEST_CASE("Hardware Audio: per-signal and whole-tab split edit only representabl
     const auto channel = f.exec("track.add", R"({"name":"Stereo input"})")["track"].asString();
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareAudioMode();
+    matrix.setMode(gui::RoutingMode::HardwareAudio);
     routing.open();
     const auto version = f.app->head().version;
     // Exercise the row-header right-click path as well as the menu seam.
@@ -3072,7 +3067,7 @@ TEST_CASE("Hardware Audio: conflicting selections refuse atomically, input sides
     const auto channel = f.exec("track.add", R"({"name":"Unassigned input"})")["track"].asString();
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareAudioMode();
+    matrix.setMode(gui::RoutingMode::HardwareAudio);
     matrix.open();
     const auto version = f.app->head().version;
     REQUIRE(matrix.clickCell(audioRow(matrix, "audio_in:1"), audioCol(matrix, channel)));
@@ -3112,7 +3107,7 @@ TEST_CASE("Hardware Audio: a 64-channel device stays addressable and refreshes o
     const auto channel = f.exec("track.add", R"({"name":"Last pair"})")["track"].asString();
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareAudioMode();
+    matrix.setMode(gui::RoutingMode::HardwareAudio);
     matrix.open();
     CHECK(audioRow(matrix, "audio_in:63") < matrix.model().sources.size());
     CHECK(audioCol(matrix, "audio_out:63") < matrix.model().destinations.size());
@@ -3167,7 +3162,7 @@ TEST_CASE("Hardware Audio: mono signals and odd device channels stay joined") {
     const auto mono = f.exec("track.add", R"({"name":"Mono","channels":1})")["track"].asString();
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareAudioMode();
+    matrix.setMode(gui::RoutingMode::HardwareAudio);
     matrix.open();
     CHECK_FALSE(matrix.audioSignalMenu(false, audioCol(matrix, mono))[0].enabled);
     CHECK_FALSE(matrix.audioSignalMenu(true, audioRow(matrix, "audio_in:3"))[0].enabled);
@@ -3184,7 +3179,7 @@ TEST_CASE("Hardware Audio: LTC resolves the unavailable default to output two") 
     AudioGridDevice device(*f.app, 2, 2);
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareAudioMode();
+    matrix.setMode(gui::RoutingMode::HardwareAudio);
     matrix.open();
     f.exec("sync.set", R"({"ltc_output":true,"ltc_output_channel":3})");
     matrix.sync();
@@ -3223,7 +3218,7 @@ TEST_CASE("Hardware Audio: swap sides atomically and refuse mixed blocked select
     AudioGridDevice device(*f.app, 2, 4);
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareAudioMode();
+    matrix.setMode(gui::RoutingMode::HardwareAudio);
     matrix.open();
     matrix.splitAllAudio(true);
     const auto l = audioRow(matrix, "tr_0", 1), r = audioRow(matrix, "tr_0", 2);
@@ -3256,7 +3251,7 @@ TEST_CASE("Hardware Audio: joined mono cells identify mono and double-click rest
     f.exec("track.set", R"({"track":"tr_0","hw_output":[5]})");
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareAudioMode();
+    matrix.setMode(gui::RoutingMode::HardwareAudio);
     routing.open();
     auto hover = [&](std::size_t row, std::size_t col) {
         ui::PointerEvent e;
@@ -3292,7 +3287,7 @@ TEST_CASE(
     f.exec("track.set", R"({"track":"tr_0","hw_output":[1]})");
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareAudioMode();
+    matrix.setMode(gui::RoutingMode::HardwareAudio);
     matrix.open();
     matrix.splitAllAudio(true);
     REQUIRE(
@@ -3354,7 +3349,7 @@ TEST_CASE("Hardware Audio: stale deleted targets refuse the whole selection") {
     const auto channel = f.exec("track.add", R"({"name":"Removed input"})")["track"].asString();
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareAudioMode();
+    matrix.setMode(gui::RoutingMode::HardwareAudio);
     matrix.open();
     REQUIRE(matrix.clickCell(audioRow(matrix, "tr_0"), audioCol(matrix, "audio_out:3")));
     REQUIRE(matrix.clickCell(audioRow(matrix, "audio_in:1"), audioCol(matrix, channel), ui::kCtrl));
@@ -3376,7 +3371,7 @@ TEST_CASE("Hardware Audio: lit multi-channel input cells preserve the complete r
     f.exec("track.set", R"({"track":")" + channel + R"(","record_input":[1,2,3,4]})");
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareAudioMode();
+    matrix.setMode(gui::RoutingMode::HardwareAudio);
     routing.open();
     auto check = [&](const std::vector<int>& expected, const std::string& description) {
         const auto row = audioRow(matrix, "audio_in:1"), col = audioCol(matrix, channel);
@@ -3430,16 +3425,16 @@ TEST_CASE("routing matrix: every tab opens with grid focus and immediate keyboar
             const auto target =
                 f.exec("track.add", R"({"name":"MIDI target"})")["track"].asString();
             f.exec("route.add", R"({"from":"tr_1","to":")" + target + R"(","midi":{}})");
-            matrix.setMidiMode(true);
+            matrix.setMode(gui::RoutingMode::Midi);
         } else if (mode == 2) {
             REQUIRE(f.app->setMidiPreferences({{"Keyboard", json::Value::object()}},
                                               {{"Synth", json::Value::object()}}, false));
             f.exec("track.set", R"({"track":"tr_1","record_midi":"Keyboard"})");
             f.exec("route.add", R"({"from":"tr_1","to_midi":"Synth","midi":{}})");
-            matrix.setHardwareMidiMode();
+            matrix.setMode(gui::RoutingMode::HardwareMidi);
         } else {
             f.exec("track.set", R"({"track":"tr_1","record_input":[1,2]})");
-            matrix.setHardwareAudioMode();
+            matrix.setMode(gui::RoutingMode::HardwareAudio);
         }
         routing.open();
         REQUIRE(routing.root().focused() == matrix.grid());
@@ -3449,9 +3444,7 @@ TEST_CASE("routing matrix: every tab opens with grid focus and immediate keyboar
               matrix.model().sources.size() * matrix.model().destinations.size());
         routing.root().key(SDLK_DELETE);
         CHECK(matrix.model().sends.empty());
-        CHECK(matrix.midiMode() == (mode == 1 || mode == 2));
-        CHECK(matrix.hardwareMidiMode() == (mode == 2));
-        CHECK(matrix.hardwareAudioMode() == (mode == 3));
+        CHECK(static_cast<int>(matrix.mode()) == mode);
         matrix.close();
         matrix.open();
         CHECK(routing.root().focused() == matrix.grid());
@@ -3465,7 +3458,7 @@ TEST_CASE("routing matrix: hardware MIDI replaces audio and rack inputs") {
     REQUIRE(f.app->setMidiPreferences({{"Keyboard", input}}, {}, false));
     Routing routing(f, 1000);
     auto& matrix = routing.matrix;
-    matrix.setHardwareMidiMode();
+    matrix.setMode(gui::RoutingMode::HardwareMidi);
     routing.open();
     std::size_t col = 0;
     while (matrix.model().destinations[col].kind != "track") ++col;
