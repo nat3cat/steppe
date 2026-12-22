@@ -65,7 +65,7 @@ set(_engine_test_sources
   tests/test_signal_safety.cpp tests/test_device_transitions.cpp
   tests/test_realtime_lookahead.cpp tests/test_realtime_playrate.cpp tests/test_app.cpp
   tests/test_app_modulation.cpp tests/test_app_plugin_edits.cpp
-  tests/test_recording_commit.cpp
+  tests/test_automation_write.cpp tests/test_recording_commit.cpp
   tests/test_music_rack.cpp tests/test_project_media_collect.cpp tests/test_music_module.cpp
   tests/test_project_collect.cpp tests/test_rack_capture_signal.cpp
   tests/test_commands.cpp tests/test_music_commands.cpp tests/test_music_part.cpp tests/test_music_part_history.cpp tests/test_music_controllers.cpp tests/test_music_edits.cpp tests/test_music_automation_history.cpp tests/test_music_history.cpp tests/test_music_instrument.cpp tests/test_music_rack_instrument.cpp tests/test_music_word_edit.cpp tests/test_music_stage_edit.cpp tests/test_music_voice_file.cpp tests/test_music_component.cpp tests/test_music_transfer.cpp tests/test_music_library.cpp tests/test_music_list.cpp tests/test_music_answers.cpp tests/test_music_results.cpp tests/test_paste_history.cpp tests/test_music_processing.cpp tests/test_music_revise.cpp tests/test_context_commands.cpp tests/test_clip_launcher.cpp

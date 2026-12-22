@@ -1613,7 +1613,7 @@ TEST_CASE("pan controls: held writing width edits skip compilation and release t
 }
 
 TEST_CASE("pan controls: touch latch and write record positions and effective compensation") {
-    for (const char* mode : {"touch", "latch", "latch_preview", "write"})
+    for (const char* mode : {"touch", "latch", "write"})
         for (const std::string param : {"width", "pan_left", "pan_right", "pan_boost"}) {
             CAPTURE(mode);
             CAPTURE(param);

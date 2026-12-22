@@ -1775,6 +1775,18 @@ double pointsValueAt(const std::vector<EnvPoint>& pts, double pos, double fallba
            (b.value - a.value) * shapeCurve(a.shape, a.tension, (pos - a.pos) / (b.pos - a.pos));
 }
 
+bool recordable(const Session& s, const EnvTarget& target) {
+    if (target.object.kind == Kind::Take || target.object.kind == Kind::Module) return false;
+    if (target.object.kind != Kind::Fx) return true;
+    for (const auto& e : s.takes)
+        if (std::find(e.value->chain.begin(), e.value->chain.end(), target.object) !=
+            e.value->chain.end()) {
+            const auto owner = takeOwner(s, e.id);
+            return !owner || owner->kind != Kind::Clip;
+        }
+    return true;
+}
+
 bool mixerEnvelope(const EnvTarget& target) {
     const auto kind = target.object.kind;
     return (kind == Kind::Track || kind == Kind::Route || kind == Kind::Group) &&

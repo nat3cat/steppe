@@ -33,11 +33,6 @@ bool contains(const std::vector<model::EnvTarget>& targets, const model::EnvTarg
     return std::find(targets.begin(), targets.end(), t) != targets.end();
 }
 
-bool writing(model::EnvMode m) {
-    return m == model::EnvMode::Touch || m == model::EnvMode::Latch ||
-           m == model::EnvMode::LatchPreview || m == model::EnvMode::Write;
-}
-
 // Copy only the fields a running plan accepts, then compare the complete
 // object. A new field defaults to requiring a new plan.
 template <class T, class... Fields>
@@ -175,7 +170,7 @@ bool classify(const model::Session& a, const model::Session& b, const detail::Pl
                                      (t.param == "width" || t.param == "pan_left" ||
                                       t.param == "pan_right" || t.param == "pan_boost")))
                                  : kind == model::Kind::Group && t.param == "volume";
-            if (!mix || !writing(y.mode) || !contains(holds, t)) return false;
+            if (!mix || !model::writes(y.mode) || !contains(holds, t)) return false;
             // A route envelope's presence decides its send's encoding.
             if (kind == model::Kind::Route && x.points.empty() != y.points.empty()) return false;
             x.points = y.points;

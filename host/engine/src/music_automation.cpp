@@ -84,7 +84,7 @@ std::string baseHash(const Session& s, const Lane& lane, double start, double le
 
 Status writable(const Session& s, const Lane& lane, double position, double length) {
     const auto& env = *s.envelopes.find(lane.env);
-    if (!env.active || (env.mode != model::EnvMode::Read && env.mode != model::EnvMode::Trim))
+    if (!env.active || model::writes(env.mode))
         return Error("music.mode", "the lane is disabled or in a writing mode", "/env",
                      "enable the lane in read mode first");
     if (const auto* t = s.tracks.find(env.target.object); t && t->locked)

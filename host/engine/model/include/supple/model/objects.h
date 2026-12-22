@@ -584,7 +584,9 @@ struct Route {
     bool operator==(const Route&) const = default;
 };
 
-enum class EnvMode : std::uint8_t { Trim, Read, Touch, Latch, LatchPreview, Write };
+enum class EnvMode : std::uint8_t { Read, Touch, Latch, Write };
+// Whether moves of the control are written into the envelope while it plays.
+constexpr bool writes(EnvMode mode) { return mode != EnvMode::Read; }
 enum class PointShape : std::uint8_t { Linear, Square, Slow, FastStart, FastEnd, Bezier };
 
 struct EnvPoint {

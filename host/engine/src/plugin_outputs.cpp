@@ -89,8 +89,7 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
             const auto& e = *env.value;
             return e.active && e.target.object == key.first &&
                    (e.target.param == paramKey || (!semantic && e.target.param == param->name)) &&
-                   (e.mode == model::EnvMode::Touch || e.mode == model::EnvMode::Latch ||
-                    e.mode == model::EnvMode::LatchPreview || e.mode == model::EnvMode::Write);
+                   model::writes(e.mode);
         });
     const bool heldPass = [&] {
         if (!records || !engine_ || !engine_->transport().playing) return false;

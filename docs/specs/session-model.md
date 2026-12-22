@@ -744,7 +744,9 @@ busses only; `track.strip_type` on masters),
 a file and checked on load, but `env.add` refuses it, `env.param`, and the engine
 does not play it: engine.md, ItemPlayer), `{tempo: true}` (the tempo map is
 edited through `tempo.*`, not envelopes); `mode`
-(`trim|read|touch|latch|latch_preview|write`); `active`, `armed`,
+(`read|touch|latch|write`; a file's older `trim` loads as `read` and
+`latch_preview` as `latch`; the writing modes only where `recordable`: not on a
+take, a module or an effect of a launcher clip); `active`, `armed`,
 `visible`; `points`: array of `[pos, value, shape, tension]` in the
 envelope's time domain (`time`: seconds; beat timebases: beats), sorted, with `shape` `linear|square|slow|fast_start|fast_end|bezier`;
 `items`: [ai id], derived at serialization from the authoritative

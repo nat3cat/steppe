@@ -5,7 +5,6 @@
 #include <string_view>
 #include <tuple>
 #include "app_internal.h"
-#include "clip_launcher.h"
 #include "rack_runtime.h"
 #include "supple/engine/app.h"
 #include "supple/model/env_shape.h"
@@ -19,26 +18,6 @@ namespace {
 
 double envelopePosition(const model::Session& s, const model::Envelope& env, double seconds) {
     return env.timebase == model::Timebase::Time ? seconds : s.timeMap->beatAt(seconds);
-}
-
-bool writingMode(model::EnvMode m) {
-    return m == model::EnvMode::Touch || m == model::EnvMode::Latch ||
-           m == model::EnvMode::LatchPreview || m == model::EnvMode::Write;
-}
-
-// All point arithmetic uses the envelope's own coordinate domain.
-double envelopeAt(const std::vector<model::EnvPoint>& pts, double position, double fallback) {
-    if (pts.empty()) return fallback;
-    if (position <= pts.front().pos) return pts.front().value;
-    if (position >= pts.back().pos) return pts.back().value;
-    const auto next =
-        std::upper_bound(pts.begin(), pts.end(), position,
-                         [](double b, const model::EnvPoint& p) { return b < p.pos; });
-    const model::EnvPoint& b = *next;
-    const model::EnvPoint& a = *(next - 1);
-    if (b.pos <= a.pos) return b.value;
-    return a.value + (b.value - a.value) * model::shapeCurve(a.shape, a.tension,
-                                                             (position - a.pos) / (b.pos - a.pos));
 }
 
 void insertPoint(std::vector<model::EnvPoint>& pts, double position, double value) {
@@ -78,7 +57,8 @@ void EngineApp::beginAutomationPass(double seconds) {
     const model::Session s = view();
     for (const auto& e : s.envelopes)
         if (e.value->active && e.value->mode == model::EnvMode::Write &&
-            e.value->target.object.kind != model::Kind::Fx) {
+            e.value->target.object.kind != model::Kind::Fx &&
+            model::recordable(s, e.value->target)) {
             AutoWrite w;
             w.startSeconds = w.lastSeconds = seconds;
             w.lastValue = staticValue(s, e.value->target);
@@ -89,10 +69,10 @@ void EngineApp::beginAutomationPass(double seconds) {
 bool EngineApp::writesAutomation(model::Id object, const std::string& param) const {
     if (!engine_ || !txn_ || !engine_->transport().playing) return false;
     const model::Session s = view();
-    if (clipKindOfFx(s, object)) return false;  // in clip time: no write pass (C2)
+    if (!model::recordable(s, {object, param})) return false;
     for (const auto& e : s.envelopes)
         if (e.value->target.object == object && e.value->target.param == param && e.value->active &&
-            writingMode(e.value->mode))
+            model::writes(e.value->mode))
             return true;
     return false;
 }
@@ -107,11 +87,11 @@ void EngineApp::recordAutomation(model::Id object, const std::string& param, dou
 void EngineApp::recordAutomationAt(model::Id object, const std::string& param, double value,
                                    double seconds) {
     const model::Session s = view();
-    if (clipKindOfFx(s, object)) return;  // in clip time: no write pass (C2)
+    if (!model::recordable(s, {object, param})) return;
     std::optional<model::Id> envId;
     for (const auto& e : s.envelopes)
         if (e.value->target.object == object && e.value->target.param == param && e.value->active &&
-            writingMode(e.value->mode))
+            model::writes(e.value->mode))
             envId = e.id;
     if (!envId) return;
     auto it = autoWrite_.find(*envId);
@@ -125,7 +105,7 @@ void EngineApp::recordAutomationAt(model::Id object, const std::string& param, d
         const model::Envelope& env = *s.envelopes.find(*envId);
         const double pos = envelopePosition(s, env, seconds);
         const double from = envelopePosition(s, env, fromSeconds);
-        const double before = envelopeAt(env.points, pos, staticValue(s, env.target));
+        const double before = model::pointsValueAt(env.points, pos, staticValue(s, env.target));
         std::vector<model::EnvPoint> points;
         // Preserve the existing 0.001-beat entry guard, converted into the
         // envelope's domain just like the write position and erase window.
@@ -153,7 +133,7 @@ std::vector<model::EnvTarget> EngineApp::writeHolds() const {
     const std::uint64_t now = serviceClockMs();
     for (const auto& [id, w] : autoWrite_) {
         const model::Envelope* env = head().envelopes.find(id);
-        if (!w.touched || !env || !env->active || !writingMode(env->mode)) continue;
+        if (!w.touched || !env || !env->active || !model::writes(env->mode)) continue;
         if (env->mode == model::EnvMode::Touch && now >= w.lastMs + kTouchReleaseMs) continue;
         const auto kind = env->target.object.kind;
         const std::string& param = env->target.param;
@@ -181,10 +161,8 @@ Status EngineApp::finishAutomationPass(double stopSeconds) {
     for (const auto& [id, w] : pass) {
         const model::Envelope* env = s.envelopes.find(id);
         if (!env || stopSeconds <= w.lastSeconds) continue;
-        const bool holds = env->mode == model::EnvMode::Latch ||
-                           env->mode == model::EnvMode::LatchPreview ||
-                           env->mode == model::EnvMode::Write;
-        if (holds) work.emplace_back(id, w);
+        if (env->mode == model::EnvMode::Latch || env->mode == model::EnvMode::Write)
+            work.emplace_back(id, w);
     }
     if (work.empty()) return {};
     auto txnId =

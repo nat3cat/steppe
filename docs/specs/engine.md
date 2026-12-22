@@ -325,7 +325,7 @@ at compile time). Per block, each automated target evaluates its segments:
   and busses), or a VCA's volume, the engine plays that target's static
   value (the hand) instead of its compiled curve until the hold ends, and
   the points the pass keeps writing reach the model without compiling
-  (§1.6). Latch, latch_preview and write hold until the pass ends at pause
+  (§1.6). Latch and write hold until the pass ends at pause
   or stop; touch until 500 ms after its last write (`EngineApp`'s service
   clock: nothing reports a strip control's release). Ending a hold compiles
   the session, so the written curve plays from there; a held value ramps over

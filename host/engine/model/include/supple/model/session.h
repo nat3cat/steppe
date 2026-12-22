@@ -475,6 +475,11 @@ std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope,
 double mixerValueAt(const std::vector<EnvPoint>& points, const time::TimeMap& map,
                     Timebase timebase, double rate, double beat, double fallback);
 bool mixerEnvelope(const EnvTarget& target);
+// Whether playback can write moves of the control into the target's envelope:
+// it runs along the timeline, and something reports the control's moves. An
+// envelope of a take or of a clip take's FX runs in its own time, and nothing
+// reports a rack module's knobs.
+bool recordable(const Session& s, const EnvTarget& target);
 // An envelope's value at `pos` from sorted points with their segment shapes
 // (`fallback` without points).
 double pointsValueAt(const std::vector<EnvPoint>& points, double pos, double fallback);

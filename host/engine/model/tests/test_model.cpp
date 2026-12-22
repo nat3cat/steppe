@@ -1002,6 +1002,24 @@ TEST_CASE("master playrate: only one non-plugin envelope on tr_0") {
     CHECK_FALSE(duplicate.commit());
 }
 
+TEST_CASE("automation modes of older files read as the mode they played as") {
+    const auto mode = [](std::string_view saved) {
+        EditTxn edit(Session::create(), 1);
+        Envelope lane;
+        lane.target = {kMaster, "volume"};
+        edit.create(lane);
+        auto doc = projectToJson(requireValue(edit.commit()));
+        doc["envelopes"]["en_1"]["mode"] = std::string(saved);
+        const auto loaded = projectFromJson(doc);
+        REQUIRE(loaded);
+        return loaded->envelopes.find({Kind::Envelope, 1})->mode;
+    };
+    CHECK(mode("trim") == EnvMode::Read);
+    CHECK(mode("latch_preview") == EnvMode::Latch);
+    CHECK(mode("touch") == EnvMode::Touch);
+    CHECK(json::writeCompact(schemaOf<EnvMode>().jsonSchema()).find("trim") == std::string::npos);
+}
+
 TEST_CASE("automation items on a time envelope convert beat positions into seconds") {
     model::EditTxn edit(model::Session::create(), 1);
     model::Envelope env;

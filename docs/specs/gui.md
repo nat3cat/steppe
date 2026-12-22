@@ -1526,7 +1526,8 @@ the owner is elided first, then the parameter. Its cells sit in fixed
 columns, the same in every lane: **mod** in `signal-cv` (shown while a
 route, enabled or not, reaches the target, dimmed in `ink-faint` while
 every one of them is off, `views::routeOn`: one click asks the app for the
-source, §2), the automation mode (read → touch → latch → write → trim),
+source, §2), the automation mode (read → touch → latch → write; absent where
+a pass cannot write: takes, modules and a launcher clip's effects),
 **on** (whether the envelope is heard) and **hide**. A lane without an
 envelope (a modulated parameter) has its title, **mod** and **hide**, the
 other columns empty. Hide turns the envelope's `visible` and every route's

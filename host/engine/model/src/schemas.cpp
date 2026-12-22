@@ -501,13 +501,28 @@ const Schema<PointShape>& schemaOf<PointShape>() {
 
 template <>
 const Schema<EnvMode>& schemaOf<EnvMode>() {
-    static const auto choices =
-        schema::enumeration<EnvMode>({{EnvMode::Trim, "trim"},
-                                      {EnvMode::Read, "read"},
-                                      {EnvMode::Touch, "touch"},
-                                      {EnvMode::Latch, "latch"},
-                                      {EnvMode::LatchPreview, "latch_preview"},
-                                      {EnvMode::Write, "write"}});
+    static const Schema<EnvMode> choices = [] {
+        const auto modes = schema::enumeration<EnvMode>({{EnvMode::Read, "read"},
+                                                         {EnvMode::Touch, "touch"},
+                                                         {EnvMode::Latch, "latch"},
+                                                         {EnvMode::Write, "write"}});
+        // Projects and saved branch steps up to 2.29 may name two modes that
+        // did exactly what read and latch do.
+        auto decode = [modes](const json::Value& v, EnvMode& out, schema::DecodeCtx& ctx,
+                              const std::string& path) {
+            if (v == "trim") {
+                out = EnvMode::Read;
+                return true;
+            }
+            if (v == "latch_preview") {
+                out = EnvMode::Latch;
+                return true;
+            }
+            return modes.decodeInto(v, out, ctx, path);
+        };
+        return Schema<EnvMode>{"mode", decode, [modes](EnvMode m) { return modes.encode(m); },
+                               modes.jsonSchema()};
+    }();
     return choices;
 }
 

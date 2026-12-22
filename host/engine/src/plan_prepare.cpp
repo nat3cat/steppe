@@ -626,10 +626,7 @@ void prepareLanes(Plan& p, const Session& s) {
                 // safely capture the current opaque state as a base.
                 p.pool->noteAutomation(st.fx, resolved->lane.clapId, env.target.param);
                 resolved->lane.envelope = entry.id;
-                resolved->lane.writes =
-                    !clipOf && p.gestureHolds &&
-                    (env.mode == model::EnvMode::Touch || env.mode == model::EnvMode::Latch ||
-                     env.mode == model::EnvMode::LatchPreview || env.mode == model::EnvMode::Write);
+                resolved->lane.writes = !clipOf && p.gestureHolds && model::writes(env.mode);
                 resolved->lane.latches = env.mode != model::EnvMode::Touch;
                 st.lanes.push_back(std::move(resolved->lane));
             }

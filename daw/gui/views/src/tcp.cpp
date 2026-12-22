@@ -1022,7 +1022,8 @@ ui::Meter* TcpPanel::meterOf(Row* row) const {
 // An automation lane's header, indented under its strip: the parameter
 // first, then what owns it (elided before the parameter is), and the cells in
 // fixed columns: "mod" (its modulation's source; empty without a route), the
-// automation mode (click cycles read → touch → latch → write → trim), whether
+// automation mode (click cycles read → touch → latch → write; hidden where
+// moves are not recorded), whether
 // the envelope is heard, and hiding the lane (the envelope keeps playing). A
 // lane of a modulated parameter without an envelope has its title, "mod" and
 // "hide". From 32 units tall the title has a line of its own, the cells under
@@ -1042,11 +1043,10 @@ class TcpPanel::EnvRow : public ui::Node {
         mode_ = &emplace<ui::Button>(id + ".mode", "read", [this] {
             const model::Envelope* e = envelope();
             if (!e) return;
-            static constexpr const char* kCycle[] = {"read", "touch", "latch", "write", "trim"};
-            const std::string now = modeName(e->mode);
-            std::size_t at = 0;
-            while (at < 5 && now != kCycle[at]) ++at;
-            set("mode", json::Value(std::string(kCycle[(at + 1) % 5])));
+            const auto next = e->mode == model::EnvMode::Write
+                                  ? model::EnvMode::Read
+                                  : static_cast<model::EnvMode>(static_cast<int>(e->mode) + 1);
+            set("mode", json::Value(modeName(next)));
         });
         active_ = &emplace<ui::Toggle>(id + ".active", "on", "meter",
                                        [this](bool on) { set("active", json::Value(on)); });
@@ -1074,12 +1074,15 @@ class TcpPanel::EnvRow : public ui::Node {
         const auto scale = panel_.layout_.scaleOf(shown);
         const LaneTitle title = laneTitle(shown, session, scale ? &*scale : nullptr);
         const bool mod = !routesOn(session, *target_).empty(), envelope = e != nullptr;
+        const bool records = envelope && model::recordable(session, *target_);
         mod_->setTextColor(routeOn(session, *target_) ? "signal-cv" : "ink-faint");
         const bool changed = title.headerText() != title_parts_.headerText() ||
-                             mod != mod_->visible || envelope != mode_->visible;
+                             mod != mod_->visible || envelope != active_->visible ||
+                             records != mode_->visible;
         title_parts_ = title;
         mod_->visible = mod;
-        mode_->visible = active_->visible = envelope;
+        mode_->visible = records;
+        active_->visible = envelope;
         if (e) {
             mode_->setText(modeName(e->mode));
             active_->setOn(e->active);
@@ -1159,16 +1162,12 @@ class TcpPanel::EnvRow : public ui::Node {
     }
     static std::string modeName(model::EnvMode m) {
         switch (m) {
-            case model::EnvMode::Trim:
-                return "trim";
             case model::EnvMode::Read:
                 return "read";
             case model::EnvMode::Touch:
                 return "touch";
             case model::EnvMode::Latch:
                 return "latch";
-            case model::EnvMode::LatchPreview:
-                return "preview";
             case model::EnvMode::Write:
                 return "write";
         }

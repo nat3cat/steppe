@@ -453,12 +453,12 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             const model::Session s = app.view();
             auto id = existing<model::Envelope>(s, a.env, "/env");
             if (!id) return std::move(id).error();
-            // A write pass writes timeline positions; this one is in clip time.
-            if (a.mode && *a.mode != model::EnvMode::Read &&
-                clipKindOfFx(s, s.envelopes.find(*id)->target.object))
+            // A saved step from before this rule still replays: its pass writes nothing.
+            if (a.mode && model::writes(*a.mode) && !app.replaying() &&
+                !model::recordable(s, s.envelopes.find(*id)->target))
                 return Error("env.mode",
-                             "an envelope on a clip take's FX is in clip time, which a write "
-                             "pass does not write",
+                             "moves are not recorded into the envelopes of takes, clip take FX "
+                             "and rack knobs",
                              "/mode", "keep mode read and edit its points with env.points.set");
             app.txn().modify<model::Envelope>(*id, [&](model::Envelope& e) {
                 if (a.active) e.active = *a.active;
@@ -516,8 +516,6 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
              "song_with_env"}};
         c.run = [](const EnvListArgs& a, Context& ctx) -> Result<EnvList> {
             const model::Session s = app(ctx).view();
-            static constexpr const char* kModes[] = {"trim",  "read",          "touch",
-                                                     "latch", "latch_preview", "write"};
             EnvList out;
             for (const auto& e : s.envelopes) {
                 const model::Envelope& env = *e.value;
@@ -525,7 +523,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                 EnvEntry row{e.id.str(),
                              env.target.object.str(),
                              env.target.param,
-                             kModes[static_cast<int>(env.mode)],
+                             model::schemaOf<model::EnvMode>().encode(env.mode).asString(),
                              static_cast<std::int64_t>(env.points.size()),
                              env.active,
                              env.visible,
