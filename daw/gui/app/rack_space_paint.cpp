@@ -97,6 +97,127 @@ double RackSpace::jackLevel(const RackScene::Module& m, const PanelItem& item) c
     return level;
 }
 
+void RackSpace::paintJack(ui::Canvas& c, const RackScene::Module& m, const PanelItem& item,
+                          bool hot) const {
+    const ui::Theme& t = c.theme();
+    const ui::Color face = t.color("module"), quiet = t.color("ink-quiet");
+    const ui::Point centre = centreOf(m, item);
+    const bool output = item.kind == Kind::Output;
+    const auto& port = output ? m.type->output(item.index) : m.type->input(item.index);
+    // A disabled plug-in's jacks carry nothing: their rings go faint.
+    const ui::Color sig =
+        t.color(m.mark == FxAttention::Mark::Disabled ? "ink-faint" : signalToken(port.signal));
+    const double level = jackLevel(m, item);
+    if (level > 0.02)
+        c.fillCircle(centre, kJackR + 3.5f, sig.withAlpha(static_cast<float>(0.32 * level)));
+    // Outputs get a solid collar, inputs an open ring. This remains legible
+    // even when a patch uses a custom cable colour.
+    const bool paper = t.design() == ui::Design::Linen;
+    c.fillCircle(centre, kJackR + 0.75f, t.color("rail"));
+    c.fillCircle(centre, kJackR, output ? sig : face);
+    if (!output) c.strokeCircle(centre, kJackR - 1, sig, 1.8f);
+    c.fillCircle(centre, kJackR - 3, paper ? t.color("module-well") : t.color("module-title"));
+    c.fillCircle(centre, kJackR - 4.3f, t.color("jack-hole"));
+    if (t.design() == ui::Design::Slate)
+        c.strokeArc(centre, kJackR - 3.3f, 0.3f, kPi - 0.3f, t.color("white").withAlpha(0.26f),
+                    0.85f);
+    if (t.design() == ui::Design::Ochre) {
+        c.strokeArc(centre, kJackR - 3.4f, 0.18f, kPi - 0.18f, t.color("cap"), 1.25f);
+        c.strokeArc(centre, kJackR - 3.4f, kPi + 0.18f, 2 * kPi - 0.18f, t.color("rail"), 1.25f);
+    }
+    if (level > 0.02)
+        c.fillCircle(centre, kJackR - 7.5f, sig.withAlpha(static_cast<float>(0.9 * level)));
+    // While a cable is drawn, the jacks it may end on answer.
+    if (const auto* cable = inHand<DrawCable>(); cable && output != cable->fromOutput)
+        c.strokeCircle(centre, kJackR + 2.5f, sig.withAlpha(0.75f), 1.5f);
+    if (hot) c.strokeCircle(centre, kJackR + 1.5f, t.color("focus"), 1.5f);
+    if (m.live && output && static_cast<std::size_t>(item.index) < m.telemetry.channels.size() &&
+        m.telemetry.channels[static_cast<std::size_t>(item.index)] > 1)
+        if (words())
+            c.text({centre.x + kJackR - 2, centre.y - kJackR - 3, 10, 8},
+                   std::to_string(m.telemetry.channels[static_cast<std::size_t>(item.index)]),
+                   ui::Font::MonoBold, 7.5f, quiet, ui::kLeft | ui::kMiddle);
+}
+
+void RackSpace::paintKnob(ui::Canvas& c, const RackScene::Module& m, const PanelItem& item,
+                          const sd::ParamModel& p, double v, bool lit) const {
+    const ui::Theme& t = c.theme();
+    const ui::Color face = t.color("module"), ink = t.color("ink"), quiet = t.color("ink-quiet");
+    const ui::Color accent = t.color("accent");
+    const ui::Point centre = centreOf(m, item);
+    const float pos = static_cast<float>(rack::knobPosition(p, v));
+    const float r = static_cast<float>(item.w) / 2;
+    const float a = kArc0 + pos * kArcSpan;
+    const float o = kArc0 + static_cast<float>(paramOrigin(p)) * kArcSpan;
+    const float track = std::max(1.5f, r * 0.11f);
+    c.strokeArc(centre, r - track / 2, kArc0, kArc0 + kArcSpan,
+                t.color("rule").toward(t.color("ink"), 0.12f), track);
+    if (std::fabs(a - o) > 0.01f)
+        c.strokeArc(centre, r - track / 2, std::min(a, o), std::max(a, o), accent, track);
+    // Steps of a choice or a short integer range, as dots.
+    const int steps = p.kind == sd::ParamModel::Kind::Choice ? static_cast<int>(p.choices.size())
+                      : p.kind == sd::ParamModel::Kind::Integer
+                          ? static_cast<int>(p.max - p.min) + 1
+                          : 0;
+    if (steps >= 2 && steps <= 16)
+        for (int s = 0; s < steps; ++s) {
+            const float as = kArc0 + kArcSpan * static_cast<float>(s) / (steps - 1);
+            c.fillCircle(
+                {centre.x + std::cos(as) * (r + 2.5f), centre.y + std::sin(as) * (r + 2.5f)}, 0.9f,
+                quiet);
+        }
+    const float cap = std::max(1.f, r - track - 2.4f);
+    const bool paper = t.design() == ui::Design::Linen;
+    ui::drawDialCap(c, centre, cap, lit);
+    if (t.design() == ui::Design::Ochre && r >= 12 && (steps < 2 || steps > 16)) {
+        for (int tick = 0; tick <= 8; ++tick) {
+            const float angle = kArc0 + kArcSpan * static_cast<float>(tick) / 8;
+            auto at = [&](float d) {
+                return ui::Point{centre.x + d * std::cos(angle), centre.y + d * std::sin(angle)};
+            };
+            c.line(at(r + 0.8f), at(r + (tick % 4 == 0 ? 3.3f : 2.2f)),
+                   tick % 4 == 0 ? ink : quiet);
+        }
+    }
+    const ui::Point direction{std::cos(a), std::sin(a)};
+    const auto pointer = paper ? face : t.design() == ui::Design::Ion ? accent : ink;
+    if (t.design() == ui::Design::Ion)
+        c.fillCircle({centre.x + direction.x * (cap - 2.5f), centre.y + direction.y * (cap - 2.5f)},
+                     std::min(2.2f, cap / 3), pointer);
+    else
+        c.line({centre.x + direction.x * cap * 0.24f, centre.y + direction.y * cap * 0.24f},
+               {centre.x + direction.x * (cap - 0.7f), centre.y + direction.y * (cap - 0.7f)},
+               pointer, std::max(1.6f, r * 0.11f));
+    paintModulation(c, m, item, p, v);
+}
+
+// Modulation: the range the cables' amounts span, faint, and the
+// value they make now, bright.
+void RackSpace::paintModulation(ui::Canvas& c, const RackScene::Module& m, const PanelItem& item,
+                                const sd::ParamModel& p, double v) const {
+    const ui::Point centre = centreOf(m, item);
+    const float r = static_cast<float>(item.w) / 2;
+    const float a = kArc0 + static_cast<float>(rack::knobPosition(p, v)) * kArcSpan;
+    const auto cables = scene_.cablesAt(endOf(m, item), false);
+    if (cables.empty()) return;
+    const ui::Color mod = c.theme().color("signal-cv");
+    double span = 0;
+    for (const auto* k : cables) span += k->amount;
+    double reach = v + span;
+    if (p.unit == sd::ParamModel::Unit::Hertz) reach = v * std::pow(2.0, span);
+    const float ar = kArc0 + static_cast<float>(rack::knobPosition(p, reach)) * kArcSpan;
+    const float ring = r + 4.5f;
+    if (std::fabs(ar - a) > 0.01f)
+        c.strokeArc(centre, ring, std::min(a, ar), std::max(a, ar), mod.withAlpha(0.35f), 2);
+    if (m.live && static_cast<std::size_t>(item.index) < m.telemetry.params.size()) {
+        const double now = m.telemetry.params[static_cast<std::size_t>(item.index)];
+        const float an = kArc0 + static_cast<float>(rack::knobPosition(p, now)) * kArcSpan;
+        if (std::fabs(an - a) > 0.01f)
+            c.strokeArc(centre, ring, std::min(a, an), std::max(a, an), mod, 2);
+        c.fillCircle({centre.x + std::cos(an) * ring, centre.y + std::sin(an) * ring}, 2.2f, mod);
+    }
+}
+
 void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const PanelItem& item,
                           std::size_t index, bool hot) const {
     const ui::Theme& t = c.theme();
@@ -104,46 +225,7 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
     const ui::Color well = t.color("module-well");
     const ui::Point centre = centreOf(m, item);
     const bool dragging = turning(m, index);
-    if (isJack(item.kind)) {
-        const bool output = item.kind == Kind::Output;
-        const auto& port = output ? m.type->output(item.index) : m.type->input(item.index);
-        // A disabled plug-in's jacks carry nothing: their rings go faint.
-        const ui::Color sig =
-            t.color(m.mark == FxAttention::Mark::Disabled ? "ink-faint" : signalToken(port.signal));
-        const double level = jackLevel(m, item);
-        if (level > 0.02)
-            c.fillCircle(centre, kJackR + 3.5f, sig.withAlpha(static_cast<float>(0.32 * level)));
-        // Outputs get a solid collar, inputs an open ring. This remains legible
-        // even when a patch uses a custom cable colour.
-        const bool paper = t.design() == ui::Design::Linen;
-        c.fillCircle(centre, kJackR + 0.75f, t.color("rail"));
-        c.fillCircle(centre, kJackR, output ? sig : face);
-        if (!output) c.strokeCircle(centre, kJackR - 1, sig, 1.8f);
-        c.fillCircle(centre, kJackR - 3, paper ? t.color("module-well") : t.color("module-title"));
-        c.fillCircle(centre, kJackR - 4.3f, t.color("jack-hole"));
-        if (t.design() == ui::Design::Slate)
-            c.strokeArc(centre, kJackR - 3.3f, 0.3f, kPi - 0.3f, t.color("white").withAlpha(0.26f),
-                        0.85f);
-        if (t.design() == ui::Design::Ochre) {
-            c.strokeArc(centre, kJackR - 3.4f, 0.18f, kPi - 0.18f, t.color("cap"), 1.25f);
-            c.strokeArc(centre, kJackR - 3.4f, kPi + 0.18f, 2 * kPi - 0.18f, t.color("rail"),
-                        1.25f);
-        }
-        if (level > 0.02)
-            c.fillCircle(centre, kJackR - 7.5f, sig.withAlpha(static_cast<float>(0.9 * level)));
-        // While a cable is drawn, the jacks it may end on answer.
-        if (const auto* cable = inHand<DrawCable>(); cable && output != cable->fromOutput)
-            c.strokeCircle(centre, kJackR + 2.5f, sig.withAlpha(0.75f), 1.5f);
-        if (hot) c.strokeCircle(centre, kJackR + 1.5f, t.color("focus"), 1.5f);
-        if (m.live && output &&
-            static_cast<std::size_t>(item.index) < m.telemetry.channels.size() &&
-            m.telemetry.channels[static_cast<std::size_t>(item.index)] > 1)
-            if (words())
-                c.text({centre.x + kJackR - 2, centre.y - kJackR - 3, 10, 8},
-                       std::to_string(m.telemetry.channels[static_cast<std::size_t>(item.index)]),
-                       ui::Font::MonoBold, 7.5f, quiet, ui::kLeft | ui::kMiddle);
-        return;  // its label comes with the others, over every control
-    }
+    if (isJack(item.kind)) return paintJack(c, m, item, hot);
     if (item.kind == Kind::Display) {
         // A module that draws paints its own display (under the controls).
         if (!(m.type && m.type->code() && m.type->code()->draw()))
@@ -159,79 +241,9 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
     const ui::Color accent = t.color("accent");
     const bool showValue = hot || dragging;
     switch (item.kind) {
-        case Kind::Knob: {
-            const float r = static_cast<float>(item.w) / 2;
-            const float a = kArc0 + pos * kArcSpan;
-            const float o = kArc0 + static_cast<float>(paramOrigin(p)) * kArcSpan;
-            const float track = std::max(1.5f, r * 0.11f);
-            c.strokeArc(centre, r - track / 2, kArc0, kArc0 + kArcSpan,
-                        t.color("rule").toward(t.color("ink"), 0.12f), track);
-            if (std::fabs(a - o) > 0.01f)
-                c.strokeArc(centre, r - track / 2, std::min(a, o), std::max(a, o), accent, track);
-            // Steps of a choice or a short integer range, as dots.
-            const int steps =
-                p.kind == sd::ParamModel::Kind::Choice    ? static_cast<int>(p.choices.size())
-                : p.kind == sd::ParamModel::Kind::Integer ? static_cast<int>(p.max - p.min) + 1
-                                                          : 0;
-            if (steps >= 2 && steps <= 16)
-                for (int s = 0; s < steps; ++s) {
-                    const float as = kArc0 + kArcSpan * static_cast<float>(s) / (steps - 1);
-                    c.fillCircle({centre.x + std::cos(as) * (r + 2.5f),
-                                  centre.y + std::sin(as) * (r + 2.5f)},
-                                 0.9f, quiet);
-                }
-            const float cap = std::max(1.f, r - track - 2.4f);
-            const bool paper = t.design() == ui::Design::Linen;
-            ui::drawDialCap(c, centre, cap, showValue);
-            if (t.design() == ui::Design::Ochre && r >= 12 && (steps < 2 || steps > 16)) {
-                for (int tick = 0; tick <= 8; ++tick) {
-                    const float angle = kArc0 + kArcSpan * static_cast<float>(tick) / 8;
-                    auto at = [&](float d) {
-                        return ui::Point{centre.x + d * std::cos(angle),
-                                         centre.y + d * std::sin(angle)};
-                    };
-                    c.line(at(r + 0.8f), at(r + (tick % 4 == 0 ? 3.3f : 2.2f)),
-                           tick % 4 == 0 ? ink : quiet);
-                }
-            }
-            const ui::Point direction{std::cos(a), std::sin(a)};
-            const auto pointer = paper ? face : t.design() == ui::Design::Ion ? accent : ink;
-            if (t.design() == ui::Design::Ion)
-                c.fillCircle(
-                    {centre.x + direction.x * (cap - 2.5f), centre.y + direction.y * (cap - 2.5f)},
-                    std::min(2.2f, cap / 3), pointer);
-            else
-                c.line(
-                    {centre.x + direction.x * cap * 0.24f, centre.y + direction.y * cap * 0.24f},
-                    {centre.x + direction.x * (cap - 0.7f), centre.y + direction.y * (cap - 0.7f)},
-                    pointer, std::max(1.6f, r * 0.11f));
-            // Modulation: the range the cables' amounts span, faint, and the
-            // value they make now, bright.
-            const auto cables = scene_.cablesAt(endOf(m, item), false);
-            if (!cables.empty()) {
-                const ui::Color mod = t.color("signal-cv");
-                double span = 0;
-                for (const auto* k : cables) span += k->amount;
-                double reach = v + span;
-                if (p.unit == sd::ParamModel::Unit::Hertz) reach = v * std::pow(2.0, span);
-                const float ar =
-                    kArc0 + static_cast<float>(rack::knobPosition(p, reach)) * kArcSpan;
-                const float ring = r + 4.5f;
-                if (std::fabs(ar - a) > 0.01f)
-                    c.strokeArc(centre, ring, std::min(a, ar), std::max(a, ar),
-                                mod.withAlpha(0.35f), 2);
-                if (m.live && static_cast<std::size_t>(item.index) < m.telemetry.params.size()) {
-                    const double now = m.telemetry.params[static_cast<std::size_t>(item.index)];
-                    const float an =
-                        kArc0 + static_cast<float>(rack::knobPosition(p, now)) * kArcSpan;
-                    if (std::fabs(an - a) > 0.01f)
-                        c.strokeArc(centre, ring, std::min(a, an), std::max(a, an), mod, 2);
-                    c.fillCircle({centre.x + std::cos(an) * ring, centre.y + std::sin(an) * ring},
-                                 2.2f, mod);
-                }
-            }
-            break;  // its label comes with the others
-        }
+        case Kind::Knob:
+            paintKnob(c, m, item, p, v, showValue);
+            break;
         case Kind::Toggle: {
             const ui::Rect r = rectOf(m, item);
             const bool on = v >= 0.5;

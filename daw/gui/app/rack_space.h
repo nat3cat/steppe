@@ -203,6 +203,13 @@ class RackSpace : public ui::Node {
     void paintModule(ui::Canvas& c, const RackScene::Module& m, bool selected, bool hot) const;
     void paintLabels(ui::Canvas& c, const RackScene::Module& m,
                      std::optional<std::size_t> hotItem) const;
+    // `lit`: under the pointer or in the hand.
+    void paintKnob(ui::Canvas& c, const RackScene::Module& m, const rack::PanelItem& item,
+                   const rack::sd::ParamModel& p, double v, bool lit) const;
+    void paintModulation(ui::Canvas& c, const RackScene::Module& m, const rack::PanelItem& item,
+                         const rack::sd::ParamModel& p, double v) const;
+    void paintJack(ui::Canvas& c, const RackScene::Module& m, const rack::PanelItem& item,
+                   bool hot) const;
     void paintItem(ui::Canvas& c, const RackScene::Module& m, const rack::PanelItem& item,
                    std::size_t index, bool hot) const;
     void paintCables(ui::Canvas& c) const;
