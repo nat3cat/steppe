@@ -8,6 +8,7 @@
 #include "runtime_protection.h"
 #include "source_preparation.h"
 #include "supple/engine/app.h"
+#include "supple/engine/dummy_backend.h"
 #include "supple/model/numeric.h"
 
 #if !defined(_WIN32)
@@ -238,7 +239,7 @@ namespace {
 // stopped is placed at once (it begins where playing starts), its launches
 // already holding what each track plays then; turned off before playing,
 // it has captured nothing.
-bool captureBegun(const Engine::LaunchCapture& c) { return c.placed && c.frames > 0; }
+bool captureBegun(const LaunchCapture& c) { return c.placed && c.frames > 0; }
 }  // namespace
 
 // Every reader of the capture comes here, and haltEngine checks the same
@@ -278,7 +279,7 @@ EngineApp::CaptureView EngineApp::described(CaptureView view) const {
     return view;
 }
 
-EngineApp::CaptureCommit EngineApp::captureCommit(const Engine::LaunchCapture& c) const {
+EngineApp::CaptureCommit EngineApp::captureCommit(const LaunchCapture& c) const {
     const std::uint64_t in = c.committedIn;
     if (in == 0) return CaptureCommit::None;
     // Set only once the commit's transaction committed (a rollback drops the

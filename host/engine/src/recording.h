@@ -19,8 +19,11 @@
 #include <vector>
 
 #include "supple/audio/wav_stream.h"
+#include "supple/base/main_thread_wake.h"
 #include "supple/base/rt.h"
-#include "supple/engine/realtime.h"
+#include "supple/engine/device_midi.h"
+#include "supple/engine/recording_types.h"
+#include "supple/engine/transport.h"
 #include "supple/json/json.h"
 
 namespace supple::engine {

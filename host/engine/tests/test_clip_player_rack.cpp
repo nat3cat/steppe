@@ -62,7 +62,7 @@ TEST_CASE(
                     if (loop && block != 128) continue;
                     INFO("looped " << bool(loop) << ", device " << device << ", block " << block
                                    << ", anticipative " << options.anticipative);
-                    Engine::LaunchRequest stop = backTo("tr_1");
+                    LaunchRequest stop = backTo("tr_1");
                     stop.action = LaunchLogEntry::Action::Stop;
                     const std::vector<Step> steps{{20, {request("tr_1", "cl_1")}},
                                                   {(96000 + 4000) / block, {stop}},
@@ -146,7 +146,7 @@ TEST_CASE("a launch missed before it is decided lands on neither the track nor i
                         st.backend->run(st.cycles);
                 },
                 &stall);
-            const Engine::LaunchRequest r = request("tr_1", "cl_1");
+            const LaunchRequest r = request("tr_1", "cl_1");
             auto placed = engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar);
             launchCommitHookForTests(engine, nullptr, nullptr);
             REQUIRE(placed);

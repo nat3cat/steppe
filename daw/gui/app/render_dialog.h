@@ -249,7 +249,7 @@ class RenderDialog {
         bool running = false, kept = false;
         std::int64_t frames = -1;  // stopped only: a running one grows
         std::size_t launches = 0;
-        engine::Engine::CaptureFacts facts;  // stopped only
+        engine::CaptureFacts facts;  // stopped only
         bool operator==(const CaptureKey&) const = default;
     };
     std::optional<CaptureKey> captureKey() const;

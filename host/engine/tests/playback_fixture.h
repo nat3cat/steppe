@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <doctest/doctest.h>
+#include <supple/engine/dummy_backend.h>
 #include <supple/engine/realtime.h>
 #include <filesystem>
 #include <span>

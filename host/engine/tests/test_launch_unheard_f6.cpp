@@ -55,7 +55,7 @@ TEST_CASE("a launch the listener did not hear before a stop or locate is placed 
                                               [](const auto& t) { return t.track == id("tr_1"); });
                 REQUIRE(tr1 != cb.stopped.end());
                 const bool heard = stop * 32 > 96000 + shift;
-                CHECK((tr1->plays == Engine::TrackLaunch::Plays::Clip) == heard);
+                CHECK((tr1->plays == TrackLaunch::Plays::Clip) == heard);
                 if (!heard && how != Interrupt::Locate) CHECK(tr1->queued.has_value());
                 asReplayed(s, p.app->projectDir(), cb, stop, how, heard);
             }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/base/result.h>
+#include <supple/engine/dummy_backend.h>
 #include "midi_output.h"
 using namespace supple;
 using namespace supple::engine;

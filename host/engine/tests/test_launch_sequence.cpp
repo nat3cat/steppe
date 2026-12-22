@@ -122,8 +122,8 @@ TEST_CASE(
             q.settle();
         });
         for (Sequence* q : {&a, &b}) {
-            std::vector<Engine::LaunchRequest> r{request("tr_1", "cl_1"), request("tr_2", "cl_3"),
-                                                 request("tr_3", "cl_6")};
+            std::vector<LaunchRequest> r{request("tr_1", "cl_1"), request("tr_2", "cl_3"),
+                                         request("tr_3", "cl_6")};
             REQUIRE(q->engine.launch(r, model::LaunchQuantize::Bar));
         }
         each([&](Sequence& q) {
@@ -200,8 +200,8 @@ TEST_CASE(
             q.settle();
         });
         for (Sequence* q : {&a, &b}) {
-            std::vector<Engine::LaunchRequest> r{request("tr_1", "cl_1"), request("tr_2", "cl_3"),
-                                                 request("tr_3", "cl_6")};
+            std::vector<LaunchRequest> r{request("tr_1", "cl_1"), request("tr_2", "cl_3"),
+                                         request("tr_3", "cl_6")};
             REQUIRE(q->engine.launch(r, model::LaunchQuantize::Bar));
         }
         each([&](Sequence& q) {
@@ -213,8 +213,8 @@ TEST_CASE(
         });
         if (switchAt)
             for (Sequence* q : {&a, &b}) {
-                std::vector<Engine::LaunchRequest> r{
-                    request("tr_1", "cl_2"), request("tr_2", "cl_4"), request("tr_3", "cl_5")};
+                std::vector<LaunchRequest> r{request("tr_1", "cl_2"), request("tr_2", "cl_4"),
+                                             request("tr_3", "cl_5")};
                 REQUIRE(q->engine.launch(r, model::LaunchQuantize::None));
             }
         each([](Sequence& q) {
@@ -280,7 +280,7 @@ TEST_CASE(
                 q.settle();
             });
             for (Sequence* q : {&a, &b}) {
-                std::vector<Engine::LaunchRequest> r;
+                std::vector<LaunchRequest> r;
                 if (cls == 'C') r.push_back(request("tr_2", "cl_3"));
                 if (cls != 'C') r.push_back(request("tr_3", "cl_6"));
                 REQUIRE(q->engine.launch(r, model::LaunchQuantize::Bar));  // at 96000 in both

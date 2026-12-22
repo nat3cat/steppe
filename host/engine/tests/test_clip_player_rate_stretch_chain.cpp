@@ -117,7 +117,7 @@ TEST_CASE("a launched audio clip with take FX under a pitch-keeping playrate pla
                 if (!fullSet() && options.anticipative != (envelope || block == 512)) continue;
                 INFO("variant " << int(variant) << ", block " << block << ", anticipative "
                                 << options.anticipative);
-                Engine::LaunchRequest stop = backTo("tr_2");
+                LaunchRequest stop = backTo("tr_2");
                 stop.action = LaunchLogEntry::Action::Stop;
                 const std::vector<Step> steps{{20, {request("tr_2", "cl_3")}},
                                               {(bars[0] + 4000) / block, {request("tr_2", "cl_2")}},

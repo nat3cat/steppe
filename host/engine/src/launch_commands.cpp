@@ -45,7 +45,7 @@ struct LaunchTrackState {
     std::optional<std::string> clip;
     std::optional<double> position;
     std::optional<LaunchQueued> queued;
-    std::optional<Engine::TrackLaunch::Followed> followed;
+    std::optional<TrackLaunch::Followed> followed;
     std::optional<bool> followBudget;
 };
 struct LaunchStateResult {
@@ -97,18 +97,18 @@ void warnFollowBudget(EngineApp& app, model::Id track, model::Id clip, Context& 
     const Engine* engine = app.engine();
     const auto followed = engine ? engine->clipFollowed(track, clip) : std::nullopt;
     if (!followed || !followed->budget) return;
-    ctx.warn("launch.follow_budget",
-             clip.str() + "'s context and the project's make too many pairs of places to follow " +
-                 (followed->followed == Engine::TrackLaunch::Followed::Key
-                      ? "the chords; it follows the key"
-                      : "live; it plays as written"),
-             path);
+    ctx.warn(
+        "launch.follow_budget",
+        clip.str() + "'s context and the project's make too many pairs of places to follow " +
+            (followed->followed == TrackLaunch::Followed::Key ? "the chords; it follows the key"
+                                                              : "live; it plays as written"),
+        path);
 }
 
 // Places the requests on one target and, for a clip launched while
 // stopped, starts the transport (ADR-0097: it applies at the play start).
 Result<LaunchDone> launchNow(EngineApp& app, Action action,
-                             const std::vector<Engine::LaunchRequest>& requests,
+                             const std::vector<LaunchRequest>& requests,
                              model::LaunchQuantize quantize, const std::string& path) {
     auto engine = runningEngine(app);
     if (!engine) return std::move(engine).error();
@@ -143,11 +143,11 @@ Status refuseFrozen(const model::Session& s, Id track, const std::string& path) 
 // launch.stop and launch.arrangement: one track, or every track the
 // running plan gives clips that `wanted` selects.
 Result<LaunchDone> toAll(EngineApp& app, Context&, Action action, const TrackArg& a,
-                         const std::function<bool(const Engine::TrackLaunch&)>& wanted) {
+                         const std::function<bool(const TrackLaunch&)>& wanted) {
     auto engine = runningEngine(app);
     if (!engine) return std::move(engine).error();
     const model::Session s = app.view();
-    std::vector<Engine::LaunchRequest> requests;
+    std::vector<LaunchRequest> requests;
     if (a.track) {
         auto id = existing<model::Track>(s, *a.track, "/track");
         if (!id) return std::move(id).error();
@@ -165,7 +165,7 @@ Result<LaunchDone> toAll(EngineApp& app, Context&, Action action, const TrackArg
         }
         requests.push_back({*id, action, {}, {}});
     } else {
-        for (const Engine::TrackLaunch& t : (*engine)->launchState())
+        for (const TrackLaunch& t : (*engine)->launchState())
             if (wanted(t)) requests.push_back({t.track, action, {}, {}});
     }
     const model::LaunchQuantize q = quantizeOf(s, nullptr);
@@ -200,8 +200,8 @@ schema::Schema<CommitArgs> commitArgsSchema() {
         .build();
 }
 
-std::string playsName(Engine::TrackLaunch::Plays p) {
-    using P = Engine::TrackLaunch::Plays;
+std::string playsName(TrackLaunch::Plays p) {
+    using P = TrackLaunch::Plays;
     return p == P::Clip      ? "clip"
            : p == P::Held    ? "held"
            : p == P::Stopped ? "stopped"
@@ -326,7 +326,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
         };
         addChecked(registry, std::move(c));
     }();
-    using TL = Engine::TrackLaunch;
+    using TL = TrackLaunch;
     for (const Action action : {Action::Stop, Action::Arrangement}) {
         const bool stop = action == Action::Stop;
         Command<TrackArg, LaunchDone> c(stop ? "launch.stop" : "launch.arrangement", Kind::Action);
@@ -405,10 +405,10 @@ void registerLaunchCommands(cmd::Registry& registry) {
                          .field("position", &LaunchTrackState::position)
                          .field("queued", &LaunchTrackState::queued, queued)
                          .field("followed", &LaunchTrackState::followed,
-                                schema::enumeration<Engine::TrackLaunch::Followed>(
-                                    {{Engine::TrackLaunch::Followed::None, "none"},
-                                     {Engine::TrackLaunch::Followed::Key, "key"},
-                                     {Engine::TrackLaunch::Followed::Chords, "chords"}}))
+                                schema::enumeration<TrackLaunch::Followed>(
+                                    {{TrackLaunch::Followed::None, "none"},
+                                     {TrackLaunch::Followed::Key, "key"},
+                                     {TrackLaunch::Followed::Chords, "chords"}}))
                          .field("follow_budget", &LaunchTrackState::followBudget)
                          .build();
         c.result = schema::object<LaunchStateResult>("launch_state")

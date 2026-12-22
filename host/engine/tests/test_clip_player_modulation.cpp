@@ -363,7 +363,7 @@ StoppedEntry stoppedAtEntry(const model::Session& s, const fs::path& dir,
         engine.service();
     };
     run(100);
-    const Engine::LaunchRequest first = request("tr_1", "cl_1");
+    const LaunchRequest first = request("tr_1", "cl_1");
     const auto placed =
         requireValue(engine.launch(std::span(&first, 1), model::LaunchQuantize::Bar));
     // The entry's block (32 frames, a grid interval, before the switch),
@@ -749,7 +749,7 @@ TEST_CASE(
             engine.seek(double(24031) / 48000.0);
             engine.play();
             run(20);
-            const Engine::LaunchRequest r = request("tr_1", "cl_1");
+            const LaunchRequest r = request("tr_1", "cl_1");
             REQUIRE(engine.launch(std::span(&r, 1), model::LaunchQuantize::None));
             run(400);
             engine.pause();
@@ -759,7 +759,7 @@ TEST_CASE(
             const std::int64_t song = engine.transport().sample;
             REQUIRE(song % 32 == 31);
             if (toArrangement) {
-                const Engine::LaunchRequest back = backTo("tr_1");
+                const LaunchRequest back = backTo("tr_1");
                 REQUIRE(engine.launch(std::span(&back, 1), model::LaunchQuantize::None));
             }
             engine.play();

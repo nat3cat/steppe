@@ -139,18 +139,18 @@ struct Read {
     int segment;
     std::int64_t offset;  // its first frame, from the segment's
     bool stopped;         // switched on while stopped
-    Engine::LaunchCapture capture;
+    LaunchCapture capture;
     std::string where;
 };
 
-inline std::string label(const Engine::TrackLaunch& t) {
+inline std::string label(const TrackLaunch& t) {
     switch (t.plays) {
-        case Engine::TrackLaunch::Plays::Clip:
-        case Engine::TrackLaunch::Plays::Held:
+        case TrackLaunch::Plays::Clip:
+        case TrackLaunch::Plays::Held:
             return "clip " + t.clip.str();
-        case Engine::TrackLaunch::Plays::Arrangement:
+        case TrackLaunch::Plays::Arrangement:
             return "arrangement";
-        case Engine::TrackLaunch::Plays::Stopped:
+        case TrackLaunch::Plays::Stopped:
             return "stopped";
     }
     return "?";
@@ -581,7 +581,7 @@ struct Sequence {
         if (const auto e = EngineTestAccess::launchLateEpoch(engine); e != UINT64_MAX)
             lateEnds[e] = EngineTestAccess::launchLateEnd(engine);
     }
-    std::optional<Engine::TrackLaunch> state(const char* track) const {
+    std::optional<TrackLaunch> state(const char* track) const {
         for (const auto& t : engine.launchState())
             if (t.track == id(track)) return t;
         return std::nullopt;
@@ -648,12 +648,11 @@ struct Sequence {
         else
             CHECK(held == 0);
     }
-    Result<Engine::LaunchPlaced> tryLaunch(const std::vector<Engine::LaunchRequest>& requests,
-                                           model::LaunchQuantize q) {
+    Result<LaunchPlaced> tryLaunch(const std::vector<LaunchRequest>& requests,
+                                   model::LaunchQuantize q) {
         return engine.launch(requests, q);
     }
-    void launched(const std::vector<Engine::LaunchRequest>& requests,
-                  const Result<Engine::LaunchPlaced>& placed) {
+    void launched(const std::vector<LaunchRequest>& requests, const Result<LaunchPlaced>& placed) {
         INFO(where());
         CHECK(placed);
         if (!placed) return;
@@ -869,9 +868,9 @@ inline Counts judge(Sequence& q, const model::Session& s, const fs::path& dir) {
         // (On the live seeds the live Notes feed plays what the launches
         // give it, which the replay renders too: a capture there is compared
         // like any other, its liveInput fact apart; round 209 F2.)
-        Engine::CaptureFacts facts = c.capture.facts;
+        CaptureFacts facts = c.capture.facts;
         if (q.liveFeed) facts.liveInput = false;
-        const bool asHeard = facts == Engine::CaptureFacts{.fromPlayStart = facts.fromPlayStart};
+        const bool asHeard = facts == CaptureFacts{.fromPlayStart = facts.fromPlayStart};
         if (!c.capture.placed || c.capture.frames <= 4096) continue;
         INFO("capture read at " << c.where);
         INFO("capture from song " << c.capture.startSample << ", " << c.capture.frames
@@ -1013,11 +1012,10 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
     // On both executors; while the transport relocates, a launch is refused
     // for a moment (launch.later): again a cycle on (on both), as a caller
     // would.
-    const auto place = [&](const std::vector<Engine::LaunchRequest>& requests,
-                           model::LaunchQuantize q) {
+    const auto place = [&](const std::vector<LaunchRequest>& requests, model::LaunchQuantize q) {
         auto pa = a.tryLaunch(requests, q);
         auto pb = b.tryLaunch(requests, q);
-        const auto later = [](const Result<Engine::LaunchPlaced>& p) {
+        const auto later = [](const Result<LaunchPlaced>& p) {
             return !p && p.error().code == "launch.later";
         };
         for (int again = 0; (later(pa) || later(pb)) && again < 8; ++again) {
@@ -1029,12 +1027,12 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
         b.launched(requests, pb);
     };
     const auto launch = [&] {
-        std::vector<Engine::LaunchRequest> requests;
+        std::vector<LaunchRequest> requests;
         const auto shape = pick(6);  // a track (0-2), two tracks (3, 4), or a scene (5)
         if (shape == 5) {
             const auto scene = pick(2);
             for (int t = 0; t < 3; ++t) {
-                Engine::LaunchRequest r = request(kTracks[t], kClips[t][scene]);
+                LaunchRequest r = request(kTracks[t], kClips[t][scene]);
                 r.scene = id(kScenes[scene]);
                 requests.push_back(r);
             }
@@ -1120,7 +1118,7 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
             // executor did).
             const auto t = b.pickTiming(3);
             if (a.playing && b.pickTiming(3) == 0) {
-                const std::vector<Engine::LaunchRequest> queued{
+                const std::vector<LaunchRequest> queued{
                     request(kTracks[t], kClips[t][b.pickTiming(2)])};
                 note("launch," + queued[0].track.str() + "=" + queued[0].clip.str() +
                      "qBar, seek in its span");
@@ -1189,8 +1187,7 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
                 // unread through the storm: the next launch reads the acks
                 // before it reuses a slot (round 205 F2; round 209 F2).
                 const auto t = pick(3);
-                const std::vector<Engine::LaunchRequest> heard{
-                    request(kTracks[t], kClips[t][pick(2)])};
+                const std::vector<LaunchRequest> heard{request(kTracks[t], kClips[t][pick(2)])};
                 note("launch," + heard[0].track.str() + "=" + heard[0].clip.str() + "q0, run100");
                 place(heard, model::LaunchQuantize::None);
                 run(100);
@@ -1245,10 +1242,10 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
             // decided; round 219 F3.)
             const auto timing = pick(3);
             each([&](Sequence& q) { q.seek(sample); });
-            std::vector<Engine::LaunchRequest> requests;
+            std::vector<LaunchRequest> requests;
             if (const auto scene = pick(3); scene < 2) {
                 for (int t = 0; t < 3; ++t) {
-                    Engine::LaunchRequest req = request(kTracks[t], kClips[t][scene]);
+                    LaunchRequest req = request(kTracks[t], kClips[t][scene]);
                     req.scene = id(kScenes[scene]);
                     requests.push_back(req);
                 }
@@ -1263,7 +1260,7 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
                   : timing == 1 ? ""
                                 : ", the launch inside the cycle") +
                  (serviced ? ", service" : ""));
-            std::optional<Result<Engine::LaunchPlaced>> pa, pb;
+            std::optional<Result<LaunchPlaced>> pa, pb;
             if (timing == 0) {
                 run(1);
                 if (serviced) each([](Sequence& q2) { q2.service(); });
@@ -1277,9 +1274,9 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
                 if (serviced) each([](Sequence& q2) { q2.service(); });
                 struct Inside {
                     Sequence* q;
-                    const std::vector<Engine::LaunchRequest>* requests;
+                    const std::vector<LaunchRequest>* requests;
                     model::LaunchQuantize quantize;
-                    std::optional<Result<Engine::LaunchPlaced>>* placed;
+                    std::optional<Result<LaunchPlaced>>* placed;
                 };
                 Inside inside{&a, &requests, q, &pa};
                 EngineTestAccess::afterEpochTaken(

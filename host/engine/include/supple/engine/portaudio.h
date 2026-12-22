@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-#include "supple/engine/realtime.h"
+#include "supple/engine/backend.h"
 namespace supple::engine {
 namespace detail {
 struct PortAudioApi;

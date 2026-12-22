@@ -2613,8 +2613,8 @@ void RenderDialog::defaultLauncherRange() {
     // an audio clip's in seconds of played time.
     double longest = 0;
     for (const auto& t : app_.launchState()) {
-        if (t.plays != engine::Engine::TrackLaunch::Plays::Clip &&
-            t.plays != engine::Engine::TrackLaunch::Plays::Held)
+        if (t.plays != engine::TrackLaunch::Plays::Clip &&
+            t.plays != engine::TrackLaunch::Plays::Held)
             continue;
         const model::Clip* clip = s.clips.find(t.clip);
         if (!clip || clip->length <= 0) continue;
@@ -2921,8 +2921,8 @@ void RenderDialog::buildPerformanceRange(ui::Node& body) {
 
 bool RenderDialog::clipsHeld() const {
     const auto state = app_.launchState();
-    return std::any_of(state.begin(), state.end(), [](const engine::Engine::TrackLaunch& t) {
-        return t.plays != engine::Engine::TrackLaunch::Plays::Arrangement;
+    return std::any_of(state.begin(), state.end(), [](const engine::TrackLaunch& t) {
+        return t.plays != engine::TrackLaunch::Plays::Arrangement;
     });
 }
 

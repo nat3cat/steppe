@@ -545,7 +545,7 @@ EngineApp::LaunchRefusals EngineApp::launchRefusals() const {
                 out.scenes.emplace(e.id, std::move(none));
                 continue;
             }
-            for (const Engine::LaunchRequest& r : selection->second.requests)
+            for (const LaunchRequest& r : selection->second.requests)
                 if (const auto refused = out.clips.find(r.clip); refused != out.clips.end()) {
                     Error first = refused->second;
                     first.path = "/args/scene";
@@ -580,7 +580,7 @@ std::optional<Error> EngineApp::sceneLaunchRefusal(model::Id scene) const {
             none.path = "/args/scene";
             return none;
         }
-        for (const Engine::LaunchRequest& r : selection.requests)
+        for (const LaunchRequest& r : selection.requests)
             if (auto refused = engine_->launchRefusal(r)) {
                 refused->path = "/args/scene";
                 return refused;

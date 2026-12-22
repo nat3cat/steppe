@@ -192,7 +192,7 @@ TEST_CASE("a loop clip keeps its phase when the song wraps back before its ancho
                 backend.run(cycles);
         };
         run(10);
-        const Engine::LaunchRequest r = request("tr_1", "cl_1");
+        const LaunchRequest r = request("tr_1", "cl_1");
         REQUIRE(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));  // bar 2
         run(48000 * 5 / 128 - 10);
         engine.service();
@@ -337,7 +337,7 @@ TEST_CASE("a launch waits for its boundary, and one waiting at a relocation is p
     REQUIRE(engine.load(s, p.app->projectDir()));
     engine.play();
     backend.run(10);
-    const Engine::LaunchRequest r = request("tr_1", "cl_1");
+    const LaunchRequest r = request("tr_1", "cl_1");
     SUBCASE("at the floor") {
         auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::None));
         // One device block past the next: the callback may already be in it.
@@ -508,7 +508,7 @@ TEST_CASE(
         engine.pause();  // and at once, in the same turn:
         CHECK(engine.transport().sample == heard);
         REQUIRE(engine.captureLaunches(true));
-        const Engine::LaunchRequest r = request("tr_1", "cl_1");
+        const LaunchRequest r = request("tr_1", "cl_1");
         auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
         CHECK(placed.anchorSample == heard);
         const auto capture = engine.launchCapture();
@@ -533,7 +533,7 @@ TEST_CASE("a launch while stopped applies at the play start" * doctest::descript
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
         REQUIRE(engine.load(s, p.app->projectDir()));
         backend.run(8);  // stopped cycles: nothing plays, the stream holds
-        const Engine::LaunchRequest r = request("tr_2", "cl_2");
+        const LaunchRequest r = request("tr_2", "cl_2");
         auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
         CHECK(placed.anchorSample == 0);
         engine.play();
@@ -570,7 +570,7 @@ TEST_CASE("a launch from stop is heard from a whole render block, not from a sho
     for (const bool split : {false, true}) {
         INFO("split " << split);
         Project p;
-        std::vector<Engine::LaunchRequest> requests;
+        std::vector<LaunchRequest> requests;
         if (split) {
             rackFollows(p, true);
             p.run("track.add", R"({"name": "Latent"})");  // tr_3
@@ -677,9 +677,9 @@ TEST_CASE(
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
         REQUIRE(engine.load(s, p.app->projectDir()));
         REQUIRE(engine.outputLatency() == 64);
-        Engine::LaunchRequest left = request("tr_1", "cl_1"), right = request("tr_2", "cl_2");
+        LaunchRequest left = request("tr_1", "cl_1"), right = request("tr_2", "cl_2");
         left.scene = right.scene = id("sc_1");
-        const std::vector<Engine::LaunchRequest> scene{left, right};
+        const std::vector<LaunchRequest> scene{left, right};
         REQUIRE(engine.launch(scene, model::LaunchQuantize::Bar));
         engine.play();
         if (options.anticipative)
@@ -727,7 +727,7 @@ TEST_CASE("a queued launch whose clip an edit removes is dropped, not played lat
                 backend.run(cycles);
         };
         run(10);
-        const Engine::LaunchRequest r = request("tr_2", "cl_2");
+        const LaunchRequest r = request("tr_2", "cl_2");
         REQUIRE(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));  // bar 2
         REQUIRE(engine.load(removed, p.app->projectDir()));
         engine.service();
@@ -890,8 +890,7 @@ TEST_CASE("an applied launch frees its slot once every executor is done with it"
             engine.service();
         };
         run(10);
-        const std::vector<Engine::LaunchRequest> scene{request("tr_1", "cl_1"),
-                                                       request("tr_2", "cl_2")};
+        const std::vector<LaunchRequest> scene{request("tr_1", "cl_1"), request("tr_2", "cl_2")};
         REQUIRE(engine.launch(scene, model::LaunchQuantize::Beat));
         run(48000 / kBlock);
         REQUIRE(engine.launchLog().size() == 2);
@@ -919,7 +918,7 @@ TEST_CASE("a clip with a fade-in launched while stopped starts with its fade-in 
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
         REQUIRE(engine.load(s, p.app->projectDir()));
         backend.run(8);
-        const Engine::LaunchRequest r = request("tr_1", "cl_1");
+        const LaunchRequest r = request("tr_1", "cl_1");
         auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
         CHECK(placed.anchorSample == 0);
         engine.play();
@@ -976,8 +975,7 @@ TEST_CASE(
         REQUIRE(engine.load(s, p.app->projectDir()));
         engine.setMetronome(false, 0.0);  // the count clicks regardless
         REQUIRE(engine.captureLaunches(true));
-        const std::vector<Engine::LaunchRequest> scene{request("tr_1", "cl_1"),
-                                                       request("tr_2", "cl_2")};
+        const std::vector<LaunchRequest> scene{request("tr_1", "cl_1"), request("tr_2", "cl_2")};
         auto placed = requireValue(engine.launch(scene, model::LaunchQuantize::Bar));
         CHECK(placed.stream == 0);  // stopped: at the play position, unquantized
         CHECK(placed.anchorSample == 0);
@@ -1045,7 +1043,7 @@ TEST_CASE("a clip with a take chain launched while stopped plays from the play s
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
         REQUIRE(engine.load(s, p.app->projectDir()));
         backend.run(8);  // stopped cycles
-        const Engine::LaunchRequest r = request("tr_1", "cl_1");
+        const LaunchRequest r = request("tr_1", "cl_1");
         auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
         CHECK(placed.stream == 0);
         engine.play();
@@ -1229,7 +1227,7 @@ TEST_CASE("a clip through its take's chain keeps its phase when the song wraps b
                 backend.run(cycles);
         };
         run(10);
-        const Engine::LaunchRequest r = request("tr_1", "cl_1");
+        const LaunchRequest r = request("tr_1", "cl_1");
         REQUIRE(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));  // bar 2
         run(48000 * 5 / 128 - 10);
         engine.service();
@@ -1271,7 +1269,7 @@ TEST_CASE("a launch onto a track with a clip chain waits the chain's latency lon
         REQUIRE(engine.load(s, p.app->projectDir()));
         engine.play();
         backend.run(10);
-        const Engine::LaunchRequest r = request("tr_1", "cl_1");
+        const LaunchRequest r = request("tr_1", "cl_1");
         auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::None));
         CHECK(placed.stream == 11 * 128 + (latent ? 64 : 0));
         backend.run(20);
@@ -1467,8 +1465,7 @@ TEST_CASE("a capture keeps what plays as it begins and ends at a relocation" *
         CHECK_FALSE(engine.launchCapture());
         engine.play();
         until(1280);
-        const std::vector<Engine::LaunchRequest> scene{request("tr_1", "cl_1"),
-                                                       request("tr_2", "cl_2")};
+        const std::vector<LaunchRequest> scene{request("tr_1", "cl_1"), request("tr_2", "cl_2")};
         REQUIRE(engine.launch(scene, model::LaunchQuantize::Bar));  // bar 2
         until(110000);
         REQUIRE(engine.captureLaunches(true));
@@ -1485,7 +1482,7 @@ TEST_CASE("a capture keeps what plays as it begins and ends at a relocation" *
             CHECK(e.anchorSample == 96000);
             CHECK(e.action == LaunchLogEntry::Action::Clip);
         }
-        const Engine::LaunchRequest back = backTo("tr_1");
+        const LaunchRequest back = backTo("tr_1");
         REQUIRE(engine.launch(std::span(&back, 1), model::LaunchQuantize::Bar));  // bar 3
         until(200000);
         capture = engine.launchCapture();
@@ -1654,7 +1651,7 @@ TEST_CASE(
             REQUIRE(engine.captureLaunches(true));
             until(110000, true);
             REQUIRE(engine.captureLaunches(false, model::LaunchQuantize::Bar));  // bar 3
-            const Engine::LaunchRequest r = request("tr_1", "cl_1");
+            const LaunchRequest r = request("tr_1", "cl_1");
             auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
             CHECK(placed.anchorSample == 192000);
             until(200000, false);  // heard, not serviced

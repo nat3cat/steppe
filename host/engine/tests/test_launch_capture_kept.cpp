@@ -615,10 +615,9 @@ void longTake(Project& p, AppLive& live, std::int64_t until, F&& midway) {
 }
 
 void launchNow(Project& p, const char* track, const char* clip, model::LaunchQuantize q) {
-    const Engine::LaunchRequest r =
+    const LaunchRequest r =
         clip ? request(track, clip)
-             : Engine::LaunchRequest{
-                   *model::Id::parse(track), LaunchLogEntry::Action::Arrangement, {}, {}};
+             : LaunchRequest{*model::Id::parse(track), LaunchLogEntry::Action::Arrangement, {}, {}};
     REQUIRE(p.app->engine()->launch(std::span(&r, 1), q));
 }
 

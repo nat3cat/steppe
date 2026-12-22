@@ -2711,8 +2711,7 @@ void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pas
         double beat = -1;
         const auto id = model::Id::parse(state_.item);
         for (const auto& t : app_.launchState())
-            if (id && t.clip == *id && t.plays == engine::Engine::TrackLaunch::Plays::Clip &&
-                t.position)
+            if (id && t.clip == *id && t.plays == engine::TrackLaunch::Plays::Clip && t.position)
                 beat = *t.position;
         if (beat != state_.playheadBeat) {
             state_.playheadBeat = beat;

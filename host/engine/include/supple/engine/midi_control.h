@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-#include "supple/engine/realtime.h"
+#include "supple/engine/device_midi.h"
 #include "supple/model/objects.h"
 
 namespace supple::engine {

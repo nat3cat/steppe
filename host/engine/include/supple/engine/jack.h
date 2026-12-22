@@ -24,9 +24,11 @@
 #include <memory>
 #include <string>
 
-#include "supple/engine/realtime.h"
+#include "supple/engine/backend.h"
 
 namespace supple::engine {
+
+struct BenchProbe;
 
 struct JackOptions {
     std::string clientName = "supple";

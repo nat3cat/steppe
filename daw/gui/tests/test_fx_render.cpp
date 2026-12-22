@@ -417,7 +417,7 @@ TEST_CASE("the render dialog says renders leave out the clips playing now") {
     f.app->tick();
     f.render->tick();  // the app's frame pass
     f.frame();
-    CHECK(f.app->launchState().at(0).plays == engine::Engine::TrackLaunch::Plays::Arrangement);
+    CHECK(f.app->launchState().at(0).plays == engine::TrackLaunch::Plays::Arrangement);
     CHECK_FALSE(f.uiRoot().find("render.clips.note"));
     f.exec("launch.clip", R"({"clip": "cl_1"})");
     backend.run(96000 / 256 + 4);

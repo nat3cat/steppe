@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-#include "supple/engine/realtime.h"
+#include <memory>
+#include <string>
+#include <thread>
+#include "supple/base/result.h"
+#include "supple/base/spsc.h"
+#include "supple/engine/device_midi.h"
 namespace supple::engine::detail {
 inline constexpr std::size_t kMidiOutputPorts = 16;
 inline constexpr std::size_t kMidiOutputQueueSize = 2048;

@@ -3,7 +3,7 @@
 #pragma once
 
 #include <cstdint>
-#include "supple/engine/realtime.h"
+#include "supple/engine/device_midi.h"
 
 namespace supple::engine::detail {
 

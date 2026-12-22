@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The dummy audio backend (supple/engine/realtime.h).
-#include "supple/engine/realtime.h"
+#include "supple/engine/dummy_backend.h"
 
 #include <algorithm>
 #include <chrono>

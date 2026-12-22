@@ -631,8 +631,8 @@ std::string countsText(const model::Session& s) {
     return text + "version " + std::to_string(s.version);
 }
 
-views::LaunchViews launchViews(const std::vector<engine::Engine::TrackLaunch>& state) {
-    using Plays = engine::Engine::TrackLaunch::Plays;
+views::LaunchViews launchViews(const std::vector<engine::TrackLaunch>& state) {
+    using Plays = engine::TrackLaunch::Plays;
     using Action = engine::LaunchLogEntry::Action;
     views::LaunchViews out;
     for (const auto& t : state) {

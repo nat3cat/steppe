@@ -138,9 +138,9 @@ bool Engine::launchClock(LaunchClock& c) const {
     return false;
 }
 
-Result<Engine::LaunchPlaced> Engine::placeLaunch(std::span<const LaunchRequest> requests,
-                                                 model::LaunchQuantize quantize,
-                                                 const LaunchClock* batch) const {
+Result<LaunchPlaced> Engine::placeLaunch(std::span<const LaunchRequest> requests,
+                                         model::LaunchQuantize quantize,
+                                         const LaunchClock* batch) const {
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!plan || !control().latest_)
         return Error("launch.engine", "no project is loaded in the engine", "",
@@ -262,9 +262,9 @@ Result<Engine::LaunchPlaced> Engine::placeLaunch(std::span<const LaunchRequest> 
     return out;
 }
 
-Result<Engine::LaunchPlaced> Engine::placeRateLaunch(const detail::Plan& plan, std::uint64_t epoch,
-                                                     std::int64_t floor,
-                                                     model::LaunchQuantize quantize) const {
+Result<LaunchPlaced> Engine::placeRateLaunch(const detail::Plan& plan, std::uint64_t epoch,
+                                             std::int64_t floor,
+                                             model::LaunchQuantize quantize) const {
     // The running executor's rate clock, as prepareRatePlan reads it: a
     // copy of its timeline from there, with the controls that follow.
     const auto published = readRateClock();
@@ -394,14 +394,14 @@ void Engine::voidRateLaunches(std::int64_t device) {
     }
 }
 
-Result<Engine::LaunchPlaced> Engine::launch(std::span<const LaunchRequest> requests,
-                                            model::LaunchQuantize quantize) {
+Result<LaunchPlaced> Engine::launch(std::span<const LaunchRequest> requests,
+                                    model::LaunchQuantize quantize) {
     return queueLaunches(requests, quantize, nullptr, nullptr);
 }
 
-Result<Engine::LaunchPlaced> Engine::queueLaunches(std::span<const LaunchRequest> requests,
-                                                   model::LaunchQuantize quantize, LaunchSlot* into,
-                                                   const LaunchClock* batch) {
+Result<LaunchPlaced> Engine::queueLaunches(std::span<const LaunchRequest> requests,
+                                           model::LaunchQuantize quantize, LaunchSlot* into,
+                                           const LaunchClock* batch) {
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!plan)
         return Error("launch.engine", "no project is loaded in the engine", "",
@@ -662,7 +662,7 @@ bool Engine::launchHorizonsAllow(const detail::Plan& plan, const LaunchRequest& 
     return true;
 }
 
-std::vector<Engine::LaunchPending> Engine::launchesPending() const {
+std::vector<LaunchPending> Engine::launchesPending() const {
     std::vector<LaunchPending> out;
     for (const LaunchSlot& s : *shared_.launch.launchSlots_) {
         // Waiting to switch: pending or committed, missed or voided (placed
@@ -1777,7 +1777,7 @@ void Engine::placeForRelocation(std::uint64_t epoch, std::int64_t pos) {
     control().relocating_.reset();
 }
 
-std::vector<Engine::TrackLaunch> Engine::launchState() const {
+std::vector<TrackLaunch> Engine::launchState() const {
     std::vector<TrackLaunch> out;
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!plan || !control().latest_) return out;
@@ -1864,7 +1864,7 @@ std::vector<Engine::TrackLaunch> Engine::launchState() const {
     return out;
 }
 
-std::optional<Engine::ClipFollowed> Engine::clipFollowed(model::Id track, model::Id clip) const {
+std::optional<ClipFollowed> Engine::clipFollowed(model::Id track, model::Id clip) const {
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!plan) return std::nullopt;
     for (const detail::Node& n : plan->nodes) {
@@ -2057,7 +2057,7 @@ bool Engine::captureBeganInNote() const {
     return false;
 }
 
-Engine::CaptureFacts Engine::captureFacts() const {
+CaptureFacts Engine::captureFacts() const {
     CaptureFacts f = control().capture_.facts;
     if (control().capture_.closed || control().capture_.pending) return f;
     f.dropout =
@@ -2221,7 +2221,7 @@ void Engine::captureEnding() {
     closeCapture();
 }
 
-std::optional<Engine::LaunchCapture> Engine::launchCapture() {
+std::optional<LaunchCapture> Engine::launchCapture() {
     if (!control().capture_.any) return std::nullopt;
     serviceLaunches();  // what has applied so far is in the log
     placeCapture();

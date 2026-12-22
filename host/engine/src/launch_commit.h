@@ -38,7 +38,7 @@ struct CapturedPerformance {
 schema::Schema<CapturedPerformance> capturedPerformanceSchema();
 // The engine's capture as launch.commit records it, at the rate it ran at
 // (launch.commit and a render's "captured").
-CapturedPerformance performanceOf(const Engine::LaunchCapture& c, double rate);
+CapturedPerformance performanceOf(const LaunchCapture& c, double rate);
 
 // What `perf` lays down: of a track's launches at one frame the last given
 // (a later one there takes it over), in track then frame order, less the

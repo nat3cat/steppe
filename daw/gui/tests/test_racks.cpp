@@ -32,7 +32,6 @@
 #include "rack_labels.h"
 #include "rack_plugin_params.h"
 #include "rack_window.h"
-#include "supple/engine/realtime.h"
 #include "supple/gui/png.h"
 #include "supple/gui/window.h"
 #include "supple/rack/stock.h"

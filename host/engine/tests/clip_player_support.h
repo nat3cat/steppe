@@ -153,7 +153,7 @@ inline const Loop kWrapBeforeAnchor = std::pair{1.0, 3.0};
 // A step with no requests and no load only services the engine.
 struct Step {
     std::int64_t cycle;
-    std::vector<Engine::LaunchRequest> requests;
+    std::vector<LaunchRequest> requests;
     model::LaunchQuantize quantize = model::LaunchQuantize::Bar;
     const model::Session* load = nullptr;  // instead: an edit reaches the engine
 };
@@ -263,14 +263,14 @@ inline Live playLive(const model::Session& s, const fs::path& dir, const EngineO
             std::move(report)};
 }
 
-inline Engine::LaunchRequest request(const char* track, const char* clip) {
-    Engine::LaunchRequest r;
+inline LaunchRequest request(const char* track, const char* clip) {
+    LaunchRequest r;
     r.track = id(track);
     r.clip = id(clip);
     return r;
 }
-inline Engine::LaunchRequest backTo(const char* track) {
-    Engine::LaunchRequest r;
+inline LaunchRequest backTo(const char* track) {
+    LaunchRequest r;
     r.track = id(track);
     r.action = LaunchLogEntry::Action::Arrangement;
     return r;

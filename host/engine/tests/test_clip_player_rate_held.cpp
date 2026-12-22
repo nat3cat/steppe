@@ -26,7 +26,7 @@ TEST_CASE("under a pitch-keeping rate a track's audio items come back after a MI
                                  .asString();
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
     const model::Session s = p.app->head();
-    Engine::LaunchRequest notes = request("tr_2", "cl_2");
+    LaunchRequest notes = request("tr_2", "cl_2");
     notes.clip = id(midi.c_str());
     Replays replays;
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
@@ -62,7 +62,7 @@ TEST_CASE("a plan compiled at 1.0 after a pitch-keeping knob move reads tape: he
     p.run("transport.playrate.set", R"({"rate": 1, "preserve_pitch": true})");
     const model::Session unity = p.app->head();
     const model::Session compiled = engine_fixture::recompiled(unity);
-    Engine::LaunchRequest notes = request("tr_2", "cl_2");
+    LaunchRequest notes = request("tr_2", "cl_2");
     notes.clip = id(midi.c_str());
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
@@ -112,7 +112,7 @@ TEST_CASE("after a switch to tape a held track's items come back through the cro
     const model::Session kept = p.app->head();
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
     const model::Session tape = p.app->head();
-    Engine::LaunchRequest notes = request("tr_2", "cl_2");
+    LaunchRequest notes = request("tr_2", "cl_2");
     notes.clip = id(midi.c_str());
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
         for (std::int64_t lead = 9216; lead <= 11008; lead += 128) {

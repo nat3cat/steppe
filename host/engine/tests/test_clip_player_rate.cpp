@@ -82,7 +82,7 @@ TEST_CASE("launches under a master playrate play as the offline replay, in both 
                 if (envelope && block != 128) continue;
                 INFO("envelope " << envelope << ", block " << block << ", anticipative "
                                  << options.anticipative);
-                Engine::LaunchRequest stop = backTo("tr_2");
+                LaunchRequest stop = backTo("tr_2");
                 stop.action = LaunchLogEntry::Action::Stop;
                 const std::vector<Step> steps{
                     {20, {request("tr_1", "cl_1"), request("tr_2", "cl_2")}},
@@ -318,8 +318,8 @@ TEST_CASE("a launch made while stopped under a new playrate starts at the play s
             run(10);
             REQUIRE(engine.load(rated, p.app->projectDir()));  // stopped
             run(10);
-            const std::vector<Engine::LaunchRequest> scene{request("tr_1", "cl_1"),
-                                                           request("tr_2", "cl_2")};
+            const std::vector<LaunchRequest> scene{request("tr_1", "cl_1"),
+                                                   request("tr_2", "cl_2")};
             auto placed = requireValue(engine.launch(scene, model::LaunchQuantize::Bar));
             CHECK(placed.anchorSample == 0);
             run(10);  // still stopped: it stays queued for the play start
@@ -435,7 +435,7 @@ TEST_CASE("a launch while a playrate change is in flight says so, and lands once
     backend.run(20);
     engine.service();
     REQUIRE(engine.load(fast, p.app->projectDir()));
-    const std::vector<Engine::LaunchRequest> one{request("tr_1", "cl_1")};
+    const std::vector<LaunchRequest> one{request("tr_1", "cl_1")};
     auto inFlight = requireError(engine.launch(one, model::LaunchQuantize::Bar));
     CHECK(inFlight.code == "launch.later");
     CHECK(inFlight.message == "the master playrate is changing");
@@ -738,7 +738,7 @@ TEST_CASE("a launched audio clip under a pitch-keeping rate: a capture runs on, 
         backend.run(10);
         engine.service();
         if (running) REQUIRE(engine.captureLaunches(true));
-        const Engine::LaunchRequest r = request("tr_2", "cl_2");
+        const LaunchRequest r = request("tr_2", "cl_2");
         REQUIRE(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));  // bar 2
         backend.run(96000 / 128 + 40);
         engine.service();

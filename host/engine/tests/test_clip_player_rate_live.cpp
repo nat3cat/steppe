@@ -45,7 +45,7 @@ TEST_CASE("launches of clips with take chains under a master playrate play as th
                 if (envelope && block != 128) continue;
                 INFO("envelope " << envelope << ", block " << block << ", anticipative "
                                  << options.anticipative);
-                Engine::LaunchRequest stop = backTo("tr_2");
+                LaunchRequest stop = backTo("tr_2");
                 stop.action = LaunchLogEntry::Action::Stop;
                 const std::vector<Step> steps{
                     {20, {request("tr_1", "cl_1"), request("tr_2", "cl_2")}},
@@ -71,7 +71,7 @@ TEST_CASE("a rack's Notes module follows launches under a master playrate as the
     const auto plain = gates(p, 6.5, {});  // the same for both runs
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        Engine::LaunchRequest stop = backTo("tr_1");
+        LaunchRequest stop = backTo("tr_1");
         stop.action = LaunchLogEntry::Action::Stop;
         const std::vector<Step> steps{{20, {request("tr_1", "cl_1")}},
                                       {(128000 + 4000) / 128, {stop}},

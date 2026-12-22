@@ -97,7 +97,7 @@ struct SceneLaunch {
         const char* code;  // track.frozen or launch.memory
         model::Id track, clip;
     };
-    std::vector<Engine::LaunchRequest> requests;
+    std::vector<LaunchRequest> requests;
     std::vector<Left> left;
 };
 // Every scene's selection at once, by scene (a scene with no clip has no

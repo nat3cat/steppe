@@ -38,7 +38,6 @@
 #include "routing_matrix.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/fader.h"
-#include "supple/engine/realtime.h"
 #include "supple/gui/png.h"
 #include "supple/gui/window.h"
 #include "supple/json/write.h"

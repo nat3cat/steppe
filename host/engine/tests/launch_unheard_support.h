@@ -23,8 +23,8 @@ struct Interrupted {
     std::vector<float> out;
     std::uint32_t latency = 0;
     std::vector<LaunchLogEntry> log;
-    std::vector<LaunchLogEntry> logStopped;    // the log while stopped (after a service)
-    std::vector<Engine::TrackLaunch> stopped;  // launch.state then
+    std::vector<LaunchLogEntry> logStopped;  // the log while stopped (after a service)
+    std::vector<TrackLaunch> stopped;        // launch.state then
     std::uint64_t epochBefore = 0;
     std::int64_t resumed = 0;  // the cycle it went on at
     bool unlogged = false;     // launchesUnlogged() as it ended
@@ -94,7 +94,7 @@ inline Interrupted interrupted(const model::Session& s, const fs::path& dir,
         out.logStopped = engine.launchLog();
         out.stopped = engine.launchState();
         if (r.how == Interrupt::PauseAndReturn) {
-            const Engine::LaunchRequest back = backTo("tr_1");
+            const LaunchRequest back = backTo("tr_1");
             REQUIRE(engine.launch(std::span(&back, 1), model::LaunchQuantize::None));
         }
         engine.play();
@@ -103,7 +103,7 @@ inline Interrupted interrupted(const model::Session& s, const fs::path& dir,
     run(out.resumed + r.relaunchAfter);
     engine.service();
     if (r.relaunch) {
-        const Engine::LaunchRequest again = request("tr_1", r.relaunch);
+        const LaunchRequest again = request("tr_1", r.relaunch);
         REQUIRE(engine.launch(std::span(&again, 1), model::LaunchQuantize::Bar));
     }
     run(r.frames / r.block);
@@ -254,7 +254,7 @@ struct Manual {
             run(done + std::max<std::int64_t>(
                            1, (stream - EngineTestAccess::playedStream(engine)) / block + 1));
     }
-    std::int64_t place(const Engine::LaunchRequest& r, model::LaunchQuantize q) {
+    std::int64_t place(const LaunchRequest& r, model::LaunchQuantize q) {
         engine.service();
         const auto placed = engine.launch(std::span(&r, 1), q);
         REQUIRE(placed);
@@ -264,9 +264,9 @@ struct Manual {
     std::string plays() const {
         for (const auto& t : engine.launchState())
             if (t.track == id("tr_1"))
-                return t.plays == Engine::TrackLaunch::Plays::Clip          ? "clip " + t.clip.str()
-                       : t.plays == Engine::TrackLaunch::Plays::Arrangement ? "arrangement"
-                                                                            : "other";
+                return t.plays == TrackLaunch::Plays::Clip          ? "clip " + t.clip.str()
+                       : t.plays == TrackLaunch::Plays::Arrangement ? "arrangement"
+                                                                    : "other";
         return "?";
     }
     std::string node() const {

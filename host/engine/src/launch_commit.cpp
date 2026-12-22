@@ -52,7 +52,7 @@ Result<json::Value> invokeNested(Context& ctx, const char* name, json::Value arg
 }  // namespace
 
 // The engine's capture as launch.commit records it.
-CapturedPerformance performanceOf(const Engine::LaunchCapture& c, double rate) {
+CapturedPerformance performanceOf(const LaunchCapture& c, double rate) {
     CapturedPerformance p;
     p.sampleRate = rate;
     p.start = c.startSample;

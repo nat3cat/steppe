@@ -24,7 +24,7 @@ TEST_CASE("live launches play as the offline replay of their log, in both execut
             for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
                 INFO("looped " << bool(loop) << ", block " << block << ", anticipative "
                                << options.anticipative);
-                Engine::LaunchRequest stop = backTo("tr_2");
+                LaunchRequest stop = backTo("tr_2");
                 stop.action = LaunchLogEntry::Action::Stop;
                 const std::vector<Step> steps{
                     {20, {request("tr_1", "cl_1"), request("tr_2", "cl_2")}},
@@ -67,7 +67,7 @@ TEST_CASE("a replay from a play start past 0 places the launches as live, looped
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             INFO("looped " << bool(loop) << ", anticipative " << options.anticipative);
             constexpr std::uint32_t block = 128;
-            Engine::LaunchRequest stop = backTo("tr_2");
+            LaunchRequest stop = backTo("tr_2");
             stop.action = LaunchLogEntry::Action::Stop;
             const std::vector<Step> steps{{20, {request("tr_1", "cl_1"), request("tr_2", "cl_2")}},
                                           {(96000 + 4000) / block, {backTo("tr_1"), stop}}};
@@ -176,7 +176,7 @@ TEST_CASE("live launches of clips with take chains play as the offline replay" *
             for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
                 INFO("looped " << bool(loop) << ", block " << block << ", anticipative "
                                << options.anticipative);
-                Engine::LaunchRequest stop = backTo("tr_2");
+                LaunchRequest stop = backTo("tr_2");
                 stop.action = LaunchLogEntry::Action::Stop;
                 // Looped, the last two are decided after the wrap at 3 s (song
                 // 1.08 s), before their anchor on bar 2 of the second pass.
@@ -247,7 +247,7 @@ TEST_CASE("a seek before a heard loop clip's anchor plays it by its phase, in bo
         };
         run(20);
         engine.service();
-        const Engine::LaunchRequest launch = request("tr_1", "cl_1");
+        const LaunchRequest launch = request("tr_1", "cl_1");
         REQUIRE(engine.launch(std::span(&launch, 1), model::LaunchQuantize::Bar));
         run(3010);  // device 96320: the switch at 96000 heard
         engine.service();

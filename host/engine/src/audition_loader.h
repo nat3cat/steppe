@@ -10,8 +10,9 @@
 #include <optional>
 
 #include "supple/audio/audio_file.h"
+#include "supple/base/stop.h"
 #include "supple/base/thread.h"
-#include "supple/engine/realtime.h"
+#include "supple/engine/audition.h"
 
 namespace supple::engine {
 // `data`'s first two channels at the device's `rate`, as the engine plays

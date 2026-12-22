@@ -9,6 +9,7 @@
 #include <doctest/doctest.h>
 #include <supple/cmd/bus.h>
 #include <supple/engine/app.h>
+#include <supple/engine/dummy_backend.h>
 
 #include <filesystem>
 #include <memory>

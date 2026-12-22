@@ -28,11 +28,11 @@ TEST_CASE("a press during an audio launch's warm-up lands after its switch, and 
                                  .asString();
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
     const model::Session s = p.app->head();
-    Engine::LaunchRequest stop = backTo("tr_2");
+    LaunchRequest stop = backTo("tr_2");
     stop.action = LaunchLogEntry::Action::Stop;
-    Engine::LaunchRequest notes = request("tr_2", "cl_2");
+    LaunchRequest notes = request("tr_2", "cl_2");
     notes.clip = id(midi.c_str());
-    const std::pair<const char*, Engine::LaunchRequest> presses[] = {
+    const std::pair<const char*, LaunchRequest> presses[] = {
         {"stop", stop}, {"return", backTo("tr_2")}, {"MIDI clip", notes}};
     Replays replays;
     int pressNumber = 0;

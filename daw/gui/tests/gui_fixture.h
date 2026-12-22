@@ -76,6 +76,7 @@ struct OffscreenWindow {
 #include <vector>
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
+#include "supple/engine/dummy_backend.h"
 #include "supple/host/clap_host.h"
 
 namespace supple::gui::test {

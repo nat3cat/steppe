@@ -3124,7 +3124,7 @@ converts each launch's song frame to the first stream frame whose song
 position reaches it. That is live placement's rule (§1.4.2, under
 a master playrate), which places a launch with quantize none on the next
 whole song sample too, so the two switch on the same stream frame. The capture's facts are recorded
-by the engine (`Engine::CaptureFacts`: from the play start, begun
+by the engine (`CaptureFacts`: from the play start, begun
 inside a sounding note, an edit, a
 playrate change, live input, a dropout, a plug-in failure), fixed when
 the capture ends; whether it began inside a sounding note is judged once,

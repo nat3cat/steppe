@@ -39,7 +39,6 @@
 #include "supple/base/thread.h"
 #include "supple/engine/audition.h"
 #include "supple/engine/backend.h"
-#include "supple/engine/dummy_backend.h"
 #include "supple/engine/launch.h"
 #include "supple/engine/midi_ports.h"
 #include "supple/engine/offline.h"
@@ -526,13 +525,6 @@ class Engine {
     // play position, applied at the play start). A newer request for a track
     // replaces its pending one. launch.queue when the queue is full,
     // launch.clip when a track's node has no player for the clip.
-    using LaunchRequest = engine::LaunchRequest;
-    using LaunchPlaced = engine::LaunchPlaced;
-    using LaunchPending = engine::LaunchPending;
-    using TrackLaunch = engine::TrackLaunch;
-    using ClipFollowed = engine::ClipFollowed;
-    using CaptureFacts = engine::CaptureFacts;
-    using LaunchCapture = engine::LaunchCapture;
     Result<LaunchPlaced> launch(std::span<const LaunchRequest> requests,
                                 model::LaunchQuantize quantize);
     // Main thread: why launch() would refuse `request` for its clip or

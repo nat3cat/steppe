@@ -118,8 +118,8 @@ CapturedPerformance launcherPerformance(EngineApp& app, const PerformanceRequest
     p.frames = time::samplesAt(tm.secondsAt(r.endBeat), rate) - p.start;
     const Engine* engine = app.engine();
     if (!engine) return p;  // no launcher state: every track follows its arrangement
-    using Plays = Engine::TrackLaunch::Plays;
-    for (const Engine::TrackLaunch& t : engine->launchState()) {
+    using Plays = TrackLaunch::Plays;
+    for (const TrackLaunch& t : engine->launchState()) {
         if (t.plays == Plays::Arrangement) continue;
         CapturedLaunch l;
         l.track = t.track.str();
@@ -178,7 +178,7 @@ Result<RenderPerformance> resolvePerformance(EngineApp& app, const PerformanceRe
                 return Error("launch.capture", "no performance has been captured", "/performance",
                              "launch.capture {on: true}, play and launch clips, then render");
             out.perf = performanceOf(c->capture, c->sampleRate);
-            const Engine::CaptureFacts& f = c->capture.facts;
+            const CaptureFacts& f = c->capture.facts;
             auto& why = out.notHeardBecause;
             if (!f.fromPlayStart) why.push_back("began_mid_run");
             // (Always after began_mid_run: it says why that replay misses

@@ -34,7 +34,6 @@
 #include "selection_edit.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
-#include "supple/engine/realtime.h"
 #include "supple/gui/png.h"
 #include "supple/gui/window.h"
 #include "supple/json/parse.h"

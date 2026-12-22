@@ -84,11 +84,11 @@ TEST_CASE("a stop, a return and a scene launched unheard are taken back too (F6)
     Project p;
     twoAudioClips(p, 240000);  // 5 s: cl_1 still plays at bar 3
     const model::Session s = p.app->head();
-    Engine::LaunchRequest stop = backTo("tr_1");
+    LaunchRequest stop = backTo("tr_1");
     stop.action = LaunchLogEntry::Action::Stop;
-    Engine::LaunchRequest scene = request("tr_1", "cl_2");
+    LaunchRequest scene = request("tr_1", "cl_2");
     scene.scene = id("sc_2");
-    const std::pair<const char*, Engine::LaunchRequest> later[] = {
+    const std::pair<const char*, LaunchRequest> later[] = {
         {"stop", stop}, {"return", backTo("tr_1")}, {"scene", scene}};
     for (const auto& [name, second] : later) {
         INFO(name);
@@ -133,7 +133,7 @@ TEST_CASE("a capture across a stop holds no unheard launch; it is logged once la
         run(20);
         engine.service();
         REQUIRE(engine.captureLaunches(true));
-        const Engine::LaunchRequest r = request("tr_1", "cl_1");
+        const LaunchRequest r = request("tr_1", "cl_1");
         REQUIRE(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
         run((96000 - 160) / block);
         engine.service();
@@ -150,7 +150,7 @@ TEST_CASE("a capture across a stop holds no unheard launch; it is logged once la
         const auto tr1 = std::find_if(state.begin(), state.end(),
                                       [](const auto& t) { return t.track == id("tr_1"); });
         REQUIRE(tr1 != state.end());
-        CHECK(tr1->plays == Engine::TrackLaunch::Plays::Arrangement);
+        CHECK(tr1->plays == TrackLaunch::Plays::Arrangement);
         REQUIRE(tr1->queued);
         CHECK(tr1->queued->request.clip == id("cl_1"));
         engine.play();
@@ -382,7 +382,7 @@ TEST_CASE(
         const auto later = e.engine.launchCapture();
         REQUIRE(later);
         CHECK(later->launches.empty());
-        CHECK(later->facts == Engine::CaptureFacts{.fromPlayStart = later->facts.fromPlayStart});
+        CHECK(later->facts == CaptureFacts{.fromPlayStart = later->facts.fromPlayStart});
         e.engine.stop();
     }
 }
@@ -496,7 +496,7 @@ TEST_CASE("a heard launch stays heard however many epochs pass, playing or stopp
             const auto capture = e.engine.launchCapture();
             REQUIRE(capture);
             CHECK(cl1(capture->launches) == 1);
-            CHECK(capture->facts == Engine::CaptureFacts{});
+            CHECK(capture->facts == CaptureFacts{});
             e.engine.stop();
         }
         // H, H3: the many runs against their controls, from the last seek or play.
@@ -601,7 +601,7 @@ TEST_CASE("a long play without a stop never runs out of launch slots (round 205 
             // At rest: a launch placed while the renderer fills its span can
             // miss, wait for the next boundary and be replaced by the next.
             e.settle();
-            const Engine::LaunchRequest r = request("tr_1", i % 2 ? "cl_2" : "cl_1");
+            const LaunchRequest r = request("tr_1", i % 2 ? "cl_2" : "cl_1");
             const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::Sixteenth);
             if (!placed) {
                 INFO("launch " << i + 1 << ": " << placed.error().toString());
@@ -652,7 +652,7 @@ TEST_CASE("a launch made after many unserviced seeks keeps a heard launch (round
                 e.run(e.done + 1);
             }
             if (serviced) e.engine.service();
-            const Engine::LaunchRequest r = request("tr_1", "cl_2");
+            const LaunchRequest r = request("tr_1", "cl_2");
             REQUIRE(e.engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
             e.engine.service();
             REQUIRE(e.engine.captureLaunches(true));
@@ -667,7 +667,7 @@ TEST_CASE("a launch made after many unserviced seeks keeps a heard launch (round
             REQUIRE(capture);
             REQUIRE(capture->launches.size() == 1);
             CHECK(capture->launches[0].clip == id("cl_1"));
-            CHECK(capture->facts == Engine::CaptureFacts{});
+            CHECK(capture->facts == CaptureFacts{});
             e.engine.stop();
         }
 }
@@ -754,7 +754,7 @@ TEST_CASE(
             e.engine.service();
             const std::uint64_t first = EngineTestAccess::epoch(e.engine) + 1;
             for (const char* clip : c.seeked) {
-                const Engine::LaunchRequest r = request("tr_1", clip);
+                const LaunchRequest r = request("tr_1", clip);
                 REQUIRE(e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None));
                 e.run(e.done + 1);
                 e.engine.seek(2.5);
@@ -762,7 +762,7 @@ TEST_CASE(
             }
             const char* newest = c.last ? c.last : c.seeked.back();
             if (c.last) {
-                const Engine::LaunchRequest r = request("tr_1", c.last);
+                const LaunchRequest r = request("tr_1", c.last);
                 REQUIRE(e.engine.launch(std::span(&r, 1), c.quantize));
             }
             // Before any service, launch.state lists the newest launch on tr_1
@@ -807,7 +807,7 @@ TEST_CASE(
                 int refused = 0;
                 std::size_t most = 0;
                 for (int i = 0; i < 300; ++i) {
-                    const Engine::LaunchRequest r = request("tr_1", i % 2 ? "cl_2" : "cl_1");
+                    const LaunchRequest r = request("tr_1", i % 2 ? "cl_2" : "cl_1");
                     const auto placed =
                         e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
                     if (!placed) {
@@ -949,7 +949,7 @@ TEST_CASE(
     struct Inside {
         Engine* engine;
         int calls = 0;
-        std::optional<Engine::LaunchPlaced> placed;
+        std::optional<LaunchPlaced> placed;
         std::string error;
     } inside;
     inside.engine = &e.engine;
@@ -1132,8 +1132,8 @@ TEST_CASE(
         for (int c = 0; c < 15; ++c) {
             e.run(e.done + 1);
             e.engine.service();
-            for (const Engine::TrackLaunch& t : e.engine.launchState())
-                if (t.track == id("tr_1") && t.plays == Engine::TrackLaunch::Plays::Clip &&
+            for (const TrackLaunch& t : e.engine.launchState())
+                if (t.track == id("tr_1") && t.plays == TrackLaunch::Plays::Clip &&
                     t.clip == id(clip)) {
                     ++playing;
                     if (t.queued && t.queued->request.clip == id(clip)) ++both;
@@ -1296,7 +1296,7 @@ TEST_CASE(
                 e.run(20);
                 e.engine.service();
                 const std::uint64_t before = EngineTestAccess::epoch(e.engine);
-                const Engine::LaunchRequest r1 = request("tr_1", "cl_1");
+                const LaunchRequest r1 = request("tr_1", "cl_1");
                 e.settle();
                 const auto first =
                     requireValue(e.engine.launch(std::span(&r1, 1), model::LaunchQuantize::None));
@@ -1306,7 +1306,7 @@ TEST_CASE(
                     e.runPast(first.stream);
                 e.engine.seek(2.5);
                 e.run(e.done + 2);
-                std::vector<Engine::LaunchRequest> newest{request("tr_1", "cl_2")};
+                std::vector<LaunchRequest> newest{request("tr_1", "cl_2")};
                 if (both) newest.push_back(request("tr_2", "cl_4"));
                 auto placed = e.engine.launch(newest, model::LaunchQuantize::Bar);
                 for (int again = 0; !placed && placed.error().code == "launch.later" && again < 8;
@@ -1335,7 +1335,7 @@ TEST_CASE(
                 if (both) {
                     std::string tr2;
                     for (const auto& t : e.engine.launchState())
-                        if (t.track == id("tr_2") && t.plays == Engine::TrackLaunch::Plays::Clip)
+                        if (t.track == id("tr_2") && t.plays == TrackLaunch::Plays::Clip)
                             tr2 = t.clip.str();
                     CHECK(tr2 == "cl_4");
                 }
@@ -1375,7 +1375,7 @@ TEST_CASE(
         e.run(20);
         e.engine.service();
         (void)e.place(request("tr_1", "cl_1"), model::LaunchQuantize::Bar);
-        const Engine::LaunchRequest r2 = request("tr_1", "cl_2");
+        const LaunchRequest r2 = request("tr_1", "cl_2");
         REQUIRE(e.engine.launch(std::span(&r2, 1), model::LaunchQuantize::Bar));
         CHECK(EngineTestAccess::slotsHeld(e.engine) == 1);
         CHECK(tr1Waiting(e.engine) == "cl_2");
@@ -1392,7 +1392,7 @@ TEST_CASE(
         e.run(20);
         e.engine.service();
         EngineTestAccess::rendererLeaveLate(e.engine, true);
-        const Engine::LaunchRequest r1 = request("tr_1", "cl_1");
+        const LaunchRequest r1 = request("tr_1", "cl_1");
         e.settle();
         REQUIRE(e.engine.launch(std::span(&r1, 1), model::LaunchQuantize::None));
         // Applied ahead by the renderer, not yet heard (by condition, a cycle
@@ -1409,7 +1409,7 @@ TEST_CASE(
         e.engine.seek(2.5);
         e.run(e.done + 2);
         REQUIRE(EngineTestAccess::leavePending(e.engine));
-        const Engine::LaunchRequest r2 = request("tr_1", "cl_2");
+        const LaunchRequest r2 = request("tr_1", "cl_2");
         auto placed = e.engine.launch(std::span(&r2, 1), model::LaunchQuantize::Bar);
         for (int again = 0; !placed && placed.error().code == "launch.later" && again < 8;
              ++again) {
@@ -1450,7 +1450,7 @@ TEST_CASE(
         e.engine.seek(double(kTo) / 48000);
         e.run(e.done + k);
         REQUIRE(e.engine.captureLaunches(true));
-        std::optional<Engine::LaunchCapture> capture = e.engine.launchCapture();
+        std::optional<LaunchCapture> capture = e.engine.launchCapture();
         for (int again = 0; again < 64 && !(capture && capture->placed); ++again) {
             e.run(e.done + 1);
             e.engine.service();
@@ -1492,7 +1492,7 @@ TEST_CASE(
     e.engine.pause();
     const std::int64_t to = 37500 + 375 * 7;  // off the bar
     e.engine.seek(double(to) / 48000);
-    const Engine::LaunchRequest r = request("tr_1", "cl_1");
+    const LaunchRequest r = request("tr_1", "cl_1");
     const auto placed =
         requireValue(e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None));
     e.engine.play();

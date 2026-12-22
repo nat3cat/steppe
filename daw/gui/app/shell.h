@@ -47,7 +47,7 @@ struct TrackMenu;
 std::string countsText(const model::Session& session);
 
 // The engine's launch state as the arrange view draws it (ADR-0097).
-views::LaunchViews launchViews(const std::vector<engine::Engine::TrackLaunch>& state);
+views::LaunchViews launchViews(const std::vector<engine::TrackLaunch>& state);
 // The engine app's answers (EngineApp::launchRefusals: what a press on each
 // clip and scene would be refused for now) as the views draw them, by code.
 views::LaunchRefusals launchRefusalViews(const engine::EngineApp::LaunchRefusals& refusals);

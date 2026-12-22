@@ -585,8 +585,8 @@ class EngineApp : public cmd::Host {
     // What each track with clips plays as heard and what it has queued
     // (ADR-0097; Engine::launchState), for the launcher pane and the render
     // dialog: empty without a running engine. Model thread.
-    std::vector<Engine::TrackLaunch> launchState() const {
-        return engine_ ? engine_->launchState() : std::vector<Engine::TrackLaunch>{};
+    std::vector<TrackLaunch> launchState() const {
+        return engine_ ? engine_->launchState() : std::vector<TrackLaunch>{};
     }
     // What launch.clip on `clip` would refuse it for now, for the clip itself
     // (step E): track.frozen (the command's own check, engine or not), else
@@ -882,7 +882,7 @@ class EngineApp : public cmd::Host {
     // Everything the warnings say, as fields, so a client words its own line
     // (the GUI's pane) instead of reading captureKeptWarning's text.
     struct CaptureView {
-        Engine::LaunchCapture capture;          // its span: startSample and frames; launches
+        LaunchCapture capture;                  // its span: startSample and frames; launches
         double sampleRate = 0;                  // the engine's as it ran
         bool kept = false;                      // the app's, not the running engine's
         CaptureEnd endedBy = CaptureEnd::None;  // running when that ended it
@@ -914,7 +914,7 @@ class EngineApp : public cmd::Host {
     // no history squash or collection loses it; a rollback drops the mark.
     void markCaptureCommitted(std::uint64_t version);
     // What the history says of launchCapture()'s commit (CaptureView::commit).
-    CaptureCommit captureCommit(const Engine::LaunchCapture& c) const;
+    CaptureCommit captureCommit(const LaunchCapture& c) const;
     // A capture is kept beside the engine's (from before an engine stop or a
     // device restart, or one a newer capture replaces once it hears a frame).
     bool captureKept();

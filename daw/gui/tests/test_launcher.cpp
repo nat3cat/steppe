@@ -30,7 +30,6 @@
 #include "launch_capture.h"
 #include "shell.h"
 #include "supple/audio/audio_file.h"
-#include "supple/engine/realtime.h"
 #include "supple/gui/png.h"
 #include "supple/gui/window.h"
 #include "supple/json/parse.h"
@@ -169,7 +168,7 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     bool playsClip(const char* track) {
         const model::Id id = *model::Id::parse(track);
         for (const auto& t : app->launchState())
-            if (t.track == id && t.plays == engine::Engine::TrackLaunch::Plays::Clip) return true;
+            if (t.track == id && t.plays == engine::TrackLaunch::Plays::Clip) return true;
         return false;
     }
     // Launches `clip` (`name`) on `track` and runs until the engine plays it,
@@ -1369,11 +1368,11 @@ TEST_CASE("launcher: Capture arms while lit; a stop commits the performance, one
     CHECK(f.app->head().version == before + 1);  // one undo step
     // Committed while stopped: the tracks return to the arrangement where
     // playing starts, so play plays the take, not Kit A again.
-    using Plays = engine::Engine::TrackLaunch::Plays;
+    using Plays = engine::TrackLaunch::Plays;
     auto drumsNow = [&] {
         for (const auto& t : f.app->launchState())
             if (t.track == drums) return t;
-        return engine::Engine::TrackLaunch{};
+        return engine::TrackLaunch{};
     };
     {
         const auto now = drumsNow();

@@ -43,7 +43,7 @@ TEST_CASE("launched audio under a pitch-keeping playrate plays as the offline re
                 if (!fullSet() && options.anticipative != (envelope || block == 512)) continue;
                 INFO("envelope " << envelope << ", block " << block << ", anticipative "
                                  << options.anticipative);
-                Engine::LaunchRequest stop = backTo("tr_2");
+                LaunchRequest stop = backTo("tr_2");
                 stop.action = LaunchLogEntry::Action::Stop;
                 const std::vector<Step> steps{
                     {20, {request("tr_1", "cl_1"), request("tr_2", "cl_2")}},
@@ -251,7 +251,7 @@ TEST_CASE("under a pitch-keeping rate only an audio clip's launch waits for a wa
     const model::Session tape = p.app->head();
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
     const model::Session kept = p.app->head();
-    const auto placed = [&](const model::Session& s, const Engine::LaunchRequest& r) {
+    const auto placed = [&](const model::Session& s, const LaunchRequest& r) {
         InstancePool pool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
@@ -265,9 +265,9 @@ TEST_CASE("under a pitch-keeping rate only an audio clip's launch waits for a wa
         engine.stop();
         return at.stream;
     };
-    Engine::LaunchRequest stop = backTo("tr_2");
+    LaunchRequest stop = backTo("tr_2");
     stop.action = LaunchLogEntry::Action::Stop;
-    Engine::LaunchRequest notes = request("tr_2", "cl_2");
+    LaunchRequest notes = request("tr_2", "cl_2");
     notes.clip = id(midi.c_str());
     CHECK(placed(kept, notes) == placed(tape, notes));
     CHECK(placed(kept, stop) == placed(tape, stop));

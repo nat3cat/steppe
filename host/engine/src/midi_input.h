@@ -2,8 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <array>
+#include <memory>
+#include <string>
+#include "supple/base/result.h"
 #include "supple/base/spsc.h"
-#include "supple/engine/realtime.h"
+#include "supple/engine/device_midi.h"
 #include "time_sort.h"
 namespace supple::engine::detail {
 // Shared fixed-capacity period staging and block slicing for MIDI/sync inputs.
