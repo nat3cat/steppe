@@ -3,7 +3,7 @@
 How a version of the project becomes a *plan* that audio threads can run, what a plan promises, and how it is
 edited while it plays. The other specs of `host/engine` build on this one: [who runs a plan](realtime.md),
 [what moves its parameters](automation.md), [the launcher](launcher.md), [the playrate](playrate.md),
-[rendering](render.md), [racks](rack.md).
+[plug-ins](session-plugins.md), [rendering](render.md), [racks](rack.md).
 
 | Part | Where |
 | --- | --- |
@@ -56,7 +56,8 @@ test of strips:
   paths give the same samples.
 
 **An item** plays through its take's effects and envelopes, then its fades. A looping take wraps its offset,
-and MIDI notes held across a loop or the item's start are struck there and end where they should. A take's
+and MIDI notes held across a loop or the item's start are struck there and end where they should
+(`model::SourceBeatMapping`, which the pictures of takes use too). A take's
 `pitch` envelope can only come from a file, and isn't played.
 
 **A stage** runs one plug-in with dry and wet, bypass, pins and oversampling.
@@ -546,10 +547,7 @@ still fails, and a directory with no recordings or diagnostics reports
   a monitor-mode, device or channel change) ends the device's voices only;
   timeline and rack-delivered notes play on, in both executors.
 
-### Plug-ins in a session
-
-How a plug-in is loaded, where it runs and how a bridged one is waited for is in
-[plug-in hosting](plugin-hosting.md). Here is what the engine does around it.
+### Generated music instruments
 
 Generated music instruments use the project recording references in
 [ADR-0137](../decisions/0137-recordings-in-another-studio.md). Only a
@@ -595,7 +593,7 @@ a component stage with a `component` object (`name`, `inputs`, `states`,
 `instructions`, `cost` and canonical `source`); see
 [Read a component](music-code.md#read-a-component).
 
-*(2026-12-17.)* The replies of `music.check`, `music.preview` and
+The replies of `music.check`, `music.preview` and
 `music.trace` are typed: `supple/engine/music_results.h` defines one struct
 and one schema per reply (`Check`, `Preview`, `Trace`, sharing `Summary`,
 `Key` and the `Common` members every score operation can add: `part`,
@@ -621,295 +619,6 @@ signal view read only these structs (`host/engine/tests/test_music_results.cpp`)
 (`supple::music::displayName`); it is empty for an operation without one,
 and the GUI then shows the stage label.
 
-`fx.patch.list {fx}` lists read-only factory patch documents as `patches`
-in declaration order (empty if unsupported). `fx.patch.set` takes exactly
-one of `patch` or factory `name`, using the existing validated replacement
-path and undo transaction. Omitted parameters take defaults. Names are
-case-sensitive; unknown names fail with `fx.unknown_factory_patch` at
-`/name` and a hint listing available names; missing/both inputs fail with
-`fx.patch_args`. Listing uses the live instance when present, otherwise a
-scratch instance. It never changes the plugin or writes preset files.
-
-A plugin's presets, for the FX window's preset menu and for agents:
-`fx.preset.list {fx}` returns `presets`, the factory patches first (`source:
-"factory"`, the plugin's order, the names of `fx.patch.list`) and then the
-user's for that plugin id (`source: "user"`, sorted by name, with `path`).
-User presets are `supple.preset/1.0` documents in
-`AppOptions::presetDir`, by default `<config>/<slug>/presets`, one folder per
-plugin id (characters other than letters, digits, `.`, `-` and `_` become
-`_`); a file for another plugin id, or that does not decode, is skipped with
-a `fx.preset_invalid` warning. `fx.preset.load {fx, name, source?}` is one
-undo step: a factory preset goes through `fx.patch.set {name}`, a semantic
-plugin's user preset replaces the patch (validated by the plugin), and a
-plain plugin's user preset is its base64 state, checked on a scratch
-instance before the model takes it (the instance's `params` are cleared).
-`source` is needed only when a factory and a user preset share the name
-(`fx.preset_ambiguous`); an unknown name fails with `fx.unknown_preset`.
-`fx.preset.save {fx, name, replace?}` writes what the running instance has
-(editor edits included; else the model's patch or state) and creates no
-history; a factory preset's name is refused (`fx.preset_factory`) and an
-existing user preset needs `replace: true` (`fx.preset_exists`). Names are
-1 to 200 characters without `/ \ : * ? " < > |` or control characters and
-do not start or end with a space or a dot (`fx.preset_name`).
-`fx.preset.delete {fx, name}` removes a user preset's file; a factory name
-fails with `fx.preset_factory`. Wet, bypass and other instance options are
-not part of a preset.
-
-`fx.describe` returns `status_available` in both summary and full modes.
-When a live instance supports the extension it also returns `problems`,
-an array of `code`, `message`, `scope`, optional source `line`, `hint` and
-`silent` (audio silenced because of that problem). Queries never clear
-observations. Without a live instance or extension, status is unavailable
-and `problems` is omitted; a scratch instance cannot establish live health.
-When the plugin implements CLAP's `CLAP_EXT_NOTE_NAME` extension and reports
-active entries (such as a drum kit's MIDI note map), `fx.describe` also
-returns `note_names` in both summary and full modes: an array of `{key,
-note, name}` objects (plus `channel` and/or `port` when scoped), queried from
-the live instance or from a scratch instance with the saved patch applied.
-A failed status query (a crashed bridge, an invalid document) still
-describes the plugin: status is unavailable and `problems` holds one entry
-with scope `host` and the error's code and hint.
-Descriptions and semantic schemas fall back to the live instance when a
-scratch query fails, so a saved script that no longer compiles can still
-be inspected; normal descriptions continue reflecting model edits.
-
-#### Around a plug-in's block
-
-- **Bridged plug-ins are waited for where they play.** Nodes rendered ahead and
-  offline renders wait under the background deadlines. Nodes on the device
-  callback (armed and monitored tracks, input FX, take FX, everything with
-  anticipation off) wait until the cycle's deadline, which `Engine::cycle` sets
-  to the cycle's start plus its period or `EngineOptions::liveBridgeDeadlineMs`,
-  whichever is longer. No latency is added. A cycle with a late call counts in
-  `engine.status.bridge_late` and in `xruns`.
-- **A block without an answer is passed through.** When a stage's plug-in is
-  unavailable, was not called or is late (`runStage`), the audio goes on dry and
-  delayed by its latency on every pin, an instrument adds nothing, and its
-  auxiliary outputs are silent. Oversampling filters go on with silence. When it
-  answers again the wet gain ramps up from zero over `p.smoothFrames`. Because
-  `OutputEvents::lost` is set, the chain's MIDI bus ends the notes the stage held
-  and resets the controllers it moved (ADR-0088).
-- `Engine::bridgeOverruns()` sorts cycles that ran past their period with bridged
-  calls in them: the bridge was late, it was slow, or the time went elsewhere.
-  `engine.status.bridge_timing` has it, beside the times of the calls themselves.
-- **Per-stage process fault containment and non-finite separation (ADR-0112).**
-  `host::Instance::processBlock` returns a four-way `ProcessResult` (`Ok`,
-  `Skipped`, `Late`, `Fault`) and never quarantines by itself: VST3
-  `kResultFalse` counts as `Ok` (with out-of-place VST3 output channels zeroed
-  before `process()`), `Skipped` covers invalid frame counts, inactive/non-processing
-  or already-quarantined instances (silencing main and aux outputs when
-  quarantined), `Late` covers missed live bridge deadlines, blocks skipped
-  behind an outstanding request, and failed or protocol-violating bridges, and
-  `Fault` covers `CLAP_PROCESS_ERROR`, VST3 errors other than `kResultFalse`,
-  and bridged `hdr_->result == 0`.
-  - **Pre-stage scrubbing and conversion/mixing overflow separation (`sample_safety.h`,
-    `plan_process.cpp`).** Before each stage runs, IEEE-754 bit-level
-    `scrubNonFinite` zeroes NaN/Inf samples on the main pair, sidechain key and
-    pinned/auxiliary channels (leaving finite values untouched, no clipping) so
-    plug-ins, resamplers and delay lines only receive finite audio. Oversampling
-    `upsample`/`downsample` narrows double-precision halfband results via
-    `narrowFinite` (zeroing float overflows without clamping), and wet/dry and
-    instrument sums scrub post-mix float overflows (`scrubbed`). None of these
-    blames or quarantines the plug-in: it keeps its state and voices, and a
-    continuous run of scrubbed blocks increments `processErrors_` once per
-    incident (`Stage::badInput`).
-  - **Per-instance quarantine and shared-bridge peer survival.** Plug-in main
-    and auxiliary outputs are checked with `allFinite` directly as they leave
-    the plug-in, before downsampling. In live playback (`self != nullptr`),
-    `ProcessResult::Fault` or non-finite plug-in output quarantines only that
-    `host::Instance` via sticky atomic CAS `quarantine(ProcessFault::Error |
-    ProcessFault::NonFinite)` (waking the main thread and incrementing
-    `processErrors_` once), keeping shared bridge processes and peer instances
-    running. `clearStageFault` sets `outEvents.lost = true` once so
-    `stageMidiBus` ends held output voices at frame 0 and sends Reset All
-    Controllers on moved channels (ADR-0088), clears open gestures, lane
-    `gesture`/`latched` holds and tracked voices (rack plugin modules call
-    `forget()`), and the stage passes compensated dry audio (`st.dry.process`,
-    or `delayChannels(0)` on pinned stages, `appliedWet = -1.0f`, `wetRampLeft
-    = 0`) without writing aux outputs.
-  - **Immediate executor-owned teardown without plan reload.** At the end of
-    each executor pass (after worker tasks return; inside the callback's bridge
-    deadline), `Engine::Impl::releaseQuarantined(x)` checks if `processErrors_` moved
-    since `x.errorsSeen_`, calls `stopProcessing()` and `setOwner(nullptr)` on
-    each quarantined owned instance, shrinks `x.processing_` in place and wakes
-    the main thread; `startFree` never claims a quarantined instance again. On
-    the next `Engine::service()` / `InstancePool::service()`, once `!processing_
-    && !owner()`, `Instance::serviceMainThread()` clears pending restart/flush/callback
-    flags and calls `deactivate()`. `InstancePool` records
-    `engine.plugin_process` or `engine.plugin_nonfinite` (path `/fx/<id>`, hint
-    pointing to `fx.restart`). `EngineApp` emits `fx.failed` without a crash
-    incident ID. Teardown needs no plan recompile. Live queries in `app_plugins.cpp`
-    avoid calling into failed/quarantined instances (returning the failure error,
-    empty lists, or `rememberedLatency`).
-  - **Explicit recovery only.** Quarantined instances refuse `activate` and
-    `setParam` (`host.plugin_process` / `host.plugin_nonfinite`), return false
-    from `startProcessing`/`startUnanswered`, ignore `reset`/`flushParams`, and
-    are never implicitly recreated by edits, state changes, undo to defaults or
-    plan reloads (`prepareStages` keeps `rememberedLatency` for compensated
-    dry). Only explicit `fx.restart` (or replacing the plug-in / changing
-    isolation) recreates them. Offline renders do not quarantine; see [render](render.md#the-pass).
-- **A bridge that died** makes each of its instances a failed node, as a fault
-  does. `fx.failed` has `engine.bridge_failed` and, when it crashed, the
-  `incident` of its [report](diagnostics.md#plug-in-bridges); so has
-  `engine.status.failed_errors` once the end was observed. The last known state
-  stays in the project, and `fx.restart` starts from it.
-
-### Plug-in notifications and output events
-
-The shared `model::SourceBeatMapping` defines MIDI take offset and playrate
-conversion for playback and thumbnails. Looped offsets are cyclic modulo the
-source length; playback includes the preceding cycle's crossing notes, chases
-notes held at item start, and clips releases to the item end. Drawing retains
-its bounded visible-pass enumeration; that drawing limit does not cap playback.
-
-`InstancePool::service(fx)` services owned instances on main, deactivates
-released quarantined instances (ADR-0112), records `engine.plugin_process` /
-`engine.plugin_nonfinite` failures and drains `restartError`. Refused
-reactivations, quarantined process faults and bridge failures are exposed in
-`failedErrors()` as `{fx, Error{code,message,path,hint}}` (and in the legacy
-string `failed()` API). Their stages pass compensated dry audio with the
-remembered latency, preparation skips retrying them and edits leave quarantined
-instances in place. `fx.restart` replaces the instance and clears the failure.
-`EngineApp::checkFailures()` updates `EngineApp::reportedFailures()` with each
-failure's `reason` and optional crash `incident` (for bridge deaths), emits
-`fx.failed` once per new failure with structured `error`, `reason` and optional
-`incident`, and fills `engine.status.failed_fx` and `failed_errors` with the
-same shape when called from `engineStatus()`.
-
-CLAP `request_process` is an atomic wake request, from a bridge too. The audio
-owner consumes it at the next processed block. With `auto_bypass_on_silence`, a stage may idle
-only after `CLAP_PROCESS_SLEEP`, with exactly silent main/key inputs and no
-input events or pending flush. Notes, automation, nonzero input, queued main
-parameter changes and `request_process` resume it. A stopped transport keeps
-running every plugin without advancing its position (ADR-0014): the callback's
-plan each cycle, the renderer's share at render-block pace (a request can
-run early, at least 1 ms after the previous stopped block finishes); play
-re-locates the non-live nodes and resets their plugins.
-A plain plugin's state reaches the model when it calls `clap.state
-mark_dirty` (a coalesced "Plug-in state" step per plugin) and, for every
-running plugin, before each save: a sampler's loaded files are saved even
-when it never says so (LSP's multi-samplers do not). A plugin that cannot
-report its state then keeps the state saved before, and `project.save` /
-`project.template.save` name it in `warnings` (code `fx.state`, path
-`/fx/<id>`); the GUI shows them after a save. An inactive
-instance is activated on main using its last activation configuration; a never
-activated instance is configured by plan preparation. Explicit bypass is kept; queued note/parameter events are still processed with
-compensated dry output so note releases are not lost while bypassed.
-Bridged wake and clear forwarding need the control-protocol extension below.
-
-Rescan requests rebuild an immutable plan from the current parameter list and
-schema; envelopes are resolved again, including their value-domain conversion.
-A rescan of values or their text only (`CLAP_PARAM_RESCAN_VALUES`, `_TEXT`)
-rebuilds it only when the FX has an active envelope, whose values the new
-plan sends again, or had automation cleared, which the rescan re-enables: a
-plan holds no parameter values (ADR-0092). A rescan without flags counts as
-one of the list.
-Missing/read-only parameters stop receiving events and produce a warning naming
-the FX and parameter. Clear `ALL`/`AUTOMATIONS` suppresses only the matching
-parameter's automation until a subsequent rescan or explicit engine load. Clear
-`MODULATIONS` has no automation effect (the engine has no modulation lanes).
-Envelopes remain in the model. A rescan after a clear in the same service batch
-re-enables it; a clear after a rescan remains effective. Changes are heard at
-normal plan-adoption boundaries, including the anticipative edit horizon.
-
-While a playrate edit is deferred, `Engine::service()` defers device-latency
-reload latching so the deferred compile reads the current latency when it runs
-and a failed deferred compile leaves the moved latency pending (ADR-0114).
-Consumed plug-in notification reloads and held-live departures during deferral
-coalesce into a pending reload flag. A succeeding compile clears the flag. A
-failed deferred compile or a reload that becomes deferred leaves the flag set so
-`service()` runs one reload on the playing session once deferral clears, and
-`stop()` clears it.
-
-`Engine::takePluginOutputs()` is main-thread only. Each record contains FX id,
-plan generation, the patch sequence read before its block was processed
-(ADR-0092; idle flush records: when drained), transport epoch, timeline
-sample, stream sample, the entire
-`host::OutputEvent`, and idle/anticipative markers. Note ends and plug-in
-note/MIDI output (ADR-0068) are not published there. Timeline coordinates subtract
-the stage's input timeline shift ([engine](engine.md)); idle flush records use the service-time
-play position.
-Parameter values and gesture boundaries are copied after worker tasks finish,
-into separate preallocated 4096-entry SPSC rings for renderer and callback.
-Publishing a batch (or a drop) notifies main after queue publication. Outputs
-rendered ahead of playback are retained until their epoch's played stream
-reaches their stream sample. Main arms the earliest pending target with
-`Engine::armOutputWake(epoch, stream)` (`INT64_MAX` disarms); callback consumption
-notifies only once per arm. Main rechecks after arming, so a crossing cannot be
-lost. Seek/stop/plan changes discard stale pending records and rearm. A model
-transaction defers model edits and disarms the target until it closes.
-Per-executor FIFO is preserved; there is no global ordering between these queues
-and idle flushes. Output arenas have 256 entries per stage and idle staging has
-4096 entries. Overflow drops newest records and is exposed as a cumulative
-`dropped` counter, including host flush/arena drops. This bounded transport is
-not the future reliable coalescing channel for automation recording. The consumer
-must detect loss and resynchronize values and incomplete gestures.
-
-NoteEnd is consumed on the audio side. Held voices match all specified
-`(port, channel, key, noteId)` fields; every `-1` is a wildcard, and id `-1`
-uses the tuple. Running note IDs differ from compiled IDs so an old loop's end
-cannot terminate a retriggered voice. Each note stage reserves 4096 held voices; excess onsets are dropped before DSP
-so every onset admitted by the engine has a release mapping;
-`voiceDropped` counts overflow cumulatively (offline renders report warnings).
-The engine tracks held input notes, not the plug-in's internal release tails.
-The host input arena has its own 8192-event cap; recovery for a dropped release
-there remains a reported policy/integration issue.
-Plan adoption carries running IDs and held addresses, rebinds compiled IDs by
-musical origin, written address and performance after MIDI or tempo edits, and
-releases removed or no-longer-current onsets. Loop releases use the running addresses. No output transport or voice tracking allocates, frees, locks,
-logs or dispatches from the audio path.
-
-The app-side consumer belongs in `EngineApp::tick()` after engine main servicing:
-
-1. Drain the take API and publish cumulative event/voice drop counts in
-   `engine.status`. On a changed drop count, close incomplete
-   gestures and resynchronize parameter values on main; do not invent missing
-   automation points. Reject removed FX, superseded plan/transport epochs and
-   records whose patch sequence is not the engine's current one (produced
-   before a patch-only edit, or while it applied, ADR-0092).
-   For anticipative records, use `streamSample`/`playedStream(epoch)` to delay
-   timeline recording until that stream position has played (discard abandoned
-   seeks). Idle records apply immediately.
-2. Validate the parameter against the current instance. Global ParamValue
-   records (all address fields `-1`) update `FxInstance::params`; per-note values
-   retain their address and do not overwrite a global default. VST3 values are
-   normalized: call `Instance::plainParam` on main before storing them. Semantic
-   CLAP values also update the matching patch key using core-params' conversion
-   to physical units. Preserve flags: `DontRecord` prevents envelope recording,
-   while the current value may still be reflected in the model/UI. Outputs for
-   read-only parameters (meters, readouts) are display values: they never
-   enter the model, history or automation.
-   An instance retains the keys its prepared plans have automated
-   until a new manual gesture on a released parameter or a new instance.
-   Music instrument capture and `midi.preview` read the project base at
-   those keys, since deleting an envelope can leave its last value in the
-   live plug-in. A note audition uses the project's whole stored state
-   for an opaque effect with such keys. A retained instance of an older
-   plug-in cannot supply a patch for an effect now using another one.
-3. GestureBegin starts a pending model edit keyed by FX and parameter; values
-   update that pending edit; GestureEnd commits one undo version. Do not invoke
-   `fx.param.set`/`Instance::setParam` for these values. For semantic patch changes,
-   call `InstancePool::acknowledgeOutputPatch` with the updated patch before a
-   head-change rebuild, so `get()` does not echo it through `setPatch`. Only
-   plug-in-originated parameter changes may use this acknowledgement; other
-   edits still follow normal validation and delivery. Plain outputs capture the
-   current opaque state and acknowledge its hash through
-   `InstancePool::acknowledgeOutputState`; numeric values remain display/diff
-   fields. Replay logs retain the resolved value edit and recorded envelope
-   points without executing a setter during output consumption. The consumer
-   bounds pending records (8192), gestures (128) and recording points per gesture
-   (4096); overflow discards missing recording intervals and resynchronizes
-   current values: the writable parameters of the FX whose outputs were
-   dropped (all FX when the engine's 512-entry table of them overflows or a
-   voice drop names none; read-only outputs never enter the model), and a
-   semantic FX's resynchronized value is an edit only when its patch changes.
-   Status exposes `dropped`, `voice_dropped`, and
-   `failed_errors` alongside legacy `failed_fx` IDs. Failure entries and
-   `fx.failed` retain `reason` and add structured `error` details.
-   Known limit: a plain plug-in's state is one opaque blob, so when two of its
-   parameters have overlapping gestures (an XY pad), the step committed for the
-   first also captures the second's in-progress value.
-
 ### Control surface
 
 The headless `play` CLI parses each numeric option completely and rejects
@@ -926,7 +635,7 @@ rate, block, hybrid_scheduling}`, `engine.stop`, `engine.status` and `engine.set
 returns the full engine snapshot, including backend, rate, block, period,
 latencies, xruns (device xruns plus `bridge_late`, the callback cycles a
 bridged plug-in made late, ADR-0081), `bridge_timing` (live bridged call waits
-and overrun causes, [plug-ins in a session](#plug-ins-in-a-session)), callback deadlines ([realtime](realtime.md)), anticipation misses, process
+and overrun causes, [plug-ins in a session](session-plugins.md)), callback deadlines ([realtime](realtime.md)), anticipation misses, process
 errors, meter drops, MIDI state, scheduling, `cpu_placement` (`method`,
 `preferred_live_helpers`, ADR-0120), `workgroup`, warnings, sync and `failed_fx` /
 `failed_errors`. For frequent GUI updates, `EngineApp::deviceReadout()` returns
@@ -1061,7 +770,7 @@ controls); `moveControl` moves any of these the way a binding does, for the
   byte-identical; real-time capture vs offline null.
 - **B5 edit responsiveness:** 1000 random edits via the bus while playing:
   main-thread time per edit (p95 < 2 ms), no xruns, plan swap latency.
-- **B6 isolation:** crash test ([plug-ins in a session](#plug-ins-in-a-session)) + CPU overhead of synchronous background bridge vs
+- **B6 isolation:** crash test ([plug-ins in a session](session-plugins.md)) + CPU overhead of synchronous background bridge vs
   in-process for 16 instances. `bridge-bench` (host/clap-host/tools) times
   bridged against in-process calls on the gain fixture per block size,
   stage count and isolation, paced like a callback; it prints its

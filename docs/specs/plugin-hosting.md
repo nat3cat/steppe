@@ -6,6 +6,8 @@ in one of their own. The engine and the sandbox both use it and see one class,
 Why it is built this way is in [ADR-0013](../decisions/0013-plugin-isolation.md)
 (processes of their own), [ADR-0017](../decisions/0017-vst3-hosting.md) (VST3) and
 [ADR-0081](../decisions/0081-waiting-for-bridged-plugins.md) (waiting for them).
+What the engine does with the plug-ins of a project is in
+[plug-ins in a session](session-plugins.md).
 
 | subject | public header, in `host/clap-host/include/supple/host/` | code, in `host/clap-host/` |
 |---|---|---|
@@ -287,57 +289,6 @@ A bridge belongs to the host's process group or job, so it never outlives the
 app. How it ended is observed on the main thread. If it died of a crash,
 `bridgeIncident()` names the [report](diagnostics.md#plug-in-bridges) it left. A
 bridge the host killed leaves none.
-
-## In a session
-
-The engine makes and keeps the instances of a project
-(`host/engine/include/supple/engine/instance_pool.h`).
-
-### Where a plug-in runs
-
-An fx says `in_process`, `shared_bridge` (one for all that say so), `dedicated`,
-or `inherit`. Inherited, our own plug-ins run in process and others as the app's
-preference says. This is settled when the instance is made, so changing the
-preference reloads nothing. `fx.describe` says where one runs. Offline renders and
-probes make instances of their own, and an inherited one runs in process there.
-
-### Loading one differently for this run
-
-`plugin.override` protects a run from a plug-in, by format and id, whatever the
-project says. A person or an agent sets it, never Steppe by itself, usually
-because of a [crash report](diagnostics.md#safe-loading). It is forgotten at the
-end of the run and never saved: a project saved meanwhile is byte for byte the
-one saved without it.
-
-- **`disable`** goes the way of a plug-in that is not installed: an effect passes
-  audio on, an instrument is silent, the project keeps the fx, and a render
-  equals one without the plug-in. What would load it answers `plugin.disabled`.
-- **`bridge`** gives every instance a bridge of its own, before anything the fx
-  says. It is refused for our own plug-ins, whose faults are ours to fix, and
-  when there is no bridge: falling back to this process is wrong for a safety
-  measure.
-- Every pool of instances gets a copy of the overrides when it is made, on the
-  main thread, so no worker reads the app's. Every probe follows them too. A
-  probe is then a process, so fx of one plug-in share one.
-- Changing an override replaces the running instances. What they had not saved is
-  lost, and held notes end.
-
-### Trying one before adding it
-
-`plugin.describe` in the DAW makes a temporary instance and throws it away. It
-follows the overrides, and touches no running instance and no saved state.
-`plugin.scan` with `wait: false` scans in a job, one bridge for each module, ours
-too, since a worker may not load plug-in code. A second request returns the scan
-that is running.
-
-### When one fails
-
-A fault, or output that is not a number, takes out that instance only; others in
-the same bridge play on. An effect passes its input on, delayed as before, an
-instrument falls silent, and what it held ends. `fx.failed` says why, once. Only
-`fx.restart`, or replacing the plug-in, makes it again. An offline render fails
-instead. How the audio thread does this is in
-[engine](engine.md#plug-ins-in-a-session).
 
 ## Tests
 

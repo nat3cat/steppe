@@ -94,7 +94,8 @@ edit of the project while it runs. Such a plan is prepared for a frame in the fu
 for that frame, both executors switch there, and the old and the new sound cross over in 10 ms. While that is
 under way, further edits wait: `load()` reports success, and the edit compiles when the span has played. If
 that compile then fails, the project keeps the edit, the engine goes on playing what it had, and
-`engine.error` says so.
+`engine.error` says so. What a plug-in asks for meanwhile, such as a new latency, waits as well and is done once, by
+that compile or after it failed.
 
 **When a plan comes too late** or needs a stretch of the timeline that is no longer kept, the main thread
 prepares an ordinary seek to where the listener is. This is audible, needs nothing from the user, and is the

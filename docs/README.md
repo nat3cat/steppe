@@ -31,7 +31,8 @@ One file per part. The last column is the length to aim for, in lines.
 | [rack](specs/rack.md) | module graph, cables, joining a channel, the stock library | `modules`, `host/engine` | 600 |
 | [session-model](specs/session-model.md) | objects, ids, invariants, versions and branches, the project file | `host/engine/model` | 800 |
 | `project-transfer` | [collecting](specs/project-collect.md) a project and its [media](specs/project-media-collect.md) | `host/engine` | 200 |
-| [plugin-hosting](specs/plugin-hosting.md) | CLAP and VST3, scanning, editors, the bridge process | `host/clap-host` | 350 |
+| [plugin-hosting](specs/plugin-hosting.md) | CLAP and VST3, scanning, editors, the bridge process | `host/clap-host` | 300 |
+| [session-plugins](specs/session-plugins.md) | where a project's plug-ins run, safe loading, failures, edits in their own editors, presets | `host/engine` | 150 |
 | [diagnostics](specs/diagnostics.md) | crash reports, suspects, safe loading | `host/diagnostics`, `libs/diagnostics-context` | 180 |
 | [sandbox](specs/sandbox.md) | the standalone plug-in sandbox | `host/sandbox` | 250 |
 | [optimizer](specs/optimizer.md) | tuning parameters towards a sound | `libs/optimize`, `host/sandbox` | 100 |

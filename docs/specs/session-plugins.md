@@ -1,0 +1,140 @@
+# Plug-ins in a session
+
+What the engine does with the plug-ins of a project: where they run, what happens when one fails, and how what
+a plug-in does by itself reaches the project. How a plug-in is loaded and called is in
+[plug-in hosting](plugin-hosting.md), how its place in a chain sounds in [engine](engine.md#the-graph).
+
+| part | where |
+|---|---|
+| the instances | `host/engine/include/supple/engine/instance_pool.h` |
+| a plug-in's block, with everything around it | `host/engine/src/plan_stage.cpp` |
+| what plug-ins report from the audio path | `host/engine/src/plugin_output_queue.h`, then `host/engine/src/plugin_outputs.cpp` |
+| overrides for one run | `host/engine/include/supple/engine/load_overrides.h` |
+| patches and presets | `host/engine/src/fx_preset_commands.cpp`, `host/engine/src/fx_value_commands.cpp` |
+
+`InstancePool` makes an instance the first time a plan needs it and keeps it while the fx names the same
+plug-in and isolation. Renders and probes have pools of their own, so they never disturb what plays.
+
+## Where a plug-in runs
+
+An fx says `in_process`, `shared_bridge` (one for all that say so), `dedicated`, or `inherit`. Inherited, our
+own plug-ins run in process and others as the app's preference says. This is settled when the instance is
+made, so changing the preference reloads nothing. In a render or a probe an inherited one runs in process.
+Where it runs doesn't change the output.
+
+A bridged plug-in is [waited for](plugin-hosting.md#waiting-for-it) where it plays. The renderer and offline
+renders wait as long as the background deadlines allow. The callback waits until its cycle's deadline: its
+start plus the longer of its period and `EngineOptions::liveBridgeDeadlineMs`. No latency is added.
+
+`engine.status` counts cycles with a late call in `bridge_late`, and says in `bridge_timing` whether a cycle
+that ran too long waited for a late bridge, for a slow one, or spent its time elsewhere.
+
+## Loading one differently for this run
+
+`plugin.override` protects a run from a plug-in, by format and id, whatever the project says. A person or an
+agent sets it, never Steppe by itself, usually because of a [crash report](diagnostics.md#safe-loading). It is
+forgotten at the end of the run and never saved: a project saved meanwhile is byte for byte the one saved
+without it.
+
+- **`disable`** goes the way of a plug-in that is not installed: an effect passes audio on, an instrument is
+  silent, the project keeps the fx, and a render equals one without the plug-in. What would load it answers
+  `plugin.disabled`.
+- **`bridge`** gives every instance a bridge of its own, before anything the fx says. It is refused for our own
+  plug-ins, whose faults are ours to fix, and when there is no bridge: falling back to this process is wrong
+  for a safety measure.
+- Every pool gets a copy of the overrides when it is made, on the main thread, so no worker reads the app's.
+  Every probe follows them too. A probe is then a process, so fx of one plug-in share one.
+- Changing an override replaces the running instances. What they had not saved is lost, and held notes end.
+
+**Trying one before adding it.** `plugin.describe` makes a temporary instance and throws it away. It follows
+the overrides, and touches no running instance and no saved state. `plugin.scan` with `wait: false` scans in a
+job, one bridge for each module, ours too, since a worker may not load plug-in code. A second request returns
+the scan that is running.
+
+## When it isn't called
+
+- **Bypassed and faded out.** It is still called while events or a flush wait, so note-offs and parameters
+  reach it.
+- **Asleep.** With `auto_bypass_on_silence`, a plug-in that answered `CLAP_PROCESS_SLEEP` rests while its input
+  and key are exactly zero. An event, a waiting parameter, the first sample that isn't zero, or its own
+  `request_process` wakes it.
+- **Restarting.** One plan leaves it out and the next has it back
+  ([engine](engine.md#latency-compensation)).
+
+A stopped transport is no reason: plug-ins run on, at a position that stands still
+([ADR-0014](../decisions/0014-recording-and-live-nodes.md)).
+
+## When it fails
+
+**What a plug-in hears is always finite.** Samples that aren't numbers are zeroed before each stage, in the
+main pair, the key and the pins, and so are sums too large for a float after resampling and mixing. That is
+counted once for a run of such blocks and never blamed on the plug-in.
+
+| what happened | the audio | afterwards |
+|---|---|---|
+| late, or its bridge busy | dry, delayed as before; an instrument is silent | the wet level ramps up once it answers |
+| its process reports an error, or its output isn't finite | the same | the instance is quarantined |
+| its bridge died, or it can't be activated again | the same | the instance has failed |
+
+- What it held on the chain's MIDI bus ends each time, and the controllers it moved are reset
+  ([ADR-0081](../decisions/0081-waiting-for-bridged-plugins.md)).
+- **A quarantine is for one instance.** Others in the same bridge play on. The executor that owns it stops it
+  right after the block, without a new plan, and the main thread deactivates it.
+- **Only a person brings it back**: `fx.restart`, another plug-in, or another isolation. Edits, undo and new
+  plans leave it alone and keep its latency. Queries answer with the failure instead of calling it.
+- `fx.failed` says why, once for each failure, with the `incident` of its
+  [report](diagnostics.md#plug-in-bridges) if a bridge crashed. `engine.status` lists all of them in
+  `failed_errors`. The last state the project knows stays in the project.
+- **An offline render fails instead**, with the plug-in's error ([render](render.md#the-pass)).
+
+`host/engine/tests/test_realtime_plugins.cpp` and `host/engine/tests/test_realtime_bridge.cpp` prove these.
+
+## Edits made in its own editor
+
+A plug-in reports parameter changes and gestures from its audio call. The executors put them into a queue each,
+and `EngineApp::consumePluginOutputs()` turns them into edits.
+
+- **A gesture is one step to undo.** Values update it, its end commits it. A value without a gesture is a step
+  of its own. The step is named as `fx.param.set` in the log, but nothing is sent back to the plug-in, which
+  already has the value.
+- **What was rendered ahead waits until it is heard**, so that recorded automation lands where the hand was.
+  The main thread asks to be woken at that frame (`Engine::armOutputWake`), then looks once more, so the frame
+  can't pass unseen.
+- **Reports from an older plan, patch or position are dropped.** They would edit a project that has moved on.
+  A VST3 doesn't announce that such an edit changed its state, so its state is read instead, and the edit
+  arrives as a step for the state.
+- **Read-only parameters never enter the project**: meters and displays are not edits. Neither do values for
+  single notes.
+- **Lost reports are made up for by looking.** The queues are bounded. When one overflows, open gestures of the
+  fx concerned end and its current values are read; missing points of automation are not invented.
+- A plain plug-in's state is one block of bytes. Two parameters dragged together, as on an XY pad, share it, so
+  the step for the first has the second's value of that moment.
+
+How this becomes automation is in [automation](automation.md).
+
+## State it changes by itself
+
+A plug-in that marks its state as changed gets a step "Plug-in state". Before each save every running plug-in
+is asked anyway, because some never say so (samplers with files loaded in their editor). One that can't answer
+keeps the state saved before, and the save names it in `warnings` (`fx.state`).
+
+**When it changes its parameters** (a rescan), a new plan looks them up again. One that is gone or read-only
+gets no more automation, with a warning; the envelope stays. If only values changed, a plan is needed only for
+an fx with envelopes, because a plan holds no values of its own
+([ADR-0060](../decisions/0060-live-edits.md)). A plug-in can also ask that automation of a parameter
+stops: it does until the next rescan or load.
+
+**A key once automated keeps the last value an envelope sent**, also after the envelope is deleted, until
+someone moves it. Capturing an instrument for music code and previewing MIDI therefore take such keys from the
+project and not from the plug-in.
+
+## Patches and presets
+
+A plug-in with [semantic parameters](semantic-params-extension.md) is saved as a patch that a person can read,
+any other as its opaque state. A patch is always checked by the plug-in before the project takes it, on a
+separate instance if the live one can't.
+
+Presets of an fx are its factory patches, which are read-only, and the user's, one file each in a folder for
+its id (`AppOptions::presetDir`), in the [sandbox's format](sandbox.md#presets). Loading one is one step to undo;
+saving takes what the running instance has now and makes none. A file that can't be read is left out with a
+warning. Wet, bypass and routing are not part of a preset.

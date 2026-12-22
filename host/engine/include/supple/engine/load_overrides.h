@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// How this run loads a named plug-in, whatever the project says (topic 7d,
-// ADR-0083 note; spec: docs/specs/engine.md "Load overrides").
+// How this run loads a named plug-in, whatever the project says (ADR-0083;
+// spec: docs/specs/session-plugins.md).
 //
 // A value type: the app owns one, changes it on the main thread, and gives a
 // copy to every InstancePool it makes (the app's own, a render's, a snapshot
