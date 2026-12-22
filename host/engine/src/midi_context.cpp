@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
@@ -69,9 +70,65 @@ Result<harmony::Key> parseKeyText(std::string_view text, const std::string& path
 
 namespace {
 
-std::string beatText(const model::Session& s, double beat) {
-    const auto bb = s.timeMap->barBeat(beat);
-    return "bar " + std::to_string(bb.bar) + " beat " + std::to_string(bb.beat + 1);
+// Where a note's key and chord are read, and what the errors say of it.
+struct ContextReader {
+    std::function<const model::ContextPoint*(double beat)> key, chord;
+    std::function<std::string(double beat)> place;  // "beat 3 of the clip"
+    std::string whose;                              // " of the clip", of its keys and chords
+    std::string noKey, noChord;                     // hints: how to give one
+    std::string repeats;                            // why one note has several places
+    std::string oneKey, oneChord;                   // hints: how to have only one
+};
+
+// What `beats` agree on, of what is asked for.
+Result<NoteContext> readContext(const ContextReader& r, const std::vector<double>& beats,
+                                bool needKey, bool needChord, const std::string& path) {
+    const auto unreadable = [&](const char* what, double beat, const std::string& words) {
+        return std::string("the ") + what + " at " + r.place(beat) + " is '" + words +
+               "', which this build cannot read";
+    };
+    NoteContext out;
+    for (const double beat : beats) {
+        NoteContext here;
+        if (needKey) {
+            const model::ContextPoint* point = r.key(beat);
+            here.key = point ? model::parseKey(*point) : std::nullopt;
+            if (!here.key)
+                return Error("midi.no_key",
+                             point ? unreadable("key", beat, model::keyWords(*point))
+                                   : "no key holds at " + r.place(beat),
+                             path, r.noKey);
+        }
+        if (needChord) {
+            const model::ContextPoint* point = r.chord(beat);
+            here.chord = point ? model::parseChordPoint(*point) : std::nullopt;
+            if (!here.chord)
+                return Error("midi.no_chord",
+                             point && !point->symbol.empty()
+                                 ? unreadable("chord", beat, point->symbol)
+                                 : "no chord holds at " + r.place(beat),
+                             path, r.noChord);
+        }
+        if (beat == beats.front()) out = here;
+        const auto varies = [&](const char* how, const std::string& hint) {
+            return Error("midi.context_varies",
+                         std::string("this note sounds ") + how + r.whose + ": " +
+                             r.place(beats.front()) + " and " + r.place(beat) + " (" + r.repeats +
+                             ")",
+                         path, hint);
+        };
+        if (here.key != out.key) return varies("in different keys", r.oneKey);
+        if (here.chord != out.chord) return varies("over different chords", r.oneChord);
+    }
+    return out;
+}
+
+std::function<std::string(double)> beatOf(const char* what) {
+    return [what](double beat) {
+        char text[64];
+        std::snprintf(text, sizeof text, "beat %.4g of the %s", beat, what);
+        return std::string(text);
+    };
 }
 
 }  // namespace
@@ -105,61 +162,17 @@ Result<NoteContext> clipNoteContext(const model::Clip& clip, const model::Take& 
                                   : 0.0;
         beats.push_back(std::clamp(on, 0.0, std::max(0.0, clip.length - 1.0 / 960.0)));
     }
-    const auto beatWords = [](double beat) {
-        char text[48];
-        std::snprintf(text, sizeof text, "beat %.4g of the clip", beat);
-        return std::string(text);
-    };
-    NoteContext out;
-    bool first = true;
-    for (const double beat : beats) {
-        std::optional<harmony::Key> key;
-        std::optional<harmony::Chord> chord;
-        if (needKey) {
-            const model::ContextPoint* point = model::keyPointAt(clip, beat);
-            key = point ? model::parseKey(*point) : std::nullopt;
-            if (!key)
-                return Error("midi.no_key",
-                             point ? "the clip's key at " + beatWords(beat) + " is '" +
-                                         model::keyWords(*point) + "', which this build cannot read"
-                                   : "the clip holds no key at " + beatWords(beat),
-                             path,
-                             "give the clip a context (clip.set {context} or {context_at}) or "
-                             "pass key");
-        }
-        if (needChord) {
-            const model::ContextPoint* point = model::chordPointAt(clip, beat);
-            chord = point ? model::parseChordPoint(*point) : std::nullopt;
-            if (!chord)
-                return Error("midi.no_chord",
-                             point && !point->symbol.empty()
-                                 ? "the clip's chord at " + beatWords(beat) + " is '" +
-                                       point->symbol + "', which this build cannot read"
-                                 : "the clip holds no chord at " + beatWords(beat),
-                             path,
-                             "give the clip a context with chords (clip.set {context} or "
-                             "{context_at}) or pass chord");
-        }
-        if (first) {
-            out.key = key;
-            out.chord = chord;
-            first = false;
-            continue;
-        }
-        if (needKey && key != out.key)
-            return Error("midi.context_varies",
-                         "this note sounds in different keys of the clip (a loop pass puts it "
-                         "at " +
-                             beatWords(beats.front()) + " and " + beatWords(beat) + ")",
-                         path, "pass key to say which one, or loop the clip over one key");
-        if (needChord && chord != out.chord)
-            return Error("midi.context_varies",
-                         "this note sounds over different chords of the clip (a loop pass puts "
-                         "it at " +
-                             beatWords(beats.front()) + " and " + beatWords(beat) + ")",
-                         path, "pass chord to say which one, or loop the clip over one chord");
-    }
-    return out;
+    const ContextReader reader{
+        [&](double beat) { return model::keyPointAt(clip, beat); },
+        [&](double beat) { return model::chordPointAt(clip, beat); },
+        beatOf("clip"),
+        " of the clip",
+        "give the clip a context (clip.set {context} or {context_at}) or pass key",
+        "give the clip a context with chords (clip.set {context} or {context_at}) or pass chord",
+        "a loop pass",
+        "pass key to say which one, or loop the clip over one key",
+        "pass chord to say which one, or loop the clip over one chord"};
+    return readContext(reader, beats, needKey, needChord, path);
 }
 
 Result<NoteContext> takeNoteContext(const model::Session& s, model::Id itemId, std::int64_t tick,
@@ -178,59 +191,17 @@ Result<NoteContext> takeNoteContext(const model::Session& s, model::Id itemId, s
     if (beats.empty() && source->sequence.ppq > 0)
         beats.push_back(
             model::contextBeatOf(*take, static_cast<double>(tick) / source->sequence.ppq));
-    const auto words = [](double beat) {
-        char text[48];
-        std::snprintf(text, sizeof text, "beat %.4g of the take's context", beat);
-        return std::string(text);
-    };
-    NoteContext out;
-    bool first = true;
-    for (const double beat : beats) {
-        std::optional<harmony::Key> key;
-        std::optional<harmony::Chord> chord;
-        if (needKey) {
-            const model::ContextPoint* point = model::contextKeyPointAt(take->context, beat);
-            key = point ? model::parseKey(*point) : std::nullopt;
-            if (!key)
-                return Error("midi.no_key",
-                             point ? "the take's key at " + words(beat) + " is '" +
-                                         model::keyWords(*point) + "', which this build cannot read"
-                                   : "the take's context holds no key at " + words(beat),
-                             path, "give the take a context (take.set {context}) or pass key");
-        }
-        if (needChord) {
-            const model::ContextPoint* point = model::contextChordPointAt(take->context, beat);
-            chord = point ? model::parseChordPoint(*point) : std::nullopt;
-            if (!chord)
-                return Error("midi.no_chord",
-                             point && !point->symbol.empty()
-                                 ? "the take's chord at " + words(beat) + " is '" + point->symbol +
-                                       "', which this build cannot read"
-                                 : "the take's context holds no chord at " + words(beat),
-                             path,
-                             "give the take a context with chords (take.set {context}) or pass "
-                             "chord");
-        }
-        if (first) {
-            out.key = key;
-            out.chord = chord;
-            first = false;
-            continue;
-        }
-        if (needKey && key != out.key)
-            return Error("midi.context_varies",
-                         "this note reads different keys of the take's context (a loop pass puts "
-                         "it at " +
-                             words(beats.front()) + " and " + words(beat) + ")",
-                         path, "pass key to say which one, or loop the item over one key");
-        if (needChord && chord != out.chord)
-            return Error("midi.context_varies",
-                         "this note reads different chords of the take's context (a loop pass "
-                         "puts it at " +
-                             words(beats.front()) + " and " + words(beat) + ")",
-                         path, "pass chord to say which one, or loop the item over one chord");
-    }
-    return out;
+    const ContextReader reader{
+        [&](double beat) { return model::contextKeyPointAt(take->context, beat); },
+        [&](double beat) { return model::contextChordPointAt(take->context, beat); },
+        beatOf("take's context"),
+        " of the take's context",
+        "give the take a context (take.set {context}) or pass key",
+        "give the take a context with chords (take.set {context}) or pass chord",
+        "a loop pass",
+        "pass key to say which one, or loop the item over one key",
+        "pass chord to say which one, or loop the item over one chord"};
+    return readContext(reader, beats, needKey, needChord, path);
 }
 
 Result<NoteContext> noteContext(const model::Session& s, model::Id source, std::int64_t tick,
@@ -238,60 +209,25 @@ Result<NoteContext> noteContext(const model::Session& s, model::Id source, std::
                                 const std::string& path) {
     std::vector<double> beats = soundingBeats(s, source, tick);
     if (beats.empty()) beats.push_back(fallbackBeat);
-    NoteContext out;
-    bool first = true;
-    double firstBeat = beats.front();
-    for (const double beat : beats) {
-        std::optional<harmony::Key> key;
-        std::optional<harmony::Chord> chord;
-        if (needKey) {
-            const auto id = model::keyPointAt(s, beat);
-            const model::ContextPoint* point = id ? s.context.find(*id) : nullptr;
-            key = point ? model::parseKey(*point) : std::nullopt;
-            if (!key)
-                return Error("midi.no_key",
-                             point ? "the key at " + beatText(s, beat) + " is '" +
-                                         model::keyWords(*point) + "', which this build cannot read"
-                                   : "no key holds at " + beatText(s, beat),
-                             path, "pass key (for example \"C major\"), or set one with key.set");
-        }
-        if (needChord) {
-            const auto id = model::chordPointAt(s, beat);
-            const model::ContextPoint* point = id ? s.context.find(*id) : nullptr;
-            chord = point ? model::parseChordPoint(*point) : std::nullopt;
-            if (!chord)
-                return Error("midi.no_chord",
-                             point && !point->symbol.empty()
-                                 ? "the chord at " + beatText(s, beat) + " is '" + point->symbol +
-                                       "', which this build cannot read"
-                                 : "no chord holds at " + beatText(s, beat),
-                             path,
-                             "pass chord (for example \"Cm7\"), set one with chord.set, or leave "
-                             "this note out of notes");
-        }
-        if (first) {
-            out.key = key;
-            out.chord = chord;
-            first = false;
-            continue;
-        }
-        if (needKey && key != out.key)
-            return Error("midi.context_varies",
-                         "this note sounds in different keys: " + beatText(s, firstBeat) + " and " +
-                             beatText(s, beat) + " (a loop pass or another item sharing this MIDI)",
-                         path,
-                         "pass key to say which one, or make the item not loop or unshare it so "
-                         "every pass sees one key");
-        if (needChord && chord != out.chord)
-            return Error("midi.context_varies",
-                         "this note sounds over different chords: " + beatText(s, firstBeat) +
-                             " and " + beatText(s, beat) +
-                             " (a loop pass or another item sharing this MIDI)",
-                         path,
-                         "pass chord to say which one, or make the item not loop or unshare it so "
-                         "every pass sees one chord");
-    }
-    return out;
+    const auto point = [&](std::optional<model::Id> id) {
+        return id ? s.context.find(*id) : nullptr;
+    };
+    const ContextReader reader{
+        [&](double beat) { return point(model::keyPointAt(s, beat)); },
+        [&](double beat) { return point(model::chordPointAt(s, beat)); },
+        [&](double beat) {
+            const auto at = s.timeMap->barBeat(beat);
+            return "bar " + std::to_string(at.bar) + " beat " + std::to_string(at.beat + 1);
+        },
+        "",
+        "pass key (for example \"C major\"), or set one with key.set",
+        "pass chord (for example \"Cm7\"), set one with chord.set, or leave this note out of notes",
+        "a loop pass or another item sharing this MIDI",
+        "pass key to say which one, or make the item not loop or unshare it so every pass sees one "
+        "key",
+        "pass chord to say which one, or make the item not loop or unshare it so every pass sees "
+        "one chord"};
+    return readContext(reader, beats, needKey, needChord, path);
 }
 
 }  // namespace supple::engine::detail

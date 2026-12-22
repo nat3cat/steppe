@@ -31,10 +31,6 @@ struct NoteContext {
     std::optional<harmony::Chord> chord;
 };
 
-// The key and/or chord a note is in. `fallbackBeat` stands in when the note sounds
-// nowhere (outside every item). Refuses with `midi.context_varies` when the beats it
-// sounds at do not agree on a context part that is asked for, `midi.no_key` or
-// `midi.no_chord` when none holds (or the point is one this build does not read).
 // The clip beats at which source tick `tick` of the clip's active take starts to sound
 // (ADR-0098): through the take's start offset and playrate and the clip's loop window,
 // once per pass inside the clip's length. Empty for a note the clip never plays.
@@ -57,6 +53,10 @@ Result<NoteContext> clipNoteContext(const model::Clip& clip, const model::Take& 
 Result<NoteContext> takeNoteContext(const model::Session& s, model::Id item, std::int64_t tick,
                                     bool needKey, bool needChord, const std::string& path);
 
+// The key and/or chord a note is in on the project's context track. `fallbackBeat` stands in
+// when the note sounds nowhere (outside every item). Refuses with `midi.context_varies` when the
+// beats it sounds at do not agree on a context part that is asked for, `midi.no_key` or
+// `midi.no_chord` when none holds (or the point is one this build does not read).
 Result<NoteContext> noteContext(const model::Session& s, model::Id source, std::int64_t tick,
                                 double fallbackBeat, bool needKey, bool needChord,
                                 const std::string& path);
