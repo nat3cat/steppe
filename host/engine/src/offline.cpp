@@ -913,15 +913,15 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
         // A rack Notes feed that follows the track switches with it, at its
         // rack's own position (ADR-0097, dated revision 2026-11-20).
         struct Switch {
+            enum class What : std::uint8_t { Enter, Input, Warm, Launch };  // NodeLaunch
             std::int64_t at;
             std::size_t node;
             detail::LaunchAction action;
+            What what = What::Launch;
             int feed = -1;
             Id clip;
-            bool early = false;  // its clip chains' input side (Node::launchLead)
-            bool warm = false;   // its converter's warm-up (Node::launchWarm, S3 step D)
-            bool enter = false;  // a modulated clip chain's entry (ADR-0096 M5, G1)
-            bool state = false;  // what its track begins in (below)
+            bool state = false;             // what its track begins in (below)
+            std::int64_t switchStream = 0;  // Warm: the stream frame of its switch
         };
         std::vector<Switch> switches;
         // The log's anchors are timeline samples (the live plan counts from
@@ -941,70 +941,41 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
         for (const LaunchLogEntry& e : launches) {
             const bool state = begun.insert(e.track).second && e.runningFrame <= 0 &&
                                e.anchorSample != launchOrigin;
+            const auto kind = detail::launchKind(e.action);
+            const auto launchOn = [&](int player) {
+                return detail::LaunchAction{kind, player, e.anchorSample - launchOrigin,
+                                            e.anchorBeat};
+            };
             for (std::size_t k = 0; k < p.nodes.size(); ++k) {
                 detail::Node& node = p.nodes[k];
                 if (node.rack)
                     for (std::size_t f = 0; f < node.rack->notes.size(); ++f) {
                         const detail::NotesFeed& feed = node.rack->notes[f];
                         if (!feed.follows || feed.source != e.track) continue;
-                        Switch sw{e.runningFrame + node.timelineShift,
-                                  k,
-                                  {},
-                                  static_cast<int>(f),
-                                  e.clip};
-                        sw.action.kind = e.action == LaunchLogEntry::Action::Clip
-                                             ? detail::LaunchState::Kind::Clip
-                                         : e.action == LaunchLogEntry::Action::Stop
-                                             ? detail::LaunchState::Kind::Stopped
-                                             : detail::LaunchState::Kind::Arrangement;
-                        sw.action.anchorSample = e.anchorSample - launchOrigin;
-                        sw.action.anchorBeat = e.anchorBeat;
-                        sw.state = state;
-                        switches.push_back(sw);
+                        switches.push_back({e.runningFrame + node.timelineShift, k, launchOn(-1),
+                                            Switch::What::Launch, static_cast<int>(f), e.clip,
+                                            state});
                     }
                 if (node.id != e.track || node.players.empty()) continue;
-                detail::LaunchAction a;
-                a.anchorSample = e.anchorSample - launchOrigin;
-                a.anchorBeat = e.anchorBeat;
-                a.kind = e.action == LaunchLogEntry::Action::Clip ? detail::LaunchState::Kind::Clip
-                         : e.action == LaunchLogEntry::Action::Stop
-                             ? detail::LaunchState::Kind::Stopped
-                             : detail::LaunchState::Kind::Arrangement;
-                if (a.kind == detail::LaunchState::Kind::Clip) {
-                    a.player = detail::playerOf(node, e.clip);
-                    if (a.player < 0) continue;
-                }
-                switches.push_back({e.runningFrame + node.timelineShift, k, a, -1, {}});
-                switches.back().state = state;
-                if (node.launchLead > 0)
-                    switches.push_back({e.runningFrame + node.timelineShift - node.launchLead,
-                                        k,
-                                        a,
-                                        -1,
-                                        {},
-                                        true});
-                if (detail::launchWarms(node, a.kind, a.player))
-                    switches.push_back({e.runningFrame + node.timelineShift -
-                                            detail::launchWarmLead(node, a.kind, a.player),
-                                        k,
-                                        a,
-                                        -1,
-                                        {},
-                                        false,
-                                        true});
-                // As live: the incoming chain's entry, then its input switch
-                // (ADR-0096 M5, G1). The live delivery clamps each early
-                // frame at 0; the replay's switches before 0 apply at 0 too.
-                if (node.modClipChain && a.kind == detail::LaunchState::Kind::Clip)
-                    switches.push_back(
-                        {e.runningFrame + node.timelineShift - detail::launchEntryLead(node),
-                         k,
-                         a,
-                         -1,
-                         {},
-                         false,
-                         false,
-                         true});
+                const int player =
+                    kind == detail::LaunchState::Kind::Clip ? detail::playerOf(node, e.clip) : -1;
+                if (kind == detail::LaunchState::Kind::Clip && player < 0) continue;
+                const detail::LaunchAction a = launchOn(player);
+                const detail::SwitchFrames frames =
+                    detail::switchFrames(node, kind, player, e.runningFrame + node.timelineShift);
+                for (const auto [at, what] : {std::pair{frames.entry, Switch::What::Enter},
+                                              std::pair{frames.chain, Switch::What::Input},
+                                              std::pair{frames.warm, Switch::What::Warm},
+                                              std::pair{frames.at, Switch::What::Launch}})
+                    if (at != detail::SwitchFrames::kNone)
+                        switches.push_back({at,
+                                            k,
+                                            a,
+                                            what,
+                                            -1,
+                                            {},
+                                            what == Switch::What::Launch && state,
+                                            e.runningFrame});
             }
         }
         std::stable_sort(switches.begin(), switches.end(),
@@ -1030,15 +1001,12 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
                             feed.launch.unanchored = true;
                             feed.launchFresh = false;
                         }
-                    } else if (sw.enter)
+                    } else if (sw.what == Switch::What::Enter)
                         detail::preenter(node, sw.action);
-                    else if (sw.early)
+                    else if (sw.what == Switch::What::Input)
                         detail::prelaunch(node, sw.action);
-                    else if (sw.warm)  // its running frame, launchWarmLead later, unshifted
-                        detail::prewarm(
-                            node, sw.action,
-                            sw.at + detail::launchWarmLead(node, sw.action.kind, sw.action.player) -
-                                node.timelineShift);
+                    else if (sw.what == Switch::What::Warm)
+                        detail::prewarm(node, sw.action, sw.switchStream);
                     else {
                         detail::applyLaunch(node, sw.action);
                         if (state) {

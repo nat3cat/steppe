@@ -4,6 +4,7 @@
 // track's clips, switching between them and playing them.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 
@@ -101,6 +102,41 @@ inline std::int64_t launchEarly(const Node& n, LaunchState::Kind kind, int playe
     const std::int64_t lead =
         n.modClipChain && kind == LaunchState::Kind::Clip ? launchEntryLead(n) : n.launchLead;
     return lead > warm ? lead : warm;
+}
+// The frame a target takes a launch at `at` with lead `lead`. One before the
+// epoch's first frame (a launch placed while stopped targets the play start) is
+// that first frame, where the offline replay applies it too: the chain warms up
+// through its first frames. Else it would count as passed, and the launch would
+// be placed again a bar later.
+constexpr std::int64_t earlyFrame(std::int64_t at, std::int64_t lead) {
+    return at - lead > 0 ? at - lead : 0;
+}
+// The frames of one launch on a node's timeline: its switch, and before it, on a
+// node that takes it early (NodeLaunch), its clip chains' input, the entry of a
+// modulated one and its converter's warm-up (kNone: no such half).
+struct SwitchFrames {
+    static constexpr std::int64_t kNone = INT64_MAX;
+    std::int64_t at = kNone, chain = kNone, entry = kNone, warm = kNone;
+    std::int64_t first() const SUPPLE_RT { return std::min({at, chain, entry, warm}); }
+    bool dueAt(std::int64_t frame) const SUPPLE_RT {
+        return at == frame || chain == frame || entry == frame || warm == frame;
+    }
+    // The first of them past `frame`; kNone: none.
+    std::int64_t after(std::int64_t frame) const SUPPLE_RT {
+        std::int64_t next = kNone;
+        for (const std::int64_t f : {at, chain, entry, warm})
+            if (f > frame) next = std::min(next, f);
+        return next;
+    }
+};
+inline SwitchFrames switchFrames(const Node& n, LaunchState::Kind kind, int player,
+                                 std::int64_t at) SUPPLE_RT {
+    SwitchFrames f{at};
+    if (n.launchLead > 0) f.chain = earlyFrame(at, n.launchLead);
+    if (n.modClipChain && kind == LaunchState::Kind::Clip)
+        f.entry = earlyFrame(at, launchEntryLead(n));
+    if (launchWarms(n, kind, player)) f.warm = earlyFrame(at, launchWarmLead(n, kind, player));
+    return f;
 }
 // Its readers' converters carried to the new plan's node by clip, when the
 // rate controls did not change (carryRateSources).

@@ -25,6 +25,8 @@ struct EngineTestAccess;
 }
 
 namespace supple::engine::detail {
+struct LaunchUndo;
+struct Node;
 struct Plan;
 
 // One launch of one track. `state` is generation << 3 | status, so an
@@ -284,27 +286,60 @@ class LaunchQueue {
         std::atomic<std::uint64_t> epoch{UINT64_MAX};
         std::atomic<std::int64_t> end{0};
     };
-    // One executor's own, by side.
-    struct SideState {
-        // Its last switchesAt, so that once relocated it knows which of its
-        // targets of an applied launch it switched before leaving the epoch.
-        std::uint64_t lastEpoch = 0;
-        std::int64_t lastStream = 0;
-        bool lastValid = false;
+    // An executor's last look at the queue, so that once relocated it knows
+    // which of its targets of an applied launch it switched before leaving the
+    // epoch.
+    struct LastPass {
+        std::uint64_t epoch = 0;
+        std::int64_t stream = 0;
+        bool valid = false;
     };
+    struct SlotView;
+    struct Pass;
     void notifyMain() SUPPLE_RT {
         if (wake_) wake_->notify();
     }
-    void noteHeardEnd(std::uint64_t left, std::uint64_t entered, std::int64_t end) SUPPLE_RT;
-    void done(LaunchSlot& slot, ExecutorMask mine) SUPPLE_RT;
-    bool settleLeave(Plan& p, std::uint64_t epoch, std::int64_t stream) SUPPLE_RT;
-    void markLateSpan(std::uint64_t epoch) SUPPLE_RT;
+    int indexOf(const LaunchSlot& s) const SUPPLE_RT {
+        return static_cast<int>(&s - slots_->data());
+    }
+    void unsettle() SUPPLE_RT;  // counted, and the main thread told
     void passedPending(LaunchFaults::PassedPending path) SUPPLE_RT;
+
+    // What `x` does about one slot at its frame; returns the next frame at
+    // which the launch concerns it (INT64_MAX: none).
+    std::int64_t actOn(LaunchSlot& slot, const SlotView& v, const Pass& x) SUPPLE_RT;
+    // A launch applied in an epoch before `x`'s: its targets `x` had not
+    // switched there.
+    void switchInherited(LaunchSlot& slot, const SlotView& v, const Pass& x) SUPPLE_RT;
+    // Its early halves due at `x`'s frame (prelaunch, preenter, prewarm).
+    void reachEarly(LaunchSlot& slot, const SlotView& v, const Pass& x) SUPPLE_RT;
+    // Switches `x`'s targets whose frame `when` accepts, and acknowledges it.
+    // `relocated`: they play by their phase from here.
+    template <class When>
+    void switchTargets(LaunchSlot& slot, const SlotView& v, const Pass& x, bool relocated,
+                       When&& when) SUPPLE_RT;
+    void settleKey(LaunchSlot& slot, std::int64_t atSwitch) SUPPLE_RT;
+    LaunchUndo* noteUndo(const LaunchSlot& slot, Node& n, int feed, std::int64_t key,
+                         const Pass& x) SUPPLE_RT;
+    void pushAck(Side side, const LaunchAck& ack) SUPPLE_RT;
+    // An executor (`mine`) is finished with an applied slot.
+    void done(LaunchSlot& slot, ExecutorMask mine) SUPPLE_RT;
+
+    // The pending leave, settled once the callback's end for it is known. False
+    // while it is not. `epoch`: the one the renderer renders, at `stream`.
+    bool settleLeave(Plan& p, std::uint64_t epoch, std::int64_t stream) SUPPLE_RT;
+    // The renderer renders to `end` of `epoch` all the same.
+    void renderPending(Plan& p, std::uint64_t epoch, std::int64_t end) SUPPLE_RT;
+    void noteHeardEnd(std::uint64_t left, std::uint64_t entered, std::int64_t end) SUPPLE_RT;
+    // By its verdict once written, else its key against `end`.
     bool slotHeard(const LaunchSlot& s, const Plan* plan, std::int64_t end) const SUPPLE_RT;
     void leaveSlots(ExecutorMask mine, const Plan* plan, std::uint64_t left, std::int64_t end,
                     bool judge = false, std::uint64_t entered = 0) SUPPLE_RT;
     void takeBackNodes(Plan& p, NodeClass cls, std::uint64_t epoch, std::int64_t end) SUPPLE_RT;
+    // The applied slots of the epochs [left, entered) are left by `mine`.
     void markLeft(ExecutorMask mine, std::uint64_t left, std::uint64_t entered) SUPPLE_RT;
+    void ackReturn(Side side, const Node& n, std::uint64_t epoch, std::int64_t stream,
+                   std::uint64_t generation) SUPPLE_RT;
 
     std::unique_ptr<Slots> slots_ = std::make_unique<Slots>();
     std::atomic<std::uint32_t> queued_{0};
@@ -319,7 +354,7 @@ class LaunchQueue {
     // written by the callback as it leaves the epoch (one it skipped: 0).
     std::array<HeardEnd, kHeardEnds> heardEnds_{};
     std::atomic<std::uint64_t> entered_{0};
-    PerSide<SideState> side_{};
+    PerSide<LastPass> last_{};  // each side's own
     // The renderer's: the epoch whose leave is pending (UINT64_MAX: none);
     // whether it left switches of its own behind there; and the epoch in which
     // it last counted a launch it passed meanwhile.
@@ -340,14 +375,5 @@ std::int64_t launchShift(const Plan* plan, model::Id track) SUPPLE_RT;
 // A slot's key, or, before any executor set it, its target plus the channel's
 // shift in `plan`.
 std::int64_t slotKey(const LaunchSlot& s, const Plan* plan) SUPPLE_RT;
-
-// The frame a target takes a launch at `at` with lead `lead`. One before the
-// epoch's first frame (a launch placed while stopped targets the play start) is
-// that first frame, where the offline replay applies it too: the chain warms up
-// through its first frames. Else it would count as passed, and the launch would
-// be placed again a bar later.
-constexpr std::int64_t earlyFrame(std::int64_t at, std::int64_t lead) {
-    return at - lead > 0 ? at - lead : 0;
-}
 
 }  // namespace supple::engine::detail
