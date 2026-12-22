@@ -101,11 +101,11 @@ Status EngineApp::mediaInsideProject() {
 }
 
 fs::path EngineApp::recoveryRoot() const {
-    return projectPath_.empty() ? options_.scratchDir : fs::path();
+    return file_.path.empty() ? options_.scratchDir : fs::path();
 }
 
 fs::path EngineApp::projectDir() const {
-    return projectPath_.empty() ? options_.scratchDir : projectPath_.parent_path();
+    return file_.path.empty() ? options_.scratchDir : file_.path.parent_path();
 }
 
 namespace {
@@ -121,7 +121,7 @@ void EngineApp::clearScratch() {
     const fs::path& scratch = options_.scratchDir;
     // Only an unsaved project's: once saved, its recordings moved beside the
     // file (or, if that failed, are still here and must stay).
-    if (!projectPath_.empty() || scratch.empty() || scratch == scratch.root_path()) return;
+    if (!file_.path.empty() || scratch.empty() || scratch == scratch.root_path()) return;
     if (within(options_.workdir, scratch)) return;
     if (scratchLock_) {
         scratchLock_->releaseAndRemove();
@@ -172,89 +172,77 @@ Status EngineApp::deleteSession(const std::string& session) {
     return deleteLeftSession(options_.scratchDir, session);
 }
 
-Result<std::vector<EngineApp::RecoveryKeep>> EngineApp::keepForFirstSave(
+Result<std::vector<EngineApp::ProjectFile::Keep>> EngineApp::keepForFirstSave(
     const fs::path& folder, const std::vector<RawAutosave>& raw, const std::string& path) {
-    std::vector<RecoveryKeep> kept;
-    auto undo = [&] {
+    std::vector<ProjectFile::Keep> kept;
+    for (const RawAutosave& autosave : raw) {
+        const auto copy =
+            writeCopy(folder, autosave.name + autosave.kind, ".keep",
+                      std::span(reinterpret_cast<const std::uint8_t*>(autosave.bytes.data()),
+                                autosave.bytes.size()));
+        if (copy) {
+            kept.push_back({*copy, autosave.kind});
+            continue;
+        }
         std::error_code ec;
-        for (const RecoveryKeep& k : kept) fs::remove(k.copy, ec);
-    };
-    for (const auto& [name, bytes, suffix] : raw) {
-        const auto data =
-            std::span(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
-        Status written = Error("file.exists", "too many kept copies of " + name);
-        for (int n = 1; n < 1000; ++n) {
-            const fs::path copy =
-                folder / (name + suffix + (n == 1 ? "" : "-" + std::to_string(n)) + ".keep");
-            written = writeFileNew(copy, data);
-            if (written) {
-                kept.push_back({copy, suffix});
-                break;
-            }
-            if (written.error().code != "file.exists") break;
-        }
-        if (!written) {
-            undo();
-            return Error(
-                "recover.keep",
-                "could not keep a copy of " + name +
-                    ", which saving the recovered project would delete: " + written.error().message,
-                path,
-                "make " + folder.string() +
-                    " writable (or free space) and retry; nothing was changed");
-        }
+        for (const auto& k : kept) fs::remove(k.copy, ec);
+        return Error(
+            "recover.keep",
+            "could not keep a copy of " + autosave.name +
+                ", which saving the recovered project would delete: " + copy.error().message,
+            path,
+            "make " + folder.string() + " writable (or free space) and retry; nothing was changed");
     }
     return kept;
 }
 
 Status EngineApp::publishRecoveryKeeps(const fs::path& file,
                                        std::vector<schema::Warning>* warnings) {
-    for (auto it = recoveryKeep_.begin(); it != recoveryKeep_.end();) {
+    while (!file_.keeps.empty()) {
+        const ProjectFile::Keep& keep = file_.keeps.front();
         auto bytes =
-            detail::readRecoveryFile(it->copy.parent_path(), it->copy, std::size_t(1) << 30);
-        const std::string name = file.filename().string() + it->suffix;
-        fs::path backup;
-        Status kept = bytes ? Status(Error("file.exists", "")) : Status(bytes.error());
-        for (int n = 1; bytes && !kept && kept.error().code == "file.exists" && n < 10000; ++n) {
-            backup = file.parent_path() /
-                     (n == 1 ? name + ".bak" : name + "-" + std::to_string(n) + ".bak");
-            kept = writeFileNew(backup, *bytes);
-        }
-        if (!kept)
+            detail::readRecoveryFile(keep.copy.parent_path(), keep.copy, std::size_t(1) << 30);
+        auto backup = bytes ? writeCopy(file.parent_path(), file.filename().string() + keep.kind,
+                                        ".bak", *bytes)
+                            : Result<fs::path>(bytes.error());
+        if (!backup)
             return Error("project.history_backup",
                          "could not keep a copy of the recovered autosave before its folder is "
                          "released: " +
-                             kept.error().message,
-                         backup.string(),
+                             backup.error().message,
+                         file.string(),
                          "make the project folder writable, or save to another file");
         if (warnings)
             warnings->push_back({"project.history_backup",
                                  "kept the recovered session's " +
-                                     std::string(it->suffix == ".pre-branches"
+                                     std::string(keep.kind == ".pre-branches"
                                                      ? "autosave with its unrestored branches"
                                                      : "unreadable autosave") +
-                                     " as " + backup.filename().string(),
-                                 backup.string()});
+                                     " as " + backup->filename().string(),
+                                 backup->string()});
         std::error_code ec;
-        fs::remove(it->copy, ec);
-        it = recoveryKeep_.erase(it);
+        fs::remove(keep.copy, ec);
+        file_.keeps.erase(file_.keeps.begin());
     }
     return okStatus();
 }
 
+namespace {
+Error noAutosave() {
+    return Error("recover.no_autosave", "there is no autosave newer than the saved file",
+                 "/autosave", "open the project as saved; nothing was lost");
+}
+}  // namespace
+
 Result<std::vector<fs::path>> EngineApp::autosaveCandidates(const std::string& name) const {
-    auto none = [] {
-        return Error("recover.no_autosave", "there is no autosave newer than the saved file",
-                     "/autosave", "open the project as saved; nothing was lost");
-    };
-    if (projectPath_.empty()) return none();
+    if (file_.path.empty()) return noAutosave();
     std::error_code ec;
     // Newer than the file: numbered above its autosaved_through, or, for a
     // file without one (before 2.15), written after it.
     fs::file_time_type written{};
-    if (!autosavedThrough_) {
-        written = fs::last_write_time(projectPath_, ec);
-        if (ec) return none();
+    if (!file_.through) {
+        written = fs::last_write_time(file_.path, ec);
+        if (ec) return noAutosave();
     }
     auto newer = [&](const fs::path& file, std::optional<std::uint64_t> through,
                      fs::file_time_type time) {
@@ -276,98 +264,94 @@ Result<std::vector<fs::path>> EngineApp::autosaveCandidates(const std::string& n
             return Error("recover.no_autosave", name + " is not an autosave of this project",
                          "/autosave_file",
                          "omit autosave_file to open the newest autosave newer than the file");
-        const bool asOpened = openedFile_ && openedFile_->path == projectPath_;
-        const auto openedThrough = asOpened ? openedFile_->through : autosavedThrough_;
-        const auto openedTime = asOpened ? openedFile_->time : written;
+        const bool asOpened = file_.opened && file_.opened->path == file_.path;
+        const auto openedThrough = asOpened ? file_.opened->through : file_.through;
+        const auto openedTime = asOpened ? file_.opened->time : written;
         if (!newer(file, openedThrough, openedTime))
-            return Error("recover.no_autosave",
-                         name + " is not newer than " + projectPath_.filename().string() +
-                             " as it was opened",
-                         "/autosave_file",
-                         "open the project as saved, or omit autosave_file to open the newest "
-                         "autosave newer than the file");
+            return Error(
+                "recover.no_autosave",
+                name + " is not newer than " + file_.path.filename().string() + " as it was opened",
+                "/autosave_file",
+                "open the project as saved, or omit autosave_file to open the newest "
+                "autosave newer than the file");
         candidates.push_back(file);
     } else {
         for (const fs::path& file : autosavesIn(folder))  // newest first
-            if (newer(file, autosavedThrough_, written)) candidates.push_back(file);
+            if (newer(file, file_.through, written)) candidates.push_back(file);
     }
     return candidates;
 }
 
-Result<SessionRecovery> EngineApp::recoverAutosave(const std::string& name) {
-    auto none = [] {
-        return Error("recover.no_autosave", "there is no autosave newer than the saved file",
-                     "/autosave", "open the project as saved; nothing was lost");
+EngineApp::RecoveredAutosave EngineApp::readForRecovery(const fs::path& folder,
+                                                        const std::vector<fs::path>& files,
+                                                        const std::string& path,
+                                                        std::vector<RecordingWarning>& warnings) {
+    RecoveredAutosave out;
+    auto read = firstReadable(
+        folder, files, [&](const fs::path& file, const Error& why, const std::string* text) {
+            const std::string name = file.filename().string();
+            if (text) out.keep.push_back({name, *text, ".unreadable-autosave"});
+            out.failure = why;
+            warnings.push_back(
+                {"recover.autosave",
+                 name + " cannot be read, an older autosave was tried: " + why.message, path, "",
+                 "", name});
+        });
+    if (!read) return out;
+    out.name = read->file.filename().string();
+    const auto warn = [&](const std::vector<schema::Warning>& list) {
+        for (const auto& w : list)
+            warnings.push_back({w.code, w.message, w.path, "", "", out.name});
     };
-    auto listed = autosaveCandidates(name);
-    if (!listed) return std::move(listed).error();
-    const std::vector<fs::path> candidates = std::move(*listed);
+    warn(read->warnings);
+    if (const auto& dropped = read->project.branchesDropped) {
+        warnings.push_back({"project.history",
+                            "opened main alone: the autosave's branches could not be restored (" +
+                                dropped->message + ")",
+                            "/branches", "", "", out.name});
+        out.keep.push_back({out.name, std::move(read->text), ".pre-branches"});
+    }
+    // A plug-in a crash report points at, before anything of it loads.
+    std::vector<schema::Warning> suspects;
+    warnStoreSuspects(read->project.store, &suspects);
+    warn(suspects);
+    out.store = std::move(read->project.store);
+    return out;
+}
+
+Result<SessionRecovery> EngineApp::recoverAutosave(const std::string& name) {
+    const auto candidates = autosaveCandidates(name);
+    if (!candidates) return candidates.error();
     const fs::path folder = autosaveDir();
     SessionRecovery out;
-    // The same rule as a session's (ADR-0078): what this recovery cannot
-    // fully restore is kept for the first save to publish beside the file.
-    std::vector<RawAutosave> keep;
-    for (const fs::path& file : candidates) {
-        std::vector<schema::Warning> parsed;
-        auto text = detail::readRecoveryText(folder, file, std::size_t(1) << 30);
-        auto opened = text ? model::parseProjectFile(*text, &parsed, replayableStep)
-                           : Result<model::OpenedProject>(text.error());
-        if (!opened && !name.empty())
-            return Error("recover.no_autosave", name + " cannot be read: " + opened.error().message,
-                         "/autosave_file",
-                         "open the project as saved, or omit autosave_file to try the others");
-        if (!opened && text)
-            keep.emplace_back(file.filename().string(), *text, ".unreadable-autosave");
-        if (!opened) {
-            out.warnings.push_back(
-                {"recover.autosave",
-                 file.filename().string() +
-                     " cannot be read, an older autosave was tried: " + opened.error().message,
-                 "/autosave", "", "", file.filename().string()});
-            continue;
-        }
-        for (auto& w : parsed)
-            out.warnings.push_back({w.code, w.message, w.path, "", "", file.filename().string()});
-        if (opened->branchesDropped)
-            out.warnings.push_back({"project.history",
-                                    "opened main alone: the autosave's branches could not be "
-                                    "restored (" +
-                                        opened->branchesDropped->message + ")",
-                                    "/branches", "", "", file.filename().string()});
-        if (opened->branchesDropped)
-            keep.emplace_back(file.filename().string(), *text, ".pre-branches");
-        {  // a plug-in a crash report points at, before anything of it loads
-            std::vector<schema::Warning> suspect;
-            warnStoreSuspects(opened->store, &suspect);
-            for (auto& w : suspect)
-                out.warnings.push_back(
-                    {w.code, w.message, w.path, "", "", file.filename().string()});
-        }
-        // Kept before anything is replaced: without the copies, the first
-        // save would delete the only source of what this cannot restore.
-        auto kept = keepForFirstSave(folder, keep, "/autosave");
-        if (!kept) return std::move(kept).error();
-        std::vector<schema::Warning> replaced;
-        // The file is unchanged: what it holds, and how it was opened, stay.
-        const auto fileThrough = autosavedThrough_;
-        const auto fileOpened = openedFile_;
-        if (Status st = replaceProject(std::move(opened->store), projectPath_, {}, &replaced);
-            !st) {
-            std::error_code removeError;
-            for (const RecoveryKeep& k : *kept) fs::remove(k.copy, removeError);
-            return std::move(st).error();
-        }
-        autosavedThrough_ = fileThrough;
-        openedFile_ = fileOpened;
-        // The recovered heads came from a different file. Even the
-        // version numbers may coincide with the last manual save.
-        fileHeads_ = {};
-        recoveryKeep_ = std::move(*kept);
-        for (auto& w : replaced) out.warnings.push_back({w.code, w.message, w.path, "", "", ""});
-        out.autosave = file.filename().string();
-        return out;
+    RecoveredAutosave found = readForRecovery(folder, *candidates, "/autosave", out.warnings);
+    if (!found.store) {
+        if (name.empty()) return noAutosave();
+        return Error("recover.no_autosave", name + " cannot be read: " + found.failure->message,
+                     "/autosave_file",
+                     "open the project as saved, or omit autosave_file to try the others");
     }
-    return none();
+    // Kept before anything is replaced: without the copies, the first save would delete the only
+    // source of what this cannot restore.
+    auto kept = keepForFirstSave(folder, found.keep, "/autosave");
+    if (!kept) return std::move(kept).error();
+    // The file is unchanged: what it holds, and how it was opened, stay.
+    const ProjectFile before = file_;
+    std::vector<schema::Warning> replaced;
+    if (Status st = replaceProject(std::move(*found.store), before.path, {}, &replaced); !st) {
+        std::error_code ec;
+        for (const auto& k : *kept) fs::remove(k.copy, ec);
+        return std::move(st).error();
+    }
+    file_.through = before.through;
+    file_.opened = before.opened;
+    // The recovered heads came from another file, though their version numbers may coincide with
+    // the last save's.
+    file_.heads = {};
+    file_.keeps = std::move(*kept);
+    for (auto& w : replaced) out.warnings.push_back({w.code, w.message, w.path, "", "", ""});
+    out.autosave = std::move(found.name);
+    return out;
 }
 
 Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
@@ -381,45 +365,10 @@ Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
         return Error("recover.unknown_session", "there is nothing in " + session + " to recover",
                      "/session", "use a session project.recoverable lists");
     SessionRecovery out;
-    std::optional<model::VersionStore> store;
-    // Raw autosaves that must outlive the first save.
-    std::vector<RawAutosave> keep;
-    for (const fs::path& file : autosavesIn(*folder)) {
-        std::vector<schema::Warning> parsed;
-        auto text = detail::readRecoveryText(*folder, file, std::size_t(1) << 30);
-        auto opened = text ? model::parseProjectFile(*text, &parsed, replayableStep)
-                           : Result<model::OpenedProject>(text.error());
-        if (!opened && text)
-            keep.emplace_back(file.filename().string(), *text, ".unreadable-autosave");
-        if (!opened) {
-            out.warnings.push_back(
-                {"recover.autosave",
-                 file.filename().string() +
-                     " cannot be read, an older autosave was tried: " + opened.error().message,
-                 "/session", "", "", file.filename().string()});
-            continue;
-        }
-        for (auto& w : parsed)
-            out.warnings.push_back({w.code, w.message, w.path, "", "", file.filename().string()});
-        if (opened->branchesDropped)
-            out.warnings.push_back({"project.history",
-                                    "opened main alone: the autosave's branches could not be "
-                                    "restored (" +
-                                        opened->branchesDropped->message + ")",
-                                    "/branches", "", "", file.filename().string()});
-        if (opened->branchesDropped)
-            keep.emplace_back(file.filename().string(), *text, ".pre-branches");
-        {
-            std::vector<schema::Warning> suspect;
-            warnStoreSuspects(opened->store, &suspect);
-            for (auto& w : suspect)
-                out.warnings.push_back(
-                    {w.code, w.message, w.path, "", "", file.filename().string()});
-        }
-        store = std::move(opened->store);
-        out.autosave = file.filename().string();
-        break;
-    }
+    RecoveredAutosave found =
+        readForRecovery(*folder, autosavesIn(*folder), "/session", out.warnings);
+    std::optional<model::VersionStore>& store = found.store;
+    out.autosave = std::move(found.name);
     // Without a readable autosave, only recordings that can really be put
     // back make a recovery: a blank project in place of the user's work, and
     // the unreadable autosaves deleted by its first save, would be worse.
@@ -453,7 +402,7 @@ Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
     }
     // Kept before anything is replaced: without the copies, the first save
     // would delete the only source of what this cannot restore.
-    auto kept = keepForFirstSave(*folder, keep, "/session");
+    auto kept = keepForFirstSave(*folder, found.keep, "/session");
     if (!kept) return std::move(kept).error();
     auto held = std::make_unique<detail::SessionLock>(std::move(*lock));
     std::vector<schema::Warning> replaced;
@@ -469,10 +418,10 @@ Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
         &replaced));
     if (!replacing) {
         std::error_code removeError;
-        for (const RecoveryKeep& k : *kept) fs::remove(k.copy, removeError);
+        for (const auto& k : *kept) fs::remove(k.copy, removeError);
         return std::move(replacing).error();
     }
-    recoveryKeep_ = std::move(*kept);
+    file_.keeps = std::move(*kept);
     for (auto& w : replaced) out.warnings.push_back({w.code, w.message, w.path, "", "", ""});
     if (std::error_code ec;
         fs::exists(recordDir(), ec) && !detail::resolvedInside(*folder, recordDir()))
@@ -517,27 +466,21 @@ Result<EngineApp::ProjectPlugins> EngineApp::recoverPlugins(
         if (!listed) return std::move(listed).error();
         folder = autosaveDir();
         candidates = std::move(*listed);
-        if (candidates.empty())
-            return Error("recover.no_autosave", "there is no autosave newer than the saved file",
-                         "/autosave", "open the project as saved; nothing was lost");
+        if (candidates.empty()) return noAutosave();
         out.source = "autosave";
     }
     out.catalogueEmpty = !catalogue_ || catalogue_->empty();
-    for (const fs::path& file : candidates) {
-        auto text = detail::readRecoveryText(folder, file, std::size_t(1) << 30);
-        if (!text) continue;
-        std::vector<schema::Warning> parsed;
-        auto opened = model::parseProjectFile(*text, &parsed, replayableStep);
-        if (!opened) continue;  // recover tries the next older one, so does this
+    if (auto read = firstReadable(folder, candidates)) {  // the one recover would open
         if (warnings)
-            for (auto& w : parsed) warnings->push_back(std::move(w));
-        out.path = file.string();
-        out.autosave = file.filename().string();
-        out.hash = "sha256:" + sha256Hex(*text);
+            std::move(read->warnings.begin(), read->warnings.end(), std::back_inserter(*warnings));
+        out.path = read->file.string();
+        out.autosave = read->file.filename().string();
+        out.hash = "sha256:" + sha256Hex(read->text);
+        const model::VersionStore& store = read->project.store;
         std::vector<NamedHead> heads;
-        for (const auto& name : opened->store.branches())
-            if (auto head = opened->store.head(name)) heads.emplace_back(name, std::move(head));
-        out.plugins = gatherPlugins(heads, opened->store.branch());
+        for (const auto& name : store.branches())
+            if (auto head = store.head(name)) heads.emplace_back(name, std::move(head));
+        out.plugins = gatherPlugins(heads, store.branch());
         annotateSuspects(out.plugins);
         return out;
     }
@@ -547,8 +490,7 @@ Result<EngineApp::ProjectPlugins> EngineApp::recoverPlugins(
         if (!autosaveFile.empty())
             return Error("recover.no_autosave", autosaveFile + " cannot be read", "/autosave_file",
                          "open the project as saved, or omit autosave_file to try the others");
-        return Error("recover.no_autosave", "there is no autosave newer than the saved file",
-                     "/autosave", "open the project as saved; nothing was lost");
+        return noAutosave();
     }
     return out;
 }
@@ -826,7 +768,7 @@ std::vector<RecoverableInfo> EngineApp::recoverable(std::vector<RecordingWarning
         }
     });
     for (const fs::path& f : transport_.recordingFiles()) used.insert(comparable(f));
-    for (const fs::path& f : recordingJournalsPending_) used.insert(comparable(f));
+    for (const fs::path& f : file_.journals) used.insert(comparable(f));
     std::vector<fs::path> files;
     for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator();
          it.increment(ec))

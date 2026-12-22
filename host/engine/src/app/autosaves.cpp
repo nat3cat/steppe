@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <charconv>
 #include <utility>
-#include "supple/model/project_file.h"
+#include "app_internal.h"
+#include "media_files.h"
+#include "supple/base/files.h"
 
 namespace supple::engine {
 namespace fs = std::filesystem;
@@ -35,5 +37,37 @@ std::vector<fs::path> autosavesIn(const fs::path& folder) {
     std::vector<fs::path> out;
     for (auto& f : found) out.push_back(std::move(f.second));
     return out;
+}
+
+std::optional<ReadAutosave> firstReadable(
+    const fs::path& folder, const std::vector<fs::path>& files,
+    const std::function<void(const fs::path&, const Error&, const std::string*)>& unreadable) {
+    for (const fs::path& file : files) {
+        auto text = detail::readRecoveryText(folder, file, std::size_t(1) << 30);
+        if (!text) {
+            if (unreadable) unreadable(file, text.error(), nullptr);
+            continue;
+        }
+        std::vector<schema::Warning> warnings;
+        auto opened = model::parseProjectFile(*text, &warnings, replayableStep);
+        if (!opened) {
+            if (unreadable) unreadable(file, opened.error(), &*text);
+            continue;
+        }
+        return ReadAutosave{file, std::move(*text), std::move(*opened), std::move(warnings)};
+    }
+    return std::nullopt;
+}
+
+Result<fs::path> writeCopy(const fs::path& folder, const std::string& base,
+                           const std::string& extension, std::span<const std::uint8_t> bytes) {
+    for (int n = 1; n < 10000; ++n) {
+        const fs::path file = folder / (base + (n == 1 ? "" : "-" + std::to_string(n)) + extension);
+        const Status written = writeFileNew(file, bytes);
+        if (written) return file;
+        if (written.error().code != "file.exists") return written.error();
+    }
+    return Error("file.exists", "too many copies of " + base + extension + " are kept",
+                 folder.string(), "move the older copies away");
 }
 }  // namespace supple::engine

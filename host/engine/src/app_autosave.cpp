@@ -20,8 +20,8 @@ namespace fs = std::filesystem;
 using model::Id;
 
 fs::path EngineApp::autosaveDir() const {
-    if (projectPath_.empty()) return options_.scratchDir;  // an unsaved project's (ADR-0078)
-    return projectPath_.parent_path() / (projectPath_.filename().string() + "-data");
+    if (file_.path.empty()) return options_.scratchDir;  // an unsaved project's (ADR-0078)
+    return file_.path.parent_path() / (file_.path.filename().string() + "-data");
 }
 
 fs::path EngineApp::newerAutosave(const fs::path& project) const {
@@ -32,7 +32,7 @@ fs::path EngineApp::newerAutosave(const fs::path& project) const {
     // The open project's file says which autosaves it holds; another file,
     // or one written before 2.15, goes by file time.
     const std::optional<std::uint64_t> through =
-        project == projectPath_ ? autosavedThrough_ : std::nullopt;
+        project == file_.path ? file_.through : std::nullopt;
     fs::file_time_type written{};
     if (!through) {
         written = fs::last_write_time(project, ec);
@@ -110,62 +110,39 @@ void EngineApp::captureFxStates(const std::vector<model::Id>& fx,
 }
 
 void EngineApp::autosave() {
-    const fs::path dir = autosaveDir();
-    if (dir.empty()) return;
-    if (projectPath_.empty()) holdScratch();
-    // Rotate: the next free index, then the oldest files over the keep count go.
-    std::uint64_t next = 1;
-    std::vector<std::pair<std::uint64_t, fs::path>> existing;
-    std::error_code ec;
-    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
-        const auto n = autosaveIndex(name);
-        if (!n) continue;
-        if (*n == model::kAutosaveNumberMax) {
-            emit(
-                "engine.error",
-                json::Value(Error("autosave.index", "autosave numbering is exhausted", dir.string(),
-                                  "move the highest numbered autosave to a backup name and retry")
-                                .toString()));
-            autosaveMs_ = serviceClockMs();
-            return;
-        }
-        next = std::max(next, *n + 1);
-        existing.push_back({*n, it->path()});
-    }
-    // Past what the project file holds, even when its autosaves are gone.
-    if (!projectPath_.empty() && autosavedThrough_ && *autosavedThrough_ >= next) {
-        if (*autosavedThrough_ >= model::kAutosaveNumberMax) {
-            emit(
-                "engine.error",
-                json::Value(Error("autosave.index", "autosave numbering is exhausted", dir.string(),
-                                  "save the project under a new name to number afresh")
-                                .toString()));
-            autosaveMs_ = serviceClockMs();
-            return;
-        }
-        next = *autosavedThrough_ + 1;
-    }
-    const fs::path file = dir / ("autosave-" + std::to_string(next) + ".json");
-    auto st = checkpointRecordingJournals();
-    if (st) st = writeFileAtomic(file, model::serializeProjectFile(versions()));
-    if (!st) {
-        emit("engine.error", json::Value(st.error().toString()));
-        autosaveMs_ = serviceClockMs();  // try again after an interval, not every tick
+    const Status written = writeAutosave();
+    autosaveMs_ = serviceClockMs();  // after a failure too: the next try waits an interval
+    if (!written) {
+        emit("engine.error", json::Value(written.error().toString()));
         return;
     }
-    dropSavedRecordingJournals();
-    existing.push_back({next, file});
-    std::sort(existing.begin(), existing.end(),
-              [](const auto& a, const auto& b) { return a.first < b.first; });
-    while (static_cast<int>(existing.size()) > kAutosaveKeep) {
-        std::error_code ignored;
-        fs::remove(existing.front().second, ignored);
-        existing.erase(existing.begin());
-    }
     autosaveHeads_ = versions().heads();
-    autosaveMs_ = serviceClockMs();
     autosaveMarked_ = true;
+}
+
+Status EngineApp::writeAutosave() {
+    if (file_.path.empty()) holdScratch();
+    const fs::path dir = autosaveDir();
+    std::vector<fs::path> kept = autosavesIn(dir);
+    // Numbered above every autosave here and every one the project file holds, even when those
+    // are gone: a number says which is newer.
+    const std::uint64_t last = std::max(
+        kept.empty() ? 0 : autosaveIndex(kept.front().filename().string()).value_or(0),
+        file_.path.empty() ? 0 : file_.through.value_or(0));
+    if (last >= model::kAutosaveNumberMax)
+        return Error("autosave.index", "autosave numbering is exhausted", dir.string(),
+                     "move the highest numbered autosave to a backup name, or save the project "
+                     "under a new name to number afresh");
+    SUPPLE_TRY(checkpointRecordingJournals());
+    const fs::path file = dir / ("autosave-" + std::to_string(last + 1) + ".json");
+    SUPPLE_TRY(writeFileAtomic(file, model::serializeProjectFile(versions())));
+    dropSavedRecordingJournals();
+    kept.insert(kept.begin(), file);
+    for (; kept.size() > kAutosaveKeep; kept.pop_back()) {
+        std::error_code ignored;
+        fs::remove(kept.back(), ignored);
+    }
+    return okStatus();
 }
 
 namespace {
@@ -176,7 +153,7 @@ fs::path audioJournalWave(const fs::path& journal) {
 }
 }  // namespace
 Status EngineApp::checkpointRecordingJournals() {
-    for (const auto& journal : recordingJournalsPending_) {
+    for (const auto& journal : file_.journals) {
         if (!detail::isAudioJournal(journal)) continue;
         const auto wav = audioJournalWave(journal);
         // A prior writer sync may have failed; never retire its recovery
@@ -188,7 +165,7 @@ Status EngineApp::checkpointRecordingJournals() {
 }
 void EngineApp::dropSavedRecordingJournals() {
     std::vector<fs::path> kept;
-    for (const fs::path& journal : recordingJournalsPending_) {
+    for (const fs::path& journal : file_.journals) {
         if (detail::isAudioJournal(journal)) {
             const auto wav = audioJournalWave(journal);
             auto side = detail::readSidecar(wav, wav.parent_path());
@@ -205,7 +182,7 @@ void EngineApp::dropSavedRecordingJournals() {
         fs::remove(journal, ec);
         if (ec) kept.push_back(journal);
     }
-    recordingJournalsPending_ = std::move(kept);
+    file_.journals = std::move(kept);
 }
 
 }  // namespace supple::engine

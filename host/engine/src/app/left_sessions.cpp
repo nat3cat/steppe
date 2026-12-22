@@ -109,32 +109,28 @@ std::vector<RecoverableSession> leftSessions(const fs::path& own,
         s.startedMs = sessionStartedMs(s.session);
         std::string media = model::Project{}.mediaDir;
         std::set<std::string> used;
-        for (const fs::path& file : autosavesIn(folder)) {
-            auto text = detail::readRecoveryText(folder, file, std::size_t(1) << 30);
-            auto opened = text ? model::parseProjectFile(*text, nullptr, replayableStep)
-                               : Result<model::OpenedProject>(std::move(text).error());
-            if (!opened) {
-                if (warnings)
-                    warnings->push_back({"recover.autosave",
-                                         "an autosave of " + s.session +
-                                             " cannot be read: " + opened.error().message,
-                                         "/sessions", "an older autosave is used instead", "",
-                                         s.session + "/" + file.filename().string()});
-                continue;
-            }
-            const auto head = opened->store.head();
-            s.autosavedMs = fileTimeMs(file);
+        const auto unreadable = [&](const fs::path& file, const Error& why, const std::string*) {
+            if (warnings)
+                warnings->push_back(
+                    {"recover.autosave",
+                     "an autosave of " + s.session + " cannot be read: " + why.message, "/sessions",
+                     "an older autosave is used instead", "",
+                     s.session + "/" + file.filename().string()});
+        };
+        if (const auto read = firstReadable(folder, autosavesIn(folder), unreadable)) {
+            const model::VersionStore& store = read->project.store;
+            const auto head = store.head();
+            s.autosavedMs = fileTimeMs(read->file);
             s.name = head->project->name;
             for (const auto& t : head->tracks)
                 if (t.value->parent) ++s.tracks;  // masters are not counted
-            s.branches = opened->store.branches();
+            s.branches = store.branches();
             media = head->project->mediaDir;
-            opened->store.forEachVersion([&](const model::Version& v) {
+            store.forEachVersion([&](const model::Version& v) {
                 for (const auto& e : v.session->media)
                     if (const fs::path p = e.value->path; p.is_relative())
                         used.insert(p.lexically_normal().generic_string());
             });
-            break;
         }
         s.recordings = leftoverRecordings(folder, folder / media / "rec", used);
         out.push_back(std::move(s));

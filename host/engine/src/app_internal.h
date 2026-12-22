@@ -19,7 +19,7 @@ namespace supple::engine {
 namespace fs = std::filesystem;
 
 constexpr std::uint64_t kAutosaveIntervalMs = 60'000;
-constexpr int kAutosaveKeep = 5;
+constexpr std::size_t kAutosaveKeep = 5;
 constexpr std::uint64_t kRestartGiveUpMs = 30'000;
 // Every project file the engine reads (opened, autosaves listed or
 // recovered) checks its saved steps with the same rule (ADR-0076).

@@ -136,8 +136,8 @@ class EngineApp : public cmd::Host,
     model::Session view() const override { return history_.view(); }
     model::EditTxn& txn() { return history_.txn(); }  // edit commands only
     const AppOptions& options() const { return options_; }
-    const std::filesystem::path& projectPath() const { return projectPath_; }
-    bool projectUnsaved() const { return projectPath_.empty() || fileHeads_ != versions().heads(); }
+    const std::filesystem::path& projectPath() const { return file_.path; }
+    bool projectUnsaved() const { return file_.path.empty() || file_.heads != versions().heads(); }
     // Where relative media paths resolve: the saved project's folder, or the
     // scratch folder of an unsaved one (empty without either).
     std::filesystem::path projectDir() const;
@@ -734,6 +734,7 @@ class EngineApp : public cmd::Host,
     // Writes one autosave (rotating: the newest 5 stay) and marks the head
     // saved. Errors are emitted as engine.error.
     void autosave();
+    Status writeAutosave();
     void maybeAutosave();  // autosave() when the project changed and an interval passed
 
     // `prepare` runs once the new project is in place, before the engine
@@ -879,18 +880,45 @@ class EngineApp : public cmd::Host,
     bool learning_ = false;
     std::optional<TouchedParam> touched_;
     std::uint64_t touchSerial_ = 0;
-    // Audio/MIDI journals (ADR-0080/0082) of takes committed in this project and not
-    // yet in a saved file or autosave: not leftovers; deleted once one is.
-    std::vector<std::filesystem::path> recordingJournalsPending_;
     void dropSavedRecordingJournals();
     Status checkpointRecordingJournals();
-    // What a save as copied into another media folder before its file failed
-    // to publish: a retry finds these already there, yet they are still this
-    // project's copies (its journals among them retire once a save holds them).
-    std::vector<std::filesystem::path> unpublishedCopies_;
     FxFailures reportedFailures_;
-    std::filesystem::path projectPath_;
-    model::VersionStore::Heads fileHeads_;
+    // The project's file and what this run knows of it. A new project starts with a new one.
+    struct ProjectFile {
+        std::filesystem::path path;        // empty while unsaved
+        model::VersionStore::Heads heads;  // the versions it holds
+        // Its autosaved_through: an autosave numbered above it is newer than the file (ADR-0078).
+        // Absent for a file without one, whose autosaves go by file time.
+        std::optional<std::uint64_t> through;
+        // The file as the project was opened, first saved or saved under a new path: a named
+        // autosave must be newer than that (recoverAutosave).
+        struct Opened {
+            std::filesystem::path path;
+            std::filesystem::file_time_type time;
+            std::optional<std::uint64_t> through;
+        };
+        std::optional<Opened> opened;
+        // A file whose branches could not be restored when it was opened: the first save over it
+        // keeps a copy (ADR-0076).
+        std::filesystem::path branchesUnread;
+        // Raw files a recovery must not lose (ADR-0078): an autosave whose branches were not
+        // restored, or one that could not be read at all. Each is a copy beside the autosaves (a
+        // name rotation leaves alone), published beside the file by the first save as
+        // <file><kind>.bak before the autosaves go, then removed.
+        struct Keep {
+            std::filesystem::path copy;
+            std::string kind;
+        };
+        std::vector<Keep> keeps;
+        // Audio/MIDI journals (ADR-0080/0082) of takes committed in this project and not yet in a
+        // saved file or autosave: not leftovers; deleted once one is.
+        std::vector<std::filesystem::path> journals;
+        // What a save as copied into another media folder before its file failed to publish: a
+        // retry finds these already there, yet they are still this project's copies (its journals
+        // among them retire once a save holds them).
+        std::vector<std::filesystem::path> unpublishedCopies;
+    };
+    ProjectFile file_;
     std::unique_ptr<lua::Runtime> scripts_;
     std::deque<cmd::LogRecord> records_;
     std::vector<std::pair<std::string, json::Value>> events_;
@@ -900,45 +928,35 @@ class EngineApp : public cmd::Host,
     bool autosaveMarked_ = false;
     std::uint64_t autosaveMs_ = 0;
     model::VersionStore::Heads autosaveHeads_;
-    // The opened file whose branches section could not be restored: the
-    // first save over it keeps a copy first (ADR-0076).
-    std::filesystem::path branchesBackupFor_;
-    // Raw files a recovery must not lose (ADR-0078): an autosave whose
-    // branches were not restored, or one that could not be read at all. Each
-    // is a copy beside the autosaves (a name rotation leaves alone), published
-    // beside the file by the first save as <file><suffix>.bak before the
-    // autosaves go, then removed.
-    struct RecoveryKeep {
-        std::filesystem::path copy;
-        std::string suffix;  // ".pre-branches", ".unreadable-autosave"
-    };
-    std::vector<RecoveryKeep> recoveryKeep_;
-    // The project file as this project was opened (or first saved, or saved
-    // under a new path): a named autosave must be newer than that
-    // (recoverAutosave). `through` is its autosaved_through; a file without
-    // one (before 2.15) is compared by `time`.
-    struct OpenedFile {
-        std::filesystem::path path;
-        std::filesystem::file_time_type time;
-        std::optional<std::uint64_t> through;
-    };
-    std::optional<OpenedFile> openedFile_;
-    // The project file's autosaved_through as it is now (opened or saved):
-    // an autosave numbered above it is newer than the file (ADR-0078).
-    // Absent for a file without one, whose autosaves go by file time.
-    std::optional<std::uint64_t> autosavedThrough_;
     // Where recovery may read and repair recordings: an unsaved project's
     // session folder; empty for a saved project (its file names its media).
     std::filesystem::path recoveryRoot() const;
-    // A raw autosave a recovery cannot fully restore: (name, bytes, suffix).
-    using RawAutosave = std::tuple<std::string, std::string, std::string>;
+    // An autosave that a recovery could not fully restore, as it is on disk.
+    struct RawAutosave {
+        std::string name, bytes;
+        std::string kind;  // ".pre-branches", ".unreadable-autosave"
+    };
     // Copies each into `folder` out of the autosave rotation, all or none
     // (recover.keep at `path`), before a recovery replaces anything.
-    Result<std::vector<RecoveryKeep>> keepForFirstSave(const std::filesystem::path& folder,
-                                                       const std::vector<RawAutosave>& raw,
-                                                       const std::string& path);
+    Result<std::vector<ProjectFile::Keep>> keepForFirstSave(const std::filesystem::path& folder,
+                                                            const std::vector<RawAutosave>& raw,
+                                                            const std::string& path);
     Status publishRecoveryKeeps(const std::filesystem::path& file,
                                 std::vector<schema::Warning>* warnings);
+    Status keepUnreadBranches(const std::filesystem::path& file,
+                              std::vector<schema::Warning>* warnings);
+    // What a recovery found in `files`, newest first. Without a store none of them opens, and
+    // `failure` says why the last did not.
+    struct RecoveredAutosave {
+        std::optional<model::VersionStore> store;
+        std::string name;
+        std::vector<RawAutosave> keep;
+        std::optional<Error> failure;
+    };
+    RecoveredAutosave readForRecovery(const std::filesystem::path& folder,
+                                      const std::vector<std::filesystem::path>& files,
+                                      const std::string& path,
+                                      std::vector<RecordingWarning>& warnings);
     // The OS lock on the scratch folder while an unsaved project uses it
     // (ADR-0078).
     std::unique_ptr<detail::SessionLock> scratchLock_;

@@ -831,9 +831,9 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
         if (unplaced.contains(r.file.string()))
             continue;
         else if (r.isMidi && !r.file.empty())
-            recordingJournalsPending_.push_back(r.file);
+            file_.journals.push_back(r.file);
         else if (!r.isMidi && !r.journal.empty())
-            recordingJournalsPending_.push_back(r.journal);
+            file_.journals.push_back(r.journal);
     for (auto& [source, pendingTake] : pendingHashes) {
         // The worker opens the file and reads it; a first save closes the stream while it
         // moves the file, and the worker goes on from the new place (detail::HashRead).
