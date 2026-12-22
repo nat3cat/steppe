@@ -50,7 +50,7 @@ if(SUPPLE_BUILD_TESTS)
 endif()
 
 if(SUPPLE_BUILD_TESTS)
-  add_executable(script-compiler.tests compiler/tests/test_compiler.cpp)
+  add_executable(script-compiler.tests compiler/tests/test_compiler.cpp compiler/tests/test_modules.cpp)
   target_include_directories(script-compiler.tests PRIVATE compiler/tests)
   # The framework's DelayLine, the reference the runtime's line must match.
   target_include_directories(script-compiler.tests SYSTEM PRIVATE ${SUPPLE_TEMPLATE_FRAMEWORK})
