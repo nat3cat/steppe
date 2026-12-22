@@ -523,6 +523,33 @@ Result<CommitDone> launchCommit(const CommitArgs& a, Context& ctx) {
     return done;
 }
 
+// Fills in the performance the caller left out: the engine's capture, or the one kept across an
+// engine stop or a newer capture not yet begun (EngineApp::launchCapture). A running one ends.
+Status capturedPerformance(CommitArgs& a, Context& ctx) {
+    if (a.performance) return {};
+    EngineApp& app = engine::app(ctx);
+    auto capture = app.captures().current();
+    if (capture && !capture->kept && capture->capture.on) {
+        if (capture->capture.endsBeat)
+            return Error("launch.capture.ending",
+                         "the capture ends at beat " +
+                             json::formatDouble(*capture->capture.endsBeat) +
+                             ", which has not been heard yet",
+                         "",
+                         "commit once launch.state says capturing is false, or "
+                         "launch.capture {on: false} to end it now");
+        (void)app.engine()->captureLaunches(false);
+        capture = app.captures().current();
+    }
+    if (!capture || capture->capture.frames <= 0)
+        return Error("launch.capture", "no performance has been captured", "",
+                     "launch.capture {on: true}, play and launch clips, then "
+                     "launch.commit");
+    a.performance = performanceOf(capture->capture, capture->sampleRate);
+    a.fromCapture = true;
+    return {};
+}
+
 void addLaunchCommit(cmd::Registry& registry) {
     Command<CommitArgs, CommitDone> c("launch.commit", Kind::Edit);
     c.summary = "Write the captured performance onto the timeline as items.";
@@ -629,32 +656,7 @@ void addLaunchCommit(cmd::Registry& registry) {
                                           "anchor_beat": 0}]}})"),
          j(R"({"tracks": ["tr_1"], "items": ["<any>"], "sections": [{"scene": "sc_1", "region": "<any>", "start": 0, "end": 4}], "from": 0, "to": 4})"),
          "song_with_clip"}};
-    c.resolve = [](CommitArgs& a, Context& ctx) -> Status {
-        if (a.performance) return {};
-        EngineApp& app = engine::app(ctx);
-        // The engine's capture, or the one kept across an engine stop or
-        // a newer capture not yet begun (EngineApp::launchCapture).
-        auto capture = app.captures().current();
-        if (capture && !capture->kept && capture->capture.on) {
-            if (capture->capture.endsBeat)
-                return Error("launch.capture.ending",
-                             "the capture ends at beat " +
-                                 json::formatDouble(*capture->capture.endsBeat) +
-                                 ", which has not been heard yet",
-                             "",
-                             "commit once launch.state says capturing is false, or "
-                             "launch.capture {on: false} to end it now");
-            (void)app.engine()->captureLaunches(false);
-            capture = app.captures().current();
-        }
-        if (!capture || capture->capture.frames <= 0)
-            return Error("launch.capture", "no performance has been captured", "",
-                         "launch.capture {on: true}, play and launch clips, then "
-                         "launch.commit");
-        a.performance = performanceOf(capture->capture, capture->sampleRate);
-        a.fromCapture = true;
-        return {};
-    };
+    c.resolve = capturedPerformance;
     c.run = launchCommit;
     addChecked(registry, std::move(c),
                {.frozen = EditPolicy::Frozen::Allow, .copies = "performance"});
