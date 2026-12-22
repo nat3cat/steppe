@@ -48,23 +48,6 @@ struct EnvFrame {
         return scale.fromNorm(static_cast<double>((area.bottom() - yPos) / area.h));
     }
 };
-const char* shapeName(model::PointShape shape) {
-    switch (shape) {
-        case model::PointShape::Linear:
-            return "linear";
-        case model::PointShape::Square:
-            return "square";
-        case model::PointShape::Slow:
-            return "slow";
-        case model::PointShape::FastStart:
-            return "fast_start";
-        case model::PointShape::FastEnd:
-            return "fast_end";
-        case model::PointShape::Bezier:
-            return "bezier";
-    }
-    return "linear";
-}
 
 std::optional<EnvFrame> envFrame(const ArrangeView& v, model::Id id, const model::Envelope& env) {
     const model::Session& s = v.session();
@@ -450,8 +433,6 @@ class Ghost : public ui::Node {
                 auto frame = env ? envFrame(v, *st.env, *env) : std::nullopt;
                 if (!frame) break;
                 frame->offsetBeats += st.envOffset;
-                model::Envelope draft = *env;
-                draft.points = st.envDraft;
                 float x0 = std::max(lanes.x, frame->area.x),
                       x1 = std::min(lanes.right(), frame->area.right());
                 if (const model::AutomationItem* ai =
@@ -461,39 +442,39 @@ class Ghost : public ui::Node {
                         x1, v.xAt(s.timeMap->secondsAt(std::min(st.envOffset + ai->sourceLength,
                                                                 ai->position + ai->length))));
                 }
-                // The drafted line, and the points that move.
-                auto curve = [&](const EnvFrame& f, const model::Envelope& e, float from, float to,
-                                 const std::vector<model::EnvPoint>& moving) {
+                // The drafted lines, and the points that move.
+                auto xOf = [&](const EnvFrame& f, const model::EnvPoint& pt) {
+                    return v.xAt(s.timeMap->secondsAt(f.offsetBeats + pt.pos));
+                };
+                auto curve = [&](const EnvFrame& f, model::Envelope drawn, const EnvEdit& now,
+                                 float from, float to) {
+                    drawn.points = now.points;
                     ui::Point prev{};
                     for (float x = from; x <= to; x += 3) {
                         const double beat =
                             s.timeMap->beatAt(std::max(0.0, v.timeAt(x))) - f.offsetBeats;
-                        const ui::Point p{x, f.y(envValueAt(e, beat, 0.0))};
+                        const ui::Point p{x, f.y(envValueAt(drawn, beat, 0.0))};
                         if (x > from) c.line(prev, p, t.color("focus"), 2);
                         prev = p;
                     }
-                    for (const model::EnvPoint& pt : moving)
-                        c.fillRect({v.xAt(s.timeMap->secondsAt(f.offsetBeats + pt.pos)) - 4,
-                                    f.y(pt.value) - 4, 8, 8},
-                                   t.color("focus"));
+                    for (const model::EnvPoint& pt : now.selected)
+                        c.fillRect({xOf(f, pt) - 4, f.y(pt.value) - 4, 8, 8}, t.color("focus"));
                 };
-                curve(*frame, draft, x0, x1, st.envMoved);
-                for (const auto& along : st.envAlong) {  // other lanes' selected points
-                    const model::Envelope* other = s.envelopes.find(along.env);
-                    const auto f = other ? envFrame(v, along.env, *other) : std::nullopt;
+                for (const auto& lane : st.lanes) {
+                    const bool pressed = &lane == &st.lanes.front();
+                    const model::Envelope* other = s.envelopes.find(lane.env);
+                    const auto f = pressed ? frame
+                                   : other ? envFrame(v, lane.env, *other)
+                                           : std::nullopt;
                     if (!f) continue;
-                    model::Envelope moved = *other;
-                    moved.points = along.draft;
-                    curve(*f, moved, std::max(lanes.x, f->area.x),
-                          std::min(lanes.right(), f->area.right()), along.moved);
+                    curve(*f, *other, lane.drag.now, pressed ? x0 : std::max(lanes.x, f->area.x),
+                          pressed ? x1 : std::min(lanes.right(), f->area.right()));
                 }
-                if (st.envMoved.empty() && st.envIndex < st.envDraft.size()) {
-                    const model::EnvPoint& pt = st.envDraft[st.envIndex];
-                    const ui::Point at{v.xAt(s.timeMap->secondsAt(frame->offsetBeats + pt.pos)),
-                                       frame->y(pt.value)};
-                    c.fillRect({at.x - 4, at.y - 4, 8, 8}, t.color("focus"));
-                    c.text({at.x + 8, at.y - 16, 120, 14}, frame->scale.text(pt.value),
-                           ui::Font::Mono, t.type("caption"), t.color("ink"));
+                if (st.onePoint()) {  // it says its value
+                    const model::EnvPoint& pt = st.lanes.front().drag.current();
+                    c.text({xOf(*frame, pt) + 8, frame->y(pt.value) - 16, 120, 14},
+                           frame->scale.text(pt.value), ui::Font::Mono, t.type("caption"),
+                           t.color("ink"));
                 }
                 break;
             }
@@ -1923,22 +1904,21 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
         return;
     }
     if (state_.drag == Drag::EnvPoint) {
-        if (moved_ || state_.envCreated) {
-            const std::string label = state_.envCreated          ? "Add envelope point"
-                                      : !state_.envMoved.empty() ? "Move envelope points"
-                                                                 : "Move envelope point";
-            commitEnv(label);
+        const EnvPointDrag& pressed = state_.lanes.front().drag;
+        const bool edited = moved_ || pressed.added;
+        if (edited)
+            commitPoints(pressed.added       ? "Add envelope point"
+                         : state_.onePoint() ? "Move envelope point"
+                                             : "Move envelope points");
+        if (!state_.autoItem) {
+            // The points stay selected where they went; a click selects one.
+            selectPoints(*state_.env,
+                         edited ? pressed.now.selected : std::vector{pressed.pressed()});
+            if (edited)
+                for (std::size_t i = 1; i < state_.lanes.size(); ++i)
+                    if (const auto& now = state_.lanes[i].drag.now; !now.selected.empty())
+                        pointSel_[state_.lanes[i].env] = now.selected;
         }
-        if (!state_.autoItem && state_.env && state_.envIndex < state_.envDraft.size())
-            selectPoints(*state_.env, state_.envCreated
-                                          ? std::vector{state_.envDraft[state_.envIndex]}
-                                      : !moved_ ? std::vector{state_.envBase[state_.envIndex]}
-                                      : !state_.envMoved.empty()
-                                          ? state_.envMoved
-                                          : std::vector{state_.envDraft[state_.envIndex]});
-        if (moved_)  // the other lanes' points stay selected where they moved
-            for (const State::Along& along : state_.envAlong)
-                if (!along.moved.empty()) pointSel_[along.env] = along.moved;
         return;
     }
     if ((state_.drag == Drag::AutoItemMove || state_.drag == Drag::AutoItemLength) &&
@@ -1958,15 +1938,9 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                     // items keep their share of it).
                     const double k = length / ai->length;
                     args["source_length"] = ai->sourceLength * k;
-                    json::Value points = json::Value::array();
-                    for (const model::EnvPoint& pt : ai->points) {
-                        auto p = json::Value::object({{"beat", pt.pos * k},
-                                                      {"value", pt.value},
-                                                      {"shape", shapeName(pt.shape)}});
-                        if (pt.tension != 0) p["tension"] = pt.tension;
-                        points.push_back(std::move(p));
-                    }
-                    args["points"] = std::move(points);
+                    std::vector<model::EnvPoint> points = ai->points;
+                    for (model::EnvPoint& pt : points) pt.pos *= k;
+                    args["points"] = pointsJson(points);
                     if (ai->pool > 0)
                         for (const auto& other : s.autoItems)
                             if (other.id != *state_.autoItem && other.value->pool == ai->pool) {
@@ -2477,9 +2451,10 @@ bool ItemGestures::envPress(model::Id envId, const ui::PointerEvent& e,
     if (!frame) return true;
     state_.drag = Drag::EnvPoint;
     state_.env = envId;
-    state_.envDraft = state_.envBase = env->points;
+    std::vector<model::EnvPoint> points = env->points;
     // Inside an automation item the press edits the item's points (as played,
     // in the loop pass under the pointer); elsewhere the envelope's own.
+    double end = std::numeric_limits<double>::infinity();
     if (const model::AutomationItem* ai = autoItem ? s.autoItems.find(autoItem->item) : nullptr) {
         if (std::abs(ai->amplitude) <= 1e-9) {
             state_ = State{};
@@ -2493,34 +2468,23 @@ bool ItemGestures::envPress(model::Id envId, const ui::PointerEvent& e,
         state_.autoBase = s.autoItems.entry(autoItem->item)->value;
         state_.envOffset = autoItem->passStart;
         frame->offsetBeats += autoItem->passStart;
-        state_.envDraft = state_.envBase = ai->points;
-        for (model::EnvPoint& pt : state_.envDraft) pt.value = Lanes::autoItemValue(*ai, pt.value);
+        end = ai->sourceLength;
+        points = ai->points;
     }
-    std::optional<std::size_t> nearest;
-    float reach = 7;
-    for (std::size_t i = 0; i < state_.envDraft.size(); ++i) {
-        const model::EnvPoint& pt = state_.envDraft[i];
-        const float x = view_.xAt(s.timeMap->secondsAt(frame->offsetBeats + pt.pos));
-        const float y = frame->y(pt.value);
-        const float d = std::max(std::abs(x - e.pos.x), std::abs(y - e.pos.y));
-        if (d < reach) {
-            reach = d;
-            nearest = i;
-        }
-    }
+    std::vector<model::EnvPoint> before = points;
+    if (state_.autoItem)
+        for (model::EnvPoint& pt : points)
+            pt.value = Lanes::autoItemValue(*state_.autoBase, pt.value);
+    const auto nearest = pointAt(points, e.pos, [&](const model::EnvPoint& pt) {
+        return ui::Point{view_.xAt(s.timeMap->secondsAt(frame->offsetBeats + pt.pos)),
+                         frame->y(pt.value)};
+    });
     const std::string_view press = mouse.behaviour("envelope", e.mods);
     free_ = press == "edit_free";
     if (press == "toggle" && !state_.autoItem) {
         if (nearest) {  // in or out of the selection (other lanes' points stay)
             std::vector<model::EnvPoint> picked = selectedPoints(envId);
-            const model::EnvPoint& pt = state_.envDraft[*nearest];
-            const auto was =
-                std::find_if(picked.begin(), picked.end(),
-                             [&](const model::EnvPoint& q) { return samePoint(q, pt); });
-            if (was != picked.end())
-                picked.erase(was);
-            else
-                picked.push_back(pt);
+            togglePoint(picked, points[*nearest]);
             pointEnv_ = envId;
             if (picked.empty())
                 pointSel_.erase(envId);
@@ -2542,51 +2506,36 @@ bool ItemGestures::envPress(model::Id envId, const ui::PointerEvent& e,
         return true;
     }
     if (nearest && press == "delete") {
-        state_.envDraft.erase(state_.envDraft.begin() + static_cast<std::ptrdiff_t>(*nearest));
-        commitEnv("Delete envelope point");
+        const model::EnvPoint pressed = points[*nearest];
+        EnvPointDrag drag = EnvPointDrag::grab(std::move(points), {pressed}, *nearest);
+        drag.now = views::deletePoints(drag.base, drag.held);
+        state_.lanes = {{envId, std::move(before), std::move(drag)}};
+        commitPoints("Delete envelope point");
         state_ = State{};
         return true;
     }
-    if (nearest) {
-        state_.envIndex = *nearest;
-        if (!state_.autoItem) {
-            // A point outside the selection becomes it; one in it drags them
-            // all, in every lane.
-            const model::EnvPoint& pt = state_.envDraft[*nearest];
-            std::vector<model::EnvPoint> picked = selectedPoints(envId);
-            if (!containsPoint(picked, pt)) {
-                picked = {pt};
-                selectPoints(envId, picked);
-            }
-            pointEnv_ = envId;
-            for (model::Id other : pointEnvelopes()) {
-                const model::Envelope* en = other == envId ? nullptr : s.envelopes.find(other);
-                if (!en) continue;
-                State::Along along;
-                along.env = other;
-                along.base = along.draft = en->points;
-                along.picked = along.moved = selectedPoints(other);
-                state_.envAlong.push_back(std::move(along));
-            }
-            if (picked.size() > 1 || !state_.envAlong.empty()) {
-                state_.envPicked = picked;
-                state_.envMoved = std::move(picked);
-            }
-        }
+    if (nearest && !state_.autoItem) {
+        // A point outside the selection becomes it; one in it drags them
+        // all, in every lane.
+        if (!containsPoint(selectedPoints(envId), points[*nearest]))
+            selectPoints(envId, {points[*nearest]});
+        pointEnv_ = envId;
+        state_.lanes = {{envId, std::move(before),
+                         EnvPointDrag::grab(std::move(points), selectedPoints(envId), *nearest)}};
+        for (model::Id other : pointEnvelopes())
+            if (const model::Envelope* en = other == envId ? nullptr : s.envelopes.find(other))
+                state_.lanes.push_back(
+                    {other, en->points, EnvPointDrag::grab(en->points, selectedPoints(other))});
+    } else if (nearest) {
+        const model::EnvPoint pressed = points[*nearest];
+        state_.lanes = {
+            {envId, std::move(before), EnvPointDrag::grab(std::move(points), {pressed}, *nearest)}};
     } else {  // a new point under the pointer
         model::EnvPoint pt;
-        pt.pos = std::max(0.0, snap(beatAtX(e.pos.x), free_) - frame->offsetBeats);
-        if (state_.autoItem)
-            pt.pos = std::min(pt.pos, s.autoItems.find(*state_.autoItem)->sourceLength);
+        pt.pos = std::clamp(snap(beatAtX(e.pos.x), free_) - frame->offsetBeats, 0.0, end);
         pt.value = frame->value(e.pos.y);
-        const auto at =
-            std::upper_bound(state_.envDraft.begin(), state_.envDraft.end(), pt.pos,
-                             [](double b, const model::EnvPoint& p) { return b < p.pos; });
-        state_.envIndex = static_cast<std::size_t>(at - state_.envDraft.begin());
-        state_.envDraft.insert(at, pt);
-        state_.envCreated = true;
+        state_.lanes = {{envId, std::move(before), EnvPointDrag::add(std::move(points), pt)}};
     }
-    state_.envOrigPos = state_.envDraft[state_.envIndex].pos;
     if (root_) {
         root_->capture(&view_);
         root_->requestAnimationFrame();
@@ -2596,49 +2545,26 @@ bool ItemGestures::envPress(model::Id envId, const ui::PointerEvent& e,
 
 void ItemGestures::envDrag(const ui::PointerEvent& e) {
     const model::Session& s = view_.session();
-    const model::Envelope* env = state_.env ? s.envelopes.find(*state_.env) : nullptr;
-    auto frame = env ? envFrame(view_, *state_.env, *env) : std::nullopt;
-    if (!frame || state_.envIndex >= state_.envDraft.size()) return;
-    frame->offsetBeats += state_.envOffset;
-    const model::AutomationItem* ai =
-        state_.autoItem ? s.autoItems.find(*state_.autoItem) : nullptr;
-    if (!state_.envMoved.empty()) {  // the selected points move together
-        const model::EnvPoint& anchor = state_.envBase[state_.envIndex];
-        double beats = 0;
-        if (movedX(e) >= 4) {
-            const double raw = frame->offsetBeats + anchor.pos + beatAtX(e.pos.x) - pressBeat();
-            beats = snap(raw, free_) - frame->offsetBeats - anchor.pos;
-        }
-        const double norm = static_cast<double>((pressPoint().y - e.pos.y) / frame->area.h);
-        const EnvEdit moved =
-            movePoints(state_.envBase, state_.envPicked, beats, norm, frame->scale);
-        state_.envDraft = moved.points;
-        state_.envMoved = moved.selected;
-        // Other lanes' points by the same time and the same share of their lane.
-        for (State::Along& along : state_.envAlong) {
-            const model::Envelope* other = s.envelopes.find(along.env);
-            const auto f = other ? envFrame(view_, along.env, *other) : std::nullopt;
-            if (!f) continue;
-            const EnvEdit m = movePoints(along.base, along.picked, beats, norm, f->scale);
-            along.draft = m.points;
-            along.moved = m.selected;
-        }
-        return;
-    }
-    auto& pts = state_.envDraft;
-    model::EnvPoint& pt = pts[state_.envIndex];
-    // A mostly vertical drag keeps the point's time (snapping would move it).
+    auto frameOf = [&](model::Id id) {
+        const model::Envelope* env = s.envelopes.find(id);
+        return env ? envFrame(view_, id, *env) : std::nullopt;
+    };
+    const auto frame = frameOf(*state_.env);
+    if (!frame) return;
+    // A mostly vertical drag keeps the points' time (snapping would move it).
+    double beats = 0;
     if (movedX(e) >= 4) {
-        const double lo = state_.envIndex > 0 ? pts[state_.envIndex - 1].pos : 0.0;
-        const double hi = state_.envIndex + 1 < pts.size() ? pts[state_.envIndex + 1].pos
-                          : ai                             ? ai->sourceLength
-                                                           : 1e12;
-        const double raw = frame->offsetBeats + state_.envOrigPos + beatAtX(e.pos.x) - pressBeat();
-        pt.pos = std::clamp(snap(raw, free_) - frame->offsetBeats, lo, hi);
-    } else {
-        pt.pos = state_.envOrigPos;
+        const double from =
+            frame->offsetBeats + state_.envOffset + state_.lanes.front().drag.pressed().pos;
+        beats = snap(from + beatAtX(e.pos.x) - pressBeat(), free_) - from;
     }
-    pt.value = frame->value(e.pos.y);
+    // Other lanes' points go by the same time and the same share of their lane.
+    const double norm = static_cast<double>((pressPoint().y - e.pos.y) / frame->area.h);
+    const double end =
+        state_.autoItem ? state_.autoBase->sourceLength : std::numeric_limits<double>::infinity();
+    const bool alone = state_.onePoint();
+    for (State::LanePoints& lane : state_.lanes)
+        if (const auto f = frameOf(lane.env)) lane.drag.move(beats, norm, f->scale, end, alone);
 }
 
 std::optional<model::Id> ItemGestures::takeEnvelopeAt(model::Id item, ui::Point p) const {
@@ -2700,11 +2626,37 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
     if (!en) return;
     const auto hitItem = autoItemAt(env, at);
     const model::AutomationItem* ai = hitItem ? s.autoItems.find(hitItem->item) : nullptr;
-    const bool picked = !selectedPoints().empty();  // in any lane
-    std::vector<ui::MenuItem> items;
     auto report = [this](const Status& st) {
         if (!st && onError) onError(st.error());
     };
+    const double beat = std::max(0.0, snap(beatAtX(at.x), free_));
+    EnvPointMenu points;
+    points.anyPoints = !en->points.empty();
+    points.anySelected = !selectedPoints().empty();  // in any lane
+    points.canPaste = canPastePoints();
+    points.insert = [this, env, at] {  // a press there adds one (the same as a click)
+        ui::PointerEvent e;
+        e.type = ui::PointerEvent::Type::Down;
+        e.pos = at;
+        e.button = 1;
+        pressAt(at);
+        moved_ = false;
+        envPress(env, e, std::nullopt);
+        if (state_.drag == Drag::EnvPoint) commit(e);
+        state_ = State{};
+        if (root_) root_->capture(nullptr);
+    };
+    points.selectAll = [this, env] { selectAllPoints(env); };
+    points.copy = [this] { copyPoints(); };
+    points.cut = [this, report] { report(cutPoints()); };
+    points.paste = [this, env, beat, report] { report(pastePoints(beat, env)); };
+    points.remove = [this, report] { report(deletePoints()); };
+    points.shape = [this, at] { openShapeMenu(at); };
+    points.copyKeys = "Ctrl+C";
+    points.cutKeys = "Ctrl+X";
+    points.pasteKeys = "Ctrl+V";
+    points.removeKeys = "Delete";
+    std::vector<ui::MenuItem> items = envPointMenu(std::move(points));
     auto step = [this](std::string label, std::string command, json::Value args) {
         return [this, label = std::move(label), command = std::move(command),
                 args = std::move(args)]() mutable {
@@ -2723,29 +2675,6 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
         items.push_back(std::move(m));
     };
     auto rule = [&] { items.push_back(ui::MenuItem::divider()); };
-    const double beat = std::max(0.0, snap(beatAtX(at.x), free_));
-    // Points: a press there adds one (the same as a click).
-    add("Insert point", [this, env, at] {
-        ui::PointerEvent e;
-        e.type = ui::PointerEvent::Type::Down;
-        e.pos = at;
-        e.button = 1;
-        pressAt(at);
-        moved_ = false;
-        envPress(env, e, std::nullopt);
-        if (state_.drag == Drag::EnvPoint) commit(e);
-        state_ = State{};
-        if (root_) root_->capture(nullptr);
-    });
-    rule();
-    add("Select all points", [this, env] { selectAllPoints(env); }, !en->points.empty());
-    add("Copy points", [this] { copyPoints(); }, picked, "Ctrl+C");
-    add("Cut points", [this, report] { report(cutPoints()); }, picked, "Ctrl+X");
-    add(
-        "Paste points", [this, env, beat, report] { report(pastePoints(beat, env)); },
-        canPastePoints(), "Ctrl+V");
-    add("Delete points", [this, report] { report(deletePoints()); }, picked, "Delete");
-    add("Point shape…", [this, at] { openShapeMenu(at); }, picked);
     rule();
     // Automation items: one under the pointer, else a new one there.
     if (ai) {
@@ -2796,24 +2725,9 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
 
 void ItemGestures::openShapeMenu(ui::Point at) {
     if (!root_) return;
-    const auto picked = selectedPoints();
-    std::vector<ui::MenuItem> items;
-    for (auto [label, shape] : {std::pair{"Linear", model::PointShape::Linear},
-                                {"Square", model::PointShape::Square},
-                                {"Slow start/end", model::PointShape::Slow},
-                                {"Fast start", model::PointShape::FastStart},
-                                {"Fast end", model::PointShape::FastEnd},
-                                {"Bezier", model::PointShape::Bezier}}) {
-        ui::MenuItem m;
-        m.label = label;
-        m.checked = !picked.empty() &&
-                    std::all_of(picked.begin(), picked.end(),
-                                [shape](const model::EnvPoint& p) { return p.shape == shape; });
-        m.run = [this, shape] {
-            if (auto st = shapePoints(shape); !st && onError) onError(st.error());
-        };
-        items.push_back(std::move(m));
-    }
+    auto items = pointShapeMenu(selectedPoints(), [this](model::PointShape shape) {
+        if (auto st = shapePoints(shape); !st && onError) onError(st.error());
+    });
     // Opened from the lane's menu as it closes.
     root_->openMenu("env.shape.menu", std::move(items), {at.x, at.y, 1, 1});
 }
@@ -2916,16 +2830,9 @@ void ItemGestures::marqueePoints() {
 std::vector<EditStep> ItemGestures::pointSteps(const EnvEdits& edits) const {
     std::vector<EditStep> steps;
     for (const auto& [env, edit] : edits) {
-        json::Value args = json::Value::object(), points = json::Value::array();
-        args["env"] = env.str();
-        for (const model::EnvPoint& pt : edit.points) {
-            auto p = json::Value::object(
-                {{"beat", pt.pos}, {"value", pt.value}, {"shape", shapeName(pt.shape)}});
-            if (pt.tension != 0) p["tension"] = pt.tension;
-            points.push_back(std::move(p));
-        }
-        args["points"] = std::move(points);
-        steps.push_back({"env.points.set", std::move(args)});
+        steps.push_back(
+            {"env.points.set",
+             json::Value::object({{"env", env.str()}, {"points", pointsJson(edit.points)}})});
     }
     return steps;
 }
@@ -3052,54 +2959,33 @@ bool ItemGestures::checkAutoItem() const {
     return false;
 }
 
-void ItemGestures::commitEnv(const std::string& label) {
-    if (!run || !state_.env) return;
-    if (!view_.session().envelopes.contains(*state_.env)) return;
-    json::Value args = json::Value::object(), points = json::Value::array();
-    const model::AutomationItem* ai =
-        state_.autoItem ? view_.session().autoItems.find(*state_.autoItem) : nullptr;
+void ItemGestures::commitPoints(const std::string& label) {
+    if (!run) return;
+    const model::Session& s = view_.session();
     if (state_.autoItem && !checkAutoItem()) return;
-    // The draft replaces every point: if another client changed them since the
-    // press, applying it would undo that change, so the drag is dropped.
-    auto same = [](const std::vector<model::EnvPoint>& x, const std::vector<model::EnvPoint>& y) {
-        return std::equal(x.begin(), x.end(), y.begin(), y.end(),
-                          [](const model::EnvPoint& a, const model::EnvPoint& b) {
-                              return a.pos == b.pos && a.value == b.value && a.shape == b.shape &&
-                                     a.tension == b.tension;
-                          });
-    };
-    const auto& now = ai ? ai->points : view_.session().envelopes.find(*state_.env)->points;
-    bool unchanged = same(now, state_.envBase);
-    EnvEdits along;  // other lanes' points that moved with these
-    for (const State::Along& a : state_.envAlong) {
-        const model::Envelope* other = view_.session().envelopes.find(a.env);
-        if (!other) continue;
-        unchanged = unchanged && same(other->points, a.base);
-        along.push_back({a.env, EnvEdit{a.draft, a.moved}});
+    // What is in hand replaces every point: if another client changed them
+    // since the press, applying it would undo that change, so it is dropped.
+    std::vector<EditStep> steps;
+    for (const State::LanePoints& lane : state_.lanes) {
+        const auto* ai = state_.autoItem ? s.autoItems.find(*state_.autoItem) : nullptr;
+        const auto* env = s.envelopes.find(lane.env);
+        if (!env) continue;
+        if ((ai ? ai->points : env->points) != lane.before) {
+            if (onError)
+                onError(Error("env.changed", "the automation changed while you were dragging", {},
+                              "drag the point again"));
+            return;
+        }
+        std::vector<model::EnvPoint> points = lane.drag.now.points;
+        if (ai)  // back from the played values to the item's own (amplitude scales them)
+            for (model::EnvPoint& pt : points)
+                pt.value = ai->baseline + (pt.value - ai->baseline) / ai->amplitude;
+        steps.push_back({ai ? "autoitem.set" : "env.points.set",
+                         json::Value::object(
+                             {{ai ? "item" : "env", ai ? state_.autoItem->str() : lane.env.str()},
+                              {"points", pointsJson(points)}})});
     }
-    if (!unchanged) {
-        if (onError)
-            onError(Error("env.changed", "the automation changed while you were dragging", {},
-                          "drag the point again"));
-        return;
-    }
-    if (ai)
-        args["item"] = state_.autoItem->str();
-    else
-        args["env"] = state_.env->str();
-    for (const model::EnvPoint& pt : state_.envDraft) {
-        auto p = json::Value::object({{"beat", pt.pos}});
-        // Back from the played value to the item's own (amplitude scales it).
-        p["value"] = ai && std::abs(ai->amplitude) > 1e-9
-                         ? ai->baseline + (pt.value - ai->baseline) / ai->amplitude
-                         : pt.value;
-        p["shape"] = shapeName(pt.shape);
-        if (pt.tension != 0) p["tension"] = pt.tension;
-        points.push_back(std::move(p));
-    }
-    args["points"] = std::move(points);
-    std::vector<EditStep> steps{{ai ? "autoitem.set" : "env.points.set", std::move(args)}};
-    for (EditStep& step : pointSteps(along)) steps.push_back(std::move(step));
+    if (steps.empty()) return;
     if (auto r = run(label, steps); !r && onError) onError(r.error());
 }
 

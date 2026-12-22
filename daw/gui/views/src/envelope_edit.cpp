@@ -33,6 +33,24 @@ std::vector<bool> selectionMask(Points points, Points selected) {
     return mask;
 }
 
+const char* shapeName(model::PointShape shape) {
+    switch (shape) {
+        case model::PointShape::Linear:
+            return "linear";
+        case model::PointShape::Square:
+            return "square";
+        case model::PointShape::Slow:
+            return "slow";
+        case model::PointShape::FastStart:
+            return "fast_start";
+        case model::PointShape::FastEnd:
+            return "fast_end";
+        case model::PointShape::Bezier:
+            return "bezier";
+    }
+    return "linear";
+}
+
 void sortByTime(std::vector<model::EnvPoint>& points) {
     std::stable_sort(
         points.begin(), points.end(),
@@ -48,6 +66,27 @@ bool samePoint(const model::EnvPoint& a, const model::EnvPoint& b) {
 bool containsPoint(Points points, const model::EnvPoint& point) {
     return std::ranges::any_of(atTime(points, point.pos),
                                [&](const auto& p) { return samePoint(p, point); });
+}
+
+void togglePoint(std::vector<model::EnvPoint>& selected, const model::EnvPoint& point) {
+    if (std::erase_if(selected, [&](const auto& p) { return samePoint(p, point); }) == 0)
+        insertPoint(selected, point);
+}
+
+std::size_t insertPoint(std::vector<model::EnvPoint>& points, const model::EnvPoint& point) {
+    const auto at = std::ranges::upper_bound(points, point.pos, {}, &model::EnvPoint::pos);
+    return static_cast<std::size_t>(points.insert(at, point) - points.begin());
+}
+
+json::Value pointsJson(Points points, const char* unit) {
+    json::Value out = json::Value::array();
+    for (const model::EnvPoint& pt : points) {
+        auto p = json::Value::object(
+            {{unit, pt.pos}, {"value", pt.value}, {"shape", shapeName(pt.shape)}});
+        if (pt.tension != 0) p["tension"] = pt.tension;
+        out.push_back(std::move(p));
+    }
+    return out;
 }
 
 std::vector<std::size_t> selectedIndices(const std::vector<model::EnvPoint>& points,
@@ -104,11 +143,12 @@ EnvEdit deletePoints(const std::vector<model::EnvPoint>& points,
 
 EnvEdit movePoints(const std::vector<model::EnvPoint>& points,
                    const std::vector<model::EnvPoint>& selected, double beats, double norm,
-                   const EnvScale& scale) {
+                   const EnvScale& scale, double from, double to) {
     EnvEdit out;
     const auto picked = selectedIndices(points, selected);
-    // None of them before the start: the whole group stops there.
-    for (std::size_t i : picked) beats = std::max(beats, -points[i].pos);
+    // The whole group stops where its first or last point does.
+    for (std::size_t i : picked) beats = std::min(beats, to - points[i].pos);
+    for (std::size_t i : picked) beats = std::max(beats, from - points[i].pos);
     out.points = points;
     for (std::size_t i : picked) {
         model::EnvPoint& p = out.points[i];
@@ -152,6 +192,75 @@ EnvEdit pastePoints(const std::vector<model::EnvPoint>& points, const EnvClip& c
     }
     sortByTime(out.points);
     return out;
+}
+
+EnvPointDrag EnvPointDrag::grab(std::vector<model::EnvPoint> points,
+                                std::vector<model::EnvPoint> held, std::size_t index) {
+    EnvPointDrag drag;
+    const auto picked = selectedIndices(points, held);
+    drag.now = movePoints(points, held, 0, 0, {});
+    drag.base = std::move(points);
+    drag.held = std::move(held);
+    drag.index = index;
+    drag.rank = static_cast<std::size_t>(std::ranges::lower_bound(picked, index) - picked.begin());
+    return drag;
+}
+
+EnvPointDrag EnvPointDrag::add(std::vector<model::EnvPoint> points, const model::EnvPoint& point) {
+    const std::size_t index = insertPoint(points, point);
+    EnvPointDrag drag = grab(std::move(points), {point}, index);
+    drag.added = true;
+    return drag;
+}
+
+void EnvPointDrag::move(double beats, double norm, const EnvScale& scale, double end, bool alone) {
+    double from = 0, to = end;
+    if (alone) {
+        if (index > 0) from = base[index - 1].pos;
+        if (index + 1 < base.size()) to = std::min(to, base[index + 1].pos);
+    }
+    now = movePoints(base, held, beats, norm, scale, from, to);
+}
+
+std::vector<ui::MenuItem> envPointMenu(EnvPointMenu m) {
+    return {{.label = "Insert point", .run = std::move(m.insert)},
+            ui::MenuItem::divider(),
+            {.label = "Select all points", .run = std::move(m.selectAll), .enabled = m.anyPoints},
+            {.label = "Copy points",
+             .shortcut = std::move(m.copyKeys),
+             .run = std::move(m.copy),
+             .enabled = m.anySelected},
+            {.label = "Cut points",
+             .shortcut = std::move(m.cutKeys),
+             .run = std::move(m.cut),
+             .enabled = m.anySelected},
+            {.label = "Paste points",
+             .shortcut = std::move(m.pasteKeys),
+             .run = std::move(m.paste),
+             .enabled = m.canPaste},
+            {.label = "Delete points",
+             .shortcut = std::move(m.removeKeys),
+             .run = std::move(m.remove),
+             .enabled = m.anySelected},
+            {.label = "Point shape\u2026", .run = std::move(m.shape), .enabled = m.anySelected}};
+}
+
+std::vector<ui::MenuItem> pointShapeMenu(Points selected,
+                                         std::function<void(model::PointShape)> pick) {
+    using enum model::PointShape;
+    std::vector<ui::MenuItem> items;
+    for (auto [label, shape] : {std::pair{"Linear", Linear},
+                                {"Square", Square},
+                                {"Slow start/end", Slow},
+                                {"Fast start", FastStart},
+                                {"Fast end", FastEnd},
+                                {"Bezier", Bezier}})
+        items.push_back(
+            {.label = label,
+             .run = [pick, shape] { pick(shape); },
+             .checked = !selected.empty() &&
+                        std::ranges::all_of(selected, [&](auto& p) { return p.shape == shape; })});
+    return items;
 }
 
 }  // namespace supple::views

@@ -185,17 +185,16 @@ struct RollState {
     // one lane's at a time, its points named by position and value, so
     // points an edit removed simply leave it.
     model::Id envSelLane;
-    std::vector<std::pair<double, double>> envSel;
+    std::vector<model::EnvPoint> envSel;
     // The lane pressed last (none after a press on the roll): the editor's
     // copy and paste keys take its points.
     std::optional<model::Id> envLastLane;
     // Where the roll's last paint drew the end mark ("end"), if in view.
     std::optional<float> endMarkX;
     bool envSelected(model::Id env, const model::EnvPoint& p) const {
-        if (env != envSelLane) return false;
-        for (const auto& [pos, value] : envSel)
-            if (std::abs(pos - p.pos) < 1e-9 && std::abs(value - p.value) < 1e-9) return true;
-        return false;
+        return env == envSelLane && std::ranges::any_of(envSel, [&](const auto& selected) {
+                   return views::samePoint(selected, p);
+               });
     }
     // An audio clip (gui.md §4.7, mock 93): the roll draws its active take's
     // waveform and the axis is in seconds of played time from the clip's
@@ -521,6 +520,8 @@ class MidiEditor {
     // the pasted span, or at the place they were copied from. False when
     // there is nothing to paste or no such lane.
     void copyEnvSelection();
+    const RollEnvLane* envLane(model::Id env) const;  // its lane, when shown with an envelope
+    std::vector<model::EnvPoint> selectedEnvPoints() const;
     bool pasteEnvPoints(model::Id env, std::optional<double> pos = {});
     bool canPasteEnv() const { return !envClip_.empty(); }
     void repaint();       // every pane of the notes: roll, keys, bar strip and lanes

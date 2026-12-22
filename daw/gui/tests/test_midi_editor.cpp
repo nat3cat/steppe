@@ -4437,6 +4437,28 @@ TEST_CASE("MIDI editor: a clip-time lane selects points, moves them together, sh
     CHECK(points()[3].pos == doctest::Approx(1.5));
     CHECK(f.steps() == s0 + 1);
     CHECK(s.envSel.size() == 2);  // the selection follows its points
+    // A press beside a point's centre moves nothing by itself: neither a
+    // click with a pixel of travel nor a sideways drag changes the value.
+    const auto before = points();
+    const ui::Point beside{at(1.25, -6).x + 2, at(1.25, -6).y - 4};
+    f.pointer(ui::PointerEvent::Type::Down, beside, 1, 0);
+    f.pointer(ui::PointerEvent::Type::Move, {beside.x + 1, beside.y}, 1, 0);
+    f.pointer(ui::PointerEvent::Type::Up, {beside.x + 1, beside.y}, 1, 0);
+    f.frame();
+    CHECK(points() == before);
+    CHECK(f.steps() == s0 + 1);
+    // One point alone stops at the point beside it.
+    f.pointer(ui::PointerEvent::Type::Down, beside, 1, ui::kShift);
+    f.pointer(ui::PointerEvent::Type::Move, {at(1.7, -6).x, beside.y}, 1, ui::kShift);
+    f.pointer(ui::PointerEvent::Type::Up, {at(1.7, -6).x, beside.y}, 1, ui::kShift);
+    f.frame();
+    REQUIRE(points().size() == 4);
+    CHECK(points()[2].pos == doctest::Approx(1.5));
+    CHECK(points()[2].value == doctest::Approx(-6));
+    f.exec("history.undo", "{}");
+    f.frame();
+    click(at(0.75, -6));
+    click(at(1.25, -6), ui::kCtrl);
     // The lane's menu: Point shape… > Square shapes the two selected only.
     auto menu = [&](ui::Point p) {
         ui::PointerEvent right{ui::PointerEvent::Type::Down, p, 3};

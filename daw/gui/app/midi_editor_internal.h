@@ -429,17 +429,28 @@ class EnvLane : public ui::Node {
     ui::Node*& roll_;
     std::string key_;
     model::Id env_;  // none for a modulation-only lane
-    // The marquee: from where it was pressed to the pointer, inside the lane.
-    ui::Rect markRect() const;
-    bool marking_ = false, marked_ = false, markAdd_ = false;
-    int markButton_ = 0;
-    ui::Point markFrom_{}, markTo_{};
-    bool dragging_ = false, moved_ = false;
-    std::size_t index_ = 0;         // the point in hand, in original_
-    std::set<std::size_t> moving_;  // the selected points it moves, in original_
-    ui::Point grab_{};
+    Geometry geometry() const;
+    ui::Point place(const RollEnvLane& lane, const model::EnvPoint& point) const;
+    double valueAt(const RollEnvLane& lane, float y) const;
+    double beatAt(float x) const;  // on the grid, inside the clip
+    void press(const RollEnvLane& lane, const ui::PointerEvent& e);
+    void drag(const RollEnvLane& lane, const ui::PointerEvent& e);
+    void release(const RollEnvLane& lane, const ui::PointerEvent& e);
+    // A marquee: from where it was pressed to the pointer, inside the lane.
+    struct Marquee {
+        ui::Point from, to;
+        int button = 0;
+        bool adds = false;  // to the selection, rather than replacing it
+    };
+    ui::Rect markRect(const Marquee& mark) const;
+    std::optional<Marquee> marquee_;
+    std::optional<views::EnvPointDrag> points_;  // in hand
+    // Where the press was, in the clip rather than on the screen: the roll
+    // can scroll and zoom under a drag.
+    double pressBeat_ = 0;
+    float pressY_ = 0;
+    bool moved_ = false;  // past the slop of a click
     std::uint64_t version_ = 0;
-    std::vector<model::EnvPoint> original_, draft_;  // at the press, and as dragged
 };
 
 // ----------------------------------------------------------------- playhead (overlay)

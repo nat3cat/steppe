@@ -280,30 +280,25 @@ class ItemGestures {
         ui::Rect marquee{};
         std::vector<model::Id> marqueeBase;  // what a marquee adds to
         std::map<model::Id, std::vector<model::EnvPoint>> pointBase;
-        // An automation lane's point being added or dragged (P5.14): a click
-        // on the lane adds one, a drag moves it, Alt+click deletes one.
+        // The automation lane in hand (points, an automation item, a marquee
+        // that began on it).
         std::optional<model::Id> env;
-        std::vector<model::EnvPoint> envDraft;
-        std::vector<model::EnvPoint> envBase;  // the model's points at the press
-        std::size_t envIndex = 0;
-        double envOrigPos = 0;
-        bool envCreated = false;
-        // An automation item (gap log #28): its points being edited (envDraft
-        // holds them as played, in the loop pass `envOffset` beats in), or the
-        // item moved by its header / resized by its right edge (deltaBeats).
+        // Points being added or dragged: the pressed lane's, then the other
+        // lanes' selected points, which move along.
+        struct LanePoints {
+            model::Id env;
+            std::vector<model::EnvPoint> before;  // the model's points at the press
+            EnvPointDrag drag;
+        };
+        std::vector<LanePoints> lanes;
+        bool onePoint() const { return lanes.size() == 1 && lanes.front().drag.held.size() == 1; }
+        // An automation item: its points in hand (as played, in the loop pass
+        // `envOffset` beats in), or the item moved by its header or resized
+        // by its right edge (deltaBeats).
         std::optional<model::Id> autoItem;
         // Retain the immutable press-time item without copying its point buffer.
         std::shared_ptr<const model::AutomationItem> autoBase;
         double envOffset = 0;
-        // Several selected points dragged together: the selection as drafted.
-        std::vector<model::EnvPoint> envMoved;
-        std::vector<model::EnvPoint> envPicked;  // the pressed lane's selection at the press
-        // Other envelopes' selected points moving along.
-        struct Along {
-            model::Id env;
-            std::vector<model::EnvPoint> base, picked, draft, moved;
-        };
-        std::vector<Along> envAlong;
     };
     const State& state() const { return state_; }
 
@@ -379,7 +374,7 @@ class ItemGestures {
     bool envPress(model::Id env, const ui::PointerEvent& e,
                   std::optional<AutoHit> autoItem = std::nullopt);
     void envDrag(const ui::PointerEvent& e);
-    void commitEnv(const std::string& label);
+    void commitPoints(const std::string& label);
     bool checkAutoItem() const;
     double snap(double beat, bool free) const;
     void commit(const ui::PointerEvent& e);

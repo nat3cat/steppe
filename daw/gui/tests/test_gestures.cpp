@@ -3549,7 +3549,7 @@ TEST_CASE("an envelope drag over points another client changed is not applied") 
     const auto area = views::Lanes::envArea(f.view->rowRect(*lane));
     const ui::Point p{f.view->xAt(f.app->head().timeMap->secondsAt(8)), area.y + area.h * .25f};
     f.pointer(ui::PointerEvent::Type::Down, p);
-    REQUIRE(f.view->gestures().state().envCreated);
+    REQUIRE(f.view->gestures().state().lanes.front().drag.added);
     REQUIRE(f.dispatcher->execute(
         {"env.points.set",
          json::parse(
@@ -3563,6 +3563,36 @@ TEST_CASE("an envelope drag over points another client changed is not applied") 
     REQUIRE(points.size() == 3);
     CHECK(points[1].pos == doctest::Approx(4));  // the other client's point stays
     CHECK(points[1].value == doctest::Approx(-30));
+}
+
+TEST_CASE("a point pressed off its centre moves by the drag alone, up to the point beside it") {
+    Fixture f;
+    REQUIRE(f.ok);
+    const auto track = f.view->trackLayout().rows()[0].track;
+    auto r = requireValue(f.dispatcher->execute(
+        {"env.add",
+         json::parse(
+             R"({"track":")" + track.str() +
+             R"(","param":"volume","points":[{"beat":0,"value":0},{"beat":4,"value":-12},)" +
+             R"({"beat":8,"value":-12}]})")
+             .value(),
+         kUi}));
+    const auto env = *model::Id::parse(r["env"].asString());
+    f.sync();
+    const auto lane = f.view->trackLayout().indexOfEnv(env);
+    REQUIRE(lane);
+    const auto area = views::Lanes::envArea(f.view->rowRect(*lane));
+    const auto scale = f.view->trackLayout().scaleOf(*f.app->head().envelopes.find(env)).value();
+    auto points = [&] { return f.app->head().envelopes.find(env)->points; };
+    auto xOf = [&](double beat) { return f.view->xAt(f.app->head().timeMap->secondsAt(beat)); };
+    const ui::Point centre{xOf(4), area.bottom() - static_cast<float>(scale.toNorm(-12)) * area.h};
+    const ui::Point press{centre.x - 2, centre.y - 5};
+    // Far past its neighbour: it stops there. Its value stays.
+    f.drag(press, {xOf(12) - 2, press.y}, ui::kShift);
+    REQUIRE(points().size() == 3);
+    CHECK(points()[1].pos == doctest::Approx(8));
+    CHECK(points()[1].value == doctest::Approx(-12));
+    CHECK(points()[2].pos == doctest::Approx(8));
 }
 
 TEST_CASE("automation points: select, move together, marquee, menu, clipboard, shapes") {

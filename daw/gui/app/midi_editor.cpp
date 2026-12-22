@@ -53,24 +53,6 @@ constexpr float kGripHeight = 6;  // the top border that resizes the panel
 constexpr std::pair<int, const char*> kCcs[] = {
     {1, "mod"}, {7, "volume"}, {10, "pan"}, {11, "expression"}, {64, "sustain"}};
 
-const char* shapeName(model::PointShape shape) {
-    switch (shape) {
-        case model::PointShape::Linear:
-            return "linear";
-        case model::PointShape::Square:
-            return "square";
-        case model::PointShape::Slow:
-            return "slow";
-        case model::PointShape::FastStart:
-            return "fast_start";
-        case model::PointShape::FastEnd:
-            return "fast_end";
-        case model::PointShape::Bezier:
-            return "bezier";
-    }
-    return "linear";
-}
-
 }  // namespace
 
 // The widgets' shared helpers, declared in midi_editor_internal.h.
@@ -897,17 +879,9 @@ Status MidiEditor::command(std::string_view name, json::Value args,
 
 Status MidiEditor::setEnvPoints(model::Id env, const std::vector<model::EnvPoint>& points,
                                 std::optional<std::uint64_t> expectedVersion) {
-    json::Value args = json::Value::object(), list = json::Value::array();
-    args["env"] = env.str();
-    for (const model::EnvPoint& pt : points) {
-        json::Value p = json::Value::object();
-        p[state_.audio ? "seconds" : "beat"] = pt.pos;  // the clip's unit
-        p["value"] = pt.value;
-        p["shape"] = shapeName(pt.shape);
-        if (pt.tension != 0) p["tension"] = pt.tension;
-        list.push_back(std::move(p));
-    }
-    args["points"] = std::move(list);
+    auto args = json::Value::object(
+        {{"env", env.str()},
+         {"points", views::pointsJson(points, state_.audio ? "seconds" : "beat")}});
     return command("env.points.set", std::move(args), expectedVersion);
 }
 
@@ -2030,92 +2004,46 @@ void MidiEditor::openEnvLaneMenu(model::Id env, ui::Point at, double pos, double
     for (const RollEnvLane& l : state_.envLanes)
         if (!l.modOnly && l.env == env) lane = &l;
     if (!lane) return;
-    const bool picked = state_.envSelLane == env && !state_.envSel.empty();
     const std::vector<model::EnvPoint> points = lane->envelope.points;
-    const model::EnvTarget target = lane->envelope.target;
-    std::vector<ui::MenuItem> items;
-    auto add = [&](std::string label, std::function<void()> run, bool enabled = true,
-                   std::string shortcut = {}) {
-        ui::MenuItem m;
-        m.label = std::move(label);
-        m.run = std::move(run);
-        m.enabled = enabled;
-        m.shortcut = std::move(shortcut);
-        items.push_back(std::move(m));
-    };
-    auto rule = [&] { items.push_back(ui::MenuItem::divider()); };
-    add("Insert point", [this, env, points, pos, value] {
-        model::EnvPoint pt;
-        pt.pos = pos;
-        pt.value = value;
-        std::vector<model::EnvPoint> next = points;
-        next.insert(
-            std::upper_bound(next.begin(), next.end(), pos,
-                             [](double beat, const model::EnvPoint& p) { return beat < p.pos; }),
-            pt);
+    views::EnvPointMenu menu;
+    menu.anyPoints = !points.empty();
+    menu.anySelected = state_.envSelLane == env && !state_.envSel.empty();
+    menu.canPaste = canPasteEnv();
+    menu.insert = [this, env, points, pos, value] {
+        const auto drag = views::EnvPointDrag::add(points, {.pos = pos, .value = value});
         state_.envSelLane = env;
-        state_.envSel = {{pos, value}};
-        (void)setEnvPoints(env, next);
-    });
-    rule();
-    add(
-        "Select all points",
-        [this, env, points] {
-            state_.envSelLane = env;
-            state_.envSel.clear();
-            for (const model::EnvPoint& p : points) state_.envSel.push_back({p.pos, p.value});
-            refreshEnvLanes();
-        },
-        !points.empty());
-    add(
-        "Copy points", [this] { copyEnvSelection(); }, picked,
-        actions_.keysFor("ui.midi.notes.copy"));
-    add(
-        "Cut points",
-        [this] {
-            copyEnvSelection();
-            deleteEnvSelection();
-        },
-        picked, actions_.keysFor("ui.midi.notes.cut"));
-    add(
-        "Paste points", [this, env, pos] { (void)pasteEnvPoints(env, pos); }, canPasteEnv(),
-        actions_.keysFor("ui.midi.notes.paste"));
-    add(
-        "Delete points", [this] { deleteEnvSelection(); }, picked,
-        actions_.keysFor("ui.midi.notes.delete"));
-    add(
-        "Point shape\u2026",
-        [this, at] {
-            std::vector<ui::MenuItem> shapes;
-            const RollEnvLane* l = nullptr;
-            for (const RollEnvLane& x : state_.envLanes)
-                if (!x.modOnly && x.env == state_.envSelLane) l = &x;
-            for (auto [label, shape] : {std::pair{"Linear", model::PointShape::Linear},
-                                        {"Square", model::PointShape::Square},
-                                        {"Slow start/end", model::PointShape::Slow},
-                                        {"Fast start", model::PointShape::FastStart},
-                                        {"Fast end", model::PointShape::FastEnd},
-                                        {"Bezier", model::PointShape::Bezier}}) {
-                ui::MenuItem m;
-                m.label = label;
-                bool all = l != nullptr, any = false;
-                if (l)
-                    for (const model::EnvPoint& p : l->envelope.points)
-                        if (state_.envSelected(l->env, p)) {
-                            any = true;
-                            all = all && p.shape == shape;
-                        }
-                m.checked = any && all;
-                const model::PointShape s = shape;
-                m.run = [this, s] { shapeEnvSelection(s); };
-                shapes.push_back(std::move(m));
-            }
-            // Opened from the lane's menu as it closes.
-            root_.openMenu("midi.env.shape.menu", std::move(shapes), {at.x, at.y, 1, 1});
-        },
-        picked);
-    rule();
-    add("Hide", [this, target] { (void)showEnvelope(target, false); });
+        state_.envSel = drag.held;
+        (void)setEnvPoints(env, drag.base);
+    };
+    menu.selectAll = [this, env, points] {
+        state_.envSelLane = env;
+        state_.envSel = points;
+        repaintLanes();
+    };
+    menu.copy = [this] { copyEnvSelection(); };
+    menu.cut = [this] {
+        copyEnvSelection();
+        deleteEnvSelection();
+    };
+    menu.paste = [this, env, pos] { (void)pasteEnvPoints(env, pos); };
+    menu.remove = [this] { deleteEnvSelection(); };
+    menu.shape = [this, at] {
+        // Opened from the lane's menu as it closes.
+        root_.openMenu(
+            "midi.env.shape.menu",
+            views::pointShapeMenu(selectedEnvPoints(),
+                                  [this](model::PointShape shape) { shapeEnvSelection(shape); }),
+            {at.x, at.y, 1, 1});
+    };
+    menu.copyKeys = actions_.keysFor("ui.midi.notes.copy");
+    menu.cutKeys = actions_.keysFor("ui.midi.notes.cut");
+    menu.pasteKeys = actions_.keysFor("ui.midi.notes.paste");
+    menu.removeKeys = actions_.keysFor("ui.midi.notes.delete");
+    std::vector<ui::MenuItem> items = views::envPointMenu(std::move(menu));
+    items.push_back(ui::MenuItem::divider());
+    items.push_back({.label = "Hide", .run = [this, target = lane->envelope.target] {
+                         (void)showEnvelope(target, false);
+                     }});
     root_.openMenu("midi.env.menu", std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
@@ -2131,61 +2059,53 @@ void MidiEditor::repaintLanes() {
         for (const auto& lane : envColumn_->children()) lane->invalidate();
 }
 
+const RollEnvLane* MidiEditor::envLane(model::Id env) const {
+    for (const RollEnvLane& l : state_.envLanes)
+        if (!l.modOnly && l.env == env) return &l;
+    return nullptr;
+}
+
+std::vector<model::EnvPoint> MidiEditor::selectedEnvPoints() const {
+    std::vector<model::EnvPoint> out;
+    if (const RollEnvLane* l = envLane(state_.envSelLane))
+        for (std::size_t i : views::selectedIndices(l->envelope.points, state_.envSel))
+            out.push_back(l->envelope.points[i]);
+    return out;
+}
+
 void MidiEditor::copyEnvSelection() {
-    for (const RollEnvLane& l : state_.envLanes) {
-        if (l.modOnly || l.env != state_.envSelLane) continue;
-        std::vector<model::EnvPoint> picked;
-        for (const model::EnvPoint& p : l.envelope.points)
-            if (state_.envSelected(l.env, p)) picked.push_back(p);
-        if (picked.empty()) return;
-        envClip_ = views::copyPoints(l.envelope.points, picked, l.scale,
-                                     views::envUnit(l.envelope, l.scale));
-        envClipAt_ = picked.front().pos;
-        return;
-    }
+    const auto picked = selectedEnvPoints();
+    if (picked.empty()) return;
+    const RollEnvLane& l = *envLane(state_.envSelLane);
+    envClip_ =
+        views::copyPoints(l.envelope.points, picked, l.scale, views::envUnit(l.envelope, l.scale));
+    envClipAt_ = picked.front().pos;
 }
 
 bool MidiEditor::pasteEnvPoints(model::Id env, std::optional<double> pos) {
-    if (envClip_.empty()) return false;
-    for (const RollEnvLane& l : state_.envLanes) {
-        if (l.modOnly || l.env != env) continue;
-        const views::EnvEdit edit =
-            views::pastePoints(l.envelope.points, envClip_, pos.value_or(envClipAt_), l.scale,
-                               views::envUnit(l.envelope, l.scale));
-        state_.envSelLane = env;
-        state_.envSel.clear();
-        for (const model::EnvPoint& p : edit.selected) state_.envSel.push_back({p.pos, p.value});
-        (void)setEnvPoints(env, edit.points);
-        return true;
-    }
-    return false;
+    const RollEnvLane* l = envLane(env);
+    if (envClip_.empty() || !l) return false;
+    views::EnvEdit edit = views::pastePoints(l->envelope.points, envClip_, pos.value_or(envClipAt_),
+                                             l->scale, views::envUnit(l->envelope, l->scale));
+    state_.envSelLane = env;
+    state_.envSel = std::move(edit.selected);
+    (void)setEnvPoints(env, edit.points);
+    return true;
 }
 
 void MidiEditor::deleteEnvSelection() {
-    for (const RollEnvLane& l : state_.envLanes) {
-        if (l.modOnly || l.env != state_.envSelLane) continue;
-        std::vector<model::EnvPoint> next;
-        for (const model::EnvPoint& p : l.envelope.points)
-            if (!state_.envSelected(l.env, p)) next.push_back(p);
-        state_.envSel.clear();
-        if (next.size() != l.envelope.points.size()) (void)setEnvPoints(l.env, next);
-        return;
-    }
+    const auto picked = selectedEnvPoints();
+    state_.envSel.clear();
+    if (picked.empty()) return;
+    const RollEnvLane& l = *envLane(state_.envSelLane);
+    (void)setEnvPoints(l.env, views::deletePoints(l.envelope.points, picked).points);
 }
 
 void MidiEditor::shapeEnvSelection(model::PointShape shape) {
-    for (const RollEnvLane& l : state_.envLanes) {
-        if (l.modOnly || l.env != state_.envSelLane) continue;
-        std::vector<model::EnvPoint> next = l.envelope.points;
-        bool changed = false;
-        for (model::EnvPoint& p : next)
-            if (state_.envSelected(l.env, p) && p.shape != shape) {
-                p.shape = shape;
-                changed = true;
-            }
-        if (changed) (void)setEnvPoints(l.env, next);
-        return;
-    }
+    const RollEnvLane* l = envLane(state_.envSelLane);
+    if (!l) return;
+    views::EnvEdit edit = views::shapePoints(l->envelope.points, state_.envSel, shape);
+    if (edit.points != l->envelope.points) (void)setEnvPoints(l->env, edit.points);
 }
 
 std::optional<double> MidiEditor::clipBeatAt(double rollBeat) {

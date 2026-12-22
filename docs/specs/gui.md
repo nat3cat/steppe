@@ -1559,7 +1559,9 @@ envelope has no header controls yet and takes no press. A click on a point selec
 removes one) and a click on empty space adds a point there, selected.
 Dragging a selected point moves every selected point, in every lane, by the
 same time and the same share of its lane's height (one `env.points.set` per
-envelope, one undo step); Shift frees it from the grid and Alt+click
+envelope, one undo step), by the pointer's travel wherever on the point the
+press was; under 4 units sideways the time stays. A point in hand alone
+stops at the points beside it. Shift frees it from the grid and Alt+click
 deletes a point. A click selects in one lane; the selection names points
 by position and value, so points an edit elsewhere removed simply leave it;
 a press elsewhere in the lanes clears it. While a lane was clicked last,
@@ -2425,8 +2427,8 @@ edited in its roll, not on the timeline. For a MIDI clip:
 - points are taken as on the timeline's lanes (§4.3): a click on a point
   selects it, Ctrl+click adds or takes one out, a click on empty space adds
   a point there, selected; dragging a selected point moves every selected
-  point in its lane by the same time (on the grid, inside the clip; Shift
-  frees it) and the same share of the lane's height; Alt+click deletes a
+  point in its lane as there (`views::EnvPointDrag`, both), inside the
+  clip; Alt+click deletes a
   point; Delete removes the selection. A right-drag draws a marquee in the
   lane that selects the points inside it (with Shift or Ctrl it adds to
   them), as does a Ctrl-drag from empty space (adding). A right-click
