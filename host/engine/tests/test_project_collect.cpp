@@ -195,6 +195,9 @@ TEST_CASE("project collect: a check lists every dependency and only an approved 
     REQUIRE(writeFileAtomic(elsewhere.path / "outside.wav", "outside bytes"));
     addMedia(s, "take.wav", requireValue(sha256File(media / "take.wav")));
     addMedia(s, (media / "take.wav").string(), {});
+    // From the root, without a drive on Windows, where such a path is not absolute.
+    const auto rooted = "/" + (media / "take.wav").relative_path().generic_string();
+    addMedia(s, rooted, {});
     addMedia(s, "edited.wav", requireValue(sha256File(media / "take.wav")));
     addMedia(s, "gone.wav", {});
     addMedia(s, (elsewhere.path / "outside.wav").string(), {});
@@ -232,6 +235,7 @@ TEST_CASE("project collect: a check lists every dependency and only an approved 
     // Media.
     CHECK(status(plan, "media", "path", "take.wav") == "present");
     CHECK(status(plan, "media", "path", (media / "take.wav").string()) == "external");
+    CHECK(status(plan, "media", "path", rooted) == "external");
     CHECK(status(plan, "media", "path", "edited.wav") == "changed");
     CHECK(status(plan, "media", "path", "gone.wav") == "missing");
     CHECK(status(plan, "media", "path", (elsewhere.path / "outside.wav").string()) == "external");

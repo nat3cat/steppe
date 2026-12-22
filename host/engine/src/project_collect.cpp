@@ -80,7 +80,7 @@ std::shared_ptr<ProjectPart> projectPart(EngineApp& host, const Snapshot& song) 
             const auto& source = *row.value;
             const fs::path named = source.path;
             const auto file =
-                (named.is_absolute() ? named : part->media / named).lexically_normal();
+                (named.has_root_path() ? named : part->media / named).lexically_normal();
             auto& use = part->mediaUses[{file, source.path}];
             use.path = source.path;
             if (!source.hash.empty()) use.hashes.insert(source.hash);
@@ -275,7 +275,8 @@ Status inspectProject(Transfer& work, ProjectPart& part, const Cancel& cancel) {
     }
 
     // Media the heads name. Only an ordinary file inside the project folder,
-    // with the bytes the project recorded, travels with it.
+    // with the bytes the project recorded, travels with it. A path from a root
+    // does not, also one without a drive ("/take.wav" on Windows is not absolute).
     Value media = Value::array();
     for (const auto& [key, use] : part.mediaUses) {
         const auto& file = key.first;
@@ -290,7 +291,7 @@ Status inspectProject(Transfer& work, ProjectPart& part, const Cancel& cancel) {
             state = "missing";
         else if (ec || !fs::is_regular_file(status))
             state = "not_file";
-        else if (fs::path(use.path).is_absolute() || !detail::resolvedInside(part.root, file))
+        else if (fs::path(use.path).has_root_path() || !detail::resolvedInside(part.root, file))
             state = "external";
         else if (auto identity = fileIdentity(file, true); !identity)
             state = "unreadable";
