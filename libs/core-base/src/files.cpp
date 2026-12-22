@@ -81,7 +81,10 @@ Result<std::vector<std::uint8_t>> readWhole(const fs::path& path, std::size_t ma
         ~Close() { ::close(fd); }
     } closer{file};
     struct stat info{};
-    if (regularOnly && (::fstat(file, &info) != 0 || !S_ISREG(info.st_mode))) return notRegular();
+    if (::fstat(file, &info) != 0) return readError("cannot read ");
+    if (regularOnly && !S_ISREG(info.st_mode)) return notRegular();
+    // An empty folder is 0 bytes long on btrfs, so no read below would refuse it.
+    if (S_ISDIR(info.st_mode)) return readError("cannot read ");
     const off_t size = ::lseek(file, 0, SEEK_END);
     if (size < 0 || ::lseek(file, 0, SEEK_SET) != 0) return readError("cannot read ");
     if (static_cast<std::uint64_t>(size) > maxBytes) return tooLarge();

@@ -179,6 +179,9 @@ TEST_CASE("files: atomic write, read back, errors") {
     REQUIRE(writeFileAtomic(p, std::string_view("12345")));
     CHECK(readFile(p, 4).error().code == "file.too_large");
     CHECK(readFile(dir / "missing").error().code == "file.open");
+    // An empty folder is not an empty file, whatever size its file system gives it.
+    REQUIRE(fs::create_directory(dir / "folder"));
+    CHECK_FALSE(readFile(dir / "folder"));
     // Concurrent writers of one target: every write succeeds, the result is
     // one writer's complete content, and no temporary files are left.
     {
