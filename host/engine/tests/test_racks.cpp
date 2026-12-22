@@ -2562,7 +2562,7 @@ TEST_CASE("MIDI sends: a source mute or a route mute while playing needs no plan
 
 TEST_CASE("racks: a rack FX's wet or bypass edit while playing sounds like a compiled reload" *
           doctest::description("rt")) {
-    // Round 42: a rack's plug-in stages have mix slots too (ADR-0093). The
+    // A rack's plug-in stages have mix slots too (ADR-0093). The
     // Transport's ramp through a VCA and a -12 dB gain into the Out.
     model::Project project;
     project.setConsole9(false);
@@ -4194,7 +4194,7 @@ TEST_CASE("racks: transport() keeps its arithmetic at a nonzero start; gridTrans
     }
 }
 
-// Route E's compile profile, step 3: a compile reuses the buffers of plans
+// A compile reuses the buffers of plans
 // no executor can reach any more. A reused buffer still holds what its last
 // plan left there; the pool fills it with loud garbage when it takes it
 // (EngineOptions::poisonRecycledBuffers), so a reuse that fails to clear it
@@ -4353,7 +4353,7 @@ model::Session pooledSession(bool bridged) {
 }
 }  // namespace
 
-TEST_CASE("reused buffers: plan swaps carry a rack plug-in stage into them (compile step 3)" *
+TEST_CASE("reused buffers: plan swaps carry a rack plug-in stage into them" *
           doctest::description("rt")) {
     // Compiled swaps while playing, a few callbacks apart: from the second
     // on, the new plan's buffers are the retired ones, poisoned. The carry
@@ -4372,8 +4372,7 @@ TEST_CASE("reused buffers: plan swaps carry a rack plug-in stage into them (comp
     }
 }
 
-TEST_CASE("reused buffers: a seek hears nothing they held (compile step 3)" *
-          doctest::description("rt")) {
+TEST_CASE("reused buffers: a seek hears nothing they held" * doctest::description("rt")) {
     // Swaps fill the pool; then a seek, alone and with a swap at it, starts
     // every stage afresh: the dry delays, held voices and sums must hold
     // nothing from before it, though their buffers held garbage.
@@ -4396,8 +4395,7 @@ TEST_CASE("reused buffers: a seek hears nothing they held (compile step 3)" *
                170);
 }
 
-TEST_CASE("reused buffers: plans with fewer and then more channels (compile step 3)" *
-          doctest::description("rt")) {
+TEST_CASE("reused buffers: plans with fewer and then more channels" * doctest::description("rt")) {
     // A four-channel strip (two auxiliary channels, each with its buffer and
     // a delay per channel at the latent stage) drops to two channels, then a
     // whole strip goes, then both come back: the pool holds buffers of sizes
@@ -4452,7 +4450,7 @@ TEST_CASE("reused buffers: plans with fewer and then more channels (compile step
                180);
 }
 
-TEST_CASE("reused buffers: a steady compile allocates none (compile step 3)") {
+TEST_CASE("reused buffers: a steady compile allocates none") {
     // Cost by count: once a plan has retired, compiling the same session
     // again takes every buffer from the pool.
     auto [pool, media, backend, engine] =

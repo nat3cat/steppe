@@ -225,9 +225,7 @@ std::int64_t Engine::Impl::callbackPosition(std::uint64_t epoch) const {
     // playing), the seek's sample when a seek opened an epoch it has not
     // taken, else where it is (a pause or a loop change resumes there). A
     // launch or capture placed while stopped, right after a seek, then
-    // begins where the transport goes, not where it was (fault E, found by
-    // the launch sequence test; 31-37 of 40 in-callback on a threaded
-    // device, PROBE211 J).
+    // begins where the transport goes, not where it was.
     const auto taken = shared_.played.rtPosEpoch_.load(std::memory_order_acquire);
     if (taken < epoch && shared_.xport.seekEpoch_.load(std::memory_order_acquire) > taken)
         return shared_.xport.seekSample_.load();

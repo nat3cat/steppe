@@ -88,7 +88,7 @@ TEST_CASE("the process stays out of transparent huge pages while the engine runs
         CHECK_FALSE(controls.thpOptOut().advisedOnly);
     }
     SUBCASE("an inherited setting stays as it was, stricter or the same, and is not undone") {
-        // Round 21: whatever launched the process, or a plug-in, may have kept
+        // Whatever launched the process, or a plug-in, may have kept
         // it out entirely (1) or as advised-only (3). 0->3->0 is the engine's
         // own; 1 and 3 must end as they began.
         for (const int inherited : {1, 3}) {
@@ -140,8 +140,8 @@ TEST_CASE("the process stays out of transparent huge pages while the engine runs
         CHECK_FALSE(controls.thpOptOut().active);
     }
     SUBCASE("a refused mode query at stop is reported, and a later stop releases") {
-        // Round 23: a failed PR_GET_THP_DISABLE at stop cleared ownership, so
-        // the process stayed opted out with nothing left to undo it.
+        // A failed PR_GET_THP_DISABLE at stop keeps the ownership, so that a
+        // later stop can still undo the opt-out.
         MemoryOps fake;
         detail::RuntimeProtection controls(fake.ops);
         controls.start();

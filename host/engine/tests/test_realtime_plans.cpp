@@ -266,8 +266,7 @@ TEST_CASE("anticipative: an edit takes effect after the audio already rendered, 
 
 TEST_CASE("plan swaps reuse retired plans' frontier rings: none is allocated per edit" *
           doctest::description("rt")) {
-    // Route E stage 1: every compile allocated and zeroed a ring per
-    // frontier edge (512 KB each), and freed the retired plan's. The
+    // A ring per frontier edge is 512 KB to allocate and zero. The
     // callback adopts a plan where the renderer handed it over, a render-ahead
     // time (200 ms, 38 cycles) after it was published. Edits further apart
     // than that retire each plan before the next. Faster ones keep several

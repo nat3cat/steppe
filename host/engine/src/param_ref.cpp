@@ -133,7 +133,7 @@ Result<PluginModTarget> resolvePluginMod(std::span<const host::ParamInfo> list,
         return recodeParamError(std::move(ref).error(), "rack.port");
     const host::ParamInfo* found = ref ? ref->info : nullptr;
     // What a route takes, as fx.describe marks it: directly (PARAM_MOD), or
-    // through an active envelope when `allowEnvelope` (ADR-0096 step M4):
+    // through an active envelope when `allowEnvelope` (ADR-0096):
     // automatable and continuous; a VST3's never directly.
     const auto writable = [](const host::ParamInfo& info) {
         return (info.flags & (CLAP_PARAM_IS_READONLY | CLAP_PARAM_IS_BYPASS)) == 0;

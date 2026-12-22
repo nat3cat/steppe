@@ -134,8 +134,8 @@ class InstancePool {
     // instance (restarting, active, failed, latency) and the restarts asked
     // of the pool: two compiles of one session differ only if it moved.
     std::uint64_t availabilityChanges() const { return availabilityChanges_; }
-    // Pool entries visited to find which instances are restarting (a
-    // compile's cost by count, route E).
+    // Pool entries visited to find which instances are restarting: a
+    // compile's cost by count.
     std::uint64_t restartLookups() const { return restartLookups_; }
     std::vector<std::pair<model::Id, Error>> failedErrors() const;
     // The id of the local crash report the death of this instance's bridge may have caused

@@ -36,7 +36,7 @@ void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT;
 // renderer hands a node moving into the live region over with its state
 // (toClass Live, fromClass Rendered), where the callback continues it.
 void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
-// The carries' lookups (route E stage 6). The compile indexes a plan last
+// The carries' lookups. The compile indexes a plan last
 // (indexForCarry, main thread); on the audio thread the lookups only read
 // it: binary searches, no allocation, whichever earlier plan is `from`.
 void indexForCarry(Plan& p);

@@ -435,9 +435,8 @@ struct Engine::Impl {
     void giveMeterSlots(detail::Plan& plan);
     // The oldest plan generation an executor may still be using.
     std::uint64_t oldestInUse() const;
-    // Route E stage 1: the rings of plans older than `oldest` (one reading
-    // of oldestInUse()) go to the pool, from which load() takes a ring of
-    // the shape it needs.
+    // The rings of plans older than `oldest` (one reading of oldestInUse())
+    // go to the pool, from which load() takes a ring of the shape it needs.
     void recycleRings(std::uint64_t oldest);
     std::unique_ptr<detail::ChunkRing> takeRing(std::size_t capacity, std::uint32_t frames);
     void publishPluginOutputs(detail::Plan& plan, Side side,

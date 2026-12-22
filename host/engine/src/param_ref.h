@@ -63,7 +63,7 @@ Error recodeParamError(Error e, std::string code);
 struct PluginModTarget {
     std::uint32_t param = 0;
     double scale = 0;
-    // Reached through its envelope (ADR-0096 step M4): automatable, not
+    // Reached through its envelope (ADR-0096): automatable, not
     // modulatable (or a VST3's), so its lane sends the summed value. A
     // VST3's lane runs in the normalized domain: scale is then 1.
     bool envelope = false;

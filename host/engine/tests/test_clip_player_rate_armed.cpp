@@ -3,7 +3,7 @@
 // A capture armed while launched clips play, under a master playrate and at
 // rate 1 (ADR-0097): from its first sample, and with a held note struck again
 // at its start. Split from test_clip_player_rate.cpp so no ctest entry runs
-// much past a minute (CI 45118821222 timed the file out at 600 s on Linux).
+// much past a minute.
 #include "clip_player_support.h"
 
 using namespace supple;

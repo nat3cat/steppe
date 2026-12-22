@@ -554,12 +554,11 @@ std::string itemChain(Project& p, int bar) {
 
 TEST_CASE(
     "an item's modulated take chain from a locate off the grid plays as offline, after a seek "
-    "while playing or a pause, seek and play, in both executors (take-fx merge)" *
+    "while playing or a pause, seek and play, in both executors" *
     doctest::description("rt")) {
     // A locate starts a run for the take chains too (restartModulation): the
     // take FX is sent its routes' sums at the run's first frame, as an
-    // offline render from there does (without, PROBE208 C differed in 24 of
-    // 66 cases, up to 31 frames).
+    // offline render from there does.
     Project p;
     (void)itemChain(p, 1);
     const model::Session s = p.app->head();
@@ -639,8 +638,7 @@ bool takeRunStartsConsumed(const Engine& engine) {
 
 TEST_CASE(
     "an item's modulated take chain entered while playing is sent its routes on the grid before "
-    "its onset and plays as offline; a take chain that does not run consumes a run's start "
-    "(take-fx merge)" *
+    "its onset and plays as offline; a take chain that does not run consumes a run's start" *
     doctest::description("rt")) {
     // At 113 BPM the item on bar 3 starts off the grid (song sample 203894).
     // Its chain is entered one grid interval before its onset (ADR-0096), so
@@ -706,7 +704,7 @@ TEST_CASE(
 
 TEST_CASE(
     "a modulated clip chain that starts again at a play start is sent its routes at its first "
-    "frame, as offline, in both executors (take-fx merge)" *
+    "frame, as offline, in both executors" *
     doctest::description("rt")) {
     // cl_1 playing through its routed gain from off the grid; a pause there;
     // then a play, with or without tr_1 returned to the arrangement while

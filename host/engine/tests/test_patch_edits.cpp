@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Patch-only FX edits reach the running instances without a plan (route E
-// stage 3, ADR-0092): dummy devices and the fixture plug-ins only.
+// Patch-only FX edits reach the running instances without a plan
+// (ADR-0092): dummy devices and the fixture plug-ins only.
 #include <doctest/doctest.h>
 #include "../../clap-host/tests/gain_control.h"
 #include "engine_fixture.h"

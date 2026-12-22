@@ -58,7 +58,7 @@ model::Session sharedGains(int n, int edited) {
 
 }  // namespace
 
-// Phase 4 acceptance (engine.md): a crashing plugin in dedicated isolation
+// A crashing plugin in dedicated isolation
 // does not take down the engine; only its node goes silent.
 TEST_CASE("isolation: the dry signal and its sibling survive a bridge crash" *
           doctest::description("rt")) {

@@ -898,8 +898,8 @@ TEST_CASE("a capture begun inside a scene launch's crossfade commits the scene's
           doctest::description("rt")) {
     // Switched on 128 frames after sc_1's switch (bar 2), the capture lists
     // each track's arrangement, what the crossfade fades from, then its clip
-    // at frame 0 (fault B). That first entry is no launch of the scene: the
-    // section is written (it counted the scene's launches twice), the
+    // at frame 0. That first entry is no launch of the scene: the
+    // section is written, the
     // recorded performance tags no arrangement with the scene, and the
     // capture's line counts the two clips launched.
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {

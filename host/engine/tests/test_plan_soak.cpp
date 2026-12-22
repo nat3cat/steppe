@@ -308,7 +308,7 @@ struct Soak {
     std::map<std::string, model::Counters> highWater;
     std::map<std::string, std::size_t> commands;
     std::string initial, rack, rackOut, clock, vca, buss, rackPlugin, rackPluginFx;
-    // Route E stage 5: each settled head from the edits on, played again at
+    // Each settled head from the edits on, played again at
     // the end with and without plan swaps that change nothing.
     std::vector<model::Session> heads;
     std::vector<std::string> headCommands;  // the journal row that made each
@@ -318,10 +318,9 @@ struct Soak {
     std::uint64_t swaps = 0;
     std::uint64_t checkpoints = 0;
     bool automaticCheckpoints = true;
-    // Route E stage 6: each settled head compiled again with a pool of the
-    // test's own (the app's pool and its retirement checks stay untouched),
-    // the last three kept, to compare the carries' lookups with the pairwise
-    // scans they replaced.
+    // Each settled head compiled again with a pool of the test's own (the
+    // app's pool and its retirement checks stay untouched), the last three
+    // kept, to compare the carries' lookups with pairwise scans.
     InstancePool matchPool = makePool();
     std::deque<supple::engine::detail::Plan> matchPlans;
     supple::engine::carry_test::CarryMatches carryMatches;
@@ -549,7 +548,7 @@ struct Soak {
         backend.resume();
         watchdogContext = context;
     }
-    // The carries pair what the scans before route E stage 6 paired: from
+    // The carries pair what pairwise scans pair: from
     // the previous plan and from the one before it (an executor that skipped
     // a plan), in each executor's classes: the callback's (-1), the
     // renderer's (0), the live region's (1), the renderer's handoff into it
@@ -871,7 +870,7 @@ struct Soak {
     }
 };
 
-// Route E stage 5: a plan swap that changes nothing is inaudible. The soak's
+// A plan swap that changes nothing is inaudible. The soak's
 // heads play in turn on a manual device, one every kStepCycles callbacks
 // from a fixed cycle, the renderer full at each load, so that every run
 // takes each plan at the same position of both executors. With `noOps`, two

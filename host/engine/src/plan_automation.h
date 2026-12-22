@@ -144,12 +144,12 @@ struct ModEdge {
     bool unplayed = false;
     std::uint32_t clapId = 0;  // a plug-in target's parameter, bound by prepare
     // Applied by the parameter's envelope lane, which sends the summed value
-    // (ADR-0096 step M4), rather than as PARAM_MOD.
+    // (ADR-0096), rather than as PARAM_MOD.
     bool viaLane = false;
     double depth = 0.0;
     bool enabled = true;
-    // Compiled but not applied, with a plan warning: a mixer target before
-    // step M2, a Mod Out whose type is not installed.
+    // Compiled but not applied, with a plan warning: a Mod Out whose type is
+    // not installed.
     bool inert = false;
     std::int64_t tap = 0;                // the Mod Out's latency in its rack
     ModDelay delay;                      // sized by the latency solve
@@ -177,7 +177,7 @@ struct ParamLane {
     // its own gesture, in that block or the next, is the host's value
     // repeated (dropEchoes), whatever the value.
     std::uint64_t sentBlock = 0;
-    // Modulation through the envelope (ADR-0096 step M4): its routes are
+    // Modulation through the envelope (ADR-0096): its routes are
     // Stage::laneModRoutes[modFirst .. modFirst + modCount); their sum,
     // depth x signal x modRange, is added to the curve's value and the
     // result clamped to [lo, hi], the parameter's range in the lane's domain.

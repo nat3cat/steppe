@@ -72,8 +72,8 @@ struct PerSide {
     constexpr auto begin() const noexcept { return v.begin(); }
     constexpr auto end() const noexcept { return v.end(); }
 };
-// The values before these types (ADR-0107 step 1): -1/0/1 classes, 1/2/3
-// masks in a one-byte atomic, sides 0 and 1.
+// The values are indices and bits elsewhere: classes -1, 0 and 1, masks 1, 2
+// and 3 in a one-byte atomic, sides 0 and 1.
 static_assert(static_cast<int>(NodeClass::All) == -1 &&
               static_cast<int>(NodeClass::Rendered) == 0 && static_cast<int>(NodeClass::Live) == 1);
 static_assert(nodeClass(Executor::Callback) == NodeClass::All &&

@@ -160,7 +160,7 @@ bool has(const std::string& text, std::string_view part) {
 }
 }  // namespace
 
-TEST_CASE("plan dump: a session compiled twice dumps the same plan (route E stage 5)") {
+TEST_CASE("plan dump: a session compiled twice dumps the same plan") {
     const auto s = richSession();
     auto pool = makePool();
     MediaCache media;
@@ -179,7 +179,7 @@ TEST_CASE("plan dump: a session compiled twice dumps the same plan (route E stag
     CHECK(d::firstDifference(first, d::dumpPlan(prepared(s, other, media))).empty());
 }
 
-TEST_CASE("plan dump: a change to any compiled field shows in the dump (route E stage 5)") {
+TEST_CASE("plan dump: a change to any compiled field shows in the dump") {
     // The harness's own mutation test: each change is one a partial compile
     // could make by skipping a field, and the dump must tell, on the line
     // that names the field.

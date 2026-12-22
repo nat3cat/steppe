@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-// The compile's buffers, reused from retired plans (route E's compile
-// profile, step 3; main thread only). Every compile allocated each stage's,
-// node's and edge's buffers afresh and freed them when the plan retired:
-// about 2.5 ms of a 10 ms compile at 192 tracks, with collectPlans' share.
+// The compile's buffers, reused from retired plans (main thread only): a
+// fresh one for every stage, node and edge costs a quarter of a compile.
 // A plan retires when no executor can reach it again (collectPlans, as for
 // its rings); its buffers then wait here for the next prepare(). Whatever is
 // handed out is cleared as a fresh buffer would be, so nothing a reused

@@ -227,8 +227,8 @@ class Engine {
     // The transport as last asked for: play() at once, before a cycle acts on it.
     bool playRequested() const;
     // Main thread: the master playrate as heard. Stopped, nothing is heard,
-    // and a steady scalar is the rate the play starts at (the builder's song
-    // journey 2, F8); an envelope or a sync chase reads as last heard.
+    // and a steady scalar is the rate the play starts at; an envelope or a
+    // sync chase reads as last heard.
     double effectivePlayrate() const;
 
     // --- external sync (ADR-0071) ----------------------------------------------------
@@ -250,9 +250,10 @@ class Engine {
     std::uint64_t syncOutputDropped(std::size_t port) const;
     std::vector<std::string> midiOutputPorts() const;
     std::vector<std::int64_t> midiOutputLatency() const;
-    // Main thread: waits (bounded) until the renderer has acted on every
-    // transport request, so transport() reports the new state. With the
-    // renderer in the callback: two audio cycles (none for a manual backend).
+    // Main thread: waits (bounded) until every transport request is acted on,
+    // so transport() reports the new state: with anticipation until the
+    // renderer is in the request's epoch and the callback plays or stands as
+    // asked, else for two audio cycles (none for a manual backend).
     // Not acted on within the bound (a stalled device or a starved renderer):
     // `engine.transport`, and transport() may still report the old state; the
     // request stays queued and takes effect when the device runs again.
@@ -363,7 +364,7 @@ class Engine {
     // Modulation events that waited past their grid point for room (a full
     // block or a bridged block's cut, ADR-0096): cumulative, any thread.
     std::uint64_t modulationDeferred() const;
-    // Telemetry (ADR-0096, M2), main thread: each bound modulation route's
+    // Telemetry (ADR-0096), main thread: each bound modulation route's
     // target's last offset in the newest plan (a plug-in's as a fraction of
     // its CLAP range, a mixer target's in dB or percent). An inert route,
     // or one no plan binds yet, is absent.

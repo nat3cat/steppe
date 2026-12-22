@@ -8,8 +8,8 @@
 // this binary gets a deadline no healthy plug-in misses; a test of the
 // deadline itself sets the default back (BridgeDeadline in bridge_patience.h).
 // Likewise the engine waits for a device to act on a transport request (1 s,
-// then engine.transport): on a starved runner a healthy dummy device took
-// longer (Windows CI 45186989443), so the tests wait kPatientTransportSeconds,
+// then engine.transport): on a starved runner a healthy dummy device takes
+// longer, so the tests wait kPatientTransportSeconds,
 // and a test of the refusal sets a short bound (TransportWait). The waits
 // for the renderer to be ahead or to adopt a plan (awaitRendered, awaitPlan:
 // 10 s) are patient in the same way: a renderer thread a starved runner does

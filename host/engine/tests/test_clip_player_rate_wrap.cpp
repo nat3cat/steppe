@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // A switch on a clip's period wrap: the clip going out reads on in its pass,
 // live and committed, at rate 1 and under a master playrate (ADR-0097). Split
-// from test_clip_player_rate.cpp so no ctest entry runs much past a minute
-// (CI 45118821222 timed the file out at 600 s on Linux).
+// from test_clip_player_rate.cpp so no ctest entry runs much past a minute.
 #include "clip_player_support.h"
 
 using namespace supple;

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The clip launcher's players under a master playrate (ADR-0097): split from
-// test_clip_player.cpp so each runs as its own ctest entry (batch 3's Windows
-// run timed the two together out). The capture-commit cases that run long
-// live are in test_clip_player_rate_commit.cpp, _armed.cpp, _chain.cpp and
-// _wrap.cpp (CI 45118821222).
+// test_clip_player.cpp so each is a ctest entry inside its time limit. The
+// capture-commit cases that run long live are in
+// test_clip_player_rate_commit.cpp, _armed.cpp, _chain.cpp and _wrap.cpp.
 #include <supple/test/result.h>
 #include <thread>
 
@@ -258,11 +257,9 @@ TEST_CASE("a launch under a master playrate switches where the song reaches its 
 
 TEST_CASE("a launch made while stopped under a new playrate starts at the play start" *
           doctest::description("rt")) {
-    // The builder's second song journey, D1: with the engine running and the
-    // transport stopped, a playrate set and then a scene launched answered
-    // beat 0 but played from bar 2. Stopped, a launch targets the play start
-    // whatever the rate (as at 1.0), and after a count-in too (its seek
-    // skipped the re-place). With the pitch kept, tr_2's audio clip has no
+    // The engine runs, the transport is stopped: a playrate is set and then a
+    // scene launched. It targets the play start whatever the rate (as at 1.0),
+    // and after a count-in too. With the pitch kept, tr_2's audio clip has no
     // frames before the play start to warm its converter in: it starts there
     // cold, on time.
     struct Run {

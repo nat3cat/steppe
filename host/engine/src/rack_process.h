@@ -25,7 +25,7 @@ void applyFeedLaunch(NotesFeed& feed, LaunchState::Kind kind, Id clip, std::int6
 void feedClipMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
                   std::uint32_t frames) SUPPLE_RT;
 // On a playrate plan, while anything but the arrangement holds the source
-// track: the clip's notes into the feed's stage, as rateLaunchMidi (S3).
+// track: the clip's notes into the feed's stage, as rateLaunchMidi.
 void feedRateMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
                   std::uint32_t frames) SUPPLE_RT;
 

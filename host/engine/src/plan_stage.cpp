@@ -84,7 +84,7 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
     if (st.lanes.empty() || stageQuarantined(st)) return;
     const std::size_t before = st.blockEvents.size();
     // The value a lane sends at `sample`, frame `frame` of the block: its
-    // curve's, plus the sum of the routes it carries (ADR-0096 step M4),
+    // curve's, plus the sum of the routes it carries (ADR-0096),
     // clamped to the parameter's range. While a source rack's modules are
     // owned elsewhere, the last sum holds (as modulateStage's Mod Outs do).
     const auto valueAt = [&](ParamLane& ln, std::int64_t sample, std::uint32_t frame) {

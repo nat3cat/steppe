@@ -35,7 +35,7 @@ struct Chunk {
     }
 };
 
-// ChunkRings constructed in this process (route E stage 1 counts them).
+// ChunkRings constructed in this process (the tests count them).
 std::uint64_t chunkRingAllocations();
 void countChunkRing();
 
@@ -62,7 +62,7 @@ struct ChunkRing {
             }
         }
     }
-    // A frontier or record ring of this shape (route E stage 1): stereo, no
+    // A frontier or record ring of this shape: stereo, no
     // metadata, `capacity` chunks rounded up as the constructor does.
     bool fits(std::size_t capacity, std::uint32_t frames) const {
         return chunks.size() == std::bit_ceil(std::max<std::size_t>(capacity, 4)) &&

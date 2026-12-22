@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // A capture's commit under a master playrate (ADR-0097): the positions and
 // the equality to what played. Split from test_clip_player_rate.cpp so no
-// ctest entry runs much past a minute (CI 45118821222 timed the file out at
-// 600 s on Linux).
+// ctest entry runs much past a minute.
 #include "clip_player_support.h"
 
 using namespace supple;

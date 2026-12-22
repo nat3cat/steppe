@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-// Route E stage 6: the carries' lookups (findNode, carriedNode, matchInEdge,
-// matchSend) pair exactly what the pairwise scans they replaced paired. The
-// scans below are those loops, kept as the reference.
+// The carries' lookups (findNode, carriedNode, matchInEdge, matchSend) pair
+// exactly what pairwise scans would. The scans below are the reference.
 #include <cstdint>
 #include <initializer_list>
 #include <utility>

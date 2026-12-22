@@ -774,9 +774,7 @@ TEST_CASE("modulation: depth and enabled reach a running plan without a compile"
     // be up to its render-ahead (200 ms, 9600 frames) past the playhead, in
     // a block of up to renderBlock (1024) frames. Each edit is made with the
     // renderer as far ahead as it goes, the latest arrival there is, so the
-    // test is decided by that bound and not by how fast the machine renders
-    // (CI 44760220473: a Windows runner whose renderer had filled its budget
-    // still played depth 0.1 at frame 19000).
+    // test is decided by that bound and not by how fast the machine renders.
     constexpr std::int64_t kStep = 300 * 96;  // frames between edits
     constexpr std::int64_t kLatest = 9600 + 1024;
     static_assert(kLatest < kStep);
@@ -1463,7 +1461,7 @@ TEST_CASE("modulation: an event that finds no room waits for the next grid point
 
 TEST_CASE("modulation: telemetry gives each bound route its target's live offset" *
           doctest::description("rt")) {
-    // ADR-0096, M2: a plug-in's offset as a fraction of its range, a mixer
+    // ADR-0096: a plug-in's offset as a fraction of its range, a mixer
     // target's in its unit; routes on one target read the same sum.
     const Emit emit("playing", 0.1);
     const auto s = mixed(emit, [&](model::EditTxn& t) {
@@ -1534,7 +1532,7 @@ TEST_CASE("modulation: a stem of a modulated track carries it, its source rack k
 
 namespace {
 
-// ADR-0096 step M4. B's gain becomes the fixed gain, whose gain is
+// ADR-0096. B's gain becomes the fixed gain, whose gain is
 // automatable but not modulatable. With `envelope`, an envelope holds it at
 // -6 dB (its CLAP value, the fixture's normalized one), and a route of
 // `depth` reaches it through that envelope's lane.
@@ -1713,7 +1711,7 @@ namespace {
 // ADR-0061: B's gain is the fixed gain (automatable, not
 // modulatable), its envelope moving from -30 dB to 0 dB over a second, in
 // `mode`; `modulated`, a route of depth 0.2 from the beat phase reaches it
-// through that envelope (ADR-0096 step M4).
+// through that envelope (ADR-0096).
 struct HeldLane {
     model::Session s;
     Id gain, b;
@@ -1924,7 +1922,7 @@ TEST_CASE("write holds: the main thread's hold keeps a latch and its release let
     engine.stop();
 }
 
-// --- Take FX targets (ADR-0096 step M5) ------------------------------------
+// --- Take FX targets (ADR-0096) ------------------------------------
 
 namespace {
 
@@ -1996,7 +1994,7 @@ constexpr std::size_t kOnset = 12240;
 
 }  // namespace
 
-TEST_CASE("modulation: a route into a take FX moves it from the item's first frame (M5)" *
+TEST_CASE("modulation: a route into a take FX moves it from the item's first frame" *
           doctest::description("rt")) {
     ConstantFile file;
     const auto plain = render(TakeRoute(file, "playing", std::nullopt).s, 0.5);
@@ -2004,7 +2002,7 @@ TEST_CASE("modulation: a route into a take FX moves it from the item's first fra
     CHECK(plain.left[kOnset - 1] == 0.0f);
     CHECK(double(plain.left[kOnset]) == doctest::Approx(0.5 * gainAt(0)).epsilon(1e-4));
     // From the onset itself, at every block size: the chain is entered a grid
-    // interval early, so the grid point before the onset sends the sum (F1).
+    // interval early, so the grid point before the onset sends the sum.
     for (const std::uint32_t block : {37u, 128u, 512u}) {
         INFO("block " << block);
         const auto r = render(TakeRoute(file, "playing", -0.25).s, 0.5, block);
@@ -2014,7 +2012,7 @@ TEST_CASE("modulation: a route into a take FX moves it from the item's first fra
     }
 }
 
-TEST_CASE("modulation: a take chain that runs ahead lines its route up at a later stage (M5)" *
+TEST_CASE("modulation: a take chain that runs ahead lines its route up at a later stage" *
           doctest::description("rt")) {
     // The target is stage 1, behind a latent gain: the chain's input runs its
     // latency ahead and the latent stage takes all of it, so stage 1 hears
@@ -2051,10 +2049,8 @@ TEST_CASE("modulation: a take chain that runs ahead lines its route up at a late
     CHECK(me.delay.length == n.timelineShift + before - plan.nodes[me.from].timelineShift - me.tap);
 }
 
-TEST_CASE(
-    "modulation: into a take FX, real time equals the offline render in both executors "
-    "(M5)" *
-    doctest::description("rt")) {
+TEST_CASE("modulation: into a take FX, real time equals the offline render in both executors" *
+          doctest::description("rt")) {
     ConstantFile file;
     for (const bool latent : {false, true}) {
         const TakeRoute route(file, "beat_phase", 0.2, latent);
@@ -2071,7 +2067,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("modulation: a route into an inactive take is an edge that sends nothing (M5)") {
+TEST_CASE("modulation: a route into an inactive take is an edge that sends nothing") {
     ConstantFile file;
     TakeRoute route(file, "playing", -0.25);
     model::EditTxn t(route.s, 2);
@@ -2126,10 +2122,10 @@ TEST_CASE("modulation: a route into an inactive take is an edge that sends nothi
     CHECK_FALSE(plays(muted));
 }
 
-TEST_CASE("modulation: telemetry reports a route into a take FX while its take plays (M5)" *
+TEST_CASE("modulation: telemetry reports a route into a take FX while its take plays" *
           doctest::description("rt")) {
     // A take chain's stage is bound like a chain stage, so its route has a
-    // telemetry slot (ADR-0096, M2): Transport's `playing` x -0.25 once the
+    // telemetry slot (ADR-0096): Transport's `playing` x -0.25 once the
     // item plays. A route into a take that does not play has none.
     ConstantFile file;
     const TakeRoute route(file, "playing", -0.25);
@@ -2159,10 +2155,10 @@ TEST_CASE("modulation: telemetry reports a route into a take FX while its take p
     engine.stop();
 }
 
-TEST_CASE("modulation: a mixer target behind a chain under 32 samples stays on time (M5 coverage)" *
+TEST_CASE("modulation: a mixer target behind a chain under 32 samples stays on time" *
           doctest::description("rt")) {
     // B's chain has no latency, so a route into its volume has a negative
-    // `before` (latChain - 32, shipped since M1): the value for timeline
+    // `before` (latChain - 32): the value for timeline
     // frame g, a grid point, still meets the fader at g, at every block size
     // and live in both executors. The signal is Transport's beat phase, so
     // a value 32 frames off would read another phase.
@@ -2236,7 +2232,7 @@ Played played(const model::Session& s, const EngineOptions& options, std::uint32
 }
 }  // namespace
 
-TEST_CASE("modulation: a take FX route played from an off-grid locate equals offline (M5, S1)" *
+TEST_CASE("modulation: a take FX route played from an off-grid locate equals offline" *
           doctest::description("rt")) {
     // From 12005 (375 x 32 + 5), before the item's onset at 12240: the chain
     // enters at the locate, a path the play from 0 does not take; real time
@@ -2264,7 +2260,7 @@ TEST_CASE("modulation: a take FX route played from an off-grid locate equals off
     }
 }
 
-TEST_CASE("modulation: a latent take chain's route across a loop's early wrap (M5, S2)" *
+TEST_CASE("modulation: a latent take chain's route across a loop's early wrap" *
           doctest::description("rt")) {
     // The loop starts 16 frames before the item's onset (12240) and ends
     // after the item (48000 frames long), so the chain is idle at each wrap
@@ -2316,7 +2312,7 @@ TEST_CASE("modulation: a latent take chain's route across a loop's early wrap (M
     }
 }
 
-TEST_CASE("modulation: removing a playing take FX's last route returns it to its base (M5, R1)" *
+TEST_CASE("modulation: removing a playing take FX's last route returns it to its base" *
           doctest::description("rt")) {
     // Played routed, then the plan swapped for one without the route: the
     // stage still owes the route's 0 and sends it, so after the swap the
@@ -2336,7 +2332,7 @@ TEST_CASE("modulation: removing a playing take FX's last route returns it to its
     }
 }
 
-TEST_CASE("modulation: a modulated take moved to another track with its route removed (M5, R4)" *
+TEST_CASE("modulation: a modulated take moved to another track with its route removed" *
           doctest::description("rt")) {
     // One plan swap moves the item to channel C and removes its route: the
     // moved chain's stage is found by its take in the new node, its memo
@@ -2362,7 +2358,7 @@ TEST_CASE("modulation: a modulated take moved to another track with its route re
     }
 }
 
-TEST_CASE("modulation: a take FX route through the bridge plays as in process (M5)" *
+TEST_CASE("modulation: a take FX route through the bridge plays as in process" *
           doctest::description("rt")) {
     ConstantFile file;
     const auto reference = render(TakeRoute(file, "beat_phase", 0.2, true).s, 1.0, 128);
