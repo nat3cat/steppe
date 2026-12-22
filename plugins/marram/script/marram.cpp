@@ -1594,6 +1594,8 @@ struct Marram : Instrument {
             s.feedback[o] = m.feedback;
             if (c.type == kWavetable) table(s, o, c.table, m.position, s.oscillators[o * 8].inc);
         }
+        // Copies of Osc 1 that do not run have no wrap for the others to follow.
+        for (int u = s.type[0] == kOff ? 0 : s.copies[0]; u < 8; ++u) s.wrapped[u] = -1.0;
 
         // Filters.
         const double keyOct = (pitch - 60.0) / 12.0;
