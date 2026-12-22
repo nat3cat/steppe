@@ -343,41 +343,6 @@ Result<ItemResult> extractFromClip(EngineApp& app, const model::Session& s,
 
 }  // namespace
 
-Status removeTakeObjects(model::EditTxn& t, const model::Session& s, Id take) {
-    const model::Take* tk = s.takes.find(take);
-    std::set<Id> gone{take};
-    if (tk) {
-        for (Id peer : tk->warpPeers) SUPPLE_TRY(checkUnlockedTake(s, peer, "/take"));
-        for (Id peer : tk->warpPeers)
-            if (peer != take && s.takes.contains(peer))
-                t.modify<model::Take>(peer, [&](auto& p) {
-                    std::erase(p.warpPeers, take);
-                    if (p.warpPeers.size() < 2) p.warpPeers.clear();
-                });
-        for (Id f : tk->chain) {
-            t.remove<model::FxInstance>(f);
-            gone.insert(f);
-        }
-        if (tk->source && tk->source->kind == model::Kind::Midi) {
-            const model::MidiSource* m = s.midi.find(*tk->source);
-            bool shared = false;
-            for (const auto& other : s.takes)
-                if (other.id != take && other.value->source == tk->source) shared = true;
-            if (m && !m->pooled && !shared) t.remove<model::MidiSource>(*tk->source);
-        }
-    }
-    std::set<Id> removedEnvelopes;
-    for (const auto& e : s.envelopes)
-        if (gone.count(e.value->target.object)) {
-            t.remove<model::Envelope>(e.id);
-            removedEnvelopes.insert(e.id);
-        }
-    for (const auto& e : s.autoItems)
-        if (removedEnvelopes.contains(e.value->envelope)) t.remove<model::AutomationItem>(e.id);
-    t.remove<model::Take>(take);
-    return {};
-}
-
 void registerTakeCommands(cmd::Registry& registry) {
     [&] {
         Command<TakeAddArgs, IdResult> c("take.add", Kind::Edit);
@@ -981,17 +946,16 @@ void registerTakeCommands(cmd::Registry& registry) {
             auto item = ownerOfTake(s, *take, "/take");
             if (!item) return std::move(item).error();
             SUPPLE_TRY(checkUnlocked(s, *item, "/take"));
+            SUPPLE_TRY(checkTakesLeave(s, {&*take, 1}, "/take"));
+            model::EditTxn& t = app(ctx).txn();
             if (model::ownerTakes(s, *item)->size() == 1) {
-                if (item->kind == model::Kind::Clip) {
-                    SUPPLE_TRY(removeClipObjects(app(ctx).txn(), s, *item));
-                    return TakeRemoveResult{item->str(), true};
-                }
-                auto args = json::Value::object({{"item", item->str()}});
-                SUPPLE_TRY(invoke("item.remove", std::move(args), ctx));
+                if (item->kind == model::Kind::Clip)
+                    model::removeClip(t, *item);
+                else
+                    model::removeItem(t, *item);
                 return TakeRemoveResult{item->str(), true};
             }
-            model::EditTxn& t = app(ctx).txn();
-            SUPPLE_TRY(removeTakeObjects(t, s, *take));
+            model::removeTakes(t, {&*take, 1});
             modifyOwnerTakes(t, *item, [&](std::vector<Id>& takes, std::optional<Id>& active) {
                 model::Item scratch;  // dropTake's rule for the heard take
                 scratch.takes = takes;

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "command_validation.h"
-
 #include "supple/model/take_copy.h"
 
 #include <tuple>
@@ -20,6 +19,18 @@ Status checkUnlockedTake(const model::Session& s, model::Id take, std::string pa
     // A clip has no lock (ADR-0097); an item's take follows its item.
     if (const auto owner = model::takeOwner(s, take); owner && owner->kind == model::Kind::Item)
         return checkUnlocked(s, *owner, std::move(path));
+    return {};
+}
+
+Status checkTakesLeave(const model::Session& s, std::span<const model::Id> takes,
+                       const std::string& path) {
+    for (const model::Id id : takes) {
+        const model::Take* take = s.takes.find(id);
+        if (!take) continue;
+        for (const model::Id peer : take->warpPeers)
+            if (std::find(takes.begin(), takes.end(), peer) == takes.end())
+                SUPPLE_TRY(checkUnlockedTake(s, peer, path));
+    }
     return {};
 }
 

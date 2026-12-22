@@ -128,6 +128,26 @@ struct FxPatchListResult {
     json::Value patches;
 };
 
+// Where a plug-in goes in a track's chain when the caller does not say:
+// a note effect to the front, an instrument after the note effects there, and
+// anything else to the end (none).
+std::optional<std::int64_t> playingPlace(EngineApp& app, const model::Session& s, Id track,
+                                         const host::PluginInfo& plugin) {
+    const auto noteEffect = [](const host::PluginInfo& p) {
+        return std::find(p.features.begin(), p.features.end(), CLAP_PLUGIN_FEATURE_NOTE_EFFECT) !=
+               p.features.end();
+    };
+    if (noteEffect(plugin)) return 0;
+    if (!plugin.instrument) return {};
+    std::int64_t at = 0;
+    for (const Id fx : s.tracks.find(track)->chain) {
+        const auto known = app.findPlugin(s.fx.find(fx)->plugin.id);
+        if (!known || !noteEffect(*known)) break;
+        ++at;
+    }
+    return at;
+}
+
 }  // namespace
 
 void registerFxCommands(cmd::Registry& registry) {
@@ -283,51 +303,19 @@ void registerFxCommands(cmd::Registry& registry) {
             }
             model::EditTxn& t = app.txn();
             const Id id = t.create(std::move(fx));
-            if (take) {  // take FX keep the caller's order
-                std::vector<Id> chain = s.takes.find(*take)->chain;
-                const std::size_t at =
-                    a.index
-                        ? std::min<std::size_t>(static_cast<std::size_t>(*a.index), chain.size())
-                        : chain.size();
-                chain.insert(chain.begin() + static_cast<std::ptrdiff_t>(at), id);
-                t.modify<model::Take>(*take, [&](model::Take& tk) { tk.chain = chain; });
-                FxAddResult r{id.str(), info->name, info->semantic, {}};
-                for (Id f : chain) r.chain.push_back(f.str());
-                return r;
-            }
-            const model::Track* strip = s.tracks.find(*track);
-            std::vector<Id> chain = input ? strip->inputChain : strip->chain;
-            std::size_t at =
-                a.index ? std::min<std::size_t>(static_cast<std::size_t>(*a.index), chain.size())
-                        : chain.size();
-            // Unless the caller said where (the input chain keeps the
-            // caller's order): a note effect goes to the front of the track's
-            // chain, ahead of what plays its notes (ADR-0068), and an
-            // instrument after the note effects there.
-            const auto noteEffect = [](const host::PluginInfo& p) {
-                return std::find(p.features.begin(), p.features.end(),
-                                 CLAP_PLUGIN_FEATURE_NOTE_EFFECT) != p.features.end();
-            };
-            if (!input && !a.index && noteEffect(*info)) {
-                at = 0;
-            } else if (!input && !a.index && info->instrument) {
-                at = 0;
-                while (at < chain.size()) {
-                    const model::FxInstance* existing = s.fx.find(chain[at]);
-                    auto known = existing ? app.findPlugin(existing->plugin.id)
-                                          : Result<host::PluginInfo>(Error("", ""));
-                    if (!known || !noteEffect(*known)) break;
-                    ++at;
-                }
-            }
-            chain.insert(chain.begin() + static_cast<std::ptrdiff_t>(at), id);
-            t.modify<model::Track>(*track, [&](model::Track& modified) {
-                (input ? modified.inputChain : modified.chain) = chain;
-                if (grownChannels) modified.channels = grownChannels;
-            });
-            FxAddResult r{id.str(), info->name, info->semantic, {}};
-            for (Id f : chain) r.chain.push_back(f.str());
-            return r;
+            const model::FxChain chain{take ? *take : *track, input};
+            // Unless the caller said where, a note effect goes to the front of
+            // the track's chain, ahead of what plays its notes (ADR-0068), and
+            // an instrument after the note effects there. A take's chain and the
+            // input chain keep the caller's order.
+            auto index = a.index;
+            if (track && !input && !index) index = playingPlace(app, s, *track, *info);
+            SUPPLE_TRY(model::insertFx(t, chain, id, index));
+            if (grownChannels)
+                t.modify<model::Track>(*track,
+                                       [&](model::Track& tr) { tr.channels = grownChannels; });
+            return FxAddResult{id.str(), info->name, info->semantic,
+                               idStrings(model::chainFx(t, chain))};
         };
         addChecked(registry, std::move(c));
     }();
@@ -345,29 +333,7 @@ void registerFxCommands(cmd::Registry& registry) {
             const model::Session s = app.view();
             auto id = existing<model::FxInstance>(s, a.fx, "/fx");
             if (!id) return std::move(id).error();
-            model::EditTxn& t = app.txn();
-            auto drop = [&](std::vector<Id>& chain) {
-                chain.erase(std::remove(chain.begin(), chain.end(), *id), chain.end());
-            };
-            for (const auto& e : s.tracks)
-                if (std::count(e.value->chain.begin(), e.value->chain.end(), *id) ||
-                    std::count(e.value->inputChain.begin(), e.value->inputChain.end(), *id))
-                    t.modify<model::Track>(e.id, [&](model::Track& tr) {
-                        drop(tr.chain);
-                        drop(tr.inputChain);
-                    });
-            for (const auto& e : s.takes)
-                if (std::count(e.value->chain.begin(), e.value->chain.end(), *id))
-                    t.modify<model::Take>(e.id, [&](model::Take& tk) { drop(tk.chain); });
-            std::set<Id> gone{*id};
-            for (const auto& e : s.routes)  // key routes into it (ADR-0018)
-                if (e.value->to.fx && *e.value->to.fx == *id) {
-                    gone.insert(e.id);
-                    t.remove<model::Route>(e.id);
-                }
-            for (const auto& e : s.envelopes)
-                if (gone.count(e.value->target.object)) t.remove<model::Envelope>(e.id);
-            t.remove<model::FxInstance>(*id);
+            model::removeFx(app.txn(), *id);
             return Empty{};
         };
         addChecked(registry, std::move(c));
@@ -773,83 +739,28 @@ void registerFxCommands(cmd::Registry& registry) {
             const auto s = app(ctx).view();
             auto id = existing<model::FxInstance>(s, a.fx, "/fx");
             if (!id) return std::move(id).error();
-            std::optional<Id> source;
-            bool input = false;
-            // The first chain that holds it: a track owns its FX, so a second
-            // match would be a broken model, not a second place to remove from.
-            for (const auto& e : s.tracks) {
-                if (std::find(e.value->chain.begin(), e.value->chain.end(), *id) !=
-                    e.value->chain.end()) {
-                    source = e.id;
-                    break;
-                }
-                if (std::find(e.value->inputChain.begin(), e.value->inputChain.end(), *id) !=
-                    e.value->inputChain.end()) {
-                    source = e.id;
-                    input = true;
-                    break;
-                }
-            }
-            if (!source) {  // a take's chain: reordered in place, never moved out
-                for (const auto& e : s.takes) {
-                    auto chain = e.value->chain;
-                    const auto at = std::find(chain.begin(), chain.end(), *id);
-                    if (at == chain.end()) continue;
-                    if (a.track)
-                        return Error("fx.chain", "a take FX stays on its take", "/track",
-                                     "give only index to reorder the take's chain");
-                    chain.erase(at);
-                    const std::size_t to =
-                        std::min<std::size_t>(static_cast<std::size_t>(a.index), chain.size());
-                    chain.insert(chain.begin() + static_cast<std::ptrdiff_t>(to), *id);
-                    app(ctx).txn().modify<model::Take>(e.id,
-                                                       [&](model::Take& tk) { tk.chain = chain; });
-                    return Empty{};
-                }
+            auto& txn = app(ctx).txn();
+            const auto from = model::chainOf(txn, *id);
+            if (!from)
                 return Error("fx.chain", "this plugin is in no chain", "/fx",
                              "use an fx id returned by fx.add, fx.copy or fx.chain.load");
-            }
-            Id target = *source;
+            model::FxChain to = *from;
             if (a.track) {
-                auto tr = existing<model::Track>(s, *a.track, "/track");
-                if (!tr) return std::move(tr).error();
-                target = *tr;
-            }
-            auto sourceChain = dangling<model::Track>(s, *source, "/fx");
-            if (!sourceChain) return std::move(sourceChain).error();
-            if (input) {
-                if (target != *source)
+                auto track = existing<model::Track>(s, *a.track, "/track");
+                if (!track) return std::move(track).error();
+                if (from->owner.kind == model::Kind::Take)
+                    return Error("fx.chain", "a take FX stays on its take", "/track",
+                                 "give only index to reorder the take's chain");
+                if (from->input && *track != from->owner)
                     return Error("fx.chain", "an input-chain effect stays on its track", "/track",
                                  "remove it and add it to the other track's input chain");
-                std::vector<Id> chain = (*sourceChain)->inputChain;
-                chain.erase(std::remove(chain.begin(), chain.end(), *id), chain.end());
-                if (static_cast<std::size_t>(a.index) > chain.size())
-                    return Error("fx.index", "index is past the end of the input chain", "/index",
-                                 "use an index from 0 to " + std::to_string(chain.size()));
-                chain.insert(chain.begin() + a.index, *id);
-                app(ctx).txn().modify<model::Track>(
-                    *source, [&](model::Track& tr) { tr.inputChain = chain; });
-                return Empty{};
+                to.owner = *track;
             }
-            auto chain = (*sourceChain)->chain;
-            chain.erase(std::remove(chain.begin(), chain.end(), *id), chain.end());
-            std::vector<Id> targetChain = chain;
-            if (target != *source) {
-                auto destination = dangling<model::Track>(s, target, "/track");
-                if (!destination) return std::move(destination).error();
-                targetChain = (*destination)->chain;
-            }
-            if (static_cast<std::size_t>(a.index) > targetChain.size())
-                return Error("fx.index", "index is past the end of the destination chain", "/index",
-                             "use an index from 0 to " + std::to_string(targetChain.size()));
-            targetChain.insert(targetChain.begin() + a.index, *id);
-            auto& txn = app(ctx).txn();
-            if (target != *source) {
-                txn.modify<model::Track>(*source, [&](model::Track& tr) { tr.chain = chain; });
-                // The pins name the old track's channels.
+            model::takeOutFx(txn, *id);
+            SUPPLE_TRY(model::insertFx(txn, to, *id, a.index));
+            // The pins name the old track's channels.
+            if (to.owner != from->owner)
                 txn.modify<model::FxInstance>(*id, [](model::FxInstance& fx) { fx.pins = {}; });
-            }
-            txn.modify<model::Track>(target, [&](model::Track& tr) { tr.chain = targetChain; });
             return Empty{};
         };
         addChecked(registry, std::move(c));

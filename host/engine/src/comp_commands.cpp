@@ -471,8 +471,8 @@ Result<CompResult> compOne(const CompArgs& a, Context& ctx, const std::string& w
                 if (const model::Take* tk = joined.takes.find(t))
                     for (Id fx : tk->chain)
                         for (Id route : model::modulationsInto(joined, fx)) txn.routeLivesOn(route);
-            for (Id t : r.takes) SUPPLE_TRY(removeTakeObjects(txn, engine.view(), t));
-            txn.remove<model::Item>(group[m]);
+            SUPPLE_TRY(checkTakesLeave(joined, r.takes, "/take"));
+            model::removeItem(txn, group[m]);
             removed.insert(group[m]);
         }
 

@@ -74,12 +74,6 @@ std::optional<model::ClipKind> clipKindOfFx(const model::Session& s, model::Id f
 
 // --- clips (clip_launcher_commands.cpp) -------------------------------------------
 
-// Removes a clip with its takes (their FX, envelopes and unpooled MIDI).
-Status removeClipObjects(model::EditTxn& t, const model::Session& s, model::Id clip);
-// Removes every clip `which` accepts, and returns them in id order.
-Result<std::vector<model::Id>> removeClipsWhere(
-    model::EditTxn& t, const model::Session& s,
-    const std::function<bool(const model::Clip&)>& which);
 // The clip.removed warning naming `clips`, or none when there are none.
 void warnClipsRemoved(cmd::Context& ctx, const std::vector<model::Id>& clips,
                       const std::string& path);

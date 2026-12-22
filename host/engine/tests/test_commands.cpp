@@ -90,6 +90,27 @@ double peak(const fs::path& path) {
 }
 }  // namespace
 
+TEST_CASE_FIXTURE(Commands, "a removed track leaves no MIDI behind") {
+    run(bus, "track.add", "{}");
+    run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
+    REQUIRE(app->head().midi.size() == 1);
+    run(bus, "track.remove", R"({"track":"tr_1"})");
+    CHECK(app->head().midi.empty());
+    CHECK(app->head().takes.empty());
+}
+
+TEST_CASE_FIXTURE(Commands, "removing an item's last take leaves the items linked to it") {
+    run(bus, "track.add", "{}");
+    run(bus, "track.add", "{}");
+    run(bus, "group.add", R"({"name":"g","links":["edit"],"members":["tr_1","tr_2"]})");
+    auto item = run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
+    run(bus, "item.add", R"({"track":"tr_2","notation":"voice a; 1: E4:w"})");
+    auto done = run(bus, "take.remove", R"({"take":")" + item["take"].asString() + R"("})");
+    CHECK(done["item_removed"].asBool());
+    REQUIRE(app->head().items.size() == 1);
+    CHECK(app->head().items.begin()->value->track == model::Id{model::Kind::Track, 2});
+}
+
 TEST_CASE_FIXTURE(Commands, "an analysis passes on the warnings of the render it measured") {
     run(bus, "track.add", R"({"channels":4})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");

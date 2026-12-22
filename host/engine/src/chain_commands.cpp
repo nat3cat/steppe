@@ -3,7 +3,6 @@
 // FX chain presets: ordered, canonical documents independent of session ids.
 // File actions never create history; a load validates first and commits once.
 #include <supple/base/paths.h>
-#include "file_platform.h"
 #include "music_material.h"
 
 #include <algorithm>
@@ -17,12 +16,15 @@
 #include <set>
 #include <tuple>
 
+#include "command_helpers.h"
 #include "command_validation.h"
+#include "file_platform.h"
 #include "fx_presets.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/engine/app.h"
 #include "supple/model/schemas.h"
+#include "supple/model/session_edits.h"
 #include "supple/model/take_copy.h"
 #include "supple/product.h"
 
@@ -69,8 +71,6 @@ struct Document {
     std::string schema, name;
     std::vector<json::Value> effects;
 };
-
-json::Value j(std::string_view text) { return json::parse(text).value(); }
 
 const schema::Schema<Document>& documentSchema() {
     static const auto value =
@@ -1540,12 +1540,6 @@ void registerChainCommands(cmd::Registry& registry) {
                              "use an fx id returned by fx.add, fx.copy or fx.chain.load");
             auto target = trackOf(s, a.track);
             if (!target) return std::move(target).error();
-            const model::Track* strip = s.tracks.find(*target);
-            const bool input = a.chain == "input";
-            std::vector<Id> chain = input ? strip->inputChain : strip->chain;
-            if (a.index && static_cast<std::size_t>(*a.index) > chain.size())
-                return Error("fx.index", "index is past the end of the destination chain", "/index",
-                             "use an index from 0 to " + std::to_string(chain.size()));
             Prepared copy{*original, {}};
             // The pins name channels of the source's own track.
             const auto home = model::trackOfFx(s, *source);
@@ -1553,16 +1547,9 @@ void registerChainCommands(cmd::Registry& registry) {
             SUPPLE_TRY(captureLiveState(app, *source, copy.fx, copy.blob));
             if (copy.blob) app.txn().putBlob(*copy.fx.state, copy.blob);
             const Id id = app.txn().create(std::move(copy.fx));
-            chain.insert(
-                chain.begin() + static_cast<std::ptrdiff_t>(
-                                    a.index ? *a.index : static_cast<std::int64_t>(chain.size())),
-                id);
-            app.txn().modify<model::Track>(*target, [&](model::Track& track) {
-                (input ? track.inputChain : track.chain) = chain;
-            });
-            CopyResult result{id.str(), {}};
-            for (Id f : chain) result.chain.push_back(f.str());
-            return result;
+            const model::FxChain chain{*target, a.chain == "input"};
+            SUPPLE_TRY(model::insertFx(app.txn(), chain, id, a.index));
+            return CopyResult{id.str(), idStrings(model::chainFx(app.txn(), chain))};
         };
         addChecked(registry, std::move(c));
     }

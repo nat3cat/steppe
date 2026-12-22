@@ -186,6 +186,12 @@ class EditTxn {
     bool exists(Id id) const {
         return get<T>(id) != nullptr;
     }
+    // Every object of a kind as it stands now, in ID order. An edit of that
+    // kind ends the iteration: collect the IDs first.
+    template <class T>
+    const IdMap<T>& all() const {
+        return Traits<T>::map(draft_);
+    }
     // Creates an object with the next ID of its kind.
     template <class T>
     Id create(T value) {
@@ -225,16 +231,24 @@ class EditTxn {
         f(copy);
         return put<T>(id, std::move(copy));
     }
+    // Removes an object and what cannot be without it: an envelope's automation
+    // items, the envelopes on a strip, take, route, plug-in, module or group, the
+    // modulation routes from a module or into a target (ADR-0096), and the
+    // routes that key a plug-in. session_edits.h has the removals that also
+    // take what an object owns.
     template <class T>
     bool remove(Id id) {
         if (!Traits<T>::map(draft_).erase(id)) return false;
         record(Change::Op::Remove, id);
-        if constexpr (std::is_same_v<T, Envelope>) removeItemsOn(id);  // its automation items
-        // A modulation route goes with its source module or its target (ADR-0096).
-        if constexpr (std::is_same_v<T, RackModule> || std::is_same_v<T, FxInstance> ||
-                      std::is_same_v<T, Track> || std::is_same_v<T, Route>)
-            removeModulationsOn(id);
+        removeDependents(id);
         return true;
+    }
+    template <class T, class Pred>
+    void removeWhere(Pred&& pred) {
+        std::vector<Id> gone;
+        for (const auto& e : all<T>())
+            if (pred(*e.value)) gone.push_back(e.id);
+        for (Id id : gone) remove<T>(id);
     }
 
     const Project& project() const { return *draft_.project; }
@@ -273,8 +287,7 @@ class EditTxn {
     Result<Session> commit(Source source = Source::Model);
 
   private:
-    void removeItemsOn(Id envelope);
-    void removeModulationsOn(Id object);
+    void removeDependents(Id object);
     void record(Change::Op op, Id id);
     Status updateViews() const;
 

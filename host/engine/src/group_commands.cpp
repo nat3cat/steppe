@@ -96,8 +96,8 @@ void canonical(std::vector<Id>& ids) {
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
 }
 void removeVca(EngineApp& app, const model::Session& s, Id id) {
-    for (const auto& e : s.envelopes)
-        if (e.value->target.object == id) app.txn().remove<model::Envelope>(e.id);
+    app.txn().removeWhere<model::Envelope>(
+        [&](const model::Envelope& env) { return env.target.object == id; });
     for (const auto& e : s.groups)
         if (e.value->vca)
             app.txn().modify<model::TrackGroup>(e.id,

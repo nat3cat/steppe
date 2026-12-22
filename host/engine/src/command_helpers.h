@@ -10,6 +10,7 @@
 
 #include "command_validation.h"
 #include "supple/engine/app.h"
+#include "supple/model/session_edits.h"
 #include "supple/notation/notation.h"
 
 namespace supple::engine {
@@ -28,6 +29,12 @@ namespace fs = std::filesystem;
 inline json::Value j(std::string_view text) { return json::parse(text).value(); }
 
 inline EngineApp& app(Context& ctx) { return ctx.service<EngineApp>(); }
+
+inline std::vector<std::string> idStrings(const std::vector<Id>& ids) {
+    std::vector<std::string> out;
+    for (const Id id : ids) out.push_back(id.str());
+    return out;
+}
 
 schema::Schema<std::string> idArg(const char* kindPrefix, const char* what);
 

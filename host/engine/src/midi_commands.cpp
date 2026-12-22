@@ -25,6 +25,7 @@
 #include "supple/model/follow.h"
 #include "supple/model/schemas.h"
 #include "supple/model/source_mapping.h"
+#include "supple/model/take_copy.h"
 
 namespace supple::engine {
 namespace {
@@ -1065,8 +1066,12 @@ Status detail::mergeMidi(const model::Session& s, model::EditTxn& txn, const std
     item.fadeOut = s.items.find(last)->fadeOut;
     model::placeItem(s, item, start, end - start);
     for (const Id id : ids) {
-        for (const Id t : s.items.find(id)->takes) SUPPLE_TRY(removeTakeObjects(txn, s, t));
-        if (id != base) txn.remove<model::Item>(id);
+        const auto& takes = s.items.find(id)->takes;
+        SUPPLE_TRY(checkTakesLeave(s, takes, "/items"));
+        if (id == base)
+            model::removeTakes(txn, takes);
+        else
+            model::removeItem(txn, id);
     }
     txn.put<model::Item>(base, std::move(item));
     if (following == 0) return {};

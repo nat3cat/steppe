@@ -26,6 +26,7 @@
 #include "supple/engine/app.h"
 #include "supple/engine/racks.h"
 #include "supple/model/schemas.h"
+#include "supple/model/session_edits.h"
 #include "supple/rack/stock.h"
 
 namespace supple::engine {
@@ -357,33 +358,6 @@ std::pair<double, double> freePlace(EngineApp& a, const model::Session& s, Id ra
     return {any ? right + 16 : 40, 40};
 }
 
-// --- removal -------------------------------------------------------------------------
-
-// A module and what hangs on it: its cables, envelopes on its knobs, an Out's
-// routes (a channel taking it loses its input), an In's sends, a plugin
-// module's plug-in and its envelopes.
-void removeModule(model::EditTxn& t, const model::Session& s, Id module) {
-    const model::RackModule& m = *s.modules.find(module);
-    for (const auto& e : s.cables)
-        if (e.value->from.object == module || e.value->to.object == module ||
-            (m.fx && e.value->to.object == *m.fx))
-            t.remove<model::Cable>(e.id);
-    for (const auto& e : s.envelopes)
-        if (e.value->target.object == module || (m.fx && e.value->target.object == *m.fx))
-            t.remove<model::Envelope>(e.id);
-    for (const auto& e : s.routes) {
-        if (e.value->from.module != module && e.value->to.module != module) continue;
-        for (const auto& tr : s.tracks)
-            if (tr.value->record.input == e.id)
-                t.modify<model::Track>(tr.id, [](model::Track& x) { x.record.input.reset(); });
-        for (const auto& env : s.envelopes)
-            if (env.value->target.object == e.id) t.remove<model::Envelope>(env.id);
-        t.remove<model::Route>(e.id);
-    }
-    t.remove<model::RackModule>(module);
-    if (m.fx) t.remove<model::FxInstance>(*m.fx);
-}
-
 }  // namespace
 
 // Exposed to the module library's commands (module_commands.cpp).
@@ -577,9 +551,7 @@ std::vector<schema::Warning> removeRacksOn(model::EditTxn& t, const model::Sessi
                                 "/track"});
             continue;
         }
-        for (const auto& m : s.modules)
-            if (m.value->rack == r.id) removeModule(t, s, m.id);
-        t.remove<model::Rack>(r.id);
+        model::removeRack(t, r.id);
         warnings.push_back(
             {"track.rack_removed",
              "removed " + rack + (sends.empty() ? std::string() : " and its rack sends " + sends),
@@ -855,10 +827,7 @@ void registerRackRemoveCommand(cmd::Registry& registry) {
         const model::Session s = app(ctx).view();
         auto id = rackId(s, a.rack);
         if (!id) return std::move(id).error();
-        model::EditTxn& t = app(ctx).txn();
-        for (const auto& m : s.modules)
-            if (m.value->rack == *id) removeModule(t, s, m.id);
-        t.remove<model::Rack>(*id);
+        model::removeRack(app(ctx).txn(), *id);
         return json::Value::object();
     };
     addChecked(registry, std::move(c));
@@ -1404,7 +1373,7 @@ void registerModuleRemoveCommand(cmd::Registry& registry) {
         const model::Session s = app(ctx).view();
         auto id = moduleId(s, a.module);
         if (!id) return std::move(id).error();
-        removeModule(app(ctx).txn(), s, *id);
+        model::removeModule(app(ctx).txn(), *id);
         return json::Value::object();
     };
     addChecked(registry, std::move(c));

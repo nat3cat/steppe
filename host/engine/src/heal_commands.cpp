@@ -4,6 +4,7 @@
 #include "command_validation.h"
 #include "supple/model/item_edits.h"
 #include "supple/model/schemas.h"
+#include "supple/model/session_edits.h"
 
 namespace supple::engine {
 namespace {
@@ -49,9 +50,8 @@ void registerHealCommands(cmd::Registry& registry) {
                         for (model::Id fx : tk->chain)
                             for (model::Id route : model::modulationsInto(s, fx))
                                 app.txn().routeLivesOn(route);
-                for (auto take : s.items.find(group.items[i])->takes)
-                    SUPPLE_TRY(removeTakeObjects(app.txn(), app.view(), take));
-                app.txn().remove<model::Item>(group.items[i]);
+                SUPPLE_TRY(checkTakesLeave(s, s.items.find(group.items[i])->takes, "/items"));
+                model::removeItem(app.txn(), group.items[i]);
             }
             app.txn().put(group.items.front(), group.item);
             for (const auto& [id, env] : group.envelopes) app.txn().put(id, env);

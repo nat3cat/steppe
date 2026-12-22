@@ -360,9 +360,8 @@ Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& pe
                 const auto remove = [&](Id it) -> Status {
                     const model::Session now = app.view();
                     SUPPLE_TRY(checkUnlocked(now, it));
-                    for (Id tk : now.items.find(it)->takes)
-                        SUPPLE_TRY(removeTakeObjects(t, now, tk));
-                    t.remove<model::Item>(it);
+                    SUPPLE_TRY(checkTakesLeave(now, now.items.find(it)->takes, "/take"));
+                    model::removeItem(t, it);
                     return {};
                 };
                 const auto fade = [&](Id it, bool in) {

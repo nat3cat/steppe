@@ -466,10 +466,7 @@ void registerRouteCommands(cmd::Registry& registry) {
                 if (e.value->record.input == *id || e.value->record.midiInput == *id)
                     return Error("route.in_use", a.route + " is a record input on " + e.id.str(),
                                  "/route", "change that track's record input first");
-            auto& t = app(ctx).txn();
-            for (const auto& e : s.envelopes)
-                if (e.value->target.object == *id) t.remove<model::Envelope>(e.id);
-            t.remove<model::Route>(*id);
+            app(ctx).txn().remove<model::Route>(*id);
             return Empty{};
         };
         addChecked(registry, std::move(c));

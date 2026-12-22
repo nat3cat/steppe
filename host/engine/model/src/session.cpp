@@ -81,6 +81,14 @@ std::string_view prefix(Kind kind) {
     return kind == Kind::Project ? "project" : kPrefixes[static_cast<std::size_t>(kind)];
 }
 
+std::string_view kindWord(Kind kind) {
+    static constexpr std::string_view kWords[kKindCount] = {
+        "track",    "item",   "take",   "media",      "midi",    "fx",    "route", "env",
+        "autoitem", "marker", "region", "tempo",      "timesig", "group", "lane",  "render",
+        "rack",     "module", "cable",  "modulation", "context", "scene", "clip"};
+    return kind == Kind::Project ? "project" : kWords[static_cast<std::size_t>(kind)];
+}
+
 std::optional<Kind> kindFromPrefix(std::string_view p) {
     for (std::size_t i = 0; i < kKindCount; ++i)
         if (kPrefixes[i] == p) return static_cast<Kind>(i);
@@ -169,31 +177,26 @@ std::vector<Change> EditTxn::changes() const {
     return out;
 }
 
-void EditTxn::removeItemsOn(Id envelope) {
-    std::vector<Id> on;
-    for (const auto& e : base_.autoItems)
-        if (const AutomationItem* ai = get<AutomationItem>(e.id); ai && ai->envelope == envelope)
-            on.push_back(e.id);
-    for (Id id : created_)
-        if (id.kind == Kind::AutoItem)
-            if (const AutomationItem* ai = get<AutomationItem>(id); ai && ai->envelope == envelope)
-                on.push_back(id);
-    for (Id id : on) remove<AutomationItem>(id);
-}
-
-void EditTxn::removeModulationsOn(Id object) {
-    auto uses = [&](Id id) {
-        const Modulation* m = get<Modulation>(id);
-        return m && (m->source.module == object || m->target.object == object);
-    };
-    std::vector<Id> on;
-    for (const auto& e : base_.modulations)
-        if (uses(e.id)) on.push_back(e.id);
-    for (Id id : created_)
-        if (id.kind == Kind::Modulation && uses(id) &&
-            std::find(on.begin(), on.end(), id) == on.end())
-            on.push_back(id);
-    for (Id id : on) remove<Modulation>(id);
+void EditTxn::removeDependents(Id object) {
+    switch (object.kind) {
+        case Kind::Envelope:
+            removeWhere<AutomationItem>([&](const auto& item) { return item.envelope == object; });
+            return;
+        case Kind::Track:
+        case Kind::Take:
+        case Kind::Route:
+        case Kind::Fx:
+        case Kind::Module:
+        case Kind::Group:
+            break;
+        default:
+            return;
+    }
+    removeWhere<Envelope>([&](const auto& env) { return env.target.object == object; });
+    removeWhere<Modulation>(
+        [&](const auto& m) { return m.source.module == object || m.target.object == object; });
+    if (object.kind == Kind::Fx)
+        removeWhere<Route>([&](const auto& route) { return route.to.fx == object; });
 }
 
 Status EditTxn::updateViews() const {

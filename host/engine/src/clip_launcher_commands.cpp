@@ -15,31 +15,12 @@
 #include "supple/model/launcher.h"
 #include "supple/model/numeric.h"
 #include "supple/model/schemas.h"
-#include "supple/model/take_owner.h"
 #include "supple/model/take_copy.h"
+#include "supple/model/take_owner.h"
 
 namespace supple::engine {
 
 // --- shared ------------------------------------------------------------------------
-
-Status removeClipObjects(model::EditTxn& t, const model::Session& s, Id clip) {
-    const model::Clip* c = s.clips.find(clip);
-    if (!c) return {};
-    for (Id take : c->takes) SUPPLE_TRY(removeTakeObjects(t, s, take));
-    t.remove<model::Clip>(clip);
-    return {};
-}
-
-Result<std::vector<Id>> removeClipsWhere(model::EditTxn& t, const model::Session& s,
-                                         const std::function<bool(const model::Clip&)>& which) {
-    std::vector<Id> removed;
-    for (const auto& e : s.clips)
-        if (which(*e.value)) {
-            SUPPLE_TRY(removeClipObjects(t, s, e.id));
-            removed.push_back(e.id);
-        }
-    return removed;
-}
 
 void warnClipsRemoved(cmd::Context& ctx, const std::vector<Id>& clips, const std::string& path) {
     if (clips.empty()) return;
@@ -1041,14 +1022,18 @@ void registerSceneCommands(cmd::Registry& registry) {
             auto id = sceneArg(s, a.scene, "/scene");
             if (!id) return std::move(id).error();
             model::EditTxn& t = app.txn();
-            auto removed =
-                removeClipsWhere(t, s, [&](const model::Clip& clip) { return clip.scene == *id; });
-            if (!removed) return std::move(removed).error();
+            std::vector<Id> removed;
+            for (const auto& e : s.clips)
+                if (e.value->scene == *id) removed.push_back(e.id);
+            for (const Id clip : removed) {
+                SUPPLE_TRY(checkTakesLeave(s, s.clips.find(clip)->takes, "/scene"));
+                model::removeClip(t, clip);
+            }
             t.remove<model::Scene>(*id);
             auto order = scenesInOrder(s);
             std::erase(order, *id);
             renumber(t, s, order);
-            warnClipsRemoved(ctx, *removed, "/scene");
+            warnClipsRemoved(ctx, removed, "/scene");
             return Empty{};
         };
         addChecked(registry, std::move(c));
@@ -1429,7 +1414,8 @@ void registerClipCommands(cmd::Registry& registry) {
             const model::Session s = app.view();
             auto id = clipArg(s, a.clip, "/clip");
             if (!id) return std::move(id).error();
-            SUPPLE_TRY(removeClipObjects(app.txn(), s, *id));
+            SUPPLE_TRY(checkTakesLeave(s, s.clips.find(*id)->takes, "/clip"));
+            model::removeClip(app.txn(), *id);
             return Empty{};
         };
         addChecked(registry, std::move(c));

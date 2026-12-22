@@ -47,6 +47,8 @@ inline constexpr std::size_t kKindCount = 23;
 
 std::string_view prefix(Kind kind);  // "tr"
 std::optional<Kind> kindFromPrefix(std::string_view prefix);
+// The word commands and errors use for a kind: "track", "env", "timesig".
+std::string_view kindWord(Kind kind);
 
 struct Id {
     Kind kind = Kind::Track;

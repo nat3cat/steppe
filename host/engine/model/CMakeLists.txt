@@ -18,6 +18,7 @@ supple_add_library(model
     src/render_settings.cpp
     src/schemas.cpp
     src/session.cpp
+    src/session_edits.cpp
     src/strips.cpp
     src/take_copy.cpp
     src/take_owner.cpp
@@ -37,6 +38,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_music_recipe.cpp
     tests/test_note_turns.cpp
     tests/test_racks.cpp
+    tests/test_session_edits.cpp
     tests/test_take_owner.cpp
     tests/test_versions.cpp)
 endif()

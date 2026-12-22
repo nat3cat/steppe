@@ -217,62 +217,20 @@ void registerTrackCommands(cmd::Registry& registry) {
                     "tr.has_children",
                     a.track + " is a folder with " + std::to_string(tr.children.size()) + " tracks",
                     "/track", "move or remove its children first");
-            // Its clips, with their takes (ADR-0097).
-            auto clips =
-                removeClipsWhere(t, s, [&](const model::Clip& clip) { return clip.track == id; });
-            if (!clips) return std::move(clips).error();
-            warnClipsRemoved(ctx, *clips, "/track");
-            std::set<Id> gone(tr.chain.begin(), tr.chain.end());
-            gone.insert(tr.inputChain.begin(), tr.inputChain.end());
-            gone.insert(id);
+            std::vector<Id> takes, clips;
             for (const auto& e : s.items)
+                if (e.value->track == id)
+                    takes.insert(takes.end(), e.value->takes.begin(), e.value->takes.end());
+            for (const auto& e : s.clips)
                 if (e.value->track == id) {
-                    for (Id tk : e.value->takes) {
-                        const model::Take* take = s.takes.find(tk);
-                        if (take)
-                            for (Id f : take->chain) {
-                                t.remove<model::FxInstance>(f);
-                                gone.insert(f);
-                            }
-                        t.remove<model::Take>(tk);
-                        gone.insert(tk);  // its envelopes go too
-                    }
-                    t.remove<model::Item>(e.id);
+                    clips.push_back(e.id);
+                    takes.insert(takes.end(), e.value->takes.begin(), e.value->takes.end());
                 }
-            for (Id f : tr.chain) t.remove<model::FxInstance>(f);
-            for (Id f : tr.inputChain) t.remove<model::FxInstance>(f);
-            for (const auto& e : s.routes)
-                if ((e.value->from.track && *e.value->from.track == id) ||
-                    (e.value->to.track && *e.value->to.track == id) ||
-                    (e.value->to.fx && std::count(tr.chain.begin(), tr.chain.end(),
-                                                  *e.value->to.fx))) {  // keys into its plug-ins
-                    gone.insert(e.id);
-                    t.remove<model::Route>(e.id);
-                }
-            for (const auto& e : s.envelopes)
-                if (gone.count(e.value->target.object)) t.remove<model::Envelope>(e.id);
-            // Its racks (ADR-0062), and Notes modules elsewhere stop playing it.
+            SUPPLE_TRY(checkTakesLeave(s, takes, "/track"));
+            warnClipsRemoved(ctx, clips, "/track");
             // Each rack it takes or moves is reported, with its sends (ADR-0075).
             for (const auto& w : removeRacksOn(t, s, id)) ctx.warn(w.code, w.message, w.path);
-            for (const auto& e : s.modules)
-                if (e.value->source == id)
-                    t.modify<model::RackModule>(e.id,
-                                                [](model::RackModule& m) { m.source.reset(); });
-            if (!tr.parent) {
-                auto p = t.project();
-                std::erase(p.masters, id);
-                t.setProject(std::move(p));
-            } else
-                t.modify<model::Track>(*tr.parent, [&](model::Track& p) {
-                    p.children.erase(std::remove(p.children.begin(), p.children.end(), id),
-                                     p.children.end());
-                });
-            for (const auto& g : s.groups)
-                if (std::find(g.value->members.begin(), g.value->members.end(), id) !=
-                    g.value->members.end())
-                    t.modify<model::TrackGroup>(
-                        g.id, [&](auto& group) { std::erase(group.members, id); });
-            t.remove<model::Track>(id);
+            model::removeTrack(t, id);
             return Empty{};
         };
         addChecked(registry, std::move(c));
@@ -580,24 +538,13 @@ void registerTrackCommands(cmd::Registry& registry) {
                     if (!midiInput) midiInput = input;
                     input.reset();
                 }
-            // A route and the automation of its level and pan.
-            auto removeRoute = [&](Id route) {
-                for (const auto& env : s.envelopes)
-                    if (env.value->target.object == route) {
-                        for (const auto& item : s.autoItems)
-                            if (item.value->envelope == env.id)
-                                app.txn().remove<model::AutomationItem>(item.id);
-                        app.txn().remove<model::Envelope>(env.id);
-                    }
-                app.txn().remove<model::Route>(route);
-            };
             const model::Route* audioRoute = input ? s.routes.find(*input) : nullptr;
             const bool hardwareAudio = audioRoute && audioRoute->from.hwChannels;
             // No hardware audio input (record_input: null), or no rack Out
             // (record_rack: null): each takes off only an input of its kind.
             if ((clearAudio && hardwareAudio) ||
                 (clearRack && audioRoute && audioRoute->from.module)) {
-                removeRoute(*input);
+                model::removeRoute(app.txn(), *input);
                 input.reset();
             }
             const bool clearMidi = a.recordMidi && a.recordMidi->isNull();
@@ -619,7 +566,7 @@ void registerTrackCommands(cmd::Registry& registry) {
                     if (!input)
                         input = midiInput;
                     else
-                        removeRoute(*midiInput);
+                        model::removeRoute(app.txn(), *midiInput);
                     midiInput.reset();
                 }
                 std::vector<int> channels(recordInput->begin(), recordInput->end());
@@ -638,7 +585,7 @@ void registerTrackCommands(cmd::Registry& registry) {
                 }
             }
             if (clearMidi) {
-                if (midiInput) removeRoute(*midiInput);
+                if (midiInput) model::removeRoute(app.txn(), *midiInput);
                 midiInput.reset();
             } else if (a.recordMidi || a.midiChannel) {
                 // MIDI replaces either audio source, including a rack Out.
@@ -646,7 +593,7 @@ void registerTrackCommands(cmd::Registry& registry) {
                     if (!midiInput)
                         midiInput = input;
                     else
-                        removeRoute(*input);
+                        model::removeRoute(app.txn(), *input);
                     input.reset();
                 }
                 const model::Route* old = midiInput ? s.routes.find(*midiInput) : nullptr;
@@ -683,7 +630,7 @@ void registerTrackCommands(cmd::Registry& registry) {
                     if (!input)
                         input = midiInput;
                     else
-                        removeRoute(*midiInput);
+                        model::removeRoute(app.txn(), *midiInput);
                     midiInput.reset();
                 }
                 if (input && s.routes.find(*input)) {

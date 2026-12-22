@@ -291,6 +291,23 @@ TEST_CASE("take.add {from} copies a peered take out of its bundle (round 192 F1 
     CHECK(s.takes.find({model::Kind::Take, 2})->warpPeers.size() == 2);
 }
 
+TEST_CASE("removing a track of a warp bundle leaves the other tracks' takes in place") {
+    WarpHost h;
+    h.run("take.hits.set", R"({"take":"tk_1","positions":[0.3,0.8]})");
+    h.run("track.add");
+    h.run("item.paste", R"({"items":[{"item":"it_1","track":"tr_2","position":0}]})");
+    h.run("audio.quantize", R"({"items":["it_1","it_2"],"grid":0.25})");
+    REQUIRE(h.app->head().takes.find({model::Kind::Take, 2})->warpPeers.size() == 2);
+    // A locked item's bundle does not change under it.
+    h.run("item.set", R"({"item":"it_2","locked":true})");
+    CHECK(requireError(h.call("track.remove", R"({"track":"tr_1"})")).code == "item.locked");
+    h.run("item.set", R"({"item":"it_2","locked":false})");
+    h.run("track.remove", R"({"track":"tr_1"})");
+    const auto& left = *h.app->head().takes.find({model::Kind::Take, 2});
+    CHECK(left.warpPeers.empty());
+    CHECK(left.stretchMarkers.size() > 2);
+}
+
 TEST_CASE("audio bundles retain shared preparation through stem selection and copy remapping") {
     WarpHost h;
     h.run("take.hits.set", R"({"take":"tk_1","positions":[0.3,0.8]})");

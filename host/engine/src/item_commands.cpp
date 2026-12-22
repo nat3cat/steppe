@@ -656,8 +656,8 @@ void registerItemCommands(cmd::Registry& registry) {
             if (!id) return std::move(id).error();
             SUPPLE_TRY(checkUnlocked(s, *id));
             model::EditTxn& t = app.txn();
-            for (Id tk : s.items.find(*id)->takes) SUPPLE_TRY(removeTakeObjects(t, s, tk));
-            t.remove<model::Item>(*id);
+            SUPPLE_TRY(checkTakesLeave(s, s.items.find(*id)->takes, "/item"));
+            model::removeItem(t, *id);
             return Empty{};
         };
         addChecked(registry, std::move(c));
@@ -1262,70 +1262,10 @@ void registerItemCommands(cmd::Registry& registry) {
             const auto s = app(ctx).view();
             auto id = existing<model::Item>(s, a.item, "/item");
             if (!id) return std::move(id).error();
-            const model::Item& old = *s.items.find(*id);
             SUPPLE_TRY(checkUnlocked(s, *id));
-            const auto* tr = s.tracks.find(old.track);
-            model::Timebase tb = s.project->timebase;
-            if (tr) {
-                if (tr->timebase == model::TrackTimebase::Time) tb = model::Timebase::Time;
-                if (tr->timebase == model::TrackTimebase::Beats) tb = model::Timebase::Beats;
-                if (tr->timebase == model::TrackTimebase::BeatsPosition)
-                    tb = model::Timebase::BeatsPosition;
-            }
-            if (old.timebase == model::ItemTimebase::Time) tb = model::Timebase::Time;
-            if (old.timebase == model::ItemTimebase::Beats) tb = model::Timebase::Beats;
-            if (old.timebase == model::ItemTimebase::BeatsPosition)
-                tb = model::Timebase::BeatsPosition;
-            const double splitSec = s.timeMap->secondsAt(a.at);
-            const double startBeat =
-                tb == model::Timebase::Time ? s.timeMap->beatAt(old.position) : old.position;
-            const double startSec = s.timeMap->secondsAt(startBeat);
-            const double endSec = tb == model::Timebase::Time ? old.position + old.length
-                                  : tb == model::Timebase::Beats
-                                      ? s.timeMap->secondsAt(old.position + old.length)
-                                      : startSec + old.length;
-            if (!(splitSec > startSec && splitSec < endSec))
-                return Error("item.split_range", "split must be inside the item", "/at",
-                             "choose a beat strictly after the start and before the end");
-            model::Item left = old, right = old;
-            if (tb == model::Timebase::Time) {
-                left.length = splitSec - startSec;
-                right.position = splitSec;
-                right.length = endSec - splitSec;
-            } else if (tb == model::Timebase::Beats) {
-                left.length = a.at - old.position;
-                right.position = a.at;
-                right.length = old.position + old.length - a.at;
-            } else {
-                left.length = splitSec - startSec;
-                right.position = a.at;
-                right.length = endSec - splitSec;
-            }
-            left.fadeOut.length = 0;
-            right.fadeIn.length = 0;
-            right.takes.clear();
-            auto& txn = app(ctx).txn();
-            for (Id oldTake : old.takes) {
-                auto source = dangling<model::Take>(s, oldTake, "/item");
-                if (!source) return std::move(source).error();
-                model::Take tk = **source;
-                const double delta = tk.source && tk.source->kind == model::Kind::Midi
-                                         ? (a.at - startBeat) * tk.playrate
-                                         : (splitSec - startSec) * tk.playrate;
-                if (tk.source && tk.source->kind == model::Kind::Media)
-                    model::rebaseAudioTake(tk, splitSec - startSec);
-                else
-                    tk.startOffset += delta;
-                unpoolCopiedSource(tk, s, txn);
-                auto cloned = copyTake(s, txn, oldTake, std::move(tk), a.at - startBeat);
-                if (!cloned) return std::move(cloned).error();
-                const Id fresh = *cloned;
-                right.takes.push_back(fresh);
-                if (old.activeTake == oldTake) right.activeTake = fresh;
-            }
-            txn.put<model::Item>(*id, std::move(left));
-            Id fresh = txn.create(std::move(right));
-            return SplitResult{id->str(), fresh.str(), {}, {}};
+            auto parts = model::splitItem(app(ctx).txn(), *id, a.at);
+            if (!parts) return std::move(parts).error();
+            return SplitResult{parts->first.str(), parts->second.str(), {}, {}};
         };
         addChecked(registry, std::move(c));
     }();

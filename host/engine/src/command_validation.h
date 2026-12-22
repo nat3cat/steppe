@@ -50,10 +50,10 @@ Status checkUnlockedTake(const model::Session& s, model::Id take, std::string pa
 Status checkItemTrack(const model::Session& s, model::Id track, const std::vector<model::Id>& takes,
                       std::string path, const model::Session* from = nullptr);
 
-// Removes a take with its FX, the envelopes on it and its FX, and its MIDI
-// source when nothing else uses it (take.remove, item.remove; take_commands.cpp).
-// The item's take list is the caller's to update.
-Status removeTakeObjects(model::EditTxn& t, const model::Session& s, model::Id take);
+// Whether takes may leave: the other takes of their warp bundles change with
+// them, so those must not be locked or frozen.
+Status checkTakesLeave(const model::Session& s, std::span<const model::Id> takes,
+                       const std::string& path);
 
 namespace detail {
 enum class CycleBy { Wrapper, Own, Nested };
