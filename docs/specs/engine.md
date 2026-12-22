@@ -5548,8 +5548,8 @@ routing (`MidiPortPreferences`, `midi_ports.h`; see "Hardware MIDI routing
 the record adds `clock`, `transport`, `spp`, `mtc` and
 `clock_while_stopped` (booleans, outputs only, validated by
 `parseMidiPortPreferences`; `MidiPortSettings` carries them). The records
-live in `preferences.json` (`supple.preferences/1.8`) as `midi_outputs`
-`{"<port>": {...}}`; `EngineApp` is their only writer (`midi.outputs.set`),
+live in `midi_ports.json` (see "Hardware MIDI routing (ADR-0072)");
+`EngineApp` is their only writer (`midi.outputs.set`),
 and a malformed record is skipped at startup with a warning, as for
 routing. `midi.outputs.set` resolves its port by a unique case-insensitive
 match among present and recorded names (a port that is neither is refused,
@@ -6608,46 +6608,25 @@ sender/device loss; native input losses without a retained port remain in the
 aggregate `midi_dropped`. Port latency_ms is the signed backend latency before
 user offset/lead; inputs currently report zero device latency.
 
-Preferences add `midi_inputs` and `midi_outputs` maps to
-`supple.preferences/1.6` (1.8 adds the outputs' clock members, ADR-0073),
-keyed by exact enumerated port name. Records retain unknown members, so a
-later version's survive edits. Defaults are enabled, zero offset, output
-reset_on_stop true and every clock member false. The engine writer raises
-an older schema label to the current one. A disabled input also stops the
-sync chase from following it. GUI and headless applications use the
-same preferences file; embedded hosts may provide their own persistence.
+The records are saved in `<config>/<slug>/midi_ports.json`
+(`supple.midi_ports/1.0`: `{midi_inputs, midi_outputs}`, each a map keyed by
+exact enumerated port name; `AppOptions::midiPortsFile`, `loadMidiPorts`).
+Records retain unknown members, so a later version's survive edits. Defaults
+are enabled, zero offset, output reset_on_stop true and every clock member
+false. A disabled input also stops the sync chase from following it. The app
+and the headless engine use the same file; embedded hosts may provide their
+own persistence. Versions before this file kept the two maps in
+`preferences.json`: while there is no `midi_ports.json`, they are read from the
+`preferences.json` beside it and saved in their own file at once.
 
-The engine and GUI share `engine::kPreferencesSchema` for the current machine
-preferences schema, including a new engine-owned preferences file.
-
-A newer version's file is never destroyed (round 134 G2, for every future
-bump). `engine::preferencesSchemaNewer` says whether a label is newer than
-this build's (a higher minor of 1, or a higher major; an absent or malformed
-label is not). Before every write over the file, the engine's MIDI records
-writer and the GUI's `Preferences::save` call `engine::keepNewerPreferences`:
-a file whose schema is newer is first copied, as it is, to the first free
-name of `<file>.<label, '/' as '-'>.bak`, `….2.bak`, `….3.bak`
-(`preferences.json.supple.preferences-1.13.bak`, `newerPreferencesBackup`).
-A backup is never overwritten, so going newer, older, newer, older keeps
-each round the newer version left. No copy is made when a backup of that
-label already holds the same bytes, or when the file holds what this writer
-last wrote there: the engine's writer then keeps the newer label and members,
-as before, so its own writes still read as newer, and it remembers its last
-write (`EngineApp`'s, per file) to tell them from the newer version's. A failed
-copy refuses the write (`preferences.backup`). The newer version reads only
-`preferences.json`: its user renames a backup back to use it. Reading a newer minor's settings is a separate decision,
-not made.
-
-MIDI preference records have one writer, EngineApp. Generic GUI preference
-saves preserve the latest records on disk and ask the engine to persist its
-current records; opening a dialog never replaces engine state from a snapshot.
-Startup uses `loadMidiPortPreferences` to skip each malformed MIDI record while
-retaining valid peers; a malformed input/output section is skipped as a whole.
+`EngineApp` is the records' only writer. A file it cannot use (damaged, or a
+newer version's) gives the defaults and a warning in `midi.inputs.get` and
+`midi.outputs.get`, and is kept as `midi_ports.json.bak` (core-json.md A.6).
+Startup skips each malformed MIDI record while retaining valid peers; a malformed input/output section is skipped as a whole.
 `midi.outputs.get` / `midi.inputs.get` retain skipped names with structured
 `midi.preferences` warnings (code, path, message, hint). A successful correction
 clears that record's warning. Skipped raw JSON records (and malformed whole
-sections) are retained and written back unchanged on unrelated edits, including
-writes to a new preferences file. An explicit correction merges into the raw
+sections) are retained and written back unchanged on unrelated edits. An explicit correction merges into the raw
 object, preserving its other fields, then validates strictly before replacing it.
 Command edits still use strict validation.
 

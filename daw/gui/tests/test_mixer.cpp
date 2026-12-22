@@ -30,7 +30,9 @@
 #include "meter_feed.h"
 #include "mixer.h"
 #include "mod_source.h"
+#include "mouse_dialog.h"
 #include "preferences.h"
+#include "preferences_dialog.h"
 #include "selection_edit.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
@@ -1950,6 +1952,20 @@ TEST_CASE("mixer: the chain's empty part takes a double-click (plugin browser); 
     CHECK(outputs[0] == model::kMaster);
 }
 
+namespace {
+gui::Preferences loadedPreferences(const std::filesystem::path& file) {
+    auto loaded = gui::Preferences::load(file);
+    for (const Error& problem : loaded.problems) FAIL_CHECK(problem.toString());
+    return *loaded;
+}
+// What a file with one wrong setting is told about it.
+Error skipped(const std::filesystem::path& file) {
+    const auto loaded = gui::Preferences::load(file);
+    REQUIRE(loaded.problems.size() == 1);
+    return loaded.error();
+}
+}  // namespace
+
 TEST_CASE("preferences: remembered plug-in choices are listed, forgotten one by one or all") {
     Fixture f;
     if (!f.ok) return;
@@ -1961,9 +1977,10 @@ TEST_CASE("preferences: remembered plug-in choices are listed, forgotten one by 
         {"clap", "com.acme.canary", "0123abcd", "bridge", "Canary Verb", "Acme", "1.2.0", 10},
         {"vst3", "com.acme.other", "ff00", "disable", "", "", "", 20},
         {"clap", "com.acme.fine", "aa", "normal", "Fine EQ", "Acme", "3.0", 30}};
-    gui::PreferencesDialog prefs(*f.root, *f.app, mouse, start, file);
+    gui::PreferencesStore store(*f.app, start, file);
+    gui::PreferencesDialog prefs(*f.root, store, mouse, f.notices);
     std::vector<std::string> problems;
-    prefs.onError = [&](const std::string& message) { problems.push_back(message); };
+    f.notices.onError = [&](const std::string& message) { problems.push_back(message); };
     prefs.open();
     f.root->frame(false);
     // A section of its own: the heading, the count, Forget all and a rule, then a row to a choice.
@@ -1989,8 +2006,8 @@ TEST_CASE("preferences: remembered plug-in choices are listed, forgotten one by 
     REQUIRE(f.root->click("prefs.remembered.row.1.forget"));
     f.root->frame(false);
     CHECK(problems.empty());
-    REQUIRE(prefs.preferences().rememberedLoads.size() == 2);
-    CHECK(prefs.preferences().rememberedLoads[1].id == "com.acme.fine");
+    REQUIRE(store.values().rememberedLoads.size() == 2);
+    CHECK(store.values().rememberedLoads[1].id == "com.acme.fine");
     CHECK(f.node("prefs.remembered.row.1.name")->valueText().rfind("Fine EQ", 0) == 0);
     CHECK_FALSE(f.root->find("prefs.remembered.row.2"));
     auto saved = gui::Preferences::load(file);
@@ -1999,7 +2016,7 @@ TEST_CASE("preferences: remembered plug-in choices are listed, forgotten one by 
     // Forget all: the sentence stands where the rows were, and no button to clear nothing.
     REQUIRE(f.root->click("prefs.remembered.forget_all"));
     f.root->frame(false);
-    CHECK(prefs.preferences().rememberedLoads.empty());
+    CHECK(store.values().rememberedLoads.empty());
     CHECK(f.root->find("prefs.remembered.empty"));
     CHECK_FALSE(f.root->find("prefs.remembered.forget_all"));
     CHECK(f.node("prefs.remembered.count")->valueText() == "none");
@@ -2135,17 +2152,16 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     views::MouseMap map;
     gui::MouseDialog mouse(*f.root, map, f.notices);
     const auto file = f.dir / "config" / "preferences.json";
-    gui::PreferencesDialog prefs(*f.root, *f.app, mouse, gui::Preferences{}, file);
+    gui::PreferencesStore store(*f.app, gui::Preferences{}, file);
+    gui::PreferencesDialog prefs(*f.root, store, mouse, f.notices);
     prefs.onLinux = true;  // the rows every platform can test
     CHECK(f.app->defaultMonitor() == model::Monitor::On);
     CHECK(f.app->copyImportedMedia());
-    auto port = json::Value::object({{"clock", true}, {"offset_ms", -2.5}});
-    REQUIRE(f.app->setMidiPreferences({}, {{"Synth", port}}, false));
     prefs.open();
     f.root->frame(false);
     REQUIRE(prefs.isOpen());
     // New channels' monitoring.
-    prefs.setDefaultMonitor(model::Monitor::Off);
+    REQUIRE(store.change([&](gui::Preferences& p) { p.defaultMonitor = model::Monitor::Off; }));
     CHECK(f.node("prefs.monitor.set")->valueText() == "Off");
     CHECK(f.track(f.addTrack("channel", "A")).record.monitor == model::Monitor::Off);
     // The low-level settings are under Advanced, closed until asked for; the
@@ -2255,7 +2271,7 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     auto activate = menu->onActivate;  // activation closes/destroys the menu
     activate(3);                       // Limit: 4
     CHECK(f.app->audioThreadLimit() == 4);
-    CHECK_FALSE(prefs.setAudioThreads(65));
+    CHECK_FALSE(store.change([&](gui::Preferences& p) { p.audioThreads = 65; }));
     // Copying imports, toggled.
     REQUIRE(f.root->click("prefs.imports.set"));
     CHECK_FALSE(f.app->copyImportedMedia());
@@ -2268,7 +2284,8 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     choose(1);  // In a shared bridge process
     CHECK(f.app->pluginIsolation() == model::Isolation::SharedBridge);
     CHECK(f.node("prefs.isolation.set")->valueText() == "In a shared bridge process");
-    CHECK_FALSE(prefs.setPluginIsolation(model::Isolation::Inherit));
+    CHECK_FALSE(
+        store.change([&](gui::Preferences& p) { p.pluginIsolation = model::Isolation::Inherit; }));
     CHECK(f.app->pluginIsolation() == model::Isolation::SharedBridge);
     // Recording over an item (ADR-0103), from the menu: the engine's setting at once.
     CHECK(f.app->stackRecordedTakes());
@@ -2289,13 +2306,11 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     prefs.refresh();
     CHECK(f.node("prefs.stack.set")->valueText() == "New take");
     // The render folder: absolute only.
-    CHECK_FALSE(prefs.setRenderDirectory("relative/renders"));
-    REQUIRE(prefs.setRenderDirectory(f.dir / "my renders"));
+    CHECK_FALSE(store.change([&](gui::Preferences& p) { p.renderDirectory = "relative/renders"; }));
+    REQUIRE(store.change([&](gui::Preferences& p) { p.renderDirectory = f.dir / "my renders"; }));
     CHECK(f.app->rendersDir() == f.dir / "my renders");
-    auto saved = requireValue(gui::Preferences::load(file));
+    auto saved = loadedPreferences(file);
     CHECK(saved.defaultMonitor == model::Monitor::Off);
-    CHECK(saved.midiOutputs.at("Synth").find("clock")->asBool());
-    CHECK(engine::midiPortSettings(saved.midiOutputs, "Synth").offsetMs == -2.5);
     CHECK(saved.audioThreads == 4);
     CHECK_FALSE(saved.copyImports);
     CHECK(saved.pluginIsolation == model::Isolation::SharedBridge);
@@ -2304,13 +2319,14 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     // A failed save changes neither the shown nor the effective setting.
     std::filesystem::remove(file);
     std::filesystem::create_directory(file);
-    CHECK_FALSE(prefs.setAudioThreads(8));
+    CHECK_FALSE(store.change([&](gui::Preferences& p) { p.audioThreads = 8; }));
     CHECK(f.app->audioThreadLimit() == 4);
     CHECK(f.node("prefs.threads.set")->valueText() == "Limit: 4");
     REQUIRE(f.root->click("prefs.close"));
     // A loaded file applies to the app when the dialog is made.
     f.app->setRendersDir({});
-    gui::PreferencesDialog again(*f.root, *f.app, mouse, saved, {});
+    gui::PreferencesStore againStore(*f.app, saved, {});
+    gui::PreferencesDialog again(*f.root, againStore, mouse, f.notices);
     CHECK(f.app->rendersDir() == f.dir / "my renders");
     CHECK_FALSE(f.app->stackRecordedTakes());  // what record.set {stack_takes} sets
 }
@@ -2325,11 +2341,12 @@ TEST_CASE("preferences: hybrid CPU scheduling is saved for the next engine start
     // A current file without the field keeps its settings and gets the default.
     REQUIRE(
         writeFileAtomic(file, std::string(R"({"audio_threads":0,"copy_imported_media":false,)") +
-                                  R"("schema":")" + engine::kPreferencesSchema + "\"}"));
-    const auto stored = requireValue(gui::Preferences::load(file));
+                                  R"("schema":"supple.preferences/1.12"})"));
+    const auto stored = loadedPreferences(file);
     CHECK(stored.hybridScheduling);
     CHECK_FALSE(stored.copyImports);
-    gui::PreferencesDialog prefs(*f.root, *f.app, mouse, stored, file);
+    gui::PreferencesStore store(*f.app, stored, file);
+    gui::PreferencesDialog prefs(*f.root, store, mouse, f.notices);
     CHECK(f.app->hybridScheduling());
     prefs.open();
     f.root->frame(false);
@@ -2361,20 +2378,21 @@ TEST_CASE("preferences: hybrid CPU scheduling is saved for the next engine start
     CHECK_FALSE(f.app->hybridScheduling());
     CHECK(f.app->engine() == running);
     CHECK(f.node("prefs.hybrid.set")->valueText() == "Leave to the operating system");
-    const auto saved = requireValue(gui::Preferences::load(file));
+    const auto saved = loadedPreferences(file);
     CHECK_FALSE(saved.hybridScheduling);
     CHECK_FALSE(saved.copyImports);
     // A failed save changes neither the shown nor the effective setting.
     std::filesystem::remove(file);
     std::filesystem::create_directory(file);
-    CHECK_FALSE(prefs.setHybridScheduling(true));
-    CHECK_FALSE(prefs.preferences().hybridScheduling);
+    CHECK_FALSE(store.change([&](gui::Preferences& p) { p.hybridScheduling = true; }));
+    CHECK_FALSE(store.values().hybridScheduling);
     CHECK_FALSE(f.app->hybridScheduling());
     CHECK(f.node("prefs.hybrid.set")->valueText() == "Leave to the operating system");
     REQUIRE(f.root->click("prefs.close"));
     // A saved choice reaches the app as the dialog is made, and shows at once.
     f.app->setHybridScheduling(true);
-    gui::PreferencesDialog again(*f.root, *f.app, mouse, saved, {});
+    gui::PreferencesStore againStore(*f.app, saved, {});
+    gui::PreferencesDialog again(*f.root, againStore, mouse, f.notices);
     CHECK_FALSE(f.app->hybridScheduling());
     again.open();
     f.root->frame(false);
@@ -2384,62 +2402,44 @@ TEST_CASE("preferences: hybrid CPU scheduling is saved for the next engine start
     REQUIRE(f.root->click("prefs.close"));
 }
 
-// Round 134 G2: a newer version's preferences file is not read (its settings may mean something
-// this version does not know), and it is not destroyed either: before this version first writes
-// over it, the original is kept beside it, once, and the dialog and status line say so.
-TEST_CASE("preferences: a newer version's file is kept before the first save, and said") {
+// A newer version's preferences file is not read (its settings may mean something this version
+// does not know), and it is not lost either: it is kept beside itself, and the dialog says so.
+TEST_CASE("preferences: a newer version's file is kept, and the dialog says so") {
     Fixture f;
     if (!f.ok) return;
     const auto file = f.dir / "config" / "preferences.json";
     const std::string newer =
         R"({"copy_imported_media":false,"future":{"a":1},"schema":"supple.preferences/1.13"})";
     REQUIRE(writeFileAtomic(file, newer));
-    auto loaded = requireError(gui::Preferences::load(file));
-    CHECK(loaded.code == "preferences.newer");
-    CHECK(loaded.path == "/schema");
-    CHECK(loaded.message.find("newer version (supple.preferences/1.13)") != std::string::npos);
-    CHECK(loaded.message.find("defaults") != std::string::npos);
-    const auto backup = f.dir / "config" / "preferences.json.supple.preferences-1.13.bak";
-    CHECK(loaded.hint.find(backup.filename().string()) != std::string::npos);
-    // The newer version reads preferences.json only: the hint says to rename the backup back.
-    CHECK(loaded.hint.find("rename that file back to preferences.json") != std::string::npos);
+    const auto loaded = gui::Preferences::load(file);
+    REQUIRE_FALSE(loaded);
+    CHECK(loaded.error().code == "config.newer");
+    CHECK(loaded->copyImports);  // the defaults
+    const auto backup = f.dir / "config" / "preferences.json.bak";
+    CHECK(loaded.copy == backup);
     // The app starts on the defaults with that file, and says why above the settings.
     views::MouseMap map;
     gui::MouseDialog mouse(*f.root, map, f.notices);
-    gui::PreferencesDialog prefs(*f.root, *f.app, mouse, gui::Preferences{}, file);
-    prefs.fileNotice = loaded.message + "; " + loaded.hint + ".";
-    prefs.open();
-    f.root->frame(false);
-    REQUIRE(f.root->find("prefs.file.note"));
-    CHECK(f.node("prefs.file.note")->valueText() == prefs.fileNotice);
-    CHECK(f.node("prefs.file.note")->bounds().y < f.node("prefs.audio")->bounds().y);
-    CHECK_FALSE(std::filesystem::exists(backup));  // reading it wrote nothing
-    // The first save keeps the newer file as it was, then writes this version's.
-    REQUIRE(prefs.setCopyImports(false));
-    REQUIRE(std::filesystem::exists(backup));
-    auto text = [](const std::filesystem::path& p) {
-        const auto bytes = readFile(p).value();
-        return std::string(bytes.begin(), bytes.end());
-    };
-    CHECK(text(backup) == newer);
-    CHECK(text(file).find(engine::kPreferencesSchema) != std::string::npos);
-    // Never over a backup: newer, older, newer again (other settings), older: the second round
-    // goes beside the first, numbered; the first is untouched.
-    const std::string second = R"({"schema":"supple.preferences/1.13"})";
-    REQUIRE(writeFileAtomic(file, second));
-    REQUIRE(prefs.setCopyImports(true));
-    CHECK(text(backup) == newer);
-    const auto backup2 = f.dir / "config" / "preferences.json.supple.preferences-1.13.2.bak";
-    REQUIRE(std::filesystem::exists(backup2));
-    CHECK(text(backup2) == second);
-    // A newer file already kept (the same bytes as a backup) is not copied again.
-    REQUIRE(writeFileAtomic(file, newer));
-    REQUIRE(prefs.setCopyImports(false));
-    CHECK_FALSE(std::filesystem::exists(f.dir / "config" /
-                                        "preferences.json.supple.preferences-1.13.3.bak"));
-    REQUIRE(f.root->click("prefs.close"));
+    {
+        gui::PreferencesStore store(*f.app, f.notices.settings(loaded), file);
+        gui::PreferencesDialog prefs(*f.root, store, mouse, f.notices);
+        prefs.open();
+        f.root->frame(false);
+        REQUIRE(f.root->find("prefs.file.note"));
+        const std::string note = f.node("prefs.file.note")->valueText();
+        CHECK(note.find("newer version (supple.preferences/1.13)") != std::string::npos);
+        CHECK(note.find("kept as preferences.json.bak") != std::string::npos);
+        CHECK(f.node("prefs.file.note")->bounds().y < f.node("prefs.audio")->bounds().y);
+        // A save writes this version's file; the newer one is as it was.
+        REQUIRE(store.change([](gui::Preferences& p) { p.copyImports = false; }));
+        CHECK(readTextFile(backup).value() == newer);
+        CHECK(gui::Preferences::load(file));
+        REQUIRE(f.root->click("prefs.close"));
+    }
     // Without a notice the dialog has no such line.
-    gui::PreferencesDialog plain(*f.root, *f.app, mouse, gui::Preferences{}, {});
+    const gui::Notices quiet;
+    gui::PreferencesStore store(*f.app);
+    gui::PreferencesDialog plain(*f.root, store, mouse, quiet);
     plain.open();
     f.root->frame(false);
     CHECK(f.root->find("prefs.file.note") == nullptr);
@@ -2479,7 +2479,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
                                "Acme", "1.2.0", 1763400000000},
                               {"vst3", "com.acme.other", "ff00", "disable", "", "", "", 5}};
     REQUIRE(values.save(file));
-    auto loaded = requireValue(gui::Preferences::load(file));
+    auto loaded = loadedPreferences(file);
     CHECK(loaded.defaultMonitor == model::Monitor::Auto);
     CHECK(loaded.audioThreads == 3);
     CHECK_FALSE(loaded.hybridScheduling);
@@ -2487,13 +2487,12 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
     CHECK(loaded.preventDeepIdle);
     CHECK(loaded.renderDirectory == scratch.path / "renders");
     CHECK_FALSE(loaded.copyImports);
-    CHECK_FALSE(loaded.stackRecordedTakes);  // 1.11, ADR-0103
+    CHECK_FALSE(loaded.stackRecordedTakes);
     CHECK(loaded.pluginIsolation == model::Isolation::Dedicated);
     CHECK(loaded.renderOpenFolder);
     CHECK(loaded.audio == values.audio);
     CHECK(loaded.sync == values.sync);
-    CHECK(loaded.rememberedLoads == values.rememberedLoads);  // 1.10, topic 7d
-    CHECK(loaded.midiOutputs.empty());  // the engine writes these records, not the GUI
+    CHECK(loaded.rememberedLoads == values.rememberedLoads);
     const auto bytes = readFile(file).value();
     CHECK(std::string(bytes.begin(), bytes.end()).find("supple.preferences/1.12") !=
           std::string::npos);
@@ -2504,7 +2503,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
          {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10", "1.11"}) {
         REQUIRE(writeFileAtomic(
             file, std::string("{\"schema\":\"supple.preferences/") + version + "\"}"));
-        auto old = requireValue(gui::Preferences::load(file));
+        auto old = loadedPreferences(file);
         CHECK(old.audioThreads == 0);
         CHECK(old.hybridScheduling);
         CHECK_FALSE(old.lockMemory);
@@ -2517,24 +2516,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
         CHECK(old.audio == gui::AudioDeviceSettings{});
         CHECK(old.sync == engine::SyncSettings{});
         CHECK(old.rememberedLoads.empty());
-        CHECK(old.midiOutputs.empty());
     }
-    // A 1.8 clock record on disk (the engine's midi.outputs.set) loads, and a
-    // GUI save keeps it as written.
-    const std::string records =
-        R"({"Interface MIDI 1":{"clock":true,"offset_ms":-3.5,"spp":true,"transport":true}})";
-    REQUIRE(writeFileAtomic(
-        file, R"({"schema":"supple.preferences/1.8","midi_outputs":)" + records + "}"));
-    auto clocked = requireValue(gui::Preferences::load(file));
-    const auto clock = engine::midiPortSettings(clocked.midiOutputs, "Interface MIDI 1");
-    CHECK((clock.clock && clock.transport && clock.spp && !clock.mtc));
-    CHECK(clock.offsetMs == -3.5);
-    REQUIRE(clocked.save(file));
-    const auto kept = readFile(file).value();
-    auto keptDoc = json::parse(std::string(kept.begin(), kept.end())).value();
-    REQUIRE(keptDoc.find("midi_outputs"));
-    CHECK(json::writeCanonical(*keptDoc.find("midi_outputs")) ==
-          json::writeCanonical(json::parse(records).value()));
     // A wrong value names its field.
     for (auto [field, bad] : {std::pair{"audio_threads", "65"},
                               {"audio_threads", "1.5"},
@@ -2550,7 +2532,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
                               {"render_open_folder", "\"no\""}}) {
         REQUIRE(writeFileAtomic(file, std::string(R"({"schema":"supple.preferences/1.6",")") +
                                           field + "\":" + bad + "}"));
-        auto rejected = requireError(gui::Preferences::load(file));
+        const Error rejected = skipped(file);
         CHECK(rejected.path == std::string("/") + field);
         CHECK_FALSE(rejected.hint.empty());
     }
@@ -2560,7 +2542,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
         REQUIRE(writeFileAtomic(
             file,
             std::string(R"({"schema":"supple.preferences/1.10","plugin_overrides":)") + bad + "}"));
-        auto rejected = requireError(gui::Preferences::load(file));
+        const Error rejected = skipped(file);
         CHECK(rejected.path.rfind("/plugin_overrides", 0) == 0);
         CHECK_FALSE(rejected.hint.empty());
     }
@@ -2576,7 +2558,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
         REQUIRE(
             writeFileAtomic(file, std::string(R"({"schema":"supple.preferences/1.5","audio":{")") +
                                       field + "\":" + bad + "}}"));
-        auto rejected = requireError(gui::Preferences::load(file));
+        const Error rejected = skipped(file);
         CHECK(rejected.code == "preferences.audio");
         CHECK(rejected.path == std::string("/audio/") + field);
         CHECK_FALSE(rejected.hint.empty());
@@ -2589,18 +2571,23 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
         REQUIRE(
             writeFileAtomic(file, std::string(R"({"schema":"supple.preferences/1.7","sync":{")") +
                                       field + "\":" + bad + "}}"));
-        auto rejected = requireError(gui::Preferences::load(file));
+        const Error rejected = skipped(file);
         CHECK(rejected.code == "preferences.sync");
         CHECK(rejected.path == std::string("/sync/") + field);
         CHECK_FALSE(rejected.hint.empty());
     }
-    // A wrong MIDI output record is skipped, not fatal: the engine reports it
-    // (midi.outputs.get warnings), and its valid peers load (1.8).
-    REQUIRE(writeFileAtomic(file, R"({"schema":"supple.preferences/1.8","midi_outputs":)"
-                                  R"({"A":{"mtc":1},"B":{"clock":true}}})"));
-    auto skipped = requireValue(gui::Preferences::load(file));
-    CHECK_FALSE(skipped.midiOutputs.contains("A"));
-    CHECK(engine::midiPortSettings(skipped.midiOutputs, "B").clock);
+    // Each is skipped on its own; the settings beside it are used.
+    REQUIRE(writeFileAtomic(file,
+                            R"({"schema":"supple.preferences/1.10","lock_memory":"on",)"
+                            R"("audio":{"block":8},"audio_threads":3,"plugin_overrides":[)"
+                            R"({"format":"clap","id":"a","build_id":"b","mode":"maybe"},)"
+                            R"({"format":"clap","id":"a","build_id":"b","mode":"bridge"}]})"));
+    const auto partly = gui::Preferences::load(file);
+    CHECK(partly.problems.size() == 3);
+    CHECK(partly->audioThreads == 3);
+    CHECK(partly->audio == gui::AudioDeviceSettings{});
+    REQUIRE(partly->rememberedLoads.size() == 1);
+    CHECK(partly->rememberedLoads[0].mode == "bridge");
 }
 
 namespace {
@@ -3096,13 +3083,15 @@ TEST_CASE("audio device: the dialog saves each choice and restarts the engine wi
     views::MouseMap map;
     gui::MouseDialog mouse(*f.root, map, f.notices);
     const auto file = f.dir / "config" / "preferences.json";
-    gui::PreferencesDialog prefs(*f.root, *f.app, mouse, gui::Preferences{}, file);
+    gui::PreferencesStore store(*f.app, gui::Preferences{}, file);
+    gui::PreferencesDialog prefs(*f.root, store, mouse, f.notices);
     prefs.onLinux = true;  // the rows every platform can test
     gui::AudioDeviceSettings initial;
     initial.backend = "portaudio";
-    gui::AudioDeviceDialog audio(
-        *f.root, *f.dispatcher, *f.app, initial,
-        [&](const gui::AudioDeviceSettings& s) { return prefs.setAudioDevice(s); });
+    gui::AudioDeviceDialog audio(*f.root, *f.dispatcher, *f.app, initial,
+                                 [&](const gui::AudioDeviceSettings& s) {
+                                     return store.change([&](gui::Preferences& p) { p.audio = s; });
+                                 });
     std::vector<std::string> starts;
     int stops = 0;
     bool running = false, refuse = false;
@@ -3180,7 +3169,7 @@ TEST_CASE("audio device: the dialog saves each choice and restarts the engine wi
     CHECK(audio.settings().block == 64);
     CHECK(starts.back().find(R"("block":64)") != std::string::npos);
     CHECK(starts.back().find(R"("rate":96000.0)") != std::string::npos);
-    auto saved = requireValue(gui::Preferences::load(file));
+    auto saved = loadedPreferences(file);
     CHECK(saved.audio == audio.settings());
     // A refused device: the engine started with the fallback (app start), so
     // a restart runs on the defaults and says so in the dialog and through
@@ -3318,7 +3307,8 @@ TEST_CASE(
     views::MouseMap map;
     gui::MouseDialog mouse(*f.root, map, f.notices);
     const auto file = f.dir / "preferences.json";
-    gui::PreferencesDialog prefs(*f.root, *f.app, mouse, {}, file);
+    gui::PreferencesStore store(*f.app, gui::Preferences{}, file);
+    gui::PreferencesDialog prefs(*f.root, store, mouse, f.notices);
     prefs.onLinux = true;  // the rows every platform can test
     prefs.open();
     f.root->frame(false);
@@ -3335,7 +3325,7 @@ TEST_CASE(
         CHECK(f.node(id)->bounds().w == f.node("prefs.threads.set")->bounds().w);
     }
     REQUIRE(f.root->click("prefs.memory.set"));
-    CHECK(prefs.preferences().lockMemory);
+    CHECK(store.values().lockMemory);
     CHECK(f.node("prefs.memory.set")->valueText() == "On");
     CHECK(f.node("prefs.memory.note.0")->valueText() == "Applies when the engine starts");
     CHECK(locks == 0);
@@ -3350,12 +3340,12 @@ TEST_CASE(
     CHECK(gui::Preferences::load(file)->lockMemory);
     f.root->frame(false);
     CHECK(f.node("prefs")->bounds().h > pendingHeight);
-    REQUIRE(prefs.setMemoryLock(false));
+    REQUIRE(store.change([&](gui::Preferences& p) { p.lockMemory = false; }));
     f.root->frame(false);
     CHECK_FALSE(f.node("prefs.memory.note.0")->visible);
     CHECK(f.node("prefs")->bounds().h == offHeight);
     lockError = 0;
-    REQUIRE(prefs.setMemoryLock(true));
+    REQUIRE(store.change([&](gui::Preferences& p) { p.lockMemory = true; }));
     CHECK(f.node("prefs.memory.note.0")->valueText() == "Locked");
     f.root->frame(false);
     CHECK(f.node("prefs")->bounds().h == pendingHeight);
@@ -3365,8 +3355,8 @@ TEST_CASE(
     CHECK(unlocks == 1);
     std::filesystem::remove(file);
     std::filesystem::create_directory(file);
-    CHECK_FALSE(prefs.setMemoryLock(false));
-    CHECK(prefs.preferences().lockMemory);
+    CHECK_FALSE(store.change([&](gui::Preferences& p) { p.lockMemory = false; }));
+    CHECK(store.values().lockMemory);
     CHECK(f.app->memoryLockStatus().requested);
 }
 
@@ -3392,7 +3382,8 @@ TEST_CASE(
     views::MouseMap map;
     gui::MouseDialog mouse(*f.root, map, f.notices);
     const auto file = f.dir / "preferences.json";
-    gui::PreferencesDialog prefs(*f.root, *f.app, mouse, {}, file);
+    gui::PreferencesStore store(*f.app, gui::Preferences{}, file);
+    gui::PreferencesDialog prefs(*f.root, store, mouse, f.notices);
     prefs.onLinux = true;  // the rows every platform can test
     prefs.open();
     f.root->frame(false);
@@ -3401,24 +3392,24 @@ TEST_CASE(
     const float offHeight = f.node("prefs")->bounds().h;
     CHECK_FALSE(f.node("prefs.latency.note.0")->visible);
     REQUIRE(f.root->click("prefs.latency.set"));
-    CHECK(prefs.preferences().preventDeepIdle);
+    CHECK(store.values().preventDeepIdle);
     CHECK(f.node("prefs.latency.note.0")->valueText() == "Applies when the engine starts");
     CHECK(opens == 0);
     REQUIRE(f.app->startEngine(backend, {}, {.anticipative = false, .workers = 0}));
     prefs.refresh();
     CHECK(f.node("prefs.latency.note.0")->valueText().find("errno 13") != std::string::npos);
     CHECK(gui::Preferences::load(file)->preventDeepIdle);
-    REQUIRE(prefs.setPreventDeepIdle(false));
+    REQUIRE(store.change([&](gui::Preferences& p) { p.preventDeepIdle = false; }));
     f.root->frame(false);
     CHECK_FALSE(f.node("prefs.latency.note.0")->visible);
     CHECK(f.node("prefs")->bounds().h == offHeight);
-    CHECK_FALSE(prefs.setPreventDeepIdle(true));
+    CHECK_FALSE(store.change([&](gui::Preferences& p) { p.preventDeepIdle = true; }));
     CHECK(gui::Preferences::load(file)->preventDeepIdle);
-    CHECK(prefs.preferences().preventDeepIdle);
+    CHECK(store.values().preventDeepIdle);
     CHECK(f.node("prefs.latency.set")->valueText() == "On");
-    REQUIRE(prefs.setPreventDeepIdle(false));
+    REQUIRE(store.change([&](gui::Preferences& p) { p.preventDeepIdle = false; }));
     openError = 0;
-    REQUIRE(prefs.setPreventDeepIdle(true));
+    REQUIRE(store.change([&](gui::Preferences& p) { p.preventDeepIdle = true; }));
     CHECK(f.node("prefs.latency.note.0")->valueText() == "Requested: 20 µs");
     f.app->stopEngine();
     prefs.refresh();
@@ -3426,8 +3417,8 @@ TEST_CASE(
     CHECK(closes == 1);
     std::filesystem::remove(file);
     std::filesystem::create_directory(file);
-    CHECK_FALSE(prefs.setPreventDeepIdle(false));
-    CHECK(prefs.preferences().preventDeepIdle);
+    CHECK_FALSE(store.change([&](gui::Preferences& p) { p.preventDeepIdle = false; }));
+    CHECK(store.values().preventDeepIdle);
     CHECK(f.app->cpuIdleLatencyStatus().requested);
 }
 
@@ -4347,45 +4338,6 @@ TEST_CASE("pan controls: a mixer's second bar records a writing envelope") {
     CHECK(env->points.back().value == f.track(track).width);
     const model::EnvTarget target{*model::Id::parse(track), "width"};
     CHECK(f.app->engine()->writeHolds() == std::vector<model::EnvTarget>{target});
-}
-
-TEST_CASE("preferences: stale GUI snapshots preserve engine-owned MIDI records") {
-    Fixture f;
-    if (!f.ok) return;
-    const auto file = f.dir / "preferences.json";
-    gui::Preferences stale;
-    stale.midiOutputs["Synth"] = json::parse(R"({"clock":true,"offset_ms":-5})").value();
-    REQUIRE(stale.save(file));
-    const auto current = json::parse(R"({"clock":false,"offset_ms":12})").value();
-    REQUIRE(f.app->setMidiPreferences({}, {{"Synth", current}}, false));
-    REQUIRE(f.app->writeMidiPreferences(file));
-    REQUIRE(stale.save(file));
-    auto loaded = gui::Preferences::load(file);
-    REQUIRE(loaded);
-    CHECK_FALSE(loaded->midiOutputs.at("Synth").find("clock")->asBool());
-    CHECK(engine::midiPortSettings(loaded->midiOutputs, "Synth").offsetMs == 12);
-    views::MouseMap map;
-    gui::MouseDialog mouse(*f.root, map, f.notices);
-    gui::PreferencesDialog prefs(*f.root, *f.app, mouse, stale, file);
-    prefs.onLinux = true;  // the rows every platform can test
-    CHECK(engine::midiPortSettings(f.app->midiOutputsPreferences(), "Synth").offsetMs == 12);
-    REQUIRE(prefs.setAudioThreads(2));
-    loaded = gui::Preferences::load(file);
-    REQUIRE(loaded);
-    CHECK_FALSE(loaded->midiOutputs.at("Synth").find("clock")->asBool());
-}
-
-TEST_CASE("preferences: malformed MIDI records do not block GUI startup") {
-    gui::test::ScratchDir scratch("prefs-midi");
-    const auto file = scratch.path / "bad-midi-preferences.json";
-    REQUIRE(writeFileAtomic(
-        file,
-        R"({"schema":"supple.preferences/1.6","midi_outputs":{"Bad":{"offset_ms":2000},"Good":{"enabled":false}},"midi_inputs":{"Bad":{"enabled":"yes"},"Good":{"offset_ms":5}}})"));
-    const auto loaded = requireValue(gui::Preferences::load(file));
-    CHECK_FALSE(loaded.midiOutputs.contains("Bad"));
-    CHECK_FALSE(loaded.midiInputs.contains("Bad"));
-    CHECK_FALSE(engine::midiPortSettings(loaded.midiOutputs, "Good").enabled);
-    CHECK(engine::midiPortSettings(loaded.midiInputs, "Good").offsetMs == 5);
 }
 
 TEST_CASE("mixer: route rows from two racks that read the same still differ") {

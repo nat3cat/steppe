@@ -68,22 +68,10 @@ Result<std::unique_ptr<EngineApp>> EngineApp::create(AppOptions options, model::
     auto app = std::unique_ptr<EngineApp>(new EngineApp(std::move(options)));
     if (const auto& fixed = app->options_.syncLocateSeconds)  // ADR-0071 §4
         app->syncSeekSeconds_ = std::clamp(*fixed, 0.0, 0.5);
-    if (!app->options_.midiPreferencesFile.empty()) {
-        std::error_code existsError;
-        if (fs::exists(app->options_.midiPreferencesFile, existsError)) {
-            auto bytes = readFile(app->options_.midiPreferencesFile);
-            if (!bytes) return bytes.error();
-            auto doc = json::parse(
-                std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-            if (!doc) return doc.error();
-            for (bool output : {false, true})
-                if (const auto* value = doc->find(output ? "midi_outputs" : "midi_inputs")) {
-                    (output ? app->midiOutputsPreferences_ : app->midiInputsPreferences_) =
-                        loadMidiPortPreferences(*value, output,
-                                                app->midiPreferencesWarnings_[output ? 1 : 0]);
-                }
-        }
-    }
+    MidiPortRecords ports = loadMidiPorts(app->options_.midiPortsFile);
+    app->midiInputsPreferences_ = std::move(ports.inputs);
+    app->midiOutputsPreferences_ = std::move(ports.outputs);
+    app->midiPreferencesWarnings_ = std::move(ports.warnings);
     dsp_commands::nameScriptLibrary(app->scriptDir());
     if (!app->serviceWaitable().valid())
         return Error("engine.service_wake", "cannot create the main-thread service descriptor", {},

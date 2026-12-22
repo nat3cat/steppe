@@ -60,8 +60,8 @@ inline constexpr std::int64_t kAuditionMaxFrames = 28'800'000;
 
 struct AppOptions {
     std::vector<std::string> dummyMidiInputs,
-        dummyMidiOutputs;                       // explicitly declared dummy fixtures
-    std::filesystem::path midiPreferencesFile;  // empty: embedding owns persistence
+        dummyMidiOutputs;                 // explicitly declared dummy fixtures
+    std::filesystem::path midiPortsFile;  // loadMidiPorts; empty: embedding owns persistence
 
     std::vector<std::filesystem::path> pluginPath;  // empty = host::defaultSearchPath()
     host::HostIdentity identity;
@@ -852,8 +852,6 @@ class EngineApp : public cmd::Host {
     const MidiPortPreferences& midiOutputsPreferences() const { return midiOutputsPreferences_; }
     Status setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs,
                               bool save = true);
-    // The engine is the sole writer of MIDI records, including GUI saves.
-    Status writeMidiPreferences(const std::filesystem::path& file) const;
     Status setMidiPort(bool output, const std::string& name, const json::Value& edits);
     json::Value midiPortsState(bool output) const;
     std::uint64_t midiPreferencesRevision() const { return midiPreferencesRevision_; }
@@ -1262,8 +1260,6 @@ class EngineApp : public cmd::Host {
     MainThreadWake mainWake_;
     MidiPortPreferences midiInputsPreferences_, midiOutputsPreferences_;
     std::array<std::vector<MidiPortPreferenceWarning>, 2> midiPreferencesWarnings_;
-    // The preferences file this engine last wrote and its bytes (keepNewerPreferences).
-    mutable std::pair<std::filesystem::path, std::string> midiPreferencesWritten_;
     // setMidiPreferences with the skipped records to keep: an explicit
     // correction leaves its own out, so it is not written back.
     Status applyMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs, bool save,

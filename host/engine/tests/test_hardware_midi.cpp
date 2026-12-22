@@ -247,7 +247,7 @@ TEST_CASE("hardware MIDI: machine preferences, commands and project save/reopen"
     std::filesystem::create_directories(dir);
     AppOptions options;
     options.workdir = dir;
-    options.midiPreferencesFile = dir / "preferences.json";
+    options.midiPortsFile = dir / "midi_ports.json";
     auto app = EngineApp::create(options);
     REQUIRE(app);
     REQUIRE((*app)->setMidiPreferences({{"Keys", json::Value::object()}},
@@ -296,10 +296,10 @@ TEST_CASE("hardware MIDI: machine preferences, commands and project save/reopen"
         records["Synth"]["clock"] = true;
         REQUIRE((*app)->setMidiPreferences((*app)->midiInputsPreferences(), records));
     }
-    const auto saved = requireValue(readFile(options.midiPreferencesFile));
+    const auto saved = requireValue(readFile(options.midiPortsFile));
     const auto prefs = requireValue(
         json::parse(std::string_view(reinterpret_cast<const char*>(saved.data()), saved.size())));
-    CHECK(prefs.find("schema")->asString() == kPreferencesSchema);
+    CHECK(prefs.find("schema")->asString() == "supple.midi_ports/1.0");
     app->reset();
     app = EngineApp::create(options);
     REQUIRE(app);
@@ -739,10 +739,10 @@ TEST_CASE("hardware MIDI: startup skips malformed preference records and reports
     std::filesystem::create_directories(dir);
     AppOptions options;
     options.workdir = dir;
-    options.midiPreferencesFile = dir / "preferences.json";
+    options.midiPortsFile = dir / "midi_ports.json";
     REQUIRE(writeFileAtomic(
-        options.midiPreferencesFile,
-        R"({"schema":"supple.preferences/1.6","midi_outputs":{"Synth":{"offset_ms":2000},"Drums":{"enabled":false}},"midi_inputs":{"Broken":{"enabled":3},"Keyboard":{"offset_ms":5}}})"));
+        options.midiPortsFile,
+        R"({"schema":"supple.midi_ports/1.0","midi_outputs":{"Synth":{"offset_ms":2000},"Drums":{"enabled":false}},"midi_inputs":{"Broken":{"enabled":3},"Keyboard":{"offset_ms":5}}})"));
     auto app = requireValue(EngineApp::create(options));
     CHECK_FALSE(app->midiOutputsPreferences().contains("Synth"));
     CHECK_FALSE(app->midiInputsPreferences().contains("Broken"));
@@ -935,12 +935,12 @@ TEST_CASE("hardware MIDI: unrelated preference writes retain malformed raw recor
     std::filesystem::create_directories(dir);
     AppOptions options;
     options.workdir = dir;
-    options.midiPreferencesFile = dir / "preferences.json";
+    options.midiPortsFile = dir / "midi_ports.json";
     const auto original =
         json::parse(
-            R"({"schema":"supple.preferences/1.6","midi_outputs":{"Synth":{"offset_ms":2000,"enabled":false,"reset_on_stop":false,"extra":{"keep":[1,"two"]}},"WrongType":17,"Drums":{"enabled":false}},"midi_inputs":{"Broken":{"enabled":"bad","offset_ms":5},"Keyboard":{"offset_ms":3}}})")
+            R"({"schema":"supple.midi_ports/1.0","midi_outputs":{"Synth":{"offset_ms":2000,"enabled":false,"reset_on_stop":false,"extra":{"keep":[1,"two"]}},"WrongType":17,"Drums":{"enabled":false}},"midi_inputs":{"Broken":{"enabled":"bad","offset_ms":5},"Keyboard":{"offset_ms":3}}})")
             .value();
-    REQUIRE(writeFileAtomic(options.midiPreferencesFile, json::writeCanonical(original)));
+    REQUIRE(writeFileAtomic(options.midiPortsFile, json::writeCanonical(original)));
     auto app = EngineApp::create(options);
     REQUIRE(app);
     auto read = [&](const std::filesystem::path& file) {
@@ -953,18 +953,17 @@ TEST_CASE("hardware MIDI: unrelated preference writes retain malformed raw recor
         CHECK(saved["midi_outputs"]["WrongType"] == json::Value(17));
         CHECK(saved["midi_inputs"]["Broken"] == *original.find("midi_inputs")->find("Broken"));
     };
-    // Writing a new file also retains the raw records: no reread can supply them.
-    REQUIRE((*app)->writeMidiPreferences(dir / "copy.json"));
-    checkRaw(read(dir / "copy.json"));
+    // They are kept in memory: a file that goes away is written whole again.
+    std::filesystem::remove(options.midiPortsFile);
     auto edit = json::Value::object({{"offset_ms", 7}});
     REQUIRE((*app)->setMidiPort(true, "Drums", edit));
-    checkRaw(read(options.midiPreferencesFile));
+    checkRaw(read(options.midiPortsFile));
     edit["offset_ms"] = 9;
     REQUIRE((*app)->setMidiPort(false, "Keyboard", edit));
-    checkRaw(read(options.midiPreferencesFile));
+    checkRaw(read(options.midiPortsFile));
     edit["offset_ms"] = 2;
     REQUIRE((*app)->setMidiPort(true, "synth", edit));
-    auto corrected = read(options.midiPreferencesFile);
+    auto corrected = read(options.midiPortsFile);
     CHECK_FALSE(corrected["midi_outputs"]["Synth"]["enabled"].asBool());
     CHECK_FALSE(corrected["midi_outputs"]["Synth"]["reset_on_stop"].asBool());
     CHECK(corrected["midi_outputs"]["Synth"]["offset_ms"].asDouble() == 2);
@@ -991,14 +990,14 @@ TEST_CASE("hardware MIDI: a skipped record corrected to every default stays corr
         std::filesystem::create_directories(dir);
         AppOptions options;
         options.workdir = dir;
-        options.midiPreferencesFile = dir / "preferences.json";
+        options.midiPortsFile = dir / "midi_ports.json";
         const char* section = output ? "midi_outputs" : "midi_inputs";
         const char* field = output ? "clock" : "enabled";
         auto doc = json::Value::object();
-        doc["schema"] = "supple.preferences/1.8";
+        doc["schema"] = "supple.midi_ports/1.0";
         doc[section]["Synth"][field] = "invalid";
         doc[section]["Other"]["enabled"] = "bad";  // an unrelated skipped record
-        REQUIRE(writeFileAtomic(options.midiPreferencesFile, json::writeCanonical(doc)));
+        REQUIRE(writeFileAtomic(options.midiPortsFile, json::writeCanonical(doc)));
         auto app = EngineApp::create(options);
         REQUIRE(app);
         auto warned = [&](const std::string& name) {
@@ -1015,7 +1014,7 @@ TEST_CASE("hardware MIDI: a skipped record corrected to every default stays corr
         auto edit = json::Value::object();
         edit[field] = !output;  // clock false, or an input enabled: every default
         REQUIRE((*app)->setMidiPort(output, "sYnTh", edit));
-        const auto bytes = requireValue(readFile(options.midiPreferencesFile));
+        const auto bytes = requireValue(readFile(options.midiPortsFile));
         const auto saved =
             json::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()))
                 .value();

@@ -1369,77 +1369,69 @@ TEST_CASE("midi clock output: a refused Start goes again, as Song Position and C
         }
 }
 
-TEST_CASE("midi outputs: the engine writes the clock members and raises an older schema") {
+TEST_CASE(
+    "midi ports: records an earlier version kept in preferences.json move to their own file") {
     const fs::path dir =
-        fs::temp_directory_path() / ("supple-sync-prefs-" + std::to_string(test::processId()));
+        fs::temp_directory_path() / ("supple-midi-ports-" + std::to_string(test::processId()));
     fs::remove_all(dir);
     fs::create_directories(dir);
     AppOptions options;
     options.workdir = dir;
-    options.midiPreferencesFile = dir / "preferences.json";
-    REQUIRE(writeFileAtomic(options.midiPreferencesFile,
-                            R"({"schema":"supple.preferences/1.6","lock_memory":true,)"
-                            R"("midi_outputs":{"Synth":{"offset_ms":2}}})"));
-    auto app = createApp(options, model::Project::linear());
-    EngineRegistry registry;
-    auto bus = std::make_unique<cmd::Dispatcher>(registry, *app);
-    auto r = bus->execute(
-        {"midi.outputs.set", json::parse(R"({"port": "synth", "clock": true})").value(), kOrigin});
-    REQUIRE(r);
-    const auto bytes = readFile(options.midiPreferencesFile).value();
-    const auto doc = json::parse(std::string(bytes.begin(), bytes.end())).value();
-    CHECK(doc.find("schema")->asString() == kPreferencesSchema);
-    CHECK(std::string(kPreferencesSchema) == "supple.preferences/1.12");
-    CHECK(doc.find("lock_memory")->asBool());  // the GUI's members are kept
-    const auto* synth = doc.find("midi_outputs")->find("Synth");
-    REQUIRE(synth);
-    CHECK(synth->find("clock")->asBool());
-    CHECK(synth->find("offset_ms")->asDouble() == 2);
-    // A newer label (a later version's file) is kept.
-    REQUIRE(
-        writeFileAtomic(options.midiPreferencesFile, R"({"schema":"supple.preferences/1.13"})"));
-    REQUIRE(bus->execute(
-        {"midi.outputs.set", json::parse(R"({"port": "Synth", "mtc": true})").value(), kOrigin}));
-    const auto later = readFile(options.midiPreferencesFile).value();
-    CHECK(std::string(later.begin(), later.end()).find("supple.preferences/1.13") !=
-          std::string::npos);
-    // Round 134 G2: and the newer version's file is kept beside it, once, before the first write
-    // over it: the backup holds what that version wrote, not this write's result.
-    const auto backup = dir / "preferences.json.supple.preferences-1.13.bak";
-    CHECK(newerPreferencesBackup(options.midiPreferencesFile, "supple.preferences/1.13") == backup);
-    REQUIRE(fs::exists(backup));
-    auto text = [](const fs::path& file) {
-        const auto read = readFile(file).value();
-        return std::string(read.begin(), read.end());
+    options.midiPortsFile = dir / "midi_ports.json";
+    const std::string preferences = R"({"schema":"supple.preferences/1.6","lock_memory":true,)"
+                                    R"("midi_outputs":{"Synth":{"offset_ms":2}}})";
+    REQUIRE(writeFileAtomic(dir / "preferences.json", preferences));
+    auto start = [&] { return createApp(options, model::Project::linear()); };
+    auto offset = [](const EngineApp& app) {
+        return midiPortSettings(app.midiOutputsPreferences(), "Synth").offsetMs;
     };
-    CHECK(text(backup) == R"({"schema":"supple.preferences/1.13"})");
-    // The engine keeps the newer label, so its own write still reads as newer: it is not taken for
-    // the newer version's next round and copied again.
-    REQUIRE(bus->execute(
-        {"midi.outputs.set", json::parse(R"({"port": "Synth", "spp": true})").value(), kOrigin}));
-    CHECK(text(backup) == R"({"schema":"supple.preferences/1.13"})");  // the first copy stays
-    const auto backup2 = dir / "preferences.json.supple.preferences-1.13.2.bak";
-    CHECK_FALSE(fs::exists(backup2));
-    // The newer version writes again: that round gets the next name, never over the first.
-    const std::string again = R"({"future":true,"schema":"supple.preferences/1.13"})";
-    REQUIRE(writeFileAtomic(options.midiPreferencesFile, again));
-    REQUIRE(bus->execute(
-        {"midi.outputs.set", json::parse(R"({"port": "Synth", "mtc": false})").value(), kOrigin}));
-    CHECK(text(backup) == R"({"schema":"supple.preferences/1.13"})");
-    REQUIRE(fs::exists(backup2));
-    CHECK(text(backup2) == again);
-    CHECK(newerPreferencesBackup(options.midiPreferencesFile, "supple.preferences/1.13", 2) ==
-          backup2);
-    // What counts as newer: a higher minor of 1, or a higher major; not this one, an older one or
-    // a label that is not a preferences schema.
-    CHECK(preferencesSchemaNewer("supple.preferences/1.13"));
-    CHECK(preferencesSchemaNewer("supple.preferences/2.0"));
-    CHECK_FALSE(preferencesSchemaNewer(kPreferencesSchema));
-    CHECK_FALSE(preferencesSchemaNewer("supple.preferences/1.9"));
-    CHECK_FALSE(preferencesSchemaNewer("supple.preferences/1.x"));
-    CHECK_FALSE(preferencesSchemaNewer("supple.project/9.0"));
-    bus.reset();
+    auto app = start();
+    CHECK(offset(*app) == 2);
+    CHECK(fs::exists(options.midiPortsFile));  // at once: the app's next save drops them there
+    CHECK(requireValue(readTextFile(dir / "preferences.json")) == preferences);
+    {
+        EngineRegistry registry;
+        cmd::Dispatcher bus(registry, *app);
+        REQUIRE(bus.execute(
+            {"midi.outputs.set",
+             json::parse(R"({"port": "synth", "clock": true, "offset_ms": 5})").value(), kOrigin}));
+    }
+    const auto saved = requireValue(json::parse(requireValue(readTextFile(options.midiPortsFile))));
+    CHECK(saved.find("schema")->asString() == "supple.midi_ports/1.0");
+    CHECK(saved.find("midi_outputs")->find("Synth")->find("clock")->asBool());
+    // From then on that file alone counts.
     app.reset();
+    app = start();
+    CHECK(offset(*app) == 5);
+    app.reset();
+    fs::remove_all(dir);
+}
+
+TEST_CASE("midi ports: a file that cannot be used is reported and kept, and the app starts") {
+    const fs::path dir =
+        fs::temp_directory_path() / ("supple-midi-ports-" + std::to_string(test::processId()));
+    AppOptions options;
+    options.workdir = dir;
+    options.midiPortsFile = dir / "midi_ports.json";
+    for (const auto& [contents, code] :
+         {std::pair{std::string("{\"midi_outputs\":"), "config.json"},
+          {std::string(R"({"schema":"supple.midi_ports/1.1","midi_outputs":{}})"),
+           "config.newer"}}) {
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        REQUIRE(writeFileAtomic(options.midiPortsFile, contents));
+        auto app = createApp(options, model::Project::linear());
+        const auto ports = app->midiPortsState(true);
+        REQUIRE(ports.asArray().size() == 1);
+        // The row of the whole section; it also says that no such port is there.
+        const auto& warnings = ports.asArray()[0].find("warnings")->asArray();
+        REQUIRE_FALSE(warnings.empty());
+        CHECK(warnings[0].find("code")->asString() == code);
+        REQUIRE(app->setMidiPreferences({}, {{"Synth", json::Value::object({{"clock", true}})}}));
+        CHECK(requireValue(readTextFile(dir / "midi_ports.json.bak")) == contents);
+        CHECK(midiPortSettings(loadMidiPorts(options.midiPortsFile).outputs, "Synth").clock);
+        app.reset();
+    }
     fs::remove_all(dir);
 }
 

@@ -87,11 +87,10 @@ engine::AppOptions cliOptions() {
     return options;
 }
 
-// A run without its own --workdir uses the app's library and MIDI preferences.
+// A run without its own --workdir uses the app's library and MIDI ports.
 void useUserFolders(engine::AppOptions& options) {
     engine::useUserLibrary(options);
-    if (const auto root = paths::config(); !root.empty())
-        options.midiPreferencesFile = root / product::kSlug / "preferences.json";
+    options.midiPortsFile = engine::defaultMidiPortsFile(product::kSlug);
 }
 
 template <class T>

@@ -3,76 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <set>
-#include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/json/json.h"
 namespace supple::engine {
-namespace {
-Result<json::Value> preferencesDocument(const std::filesystem::path& file) {
-    auto doc = json::Value::object();
-    std::error_code ec;
-    if (std::filesystem::exists(file, ec)) {
-        auto bytes = readFile(file);
-        if (!bytes) return bytes.error();
-        auto parsed = json::parse(
-            std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-        if (!parsed) return parsed.error();
-        doc = std::move(*parsed);
-    }
-    if (!doc.isObject())
-        return Error("midi.preferences", "preferences must be an object", "/",
-                     "repair the preferences file or choose another file");
-    return doc;
-}
-// `written`: the file this writer last wrote and its bytes, so that its own write over a newer
-// version's file (whose label it keeps) is not taken for the newer version's next one.
-Status writeMidiRecords(const std::filesystem::path& file, json::Value doc,
-                        const MidiPortPreferences& inputs, const MidiPortPreferences& outputs,
-                        const std::array<std::vector<MidiPortPreferenceWarning>, 2>& warnings,
-                        std::pair<std::filesystem::path, std::string>& written) {
-    // A writer of a newer minor version keeps its label; an older or absent
-    // label rises to this one, whose members the records may now carry.
-    constexpr std::string_view prefix = "supple.preferences/1.";
-    const std::string_view current = kPreferencesSchema;
-    auto minor = [&](std::string_view label) -> int {
-        if (!label.starts_with(prefix)) return -1;
-        int n = 0;
-        for (char c : label.substr(prefix.size())) {
-            if (c < '0' || c > '9') return -1;
-            n = n * 10 + (c - '0');
-        }
-        return n;
-    };
-    const auto* schema = doc.find("schema");
-    if (!schema || !schema->isString() || minor(schema->asString()) < minor(current))
-        doc["schema"] = kPreferencesSchema;
-    for (bool output : {false, true}) {
-        const auto& preferences = output ? outputs : inputs;
-        auto records = midiPortPreferencesJson(preferences);
-        for (const auto& warning : warnings[output ? 1 : 0]) {
-            if (warning.section) {
-                if (preferences.empty()) records = warning.raw;
-            } else if (!preferences.contains(warning.port))
-                records[warning.port] = warning.raw;
-        }
-        doc[output ? "midi_outputs" : "midi_inputs"] = std::move(records);
-    }
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    // A newer version's file is kept (never over a backup), unless it is this writer's own.
-    SUPPLE_TRY(keepNewerPreferences(file, written.first == file ? written.second : std::string()));
-    std::string text = json::writeCanonical(doc) + "\n";
-    SUPPLE_TRY(writeFileAtomic(file, text));
-    written = {file, std::move(text)};
-    return {};
-}
-}  // namespace
-Status EngineApp::writeMidiPreferences(const std::filesystem::path& file) const {
-    auto doc = preferencesDocument(file);
-    if (!doc) return doc.error();
-    return writeMidiRecords(file, std::move(*doc), midiInputsPreferences_, midiOutputsPreferences_,
-                            midiPreferencesWarnings_, midiPreferencesWritten_);
-}
 Status EngineApp::setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs,
                                      bool save) {
     return applyMidiPreferences(std::move(inputs), std::move(outputs), save,
@@ -83,12 +16,6 @@ Status EngineApp::applyMidiPreferences(
     std::array<std::vector<MidiPortPreferenceWarning>, 2> warnings) {
     SUPPLE_TRY(parseMidiPortPreferences(midiPortPreferencesJson(inputs), false));
     SUPPLE_TRY(parseMidiPortPreferences(midiPortPreferencesJson(outputs), true));
-    std::optional<json::Value> doc;
-    if (save && !options_.midiPreferencesFile.empty()) {
-        auto read = preferencesDocument(options_.midiPreferencesFile);
-        if (!read) return read.error();
-        doc = std::move(*read);
-    }
     const auto oldInputs = midiInputsPreferences_, oldOutputs = midiOutputsPreferences_;
     if (engine_) {
         engine_->setMidiPreferences(inputs, outputs);
@@ -98,9 +25,8 @@ Status EngineApp::applyMidiPreferences(
             return loaded;
         }
     }
-    if (doc) {
-        auto written = writeMidiRecords(options_.midiPreferencesFile, std::move(*doc), inputs,
-                                        outputs, warnings, midiPreferencesWritten_);
+    if (save) {
+        auto written = saveMidiPorts(options_.midiPortsFile, {inputs, outputs, warnings});
         if (!written) {
             if (engine_) {
                 engine_->setMidiPreferences(oldInputs, oldOutputs);

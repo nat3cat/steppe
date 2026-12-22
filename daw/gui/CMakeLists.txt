@@ -187,6 +187,7 @@ add_library(gui-app STATIC
   app/plugin_scales.cpp
   app/plugin_windows.cpp
   app/preferences.cpp
+  app/preferences_dialog.cpp
   app/rack_controls.cpp
   app/rack_device.cpp
   app/rack_engine.cpp

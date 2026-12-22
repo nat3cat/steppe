@@ -61,6 +61,7 @@
 #include "music_editor.h"
 #include "plugin_windows.h"
 #include "preferences.h"
+#include "preferences_dialog.h"
 #include "rack_window.h"
 #include "render_dialog.h"
 #include "routing_matrix.h"
@@ -270,7 +271,7 @@ int frontendMain(int argc, char** argv) {
     }
 
     engine::AppOptions options;
-    if (!o.offscreen) options.midiPreferencesFile = gui::Preferences::defaultFile(product::kSlug);
+    if (!o.offscreen) options.midiPortsFile = engine::defaultMidiPortsFile(product::kSlug);
     if (o.dummyMidi) {
         options.dummyMidiInputs = {"Keyboard", "Pads"};
         options.dummyMidiOutputs = {"Hardware synth", "Drum machine"};
@@ -698,37 +699,23 @@ int frontendMain(int argc, char** argv) {
     gui::MouseDialog mouseDialog(root, shell.arrange()->gestures().mouse, notices,
                                  o.offscreen ? fs::path{} : mouseFile);
     appActions.addUi("ui.mouse", "Edit: mouse modifiers…", [&] { mouseDialog.open(); });
-    // Preferences (Edit menu): the default monitoring of new channels, a way
-    // into the mouse modifiers.
-    const fs::path prefsFile = gui::Preferences::defaultFile(product::kSlug);
-    gui::Preferences prefs;
-    std::string prefsNotice;  // a newer version's file: said in the UI, not only here
-    if (!o.offscreen) {
-        if (auto loaded = gui::Preferences::load(prefsFile)) {
-            prefs = *loaded;
-        } else {
-            std::fprintf(stderr, "preferences: %s (using the defaults)\n",
-                         loaded.error().toString().c_str());
-            if (loaded.error().code == "preferences.newer")
-                prefsNotice = loaded.error().message + "; " + loaded.error().hint + ".";
-        }
-    }
-    gui::PreferencesDialog preferences(root, **app, mouseDialog, prefs,
-                                       o.offscreen ? fs::path{} : prefsFile);
-    preferences.fileNotice = prefsNotice;
-    if (!prefsNotice.empty()) shell.setStatus(prefsNotice);
-    preferences.onError = [&](const std::string& message) { notices.error(message); };
+    // Offscreen runs neither read nor save the user's preferences.
+    const fs::path prefsFile =
+        o.offscreen ? fs::path{} : gui::Preferences::defaultFile(product::kSlug);
+    gui::PreferencesStore prefs(**app, notices.settings(gui::Preferences::load(prefsFile)),
+                                prefsFile);
+    gui::PreferencesDialog preferences(root, prefs, mouseDialog, notices);
     preferences.onTransportPosition = [&](bool bottom) {
         look.transportAtBottom = bottom;
         saveLook();
     };
     appActions.addUi("ui.preferences", "Edit: preferences…", [&] { preferences.open(workspace); });
     // Before File > Open, a recovery or a template loads, a plug-in a crash report points at is
-    // asked about (safe-load, topic 7d); a choice kept for its exact build is the preferences'.
+    // asked about; a choice kept for its exact build is the preferences'.
     gui::SafeLoad safeLoad(root, commands, (*app)->diagnosticsDir());
-    safeLoad.remembered = [&] { return preferences.preferences().rememberedLoads; };
+    safeLoad.remembered = [&] { return prefs.values().rememberedLoads; };
     safeLoad.setRemembered = [&](std::vector<gui::RememberedLoad> loads) {
-        return preferences.setRememberedLoads(std::move(loads));
+        return prefs.change([&](gui::Preferences& p) { p.rememberedLoads = std::move(loads); });
     };
     safeLoad.onStatus = [&](const std::string& message) { notices.say(message); };
     fileActions.setSafeLoad(&safeLoad);
@@ -745,8 +732,9 @@ int frontendMain(int argc, char** argv) {
     };
     // The audio device: saved with the preferences, applied to the engine at once.
     gui::AudioDeviceDialog audioDevice(
-        root, dispatcher, **app, prefs.audio,
-        [&](const gui::AudioDeviceSettings& audio) { return preferences.setAudioDevice(audio); });
+        root, dispatcher, **app, prefs.values().audio, [&](const gui::AudioDeviceSettings& audio) {
+            return prefs.change([&](gui::Preferences& p) { p.audio = audio; });
+        });
     gui::connectAudioDevice(audioDevice, shell);
     preferences.onAudioDevice = [&] { audioDevice.open(); };
     preferences.audioSummary = [&] { return audioDevice.summary(); };
@@ -755,10 +743,11 @@ int frontendMain(int argc, char** argv) {
     appActions.addUi("ui.project.timecode", "Project: timecode…", [&] { timecodeDialog.open(); });
     // External sync (ADR-0071): the saved wiring reaches the engine, and the
     // dialog saves every change, an agent's sync.set included.
-    if (auto applied = (*app)->setSyncSettings(prefs.sync); !applied)
+    if (auto applied = (*app)->setSyncSettings(prefs.values().sync); !applied)
         notices.error(applied.error(), "Sync");
-    gui::SyncDialog syncDialog(
-        root, commands, [&](const engine::SyncSettings& s) { return preferences.setSync(s); });
+    gui::SyncDialog syncDialog(root, commands, [&](const engine::SyncSettings& s) {
+        return prefs.change([&](gui::Preferences& p) { p.sync = s; });
+    });
     syncDialog.onTimecode = [&] { timecodeDialog.open(); };
     appActions.addUi("ui.sync.settings", "Transport: sync settings…", [&] { syncDialog.open(); });
     renderDialog.onStatus = [&](const std::string& message) { notices.say(message); };
@@ -767,9 +756,9 @@ int frontendMain(int argc, char** argv) {
     renderDialog.onLog = [](const std::string& detail) {
         std::fprintf(stderr, "%s\n", detail.c_str());
     };
-    renderDialog.openFolderWhenDone = [&] { return preferences.preferences().renderOpenFolder; };
+    renderDialog.openFolderWhenDone = [&] { return prefs.values().renderOpenFolder; };
     renderDialog.setOpenFolderWhenDone = [&](bool on) {
-        if (auto set = preferences.setRenderOpenFolder(on); !set)
+        if (auto set = prefs.change([on](gui::Preferences& p) { p.renderOpenFolder = on; }); !set)
             notices.error(set.error(), "Preferences");
     };
     renderDialog.onChooseCover = [&] {
@@ -789,7 +778,8 @@ int frontendMain(int argc, char** argv) {
     };
     renderDialog.onChooseFolder = [&] {
         fileActions.chooseFolder((*app)->rendersDir(), [&](const fs::path& dir) {
-            if (auto set = preferences.setRenderDirectory(dir); !set)
+            if (auto set = prefs.change([&](gui::Preferences& p) { p.renderDirectory = dir; });
+                !set)
                 notices.error(set.error(), "Render folder");
             renderDialog.showFolder();
         });
@@ -1189,10 +1179,7 @@ int frontendMain(int argc, char** argv) {
 
     if (notOpened && !o.offscreen && o.frames == 0)
         fileActions.showOpenFailed(o.project, *notOpened);
-    if (const std::string& unused = notices.settingsNotice(); !unused.empty()) {
-        preferences.fileNotice = unused;
-        notices.say(unused);
-    }
+    if (const std::string& unused = notices.settingsNotice(); !unused.empty()) notices.say(unused);
 
     // Per-project UI state (gui.md §1.2).
     gui::UiPersistence uiFile([&loop] { loop.post([] {}); });

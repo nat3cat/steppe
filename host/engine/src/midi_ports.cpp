@@ -2,79 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/engine/midi_ports.h"
 #include <cmath>
-#include <optional>
-#include <utility>
+#include <system_error>
 #include "supple/base/files.h"
+#include "supple/base/paths.h"
+#include "supple/json/config.h"
 #include "supple/json/json.h"
 namespace supple::engine {
-namespace {
-// supple.preferences/<major>.<minor> as numbers, or nothing.
-std::optional<std::pair<int, int>> preferencesVersion(std::string_view label) {
-    constexpr std::string_view prefix = "supple.preferences/";
-    if (!label.starts_with(prefix)) return std::nullopt;
-    label.remove_prefix(prefix.size());
-    const auto dot = label.find('.');
-    if (dot == std::string_view::npos || dot == 0 || dot + 1 == label.size()) return std::nullopt;
-    auto number = [](std::string_view digits) -> std::optional<int> {
-        if (digits.size() > 6) return std::nullopt;
-        int n = 0;
-        for (char c : digits) {
-            if (c < '0' || c > '9') return std::nullopt;
-            n = n * 10 + (c - '0');
-        }
-        return n;
-    };
-    const auto major = number(label.substr(0, dot)), minor = number(label.substr(dot + 1));
-    if (!major || !minor) return std::nullopt;
-    return std::pair{*major, *minor};
-}
-}  // namespace
-bool preferencesSchemaNewer(std::string_view label) {
-    const auto mine = preferencesVersion(kPreferencesSchema), theirs = preferencesVersion(label);
-    return mine && theirs && *theirs > *mine;
-}
-std::filesystem::path newerPreferencesBackup(const std::filesystem::path& file,
-                                             std::string_view label, int n) {
-    std::string tag(label);
-    for (char& c : tag)
-        if (c == '/' || c == '\\') c = '-';
-    auto out = file;
-    out += "." + tag + (n > 1 ? "." + std::to_string(n) : std::string()) + ".bak";
-    return out;
-}
-Status keepNewerPreferences(const std::filesystem::path& file, std::string_view ownBytes) {
-    std::error_code ec;
-    if (file.empty() || !std::filesystem::exists(file, ec)) return {};
-    auto bytes = readFile(file);
-    if (!bytes) return {};  // the write that follows reports what is wrong with the file
-    const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-    if (!ownBytes.empty() && text == ownBytes) return {};  // this writer's own last write
-    auto doc = json::parse(text);
-    if (!doc || !doc->isObject()) return {};
-    const json::Value* schema = doc->find("schema");
-    if (!schema || !schema->isString() || !preferencesSchemaNewer(schema->asString())) return {};
-    // Never overwrite a backup: each different file the newer version left gets its own name.
-    constexpr int kMostBackups = 1000;
-    for (int n = 1; n <= kMostBackups; ++n) {
-        const auto backup = newerPreferencesBackup(file, schema->asString(), n);
-        if (std::filesystem::exists(backup, ec)) {
-            if (auto kept = readFile(backup); kept && *kept == *bytes) return {};  // kept already
-            continue;
-        }
-        if (auto written = writeFileAtomic(backup, std::span<const std::uint8_t>(*bytes)); !written)
-            return Error("preferences.backup",
-                         "cannot keep the newer version's preferences as " + backup.string() +
-                             ": " + written.error().message,
-                         backup.string(),
-                         "free space or allow writing in " + backup.parent_path().string() +
-                             ", then change the setting again");
-        return {};
-    }
-    return Error("preferences.backup",
-                 "the newer version's preferences already have " + std::to_string(kMostBackups) +
-                     " backups beside " + file.string(),
-                 file.string(), "move the old .bak files elsewhere, then change the setting again");
-}
 MidiPortSettings midiPortSettings(const MidiPortPreferences& preferences, std::string_view name) {
     MidiPortSettings result;
     const auto found = preferences.find(name);
@@ -138,8 +71,11 @@ Result<MidiPortPreferences> parseMidiPortPreferences(const json::Value& value, b
     }
     return result;
 }
-MidiPortPreferences loadMidiPortPreferences(const json::Value& value, bool output,
-                                            std::vector<MidiPortPreferenceWarning>& warnings) {
+namespace {
+constexpr std::string_view kSchema = "supple.midi_ports/1.0";
+const char* section(bool output) { return output ? "midi_outputs" : "midi_inputs"; }
+MidiPortPreferences validRecords(const json::Value& value, bool output,
+                                 std::vector<MidiPortPreferenceWarning>& warnings) {
     MidiPortPreferences result;
     if (!value.isObject()) {
         auto parsed = parseMidiPortPreferences(value, output);
@@ -156,6 +92,53 @@ MidiPortPreferences loadMidiPortPreferences(const json::Value& value, bool outpu
             warnings.push_back({entry.key, parsed.error(), entry.value});
     }
     return result;
+}
+void readRecords(const json::Value& doc, MidiPortRecords& out) {
+    for (bool output : {false, true})
+        if (const auto* value = doc.find(section(output)))
+            (output ? out.outputs : out.inputs) =
+                validRecords(*value, output, out.warnings[output ? 1 : 0]);
+}
+}  // namespace
+std::filesystem::path defaultMidiPortsFile(std::string_view slug) {
+    const auto root = paths::config();
+    return root.empty() ? root : root / slug / "midi_ports.json";
+}
+MidiPortRecords loadMidiPorts(const std::filesystem::path& file) {
+    MidiPortRecords out;
+    if (file.empty()) return out;
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec) && !ec) {
+        const auto text = readTextFile(file.parent_path() / "preferences.json");
+        const auto doc = text ? json::parse(*text) : Result<json::Value>(json::Value());
+        if (!doc || !doc->isObject() || (!doc->find(section(false)) && !doc->find(section(true))))
+            return out;
+        readRecords(*doc, out);
+        (void)saveMidiPorts(file, out);  // else they are read from there again next time
+        return out;
+    }
+    auto loaded = json::loadConfig(file, kSchema, MidiPortRecords{},
+                                   [](const json::Value& doc, MidiPortRecords& records,
+                                      std::vector<Error>&) { readRecords(doc, records); });
+    for (const Error& problem : loaded.problems)
+        for (auto& warnings : loaded->warnings) warnings.push_back({"", problem, {}, true});
+    return std::move(loaded.value);
+}
+Status saveMidiPorts(const std::filesystem::path& file, const MidiPortRecords& records) {
+    auto doc = json::Value::object({{"schema", std::string(kSchema)}});
+    for (bool output : {false, true}) {
+        const auto& preferences = output ? records.outputs : records.inputs;
+        auto saved = midiPortPreferencesJson(preferences);
+        for (const auto& warning : records.warnings[output ? 1 : 0]) {
+            if (!warning.section) {
+                if (!preferences.contains(warning.port)) saved[warning.port] = warning.raw;
+            } else if (preferences.empty() && !warning.raw.isNull()) {
+                saved = warning.raw;
+            }
+        }
+        doc[section(output)] = std::move(saved);
+    }
+    return json::saveConfig(file, doc);
 }
 json::Value midiPortPreferencesJson(const MidiPortPreferences& preferences) {
     auto result = json::Value::object();

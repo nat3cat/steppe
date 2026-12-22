@@ -4041,11 +4041,8 @@ timecode, the chase rate and the error; LTC output on; the warnings). Each
 control is one `sync.set`; rows follow the source. Every change, an agent's
 `sync.set` included, is saved as `preferences.json`'s `sync` (1.7), which
 the app applies at start. The MIDI outputs' clock and MTC settings
-(ADR-0073) are members of the MIDI port records, `midi_outputs` (1.8,
-`{"<port>": {enabled, offset_ms, reset_on_stop, clock, transport, spp,
-mtc, clock_while_stopped}}`), which the engine writes on every
-`midi.outputs.set` and reads at start; a GUI save keeps them as they are
-on disk.
+(ADR-0073) are members of the MIDI port records, which the engine keeps in
+`midi_ports.json` (engine.md, Hardware MIDI routing).
 
 ### 4.14 Side panel and inspector
 
@@ -5060,25 +5057,20 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   is over the arrange view. Each modifier combination can be rebound.
   Saved `zoom_height` bindings are ignored on load, retaining current defaults
   and unrelated customizations without changing the mouse file schema.
-- **Settings files:** the keymap, controls, menus, mouse modifiers, favourites
-  and appearance are read with `json::loadConfig` (core-json.md A.6): an entry
+- **Settings files:** the keymap, controls, menus, mouse modifiers, favourites,
+  appearance and preferences are read with `json::loadConfig` (core-json.md A.6): an entry
   the app cannot use is skipped and the rest applies; a file that is damaged or
   from a newer version leaves the defaults. Each such file is kept as
   `<file>.bak`. At start the status line and a line above the settings in
   Preferences (`prefs.file.note`) name the files and the first problem of each
   (`Notices::settingsNotice`); the log has every problem.
 - **Preferences** (Edit > Preferences…): app-wide settings, never project
-  state. A preferences file from a newer version (`engine::preferencesSchemaNewer`)
-  is not read: `Preferences::load` refuses it as `preferences.newer` (path
-  `/schema`), the app starts on the defaults, and it says so in the status line
-  at start and in a line above the settings (`prefs.file.note`,
-  `PreferencesDialog::fileNotice`), as well as on stderr; the hint says to
-  rename the backup back to `preferences.json` to use it in the newer version.
-  The file is kept beside itself as `preferences.json.<label, '/' as '-'>.bak`
-  (a later, different copy as `….2.bak` and on; never overwritten) before a
-  save writes this version's (`engine::keepNewerPreferences`; engine.md). The default monitoring of new channels (off, on — the default — or
-  auto; `preferences.json`, supple.preferences/1.6, sets
-  `EngineApp::defaultMonitor`, so the agents' track.add follows it too), and
+  state, in `preferences.json` (supple.preferences/1.12). `PreferencesStore`
+  holds them while the app runs: `change` saves the edited values, then applies
+  what changed to the engine; a value out of range or a failed save changes
+  nothing. The default monitoring of new channels (off, on — the default — or
+  auto; it sets `EngineApp::defaultMonitor`, so the agents' track.add follows it
+  too), and
   a way into the mouse modifiers.
   The dialog is in sections, each a heading over a rule
   (`prefs.section.<name>.title`). **Workspace** offers **Top** and **Bottom**

@@ -43,6 +43,7 @@
 #include "param_menu.h"
 #include "plugin_browser.h"
 #include "preferences.h"
+#include "preferences_dialog.h"
 #include "safe_load.h"
 #include "screensets.h"
 #include "shell.h"
@@ -1158,7 +1159,8 @@ TEST_CASE("preferences move the transport immediately and keep its position acro
     const auto file = a.dir / "config" / "appearance.json";
     views::MouseMap map;
     gui::MouseDialog mouse(*a.root, map, a.notices);
-    gui::PreferencesDialog prefs(*a.root, *a.app, mouse, {}, {});
+    gui::PreferencesStore store(*a.app);
+    gui::PreferencesDialog prefs(*a.root, store, mouse, a.notices);
     int changes = 0;
     prefs.onTransportPosition = [&](bool bottom) {
         ++changes;

@@ -1,32 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
+#include <array>
 #include <filesystem>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "supple/base/result.h"
 #include "supple/json/value.h"
 namespace supple::engine {
-// Shared current machine-preferences schema for engine and GUI writers.
-inline constexpr char kPreferencesSchema[] = "supple.preferences/1.12";
-// Whether `label` names a preferences schema newer than kPreferencesSchema: a
-// higher minor of 1, or a major above 1. An absent or malformed label is not.
-bool preferencesSchemaNewer(std::string_view label);
-// Where a newer build's preferences file is kept before this build writes
-// over it: <file>.<label, '/' as '-'>.bak (n 1), then .2.bak, .3.bak: so
-// preferences.json.supple.preferences-1.12.bak, then
-// preferences.json.supple.preferences-1.12.2.bak.
-std::filesystem::path newerPreferencesBackup(const std::filesystem::path& file,
-                                             std::string_view label, int n = 1);
-// Before every write over `file` (the GUI's preferences, the engine's MIDI
-// records): when it holds a newer schema, copy it to the first free
-// newerPreferencesBackup name, unless a backup of that label already holds the
-// same bytes, or the file holds `ownBytes` (what this writer last wrote there:
-// the engine's writer keeps a newer label, so its own writes still read as
-// newer). A backup is never overwritten. A file that is absent, does not read
-// as a JSON object or is not newer needs none.
-Status keepNewerPreferences(const std::filesystem::path& file, std::string_view ownBytes = {});
 // Machine preferences, keyed by the backend's immutable port name. The JSON
 // record is retained, so members a later version adds survive edits. One
 // record per port carries everything it does: routing (ADR-0072) owns
@@ -52,12 +35,22 @@ Result<MidiPortPreferences> parseMidiPortPreferences(const json::Value&, bool ou
 struct MidiPortPreferenceWarning {
     std::string port;  // empty: invalid whole input/output section
     Error error;
-    json::Value raw;       // retained unchanged on writes until explicitly corrected
+    json::Value raw;       // retained unchanged on writes until explicitly corrected; may be null
     bool section = false;  // raw is an invalid whole section, not one record
 };
-// Startup only: retain valid records and report each skipped record. Command
+// The records as saved in <config>/<slug>/midi_ports.json (supple.midi_ports/1.0):
+// {"midi_inputs": {"<port>": record}, "midi_outputs": {...}}. EngineApp is
+// their only writer.
+struct MidiPortRecords {
+    MidiPortPreferences inputs, outputs;
+    std::array<std::vector<MidiPortPreferenceWarning>, 2> warnings;  // of inputs, of outputs
+};
+std::filesystem::path defaultMidiPortsFile(std::string_view slug);
+// Startup only: retain valid records and report each skipped one. Command
 // edits use the strict parser above and still refuse malformed settings.
-MidiPortPreferences loadMidiPortPreferences(const json::Value&, bool output,
-                                            std::vector<MidiPortPreferenceWarning>& warnings);
+// While there is no such file, the records earlier versions kept in the
+// preferences.json beside it are read, and saved here.
+MidiPortRecords loadMidiPorts(const std::filesystem::path& file);
+Status saveMidiPorts(const std::filesystem::path& file, const MidiPortRecords& records);
 json::Value midiPortPreferencesJson(const MidiPortPreferences&);
 }  // namespace supple::engine
