@@ -107,6 +107,7 @@ supple_add_library(engine
     src/log_commands.cpp
     src/media_cache.cpp
     src/media_collect_commands.cpp
+    src/media_collect_plan.cpp
     src/media_files.cpp
     src/media_import.cpp
     src/meters.cpp

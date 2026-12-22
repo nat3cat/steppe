@@ -397,8 +397,8 @@ TEST_CASE("project media collect: copy names are portable and unique ignoring ca
     CHECK(*row(plan, song)->find("to") == "song.wav");
     CHECK(*row(plan, song)->find("reuse") == true);
 #if !defined(_WIN32)
-    CHECK(*row(plan, mix)->find("to") == "mix_ final_.wav");
-    CHECK(*row(plan, device)->find("to") == "_con.wav");
+    CHECK(*row(plan, mix)->find("to") == "mix- final-.wav");
+    CHECK(*row(plan, device)->find("to") == "con_.wav");
     CHECK(plan["create"]["copies"] == 5);
 #else
     CHECK(plan["create"]["copies"] == 3);

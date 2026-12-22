@@ -119,10 +119,8 @@ bytes are not read.
 The check names every copy, so the plan is the same on every platform and
 the write never depends on the volume it runs on:
 
-- The name starts from the source's file name, made portable: control
-  characters and `<>:"/\|?*` become `_`, trailing dots and spaces are
-  dropped, and a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`9`,
-  `LPT1`–`9`, with any extension) gets a leading `_`. Then `-2`, `-3`… go
+- The name starts from the source's file name, made portable by
+  `paths::portableName` as every file name we choose. Then `-2`, `-3`… go
   before the extension.
 - Names are compared ignoring ASCII case, as a case-insensitive volume
   (macOS, Windows) does. A name is free when no entry of the media folder
