@@ -80,10 +80,15 @@ if(SUPPLE_BUILD_TESTS)
 
   if(SUPPLE_PLATFORM_LINUX)
     set(_host_tests
+      tests/test_bridge_late.cpp
+      tests/test_bridge_news.cpp
+      tests/test_bridge_process.cpp
+      tests/test_bridge_protocol.cpp
       tests/test_clap_host.cpp
       tests/test_main_thread_wake.cpp
       tests/test_native_host.cpp
-      tests/test_scan.cpp)
+      tests/test_scan.cpp
+      tests/test_vst3_host.cpp)
   else()
     set(_host_tests tests/test_native_host.cpp tests/test_main_thread_wake.cpp)
   endif()

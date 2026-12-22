@@ -271,7 +271,7 @@ are carried to the next one, at its first sample and before its own, up to 512
 - A stop, a reset and a flush asked for meanwhile are kept, once each, and sent
   first, in that order. A reset forgets the notes carried before it.
 
-`host/clap-host/tests/test_clap_host.cpp` holds a bridge back and checks each of
+`host/clap-host/tests/test_bridge_late.cpp` holds a bridge back and checks each of
 these.
 
 ### The scheduling of its audio thread
