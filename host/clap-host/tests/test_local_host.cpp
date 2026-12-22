@@ -1198,7 +1198,20 @@ TEST_CASE("every call into an in-process plug-in runs inside a scope for its ins
     seen = observer.take();
     CHECK(probe::onlyOpen(seen, "destroy", Entry::Destroy, false));
     CHECK(probe::phase(seen, "destroy")[0].open[0].cell == cell);
-    CHECK(probe::onlyOpen(seen, "library_deinit", Entry::LibraryClose, false));
+    // The library closes inside the instance's Destroy as it opened inside its Create.
+    const auto deinit = probe::phase(seen, "library_deinit");
+    REQUIRE(deinit.size() == 1);
+    REQUIRE(deinit[0].count == 2);
+    const bool outerFirst = deinit[0].open[0].word.kind == Entry::Destroy;
+    const auto destroying = deinit[0].open[outerFirst ? 0 : 1];
+    const auto closing = deinit[0].open[outerFirst ? 1 : 0];
+    CHECK(destroying.word.kind == Entry::Destroy);
+    CHECK(destroying.cell == cell);
+    CHECK(closing.word.kind == Entry::LibraryClose);
+    CHECK_FALSE(destroying.audio);
+    CHECK_FALSE(closing.audio);
+    CHECK(closing.cell != cell);
+    CHECK(closing.word.stack < destroying.word.stack);  // deeper
     // The instance's cell and the library's are free again, idle.
     for (std::uint32_t c = 0; c < diagctx::kMaxInstances; ++c) {
         CHECK(diagctx::unpackWord(diagctx::table().instances[c].audio.load()).kind == Entry::None);

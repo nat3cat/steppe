@@ -18,19 +18,13 @@
 #include <vector>
 #include "supple/base/main_thread_wake.h"
 
+#include "backend.h"
 #include "bridge_diagnostics.h"
 #include "bridge_protocol.h"
-#include "plugin_log.h"
 #include "supple/diagnostics/frontend.h"
 #include "supple/host/clap_host.h"
 
 namespace supple::host {
-
-struct RemotePorts {
-    std::uint32_t inChannels = 0, outChannels = 0, keyChannels = 0;
-    std::vector<AudioPortInfo> auxOutputs;  // ADR-0021
-    bool acceptsNotes = false, outputsNotes = false, semantic = false, editor = false;
-};
 
 class RemoteInstance;
 
@@ -158,45 +152,86 @@ class BridgeProcess {
     void announceEnd(int why, bool hostEnded) noexcept;
 };
 
-class RemoteInstance {
+// A plug-in in a bridge process: each call is a request there, or, on the audio thread, a
+// command in shared memory.
+class RemoteInstance final : public Backend {
   public:
-    static Result<std::unique_ptr<RemoteInstance>> spawn(
-        const PluginInfo& info, const HostIdentity& identity, RemotePorts& ports,
-        std::shared_ptr<BridgeProcess> process = {});
-    ~RemoteInstance();
+    static Result<std::unique_ptr<RemoteInstance>> create(const PluginInfo& info,
+                                                          const HostIdentity& identity,
+                                                          std::shared_ptr<BridgeProcess> process,
+                                                          Signals& signals, PluginLog& log);
+    ~RemoteInstance() override;
 
-    // main thread
-    void setMainThreadWake(MainThreadWake& wake);
-    // `settled` receives the widths the plug-in settled on at activation.
-    Status activate(double rate, std::uint32_t minFrames, std::uint32_t maxFrames,
-                    std::uint32_t inChannels, std::uint32_t outChannels,
-                    std::uint32_t keyChannels = 0, bool keyActive = false,
-                    std::uint32_t auxOutChannels = 0, RemotePorts* settled = nullptr);
-    void deactivate();
-    std::vector<ParamInfo> params();
-    Result<double> paramValue(std::uint32_t id);
-    Result<std::string> paramText(std::uint32_t id, double value);
-    Result<double> paramFromText(std::uint32_t id, std::string_view text);
-    Status setParam(std::uint32_t id, double value);
-    // The two parameter domains a VST3 has (identity in the bridge for CLAP).
-    Result<double> normalizedParam(std::uint32_t id, double plain);
-    Result<double> plainParam(std::uint32_t id, double normalized);
-    void refreshLatency();
-    std::uint32_t latency() const { return latency_; }
-    std::uint32_t tail() const { return tail_; }
-    bool reportsTail() const { return reportsTail_; }
-    // SemanticSchema/Describe/GetPatch: a string reply; `flag` = changedOnly.
-    Result<std::string> text(bridge::Op op, std::optional<bool> flag = {});
-    Status setPatch(std::string_view json, std::uint32_t mode);
-    Result<std::vector<std::uint8_t>> saveState();
-    Status loadState(std::span<const std::uint8_t> bytes);
-    // Drain retained snapshots; pull on demand only without a wake subscription.
-    bool service(Instance::Notifications& notes);
-    PluginLog& log() { return log_; }
-    bool needsAudioFlush() const SUPPLE_RT {
+    // --- main thread ---
+    // The bridge's shared memory is laid out for the widths asked for. A plug-in that settles
+    // on others (a VST3 may) is activated once more, at its own.
+    Status activate(const Activation& how) override;
+    void deactivate() override;
+    std::uint32_t latency() const override { return latency_; }
+    std::uint32_t tail() const override { return tail_; }
+    bool reportsTail() const override { return reportsTail_; }
+    std::vector<ParamInfo> params() override;
+    Result<double> paramValue(std::uint32_t id) override;
+    Result<std::string> paramText(std::uint32_t id, double plain) override;
+    Result<double> paramFromText(std::uint32_t id, std::string_view text) override;
+    Status setParam(std::uint32_t id, double plain) override;
+    Result<double> normalizedParam(std::uint32_t id, double plain) override;
+    Result<double> plainParam(std::uint32_t id, double normalized) override;
+    bool semantic() const override { return semantic_; }
+    Result<json::Value> semanticSchema() override;
+    Result<std::string> getPatch(bool changedOnly) override;
+    Status setPatch(std::string_view json, std::uint32_t mode) override;
+    Result<std::string> describe(bool changedOnly) override;
+    Result<json::Value> pluginStatus() override;
+    Result<json::Value> factoryPatches() override;
+    Result<std::vector<NoteNameInfo>> noteNames() override;
+    Result<std::vector<std::uint8_t>> saveState() override;
+    Status loadState(std::span<const std::uint8_t> bytes) override;
+
+    void subscribe(MainThreadWake& wake) override;
+    // Takes in what the bridge has told of this plug-in; asks it only without a subscription.
+    bool service() override;
+    // The bridge restarts the plug-in itself. restartPending() is as of the last service().
+    bool takeRestart() override { return false; }
+    Instance::Notifications takeNotifications() override { return std::exchange(notes_, {}); }
+    Instance::IdleOutputs takeIdleOutputs() override;
+    bool needsAudioFlush() const SUPPLE_RT override {
         return needsAudioFlush_.load(std::memory_order_acquire);
     }
-    bool restartPending() const { return restartPending_; }  // as of the last service()
+    bool processRequested() const SUPPLE_RT override {
+        return processRequested_.load(std::memory_order_acquire);
+    }
+    bool takeProcessRequest() SUPPLE_RT override {
+        return processRequested_.exchange(false, std::memory_order_acq_rel);
+    }
+
+    // The bridge puts the editor in the host's window, or in one of its own (macOS).
+    bool hasEditor() override { return hasEditor_ && !failed(); }
+    Result<Instance::EditorSize> openEditor(NativeWindow parent, double scale,
+                                            std::optional<EditorFrame> frame) override;
+    Result<Instance::EditorSize> resizeEditor(std::uint32_t width, std::uint32_t height) override;
+    Result<Instance::EditorSize> setEditorScale(double scale, double from) override;
+    std::optional<EditorFrame> closeEditor() override;
+    Instance::EditorRequests takeEditorRequests() override;
+
+    // --- audio thread ---
+    // False when the plug-in refused, or when the bridge has not answered yet
+    // (startUnanswered(): a live deadline passed first; asking again later
+    // gets the answer, ADR-0081).
+    bool startProcessing() SUPPLE_RT override;
+    bool startUnanswered() const SUPPLE_RT override { return startUnanswered_; }
+    // While a late request is outstanding (ADR-0081 §4) these are kept, in
+    // this order and once each, and sent before the next block: stop, reset,
+    // flush. A reset drops the notes carried from skipped blocks.
+    void stopProcessing() SUPPLE_RT override;
+    void reset() SUPPLE_RT override;
+    void flushParams() SUPPLE_RT override;
+    Instance::ProcessResult process(const ProcessBlock& block,
+                                    OutputEvents* out) SUPPLE_RT override;
+    // Events a skipped block carries to the next one the plug-in processes.
+    static constexpr std::uint32_t kMaxCarried = 512;
+
+    // --- the bridge itself ---
     // This instance's deadline off the callback; 0: bridgeDeadlineMs().
     // Atomic: any thread may set it at any time, and a wait already under
     // way keeps the deadline it started with.
@@ -205,38 +240,6 @@ class RemoteInstance {
     }
     int callDeadlineMs() const { return callDeadlineMs_.load(std::memory_order_relaxed); }
     void abandon() { process_->abandon(); }  // any thread (BridgeProcess::abandon)
-    bool processRequested() const SUPPLE_RT {
-        return processRequested_.load(std::memory_order_acquire);
-    }
-    bool takeProcessRequest() SUPPLE_RT {
-        return processRequested_.exchange(false, std::memory_order_acq_rel);
-    }
-    Instance::IdleOutputs takeIdleOutputs();
-    // The plug-in's editor, embedded by the bridge into `x11Parent` (gap log #39).
-    Result<Instance::EditorSize> openEditor(NativeWindow parent, double scale,
-                                            std::optional<Instance::EditorFrame> frame);
-    Result<Instance::EditorSize> resizeEditor(std::uint32_t width, std::uint32_t height);
-    Result<Instance::EditorSize> setEditorScale(double scale);
-    // Returns the frame the bridge's editor window had when it closed (macOS).
-    std::optional<Instance::EditorFrame> closeEditor();
-    Instance::EditorRequests editorRequests();
-
-    // audio thread
-    // False when the plug-in refused, or when the bridge has not answered yet
-    // (startUnanswered(): a live deadline passed first; asking again later
-    // gets the answer, ADR-0081).
-    bool startProcessing() SUPPLE_RT;
-    bool startUnanswered() const SUPPLE_RT { return startUnanswered_; }
-    // While a late request is outstanding (ADR-0081 §4) these are kept, in
-    // this order and once each, and sent before the next block: stop, reset,
-    // flush. A reset drops the notes carried from skipped blocks.
-    void stopProcessing() SUPPLE_RT;
-    void reset() SUPPLE_RT;
-    void flush() SUPPLE_RT;
-    Instance::ProcessResult process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT;
-    // Events a skipped block carries to the next one the plug-in processes.
-    static constexpr std::uint32_t kMaxCarried = 512;
-
     bool failed() const { return process_->failed(); }
     // The bridge's audio thread did not get the class its last command asked for.
     bool classRefused() const { return classRefused_.load(std::memory_order_relaxed); }
@@ -252,7 +255,10 @@ class RemoteInstance {
   private:
     friend struct BridgeTestAccess;
     friend class BridgeProcess;
-    RemoteInstance() = default;
+    using Backend::Backend;
+    // One activation, for the widths in ports_; returns the ones the plug-in settled on.
+    Result<PluginPorts> activateOnce(const Activation& how);
+    void readLatency();
     void pullSnapshot();
     bool pullService();
     Instance::IdleOutputs pullIdleOutputs();
@@ -261,11 +267,16 @@ class RemoteInstance {
     Instance::Notifications pendingNotes_;
     Instance::IdleOutputs pendingIdle_;
     Instance::EditorRequests pendingEditor_;
-    PluginLog log_;
+    Instance::Notifications notes_;  // taken in by service(), not yet read
     bool pendingWork_ = false, editorOpen_ = false;
-    Result<std::vector<std::uint8_t>> call(bridge::Op op, const bridge::Writer& w,
+    bool semantic_ = false, hasEditor_ = false;
+    Result<std::vector<std::uint8_t>> call(bridge::Op op, const bridge::Writer& w = {},
                                            bridge::Resource fd = bridge::noResource,
                                            int timeoutMs = 10000);
+    // Requests whose reply is one value.
+    Result<double> number(bridge::Op op, const bridge::Writer& w);
+    Result<std::string> text(bridge::Op op, const bridge::Writer& w = {});
+    Status run(bridge::Op op, const bridge::Writer& w);
     enum class Sent : std::uint8_t { Answered, Late, Unsent };
     // Posts `cmd` and waits for its answer; Late leaves it outstanding.
     // Requires a settled instance.
@@ -299,7 +310,7 @@ class RemoteInstance {
     std::uint32_t instanceId_ = 0;
     void* map_ = nullptr;
     bridge::Header* hdr_ = nullptr;
-    bridge::SharedSignals signals_;
+    bridge::SharedSignals events_;  // the arena's two, request and done
     bridge::Layout layout_{0, 0, 0};
     std::uint32_t seq_ = 0;
     std::uint32_t outstanding_ = 0;  // a late live request not yet answered (if pending_)
@@ -315,7 +326,7 @@ class RemoteInstance {
     std::int64_t lateFailNs_ = 50'000'000;  // consecutive late calls fail it after this
     bool spun_ = false;                     // the last answer came while spinning, before a wait
     std::uint32_t latency_ = 0, tail_ = 0;
-    bool reportsTail_ = false, restartPending_ = false;
+    bool reportsTail_ = false;
     // Control servicing publishes this flag while audio checks for idle work.
     std::atomic<bool> needsAudioFlush_{false};
     std::atomic<bool> processRequested_{false};

@@ -6,6 +6,7 @@
 #include "bridge_client.h"
 #include "bridge_diagnostics.h"
 #include "bridge_notifications.h"
+#include "documents.h"
 #include "editor_platform.h"
 #include "platform.h"
 #include "supple/diagctx/record.h"
@@ -22,6 +23,7 @@
 
 #include "supple/base/rt.h"
 #include "supple/base/sleep.h"
+#include "supple/json/json.h"
 
 namespace supple::host {
 
@@ -396,17 +398,26 @@ bool bridgeProcessFailed(const std::shared_ptr<BridgeProcess>& process) {
     return process && (process->failed() || !process->alive());
 }
 
-Result<std::unique_ptr<RemoteInstance>> RemoteInstance::spawn(
-    const PluginInfo& info, const HostIdentity& identity, RemotePorts& ports,
-    std::shared_ptr<BridgeProcess> process) {
-    if (!process) {
-        auto made = createBridgeProcess();
-        if (!made) return std::move(made).error();
-        process = std::move(*made);
+namespace {
+// The ports past the main ones, as Create and Activate report them.
+bool readAuxPorts(Reader& r, std::vector<AudioPortInfo>& ports) {
+    const std::uint32_t count = r.u32();
+    for (std::uint32_t i = 0; i < count && i < kMaxAuxPorts && r.ok(); ++i) {
+        AudioPortInfo port;
+        port.name = r.str();
+        port.channels = r.u32();
+        ports.push_back(std::move(port));
     }
-    std::unique_ptr<RemoteInstance> self(new RemoteInstance());
+    return r.ok() && count <= kMaxAuxPorts;
+}
+}  // namespace
+
+Result<std::unique_ptr<RemoteInstance>> RemoteInstance::create(
+    const PluginInfo& info, const HostIdentity& identity, std::shared_ptr<BridgeProcess> process,
+    Signals& signals, PluginLog& log) {
+    std::unique_ptr<RemoteInstance> self(new RemoteInstance(signals, log));
     self->process_ = std::move(process);
-    if (auto status = self->process_->initializeNotifications(); !status) return status.error();
+    SUPPLE_TRY(self->process_->initializeNotifications());
     Writer w;
     w.str(platform::pathText(info.path));
     w.str(info.id);
@@ -415,32 +426,25 @@ Result<std::unique_ptr<RemoteInstance>> RemoteInstance::spawn(
     w.str(identity.vendor);
     w.str(identity.url);
     w.str(identity.version);
-    auto reply = self->call(Op::Create, w, -1, kCreateTimeoutMs);
+    auto reply = self->call(Op::Create, w, noResource, kCreateTimeoutMs);
     if (!reply) return std::move(reply).error();
     Reader r(reply->data(), reply->size());
+    PluginPorts& ports = self->ports_;
     self->instanceId_ = r.u32();
-    ports.inChannels = r.u32();
-    ports.outChannels = r.u32();
+    ports.in = r.u32();
+    ports.out = r.u32();
     ports.acceptsNotes = r.u8() != 0;
-    ports.semantic = r.u8() != 0;
-    ports.keyChannels = r.u32();
-    ports.editor = r.u8() != 0;
+    self->semantic_ = r.u8() != 0;
+    ports.key = r.u32();
+    self->hasEditor_ = r.u8() != 0;
     ports.outputsNotes = r.u8() != 0;
-    const std::uint32_t auxPorts = r.u32();
-    for (std::uint32_t i = 0; i < auxPorts && i < kMaxAuxPorts && r.ok(); ++i) {
-        AudioPortInfo port;
-        port.name = r.str();
-        port.channels = r.u32();
-        ports.auxOutputs.push_back(std::move(port));
-    }
-    if (!r.ok() || !self->instanceId_ || auxPorts > kMaxAuxPorts)
+    if (!readAuxPorts(r, ports.aux) || !self->instanceId_)
         return Error("host.bridge", "malformed reply from the plugin bridge");
-    if (ports.inChannels > kMaxChannels || ports.outChannels > kMaxChannels ||
-        ports.keyChannels > kMaxChannels)
+    if (ports.in > kMaxChannels || ports.out > kMaxChannels || ports.key > kMaxChannels)
         return Error("host.layout", "bridge layout exceeds 16 channels", {},
                      "select a layout with at most 16 main and key channels");
     self->process_->members_.push_back(self.get());
-    self->process_->queueRefresh(self.get());  // item D: not every member's
+    self->process_->queueRefresh(self.get());
     return self;
 }
 
@@ -453,7 +457,7 @@ RemoteInstance::~RemoteInstance() {
     // The control plane's own timeout, as for every main-thread request: a
     // shorter one killed the bridge, and every plug-in sharing it, when a
     // stalled machine was slow to answer (ADR-0090, review round 30).
-    if (process_ && instanceId_ && !failed()) (void)call(Op::Destroy, Writer{});
+    if (process_ && instanceId_ && !failed()) (void)call(Op::Destroy);
     unmap();
 }
 
@@ -511,7 +515,7 @@ BridgeProcess::~BridgeProcess() {
 
 void RemoteInstance::unmap() {
     unmapMemory(map_, layout_.size);
-    signals_.clear();
+    events_.clear();
     map_ = nullptr;
     hdr_ = nullptr;
     // A new region starts with nothing outstanding (its sequence restarts),
@@ -702,14 +706,50 @@ Result<std::vector<std::uint8_t>> RemoteInstance::call(Op op, const Writer& w, R
     return process_->call(op, instanceId_, w, fd, timeoutMs);
 }
 
-Status RemoteInstance::activate(double rate, std::uint32_t minFrames, std::uint32_t maxFrames,
-                                std::uint32_t in, std::uint32_t out, std::uint32_t key,
-                                bool keyActive, std::uint32_t auxOut, RemotePorts* settled) {
-    if (in > kMaxChannels || out > kMaxChannels || key > kMaxChannels)
+Result<double> RemoteInstance::number(Op op, const Writer& w) {
+    auto reply = call(op, w);
+    if (!reply) return std::move(reply).error();
+    return Reader(reply->data(), reply->size()).f64();
+}
+
+Result<std::string> RemoteInstance::text(Op op, const Writer& w) {
+    auto reply = call(op, w);
+    if (!reply) return std::move(reply).error();
+    return Reader(reply->data(), reply->size()).str();
+}
+
+Status RemoteInstance::run(Op op, const Writer& w) {
+    auto reply = call(op, w);
+    if (!reply) return std::move(reply).error();
+    return okStatus();
+}
+
+Status RemoteInstance::activate(const Activation& how) {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        auto settled = activateOnce(how);
+        if (!settled) return std::move(settled).error();
+        const bool asAsked = settled->sameAudio(ports_);
+        ports_.in = settled->in;
+        ports_.out = settled->out;
+        ports_.key = settled->key;
+        ports_.aux = std::move(settled->aux);
+        if (asAsked) {
+            readLatency();
+            return okStatus();
+        }
+        deactivate();
+    }
+    return Error("host.layout", "the plug-in did not settle on an audio layout", {},
+                 "load it in process, or choose a plug-in with a fixed layout");
+}
+
+Result<PluginPorts> RemoteInstance::activateOnce(const Activation& how) {
+    if (ports_.in > kMaxChannels || ports_.out > kMaxChannels || ports_.key > kMaxChannels)
         return Error("host.layout", "bridge layout exceeds 16 channels");
     unmap();
     if (failed()) return Error("host.bridge_failed", failure(), {}, "fx.restart re-creates it");
-    layout_ = Layout(maxFrames, in, out, key, std::min(auxOut, kMaxAuxChannels));
+    layout_ = Layout(how.maxFrames, ports_.in, ports_.out, ports_.key,
+                     std::min(ports_.auxChannels(), kMaxAuxChannels));
     if (layout_.size > std::numeric_limits<std::uint32_t>::max())
         return Error("host.activate", "shared memory size exceeds the bridge protocol limit", {},
                      "use a smaller maximum block size");
@@ -718,7 +758,7 @@ Status RemoteInstance::activate(double rate, std::uint32_t minFrames, std::uint3
         return Error("host.bridge", "could not create shared memory", "/memory",
                      "free memory resources or use in-process isolation");
     map_ = mapMemory(fd, layout_.size);
-    if (!map_ || !signals_.create()) {
+    if (!map_ || !events_.create()) {
         closeResource(fd);
         unmap();
         return Error("host.bridge", "could not map shared memory or create audio signals",
@@ -727,21 +767,21 @@ Status RemoteInstance::activate(double rate, std::uint32_t minFrames, std::uint3
     hdr_ = new (map_) Header{};
     hdr_->magic = kMagic;
     hdr_->version = kVersion;
-    hdr_->maxFrames = maxFrames;
+    hdr_->maxFrames = how.maxFrames;
     hdr_->inChannels = layout_.inChannels;
     hdr_->outChannels = layout_.outChannels;
     hdr_->keyChannels = layout_.keyChannels;
     hdr_->auxOutChannels = layout_.auxOutChannels;
-    hdr_->keyActive = keyActive ? 1 : 0;
+    hdr_->keyActive = how.keyActive && ports_.key > 0 ? 1 : 0;
     seq_ = 0;
     Writer w;
-    w.f64(rate);
-    w.u32(minFrames);
-    w.u32(maxFrames);
+    w.f64(how.sampleRate);
+    w.u32(how.minFrames);
+    w.u32(how.maxFrames);
     w.u32(static_cast<std::uint32_t>(layout_.size));
 #if defined(_WIN32)
-    const auto requestEvent = process_->child_->duplicate(signals_.resource(false));
-    const auto doneEvent = process_->child_->duplicate(signals_.resource(true));
+    const auto requestEvent = process_->child_->duplicate(events_.resource(false));
+    const auto doneEvent = process_->child_->duplicate(events_.resource(true));
     if (requestEvent == noResource || doneEvent == noResource) {
         process_->child_->revoke(requestEvent);
         process_->child_->revoke(doneEvent);
@@ -768,33 +808,23 @@ Status RemoteInstance::activate(double rate, std::uint32_t minFrames, std::uint3
         return std::move(reply).error();
     }
     Reader r(reply->data(), reply->size());
-    RemotePorts ports;
-    ports.inChannels = r.u32();
-    ports.outChannels = r.u32();
-    ports.keyChannels = r.u32();
-    const std::uint32_t auxPorts = r.u32();
-    for (std::uint32_t i = 0; i < auxPorts && i < kMaxAuxPorts && r.ok(); ++i) {
-        AudioPortInfo port;
-        port.name = r.str();
-        port.channels = r.u32();
-        ports.auxOutputs.push_back(std::move(port));
-    }
-    if (!r.ok() || auxPorts > kMaxAuxPorts) {
-        deactivate();
-        return Error("host.bridge", "malformed activation reply from the plugin bridge");
-    }
-    if (settled) *settled = std::move(ports);
-    return okStatus();
+    PluginPorts settled;
+    settled.in = r.u32();
+    settled.out = r.u32();
+    settled.key = r.u32();
+    if (readAuxPorts(r, settled.aux)) return settled;
+    deactivate();
+    return Error("host.bridge", "malformed activation reply from the plugin bridge");
 }
 
 void RemoteInstance::deactivate() {
-    (void)call(Op::Deactivate, Writer{});
+    (void)call(Op::Deactivate);
     unmap();
 }
 
 std::vector<ParamInfo> RemoteInstance::params() {
     std::vector<ParamInfo> out;
-    auto reply = call(Op::Params, Writer{});
+    auto reply = call(Op::Params);
     if (!reply) return out;
     Reader r(reply->data(), reply->size());
     const std::uint32_t n = r.u32();
@@ -815,58 +845,46 @@ std::vector<ParamInfo> RemoteInstance::params() {
 Result<double> RemoteInstance::paramValue(std::uint32_t id) {
     Writer w;
     w.u32(id);
-    auto reply = call(Op::ParamValue, w);
-    if (!reply) return std::move(reply).error();
-    return Reader(reply->data(), reply->size()).f64();
+    return number(Op::ParamValue, w);
 }
 
-Result<std::string> RemoteInstance::paramText(std::uint32_t id, double value) {
+Result<std::string> RemoteInstance::paramText(std::uint32_t id, double plain) {
     Writer w;
     w.u32(id);
-    w.f64(value);
-    auto reply = call(Op::ParamText, w);
-    if (!reply) return std::move(reply).error();
-    return Reader(reply->data(), reply->size()).str();
+    w.f64(plain);
+    return text(Op::ParamText, w);
 }
 
 Result<double> RemoteInstance::paramFromText(std::uint32_t id, std::string_view text) {
     Writer w;
     w.u32(id);
     w.str(text);
-    auto reply = call(Op::ParamFromText, w);
-    if (!reply) return std::move(reply).error();
-    return Reader(reply->data(), reply->size()).f64();
+    return number(Op::ParamFromText, w);
 }
 
-Status RemoteInstance::setParam(std::uint32_t id, double value) {
+Status RemoteInstance::setParam(std::uint32_t id, double plain) {
     Writer w;
     w.u32(id);
-    w.f64(value);
-    auto reply = call(Op::SetParam, w);
-    if (!reply) return std::move(reply).error();
-    return okStatus();
+    w.f64(plain);
+    return run(Op::SetParam, w);
 }
 
 Result<double> RemoteInstance::normalizedParam(std::uint32_t id, double plain) {
     Writer w;
     w.u32(id);
     w.f64(plain);
-    auto reply = call(Op::NormalizedParam, w);
-    if (!reply) return std::move(reply).error();
-    return Reader(reply->data(), reply->size()).f64();
+    return number(Op::NormalizedParam, w);
 }
 
 Result<double> RemoteInstance::plainParam(std::uint32_t id, double normalized) {
     Writer w;
     w.u32(id);
     w.f64(normalized);
-    auto reply = call(Op::PlainParam, w);
-    if (!reply) return std::move(reply).error();
-    return Reader(reply->data(), reply->size()).f64();
+    return number(Op::PlainParam, w);
 }
 
-void RemoteInstance::refreshLatency() {
-    auto reply = call(Op::Latency, Writer{});
+void RemoteInstance::readLatency() {
+    auto reply = call(Op::Latency);
     if (!reply) return;
     Reader r(reply->data(), reply->size());
     latency_ = r.u32();
@@ -874,25 +892,71 @@ void RemoteInstance::refreshLatency() {
     reportsTail_ = r.u8() != 0;
 }
 
-Result<std::string> RemoteInstance::text(Op op, std::optional<bool> flag) {
+namespace {
+Result<json::Value> parsed(Result<std::string> text) {
+    if (!text) return std::move(text).error();
+    return json::parse(*text);
+}
+Writer flag(bool value) {
     Writer w;
-    if (flag) w.u8(*flag ? 1 : 0);
-    auto reply = call(op, w);
-    if (!reply) return std::move(reply).error();
-    return Reader(reply->data(), reply->size()).str();
+    w.u8(value ? 1 : 0);
+    return w;
+}
+}  // namespace
+
+// The bridge checked these documents, except the status: it says what is wrong with the
+// plug-in, so it is checked again here, where the plug-in cannot have reached.
+Result<json::Value> RemoteInstance::semanticSchema() { return parsed(text(Op::SemanticSchema)); }
+Result<json::Value> RemoteInstance::factoryPatches() { return parsed(text(Op::FactoryPatches)); }
+Result<json::Value> RemoteInstance::pluginStatus() {
+    auto json = text(Op::PluginStatus);
+    if (!json) return std::move(json).error();
+    if (*json == "null") return json::Value();  // the plug-in offers none
+    return documents::status(*json);
+}
+Result<std::string> RemoteInstance::getPatch(bool changedOnly) {
+    return text(Op::GetPatch, flag(changedOnly));
+}
+Result<std::string> RemoteInstance::describe(bool changedOnly) {
+    return text(Op::Describe, flag(changedOnly));
 }
 
 Status RemoteInstance::setPatch(std::string_view json, std::uint32_t mode) {
     Writer w;
     w.str(json);
     w.u32(mode);
-    auto reply = call(Op::SetPatch, w);
-    if (!reply) return std::move(reply).error();
-    return okStatus();
+    return run(Op::SetPatch, w);
+}
+
+Result<std::vector<NoteNameInfo>> RemoteInstance::noteNames() {
+    auto json = text(Op::NoteNames);
+    if (!json) return std::move(json).error();
+    auto doc = json::parse(*json);
+    if (!doc || !doc->isArray())
+        return Error("host.note_names", "The bridge returned invalid note names.");
+    std::vector<NoteNameInfo> out;
+    for (const auto& entry : doc->asArray()) {
+        if (!entry.isObject()) continue;
+        const auto* name = entry.find("name");
+        const auto* key = entry.find("key");
+        if (!name || !name->isString() || name->asString().empty() || !key || !key->isInt())
+            continue;
+        const auto k = key->asInt();
+        if (k < -1 || k > 127) continue;
+        NoteNameInfo info;
+        info.name = name->asString();
+        info.key = static_cast<std::int16_t>(k);
+        if (const auto* ch = entry.find("channel"); ch && ch->isInt())
+            info.channel = static_cast<std::int16_t>(ch->asInt());
+        if (const auto* port = entry.find("port"); port && port->isInt())
+            info.port = static_cast<std::int16_t>(port->asInt());
+        out.push_back(std::move(info));
+    }
+    return out;
 }
 
 Result<std::vector<std::uint8_t>> RemoteInstance::saveState() {
-    auto reply = call(Op::SaveState, Writer{});
+    auto reply = call(Op::SaveState);
     if (!reply) return std::move(reply).error();
     return Reader(reply->data(), reply->size()).blob();
 }
@@ -900,9 +964,7 @@ Result<std::vector<std::uint8_t>> RemoteInstance::saveState() {
 Status RemoteInstance::loadState(std::span<const std::uint8_t> bytes) {
     Writer w;
     w.blob(std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
-    auto reply = call(Op::LoadState, w);
-    if (!reply) return std::move(reply).error();
-    return okStatus();
+    return run(Op::LoadState, w);
 }
 
 namespace {
@@ -918,8 +980,8 @@ Result<Instance::EditorSize> editorSize(Result<std::vector<std::uint8_t>> reply)
 }
 }  // namespace
 
-Result<Instance::EditorSize> RemoteInstance::openEditor(
-    NativeWindow parent, double scale, std::optional<Instance::EditorFrame> frame) {
+Result<Instance::EditorSize> RemoteInstance::openEditor(NativeWindow parent, double scale,
+                                                        std::optional<EditorFrame> frame) {
     Writer w;
     // NSView pointers are process-local: only the bridge may create its parent.
     if (nativeWindowKind() == NativeWindow::Kind::Cocoa) parent = cocoaBridgeParent(parent);
@@ -941,17 +1003,17 @@ Result<Instance::EditorSize> RemoteInstance::resizeEditor(std::uint32_t width,
     return editorSize(call(Op::EditorResize, w));
 }
 
-Result<Instance::EditorSize> RemoteInstance::setEditorScale(double scale) {
+Result<Instance::EditorSize> RemoteInstance::setEditorScale(double scale, double) {
     Writer w;
     w.f64(scale);
     return editorSize(call(Op::EditorScale, w));
 }
 
-std::optional<Instance::EditorFrame> RemoteInstance::closeEditor() {
+std::optional<EditorFrame> RemoteInstance::closeEditor() {
     editorOpen_ = false;
     pendingEditor_ = {};
     if (failed()) return {};
-    auto reply = call(Op::EditorClose, Writer{});  // as Destroy: the control plane's timeout
+    auto reply = call(Op::EditorClose);  // as Destroy: the control plane's timeout
     if (!reply) return {};
     Reader r(reply->data(), reply->size());
     auto frame = readFrame(r);
@@ -964,7 +1026,7 @@ Instance::EditorRequests RemoteInstance::pullEditorRequests() {
         q.closed = true;
         return q;
     }
-    auto reply = call(Op::EditorRequests, Writer{});
+    auto reply = call(Op::EditorRequests);
     if (!reply) {
         q.closed = failed();
         return q;
@@ -986,7 +1048,7 @@ bool RemoteInstance::pullService() {
         process_->reap();
         return false;
     }
-    auto reply = call(Op::Service, Writer{});
+    auto reply = call(Op::Service);
     if (!reply) {
         notes.restartError = reply.error();
         return false;
@@ -1010,7 +1072,7 @@ bool RemoteInstance::pullService() {
     latency_ = r.u32();
     tail_ = r.u32();
     reportsTail_ = r.u8() != 0;
-    restartPending_ = r.u8() != 0;
+    restart_ = r.u8() != 0;
     if (r.u8()) notes.restartError = r.error();
     notes.stateDirty |= n.stateDirty;
     if (n.paramsRescan) notes.paramsClear.clear();
@@ -1031,7 +1093,7 @@ bool RemoteInstance::pullService() {
 
 Instance::IdleOutputs RemoteInstance::pullIdleOutputs() {
     Instance::IdleOutputs out;
-    auto reply = call(Op::TakeIdleOutputs, Writer{});
+    auto reply = call(Op::TakeIdleOutputs);
     if (!reply) return out;
     Reader r(reply->data(), reply->size());
     out.dropped = r.u64();
@@ -1041,7 +1103,7 @@ Instance::IdleOutputs RemoteInstance::pullIdleOutputs() {
     return out;
 }
 
-void RemoteInstance::setMainThreadWake(MainThreadWake& wake) { process_->subscribe(*this, wake); }
+void RemoteInstance::subscribe(MainThreadWake& wake) { process_->subscribe(*this, wake); }
 
 void RemoteInstance::pullSnapshot() {
     pendingWork_ |= pullService();
@@ -1050,15 +1112,15 @@ void RemoteInstance::pullSnapshot() {
     if (editorOpen_) mergeEditorRequests(pendingEditor_, pullEditorRequests());
 }
 
-bool RemoteInstance::service(Instance::Notifications& notes) {
+bool RemoteInstance::service() {
     if (!process_->refresh(this) && !wake_) pendingWork_ |= pullService();
-    auto pending = std::exchange(pendingNotes_, {});
-    if (!mergeNotifications(notes, pending)) {
-        notes.restartError =
+    if (!mergeNotifications(notes_, std::exchange(pendingNotes_, {}))) {
+        notes_.restartError =
             Error("bridge.notifications_limit", "too many pending parameter clears", "/paramsClear",
                   "drain notifications before accumulating further parameter clears");
         pendingWork_ = false;
     }
+    if (processRequested() || needsAudioFlush()) signals_.notifyAudio();
     return std::exchange(pendingWork_, false);
 }
 
@@ -1067,15 +1129,19 @@ Instance::IdleOutputs RemoteInstance::takeIdleOutputs() {
     return std::exchange(pendingIdle_, {});
 }
 
-Instance::EditorRequests RemoteInstance::editorRequests() {
+Instance::EditorRequests RemoteInstance::takeEditorRequests() {
+    if (!editorOpen_) return {};
     if (failed()) {
+        editorOpen_ = false;
         Instance::EditorRequests q;
         q.closed = true;
         return q;
     }
     if (!process_->refresh(this) && !wake_)
         mergeEditorRequests(pendingEditor_, pullEditorRequests());
-    return std::exchange(pendingEditor_, {});
+    auto q = std::exchange(pendingEditor_, {});
+    if (q.closed) editorOpen_ = false;  // the bridge released it
+    return q;
 }
 
 // --- data plane (audio thread) ----------------------------------------------------------
@@ -1169,7 +1235,7 @@ bool RemoteInstance::answered(std::uint32_t req, Cmd cmd) SUPPLE_RT {
 #if defined(__linux__)
             futexWaitNs(hdr_->done, seen, left);
 #else
-            signals_.waitNs(hdr_->done, seen, left, true);
+            events_.waitNs(hdr_->done, seen, left, true);
 #endif
         }
     }
@@ -1193,7 +1259,7 @@ bool RemoteInstance::answered(std::uint32_t req, Cmd cmd) SUPPLE_RT {
 #if defined(__linux__)
         futexWait(hdr_->done, seen, 10);
 #else
-        signals_.wait(hdr_->done, seen, 10, true);
+        events_.wait(hdr_->done, seen, 10, true);
 #endif
         if (hdr_->done.load(std::memory_order_acquire) == req) return true;
         // Abandoned (or failed by any other thread): nothing waits for it.
@@ -1489,7 +1555,7 @@ RemoteInstance::Sent RemoteInstance::post(Cmd cmd) SUPPLE_RT {
 #if defined(__linux__)
         futexWake(hdr_->request);
 #else
-        signals_.wake(hdr_->request);
+        events_.wake(hdr_->request);
 #endif
     }
     const bool ok = answered(req, cmd);
@@ -1630,7 +1696,7 @@ bool RemoteInstance::startProcessing() SUPPLE_RT {
 
 void RemoteInstance::stopProcessing() SUPPLE_RT { lifecycle(Cmd::StopProcessing); }
 void RemoteInstance::reset() SUPPLE_RT { lifecycle(Cmd::Reset); }
-void RemoteInstance::flush() SUPPLE_RT { lifecycle(Cmd::Flush); }
+void RemoteInstance::flushParams() SUPPLE_RT { lifecycle(Cmd::Flush); }
 
 static_assert(kMaxEvents == Instance::kBridgeBlockEvents, "the engine plans around this cut");
 

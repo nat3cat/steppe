@@ -2,71 +2,63 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 
-#include "plugin_log.h"
-#include "supple/host/clap_host.h"
+#include "backend.h"
+#include "supple/host/scan.h"
 
 namespace supple::host {
 
-// Local VST3 backing. No SDK types cross the host library's public ABI.
-class Vst3Instance {
+// A VST3 plug-in in this process. No SDK types cross this header.
+class Vst3Backend final : public Backend {
   public:
-    static Result<std::unique_ptr<Vst3Instance>> create(const PluginInfo& info,
-                                                        const HostIdentity& host, PluginLog& log);
-    ~Vst3Instance();
-    std::uint32_t inputChannels() const;
-    std::uint32_t outputChannels() const;
-    bool acceptsNotes() const;
-    bool outputsNotes() const;                // an event output bus (ADR-0068)
-    std::uint32_t sidechainChannels() const;  // the first auxiliary input bus (ADR-0018)
-    // The output buses past the main one (ADR-0021), as negotiated.
-    std::vector<AudioPortInfo> auxOutputPorts() const;
-    Status activate(double rate, std::uint32_t maxFrames, bool sidechainActive);
-    void deactivate();
-    std::uint32_t latency() const;
-    std::uint32_t tail() const;
-    std::vector<ParamInfo> params() const;
-    Result<double> paramValue(std::uint32_t id) const;
-    Result<std::string> paramText(std::uint32_t id, double plain) const;
-    Result<double> paramFromText(std::uint32_t id, std::string_view text) const;
-    Status setParam(std::uint32_t id, double plain);
-    // Main-thread domain conversions (plain <-> normalized), for callers that
-    // hold values in the other domain than the events need.
-    Result<double> normalizedParam(std::uint32_t id, double plain) const;
-    Result<double> plainParam(std::uint32_t id, double normalized) const;
-    Result<std::vector<std::uint8_t>> saveState();
-    Status loadState(std::span<const std::uint8_t> bytes);
-    bool startProcessing() SUPPLE_RT;
-    void stopProcessing() SUPPLE_RT;
-    // An editor edit asked to process (a bypassed stage runs to report it).
-    bool processRequested() const SUPPLE_RT;
-    bool takeProcessRequest() SUPPLE_RT;
-    Instance::ProcessResult process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT;
-    void flushParams() SUPPLE_RT;
-    void reset() SUPPLE_RT;
-    void setMainThreadWake(MainThreadWake& wake);
-    void notifyMain() SUPPLE_RT;
-    bool serviceMainThread();  // also runs the editor's due run-loop timers
-    // kLatencyChanged: the plug-in must be deactivated and reactivated (the
-    // Instance does it once processing has stopped).
-    bool restartWanted() const;
-    void clearRestart();
-    // Editor (main thread): see Instance's editor API.
-    bool hasEditor();
-    Result<Instance::EditorSize> openEditor(NativeWindow parent, double scale);
-    Result<Instance::EditorSize> resizeEditor(std::uint32_t width, std::uint32_t height);
-    // `from` is the factor the editor had; see Instance::setEditorScale.
-    Result<Instance::EditorSize> setEditorScale(double scale, double from);
-    void closeEditor();
-    bool editorOpen() const;
-    Instance::EditorRequests takeEditorRequests();
-    std::vector<std::pair<int, std::uint32_t>> watchedFds() const;
-    void onFd(int fd);
-    int nextTimerMs() const;
-    bool takeEdited();  // the editor changed a parameter since the last call
-    Instance::Notifications takeNotifications();
+    static Result<std::unique_ptr<Vst3Backend>> create(const PluginInfo& info,
+                                                       const HostIdentity& host, Signals& signals,
+                                                       PluginLog& log);
+    ~Vst3Backend() override;
+
+    Status activate(const Activation& how) override;
+    void deactivate() override;
+    std::uint32_t latency() const override;
+    std::uint32_t tail() const override;
+    bool reportsTail() const override { return true; }
+
+    std::vector<ParamInfo> params() override;
+    Result<double> paramValue(std::uint32_t id) override;
+    Result<std::string> paramText(std::uint32_t id, double plain) override;
+    Result<double> paramFromText(std::uint32_t id, std::string_view text) override;
+    Status setParam(std::uint32_t id, double plain) override;
+    Result<double> normalizedParam(std::uint32_t id, double plain) override;
+    Result<double> plainParam(std::uint32_t id, double normalized) override;
+
+    Result<std::vector<std::uint8_t>> saveState() override;
+    Status loadState(std::span<const std::uint8_t> bytes) override;
+
+    bool startProcessing() SUPPLE_RT override;
+    void stopProcessing() SUPPLE_RT override;
+    Instance::ProcessResult process(const ProcessBlock& block,
+                                    OutputEvents* out) SUPPLE_RT override;
+    void flushParams() SUPPLE_RT override {}  // the next block carries them
+    void reset() SUPPLE_RT override;
+    // An edit in the plug-in's own editor asked to process: a bypassed stage runs to report it.
+    bool processRequested() const SUPPLE_RT override;
+    bool takeProcessRequest() SUPPLE_RT override;
+
+    bool service() override;
+    Instance::Notifications takeNotifications() override;
+
+    bool hasEditor() override;
+    Result<Instance::EditorSize> openEditor(NativeWindow parent, double scale,
+                                            std::optional<EditorFrame> frame) override;
+    Result<Instance::EditorSize> resizeEditor(std::uint32_t width, std::uint32_t height) override;
+    Result<Instance::EditorSize> setEditorScale(double scale, double from) override;
+    std::optional<EditorFrame> closeEditor() override;
+    Instance::EditorRequests takeEditorRequests() override;
+    std::vector<std::pair<int, std::uint32_t>> watchedFds() const override;
+    void onFd(int fd, std::uint32_t flags) override;
+    int nextTimerMs() const override;
 
   private:
-    Vst3Instance();
+    Vst3Backend(Signals& signals, PluginLog& log);
+    void readPorts();  // the bus widths as they stand
     struct State;
     std::unique_ptr<State> state_;
 };

@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// The audio thread's side of a CLAP plug-in: the host's events, channels and transport in
+// CLAP's form, and the calls that take them.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "clap_backend.h"
+#include "clap_thread.h"
+
+namespace supple::host {
+
+namespace {
+clap_event_header_t header(std::size_t size, std::uint32_t time, std::uint16_t type) SUPPLE_RT {
+    return {static_cast<std::uint32_t>(size), time, CLAP_CORE_EVENT_SPACE_ID, type, 0};
+}
+clap_beattime beats(double value) SUPPLE_RT {
+    return static_cast<clap_beattime>(std::llround(value * CLAP_BEATTIME_FACTOR));
+}
+clap_sectime seconds(double value) SUPPLE_RT {
+    return static_cast<clap_sectime>(std::llround(value * CLAP_SECTIME_FACTOR));
+}
+}  // namespace
+
+bool ClapBackend::addParam(std::uint32_t time, std::uint32_t id, double value) SUPPLE_RT {
+    if (eventCount_ >= events_.size()) return false;
+    auto& e = events_[eventCount_++].param;
+    e = {};
+    e.header = header(sizeof(e), time, CLAP_EVENT_PARAM_VALUE);
+    e.param_id = id;
+    e.value = value;
+    e.note_id = -1;
+    e.port_index = e.channel = e.key = -1;
+    return true;
+}
+
+void ClapBackend::takeQueuedEdits(std::size_t reserve) SUPPLE_RT {
+    const std::size_t limit = events_.size() > reserve ? events_.size() - reserve : 0;
+    PendingEdits::Change change{};
+    while (eventCount_ < limit && edits_.pop(change)) addParam(0, change.id, change.value);
+}
+
+void ClapBackend::addNote(const host::Event& event, std::uint32_t time) SUPPLE_RT {
+    using Kind = host::Event::Kind;
+    Event& e = events_[eventCount_++];
+    if (!midiNotes_) {
+        e.note = {};
+        e.note.header = header(sizeof(e.note), time,
+                               event.kind == Kind::NoteOn    ? CLAP_EVENT_NOTE_ON
+                               : event.kind == Kind::NoteOff ? CLAP_EVENT_NOTE_OFF
+                                                             : CLAP_EVENT_NOTE_CHOKE);
+        e.note.note_id = event.noteId;
+        e.note.port_index = event.port;
+        e.note.channel = event.channel;
+        e.note.key = event.key;
+        e.note.velocity = event.velocity;
+        return;
+    }
+    // MIDI has no choke: it becomes a note-off without velocity.
+    const int status = (event.kind == Kind::NoteOn ? 0x90 : 0x80) | (event.channel & 0x0f);
+    const double velocity =
+        event.kind == Kind::NoteChoke ? 0 : std::clamp(event.velocity * 127.0 + 0.5, 0.0, 127.0);
+    e.midi = {};
+    e.midi.header = header(sizeof(e.midi), time, CLAP_EVENT_MIDI);
+    e.midi.port_index = static_cast<uint16_t>(event.port);
+    e.midi.data[0] = static_cast<std::uint8_t>(status);
+    e.midi.data[1] = static_cast<std::uint8_t>(event.key & 0x7f);
+    e.midi.data[2] = static_cast<std::uint8_t>(velocity);
+}
+
+void ClapBackend::addEvent(const host::Event& event, std::uint32_t frames) SUPPLE_RT {
+    using Kind = host::Event::Kind;
+    if (eventCount_ >= events_.size()) {
+        droppedEvents_.fetch_add(1);
+        return;
+    }
+    const std::uint32_t time = std::min(event.time, frames - 1);
+    switch (event.kind) {
+        case Kind::Param:
+            addParam(time, event.paramId, event.value);
+            break;
+        case Kind::ParamMod: {
+            auto& e = events_[eventCount_++].mod;
+            e = {};
+            e.header = header(sizeof(e), time, CLAP_EVENT_PARAM_MOD);
+            e.param_id = event.paramId;
+            e.note_id = event.noteId;
+            e.port_index = e.channel = e.key = -1;
+            e.amount = event.value;
+            break;
+        }
+        case Kind::NoteExpression: {
+            // A port that takes MIDI notes has no expressions, CLAP none past its last id.
+            if (midiNotes_ ||
+                event.paramId > static_cast<std::uint32_t>(CLAP_NOTE_EXPRESSION_PRESSURE) ||
+                !std::isfinite(event.value))
+                break;
+            auto& e = events_[eventCount_++].expression;
+            e = {};
+            e.header = header(sizeof(e), time, CLAP_EVENT_NOTE_EXPRESSION);
+            e.expression_id = static_cast<clap_note_expression>(event.paramId);
+            e.note_id = event.noteId;
+            e.port_index = event.port;
+            e.channel = event.channel;
+            e.key = event.key;
+            e.value = event.value;
+            break;
+        }
+        case Kind::NoteOn:
+        case Kind::NoteOff:
+        case Kind::NoteChoke:
+            addNote(event, time);
+            break;
+        case Kind::Midi: {
+            auto& e = events_[eventCount_++].midi;
+            e = {};
+            e.header = header(sizeof(e), time, CLAP_EVENT_MIDI);
+            e.port_index = static_cast<uint16_t>(event.port);
+            std::memcpy(e.data, event.midi, sizeof(e.data));
+            break;
+        }
+    }
+}
+
+void ClapBackend::connectPorts(const ProcessBlock& block) SUPPLE_RT {
+    for (std::size_t p = 0; p < in_.channels.size(); ++p) {
+        const float* const* from = nullptr;
+        std::uint32_t given = 0;
+        if (static_cast<int>(p) == in_.main) {
+            from = block.inputs;
+            given = block.inputChannels;
+        } else if (static_cast<int>(p) == key_ && (!portsActivation_ || keyActive_)) {
+            // Without port activation the key may come and go while the plug-in processes: the
+            // block says whether there is one.
+            from = block.sidechain;
+            given = block.sidechainChannels;
+        }
+        float** channels = in_.channelsOf(p);
+        std::uint64_t silent = 0;
+        for (std::uint32_t c = 0; c < in_.channels[p]; ++c) {
+            const bool have = from && c < given;
+            channels[c] = have ? const_cast<float*>(from[c]) : in_.spareOf(p, c);
+            if (!have) silent |= std::uint64_t{1} << (c & 63);
+        }
+        in_.buffers[p] = {};
+        in_.buffers[p].data32 = channels;
+        in_.buffers[p].channel_count = in_.channels[p];
+        in_.buffers[p].constant_mask = silent;
+    }
+    std::uint32_t aux = 0;  // the ports past the main one share the block's list (ADR-0021)
+    for (std::size_t p = 0; p < out_.channels.size(); ++p) {
+        const bool main = static_cast<int>(p) == out_.main;
+        float** channels = out_.channelsOf(p);
+        for (std::uint32_t c = 0; c < out_.channels[p]; ++c) {
+            float* to = nullptr;
+            if (main && c < block.outputChannels) to = block.outputs[c];
+            if (!main && block.auxOutputs && aux < block.auxOutputChannels)
+                to = block.auxOutputs[aux];
+            if (!main) ++aux;
+            channels[c] = to ? to : out_.spareOf(p, c);
+        }
+        out_.buffers[p] = {};
+        out_.buffers[p].data32 = channels;
+        out_.buffers[p].channel_count = out_.channels[p];
+    }
+}
+
+const clap_event_transport_t* ClapBackend::transportOf(const ProcessBlock& block) SUPPLE_RT {
+    if (!block.transport) return nullptr;
+    const auto& from = *block.transport;
+    auto& to = transport_;
+    to = {};
+    to.header = header(sizeof(to), 0, CLAP_EVENT_TRANSPORT);
+    to.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE |
+               CLAP_TRANSPORT_HAS_SECONDS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
+    if (from.playing) to.flags |= CLAP_TRANSPORT_IS_PLAYING;
+    to.song_pos_beats = beats(from.beat);
+    to.song_pos_seconds = seconds(from.seconds);
+    to.tempo = from.tempo;
+    to.bar_start = beats(from.barStartBeat);
+    to.bar_number = from.bar;
+    to.tsig_num = from.numerator;
+    to.tsig_denom = from.denominator;
+    if (from.loopActive) {
+        to.flags |= CLAP_TRANSPORT_IS_LOOP_ACTIVE;
+        to.loop_start_beats = beats(from.loopStartBeat);
+        to.loop_end_beats = beats(from.loopEndBeat);
+        to.loop_start_seconds = seconds(from.loopStartSeconds);
+        to.loop_end_seconds = seconds(from.loopEndSeconds);
+    }
+    return &to;
+}
+
+Instance::ProcessResult ClapBackend::process(const ProcessBlock& block,
+                                             OutputEvents* out) SUPPLE_RT {
+    const ClapAudioThread scope;
+    eventCount_ = 0;
+    flushRequested_.store(false);  // processing flushes too
+    takeQueuedEdits(block.events.size());
+    for (const host::Event& event : block.events) addEvent(event, block.frames);
+
+    clap_process_t p{};
+    p.steady_time = block.steadyTime;
+    p.frames_count = block.frames;
+    p.transport = transportOf(block);
+    p.in_events = &inEvents_;
+    p.out_events = &outEvents_;
+    clap_audio_buffer_t mainIn{}, mainOut{};
+    if (in_.channels.empty() && out_.channels.empty()) {
+        // It describes no ports: the block's channels are one port each way.
+        mainIn.data32 = const_cast<float**>(block.inputs);
+        mainIn.channel_count = block.inputChannels;
+        mainOut.data32 = const_cast<float**>(block.outputs);
+        mainOut.channel_count = block.outputChannels;
+        if (block.inputChannels) p.audio_inputs = &mainIn;
+        if (block.outputChannels) p.audio_outputs = &mainOut;
+        p.audio_inputs_count = block.inputChannels ? 1 : 0;
+        p.audio_outputs_count = block.outputChannels ? 1 : 0;
+    } else {
+        connectPorts(block);
+        if (!in_.buffers.empty()) p.audio_inputs = in_.buffers.data();
+        if (!out_.buffers.empty()) p.audio_outputs = out_.buffers.data();
+        p.audio_inputs_count = static_cast<uint32_t>(in_.buffers.size());
+        p.audio_outputs_count = static_cast<uint32_t>(out_.buffers.size());
+    }
+    sink_ = out;
+    blockFrames_ = block.frames;
+    const clap_process_status status = plugin_->process(plugin_, &p);
+    sink_ = nullptr;
+    eventCount_ = 0;
+    sleeping_.store(status == CLAP_PROCESS_SLEEP, std::memory_order_relaxed);
+    return status == CLAP_PROCESS_ERROR ? Instance::ProcessResult::Fault
+                                        : Instance::ProcessResult::Ok;
+}
+
+bool ClapBackend::startProcessing() SUPPLE_RT {
+    const ClapAudioThread scope;
+    return plugin_->start_processing(plugin_);
+}
+
+void ClapBackend::stopProcessing() SUPPLE_RT {
+    const ClapAudioThread scope;
+    plugin_->stop_processing(plugin_);
+}
+
+void ClapBackend::reset() SUPPLE_RT {
+    const ClapAudioThread scope;
+    plugin_->reset(plugin_);
+}
+
+void ClapBackend::flushParams() SUPPLE_RT {
+    const ClapAudioThread scope;
+    eventCount_ = 0;
+    takeQueuedEdits(0);
+    if (flushRequested_.exchange(false) || eventCount_) flushEvents();
+}
+
+void ClapBackend::flushEvents() SUPPLE_RT {
+    if (params_) {
+        flushing_ = true;
+        params_->flush(plugin_, &inEvents_, &outEvents_);
+        flushing_ = false;
+    }
+    eventCount_ = 0;
+}
+
+}  // namespace supple::host

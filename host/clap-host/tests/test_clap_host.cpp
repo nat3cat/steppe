@@ -49,9 +49,17 @@ using namespace supple::host;
 
 namespace supple::host {
 struct BridgeTestAccess {
-    static std::unique_ptr<RemoteInstance> controlPlane(std::shared_ptr<BridgeProcess> process) {
-        std::unique_ptr<RemoteInstance> instance(new RemoteInstance);
+    // What an Instance would own for them. No test here reads either.
+    static std::unique_ptr<RemoteInstance> bare(std::shared_ptr<BridgeProcess> process) {
+        static Signals signals;
+        static PluginLog log;
+        std::unique_ptr<RemoteInstance> instance(new RemoteInstance(signals, log));
         instance->process_ = std::move(process);
+        return instance;
+    }
+    static void setPorts(RemoteInstance& i, PluginPorts ports) { i.ports_ = std::move(ports); }
+    static std::unique_ptr<RemoteInstance> controlPlane(std::shared_ptr<BridgeProcess> process) {
+        auto instance = bare(std::move(process));
         instance->instanceId_ = 1;
         instance->editorOpen_ = true;
         instance->process_->members_.push_back(instance.get());
@@ -66,8 +74,7 @@ struct BridgeTestAccess {
     static std::unique_ptr<RemoteInstance> dataPlane(std::shared_ptr<BridgeProcess> process,
                                                      void* arena, bridge::Layout layout,
                                                      std::uint32_t previous = 0) {
-        std::unique_ptr<RemoteInstance> instance(new RemoteInstance);
-        instance->process_ = std::move(process);
+        auto instance = bare(std::move(process));
         instance->map_ = arena;
         instance->hdr_ = static_cast<bridge::Header*>(arena);
         instance->layout_ = layout;
@@ -2057,32 +2064,31 @@ TEST_CASE("remote subscribed snapshot consumers skip IPC on unrelated app wakes"
                })};
         auto instance = BridgeTestAccess::controlPlane(process);
         if (subscribed) {
-            instance->setMainThreadWake(wake);
+            instance->subscribe(wake);
             drainWake(wake);
         }
-        Instance::Notifications notes;
-        instance->service(notes);  // initial snapshot of every registered member
+        instance->service();  // initial snapshot of every registered member
         CHECK(calls.load() == 3);
         const auto initial = calls.load();
         for (int pass = 0; pass < 20; ++pass) {
             // Model a main pass caused by MIDI, a job, or another instance.
-            instance->service(notes);
+            instance->service();
             (void)instance->takeIdleOutputs();
-            (void)instance->editorRequests();
+            (void)instance->takeEditorRequests();
         }
         CHECK(calls.load() - initial == (subscribed ? 0u : 60u));
         if (subscribed) {
             BridgeTestAccess::deliver(*process);
-            instance->service(notes);
+            instance->service();
             CHECK(calls.load() - initial == 4);  // ACK and the three snapshot pulls
             (void)instance->takeIdleOutputs();
-            (void)instance->editorRequests();
+            (void)instance->takeEditorRequests();
             CHECK(calls.load() - initial == 4);
             REQUIRE(instance->setParam(0, 0.5));  // control change requests a refresh
             (void)instance->takeIdleOutputs();
             CHECK(calls.load() - initial == 8);  // SetParam and three pulls
-            instance->service(notes);
-            (void)instance->editorRequests();
+            instance->service();
+            (void)instance->takeEditorRequests();
             CHECK(calls.load() - initial == 8);
         }
     }
@@ -2140,15 +2146,14 @@ std::vector<std::uint32_t> servicedAfterAck(const std::vector<std::uint32_t>& ac
     auto c = BridgeTestAccess::controlPlane(process);
     BridgeTestAccess::setId(*b, 2);
     BridgeTestAccess::setId(*c, 3);
-    for (auto* member : {a.get(), b.get(), c.get()}) member->setMainThreadWake(wake);
-    Instance::Notifications notes;
-    a->service(notes);  // the first pass: every member
+    for (auto* member : {a.get(), b.get(), c.get()}) member->subscribe(wake);
+    a->service();  // the first pass: every member
     {
         std::lock_guard lock(m);
         serviced.clear();
     }
     BridgeTestAccess::deliver(*process);
-    a->service(notes);
+    a->service();
     failed = process->failed();
     std::lock_guard lock(m);
     return serviced;
@@ -2387,9 +2392,12 @@ TEST_CASE("an idle bridge death wakes every subscribed parent relay") {
 
 TEST_CASE("bridge rejects main layouts beyond its channel limit") {
     setBridgeExecutable(BRIDGE_PATH);
-    RemotePorts ports;
-    auto remote = requireValue(RemoteInstance::spawn(find("com.suppleaudio.test.gain"), {}, ports));
-    auto activated = remote->activate(48000, 1, 64, 17, 2);
+    Signals signals;
+    PluginLog log;
+    auto remote = requireValue(RemoteInstance::create(
+        find("com.suppleaudio.test.gain"), {}, requireValue(createBridgeProcess()), signals, log));
+    BridgeTestAccess::setPorts(*remote, {.in = 17, .out = 2});
+    const auto activated = remote->activate({48000, 1, 64, false});
     REQUIRE_FALSE(activated);
     CHECK(activated.error().code == "host.layout");
 }
@@ -2704,7 +2712,7 @@ TEST_CASE("lifecycle commands a late bridge cannot take yet are sent before its 
         GatedPeer::waitFor(peer.accepted, 1);
         {
             Past past;
-            peer.instance->flush();
+            peer.instance->flushParams();
             peer.instance->stopProcessing();
             peer.instance->reset();
         }
@@ -2733,7 +2741,7 @@ TEST_CASE("lifecycle commands a late bridge cannot take yet are sent before its 
         GatedPeer::waitFor(peer.completed, 1);
         {
             Past past;
-            peer.instance->flush();  // settles, posts the reset, which is held
+            peer.instance->flushParams();  // settles, posts the reset, which is held
         }
         CHECK(peer.header->request.load() == 2);
         peer.release();
@@ -3368,14 +3376,13 @@ TEST_CASE("an unsubscribed bridged instance still pulls itself after another mem
     auto a = BridgeTestAccess::controlPlane(process);
     auto b = BridgeTestAccess::controlPlane(process);
     BridgeTestAccess::setId(*b, 2);
-    Instance::Notifications notes;
-    a->service(notes);  // initial snapshot of both members
+    a->service();  // initial snapshot of both members
     REQUIRE(serviceOfB.load() == 1);
-    notes = {};
+    (void)b->takeNotifications();
     REQUIRE(a->setParam(0, 0.5));  // A's own state-changing request
     const auto before = calls.load();
-    b->service(notes);  // B, unsubscribed, polls on demand
+    b->service();  // B, unsubscribed, polls on demand
     CAPTURE(calls.load() - before);
-    CHECK(serviceOfB.load() == 2);  // B was asked for its state
-    CHECK(notes.latencyChanged);    // and B's change reached its caller
+    CHECK(serviceOfB.load() == 2);                 // B was asked for its state
+    CHECK(b->takeNotifications().latencyChanged);  // and B's change reached its caller
 }

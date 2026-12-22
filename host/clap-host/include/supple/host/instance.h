@@ -71,11 +71,30 @@ struct ParamInfo {
     std::uint32_t flags;  // CLAP_PARAM_IS_*; VST3 flags map to the same bits
 };
 
-class BridgeProcess;   // owns a bridge process and its control socket
-class Library;         // a loaded .clap binary (shared by its instances)
-class RemoteInstance;  // an instance in a bridge process
-class Vst3Instance;    // local VST3 backing
+// The ports a plug-in has settled on.
+struct PluginPorts {
+    std::uint32_t in = 0, out = 0;   // channels of the main ports
+    std::uint32_t key = 0;           // of the sidechain input; 0: it has none
+    std::vector<AudioPortInfo> aux;  // the outputs past the main one, in order
+    bool acceptsNotes = false, outputsNotes = false;
+
+    std::uint32_t auxChannels() const {
+        std::uint32_t n = 0;
+        for (const auto& port : aux) n += port.channels;
+        return n;
+    }
+    // Whether the same buffers serve both.
+    bool sameAudio(const PluginPorts& other) const {
+        return in == other.in && out == other.out && key == other.key &&
+               auxChannels() == other.auxChannels();
+    }
+};
+
+class Backend;         // what runs the plug-in: CLAP, VST3 or a bridge
+class BridgeProcess;   // a bridge process and its control socket
 class PluginLog;       // the plug-in's messages, bounded
+class RemoteInstance;  // the backend of a plug-in in a bridge process
+class Signals;         // what wakes the host for a plug-in
 
 class Instance {
   public:
@@ -142,20 +161,20 @@ class Instance {
     // The main ports' widths. A mono main port meets a stereo block in
     // process() (ADR-0104): its input is the mean of the block's first two
     // channels, its output is copied to the block's second channel.
-    std::uint32_t audioInputChannels() const { return inChannels_; }
-    std::uint32_t audioOutputChannels() const { return outChannels_; }
-    bool acceptsNotes() const { return acceptsNotes_; }
+    std::uint32_t audioInputChannels() const { return ports_.in; }
+    std::uint32_t audioOutputChannels() const { return ports_.out; }
+    bool acceptsNotes() const { return ports_.acceptsNotes; }
     // The plug-in declares note output (ADR-0068): a CLAP output note port
     // (note-ports, is_input false) or a VST3 event output bus. Its process()
     // then may append NoteOn/NoteOff/NoteChoke/Midi output events.
-    bool outputsNotes() const { return outputsNotes_; }
+    bool outputsNotes() const { return ports_.outputsNotes; }
     // The sidechain (key) input: a CLAP plug-in's first non-main input port, a
     // VST3's first auxiliary input bus; 0 when it has none (ADR-0018).
-    std::uint32_t sidechainChannels() const { return keyChannels_; }
+    std::uint32_t sidechainChannels() const { return ports_.key; }
     // The output ports past the main one (a multi-out instrument's), in
     // order; their channels are ProcessBlock::auxOutputs (ADR-0021).
-    const std::vector<AudioPortInfo>& auxOutputPorts() const { return auxOutPorts_; }
-    std::uint32_t auxOutputChannels() const;
+    const std::vector<AudioPortInfo>& auxOutputPorts() const { return ports_.aux; }
+    std::uint32_t auxOutputChannels() const { return ports_.auxChannels(); }
     // Whether a key is connected; set before activate(). CLAP plug-ins see an
     // unconnected key port deactivated (audio-ports-activation) and VST3s an
     // inactive auxiliary bus, so they can key from their own input; either
@@ -166,9 +185,7 @@ class Instance {
     // Whether a change to it needs a fresh activation: a VST3, a CLAP plug-in
     // with port activation, or an isolated one (whose extensions the host
     // cannot see).
-    bool followsKeyActivation() const {
-        return vst3_ != nullptr || remote_ != nullptr || extPortsActivation_ != nullptr;
-    }
+    bool followsKeyActivation() const;
 
     // --- standard parameters (main thread) ---
     std::vector<ParamInfo> params() const;
@@ -208,7 +225,7 @@ class Instance {
         int width = 0, height = 0;
         std::vector<std::uint8_t> rgba;  // rows from the top
     };
-    bool drawsEditor() const { return extPicture_ != nullptr; }
+    bool drawsEditor() const;
     // While on, what plays reaches the editor's meters and displays, window or not.
     Status watchEditor(bool on);
     // The editor as it would open now, after the pointer input (its edits
@@ -218,7 +235,7 @@ class Instance {
                                std::span<const clap_supple_pointer_input_t> input = {});
 
     // --- what the plugin's code traces (com.suppleaudio.trace/1, in process) ---
-    bool traces() const { return extTrace_ != nullptr && !remote_; }
+    bool traces() const;
     // While inactive: from the first block processed next, each traced name
     // in `bins` bins of `interval` frames (bins 0 stops).
     Status startTrace(std::uint32_t interval, std::uint32_t bins);
@@ -395,9 +412,7 @@ class Instance {
     std::vector<std::string> log();
     std::vector<std::string> takeLog();
 
-    const clap_plugin_t* raw() const { return plugin_; }
-
-    struct HostState;  // opaque host-side state (callbacks, queues, event arena)
+    const clap_plugin_t* raw() const;  // null for anything but a CLAP in this process
 
   private:
     // The instance's cell in the execution table (diagnostics-context, ADR-0083): claimed
@@ -417,56 +432,34 @@ class Instance {
     };
     Cell cell_;
 
-    Instance() = default;
-    friend struct HostCallbacks;
-    ProcessResult processBackend(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT;
-
+    Instance();
+    Result<std::unique_ptr<Backend>> makeBackend(const HostIdentity& identity, bool isolated,
+                                                 std::shared_ptr<BridgeProcess> bridge);
+    // Deactivates and activates again as it was, for a plug-in that asked.
+    void restart();
     PluginLog& collectedLog();
+    bool faulted() const noexcept SUPPLE_RT { return processFault() != ProcessFault::None; }
 
     PluginInfo info_;
-    std::unique_ptr<PluginLog> log_;  // in-process plug-ins; a bridged one's is its proxy's
-    std::shared_ptr<Library> library_;
-    std::unique_ptr<HostState> hostState_;
-    const clap_plugin_t* plugin_ = nullptr;
-    const clap_plugin_params_t* extParams_ = nullptr;
-    const clap_plugin_state_t* extState_ = nullptr;
-    const clap_plugin_latency_t* extLatency_ = nullptr;
-    const clap_plugin_tail_t* extTail_ = nullptr;
-    const clap_plugin_timer_support_t* extTimer_ = nullptr;
-    const clap_plugin_supple_semantic_params_t* extSemantic_ = nullptr;
-    const clap_plugin_supple_editor_picture_t* extPicture_ = nullptr;
-    const clap_plugin_audio_ports_activation_t* extPortsActivation_ = nullptr;
-    const clap_plugin_supple_plugin_status_t* extStatus_ = nullptr;
-    const clap_plugin_supple_trace_t* extTrace_ = nullptr;
-    const clap_plugin_gui_t* extGui_ = nullptr;
-    const clap_plugin_posix_fd_support_t* extFd_ = nullptr;
-    const clap_plugin_note_name_t* extNoteName_ = nullptr;
+    std::unique_ptr<Signals> signals_;
+    std::unique_ptr<PluginLog> log_;
+    std::unique_ptr<Backend> backend_;
+    RemoteInstance* remote_ = nullptr;  // the backend, when that is a bridge
+    PluginPorts ports_;
+    bool keyActive_ = false;
+    bool active_ = false;
+    std::atomic<bool> processing_{false};  // written on the audio thread
+    double sampleRate_ = 0.0;
+    std::uint32_t minFrames_ = 0, maxFrames_ = 0;
+    std::vector<float> monoIn_;  // a mono main input's downmix, sized on activation
+    std::atomic<ProcessFault> processFault_{ProcessFault::None};
+    std::atomic<bool> editsQueued_{false};  // setParam() while active asks to process
+    std::atomic<const void*> owner_{nullptr};
+    std::atomic<std::uint32_t> resets_{0}, modulationEpoch_{0};
+    std::optional<Error> restartError_;
     bool editorOpen_ = false;
     double editorScale_ = 1;  // the factor the open editor last received
     std::optional<EditorFrame> closedFrame_;
-    std::uint32_t inChannels_ = 0, outChannels_ = 0, keyChannels_ = 0;
-    std::vector<float> monoIn_;  // a mono main input's downmix, sized on activation
-    std::vector<AudioPortInfo> auxOutPorts_;
-    bool acceptsNotes_ = false, outputsNotes_ = false, keyActive_ = false;
-    bool active_ = false;
-    std::atomic<bool> processing_{false};  // written on the audio thread
-    std::uint32_t maxFrames_ = 0;
-    double sampleRate_ = 0.0;
-    std::unique_ptr<RemoteInstance> remote_;
-    std::unique_ptr<Vst3Instance> vst3_;
-    std::atomic<const void*> owner_{nullptr};
-    std::atomic<std::uint32_t> resets_{0};
-    std::atomic<std::uint32_t> modulationEpoch_{0};
-    std::atomic<bool> paramProcessRequested_{false};
-    std::atomic<MainThreadWake*> mainWake_{nullptr};
-    std::atomic<ProcessFault> processFault_{ProcessFault::None};
-    void notifyMain() noexcept SUPPLE_RT;
-    void notifyAudio() SUPPLE_RT;
-    std::atomic<std::atomic<std::uint32_t>*> audioWake_{nullptr};
-    std::atomic<std::uint32_t> audioWakeReaders_{0};
-    Notifications remoteNotes_;
-    std::optional<Error> vst3RestartError_;  // a failed VST3 reactivation, until read
-    bool remoteEditor_ = false;              // the bridged plugin has an embeddable editor
 };
 
 // A failed pluginStatus() as a problems array of one host-scoped entry, for
