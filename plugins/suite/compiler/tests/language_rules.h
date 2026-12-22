@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 //
 // Ordinary C++ the compiler once refused or computed differently: when a
-// constant is read and how a function may end.
+// constant is read, how a function may end, and a reference into a Buffer that
+// is then resized.
 #include <supple/script.h>
 
 enum class Size { Small = 2, Large };
@@ -23,7 +24,17 @@ struct LanguageRules : Effect {
     static constexpr Size kShape = Size::Small;
     Array<double, kCount> counted;
     Array<double, (kCount > 2 ? 5 : 1)> chosen;
+    Buffer<double> grown;
+    double kept = 0.0;
 
+    void prepare() {
+        grown.resize(1);
+        grown[0] = 1.0;
+        auto& old = grown[0];
+        grown.resize(100000);
+        old = 2.0;
+        kept = old;
+    }
     double pick(int k) const {
         switch (k) {
             case 0:
@@ -55,5 +66,7 @@ struct LanguageRules : Effect {
         io[0][8] = chosen.size();
         io[0][9] = pick(1);
         io[0][10] = above(0);
+        io[0][11] = kept;
+        io[0][12] = grown[0];
     }
 };

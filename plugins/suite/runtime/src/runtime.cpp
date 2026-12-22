@@ -345,8 +345,7 @@ T* allocateBuffer(int size) {
     return items;
 }
 
-template <class T>
-void freeBuffer(T* items) {
+void freeBuffer(void* items) {
     if (!items) return;
     std::free(items);
     gBufferAllocations.fetch_sub(1, std::memory_order_relaxed);
@@ -365,6 +364,16 @@ bool allZero(const T* items, int size) {
     return true;
 }
 }  // namespace
+
+detail::Preparing::Preparing(Instance& instance) : scope_(&instance), instance_(instance) {
+    instance_.memory = 0;
+    instance_.outgrown = &outgrown_;
+}
+detail::Preparing::~Preparing() {
+    instance_.memory = -1;
+    instance_.outgrown = nullptr;
+    for (void* block : outgrown_) freeBuffer(block);
+}
 
 detail::PristineCopy::PristineCopy() : previous_(tPristineCopy) { tPristineCopy = true; }
 detail::PristineCopy::~PristineCopy() { tPristineCopy = previous_; }
@@ -417,7 +426,11 @@ void Buffer<T>::resize(int size) {
     if (size > 0 && !grown) return;  // out of memory: keep what there was
     const int keep = !items_ ? 0 : (size < size_ ? size : size_);
     if (keep > 0) std::memcpy(grown, items_, static_cast<std::size_t>(keep) * sizeof(T));
-    freeBuffer(items_);
+    detail::Instance* in = items_ ? detail::current() : nullptr;
+    if (in && in->outgrown)
+        in->outgrown->push_back(items_);
+    else
+        freeBuffer(items_);
     items_ = grown;
     size_ = size;
 }

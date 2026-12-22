@@ -243,10 +243,11 @@ struct Instance {
     std::int64_t budget = std::int64_t{1} << 31;
     // What the resources prepare() sizes may hold together: far beyond any
     // delay, table or transform a plugin needs, and short of what would take
-    // the host down. While prepare() runs, `memory` counts what they hold so
-    // far; -1 at other times, when nothing is counted.
+    // the host down. While prepare() runs (Preparing), `memory` counts what
+    // they hold so far; -1 at other times, when nothing is counted.
     static constexpr std::int64_t kMemoryLimit = std::int64_t{1} << 30;
     std::int64_t memory = -1;
+    std::vector<void*>* outgrown = nullptr;  // Preparing's
     Status status;
     VoiceBank* voices = nullptr;  // an instrument's
     RouteHost* routes = nullptr;  // a plugin with routes'
@@ -281,6 +282,23 @@ class CurrentScope {
 
   private:
     Instance* previous_;
+};
+
+// Around every call of a script's prepare(). It counts what the resources ask
+// for against kMemoryLimit, and it keeps each block a Buffer outgrows until
+// prepare() returns, so `auto& x = b[0]; b.resize(n); x = 1;` writes to
+// memory that is still there, as the script's guide promises.
+class Preparing {
+  public:
+    explicit Preparing(Instance& instance);
+    ~Preparing();
+    Preparing(const Preparing&) = delete;
+    Preparing& operator=(const Preparing&) = delete;
+
+  private:
+    CurrentScope scope_;
+    Instance& instance_;
+    std::vector<void*> outgrown_;
 };
 
 // Reports an out-of-range index at `line` (0: unknown) to the current instance.

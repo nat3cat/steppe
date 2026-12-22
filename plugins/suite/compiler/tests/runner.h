@@ -110,7 +110,7 @@ class JitRunner : public RunnerBase {
                                             program_->params()[index].offset);
     }
     void prepare() {
-        D::CurrentScope scope(&instance);
+        const D::Preparing preparing(instance);
         instance.budget = std::int64_t{1} << 40;
         if (auto f = program_->prepare()) f(&instance, self_);
     }
@@ -178,7 +178,7 @@ class NativeRunner : public RunnerBase {
         for (S::Param* p : params_) D::ParamBinding::setValue(*p, p->value(), false);
     }
     void prepare() {
-        D::CurrentScope scope(&instance);
+        const D::Preparing preparing(instance);
         if constexpr (requires(T& t) { t.prepare(); }) plugin_->prepare();
     }
     void update() {

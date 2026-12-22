@@ -372,10 +372,8 @@ TEST(an_audio_state_copy_is_the_whole_struct_unless_members_are_named) {
         Native from, to;
         script::detail::Instance::bind(from, &record);
         {
-            script::detail::CurrentScope scope(&record);
-            record.memory = 0;
+            const script::detail::Preparing preparing(record);
             from.prepare();
-            record.memory = -1;
         }
         from.level = 2.0;
         code->copyAudioState(&to, &from);

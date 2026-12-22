@@ -76,7 +76,10 @@ class ModuleHarness {
             }
         }
         zero_.fill(0.0);
-        call(code.prepare(), kBudget);
+        {
+            const sd::Preparing preparing(record_);
+            call(code.prepare(), kBudget);
+        }
     }
     ~ModuleHarness() { code_.destroy(self_); }
     ModuleHarness(const ModuleHarness&) = delete;

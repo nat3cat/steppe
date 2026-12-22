@@ -156,9 +156,10 @@ class Generation {
         D::CurrentScope scope(instance);
         instance->budget = std::int64_t{1} << 40;
         instance->status.memoryRefused.store(false, std::memory_order_relaxed);
-        instance->memory = 0;
-        if (auto hook = program_->prepare()) hook(instance, self_);
-        instance->memory = -1;
+        if (auto hook = program_->prepare()) {
+            const D::Preparing preparing(*instance);
+            hook(instance, self_);
+        }
         preparedTail = instance->tail;
         if (!reset_) {
             reset_ = program_->create();

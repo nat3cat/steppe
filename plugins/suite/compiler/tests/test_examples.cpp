@@ -812,13 +812,13 @@ TEST_CASE("lvalues preserve C++ sequencing and reference storage") {
     }
 }
 
-TEST_CASE("constants, conversions and endless loops mean what C++ says") {
+TEST_CASE("constants, endless loops and references into a resized Buffer mean what C++ says") {
     std::ifstream in(std::filesystem::path(__FILE__).parent_path() / "language_rules.h");
     REQUIRE(in.good());
     std::stringstream source;
     source << in.rdbuf();
     const double tenth = 0.1f;
-    const std::vector<double> want{3, 48000, tenth, tenth, 3, 5, 1, 3, 5, 4, 4};
+    const std::vector<double> want{3, 48000, tenth, tenth, 3, 5, 1, 3, 5, 4, 4, 2, 1};
     Audio expected(1, static_cast<int>(want.size()));
     NativeRunner<script::ex_language_rules::LanguageRules> native;
     native.prepare();
@@ -834,6 +834,25 @@ TEST_CASE("constants, conversions and endless loops mean what C++ says") {
         run.process(actual);
         CHECK(actual == expected);
     }
+}
+
+TEST_CASE("a Buffer's old block lives until prepare() returns, and no longer") {
+    namespace D = script::detail;
+    const auto before = D::bufferAllocations();
+    {
+        D::Instance instance;
+        script::Buffer<double> b;
+        {
+            const D::Preparing preparing(instance);
+            for (int n : {1, 100, 1000}) b.resize(n);
+            CHECK(D::bufferAllocations() == before + 3);
+        }
+        CHECK(D::bufferAllocations() == before + 1);
+        CHECK(instance.memory == -1);
+        b.resize(10);  // outside prepare() nothing can refer into it
+        CHECK(D::bufferAllocations() == before + 1);
+    }
+    CHECK(D::bufferAllocations() == before);
 }
 
 TEST_CASE("out-of-range aggregate spares have the same lifetime in every backend") {

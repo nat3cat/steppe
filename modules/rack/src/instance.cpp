@@ -147,11 +147,9 @@ void Instance::prepare() {
         return;
     }
     if (auto hook = type_->code()->prepare()) {
-        sd::CurrentScope scope(&record_);
+        const sd::Preparing preparing(record_);
         record_.budget = kHookBudget;
-        record_.memory = 0;
         hook(&record_, self_);
-        record_.memory = -1;
     }
     first_ = true;
     // What restart() returns to: a copy of the prepared struct, bound to
