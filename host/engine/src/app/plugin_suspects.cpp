@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include "supple/diagnostics/reports.h"
+#include "supple/host/bridge.h"
 #include "suspects.h"
 
 namespace supple::engine {

@@ -4,6 +4,7 @@
 #include <utility>
 #include "supple/base/ascii.h"
 #include "supple/base/closest.h"
+#include "supple/host/bridge.h"
 
 namespace supple::engine {
 

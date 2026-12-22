@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 #include "supple/engine/load_overrides.h"
-#include "supple/host/clap_host.h"
+#include "supple/host/scan.h"
 
 namespace supple::engine {
 // One plug-in a project names, as project.plugins reports it.
