@@ -33,120 +33,28 @@ struct Paths : Module {
             .in("CV loop")
             .help("Time for a straight slide to the new tint in milliseconds. Zero jumps.");
 
-    Param note_1 =
-        integer("Note 1", -12, 12, 0)
+    Params<16> notes =
+        integer("Note", -12, 12, 0)
+            .defaults({0, 7, 3, 10, 7, 0, -2, -5, 0, 3, 7, 12, 10, 7, 3, -2})
+            .withKey("note")
             .in("Notes")
             .help("Semitones from Root before Shift. Drag across the top lane to paint a line.");
-    Param note_2 = note_1.repeat("Note 2", "note_2", "Notes", 7);
-    Param note_3 = note_1.repeat("Note 3", "note_3", "Notes", 3);
-    Param note_4 = note_1.repeat("Note 4", "note_4", "Notes", 10);
-    Param note_5 = note_1.repeat("Note 5", "note_5", "Notes", 7);
-    Param note_6 = note_1.repeat("Note 6", "note_6", "Notes", 0);
-    Param note_7 = note_1.repeat("Note 7", "note_7", "Notes", -2);
-    Param note_8 = note_1.repeat("Note 8", "note_8", "Notes", -5);
-    Param note_9 = note_1.repeat("Note 9", "note_9", "Notes", 0);
-    Param note_10 = note_1.repeat("Note 10", "note_10", "Notes", 3);
-    Param note_11 = note_1.repeat("Note 11", "note_11", "Notes", 7);
-    Param note_12 = note_1.repeat("Note 12", "note_12", "Notes", 12);
-    Param note_13 = note_1.repeat("Note 13", "note_13", "Notes", 10);
-    Param note_14 = note_1.repeat("Note 14", "note_14", "Notes", 7);
-    Param note_15 = note_1.repeat("Note 15", "note_15", "Notes", 3);
-    Param note_16 = note_1.repeat("Note 16", "note_16", "Notes", -2);
-    const Param& noteAt(int k) {
-        if (k == 0) return note_1;
-        if (k == 1) return note_2;
-        if (k == 2) return note_3;
-        if (k == 3) return note_4;
-        if (k == 4) return note_5;
-        if (k == 5) return note_6;
-        if (k == 6) return note_7;
-        if (k == 7) return note_8;
-        if (k == 8) return note_9;
-        if (k == 9) return note_10;
-        if (k == 10) return note_11;
-        if (k == 11) return note_12;
-        if (k == 12) return note_13;
-        if (k == 13) return note_14;
-        if (k == 14) return note_15;
-        return note_16;
-    }
 
-    Param hit_1 = integer("Hit 1", 0, 127, 112)
-                      .in("Velocity")
-                      .help(
-                          "MIDI velocity, with zero for a rest. Paint the middle lane or drag "
-                          "along its floor to erase.");
-    Param hit_2 = hit_1.repeat("Hit 2", "hit_2", "Velocity", 59);
-    Param hit_3 = hit_1.repeat("Hit 3", "hit_3", "Velocity", 0);
-    Param hit_4 = hit_1.repeat("Hit 4", "hit_4", "Velocity", 87);
-    Param hit_5 = hit_1.repeat("Hit 5", "hit_5", "Velocity", 76);
-    Param hit_6 = hit_1.repeat("Hit 6", "hit_6", "Velocity", 0);
-    Param hit_7 = hit_1.repeat("Hit 7", "hit_7", "Velocity", 70);
-    Param hit_8 = hit_1.repeat("Hit 8", "hit_8", "Velocity", 53);
-    Param hit_9 = hit_1.repeat("Hit 9", "hit_9", "Velocity", 103);
-    Param hit_10 = hit_1.repeat("Hit 10", "hit_10", "Velocity", 0);
-    Param hit_11 = hit_1.repeat("Hit 11", "hit_11", "Velocity", 60);
-    Param hit_12 = hit_1.repeat("Hit 12", "hit_12", "Velocity", 96);
-    Param hit_13 = hit_1.repeat("Hit 13", "hit_13", "Velocity", 0);
-    Param hit_14 = hit_1.repeat("Hit 14", "hit_14", "Velocity", 66);
-    Param hit_15 = hit_1.repeat("Hit 15", "hit_15", "Velocity", 73);
-    Param hit_16 = hit_1.repeat("Hit 16", "hit_16", "Velocity", 40);
-    const Param& hitAt(int k) {
-        if (k == 0) return hit_1;
-        if (k == 1) return hit_2;
-        if (k == 2) return hit_3;
-        if (k == 3) return hit_4;
-        if (k == 4) return hit_5;
-        if (k == 5) return hit_6;
-        if (k == 6) return hit_7;
-        if (k == 7) return hit_8;
-        if (k == 8) return hit_9;
-        if (k == 9) return hit_10;
-        if (k == 10) return hit_11;
-        if (k == 11) return hit_12;
-        if (k == 12) return hit_13;
-        if (k == 13) return hit_14;
-        if (k == 14) return hit_15;
-        return hit_16;
-    }
+    Params<16> hits = integer("Hit", 0, 127, 112)
+                          .defaults({112, 59, 0, 87, 76, 0, 70, 53, 103, 0, 60, 96, 0, 66, 73, 40})
+                          .withKey("hit")
+                          .in("Velocity")
+                          .help(
+                              "MIDI velocity, with zero for a rest. Paint the middle lane or drag "
+                              "along its floor to erase.");
 
-    Param tint_1 =
-        continuous("Tint 1", -1, 1, -0.5)
+    Params<16> tints =
+        continuous("Tint", -1, 1, -0.5)
+            .defaults({-0.5, -0.25, 0.5, 0.8, 0.25, 0, -0.35, -0.75, 0.5, 0.1, 0.6, -0.5, 0.75,
+                       -0.25, 0.25, 0})
+            .withKey("tint")
             .in("Tint")
             .help("CV from -1 to 1, independent of the notes. Paint the bottom lane to set it.");
-    Param tint_2 = tint_1.repeat("Tint 2", "tint_2", "Tint", -0.25);
-    Param tint_3 = tint_1.repeat("Tint 3", "tint_3", "Tint", 0.5);
-    Param tint_4 = tint_1.repeat("Tint 4", "tint_4", "Tint", 0.8);
-    Param tint_5 = tint_1.repeat("Tint 5", "tint_5", "Tint", 0.25);
-    Param tint_6 = tint_1.repeat("Tint 6", "tint_6", "Tint", 0);
-    Param tint_7 = tint_1.repeat("Tint 7", "tint_7", "Tint", -0.35);
-    Param tint_8 = tint_1.repeat("Tint 8", "tint_8", "Tint", -0.75);
-    Param tint_9 = tint_1.repeat("Tint 9", "tint_9", "Tint", 0.5);
-    Param tint_10 = tint_1.repeat("Tint 10", "tint_10", "Tint", 0.1);
-    Param tint_11 = tint_1.repeat("Tint 11", "tint_11", "Tint", 0.6);
-    Param tint_12 = tint_1.repeat("Tint 12", "tint_12", "Tint", -0.5);
-    Param tint_13 = tint_1.repeat("Tint 13", "tint_13", "Tint", 0.75);
-    Param tint_14 = tint_1.repeat("Tint 14", "tint_14", "Tint", -0.25);
-    Param tint_15 = tint_1.repeat("Tint 15", "tint_15", "Tint", 0.25);
-    Param tint_16 = tint_1.repeat("Tint 16", "tint_16", "Tint", 0);
-    const Param& tintAt(int k) {
-        if (k == 0) return tint_1;
-        if (k == 1) return tint_2;
-        if (k == 2) return tint_3;
-        if (k == 3) return tint_4;
-        if (k == 4) return tint_5;
-        if (k == 5) return tint_6;
-        if (k == 6) return tint_7;
-        if (k == 7) return tint_8;
-        if (k == 8) return tint_9;
-        if (k == 9) return tint_10;
-        if (k == 10) return tint_11;
-        if (k == 11) return tint_12;
-        if (k == 12) return tint_13;
-        if (k == 13) return tint_14;
-        if (k == 14) return tint_15;
-        return tint_16;
-    }
 
     Input clock = gateIn("Clock").help(
         "Advances both loops on each rise. Gate follows the high time. Unpatched plays song "
@@ -196,15 +104,15 @@ struct Paths : Module {
         v.place = v.slot / (1.0 * max(1, n - 1));
         if (v.slot == 0) v.home.fire();
         int k = (v.slot + roundToInt(first.at(i, c)) - 1) % 16;
-        v.force = roundToInt(hitAt(k).at(i, c)) / 127.0;
+        v.force = roundToInt(hits[k].at(i, c)) / 127.0;
         if (v.force > 0.0)
             v.note = root[c][i] +
-                     (roundToInt(noteAt(k).at(i, c)) + roundToInt(transpose.at(i, c))) / 12.0;
+                     (roundToInt(notes[k].at(i, c)) + roundToInt(transpose.at(i, c))) / 12.0;
 
         bool initial = v.shade < 0;
         v.shade = initial ? 0 : wrap(v.shade + dir, m);
         int j = (v.shade + roundToInt(cvFirst.at(i, c)) - 1) % 16;
-        v.target = tintAt(j).at(i, c);
+        v.target = tints[j].at(i, c);
         v.remaining = initial ? 0 : roundToInt(glide.at(i, c) * sampleRate() * 0.001);
         if (v.remaining == 0)
             v.value = v.target;
@@ -264,9 +172,9 @@ struct Paths : Module {
         p.display(8, 32, 768, 230);
         for (int k = 0; k < 16; ++k) {
             int x = 32 + 48 * k;
-            p.knob(noteAt(k), x, 286, 28);
-            p.knob(hitAt(k), x, 350, 28);
-            p.knob(tintAt(k), x, 414, 28);
+            p.knob(notes[k], x, 286, 28);
+            p.knob(hits[k], x, 350, 28);
+            p.knob(tints[k], x, 414, 28);
         }
         p.knob(length, 34, 477);
         p.knob(first, 86, 477);
@@ -329,8 +237,8 @@ struct Paths : Module {
             g.strokeLine(x - 21, 109, x + 21, 109);
             g.strokeLine(x - 21, 233, x + 21, 233);
             g.globalAlpha(active ? 1.0 : 0.36);
-            int h = hitAt(k).index();
-            int y = 109 - noteAt(k).index() * 4;
+            int h = hits[k].index();
+            int y = 109 - notes[k].index() * 4;
             g.fillStyle(live ? Theme::accent : Theme::accent2);
             if (h != 0) {
                 g.fillRoundRect(x - 18, y - 4, 36, 8, 3);
@@ -345,9 +253,9 @@ struct Paths : Module {
                 g.fillText("rest", x, 187);
             }
             g.fillStyle(h == 0 ? Theme::textFaint : Theme::text);
-            noteLabel(g, 60 + noteAt(k).index() + transpose.index(), x, y < 131 ? 151 : 67);
+            noteLabel(g, 60 + notes[k].index() + transpose.index(), x, y < 131 ? 151 : 67);
             g.globalAlpha(tinted ? 1.0 : 0.36);
-            double amount = tintAt(k).value() * 21.0;
+            double amount = tints[k].value() * 21.0;
             g.fillStyle(colour.get() == k + 1 ? Theme::accent : Theme::modulation);
             g.fillRoundRect(x - 18, 233 - max(0.0, amount), 36, max(1.5, abs(amount)), 2);
             if (k + 1 == cvFirst.index()) g.fillCircle(x - 19, 215, 2);
@@ -359,9 +267,9 @@ struct Paths : Module {
     int lane = 0;
     double lastX = 0, lastY = 0;
     void paintStep(int k, double y) {
-        if (lane == 1) noteAt(k).edit(clamp(roundToInt((109.0 - y) / 4.0), -12, 12));
-        if (lane == 2) hitAt(k).edit(clamp(roundToInt((203.0 - y) * 127.0 / 34.0), 0, 127));
-        if (lane == 3) tintAt(k).edit(clamp((233.0 - y) / 21.0, -1.0, 1.0));
+        if (lane == 1) notes[k].edit(clamp(roundToInt((109.0 - y) / 4.0), -12, 12));
+        if (lane == 2) hits[k].edit(clamp(roundToInt((203.0 - y) * 127.0 / 34.0), 0, 127));
+        if (lane == 3) tints[k].edit(clamp((233.0 - y) / 21.0, -1.0, 1.0));
     }
     void pointer(const Pointer& p) {
         int k = clamp(floorToInt((p.x() - 8) / 48.0), 0, 15);
@@ -376,9 +284,9 @@ struct Paths : Module {
                 else
                     first.edit(k + 1);
             } else if (p.doubleClick()) {
-                if (row == 1) noteAt(k).reset();
-                if (row == 2) hitAt(k).reset();
-                if (row == 3) tintAt(k).reset();
+                if (row == 1) notes[k].reset();
+                if (row == 2) hits[k].reset();
+                if (row == 3) tints[k].reset();
             } else {
                 lastX = x;
                 lastY = p.y();
@@ -402,9 +310,9 @@ struct Paths : Module {
             lastY = p.y();
         }
         if (p.action() == PointerAction::Wheel && p.over(8, 54, 768, 208)) {
-            if (row == 1) noteAt(k).edit(noteAt(k).index() + p.wheel());
-            if (row == 2) hitAt(k).edit(hitAt(k).index() + p.wheel() * (p.shift() ? 1 : 8));
-            if (row == 3) tintAt(k).edit(tintAt(k).value() + p.wheel() * (p.shift() ? 0.01 : 0.1));
+            if (row == 1) notes[k].edit(notes[k].index() + p.wheel());
+            if (row == 2) hits[k].edit(hits[k].index() + p.wheel() * (p.shift() ? 1 : 8));
+            if (row == 3) tints[k].edit(tints[k].value() + p.wheel() * (p.shift() ? 0.01 : 0.1));
         }
     }
 
@@ -413,16 +321,16 @@ struct Paths : Module {
             .set(length, 7)
             .set(cvLength, 5)
             .set(glide, 130)
-            .set(note_4, 5)
-            .set(note_7, 2)
-            .set(hit_3, 86);
+            .set(notes[3], 5)
+            .set(notes[6], 2)
+            .set(hits[2], 86);
         p.add("Low lanterns")
             .set(transpose, -12)
             .set(length, 8)
-            .set(note_2, 0)
-            .set(note_4, 7)
-            .set(note_5, -5)
-            .set(hit_7, 0)
+            .set(notes[1], 0)
+            .set(notes[3], 7)
+            .set(notes[4], -5)
+            .set(hits[6], 0)
             .set(cvLength, 16);
         p.add("Coming home")
             .set(first, 12)

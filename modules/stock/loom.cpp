@@ -18,44 +18,15 @@ struct Loom : Module {
     Param snake =
         toggle("Snake", false).in("Window").help("Travel right to left in the even rows.");
 
-    Param cell_1 = continuous("Cell 1", -1, 1, -0.8)
-                       .in("Fabric")
-                       .help(
-                           "Bipolar CV from -1 to 1. Paint the tile vertically or use the wheel, "
-                           "double-click to restore.");
-    Param cell_2 = cell_1.repeat("Cell 2", "cell_2", "Fabric", 0.2);
-    Param cell_3 = cell_1.repeat("Cell 3", "cell_3", "Fabric", 0.3);
-    Param cell_4 = cell_1.repeat("Cell 4", "cell_4", "Fabric", 0.8);
-    Param cell_5 = cell_1.repeat("Cell 5", "cell_5", "Fabric", 0.9);
-    Param cell_6 = cell_1.repeat("Cell 6", "cell_6", "Fabric", 0);
-    Param cell_7 = cell_1.repeat("Cell 7", "cell_7", "Fabric", -0.5);
-    Param cell_8 = cell_1.repeat("Cell 8", "cell_8", "Fabric", 0.25);
-    Param cell_9 = cell_1.repeat("Cell 9", "cell_9", "Fabric", 0);
-    Param cell_10 = cell_1.repeat("Cell 10", "cell_10", "Fabric", 0.6);
-    Param cell_11 = cell_1.repeat("Cell 11", "cell_11", "Fabric", -0.7);
-    Param cell_12 = cell_1.repeat("Cell 12", "cell_12", "Fabric", -0.25);
-    Param cell_13 = cell_1.repeat("Cell 13", "cell_13", "Fabric", 0.4);
-    Param cell_14 = cell_1.repeat("Cell 14", "cell_14", "Fabric", 0.7);
-    Param cell_15 = cell_1.repeat("Cell 15", "cell_15", "Fabric", 0.2);
-    Param cell_16 = cell_1.repeat("Cell 16", "cell_16", "Fabric", -1);
-    const Param& cellAt(int k) {
-        if (k == 0) return cell_1;
-        if (k == 1) return cell_2;
-        if (k == 2) return cell_3;
-        if (k == 3) return cell_4;
-        if (k == 4) return cell_5;
-        if (k == 5) return cell_6;
-        if (k == 6) return cell_7;
-        if (k == 7) return cell_8;
-        if (k == 8) return cell_9;
-        if (k == 9) return cell_10;
-        if (k == 10) return cell_11;
-        if (k == 11) return cell_12;
-        if (k == 12) return cell_13;
-        if (k == 13) return cell_14;
-        if (k == 14) return cell_15;
-        return cell_16;
-    }
+    Params<16> cells =
+        continuous("Cell", -1, 1, -0.8)
+            .defaults(
+                {-0.8, 0.2, 0.3, 0.8, 0.9, 0, -0.5, 0.25, 0, 0.6, -0.7, -0.25, 0.4, 0.7, 0.2, -1})
+            .withKey("cell")
+            .in("Fabric")
+            .help(
+                "Bipolar CV from -1 to 1. Paint the tile vertically or use the wheel, "
+                "double-click to restore.");
     Input clock = gateIn("Clock").help(
         "Advance one column per rise, or follow song sixteenths when unpatched.");
     Input weft = gateIn("Weft").help(
@@ -89,7 +60,7 @@ struct Loom : Module {
     Shared<double> vertical;
 
     double readCell(int col, int row, int i, int c, bool swap) {
-        return cellAt(swap ? col * 4 + row : row * 4 + col).at(i, c);
+        return cells[swap ? col * 4 + row : row * 4 + col].at(i, c);
     }
     double blend(int col, int row, int w, int h, double dx, double dy, int i, int c, bool swap) {
         double a = readCell(col, row, i, c, swap);
@@ -155,7 +126,7 @@ struct Loom : Module {
     void panel(Panel& p) {
         p.size(412, 370);
         p.display(8, 34, 188, 188);
-        for (int k = 0; k < 16; ++k) p.knob(cellAt(k), 230 + k % 4 * 49, 56 + k / 4 * 64);
+        for (int k = 0; k < 16; ++k) p.knob(cells[k], 230 + k % 4 * 49, 56 + k / 4 * 64);
         p.knob(columns, 37, 254);
         p.knob(rows, 97, 254);
         p.toggle(snake, 132, 243, 60, 22);
@@ -178,7 +149,7 @@ struct Loom : Module {
             int row = k / 4;
             int cx = 33 + 46 * col;
             int cy = 59 + 46 * row;
-            double value = cellAt(k).value();
+            double value = cells[k].value();
             g.globalAlpha(col < columns.index() && row < rows.index() ? 1.0 : 0.32);
             g.fillStyle(Theme::raised);
             g.fillRoundRect(cx - 21, cy - 21, 42, 42, 5);
@@ -203,7 +174,7 @@ struct Loom : Module {
         if (!inside) return;
         int row = floorToInt((p.y() - 36) / 46.0);
         int col = floorToInt((p.x() - 10) / 46.0);
-        const auto& tile = cellAt(row * 4 + col);
+        const auto& tile = cells[row * 4 + col];
         if (p.action() == PointerAction::Press && p.doubleClick()) tile.reset();
         if (painting && (p.action() == PointerAction::Press || p.action() == PointerAction::Drag))
             tile.edit(clamp((59.0 + row * 46 - p.y()) / 18.0, -1.0, 1.0));
@@ -214,13 +185,13 @@ struct Loom : Module {
         p.add("Three by four").set(columns, 3).set(snake, true);
         p.add("Shoreline")
             .set(rows, 2)
-            .set(cell_1, -1)
-            .set(cell_2, -0.25)
-            .set(cell_3, 0.25)
-            .set(cell_4, 1)
-            .set(cell_5, 0.75)
-            .set(cell_6, 0.5)
-            .set(cell_7, 0)
-            .set(cell_8, -0.75);
+            .set(cells[0], -1)
+            .set(cells[1], -0.25)
+            .set(cells[2], 0.25)
+            .set(cells[3], 1)
+            .set(cells[4], 0.75)
+            .set(cells[5], 0.5)
+            .set(cells[6], 0)
+            .set(cells[7], -0.75);
     }
 };

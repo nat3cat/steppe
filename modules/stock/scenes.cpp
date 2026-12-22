@@ -29,65 +29,33 @@ struct Scenes : Module {
                             "Spread lane starts across this percentage of the fade. Positive leads "
                             "with lane 1, negative with lane 4.");
 
-    Param bankA_1 = continuous("A 1", -1, 1, 0)
-                        .in("Scene A")
-                        .help(
-                            "Destination for this lane in scene A, from -1 to 1. Edits to the "
-                            "active scene stay live.");
-    Param bankA_2 = bankA_1.repeat("A 2", "bank_a_2", "Scene A", -0.5);
-    Param bankA_3 = bankA_1.repeat("A 3", "bank_a_3", "Scene A", 0.35);
-    Param bankA_4 = bankA_1.repeat("A 4", "bank_a_4", "Scene A", -0.8);
-    const Param& bankAAt(int k) {
-        if (k == 0) return bankA_1;
-        if (k == 1) return bankA_2;
-        if (k == 2) return bankA_3;
-        return bankA_4;
-    }
+    Params<4> bankA = continuous("A", -1, 1, 0)
+                          .defaults({0, -0.5, 0.35, -0.8})
+                          .in("Scene A")
+                          .help(
+                              "Destination for this lane in scene A, from -1 to 1. Edits to the "
+                              "active scene stay live.");
 
-    Param bankB_1 = continuous("B 1", -1, 1, 0.4)
-                        .in("Scene B")
-                        .help(
-                            "Destination for this lane in scene B, from -1 to 1. Edits to the "
-                            "active scene stay live.");
-    Param bankB_2 = bankB_1.repeat("B 2", "bank_b_2", "Scene B", 0.6);
-    Param bankB_3 = bankB_1.repeat("B 3", "bank_b_3", "Scene B", -0.4);
-    Param bankB_4 = bankB_1.repeat("B 4", "bank_b_4", "Scene B", -0.3);
-    const Param& bankBAt(int k) {
-        if (k == 0) return bankB_1;
-        if (k == 1) return bankB_2;
-        if (k == 2) return bankB_3;
-        return bankB_4;
-    }
+    Params<4> bankB = continuous("B", -1, 1, 0.4)
+                          .defaults({0.4, 0.6, -0.4, -0.3})
+                          .in("Scene B")
+                          .help(
+                              "Destination for this lane in scene B, from -1 to 1. Edits to the "
+                              "active scene stay live.");
 
-    Param bankC_1 = continuous("C 1", -1, 1, 0.7)
-                        .in("Scene C")
-                        .help(
-                            "Destination for this lane in scene C, from -1 to 1. Edits to the "
-                            "active scene stay live.");
-    Param bankC_2 = bankC_1.repeat("C 2", "bank_c_2", "Scene C", 0.2);
-    Param bankC_3 = bankC_1.repeat("C 3", "bank_c_3", "Scene C", 0.8);
-    Param bankC_4 = bankC_1.repeat("C 4", "bank_c_4", "Scene C", 0.4);
-    const Param& bankCAt(int k) {
-        if (k == 0) return bankC_1;
-        if (k == 1) return bankC_2;
-        if (k == 2) return bankC_3;
-        return bankC_4;
-    }
+    Params<4> bankC = continuous("C", -1, 1, 0.7)
+                          .defaults({0.7, 0.2, 0.8, 0.4})
+                          .in("Scene C")
+                          .help(
+                              "Destination for this lane in scene C, from -1 to 1. Edits to the "
+                              "active scene stay live.");
 
-    Param bankD_1 = continuous("D 1", -1, 1, -0.6)
-                        .in("Scene D")
-                        .help(
-                            "Destination for this lane in scene D, from -1 to 1. Edits to the "
-                            "active scene stay live.");
-    Param bankD_2 = bankD_1.repeat("D 2", "bank_d_2", "Scene D", 0.9);
-    Param bankD_3 = bankD_1.repeat("D 3", "bank_d_3", "Scene D", -0.8);
-    Param bankD_4 = bankD_1.repeat("D 4", "bank_d_4", "Scene D", 1);
-    const Param& bankDAt(int k) {
-        if (k == 0) return bankD_1;
-        if (k == 1) return bankD_2;
-        if (k == 2) return bankD_3;
-        return bankD_4;
-    }
+    Params<4> bankD = continuous("D", -1, 1, -0.6)
+                          .defaults({-0.6, 0.9, -0.8, 1})
+                          .in("Scene D")
+                          .help(
+                              "Destination for this lane in scene D, from -1 to 1. Edits to the "
+                              "active scene stay live.");
     Input select = unipolarIn("Select").help(
         "Select scenes A through D at 0, one third, two thirds and 1. Accepts Scene from Cue "
         "Sheet.");
@@ -110,11 +78,13 @@ struct Scenes : Module {
         "A 1 ms pulse when a fade or cut reaches a new scene. Initial setup and Reset stay "
         "silent.");
 
-    const Param& lane(int bank, int k) {
-        if (bank == 0) return bankAAt(k);
-        if (bank == 1) return bankBAt(k);
-        if (bank == 2) return bankCAt(k);
-        return bankDAt(k);
+    // A scene's own of a lane's four parameters.
+    const Param& lane(int which, const Param& inA, const Param& inB, const Param& inC,
+                      const Param& inD) const {
+        if (which == 0) return inA;
+        if (which == 1) return inB;
+        if (which == 2) return inC;
+        return inD;
     }
     struct Voice {
         Trigger edge;
@@ -180,7 +150,7 @@ struct Scenes : Module {
                 bool moving = v.elapsed < v.duration;
                 double amount = moving ? 1.0 * v.elapsed / v.duration : 1.0;
                 for (int k = 0; k < 4; ++k) {
-                    double end = lane(v.active, k).at(i, ch);
+                    double end = lane(v.active, bankA[k], bankB[k], bankC[k], bankD[k]).at(i, ch);
                     v.values[k] = moving ? lerp(v.origin[k], end, travel(v, amount, k)) : end;
                 }
                 a[ch][i] = v.values[0];
@@ -203,7 +173,8 @@ struct Scenes : Module {
         p.size(428, 420);
         p.display(8, 32, 200, 248);
         for (int j = 0; j < 4; ++j)
-            for (int k = 0; k < 4; ++k) p.knob(lane(j, k), 238 + 52 * j, 56 + 64 * k);
+            for (int k = 0; k < 4; ++k)
+                p.knob(lane(j, bankA[k], bankB[k], bankC[k], bankD[k]), 238 + 52 * j, 56 + 64 * k);
         p.knob(scene, 32, 317);
         p.knob(fade, 86, 317);
         p.knob(curve, 140, 317);
@@ -246,7 +217,7 @@ struct Scenes : Module {
             if (j == 2) g.fillText("C", x, y - 33);
             if (j == 3) g.fillText("D", x, y - 33);
             for (int k = 0; k < 4; ++k) {
-                double amount = lane(j, k).value() * 27;
+                double amount = lane(j, bankA[k], bankB[k], bankC[k], bankD[k]).value() * 27;
                 int cx = x - 27 + k * 18;
                 g.fillStyle(Theme::lineLit);
                 g.fillRect(cx - 7, y + 10, 14, 1);
@@ -274,21 +245,21 @@ struct Scenes : Module {
         p.add("In reverse order").set(fade, 3200).set(stagger, -80).set(curve, "slow_out");
         p.add("Four switches")
             .set(fade, 0)
-            .set(bankA_1, 1)
-            .set(bankA_2, 0)
-            .set(bankA_3, 0)
-            .set(bankA_4, 0)
-            .set(bankB_1, 0)
-            .set(bankB_2, 1)
-            .set(bankB_3, 0)
-            .set(bankB_4, 0)
-            .set(bankC_1, 0)
-            .set(bankC_2, 0)
-            .set(bankC_3, 1)
-            .set(bankC_4, 0)
-            .set(bankD_1, 0)
-            .set(bankD_2, 0)
-            .set(bankD_3, 0)
-            .set(bankD_4, 1);
+            .set(bankA[0], 1)
+            .set(bankA[1], 0)
+            .set(bankA[2], 0)
+            .set(bankA[3], 0)
+            .set(bankB[0], 0)
+            .set(bankB[1], 1)
+            .set(bankB[2], 0)
+            .set(bankB[3], 0)
+            .set(bankC[0], 0)
+            .set(bankC[1], 0)
+            .set(bankC[2], 1)
+            .set(bankC[3], 0)
+            .set(bankD[0], 0)
+            .set(bankD[1], 0)
+            .set(bankD[2], 0)
+            .set(bankD[3], 1);
     }
 };

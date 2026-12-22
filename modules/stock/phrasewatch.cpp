@@ -28,17 +28,14 @@ struct PhraseWatch : Module {
         continuous("Cents", 0, 250, 30)
             .in("Listen")
             .help("Allowed error per interval in cents. In Contour, smaller steps count as level.");
-    Param step_1 = integer("Step 1", -12, 12, 2)
-                       .in("Pattern")
-                       .help(
-                           "Signed semitones to the next note. Paint the bars, or Shift-click to "
-                           "copy the latest phrase, rounded to steps within one octave.");
-    Param step_2 = step_1.repeat("Step 2", "step_2", "Pattern", 5);
-    Param step_3 = step_1.repeat("Step 3", "step_3", "Pattern", -2);
-    Param step_4 = step_1.repeat("Step 4", "step_4", "Pattern", 4);
-    Param step_5 = step_1.repeat("Step 5", "step_5", "Pattern", -2);
-    Param step_6 = step_1.repeat("Step 6", "step_6", "Pattern", -3);
-    Param step_7 = step_1.repeat("Step 7", "step_7", "Pattern", -4);
+    Params<7> steps =
+        integer("Step", -12, 12, 2)
+            .defaults({2, 5, -2, 4, -2, -3, -4})
+            .withKey("step")
+            .in("Pattern")
+            .help(
+                "Signed semitones to the next note. Paint the bars, or Shift-click to "
+                "copy the latest phrase, rounded to steps within one octave.");
 
     Input in = pitchIn("In").help("Melody in octaves. Each channel listens independently.");
     Input strike =
@@ -61,15 +58,6 @@ struct PhraseWatch : Module {
     Output score = unipolarOut("Score").help(
         "Fraction of correct intervals anywhere in the last complete window.");
 
-    const Param& stepAt(int k) {
-        if (k == 0) return step_1;
-        if (k == 1) return step_2;
-        if (k == 2) return step_3;
-        if (k == 3) return step_4;
-        if (k == 4) return step_5;
-        if (k == 5) return step_6;
-        return step_7;
-    }
     struct Listener {
         Trigger edge, copy, restart;
         Pulse match, inversion, reverse;
@@ -171,7 +159,7 @@ struct PhraseWatch : Module {
                     } else if (event) {
                         const int n = v.learned > 0 ? v.learned : span;
                         if (v.learned == 0)
-                            for (int k = 0; k < n; ++k) v.target[k] = stepAt(k).at(i, c);
+                            for (int k = 0; k < n; ++k) v.target[k] = steps[k].at(i, c);
                         v.listen(n, roundToInt(mode.at(i, c)), tolerance.at(i, c) * 0.01 + 1.0e-8,
                                  clamp(touch[c][i], 0.0, 1.0));
                     }
@@ -191,19 +179,19 @@ struct PhraseWatch : Module {
         }
     }
     void factoryPatches(Patches& p) {
-        p.add("Rise and fall").set(length, 3).set(mode, "contour").set(step_2, -2);
+        p.add("Rise and fall").set(length, 3).set(mode, "contour").set(steps[1], -2);
         p.add("Major arpeggio")
             .set(length, 3)
-            .set(step_1, 4)
-            .set(step_2, 3)
+            .set(steps[0], 4)
+            .set(steps[1], 3)
             .set(mode, "pitch_classes");
-        p.add("Three repeated notes").set(length, 3).set(step_1, 0).set(step_2, 0);
-        p.add("Three steps down").set(mode, "contour").set(step_1, -2).set(step_2, -2);
+        p.add("Three repeated notes").set(length, 3).set(steps[0], 0).set(steps[1], 0);
+        p.add("Three steps down").set(mode, "contour").set(steps[0], -2).set(steps[1], -2);
     }
     void panel(Panel& p) {
         p.size(336, 382);
         p.display(8, 32, 320, 132);
-        for (int k = 0; k < 7; ++k) p.knob(stepAt(k), 33 + k * 45, 186, 26);
+        for (int k = 0; k < 7; ++k) p.knob(steps[k], 33 + k * 45, 186, 26);
         p.knob(length, 54, 240);
         p.knob(tolerance, 123, 240);
         p.choice(mode, 174, 228, 136, 24);
@@ -234,7 +222,7 @@ struct PhraseWatch : Module {
             g.fillRoundRect(x - 20, 40, 40, 102, 3);
             g.setStroke(Theme::lineLit, 1);
             g.strokeLine(x - 20, 91, x + 20, 91);
-            const double step = held && k < n ? double(memory[k]) : stepAt(k).value();
+            const double step = held && k < n ? double(memory[k]) : steps[k].value();
             const double h = clamp(step, -12.0, 12.0) * 4.0;
             g.fillStyle(k < n ? (held ? Theme::modulation : Theme::accent) : Theme::lineLit);
             g.fillRoundRect(x - 12, 91 - max(0.0, h), 24, max(2.0, abs(h)), 2);
@@ -267,7 +255,7 @@ struct PhraseWatch : Module {
                     for (int k = 0; k < n; ++k) {
                         const double v =
                             captured.get() > 0 ? double(memory[k]) : double(heard[7 - n + k]);
-                        stepAt(k).edit(clamp(roundToInt(v), -12, 12));
+                        steps[k].edit(clamp(roundToInt(v), -12, 12));
                     }
                     length.edit(n + 1);
                 }
@@ -278,17 +266,17 @@ struct PhraseWatch : Module {
             const double x = clamp((p.x() - 33.0) / 45.0, 0.0, 6.0);
             const double step = clamp((91.0 - p.y()) / 4.0, -12.0, 12.0);
             if (p.doubleClick()) {
-                stepAt(k).reset();
+                steps[k].reset();
                 painting = false;
             } else if (p.action() == PointerAction::Press || x == lastX || roundToInt(lastX) == k) {
-                stepAt(k).edit(roundToInt(step));
+                steps[k].edit(roundToInt(step));
             } else {
                 for (int j = 0; j < 7; ++j) {
                     const double t = (j - lastX) / (x - lastX);
                     if (t > 0.0 && t <= 1.0)
-                        stepAt(j).edit(roundToInt(lerp(lastStep, step, t)));
+                        steps[j].edit(roundToInt(lerp(lastStep, step, t)));
                     else if (j == k)
-                        stepAt(k).edit(roundToInt(step));
+                        steps[k].edit(roundToInt(step));
                 }
             }
             lastX = x;

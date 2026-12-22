@@ -10,44 +10,13 @@ struct Maze : Module {
         .description = "Follow arrows through a melody and let each tile turn as you leave it.",
         .tags = {"generative", "sequencer", "walker"}};
 
-    Param arrow_1 = choice("Tile 1", {"North", "East", "South", "West"}, 1)
-                        .in("Board")
-                        .help(
-                            "Opening direction of this tile. Click or drag to rotate arrows. "
-                            "Shift-click to choose the start tile.");
-    Param arrow_2 = arrow_1.repeat("Tile 2", "arrow_2", "Board", 1);
-    Param arrow_3 = arrow_1.repeat("Tile 3", "arrow_3", "Board", 1);
-    Param arrow_4 = arrow_1.repeat("Tile 4", "arrow_4", "Board", 2);
-    Param arrow_5 = arrow_1.repeat("Tile 5", "arrow_5", "Board", 0);
-    Param arrow_6 = arrow_1.repeat("Tile 6", "arrow_6", "Board", 2);
-    Param arrow_7 = arrow_1.repeat("Tile 7", "arrow_7", "Board", 3);
-    Param arrow_8 = arrow_1.repeat("Tile 8", "arrow_8", "Board", 2);
-    Param arrow_9 = arrow_1.repeat("Tile 9", "arrow_9", "Board", 0);
-    Param arrow_10 = arrow_1.repeat("Tile 10", "arrow_10", "Board", 2);
-    Param arrow_11 = arrow_1.repeat("Tile 11", "arrow_11", "Board", 0);
-    Param arrow_12 = arrow_1.repeat("Tile 12", "arrow_12", "Board", 2);
-    Param arrow_13 = arrow_1.repeat("Tile 13", "arrow_13", "Board", 0);
-    Param arrow_14 = arrow_1.repeat("Tile 14", "arrow_14", "Board", 3);
-    Param arrow_15 = arrow_1.repeat("Tile 15", "arrow_15", "Board", 0);
-    Param arrow_16 = arrow_1.repeat("Tile 16", "arrow_16", "Board", 3);
-    const Param& arrowAt(int k) {
-        if (k == 0) return arrow_1;
-        if (k == 1) return arrow_2;
-        if (k == 2) return arrow_3;
-        if (k == 3) return arrow_4;
-        if (k == 4) return arrow_5;
-        if (k == 5) return arrow_6;
-        if (k == 6) return arrow_7;
-        if (k == 7) return arrow_8;
-        if (k == 8) return arrow_9;
-        if (k == 9) return arrow_10;
-        if (k == 10) return arrow_11;
-        if (k == 11) return arrow_12;
-        if (k == 12) return arrow_13;
-        if (k == 13) return arrow_14;
-        if (k == 14) return arrow_15;
-        return arrow_16;
-    }
+    Params<16> arrows = choice("Tile", {"North", "East", "South", "West"}, 1)
+                            .defaults({1, 1, 1, 2, 0, 2, 3, 2, 0, 2, 0, 2, 0, 3, 0, 3})
+                            .withKey("arrow")
+                            .in("Board")
+                            .help(
+                                "Opening direction of this tile. Click or drag to rotate arrows. "
+                                "Shift-click to choose the start tile.");
     Param start =
         integer("Start", 1, 16, 1)
             .in("Travel")
@@ -141,7 +110,7 @@ struct Maze : Module {
             v.cell = wrap(row, 4) * 4 + wrap(col, 4);
         }
         int turn = roundToInt(clamp(steer[c][i], -1.0, 1.0) * 2.0);
-        v.direction = wrap(roundToInt(arrowAt(v.cell).at(i, c)) + v.turns[v.cell] + turn, 4);
+        v.direction = wrap(roundToInt(arrows[v.cell].at(i, c)) + v.turns[v.cell] + turn, 4);
         int previous = v.visits[v.cell];
         if (previous == 0) v.found.fire();
         v.visits[v.cell] = min(4, previous + 1);
@@ -202,7 +171,7 @@ struct Maze : Module {
     void panel(Panel& p) {
         p.size(436, 464);
         p.display(8, 34, 216, 248);
-        for (int k = 0; k < 16; ++k) p.knob(arrowAt(k), 252 + 50 * (k % 4), 56 + 64 * (k / 4));
+        for (int k = 0; k < 16; ++k) p.knob(arrows[k], 252 + 50 * (k % 4), 56 + 64 * (k / 4));
         p.knob(start, 32, 315);
         p.knob(spin, 84, 315);
         p.knob(rest, 136, 315);
@@ -237,7 +206,7 @@ struct Maze : Module {
                 g.strokeRoundRect(cx - 22, cy - 22, 44, 44, 5);
             }
             // Edits stay visible even while the current departure is latched.
-            int dir = (arrowAt(k).index() + turns[k]) % 4;
+            int dir = (arrows[k].index() + turns[k]) % 4;
             g.save();
             g.translate(cx, cy);
             g.rotate(0.5 * pi * dir);
@@ -273,15 +242,15 @@ struct Maze : Module {
             if (p.shift())
                 start.edit(k + 1);
             else if (p.doubleClick())
-                arrowAt(k).reset();
+                arrows[k].reset();
             else {
-                brush = (arrowAt(k).index() + turns[k] + 1) % 4;
+                brush = (arrows[k].index() + turns[k] + 1) % 4;
                 previousCell = k;
-                arrowAt(k).edit(wrap(brush - turns[k], 4));
+                arrows[k].edit(wrap(brush - turns[k], 4));
             }
         }
         if (p.action() == PointerAction::Drag && brush >= 0 && k != previousCell) {
-            arrowAt(k).edit(wrap(brush - turns[k], 4));
+            arrows[k].edit(wrap(brush - turns[k], 4));
             previousCell = k;
         }
     }
@@ -295,6 +264,10 @@ struct Maze : Module {
             .set(second, -2)
             .set(third, 0)
             .set(fourth, 5);
-        p.add("Back and forth").set(spin, "flip").set(rise, -12).set(start, 4).set(arrow_4, "west");
+        p.add("Back and forth")
+            .set(spin, "flip")
+            .set(rise, -12)
+            .set(start, 4)
+            .set(arrows[3], "west");
     }
 };

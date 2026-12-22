@@ -27,30 +27,15 @@ struct Motifs : Module {
     Param repeats = integer("Passes", 1, 8, 1)
                         .in("Score")
                         .help("Repeat each card this many times before advancing.");
-    Param card_1 =
-        choice("Card 1",
-               {"Theme", "Echo", "Lift", "Back", "Mirror", "Fall", "Space", "Home", "Rest"}, 0)
+    Params<8> cards =
+        choice("Card", {"Theme", "Echo", "Lift", "Back", "Mirror", "Fall", "Space", "Home", "Rest"},
+               0)
+            .defaults({0, 1, 2, 3, 0, 4, 6, 7})
+            .withKey("card")
             .in("Cards")
             .help(
                 "Click a card to cycle its variation. Echo repeats the opening pair. Back "
                 "reverses, Mirror inverts, Fall reverses lower, Space leaves gaps, Home resolves.");
-    Param card_2 = card_1.repeat("Card 2", "card_2", "Cards", 1);
-    Param card_3 = card_1.repeat("Card 3", "card_3", "Cards", 2);
-    Param card_4 = card_1.repeat("Card 4", "card_4", "Cards", 3);
-    Param card_5 = card_1.repeat("Card 5", "card_5", "Cards", 0);
-    Param card_6 = card_1.repeat("Card 6", "card_6", "Cards", 4);
-    Param card_7 = card_1.repeat("Card 7", "card_7", "Cards", 6);
-    Param card_8 = card_1.repeat("Card 8", "card_8", "Cards", 7);
-    const Param& cardAt(int k) {
-        if (k == 0) return card_1;
-        if (k == 1) return card_2;
-        if (k == 2) return card_3;
-        if (k == 3) return card_4;
-        if (k == 4) return card_5;
-        if (k == 5) return card_6;
-        if (k == 6) return card_7;
-        return card_8;
-    }
     Input clock = gateIn("Clock").help("Advance one note per rising edge, default song eighths.");
     Input reset = gateIn("Reset").help(
         "Rewind to the first note of the first card on the next clock, including a simultaneous "
@@ -141,7 +126,7 @@ struct Motifs : Module {
             v.first.fire();
             if (advanced && v.card == 0) v.begins.fire();
             v.place = v.card / (1.0 * max(1, size - 1));
-            v.mode = roundToInt(cardAt(v.card).at(i, c));
+            v.mode = roundToInt(cards[v.card].at(i, c));
         }
         int sourceNote = roundToInt(noteAt(sourceFor(v.mode, v.step)).at(i, c));
         int axis = roundToInt(one.at(i, c));
@@ -194,7 +179,7 @@ struct Motifs : Module {
         p.knob(reach, 252, 188);
         p.knob(length, 312, 188);
         p.knob(repeats, 372, 188);
-        for (int k = 0; k < 8; ++k) p.knob(cardAt(k), 36 + 48 * k, 252);
+        for (int k = 0; k < 8; ++k) p.knob(cards[k], 36 + 48 * k, 252);
         p.input(clock, 84, 307);
         p.input(reset, 144, 307);
         p.input(root, 204, 307);
@@ -226,7 +211,7 @@ struct Motifs : Module {
         g.boldFont(10);
         int extent = 22;
         for (int k = 0; k < 8; ++k) {
-            int mode = cardAt(k).index();
+            int mode = cards[k].index();
             for (int j = 0; j < 4; ++j) {
                 int sourceNote = noteAt(sourceFor(mode, j)).index();
                 int amount = transform(mode, sourceNote, one.index(), reach.index());
@@ -235,7 +220,7 @@ struct Motifs : Module {
         }
         for (int k = 0; k < 8; ++k) {
             int x = 12 + k * 48;
-            int mode = cardAt(k).index();
+            int mode = cards[k].index();
             bool playing = current.get() > 0 && (current.get() - 1) / 4 == k;
             g.globalAlpha(k < length.index() ? 1.0 : 0.32);
             g.fillStyle(playing ? Theme::accent : Theme::raised);
@@ -263,7 +248,7 @@ struct Motifs : Module {
     void pointer(const Pointer& p) {
         if (!p.over(12, 32, 384, 128)) return;
         int k = floorToInt((p.x() - 12) / 48.0);
-        const auto& selected = cardAt(k);
+        const auto& selected = cards[k];
         if (p.action() == PointerAction::Press) {
             if (p.doubleClick())
                 selected.reset();
@@ -280,22 +265,22 @@ struct Motifs : Module {
             .set(three, 7)
             .set(four, 4)
             .set(repeats, 2)
-            .set(card_6, "fall")
-            .set(card_7, "echo");
+            .set(cards[5], "fall")
+            .set(cards[6], "echo");
         p.add("Broken reply")
             .set(one, 0)
             .set(two, 3)
             .set(three, 7)
             .set(four, 10)
             .set(length, 4)
-            .set(card_2, "space")
-            .set(card_3, "back")
-            .set(card_4, "rest");
+            .set(cards[1], "space")
+            .set(cards[2], "back")
+            .set(cards[3], "rest");
         p.add("Turning glass")
             .set(length, 6)
-            .set(card_1, "mirror")
-            .set(card_2, "back")
-            .set(card_4, "mirror")
-            .set(card_6, "home");
+            .set(cards[0], "mirror")
+            .set(cards[1], "back")
+            .set(cards[3], "mirror")
+            .set(cards[5], "home");
     }
 };

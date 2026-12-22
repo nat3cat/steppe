@@ -24,51 +24,22 @@ struct Cue : Module {
             .in("Score")
             .help("Cue number to queue with Launch. Numbers beyond Cues use the last active cue.");
 
-    Param scene_1 = choice("Part 1", {"A", "B", "C", "D"}, 0)
-                        .in("Scenes")
-                        .help(
-                            "Scene for this cue. Click its letter to cycle it. Each cue latches "
-                            "its scene and length on entry.");
-    Param scene_2 = scene_1.repeat("Part 2", "scene_2", "Scenes", 1);
-    Param scene_3 = scene_1.repeat("Part 3", "scene_3", "Scenes", 0);
-    Param scene_4 = scene_1.repeat("Part 4", "scene_4", "Scenes", 2);
-    Param scene_5 = scene_1.repeat("Part 5", "scene_5", "Scenes", 1);
-    Param scene_6 = scene_1.repeat("Part 6", "scene_6", "Scenes", 3);
-    Param scene_7 = scene_1.repeat("Part 7", "scene_7", "Scenes", 2);
-    Param scene_8 = scene_1.repeat("Part 8", "scene_8", "Scenes", 0);
-    const Param& sceneAt(int k) {
-        if (k == 0) return scene_1;
-        if (k == 1) return scene_2;
-        if (k == 2) return scene_3;
-        if (k == 3) return scene_4;
-        if (k == 4) return scene_5;
-        if (k == 5) return scene_6;
-        if (k == 6) return scene_7;
-        return scene_8;
-    }
+    Params<8> scenes = choice("Part", {"A", "B", "C", "D"}, 0)
+                           .defaults({0, 1, 0, 2, 1, 3, 2, 0})
+                           .withKey("scene")
+                           .in("Scenes")
+                           .help(
+                               "Scene for this cue. Click its letter to cycle it. Each cue latches "
+                               "its scene and length on entry.");
 
-    Param bars_1 = integer("Bars 1", 1, 64, 4)
-                       .in("Durations")
-                       .help(
-                           "Length from 1 to 64 song bars, or external clocks. Drag the number "
-                           "vertically or turn the wheel to change it.");
-    Param bars_2 = bars_1.repeat("Bars 2", "bars_2", "Durations", 8);
-    Param bars_3 = bars_1.repeat("Bars 3", "bars_3", "Durations", 8);
-    Param bars_4 = bars_1.repeat("Bars 4", "bars_4", "Durations", 16);
-    Param bars_5 = bars_1.repeat("Bars 5", "bars_5", "Durations", 8);
-    Param bars_6 = bars_1.repeat("Bars 6", "bars_6", "Durations", 12);
-    Param bars_7 = bars_1.repeat("Bars 7", "bars_7", "Durations", 16);
-    Param bars_8 = bars_1.repeat("Bars 8", "bars_8", "Durations", 8);
-    const Param& barsAt(int k) {
-        if (k == 0) return bars_1;
-        if (k == 1) return bars_2;
-        if (k == 2) return bars_3;
-        if (k == 3) return bars_4;
-        if (k == 4) return bars_5;
-        if (k == 5) return bars_6;
-        if (k == 6) return bars_7;
-        return bars_8;
-    }
+    Params<8> lengths =
+        integer("Bars", 1, 64, 4)
+            .defaults({4, 8, 8, 16, 8, 12, 16, 8})
+            .withKey("bars")
+            .in("Durations")
+            .help(
+                "Length from 1 to 64 song bars, or external clocks. Drag the number "
+                "vertically or turn the wheel to change it.");
     Input clock = gateIn("Clock").help(
         "One tick per rise. With no cable start on play and count song bars in the current metre.");
     Input reset =
@@ -123,8 +94,8 @@ struct Cue : Module {
 
     void enter(Voice& v, int k, int i, int ch) {
         v.cue = k;
-        v.part = roundToInt(sceneAt(k).at(i, ch));
-        v.span = roundToInt(barsAt(k).at(i, ch));
+        v.part = roundToInt(scenes[k].at(i, ch));
+        v.span = roundToInt(lengths[k].at(i, ch));
         v.elapsed = 0;
         v.phase = 0.0;
         v.state = 0;
@@ -197,7 +168,7 @@ struct Cue : Module {
                 if (v.queued >= 0) future = min(v.queued, n - 1);
                 bool pending = v.early || v.queued >= 0;
                 scene[ch][i] = v.part / 3.0;
-                next[ch][i] = roundToInt(sceneAt(future).at(i, ch)) / 3.0;
+                next[ch][i] = roundToInt(scenes[future].at(i, ch)) / 3.0;
                 progress[ch][i] = v.phase;
                 soon[ch][i] =
                     active && v.state == 0 && (pending || v.elapsed + 1 == v.span) ? 1.0 : 0.0;
@@ -220,8 +191,8 @@ struct Cue : Module {
         p.size(408, 450);
         p.display(8, 32, 392, 105);
         for (int k = 0; k < 8; ++k) {
-            p.knob(sceneAt(k), 36 + 48 * k, 166);
-            p.knob(barsAt(k), 36 + 48 * k, 230);
+            p.knob(scenes[k], 36 + 48 * k, 166);
+            p.knob(lengths[k], 36 + 48 * k, 230);
         }
         p.knob(length, 36, 294);
         p.knob(ending, 91, 294);
@@ -254,12 +225,12 @@ struct Cue : Module {
         g.fillRoundRect(8, 32, 392, 105, 6);
         g.align(TextAlign::Center, TextBaseline::Middle);
         int total = 0;
-        for (int k = 0; k < length.index(); ++k) total += barsAt(k).index();
+        for (int k = 0; k < length.index(); ++k) total += lengths[k].index();
         double x = 12.0;
         for (int k = 0; k < 8; ++k) {
             int cx = 36 + 48 * k;
-            int part = sceneAt(k).index();
-            int duration = barsAt(k).index();
+            int part = scenes[k].index();
+            int duration = lengths[k].index();
             bool live = current.get() == k + 1;
             g.globalAlpha(k < length.index() ? 1.0 : 0.3);
             g.fillStyle(live ? ink(part) : Theme::raised);
@@ -292,25 +263,25 @@ struct Cue : Module {
     void pointer(const Pointer& p) {
         if (p.action() == PointerAction::Release) dragging = -1;
         if (dragging >= 0 && p.action() == PointerAction::Drag)
-            barsAt(dragging).edit(clamp(roundToInt((origin - p.y()) / 3.0), 1, 64));
+            lengths[dragging].edit(clamp(roundToInt((origin - p.y()) / 3.0), 1, 64));
         if (!p.over(12, 34, 384, 98)) return;
         int k = floorToInt((p.x() - 12) / 48.0);
         if (p.action() == PointerAction::Press) {
             if (p.y() < 73)
-                sceneAt(k).edit(wrap(sceneAt(k).index() + (p.shift() ? -1 : 1), 4));
+                scenes[k].edit(wrap(scenes[k].index() + (p.shift() ? -1 : 1), 4));
             else if (p.y() < 103) {
                 if (p.doubleClick())
-                    barsAt(k).reset();
+                    lengths[k].reset();
                 else {
                     dragging = k;
-                    origin = p.y() + 3.0 * barsAt(k).index();
+                    origin = p.y() + 3.0 * lengths[k].index();
                 }
             } else {
                 int total = 0;
-                for (int j = 0; j < length.index(); ++j) total += barsAt(j).index();
+                for (int j = 0; j < length.index(); ++j) total += lengths[j].index();
                 double mark = (p.x() - 12) * total / 384.0;
                 for (int j = 0; j < length.index(); ++j) {
-                    mark -= barsAt(j).index();
+                    mark -= lengths[j].index();
                     if (mark < 0.0) {
                         target.edit(j + 1);
                         break;
@@ -318,24 +289,24 @@ struct Cue : Module {
                 }
             }
         }
-        if (p.action() == PointerAction::Wheel) barsAt(k).edit(barsAt(k).index() + p.wheel());
+        if (p.action() == PointerAction::Wheel) lengths[k].edit(lengths[k].index() + p.wheel());
     }
     void factoryPatches(Patches& p) {
         p.add("Four quick cuts")
             .set(length, 4)
-            .set(bars_1, 2)
-            .set(bars_2, 1)
-            .set(bars_3, 2)
-            .set(bars_4, 1)
-            .set(scene_3, "c")
-            .set(scene_4, "d");
-        p.add("Open ending").set(ending, "hold").set(scene_8, "d").set(bars_8, 16);
+            .set(lengths[0], 2)
+            .set(lengths[1], 1)
+            .set(lengths[2], 2)
+            .set(lengths[3], 1)
+            .set(scenes[2], "c")
+            .set(scenes[3], "d");
+        p.add("Open ending").set(ending, "hold").set(scenes[7], "d").set(lengths[7], 16);
         p.add("One movement")
             .set(ending, "stop")
-            .set(bars_1, 16)
-            .set(bars_2, 32)
-            .set(bars_4, 24)
-            .set(bars_6, 32)
-            .set(bars_8, 16);
+            .set(lengths[0], 16)
+            .set(lengths[1], 32)
+            .set(lengths[3], 24)
+            .set(lengths[5], 32)
+            .set(lengths[7], 16);
     }
 };
