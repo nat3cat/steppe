@@ -3838,7 +3838,7 @@ TEST_CASE("music scores: from the roll one update brings two ducks and a kick to
     Song f;
     if (!f.music) return;
     f.kick();
-    gui::MidiEditor roll(*f.root, *f.actions, *f.dispatcher, *f.app, f.selection);
+    gui::MidiEditor roll(*f.root, *f.actions);
     auto frame = std::make_unique<ui::Node>("window");
     frame->layout.dir = ui::Layout::Dir::Column;
     frame->emplace<ui::Node>("arrange").layout.height = ui::SizeRule::fraction();

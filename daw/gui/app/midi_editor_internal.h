@@ -24,7 +24,6 @@ namespace supple::gui::midi_editor_detail {
 
 constexpr float kKeysWidth = 64;
 constexpr float kCommandHeight = 46;
-inline const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
 // The controllers the Lanes menu offers: mod wheel, volume, pan, expression,
 // sustain.
 inline constexpr std::pair<int, const char*> kCcs[] = {

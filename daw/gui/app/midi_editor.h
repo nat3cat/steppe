@@ -54,8 +54,7 @@ class PluginScales;
 
 class MidiEditor {
   public:
-    MidiEditor(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
-               engine::EngineApp& app, const views::Selection& selection);
+    MidiEditor(ui::Root& root, AppActions& actions);
     ~MidiEditor();
 
     std::unique_ptr<ui::Node> build();  // the docked panel (hidden until opened)
@@ -130,12 +129,7 @@ class MidiEditor {
     bool beginPassage();
     void markPassage(double from, double to);
     void endPassage(bool accept);
-    // A refusal the roll gives itself (the pencil in the sounding view), to
-    // the actions' error hook, so the status line says it.
-    void refuse(const std::string& message);
-    // News an edit made (a sounding-view drag that lands on a pitch another
-    // written pitch also sounds as), to the actions' notice hook.
-    void notice(const std::string& message);
+    Notices& notices() const { return commands_.notices(); }
     Status edit(json::Value ops, std::optional<std::uint64_t> expectedVersion =
                                      {});  // midi.edit on the open item, keeping the selection
     void selectAll();
@@ -238,7 +232,7 @@ class MidiEditor {
     void showDiagnostics(const std::vector<ui::TextArea::Mark>& marks, const std::string& summary);
     ui::Root& root_;
     AppActions& actions_;
-    cmd::Dispatcher& dispatcher_;
+    UiCommands& commands_;
     engine::EngineApp& app_;
     const views::Selection& selected_;
     RollState state_;

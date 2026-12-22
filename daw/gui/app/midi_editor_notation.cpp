@@ -150,10 +150,10 @@ void MidiEditor::compileText(bool write, bool submit) {
     }
     if (textConflict_ && !submit) return;
     auto args = json::Value::object({{"item", state_.item}, {"notation", text}});
-    cmd::Origin origin = kOrigin;
-    origin.gesture =
-        "notation:" + state_.item + ":" + std::to_string(typingSession_);  // one per focus
-    auto r = dispatcher_.execute({"midi.write", std::move(args), origin});
+    // One undo step per focus.
+    const auto origin =
+        cmd::Origin::gui("gui", "notation:" + state_.item + ":" + std::to_string(typingSession_));
+    auto r = commands_.tryRun("midi.write", std::move(args), origin);
     if (!r) {
         showDiagnostics({}, r.error().message);
         return;

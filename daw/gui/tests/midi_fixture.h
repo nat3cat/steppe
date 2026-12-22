@@ -56,7 +56,7 @@ struct MidiFixture : OffscreenWindow, TestEngine, UiDriver {
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<AppActions>(registry, *commands, selection,
                                                actions::Keymap::defaultFile(slug()));
-        editor = std::make_unique<MidiEditor>(*root, *actions, *dispatcher, *app, selection);
+        editor = std::make_unique<MidiEditor>(*root, *actions);
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
         frame->emplace<ui::Node>("arrange").layout.height = ui::SizeRule::fraction();

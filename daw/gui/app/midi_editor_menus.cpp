@@ -134,8 +134,8 @@ void MidiEditor::addEnvLaneRows(std::vector<ui::MenuItem>& items) {
 
 void MidiEditor::openFxParamsMenu(model::Id fx, ui::Point at) {
     auto args = json::Value::object({{"fx", fx.str()}, {"full", true}});
-    auto described = dispatcher_.execute({"fx.describe", std::move(args), kOrigin});
-    if (!described) return refuse("Lanes: " + described.error().message);
+    const auto described = commands_.run("fx.describe", std::move(args), "Lanes");
+    if (!described) return;
     std::vector<ui::MenuItem> items;
     if (const json::Value* listed = described->find("params"); listed && listed->isObject())
         for (const auto& m : listed->asObject()) {

@@ -32,9 +32,10 @@ Status MidiEditor::showEnvelope(const model::EnvTarget& target, bool shown) {
     const auto on = [&](const auto& entry) { return entry.value->target == target; };
     if (!shown || std::ranges::any_of(head.envelopes, on) ||
         std::ranges::any_of(head.modulations, on)) {
-        Status done = setLaneShown(dispatcher_, head, target, shown, json::Value::object(), 0);
+        Status done =
+            setLaneShown(commands_.dispatcher(), head, target, shown, json::Value::object(), 0);
         if (done) return reload();
-        refuse("Lanes: " + done.error().message);
+        notices().error(done.error(), "Lanes");
         return done;
     }
     // None yet: one point at the clip's start, at the parameter's value now.
@@ -45,7 +46,7 @@ Status MidiEditor::showEnvelope(const model::EnvTarget& target, bool shown) {
     if (!scale) {
         Error error("gui.lanes", "the parameter has no lane", "/param",
                     "pick a parameter the plug-in describes");
-        refuse("Lanes: " + error.message);
+        notices().error(error, "Lanes");
         return error;
     }
     const auto first = json::Value::object({{state_.audio ? "seconds" : "beat", 0.0},

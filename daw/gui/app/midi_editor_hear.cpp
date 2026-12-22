@@ -11,7 +11,9 @@
 namespace supple::gui {
 namespace {
 using music_ui::str;
-const cmd::Origin kRoll{cmd::Origin::Type::Ui, "midi", {}};
+// midi.preview keeps this client's jobs out of the job list: the editor asks
+// for its own by id and releases them.
+const cmd::Origin kRoll = cmd::Origin::gui("midi");
 }  // namespace
 
 MidiEditor::Performance::Performance(MidiEditor& owner, std::uint64_t v)
@@ -48,7 +50,7 @@ Status MidiEditor::Performance::play(json::Value args) {
     args["play"] = true;
     args["job"] = true;
     if (pass) args["pass"] = *pass;
-    auto result = editor.dispatcher_.execute({"midi.preview", std::move(args), kRoll});
+    auto result = editor.commands_.tryRun("midi.preview", std::move(args), kRoll);
     if (!result) return std::move(result).error();
     job = str(*result, "job");
     return {};
@@ -57,7 +59,7 @@ Status MidiEditor::Performance::play(json::Value args) {
 void MidiEditor::Performance::stop() {
     if (!job.empty()) {
         // A worker may have claimed the audition since the last frame.
-        auto& jobs = editor.dispatcher_.jobs();
+        auto& jobs = editor.commands_.dispatcher().jobs();
         const auto status = jobs.status(job);
         if (status && status->find("result")) playing = str(*status->find("result"), "audition");
         (void)jobs.cancel(job);
@@ -66,7 +68,7 @@ void MidiEditor::Performance::stop() {
     }
     // A new audition, even one of the very same notes, has its own ticket.
     if (!playing.empty() && editor.app_.audition().status().path == playing)
-        (void)editor.dispatcher_.execute({"audition.stop", json::Value::object(), kRoll});
+        (void)editor.commands_.tryRun("audition.stop");
     playing.clear();
 }
 
@@ -76,7 +78,7 @@ std::optional<MidiEditor::Performance::Report> MidiEditor::Performance::poll() {
         if (!heard.playing || heard.path != playing) playing.clear();
     }
     if (job.empty()) return {};
-    auto& jobs = editor.dispatcher_.jobs();
+    auto& jobs = editor.commands_.dispatcher().jobs();
     auto state = jobs.status(job);
     if (state && str(*state, "status") == "running") return {};
     jobs.release(job);
@@ -152,14 +154,14 @@ void MidiEditor::hearSelection() {
     if (words_ || marking_) return;
     if (listening_) {
         listening_.reset();
-        notice("Stopped the selection.");
+        notices().say("Stopped the selection.");
         return;
     }
     const auto v = beginGesture();
     if (!isOpen() || state_.audio || !roll_ || !roll_->visibleInTree() || state_.selected.empty() ||
         *state_.selected.rbegin() >= state_.notes.size())
-        return refuse("Select the notes you want to hear in the piano roll.");
-    if (!app_.engine()) return refuse("Start audio to hear the selection.");
+        return notices().error("Select the notes you want to hear in the piano roll.");
+    if (!app_.engine()) return notices().error("Start audio to hear the selection.");
     refreshPassage();
     auto& player = listening_.emplace(*this, v);
     auto args = player.notes();
@@ -169,9 +171,9 @@ void MidiEditor::hearSelection() {
     }
     if (auto ok = player.play(std::move(args)); !ok) {
         listening_.reset();
-        return refuse(ok.error().message);
+        return notices().error(ok.error().message);
     }
-    notice(state_.passage ? "Preparing the marked passage…" : "Preparing the selection…");
+    notices().say(state_.passage ? "Preparing the marked passage…" : "Preparing the selection…");
 }
 
 void MidiEditor::syncHearing() {
@@ -214,9 +216,9 @@ void MidiEditor::pollSelection() {
     }
     if (auto report = listening_->poll()) {
         if (!report->code.empty())
-            refuse(report->message);
+            notices().error(report->message);
         else if (!report->message.empty())
-            notice(report->message);
+            notices().say(report->message);
         else {
             const auto n = listening_->selected.size();
             std::string title = std::to_string(n) + " notes";
@@ -225,7 +227,7 @@ void MidiEditor::pollSelection() {
                 const auto& note = state_.notes[i];
                 title = harmony::spell(state_.drawnPitch(i, note), state_.namePlace(i, note));
             }
-            notice(title + " · " + music_ui::number(report->seconds, 3) + " s");
+            notices().say(title + " · " + music_ui::number(report->seconds, 3) + " s");
         }
     }
     if (!listening_->busy()) listening_.reset();

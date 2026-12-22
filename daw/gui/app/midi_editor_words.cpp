@@ -17,7 +17,6 @@
 namespace supple::gui {
 namespace {
 using namespace music_ui;
-const cmd::Origin kRoll{cmd::Origin::Type::Ui, "midi", {}};
 constexpr float kWordsWidth = 185;
 constexpr float kValueWidth = 107;
 using Turns = std::map<midi::Knob, double>;
@@ -72,7 +71,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         : Node("midi.words"),
           editor_(editor),
           app_(editor.app_),
-          bus_(editor.dispatcher_),
+          commands_(editor.commands_),
           performance_(editor, version),
           layers_(editor.wordLayers_) {
         const auto& roll = editor_.state_;
@@ -308,7 +307,7 @@ class MidiEditor::WordPanel final : public ui::Node {
         const auto& layer = layers_[picked_];
         if (layer_) layer_->setText(std::to_string(picked_ + 1) + " · " + layer.name + "…");
         auto args = Value::object({{"item", performance_.item}, {"fx", layer.fx}});
-        auto vocab = bus_.execute({"midi.words", std::move(args), kRoll});
+        auto vocab = commands_.tryRun("midi.words", std::move(args));
         if (!vocab) {
             const auto& error = vocab.error();
             if (error.code == "track.frozen") {
@@ -494,7 +493,7 @@ class MidiEditor::WordPanel final : public ui::Node {
 
     MidiEditor& editor_;
     engine::EngineApp& app_;
-    cmd::Dispatcher& bus_;
+    UiCommands& commands_;
     Performance performance_;
     const std::vector<Layer> layers_;
     std::map<midi::Knob, Amounts> current_;
@@ -515,12 +514,14 @@ class MidiEditor::WordPanel final : public ui::Node {
 
 void MidiEditor::openWords() {
     if (words_) return;
-    if (!isOpen() || state_.audio) return refuse("Open a MIDI item or clip to try a word.");
+    if (!isOpen() || state_.audio)
+        return notices().error("Open a MIDI item or clip to try a word.");
     const auto version = beginGesture();
     if (!isOpen() || state_.selected.empty() || *state_.selected.rbegin() >= state_.notes.size())
-        return refuse("Select the notes you want to try a word on.");
-    if (wordLayers_.empty() && !wordPathIssue_.empty()) return refuse(wordPathIssue_);
-    if (wordLayers_.empty()) return refuse("Choose notes on a track with a music instrument.");
+        return notices().error("Select the notes you want to try a word on.");
+    if (wordLayers_.empty() && !wordPathIssue_.empty()) return notices().error(wordPathIssue_);
+    if (wordLayers_.empty())
+        return notices().error("Choose notes on a track with a music instrument.");
     const auto owner = midiOwner(app_.head(), state_.item);
     if (!owner || !owner->source) return;
     listening_.reset();

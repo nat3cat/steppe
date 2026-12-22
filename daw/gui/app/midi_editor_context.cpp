@@ -80,7 +80,7 @@ std::optional<double> MidiEditor::contextBeatAt(double stripBeat) const {
 std::optional<double> MidiEditor::contextLandingAt(double stripBeat) {
     const auto beat = contextBeatAt(stripBeat);
     if (!beat && state_.clip)
-        refuse(
+        notices().error(
             "Context: a looped clip's key and chords go inside its loop, "
             "the part of the roll they are shown over");
     return beat;
@@ -129,9 +129,7 @@ void MidiEditor::editSongChord(double beat, ui::Point at) {
         {.session = [this]() -> const model::Session& { return app_.head(); },
          .run =
              [this](const std::string& command, json::Value args) {
-                 auto r = dispatcher_.execute({command, std::move(args), kOrigin});
-                 if (!r) refuse("Chord: " + r.error().message);
-                 return static_cast<bool>(r);
+                 return commands_.run(command, std::move(args), "Chord").has_value();
              },
          .xAt = [this](double b) { return static_cast<BarStrip*>(bars_)->chordX(b); }},
         beat, at);
@@ -179,24 +177,25 @@ void MidiEditor::editContextKey(double beat, ui::Point at) {
         if (const auto song = model::keyPointAt(head, owner->clip ? 0.0 : beat))
             key = head.context.find(*song);
     ui::openTextPrompt(
-        root_, {.id = "midi-key-field",
-                .text = key ? model::keyWords(*key) : "C major",
-                .anchor = {at.x, at.y, 1, 1},
-                .submit = [this, item = state_.item, place = *place](const std::string& typed) {
-                    const auto parts = views::splitKeyText(typed);
-                    if (!parts) {
-                        refuse("Key: '" + typed +
-                               "' is not a key: a tonic and a scale, Eb major or F# dorian");
-                        return false;
-                    }
-                    if (state_.item != item) return false;
-                    ContextPoint point;
-                    point.type = ContextType::Key;
-                    point.beat = place;
-                    point.tonic = parts->first;
-                    point.scale = parts->second;
-                    return static_cast<bool>(setContextPoint(point));
-                }});
+        root_,
+        {.id = "midi-key-field",
+         .text = key ? model::keyWords(*key) : "C major",
+         .anchor = {at.x, at.y, 1, 1},
+         .submit = [this, item = state_.item, place = *place](const std::string& typed) {
+             const auto parts = views::splitKeyText(typed);
+             if (!parts) {
+                 notices().error("Key: '" + typed +
+                                 "' is not a key: a tonic and a scale, Eb major or F# dorian");
+                 return false;
+             }
+             if (state_.item != item) return false;
+             ContextPoint point;
+             point.type = ContextType::Key;
+             point.beat = place;
+             point.tonic = parts->first;
+             point.scale = parts->second;
+             return static_cast<bool>(setContextPoint(point));
+         }});
 }
 
 // Remove key, where one starts at strip beat `beat`.

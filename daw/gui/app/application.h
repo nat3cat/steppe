@@ -144,7 +144,7 @@ class Application {
     MusicEditor music{musicPanel, actions, dispatcher, *app, selection};
     Chrome chrome;
     PluginWindows editors;
-    MidiEditor midi{root, actions, dispatcher, *app, selection};
+    MidiEditor midi{root, actions};
     RoutingMatrix routing{routingPanel, actions, dispatcher, *app};
     Mixer mixer{root, actions, meters};
     HistoryPanel history{root, commands};

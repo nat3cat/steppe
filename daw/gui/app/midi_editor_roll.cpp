@@ -450,9 +450,9 @@ void Roll::pencil(double beat, int pitch) {
     if (s_.soundingView()) {
         const auto written = writtenFor(pitch, at);
         if (!written) {
-            editor_.refuse("MIDI: nothing written sounds as " +
-                           harmony::spell(pitch, s_.heardPlace(at, s_.passShift)) +
-                           " here: draw it in Written");
+            editor_.notices().error("MIDI: nothing written sounds as " +
+                                    harmony::spell(pitch, s_.heardPlace(at, s_.passShift)) +
+                                    " here: draw it in Written");
             return;
         }
         pitch = *written;
@@ -554,7 +554,7 @@ void Roll::release(const ui::PointerEvent& e) {
     s_.dBeats = s_.dLength = s_.dStart = 0;
     s_.dPitch = s_.dDegrees = 0;
     if (ops.size() > 0 && editor_.edit(std::move(ops), s_.gestureVersion) && !merged.empty())
-        editor_.notice(merged);
+        editor_.notices().say(merged);
     editor_.repaint();
 }
 

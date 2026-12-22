@@ -47,14 +47,13 @@ ui::Color velocityColor(const ui::Theme& t, const RollState& s, int velocity, bo
 
 }  // namespace midi_editor_detail
 
-MidiEditor::MidiEditor(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
-                       engine::EngineApp& app, const views::Selection& selection)
+MidiEditor::MidiEditor(ui::Root& root, AppActions& actions)
     : root_(root),
       actions_(actions),
-      dispatcher_(dispatcher),
-      app_(app),
-      selected_(selection),
-      scales_(std::make_unique<PluginScales>(dispatcher, &app)) {
+      commands_(actions.commands()),
+      app_(actions.app()),
+      selected_(actions.selection()),
+      scales_(std::make_unique<PluginScales>(commands_.dispatcher(), &app_)) {
     // The notes take the colour their item has in the arrangement.
     state_.color = [this](const ui::Theme& theme) {
         const model::Session& s = app_.head();
@@ -288,7 +287,7 @@ void MidiEditor::buildRollPane(ui::Node& body) {
         if (state_.passage) {
             listening_.reset();
             forgetPassage();
-            notice("Cleared the passage. A plays the whole selection.");
+            notices().say("Cleared the passage. A plays the whole selection.");
         } else
             hearSelection();
         root_.focus(roll_);
@@ -542,9 +541,9 @@ Status MidiEditor::command(std::string_view name, json::Value args,
         return Error("gui.midi.stale", "the clip changed during the gesture", "/env",
                      "start the gesture again against the current clip");
     }
-    auto r = dispatcher_.execute({std::string(name), std::move(args), kOrigin});
+    auto r = commands_.tryRun(std::string(name), std::move(args));
     if (!r) {
-        if (actions_.onError) actions_.onError(std::string(what) + ": " + r.error().message);
+        notices().error(r.error(), what);
         return std::move(r).error();
     }
     return reload();
@@ -595,7 +594,7 @@ Status MidiEditor::reload() {
     json::Value played;
     if (!model->audio) {
         auto args = json::Value::object({{"item", state_.item}, {"knobs", true}});
-        auto r = dispatcher_.execute({"midi.notes", std::move(args), kOrigin});
+        auto r = commands_.tryRun("midi.notes", std::move(args));
         if (!r) return std::move(r).error();
         played = std::move(*r);
     }
@@ -712,14 +711,6 @@ const std::vector<std::string>& MidiEditor::otherChordLabels() const {
     return bars_ ? static_cast<const BarStrip*>(bars_)->otherLabels_ : none;
 }
 
-void MidiEditor::refuse(const std::string& message) {
-    if (actions_.onError) actions_.onError(message);
-}
-
-void MidiEditor::notice(const std::string& message) {
-    if (actions_.onNotice) actions_.onNotice(message);
-}
-
 std::uint64_t MidiEditor::beginGesture() {
     follow({});
     gestureGeneration_ = app_.projectGeneration();
@@ -737,14 +728,14 @@ Status MidiEditor::edit(json::Value ops, std::optional<std::uint64_t> expectedVe
                      "start the gesture again against the current item");
     }
     auto args = json::Value::object({{"item", state_.item}, {"ops", std::move(ops)}});
-    auto r = dispatcher_.execute({"midi.edit", std::move(args), kOrigin});
+    auto r = commands_.tryRun("midi.edit", std::move(args));
     if (!r) {
-        if (actions_.onError) actions_.onError("MIDI: " + r.error().message);
+        notices().error(r.error(), "MIDI");
         return std::move(r).error();
     }
     SUPPLE_TRY(reload());
     if (const auto* count = r->find("merged"); count && count->asInt() > 0)
-        notice("Identical notes combined · " + std::to_string(count->asInt()) + " fewer");
+        notices().say("Identical notes combined · " + std::to_string(count->asInt()) + " fewer");
     state_.selected.clear();
     for (const json::Value& i : (*r)["notes"].asArray())
         if (i.asInt() >= 0 && static_cast<std::size_t>(i.asInt()) < state_.notes.size())
@@ -792,8 +783,8 @@ void MidiEditor::refreshKeyButton() {
         state_.degrees = false;
         keyButton_->setOn(false);
         // midi.edit refuses degrees on a clip without a key (midi.no_key).
-        if (state_.clip && actions_.onError)
-            actions_.onError(
+        if (state_.clip)
+            notices().error(
                 "MIDI: degree mode is off: the clip has no key; give it a "
                 "context with a key at its start");
     }

@@ -70,8 +70,8 @@ bool applyTurn(MidiEditor& editor, const std::set<std::size_t>& rows, const midi
         if (!editor.edit(json::Array{op}, version)) return false;
     }
     if (skipped)
-        editor.notice("Different knob or range · skipped " + std::to_string(skipped) +
-                      (skipped == 1 ? " note" : " notes"));
+        editor.notices().say("Different knob or range · skipped " + std::to_string(skipped) +
+                             (skipped == 1 ? " note" : " notes"));
     return true;
 }
 
@@ -205,14 +205,13 @@ void MidiEditor::enterTurn(ui::Point at, double amount) {
         if (typed.starts_with("+-") ||
             !music_ui::parse(typed.starts_with('+') ? typed.substr(1) : typed, value) ||
             std::abs(value) > span) {
-            if (actions_.onError)
-                actions_.onError(knob.name + " · enter an offset from " + number(-span, 6) +
-                                 " to " + number(span, 6));
+            notices().error(knob.name + " · enter an offset from " + number(-span, 6) + " to " +
+                            number(span, 6));
             return false;
         }
         if (state_.item != owner || generation != app_.projectGeneration() ||
             app_.head().version != version) {
-            notice("The notes changed. Select the turn again.");
+            notices().say("The notes changed. Select the turn again.");
             return true;
         }
         return applyTurn(*this, selection, &knob, value == 0 ? Change::Clear : Change::Amount,
@@ -488,7 +487,7 @@ bool TurnLane::onPointer(const ui::PointerEvent& e) {
         }
         bool crowded = false;
         const auto hit = noteAt(e.pos, &crowded);
-        if (crowded) editor_.notice("Zoom in or select the note in the roll first");
+        if (crowded) editor_.notices().say("Zoom in or select the note in the roll first");
         if (!hit || (e.button != 1 && e.button != 3)) return true;
         anchor_ = *hit;
         if (!s_.selected.contains(*hit)) s_.selected = {*hit};
