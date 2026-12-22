@@ -291,7 +291,7 @@ struct NotesFeed {
     std::vector<host::Event> clipEvents;  // this block's, reserved
     bool follows = false;                 // its source track has clips: launches reach it
     bool releaseHeld = false;
-    bool launchFresh = false;  // as Node::launchFresh
+    bool launchFresh = false;  // as NodeLaunch::fresh
 };
 // The clip launcher for a Notes feed (clip_player.cpp): its source track's
 // MIDI clips, compiled after its timeline events (main thread); the feed's

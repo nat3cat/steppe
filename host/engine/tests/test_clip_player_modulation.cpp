@@ -338,7 +338,7 @@ struct StoppedEntry {
 };
 bool holdsEntry(const Engine& engine) {
     for (const detail::Node& n : EngineTestAccess::latestPlan(engine).nodes)
-        if (n.id == id("tr_1")) return n.launchEntryValid;
+        if (n.id == id("tr_1")) return n.launch.entry.on;
     return false;
 }
 StoppedEntry stoppedAtEntry(const model::Session& s, const fs::path& dir,

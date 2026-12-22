@@ -499,16 +499,16 @@ until it is released.
         and reset), and it runs on silence. It is in a third state,
         entered, beside playing and inactive (`processClipChain`
         otherwise deactivates a chain that has no input and is not heard).
-      - The input switch, `launchNext`, stays at `launchLead` before the
+      - The input switch, `NodeLaunch::next`, stays at `launchLead` before the
         switch, as now. So an outgoing MIDI clip still ends its notes at
         the switch, and a relaunched audio clip plays on to it.
       - A chain already active, such as the relaunch of the playing clip,
         is not entered again.
       - The replay has the same two switches, the entry and the input
         switch, at the same frames.
-      - Like `launchNext`, the entry is one slot per node. Launches closer
+      - Like `next`, the entry is one slot per node. Launches closer
         together than the early window overwrite it as they overwrite
-        `launchNext` (an existing rule). The window is 32 frames wider.
+        `next` (an existing rule). The window is 32 frames wider.
     - **What it costs.** `launchEarly` is the larger of
       `launchLead + kAutomationStep` and the warm-up, and placement keeps
       that much room before the switch.
@@ -801,7 +801,7 @@ the same.*
   `Engine::load` copies into each node the previous plan's audio players
   whose clip it lacks (`Node::retiring`, `addRetiring`; main thread, never
   launched or listed), and the carry fades from that copy
-  (`LaunchState::fadeFrom` −3), starting at the first block the node
+  (`LaunchState::Fade::Retiring`), starting at the first block the node
   plays after adoption. A clip with a take chain stops at the swap (its
   chain's instances leave with the plan), and a MIDI clip's notes end.
 - **A launch is a timed message (L-a, B1).** Its target is `{epoch,
@@ -1480,8 +1480,8 @@ the same.*
     lost the converter) it seeks and primes at once: from its switch's
     quantum, catching up, when that is at most 32 quanta back, so it plays
     what a warm-up would, else at its own quantum; its loop cycle is the
-    switch frame's either way (`Node::launchSwitchAt`, set by the first
-    block after the switch, with its song phase, `launchSwitchPhase`,
+    switch frame's either way (`NodeLaunch::switchAt`, set by the first
+    block after the switch, with its song phase, `switchPhase`,
     taken there: the timeline's ring keeps about 11 s at 48 kHz, so a
     restart long after the switch cannot read that frame back, and the
     cycle is that phase's under the loop as it is then). The cycle matters
@@ -1537,7 +1537,7 @@ the same.*
       restored in the adoption block. Earlier warm-ups continue in
       `previous` until their switch. Reader 2 drops its `previous` at a
       switch. For a tape source, `switchCycle` derives the cycle from
-      `Node::launchSwitchPhase`, saved when the switch frame was in the
+      `NodeLaunch::switchPhase`, saved when the switch frame was in the
       timeline ring.
     - *A change of preserve pitch with a launch switching in (adoption,
       S].* Stretch to tape: reader 2 holds a tape reader with no warm-up,
@@ -1644,7 +1644,7 @@ the same.*
     heard at its switch frame, not its chain's latency later.
   - *The early half of a launch.* A launch reaches such a channel
     `launchLead` before its frame as well (`prelaunch`, recorded in
-    `Node::launchNext` until the launch applies). From there the incoming
+    `NodeLaunch::next` until the launch applies). From there the incoming
     clip's chain reads it from its new anchor. A MIDI chain going out
     stops taking notes there and what it holds ends, so its notes end
     where the switch is heard. An audio chain going out reads on through

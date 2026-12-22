@@ -593,7 +593,7 @@ struct Sequence {
     std::string node(const char* track) const {
         for (const detail::Node& n : EngineTestAccess::latestPlan(engine).nodes)
             if (n.id == id(track) && !n.players.empty()) {
-                const auto& L = n.launch;
+                const auto& L = n.launch.now;
                 if ((L.kind == detail::LaunchState::Kind::Clip ||
                      L.kind == detail::LaunchState::Kind::Held) &&
                     L.player >= 0)

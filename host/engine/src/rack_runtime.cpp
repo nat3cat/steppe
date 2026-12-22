@@ -918,6 +918,7 @@ void prepareRack(Plan& p, Node& n, const Session& s) {
         feed.block.reserve(std::max(window, rateWindow) +
                            (feed.device || feed.sourceDevice ? kMaxMidiInputEvents : 0) + 1);
         compileFeedClips(p, feed, s);  // its source track's launches (ADR-0097)
+        if (feed.follows && !n.launchUndos) n.launchUndos = std::make_unique<LaunchUndos>();
     }
     for (auto& curve : r.curves) curve->curve.cursor = 0;
 }

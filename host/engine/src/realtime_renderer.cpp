@@ -62,7 +62,7 @@ std::uint64_t Engine::relocate(std::uint64_t previous, TransportSnapshot& t) {
     const bool undos =
         rx.plan_ &&
         std::any_of(rx.plan_->nodes.begin(), rx.plan_->nodes.end(), [&](const detail::Node& n) {
-            return (!rx.plan_->split || !n.live) && n.launchUndoCount > 0;
+            return (!rx.plan_->split || !n.live) && n.launchUndos && n.launchUndos->count > 0;
         });
     // (a) The heard end of `previous` (leaveEpoch does the rest, real-time;
     // this wait is why it is not).

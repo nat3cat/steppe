@@ -49,7 +49,7 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT;
 // Notes what a launch is about to do to the node (`feed` < 0) or to its
 // rack's Notes feed `feed`, before the executor does it: its switch frame
 // `key`, in `epoch`. The record, to complete with the reader rotation; null
-// for none (offline, which hears everything it renders).
+// where the plan holds none for the node.
 LaunchUndo* noteLaunchUndo(Node& n, int feed, std::int64_t key, std::uint64_t epoch,
                            int slot = -1) SUPPLE_RT;
 // The executor left `epoch`, whose hearing ended at `heardEnd` (the frames
@@ -61,27 +61,22 @@ LaunchUndo* noteLaunchUndo(Node& n, int feed, std::int64_t key, std::uint64_t ep
 // needed.
 bool takeBackLaunches(Node& n, std::uint64_t epoch, std::int64_t heardEnd,
                       bool* inexact = nullptr) SUPPLE_RT;
-// Forgets the node's records (a relocation without a take-back).
-inline void clearLaunchUndos(Node& n) SUPPLE_RT {
-    n.launchUndoCount = 0;
-    n.launchUndoLostKey = INT64_MIN;
-    n.launchUndoLostEpoch = UINT64_MAX;
-}
-// --- Clip chains (ADR-0097, amended 2026-11-20; clip_player.cpp) ---
-// A launch reaching the node Node::launchLead before it applies: its clip
-// chains' input (that much ahead) takes it from here.
-void prelaunch(Node& n, const LaunchAction& a) SUPPLE_RT;
-// A launch reaching a node with a modulated clip chain launchLead +
-// kAutomationStep before it applies (ADR-0096 M5, G1): the incoming clip's
-// chain is entered from here; its input still switches at prelaunch.
-void preenter(Node& n, const LaunchAction& a) SUPPLE_RT;
+// --- Launches reaching a node early (NodeLaunch) ---
+// `key`: the launch's switch frame, for a take-back (a replay has none).
+// Node::launchLead before it applies: its clip chains' input (that much
+// ahead) takes it from here.
+void prelaunch(Node& n, const LaunchAction& a, std::int64_t key = INT64_MIN) SUPPLE_RT;
+// launchEntryLead before it applies, on a node with a modulated clip chain:
+// the incoming clip's chain is entered from here; its input still switches at
+// prelaunch.
+void preenter(Node& n, const LaunchAction& a, std::int64_t key = INT64_MIN) SUPPLE_RT;
 inline std::int64_t launchEntryLead(const Node& n) SUPPLE_RT {
     return n.launchLead + std::int64_t{kAutomationStep};
 }
-// A launch reaching the node Node::launchWarm before it applies, switching
-// at stream frame `at` (Node::launchWarmAt; S3 step D): its converter warms
-// up from here.
-void prewarm(Node& n, const LaunchAction& a, std::int64_t at) SUPPLE_RT;
+// launchWarmLead before it applies, switching at stream frame `at`
+// (NodeLaunch::warmAt): its converter warms up from here.
+void prewarm(Node& n, const LaunchAction& a, std::int64_t at,
+             std::int64_t key = INT64_MIN) SUPPLE_RT;
 // Whether a launch of `player` warms a converter up first: an audio clip
 // on a pitch-keeping plan (S3 step D).
 inline bool launchWarms(const Node& n, LaunchState::Kind kind, int player) SUPPLE_RT {

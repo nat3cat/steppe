@@ -374,10 +374,10 @@ TEST_CASE("a launch spare is taken only against the adopting executor's own loop
                 REQUIRE(to.timelines[path.live ? 1 : 0]->looping() == looped);
                 const int player = detail::playerOf(old, id("cl_2"));
                 REQUIRE(player >= 0);
-                old.launch.kind = detail::LaunchState::Kind::Clip;
-                old.launch.player = player;
-                old.launch.anchorSample = anchor;
-                old.launch.fadeFrom = -2;
+                old.launch.now.kind = detail::LaunchState::Kind::Clip;
+                old.launch.now.player = player;
+                old.launch.now.anchorSample = anchor;
+                old.launch.now.fade = detail::LaunchState::Fade::None;
                 detail::PlayerReader& reading = old.launchReaders[0];
                 REQUIRE(reading.state);
                 REQUIRE(reading.state->preserve);
@@ -613,13 +613,13 @@ TEST_CASE("a reading handed on from a tape reader takes its switch's loop cycle"
         REQUIRE_FALSE(old.live);
         const int player = detail::playerOf(old, id("cl_2"));
         REQUIRE(player >= 0);
-        old.launch.kind = detail::LaunchState::Kind::Clip;
-        old.launch.player = player;
-        old.launch.anchorSample = 96000;
-        old.launch.fadeFrom = -2;
-        old.launchSwitchAt = 30000;
-        old.launchSwitchPhase = recorded ? from.timelines[0]->absolutePhase(30000)
-                                         : std::numeric_limits<double>::quiet_NaN();
+        old.launch.now.kind = detail::LaunchState::Kind::Clip;
+        old.launch.now.player = player;
+        old.launch.now.anchorSample = 96000;
+        old.launch.now.fade = detail::LaunchState::Fade::None;
+        old.launch.switchAt = 30000;
+        old.launch.switchPhase = recorded ? from.timelines[0]->absolutePhase(30000)
+                                          : std::numeric_limits<double>::quiet_NaN();
         detail::PlayerReader& reading = old.launchReaders[0];
         REQUIRE(reading.state);
         REQUIRE_FALSE(reading.state->preserve);  // a tape reader
@@ -645,7 +645,7 @@ TEST_CASE("a launched clip restarting cold just before its first wrap keeps the 
     // the switch's slot already past the wrap, took cycle 1 for the switch,
     // and the reader (keyed, not reseeked when the launch unanchors) read
     // silence for the whole of cycle 1 before the anchor. The phase is now
-    // recorded at the switch (Node::launchSwitchPhase).
+    // recorded at the switch (NodeLaunch::switchPhase).
     // cl_2 switches at running frame 128000 (bar 2 at 0.75); the loop is
     // chosen from the ring so that the first wrap lands 500 frames before
     // the switch plus one ring; cl_2 is muted (unread, so its converter falls
@@ -720,7 +720,7 @@ TEST_CASE("a launched clip restarting cold just before its first wrap keeps the 
 }
 
 TEST_CASE("after a seek a warm-up switching after a trajectory change warms on the new one") {
-    // S3 step D4 and the warm-up's frame: a warm-up's switch (launchWarmAt)
+    // S3 step D4 and the warm-up's frame: a warm-up's switch (NodeLaunch::warmAt)
     // is a stream frame, S a device frame, apart by rateOrigin after a seek
     // (72000 here). Compared unconverted, a warm-up switching 2000 frames
     // after S read as switching first: handed on as the previous plan's
@@ -765,11 +765,11 @@ TEST_CASE("after a seek a warm-up switching after a trajectory change warms on t
     const int player = detail::playerOf(old, id("cl_2"));
     REQUIRE(player >= 0);
     const std::int64_t warmSwitch = S + 2000;  // a device frame, after S
-    old.launchWarmValid = true;
-    old.launchWarmNext.kind = detail::LaunchState::Kind::Clip;
-    old.launchWarmNext.player = player;
-    old.launchWarmNext.anchorSample = 96000;
-    old.launchWarmAt = warmSwitch - origin;  // the slot's target, a stream frame
+    old.launch.warm.on = true;
+    old.launch.warm.action.kind = detail::LaunchState::Kind::Clip;
+    old.launch.warm.action.player = player;
+    old.launch.warm.action.anchorSample = 96000;
+    old.launch.warmAt = warmSwitch - origin;  // the slot's target, a stream frame
     detail::PlayerReader& warming = old.launchReaders[2];
     REQUIRE(warming.state);
     REQUIRE(warming.state->preserve);

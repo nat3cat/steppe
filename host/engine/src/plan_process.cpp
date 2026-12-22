@@ -1368,9 +1368,10 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     // Entered (ADR-0096 M5, G1): the incoming clip's chain from its entry,
     // one grid interval before its input switches, running on silence; a
     // chain already running (a relaunch) goes on as it is.
-    const LaunchAction& entry = node.launchEntry;
-    const bool entered = transport.playing && !in.on && node.launchEntryValid &&
-                         entry.kind == LaunchState::Kind::Clip && entry.player == tc.player;
+    const PendingSwitch& entry = node.launch.entry;
+    const bool entered = transport.playing && !in.on && entry.on &&
+                         entry.action.kind == LaunchState::Kind::Clip &&
+                         entry.action.player == tc.player;
     if (!transport.playing || (!in.on && !entered && !clipChainHeard(node, tc.player, clock0))) {
         skipModulation(tc.chain);
         tc.active = false;
@@ -2009,7 +2010,7 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
     }
     beginTrackMidi(node, transport.playing, hearInput && !endDevice);
     // While a clip holds the track, its timeline notes pass unplayed.
-    const bool arrangementMidi = node.launch.kind == LaunchState::Kind::Arrangement;
+    const bool arrangementMidi = node.launch.now.kind == LaunchState::Kind::Arrangement;
     if (p.rateEnabled && transport.playing) {
         if (arrangementMidi)
             rateEvents(p, node.live, node.events, node.midiStage, pos, n, node.timelineShift,

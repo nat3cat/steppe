@@ -476,8 +476,8 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         // A switch's crossfade runs on whole song samples or the rate
         // timeline's position (launchClock): across a change of path it is
         // over.
-        if (from.rateEnabled != to.rateEnabled && n.launch.fadeStart != kFadeAtNext)
-            n.launch.fadeFrom = -2;
+        if (from.rateEnabled != to.rateEnabled && n.launch.now.fadeStart != kFadeAtNext)
+            n.launch.now.fade = LaunchState::Fade::None;
         // A locate may still be waiting for pooled module ownership.
         // Keep that reset through another plan adoption by this executor.
         if (n.rack && old.rack) {

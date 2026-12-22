@@ -739,11 +739,11 @@ void Engine::takeBackNodes(detail::Plan& p, NodeClass cls, std::uint64_t epoch,
                            std::int64_t end) SUPPLE_RT {
     for (detail::Node& n : p.nodes) {
         if (!inClass(cls, n.live)) continue;
-        if (n.launchUndoCount == 0) continue;
+        if (!n.launchUndos || n.launchUndos->count == 0) continue;
         // Each record judged once, here: by its slot's verdict, or, applied
         // as a relocation in this epoch, by its frame against the end.
-        for (std::size_t i = 0; i < n.launchUndoCount; ++i) {
-            detail::LaunchUndo& u = n.launchUndos[i];
+        for (std::size_t i = 0; i < n.launchUndos->count; ++i) {
+            detail::LaunchUndo& u = n.launchUndos->records[i];
             if (u.epoch != epoch) continue;
             // A slot reused since was spent heard (a launch's lifetime rule:
             // its slot is free again only once its switch is known heard), so
@@ -1281,18 +1281,9 @@ std::uint32_t Engine::launchesAt(detail::Plan& p, NodeClass cls, std::uint64_t e
                     undo->early = true;
                     undo->generation = slot.state.load(std::memory_order_acquire) >> 3;
                 }
-                if (enter) {
-                    detail::preenter(n, a);
-                    n.launchEntryKey = key;
-                }
-                if (chain) {
-                    detail::prelaunch(n, a);
-                    n.launchNextKey = key;
-                }
-                if (warm) {
-                    detail::prewarm(n, a, target);  // the bare target (Node::launchWarmAt)
-                    n.launchWarmKey = key;
-                }
+                if (enter) detail::preenter(n, a, key);
+                if (chain) detail::prelaunch(n, a, key);
+                if (warm) detail::prewarm(n, a, target, key);
             });
             apply([&](std::int64_t at) { return at == stream; }, false);
         }
@@ -2389,7 +2380,7 @@ void Engine::ackClassMoves(const detail::Plan& old, const detail::Plan* skipped,
             if (!n.live) continue;  // the renderer's, rendered throughout
             if (carried) continue;  // the renderer carried it (round 178 F1)
         }
-        if (before->launch.kind == detail::LaunchState::Kind::Arrangement) continue;
+        if (before->launch.now.kind == detail::LaunchState::Kind::Arrangement) continue;
         LaunchAck ack;
         ack.track = n.id.n;
         ack.epoch = epoch;
@@ -2417,7 +2408,7 @@ void Engine::ackSkipped(detail::Plan& skipped) SUPPLE_RT {
         const bool judged = callback().classBase_ && before && before->skipLive;
         n.skipLive = n.live || judged;
         if (!o || o->live || !n.live || judged || !before) continue;
-        if (before->launch.kind == detail::LaunchState::Kind::Arrangement) continue;
+        if (before->launch.now.kind == detail::LaunchState::Kind::Arrangement) continue;
         LaunchAck ack;
         ack.track = n.id.n;
         ack.epoch = skipped.handEpoch;

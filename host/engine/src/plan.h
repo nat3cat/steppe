@@ -295,77 +295,38 @@ struct Node {
     // whose clip this one lacks (a removal, or a freeze), without their take
     // chain (addRetiring; never launched, listed or fed).
     std::vector<ClipPlayer> retiring;
-    LaunchState launch;
-    // Clip chains (ADR-0097, amended 2026-11-20): the most latency among its
-    // clips' chains. A launch reaches the node that much early as well
-    // (`launchNext`, until it applies), so their input takes the new clip.
+    NodeLaunch launch;
+    // Its launches applied ahead of the listener, until a new epoch takes back
+    // those not heard; null where no launch reaches the node.
+    std::unique_ptr<LaunchUndos> launchUndos;
+    // The most latency among its clips' chains: how early a launch reaches
+    // them (NodeLaunch::next).
     std::int64_t launchLead = 0;
-    LaunchAction launchNext;
-    bool launchNextValid = false;
-    // A modulated clip chain (ADR-0096 M5, round 188 G1): a route edge into a
-    // stage of one of its clip chains, enabled or not, decided at compile. A
-    // launch then reaches the node kAutomationStep frames before its lead as
-    // well (`launchEntry`, preenter): the incoming clip's chain is entered
-    // there and runs on silence until its input switches (launchNext), so
-    // its first grid point falls before the onset at any block size.
+    // A route edge into a stage of one of its clip chains, enabled or not
+    // (ADR-0096), decided at compile: the incoming clip's chain is entered
+    // (NodeLaunch::entry) and runs on silence until its input switches, so its
+    // first grid point falls before the onset at any block size.
     bool modClipChain = false;
-    LaunchAction launchEntry;
-    bool launchEntryValid = false;
-    // A launch applied at this block's start (applyLaunch): on a playrate
-    // plan its first frame takes the clip's notes from the anchor on, which
-    // may lie behind the previous frame's song position (S3).
-    bool launchFresh = false;
     // carryLaunch returned it to the arrangement at this adoption (its clip
     // lost): the adopting executor acks it once and clears it.
     bool launchReturned = false;
     // Callback-only, written when the callback skips this plan (an old-epoch
     // rate handoff): the node is live here or in a handoff skipped before
     // it since the callback's last adoption, so its class move was acked at
-    // that skip (Engine::ackSkipped, round 180 F1).
+    // that skip (Engine::ackSkipped).
     bool skipLive = false;
     std::int64_t launchFadeFrames = 0;
     const float* arrangementGain = nullptr;
     std::vector<float> arrangementGains;
     Stereo launchBuf;
-    // On the playrate path (S3): the playing player's reader, the one for
-    // what fades out (a player, or a retiring one), and on a pitch-keeping
-    // plan the one warming up for the next launch (S3 step D). A switch
-    // rotates them, so a converter's history stays with its reading.
+    // On the playrate path: the playing player's reader, the one for what
+    // fades out (a player, or a retiring one), and on a pitch-keeping plan the
+    // one warming up for the next launch, `launchWarm` frames before its
+    // switch. A switch rotates them, so a converter's history stays with its
+    // reading.
     std::array<PlayerReader, 3> launchReaders;
     std::unique_ptr<LaunchSpare> launchSpare;
-    // A pitch-keeping plan's warm-up (S3 step D): a launch of an audio clip
-    // reaches the node `launchWarm` frames before it applies (prewarm), and
-    // its converter warms up meanwhile. `launchWarmAt`: the stream frame of
-    // its switch (the slot's target, the replay's running frame), without
-    // the node's shift, so a plan that moves the shift during the warm-up
-    // keeps it (review round 157 F1).
-    std::int64_t launchWarm = 0, launchWarmAt = 0;
-    // The device frame of the last switch, set by the first block after it
-    // (applyLaunch marks it pending): a cold reading starts from its quantum
-    // and takes its loop cycle, as a warm-up does (S3 step D).
-    std::int64_t launchSwitchAt = INT64_MIN;
-    // Its song phase on a playrate plan (absolute), taken in that block
-    // while the timeline still holds the frame: its ring keeps seconds, not
-    // a clip's whole play. NaN: none (a plan without a playrate). Its loop
-    // cycle, as the loop is now (switchCycle), is what a cold reading keeps,
-    // and one handed on from a tape reader (S3 step D4, round 152 F2).
-    double launchSwitchPhase = std::numeric_limits<double>::quiet_NaN();
-    bool launchSwitchPending = false;
-    LaunchAction launchWarmNext;
-    bool launchWarmValid = false;
-    // What the launches applied here did, oldest first, until a new epoch
-    // takes back those its listener did not hear (LaunchUndo); a full ring
-    // drops its oldest, whose key is kept in `launchUndoLostKey` (a take-back
-    // past it is not exact: warned, Engine::launchUndoLost_).
-    // The switch frames (LaunchUndo::key) of the launches launchNext and
-    // launchWarmNext hold, so a take-back drops an early half whose switch
-    // was heard.
-    std::int64_t launchNextKey = INT64_MIN, launchWarmKey = INT64_MIN;
-    std::int64_t launchEntryKey = INT64_MIN;  // the entry's (preenter, M5 G1)
-    std::array<LaunchUndo, kLaunchUndos> launchUndos;
-    std::size_t launchUndoCount = 0;
-    std::int64_t launchUndoLostKey = INT64_MIN;
-    std::uint64_t launchUndoLostEpoch = UINT64_MAX;
+    std::int64_t launchWarm = 0;
     // MIDI sizing (prepareRackMidi): the most clip notes sounding at once and
     // the most clip events in a block-long window, over the players.
     std::size_t clipVoices = 0, clipWindow = 0;

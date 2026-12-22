@@ -655,7 +655,7 @@ TEST_CASE(
         // Live nodes are the callback's, which runs on this thread (Manual).
         const detail::Node* n = detail::findNode(EngineTestAccess::latestPlan(e), id("tr_1"));
         REQUIRE(n);
-        CHECK(n->launch.kind == detail::LaunchState::Kind::Clip);
+        CHECK(n->launch.now.kind == detail::LaunchState::Kind::Clip);
         CHECK(EngineTestAccess::launchReturns(e).empty());
         CHECK(playsOf(p, "tr_1") == "clip");
     }
@@ -757,8 +757,8 @@ TEST_CASE("a rate handoff the callback skips leaves each class move acked once")
         REQUIRE(n->live == k.liveInC);
         // A live node is the callback's (this thread).
         if (n->live)
-            CHECK(n->launch.kind == (k.returned ? detail::LaunchState::Kind::Arrangement
-                                                : detail::LaunchState::Kind::Clip));
+            CHECK(n->launch.now.kind == (k.returned ? detail::LaunchState::Kind::Arrangement
+                                                    : detail::LaunchState::Kind::Clip));
         const auto returns = EngineTestAccess::launchReturns(e);
         if (k.returned) {
             CHECK(returns.size() == 1);

@@ -400,9 +400,9 @@ TEST_CASE("a take-FX clip's warm-up across a change of the trajectory" *
               old.launchWarm + 128);
         CHECK(detail::launchEarly(old, detail::LaunchState::Kind::Clip, plain) == old.launchWarm);
         // cl_2 plays, from bar 1, on reader 0, seeked and primed.
-        old.launch.kind = detail::LaunchState::Kind::Clip;
-        old.launch.player = plain;
-        old.launch.anchorSample = 0;
+        old.launch.now.kind = detail::LaunchState::Kind::Clip;
+        old.launch.now.player = plain;
+        old.launch.now.anchorSample = 0;
         detail::PlayerReader& playing = old.launchReaders[0];
         playing.player = &old.players[static_cast<std::size_t>(plain)];
         playing.anchor = 0;
@@ -410,11 +410,11 @@ TEST_CASE("a take-FX clip's warm-up across a change of the trajectory" *
         playing.primes = kStretchPrimes;
         // cl_3's launch warming up on its chain's clipWarm.
         const std::int64_t warmSwitch = first ? S - 2000 : S + 2000;
-        old.launchWarmValid = true;
-        old.launchWarmNext.kind = detail::LaunchState::Kind::Clip;
-        old.launchWarmNext.player = chained;
-        old.launchWarmNext.anchorSample = 96000;
-        old.launchWarmAt = warmSwitch;  // the slot's target (no seek: the device frame)
+        old.launch.warm.on = true;
+        old.launch.warm.action.kind = detail::LaunchState::Kind::Clip;
+        old.launch.warm.action.player = chained;
+        old.launch.warm.action.anchorSample = 96000;
+        old.launch.warmAt = warmSwitch;  // the slot's target (no seek: the device frame)
         detail::TakeChain& oldChain = old.takeChains[static_cast<std::size_t>(pc.chain)];
         detail::PlayerReader& warming = oldChain.clipWarm;
         REQUIRE(warming.state);

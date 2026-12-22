@@ -1042,9 +1042,9 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
                     else {
                         detail::applyLaunch(node, sw.action);
                         if (state) {
-                            if (sw.action.anchorSample > 0) node.launch.unanchored = true;
-                            node.launch.fadeFrom = -2;
-                            node.launchFresh = false;
+                            if (sw.action.anchorSample > 0) node.launch.now.unanchored = true;
+                            node.launch.now.fade = detail::LaunchState::Fade::None;
+                            node.launch.fresh = false;
                         }
                     }
                 }

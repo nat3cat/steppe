@@ -4,6 +4,7 @@
 // a track's launcher is doing (ADR-0097).
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -52,8 +53,7 @@ struct ClipPlayer;
 // quantum and one reading (player, anchor, unanchored, the output's loop
 // pass); another reading of the same quantum computes it again (the tape
 // reader keeps no state between quanta).
-struct PlayerReader {
-    std::unique_ptr<RateClipState> state;
+struct PlayerReading {
     std::int64_t until = INT64_MAX;  // the reading's (PlayerSource::until)
     std::int64_t hold = INT64_MAX;   // and its PlayerSource::hold
     // A quantum crossing a period of a ClipPlayer::periodItems clip: the
@@ -68,7 +68,10 @@ struct PlayerReader {
     // switch's (`launchCycle`); `primes` of the converter's warm-up are done.
     std::int64_t startQuantum = INT64_MIN, launchCycle = 0;
     std::uint32_t primes = 0;
-    std::uint32_t credit = 0;  // frames played since its warm-up's last prime (R1)
+    std::uint32_t credit = 0;  // frames played since its warm-up's last prime
+};
+struct PlayerReader : PlayerReading {
+    std::unique_ptr<RateClipState> state;
     // Across a trajectory change (S3 step D4): the reading as the previous
     // plan read it, on the old trajectory (Plan::previousTimelines), heard
     // until rateSwitchDevice and crossfaded into this one over smoothFrames;
@@ -183,17 +186,19 @@ struct LaunchState {
     std::int64_t anchorSample = 0;  // song samples (plan origin 0)
     double anchorBeat = 0;          // the same position in beats
     // A wrap or a relocation since the launch: the song may now be before
-    // the anchor, and a loop clip plays there by its phase (L-c).
+    // the anchor, and a loop clip plays there by its phase.
     bool unanchored = false;
-    // The switch's crossfade: what was left (-1 the arrangement, a player,
-    // -2 nothing, -3 the retiring player `fadeRetiring`) and the song sample
-    // where the switch began (kFadeAtNext: the next block the node plays),
-    // on launchClock.
-    int fadeFrom = -2;
-    std::int64_t fadeStart = 0, fadeAnchorSample = 0;  // the left player's anchor
+    // The switch's crossfade: what goes out, and the song sample where the
+    // switch began (kFadeAtNext: the next block the node plays), on
+    // launchClock.
+    enum class Fade : std::uint8_t { None, Arrangement, Player, Retiring };
+    Fade fade = Fade::None;
+    int fadePlayer = -1;  // Player: its Node::players entry; Retiring: Node::retiring's
+    std::int64_t fadeStart = 0, fadeAnchorSample = 0;  // the outgoing player's anchor
     double fadeAnchorBeat = 0;
-    int fadeRetiring = -1;        // fadeFrom -3: its Node::retiring entry
-    bool fadeUnanchored = false;  // and whether it played unanchored
+    bool fadeUnanchored = false;  // Retiring: whether it played unanchored
+    bool plays(int p) const SUPPLE_RT { return kind == Kind::Clip && player == p; }
+    bool fadesOut(int p) const SUPPLE_RT { return fade == Fade::Player && fadePlayer == p; }
 };
 // LaunchState::fadeStart: the crossfade begins at the next block played.
 inline constexpr std::int64_t kFadeAtNext = INT64_MIN;
@@ -205,48 +210,92 @@ struct LaunchAction {
     std::int64_t anchorSample = 0;
     double anchorBeat = 0;
 };
+// A launch that has reached a node ahead of its switch. `key`: its switch
+// frame (LaunchUndo::key), so a take-back drops one whose switch was heard.
+struct PendingSwitch {
+    LaunchAction action;
+    std::int64_t key = INT64_MIN;
+    bool on = false;
+    // The switch `a` has been taken: it is no longer pending.
+    void taken(const LaunchAction& a) SUPPLE_RT {
+        if (action.kind == a.kind && action.player == a.player &&
+            action.anchorSample == a.anchorSample)
+            on = false;
+    }
+};
+// What launches change on a node, and a take-back restores: what it plays,
+// and the launches that have reached it early. One reaches it Node::launchLead
+// before its switch as `next`, so its clip chains' input takes the new clip;
+// with a modulated clip chain (Node::modClipChain) kAutomationStep before that
+// as `entry`; and an audio clip on a pitch-keeping plan Node::launchWarm
+// before its switch as `warm`, while its converter warms up.
+struct NodeLaunch {
+    LaunchState now;
+    PendingSwitch next, entry, warm;
+    // The stream frame of `warm`'s switch (the slot's target, or a replay's
+    // running frame), without the node's shift, so a plan that moves the shift
+    // during the warm-up keeps it.
+    std::int64_t warmAt = 0;
+    // A launch applied at this block's start (applyLaunch): on a playrate
+    // plan its first frame takes the clip's notes from the anchor on, which
+    // may lie behind the previous frame's song position.
+    bool fresh = false;
+    // The device frame of the last switch, set by the first block after it
+    // (until then `switchPending`): a cold reading starts from its quantum and
+    // takes its loop cycle, as a warm-up does. And its absolute song phase on a
+    // playrate plan, taken in that block while the timeline still holds the
+    // frame, for the loop cycle of the switch (switchCycle); NaN without a
+    // playrate.
+    bool switchPending = false;
+    std::int64_t switchAt = INT64_MIN;
+    double switchPhase = std::numeric_limits<double>::quiet_NaN();
+};
 // A crossfade's length at a switch: 5 ms of timeline samples.
 inline constexpr double kLaunchFadeSeconds = 0.005;
 // What one launch did to a node, or to one of its rack's Notes feeds, kept
-// until the listener has heard its switch (ADR-0097, dated 2026-11-26): the
-// state before, so that a stop or locate before the switch is heard takes
-// it back (takeBackLaunches). `key`: the launch's switch frame (its slot's
-// target plus its channel's shift), `epoch` the epoch it was applied in.
+// until the listener has heard its switch (ADR-0097): the state before, so that
+// a stop or locate before the switch is heard takes it back (takeBackLaunches).
 struct LaunchUndo {
-    std::uint64_t epoch = 0;
-    std::int64_t key = 0;
-    int feed = -1;  // a Notes feed of the node's rack (by index; `feedId`), else the node
+    std::uint64_t epoch = 0;  // the epoch it was applied in
+    std::int64_t key = 0;     // its switch frame: its slot's target plus its channel's shift
+    int feed = -1;            // a Notes feed of the node's rack (by index; `feedId`), else the node
     Id feedId;
-    LaunchState launch;  // the node's, or the feed's
-    LaunchAction next, warmNext;
-    bool nextValid = false, warmValid = false;
-    std::int64_t warmAt = 0;
-    std::int64_t nextKey = INT64_MIN, warmKey = INT64_MIN;  // their switch frames
-    // A modulated clip chain's entry (preenter, M5 G1), and its switch frame.
-    LaunchAction entry;
-    bool entryValid = false;
-    std::int64_t entryKey = INT64_MIN;
-    bool releaseHeld = false, launchFresh = false, switchPending = false;
-    std::int64_t switchAt = INT64_MIN;
-    double switchPhase = std::numeric_limits<double>::quiet_NaN();
+    NodeLaunch before;  // the node's; of a feed's, only `now` and `fresh`
+    bool releaseHeld = false;
     // applyLaunch rotated the node's readers (and swapped in reader 2's
     // warm-up), to be rotated back.
     bool rotated = false, warmSwapped = false;
-    // An early half's (prelaunch, prewarm): undone, it restores only what
-    // that half set (next, warm), not what a switch made after it set
-    // (review round 201 F1).
+    // It only reached the node early (prelaunch, preenter, prewarm): undone, it
+    // restores the pending switches, not what a switch made after it set.
     bool early = false;
     // The launch slot it applies (an index into the engine's slots), and
     // whether it applied there as a relocation in a later epoch than the
     // slot's own. An executor judges each record once, at its leave of the
     // epoch (the slot's verdict, or a relocation's frame against the end),
-    // and marks those to undo (round 203 F1).
+    // and marks those to undo.
     int slot = -1;
     std::uint64_t generation = 0;
     bool relocated = false;
     bool undo = false;
 };
-inline constexpr std::size_t kLaunchUndos = 16;
+// A node's records, oldest first. A full list drops its oldest, whose key is
+// kept in `lostKey`: a take-back past it is not exact (warned).
+struct LaunchUndos {
+    static constexpr std::size_t kMost = 16;
+    std::array<LaunchUndo, kMost> records;
+    std::size_t count = 0;
+    std::int64_t lostKey = INT64_MIN;
+    std::uint64_t lostEpoch = UINT64_MAX;
+    void clear() SUPPLE_RT {
+        count = 0;
+        lostKey = INT64_MIN;
+        lostEpoch = UINT64_MAX;
+    }
+    void lose(const LaunchUndo& u) SUPPLE_RT {
+        lostKey = std::max(lostKey, u.key);
+        lostEpoch = u.epoch;
+    }
+};
 
 // A take with its own FX chain or envelopes (gap log #22): the item plays
 // through it before it reaches the track's input. Its input runs `latency`

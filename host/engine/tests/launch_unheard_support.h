@@ -272,7 +272,7 @@ struct Manual {
     std::string node() const {
         for (const detail::Node& n : EngineTestAccess::latestPlan(engine).nodes)
             if (n.id == id("tr_1") && !n.players.empty()) {
-                const auto& L = n.launch;
+                const auto& L = n.launch.now;
                 if (L.kind == detail::LaunchState::Kind::Clip && L.player >= 0)
                     return "clip " + n.players[std::size_t(L.player)].clip.str();
                 return L.kind == detail::LaunchState::Kind::Arrangement ? "arrangement" : "other";
