@@ -3,6 +3,7 @@
 // EngineApp's project files: save, open, templates, crash safe-load and branches.
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <set>
 #include <string_view>
 #include "app/autosaves.h"
@@ -10,6 +11,7 @@
 #include "app/param_links.h"
 #include "app/plugin_suspects.h"
 #include "app/project_file.h"
+#include "app/project_scripts.h"
 #include "app/scratch_session.h"
 #include "media_files.h"
 #include "module_library.h"
@@ -17,6 +19,7 @@
 #include "rack_pool.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
+#include "supple/commands/script_library.h"
 #include "supple/engine/app.h"
 #include "supple/model/project_file.h"
 #include "supple/model/schemas.h"
@@ -92,6 +95,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     observedFx_ = {};
     pool_ = plugins_.makePool();
     pool_->racks().setCatalog(modules_);
+    nameProjectScripts(path, store.head()->project->mediaDir, warnings);
     pendingDirtyStates_.clear();
     clearScripts_ = scripts_->active();
     if (!clearScripts_) scripts_->clear();
@@ -133,6 +137,22 @@ fs::path EngineApp::projectModuleDir(const fs::path& project) const {
     std::error_code ec;
     if (fs::equivalent(dir, moduleDir(), ec)) return {};  // the library itself
     return dir;
+}
+
+void EngineApp::nameProjectScripts(const fs::path& project, const std::string& mediaDir,
+                                   std::vector<schema::Warning>* warnings) {
+    auto scripts = projectScripts(project, mediaDir, scriptDir());
+    std::vector<fs::path> folders{scriptDir()};
+    folders.insert(folders.end(), scripts.folders.begin(), scripts.folders.end());
+    if (auto named = plugins_.setScriptFolders(std::move(folders)); !named)
+        scripts.warnings.push_back({named.error().code,
+                                    "the plug-in list could not be read again for the project's "
+                                    "DSP scripts: " +
+                                        named.error().message,
+                                    named.error().path});
+    if (warnings)
+        warnings->insert(warnings->end(), std::make_move_iterator(scripts.warnings.begin()),
+                         std::make_move_iterator(scripts.warnings.end()));
 }
 
 fs::path EngineApp::resolve(const fs::path& path) const {
@@ -186,6 +206,34 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     }
     saveUsedModules(path, warnings);
 
+    if (path != file_->path) {
+        // The scripts beside its earlier file stay there. The open project goes on playing them,
+        // but the one saved now is without them.
+        const auto earlier = plugins_.scriptFolders();
+        nameProjectScripts(path, head().project->mediaDir, warnings);
+        std::set<std::string> used;
+        for (const auto& fx : head().fx) used.insert(fx.value->plugin.id);
+        const auto had = dsp_commands::idsIn(earlier, used);
+        const auto has = dsp_commands::idsIn(plugins_.scriptFolders(), used);
+        std::string left;
+        for (const auto& id : had)
+            if (!has.contains(id)) left += (left.empty() ? "" : ", ") + id;
+        if (!left.empty()) {
+            auto folders = plugins_.scriptFolders();
+            for (const auto& folder : earlier)
+                if (std::find(folders.begin(), folders.end(), folder) == folders.end())
+                    folders.push_back(folder);
+            (void)plugins_.setScriptFolders(std::move(folders));
+            if (warnings)
+                warnings->push_back(
+                    {"project.scripts",
+                     "these DSP scripts are only beside the project's earlier file. They play "
+                     "until this project is closed, and not when the one saved now is opened: "
+                     "collect the project (project.collect), or copy their folder beside it: " +
+                         left,
+                     file_->path.parent_path().string()});
+        }
+    }
     file_->path = path;
     file_->through = through;
     // The file as it is now is what an autosave offered from now on is offered against. A later
@@ -289,11 +337,11 @@ Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warn
                              why.path.empty() ? "/branches" : why.path});
     }
     const auto current = opened->store.head();
-    const model::Session* s = current.get();
-    if (warnings) warnParamLinks(*s, plugins_, fx_, *warnings);
     const bool dropped = opened->branchesDropped.has_value();
     const auto through = opened->autosavedThrough;
     SUPPLE_TRY(replaceProject(std::move(opened->store), path, {}, warnings));
+    // The plug-ins it names can be scripts beside it, found from here on.
+    if (warnings) warnParamLinks(*current, plugins_, fx_, *warnings);
     file_->through = through;
     if (file_->opened) file_->opened->through = through;
     if (dropped) file_->branchesUnread = path;

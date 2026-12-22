@@ -14,6 +14,7 @@ supple_add_library(host-commands
     src/scan.cpp
     src/script_commands.cpp
     src/script_edits.cpp
+    src/script_library.cpp
     src/script_store.cpp
     src/source_export.cpp
     src/test_signals.cpp

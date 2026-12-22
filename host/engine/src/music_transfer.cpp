@@ -106,6 +106,7 @@ Result<Snapshot> snapshot(EngineApp& host, Direction direction) {
             group.plugin = fx.plugin.id;
             group.name = fx.plugin.name;
             group.script = "music_" + digest;
+            group.home = scriptHome(host.plugins().scriptFolders(), group.script, hash);
             group.sample = hash;
             group.unsupported = unsupported;
             // Sending doesn't load a player. On receipt, check the local
@@ -209,8 +210,8 @@ Status sameFile(const fs::path& path, std::size_t size, const std::string& hash)
     if (!actual || *actual != hash) return conflict(path);
     return {};
 }
-fs::path materialPath(const Snapshot& song, const Group& group) {
-    return song.library / group.script / ("material-" + group.sample + ".wav");
+fs::path materialPath(const fs::path& library, const Group& group) {
+    return library / group.script / ("material-" + group.sample + ".wav");
 }
 
 Status checkLibraryFolder(const fs::path& library, const std::string& script) {
@@ -227,7 +228,6 @@ Status checkLibraryFolder(const fs::path& library, const std::string& script) {
 // files it relied on so a later publication cannot install an instrument
 // that has since been removed or edited in another window.
 Result<Files> watched(const Snapshot& song, const Group& group, const fs::path& file) {
-    SUPPLE_TRY(checkLibraryFolder(song.library, group.script));
     Files files;
     auto watch = [&](const fs::path& path) -> Status {
         auto exists = present(path);
@@ -239,19 +239,21 @@ Result<Files> watched(const Snapshot& song, const Group& group, const fs::path& 
         return {};
     };
     SUPPLE_TRY(watch(file));
-    const auto dir = song.library / group.script;
-    SUPPLE_TRY(watch(dir / (group.script + ".cpp")));
-    SUPPLE_TRY(watch(dir / "voice.lua"));
-    if (!group.sample.empty()) SUPPLE_TRY(watch(materialPath(song, group)));
+    for (const auto& folder : std::set<fs::path>{song.library, group.home}) {
+        SUPPLE_TRY(checkLibraryFolder(folder, group.script));
+        const auto dir = folder / group.script;
+        SUPPLE_TRY(watch(dir / (group.script + ".cpp")));
+        SUPPLE_TRY(watch(dir / "voice.lua"));
+        if (!group.sample.empty()) SUPPLE_TRY(watch(materialPath(folder, group)));
+    }
     return files;
 }
 
 Status collect(Transfer& work, const Group& group, Row& row, const fs::path& file, bool exists,
                const Cancel& cancel) {
-    Installed installed{
-        group.uses.front().id, work.song.library, group.script, group.plugin, {}, {}, {}};
+    Installed installed{group.uses.front().id, group.home, group.script, group.plugin, {}, {}, {}};
     if (!group.sample.empty()) {
-        const auto local = materialPath(work.song, group);
+        const auto local = materialPath(group.home, group);
         installed.patch =
             Value::object({{"properties", Value::object({{"material", local.string()}})}});
     }
@@ -310,12 +312,12 @@ Status checkInstallation(const fs::path& library, const Group& group, const Live
 Status bring(Transfer& work, const Group& group, Row& row, const fs::path& file, bool exists,
              const Cancel& cancel) {
     const auto& library = work.song.library;
-    auto local = materialPath(work.song, group);
     if (!exists) {
         // This studio may already have everything the song needs. Verify
         // its own saved definition, including the local WAV, independently
         // of the sending studio's spelling of the path.
-        Installed here{group.uses.front().id, library, group.script, group.plugin, {}, {}, {}};
+        const auto local = materialPath(group.home, group);
+        Installed here{group.uses.front().id, group.home, group.script, group.plugin, {}, {}, {}};
         if (!group.sample.empty())
             here.patch =
                 Value::object({{"properties", Value::object({{"material", local.string()}})}});

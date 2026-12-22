@@ -4,6 +4,7 @@
 #include <utility>
 #include "supple/base/ascii.h"
 #include "supple/base/closest.h"
+#include "supple/commands/script_library.h"
 #include "supple/host/bridge.h"
 
 namespace supple::engine {
@@ -24,15 +25,30 @@ Result<std::span<const host::PluginInfo>> PluginLibrary::catalogue(host::Rescan 
             scanReport_ = std::move(report);
             return std::move(list).error();
         }
-        install(std::move(*list), std::move(report));
+        accept(std::move(*list), std::move(report));
     }
     return known();
 }
 
-void PluginLibrary::install(std::vector<host::PluginInfo> list, host::ScanReport report) {
+void PluginLibrary::accept(std::vector<host::PluginInfo> list, host::ScanReport report) {
     host::orderCatalogue(list);  // the first location on the path wins an id
     catalogue_ = std::move(list);
     scanReport_ = std::move(report);
+}
+
+void PluginLibrary::install(std::vector<host::PluginInfo> list, host::ScanReport report) {
+    accept(std::move(list), std::move(report));
+    // It listed the scripts of the folders named when it started. The rest is cached now.
+    if (std::exchange(scriptsChanged_, false)) (void)catalogue(host::Rescan::Changed);
+}
+
+Status PluginLibrary::setScriptFolders(std::vector<std::filesystem::path> folders) {
+    scriptFolders_ = std::move(folders);
+    if (!dsp_commands::nameScriptFolders(scriptFolders_)) return okStatus();
+    scriptsChanged_ = !scanJob_.empty();
+    if (!catalogue_) return okStatus();  // the first scan reads them
+    if (auto read = catalogue(host::Rescan::Changed); !read) return std::move(read).error();
+    return okStatus();
 }
 
 Result<host::PluginInfo> PluginLibrary::lookup(std::string_view idOrName) {

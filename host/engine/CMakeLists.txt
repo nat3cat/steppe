@@ -21,6 +21,7 @@ supple_add_library(engine
     src/app/plugin_library.cpp
     src/app/plugin_suspects.cpp
     src/app/project_file.cpp
+    src/app/project_scripts.cpp
     src/app/record_targets.cpp
     src/app/recording_check.cpp
     src/app/recording_hashes.cpp
@@ -429,6 +430,7 @@ set(_engine_test_sources
   tests/test_plugin_outputs.cpp
   tests/test_preset_store.cpp
   tests/test_project_collect.cpp
+  tests/test_project_scripts.cpp
   tests/test_project_media_collect.cpp
   tests/test_rack_capture_signal.cpp
   tests/test_rack_clip.cpp

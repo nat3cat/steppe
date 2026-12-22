@@ -32,6 +32,7 @@ struct Request {
     model::Session snapshot;
     RenderTarget target;
     fs::path projectDir, mediaDir, previews, scriptDir;
+    std::vector<fs::path> scriptFolders;  // where installed voices are read
     // Where a write puts the audio of its take. Unset for anything that
     // leaves no take behind.
     std::optional<NewMedia> files;

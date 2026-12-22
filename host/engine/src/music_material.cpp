@@ -28,9 +28,17 @@ Error missing() {
 }
 
 fs::path installedFile(const std::string& script, const std::string& digest) {
-    auto root = dsp_commands::primaryScriptLibrary();
-    if (root.empty()) return {};
-    return root / script / ("material-" + digest + ".wav");
+    // Beside any script the player can find: the library's or the project's. The digest says which
+    // recording it is, wherever it lies.
+    const auto folders = dsp_commands::scriptFolders();
+    if (folders.empty()) return {};
+    const auto in = [&](const fs::path& folder) {
+        return folder / script / ("material-" + digest + ".wav");
+    };
+    std::error_code ec;
+    for (const auto& folder : folders)
+        if (fs::is_regular_file(in(folder), ec)) return in(folder);
+    return in(folders.front());
 }
 
 Status verify(const fs::path& file, const std::string& digest) {

@@ -16,7 +16,6 @@
 #include "rack_modules.h"
 #include "rack_pool.h"
 #include "supple/base/files.h"
-#include "supple/commands/script_library.h"
 #include "supple/model/freeze.h"
 
 namespace supple::engine {
@@ -79,7 +78,6 @@ Result<std::unique_ptr<EngineApp>> EngineApp::create(AppOptions options, model::
     app->midiInputsPreferences_ = std::move(ports.inputs);
     app->midiOutputsPreferences_ = std::move(ports.outputs);
     app->midiPreferencesWarnings_ = std::move(ports.warnings);
-    dsp_commands::nameScriptLibrary(app->scriptDir());
     if (!app->serviceWaitable().valid())
         return Error("engine.service_wake", "cannot create the main-thread service descriptor", {},
                      "close unused files/descriptors and retry creating the engine app");

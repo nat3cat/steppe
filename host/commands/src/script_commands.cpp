@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -186,7 +187,9 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
             "deletes it). The edits apply in order, each to the script as the ones before left "
             "it, and all or none: when one fails, nothing is saved and the error says where old "
             "and the script part. Then as dsp.write: it saves the script, compiles it and "
-            "returns the diagnostics; instances playing it follow within half a second.";
+            "returns the diagnostics; instances playing it follow within half a second. A script "
+            "only "
+            "the open project has is saved to the library, whose version plays from then on.";
         c.tags = {"dsp"};
         auto replacement =
             schema::object<Replacement>("dsp_edit")
@@ -274,13 +277,16 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
             const auto owner = app(ctx);
             auto text = readScript(owner, a.name, "/name");
             if (!text) return std::move(text).error();
-            return GetResult{a.name, scriptPath(owner, a.name).string(), std::move(*text)};
+            return GetResult{a.name, readPath(owner, a.name).string(), std::move(*text)};
         };
         registry.add(std::move(c));
     }
     {
         Command<ListArgs, ListResult> c("dsp.list", Kind::Query, exposure);
         c.summary = "List the DSP scripts in the library, compiled, with their plugin ids.";
+        c.description =
+            "Scripts only the open project has, in a scripts folder beside it or in its media "
+            "folder, follow the library's; path tells them apart.";
         c.tags = {"dsp"};
         c.args = schema::object<ListArgs>("dsp_list_args").build();
         auto entry = schema::object<ListEntry>("dsp_list_entry")
@@ -300,8 +306,7 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
         c.run = [app](const ListArgs&, Context& ctx) -> Result<ListResult> {
             const auto owner = app(ctx);
             ListResult out{owner.scriptDir.string(), {}};
-            for (const auto& name : scriptNames(owner.scriptDir)) {
-                const auto file = scriptPath(owner, name);
+            for (const auto& [name, file] : readableScripts(owner)) {
                 ListEntry e{name, file.string(), false, 0, {}, {}};
                 if (auto text = readTextFile(file, kMaxScriptBytes)) {
                     const Compiled compiled = compile(*text);

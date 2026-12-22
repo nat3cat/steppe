@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
@@ -37,6 +38,14 @@ class PluginLibrary {
     void install(std::vector<host::PluginInfo> list, host::ScanReport report);
     const host::ScanReport& scanReport() const { return scanReport_; }
     std::string& scanJob() { return scanJob_; }  // the background scan that runs, or ""
+
+    // --- DSP scripts -------------------------------------------------------------------
+    // The folders the script player lists plug-ins from, in the order it looks: the user's
+    // library, then the open project's (projectScriptFolders).
+    const std::vector<std::filesystem::path>& scriptFolders() const { return scriptFolders_; }
+    // Names them to the player, in this process and those started later, and scans again when
+    // that changes what a catalogue already read would say.
+    Status setScriptFolders(std::vector<std::filesystem::path> folders);
 
     // By id (exact, then whatever the case) or display name: "plugin.unknown", with the closest id.
     static Result<host::PluginInfo> find(std::span<const host::PluginInfo> catalogue,
@@ -79,11 +88,15 @@ class PluginLibrary {
     std::unique_ptr<InstancePool> makePool();
 
   private:
+    void accept(std::vector<host::PluginInfo> list, host::ScanReport report);
+
     const AppEnv& env_;
     MainThreadWake& wake_;
     std::optional<std::vector<host::PluginInfo>> catalogue_;
     host::ScanReport scanReport_;
     std::string scanJob_;
+    std::vector<std::filesystem::path> scriptFolders_;
+    bool scriptsChanged_ = false;  // since the background scan started
     LoadOverrides overrides_;
     std::uint64_t overridesVersion_ = 0;
     model::Isolation isolation_ = model::Isolation::InProcess;

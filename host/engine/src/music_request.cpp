@@ -380,6 +380,7 @@ Result<Request> request(EngineApp& host, const ScoreSpec& a, Operation op) {
     work.mediaDir = host.mediaDir();
     if (op == Operation::Write) work.files.emplace(host);
     work.scriptDir = host.scriptDir();
+    work.scriptFolders = host.plugins().scriptFolders();
     work.previews = host.rendersDir() / "auditions";
     work.newTrack = newTrack;
     std::optional<Id> envelope, automation;
@@ -545,7 +546,7 @@ Result<music::Program> compileScore(Request& work, const ScoreSpec& args, Operat
         }
     }
     if (!work.sampleInput.empty() && !work.recording) {
-        auto sample = readSample(*work.voiceCache, work.scriptDir, work.sampleInput, cancelled);
+        auto sample = readSample(*work.voiceCache, work.scriptFolders, work.sampleInput, cancelled);
         if (!sample) return sample.error();
         work.recording = *sample;
     }

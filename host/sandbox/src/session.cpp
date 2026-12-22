@@ -67,7 +67,8 @@ Result<std::unique_ptr<Session>> Session::open(SessionOptions options) {
     options.workdir = fs::absolute(options.workdir, ec);
     if (options.presetDir.empty()) options.presetDir = options.workdir / "presets";
     auto session = std::unique_ptr<Session>(new Session(std::move(options)));
-    dsp_commands::nameScriptLibrary(session->scriptDir());
+    const fs::path library = session->scriptDir();
+    dsp_commands::nameScriptFolders({&library, 1});
     return session;
 }
 

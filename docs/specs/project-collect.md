@@ -103,13 +103,19 @@ and `source_hash`. Copies are written by `saveProjectModules`, the function
 
 ### DSP scripts
 
-One row per plug-in the heads name whose id a script in the studio's DSP
-script library compiles to (generated instruments excepted). The copy is
-`<media>/scripts/<script>/<script>.cpp`, the library's own layout, so the
-receiving musician can `dsp.write` it or add the folder to the script path.
-Statuses are `collect`, `collected`, and `blocked` (another file at the
-destination, two scripts claiming the id, an unreadable source, an unsafe
-folder). Collection never installs or compiles a script elsewhere.
+One row per plug-in the heads name whose id a DSP script compiles to (generated
+instruments excepted). The copy is `<media>/scripts/<script>/<script>.cpp`, the
+library's own layout. Statuses are `collect`, `collected` (the project has a copy
+already), and `blocked` (its copy differs from the library's script, which is the
+one that plays here; two scripts claiming the id; an unreadable source; an unsafe
+folder).
+
+Opening a project makes the scripts beside it playable: those in
+`<project folder>/scripts` and in `<media>/scripts`, after the user's library and
+only while the project is open. The library wins an id, and opening warns
+(`project.scripts`) when the sources differ. Nothing is copied into the library or
+beside the project: `dsp.write` and `dsp.edit` save to the library, and a save into
+another folder warns which scripts stay behind.
 
 ### Plug-ins
 

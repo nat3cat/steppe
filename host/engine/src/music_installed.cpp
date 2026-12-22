@@ -260,13 +260,30 @@ Result<Installed> captureInstrument(EngineApp& app, Id fx) {
     std::vector<std::string> warnings;
     SUPPLE_TRY(restoreKnobBases(app, s, fx, *present, patch, &warnings));
     auto hash = "sha256:" + sha256Hex(effect.plugin.id + "\n" + json::writeCanonical(patch));
+    const auto script = "music_" + effect.plugin.id.substr(prefix.size());
+    const auto* recording = materialLocation(patch);
     return Installed{fx,
-                     app.scriptDir(),
-                     "music_" + effect.plugin.id.substr(prefix.size()),
+                     scriptHome(app.plugins().scriptFolders(), script,
+                                recording && recording->isString()
+                                    ? materialDigest(script, recording->asString())
+                                    : std::string()),
+                     script,
                      effect.plugin.id,
                      std::move(hash),
                      std::move(patch),
                      std::move(warnings)};
+}
+
+fs::path scriptHome(std::span<const fs::path> folders, const std::string& script,
+                    std::string_view recording) {
+    if (!recording.empty())
+        for (const auto& folder : folders)
+            if (ordinary(folder / script / (script + ".cpp")) &&
+                ordinary(folder / script / ("material-" + std::string(recording) + ".wav")))
+                return folder;
+    for (const auto& folder : folders)
+        if (ordinary(folder / script / (script + ".cpp"))) return folder;
+    return folders.empty() ? fs::path() : folders.front();
 }
 
 // Validate on the worker before publishing. The same graph may have more
@@ -307,7 +324,8 @@ std::string sampleSelector(const std::string& script, std::string_view digest) {
     return "sample:" + script.substr(6) + ":" + std::string(digest);
 }
 
-Result<std::shared_ptr<const VoiceFile>> readSample(VoiceCache& cache, const fs::path& library,
+Result<std::shared_ptr<const VoiceFile>> readSample(VoiceCache& cache,
+                                                    std::span<const fs::path> folders,
                                                     std::string_view selector,
                                                     const std::function<bool()>& cancelled) {
     if (selector.size() != 104 || !selector.starts_with("sample:") ||
@@ -315,7 +333,9 @@ Result<std::shared_ptr<const VoiceFile>> readSample(VoiceCache& cache, const fs:
         !hexDigest(selector.substr(40), 64))
         return Error("music.input", "invalid installed sample reference", "/input",
                      "use input.selector from music.check or sample_input from music.instrument");
-    const auto folder = library / ("music_" + std::string(selector.substr(7, 32)));
+    const auto script = "music_" + std::string(selector.substr(7, 32));
+    const auto library = scriptHome(folders, script, selector.substr(40));
+    const auto folder = library / script;
     const auto missing = [] {
         return Error("music.input", "the installed sample has moved or changed", "/input",
                      "restore its original WAV in the script library or select another recording");
@@ -401,9 +421,11 @@ Result<music::Instrument> rebuild(Definition& definition, const Installed& insta
 // modulation routes and sample. Rebuild its exact ID and script in the
 // score sandbox. A sampler needs a buffer to compile against, but the
 // generated player reads it at playback. Never open a recording for this.
-Result<PlayerWords> installedWords(const fs::path& library, const model::PluginRef& plugin) {
+Result<PlayerWords> installedWords(std::span<const fs::path> folders,
+                                   const model::PluginRef& plugin) {
     if (!isMusicInstrument(plugin)) return unavailable("choose a generated music instrument");
-    auto definition = definitionOf(library, "music_" + plugin.id.substr(plugin.id.size() - 32));
+    const auto script = "music_" + plugin.id.substr(plugin.id.size() - 32);
+    auto definition = definitionOf(scriptHome(folders, script), script);
     if (!definition) return definition.error();
     if (readsMaterial(*definition)) {
         auto dummy = std::make_shared<audio::AudioData>();

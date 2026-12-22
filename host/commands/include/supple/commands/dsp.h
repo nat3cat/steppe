@@ -22,6 +22,8 @@ struct Host {
     const host::HostIdentity& identity;
     std::function<Result<host::PluginInfo>(std::string_view)> findPlugin;
     std::function<Result<std::span<const host::PluginInfo>>()> rescan;
+    // Read after the library, never written: the open project's own scripts.
+    std::vector<std::filesystem::path> projectScripts{};
 };
 
 using Access = Host (*)(cmd::Context&);

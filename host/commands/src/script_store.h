@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "supple/commands/dsp.h"
@@ -51,6 +52,11 @@ Compiled compile(const std::string& source);
 Status validName(const std::string& name, const std::string& path);
 fs::path scriptPath(const Host& a, const std::string& name);
 std::vector<std::string> scriptNames(const fs::path& folder);
+// Every script that can be read, and its file: the library's by name, then those only the open
+// project has.
+std::vector<std::pair<std::string, fs::path>> readableScripts(const Host& a);
+// The file the script `name` is read from: the library's before the project's.
+fs::path readPath(const Host& a, const std::string& name);
 Result<std::string> readScript(const Host& a, const std::string& name, const std::string& path);
 // An error when another script in the library has the plugin ID `id`.
 Status uniqueId(const Host& a, const std::string& id, const std::string& name,

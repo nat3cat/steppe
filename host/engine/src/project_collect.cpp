@@ -26,7 +26,8 @@ using json::Value;
 struct ProjectPart {
     model::VersionStore::Heads heads;
     std::shared_ptr<const rack::Catalog> catalog;
-    fs::path root, modules, scriptsFrom, scriptsTo, media;
+    fs::path root, modules, scriptsTo, media;
+    std::vector<fs::path> scriptsFrom;  // the library, then those the open project plays from
     std::map<std::string, std::set<std::string>> moduleTypes;  // type id: branches
     struct MediaUse {
         std::string path;
@@ -37,9 +38,9 @@ struct ProjectPart {
     bool catalogueEmpty = false;
     // Filled by the check and guarded on publication.
     Files files;  // every file the plan relied on: identity, or "" when absent
-    std::vector<std::string> moduleWrites;         // types saveProjectModules should write
-    std::map<fs::path, std::string> scriptWrites;  // new script copies
-    dsp_commands::ScriptLibrary scripts{};
+    std::vector<std::string> moduleWrites;             // types saveProjectModules should write
+    std::map<fs::path, std::string> scriptWrites;      // new script copies
+    std::vector<dsp_commands::ScriptLibrary> scripts;  // of each scriptsFrom
     std::optional<Error> blocked;
     Value instruments;  // music.collect's own report, for its own guard
 };
@@ -69,7 +70,7 @@ std::shared_ptr<ProjectPart> projectPart(EngineApp& host, const Snapshot& song) 
     part->catalog = host.modules();
     part->root = song.project.parent_path();
     part->modules = part->root / "modules";
-    part->scriptsFrom = host.scriptDir();
+    part->scriptsFrom = host.plugins().scriptFolders();
     part->media = host.mediaDir();
     part->scriptsTo = part->media / "scripts";
     for (const auto& name : host.versions().branches()) {
@@ -201,9 +202,34 @@ Status inspectProject(Transfer& work, ProjectPart& part, const Cancel& cancel) {
     }
 
     // DSP scripts the song plays, and every other plug-in it names.
-    auto library = dsp_commands::inspectLibrary(part.scriptsFrom, cancel);
-    if (!library) return library.error();
-    part.scripts = std::move(*library);
+    // One in the library has to reach the project; one the project keeps is there.
+    part.scripts.clear();
+    for (const auto& folder : part.scriptsFrom) {
+        auto scripts = dsp_commands::inspectLibrary(folder, cancel);
+        if (!scripts) return scripts.error();
+        part.scripts.push_back(std::move(*scripts));
+    }
+    const auto ours = [&](const fs::path& folder) {
+        std::error_code ec;
+        return fs::equivalent(folder, part.root / "scripts", ec) ||
+               fs::equivalent(folder, part.scriptsTo, ec);
+    };
+    // The first script with the id, as the player takes it: which folder, and its name there.
+    struct Script {
+        std::size_t folder;
+        std::string name;
+        std::ptrdiff_t count;  // more than one: which plays is anyone's guess
+        fs::path file(const ProjectPart& p) const {
+            return p.scriptsFrom[folder] / name / (name + ".cpp");
+        }
+    };
+    const auto scriptWithId = [&](const std::string& id, bool inProject) -> std::optional<Script> {
+        for (std::size_t i = 0; i < part.scripts.size(); ++i)
+            if (const auto [first, last] = part.scripts[i].owners.equal_range(id);
+                first != last && (!inProject || ours(part.scriptsFrom[i])))
+                return Script{i, first->second, std::distance(first, last)};
+        return std::nullopt;
+    };
     Value scripts = Value::array(), plugins = Value::array();
     for (const auto& p : part.plugins) {
         if (cancel && cancel()) return cancelled();
@@ -216,19 +242,18 @@ Status inspectProject(Transfer& work, ProjectPart& part, const Cancel& cancel) {
                                    {"disabled", p.mode == LoadMode::Disable}});
         if (!p.vendor.empty()) row["vendor"] = p.vendor;
         if (!p.version.empty()) row["version"] = p.version;
-        auto owners = part.scripts.owners.equal_range(p.id);
-        if (p.format != "clap") owners.first = owners.second;
-        const auto first = owners.first, last = owners.second;
-        if (first != last) {
+        if (const auto script = p.format == "clap" ? scriptWithId(p.id, false) : std::nullopt) {
             const auto at = "/scripts/rows/" + std::to_string(scripts.asArray().size());
             auto check = [&]() -> Status {
-                if (std::next(first) != last)
+                if (script->count > 1)
                     return projectError("more than one DSP script has the id " + p.id,
                                         "give each script its own id", {});
-                const auto& script = first->second;
-                const auto from = part.scriptsFrom / script / (script + ".cpp");
-                const auto to = part.scriptsTo / script / (script + ".cpp");
-                row["script"] = script;
+                const auto from = script->file(part);
+                // Where the other studio finds it: a copy the project has already, or a new one.
+                const auto kept = scriptWithId(p.id, true);
+                const auto to = kept ? kept->file(part)
+                                     : part.scriptsTo / script->name / (script->name + ".cpp");
+                row["script"] = script->name;
                 row["file"] = to.string();
                 auto source = readTextFile(from, std::size_t(1) << 20);
                 if (!source)
@@ -376,6 +401,12 @@ Status writeScript(const ProjectPart& part, const fs::path& to, const std::strin
     return {};
 }
 
+bool scriptsCurrent(const ProjectPart& part) {
+    for (std::size_t i = 0; i < part.scripts.size(); ++i)
+        if (!part.scripts[i].current(part.scriptsFrom[i])) return false;
+    return true;
+}
+
 Result<Value> publishProject(EngineApp& host, Transfer& work, ProjectPart& part) {
     if (work.options.dry) return work.report;
     if (work.report["plan_hash"] != *work.options.expected) return projectStale();
@@ -392,7 +423,7 @@ Result<Value> publishProject(EngineApp& host, Transfer& work, ProjectPart& part)
                             "/include_recordings");
     // Nothing is written unless every file the plan relied on is as it was.
     if (host.history().replaying() || host.versions().heads() != part.heads ||
-        host.modules() != part.catalog || !part.scripts.current(part.scriptsFrom))
+        host.modules() != part.catalog || !scriptsCurrent(part))
         return projectStale();
     for (const auto& [file, identity] : part.files) {
         auto now = stamp(file);

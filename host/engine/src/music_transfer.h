@@ -32,6 +32,7 @@ struct Use {
 };
 struct Group {
     std::string plugin, name, script, sample;
+    fs::path home;  // the folder its script and recording are in: the library, or the project's
     std::vector<Use> uses;
     bool unsupported = false, disabled = false;
     bool operator==(const Group&) const = default;

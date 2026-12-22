@@ -33,6 +33,24 @@
 
 namespace supple::player {
 
+namespace {
+// What SUPPLE_SCRIPT_LIBRARY says now: a host changes it while the player is loaded. On Windows
+// the player can have a C runtime of its own, whose getenv() keeps the value of when it started.
+std::string libraryVariable() {
+#ifdef _WIN32
+    const DWORD size = GetEnvironmentVariableW(L"SUPPLE_SCRIPT_LIBRARY", nullptr, 0);
+    if (size == 0) return {};
+    std::wstring value(size, L'\0');
+    const DWORD length = GetEnvironmentVariableW(L"SUPPLE_SCRIPT_LIBRARY", value.data(), size);
+    value.resize(length < size ? length : 0);
+    return files::toUtf8(std::filesystem::path(value));
+#else
+    const char* value = std::getenv("SUPPLE_SCRIPT_LIBRARY");
+    return value ? value : "";
+#endif
+}
+}  // namespace
+
 std::vector<std::filesystem::path> libraryFolders() {
 #ifdef _WIN32
     constexpr char kSeparator = ';';
@@ -40,8 +58,8 @@ std::vector<std::filesystem::path> libraryFolders() {
     constexpr char kSeparator = ':';
 #endif
     std::vector<std::filesystem::path> out;
-    const char* list = std::getenv("SUPPLE_SCRIPT_LIBRARY");
-    std::string_view rest = list ? list : "";
+    const std::string list = libraryVariable();
+    std::string_view rest = list;
     while (!rest.empty()) {
         const size_t end = std::min(rest.find(kSeparator), rest.size());
         if (end > 0) out.push_back(files::fromUtf8(rest.substr(0, end)));

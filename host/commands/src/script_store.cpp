@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <span>
 #include <system_error>
 #include <utility>
@@ -108,15 +109,39 @@ std::vector<std::string> scriptNames(const fs::path& folder) {
     return names;
 }
 
+std::vector<std::pair<std::string, fs::path>> readableScripts(const Host& a) {
+    std::vector<std::pair<std::string, fs::path>> out;
+    std::set<std::string> seen;
+    const auto add = [&](const fs::path& folder) {
+        for (auto& name : scriptNames(folder))
+            if (seen.insert(name).second) {
+                auto file = folder / name / (name + ".cpp");
+                out.emplace_back(std::move(name), std::move(file));
+            }
+    };
+    add(a.scriptDir);
+    for (const auto& folder : a.projectScripts) add(folder);
+    return out;
+}
+
+fs::path readPath(const Host& a, const std::string& name) {
+    std::error_code ec;
+    const auto own = scriptPath(a, name);
+    if (fs::is_regular_file(own, ec)) return own;
+    for (const auto& folder : a.projectScripts)
+        if (auto file = folder / name / (name + ".cpp"); fs::is_regular_file(file, ec)) return file;
+    return own;
+}
+
 Result<std::string> readScript(const Host& a, const std::string& name, const std::string& path) {
     SUPPLE_TRY(validName(name, path));
-    const fs::path file = scriptPath(a, name);
+    const fs::path file = readPath(a, name);
     std::error_code ec;
     if (!fs::is_regular_file(file, ec)) {
         std::string known;
-        for (const auto& n : scriptNames(a.scriptDir)) known += (known.empty() ? "" : ", ") + n;
+        for (const auto& [n, _] : readableScripts(a)) known += (known.empty() ? "" : ", ") + n;
         return Error("dsp.unknown", "no script '" + name + "' in " + a.scriptDir.string(), path,
-                     known.empty() ? "write one with dsp.write" : "the library has: " + known);
+                     known.empty() ? "write one with dsp.write" : "there are: " + known);
     }
     return readTextFile(file, kMaxScriptBytes);
 }

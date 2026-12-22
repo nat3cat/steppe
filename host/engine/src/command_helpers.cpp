@@ -284,12 +284,15 @@ std::string cycleText(const model::Session& s, const std::vector<Id>& path, bool
 }
 
 dsp_commands::Host dspHost(EngineApp& app, double sampleRate) {
+    auto ofProject = app.plugins().scriptFolders();
+    if (!ofProject.empty()) ofProject.erase(ofProject.begin());  // the library
     return {.scriptDir = app.scriptDir(),
             .outputDir = app.rendersDir(),
             .settings = {.sampleRate = sampleRate},
             .identity = app.options().identity,
             .findPlugin = [&app](std::string_view id) { return app.plugins().find(id); },
-            .rescan = [&app] { return app.plugins().catalogue(host::Rescan::Changed); }};
+            .rescan = [&app] { return app.plugins().catalogue(host::Rescan::Changed); },
+            .projectScripts = std::move(ofProject)};
 }
 
 }  // namespace supple::engine

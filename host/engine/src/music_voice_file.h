@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <supple/music/music.h>
+#include <span>
 #include "command_helpers.h"
 
 namespace supple::engine::music_code {
@@ -25,11 +26,16 @@ struct NoteKnobs {
     midi::Turn copy(const music::Turn& turn);
 };
 
+// The one of `folders` a generated instrument is read from: the first with its script and, when
+// `recording` names one, that recording too. The library (the first folder) when none has them.
+fs::path scriptHome(std::span<const fs::path> folders, const std::string& script,
+                    std::string_view recording = {});
 struct PlayerWords {
     std::string instrument;
     std::map<std::string, std::vector<midi::Turn>> words;
 };
-Result<PlayerWords> installedWords(const fs::path& library, const model::PluginRef& plugin);
+Result<PlayerWords> installedWords(std::span<const fs::path> folders,
+                                   const model::PluginRef& plugin);
 
 struct VoiceFile {
     std::string hash, instrument, source;
@@ -68,7 +74,8 @@ Result<std::shared_ptr<const VoiceFile>> readInstrument(VoiceCache& cache,
 // An installed sample outlives revisions and the effect that installed it.
 // Its selector names just the script directory and the immutable WAV.
 std::string sampleSelector(const std::string& script, std::string_view digest);
-Result<std::shared_ptr<const VoiceFile>> readSample(VoiceCache& cache, const fs::path& library,
+Result<std::shared_ptr<const VoiceFile>> readSample(VoiceCache& cache,
+                                                    std::span<const fs::path> folders,
                                                     std::string_view selector,
                                                     const std::function<bool()>& cancelled);
 // Looking up definitions requires an exact script match in place of the

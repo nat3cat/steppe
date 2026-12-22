@@ -1,51 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The DSP script library (ADR-0032), shared by the engine and the sandbox: a
-// script is <library>/<name>/<name>.cpp, and the script player lists a
+// The folders of DSP scripts (ADR-0032), shared by the engine and the sandbox: a
+// script is <folder>/<name>/<name>.cpp, and the script player lists a
 // plugin for each one in the folders SUPPLE_SCRIPT_LIBRARY names.
 #pragma once
 
-#include <cstdlib>
 #include <filesystem>
+#include <set>
+#include <span>
 #include <string>
-#include <string_view>
+#include <vector>
 
 namespace supple::dsp_commands {
 
-// Names `dir` to the script player: read in this process, and inherited by
-// the scanner and bridge processes. It comes first, then any folders the
-// environment named when the process started.
-inline void nameScriptLibrary(const std::filesystem::path& dir) {
-    static const std::string inherited = [] {
-        const char* v = std::getenv("SUPPLE_SCRIPT_LIBRARY");
-        return std::string(v ? v : "");
-    }();
-    std::string value = dir.string();
+// Names `folders` to the script player, the first one first: read in this
+// process, and inherited by the scanner and bridge processes started later.
+// The folders the environment named when the process started follow them. The
+// first is the library: the only one scripts are written to. A folder whose
+// path cannot be named (nameable) is left out. Main thread; returns whether
+// that changed anything.
+bool nameScriptFolders(std::span<const std::filesystem::path> folders);
+// Whether the list can hold this path: the character between two is not in it.
 #if defined(_WIN32)
-    if (!inherited.empty()) value += ";" + inherited;
-    _putenv_s("SUPPLE_SCRIPT_LIBRARY", value.c_str());
+inline constexpr char kFolderSeparator = ';';
 #else
-    if (!inherited.empty()) value += ":" + inherited;
-    ::setenv("SUPPLE_SCRIPT_LIBRARY", value.c_str(), 1);
+inline constexpr char kFolderSeparator = ':';
 #endif
-}
+bool nameable(const std::filesystem::path& folder);
+// What was named, without the environment's own. Any thread.
+std::vector<std::filesystem::path> scriptFolders();
 
-// The directory this process names first is also the only place where the
-// engine installs generated instruments and their recordings.
-inline std::filesystem::path primaryScriptLibrary() {
-    const char* value = std::getenv("SUPPLE_SCRIPT_LIBRARY");
-    if (!value || !*value) return {};
-    std::string_view paths(value);
-#if defined(_WIN32)
-    constexpr char separator = ';';
-#else
-    constexpr char separator = ':';
-#endif
-    auto first = paths.substr(0, paths.find(separator));
-    if (first.empty()) return {};
-    std::error_code ec;
-    auto path = std::filesystem::absolute(first, ec);
-    return ec ? std::filesystem::path{} : path;
-}
+// The plug-in ids that both the library and one of `others` have a script for,
+// with different sources. The library's plays.
+std::vector<std::string> changedInLibrary(const std::filesystem::path& library,
+                                          std::span<const std::filesystem::path> others);
+
+// Those of the plug-in `ids` that a script in one of `folders` has.
+std::set<std::string> idsIn(std::span<const std::filesystem::path> folders,
+                            const std::set<std::string>& ids);
 
 }  // namespace supple::dsp_commands

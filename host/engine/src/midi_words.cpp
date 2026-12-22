@@ -29,7 +29,8 @@ Result<NoteWords> noteWords(EngineApp& app, const model::Session& s, const TurnP
                      "/fx",
                      "bring the original instrument into this studio or choose another layer");
     }
-    auto voice = music_code::installedWords(app.scriptDir(), s.fx.find(player->fx)->plugin);
+    auto voice =
+        music_code::installedWords(app.plugins().scriptFolders(), s.fx.find(player->fx)->plugin);
     if (!voice) return voice.error();
     NoteWords out;
     out.fx = player->fx;

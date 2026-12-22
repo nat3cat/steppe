@@ -291,10 +291,9 @@ class EngineApp : public cmd::Host,
         return options_.rendersDir.empty() ? options_.workdir / "renders" : options_.rendersDir;
     }
     void setRendersDir(std::filesystem::path dir) { options_.rendersDir = std::move(dir); }
-    // The DSP script library (dsp.* commands). create() names it to the
-    // script player, which lists a plugin for each script there, in
-    // SUPPLE_SCRIPT_LIBRARY: first, before any folders the environment
-    // already named.
+    // The DSP script library (dsp.* commands): the only folder scripts are
+    // written to, and the first the script player lists plugins from. The
+    // open project's follow it (plugins().scriptFolders()).
     const std::filesystem::path& scriptDir() const { return options_.scriptDir; }
     // The module library (module.* commands) and the module types racks use:
     // the built-in ones and the library's, compiled when the app starts.
@@ -621,6 +620,9 @@ class EngineApp : public cmd::Host,
     KnownHashes knownHashes_;
     JobThreads jobs_{[this] { mainWake_.notify(); }};
     Status moveScratchMedia(const std::filesystem::path& to, const std::function<Status()>& publish,
+                            std::vector<schema::Warning>* warnings);
+    // The script player finds the project's own DSP scripts from here on.
+    void nameProjectScripts(const std::filesystem::path& project, const std::string& mediaDir,
                             std::vector<schema::Warning>* warnings);
     void saveUsedModules(const std::filesystem::path& project,
                          std::vector<schema::Warning>* warnings);
