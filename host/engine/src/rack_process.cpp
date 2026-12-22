@@ -224,10 +224,7 @@ void deviceMidi(const Plan& p, NotesFeed& feed, std::uint32_t frames, bool playi
         if (!direct &&
             !(hearSource && routeMidi(ev, feed.sourcePorts, feed.fromChannel, feed.toChannel, m)))
             continue;
-        const std::uint8_t size = channelMidiSize(m[0]);
-        if (size == 0 || m[1] >= 0x80 || (size > 2 && m[2] >= 0x80)) continue;
-        feed.block.push_back({ev.frame - p.deviceMidiOffset, m[0], m[1],
-                              size > 2 ? m[2] : std::uint8_t{0}, true, 1});
+        feed.block.push_back({ev.frame - p.deviceMidiOffset, m[0], m[1], m[2], true, 1});
     }
     if (feed.block.size() > before)
         stableTimeSortWithScratch(

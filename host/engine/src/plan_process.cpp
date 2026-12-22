@@ -597,8 +597,6 @@ void NodeBlock::deviceMidi() SUPPLE_RT {
         std::uint8_t m[3];
         if (!routeMidi(ev, node.midiIn->ports, node.midiIn->fromChannel, node.midiIn->toChannel, m))
             continue;
-        const std::uint8_t msgSize = channelMidiSize(m[0]);
-        if (msgSize == 0 || m[1] >= 0x80 || (msgSize > 2 && m[2] >= 0x80)) continue;
         host::Event e;
         e.time = ev.frame - p.deviceMidiOffset;
         e.channel = static_cast<std::int16_t>(m[0] & 0x0f);
@@ -613,9 +611,7 @@ void NodeBlock::deviceMidi() SUPPLE_RT {
             e.velocity = m[2] / 127.0;
         } else {
             e.kind = host::Event::Kind::Midi;
-            e.midi[0] = m[0];
-            e.midi[1] = m[1];
-            e.midi[2] = msgSize > 2 ? m[2] : 0;
+            std::copy_n(m, 3, e.midi);
         }
         target.push_back(e);
     }
