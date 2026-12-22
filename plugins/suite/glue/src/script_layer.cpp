@@ -6,6 +6,7 @@
 #include <atomic>
 #include <climits>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -52,6 +53,16 @@ const clap_plugin_supple_trace_t kTrace = {
         return layer && layer->readTrace(out);
     }};
 
+const clap_plugin_note_name_t kNoteName = {
+    [](const clap_plugin_t* plugin) -> uint32_t {
+        auto* layer = dynamic_cast<ScriptLayer*>(plugin::Layer::of(plugin));
+        return layer ? layer->noteNameCount() : 0;
+    },
+    [](const clap_plugin_t* plugin, uint32_t index, clap_note_name_t* out) {
+        const auto* layer = dynamic_cast<ScriptLayer*>(plugin::Layer::of(plugin));
+        return layer && layer->noteNameGet(index, out);
+    }};
+
 // A trace's bins as numbers, null where nothing was traced.
 json::Value series(const std::vector<double>& values, size_t from, int count) {
     json::Value out = json::Value::array();
@@ -66,6 +77,12 @@ json::Value series(const std::vector<double>& values, size_t from, int count) {
 const void* ScriptLayer::extension(const char* id) {
     if (std::strcmp(id, CLAP_EXT_SUPPLE_PLUGIN_STATUS) == 0) return &kStatus;
     if (std::strcmp(id, CLAP_EXT_SUPPLE_TRACE) == 0) return &kTrace;
+    // For an instrument that names its keys, or whose script is a file the
+    // player follows, which may come to name them.
+    if (std::strcmp(id, CLAP_EXT_NOTE_NAME) == 0 &&
+        definition().code()->kind() == script::detail::PluginKind::Instrument &&
+        (definition().code()->noteNames() || !definition().file().empty()))
+        return &kNoteName;
     return SemanticLayer::extension(id);
 }
 
@@ -102,6 +119,46 @@ bool ScriptLayer::readTrace(const clap_ostream_t* out) {
     doc["traces"] = std::move(traces);
     doc["dropped"] = static_cast<long long>(log.dropped.load(std::memory_order_relaxed));
     return writeAll(out, patchText(doc));
+}
+
+bool ScriptLayer::nameNotes() {
+    const auto& code = processor().editorCode();  // the newest, after a reload in place
+    script::detail::NoteNameTable names;
+    if (const auto hook = code->noteNames()) {
+        const state::Snapshot now = instance().snapshot();
+        if (!namer_ || &namer_->code() != code.get())
+            namer_ = std::make_unique<ScriptCopy>(code, definition().params(), 0.0);
+        else if (now.host == namedFor_)
+            return false;
+        namedFor_ = now.host;
+        namer_->setParams(
+            [&](const ParamDef& def, size_t i) { return toPlain(def, namedFor_[i]); });
+        script::NoteNames given(names);
+        namer_->run(hook, &given);
+    }
+    if (names == names_) return false;
+    names_ = std::move(names);
+    return true;
+}
+
+uint32_t ScriptLayer::noteNameCount() {
+    nameNotes();
+    namesRead_ = true;
+    return static_cast<uint32_t>(std::count_if(names_.name.begin(), names_.name.end(),
+                                               [](const auto& name) { return !name.empty(); }));
+}
+
+bool ScriptLayer::noteNameGet(uint32_t index, clap_note_name_t* out) const {
+    if (!out) return false;
+    for (size_t key = 0; key < names_.name.size(); ++key) {
+        if (names_.name[key].empty() || index-- > 0) continue;
+        *out = {};
+        std::snprintf(out->name, sizeof(out->name), "%s", names_.name[key].c_str());
+        out->port = out->channel = -1;
+        out->key = static_cast<int16_t>(key);
+        return true;
+    }
+    return false;
 }
 
 bool ScriptLayer::getStatus(const clap_ostream_t* out) {
@@ -154,6 +211,11 @@ bool ScriptLayer::fileReadable(size_t, const std::string& path, std::string& why
 void ScriptLayer::tick() {
     processor().collect();
     reportStatus();
+    if (namesRead_ && nameNotes())
+        if (const auto* host = static_cast<const clap_host_note_name_t*>(
+                instance().hostExtension(CLAP_EXT_NOTE_NAME));
+            host && host->changed)
+            host->changed(instance().clapHost());
 }
 
 void ScriptLayer::redefined() {

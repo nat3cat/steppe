@@ -15,6 +15,12 @@
 
 namespace supple::script {
 
+void NoteNames::add(int key, const char* name) {
+    if (key < 0 || key > 127 || !name) return;
+    std::string& kept = table_->name[static_cast<std::size_t>(key)];
+    if (kept.empty()) kept = name;
+}
+
 Patches& Patches::add(const char* name) {
     builder_->add(name);
     return *this;

@@ -191,6 +191,11 @@ only while something looks.
 An edit goes through the same path as the framework's own controls, so a press is
 one gesture in the host until it is released, however many parameters it moves.
 
+An instrument's `noteNames()` runs the same way, in an instance of its own: when a
+host asks for the names, and again when a parameter has moved. A host that has read
+them hears when one has changed. Without the hook a plug-in does not offer CLAP's
+note names, except in Script Player, whose script may gain it.
+
 A picture (`dsp.preview`, `plugin.gui`) is drawn off screen by EGL, headless Metal
 or WGL on a hidden window, and is the same each time on the same machine. Without a
 graphics driver the answer is `dsp.no_picture`, with the reason.

@@ -147,6 +147,14 @@ class JitRunner : public RunnerBase {
         instance.budget = std::int64_t{1} << 40;
         if (auto f = program_->pointer()) f(&instance, self_, &p);
     }
+    D::NoteNameTable noteNames() {
+        D::NoteNameTable table;
+        S::NoteNames names(table);
+        D::CurrentScope scope(&instance);
+        instance.budget = std::int64_t{1} << 40;
+        if (auto f = program_->noteNames()) f(&instance, self_, &names);
+        return table;
+    }
 
   private:
     std::shared_ptr<const scriptc::Program> program_;

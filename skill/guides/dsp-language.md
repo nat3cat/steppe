@@ -87,6 +87,7 @@ specify the allowed operations, temporary storage, bounds and conversions.
 | `void update()` | After `prepare()`, then at the start of a block whenever a parameter changed (blocks are split at each change, so automation is sample-accurate) | Turning parameters into coefficients; `p.changed()` says which moved |
 | `void process(Block& io)` | Every block | The audio |
 | `void editor(Editor& e)`, `void draw(Canvas& g)`, `void pointer(const Pointer& p)` | The editor's (optional) | Its controls, its drawing, and what the pointer does to the drawing: see [editors](dsp-editors.md) |
+| `void noteNames(NoteNames& names)` | When a host asks, and when a parameter has moved (optional, an instrument's) | The names of its keys: see [instruments](dsp-instruments.md) |
 
 There is no `reset()` to write: the runtime returns every member to what
 `prepare()` left, by itself, including the tail set there. `prepare()` need

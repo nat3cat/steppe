@@ -111,3 +111,16 @@ host that note is over: a voice never finished keeps its note open forever.
 | `setVoiceMode(VoiceMode::Poly)` | Or `Mono` (the newest key held, returning to the last), `Legato` (Mono, gliding without restarting) |
 | `setGlide(ms)`, `setBendRange(semitones)` | The slide between notes (Mono, Legato); the bend's reach (2) |
 | `setVoiceLimit(n)` | Poly mode plays at most `n` voices at once, 1 to `voiceCount()`: a Voices parameter. Lowering it stops the voices above it (through `stopVoice`) |
+
+A drum machine or a kit names its keys, and hosts show the names in the piano roll:
+
+```cpp
+void noteNames(NoteNames& names) {
+    names.add(kickKey.index(), "Kick");
+    for (int p = 0; p < 16; ++p) names.add(first.index() + p, format("Pad %d", p + 1));
+}
+```
+
+A key keeps the first name it is given. The hook runs beside the editor's, on the same terms: it
+reads parameters and constant tables, may format text, and shares no other member with the audio
+code. It runs again when a parameter has moved, and the host is told if a name has changed.

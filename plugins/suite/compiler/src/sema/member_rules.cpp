@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 //
 // Which side of the plugin owns each member. Editor code (editor(), draw(),
-// pointer() and what they call) runs on the main thread, in an instance of the
+// pointer(), noteNames() and what they call) runs on the main thread, in an instance of the
 // plugin struct of its own that shares only parameters and Shared members with
 // the audio code's. So a member only one side uses is that side's, and one
 // both use is refused. Editor code reads parameters and Shared members and
@@ -78,6 +78,7 @@ class MemberRules {
     explicit MemberRules(Sema& sema) : sema_(sema), b_(sema.b_), plugin_(sema.out_.plugin) {
         reach(plugin_.draw);
         reach(plugin_.editor);
+        reach(plugin_.noteNames);
     }
 
     void run() {
@@ -227,9 +228,10 @@ class MemberRules {
                             (plays ? "() plays a note as a user would, and "
                                    : "() changes the parameter as a user would, and ") +
                             fn_->name + "() " +
-                            (fn_ == plugin_.draw     ? "draws"
-                             : fn_ == plugin_.editor ? "lays the editor out"
-                                                     : "is called while drawing") +
+                            (fn_ == plugin_.draw        ? "draws"
+                             : fn_ == plugin_.editor    ? "lays the editor out"
+                             : fn_ == plugin_.noteNames ? "names the keys"
+                                                        : "is called while drawing") +
                             ", where no user acts",
                         "call it from pointer(), on a Press, Drag, Release or Wheel");
     }

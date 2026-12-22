@@ -67,6 +67,7 @@ struct PluginModel : script::detail::Description {
     FunctionDecl* editor = nullptr;
     FunctionDecl* draw = nullptr;
     FunctionDecl* pointer = nullptr;
+    FunctionDecl* noteNames = nullptr;  // an instrument's keys by name
     int size = 0, align = 8;
     std::vector<ObjectSlot> objects;
     std::vector<InitialValue> initial;

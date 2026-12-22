@@ -9,15 +9,18 @@
 // editor of a script that draws its own (script_editor.h; the product's,
 // the automatic one, otherwise, with a list of the modulation routes when
 // the script has any: route_list.h), and what the script's trace() calls
-// record for a host that traces it (com.suppleaudio.trace/1). The player's
+// record for a host that traces it (com.suppleaudio.trace/1), and the names an
+// instrument's noteNames() gives its keys (CLAP note-name). The player's
 // layer derives from it to follow the script's file. Main thread only.
 #pragma once
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "supple/clap/plugin_status.h"
 #include "supple/clap/trace.h"
+#include "supple/suite/script_copy.h"
 #include "supple/suite/script_definition.h"
 #include "supple/suite/script_processor.h"
 #include "supple/suite/semantic_layer.h"
@@ -35,6 +38,9 @@ class ScriptLayer : public SemanticLayer {
     // com.suppleaudio.trace/1's start and read.
     bool startTrace(uint32_t interval, uint32_t bins);
     bool readTrace(const clap_ostream_t* out);
+    // CLAP note-name's count and get.
+    uint32_t noteNameCount();
+    bool noteNameGet(uint32_t index, clap_note_name_t* out) const;
 #if SUPPLE_WITH_GUI
     std::unique_ptr<gui::EditorBase> createEditor(gui::EditorHost& host) override;
 #endif
@@ -58,6 +64,8 @@ class ScriptLayer : public SemanticLayer {
 
   private:
     void reportStatus();
+    // The keys' names now, noted; true when they have changed.
+    bool nameNotes();
 
     uint32_t budgetReported_ = 0, outOfRangeReported_ = 0;
     bool memoryReported_ = false;
@@ -66,6 +74,11 @@ class ScriptLayer : public SemanticLayer {
         std::make_shared<json::Value>(json::Value::array());
     std::shared_ptr<const script::detail::Code> editorProblemsCode_;
     std::unique_ptr<script::detail::TraceLog> trace_;
+    // noteNames()'s own copy, the values it last saw, and the names it gave.
+    std::unique_ptr<ScriptCopy> namer_;
+    std::vector<double> namedFor_;
+    script::detail::NoteNameTable names_;
+    bool namesRead_ = false;  // a host has read them, and hears of a change
 };
 
 }  // namespace supple::suite

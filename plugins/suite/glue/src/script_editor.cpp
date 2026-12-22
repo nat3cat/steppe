@@ -22,6 +22,7 @@
 #include "supple/script.h"
 #include "supple/script_runtime.h"
 #include "supple/suite/route_list.h"
+#include "supple/suite/script_copy.h"
 #include "supple/suite/semantics.h"
 
 namespace supple::suite {
@@ -30,10 +31,6 @@ namespace {
 namespace S = supple::script;
 namespace D = supple::script::detail;
 
-// Loop iterations an editor hook may take: an audio hook's.
-constexpr std::int64_t kBudget = std::int64_t{1} << 26;
-// Text a hook may make (format(), Param::text()) before it runs out.
-constexpr int kTextRoom = 32 * 1024;
 constexpr double kDefaultWidth = 480.0, kDefaultHeight = 320.0;
 
 // A parameter's value as the DSP is using it: the host's with its
@@ -43,123 +40,10 @@ double heard(const gui::EditorHost& host, const ParamDef& def) {
     return toPlain(def, sanitizeHost(def, host.value(def.id) + host.modulation(def.id)));
 }
 
-// The editor's copy of the plugin: the struct, its runtime record, and what
-// editor code reaches through that record (text, parameter names).
-class Copy final : public D::EditorServices {
-  public:
-    Copy(std::shared_ptr<const D::Code> code, const ParamTable& table, double sampleRate)
-        : code_(std::move(code)), table_(table), self_(code_->create()), text_(kTextRoom) {
-        record_.sampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
-        record_.editor = this;
-        D::Instance::bind(*static_cast<S::Plugin*>(self_), &record_);
-        for (const D::ParamModel& m : code_->params()) {
-            const int i = table.indexOf(m.id);
-            if (i < 0) continue;
-            auto* p = reinterpret_cast<S::Param*>(static_cast<unsigned char*>(self_) + m.offset);
-            D::ParamBinding::setSlot(*p, i);
-            const ParamDef& def = table.at(static_cast<size_t>(i));
-            D::ParamBinding::setRange(*p, def.min, def.is(pflag::kOffAtMin));
-            params_.push_back({p, static_cast<size_t>(i)});
-        }
-    }
-    ~Copy() { code_->destroy(self_); }
-    Copy(const Copy&) = delete;
-    Copy& operator=(const Copy&) = delete;
-
-    const D::Code& code() const { return *code_; }
-    void* self() const { return self_; }
-    const D::Status& status() const { return record_.status; }
-
-    // Every Param to the value the DSP is using.
-    void listen(const gui::EditorHost& host) {
-        for (const auto& [param, index] : params_)
-            D::ParamBinding::setValue(*param, heard(host, table_.at(index)), false);
-    }
-
-    // A hook, in the copy, on its budget. False when it was stopped.
-    bool run(D::Hooks::UiHook hook, void* object) {
-        used_ = 0;
-        D::CurrentScope scope(&record_);
-        record_.budget = kBudget;
-        const std::uint32_t before = record_.status.budgetExceeded.load(std::memory_order_relaxed);
-        hook(&record_, self_, object);
-        return record_.status.budgetExceeded.load(std::memory_order_relaxed) == before;
-    }
-
-    // --- D::EditorServices ---
-    char* text(int bytes) override {
-        if (bytes <= 0 || used_ + bytes > kTextRoom) return nullptr;
-        char* at = text_.data() + used_;
-        used_ += bytes;
-        return at;
-    }
-    const char* paramText(int slot, double value) override {
-        if (slot < 0 || static_cast<size_t>(slot) >= table_.count()) return "";
-        const ParamDef& def = table_.at(static_cast<size_t>(slot));
-        char* out = text(64);
-        if (!out) return "";
-        formatValue(def, toHost(def, value), out, 64);
-        return out;
-    }
-    const char* paramName(int slot) override {
-        if (slot < 0 || static_cast<size_t>(slot) >= table_.count()) return "";
-        return table_.at(static_cast<size_t>(slot)).name;
-    }
-    double paramNormalized(int slot, double value) override {
-        if (slot < 0 || static_cast<size_t>(slot) >= table_.count()) return 0.0;
-        const ParamDef& def = table_.at(static_cast<size_t>(slot));
-        return toNormalized(def, sanitizeHost(def, toHost(def, value)));
-    }
-    void editParam(int slot, Edit kind, double value) override {
-        if (!editing_ || slot < 0 || static_cast<size_t>(slot) >= table_.count()) return;
-        const auto index = static_cast<size_t>(slot);
-        const ParamDef& def = table_.at(index);
-        if (def.isOutput() || (kind != Edit::Default && !std::isfinite(value))) return;
-        const double host = sanitizeHost(def, kind == Edit::Value      ? toHost(def, value)
-                                              : kind == Edit::Position ? fromNormalized(def, value)
-                                                                       : hostDefault(def));
-        for (const auto& [param, i] : params_)
-            if (i == index) D::ParamBinding::setValue(*param, toPlain(def, host), false);
-        for (Edited& e : edits_)
-            if (e.index == index) {
-                e.host = host;
-                return;
-            }
-        edits_.push_back({index, host});
-    }
-
-    // pointer()'s edits, taken while allowed: each parameter's last.
-    struct Edited {
-        size_t index;  // in the table
-        double host;
-    };
-    void allowEdits(bool on) { editing_ = on; }
-    std::vector<Edited> takeEdits() { return std::exchange(edits_, {}); }
-
-    // pointer()'s notes, taken while edits are allowed, in order.
-    struct Note {
-        int key;
-        double velocity;
-        bool on;
-    };
-    void playNote(int key, double velocity, bool on) override {
-        if (!editing_ || key < 0 || key > 127) return;
-        notes_.push_back({key, std::isfinite(velocity) ? std::clamp(velocity, 0.0, 1.0) : 0.0, on});
-    }
-    std::vector<Note> takeNotes() { return std::exchange(notes_, {}); }
-
-  private:
-    std::shared_ptr<const D::Code> code_;
-    const ParamTable& table_;
-    void* self_;
-    D::Instance record_;
-    std::vector<std::pair<S::Param*, size_t>> params_;  // each Param member, and its table index
-    std::vector<char> text_;
-    int used_ = 0;
-    bool editing_ = false;
-    std::vector<Edited> edits_;
-    std::vector<Note> notes_;
-};
+// Every Param of the copy to the value the DSP is using.
+void listen(ScriptCopy& copy, const gui::EditorHost& host) {
+    copy.setParams([&](const ParamDef& def, size_t) { return heard(host, def); });
+}
 
 // What editor() asks for: a size, and controls in the order given.
 class Recorder final : public D::EditorBuilder {
@@ -452,7 +336,7 @@ class Painter final : public D::Painter {
 
 class ScriptEditor final : public gui::EditorBase {
   public:
-    ScriptEditor(gui::EditorHost& host, std::unique_ptr<Copy> copy, Recorder layout,
+    ScriptEditor(gui::EditorHost& host, std::unique_ptr<ScriptCopy> copy, Recorder layout,
                  std::shared_ptr<SharedChannel> channel, bool stopped,
                  std::shared_ptr<json::Value> problems)
         : EditorBase(host, product::kTheme, static_cast<float>(layout.width),
@@ -663,7 +547,7 @@ class ScriptEditor final : public gui::EditorBase {
         nvgFillColor(vg, gui::rgb(t.ground));
         nvgFill(vg);
         if (auto hook = copy_->code().draw(); hook && !stopped_) {
-            copy_->listen(host());
+            listen(*copy_, host());
             Painter painter(vg, t, width(), height());
             S::Canvas canvas;
             D::Layout::bind(canvas, &painter);
@@ -720,18 +604,18 @@ class ScriptEditor final : public gui::EditorBase {
                        (mods & gui::mod::kAlt) != 0);
         lastX_ = x;
         lastY_ = y;
-        copy_->listen(host());
+        listen(*copy_, host());
         copy_->allowEdits(editing && action != A::Move && action != A::Leave);
         stopped_ = !copy_->run(copy_->code().pointer(), &p);
         copy_->allowEdits(false);
         report("pointer()");
-        for (const Copy::Edited& e : copy_->takeEdits()) {
+        for (const ScriptCopy::Edited& e : copy_->takeEdits()) {
             if (action == A::Wheel)
                 ui().wheelEdit(hidden_[e.index], e.host);
             else
                 ui().dragEdit(hidden_[e.index], e.host);
         }
-        for (const Copy::Note& n : copy_->takeNotes()) {
+        for (const ScriptCopy::Note& n : copy_->takeNotes()) {
             if (n.on == held_.test(static_cast<size_t>(n.key))) {
                 if (!n.on) continue;
                 host().playNote(n.key, 0.0, false);  // again: the last one ends first
@@ -789,7 +673,7 @@ class ScriptEditor final : public gui::EditorBase {
         rangeReported_ = range;
     }
 
-    std::unique_ptr<Copy> copy_;
+    std::unique_ptr<ScriptCopy> copy_;
     std::shared_ptr<SharedChannel> channel_;
     std::shared_ptr<json::Value> problems_;
     std::vector<unsigned char> arrived_, shown_;
@@ -814,11 +698,12 @@ std::unique_ptr<gui::EditorBase> makeScriptEditor(gui::EditorHost& host,
                                                   std::shared_ptr<SharedChannel> channel,
                                                   std::shared_ptr<json::Value> problems) {
     if (!code || (!code->editor() && !code->draw())) return nullptr;
-    auto copy = std::make_unique<Copy>(code, host.pluginDefinition().params(), host.sampleRate());
+    auto copy =
+        std::make_unique<ScriptCopy>(code, host.pluginDefinition().params(), host.sampleRate());
     Recorder layout;
     bool stopped = false;
     if (auto hook = code->editor()) {
-        copy->listen(host);
+        listen(*copy, host);
         S::Editor e;
         D::Layout::bind(e, &layout);
         stopped = !copy->run(hook, &e);

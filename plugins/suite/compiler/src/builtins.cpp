@@ -390,6 +390,9 @@ void Builtins::addClasses() {
     auto* patches = addClass("Patches", sizeof(S::Patches), alignof(S::Patches));
     patches->declarable = false;
     Registrar r{*this};
+    auto* names = addClass("NoteNames", sizeof(S::NoteNames), alignof(S::NoteNames));
+    names->declarable = false;
+    r.method<&S::NoteNames::add>(names, "void add(int key, const char* name)", kUi);
     using L = S::detail::Layout;
 
     // Buffers have container intrinsics, but own storage just like the DSP

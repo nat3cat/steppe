@@ -317,6 +317,7 @@ bool Codegen::generateProgram(D::Hooks& hooks) {
     bind(module ? hooks.panel : hooks.editor, model.editor);
     bind(hooks.draw, model.draw);
     bind(hooks.pointer, model.pointer);
+    bind(hooks.noteNames, model.noteNames);
     return true;
 }
 

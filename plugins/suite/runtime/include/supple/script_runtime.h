@@ -6,10 +6,12 @@
 // the script compiler, which reads these layouts. Scripts never see it.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "supple/script.h"
@@ -216,6 +218,12 @@ class PanelBuilder {
 
   protected:
     ~PanelBuilder() = default;
+};
+
+// The keys' names as noteNames() gave them; empty for a key without one.
+struct NoteNameTable {
+    std::array<std::string, 128> name;
+    bool operator==(const NoteNameTable&) const = default;
 };
 
 // Only used while a native plugin's metadata is collected, never by hooks.

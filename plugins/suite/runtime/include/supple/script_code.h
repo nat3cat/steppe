@@ -307,6 +307,8 @@ struct Hooks {
     // the automatic editor (and pointer() is never called); a module without
     // panel() the automatic face.
     UiHook editor = nullptr, panel = nullptr, draw = nullptr, pointer = nullptr;
+    // On the main thread, in an instance of its own, with a script::NoteNames.
+    UiHook noteNames = nullptr;
 };
 
 // Immutable once made; any number of instances share it, on any thread.
@@ -336,6 +338,7 @@ class Code {
     Hooks::UiHook panel() const { return hooks_.panel; }
     Hooks::UiHook draw() const { return hooks_.draw; }
     Hooks::UiHook pointer() const { return hooks_.pointer; }
+    Hooks::UiHook noteNames() const { return hooks_.noteNames; }
 
     // An instance: the struct, constructed (each Param at its default). Main
     // thread: it allocates.

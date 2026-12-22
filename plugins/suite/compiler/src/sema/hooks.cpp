@@ -42,7 +42,8 @@ const std::vector<Hook>& hooks(PluginKind kind) {
               {"startVoice", "void startVoice(int v)", {"int"}, &M::startVoice},
               {"startVoice", "void startVoice(int v)", {"int", "bool"}, &M::startVoiceRetrigger},
               {"releaseVoice", "void releaseVoice(int v)", {"int"}, &M::releaseVoice},
-              {"stopVoice", "void stopVoice(int v)", {"int"}, &M::stopVoice}});
+              {"stopVoice", "void stopVoice(int v)", {"int"}, &M::stopVoice},
+              {"noteNames", "void noteNames(NoteNames& names)", {"NoteNames"}, &M::noteNames}});
     static const std::vector<Hook> module =
         with({{"process", "void process(int frames)", {"int"}, &M::process},
               {"panel", "void panel(Panel& p)", {"Panel"}, &M::editor}});
@@ -104,11 +105,23 @@ bool takes(const Builtins& b, const FunctionDecl* f, const std::vector<std::stri
     return true;
 }
 
+// noteNames() is younger than many a saved script: one that takes no NoteNames
+// is the script's own function.
+bool scriptsOwn(const FunctionDecl& f) {
+    return f.name == "noteNames" &&
+           std::none_of(f.params.begin(), f.params.end(), [](const auto& p) {
+               const Type* t = p->qt.type;
+               return t && t->kind == TypeKind::Object && t->builtin &&
+                      t->builtin->name == "NoteNames";
+           });
+}
+
 }  // namespace
 
-bool isHook(PluginKind kind, const std::string& name) {
+bool isHook(PluginKind kind, const FunctionDecl& f) {
     const auto& all = hooks(kind);
-    return std::any_of(all.begin(), all.end(), [&](const Hook& h) { return h.name == name; });
+    return !scriptsOwn(f) &&
+           std::any_of(all.begin(), all.end(), [&](const Hook& h) { return h.name == f.name; });
 }
 
 void Sema::extractHooks() {
@@ -139,6 +152,7 @@ void Sema::extractHooks() {
 }
 
 void Sema::extractHook(FunctionDecl* f) {
+    if (scriptsOwn(*f)) return;
     PluginModel& p = out_.plugin;
     const std::string& n = f->name;
     const bool module = p.kind == PluginKind::Module;
@@ -165,8 +179,8 @@ void Sema::extractHook(FunctionDecl* f) {
             evaluatePatches(f);
         else
             declareAs("void factoryPatches(Patches& p)");
-    } else if (n == "startVoice" || n == "releaseVoice" || n == "stopVoice") {
-        if (module)
+    } else if (n == "startVoice" || n == "releaseVoice" || n == "stopVoice" || n == "noteNames") {
+        if (module && n != "noteNames")
             error(f->loc, "script.module.voice", "modules have polyphonic cables, not voice hooks",
                   "use pitchIn() and gateIn() inputs and per-channel state in the module");
         else

@@ -202,6 +202,7 @@ void Sema::contexts() {
     mark(p.editor, kUi);
     mark(p.draw, kUi);
     mark(p.pointer, kUi);
+    mark(p.noteNames, kUi);
     // Recursion: a cycle in the call graph.
     std::map<FunctionDecl*, int> state;  // 1: on the stack, 2: done
     std::function<bool(FunctionDecl*)> visit = [&](FunctionDecl* f) -> bool {

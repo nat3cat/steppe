@@ -1162,6 +1162,51 @@ TEST_CASE("editor code reads parameters and Shared members, and keeps the rest a
           "script.plugin.hook_name");
 }
 
+TEST_CASE("noteNames() names an instrument's keys from its parameters") {
+    const std::string head = R"(#include <supple/script.h>
+
+int above(int key) { return key + 1; }
+
+struct T : Instrument {
+    static constexpr Info info = {.name = "T", .id = "com.example.t"};
+    Param low = integer("Low", 0, 127, 36);
+    void startVoice(int v) {}
+    void releaseVoice(int v) {}
+    void process(Block& io) {}
+)";
+    const auto script = [&](const std::string& body) { return head + body + "\n};\n"; };
+    auto r = compileOk(script(R"(    void noteNames(NoteNames& names) {
+        names.add(low.index(), "Kick");
+        names.add(above(low.index()), low.index() > 40 ? "High" : "Low");
+        names.add(low.index(), "Again");
+        names.add(128, "Outside");
+        names.add(-1, "Outside");
+    })"));
+    scripttest::JitRunner run(r.program);
+    auto names = run.noteNames();
+    CHECK(names.name[36] == "Kick");  // the first of its two
+    CHECK(names.name[37] == "Low");
+    CHECK(std::count(names.name.begin(), names.name.end(), "") == 126);
+    run.set(0, 60);
+    names = run.noteNames();
+    CHECK(names.name[36] == "");
+    CHECK(names.name[60] == "Kick");
+    CHECK(names.name[61] == "High");
+
+    const std::string named = "void noteNames(NoteNames& names) ";
+    CHECK(firstError(script("void noteNames(const NoteNames& names) {}")) == "script.plugin.hook");
+    CHECK(firstError(script(named + "{ low.edit(3); }")) == "script.editor.edit");
+    CHECK(firstError(script(named + "{ noteNames(names); }")) == "script.call.hook");
+    CHECK(firstError("#include <supple/script.h>\nstruct T : Effect {\n"
+                     "static constexpr Info info = {.name = \"T\", .id = \"com.example.t\"};\n" +
+                     named + "{}\nvoid process(Block& io) {}\n};\n") == "script.plugin.hook");
+
+    // A script from before the hook may have a function of that name.
+    auto own = compileOk(script(R"(    int noteNames(int key) { return key; }
+    void prepare() { noteNames(3); })"));
+    CHECK(!own.program->noteNames());
+}
+
 TEST_CASE("continuous() takes a unit, for the units without a factory") {
     const std::string source = R"(#include <supple/script.h>
 

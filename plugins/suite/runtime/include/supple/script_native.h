@@ -361,6 +361,10 @@ Hooks hooks() {
         h.stopVoice = [](void*, void* self, std::int64_t v) {
             static_cast<T*>(self)->stopVoice(static_cast<int>(v));
         };
+    if constexpr (requires(T& t, NoteNames& n) { t.noteNames(n); })
+        h.noteNames = [](void*, void* self, void* n) {
+            static_cast<T*>(self)->noteNames(*static_cast<NoteNames*>(n));
+        };
     return h;
 }
 

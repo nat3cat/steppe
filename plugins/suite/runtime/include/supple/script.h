@@ -496,6 +496,7 @@ struct Instance;
 class Painter;
 class EditorBuilder;
 class PatchBuilder;
+struct NoteNameTable;
 }  // namespace detail
 
 // A parameter: a member of the plugin, read as a number in its unit (a
@@ -1966,6 +1967,18 @@ class Patches {
 
   private:
     detail::PatchBuilder* builder_;
+};
+
+// What noteNames(NoteNames& names) fills: what an instrument's keys play, by
+// name ("Snare" on 38), which hosts show in piano rolls and drum maps. A key
+// keeps the first name it is given.
+class NoteNames {
+  public:
+    explicit NoteNames(detail::NoteNameTable& table) : table_(&table) {}
+    void add(int key, const char* name);
+
+  private:
+    detail::NoteNameTable* table_;
 };
 
 // What editor() builds: its size (480 x 320 unless given) and its controls,

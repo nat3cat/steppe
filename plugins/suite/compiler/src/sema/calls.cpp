@@ -249,7 +249,7 @@ void Sema::callName(CallExpr* c, NameExpr* n) {
         case RefKind::Function:
             callFunction(c, n->function, name + "()");
             if (self_ && self_->base != PluginKind::None && n->function->owner == self_ &&
-                isHook(self_->base, name))
+                isHook(self_->base, *n->function))
                 error(c->loc, "script.call.hook",
                       name + "() is called by the runtime, not by the script",
                       name == "prepare" ? "the runtime calls prepare() itself; put the shared work "

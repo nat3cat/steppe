@@ -97,7 +97,7 @@ bool reservedIdentifier(const std::string& name);
 FieldDecl* findField(StructDecl* s, const std::string& name);
 FunctionDecl* findMethod(StructDecl* s, const std::string& name);
 // A function the runtime calls in a plugin of this kind (hooks.cpp).
-bool isHook(PluginKind kind, const std::string& name);
+bool isHook(PluginKind kind, const FunctionDecl& f);
 
 class Sema {
   public:

@@ -41,7 +41,7 @@ constexpr char kLibrarySeparator = ':';
 
 struct Host {
     clap_host_t clap{};
-    int restarts = 0, rescanAll = 0, semanticChanges = 0;
+    int restarts = 0, rescanAll = 0, semanticChanges = 0, noteNameChanges = 0;
     bool callback = false;
     std::vector<clap_id> timers;
     std::vector<std::string> logged;
@@ -77,6 +77,9 @@ struct Host {
         static const clap_host_supple_semantic_params_t semantic{
             sizeof(clap_host_supple_semantic_params_t),
             [](const clap_host_t* h, uint32_t) { self(h).semanticChanges++; }};
+        static const clap_host_note_name_t names{
+            [](const clap_host_t* h) { self(h).noteNameChanges++; }};
+        if (!std::strcmp(id, CLAP_EXT_NOTE_NAME)) return &names;
         if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &params;
         if (!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT)) return &timer;
         if (!std::strcmp(id, CLAP_EXT_LOG)) return &log;
@@ -512,6 +515,59 @@ TEST(a_script_whose_parameters_change_redefines_the_plugin) {
     CHECK(patch.find("params")->find("gain")->asDouble() == -6.0);  // by key
     CHECK(patch.find("params")->find("trim")->asDouble() == 0.0);
     CHECK(a.host.semanticChanges >= 2);
+}
+
+TEST(an_instruments_keys_have_the_names_its_script_gives_them) {
+    {
+        Instance effect("com.example.tilt");  // which has no keys
+        CHECK(effect.plugin != nullptr);
+        if (effect.plugin)
+            CHECK(effect.plugin->get_extension(effect.plugin, CLAP_EXT_NOTE_NAME) == nullptr);
+    }
+    Library library("pluck");
+    library.edit("pluck", "    void process(Block& io) {",
+                 "    void noteNames(NoteNames& names) {\n"
+                 "        names.add(62, format(\"%.0f ms\", decay.value()));\n"
+                 "        names.add(60, \"Low\");\n"
+                 "    }\n"
+                 "    void process(Block& io) {",
+                 0);
+    Instance a("com.example.pluck");
+    const auto* names = static_cast<const clap_plugin_note_name_t*>(
+        a.plugin->get_extension(a.plugin, CLAP_EXT_NOTE_NAME));
+    CHECK(names != nullptr);
+    if (!names) return;
+    const auto read = [&] {
+        std::string all;
+        const uint32_t count = names->count(a.plugin);
+        for (uint32_t i = 0; i < count; ++i) {
+            clap_note_name_t n{};
+            CHECK(names->get(a.plugin, i, &n));
+            CHECK(n.port == -1 && n.channel == -1);
+            all += std::to_string(n.key) + " " + n.name + "; ";
+        }
+        clap_note_name_t none{};
+        CHECK(!names->get(a.plugin, count, &none));
+        return all;
+    };
+    CHECK(read() == "60 Low; 62 200 ms; ");
+    a.tick(1);
+    CHECK(a.host.noteNameChanges == 0);
+    // They follow a parameter, and the host hears of each change once.
+    CHECK(a.setPatch(CLAP_SUPPLE_SET_MERGE, R"({"params": {"level": -12}})"));
+    a.tick(1);
+    CHECK(a.host.noteNameChanges == 0);
+    CHECK(a.setPatch(CLAP_SUPPLE_SET_MERGE, R"({"params": {"decay": 500}})"));
+    a.tick(2);
+    CHECK(a.host.noteNameChanges == 1);
+    CHECK(read() == "60 Low; 62 500 ms; ");
+    // And the script, saved again while it plays.
+    a.activate();
+    library.edit("pluck", "\"Low\"", "\"Middle\"", 2);
+    a.tick(16);
+    CHECK(a.host.restarts == 0);
+    CHECK(a.host.noteNameChanges == 2);
+    CHECK(read() == "60 Middle; 62 500 ms; ");
 }
 
 TEST(a_scripts_pointer_edits_its_parameters_in_a_picture) {
