@@ -9,7 +9,6 @@
 #include "app/record_targets.h"
 #include "app_rig.h"
 #include "supple/base/ascii.h"
-#include "supple/test/result.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -26,7 +25,7 @@ struct TargetRig : AppRig {
         run("track.set", R"({"track":")" + id + R"(",)" + fields + "}");
     }
     std::vector<RecordTarget> targets(const std::vector<std::string>& ports = {}) {
-        return requireValue(recordTargets(app->head(), folder, ports));
+        return recordTargets(app->head(), folder, ports);
     }
     void occupy(const std::string& name) { std::ofstream(folder / name) << "x"; }
     int tracks = 0;

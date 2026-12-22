@@ -332,51 +332,6 @@ TEST_CASE("simultaneous recording names are distinct after ASCII case folding") 
     app.stopEngine();
 }
 
-TEST_CASE("output record mode loads but recording fails before creating files") {
-    ProcessTempDir root{"supple-record-output-"};
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    auto created = createApp({.workdir = root.path});
-    auto& app = *created;
-    auto transaction =
-        requireValue(app.beginTransaction({cmd::Origin::Type::Test, "output-mode", ""}, "Arm"));
-    // An ordinary armed input precedes the unsupported output track: neither
-    // may create a file if any track in the recording is unsupported.
-    model::Id output;
-    for (const bool unsupported : {false, true}) {
-        model::Track track;
-        track.parent = model::kMaster;
-        track.record.armed = true;
-        track.record.mode = unsupported ? model::RecordMode::Output : model::RecordMode::Input;
-        const auto id = app.txn().create(track);
-        model::Route route;
-        route.from.hwChannels = std::vector<int>{1, 2};
-        route.to.track = id;
-        const auto input = app.txn().create(route);
-        app.txn().modify<model::Track>(id, [&](auto& value) { value.record.input = input; });
-        app.txn().modify<model::Track>(model::kMaster,
-                                       [&](auto& value) { value.children.push_back(id); });
-        if (unsupported) output = id;
-    }
-    REQUIRE(app.commitTransaction(transaction));
-    REQUIRE(app.save("project.json"));
-    REQUIRE(app.open("project.json"));
-    CHECK(app.head().tracks.find(output)->record.mode == model::RecordMode::Output);
-    REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
-                            {.anticipative = false, .workers = 0}));
-    const auto result = app.transport().record();
-    CHECK_FALSE(result);
-    if (!result) {
-        CHECK(result.error().code == "record.output_unsupported");
-        CHECK(result.error().path == "/tracks/" + output.str() + "/record/mode");
-        CHECK_FALSE(result.error().message.empty());
-        CHECK(result.error().hint.find("not supported yet") != std::string::npos);
-        CHECK(result.error().hint.find("input") != std::string::npos);
-    }
-    CHECK_FALSE(app.engine()->recording());
-    CHECK_FALSE(fs::exists(app.recordDir()));
-    app.stopEngine();
-}
-
 TEST_CASE("engine shutdown commits captured audio and MIDI to the session") {
     ProcessTempDir root{"supple-record-stop-"};
     auto created = createApp({.workdir = root.path});

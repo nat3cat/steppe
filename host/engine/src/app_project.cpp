@@ -98,10 +98,8 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     pool_ = plugins_.makePool();
     pool_->racks().setCatalog(modules_);
     pendingDirtyStates_.clear();
-    if (scripts_) {
-        clearScripts_ = scripts_->active();
-        if (!clearScripts_) scripts_->clear();
-    }
+    clearScripts_ = scripts_->active();
+    if (!clearScripts_) scripts_->clear();
     history_.replace(std::move(store));
     // A saved project's journals stay on disk, offered on its next open; an unsaved one's went with
     // its folder above (ADR-0078, ADR-0080).

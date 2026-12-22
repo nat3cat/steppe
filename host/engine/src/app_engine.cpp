@@ -86,7 +86,7 @@ void EngineApp::tick() {
     std::erase_if(jobs_,
                   [](const auto& job) { return job.finished->load(std::memory_order_acquire); });
     if (planMedia_->service()) headChanged();
-    if (clearScripts_ && scripts_ && !scripts_->active()) {
+    if (clearScripts_ && !scripts_->active()) {
         scripts_->clear();
         clearScripts_ = false;
     }
@@ -123,7 +123,7 @@ void EngineApp::tick() {
     if (commands_) commands_->flushJobEvents();
     // What the tick emitted (fx.failed, engine.restarting, …) reaches scripts
     // now, not after some later command.
-    if (scripts_ && !clearScripts_) scripts_->deliver();
+    if (!clearScripts_) scripts_->deliver();
 }
 
 std::uint64_t EngineApp::serviceClockMs() const {

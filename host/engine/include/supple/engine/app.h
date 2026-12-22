@@ -220,33 +220,19 @@ class EngineApp : public cmd::Host,
     std::vector<TrackLaunch> launchState() const {
         return engine() ? engine()->launchState() : std::vector<TrackLaunch>{};
     }
-    // What launch.clip on `clip` would refuse it for now, for the clip itself
-    // (step E): track.frozen (the command's own check, engine or not), else
-    // the engine's (launch.memory, launch.clip;
-    // Engine::launchRefusal). nullopt when it would not; transport-state
-    // refusals (engine.stopped, launch.later, launch.queue) are not
-    // reported. Model thread.
-    std::optional<Error> launchRefusal(model::Id clip) const;
-    // Why launch.scene on `scene` would be refused now: its selection (frozen
-    // tracks' and memory-skipped clips left out, as the command warns) empty
-    // gives launch.scene's error, else the first clip of it the engine
-    // refuses; nullopt when it would launch, or with no engine (the command
-    // answers engine.stopped then). Model thread.
-    std::optional<Error> sceneLaunchRefusal(model::Id scene) const;
-    // Every answer launchRefusal(clip) and sceneLaunchRefusal(scene) would
-    // give now, for every clip and scene of the session the commands read,
-    // in one pass (the launcher pane's recompute, round 147 F1): equal,
-    // entry for entry, to the per-id calls; nullopt answers are left out.
-    // O(C log C + T) plus each clip's plan check. Model thread.
+    // Why launch.clip and launch.scene would be refused now, for every clip and scene that would
+    // be: with the error the command gives. A clip: track.frozen (engine or not), launch.memory or
+    // launch.clip. A scene: it holds no clip to launch (those of frozen tracks and without memory
+    // left out), or the first clip of it the engine refuses. What depends on the transport
+    // (engine.stopped, launch.later, launch.queue) is not reported. Linear in the session, plus a
+    // plan check for each clip.
     struct LaunchRefusals {
         std::map<model::Id, Error> clips, scenes;
     };
     LaunchRefusals launchRefusals() const;
-    // Moves whenever the two refusals above can change, read outside a
-    // transaction: a plan the engine publishes, an engine starting or
-    // stopping, a version of the session (an edit such as track.freeze, an
-    // undo) and a project opened. Never repeats a value. The launcher pane
-    // compares it each frame and asks again when it moves. Model thread.
+    // Moves whenever launchRefusals() can change: with a plan the engine publishes, an engine that
+    // starts or stops, a version of the session and a project opened. Never repeats a value. The
+    // launcher pane compares it each frame.
     std::uint64_t launchRefusalGeneration() const;
     // Whether launch.capture is on (L4).
     bool launchCapturing() const { return engine() && engine()->launchCapturing(); }
@@ -463,7 +449,6 @@ class EngineApp : public cmd::Host,
     // project when its head changed and an autosave interval has passed.
     void tick();
     Waitable serviceWaitable() const { return mainWake_.waitable(); }
-    int serviceFd() const { return serviceWaitable().fd(); }
     // All persistent local instances, including probes and retired plans.
     struct ServiceFd {
         int fd;
@@ -679,7 +664,6 @@ class EngineApp : public cmd::Host,
         bool operator==(const RefusalInputs&) const = default;
     };
     mutable RefusalInputs refusalInputs_;
-    // launchRefusal(clip)'s answer from `s` (the batch shares it).
     std::optional<Error> clipRefusal(const model::Session& s, model::Id clip) const;
     mutable std::uint64_t refusalGeneration_ = 0;
     struct OutputGesture {

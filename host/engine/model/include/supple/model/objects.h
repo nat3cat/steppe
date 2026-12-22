@@ -133,7 +133,7 @@ struct MeterObj {
 
 enum class Solo : std::uint8_t { Off, On, InPlace, Defeat };
 enum class Monitor : std::uint8_t { Off, On, Auto };
-enum class RecordMode : std::uint8_t { Input, Output, MidiOverdub, MidiReplace };
+enum class RecordMode : std::uint8_t { Input, MidiOverdub, MidiReplace };
 
 struct ParentSend {
     bool enabled = true;

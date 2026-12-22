@@ -560,7 +560,7 @@ const Schema<Track>& schemaOf<Track>() {
                 .field("monitor", &RecordSettings::monitor, schemaOf<Monitor>())
                 .field("mode", &RecordSettings::mode,
                        schema::enumeration<RecordMode>({{RecordMode::Input, "input"},
-                                                        {RecordMode::Output, "output"},
+                                                        {RecordMode::Input, "output"},
                                                         {RecordMode::MidiOverdub, "midi_overdub"},
                                                         {RecordMode::MidiReplace, "midi_replace"}}))
                 .build();

@@ -15,6 +15,14 @@ using namespace supple;
 using namespace supple::engine;
 using namespace clip_player_test;
 
+namespace {
+// Why launching `id` would be refused, out of EngineApp::launchRefusals().
+std::optional<Error> refusalOf(const std::map<model::Id, Error>& refused, model::Id id) {
+    const auto it = refused.find(id);
+    return it == refused.end() ? std::nullopt : std::optional<Error>(it->second);
+}
+}  // namespace
+
 TEST_CASE(
     "an audio clip launches while the master playrate keeps the pitch, one with take FX too") {
     // Launched audio reads through a stretch converter warmed up before its
@@ -101,9 +109,9 @@ TEST_CASE("launches under a master playrate play as the offline replay, in both 
 }
 
 TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, and say when") {
-    // Step E: EngineApp::launchRefusal and sceneLaunchRefusal run the
-    // commands' own checks without launching; launchRefusalGeneration moves
-    // whenever their answers can change. twoTracks: cl_1 (MIDI, tr_1) and
+    // EngineApp::launchRefusals() runs the commands' own checks without
+    // launching; launchRefusalGeneration() moves whenever its answers can
+    // change. twoTracks: cl_1 (MIDI, tr_1) and
     // cl_2 (audio, tr_2) in sc_1; a take-FX audio clip on tr_2 in sc_2.
     Project p;
     twoTracks(p);
@@ -123,57 +131,35 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
         auto r = p.bus->execute({command, std::move(a), kOrigin});
         return r ? Error("", "", "", "") : r.error();
     };
-    // The batch equals the per-id calls, entry for entry.
-    const auto batchAgrees = [&] {
-        const auto batch = p.app->launchRefusals();
-        const auto same = [](const std::optional<Error>& one, const auto& map, model::Id id) {
-            const auto it = map.find(id);
-            if (!one || it == map.end()) return !one && it == map.end();
-            return one->code == it->second.code && one->message == it->second.message &&
-                   one->hint == it->second.hint && one->path == it->second.path;
-        };
-        const model::Session& s = p.app->head();
-        std::size_t clips = 0, scenes = 0;
-        for (const auto& e : s.clips) {
-            CHECK_MESSAGE(same(p.app->launchRefusal(e.id), batch.clips, e.id), e.id.str());
-            clips += p.app->launchRefusal(e.id).has_value();
-        }
-        for (const auto& e : s.scenes) {
-            CHECK_MESSAGE(same(p.app->sceneLaunchRefusal(e.id), batch.scenes, e.id), e.id.str());
-            scenes += p.app->sceneLaunchRefusal(e.id).has_value();
-        }
-        CHECK(batch.clips.size() == clips);
-        CHECK(batch.scenes.size() == scenes);
-    };
     auto launchTake = json::Value::object({{"clip", chained}});
     // No engine: nothing refused (a press answers engine.stopped).
-    CHECK_FALSE(p.app->launchRefusal(take));
-    CHECK_FALSE(p.app->sceneLaunchRefusal(id("sc_2")));
-    batchAgrees();
+    CHECK_FALSE(refusalOf(p.app->launchRefusals().clips, take));
+    CHECK_FALSE(refusalOf(p.app->launchRefusals().scenes, id("sc_2")));
     CHECK_FALSE(moved());  // asked twice, nothing changed
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     REQUIRE(p.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128}, kInCallback));
     CHECK(moved());
-    for (const model::Id clip : {midi, audio, take}) CHECK_FALSE(p.app->launchRefusal(clip));
+    for (const model::Id clip : {midi, audio, take})
+        CHECK_FALSE(refusalOf(p.app->launchRefusals().clips, clip));
     // Keeping the pitch: nothing is refused, the take-FX clip either
     // (ADR-0097), nor the scene holding it.
     p.run("transport.playrate.set", R"({"rate": 0.5, "preserve_pitch": true})");
     REQUIRE(p.app->engine()->awaitPlan());
     CHECK(moved());
-    for (const model::Id clip : {midi, audio, take}) CHECK_FALSE(p.app->launchRefusal(clip));
-    CHECK_FALSE(p.app->sceneLaunchRefusal(id("sc_1")));
-    CHECK_FALSE(p.app->sceneLaunchRefusal(id("sc_2")));
-    batchAgrees();  // a take-chain clip under preserve
+    for (const model::Id clip : {midi, audio, take})
+        CHECK_FALSE(refusalOf(p.app->launchRefusals().clips, clip));
+    CHECK_FALSE(refusalOf(p.app->launchRefusals().scenes, id("sc_1")));
+    CHECK_FALSE(refusalOf(p.app->launchRefusals().scenes, id("sc_2")));
     CHECK_FALSE(moved());
     // Back at 1 (freezing needs it), the plan that follows launches it.
     p.run("transport.playrate.set", R"({"rate": 1, "preserve_pitch": false})");
     REQUIRE(p.app->engine()->awaitPlan());
     CHECK(moved());
-    CHECK_FALSE(p.app->launchRefusal(take));
-    CHECK_FALSE(p.app->sceneLaunchRefusal(id("sc_2")));
-    // An edit on its way: a clip with new audio waits for its preparation
-    // before the engine loads it. The pane answers from the commands'
-    // session, as the press does: the running plan lacks the clip.
+    CHECK_FALSE(refusalOf(p.app->launchRefusals().clips, take));
+    CHECK_FALSE(refusalOf(p.app->launchRefusals().scenes, id("sc_2")));
+    // An edit on its way (round 145 B1): a clip with new audio waits for its
+    // preparation before the engine loads it. The pane answers from the
+    // commands' session, as the press does: the running plan lacks the clip.
     p.run("scene.add", "{}");  // sc_3, away from the scenes checked below
     auto added = j(R"({"track": "tr_1", "scene": "sc_3"})");
     added["audio_file"] = p.ramp("pending.wav", 24000).string();
@@ -183,12 +169,11 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
     auto pressFresh = json::Value::object({{"clip", fresh}});
     const Error pending = refusedBy("launch.clip", pressFresh);
     CHECK(pending.code == "launch.clip");
-    const auto onItsWay = p.app->launchRefusal(id(fresh.c_str()));
+    const auto onItsWay = refusalOf(p.app->launchRefusals().clips, id(fresh.c_str()));
     CHECK(code(onItsWay) == pending.code);
     CHECK((onItsWay ? onItsWay->message : "") == pending.message);
     CHECK((onItsWay ? onItsWay->hint : "") == pending.hint);
     CHECK((onItsWay ? onItsWay->path : "") == pending.path);
-    batchAgrees();  // a clip on its way, and a scene holding only it
     // Prepared and loaded (the app's tick), it launches.
     for (int i = 0; p.app->preparingAudio(); ++i) {
         REQUIRE(i < 100'000);
@@ -196,41 +181,39 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     CHECK(moved());
-    CHECK_FALSE(p.app->launchRefusal(id(fresh.c_str())));
+    CHECK_FALSE(refusalOf(p.app->launchRefusals().clips, id(fresh.c_str())));
     // A frozen track: track.frozen, from the edit on (before its plan); a
     // scene left with nothing to play answers launch.scene, as the command.
     p.run("track.freeze", R"({"track": "tr_2"})");
     CHECK(moved());
-    CHECK(code(p.app->launchRefusal(audio)) == "track.frozen");
-    CHECK(code(p.app->launchRefusal(take)) == "track.frozen");
-    const auto frozen = p.app->launchRefusal(audio);
+    CHECK(code(refusalOf(p.app->launchRefusals().clips, audio)) == "track.frozen");
+    CHECK(code(refusalOf(p.app->launchRefusals().clips, take)) == "track.frozen");
+    const auto frozen = refusalOf(p.app->launchRefusals().clips, audio);
     const Error frozenPressed = refusedBy("launch.clip", j(R"({"clip": "cl_2"})"));
     CHECK(frozenPressed.code == "track.frozen");
     CHECK(frozenPressed.path == (frozen ? frozen->path : ""));
-    const auto empty = p.app->sceneLaunchRefusal(id("sc_2"));
+    const auto empty = refusalOf(p.app->launchRefusals().scenes, id("sc_2"));
     const Error emptyPressed = refusedBy("launch.scene", j(R"({"scene": "sc_2"})"));
     CHECK(code(empty) == "launch.scene");
     CHECK(emptyPressed.code == "launch.scene");
     CHECK(emptyPressed.message == (empty ? empty->message : ""));
     CHECK(emptyPressed.path == (empty ? empty->path : ""));
-    CHECK_FALSE(p.app->sceneLaunchRefusal(id("sc_1")));  // cl_1 plays
-    batchAgrees();  // a frozen track, and a scene left with nothing
+    CHECK_FALSE(refusalOf(p.app->launchRefusals().scenes, id("sc_1")));  // cl_1 plays
     // An undo is a version too: the freeze undone, then redone.
     p.run("history.undo", "{}");
     CHECK(moved());
-    CHECK(code(p.app->launchRefusal(audio)) != "track.frozen");
+    CHECK(code(refusalOf(p.app->launchRefusals().clips, audio)) != "track.frozen");
     p.run("history.redo", "{}");
     CHECK(moved());
-    CHECK(code(p.app->launchRefusal(audio)) == "track.frozen");
+    CHECK(code(refusalOf(p.app->launchRefusals().clips, audio)) == "track.frozen");
     // Stopped: a frozen track's clip is still refused (launch.clip's check
     // comes before the engine's); nothing else is.
     p.app->stopEngine();
     CHECK(moved());
-    CHECK(code(p.app->launchRefusal(audio)) == "track.frozen");
+    CHECK(code(refusalOf(p.app->launchRefusals().clips, audio)) == "track.frozen");
     CHECK(refusedBy("launch.clip", j(R"({"clip": "cl_2"})")).code == "track.frozen");
-    CHECK_FALSE(p.app->launchRefusal(midi));
-    CHECK_FALSE(p.app->sceneLaunchRefusal(id("sc_2")));
-    batchAgrees();  // no engine
+    CHECK_FALSE(refusalOf(p.app->launchRefusals().clips, midi));
+    CHECK_FALSE(refusalOf(p.app->launchRefusals().scenes, id("sc_2")));
     // A new engine counts its plans from 0: the generation still never repeats.
     std::uint64_t before = p.app->launchRefusalGeneration();
     REQUIRE(p.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128}, kInCallback));

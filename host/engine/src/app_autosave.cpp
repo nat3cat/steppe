@@ -58,8 +58,7 @@ fs::path EngineApp::newerAutosave(const fs::path& project) const {
 
 bool EngineApp::captureFxState(model::Id id, Error* failure) {
     // A frozen home locks its racks' plug-ins (ADR-0075): their state stays.
-    if (history_.open() || !pool_ || model::frozenOwner(head(), id) ||
-        model::frozenRackHome(head(), id))
+    if (history_.open() || model::frozenOwner(head(), id) || model::frozenRackHome(head(), id))
         return false;
     const model::FxInstance* fx = head().fx.find(id);
     if (!fx) return false;

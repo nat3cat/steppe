@@ -231,8 +231,8 @@ void registerTransportCommands(cmd::Registry& registry) {
             c.description =
                 "Recording requires saved master rate 1 and no active master rate "
                 "envelope that leaves 1 anywhere, including automation items. "
-                "Non-unity recording and an armed track with unsupported output record mode "
-                "are refused before opening files. An armed master records its output (after "
+                "Non-unity recording is refused before opening files. An armed master records its "
+                "output (after "
                 "its fader, before its own items) as an item on the master; while it records, "
                 "its items are silent in the punch range, or everywhere without punch. "
                 "Armed channels in midi_overdub or midi_replace also record every incoming "
@@ -248,9 +248,6 @@ void registerTransportCommands(cmd::Registry& registry) {
                  "arm the destination in a MIDI record mode and load it before recording"});
             c.errors.push_back({"record.playrate", "master playrate can leave unity",
                                 "set rate to 1 and disable non-unity master playrate automation"});
-            c.errors.push_back({"record.output_unsupported",
-                                "output recording is not supported yet",
-                                "use track.set {record_mode: input} on the reported track"});
         }
         c.examples = {{"While the engine runs", j("{}"),
                        j(std::string(R"({"playing": )") + (playing ? "true" : "false") +

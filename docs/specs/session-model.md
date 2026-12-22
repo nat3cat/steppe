@@ -170,7 +170,7 @@ Fields:
 | `parent_send` | `{enabled}` | the encoded main pair into the parent (no level or channel map of its own) |
 | `hw_output` | [int] or absent | masters only (ADR-0056): the device output channels the main pair plays to, 1-based and at most 64: `[l, r]`, `[mono]` ((L+R)/2) or `[]` (none). Absent: tr_0 plays to `[1, 2]`, other masters to none. Masters sharing a channel add |
 | `lane_mute` | bool | masters only (ADR-0057): silences the master's own items and nothing else; default false |
-| `record` | `{armed, input: audio route id or null, midi_input?: MIDI route id, monitor: off|on|auto, mode: input|output|midi_overdub|midi_replace}` | channels; on masters only `armed` (it records the master's output, ADR-0057). `output` still loads from project files, but an armed output-mode channel prevents recording with `record.output_unsupported` before any file is created; use input mode instead |
+| `record` | `{armed, input: audio route id or null, midi_input?: MIDI route id, monitor: off|on|auto, mode: input|midi_overdub|midi_replace}` | channels; on masters only `armed` (it records the master's output, ADR-0057). `output` in a file reads as `input` |
 | `timebase` | enum or `project` | default for its items (channels) |
 | `chain`, `input_chain` | [fx id] | §1.7; `input_chain` on channels only |
 | `chain_midi` | `bus` \| `instrument` | what the chain does with MIDI (ADR-0068), default `bus`: every plug-in with a note input hears the chain's MIDI bus and note-output plug-ins feed it; `instrument`: only the chain's first plug-in with a note input hears the track's MIDI, as before 2.10. Kept by track templates and `track.duplicate`; part of the freeze hash, omitted at its default |

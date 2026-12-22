@@ -195,14 +195,13 @@ Result<TransportInfo> TransportControl::record() {
     const model::Session session = client_.view();
     SUPPLE_TRY(model::validateRecordingPlayrate(session));
     auto targets = recordTargets(session, client_.recordDir(), engine_->midiPorts());
-    if (!targets) return std::move(targets).error();
     const auto punch = punchFrames(punch_, engine_->config().sampleRate);
     if (!punch) return punch.error();
     std::vector<std::filesystem::path> files;
     // A recording master's own items are silent where it records: in the punch range, else
     // everywhere (ADR-0057). The plan changes before the recording starts.
     std::vector<RecordingMaster> masters;
-    for (const RecordTarget& target : *targets) {
+    for (const RecordTarget& target : targets) {
         files.push_back(target.file);
         if (target.output)
             masters.push_back({target.track, !punch_.enabled, punch_.start, punch_.end});
@@ -212,7 +211,7 @@ Result<TransportInfo> TransportControl::record() {
         recordingMasters_ = true;
         client_.reloadPlan();
     }
-    if (Status started = engine_->startRecording(std::move(*targets), *punch); !started) {
+    if (Status started = engine_->startRecording(std::move(targets), *punch); !started) {
         if (std::exchange(recordingMasters_, false)) {
             engine_->setRecordingMasters({});
             client_.reloadPlan();

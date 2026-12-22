@@ -141,6 +141,17 @@ TEST_CASE("files of 2.24, 2.27 and 2.29 open as they were saved") {
     }
 }
 
+TEST_CASE("a channel set to record its output records its input") {
+    const Session s = opened(file("6", R"(
+        "project":{"name":"Old","masters":["tr_0"],"next_ids":{"tp":2,"ts":2,"tr":2}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
+                  "tr_1":{"name":"Vocal","type":"channel","parent":"tr_0",
+                          "record":{"armed":true,"monitor":"off","mode":"output"}}})"));
+    const Track& vocal = *s.tracks.find({Kind::Track, 1});
+    CHECK(vocal.record.armed);
+    CHECK(vocal.record.mode == RecordMode::Input);
+}
+
 TEST_CASE("a 1.x file is refused, saying what opens") {
     const auto refused =
         requireError(parseProject(R"({"schema":"supple.project/1.7","project":{},"tracks":{}})"));

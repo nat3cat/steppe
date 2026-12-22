@@ -11,7 +11,7 @@ namespace supple::engine {
 // What recording `session` now writes: a target for every armed track with an input and every
 // armed master, each with a file in `folder` whose name nothing there uses. `midiPorts`: the
 // device's MIDI inputs, in its order.
-Result<std::vector<RecordTarget>> recordTargets(const model::Session& session,
-                                                const std::filesystem::path& folder,
-                                                const std::vector<std::string>& midiPorts);
+std::vector<RecordTarget> recordTargets(const model::Session& session,
+                                        const std::filesystem::path& folder,
+                                        const std::vector<std::string>& midiPorts);
 }  // namespace supple::engine

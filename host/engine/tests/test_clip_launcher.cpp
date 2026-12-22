@@ -1298,19 +1298,15 @@ TEST_CASE("clip audio is prepared after the arrangement, in launch order, as far
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         REQUIRE(l.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
                                    EngineOptions{.anticipative = false, .workers = 0}));
-        CHECK(l.fails("launch.clip", R"({"clip": "cl_2"})").code == "launch.memory");
+        const Error pressed = l.fails("launch.clip", R"({"clip": "cl_2"})");
+        CHECK(pressed.code == "launch.memory");
         // The launcher's refusals: cl_2 alone; sc_2 still launches cl_4.
-        const auto memory = l.app->launchRefusal(id("cl_2"));
-        CHECK((memory ? memory->code : "") == "launch.memory");
-        CHECK_FALSE(l.app->launchRefusal(id("cl_4")));
-        CHECK_FALSE(l.app->sceneLaunchRefusal(id("sc_2")));
-        // The batch gives the same: cl_2 alone.
         const auto batch = l.app->launchRefusals();
         REQUIRE(batch.clips.size() == 1);
         CHECK(batch.clips.begin()->first == id("cl_2"));
-        CHECK(batch.clips.begin()->second.code == "launch.memory");
-        CHECK(batch.clips.begin()->second.message == (memory ? memory->message : ""));
-        CHECK(batch.clips.begin()->second.path == (memory ? memory->path : ""));
+        CHECK(batch.clips.begin()->second.code == pressed.code);
+        CHECK(batch.clips.begin()->second.message == pressed.message);
+        CHECK(batch.clips.begin()->second.path == pressed.path);
         CHECK(batch.scenes.empty());
         auto scene = l.run("launch.scene", R"({"scene": "sc_2"})");
         REQUIRE(scene["tracks"].size() == 1);

@@ -251,14 +251,13 @@ void EngineApp::noteUnplayedEdit() {
 // --- cmd::Host ------------------------------------------------------------------------------
 
 void EngineApp::attachCommands(cmd::Dispatcher& dispatcher) {
-    if (!scripts_) scripts_ = std::make_unique<lua::Runtime>();
     scripts_->setCommands(dispatcher.registry(), dispatcher);
 }
 
 cmd::Context EngineApp::makeContext(const cmd::Origin& origin) {
     cmd::Context ctx(origin);
     ctx.provide<EngineApp>(*this);
-    if (scripts_) ctx.provide<lua::Runtime>(*scripts_);
+    ctx.provide<lua::Runtime>(*scripts_);
     return ctx;
 }
 
@@ -277,7 +276,7 @@ Status EngineApp::rollbackTransaction(std::uint64_t id) {
 Result<std::function<Status()>> EngineApp::invocationSavepoint() {
     auto restore = history_.savepoint();
     if (!restore) return std::function<Status()>{};
-    auto scriptEvents = scripts_ ? scripts_->eventSavepoint() : std::function<void()>{};
+    auto scriptEvents = scripts_->eventSavepoint();
     return std::function<Status()>([this, restore = std::move(restore), events = events_.size(),
                                     scriptEvents = std::move(scriptEvents)] {
         restore();
@@ -310,17 +309,17 @@ void EngineApp::log(cmd::LogRecord record) {
 void EngineApp::emit(std::string_view topic, json::Value payload) {
     // Scripts see the event once the emitting command has finished
     // (commandFinished), like the clients on the control socket.
-    if (scripts_) scripts_->event(topic, payload);
+    scripts_->event(topic, payload);
     events_.emplace_back(std::string(topic), std::move(payload));
 }
 
 void EngineApp::commandFinished() {
     mainWake_.notify();  // deadlines/FD subscriptions may have changed
-    if (clearScripts_ && scripts_ && !scripts_->active()) {
+    if (clearScripts_ && !scripts_->active()) {
         scripts_->clear();
         clearScripts_ = false;
     }
-    if (scripts_ && !clearScripts_) scripts_->deliver();
+    if (!clearScripts_) scripts_->deliver();
 }
 
 std::vector<std::pair<std::string, json::Value>> EngineApp::takeEvents() {
@@ -365,10 +364,6 @@ std::optional<Error> EngineApp::clipRefusal(const model::Session& s, model::Id c
     return refused;
 }
 
-std::optional<Error> EngineApp::launchRefusal(model::Id clip) const {
-    return history_.open() ? clipRefusal(view(), clip) : clipRefusal(head(), clip);
-}
-
 EngineApp::LaunchRefusals EngineApp::launchRefusals() const {
     LaunchRefusals out;
     const auto all = [&](const model::Session& s) {
@@ -411,25 +406,6 @@ std::uint64_t EngineApp::launchRefusalGeneration() const {
         ++refusalGeneration_;
     }
     return refusalGeneration_;
-}
-
-std::optional<Error> EngineApp::sceneLaunchRefusal(model::Id scene) const {
-    if (!engine()) return std::nullopt;
-    const auto refusal = [&](const model::Session& s) -> std::optional<Error> {
-        const SceneLaunch selection = sceneLaunchRequests(s, scene, engine()->clipsSkipped());
-        if (selection.requests.empty()) {
-            Error none = sceneHasNoClip(scene);
-            none.path = "/args/scene";
-            return none;
-        }
-        for (const LaunchRequest& r : selection.requests)
-            if (auto refused = engine()->launchRefusal(r)) {
-                refused->path = "/args/scene";
-                return refused;
-            }
-        return std::nullopt;
-    };
-    return history_.open() ? refusal(view()) : refusal(head());
 }
 
 }  // namespace supple::engine

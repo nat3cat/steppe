@@ -52,18 +52,13 @@ bool recordsSentNotes(const model::Session& s, model::Id track, model::RecordMod
 }
 }  // namespace
 
-Result<std::vector<RecordTarget>> recordTargets(const model::Session& s, const fs::path& folder,
-                                                const std::vector<std::string>& midiPorts) {
+std::vector<RecordTarget> recordTargets(const model::Session& s, const fs::path& folder,
+                                        const std::vector<std::string>& midiPorts) {
     std::vector<RecordTarget> out;
     FreeNames names(folder);
     for (const auto& e : s.tracks) {
         const model::Track& track = *e.value;
         if (!track.record.armed) continue;
-        if (track.record.mode == model::RecordMode::Output)
-            return Error("record.output_unsupported", "output recording is not supported yet",
-                         "/tracks/" + e.id.str() + "/record/mode",
-                         "output recording is not supported yet; use track.set {track: \"" +
-                             e.id.str() + "\", record_mode: \"input\"}");
         const std::string name = track.name.empty() ? e.id.str() : track.name;
         RecordTarget target;
         target.track = e.id;

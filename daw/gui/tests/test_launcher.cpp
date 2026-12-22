@@ -764,17 +764,15 @@ std::set<model::Id> agreeWithEngine(LauncherFixture& f, const char* when) {
     const views::LauncherPane& pane = f.view->launcherPane();
     const views::LauncherHeader& header = f.view->launcherHeader();
     const views::LaunchRefusals& held = f.view->launchRefusals();
-    const model::Session& s = f.app->head();
     std::set<model::Id> clips, scenes;
-    for (const auto& e : s.clips)
-        if (const auto refused = f.app->launchRefusal(e.id)) {
-            clips.insert(e.id);
-            const auto it = held.clips.find(e.id);
-            INFO(e.id.str() << " " << refused->code);
-            CHECK((it != held.clips.end() && it->second == refused->code));
-        }
-    for (const auto& e : s.scenes)
-        if (f.app->sceneLaunchRefusal(e.id)) scenes.insert(e.id);
+    const auto refusals = f.app->launchRefusals();
+    for (const auto& [id, refused] : refusals.clips) {
+        clips.insert(id);
+        const auto it = held.clips.find(id);
+        INFO(id.str() << " " << refused.code);
+        CHECK((it != held.clips.end() && it->second == refused.code));
+    }
+    for (const auto& [id, refused] : refusals.scenes) scenes.insert(id);
     CHECK(std::set<model::Id>(pane.stats.refusedClips.begin(), pane.stats.refusedClips.end()) ==
           clips);
     CHECK(pane.stats.refused == static_cast<int>(clips.size()));
@@ -821,8 +819,8 @@ TEST_CASE("launcher: the pane dims what a press would be refused for, as the eng
     // included.
     f.exec("transport.playrate.set", R"({"rate":1.5,"preserve_pitch":true})");
     CHECK(agreeWithEngine(f, "1.5 keeping the pitch").empty());
-    CHECK_FALSE(f.app->launchRefusal(pad));
-    CHECK_FALSE(f.app->launchRefusal(chained));
+    CHECK_FALSE(f.app->launchRefusals().clips.contains(pad));
+    CHECK_FALSE(f.app->launchRefusals().clips.contains(chained));
     CHECK(header.stats.refusedScenes.empty());
     // At 1 with the pitch still kept, and with it off: whatever the plan
     // then answers, the pane says the same; off, nothing dims.
@@ -842,7 +840,7 @@ TEST_CASE("launcher: the pane dims what a press would be refused for, as the eng
     CHECK(f.view->launchRefusals().scenes.at(id("sc_4")) == "launch.clip");
     // Prepared, then loaded on a later service (a load also waits while a
     // rate change is in flight, as the one above may be).
-    for (int i = 0; f.app->preparingAudio() || f.app->launchRefusal(fresh); ++i) {
+    for (int i = 0; f.app->preparingAudio() || f.app->launchRefusals().clips.contains(fresh); ++i) {
         REQUIRE(i < 100'000);  // a hang guard, not a timing check
         f.app->tick();
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
