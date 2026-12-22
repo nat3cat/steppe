@@ -325,6 +325,27 @@ TEST_CASE("scan kills descendants retaining stdout at its deadline") {
     CHECK(WTERMSIG(status) == SIGKILL);
 }
 
+TEST_CASE("modules are read at once, and the list keeps the order of the search path") {
+    ScanTest fixture;
+    const std::vector<fs::path> files{fixture.copy(SCAN_GOOD_PATH, "a.clap"),
+                                      fixture.copy(FIXTURE_CLAP_PATH, "b.clap"),
+                                      fixture.copy(SCAN_GOOD_PATH, "c.clap")};
+    // Each child waits for all three to have started: read one after another, the first would
+    // wait until its deadline.
+    fixture.bridgeScript("touch '" + fixture.dir.string() + "/started.'$$\n" + "while [ $(ls '" +
+                         fixture.dir.string() +
+                         "' | grep -c '^started') -lt 3 ]; do sleep 0.01; done\n" + "exec '" +
+                         std::string(BRIDGE_PATH) + "' \"$@\"\n");
+    fixture.options.atOnce = 3;
+    ScanReport report;
+    const auto found = requireValue(scan(files, fixture.options, &report));
+    CHECK(report.failures.empty());
+    REQUIRE(found.size() > 2);
+    CHECK(found.front().path == files[0]);
+    CHECK(found[1].path == files[1]);
+    CHECK(found.back().path == files[2]);
+}
+
 TEST_CASE("missing scan bridge warns and preserves catalogue; explicit test hook bypasses cache") {
     ScanTest fixture;
     const auto good = fixture.copy(SCAN_GOOD_PATH, "good.clap");
@@ -335,7 +356,6 @@ TEST_CASE("missing scan bridge warns and preserves catalogue; explicit test hook
     CHECK(fallback.size() == 1);
     REQUIRE(report.warnings.size() == 1);
     CHECK(report.warnings[0].code == "host.scan.unsupervised");
-    CHECK(lastScanReport().warnings.size() == 1);
     fixture.options.bridgeExecutable = fixture.dir;
     REQUIRE(scan(std::span<const fs::path>(&good, 1), fixture.options, &report));
     REQUIRE(report.warnings.size() == 1);

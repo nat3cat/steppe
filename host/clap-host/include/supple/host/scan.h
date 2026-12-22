@@ -42,6 +42,8 @@ struct ScanOptions {
     bool retryFailed = false;  // scan again what the cache says failed
     // Test-only: bypass supervision and the cache, like trusted stock modules.
     bool forceInProcess = false;
+    // How many modules are read at once; 0: as many as the machine has cores, at most four.
+    unsigned atOnce = 0;
     // Supervise every module, stock ones too, and refuse when the bridge is
     // missing: a scan off the main thread must not load a plug-in in process.
     bool superviseAll = false;
@@ -58,9 +60,6 @@ struct ScanReport {
 };
 Result<std::vector<PluginInfo>> scan(std::span<const std::filesystem::path> dirsOrFiles,
                                      const ScanOptions& options, ScanReport* report = nullptr);
-// Report for the last scan on this thread, including the compatible one-argument API.
-// Catalogue owners should retain it alongside the returned available plugins.
-const ScanReport& lastScanReport();
 // CLAP and VST3 standard search paths, plus CLAP_PATH/VST3_PATH (existing only).
 std::vector<std::filesystem::path> defaultSearchPath();
 // The executable image file of a scanned CLAP: its path, or for a macOS bundle the

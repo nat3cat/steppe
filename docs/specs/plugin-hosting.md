@@ -134,7 +134,8 @@ one id in several places the first wins, and the others are `shadowed`.
 
 - **Every module that is not ours is opened in a bridge** (`<slug>-bridge
   --scan`), which has 20 s and 1 MiB for its answer. A plug-in that crashes or
-  hangs there is an entry in the report, not in the app.
+  hangs there is an entry in the report, not in the app. Up to four are read at
+  once; the list and the report keep the order of the search path.
 - **The outcome is cached, failures included**, until a file of the module
   changes in size or time. A person who asks for a rescan means the failed ones too
   (`Rescan::Failed`): a slow first start is no reason to stay hidden.

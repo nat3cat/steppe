@@ -5,6 +5,8 @@
 #include "bridge_process.h"
 #include "clap_library.h"
 #include "supple/base/files.h"
+#include "supple/base/hash.h"
+#include "supple/base/stop.h"
 #include "supple/json/json.h"
 #include "supple/product.h"
 #include "supple/script_export.hpp"
@@ -16,13 +18,17 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
+#include <optional>
 #include <set>
+#include <thread>
 
 namespace supple::host {
 namespace fs = std::filesystem;
@@ -55,7 +61,6 @@ bool scriptPlayer(const fs::path& module) {
     }
     return false;
 }
-thread_local ScanReport gReport;
 
 Error invalidOutput() {
     return Error("host.scan.invalid_output", "the plugin's scan returned invalid output", "/path",
@@ -224,11 +229,7 @@ fs::path cacheDirectory() {
 fs::path cacheFile(const fs::path& directory, const fs::path& module) {
     // A filename hash only: the full canonical path is checked in the record,
     // so even a hash collision can only cause a cache miss.
-    std::uint64_t hash = 14695981039346656037ull;
-    for (const unsigned char c : platform::pathText(module)) {
-        hash ^= c;
-        hash *= 1099511628211ull;
-    }
+    const std::uint64_t hash = fnv1a(platform::pathText(module));
     return directory / (std::to_string(hash) + ".json");
 }
 
@@ -344,130 +345,170 @@ Result<std::vector<PluginInfo>> parseScanReply(const json::Value& reply, const f
     return result;
 }
 
-const ScanReport& lastScanReport() { return gReport; }
-
 Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths) {
     return scan(paths, ScanOptions{});
 }
 
+namespace {
+using Outcome = Result<std::vector<PluginInfo>>;
+
+// One module of a scan. Only one thread at a time touches it.
+struct Module {
+    fs::path path;       // as found
+    fs::path canonical;  // as the cache and the child name it
+    json::Value key;     // what its files were like
+    fs::path record;     // its cache file; empty: never cached
+    std::optional<Outcome> outcome;
+    bool cached = false;
+    std::optional<Error> warning;
+};
+
+// What the cache says of `m`, if it is about the files as they are and need not be tried again.
+void readCache(Module& m, const ScanOptions& options) {
+    if (m.record.empty()) return;
+    const std::size_t limit = options.maxOutputBytes + (1u << 20);
+    auto text = readTextFile(m.record, limit);
+    if (!text) return;
+    auto record = json::parse(*text, {.maxDepth = 32, .maxBytes = limit});
+    if (!record) return;
+    const auto is = [&](const char* name, const json::Value& value) {
+        const auto* v = record->find(name);
+        return v && *v == value;
+    };
+    const auto* reply = record->find("reply");
+    if (!reply || !is("schema", json::Value(std::string(kSchema))) ||
+        !is("version", json::Value(kCacheVersion)) || !is("key", m.key))
+        return;
+    auto known = parseScanReply(*reply, m.canonical, m.path.extension() == ".vst3");
+    // A failure is read back only if it is one, not a record that cannot be read.
+    if (!known && (options.retryFailed || !reply->find("error") || scanReply(known) != *reply))
+        return;
+    if (known)
+        for (auto& info : *known) info.path = m.path;
+    m.outcome = std::move(known);
+    m.cached = true;
+}
+
+// A failure of the plug-in's, not of this machine at this moment.
+bool lasting(const Error& error) {
+    static constexpr std::string_view kCodes[] = {
+        "host.scan.crashed",      "host.scan.timeout", "host.scan.invalid_output",
+        "host.scan.output_limit", "host.load",         "host.scan.load"};
+    return std::find(std::begin(kCodes), std::end(kCodes), error.code) != std::end(kCodes);
+}
+
+void writeCache(Module& m) {
+    if (m.record.empty() || (!*m.outcome && !lasting(m.outcome->error()))) return;
+    // Not for a module that changed while it was read.
+    const auto after = fingerprint(m.path);
+    if (!after || *after != m.key || scriptPlayer(m.path)) return;
+    auto record = json::Value::object({{"schema", kSchema},
+                                       {"version", kCacheVersion},
+                                       {"key", m.key},
+                                       {"reply", scanReply(*m.outcome)}});
+    if (*m.outcome)
+        for (auto& info : record["reply"]["plugins"].asArray())
+            info["path"] = platform::pathText(m.canonical);
+    if (auto written = writeFileAtomic(m.record, json::writeCanonical(record)); !written)
+        m.warning = written.error();
+}
+
+// Reads each module in a bridge of its own, several at once. Most of the time of a first scan is
+// the plug-ins' own start.
+void readInBridges(std::span<Module* const> modules, const fs::path& bridge,
+                   const ScanOptions& options) {
+    std::atomic<std::size_t> next{0};
+    const auto work = [&] {
+        for (std::size_t k = next++; k < modules.size(); k = next++) {
+            modules[k]->outcome = supervise(bridge, modules[k]->path, options);
+            writeCache(*modules[k]);
+        }
+    };
+    const std::size_t atOnce =
+        options.atOnce ? options.atOnce : std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+    std::vector<JoiningThread> helpers;
+    for (std::size_t k = 1; k < std::min(atOnce, modules.size()); ++k) helpers.emplace_back(work);
+    work();
+}
+}  // namespace
+
 Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const ScanOptions& options,
                                      ScanReport* report) {
-    gReport = {};
+    ScanReport found;
     struct Publish {
+        ScanReport& found;
         ScanReport* target;
         ~Publish() {
-            if (target) *target = gReport;
+            if (target) *target = std::move(found);
         }
-    } publish{report};
+    } publish{found, report};
     if (options.timeoutMs <= 0 || options.maxOutputBytes == 0 ||
         options.maxOutputBytes > (64u << 20))
         return Error("host.scan.options",
                      "a scan needs a positive timeout and output limit <= 64 MiB");
-    auto executable =
-        options.bridgeExecutable.empty() ? bridgeExecutable() : options.bridgeExecutable;
-    if (!options.forceInProcess && executable.empty())
-        executable = findBridgeExecutable(std::string(product::kSlug) + "-bridge");
-    std::error_code executableError;
+    auto bridge = options.bridgeExecutable.empty() ? bridgeExecutable() : options.bridgeExecutable;
+    if (!options.forceInProcess && bridge.empty())
+        bridge = findBridgeExecutable(std::string(product::kSlug) + "-bridge");
+    std::error_code ec;
     const bool bridgeMissing =
         !options.forceInProcess &&
-        (executable.empty() || !fs::is_regular_file(executable, executableError) ||
-         !platform::executable(executable));
+        (bridge.empty() || !fs::is_regular_file(bridge, ec) || !platform::executable(bridge));
     if (bridgeMissing && options.superviseAll)
         return Error("host.scan.unsupervised", "a background scan needs the plugin bridge",
                      "/bridge",
                      "install the bridge beside the application, or scan in the foreground");
     if (bridgeMissing) {
-        gReport.warnings.emplace_back("host.scan.unsupervised",
-                                      "plugin bridge unavailable; scanning in process", "/bridge",
-                                      "install the bridge beside the application");
-        std::fprintf(stderr, "%s\n", gReport.warnings.back().toString().c_str());
+        found.warnings.emplace_back("host.scan.unsupervised",
+                                    "plugin bridge unavailable; scanning in process", "/bridge",
+                                    "install the bridge beside the application");
+        std::fprintf(stderr, "%s\n", found.warnings.back().toString().c_str());
     }
     const auto directory =
         options.cacheDirectory.empty() ? cacheDirectory() : options.cacheDirectory;
     const auto stock = stockPluginDir();
-    std::vector<PluginInfo> result;
-    for (const auto& module : modules(paths)) {
-        const bool stockModule = stock && module.parent_path() == *stock;
-        const bool trusted = !options.superviseAll && stockModule;
-        if (options.forceInProcess || trusted) {
-            auto local = scanModuleInProcess(module);
-            if (!local)
-                gReport.failures.push_back({module, local.error(), false});
-            else
-                result.insert(result.end(), std::make_move_iterator(local->begin()),
-                              std::make_move_iterator(local->end()));
+
+    const auto files = modules(paths);
+    std::vector<Module> all(files.size());
+    std::vector<Module*> supervised;
+    for (std::size_t k = 0; k < files.size(); ++k) {
+        Module& m = all[k];
+        m.path = files[k];
+        const bool ours = stock && m.path.parent_path() == *stock;
+        if (options.forceInProcess || (ours && !options.superviseAll)) {
+            m.outcome = scanModuleInProcess(m.path);
             continue;
         }
-        auto key = fingerprint(module);
+        auto key = fingerprint(m.path);
         if (!key) {
-            gReport.failures.push_back({module, key.error(), false});
+            m.outcome = std::move(key).error();
             continue;
         }
-        const fs::path canonical = platform::pathFromText(key->find("path")->asString());
-        const auto recordPath = cacheFile(directory, canonical);
-        // The stock folder's modules are never cached (they are cheap to
-        // scan), nor is a script player anywhere (see scriptPlayer(), checked
-        // when a record would be written).
-        const bool cacheable = !directory.empty() && !stockModule;
-        std::optional<json::Value> cached;
-        if (cacheable) {
-            auto text = readTextFile(recordPath, options.maxOutputBytes + (1u << 20));
-            if (text) {
-                auto record = json::parse(
-                    *text, {.maxDepth = 32, .maxBytes = options.maxOutputBytes + (1u << 20)});
-                if (record && record->find("schema") && record->find("schema")->isString() &&
-                    record->find("schema")->asString() == kSchema && record->find("version") &&
-                    *record->find("version") == json::Value(kCacheVersion) && record->find("key") &&
-                    *record->find("key") == *key && record->find("reply"))
-                    cached = *record->find("reply");
-            }
-        }
-        bool cacheHit = false;
-        auto outcome = [&]() -> Result<std::vector<PluginInfo>> {
-            if (cached) {
-                auto parsed = parseScanReply(*cached, canonical, module.extension() == ".vst3");
-                if (parsed || (!options.retryFailed && cached->find("error") &&
-                               scanReply(parsed) == *cached)) {
-                    cacheHit = true;
-                    if (parsed)
-                        for (auto& info : *parsed) info.path = module;
-                    return parsed;
-                }
-            }
-            return bridgeMissing ? scanModuleInProcess(module)
-                                 : supervise(executable, module, options);
-        }();
-        if (cacheHit) ++gReport.cachedModules;
-        if (!cacheHit && !bridgeMissing && cacheable) {
-            // Do not pin transient spawn/I/O failures, or a result for a module
-            // that changed while its child was scanning.
-            auto after = fingerprint(module);
-            const bool persistent = outcome || outcome.error().code == "host.scan.crashed" ||
-                                    outcome.error().code == "host.scan.timeout" ||
-                                    outcome.error().code == "host.scan.invalid_output" ||
-                                    outcome.error().code == "host.scan.output_limit" ||
-                                    outcome.error().code == "host.load" ||
-                                    outcome.error().code == "host.scan.load";
-            if (persistent && after && *after == *key && !scriptPlayer(module)) {
-                auto record = json::Value::object({{"schema", kSchema},
-                                                   {"version", kCacheVersion},
-                                                   {"key", *key},
-                                                   {"reply", scanReply(outcome)}});
-                if (outcome)
-                    for (auto& info : record["reply"]["plugins"].asArray())
-                        info["path"] = platform::pathText(canonical);
-                auto written = writeFileAtomic(recordPath, json::writeCanonical(record));
-                if (!written) gReport.warnings.push_back(written.error());
-            }
-        }
-        if (!outcome)
-            gReport.failures.push_back({module, outcome.error(), cacheHit});
+        m.key = std::move(*key);
+        m.canonical = platform::pathFromText(m.key.find("path")->asString());
+        // Ours are cheap to read, and a script player's plug-ins are not in its file
+        // (scriptPlayer(), asked before a record is written).
+        if (!directory.empty() && !ours) m.record = cacheFile(directory, m.canonical);
+        readCache(m, options);
+        if (m.outcome) continue;
+        if (bridgeMissing)
+            m.outcome = scanModuleInProcess(m.path);  // only what a bridge found is written
         else
-            result.insert(result.end(), std::make_move_iterator(outcome->begin()),
-                          std::make_move_iterator(outcome->end()));
+            supervised.push_back(&m);
     }
-    return result;
+    readInBridges(supervised, bridge, options);
+
+    std::vector<PluginInfo> plugins;
+    for (Module& m : all) {
+        if (m.cached) ++found.cachedModules;
+        if (m.warning) found.warnings.push_back(std::move(*m.warning));
+        if (*m.outcome)
+            std::move((*m.outcome)->begin(), (*m.outcome)->end(), std::back_inserter(plugins));
+        else
+            found.failures.push_back({m.path, m.outcome->error(), m.cached});
+    }
+    return plugins;
 }
+
 fs::path pluginImageFile(const PluginInfo& info) {
     if (info.format == "vst3" || info.path.empty()) return {};
     return platform::bundleExecutable(info.path);
