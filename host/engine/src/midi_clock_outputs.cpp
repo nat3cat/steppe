@@ -1,30 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// MIDI clock and MTC output (ADR-0073): EngineApp resolves the MIDI port
-// records (midi_ports.h, shared with hardware MIDI routing, ADR-0072) against
-// the device's outputs for the engine's sync configuration, and reports what
-// each output sends. midi.outputs.get / set are midi_port_commands.cpp's.
+#include "midi_clock_outputs.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <utility>
 
-#include "supple/engine/app.h"
+#include "supple/base/ascii.h"
 
 namespace supple::engine {
 namespace {
-
-std::string lower(std::string_view s) {
-    std::string out(s);
-    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return out;
-}
 
 // A port's name without its direction, for telling whether an input and an
 // output are the same device: "system:midi_capture_1" and
 // "system:midi_playback_1", "Interface MIDI In" and "Interface MIDI Out".
 std::string deviceKey(std::string_view name) {
-    std::string s = lower(name);
+    std::string s = ascii::lower(name);
     for (std::string_view word : {"capture", "playback", "midiin", "midiout"})
         for (std::size_t at; (at = s.find(word)) != std::string::npos;) s.erase(at, word.size());
     std::string key, token;
@@ -53,26 +44,21 @@ bool sameDevice(std::string_view input, std::string_view output) {
 
 }  // namespace
 
-void EngineApp::resolveMidiOutputs(SyncConfig& c, std::vector<std::string>* warnings,
-                                   std::vector<std::vector<std::string>>* perPort) const {
-    if (!engine()) return;
-    const std::vector<std::string> ports = engine()->midiOutputPorts();
-    const std::vector<std::int64_t> latency = engine()->midiOutputLatency();
-    const double rate = engine()->config().sampleRate;
-    if (perPort) perPort->assign(ports.size(), {});
+std::vector<std::vector<std::string>> resolveClockOutputs(SyncConfig& c, const Engine& engine,
+                                                          const MidiPortPreferences& outputs) {
+    const std::vector<std::string> ports = engine.midiOutputPorts();
+    const std::vector<std::int64_t> latency = engine.midiOutputLatency();
+    const double rate = engine.config().sampleRate;
+    std::vector<std::vector<std::string>> warnings(ports.size());
     // The sync master's device: what it sends is not echoed back to it.
     std::string master;
     if ((c.source == SyncSource::MidiClock || c.source == SyncSource::Mtc) && c.midiPort >= 0) {
-        const auto inputs = engine()->midiPorts();
+        const auto inputs = engine.midiPorts();
         if (static_cast<std::size_t>(c.midiPort) < inputs.size())
             master = inputs[static_cast<std::size_t>(c.midiPort)];
     }
     for (std::size_t i = 0; i < ports.size() && i < kMaxSyncOutputs; ++i) {
-        const MidiPortSettings s = midiPortSettings(midiOutputsPreferences_, ports[i]);
-        auto warn = [&](const std::string& text) {
-            if (warnings) warnings->push_back(text);
-            if (perPort) (*perPort)[i].push_back(text);
-        };
+        const MidiPortSettings s = midiPortSettings(outputs, ports[i]);
         SyncOutput& out = c.outputs[i];
         if (!s.enabled) continue;  // a disabled port sends nothing
         out.clock = s.clock;
@@ -88,15 +74,17 @@ void EngineApp::resolveMidiOutputs(SyncConfig& c, std::vector<std::string>* warn
             if (clockMaster) out.clock = out.transport = out.spp = out.whileStopped = false;
             if (!clockMaster) out.mtc = false;
             if (echoes)
-                warn("midi.outputs: " + ports[i] + " is the sync master's device (" + master +
-                     "), so its " + (clockMaster ? "clock" : "MTC") +
-                     " is not sent back to it; send it to another output");
+                warnings[i].push_back("midi.outputs: " + ports[i] +
+                                      " is the sync master's device (" + master + "), so its " +
+                                      (clockMaster ? "clock" : "MTC") +
+                                      " is not sent back to it; send it to another output");
         }
     }
+    return warnings;
 }
 
-void EngineApp::addClockReport(json::Value& port, int index, const MidiPortSettings& s,
-                               const std::vector<std::vector<std::string>>& perPort) const {
+void addClockReport(json::Value& port, int index, const MidiPortSettings& s, const Engine* engine,
+                    const std::vector<std::vector<std::string>>& warnings) {
     port["clock"] = s.clock;
     port["transport"] = s.transport;
     port["spp"] = s.spp;
@@ -105,13 +93,13 @@ void EngineApp::addClockReport(json::Value& port, int index, const MidiPortSetti
     auto sends = json::Value::array(), suppressed = json::Value::array();
     double delayMs = 0;
     std::int64_t sent = 0;
-    if (engine() && index >= 0) {
+    if (engine && index >= 0) {
         const auto i = static_cast<std::size_t>(index);
-        const double rate = engine()->config().sampleRate;
-        const auto latency = engine()->midiOutputLatency();
+        const double rate = engine->config().sampleRate;
+        const auto latency = engine->midiOutputLatency();
         const std::int64_t frames = i < latency.size() ? latency[i] : 0;
-        if (i < perPort.size())
-            for (const auto& w : perPort[i]) {
+        if (i < warnings.size())
+            for (const auto& w : warnings[i]) {
                 auto warning = json::Value::object(
                     {{"device", port.find("name")->asString()},
                      {"os_error", 0},
@@ -121,7 +109,7 @@ void EngineApp::addClockReport(json::Value& port, int index, const MidiPortSetti
                 port["warnings"].push_back(std::move(warning));
             }
         if (i < kMaxSyncOutputs) {
-            const SyncOutput& out = engine()->syncConfig().outputs[i];
+            const SyncOutput& out = engine->syncConfig().outputs[i];
             auto kind = [&](bool wanted, bool now, const char* name) {
                 if (wanted && now) sends.push_back(name);
                 if (wanted && !now && s.enabled) suppressed.push_back(name);
@@ -132,10 +120,10 @@ void EngineApp::addClockReport(json::Value& port, int index, const MidiPortSetti
             kind(s.mtc, out.mtc, "mtc");
             kind(s.clock && s.clockWhileStopped, out.clock && out.whileStopped,
                  "clock_while_stopped");
-            delayMs = static_cast<double>(static_cast<std::int64_t>(engine()->outputLatency()) +
+            delayMs = static_cast<double>(static_cast<std::int64_t>(engine->outputLatency()) +
                                           (out.sends() ? out.delay : frames)) *
                       1000.0 / rate;
-            sent = static_cast<std::int64_t>(engine()->syncOutputSent(i));
+            sent = static_cast<std::int64_t>(engine->syncOutputSent(i));
         }
     }
     port["sends"] = std::move(sends);
@@ -144,13 +132,11 @@ void EngineApp::addClockReport(json::Value& port, int index, const MidiPortSetti
     port["sent"] = sent;
 }
 
-std::vector<std::vector<std::string>> EngineApp::clockWarnings() const {
-    std::vector<std::vector<std::string>> perPort;
-    if (!engine()) return perPort;
-    SyncConfig fresh = engine()->syncConfig();
+std::vector<std::vector<std::string>> clockWarnings(const Engine& engine,
+                                                    const MidiPortPreferences& outputs) {
+    SyncConfig fresh = engine.syncConfig();
     fresh.outputs = {};
-    resolveMidiOutputs(fresh, nullptr, &perPort);
-    return perPort;
+    return resolveClockOutputs(fresh, engine, outputs);
 }
 
 }  // namespace supple::engine

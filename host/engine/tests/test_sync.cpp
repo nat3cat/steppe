@@ -264,7 +264,7 @@ TEST_CASE("sync settings: get, set, validation, and the status in engine.status"
         CHECK(e.code == "sync.settings");
         CHECK_FALSE(e.hint.empty());
     }
-    CHECK(rig.app->syncSettings().source == "midi_clock");
+    CHECK(rig.app->sync().settings().source == "midi_clock");
     // An unknown port is a warning, and the engine listens to nothing.
     auto missing = rig.bus->execute(
         {"sync.set", json::parse(R"({"midi_input": "Nowhere"})").value(), kOrigin});
@@ -287,7 +287,7 @@ TEST_CASE("sync settings: get, set, validation, and the status in engine.status"
     CHECK_FALSE(SyncSettings{}.ltcOutput);
     auto ltc = rig.run("sync.set", R"({"source": "off", "ltc_output": true})");
     CHECK(rig.app->engine()->syncConfig().ltcOutput == 1);
-    CHECK(rig.app->syncSettings().ltcOutputChannel == 3);
+    CHECK(rig.app->sync().settings().ltcOutputChannel == 3);
     bool said = false;
     for (std::size_t i = 0; i < ltc["status"]["warnings"].size(); ++i)
         said |= ltc["status"]["warnings"].at(i).asString().find(

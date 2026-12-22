@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "supple/base/result.h"
+#include "supple/engine/sync.h"
 #include "supple/json/json.h"
 
 namespace supple::engine {
@@ -22,6 +25,8 @@ struct SyncSettings {
     double ltcLevelDb = -18.0;    // peak level of the LTC, dBFS (-60..0)
     bool operator==(const SyncSettings&) const = default;
 };
+// The source a setting names, or none for a name that is not one.
+std::optional<SyncSource> syncSourceNamed(std::string_view name);
 // Validates every member (code sync.settings, path /<field>, with a hint).
 Status validateSyncSettings(const SyncSettings& settings);
 // JSON as sync.get returns it and preferences.json saves it. Absent members

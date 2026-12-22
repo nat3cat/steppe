@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <set>
+#include "midi_clock_outputs.h"
 #include "supple/engine/app.h"
 #include "supple/json/json.h"
 namespace supple::engine {
@@ -39,7 +40,7 @@ Status EngineApp::applyMidiPreferences(
     midiInputsPreferences_ = std::move(inputs);
     midiOutputsPreferences_ = std::move(outputs);
     midiPreferencesWarnings_ = std::move(warnings);
-    applySync();  // clock and MTC output read the same records (ADR-0073)
+    sync_.apply();  // clock and MTC output read the same records (ADR-0073)
     for (bool output : {false, true}) {
         const auto& preferences = output ? midiOutputsPreferences_ : midiInputsPreferences_;
         std::erase_if(midiPreferencesWarnings_[output ? 1 : 0], [&](const auto& warning) {
@@ -111,8 +112,9 @@ json::Value EngineApp::midiPortsState(bool output) const {
     const auto& preferences = output ? midiOutputsPreferences_ : midiInputsPreferences_;
     const auto& loadWarnings = midiPreferencesWarnings_[output ? 1 : 0];
     const std::string sectionName = output ? "MIDI outputs" : "MIDI inputs";
-    const auto clockWarningsByPort =
-        output ? clockWarnings() : std::vector<std::vector<std::string>>{};
+    const auto clockWarningsByPort = output && engine()
+                                         ? clockWarnings(*engine(), midiOutputsPreferences_)
+                                         : std::vector<std::vector<std::string>>{};
     std::vector<std::string> all = names;
     for (const auto& warning : loadWarnings) {
         const auto& name = warning.port.empty() ? sectionName : warning.port;
@@ -202,7 +204,7 @@ json::Value EngineApp::midiPortsState(bool output) const {
         }
         if (output)
             addClockReport(port, found == names.end() ? -1 : static_cast<int>(index), settings,
-                           clockWarningsByPort);
+                           engine(), clockWarningsByPort);
         ports.push_back(std::move(port));
     }
     return ports;

@@ -3187,7 +3187,7 @@ TEST_CASE("Hardware Audio: LTC resolves the unavailable default to output two") 
     matrix.open();
     f.exec("sync.set", R"({"ltc_output":true,"ltc_output_channel":3})");
     matrix.sync();
-    CHECK(f.app->resolvedLtcOutputChannel() == 2);
+    CHECK(f.app->sync().ltcOutputChannel() == 2);
     const auto col = audioCol(matrix, "audio_out:1");
     CHECK(matrix.model().destinations[col].name.starts_with("[LTC] "));
     CHECK(std::none_of(matrix.model().destinations.begin(), matrix.model().destinations.end(),

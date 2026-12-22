@@ -47,6 +47,7 @@
 #include "supple/engine/offline.h"
 #include "supple/engine/realtime.h"
 #include "supple/engine/render_registry.h"
+#include "supple/engine/sync_follower.h"
 #include "supple/engine/transport_control.h"
 #include "supple/lua/runtime.h"
 #include "supple/model/versions.h"
@@ -113,7 +114,8 @@ struct MeterReading {
 class EngineApp : public cmd::Host,
                   private EditHistory::Client,
                   private EngineHost::Client,
-                  private TransportControl::Client {
+                  private TransportControl::Client,
+                  private SyncFollower::Client {
   public:
     static Result<std::unique_ptr<EngineApp>> create(AppOptions options,
                                                      model::Project project = {});
@@ -485,8 +487,12 @@ class EngineApp : public cmd::Host,
     void stopEngine() { host_.stop(); }
     Engine* engine() const { return host_.engine(); }
     const Backend* backend() const { return host_.backend(); }  // null while stopped
-    const MidiPortPreferences& midiInputsPreferences() const { return midiInputsPreferences_; }
-    const MidiPortPreferences& midiOutputsPreferences() const { return midiOutputsPreferences_; }
+    const MidiPortPreferences& midiInputsPreferences() const override {
+        return midiInputsPreferences_;
+    }
+    const MidiPortPreferences& midiOutputsPreferences() const override {
+        return midiOutputsPreferences_;
+    }
     Status setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs,
                               bool save = true);
     Status setMidiPort(bool output, const std::string& name, const json::Value& edits);
@@ -568,14 +574,9 @@ class EngineApp : public cmd::Host,
     // audition.*: a file, or audio made in memory, played outside the project.
     AuditionPlayer& audition() { return audition_; }
     const AuditionPlayer& audition() const { return audition_; }
-    // External sync (ADR-0071): the settings reach the engine now and on
-    // every start; tick() turns what the engine hears into transport changes
-    // and the live chase rate.
-    const SyncSettings& syncSettings() const { return syncSettings_; }
-    Status setSyncSettings(const SyncSettings& settings);
-    // Owner-thread device resolution shared with GUI: 1-based, zero if inactive.
-    int resolvedLtcOutputChannel() const;
-    SyncReport syncReport();
+    // External sync (ADR-0071).
+    SyncFollower& sync() { return sync_; }
+    const SyncFollower& sync() const { return sync_; }
 
     // --- main-thread service (event/deadline driven) --------------------------------
     // Frees retired plans, emits fx.failed (so subscribers see failures without
@@ -767,6 +768,7 @@ class EngineApp : public cmd::Host,
     LaunchCaptures captures_{history_};
     AutomationWriter automation_{env_, history_};
     TransportControl transport_{env_, automation_, *this};
+    SyncFollower sync_{env_, transport_, *this};
     // TransportControl::Client
     Result<std::vector<RecordedInfo>> commitRecording(
         const std::vector<RecordedTake>& takes) override {
@@ -894,23 +896,6 @@ class EngineApp : public cmd::Host,
     void applyControlLearn(const std::vector<ControlEvent>& events);  // control_learn.cpp
     // Commits the plain parameters that rested (all of them: `all`).
     void commitLearned(bool all);
-    // External sync (ADR-0071, sync_commands.cpp).
-    SyncSettings syncSettings_;
-    SyncConfig syncConfigFor(std::vector<std::string>* warnings) const;
-    // Fills c.outputs from the MIDI port records (ADR-0073); adds per-port
-    // warnings to `perPort` (by output index) when given.
-    void resolveMidiOutputs(SyncConfig& c, std::vector<std::string>* warnings,
-                            std::vector<std::vector<std::string>>* perPort = nullptr) const;
-    // An output's clock members and what it sends now, into its
-    // midi.outputs.get record; perPort is clockWarnings().
-    void addClockReport(json::Value& port, int index, const MidiPortSettings& settings,
-                        const std::vector<std::vector<std::string>>& perPort) const;
-    std::vector<std::vector<std::string>> clockWarnings() const;
-    void applySync();                // the settings and the project's timecode to the engine
-    void serviceSync();              // tick(): the engine's sync status to the transport
-    SyncStatus syncSeen_;            // what serviceSync last acted on
-    double syncSeekSeconds_ = 0.05;  // how long a seek takes to be heard (measured)
-    std::vector<std::string> syncWarnings_;
     // Audio/MIDI journals (ADR-0080/0082) of takes committed in this project and not
     // yet in a saved file or autosave: not leftovers; deleted once one is.
     std::vector<std::filesystem::path> recordingJournalsPending_;

@@ -111,7 +111,7 @@ bool RoutingMatrix::hardwareAudioChanged() const {
     const auto* backend = app_.backend();
     return audioBackend_ != backend || audioInputs_ != (backend ? backend->config().inputs : 0) ||
            audioOutputs_ != (backend ? backend->config().outputs : 0) ||
-           ltcOutput_ != app_.resolvedLtcOutputChannel();
+           ltcOutput_ != app_.sync().ltcOutputChannel();
 }
 
 Status RoutingMatrix::reloadHardwareAudio() {
@@ -123,7 +123,7 @@ Status RoutingMatrix::reloadHardwareAudio() {
     const auto session = app_.view();
     MatrixModel next;
     next.hardwareAudio = true;
-    const int ltc = app_.resolvedLtcOutputChannel();
+    const int ltc = app_.sync().ltcOutputChannel();
     std::map<std::string, std::vector<int>> inputs, outputs;
     int inputCount = 0, outputCount = ltc;
     std::array<std::string, 64> inputNames{}, outputNames{};

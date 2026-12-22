@@ -48,14 +48,14 @@ SyncDialog::SyncDialog(ui::Root& root, UiCommands& commands, Save save)
       commands_(commands),
       app_(commands.app()),
       save_(std::move(save)),
-      saved_(app_.syncSettings()) {}
+      saved_(app_.sync().settings()) {}
 
 bool SyncDialog::isOpen() const { return root_.find("sync") != nullptr; }
 
 void SyncDialog::open() { build(); }
 
 Status SyncDialog::set(const json::Value& members) {
-    const auto before = app_.syncSettings();
+    const auto before = app_.sync().settings();
     auto r = commands_.tryRun("sync.set", members);
     if (!r) {
         commands_.notices().error(r.error(), "Sync");
@@ -65,22 +65,22 @@ Status SyncDialog::set(const json::Value& members) {
     }
     watch();
     // Rows depend on the source; rebuild only when it changed.
-    if (isOpen() && before.source != app_.syncSettings().source) build();
+    if (isOpen() && before.source != app_.sync().settings().source) build();
     refresh();
     return {};
 }
 
 void SyncDialog::watch() {
-    if (app_.syncSettings() == saved_) return;
+    if (app_.sync().settings() == saved_) return;
     if (save_)
-        if (auto saved = save_(app_.syncSettings()); !saved)
+        if (auto saved = save_(app_.sync().settings()); !saved)
             commands_.notices().error(saved.error(), "Sync settings");
-    saved_ = app_.syncSettings();
+    saved_ = app_.sync().settings();
 }
 
 void SyncDialog::build() {
     if (root_.popupOpen()) root_.closePopups();
-    const engine::SyncSettings& s = app_.syncSettings();
+    const engine::SyncSettings& s = app_.sync().settings();
     auto form = std::make_unique<ui::Dialog>("sync", ui::Icon::Sync, "Sync settings", 610);
     form->addClose([this] { root_.closePopups(); });
     auto& body = form->body();
@@ -137,7 +137,7 @@ void SyncDialog::build() {
             const auto ms = parseNumber(text);
             if (!ms)
                 return commands_.notices().error("Sync: the offset is a number of milliseconds");
-            if (*ms != app_.syncSettings().offsetMs) member("offset_ms", *ms);
+            if (*ms != app_.sync().settings().offsetMs) member("offset_ms", *ms);
         };
         field.onSubmit = commit;
         field.onBlur = commit;
@@ -197,7 +197,7 @@ void SyncDialog::refresh() {
     watch();
     if (!isOpen()) return;
     // An agent's change while the dialog is open: rebuild the rows.
-    const std::string now = json::writeCompact(engine::syncSettingsJson(app_.syncSettings()));
+    const std::string now = json::writeCompact(engine::syncSettingsJson(app_.sync().settings()));
     if (!shown_.empty() && now != shown_) {
         shown_.clear();
         build();
@@ -208,7 +208,7 @@ void SyncDialog::refresh() {
     if (auto* value = dynamic_cast<ui::Label*>(root_.find("sync.timecode.value")))
         value->setText(std::string(sync::rateName(tc.rate)) + " fps from " +
                        sync::format(tc.start, tc.rate));
-    const engine::SyncReport r = app_.syncReport();
+    const engine::SyncReport r = app_.sync().report();
     std::vector<std::string> lines;
     char text[160];
     if (r.source == "off") {

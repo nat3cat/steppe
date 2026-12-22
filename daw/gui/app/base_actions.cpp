@@ -290,7 +290,7 @@ void addSync(AppActions& a) {
         follow.description =
             "Follow an external master (or none): the transport and a live chase rate follow "
             "it; Sync settings... chooses its input.";
-        follow.checked = when([&a, source] { return a.app().syncSettings().source == source; });
+        follow.checked = when([&a, source] { return a.app().sync().settings().source == source; });
         a.registry().add(std::move(follow));
     }
 }

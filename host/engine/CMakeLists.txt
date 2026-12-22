@@ -14,6 +14,7 @@ supple_add_library(engine
     src/app/plan_media.cpp
     src/app/record_targets.cpp
     src/app/render_registry.cpp
+    src/app/sync_follower.cpp
     src/app/transport_control.cpp
     src/app_autosave.cpp
     src/app_engine.cpp

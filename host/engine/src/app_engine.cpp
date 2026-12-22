@@ -52,7 +52,7 @@ Status EngineApp::engineStarted(Engine& engine) {
     automation_.engineStarted(engine);
     captures_.engineStarted(engine);
     audition_.engineStarted(engine);
-    applySync();  // before the first plan: a sync plan from the start (ADR-0071)
+    sync_.engineStarted(engine);
     SUPPLE_TRY(engine.load(head(), projectDir()));
     loadedHead_ = versions().head();
     return okStatus();
@@ -62,6 +62,7 @@ void EngineApp::engineStopping(CaptureEnd why) {
     captures_.engineStopping(why);
     automation_.engineStopping();
     audition_.engineStopping();
+    sync_.engineStopping();
     planMedia_->reset();
 }
 
@@ -97,7 +98,7 @@ void EngineApp::tick() {
     if (engine()) {
         noteUnplayedEdit();
         transport_.service();
-        serviceSync();  // what the sync master did, to the transport (ADR-0071)
+        sync_.service();  // what the sync master did, to the transport
         if (!history_.open() && automation_.updateHolds()) headChanged();  // a touch hold ended
     } else {
         for (const auto& fx : head().fx)
@@ -261,7 +262,7 @@ EngineStatus EngineApp::engineStatus() {
         st.bridgeThreadsRefused.push_back(id.str());
     st.dropped = static_cast<std::int64_t>(outputDrops_ + consumerDrops_);
     st.voiceDropped = static_cast<std::int64_t>(voiceDrops_);
-    st.sync = syncReport();
+    st.sync = sync_.report();
     return st;
 }
 

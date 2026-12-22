@@ -117,7 +117,7 @@ TEST_CASE("sync: the tempo button's menu chooses the source and shows the state"
     CHECK(items[5].label == "Sync settings...");
     items[2].run();
     f.root->closePopups();
-    CHECK(f.app->syncSettings().source == "mtc");
+    CHECK(f.app->sync().settings().source == "mtc");
     // On: "EXT" and the tempo heard, tinted red while nothing arrives (no engine).
     bar.sync();
     f.root->frame(false);
@@ -181,22 +181,22 @@ TEST_CASE("sync: the settings dialog sets, saves and follows an agent's changes"
     f.root->frame(false);
     REQUIRE(f.root->find("sync.midi.set"));
     REQUIRE(f.root->find("sync.follow.set"));
-    CHECK(f.app->syncSettings().source == "midi_clock");
+    CHECK(f.app->sync().settings().source == "midi_clock");
     REQUIRE(saved.size() == 1);
     CHECK(saved.back().source == "midi_clock");
     dynamic_cast<ui::Checkbox*>(f.node("sync.follow.set"))->toggle();
-    CHECK_FALSE(f.app->syncSettings().followTempo);
+    CHECK_FALSE(f.app->sync().settings().followTempo);
     auto* offset = dynamic_cast<ui::TextField*>(f.node("sync.offset.set"));
     REQUIRE(offset);
     offset->onSubmit("-12.5");
-    CHECK(f.app->syncSettings().offsetMs == -12.5);
+    CHECK(f.app->sync().settings().offsetMs == -12.5);
     dynamic_cast<ui::Dropdown*>(f.node("sync.loss.set"))->choose("50");
-    CHECK(f.app->syncSettings().onLoss == "freewheel");
-    CHECK(f.app->syncSettings().freewheelFrames == 50);
+    CHECK(f.app->sync().settings().onLoss == "freewheel");
+    CHECK(f.app->sync().settings().freewheelFrames == 50);
     dynamic_cast<ui::Checkbox*>(f.node("sync.ltc_out.set"))->toggle();
-    CHECK(f.app->syncSettings().ltcOutput);
+    CHECK(f.app->sync().settings().ltcOutput);
     CHECK(saved.size() == 5);
-    CHECK(saved.back() == f.app->syncSettings());
+    CHECK(saved.back() == f.app->sync().settings());
     // The status says what it waits for.
     CHECK(f.node("sync.status.0")->valueText() == "Start the audio engine to follow a master.");
     // The timecode row opens the project's timecode.
@@ -214,5 +214,5 @@ TEST_CASE("sync: the settings dialog sets, saves and follows an agent's changes"
     // A refused value shows its message and changes nothing.
     auto bad = json::Value::object({{"offset_ms", 99999}});
     CHECK_FALSE(dialog.set(bad));
-    CHECK(f.app->syncSettings().offsetMs == -12.5);
+    CHECK(f.app->sync().settings().offsetMs == -12.5);
 }

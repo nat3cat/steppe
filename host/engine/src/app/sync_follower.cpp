@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "supple/engine/sync_follower.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <iterator>
+#include <utility>
+#include "midi_clock_outputs.h"
+#include "supple/base/ascii.h"
+#include "supple/sync/chase.h"
+
+namespace supple::engine {
+namespace {
+std::string_view stateName(sync::ChaseState s) {
+    switch (s) {
+        case sync::ChaseState::Idle:
+            return "idle";
+        case sync::ChaseState::Acquiring:
+            return "acquiring";
+        case sync::ChaseState::Relocating:
+            return "relocating";
+        case sync::ChaseState::Chasing:
+            return "chasing";
+        case sync::ChaseState::Locked:
+            return "locked";
+    }
+    return "idle";
+}
+
+double clampedLocate(double seconds) { return std::clamp(seconds, 0.0, 0.5); }
+}  // namespace
+
+SyncFollower::SyncFollower(const AppEnv& env, TransportControl& transport, const Client& client)
+    : env_(env), transport_(transport), client_(client) {
+    if (const auto fixed = env.options.syncLocateSeconds) locateSeconds_ = clampedLocate(*fixed);
+}
+
+Status SyncFollower::set(const SyncSettings& settings) {
+    SUPPLE_TRY(validateSyncSettings(settings));
+    settings_ = settings;
+    apply();
+    return okStatus();
+}
+
+void SyncFollower::engineStarted(Engine& engine) {
+    engine_ = &engine;
+    apply();
+}
+
+// --- the engine's configuration -------------------------------------------------------------
+
+int SyncFollower::ltcOutputChannel() const {
+    if (!engine_ || !settings_.ltcOutput) return 0;
+    return std::min(settings_.ltcOutputChannel, static_cast<int>(engine_->config().outputs));
+}
+
+void SyncFollower::apply() {
+    warnings_.clear();
+    const SyncConfig resolved = config(warnings_);
+    if (!engine_) return;
+    if (auto set = engine_->setSync(resolved); !set) warnings_.push_back(set.error().toString());
+}
+
+SyncConfig SyncFollower::config(std::vector<std::string>& warnings) const {
+    SyncConfig c;
+    const SyncSettings& s = settings_;
+    c.source = syncSourceNamed(s.source).value_or(SyncSource::Off);
+    c.timecode = client_.head().project->timecode;
+    c.followTempo = s.followTempo;
+    c.offsetSeconds = s.offsetMs / 1000.0;
+    c.freewheelSeconds =
+        s.onLoss == "freewheel" ? sync::toSeconds(s.freewheelFrames, c.timecode.rate) : 0.0;
+    c.ltcLevelDb = s.ltcLevelDb;
+    if (!engine_) return c;
+    const BackendConfig device = engine_->config();
+    if (c.source == SyncSource::MidiClock || c.source == SyncSource::Mtc) {
+        // The port named exactly, else the first whose name contains it.
+        const std::vector<std::string> ports = engine_->midiPorts();
+        for (std::size_t i = 0; i < ports.size() && c.midiPort < 0; ++i)
+            if (ports[i] == s.midiInput) c.midiPort = static_cast<int>(i);
+        for (std::size_t i = 0; i < ports.size() && c.midiPort < 0; ++i)
+            if (!s.midiInput.empty() && ascii::containsIgnoreCase(ports[i], s.midiInput))
+                c.midiPort = static_cast<int>(i);
+        if (c.midiPort < 0)
+            warnings.push_back(s.midiInput.empty()
+                                   ? "sync: choose the MIDI input the master is on (sync.set "
+                                     "{midi_input})"
+                                   : "sync: no MIDI input is named \"" + s.midiInput +
+                                         "\"; engine.devices lists them");
+        // A disabled input feeds nothing, the chase included (ADR-0072's
+        // port settings); its offset_ms is for played and recorded MIDI,
+        // the chase has its own (sync.set offset_ms, ADR-0071).
+        if (c.midiPort >= 0 && !midiPortSettings(client_.midiInputsPreferences(),
+                                                 ports[static_cast<std::size_t>(c.midiPort)])
+                                    .enabled) {
+            warnings.push_back("sync: the MIDI input \"" +
+                               ports[static_cast<std::size_t>(c.midiPort)] +
+                               "\" is disabled, so nothing is followed; enable it with "
+                               "midi.inputs.set {enabled: true}");
+            c.midiPort = -1;
+        }
+    }
+    if (c.source == SyncSource::Ltc) {
+        if (static_cast<std::uint32_t>(s.ltcInput) <= device.inputs)
+            c.ltcInput = s.ltcInput - 1;
+        else
+            warnings.push_back("sync: the device has " + std::to_string(device.inputs) +
+                               " inputs, so LTC input " + std::to_string(s.ltcInput) +
+                               " is silent; start the engine with its inputs");
+    }
+    if (s.ltcOutput) {
+        // The stored channel, else the device's last output (the setting is
+        // kept for a device that has it).
+        c.ltcOutput = ltcOutputChannel() - 1;
+        if (c.ltcOutput < 0)
+            warnings.push_back("sync: the device has no outputs, so LTC output is not written");
+        else if (c.ltcOutput != s.ltcOutputChannel - 1)
+            warnings.push_back("sync: the device has " + std::to_string(device.outputs) +
+                               " outputs, so LTC goes to output " +
+                               std::to_string(c.ltcOutput + 1) + " instead of " +
+                               std::to_string(s.ltcOutputChannel) +
+                               "; choose another with sync.set {ltc_output_channel}");
+        // The channel is the LTC's: a master playing to it is overwritten.
+        const int channel = c.ltcOutput + 1;
+        if (c.ltcOutput >= 0)
+            for (model::Id id : client_.head().project->masters)
+                if (const model::Track* m = client_.head().tracks.find(id)) {
+                    const auto out = model::hardwareOutputs(*m, id);
+                    if (std::find(out.begin(), out.end(), channel) != out.end())
+                        warnings.push_back("sync: " + (m->name.empty() ? id.str() : m->name) +
+                                           " plays to output " + std::to_string(channel) +
+                                           ", which LTC output replaces; move one of them");
+                }
+    }
+    for (auto& port : resolveClockOutputs(c, *engine_, client_.midiOutputsPreferences()))
+        std::move(port.begin(), port.end(), std::back_inserter(warnings));
+    return c;
+}
+
+SyncReport SyncFollower::report() const {
+    SyncReport r;
+    r.source = settings_.source;
+    r.warnings = warnings_;
+    if (!engine_) return r;
+    const SyncConfig& c = engine_->syncConfig();
+    const SyncStatus s = engine_->syncStatus();
+    if (c.midiPort >= 0) {
+        const auto ports = engine_->midiPorts();
+        if (static_cast<std::size_t>(c.midiPort) < ports.size())
+            r.input = ports[static_cast<std::size_t>(c.midiPort)];
+    } else if (c.ltcInput >= 0) {
+        r.input = "input " + std::to_string(c.ltcInput + 1);
+    }
+    r.present = s.present;
+    r.running = s.running;
+    r.locked = s.locked;
+    r.state = std::string(stateName(static_cast<sync::ChaseState>(s.chase)));
+    r.bpm = s.bpm;
+    if (s.present && (s.source == SyncSource::Mtc || s.source == SyncSource::Ltc)) {
+        r.timecode = sync::format(s.timecode, s.rate);
+        r.rate = std::string(sync::rateName(s.rate));
+    }
+    r.chaseRate = engine_->syncRate();
+    r.errorMs = s.errorSeconds * 1000.0;
+    r.locateMs = locateSeconds_ * 1000.0;
+    r.ltcOutput = s.ltcOutput;
+    return r;
+}
+
+// --- following the master -------------------------------------------------------------------
+
+void SyncFollower::service() {
+    if (!engine_) return;
+    // The project's timecode or the MIDI ports may have changed; the engine ignores a
+    // configuration it already has.
+    apply();
+    const SyncStatus now = engine_->syncStatus();
+    const SyncStatus before = std::exchange(seen_, now);
+    const SyncConfig& running = engine_->syncConfig();
+    if (running.source == SyncSource::Off || now.source != running.source) {
+        engine_->setSyncRate(1.0);
+        return;
+    }
+    // A new runtime counts from zero: nothing has changed for the master.
+    if (now.runtime == before.runtime) follow(running, now, before);
+}
+
+void SyncFollower::follow(const SyncConfig& config, const SyncStatus& now,
+                          const SyncStatus& before) {
+    const TransportState transport = engine_->transport();
+    if (config.source == SyncSource::MidiClock)
+        followClock(config, now, before, transport);
+    else
+        followTimecode(config, now, before, transport);
+    if (now.losses != before.losses && engine_->transport().playing) (void)transport_.pause();
+    // The chase rate, while the transport plays with the master.
+    engine_->setSyncRate(engine_->transport().playing ? now.chaseRate : 1.0);
+}
+
+void SyncFollower::followClock(const SyncConfig& config, const SyncStatus& now,
+                               const SyncStatus& before, const TransportState& transport) {
+    const std::shared_ptr<const time::TimeMap> map = client_.head().timeMap;
+    const auto secondsAt = [&](double beat) {
+        return map->secondsAt(std::max(beat, 0.0)) - config.offsetSeconds;
+    };
+    if (now.stops != before.stops && transport.playing) {
+        (void)transport_.pause();
+    } else if (now.running && !before.running && !transport.playing) {
+        // The first clock after Start or Continue: play from the beat the master will be at when
+        // the audio is heard, ahead by the seek's measured time and the output latency at the
+        // master's tempo (the project's until a second clock gives one). Without follow tempo
+        // nothing would take a late start in afterwards.
+        const double bpm = now.bpm > 0 ? now.bpm : map->bpmAt(std::max(now.position, 0.0));
+        const double lead = (locateSeconds_ + now.heardLatency) * bpm / 60.0;
+        locate(secondsAt(now.position + lead), true);
+    } else if (!now.running && now.jumps != before.jumps && !transport.playing) {
+        (void)transport_.seek(std::max(0.0, secondsAt(now.songPosition)));  // SPP while stopped
+    } else if (config.followTempo && transport.playing && now.relocates != before.relocates) {
+        locate(now.relocateSeconds + locateSeconds_ * std::max(now.externalRate, 0.25), false);
+    }
+}
+
+void SyncFollower::followTimecode(const SyncConfig& config, const SyncStatus& now,
+                                  const SyncStatus& before, const TransportState& transport) {
+    const double ahead = locateSeconds_ * std::max(now.externalRate, 0.25);
+    if (now.running && !transport.playing && !(before.running && now.losses != before.losses)) {
+        locate(now.relocateSeconds + ahead, true);
+    } else if (transport.playing && now.direction < 0) {
+        (void)transport_.pause();  // the master runs backwards, which the transport cannot
+    } else if (transport.playing && now.relocates != before.relocates) {
+        locate(now.relocateSeconds + ahead, false);
+    } else if (config.source == SyncSource::Mtc && !transport.playing && !now.running &&
+               now.jumps != before.jumps) {
+        // MTC's full frame: the master located while stopped. It names a position, with no
+        // quarter frames to track.
+        (void)transport_.seek(
+            std::max(0.0, now.position - config.timecode.startSeconds() - config.offsetSeconds));
+    }
+}
+
+void SyncFollower::locate(double seconds, bool play) {
+    const auto began = std::chrono::steady_clock::now();
+    (void)transport_.seek(std::max(0.0, seconds));
+    if (play && !engine_->transport().playing) (void)transport_.play();
+    if (env_.options.syncLocateSeconds) return;  // fixed: nothing to measure
+    const double took =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    locateSeconds_ = clampedLocate(0.5 * locateSeconds_ + 0.5 * took);
+}
+
+}  // namespace supple::engine

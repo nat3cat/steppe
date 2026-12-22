@@ -438,7 +438,7 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
     if (position_) setIfChanged(position_, barsText(info.beat, *s.timeMap));
     if (time_) setIfChanged(time_, timeText(info.seconds));
     if (auto* tempo = static_cast<TempoButton*>(tempo_)) {
-        const engine::SyncReport sync = app_.syncReport();
+        const engine::SyncReport sync = app_.sync().report();
         syncOn_ = sync.source != "off";
         if (sync.source == "off") {
             tempo->show(bpmText(*s.timeMap), {});
@@ -571,7 +571,7 @@ ui::Rect TransportBar::rateAnchor() const {
 }
 
 void TransportBar::openSyncMenu() {
-    const std::string source = app_.syncSettings().source;
+    const std::string source = app_.sync().settings().source;
     std::vector<ui::MenuItem> items;
     for (const auto& [value, label] : std::vector<std::pair<std::string, std::string>>{
              {"off", "External sync: Off"},
