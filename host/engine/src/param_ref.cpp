@@ -3,20 +3,14 @@
 #include "param_ref.h"
 
 #include <algorithm>
-#include <cctype>
 #include <charconv>
 #include <optional>
 #include <vector>
 
+#include "supple/base/ascii.h"
+
 namespace supple::engine::detail {
 namespace {
-
-bool foldedEqual(std::string_view a, std::string_view b) {
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-               return std::tolower(static_cast<unsigned char>(x)) ==
-                      std::tolower(static_cast<unsigned char>(y));
-           });
-}
 
 bool digits(std::string_view s) {
     return !s.empty() && s.find_first_not_of("0123456789") == std::string_view::npos;
@@ -95,7 +89,7 @@ Result<ParamRef> resolveParam(std::span<const host::ParamInfo> list, const json:
     }
     std::vector<const host::ParamInfo*> matches, exact;
     for (const host::ParamInfo& info : list)
-        if (foldedEqual(info.name, ref)) {
+        if (ascii::equalsIgnoreCase(info.name, ref)) {
             matches.push_back(&info);
             if (info.name == ref) exact.push_back(&info);
         }

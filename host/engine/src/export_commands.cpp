@@ -5,7 +5,6 @@
 // the item reads, unprocessed, as WAV. MIDI: what the item plays, as a
 // Standard MIDI File. Reads the session; changes nothing in it.
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 
 #include "clip_conversion.h"
@@ -14,6 +13,7 @@
 #include "media_files.h"
 #include "owner_args.h"
 #include "supple/audio/audio_file.h"
+#include "supple/base/ascii.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/engine/offline.h"
@@ -39,11 +39,6 @@ struct ExportResult {
 // The in-memory sample budget the renderer and source preparation use.
 constexpr std::int64_t kMaxSamples = std::int64_t(1) << 28;
 
-std::string lower(std::string text) {
-    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return text;
-}
-
 // The file to write: relative paths resolve against the work directory, no
 // extension gets the kind's own, another one is refused.
 Result<fs::path> target(const EngineApp& app, const model::Session& s, const std::string& text,
@@ -52,7 +47,7 @@ Result<fs::path> target(const EngineApp& app, const model::Session& s, const std
         return Error("item.export_path", "no file to write", "/path",
                      std::string("give a file path ending in ") + (midi ? ".mid" : ".wav"));
     fs::path path = app.resolve(fs::path(text));
-    const std::string ext = lower(path.extension().string());
+    const std::string ext = ascii::lower(path.extension().string());
     if (ext.empty())
         path += midi ? ".mid" : ".wav";
     else if (midi ? ext != ".mid" && ext != ".midi" : ext != ".wav")

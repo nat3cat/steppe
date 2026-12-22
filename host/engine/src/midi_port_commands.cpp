@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <algorithm>
-#include <cctype>
 #include <set>
 #include "midi_clock_outputs.h"
+#include "supple/base/ascii.h"
 #include "supple/engine/app.h"
 #include "supple/json/json.h"
 namespace supple::engine {
@@ -58,11 +58,7 @@ Status EngineApp::setMidiPort(bool output, const std::string& name, const json::
     for (const auto& port : state.asArray()) {
         const auto& exact = port.find("name")->asString();
         names.insert(exact);
-        if (name.size() == exact.size() && std::equal(name.begin(), name.end(), exact.begin(),
-                                                      [](unsigned char x, unsigned char y) {
-                                                          return std::tolower(x) == std::tolower(y);
-                                                      }))
-            matches.insert(exact);
+        if (ascii::equalsIgnoreCase(name, exact)) matches.insert(exact);
     }
     std::string hint = "Exact port names:";
     for (const auto& exact : names) hint += " \"" + exact + "\"";
@@ -138,11 +134,7 @@ json::Value EngineApp::midiPortsState(bool output) const {
             (device->empty() || *device == "*" || midiPortMask(names, *device)))
             continue;
         if (device && std::none_of(all.begin(), all.end(), [&](const auto& n) {
-                return n.size() == device->size() &&
-                       std::equal(n.begin(), n.end(), device->begin(),
-                                  [](unsigned char x, unsigned char y) {
-                                      return std::tolower(x) == std::tolower(y);
-                                  });
+                return ascii::equalsIgnoreCase(n, *device);
             }))
             all.push_back(*device);
     }

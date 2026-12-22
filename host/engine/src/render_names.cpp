@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <sstream>
 
+#include "supple/base/ascii.h"
 #include "supple/base/paths.h"
 #include "supple/model/numeric.h"
 
@@ -124,11 +125,9 @@ std::string firstCharacters(const std::string& text, std::size_t count) {
 
 Status applyFilter(const std::string& filter, std::string& value) {
     if (filter == "lower")
-        std::transform(value.begin(), value.end(), value.begin(),
-                       [](unsigned char c) { return std::tolower(c); });
+        value = ascii::lower(value);
     else if (filter == "upper")
-        std::transform(value.begin(), value.end(), value.begin(),
-                       [](unsigned char c) { return std::toupper(c); });
+        for (char& c : value) c = ascii::upper(c);
     else if (filter.starts_with("max(") && filter.ends_with(')')) {
         const std::string n = filter.substr(4, filter.size() - 5);
         std::size_t maximum = 0;
