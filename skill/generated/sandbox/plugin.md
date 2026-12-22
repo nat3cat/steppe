@@ -106,7 +106,7 @@ Result:
 
 List the CLAP and VST3 plugins the sandbox can load.
 
-Scans the plugin path once. rescan: true reads new and changed plugins, and tries those that failed again. filter matches the id or name, case-insensitively. Load one with plugin.load.
+Scans the plugin path once. rescan: true reads new and changed plugins, and tries those that failed again. Load one with plugin.load.
 
 Kind: `query`. Exposure: `mcp-tool`.
 
@@ -114,7 +114,7 @@ Kind: `query`. Exposure: `mcp-tool`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `filter` | string |  |  |  | Text to match in the id or name. |
+| `filter` | string |  |  |  | Part of an id, name or vendor, in any case. |
 | `rescan` | boolean |  |  | false |  |
 
 ### Result

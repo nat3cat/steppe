@@ -503,7 +503,21 @@ Kind: `query`. Exposure: `mcp-exec`.
 ### Result
 
 ```json
-{}
+{
+  "type": "object",
+  "title": "module_learn_list",
+  "properties": {
+    "learn": {},
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": ["learn"],
+  "additionalProperties": false
+}
 
 ```
 
@@ -554,7 +568,19 @@ Kind: `edit`. Exposure: `mcp-exec`.
 ### Result
 
 ```json
-{}
+{
+  "type": "object",
+  "title": "empty",
+  "properties": {
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "additionalProperties": false
+}
 
 ```
 
@@ -602,7 +628,26 @@ Kind: `edit`. Exposure: `mcp-exec`.
 ### Result
 
 ```json
-{}
+{
+  "type": "object",
+  "title": "module_learn_set_result",
+  "properties": {
+    "param": {
+      "type": "string"
+    },
+    "control": {
+      "type": "string"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": ["param", "control"],
+  "additionalProperties": false
+}
 
 ```
 

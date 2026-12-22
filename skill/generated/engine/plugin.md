@@ -149,7 +149,7 @@ Kind: `query`. Exposure: `mcp-tool`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `filter` | string |  |  |  | Text in id, name or vendor. |
+| `filter` | string |  |  |  | Part of an id, name or vendor, in any case. |
 | `feature` | string |  |  |  | Whole feature, ignoring ASCII case. Try instrument, reverb or delay. For VST3, audio-effect, synthesizer and equalizer also match Fx, Synth and EQ. |
 
 ### Result

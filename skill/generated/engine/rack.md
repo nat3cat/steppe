@@ -179,7 +179,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `rack.capture`: the render is too long Hint: capture at most 600 seconds
 - `rack.capture_ports`: neither port nor pitch and gate, or both Hint: give port alone, or pitch and gate
 - `rack.capture_size`: a port capture over 12000000 frames Hint: capture fewer beats, in several parts
-- `rack.capture_media`: the capture's file could not be written or has changed Hint: check the media folder, or capture again
+- `media.write`: the capture's file could not be written Hint: make the project's media folder writable
 - `rack.capture_stale`: capture target changed during rendering Hint: submit rack.capture again for the current rack, track and position
 
 ### Examples
@@ -391,7 +391,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `rack.capture_edited`: the notes or samples changed since the capture Hint: rack.capture.detach keeps them; discard_edits:true replaces them
 - `rack.capture_broken`: the rack or a port of the link is gone Hint: rack.capture.detach keeps the notes
 - `rack.capture_unsupported`: a capture kind this build cannot render Hint: rack.capture.detach
-- `rack.capture_media`: an audio refresh's file could not be written Hint: check the media folder, or refresh again
+- `media.write`: an audio refresh's file could not be written Hint: make the project's media folder writable
 - `rack.capture_stale`: the link's state changed Hint: read the links again
 
 ### Examples
