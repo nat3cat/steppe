@@ -18,6 +18,7 @@
 #include "music_inspector.h"
 #include "music_jobs.h"
 #include "music_lanes.h"
+#include "music_requests.h"
 #include "music_voice_files.h"
 #include "music_words.h"
 #include "supple/views/selection.h"
@@ -80,41 +81,10 @@ class MusicEditor {
     using LibraryFile = music_draft::LibraryFile;
     using Instrument = music_draft::Instrument;
     using Draft = music_draft::Draft;
-    struct Opening {
-        std::optional<Instrument> target;  // absent for a file opened in its own draft
-        std::uint64_t project;
-        std::string branch;
-    };
-    enum class Action {
-        Check,
-        Preview,
-        Write,
-        Library,
-        Keyboard,
-        Phrase,
-        OpenFile,
-        SaveFile,
-        OpenFx,
-        Revise,
-        Rack
-    };
-    struct Request {
-        Action action = Action::Check;
-        int event = 0;
-        int key = -1;
-        double velocity = 1;
-        std::string tap = {}, without = {};
-        bool followStrike = false, tuning = false;
-        int eventLine = 0;
-        std::string path = {};
-        std::optional<model::Id> rack = {};  // Action::Rack: the rack it joins
-        bool locate = false;
-        std::optional<Opening> opening = {};
-        std::optional<std::string> noteWord = {};  // absent means as written, empty means plain
-        std::string stage = {}, operation = {};    // original stage ID and proposed operation
-        bool compareWord = false;  // commit the trial to the picker only after playback starts
-        Value levels = {};         // sparse harmonic changes on the written stage
-    };
+    using Action = music_requests::Action;
+    using Opening = music_requests::Opening;
+    using Request = music_requests::Request;
+    using RackNotes = music_draft::RackNotes;
     struct Widgets {
         ui::Label *title = nullptr, *info = nullptr, *status = nullptr, *summary = nullptr;
         ui::Button *target = nullptr, *preview = nullptr, *write = nullptr, *voice = nullptr,
@@ -171,12 +141,6 @@ class MusicEditor {
     void markPlayhead(const music_results::Check& report);
     void popup(ui::Node& anchor, std::vector<ui::MenuItem> items);
     void destination();
-    // A new draft's notes for a rack's Notes module (music-rack-destination.md):
-    // music.write {rack} on the channel it plays, or on a new routed track.
-    struct RackNotes {
-        model::Id module;
-        bool newTrack = false;
-    };
     // The chosen module while it is still a Notes module in this draft's song.
     const model::RackModule* rackNotes() const;
     enum class Material { Recording, Part };
@@ -257,8 +221,10 @@ class MusicEditor {
     void resumeCheck();
     bool adjustingControls() const;
     void request(Request request);
-    std::optional<Value> arguments();
-    void addStrike(Value& args, const Request& request) const;
+    // The draft and the page's choices, as the engine's commands read them.
+    music_requests::Page page() const;
+    // Whether the seed and length can be sent. Says why not.
+    bool fieldsReady();
     void wireInspector();
     bool inspecting() const;
     bool measuringTrial() const {
@@ -275,7 +241,10 @@ class MusicEditor {
     void useStage(const music_results::StageEdit& edit);
     void heardStage(const Job& job, const music_results::Preview& heard, std::string& info);
     void hearChange();
+    // Sends the request for the draft as it stands.
     void run(Request request);
+    // Starts the request's job, or shows why it was refused.
+    void start(Request request);
     void stop();
     void cancel();
     void poll();

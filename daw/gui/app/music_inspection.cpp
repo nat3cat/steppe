@@ -207,24 +207,23 @@ void MusicEditor::trace(bool sameStrike) {
 }
 
 void MusicEditor::measurePath(const music_results::StageEdit* trial) {
-    auto args = arguments();
-    if (!args) return;
-    addStrike(*args, strike_);
+    if (!fieldsReady()) return;
+    auto next = music_requests::trace(page(), strike_);
+    auto& args = next.args;
     if (trial) {
         auto patch = Value::array();
         for (const auto& r : trial->patch)
             patch.push_back(Value::object(
                 {{"line", r.line}, {"column", r.column}, {"old", r.before}, {"new", r.after}}));
-        (*args)["patch"] = std::move(patch);
+        args["patch"] = std::move(patch);
     }
-    (*args)["bins"] = 128;
-    (*args)["connections"] = true;
-    inspector_.inside().setWindow(*args);
-    (*args)["detail"] = inspector_.inside().detail();
-    (*args)["first"] = inspector_.inside().first();
-    (*args)["limit"] = 64;
-    if (auto started = trace_.start("music.trace", std::move(*args), {trial != nullptr});
-        !started) {
+    args["bins"] = 128;
+    args["connections"] = true;
+    inspector_.inside().setWindow(args);
+    args["detail"] = inspector_.inside().detail();
+    args["first"] = inspector_.inside().first();
+    args["limit"] = 64;
+    if (auto started = trace_.start(next.name, std::move(args), {trial != nullptr}); !started) {
         if (trial) return inspector_.inside().measured(nullptr);
         return inspector_.inside().failed(started.error().message);
     }

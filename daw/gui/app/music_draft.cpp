@@ -179,4 +179,36 @@ bool SourceWatch::follow(const Sources& d, const model::Session& s) {
     return changed;
 }
 
+const model::RackModule* notesModule(const model::Session& s, const Draft& d,
+                                     const std::optional<RackNotes>& notes) {
+    if (!notes || d.pinned() || d.env) return nullptr;
+    const auto* module = s.modules.find(notes->module);
+    return module && module->type == model::kNotesModule ? module : nullptr;
+}
+
+std::optional<Id> notesChannel(const model::Session& s, const model::RackModule& m) {
+    const auto channel = [&s](Id id) -> std::optional<Id> {
+        const auto* track = s.tracks.find(id);
+        if (!track || track->type != model::StripType::Channel) return std::nullopt;
+        return id;
+    };
+    if (m.sourceOff) return std::nullopt;
+    if (m.source) return channel(*m.source);
+    const auto* rack = s.racks.find(m.rack);
+    return rack ? channel(rack->track) : std::nullopt;
+}
+
+std::string notesName(const model::Session& s, Id module) {
+    const auto& m = *s.modules.find(module);
+    auto name = model::rackLabel(s, m.rack);
+    int count = 0, index = 0;
+    for (const auto& e : s.modules)
+        if (e.value->rack == m.rack && e.value->type == model::kNotesModule) {
+            ++count;
+            if (e.id == module) index = count;
+        }
+    if (count > 1) name += " · " + (m.label.empty() ? "Notes " + std::to_string(index) : m.label);
+    return name;
+}
+
 }  // namespace supple::gui::music_draft

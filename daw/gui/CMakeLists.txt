@@ -119,8 +119,12 @@ supple_add_library(gui-persistence SOURCES app/ui_persistence.cpp
   DEPS supple::core-base supple::core-json)
 target_include_directories(gui-persistence PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 
-# The music editor's draft and its rules, without widgets (gui.md §4.7a).
-supple_add_library(gui-music-draft SOURCES app/music_draft.cpp DEPS supple::model)
+# The music editor's draft, its rules, what each action sends and what the
+# page says, without widgets (gui.md §4.7a).
+supple_add_library(gui-music-draft SOURCES
+  app/music_draft.cpp
+  app/music_requests.cpp
+  DEPS supple::model supple::engine)
 target_include_directories(gui-music-draft PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 
 # The app's pieces (shell, generator, actions UI, chrome), shared with tests.
@@ -335,7 +339,7 @@ if(SUPPLE_BUILD_TESTS)
   endif()
   supple_add_tests(gui-service-watcher SOURCES tests/test_service_watcher.cpp LABELS gui)
   supple_add_tests(gui-peaks SOURCES tests/test_peaks.cpp LABELS gui)
-  supple_add_tests(gui-music-draft SOURCES tests/test_music_draft.cpp LABELS gui)
+  supple_add_tests(gui-music-draft SOURCES tests/test_music_draft.cpp tests/test_music_requests.cpp LABELS gui)
   supple_add_tests(gui-views SOURCES tests/test_views.cpp tests/test_selection.cpp DEPS gui-app LABELS gui)
   target_compile_definitions(gui-views.tests PRIVATE
     SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"

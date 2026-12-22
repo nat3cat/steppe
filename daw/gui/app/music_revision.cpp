@@ -80,15 +80,7 @@ Status MusicEditor::readInstrument(model::Id fx) {
     Request request{Action::OpenFx};
     request.opening = Opening{Instrument{fx, entry->value, {}}, app_.projectGeneration(),
                               app_.versions().branch()};
-    auto args = Value::object({{"fx", fx.str()}, {"include_source", true}, {"job", true}});
-    if (auto started =
-            jobs_.start("music.check", std::move(args), {std::move(request), {}, draft_});
-        !started) {
-        fail(cmd::encodeError(started.error(), cmd::ErrorFormat::Rpc), Action::OpenFx);
-        return {};
-    }
-    status(model::moduleOfFx(song, fx) ? "Opening the voice in the rack…"
-                                       : "Opening the voice on the track…");
+    start(std::move(request));
     return {};
 }
 

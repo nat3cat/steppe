@@ -144,38 +144,6 @@ ui::MenuItem entry(std::string text, std::function<void()> callback, bool enable
     return result;
 }
 
-// The channel whose items a Notes module plays without a new track, as
-// music.write {rack} picks it: its source, else its rack's home. None for
-// source "none" or a source or home that is not a channel (a routed track).
-std::optional<model::Id> notesChannel(const model::Session& s, const model::RackModule& m) {
-    const auto channel = [&s](model::Id id) -> std::optional<model::Id> {
-        const auto* track = s.tracks.find(id);
-        if (!track || track->type != model::StripType::Channel) return std::nullopt;
-        return id;
-    };
-    if (m.sourceOff) return std::nullopt;
-    if (m.source) return channel(*m.source);
-    const auto* rack = s.racks.find(m.rack);
-    return rack ? channel(rack->track) : std::nullopt;
-}
-
-// A Notes module as a musician knows it: its rack's tab label, and, when
-// the rack holds several, the module's own label or its place among them.
-std::string notesName(const model::Session& s, model::Id module) {
-    const auto& m = *s.modules.find(module);
-    auto name = model::rackLabel(s, m.rack);
-    int count = 0, index = 0;
-    for (const auto& e : s.modules)
-        if (e.value->rack == m.rack && e.value->type == model::kNotesModule) {
-            ++count;
-            if (e.id == module) index = count;
-        }
-    if (count > 1) name += " · " + (m.label.empty() ? "Notes " + std::to_string(index) : m.label);
-    return name;
-}
-}  // namespace
-
-namespace {
 // Every music job is a UI-origin command run in job mode.
 auto execute(cmd::Dispatcher& bus) {
     return [&bus](std::string command, json::Value args) {
@@ -485,8 +453,7 @@ std::string MusicEditor::jobId() const {
 bool MusicEditor::publishing() const {
     if (scores_->writing() || transfer_->writing()) return true;
     const auto* job = jobs_.active();
-    return job && job->request.action != Action::Check && job->request.action != Action::Preview &&
-           job->request.action != Action::OpenFile && job->request.action != Action::OpenFx;
+    return job && music_requests::publishes(job->request.action);
 }
 
 void MusicEditor::status(std::string message) {
@@ -860,14 +827,14 @@ void MusicEditor::refresh() {
                         : track ? (track->name.empty() ? draft_.track->str() : track->name)
                         : module
                             ? model::rackLabel(app_.head(), app_.head().modules.find(*module)->rack)
-                        : notes    ? notesName(app_.head(), rackNotes_->module) + " rack"
+                        : notes ? music_draft::notesName(app_.head(), rackNotes_->module) + " rack"
                         : rackGone ? std::string("Rack removed")
                                    : "New track";
     w_.target->setText(conflict_ ? "Changed" : target + (draft_.pinned() ? "" : "…"));
     w_.target->hint.name = conflict_ ? "Choose Draft to keep the code or reload" : target;
     if (notes && !conflict_) {
         const auto channel =
-            rackNotes_->newTrack ? std::nullopt : notesChannel(app_.head(), *notes);
+            rackNotes_->newTrack ? std::nullopt : music_draft::notesChannel(app_.head(), *notes);
         w_.target->hint.name = "Notes for the " + target + ", " +
                                (channel ? "on " + model::trackLabel(app_.head(), *channel)
                                         : std::string("on a new track routed to it"));
@@ -1311,9 +1278,9 @@ void MusicEditor::destination() {
             rackNotes_ = RackNotes{id, newTrack};
             refresh();
         };
-        const auto name = notesName(s, m.id) + " rack";
+        const auto name = music_draft::notesName(s, m.id) + " rack";
         const bool chosen = rackNotes_ && rackNotes_->module == m.id;
-        if (const auto channel = notesChannel(s, *m.value)) {
+        if (const auto channel = music_draft::notesChannel(s, *m.value)) {
             items.push_back(entry(
                 name + ", on " + model::trackLabel(s, *channel), [pick] { pick(false); },
                 !s.tracks.find(*channel)->freeze));
@@ -1326,9 +1293,7 @@ void MusicEditor::destination() {
 }
 
 const model::RackModule* MusicEditor::rackNotes() const {
-    if (!rackNotes_ || conflict_ || draft_.pinned() || draft_.env) return nullptr;
-    const auto* module = app_.head().modules.find(rackNotes_->module);
-    return module && module->type == model::kNotesModule ? module : nullptr;
+    return conflict_ ? nullptr : music_draft::notesModule(app_.head(), draft_, rackNotes_);
 }
 
 void MusicEditor::examples() {
@@ -1779,165 +1744,45 @@ void MusicEditor::request(Request r) {
     run(r);
 }
 
-std::optional<MusicEditor::Value> MusicEditor::arguments() {
-    double length = 0;
-    int seed = 0;
-    if (!parse(draft_.seed, seed) || seed < 0) {
-        w_.phrase->setScore({});
-        w_.summary->setText("Invalid seed");
-        if (inspecting()) inspector_.inside().failed("Enter a valid seed");
-        status("Enter a whole seed between 0 and 2147483647.");
-        return {};
-    }
-    if (!parse(draft_.length, length) || length <= 0 || length > 4096) {
-        w_.phrase->setScore({});
-        w_.summary->setText("Invalid length");
-        if (inspecting()) inspector_.inside().failed("Enter a valid length");
-        status("Choose a length above zero, up to 4096 quarter beats.");
-        return {};
-    }
-    auto args = Value::object({{"source", draft_.source}, {"seed", seed}, {"job", true}});
-    if (draft_.item)
-        args["item"] = draft_.item->str();
-    else if (draft_.drawing)
-        args["automation_item"] = draft_.drawing->str();
-    else {
-        if (draft_.env) args["env"] = draft_.env->str();
-        args["position"] = draft_.position;
-        args["length"] = length;
-    }
-    if (draft_.instrument) {
-        args["fx"] = draft_.instrument->fx.str();
-        args["fx_hash"] = draft_.instrument->hash;
-    }
-    if (draft_.input == "installed") {
-        args["input"] = draft_.sampleInput;
-    } else if (draft_.input == "file") {
-        args["voice_file"] = draft_.voicePath;
-        args["voice_hash"] = draft_.voiceHash;
-    } else
-        args["input"] = draft_.input;
-    args["part"] = draft_.part;
-    // Guard an audition or write against a change since the displayed check.
-    if (checked_ && check_.part) args["expect_part_hash"] = check_.part->hash;
-    args["recall"] = true;
-    if (!draft_.values.empty()) {
-        args["controls"] = Value::object();
-        for (const auto& [name, value] : draft_.values) args["controls"][name] = value;
-    }
-    return args;
+music_requests::Page MusicEditor::page() const {
+    music_requests::Page p{draft_, app_.head()};
+    if (checked_) p.check = &check_;
+    p.voice = voice_;
+    p.word = word_;
+    p.holdSeconds = holdSeconds_;
+    if (readsPressure()) p.pressure = pressure_ / 127.;
+    p.rackNotes = rackNotes_;
+    p.loop = loop_;
+    p.mix = mixing();
+    p.cover = cover_;
+    p.playhead = locate_;
+    return p;
 }
-void MusicEditor::addStrike(Value& args, const Request& r) const {
-    if (r.key >= 0) {
-        args["instrument"] = voice_;
-        args["key"] = r.key;
-        args["velocity"] = r.velocity;
-        args["hold"] = holdSeconds_;
-        if (readsPressure()) args["pressure"] = pressure_ / 127.;
-        if (!word_.empty()) args["word"] = word_;
-    }
-    if (r.event > 0) {
-        args["event"] = r.event;
-        if (r.noteWord) args["word"] = *r.noteWord;
-    }
+
+bool MusicEditor::fieldsReady() {
+    const auto* wrong = music_requests::fieldError(draft_);
+    if (!wrong) return true;
+    w_.phrase->setScore({});
+    w_.summary->setText(wrong->summary);
+    if (inspecting()) inspector_.inside().failed(wrong->inspector);
+    status(wrong->status);
+    return false;
 }
 
 void MusicEditor::run(Request r) {
     if (!valid()) return follow();
-    auto draft = arguments();
-    if (!draft) return;
-    auto& args = *draft;
-    if (!draft_.midiHash.empty() &&
-        (r.action == Action::Check || r.action == Action::Preview || r.action == Action::Write)) {
-        args["expect_midi_hash"] = draft_.midiHash;
-        if (draft_.keepEdits) {
-            args["edits"] = "keep";
-            if (!draft_.codeLanes.empty()) {
-                auto lanes = Value::array();
-                for (const auto& lane : draft_.codeLanes) lanes.push_back(lane);
-                args["code_lanes"] = std::move(lanes);
-            }
-        }
-    }
-    const bool mix = r.action == Action::Preview && !r.event && r.key < 0 && mixing();
-    const auto* notes = draft_.env || draft_.item ? nullptr : rackNotes();
-    if (notes && r.action == Action::Write) {
-        args["rack"] = rackNotes_->module.str();
-        if (rackNotes_->newTrack) args["new_track"] = true;
-    } else if (notes && mix) {
-        // The mix hears the rack only on the channel it already plays.
-        const auto channel =
-            rackNotes_->newTrack ? std::nullopt : notesChannel(app_.head(), *notes);
-        if (channel)
-            args["track"] = channel->str();
-        else
-            args["new_track"] = true;
-    } else if (!draft_.env && !draft_.item && (r.action == Action::Write || mix)) {
-        if (draft_.track)
-            args["track"] = draft_.track->str();
-        else
-            args["new_track"] = true;
-    }
-    std::string command;
-    switch (r.action) {
-        case Action::Check:
-            command = "music.check";
-            args["outline"] = true;
-            if (locate_) {
-                const auto& song = app_.head();
-                const auto beat = *locate_ - draft_.position;
-                const auto length =
-                    draft_.item      ? model::itemLengthBeats(song, *song.items.find(*draft_.item))
-                    : draft_.drawing ? song.autoItems.find(*draft_.drawing)->length
-                                     : 0.;
-                if (beat >= 0 && beat < length) args["at"] = beat;
-                locate_.reset();
-            }
-            break;
-        case Action::Preview:
-            command = "music.preview";
-            args["play"] = true;
-            args["loop"] = loop_ && r.event == 0 && r.key < 0;
-            addStrike(args, r);
-            if (!r.tap.empty()) args["tap"] = r.tap;
-            if (!r.without.empty()) args["without"] = r.without;
-            if (!r.stage.empty()) {
-                inspector_.inside().rendering(r.operation);
-                if (!r.operation.empty()) {
-                    args["swap"] = Value::object({{"stage", r.stage}, {"op", r.operation}});
-                    if (r.levels.isArray()) args["swap"]["levels"] = r.levels;
-                }
-            }
-            if (mix) args["mix"] = true;
-            status_ = mix ? "Rendering the arrangement…" : "Rendering preview…";
-            break;
-        case Action::Write:
-            command = draft_.env ? "music.automate" : "music.write";
-            if (draft_.drawing) args["expect_hash"] = draft_.recipeHash;
-            if (draft_.env && cover_ && !draft_.drawing) args["cover"] = true;
-            if (!draft_.pinned() && !draft_.name.empty()) args["name"] = draft_.name;
-            status_ = draft_.env ? "Drawing points…"
-                      : notes    ? "Writing notes for the rack…"
-                                 : "Writing a performance…";
-            break;
-        default:
-            command = "music.instrument";
-            if (r.action == Action::Revise)
-                args["target"] = "fx";
-            else if (r.action == Action::SaveFile) {
-                args["target"] = "file";
-                args["path"] = r.path;
-            } else if (r.action == Action::Rack) {
-                args["target"] = "rack";
-                args["rack"] = r.rack ? r.rack->str() : std::string();
-            } else
-                args["target"] = r.action == Action::Library ? "library" : "track";
-            args["instrument"] = voice_;
-            args["copy_notes"] = r.action == Action::Phrase;
-            status_ = (r.action == Action::SaveFile ? "Saving " : "Building ") + voice_ + "…";
-            break;
-    }
-    if (auto started = jobs_.start(command, std::move(args), {r, {}, draft_}); !started) {
+    if (!fieldsReady()) return;
+    if (!r.stage.empty()) inspector_.inside().rendering(r.operation);
+    const bool check = r.action == Action::Check;
+    start(std::move(r));
+    // The first check says where the playhead is in the score.
+    if (check) locate_.reset();
+}
+
+void MusicEditor::start(Request r) {
+    auto next = music_requests::command(page(), r);
+    if (!next.status.empty()) status_ = std::move(next.status);
+    if (auto started = jobs_.start(next.name, std::move(next.args), {r, {}, draft_}); !started) {
         if (!r.stage.empty()) inspector_.inside().interrupted(started.error().message);
         return fail(cmd::encodeError(started.error(), cmd::ErrorFormat::Rpc), r.action);
     }
@@ -2226,7 +2071,7 @@ void MusicEditor::completed(const Job& job, const Value& result) {
                 const auto module = model::Id::parse(str(*rack, "module"));
                 const auto on = model::Id::parse(str(result, "track"));
                 const auto name = module && now.modules.contains(*module)
-                                      ? notesName(now, *module) + " rack"
+                                      ? music_draft::notesName(now, *module) + " rack"
                                   : rackId && now.racks.contains(*rackId)
                                       ? model::rackLabel(now, *rackId) + " rack"
                                       : std::string("rack");

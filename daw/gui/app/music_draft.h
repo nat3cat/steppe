@@ -84,6 +84,23 @@ struct Song {
 // The saved recipe behind a take or drawing, if it still has one.
 const model::MusicRecipe* recipe(const model::Session& s, model::Id id);
 
+// A new draft's notes for a rack's Notes module (music-rack-destination.md):
+// music.write {rack} on the channel it plays, or on a new routed track.
+struct RackNotes {
+    model::Id module;
+    bool newTrack = false;
+};
+// The chosen module while it is still a Notes module this draft can write for.
+const model::RackModule* notesModule(const model::Session& s, const Draft& d,
+                                     const std::optional<RackNotes>& notes);
+// The channel whose items a Notes module plays without a new track, as
+// music.write {rack} picks it: its source, else its rack's home. None for
+// source "none" or a source or home that is not a channel (a routed track).
+std::optional<model::Id> notesChannel(const model::Session& s, const model::RackModule& m);
+// A Notes module as a musician knows it: its rack's tab label, and, when
+// the rack holds several, the module's own label or its place among them.
+std::string notesName(const model::Session& s, model::Id module);
+
 // Whether the draft's target still exists unchanged. An instrument is checked
 // by the caller, which can compare its sound.
 using InstrumentCheck = std::function<bool(const Instrument&)>;

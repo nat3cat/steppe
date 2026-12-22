@@ -160,18 +160,12 @@ void MusicEditor::readVoiceFile(std::string path, VoiceDialog mode) {
     stop();
     due_.reset();
     alert_.clear();
-    const bool locate = mode == VoiceDialog::Locate;
-    auto args = Value::object({{"voice_file", path}, {"include_source", true}, {"job", true}});
-    if (locate) args["voice_hash"] = draft_.voiceHash;
     Request r{Action::OpenFile};
-    r.locate = locate;
+    r.locate = mode == VoiceDialog::Locate;
     if (mode == VoiceDialog::NewDraft)
         r.opening = Opening{std::nullopt, app_.projectGeneration(), app_.versions().branch()};
     r.path = std::move(path);
-    if (auto started = jobs_.start("music.check", std::move(args), {std::move(r), {}, draft_});
-        !started)
-        return fail(cmd::encodeError(started.error(), cmd::ErrorFormat::Rpc), Action::OpenFile);
-    status("Opening instrument…");
+    start(std::move(r));
 }
 
 void MusicEditor::importVoice(const Job& job, const music_results::Check& result) {
