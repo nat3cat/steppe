@@ -66,6 +66,7 @@ void registerEnvelopeCommands(cmd::Registry& registry);
 void registerAutomationItemCommands(cmd::Registry& registry);
 void registerDeviceCommands(cmd::Registry& registry);
 void registerTransportCommands(cmd::Registry& registry);
+void registerPlayrateCommands(cmd::Registry& registry);
 void registerAuditionCommands(cmd::Registry& registry);
 void registerSceneCommands(cmd::Registry& registry);
 void registerClipCommands(cmd::Registry& registry);
@@ -213,6 +214,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerAutomationItemCommands(registry);
     registerDeviceCommands(registry);
     registerTransportCommands(registry);
+    registerPlayrateCommands(registry);
     registerAuditionCommands(registry);
     registerSceneCommands(registry);
     registerClipCommands(registry);

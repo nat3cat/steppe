@@ -178,6 +178,7 @@ supple_add_library(engine
     src/plan_stage.cpp
     src/plan_takes.cpp
     src/playback_view.cpp
+    src/playrate_commands.cpp
     src/playrate_dsp.cpp
     src/playrate_timeline.cpp
     src/plugin_commands.cpp
