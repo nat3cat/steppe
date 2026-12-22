@@ -511,12 +511,8 @@ Status EngineApp::writeTemplate(const fs::path& folder, std::vector<schema::Warn
     const model::Session& s = head();
     model::EditTxn txn(s, s.version);
     for (const auto& e : s.media) {
-        fs::path file = e.value->path;
-        if (file.is_relative()) {  // as plans find it
-            const fs::path inMedia = mediaDir() / file;
-            file = fs::exists(inMedia) ? inMedia : projectDir() / file;
-        }
-        auto name = detail::copyIntoFolder(file, folder / "media");
+        auto name =
+            detail::copyIntoFolder(detail::mediaFile(s, *e.value, projectDir()), folder / "media");
         if (!name) return std::move(name).error();
         txn.modify<model::MediaSource>(e.id, [&](model::MediaSource& m) { m.path = *name; });
     }
