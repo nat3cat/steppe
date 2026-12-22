@@ -243,8 +243,9 @@ TEST_CASE("the launcher keeps the keys once its last clip is gone, until a press
     const auto rows = ui::menuItems(a.node("launcher.clip.menu"));
     const auto row = std::ranges::find(rows, "Delete", &ui::MenuItem::label);
     REQUIRE(row != rows.end());
+    const auto run = row->run;  // the rows go with their menu
     a->root.closePopups();
-    row->run();
+    run();
     a.frame();
     CHECK(a->app->head().clips.empty());
     a.key("Delete");
