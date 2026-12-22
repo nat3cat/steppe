@@ -314,7 +314,7 @@ void InspectorPage::readModulation(const std::vector<model::Id>& routes) {
     const model::Session& s = app_.head();
     showRow(name_ + ".modulation", !routes.empty());
     if (routes.empty() && modulationShown_.empty()) return;
-    if (!scales_) scales_ = std::make_unique<PluginScales>(commands_.dispatcher(), &app_);
+    if (!scales_) scales_ = std::make_unique<PluginScales>(commands_);
     const auto catalog = app_.modules();
     // Each route: its parameter as its lane names it, and its source.
     std::vector<std::tuple<model::Id, std::string, std::string>> shown;

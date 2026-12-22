@@ -14,15 +14,14 @@
 #include <string>
 #include <vector>
 
-#include "supple/cmd/bus.h"
-#include "supple/engine/app.h"
 #include "supple/model/session.h"
 #include "supple/ui/popup.h"
+#include "ui_commands.h"
 
 namespace supple::gui {
 
 // Every inert route with its reason, from modulation.list.
-std::map<model::Id, std::string> inertRoutes(cmd::Dispatcher& dispatcher);
+std::map<model::Id, std::string> inertRoutes(UiCommands& commands);
 
 // The words for a reason, after "Modulation idle: ".
 std::string inertWords(const std::string& reason);
@@ -34,8 +33,7 @@ std::string takeIdleWords(const model::Session& s, model::Id fx);
 
 // A greyed menu row naming why `target`'s routes are idle ("Modulation
 // idle: nothing is cabled into its source"), or none when one plays.
-std::optional<ui::MenuItem> inertItem(cmd::Dispatcher& dispatcher, const model::Session& s,
-                                      const model::EnvTarget& target);
+std::optional<ui::MenuItem> inertItem(UiCommands& commands, const model::EnvTarget& target);
 
 // The engine's live offsets as the controls draw them: an inert route's
 // left out, so it draws idle as while stopped. modulation.list runs only
@@ -43,7 +41,7 @@ std::optional<ui::MenuItem> inertItem(cmd::Dispatcher& dispatcher, const model::
 // the routes the engine reports change.
 class LiveModulation {
   public:
-    std::map<model::Id, double> read(cmd::Dispatcher& dispatcher, const engine::EngineApp& app);
+    std::map<model::Id, double> read(UiCommands& commands);
 
   private:
     std::uint64_t version_ = ~std::uint64_t{0}, generation_ = ~std::uint64_t{0};

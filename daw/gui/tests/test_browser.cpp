@@ -72,7 +72,10 @@ TEST_CASE("the plugin browser names the plugin's file and marks a shadowed copy"
     auto registry = engine::engineCommands();
     cmd::Dispatcher bus(registry, *app);
     app->attachCommands(bus);
-    gui::PluginBrowser browser(bus, *f.root, f.configDir / gui::test::slug() / "favourites.json");
+    gui::Notices notices;
+    gui::UiCommands commands(*app, bus, notices);
+    gui::PluginBrowser browser(commands, *f.root,
+                               f.configDir / gui::test::slug() / "favourites.json");
     browser.open([](const std::string&) {});
     auto* search = dynamic_cast<ui::TextField*>(f.uiRoot().find("browser.search"));
     REQUIRE(search);
@@ -1524,8 +1527,8 @@ TEST_CASE("simultaneous plugin browsers preserve each other's favourite toggles"
     if (!f.ok || !f.stockPlugins()) return;
     REQUIRE(f.panel->ensure());
     const auto file = gui::Favourites::defaultFile(gui::test::slug());
-    gui::PluginBrowser first(*f.dispatcher, *f.root, file);
-    gui::PluginBrowser second(*f.dispatcher, f.panel->root(), file);
+    gui::PluginBrowser first(*f.commands, *f.root, file);
+    gui::PluginBrowser second(*f.commands, f.panel->root(), file);
     first.open([](const std::string&) {});
     second.open([](const std::string&) {});
     auto toggle = [&](ui::Root& root, const char* name) {

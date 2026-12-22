@@ -887,12 +887,14 @@ TEST_CASE("the FX window's lane lookup finds an envelope added by the parameter'
     json::Value add = *json::parse(R"({"param": "0", "points": [{"beat": 0, "value": 0.5}]})");
     add["fx"] = fx.str();
     exec("env.add", std::move(add));
+    gui::Notices notices;
+    gui::UiCommands commands(app, dispatcher, notices);
     const model::EnvTarget byKey{fx, "gain"};
     CHECK(gui::laneShown(app.head(), byKey));
     auto envArgs = json::Value::object({{"fx", fx.str()}});
-    REQUIRE(gui::setLaneShown(dispatcher, app.head(), byKey, false, envArgs, 0.0));
+    REQUIRE(gui::setLaneShown(commands, byKey, false, envArgs, 0.0));
     CHECK_FALSE(gui::laneShown(app.head(), byKey));
-    REQUIRE(gui::setLaneShown(dispatcher, app.head(), byKey, true, envArgs, 0.0));
+    REQUIRE(gui::setLaneShown(commands, byKey, true, envArgs, 0.0));
     CHECK(gui::laneShown(app.head(), byKey));
     CHECK(app.head().envelopes.size() == 1);
 }

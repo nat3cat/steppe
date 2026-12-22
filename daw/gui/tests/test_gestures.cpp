@@ -884,7 +884,7 @@ TEST_CASE("automation lanes: a plugin parameter's lane uses the plugin's range a
     // Without the app's scale source the lane is not shown; with it, it is.
     f.sync();
     CHECK_FALSE(f.view->trackLayout().indexOfEnv(env));
-    auto scales = std::make_shared<gui::PluginScales>(*f.dispatcher);
+    auto scales = std::make_shared<gui::PluginScales>(*f.commands);
     f.view->trackLayout().pluginScales = [scales](const model::Envelope& e) {
         return (*scales)(e);
     };
@@ -934,7 +934,9 @@ TEST_CASE("automation lanes: a plug-in described by a list (a VST3) gets its par
         };
         registry.add(std::move(describe));
         cmd::Dispatcher dispatcher(registry, *app);
-        gui::PluginScales scales(dispatcher);
+        gui::Notices notices;
+        gui::UiCommands commands(*app, dispatcher, notices);
+        gui::PluginScales scales(commands);
         model::Envelope vst3;
         vst3.target = {*model::Id::parse("fx_1"), "1"};
         const auto listed = scales(vst3);
@@ -1021,7 +1023,7 @@ TEST_CASE(
         return;
     }
     const std::string fx = (*added)["fx"].asString();
-    auto scales = std::make_shared<gui::PluginScales>(*f.dispatcher);
+    auto scales = std::make_shared<gui::PluginScales>(*f.commands);
     f.view->trackLayout().pluginScales = [scales](const model::Envelope& e) {
         return (*scales)(e);
     };
@@ -1230,7 +1232,7 @@ TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item
         MESSAGE("skipped: no stock effect with a continuous parameter (partial build)");
         return;
     }
-    auto scales = std::make_shared<gui::PluginScales>(*f.dispatcher);
+    auto scales = std::make_shared<gui::PluginScales>(*f.commands);
     f.view->trackLayout().pluginScales = [scales](const model::Envelope& e) {
         return (*scales)(e);
     };
@@ -3882,7 +3884,7 @@ TEST_CASE("modulation: a route into an item's take FX has a lane, dimmed outside
         MESSAGE("skipped: no stock effect with a modulatable parameter (partial build)");
         return;
     }
-    auto scales = std::make_shared<gui::PluginScales>(*f.dispatcher);
+    auto scales = std::make_shared<gui::PluginScales>(*f.commands);
     f.view->trackLayout().pluginScales = [scales](const model::Envelope& e) {
         return (*scales)(e);
     };

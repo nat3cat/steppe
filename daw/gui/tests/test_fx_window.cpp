@@ -301,7 +301,7 @@ TEST_CASE("a plug-in parameter's scale follows the plug-in its effect holds") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const auto effect = f.addFx(f.addTrack("Scales"), "Sundew");
-    gui::PluginScales scales(*f.dispatcher, f.app.get());
+    gui::PluginScales scales(*f.commands);
     model::Envelope attack, hold;
     attack.target = {effect, "attack"};
     hold.target = {effect, "hold"};  // Sorrel's alone: no lane is remembered too

@@ -119,8 +119,9 @@ void Shell::buildArrange(ui::Node& body, AppActions& actions) {
     };
     // Plugin parameter lanes take their scale from the effect's description.
     arrange_->trackLayout().pluginScales =
-        [scales = std::make_shared<PluginScales>(commands_.dispatcher(), &app_)](
-            const model::Envelope& env) { return (*scales)(env); };
+        [scales = std::make_shared<PluginScales>(commands_)](const model::Envelope& env) {
+            return (*scales)(env);
+        };
     // A modulated lane's band spans 0..1 sources one way (ADR-0096).
     arrange_->trackLayout().unipolarSource = [this](const model::Session& s,
                                                     const model::ModSource& source) {
@@ -317,7 +318,7 @@ void Shell::sync(bool event) {
     line_->show(countsText(app_.head()), note.current(root_->hint(), *actions_));
     // Live values on the modulated controls and lanes (ADR-0096); nothing is
     // redrawn while they hold still.
-    arrange_->setModulationOffsets(liveModulation_.read(commands_.dispatcher(), app_));
+    arrange_->setModulationOffsets(liveModulation_.read(commands_));
     // What each track with clips plays (ADR-0097): the launcher's playing,
     // queued and held cells, its Arr dots and the held tracks' lanes; and what
     // a press on each clip and scene would be refused for.

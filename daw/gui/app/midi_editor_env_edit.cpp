@@ -32,8 +32,7 @@ Status MidiEditor::showEnvelope(const model::EnvTarget& target, bool shown) {
     const auto on = [&](const auto& entry) { return entry.value->target == target; };
     if (!shown || std::ranges::any_of(head.envelopes, on) ||
         std::ranges::any_of(head.modulations, on)) {
-        Status done =
-            setLaneShown(commands_.dispatcher(), head, target, shown, json::Value::object(), 0);
+        Status done = setLaneShown(commands_, target, shown, json::Value::object(), 0);
         if (done) return reload();
         notices().error(done.error(), "Lanes");
         return done;

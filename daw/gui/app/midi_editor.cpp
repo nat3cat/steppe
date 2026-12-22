@@ -53,7 +53,7 @@ MidiEditor::MidiEditor(ui::Root& root, AppActions& actions)
       commands_(actions.commands()),
       app_(actions.app()),
       selected_(actions.selection()),
-      scales_(std::make_unique<PluginScales>(commands_.dispatcher(), &app_)) {
+      scales_(std::make_unique<PluginScales>(commands_)) {
     // The notes take the colour their item has in the arrangement.
     state_.color = [this](const ui::Theme& theme) {
         const model::Session& s = app_.head();

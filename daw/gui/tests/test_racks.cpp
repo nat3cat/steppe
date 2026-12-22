@@ -817,8 +817,7 @@ TEST_CASE("rack window: Show lane on a knob makes an envelope, a lane on the hom
     // The arrange shows it as a lane under the rack's home channel, with
     // the knob's own scale.
     views::TrackLayout layout;
-    layout.pluginScales = [scales =
-                               std::make_shared<gui::PluginScales>(*f.dispatcher, f.app.get())](
+    layout.pluginScales = [scales = std::make_shared<gui::PluginScales>(*f.commands)](
                               const model::Envelope& e) { return (*scales)(e); };
     layout.show(f.app->head());
     const auto lane = layout.indexOfEnv(envId);

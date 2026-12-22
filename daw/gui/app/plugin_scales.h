@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // Automation lanes for plugin parameters (P5.14): a parameter's range, curve
 // and units come from the effect's description (fx.describe). Cached per
-// effect and parameter, and asked again when the effect holds another plug-in
-// (known only when the app is given); a parameter the plugin does not describe
+// effect and parameter, and asked again when the effect holds another plug-in;
+// a parameter the plugin does not describe
 // is remembered as having no lane. A rack module's knobs (ADR-0062) take theirs
 // from the module type.
 #pragma once
@@ -14,21 +14,18 @@
 #include <string>
 #include <utility>
 
-#include "supple/cmd/bus.h"
-#include "supple/engine/app.h"
 #include "supple/views/envelope_lane.h"
+#include "ui_commands.h"
 
 namespace supple::gui {
 
 class PluginScales {
   public:
-    explicit PluginScales(cmd::Dispatcher& dispatcher, engine::EngineApp* app = nullptr)
-        : dispatcher_(dispatcher), app_(app) {}
+    explicit PluginScales(UiCommands& commands) : commands_(commands) {}
     std::optional<views::EnvScale> operator()(const model::Envelope& env);
 
   private:
-    cmd::Dispatcher& dispatcher_;
-    engine::EngineApp* app_;
+    UiCommands& commands_;
     // An effect's parameter, with the plug-in that described it.
     std::map<std::pair<model::Id, std::string>,
              std::pair<model::PluginRef, std::shared_ptr<const params::DescribedParam>>>

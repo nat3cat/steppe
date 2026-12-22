@@ -51,22 +51,16 @@ bool laneShown(const model::Session& s, const model::EnvTarget& target);
 // sets them on the envelope and routes there are; with neither it adds an
 // envelope flat at `startValue` (`envArgs`: env.add's target fields, such
 // as {"track": "tr_1"} or {"fx": "fx_1"}).
-Status setLaneShown(cmd::Dispatcher& dispatcher, const model::Session& s,
-                    const model::EnvTarget& target, bool shown, json::Value envArgs,
-                    double startValue);
+Status setLaneShown(UiCommands& commands, const model::EnvTarget& target, bool shown,
+                    json::Value envArgs, double startValue);
 
-// Modulate…: a menu at `anchor` of the sources `modulate` makes for
-// `target` (its {"track" | "fx" | "route", "param"}): LFO, Random, Macro,
-// then "Follower: <name>" for each channel and buss but `ownTrack` (a
-// follower cannot hear the track it modulates). One undo step each.
-void openModulateMenu(ui::Root& root, cmd::Dispatcher& dispatcher, const model::Session& s,
-                      json::Value target, std::optional<model::Id> ownTrack, const ui::Rect& anchor,
-                      std::function<void(const std::string&)> onError);
-// The row that opens it: "Modulate: <name>…", greyed when not `modulatable`.
-// `head` gives the session when the row runs.
-ui::MenuItem modulateItem(ui::Root& root, cmd::Dispatcher& dispatcher,
-                          std::function<model::Session()> head, const std::string& name,
+// "Modulate: <name>…", greyed when not `modulatable`. It opens a menu at
+// `anchor` of the sources `modulate` makes for `target` (its {"track" | "fx" |
+// "route", "param"}): LFO, Random, Macro, then "Follower: <name>" for each
+// channel and buss but `ownTrack` (a follower cannot hear the track it
+// modulates). One undo step each.
+ui::MenuItem modulateItem(ui::Root& root, UiCommands& commands, const std::string& name,
                           json::Value target, std::optional<model::Id> ownTrack, bool modulatable,
-                          const ui::Rect& anchor, std::function<void(const std::string&)> onError);
+                          const ui::Rect& anchor);
 
 }  // namespace supple::gui

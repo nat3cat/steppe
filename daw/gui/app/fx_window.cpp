@@ -52,10 +52,8 @@ FxWindow::FxWindow(UiCommands& commands, ui::Root& mainRoot, FloatingPanel& pane
       panel_(panel),
       favouritesFile_(std::move(favouritesFile)),
       hooks_(std::move(hooks)),
-      mainBrowser_(
-          std::make_unique<PluginBrowser>(commands.dispatcher(), mainRoot, favouritesFile_)),
-      sideBrowser_(
-          std::make_unique<PluginBrowser>(commands.dispatcher(), mainRoot, favouritesFile_)),
+      mainBrowser_(std::make_unique<PluginBrowser>(commands, mainRoot, favouritesFile_)),
+      sideBrowser_(std::make_unique<PluginBrowser>(commands, mainRoot, favouritesFile_)),
       watchers_(app_),
       pluginParams_(app_),
       followed_(app_.head().fx) {
@@ -156,7 +154,7 @@ Status FxWindow::open(model::Id track) {
         return Error("track.unknown", "no track " + track.str(), "/track", "use track.list");
     SUPPLE_TRY(panel_.ensure());
     if (!browser_) {
-        browser_ = std::make_unique<PluginBrowser>(commands_.dispatcher(), root(), favouritesFile_);
+        browser_ = std::make_unique<PluginBrowser>(commands_, root(), favouritesFile_);
         params_ = std::make_unique<ParamPanel>(commands_, root());
         params_->openLearn = hooks_.openLearn;
         params_->sourceItems = hooks_.sourceItems;

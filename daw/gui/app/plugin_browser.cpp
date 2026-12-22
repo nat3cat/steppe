@@ -97,9 +97,9 @@ bool Favourites::toggle(std::string_view id) {
 
 // --- PluginBrowser --------------------------------------------------------------
 
-PluginBrowser::PluginBrowser(cmd::Dispatcher& dispatcher, ui::Root& root,
+PluginBrowser::PluginBrowser(UiCommands& commands, ui::Root& root,
                              std::filesystem::path favouritesFile)
-    : dispatcher_(dispatcher),
+    : commands_(commands),
       root_(root),
       favouritesFile_(std::move(favouritesFile)),
       favourites_(Favourites::load(favouritesFile_).value) {}
@@ -386,7 +386,7 @@ void PluginBrowser::setStatus(std::string message) {
 void PluginBrowser::tick() {
     if (scanJob_.empty() || !page_) return;
     auto args = json::Value::object({{"job", scanJob_}});
-    auto state = dispatcher_.execute({"job.status", std::move(args), cmd::Origin::gui()});
+    auto state = commands_.tryRun("job.status", std::move(args));
     const json::Value* status = state && state->isObject() ? state->find("status") : nullptr;
     if (status && status->isString() && status->asString() == "running") return;
     scanJob_.clear();
@@ -404,7 +404,7 @@ void PluginBrowser::tick() {
 
 void PluginBrowser::runScan() {
     auto args = json::Value::object({{"wait", false}});
-    auto result = dispatcher_.execute({"plugin.scan", std::move(args), cmd::Origin::gui()});
+    auto result = commands_.tryRun("plugin.scan", std::move(args));
     const json::Value* job = result && result->isObject() ? result->find("job") : nullptr;
     if (!job || !job->isString()) {
         setStatus(result ? std::string("Rescan did not start") : result.error().message);
@@ -415,7 +415,7 @@ void PluginBrowser::runScan() {
 }
 
 void PluginBrowser::refresh() {
-    auto result = dispatcher_.execute({"plugin.list", json::Value::object(), cmd::Origin::gui()});
+    auto result = commands_.tryRun("plugin.list");
     if (!result) {
         setStatus(result.error().message);
         return;

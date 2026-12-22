@@ -68,14 +68,11 @@ struct Builder {
     // Modulate: <name>… (ADR-0096, M-k).
     void modulate(const std::string& param) {
         auto target = json::Value::object({{"track", object.str()}, {"param", param}});
-        AppActions* a = &actions;
-        items.push_back(modulateItem(
-            root, actions.dispatcher(), [a] { return a->app().head(); }, stripControlLabel(param),
-            std::move(target),
-            object.kind == model::Kind::Track ? std::optional(object) : std::nullopt,
-            views::stripModulatable(s, object, param), anchor,
-            [a](const std::string& message) { a->commands().notices().error(message); }));
-        if (auto idle = inertItem(actions.dispatcher(), s, {object, param}))
+        items.push_back(
+            modulateItem(root, actions.commands(), stripControlLabel(param), std::move(target),
+                         object.kind == model::Kind::Track ? std::optional(object) : std::nullopt,
+                         views::stripModulatable(s, object, param), anchor));
+        if (auto idle = inertItem(actions.commands(), {object, param}))
             items.push_back(std::move(*idle));
         const auto catalog = actions.app().modules();
         for (auto& item : modRouteItems(actions, s, catalog.get(), {object, param}))
@@ -86,14 +83,13 @@ struct Builder {
     void lane(const std::string& param) {
         const model::EnvTarget target{object, param};
         const bool shown = laneShown(s, target);
-        AppActions* a = &actions;
+        UiCommands* c = &actions.commands();
         json::Value envArgs = json::Value::object();
         envArgs[object.kind == model::Kind::Group ? "group" : "track"] = object.str();
         add((shown ? "Hide lane: " : "Show lane: ") + stripControlLabel(param),
-            [a, target, shown, envArgs, value = envelopeStartValue(s, object, param)] {
-                const model::Session now = a->app().head();
-                const auto r = setLaneShown(a->dispatcher(), now, target, !shown, envArgs, value);
-                if (!r) a->commands().notices().error(r.error());
+            [c, target, shown, envArgs, value = envelopeStartValue(s, object, param)] {
+                const auto r = setLaneShown(*c, target, !shown, envArgs, value);
+                if (!r) c->notices().error(r.error());
             });
     }
 };
@@ -188,50 +184,39 @@ double envelopeStartValue(const model::Session& s, const model::Id& object,
                                   : (tr->mute ? 1.0 : 0.0);
 }
 
-void openModulateMenu(ui::Root& root, cmd::Dispatcher& dispatcher, const model::Session& s,
-                      json::Value target, std::optional<model::Id> ownTrack, const ui::Rect& anchor,
-                      std::function<void(const std::string&)> onError) {
-    cmd::Dispatcher* d = &dispatcher;
-    auto make = [d, target, onError](json::Value source, std::optional<model::Id> from) {
-        return [d, target, onError, source = std::move(source), from] {
-            auto args = json::Value::object({{"target", target}, {"source", source}});
-            if (from) args["from"] = from->str();
-            const auto r = d->execute({"modulate", std::move(args), cmd::Origin::gui()});
-            if (!r && onError) onError(r.error().message);
-        };
-    };
+static void openModulateMenu(ui::Root& root, UiCommands& commands, const json::Value& target,
+                             std::optional<model::Id> ownTrack, const ui::Rect& anchor) {
+    const model::Session& s = commands.app().head();
     std::vector<ui::MenuItem> items;
-    for (auto [label, key] :
-         {std::pair{"LFO", "lfo"}, std::pair{"Random", "random"}, std::pair{"Macro", "macro"}})
-        items.push_back({label, "", make(json::Value(key), std::nullopt)});
+    auto add = [&](std::string label, const char* source, std::optional<model::Id> from = {}) {
+        auto args = json::Value::object({{"target", target}, {"source", source}});
+        if (from) args["from"] = from->str();
+        items.push_back({std::move(label), "",
+                         [&commands, args = std::move(args)] { commands.run("modulate", args); }});
+    };
+    add("LFO", "lfo");
+    add("Random", "random");
+    add("Macro", "macro");
     bool first = true;
     for (model::Id id : views::stripOrder(s)) {
         const model::Track* t = s.tracks.find(id);
         if (!t || t->type == model::StripType::Master || id == ownTrack) continue;
-        if (first) items.push_back({"", "", {}, true, true});
-        first = false;
-        const std::string name = views::objectName(s, id);
-        items.push_back({"Follower: " + name, "", make(json::Value("follower"), id)});
+        if (std::exchange(first, false)) items.push_back({"", "", {}, true, true});
+        add("Follower: " + views::objectName(s, id), "follower", id);
     }
-    ui::Root* r = &root;
-    root.openPopup(ui::makeMenu("param.modulate.menu", std::move(items), [r] { r->closePopup(); }),
-                   anchor, ui::Placement::Below);
+    root.openMenu("param.modulate.menu", std::move(items), anchor);
 }
 
-ui::MenuItem modulateItem(ui::Root& root, cmd::Dispatcher& dispatcher,
-                          std::function<model::Session()> head, const std::string& name,
+ui::MenuItem modulateItem(ui::Root& root, UiCommands& commands, const std::string& name,
                           json::Value target, std::optional<model::Id> ownTrack, bool modulatable,
-                          const ui::Rect& anchor, std::function<void(const std::string&)> onError) {
+                          const ui::Rect& anchor) {
     ui::MenuItem m;
     m.label = "Modulate: " + name + "\u2026";  // a second menu follows, as Groups… does
     m.enabled = modulatable;
     // The menu closes before its row runs; the sources open in its place,
     // from the session as it is then.
-    ui::Root* r = &root;
-    cmd::Dispatcher* d = &dispatcher;
-    m.run = [r, d, head = std::move(head), target = std::move(target), ownTrack, anchor,
-             onError = std::move(onError)] {
-        openModulateMenu(*r, *d, head(), target, ownTrack, anchor, onError);
+    m.run = [&root, &commands, target = std::move(target), ownTrack, anchor] {
+        openModulateMenu(root, commands, target, ownTrack, anchor);
     };
     return m;
 }
@@ -242,9 +227,9 @@ bool laneShown(const model::Session& s, const model::EnvTarget& target) {
     return views::modulationLane(s, target);
 }
 
-Status setLaneShown(cmd::Dispatcher& dispatcher, const model::Session& s,
-                    const model::EnvTarget& target, bool shown, json::Value envArgs,
-                    double startValue) {
+Status setLaneShown(UiCommands& commands, const model::EnvTarget& target, bool shown,
+                    json::Value envArgs, double startValue) {
+    const model::Session& s = commands.app().head();
     std::vector<std::pair<std::string, json::Value>> edits;
     for (const auto& e : s.envelopes) {
         if (!(e.value->target == target) || e.value->visible == shown) continue;
@@ -271,14 +256,10 @@ Status setLaneShown(cmd::Dispatcher& dispatcher, const model::Session& s,
         edits.emplace_back("env.add", std::move(args));
     }
     if (edits.empty()) return {};
-    auto r = dispatcher.transact(
-        shown ? "Show lane" : "Hide lane", cmd::Origin::gui(), [&]() -> Result<json::Value> {
-            for (auto& [command, args] : edits)
-                SUPPLE_TRY(dispatcher.execute({command, std::move(args), cmd::Origin::gui()}));
-            return json::Value::object();
-        });
-    if (!r) return std::move(r).error();
-    return {};
+    return commands.tryTransact(shown ? "Show lane" : "Hide lane", [&]() -> Status {
+        for (auto& [command, args] : edits) SUPPLE_TRY(commands.tryRun(command, std::move(args)));
+        return {};
+    });
 }
 
 void openParamMenu(ui::Root& root, AppActions& actions, const model::Id& object,

@@ -93,7 +93,7 @@ Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
     fx_ = fx;
     gesture_.clear();
     modulatable_.clear();
-    live_ = liveModulation_.read(commands_.dispatcher(), app_);
+    live_ = liveModulation_.read(commands_);
     auto described =
         commands_.tryRun("fx.describe", json::Value::object({{"fx", fx.str()}, {"full", true}}));
     if (!described) return std::move(described).error();
@@ -304,7 +304,7 @@ std::optional<ui::ModulationView> ParamPanel::modulationView(const std::string& 
 
 void ParamPanel::tickLive() {
     if (modulatable_.empty()) return;
-    auto live = liveModulation_.read(commands_.dispatcher(), app_);
+    auto live = liveModulation_.read(commands_);
     if (live == live_) return;
     live_ = std::move(live);
     for (const std::string& key : modulatable_)
@@ -343,8 +343,8 @@ void ParamPanel::setValue(const std::string& key, json::Value value) {
 }
 
 void ParamPanel::showLane(const std::string& key, bool shown, double value) {
-    const auto set = setLaneShown(commands_.dispatcher(), app_.head(), {fx_, key}, shown,
-                                  json::Value::object({{"fx", fx_.str()}}), value);
+    const auto set =
+        setLaneShown(commands_, {fx_, key}, shown, json::Value::object({{"fx", fx_.str()}}), value);
     if (!set) commands_.notices().error(set.error());
 }
 
@@ -363,11 +363,9 @@ void ParamPanel::openMenu(const Param& param, ui::Point at) {
     std::optional<model::Id> owner = model::trackOfChainFx(s, fx_);
     if (!owner) owner = model::trackOfTakeFx(s, fx_);
     items.push_back(modulateItem(
-        root_, commands_.dispatcher(), [this] { return app_.head(); }, name,
-        json::Value::object({{"fx", fx_.str()}, {"param", key}}), owner,
-        param.writable && param.modulatable && !(owner && s.tracks.find(*owner)->freeze), anchor,
-        [this](const std::string& message) { commands_.notices().error(message); }));
-    if (auto idle = inertItem(commands_.dispatcher(), s, target)) items.push_back(std::move(*idle));
+        root_, commands_, name, json::Value::object({{"fx", fx_.str()}, {"param", key}}), owner,
+        param.writable && param.modulatable && !(owner && s.tracks.find(*owner)->freeze), anchor));
+    if (auto idle = inertItem(commands_, target)) items.push_back(std::move(*idle));
     if (sourceItems)
         for (auto& item : sourceItems(target)) items.push_back(std::move(item));
     if (param.hasLane) {

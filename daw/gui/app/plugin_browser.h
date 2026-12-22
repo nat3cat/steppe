@@ -16,6 +16,7 @@
 #include "supple/json/config.h"
 #include "supple/ui/list.h"
 #include "supple/ui/node.h"
+#include "ui_commands.h"
 
 namespace supple::ui {
 class Button;
@@ -39,8 +40,7 @@ struct Favourites {
 
 class PluginBrowser {
   public:
-    PluginBrowser(cmd::Dispatcher& dispatcher, ui::Root& root,
-                  std::filesystem::path favouritesFile);
+    PluginBrowser(UiCommands& commands, ui::Root& root, std::filesystem::path favouritesFile);
     // Opens the browser (titled `title`, default "Add plugin"); `onAdd` runs
     // with a plugin id on Enter or a double click. Its Close button closes it.
     void open(std::function<void(const std::string&)> onAdd, std::string title = {});
@@ -104,7 +104,7 @@ class PluginBrowser {
     void runScan();
     void updateDetail();
 
-    cmd::Dispatcher& dispatcher_;
+    UiCommands& commands_;
     ui::Root& root_;
     std::filesystem::path favouritesFile_;
     Favourites favourites_;

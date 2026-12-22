@@ -40,11 +40,10 @@ std::shared_ptr<const params::DescribedParam> describe(const sd::ParamModel& p) 
 }  // namespace
 
 std::optional<views::EnvScale> PluginScales::operator()(const model::Envelope& env) {
+    engine::EngineApp& app = commands_.app();
     if (env.target.object.kind == model::Kind::Module) {
-        if (!app_) return std::nullopt;
-        const model::RackModule* m = app_->head().modules.find(env.target.object);
-        const rack::Catalog::Entry* t =
-            m && app_->modules() ? app_->modules()->find(m->type) : nullptr;
+        const model::RackModule* m = app.head().modules.find(env.target.object);
+        const rack::Catalog::Entry* t = m && app.modules() ? app.modules()->find(m->type) : nullptr;
         if (!t) return std::nullopt;
         const int index = t->type->param(env.target.param);
         if (index < 0) return std::nullopt;
@@ -66,14 +65,14 @@ std::optional<views::EnvScale> PluginScales::operator()(const model::Envelope& e
     }
     if (env.target.object.kind != model::Kind::Fx) return std::nullopt;
     const auto key = std::make_pair(env.target.object, env.target.param);
-    const model::FxInstance* fx = app_ ? app_->head().fx.find(env.target.object) : nullptr;
+    const model::FxInstance* fx = app.head().fx.find(env.target.object);
     static const model::PluginRef missing;
     const auto& plugin = fx ? fx->plugin : missing;
     auto it = cache_.find(key);
     if (it == cache_.end() || it->second.first != plugin) {
         std::shared_ptr<const params::DescribedParam> found;
         auto args = json::Value::object({{"fx", env.target.object.str()}, {"full", true}});
-        auto described = dispatcher_.execute({"fx.describe", std::move(args), cmd::Origin::gui()});
+        auto described = commands_.tryRun("fx.describe", std::move(args));
         // A semantic plug-in describes its parameters by key; another (a
         // VST3, an unmarked CLAP) as a list whose ids are the envelope's
         // param ("1").
@@ -98,10 +97,8 @@ std::optional<views::EnvScale> PluginScales::operator()(const model::Envelope& e
     views::EnvScale scale;
     scale.kind = views::EnvScale::Kind::Plugin;
     scale.param = it->second.second;
-    if (app_)
-        if (auto* instance = app_->instanceOf(env.target.object))
-            scale.normalizedInterpolation =
-                instance->info().semantic || instance->paramsNormalized();
+    if (auto* instance = app.instanceOf(env.target.object))
+        scale.normalizedInterpolation = instance->info().semantic || instance->paramsNormalized();
     return scale;
 }
 

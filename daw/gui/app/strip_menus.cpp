@@ -248,8 +248,7 @@ void StripMenus::openEnvelopes(const model::Id& track, const ui::Rect& anchor) {
         const bool shown = laneShown(s, target);
         items.push_back({.label = label,
                          .run = here([this, target, shown, args = std::move(args), value] {
-                             const auto r = setLaneShown(commands_.dispatcher(), app_.head(),
-                                                         target, !shown, args, value);
+                             const auto r = setLaneShown(commands_, target, !shown, args, value);
                              if (!r) commands_.notices().error(r.error());
                          }),
                          .checked = shown});

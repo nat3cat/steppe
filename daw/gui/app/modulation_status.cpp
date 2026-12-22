@@ -6,9 +6,9 @@
 
 namespace supple::gui {
 
-std::map<model::Id, std::string> inertRoutes(cmd::Dispatcher& dispatcher) {
+std::map<model::Id, std::string> inertRoutes(UiCommands& commands) {
     std::map<model::Id, std::string> out;
-    auto r = dispatcher.execute({"modulation.list", json::Value::object(), cmd::Origin::gui()});
+    auto r = commands.tryRun("modulation.list");
     if (!r) return out;
     const json::Value* list = r->find("modulations");
     if (!list || !list->isArray()) return out;
@@ -37,8 +37,8 @@ std::string takeIdleWords(const model::Session& s, model::Id fx) {
     return "another take of its item plays";
 }
 
-std::optional<ui::MenuItem> inertItem(cmd::Dispatcher& dispatcher, const model::Session& s,
-                                      const model::EnvTarget& target) {
+std::optional<ui::MenuItem> inertItem(UiCommands& commands, const model::EnvTarget& target) {
+    const model::Session& s = commands.app().head();
     std::size_t routes = 0;
     std::optional<std::string> reason;
     std::map<model::Id, std::string> inert;
@@ -46,7 +46,7 @@ std::optional<ui::MenuItem> inertItem(cmd::Dispatcher& dispatcher, const model::
     for (const auto& m : s.modulations) {
         if (!m.value->enabled || !(m.value->target == target)) continue;
         if (!listed) {
-            inert = inertRoutes(dispatcher);
+            inert = inertRoutes(commands);
             listed = true;
         }
         ++routes;
@@ -60,8 +60,8 @@ std::optional<ui::MenuItem> inertItem(cmd::Dispatcher& dispatcher, const model::
     return m;
 }
 
-std::map<model::Id, double> LiveModulation::read(cmd::Dispatcher& dispatcher,
-                                                 const engine::EngineApp& app) {
+std::map<model::Id, double> LiveModulation::read(UiCommands& commands) {
+    const engine::EngineApp& app = commands.app();
     std::map<model::Id, double> live = app.modulationOffsets();
     if (live.empty()) return live;  // nothing plays: every route is idle
     std::vector<model::Id> reported;
@@ -69,7 +69,7 @@ std::map<model::Id, double> LiveModulation::read(cmd::Dispatcher& dispatcher,
     for (const auto& [id, offset] : live) reported.push_back(id);
     const model::Session& s = app.head();
     if (s.version != version_ || app.projectGeneration() != generation_ || reported != reported_) {
-        inert_ = inertRoutes(dispatcher);
+        inert_ = inertRoutes(commands);
         version_ = s.version;
         generation_ = app.projectGeneration();
         reported_ = std::move(reported);
