@@ -463,64 +463,6 @@ TEST_CASE("typed strips: master forest, follow pan and edit validation") {
     CHECK(routePanSchema().decode(json::Value(-21))->resolve(0) == -21);
 }
 
-TEST_CASE("project 1.x migration: folders and receives become busses with child sources") {
-    auto doc = projectToJson(Session::create());
-    doc["schema"] = "supple.project/1.7";
-    doc["project"]["pan_law_db"] = -3;
-    doc["project"]["next_ids"]["tr"] = 4;
-    doc["project"]["next_ids"]["sd"] = 4;
-    doc["project"]["next_ids"]["it"] = 2;
-    doc["project"]["next_ids"]["en"] = 2;
-    doc["tracks"] = json::parse(R"({
-      "tr_0":{"name":"Master","children":["tr_1","tr_3"]},
-      "tr_1":{"name":"Folder","parent":"tr_0","children":["tr_2"],"width":50,"phase_invert":true,
-                "record":{"armed":true,"input":"sd_2","monitor":"on","mode":"input"}},
-      "tr_2":{"name":"Source","parent":"tr_1"},
-      "tr_3":{"name":"Receive","parent":"tr_0"}
-    })")
-                        .value();
-    Item item;
-    item.track = Id{Kind::Track, 1};
-    doc["items"]["it_1"] = toJson(item);
-    doc["routes"] = json::parse(R"({
-       "sd_1":{"from":{"track":"tr_2"},"to":{"track":"tr_3"}},
-       "sd_2":{"from":{"hw_channels":[1,2]},"to":{"track":"tr_1"}},
-       "sd_3":{"from":{"track":"tr_0"},"to":{"track":"tr_3"}}
-    })")
-                        .value();
-    Envelope env;
-    env.target = {Id{Kind::Track, 1}, "width"};
-    doc["envelopes"]["en_1"] = toJson(env);
-    std::vector<schema::Warning> warnings;
-    auto migrated = requireValue(projectFromJson(doc, &warnings));
-    CHECK(migrated.project->consoleEncode == ConsoleAlgorithm::Console9);
-    CHECK(migrated.project->consoleDecode == ConsoleAlgorithm::Console9);
-    CHECK(migrated.project->masters == std::vector<Id>{kMaster});
-    CHECK(migrated.tracks.find(Id{Kind::Track, 1})->type == StripType::Buss);
-    CHECK(migrated.tracks.find(Id{Kind::Track, 3})->type == StripType::Buss);
-    CHECK(migrated.tracks.find(Id{Kind::Track, 1})->phaseInvert);  // a strip field again (ADR-0022)
-    const Id child{Kind::Track, 4};
-    CHECK(migrated.tracks.find(child)->name == "Folder items");
-    CHECK(migrated.tracks.find(Id{Kind::Track, 1})->children.front() == child);
-    CHECK(migrated.items.find(Id{Kind::Item, 1})->track == child);
-    CHECK(migrated.tracks.find(child)->record.armed);
-    CHECK(migrated.routes.find(Id{Kind::Route, 2})->to.track == child);
-    CHECK(migrated.next[Kind::Track] == 5);
-    CHECK_FALSE(migrated.routes.contains(Id{Kind::Route, 3}));
-    CHECK(migrated.envelopes.empty());
-    CHECK(warnings.size() == 6);
-    bool staging = false;
-    for (const auto& w : warnings) {
-        CHECK_FALSE(w.path.empty());
-        staging |= w.path == "/project/console9" && w.message.find("levels") != std::string::npos;
-    }
-    CHECK(staging);
-    const auto text = serializeProject(migrated);
-    CHECK(text.find(std::string(kProjectSchema)) != std::string::npos);
-    auto back = requireValue(parseProject(text));
-    CHECK(serializeProject(back) == text);
-}
-
 TEST_CASE("masters' hardware outputs: defaults, round trip and the 2.3 route form") {
     EditTxn t(Session::create(), 1);
     Track alt;
@@ -633,34 +575,6 @@ TEST_CASE("project newer minor ignores unknown fields with load warnings") {
     REQUIRE(projectFromJson(doc, &warnings));
     REQUIRE(warnings.size() == 1);
     CHECK(warnings[0].path == "/tracks/tr_0/future");
-}
-
-TEST_CASE("project 1.x migration drops automation items with their removed envelopes") {
-    auto doc = projectToJson(Session::create());
-    doc["schema"] = "supple.project/1.7";
-    doc["project"]["next_ids"]["en"] = 3;
-    doc["project"]["next_ids"]["ai"] = 3;
-    Envelope removed;
-    removed.target = {kMaster, "width"};
-    doc["envelopes"]["en_1"] = toJson(removed);
-    Envelope retained;
-    retained.target = {kMaster, "volume"};
-    doc["envelopes"]["en_2"] = toJson(retained);
-    AutomationItem item;
-    item.envelope = Id{Kind::Envelope, 1};
-    item.length = item.sourceLength = 1;
-    doc["automation_items"]["ai_1"] = toJson(item);
-    item.envelope = Id{Kind::Envelope, 2};
-    doc["automation_items"]["ai_2"] = toJson(item);
-    std::vector<schema::Warning> warnings;
-    auto migrated = requireValue(projectFromJson(doc, &warnings));
-    CHECK_FALSE(migrated.autoItems.contains(Id{Kind::AutoItem, 1}));
-    CHECK(migrated.autoItems.contains(Id{Kind::AutoItem, 2}));
-    CHECK(std::any_of(warnings.begin(), warnings.end(),
-                      [](const schema::Warning& w) { return w.path == "/automation_items/ai_1"; }));
-    const auto saved = serializeProject(migrated);
-    auto reopened = requireValue(parseProject(saved));
-    CHECK(serializeProject(reopened) == saved);
 }
 
 TEST_CASE("automation items replace the envelope under them: loop, scale, overlap, file") {
@@ -889,8 +803,7 @@ TEST_CASE("known nested project fields reject wrong shapes and drop unknowns wit
 }
 
 TEST_CASE("master playrate: old projects default to unity without preserving pitch") {
-    for (const char* format :
-         {"supple.project/1.7", "supple.project/2.0", "supple.project/2.1", "supple.project/2.2"}) {
+    for (const char* format : {"supple.project/2.0", "supple.project/2.1", "supple.project/2.2"}) {
         auto doc = projectToJson(Session::create());
         CHECK(doc["project"].find("playrate") == nullptr);
         doc["schema"] = format;
@@ -1225,7 +1138,7 @@ TEST_CASE("pan controls: envelopes and learn round trip and refuse masters") {
 TEST_CASE("project timecode saves, reopens and defaults for old projects (ADR-0071)") {
     // Old files (and new ones at the default) have no timecode: 30 fps from
     // 00:00:00:00, and nothing is written for it.
-    for (const char* format : {"supple.project/1.7", "supple.project/2.9", "supple.project/2.11"}) {
+    for (const char* format : {"supple.project/2.9", "supple.project/2.11"}) {
         auto doc = projectToJson(Session::create());
         CHECK_FALSE(doc["project"].find("timecode"));
         doc["schema"] = format;

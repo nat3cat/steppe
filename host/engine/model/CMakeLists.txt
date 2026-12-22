@@ -11,7 +11,6 @@ supple_add_library(model
     src/heal.cpp
     src/item_edits.cpp
     src/launcher.cpp
-    src/migration.cpp
     src/music_recipe.cpp
     src/note_turns.cpp
     src/project_file.cpp

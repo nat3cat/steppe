@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/schemas.h"
-#include "migration.h"
 #include "music_recipe.h"
 #include "note_turns.h"
 #include "project_codec.h"
@@ -2039,16 +2038,11 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
         return Error("project.schema", "missing \"schema\"", "/schema",
                      "\"schema\": \"" + std::string(kProjectSchema) + "\"");
     auto version = schema::parseDocumentId(schemaId->asString());
-    if (!version || version->ns != "supple" || version->type != "project" || version->major < 1 ||
-        version->major > 2)
+    if (!version || version->ns != "supple" || version->type != "project" || version->major != 2)
         return Error("project.version", "unsupported project format " + schemaId->asString(),
                      "/schema",
-                     "this build reads supple.project/1.x and " + std::string(kProjectSchema));
-    if (version->major == 1) {
-        auto migrated = migrateProject1(std::move(doc), warnings);
-        if (!migrated) return std::move(migrated).error();
-        doc = std::move(*migrated);
-    } else if (version->minor > 29 && warnings)  // 2.14: branches; 2.15: autosaved_through;
+                     "this build reads supple.project/2.0 to " + std::string(kProjectSchema));
+    if (version->minor > 29 && warnings)  // 2.14: branches; 2.15: autosaved_through;
                                                  // 2.16: modulation; 2.17: context;
                                                  // 2.18: scenes, clips; 2.19: clip take FX
                                                  // envelopes in clip time; 2.20: clip context;
@@ -2067,13 +2061,13 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
     // Before 2.10 a Notes module heard only its source track's own MIDI, never
     // the MIDI routed into that track (Note Out routes, the only kind then).
     // Where such a route exists, the module keeps that sound (ADR-0067).
-    if (version->major == 1 || version->minor < 10) migrateNotesSends(doc);
+    if (version->minor < 10) migrateNotesSends(doc);
     // Before 2.10 a chain did not carry MIDI past its instrument (ADR-0068).
-    if (version->major == 1 || version->minor < 10) migrateChainMidi(doc);
+    if (version->minor < 10) migrateChainMidi(doc);
     // Before 2.4 a master's hardware output could be written as a route to
     // hw_channels, which nothing played (ADR-0056): it becomes the master's
     // hw_output (its first such route), and the route goes.
-    if (version->major == 1 || version->minor < 4)
+    if (version->minor < 4)
         if (auto* routes = doc.asObject().find("routes"); routes && routes->isObject()) {
             auto* tracks = doc.asObject().find("tracks");
             std::vector<std::string> moved;
@@ -2109,7 +2103,7 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
         }
     std::uint32_t legacyGroupNext = 1;
     // Previously opaque groups never become active merely by opening an old file.
-    if ((version->major == 1 || version->minor < 2) && doc.find("groups")) {
+    if (version->minor < 2 && doc.find("groups")) {
         auto legacy = doc["groups"];
         if (legacy.isObject())
             for (const auto& entry : legacy.asObject())
@@ -2428,7 +2422,7 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
     };
     // Schema 2.12 restores one input per track (ADR-0074). A MIDI-only
     // record.input alias is one input; distinct references must be resolved.
-    if (version->major == 1 || version->minor < 12) {
+    if (version->minor < 12) {
         EditTxn migrated(s, 0);
         bool changed = false;
         for (const auto& entry : s.tracks) {
@@ -2465,7 +2459,7 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
     // take's FX is in clip time, from the clip's start: beats on a MIDI clip,
     // seconds on an audio clip. Before, its points were timeline positions;
     // they convert with the clip's anchor at 0.
-    if (version->major == 1 || version->minor < 19) {
+    if (version->minor < 19) {
         EditTxn migrated(s, 0);
         bool changed = false;
         for (const auto& take : s.takes) {
@@ -2496,7 +2490,7 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
     // Before ADR-0065, selecting a keyboard could replace the rack Out's
     // route. Keep the <=2.8 detector, but restore only the rack input so
     // loading directly agrees with loading a 2.10 resave of that repair.
-    if (version->major == 1 || version->minor <= 8) {
+    if (version->minor <= 8) {
         struct Repair {
             Id track, midi, out;
         };

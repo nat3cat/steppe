@@ -105,7 +105,7 @@ count / fps, real time). `project.get` reports it with defaults filled in.
 
 Master playrate (ADR-0045) is `playrate: {rate, preserve_pitch}`: a finite
 ratio 0.25..4.0 (default 1.0) and bool (default false). Missing settings in
-older projects decode to these defaults; the 1.x migration sets them explicitly.
+older projects decode to these defaults.
 Schema 2.1 and later persist settings and automation. Playback and mix/stem
 renders apply the master rate before file sources reach take FX or live mixing;
 MIDI and automation follow the same fractional clock (engine.md, ADR-0045).
@@ -1053,10 +1053,9 @@ routes: sd_1 mo_1→tr_1
 
 ### 5.1 Shape
 
-*(Schema `supple.project/2.0` since ADR-0019: strip `type`,
-`project.console9`, `project.masters`; strip `width`/`trim` removed, and
-`phase_invert` kept since ADR-0022. 1.x files migrate as ADR-0019 §11 says,
-with warnings.)*
+Schema 2.0 has strip `type`, `project.console9` and `project.masters`
+(ADR-0019). Files of schema 1.x, from before it, are refused
+(`project.version`).
 
 Schema 2.1 adds master playrate and its envelope target (ADR-0045).
 Schema 2.3 reshapes the render settings (§1.10, ADR-0055).
@@ -1086,14 +1085,9 @@ Schema 2.29 adds
 a take's `rack_capture` link (ADR-0156, §1.5); nothing older holds one, so
 nothing migrates.
 
-The loader accepts 1.x and 2.x documents and saves the current schema (2.29,
-§5). Migration allocates child channel IDs in track-ID order, inserts each
-child first, and moves the source items and record/input FX there while
-keeping user inserts on the buss. Hardware/MIDI record routes follow the new
-child. Legacy numeric send pan remains numeric (including the old default
-centre); new sends default to `follow`. `project.open` includes nonempty load
-`warnings` as structured `{code, message, path}` entries, including the change
-to Console 9 staging. Masters are ordered by `project.masters`, independently
+The loader accepts every 2.x document and saves the current schema (2.29,
+§5). `project.open` includes nonempty load `warnings` as structured
+`{code, message, path}` entries. Masters are ordered by `project.masters`, independently
 of processing order; `track.list` and `session.describe` visit every root in
 that order.
 

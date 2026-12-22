@@ -988,13 +988,13 @@ TEST_CASE_FIXTURE(
 
 TEST_CASE_FIXTURE(Commands, "project.open returns migration warnings in its load report") {
     auto doc = model::projectToJson(app->head());
-    doc["schema"] = "supple.project/1.0";
-    doc["project"]["pan_law_db"] = -3;
+    doc["schema"] = "supple.project/2.1";
+    doc["groups"] = json::Value::object({{"gr_1", json::Value::object({{"name", "Old"}})}});
     REQUIRE(writeFileAtomic(dir.path / "legacy.json", json::writeCanonical(doc)));
     auto loaded = run(bus, "project.open", R"({"path":"legacy.json"})");
     REQUIRE(loaded.find("warnings"));
-    CHECK(loaded["warnings"].size() == 2);
-    CHECK(loaded["warnings"].at(1).find("path")->asString() == "/project/console9");
+    REQUIRE(loaded["warnings"].size() == 1);
+    CHECK(loaded["warnings"].at(0).find("path")->asString() == "/groups");
 }
 
 namespace {
@@ -1722,7 +1722,7 @@ TEST_CASE_FIXTURE(SineFile,
     // A project saved before MediaSource::hash existed: the source keeps the
     // file's path and header, and has no hash.
     auto doc = model::projectToJson(app->head());
-    doc["schema"] = "supple.project/1.0";
+    doc["schema"] = "supple.project/2.0";
     doc["sources"]["media"]["md_1"]["hash"] = "";
     REQUIRE(writeFileAtomic(dir.path / "legacy.json", json::writeCanonical(doc)));
     REQUIRE(app->open(dir.path / "legacy.json"));
