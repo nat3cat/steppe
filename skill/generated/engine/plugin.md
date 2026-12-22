@@ -490,7 +490,7 @@ Result:
 
 Rescan configured plugin paths and return the available plugins.
 
-wait: false scans in the background (every module through the supervised scanner) and returns at once with the current list and the scan's job; the catalogue changes when the job is done. A background scan already running is returned instead of a second one.
+wait: false scans in the background (every module through the supervised scanner) and returns at once with the current list (empty before the first scan) and the scan's job; the catalogue changes when the job is done. A background scan already running is returned instead of a second one.
 
 Kind: `action`. Exposure: `mcp-exec`.
 

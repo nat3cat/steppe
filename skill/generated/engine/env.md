@@ -474,7 +474,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `env` | string |  |  |  | Envelope id, e.g. "en_1". |
 | `active` | boolean |  |  |  |  |
 | `visible` | boolean |  |  |  |  |
-| `mode` | string |  |  |  | One of: trim, read, touch, latch, latch_preview, write. |
+| `mode` | string |  |  |  | One of: read, touch, latch, write. |
 
 ### Result
 

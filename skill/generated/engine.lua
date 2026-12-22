@@ -620,7 +620,7 @@ q = nil
 ---@field env string Envelope id, e.g. "en_1".
 ---@field active? boolean
 ---@field visible? boolean
----@field mode? "trim"|"read"|"touch"|"latch"|"latch_preview"|"write"
+---@field mode? "read"|"touch"|"latch"|"write"
 
 ---@class Steppe.env_set_result
 ---@field warnings? table[]
