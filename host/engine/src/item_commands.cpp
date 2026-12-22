@@ -415,7 +415,8 @@ Result<ItemAddResult> addItemFromClip(Context& ctx, const model::Session& s, mod
 }  // namespace
 
 Result<AudioImport> importAudioFile(EngineApp& app, model::EditTxn& t, const model::Session& s,
-                                    const std::string& path) {
+                                    const std::string& file) {
+    const std::string path = app.resolve(file).string();
     // The header, not a decode: the media model needs only the rate, the
     // channel count and the length, and adding one file to many items must
     // not decode it many times. The hash is the source's identity, so a

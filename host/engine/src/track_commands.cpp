@@ -601,6 +601,10 @@ void registerTrackCommands(cmd::Registry& registry) {
                 input.reset();
             }
             const bool clearMidi = a.recordMidi && a.recordMidi->isNull();
+            if (a.midiChannel && !a.recordMidi && (recordInput || recordRack))
+                return Error("track.record_midi", "midi_channel belongs to a MIDI input",
+                             "/midi_channel",
+                             "leave it out, or give record_midi instead of an audio input");
             if ((a.recordMidi && !clearMidi) || a.midiChannel)
                 if (!a.recordMidi && !(midiInput && s.routes.find(*midiInput)))
                     return Error("track.record_midi", "give record_midi (the device) first",
