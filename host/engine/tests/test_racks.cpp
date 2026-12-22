@@ -3929,7 +3929,6 @@ TEST_CASE("rack sends: a loop wrap and a seek leave the rack's executor its send
             backend.run(n);
             cycles -= n;
         }
-        engine.stop();
         CHECK(engine.processErrors() == 0);
         const auto& cap = backend.capture().channels[0];
         const std::uint32_t L = engine.outputLatency();
@@ -3942,7 +3941,6 @@ TEST_CASE("rack sends: a loop wrap and a seek leave the rack's executor its send
         else
             CHECK(heard == reference);  // several wraps, identical in both executors
         // A seek while playing takes the same path (locateNode).
-        engine.play();
         engine.seek(0.5);
         for (int i = 0; i < 64; ++i) {
             if (options.anticipative) REQUIRE(engine.awaitRendered(kBlock));

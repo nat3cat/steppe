@@ -307,10 +307,10 @@ TEST_CASE("the automatic live pool honours the device workgroup width on the fir
     } backend;
     auto pool = makePool();
     MediaCache media;
-    Engine engine(pool, media, {.anticipative = false});
     const auto session = synthSession(-30, nullptr, 16);
     auto firstJob = [&](CpuPlacement placement) {
         backend.recommendation = placement;
+        Engine engine(pool, media, {.anticipative = false});
         REQUIRE(engine.start(backend, {.blockSize = 64}));
         REQUIRE(engine.load(session));
         engine.play();
@@ -349,8 +349,8 @@ TEST_CASE("CPU placement runs once before publication, respects opt-out and fail
         auto pool = makePool();
         MediaCache media;
         BackendProbe backend;
-        Engine engine(pool, media, {.workers = 1, .hybridScheduling = enabled});
         for (bool fail : {false, true}) {
+            Engine engine(pool, media, {.workers = 1, .hybridScheduling = enabled});
             backend.fail = fail;
             backend.configured = 0;
             REQUIRE(engine.start(backend, {.blockSize = 128}));

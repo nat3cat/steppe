@@ -20,6 +20,7 @@
 #include <atomic>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -109,6 +110,14 @@ class GatedDevice {
     // An early REQUIRE failure must also let the audio thread out of gate()
     // before the engine destructor joins it.
     ~GatedDevice() { open(); }
+
+    // A new engine, as after a stop, on the same pool and backend.
+    void renew() {
+        const EngineOptions same = engine.options();
+        std::destroy_at(&engine);
+        std::construct_at(&engine, pool, media_, same);
+        EngineTestAccess::patientRelocate(engine, true);
+    }
 
     void start(const model::Session& session) {
         limit_.store(0);
@@ -395,8 +404,9 @@ TEST_CASE("threaded device: seeks and pauses relocate every executor where the l
             CHECK(engine.lastStopOnAudioThread());
             checkVerdict(verify(session, device, seeks, false));
 
-            // Stopped and started again on the same pool and backend: every
-            // plug-in is claimed afresh and plays from the start exactly.
+            // Another engine on the same pool and backend: every plug-in is
+            // claimed afresh and plays from the start exactly.
+            device.renew();
             device.start(session);
             seeks = {{EngineTestAccess::epoch(engine), 0}};
             seek(0.0);
