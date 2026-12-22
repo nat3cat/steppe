@@ -157,7 +157,7 @@ TEST_CASE("unknown item IDs list existing items or explain that there are none")
     auto check = [&](std::string_view hint) {
         f.checkUnknown("item.remove", R"({"item":"it_999"})", "item.unknown", "/args/item", hint);
     };
-    check("there are none yet");
+    check("there are none yet: item.add makes one");
     f.run("track.add");
     const auto add = [&] {
         f.run("item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
@@ -175,7 +175,7 @@ TEST_CASE("unknown FX IDs list existing instances or explain that there are none
     auto check = [&](std::string_view hint) {
         f.checkUnknown("fx.remove", R"({"fx":"fx_999"})", "fx.unknown", "/args/fx", hint);
     };
-    check("there are none yet");
+    check("there are none yet: fx.add makes one");
     f.run("track.add");
     const auto add = [&] {
         f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");

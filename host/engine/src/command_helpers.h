@@ -55,12 +55,17 @@ std::string unknownCode() {
     return std::string(model::kindWord(model::Traits<T>::kind)) + ".unknown";
 }
 
-// Existence check against the current view, with the candidates in the hint.
+// The object an id names, or an error whose hint lists the ones there are, or the command that
+// adds one when there are none.
 template <class T>
 Result<Id> existing(const model::Session& s, const std::string& text, std::string path) {
     auto id = Id::parse(text);
     const auto& map = model::Traits<T>::map(s);
     if (id && id->kind == model::Traits<T>::kind && map.contains(*id)) return *id;
+    const std::string word(model::kindWord(model::Traits<T>::kind));
+    if (map.empty())
+        return Error(unknownCode<T>(), "no " + text, std::move(path),
+                     "there are none yet: " + word + ".add makes one");
     std::string some;
     int n = 0;
     for (const auto& e : map) {
@@ -70,8 +75,7 @@ Result<Id> existing(const model::Session& s, const std::string& text, std::strin
         }
         some += (some.empty() ? "" : ", ") + e.id.str();
     }
-    return Error(unknownCode<T>(), "no " + text, std::move(path),
-                 some.empty() ? "there are none yet" : "existing: " + some);
+    return Error(unknownCode<T>(), "no " + text, std::move(path), "existing: " + some);
 }
 
 // A place given as beats, a bar or seconds; beat 0 without one.
