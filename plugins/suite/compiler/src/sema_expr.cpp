@@ -1439,11 +1439,12 @@ Expr* Sema::checkUnary(UnaryExpr* u) {
     const Type* t = u->operand->type();
     if (!t) return u;
     const bool isParam = t->kind == TypeKind::Object && t->builtin == b_.param();
-    if (u->op == "++" || u->op == "--") {
-        if (!requireModifiable(u->operand, u->loc, "'" + u->op + "'")) return u;
+    const std::string spelt = "'" + spelling(u->op) + "'";
+    if (u->op == Op::Increment || u->op == Op::Decrement) {
+        if (!requireModifiable(u->operand, u->loc, spelt)) return u;
         if (!t->isArithmetic() || t->kind == TypeKind::Bool) {
             error(u->loc, "script.type.operator",
-                  "'" + u->op + "' needs an int, float or double, not " + t->name,
+                  spelt + " needs an int, float or double, not " + t->name,
                   "use it on a number; for a bool write b = !b");
             return u;
         }
@@ -1451,7 +1452,7 @@ Expr* Sema::checkUnary(UnaryExpr* u) {
         u->lvalue = !u->postfix;
         return u;
     }
-    if (u->op == "!") {
+    if (u->op == Op::Not) {
         u->operand = condition(u->operand);
         u->qt = QualType{b_.boolType(), false, false};
         if (u->operand->constant) {
@@ -1462,26 +1463,25 @@ Expr* Sema::checkUnary(UnaryExpr* u) {
         return u;
     }
     if (!(t->isArithmetic() || isParam)) {
-        error(u->loc, "script.type.operator",
-              "'" + u->op + "' needs a number, not " + article(t->name),
+        error(u->loc, "script.type.operator", spelt + " needs a number, not " + article(t->name),
               "apply it to a number or a parameter");
         return u;
     }
     const Type* operandType = isParam ? b_.doubleType() : promoted(t);
-    if (u->op == "~" && operandType->kind != TypeKind::Int) {
+    if (u->op == Op::BitNot && operandType->kind != TypeKind::Int) {
         error(u->loc, "script.type.operator", "'~' needs an int, not " + operandType->name,
               "convert first: ~toInt(x)");
         return u;
     }
-    u->operand = convert(u->operand, QualType{operandType, false, false}, u->loc,
-                         "the operand of '" + u->op + "'");
+    u->operand =
+        convert(u->operand, QualType{operandType, false, false}, u->loc, "the operand of " + spelt);
     u->qt = QualType{operandType, false, false};
     if (u->operand->constant) {
         u->constant = true;
         if (operandType->kind == TypeKind::Int) {
             const auto v = static_cast<std::uint32_t>(u->operand->constInt);
-            const std::uint32_t r = u->op == "-" ? 0u - v : u->op == "~" ? ~v : v;
-            if (u->op == "-" && u->operand->constInt == INT32_MIN)
+            const std::uint32_t r = u->op == Op::Minus ? 0u - v : u->op == Op::BitNot ? ~v : v;
+            if (u->op == Op::Minus && u->operand->constInt == INT32_MIN)
                 error(u->loc, "script.constant.overflow",
                       "negating the smallest int overflows, which C++ refuses",
                       "compute it in double");
@@ -1489,9 +1489,9 @@ Expr* Sema::checkUnary(UnaryExpr* u) {
             u->constValue = static_cast<double>(u->constInt);
         } else if (operandType->kind == TypeKind::Float) {
             const float v = static_cast<float>(u->operand->constValue);
-            u->constValue = static_cast<double>(u->op == "-" ? -v : v);
+            u->constValue = static_cast<double>(u->op == Op::Minus ? -v : v);
         } else {
-            u->constValue = u->op == "-" ? -u->operand->constValue : u->operand->constValue;
+            u->constValue = u->op == Op::Minus ? -u->operand->constValue : u->operand->constValue;
         }
     }
     return u;
@@ -1501,55 +1501,81 @@ namespace {
 // C++'s int arithmetic on two's complement (exports build with -fwrapv).
 // `overflow` says the exact result does not fit: C++ refuses that in a
 // constant expression, -fwrapv or not.
-std::int64_t intOp(const std::string& op, std::int64_t a, std::int64_t b, bool& overflow) {
+std::int64_t intOp(Op op, std::int64_t a, std::int64_t b, bool& overflow) {
     const auto x = static_cast<std::uint32_t>(a), y = static_cast<std::uint32_t>(b);
     std::uint32_t r = 0;
     const auto exact = [&](std::int64_t v) { overflow = v < INT32_MIN || v > INT32_MAX; };
-    if (op == "+") {
-        r = x + y;
-        exact(a + b);
-    } else if (op == "-") {
-        r = x - y;
-        exact(a - b);
-    } else if (op == "*") {
-        r = x * y;
-        exact(a * b);
-    } else if (op == "/" || op == "%") {
+    switch (op) {
+        case Op::Add:
+            exact(a + b);
+            r = x + y;
+            break;
+        case Op::Sub:
+            exact(a - b);
+            r = x - y;
+            break;
+        case Op::Mul:
+            exact(a * b);
+            r = x * y;
+            break;
         // Invalid divisors already have a diagnostic, but folding still
         // visits the expression. Do not execute undefined arithmetic in
         // the compiler while reporting an invalid script.
-        if (b <= 0) return 0;
-        return op == "/" ? static_cast<std::int32_t>(a) / static_cast<std::int32_t>(b)
-                         : static_cast<std::int32_t>(a) % static_cast<std::int32_t>(b);
-    } else if (op == "&")
-        r = x & y;
-    else if (op == "|")
-        r = x | y;
-    else if (op == "^")
-        r = x ^ y;
-    else if (op == "<<")
-        r = x << (y & 31u);
-    else if (op == ">>")
-        return static_cast<std::int32_t>(a) >> (y & 31u);
+        case Op::Div:
+            return b <= 0 ? 0 : static_cast<std::int32_t>(a) / static_cast<std::int32_t>(b);
+        case Op::Mod:
+            return b <= 0 ? 0 : static_cast<std::int32_t>(a) % static_cast<std::int32_t>(b);
+        case Op::BitAnd:
+            r = x & y;
+            break;
+        case Op::BitOr:
+            r = x | y;
+            break;
+        case Op::BitXor:
+            r = x ^ y;
+            break;
+        case Op::Shl:
+            r = x << (y & 31u);
+            break;
+        case Op::Shr:
+            return static_cast<std::int32_t>(a) >> (y & 31u);
+        default:
+            break;
+    }
     return static_cast<std::int32_t>(r);
+}
+
+template <class T>
+bool compared(Op op, T a, T b) {
+    return op == Op::Lt   ? a < b
+           : op == Op::Le ? a <= b
+           : op == Op::Gt ? a > b
+           : op == Op::Ge ? a >= b
+           : op == Op::Eq ? a == b
+                          : a != b;
+}
+
+template <class T>
+T computed(Op op, T a, T b) {
+    return op == Op::Add ? a + b : op == Op::Sub ? a - b : op == Op::Mul ? a * b : a / b;
 }
 }  // namespace
 
 Expr* Sema::checkBinary(BinaryExpr* bin) {
-    const std::string& op = bin->op;
-    if (op == ",") {
+    const Op op = bin->op;
+    if (op == Op::Comma) {
         error(bin->loc, "script.unsupported.comma",
               "the comma operator is only allowed in a for's step", "write two statements");
         return bin;
     }
-    if (op == "&&" || op == "||") {
+    if (op == Op::And || op == Op::Or) {
         bin->left = condition(bin->left);
         bin->right = condition(bin->right);
         bin->qt = QualType{b_.boolType(), false, false};
         if (bin->left->constant && bin->right->constant) {
             bin->constant = true;
-            bin->constInt = op == "&&" ? (bin->left->constInt && bin->right->constInt)
-                                       : (bin->left->constInt || bin->right->constInt);
+            bin->constInt = op == Op::And ? (bin->left->constInt && bin->right->constInt)
+                                          : (bin->left->constInt || bin->right->constInt);
             bin->constValue = static_cast<double>(bin->constInt);
         }
         return bin;
@@ -1563,8 +1589,8 @@ Expr* Sema::checkBinary(BinaryExpr* bin) {
         return t->isArithmetic() || (t->kind == TypeKind::Object && t->builtin == b_.param());
     };
     auto asArith = [&](const Type* t) { return t->kind == TypeKind::Object ? b_.doubleType() : t; };
-    const bool comparison =
-        op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=";
+    const bool comparison = isComparison(op);
+    const std::string spelt = "'" + spelling(op) + "'";
 
     // Two values of one scoped enum compare.
     if (lt->kind == TypeKind::Enum || rt->kind == TypeKind::Enum) {
@@ -1574,53 +1600,49 @@ Expr* Sema::checkBinary(BinaryExpr* bin) {
             return bin;
         }
         error(bin->loc, "script.type.enum",
-              "'" + op + "' between " + lt->name + " and " + rt->name +
+              spelt + " between " + lt->name + " and " + rt->name +
                   ": a scoped enum only compares with its own values",
               "compare with a value of the enum, or convert explicitly with static_cast<int>(...)");
         return bin;
     }
     if (!numeric(lt) || !numeric(rt)) {
         const Type* bad = numeric(lt) ? rt : lt;
-        error(bin->loc, "script.type.operator",
-              "'" + op + "' needs numbers, not " + article(bad->name),
+        error(bin->loc, "script.type.operator", spelt + " needs numbers, not " + article(bad->name),
               "use it on numbers; index an Array or a Buffer for one of its elements");
         return bin;
     }
-    const bool integralOnly =
-        op == "%" || op == "<<" || op == ">>" || op == "&" || op == "|" || op == "^";
     const Type* l = promoted(asArith(lt));
     const Type* r = promoted(asArith(rt));
-    if (integralOnly && (l->isFloating() || r->isFloating())) {
+    if (needsInts(op) && (l->isFloating() || r->isFloating())) {
         error(bin->loc, "script.type.operator",
-              "'" + op + "' needs ints, not " + (l->isFloating() ? l->name : r->name),
-              op == "%" ? "for the remainder of doubles use fmod(x, y)"
-                        : "convert with toInt(x) first, or keep the arithmetic in double");
+              spelt + " needs ints, not " + (l->isFloating() ? l->name : r->name),
+              op == Op::Mod ? "for the remainder of doubles use fmod(x, y)"
+                            : "convert with toInt(x) first, or keep the arithmetic in double");
         return bin;
     }
-    const Type* common = (op == "<<" || op == ">>") ? l : arithmeticResult(l, r);
+    const Type* common = isShift(op) ? l : arithmeticResult(l, r);
     bin->operandType = common;
-    if (op == "<<" || op == ">>") {
-        bin->left =
-            convert(bin->left, QualType{l, false, false}, bin->loc, "the left of '" + op + "'");
+    if (isShift(op)) {
+        bin->left = convert(bin->left, QualType{l, false, false}, bin->loc, "the left of " + spelt);
         bin->right =
-            convert(bin->right, QualType{r, false, false}, bin->loc, "the right of '" + op + "'");
+            convert(bin->right, QualType{r, false, false}, bin->loc, "the right of " + spelt);
         if (!bin->right->constant || bin->right->constInt < 0 || bin->right->constInt > 31)
             error(bin->right->loc, "script.ub.shift",
                   "a shift amount must be a constant from 0 to 31 (C++ leaves other amounts "
                   "undefined)",
                   "shift by a literal, or multiply/divide by a power of two");
     } else {
-        bin->left = convert(bin->left, QualType{common, false, false}, bin->loc,
-                            "the left of '" + op + "'");
-        bin->right = convert(bin->right, QualType{common, false, false}, bin->loc,
-                             "the right of '" + op + "'");
+        bin->left =
+            convert(bin->left, QualType{common, false, false}, bin->loc, "the left of " + spelt);
+        bin->right =
+            convert(bin->right, QualType{common, false, false}, bin->loc, "the right of " + spelt);
     }
-    if ((op == "/" || op == "%") && common->kind == TypeKind::Int) {
+    if ((op == Op::Div || op == Op::Mod) && common->kind == TypeKind::Int) {
         if (!bin->right->constant || bin->right->constInt <= 0)
             error(bin->right->loc, "script.ub.division",
-                  std::string("integer ") + (op == "/" ? "division" : "remainder") +
+                  std::string("integer ") + (op == Op::Div ? "division" : "remainder") +
                       " needs a positive constant divisor (C++ leaves a zero divisor undefined)",
-                  op == "/"
+                  op == Op::Div
                       ? "use idiv(a, b), which gives 0 for b == 0, or divide doubles"
                       : "use imod(a, b), or wrap(i, n) for an index that must stay in 0..n-1");
     }
@@ -1631,12 +1653,7 @@ Expr* Sema::checkBinary(BinaryExpr* bin) {
         if (common->kind == TypeKind::Int) {
             const std::int64_t a = bin->left->constInt, b = bin->right->constInt;
             if (comparison) {
-                bin->constInt = op == "<"    ? a < b
-                                : op == "<=" ? a <= b
-                                : op == ">"  ? a > b
-                                : op == ">=" ? a >= b
-                                : op == "==" ? a == b
-                                             : a != b;
+                bin->constInt = compared(op, a, b);
             } else {
                 bool overflow = false;
                 bin->constInt = intOp(op, a, b, overflow);
@@ -1650,29 +1667,18 @@ Expr* Sema::checkBinary(BinaryExpr* bin) {
             const float a = static_cast<float>(bin->left->constValue),
                         b = static_cast<float>(bin->right->constValue);
             if (comparison) {
-                bin->constInt = op == "<"    ? a < b
-                                : op == "<=" ? a <= b
-                                : op == ">"  ? a > b
-                                : op == ">=" ? a >= b
-                                : op == "==" ? a == b
-                                             : a != b;
+                bin->constInt = compared(op, a, b);
                 bin->constValue = static_cast<double>(bin->constInt);
             } else {
-                const float v = op == "+" ? a + b : op == "-" ? a - b : op == "*" ? a * b : a / b;
-                bin->constValue = static_cast<double>(v);
+                bin->constValue = static_cast<double>(computed(op, a, b));
             }
         } else {
             const double a = bin->left->constValue, b = bin->right->constValue;
             if (comparison) {
-                bin->constInt = op == "<"    ? a < b
-                                : op == "<=" ? a <= b
-                                : op == ">"  ? a > b
-                                : op == ">=" ? a >= b
-                                : op == "==" ? a == b
-                                             : a != b;
+                bin->constInt = compared(op, a, b);
                 bin->constValue = static_cast<double>(bin->constInt);
             } else {
-                bin->constValue = op == "+" ? a + b : op == "-" ? a - b : op == "*" ? a * b : a / b;
+                bin->constValue = computed(op, a, b);
             }
         }
     }
@@ -1690,51 +1696,49 @@ Expr* Sema::checkAssign(AssignExpr* a) {
     if (!requireModifiable(a->target, a->loc, "assignment")) return a;
     a->qt = QualType{t, false, false};
     a->lvalue = true;
-    if (a->op == "=") {
+    if (a->op == Op::Assign) {
         a->value = convert(a->value, QualType{t, false, false}, a->loc, "the assigned value");
         return a;
     }
     // Compound: target op value, in the usual arithmetic conversions' type,
     // then converted back to the target's type.
-    const std::string op = a->op.substr(0, a->op.size() - 1);
+    const Op op = a->op;
+    const std::string spelt = "'" + a->spelling() + "'";
     const Type* vt = a->value->type();
     const bool vParam = vt->kind == TypeKind::Object && vt->builtin == b_.param();
     if (!t->isArithmetic() || !(vt->isArithmetic() || vParam)) {
-        error(a->loc, "script.type.operator", "'" + a->op + "' needs numbers",
+        error(a->loc, "script.type.operator", spelt + " needs numbers",
               "use it on numbers; index an Array or a Buffer for one of its elements");
         return a;
     }
     const Type* l = promoted(t);
     const Type* r = promoted(vParam ? b_.doubleType() : vt);
-    const bool integralOnly =
-        op == "%" || op == "<<" || op == ">>" || op == "&" || op == "|" || op == "^";
-    if (integralOnly && (l->isFloating() || r->isFloating())) {
-        error(a->loc, "script.type.operator", "'" + a->op + "' needs ints",
-              a->op == "%=" ? std::string("for doubles write x = fmod(x, y)")
+    if (needsInts(op) && (l->isFloating() || r->isFloating())) {
+        error(a->loc, "script.type.operator", spelt + " needs ints",
+              op == Op::Mod ? std::string("for doubles write x = fmod(x, y)")
                             : "convert with toInt(x) first");
         return a;
     }
-    const Type* common = (op == "<<" || op == ">>") ? l : arithmeticResult(l, r);
+    const Type* common = isShift(op) ? l : arithmeticResult(l, r);
     if (common->isFloating() && t->kind == TypeKind::Int) {
         error(a->loc, "script.type.float_to_int",
-              "'" + a->op + "' computes in " + common->name + " and stores the result in an int",
+              spelt + " computes in " + common->name + " and stores the result in an int",
               kToIntHint);
         return a;
     }
     if (t->kind == TypeKind::Bool) {
-        error(a->loc, "script.type.operator", "'" + a->op + "' on a bool",
+        error(a->loc, "script.type.operator", spelt + " on a bool",
               "assign the bool a condition instead");
         return a;
     }
     a->operandType = common;
-    a->value = convert(a->value, QualType{(op == "<<" || op == ">>") ? r : common, false, false},
-                       a->loc, "the right of '" + a->op + "'");
-    if ((op == "/" || op == "%") && common->kind == TypeKind::Int &&
+    a->value = convert(a->value, QualType{isShift(op) ? r : common, false, false}, a->loc,
+                       "the right of " + spelt);
+    if ((op == Op::Div || op == Op::Mod) && common->kind == TypeKind::Int &&
         (!a->value->constant || a->value->constInt <= 0))
         error(a->value->loc, "script.ub.division",
               "integer division needs a positive constant divisor", "use idiv(a, b) or imod(a, b)");
-    if ((op == "<<" || op == ">>") &&
-        (!a->value->constant || a->value->constInt < 0 || a->value->constInt > 31))
+    if (isShift(op) && (!a->value->constant || a->value->constInt < 0 || a->value->constInt > 31))
         error(a->value->loc, "script.ub.shift", "a shift amount must be a constant from 0 to 31",
               "shift by a literal from 0 to 31, or multiply instead");
     return a;

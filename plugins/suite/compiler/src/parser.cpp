@@ -1108,7 +1108,7 @@ class Parser {
             Expr* next = rest.back();
             rest.pop_back();
             auto* b = next->kind == ExprKind::Binary ? static_cast<BinaryExpr*>(next) : nullptr;
-            if (b && b->op == ",") {
+            if (b && b->op == Op::Comma) {
                 rest.push_back(b->right);
                 rest.push_back(b->left);
             } else {
@@ -1126,7 +1126,7 @@ class Parser {
             deeper();
             ++links;
             auto* b = unit_.expr<BinaryExpr>(advance().loc);
-            b->op = ",";
+            b->op = Op::Comma;
             b->left = e;
             b->right = assignment();
             e = b;
@@ -1138,10 +1138,12 @@ class Parser {
     Expr* assignment() {
         const Nest nest(*this);
         Expr* left = conditional();
-        static const char* ops[] = {
-            "=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "|=", "^="};
-        for (const char* op : ops)
-            if (atPunct(op)) {
+        static constexpr std::pair<const char*, Op> ops[] = {
+            {"=", Op::Assign},  {"+=", Op::Add},   {"-=", Op::Sub},   {"*=", Op::Mul},
+            {"/=", Op::Div},    {"%=", Op::Mod},   {"<<=", Op::Shl},  {">>=", Op::Shr},
+            {"&=", Op::BitAnd}, {"|=", Op::BitOr}, {"^=", Op::BitXor}};
+        for (const auto& [text, op] : ops)
+            if (atPunct(text)) {
                 auto* a = unit_.expr<AssignExpr>(advance().loc);
                 a->op = op;
                 a->target = left;
@@ -1164,19 +1166,22 @@ class Parser {
         return c;
     }
 
-    // Binary operators by C++ precedence, lowest first.
-    static int precedence(const std::string& op) {
-        if (op == "||") return 1;
-        if (op == "&&") return 2;
-        if (op == "|") return 3;
-        if (op == "^") return 4;
-        if (op == "&") return 5;
-        if (op == "==" || op == "!=") return 6;
-        if (op == "<" || op == ">" || op == "<=" || op == ">=" || op == "<=>") return 7;
-        if (op == "<<" || op == ">>") return 8;
-        if (op == "+" || op == "-") return 9;
-        if (op == "*" || op == "/" || op == "%") return 10;
-        return -1;
+    // The binary operators and their C++ precedence, lowest first.
+    struct Binary {
+        const char* text;
+        Op op;
+        int precedence;
+    };
+    static const Binary* binaryOperator(const std::string& text) {
+        static constexpr Binary all[] = {
+            {"||", Op::Or, 1},    {"&&", Op::And, 2}, {"|", Op::BitOr, 3}, {"^", Op::BitXor, 4},
+            {"&", Op::BitAnd, 5}, {"==", Op::Eq, 6},  {"!=", Op::Ne, 6},   {"<", Op::Lt, 7},
+            {">", Op::Gt, 7},     {"<=", Op::Le, 7},  {">=", Op::Ge, 7},   {"<=>", Op::ThreeWay, 7},
+            {"<<", Op::Shl, 8},   {">>", Op::Shr, 8}, {"+", Op::Add, 9},   {"-", Op::Sub, 9},
+            {"*", Op::Mul, 10},   {"/", Op::Div, 10}, {"%", Op::Mod, 10}};
+        for (const Binary& b : all)
+            if (text == b.text) return &b;
+        return nullptr;
     }
 
     Expr* binary(int minPrec) {
@@ -1189,18 +1194,17 @@ class Parser {
             if (inTemplate_ > 0 &&
                 (t.text == ">" || t.text == ">>" || t.text == ">=" || t.text == ">>="))
                 break;
-            const int p = precedence(t.text);
-            if (p < 0 || p < minPrec) break;
-            const std::string op = t.text;
+            const Binary* found = binaryOperator(t.text);
+            if (!found || found->precedence < minPrec) break;
             const Loc loc = advance().loc;
-            if (op == "<=>")
+            if (found->op == Op::ThreeWay)
                 error(loc, "script.unsupported.spaceship",
                       "the three-way comparison is not in the subset", "compare with <, == and >");
             deeper();
             ++links;
-            Expr* right = binary(p + 1);
+            Expr* right = binary(found->precedence + 1);
             auto* b = unit_.expr<BinaryExpr>(loc);
-            b->op = op;
+            b->op = found->op;
             b->left = left;
             b->right = right;
             left = b;
@@ -1213,13 +1217,16 @@ class Parser {
         const Nest nest(*this);
         const Token& t = cur();
         if (t.kind == Tok::Punct) {
-            if (t.text == "-" || t.text == "+" || t.text == "!" || t.text == "~" ||
-                t.text == "++" || t.text == "--") {
-                auto* u = unit_.expr<UnaryExpr>(advance().loc);
-                u->op = t.text;
-                u->operand = unary();
-                return u;
-            }
+            static constexpr std::pair<const char*, Op> ops[] = {
+                {"-", Op::Minus},  {"+", Op::Plus},       {"!", Op::Not},
+                {"~", Op::BitNot}, {"++", Op::Increment}, {"--", Op::Decrement}};
+            for (const auto& [text, op] : ops)
+                if (t.text == text) {
+                    auto* u = unit_.expr<UnaryExpr>(advance().loc);
+                    u->op = op;
+                    u->operand = unary();
+                    return u;
+                }
             if (t.text == "&") {
                 error(t.loc, "script.unsupported.address", "taking an address is not in the subset",
                       "bind a reference instead: auto& v = voices[i];");
@@ -1526,7 +1533,7 @@ class Parser {
                 e = m;
             } else if (t.punct("++") || t.punct("--")) {
                 auto* u = unit_.expr<UnaryExpr>(advance().loc);
-                u->op = t.text;
+                u->op = t.text == "++" ? Op::Increment : Op::Decrement;
                 u->postfix = true;
                 u->operand = e;
                 e = u;

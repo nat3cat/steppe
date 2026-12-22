@@ -306,8 +306,7 @@ class Codegen {
     MIR_op_t convertValue(MIR_op_t v, const Type* from, const Type* to);
     MIR_op_t call(CallExpr* c);
     MIR_op_t intrinsic(CallExpr* c, Intrinsic which);
-    MIR_op_t arithmetic(const std::string& op, const Type* t, MIR_op_t a, MIR_op_t b);
-    MIR_op_t comparison(const std::string& op, const Type* t, MIR_op_t a, MIR_op_t b);
+    MIR_op_t arithmetic(Op op, const Type* t, MIR_op_t a, MIR_op_t b);
     Place checkedElement(MIR_reg_t base, MIR_reg_t index, int count, MIR_reg_t countReg,
                          int elementSize, MIR_reg_t spare, const Type* elementType, int line,
                          bool clearSpare, bool members = false);
@@ -793,7 +792,7 @@ Codegen::Place Codegen::channelElement(Expr* e, bool clearSpare) {
 // would repeat subscripts, calls and increments.
 Codegen::Place Codegen::assign(AssignExpr* a) {
     const Type* tt = a->target->type();
-    if (a->op == "=") {
+    if (a->op == Op::Assign) {
         if (tt->isScalar() || tt->kind == TypeKind::String) {
             // C++17: the value is computed before the target.
             MIR_op_t v = value(a->value);
@@ -819,7 +818,8 @@ Codegen::Place Codegen::assign(AssignExpr* a) {
         copyBytes(dst, src, tt->size);
         return p;
     }
-    const std::string op = a->op.substr(0, a->op.size() - 1);
+    const Op op = a->op;
+    const Type* in = isShift(op) ? tt : a->operandType;  // what it computes in
     MIR_op_t v = value(a->value);
     if (v.mode == MIR_OP_REG) {
         MIR_reg_t saved = temp(kindOf(a->value->type()));
@@ -827,9 +827,9 @@ Codegen::Place Codegen::assign(AssignExpr* a) {
         v = reg(saved);
     }
     Place p = placeOf(a->target);
-    MIR_op_t cur = convertValue(load(tt, p), tt, (op == "<<" || op == ">>") ? tt : a->operandType);
-    MIR_op_t result = arithmetic(op, (op == "<<" || op == ">>") ? tt : a->operandType, cur, v);
-    MIR_op_t back = convertValue(result, (op == "<<" || op == ">>") ? tt : a->operandType, tt);
+    MIR_op_t cur = convertValue(load(tt, p), tt, in);
+    MIR_op_t result = arithmetic(op, in, cur, v);
+    MIR_op_t back = convertValue(result, in, tt);
     store(tt, p, back);
     return p;
 }
@@ -849,7 +849,7 @@ Codegen::Place Codegen::increment(UnaryExpr* u, MIR_op_t& result) {
     const MIR_op_t one = k == VK::D   ? MIR_new_double_op(ctx_, 1.0)
                          : k == VK::F ? MIR_new_float_op(ctx_, 1.0f)
                                       : imm(1);
-    MIR_op_t next = arithmetic(u->op == "++" ? "+" : "-", ot, reg(oldCopy), one);
+    MIR_op_t next = arithmetic(u->op == Op::Increment ? Op::Add : Op::Sub, ot, reg(oldCopy), one);
     store(ot, p, next);
     result = u->postfix ? reg(oldCopy) : next;
     return p;
@@ -887,74 +887,63 @@ MIR_op_t Codegen::convertValue(MIR_op_t v, const Type* from, const Type* to) {
     return reg(r);
 }
 
-MIR_op_t Codegen::arithmetic(const std::string& op, const Type* t, MIR_op_t a, MIR_op_t b) {
-    const VK k = kindOf(t);
-    MIR_reg_t r = temp(k);
-    if (k == VK::D) {
-        emit(op == "+"   ? MIR_DADD
-             : op == "-" ? MIR_DSUB
-             : op == "*" ? MIR_DMUL
-                         : MIR_DDIV,
-             reg(r), a, b);
-        return reg(r);
+namespace {
+struct Codes {
+    MIR_insn_code_t i, f, d;
+    MIR_insn_code_t of(VK k) const { return k == VK::I ? i : k == VK::F ? f : d; }
+};
+// MIR's instruction for an operator on each kind of number. Sema has refused
+// the pairs that have none.
+Codes codes(Op op) {
+    constexpr MIR_insn_code_t none = MIR_INVALID_INSN;
+    switch (op) {
+        case Op::Add:
+            return {MIR_ADD, MIR_FADD, MIR_DADD};
+        case Op::Sub:
+            return {MIR_SUB, MIR_FSUB, MIR_DSUB};
+        case Op::Mul:
+            return {MIR_MUL, MIR_FMUL, MIR_DMUL};
+        case Op::Div:
+            return {MIR_DIVS, MIR_FDIV, MIR_DDIV};
+        case Op::Mod:
+            return {MIR_MODS, none, none};
+        case Op::BitAnd:
+            return {MIR_AND, none, none};
+        case Op::BitOr:
+            return {MIR_OR, none, none};
+        case Op::BitXor:
+            return {MIR_XOR, none, none};
+        case Op::Shl:
+            return {MIR_LSH, none, none};
+        case Op::Shr:
+            return {MIR_RSH, none, none};
+        case Op::Lt:
+            return {MIR_LT, MIR_FLT, MIR_DLT};
+        case Op::Le:
+            return {MIR_LE, MIR_FLE, MIR_DLE};
+        case Op::Gt:
+            return {MIR_GT, MIR_FGT, MIR_DGT};
+        case Op::Ge:
+            return {MIR_GE, MIR_FGE, MIR_DGE};
+        case Op::Eq:
+            return {MIR_EQ, MIR_FEQ, MIR_DEQ};
+        case Op::Ne:
+            return {MIR_NE, MIR_FNE, MIR_DNE};
+        default:
+            return {none, none, none};
     }
-    if (k == VK::F) {
-        emit(op == "+"   ? MIR_FADD
-             : op == "-" ? MIR_FSUB
-             : op == "*" ? MIR_FMUL
-                         : MIR_FDIV,
-             reg(r), a, b);
-        return reg(r);
-    }
-    if (op == "+")
-        emit(MIR_ADD, reg(r), a, b), wrap32(r);
-    else if (op == "-")
-        emit(MIR_SUB, reg(r), a, b), wrap32(r);
-    else if (op == "*")
-        emit(MIR_MUL, reg(r), a, b), wrap32(r);
-    else if (op == "/")
-        emit(MIR_DIVS, reg(r), a, b), wrap32(r);
-    else if (op == "%")
-        emit(MIR_MODS, reg(r), a, b), wrap32(r);
-    else if (op == "&")
-        emit(MIR_AND, reg(r), a, b);
-    else if (op == "|")
-        emit(MIR_OR, reg(r), a, b);
-    else if (op == "^")
-        emit(MIR_XOR, reg(r), a, b);
-    else if (op == "<<")
-        emit(MIR_LSH, reg(r), a, b), wrap32(r);
-    else if (op == ">>")
-        emit(MIR_RSH, reg(r), a, b);
-    return reg(r);
 }
+}  // namespace
 
-MIR_op_t Codegen::comparison(const std::string& op, const Type* t, MIR_op_t a, MIR_op_t b) {
+// `a op b` on two values of type t: a number of that type, or a comparison's
+// int.
+MIR_op_t Codegen::arithmetic(Op op, const Type* t, MIR_op_t a, MIR_op_t b) {
     const VK k = kindOf(t);
-    MIR_reg_t r = temp(VK::I);
-    MIR_insn_code_t code;
-    if (k == VK::D)
-        code = op == "<"    ? MIR_DLT
-               : op == "<=" ? MIR_DLE
-               : op == ">"  ? MIR_DGT
-               : op == ">=" ? MIR_DGE
-               : op == "==" ? MIR_DEQ
-                            : MIR_DNE;
-    else if (k == VK::F)
-        code = op == "<"    ? MIR_FLT
-               : op == "<=" ? MIR_FLE
-               : op == ">"  ? MIR_FGT
-               : op == ">=" ? MIR_FGE
-               : op == "==" ? MIR_FEQ
-                            : MIR_FNE;
-    else
-        code = op == "<"    ? MIR_LT
-               : op == "<=" ? MIR_LE
-               : op == ">"  ? MIR_GT
-               : op == ">=" ? MIR_GE
-               : op == "==" ? MIR_EQ
-                            : MIR_NE;
-    emit(code, reg(r), a, b);
+    MIR_reg_t r = temp(isComparison(op) ? VK::I : k);
+    emit(codes(op).of(k), reg(r), a, b);
+    const bool canOverflow = op == Op::Add || op == Op::Sub || op == Op::Mul || op == Op::Div ||
+                             op == Op::Mod || op == Op::Shl;
+    if (k == VK::I && canOverflow) wrap32(r);
     return reg(r);
 }
 
@@ -1009,7 +998,7 @@ MIR_op_t Codegen::value(Expr* e) {
         }
         case ExprKind::Unary: {
             auto* u = static_cast<UnaryExpr*>(e);
-            if (u->op == "++" || u->op == "--") {
+            if (u->op == Op::Increment || u->op == Op::Decrement) {
                 MIR_op_t result{};
                 increment(u, result);
                 return result;
@@ -1017,30 +1006,30 @@ MIR_op_t Codegen::value(Expr* e) {
             MIR_op_t v = value(u->operand);
             const VK k = kindOf(t);
             MIR_reg_t r = temp(k);
-            if (u->op == "-") {
+            if (u->op == Op::Minus) {
                 if (k == VK::D)
                     emit(MIR_DNEG, reg(r), v);
                 else if (k == VK::F)
                     emit(MIR_FNEG, reg(r), v);
                 else
                     emit(MIR_NEG, reg(r), v), wrap32(r);
-            } else if (u->op == "+") {
+            } else if (u->op == Op::Plus) {
                 move(k, reg(r), v);
-            } else if (u->op == "!") {
+            } else if (u->op == Op::Not) {
                 emit(MIR_EQ, reg(r), v, imm(0));
-            } else if (u->op == "~") {
+            } else if (u->op == Op::BitNot) {
                 emit(MIR_XOR, reg(r), v, imm(-1));
             }
             return reg(r);
         }
         case ExprKind::Binary: {
             auto* bin = static_cast<BinaryExpr*>(e);
-            const std::string& op = bin->op;
-            if (op == "&&" || op == "||") {
+            const Op op = bin->op;
+            if (op == Op::And || op == Op::Or) {
                 MIR_reg_t r = temp(VK::I);
                 MIR_label_t done = newLabel();
                 emit(MIR_MOV, reg(r), value(bin->left));
-                emit(op == "&&" ? MIR_BF : MIR_BT, label(done), reg(r));
+                emit(op == Op::And ? MIR_BF : MIR_BT, label(done), reg(r));
                 emit(MIR_MOV, reg(r), value(bin->right));
                 place(done);
                 return reg(r);
@@ -1049,9 +1038,6 @@ MIR_op_t Codegen::value(Expr* e) {
             // evaluating left then right is what any C++ order would give.
             MIR_op_t a = value(bin->left);
             MIR_op_t c = value(bin->right);
-            const bool cmp =
-                op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=";
-            if (cmp) return comparison(op, bin->operandType, a, c);
             return arithmetic(op, bin->operandType, a, c);
         }
         case ExprKind::Assign: {

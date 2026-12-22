@@ -147,6 +147,43 @@ struct BuiltinFunction;
 struct BuiltinMethod;
 struct Stmt;
 
+// An operator. A compound assignment names what it computes (`+=` is Add), and
+// a plain one is Assign.
+enum class Op : std::uint8_t {
+    Assign,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+    ThreeWay,
+    And,
+    Or,
+    Comma,
+    Plus,
+    Minus,
+    Not,
+    BitNot,
+    Increment,
+    Decrement,
+};
+std::string spelling(Op op);
+constexpr bool isComparison(Op op) { return op >= Op::Lt && op <= Op::Ne; }
+constexpr bool isShift(Op op) { return op == Op::Shl || op == Op::Shr; }
+// Works on ints alone: %, the bitwise operators and the shifts.
+constexpr bool needsInts(Op op) { return op >= Op::Mod && op <= Op::Shr; }
+
 // How an expression's value is used later: sema fills these in.
 enum class ExprKind : std::uint8_t {
     IntLit,
@@ -276,15 +313,14 @@ struct CallExpr : Expr {
 };
 
 struct UnaryExpr : Expr {
-    std::string op;  // "-", "+", "!", "~", "++", "--"
+    Op op = Op::Plus;
     bool postfix = false;
     Expr* operand = nullptr;
     explicit UnaryExpr(Loc l) : Expr(ExprKind::Unary, l) {}
 };
 
 struct BinaryExpr : Expr {
-    std::string op;  // "+", "-", "*", "/", "%", "<<", ">>", "<", "<=", ">", ">=", "==", "!=", "&",
-                     // "^", "|", "&&", "||", ","
+    Op op = Op::Add;
     Expr* left = nullptr;
     Expr* right = nullptr;
     // Sema: the type both operands were converted to (the usual arithmetic
@@ -294,7 +330,10 @@ struct BinaryExpr : Expr {
 };
 
 struct AssignExpr : Expr {
-    std::string op;  // "=", "+=", ...
+    Op op = Op::Assign;
+    std::string spelling() const {
+        return supple::scriptc::spelling(op) + (op == Op::Assign ? "" : "=");
+    }
     Expr* target = nullptr;
     Expr* value = nullptr;
     const Type* operandType = nullptr;  // compound: the type the operation is done in

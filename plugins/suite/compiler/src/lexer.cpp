@@ -484,4 +484,11 @@ std::vector<Token> lex(std::string_view source, Diagnostics& diags) {
     return Lexer(source, diags).run();
 }
 
+std::string spelling(Op op) {
+    static constexpr const char* all[] = {"=",  "+",  "-", "*",  "/", "%",  "&",  "|",  "^",
+                                          "<<", ">>", "<", "<=", ">", ">=", "==", "!=", "<=>",
+                                          "&&", "||", ",", "+",  "-", "!",  "~",  "++", "--"};
+    return all[static_cast<std::size_t>(op)];
+}
+
 }  // namespace supple::scriptc

@@ -2921,7 +2921,7 @@ Sema::Effects Sema::effectsOf(Expr* e) {
         case ExprKind::Unary: {
             auto* u = static_cast<UnaryExpr*>(e);
             merge(effectsOf(u->operand));
-            if (u->op == "++" || u->op == "--") write(u->operand);
+            if (u->op == Op::Increment || u->op == Op::Decrement) write(u->operand);
             break;
         }
         case ExprKind::Binary: {
@@ -3194,7 +3194,7 @@ void Sema::sequencingIn(Expr* e) {
             sequencingIn(b->left);
             sequencingIn(b->right);
             // &&, || and the shifts are sequenced left to right.
-            if (b->op == "&&" || b->op == "||" || b->op == "<<" || b->op == ">>") return;
+            if (b->op == Op::And || b->op == Op::Or || isShift(b->op)) return;
             if (conflict(effectsOf(b->left), effectsOf(b->right))) report(b->loc);
             return;
         }
@@ -3468,7 +3468,8 @@ void Sema::memberRules() {
                     return true;
                 case ExprKind::Unary: {
                     auto* u = static_cast<UnaryExpr*>(e);
-                    if (u->op == "++" || u->op == "--") changes(u->operand, e->loc);
+                    if (u->op == Op::Increment || u->op == Op::Decrement)
+                        changes(u->operand, e->loc);
                     return true;
                 }
                 case ExprKind::Call: {
