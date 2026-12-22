@@ -91,7 +91,6 @@ class RackBrowser : public ui::Node {
     // The tags: one row (the chosen tag, then the most used) and "+N" for
     // the rest, or all of them, alphabetically, with "Less".
     void setTagsOpen(bool open);
-    bool tagsOpen() const { return tagsOpen_; }
     // Tests: the chips shown, in order ("+N" and "Less" included), and where.
     std::vector<std::string> tagChips() const;
     std::optional<ui::Point> tagChipAt(const std::string& label) const;

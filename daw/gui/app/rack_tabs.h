@@ -47,7 +47,6 @@ class RackTabs : public ui::Node {
             if (tabs_[i].rack == id) return boxes_[i].empty() ? more_ : boxes_[i];
         return std::nullopt;
     }
-    ui::Rect plusRect() const { return plus_; }
 
   private:
     Hooks hooks_;

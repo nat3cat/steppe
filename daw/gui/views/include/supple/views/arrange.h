@@ -203,8 +203,6 @@ class ArrangeView : public ui::Node {
     bool launcherFull() const { return launcherFull_; }
     void dragLauncherWidth(float width);
     void setLauncherWidth(float width, bool full = false);  // 0: fit the columns
-    // The scene columns scrolled left under the Arr column.
-    float launcherScroll() const { return launcherScroll_; }
     // The clips by cell and the scenes in column order, of the session shown.
     const LauncherGrid& launcherGrid() const { return launcherGrid_; }
     // The scene columns as they lie in the pane or its header cell.
