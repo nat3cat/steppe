@@ -11,19 +11,15 @@
 
 namespace supple::engine {
 namespace fs = std::filesystem;
-namespace {
-constexpr std::size_t kLongestName = 200;
-}
-
 Status PresetStore::checkNewName(const std::string& name) const {
-    if (name.size() <= kLongestName && paths::isPortableName(name)) return {};
+    if (paths::isPortableName(name)) return {};
     return Error(kind_.badName, "\"" + name + "\" cannot name a " + kind_.noun, "/name",
                  "use 1-200 characters without / \\ : * ? \" < > | or control characters, not "
                  "starting or ending with a space or a dot: \"Wobble Bass\"");
 }
 
 Result<fs::path> PresetStore::path(const std::string& name) const {
-    if (name.empty() || name == "." || name == ".." || name.size() > kLongestName ||
+    if (name.empty() || name == "." || name == ".." || name.size() > paths::kLongestName ||
         std::any_of(name.begin(), name.end(),
                     [](unsigned char c) { return c < 32 || c == '/' || c == '\\'; }))
         return Error(kind_.badName, "\"" + name + "\" cannot name a " + kind_.noun, "/name",

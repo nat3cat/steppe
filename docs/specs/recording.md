@@ -47,8 +47,9 @@ the punch range (`setRecordingMasters`).
 
 `host/engine/tests/test_realtime_recording.cpp` proves that a rack's or a master's take equals its offline render.
 
-**Names.** `<Track>-<n>` in the media folder's `rec/`. A name is taken when anything has it, a dangling link too, with
-any of the extensions below, and two names that differ only in case are one. Each file is still created exclusively.
+**Names.** `<Track>-<n>` in the media folder's `rec/`, with at most 100 bytes of the track's name. A name is taken
+when anything has it, a dangling link too, with any of the extensions below, and two names that differ only in case
+are one. Each file is still created exclusively.
 
 ## From the callback to the disk
 

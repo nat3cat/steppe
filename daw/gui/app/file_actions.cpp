@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include "file_actions.h"
 
-#include <string_view>
 #include <utility>
 
 #include "question.h"
@@ -22,15 +21,6 @@ using Request = NativeDialogs::Request;
 const NativeDialogs::Filter kProjects{"Projects", "json"};
 const NativeDialogs::Filter kInstruments{"Instruments", "instrument"};
 const NativeDialogs::Filter kMidiFiles{"MIDI files", "mid;midi"};
-
-// `name` as a file name: what a file system refuses in one becomes "-".
-std::string fileName(std::string name) {
-    for (char& c : name)
-        if (static_cast<unsigned char>(c) < 32 ||
-            std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos)
-            c = '-';
-    return name;
-}
 
 }  // namespace
 
@@ -149,7 +139,7 @@ void FileActions::chooseInstrument(std::string suggested, std::function<void(std
     if (suggested.empty())
         return ask({Request::Kind::Open, {kInstruments}},
                    [done = std::move(done)](const auto& paths) { done(paths.front().string()); });
-    const std::string name = fileName(std::move(suggested));
+    const std::string name = paths::portableName(suggested);
     const auto folder = mediaHome();
     auto candidate = folder / (name + ".instrument");
     std::error_code ec;
@@ -171,7 +161,8 @@ void FileActions::exportItem(model::Id item) {
         return commands_.notices().error("Export: the item has no material");
     const bool midi = take->source->kind == model::Kind::Midi;
     // The file is named as the item is referred to (views::objectName).
-    const std::string name = fileName(take->name.empty() ? views::objectName(s, item) : take->name);
+    const std::string name =
+        paths::portableName(take->name.empty() ? views::objectName(s, item) : take->name);
     const auto folder = app_.projectPath().empty() ? mediaHome() : app_.projectDir();
     std::error_code ec;
     if (!folder.empty()) std::filesystem::create_directories(folder, ec);

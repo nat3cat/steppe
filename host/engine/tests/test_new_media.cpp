@@ -67,6 +67,17 @@ TEST_CASE("new media takes the first free number and describes its files") {
     CHECK(requireError(checkedMedia(*f.app, sources[0])).code == "media.missing");
 }
 
+TEST_CASE("new media named after something with a very long name gets a file") {
+    Rig f;
+    NewMedia media(*f.app);
+    const std::string name(300, 'a');
+    REQUIRE(media.add(sound(0.1f), name));
+    REQUIRE(media.add(sound(0.2f), name));
+    requireValue(media.attach(*f.app, [](Sources made) -> Result<Sources> { return made; }));
+    const std::string stem = name.substr(0, 100);
+    CHECK(f.files() == Names{stem + "-2.wav", stem + ".wav"});
+}
+
 TEST_CASE("new media leaves nothing behind unless the project takes it") {
     Rig f;
     {

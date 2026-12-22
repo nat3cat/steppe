@@ -5,6 +5,7 @@
 #include <cctype>
 #include <set>
 #include <utility>
+#include "media_files.h"
 #include "supple/base/ascii.h"
 
 namespace supple::engine {
@@ -17,7 +18,8 @@ class FreeNames {
     explicit FreeNames(const fs::path& folder) : folder_(folder) {}
     fs::path take(std::string_view track, const char* extension) {
         std::string base;
-        for (const char c : track) base += std::isalnum(static_cast<unsigned char>(c)) ? c : '-';
+        for (const char c : track.substr(0, detail::kNameInFile))
+            base += std::isalnum(static_cast<unsigned char>(c)) ? c : '-';
         for (int n = 1;; ++n) {
             const std::string stem = base + "-" + std::to_string(n);
             if (!used(stem) && given_.insert(ascii::lower(stem)).second)

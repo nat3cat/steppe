@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 #pragma once
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -21,13 +22,18 @@ std::filesystem::path runtime();
 // Compare the last extension (including its dot) with ASCII case folding.
 bool extensionIs(const std::filesystem::path& path, std::string_view extension);
 
+// The most bytes of a portable name. File systems take 255, and a number, an
+// extension or a temporary file's tag still has to fit behind it.
+inline constexpr std::size_t kLongestName = 200;
 // Whether `name` can name a file or folder on every platform, with or without
-// an extension: no / \ : * ? " < > | or control characters, no space or dot at
-// either end, and not a Windows device ("con", "LPT1.txt").
+// an extension: at most kLongestName bytes, no / \ : * ? " < > | or control
+// characters, no space or dot at either end, and not a Windows device ("con",
+// "LPT1.txt").
 bool isPortableName(std::string_view name);
 // The nearest such name: a character that cannot be in one becomes '-', spaces
-// and dots go from both ends, and a device name gets a '_'. Never empty.
-std::string portableName(std::string_view text);
+// and dots go from both ends, a device name gets a '_', and a name of more than
+// `longest` bytes loses its end but not its extension. Never empty.
+std::string portableName(std::string_view text, std::size_t longest = kLongestName);
 
 // A folder name for an identifier (a plugin ID) that is safe on every
 // platform and distinct for distinct IDs, also where names ignore case: the

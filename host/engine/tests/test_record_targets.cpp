@@ -9,6 +9,7 @@
 #include "app/record_targets.h"
 #include "app_rig.h"
 #include "supple/base/ascii.h"
+#include "supple/base/files.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -68,6 +69,20 @@ TEST_CASE_FIXTURE(TargetRig, "recording targets: a name is free only when nothin
     CHECK(found[0].file == folder / "Lead-vox-6.wav");
     // Names that differ in case only are one file on some systems.
     CHECK(ascii::lower(found[1].file.filename().string()) != "lead-vox-6.wav");
+}
+
+TEST_CASE_FIXTURE(TargetRig, "recording targets: a very long name is cut, and stays the track's") {
+    const std::string name(300, 'a');
+    track(name + " left", R"("armed":true,"record_input":[1])");
+    track(name + " right", R"("armed":true,"record_input":[2])");
+    const auto found = targets();
+    REQUIRE(found.size() == 2);
+    const std::string stem = name.substr(0, 100);
+    CHECK(found[0].file == folder / (stem + "-1.wav"));
+    CHECK(found[1].file == folder / (stem + "-2.wav"));
+    // Every file of a recording fits, and so do the temporary ones writeFileAtomic makes.
+    for (const char* extension : {"-1.wav", "-1.rec.json", "-1.audio.jsonl", "-1.midi.jsonl"})
+        CHECK(writeFileAtomic(folder / (stem + extension), "x"));
 }
 
 TEST_CASE_FIXTURE(TargetRig, "recording targets: the MIDI modes record notes other tracks send") {

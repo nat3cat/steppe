@@ -170,21 +170,41 @@ std::size_t deviceLength(std::string_view name) {
         if (std::string_view(stem).substr(3) == digit) return stem.size();
     return 0;
 }
+
+// Cuts between characters, in front of a short extension.
+void shorten(std::string& name, std::size_t longest) {
+    if (name.size() <= longest) return;
+    constexpr std::size_t kLongestExtension = 16;
+    const std::size_t dot = name.rfind('.');
+    const bool named = dot != std::string::npos && name.size() - dot <= kLongestExtension;
+    const std::string extension = named ? name.substr(dot) : std::string();
+    std::size_t end = longest - extension.size();
+    for (int back = 0; back < 3 && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80; ++back)
+        --end;
+    name.resize(name.find_last_not_of(" .", end - 1) + 1);
+    name += extension;
+}
 }  // namespace
 
 bool isPortableName(std::string_view name) {
     const auto edge = [](char c) { return c == ' ' || c == '.'; };
-    return !name.empty() && !edge(name.front()) && !edge(name.back()) &&
-           std::none_of(name.begin(), name.end(), unportable) && !deviceLength(name);
+    return !name.empty() && name.size() <= kLongestName && !edge(name.front()) &&
+           !edge(name.back()) && std::none_of(name.begin(), name.end(), unportable) &&
+           !deviceLength(name);
 }
 
-std::string portableName(std::string_view text) {
+std::string portableName(std::string_view text, std::size_t longest) {
     const auto first = text.find_first_not_of(" .");
     if (first == std::string_view::npos) return "-";
     text = text.substr(first, text.find_last_not_of(" .") - first + 1);
     std::string name(text);
     std::replace_if(name.begin(), name.end(), unportable, '-');
-    if (const std::size_t device = deviceLength(name)) name.insert(device, 1, '_');
+    const auto avoidDevice = [&] {
+        if (const std::size_t device = deviceLength(name)) name.insert(device, 1, '_');
+    };
+    avoidDevice();
+    shorten(name, longest);
+    avoidDevice();  // what is left of "con", many spaces and a word
     return name;
 }
 

@@ -23,6 +23,10 @@ inline constexpr const char* kPendingFolder = ".pending";
 // leaves it out, whether a job is still writing or a crash left it behind.
 bool isPendingFolder(const std::filesystem::path& folder);
 
+// The most bytes a file is given of the name of what it was made from (a track, an item, a rack).
+// Windows takes 259 characters for a whole path, and a long name must not stop a recording.
+inline constexpr std::size_t kNameInFile = 100;
+
 // A source's file: in the media folder of the project at `projectDir`, or
 // beside the project where older ones kept it.
 std::filesystem::path mediaFile(const model::Session& s, const model::MediaSource& source,

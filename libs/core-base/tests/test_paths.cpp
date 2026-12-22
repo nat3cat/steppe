@@ -175,3 +175,31 @@ TEST_CASE("a portable name works as a file on every platform") {
         CHECK(isPortableName(name));
     }
 }
+
+TEST_CASE("a portable name leaves room behind it, and keeps its extension") {
+    using supple::paths::isPortableName;
+    using supple::paths::kLongestName;
+    using supple::paths::portableName;
+    const auto a = [](std::size_t n) { return std::string(n, 'a'); };
+    std::string umlauts;  // two bytes each
+    for (int n = 0; n < 150; ++n) umlauts += "\xc3\xa4";
+    const std::pair<std::string, std::string> cases[] = {
+        {a(kLongestName), a(kLongestName)},
+        {a(300), a(kLongestName)},
+        {a(300) + ".wav", a(kLongestName - 4) + ".wav"},
+        {a(199) + ". " + a(100), a(199)},                   // no dot at the end
+        {"a" + a(9) + "." + a(300), a(10) + "." + a(189)},  // not an extension
+        {umlauts, umlauts.substr(0, kLongestName)},
+        {"a" + umlauts, "a" + umlauts.substr(0, kLongestName - 2)},  // no half character
+        {"con" + std::string(300, ' ') + "x", "con_"},
+        {"aux." + a(300), "aux_." + a(kLongestName - 5)},
+    };
+    for (const auto& [text, name] : cases) {
+        CAPTURE(text);
+        CHECK(portableName(text) == name);
+        CHECK(isPortableName(name));
+        CHECK(isPortableName(text) == (text == name));
+    }
+    CHECK(portableName(a(300) + ".wav", 40) == a(36) + ".wav");
+    CHECK(isPortableName(portableName(std::string(300, '\x80'))));  // a file name need not be text
+}

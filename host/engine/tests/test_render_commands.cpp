@@ -349,6 +349,9 @@ TEST_CASE("render patterns cover the closed tokens, filters, empty separators an
     CHECK(expandRenderName("{region}/{region}", c).value() == "Wait/Wait");
     c.track = "Aux";
     CHECK(expandRenderName("{track}", c).value() == "Aux_");
+    c.track = std::string(300, 'a');
+    CHECK(expandRenderName("{track}/{track} mix", c).value() ==
+          std::string(200, 'a') + "/" + std::string(200, 'a'));
     c.track = "\xc3\xa9\xc3\xa9\xc3\xa9";  // three é
     CHECK(expandRenderName("{track|max(2)}", c).value() == "\xc3\xa9\xc3\xa9");
     CHECK(expandRenderName("x-{marker}-y", RenderNames{}).value() == "x-y");

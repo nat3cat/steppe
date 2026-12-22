@@ -95,7 +95,7 @@ Status NewMedia::add(const audio::AudioData& audio, const std::string& name) {
     if (!file) return std::move(file).error();
     auto hash = sha256File(file->pending);
     if (!hash) return std::move(hash).error();
-    file->name = paths::portableName(name);
+    file->name = paths::portableName(name, detail::kNameInFile);
     file->source.hash = std::move(*hash);
     file->source.format = "wav";
     file->source.sampleRate = audio.sampleRate;

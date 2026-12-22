@@ -153,7 +153,7 @@ The check names each copy, so the plan is the same on every system:
 
 - The name is the original's, made portable (`paths::portableName`): without
   characters Windows refuses, dots or spaces at the ends, or a device name such as
-  `CON`.
+  `CON`, and cut in front of its extension if it has more than 200 bytes.
 - Names are compared without regard to ASCII case. `Take.wav` and `take.wav` with
   different bytes become `Take.wav` and `take-2.wav`, also on Linux.
 - An entry of the media folder with the same bytes is used as it is, under its own
