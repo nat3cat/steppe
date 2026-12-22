@@ -1555,10 +1555,8 @@ std::int64_t intOp(const std::string& op, std::int64_t a, std::int64_t b, bool& 
 Expr* Sema::checkBinary(BinaryExpr* bin) {
     const std::string& op = bin->op;
     if (op == ",") {
-        bin->left = check(bin->left);
-        bin->right = check(bin->right);
-        bin->qt = bin->right->qt;
-        bin->lvalue = bin->right->lvalue;
+        error(bin->loc, "script.unsupported.comma",
+              "the comma operator is only allowed in a for's step", "write two statements");
         return bin;
     }
     if (op == "&&" || op == "||") {

@@ -518,6 +518,7 @@ class Parser {
     // --- declarations -------------------------------------------------------------
 
     StructDecl* structDecl(StructDecl* outer) {
+        const Nest nest(*this);
         const Token& kw = advance();
         auto* s = unit_.decl<StructDecl>(kw.loc);
         s->isClass = kw.text == "class";
@@ -1083,10 +1084,27 @@ class Parser {
         }
         if (!atPunct(";")) f->cond = expression();
         expect(";");
-        if (!atPunct(")")) f->step = expression();
+        if (!atPunct(")")) splitCommas(expression(), f->steps);
         expect(")");
         f->body = statement();
         return f;
+    }
+
+    // The operands of i++, j-- in order. Only a for's step may use the comma
+    // operator, so Sema refuses each one that is left in the tree.
+    static void splitCommas(Expr* e, std::vector<Expr*>& out) {
+        std::vector<Expr*> rest{e};
+        while (!rest.empty()) {
+            Expr* next = rest.back();
+            rest.pop_back();
+            auto* b = next->kind == ExprKind::Binary ? static_cast<BinaryExpr*>(next) : nullptr;
+            if (b && b->op == ",") {
+                rest.push_back(b->right);
+                rest.push_back(b->left);
+            } else {
+                out.push_back(next);
+            }
+        }
     }
 
     // --- expressions -----------------------------------------------------------------

@@ -799,6 +799,23 @@ TEST_CASE("deep nesting is refused before the compiler's walks could exhaust its
           "script.nesting");
     CHECK(firstError(plugin("void process(Block& io) " + nested("{", "", "}", 30000))) ==
           "script.nesting");
+    CHECK(firstError(plugin(nested("struct S { ", "int x = 0;", " };", 100) + process)) == "");
+    CHECK(firstError(plugin(nested("struct S { ", "int x = 0;", " };", 30000) + process)) ==
+          "script.nesting");
+}
+
+TEST_CASE("only a for's step may use the comma operator") {
+    auto plugin = [](const std::string& body) {
+        return "#include <supple/script.h>\nstruct T : Effect {\n"
+               "static constexpr Info info = {.name = \"T\", .id = \"com.example.t\"};\n"
+               "void process(Block& io) { double a = 1, b = 2; " +
+               body + " io[0][0] = a + b; }\n};\n";
+    };
+    CHECK(firstError(plugin("for (int i = 0; i < 2; ++i, a += b, b = i) {}")) == "");
+    for (const char* refused :
+         {"a = 3, b = 4;", "(a, b) = 7.0;", "auto& r = (a, b); r = 5;", "double c = (a, b);",
+          "for (a = 0, b = 1; a < 3; ++a) {}", "while (++a, a < 3) {}"})
+        CHECK_MESSAGE(firstError(plugin(refused)) == "script.unsupported.comma", refused);
 }
 
 TEST_CASE("the first scripts' mistakes are refused with a hint") {

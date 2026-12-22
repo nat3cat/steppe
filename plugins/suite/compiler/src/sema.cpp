@@ -1180,9 +1180,6 @@ void Sema::checkStmt(Stmt* s) {
             return;
         case StmtKind::Expr: {
             auto* e = static_cast<ExprStmt*>(s);
-            if (e->expr->kind == ExprKind::Binary && static_cast<BinaryExpr*>(e->expr)->op == ",")
-                error(e->expr->loc, "script.unsupported.comma",
-                      "the comma operator is only allowed in a for's step", "write two statements");
             e->expr = check(e->expr);
             return;
         }
@@ -1208,7 +1205,7 @@ void Sema::checkStmt(Stmt* s) {
             scopes_.emplace_back();
             checkStmt(f->init);
             if (f->cond) f->cond = condition(f->cond);
-            if (f->step) f->step = check(f->step);
+            for (Expr*& step : f->steps) step = check(step);
             ++loopDepth_;
             scopes_.emplace_back();
             checkStmt(f->body);
@@ -3057,7 +3054,7 @@ void forEachRoot(Stmt* s, const Root& root, const Bind& bind = {}) {
         case StmtKind::For:
             stmt(static_cast<ForStmt*>(s)->init);
             expr(static_cast<ForStmt*>(s)->cond);
-            expr(static_cast<ForStmt*>(s)->step);
+            for (Expr* step : static_cast<ForStmt*>(s)->steps) expr(step);
             stmt(static_cast<ForStmt*>(s)->body);
             return;
         case StmtKind::RangeFor: {
@@ -3155,9 +3152,8 @@ void Sema::sequencingIn(Expr* e) {
             auto* b = static_cast<BinaryExpr*>(e);
             sequencingIn(b->left);
             sequencingIn(b->right);
-            // &&, ||, the comma and the shifts are sequenced left to right.
-            if (b->op == "&&" || b->op == "||" || b->op == "," || b->op == "<<" || b->op == ">>")
-                return;
+            // &&, || and the shifts are sequenced left to right.
+            if (b->op == "&&" || b->op == "||" || b->op == "<<" || b->op == ">>") return;
             if (conflict(effectsOf(b->left), effectsOf(b->right))) report(b->loc);
             return;
         }

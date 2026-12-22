@@ -406,7 +406,7 @@ struct IfStmt : Stmt {
 struct ForStmt : Stmt {
     Stmt* init = nullptr;  // a DeclStmt or ExprStmt, or null
     Expr* cond = nullptr;
-    Expr* step = nullptr;
+    std::vector<Expr*> steps;  // separated by commas
     Stmt* body = nullptr;
     explicit ForStmt(Loc l) : Stmt(StmtKind::For, l) {}
 };

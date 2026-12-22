@@ -1044,11 +1044,6 @@ MIR_op_t Codegen::value(Expr* e) {
                 place(done);
                 return reg(r);
             }
-            if (op == ",") {
-                if (bin->left->type()->isScalar() || bin->left->kind == ExprKind::Call)
-                    value(bin->left);
-                return value(bin->right);
-            }
             // Sema has refused operands whose effects could interfere, so
             // evaluating left then right is what any C++ order would give.
             MIR_op_t a = value(bin->left);
