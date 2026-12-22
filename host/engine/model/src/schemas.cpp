@@ -1,34 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/schemas.h"
-#include "music_recipe.h"
-#include "note_turns.h"
+#include "schema_parts.h"
 #include "supple/model/follow.h"
 #include "supple/model/render_settings.h"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <cmath>
-#include <cstdio>
 #include <map>
-#include <set>
 
 namespace supple::model {
 
-using schema::ObjectBuilder;
-using schema::Schema;
-
 namespace {
 
-// Field helpers: `dflt(b, value)` marks the last field optional with that
-// default and omits it from the output when equal.
-template <class T, class M>
-ObjectBuilder<T>& dflt(ObjectBuilder<T>& b, M value) {
-    return b.defaultValue(std::move(value)).omitIfDefault();
-}
-
-Schema<int> intS() { return schema::integerOf<int>(); }
 Schema<int> oversamplingSchema() {
     const auto integer = intS();
     const std::array allowed{1, 2, 4, 8};
@@ -48,9 +33,6 @@ Schema<int> oversamplingSchema() {
             },
             [integer](int v) { return integer.encode(v); }, spec};
 }
-Schema<double> num() { return schema::number(); }
-Schema<std::string> str() { return schema::string(); }
-Schema<bool> boolean() { return schema::boolean(); }
 Schema<std::vector<Id>> ids() {
     auto array = schema::arrayOf(idSchema());
     return {"ids",
@@ -94,295 +76,6 @@ Schema<json::Value> renderSettings() {
     };
     return {"render settings", decode, [](const json::Value& v) { return v; },
             render::settingsSchema().jsonSchema()};
-}
-
-std::string hex2(unsigned v) {
-    char b[3];
-    std::snprintf(b, sizeof b, "%02X", v & 0xff);
-    return b;
-}
-
-// MIDI sequences in the compact row form (session-model §5.1): notes
-// [start, length, channel (1-based), pitch, velocity, off_velocity, turns?],
-// turns [[index into knobs, signed amount], …], controls
-// [tick, kind, channel, number, value], sysex [tick, "F0 .. F7"].
-Schema<midi::Sequence> sequenceSchema() {
-    static constexpr std::pair<midi::ControlKind, const char*> kKinds[] = {
-        {midi::ControlKind::CC, "cc"},
-        {midi::ControlKind::ProgramChange, "program"},
-        {midi::ControlKind::ChannelPressure, "pressure"},
-        {midi::ControlKind::PolyPressure, "poly"},
-        {midi::ControlKind::PitchBend, "bend"}};
-    auto decode = [](const json::Value& v, midi::Sequence& out, schema::DecodeCtx& c,
-                     const std::string& p) {
-        if (!v.isObject()) {
-            c.error("schema.type", "expected a MIDI sequence object", p);
-            return false;
-        }
-        if (c.warnings)
-            for (const auto& field : v.asObject())
-                if (field.key != "ppq" && field.key != "length" && field.key != "notes" &&
-                    field.key != "controls" && field.key != "sysex" && field.key != "knobs")
-                    c.warnings->push_back({"schema.unknown_member", "ignored unknown member",
-                                           json::pointerJoin(p, field.key)});
-        auto intAt = [&](const json::Value& row, std::size_t i, std::int64_t lo, std::int64_t hi,
-                         const std::string& at, std::int64_t& x) {
-            if (i >= row.size()) {
-                c.error("schema.type", "expected an integer", at + "/" + std::to_string(i));
-                return false;
-            }
-            const auto path = at + "/" + std::to_string(i);
-            if (!schema::integer().decodeInto(row.at(i), x, c, path)) return false;
-            if (x < lo || x > hi) {
-                c.error("schema.out_of_range", "value out of range", path,
-                        std::to_string(lo) + " .. " + std::to_string(hi));
-                return false;
-            }
-            return true;
-        };
-        bool ok = true;
-        if (const auto* ppq = v.find("ppq"))
-            ok &= schema::integerOf<int>().range(1, 32767).decodeInto(*ppq, out.ppq, c, p + "/ppq");
-        if (const auto* len = v.find("length"))
-            ok &= schema::integer().min(0).decodeInto(*len, out.length, c, p + "/length");
-        for (const char* key : {"notes", "controls", "sysex"})
-            if (const auto* rows = v.find(key); rows && !rows->isArray()) {
-                c.error("schema.type", "expected an array", p + "/" + key);
-                ok = false;
-            }
-        std::vector<std::shared_ptr<const midi::Knob>> knobs;
-        if (const auto* table = v.find("knobs")) {
-            if (!table->isArray()) {
-                c.error("schema.type", "expected an array of instrument knobs", p + "/knobs");
-                return false;
-            }
-            std::set<midi::Knob> unique;
-            for (std::size_t i = 0; i < table->size(); ++i) {
-                const auto at = p + "/knobs/" + std::to_string(i);
-                midi::Knob knob;
-                if (!schemaOf<midi::Knob>().decodeInto(table->at(i), knob, c, at)) return false;
-                if (!unique.insert(knob).second) {
-                    c.error("schema.key", "duplicate instrument knob definition", at,
-                            "refer to the same knob from each note");
-                    return false;
-                }
-                knobs.push_back(std::make_shared<const midi::Knob>(std::move(knob)));
-            }
-        }
-        std::vector<bool> used(knobs.size());
-        if (const auto* notes = v.find("notes"); notes && notes->isArray()) {
-            for (std::size_t i = 0; i < notes->size(); ++i) {
-                const auto& row = notes->at(i);
-                const std::string at = p + "/notes/" + std::to_string(i);
-                std::int64_t s = 0, l = 0, ch = 0, key = 0, vel = 0, off = 0;
-                if (!row.isArray() || row.size() < 5 || row.size() > 7 ||
-                    (row.size() == 7 && !row.at(6).isArray())) {
-                    c.error("schema.type",
-                            "a note is [start, length, channel, pitch, velocity, off_velocity?, "
-                            "turns?]",
-                            at);
-                    ok = false;
-                    continue;
-                }
-                if (!intAt(row, 0, 0, INT64_MAX / 4, at, s) ||
-                    !intAt(row, 1, 0, INT64_MAX / 4, at, l) || !intAt(row, 2, 1, 16, at, ch) ||
-                    !intAt(row, 3, 0, 127, at, key) || !intAt(row, 4, 1, 127, at, vel) ||
-                    (row.size() > 5 && !intAt(row, 5, 0, 127, at, off))) {
-                    ok = false;
-                    continue;
-                }
-                out.notes.push_back({s, l, static_cast<std::uint8_t>(ch - 1),
-                                     static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(vel),
-                                     static_cast<std::uint8_t>(off)});
-                if (row.size() < 7) continue;
-                const auto& cell = row.at(6);
-                const std::string path = at + "/6";
-                if (cell.size() == 0 || cell.size() > midi::kMaxTurns) {
-                    c.error("schema.out_of_range", "expected one to eight turns", path,
-                            "omit the seventh field on a plain note");
-                    return false;
-                }
-                auto& turns = out.notes.back().turns;
-                turns.reserve(cell.size());
-                for (std::size_t j = 0; j < cell.size(); ++j) {
-                    const auto& entry = cell.at(j);
-                    const auto where = path + "/" + std::to_string(j);
-                    if (!entry.isArray() || entry.size() != 2) {
-                        c.error("schema.type", "a turn is [knob index, amount]", where);
-                        return false;
-                    }
-                    std::int64_t index = 0;
-                    double amount = 0;
-                    if (!intAt(entry, 0, 0, static_cast<std::int64_t>(knobs.size()) - 1, where,
-                               index) ||
-                        !schema::number().decodeInto(entry.at(1), amount, c, where + "/1"))
-                        return false;
-                    const auto ref = static_cast<std::size_t>(index);
-                    used[ref] = true;
-                    turns.push_back({knobs[ref], amount});
-                }
-                if (auto valid = detail::checkTurns(turns, path); !valid) {
-                    const auto& err = valid.error();
-                    c.error(err.code, err.message, err.path, err.hint);
-                    return false;
-                }
-            }
-        }
-        if (ok && std::find(used.begin(), used.end(), false) != used.end()) {
-            c.error("schema.key", "unused instrument knob", p + "/knobs",
-                    "keep only knobs referenced by a note");
-            return false;
-        }
-        if (const auto* controls = v.find("controls"); controls && controls->isArray()) {
-            for (std::size_t i = 0; i < controls->size(); ++i) {
-                const auto& row = controls->at(i);
-                const std::string at = p + "/controls/" + std::to_string(i);
-                if (!row.isArray() || row.size() != 5 || !row.at(1).isString()) {
-                    c.error("schema.type", "a control is [tick, kind, channel, number, value]", at);
-                    ok = false;
-                    continue;
-                }
-                midi::Control ctl;
-                bool known = false;
-                for (auto [k, name] : kKinds)
-                    if (row.at(1).asString() == name) {
-                        ctl.kind = k;
-                        known = true;
-                    }
-                if (!known) {
-                    c.error("schema.enum", "unknown control kind", at + "/1",
-                            "cc, program, pressure, poly, bend");
-                    ok = false;
-                    continue;
-                }
-                std::int64_t t = 0, ch = 0, n = 0, val = 0;
-                if (!intAt(row, 0, 0, INT64_MAX / 4, at, t) || !intAt(row, 2, 1, 16, at, ch) ||
-                    !intAt(row, 3, 0, 127, at, n) ||
-                    !intAt(row, 4, ctl.kind == midi::ControlKind::PitchBend ? -8192 : 0,
-                           ctl.kind == midi::ControlKind::PitchBend ? 8191 : 127, at, val)) {
-                    ok = false;
-                    continue;
-                }
-                ctl.tick = t;
-                ctl.channel = static_cast<std::uint8_t>(ch - 1);
-                ctl.number = static_cast<std::uint8_t>(n);
-                ctl.value = static_cast<std::int32_t>(val);
-                out.controls.push_back(ctl);
-            }
-        }
-        if (const auto* sysex = v.find("sysex"); sysex && sysex->isArray()) {
-            for (std::size_t i = 0; i < sysex->size(); ++i) {
-                const auto& row = sysex->at(i);
-                const std::string at = p + "/sysex/" + std::to_string(i);
-                if (!row.isArray() || row.size() != 2 || !row.at(0).isNumber() ||
-                    !row.at(1).isString()) {
-                    c.error("schema.type", "sysex is [tick, \"F0 .. F7\"]", at);
-                    ok = false;
-                    continue;
-                }
-                midi::Sysex x;
-                if (!intAt(row, 0, 0, INT64_MAX / 4, at, x.tick)) {
-                    ok = false;
-                    continue;
-                }
-                const std::string& hex = row.at(1).asString();
-                bool valid = !hex.empty() && hex.size() % 3 == 2;
-                for (std::size_t k = 0; valid && k < hex.size(); k += 3) {
-                    unsigned byte = 0;
-                    const auto [end, ec] =
-                        std::from_chars(hex.data() + k, hex.data() + k + 2, byte, 16);
-                    valid = ec == std::errc{} && end == hex.data() + k + 2 &&
-                            (k + 2 == hex.size() || hex[k + 2] == ' ');
-                    if (valid) x.bytes.push_back(static_cast<std::uint8_t>(byte));
-                }
-                if (!valid || x.bytes.size() < 2 || x.bytes.front() != 0xF0 ||
-                    x.bytes.back() != 0xF7 ||
-                    std::any_of(x.bytes.begin() + 1, x.bytes.end() - 1,
-                                [](std::uint8_t byte) { return byte > 0x7F; })) {
-                    c.error("schema.type", "expected a hexadecimal F0 .. F7 sysex message",
-                            at + "/1", "e.g. F0 7E 7F 09 01 F7");
-                    ok = false;
-                    continue;
-                }
-                out.sysex.push_back(std::move(x));
-            }
-        }
-        return ok;
-    };
-    auto encode = [](const midi::Sequence& s) {
-        auto v = json::Value::object({{"ppq", s.ppq}, {"length", s.length}});
-        std::map<midi::Knob, std::int64_t> indices;
-        auto knobs = json::Value::array();
-        json::Value notes = json::Value::array();
-        for (const auto& n : s.notes) {
-            json::Value row = json::Value::array();
-            row.push_back(n.start);
-            row.push_back(n.length);
-            row.push_back(n.channel + 1);
-            row.push_back(n.pitch);
-            row.push_back(n.velocity);
-            row.push_back(n.offVelocity);
-            if (!n.turns.empty()) {
-                auto cell = json::Value::array();
-                for (const auto& turn : n.turns) {
-                    // A transaction may be diffed before its invariants run.
-                    // Use an invalid reference for a missing descriptor.
-                    std::int64_t index = -1;
-                    if (turn.knob) {
-                        const auto [it, added] = indices.try_emplace(
-                            *turn.knob, static_cast<std::int64_t>(indices.size()));
-                        if (added) knobs.push_back(toJson(*turn.knob));
-                        index = it->second;
-                    }
-                    auto entry = json::Value::array();
-                    entry.push_back(index);
-                    entry.push_back(turn.amount);
-                    cell.push_back(std::move(entry));
-                }
-                row.push_back(std::move(cell));
-            }
-            notes.push_back(std::move(row));
-        }
-        v["notes"] = std::move(notes);
-        if (knobs.size()) v["knobs"] = std::move(knobs);
-        if (!s.controls.empty()) {
-            json::Value controls = json::Value::array();
-            for (const auto& c : s.controls) {
-                json::Value row = json::Value::array();
-                row.push_back(c.tick);
-                const char* name = "cc";
-                for (auto [k, nm] : kKinds)
-                    if (k == c.kind) name = nm;
-                row.push_back(name);
-                row.push_back(c.channel + 1);
-                row.push_back(c.number);
-                row.push_back(c.value);
-                controls.push_back(std::move(row));
-            }
-            v["controls"] = std::move(controls);
-        }
-        if (!s.sysex.empty()) {
-            json::Value sysex = json::Value::array();
-            for (const auto& x : s.sysex) {
-                std::string hex;
-                for (std::uint8_t b : x.bytes) hex += (hex.empty() ? "" : " ") + hex2(b);
-                json::Value row = json::Value::array();
-                row.push_back(x.tick);
-                row.push_back(hex);
-                sysex.push_back(std::move(row));
-            }
-            v["sysex"] = std::move(sysex);
-        }
-        return v;
-    };
-    json::Value ex = json::Value::object();
-    ex["type"] = "object";
-    ex["description"] =
-        "MIDI item: ppq, length (ticks), notes [[start, length, channel, pitch, "
-        "velocity, off_velocity, turns?]], optional turns [[knob index, amount]] referring to "
-        "knobs [{key, name, min, max}], controls [[tick, kind, channel, number, "
-        "value]], sysex [[tick, \"F0 .. F7\"]]";
-    return Schema<midi::Sequence>("midi sequence", decode, encode, ex);
 }
 
 // CLAP id -> value, as a JSON object keyed by the decimal id.
@@ -1007,138 +700,10 @@ const Schema<Item>& schemaOf<Item>() {
     return s;
 }
 
-template <>
-const Schema<ContextPoint>& schemaOf<ContextPoint>();
-
 namespace {
 // A `follow` member (a clip's, schema 2.20, or a take's, 2.21).
 Schema<ClipFollow> followSchema(const char* resetCode, const char* what);
 }  // namespace
-
-template <>
-const Schema<MusicRecipe>& schemaOf<MusicRecipe>() {
-    static const Schema<MusicRecipe> s = [] {
-        const MusicControl c;
-        const MusicRecipe d;
-        ObjectBuilder<MusicControl> control = schema::object<MusicControl>("music_control");
-        control.field("name", &MusicControl::name,
-                      str().minLength(1).maxLength(detail::kMaxMusicControlName));
-        control.field("initial", &MusicControl::initial, num()).defaultValue(c.initial);
-        control.field("minimum", &MusicControl::minimum, num()).defaultValue(c.minimum);
-        control.field("maximum", &MusicControl::maximum, num()).defaultValue(c.maximum);
-        control.field("value", &MusicControl::value, num()).defaultValue(c.value);
-        control.field("signal", &MusicControl::signal, boolean());
-        dflt(control, c.signal);
-        control.field("retained", &MusicControl::retained, boolean());
-        dflt(control, c.retained);
-        // A record of what was rendered: its values are written even at their defaults, so
-        // it reads the same should a default change.
-        ObjectBuilder<MusicRecipe> b = schema::object<MusicRecipe>("music_recipe");
-        b.field("language", &MusicRecipe::language,
-                str().minLength(1).maxLength(detail::kMaxMusicLanguage))
-            .defaultValue(d.language);
-        b.field("source", &MusicRecipe::source,
-                str().minLength(1).maxLength(detail::kMaxMusicSource));
-        b.field("seed", &MusicRecipe::seed, intS().range(0, 2147483647)).defaultValue(d.seed);
-        b.field("length", &MusicRecipe::length, num().exclusiveMin(0).max(detail::kMaxMusicLength))
-            .defaultValue(d.length);
-        b.field("controls", &MusicRecipe::controls,
-                schema::arrayOf(control.build()).maxItems(detail::kMaxMusicControls));
-        dflt(b, d.controls);
-        b.field("origin", &MusicRecipe::origin, num().range(0, 1e9));
-        dflt(b, d.origin);
-        b.field("tempo", &MusicRecipe::tempo,
-                schema::arrayOf(schemaOf<TempoPointObj>()).maxItems(detail::kMaxMusicTempoPoints));
-        dflt(b, d.tempo);
-        b.field(
-            "input", &MusicRecipe::input,
-            schema::object<MusicInput>("music_input")
-                .field("hash", &MusicInput::hash,
-                       str().pattern("^sha256:[0-9a-f]{64}$", "sha256:<64 lower-case hex digits>"))
-                .field("first_frame", &MusicInput::firstFrame,
-                       schema::integer().range(0, detail::kMaxMusicFirstFrame))
-                .field("frames", &MusicInput::frames, intS().range(1, detail::kMaxMusicInputFrames))
-                .field("item", &MusicInput::item, idSchema())
-                .build());
-        // `item` has the ID schema so that a branch replay remaps it, but nothing resolves it.
-        ObjectBuilder<MusicPart> part = schema::object<MusicPart>("music_part");
-        part.field("item", &MusicPart::item, idSchema());
-        part.field("sequence", &MusicPart::sequence, sequenceSchema());
-        part.field("ignored_sysex", &MusicPart::ignoredSysex, intS().min(0));
-        dflt(part, 0);
-        part.field("ignored_turns", &MusicPart::ignoredTurns, intS().min(0));
-        dflt(part, 0);
-        b.field("part", &MusicRecipe::part, part.build());
-        b.retired("profile");  // 2.28: the limits that accepted the score
-        b.field("output_hash", &MusicRecipe::outputHash,
-                str().pattern("^sha256:[0-9a-f]{64}$", "sha256:<64 lower-case hex digits>"));
-        // The rest: lengths in bytes, NUL, unique names, each control's range and a part's
-        // events.
-        b.check([](const MusicRecipe& recipe, schema::CheckCtx& ctx) {
-            detail::checkMusicRecipe(
-                recipe, [&](std::string path, std::string message, std::string hint) {
-                    schema::CheckCtx at{ctx.errors, ctx.path + path, ctx.maxErrors};
-                    at.error("take.music", std::move(message), std::move(hint));
-                });
-        });
-        return b.build();
-    }();
-    return s;
-}
-
-// A take's rack capture link (2.29, ADR-0156). Written in full, like a music recipe: it records
-// what was rendered, so it reads the same should a default change.
-template <>
-const Schema<RackCapture>& schemaOf<RackCapture>() {
-    static const Schema<RackCapture> s = [] {
-        const auto hash = [] {
-            return str().pattern("^sha256:[0-9a-f]{64}$", "sha256:<64 lower-case hex digits>");
-        };
-        auto print = schema::object<RackCaptureFingerprint>("rack_capture_fingerprint")
-                         .field("rack", &RackCaptureFingerprint::rack, hash())
-                         .field("automation", &RackCaptureFingerprint::automation, hash())
-                         .field("timing", &RackCaptureFingerprint::timing, hash())
-                         .field("inputs", &RackCaptureFingerprint::inputs, hash())
-                         .build();
-        ObjectBuilder<RackCapture> b = schema::object<RackCapture>("rack_capture");
-        b.field("kind", &RackCapture::kind,
-                str().pattern("^[a-z][a-z0-9_]{0,31}$", "a capture kind such as midi"));
-        b.field("rack", &RackCapture::rack, idSchema());
-        b.field("ports", &RackCapture::ports,
-                schema::mapOf(str().pattern("^mo_[0-9]+\\.[a-z][a-z0-9_]*$", "an output port")));
-        b.field("from_beat", &RackCapture::fromBeat, num().min(0));
-        b.field("beats", &RackCapture::beats, num().range(0.25, 1024));
-        b.field("quantize", &RackCapture::quantize, num().range(1.0 / 64, 4));
-        b.field("notes", &RackCapture::notes, str().minLength(1).maxLength(1 << 20));
-        b.field("output_hash", &RackCapture::outputHash, hash());
-        b.field("fingerprint", &RackCapture::fingerprint, print);
-        b.check([](const RackCapture& link, schema::CheckCtx& ctx) {
-            if (link.rack.kind != Kind::Rack)
-                ctx.error("take.rack_capture", "rack is not a rk_ id", "use the rack's id");
-            if (link.ports.size() > 8)
-                ctx.error("take.rack_capture", "more than 8 ports",
-                          "keep the ports the capture reads");
-            for (const auto& [role, port] : link.ports)
-                if (role.empty() || role.size() > 32 ||
-                    role.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") != std::string::npos)
-                    ctx.error("take.rack_capture", "port role \"" + role + "\" is not a name",
-                              "use lower-case roles such as pitch and gate");
-            if (link.kind == "midi" &&
-                (!link.ports.contains("pitch") || !link.ports.contains("gate")))
-                ctx.error("take.rack_capture", "a midi capture reads a pitch and a gate port",
-                          "set ports.pitch and ports.gate");
-            // An audio capture (rack-capture.md) records one port's samples, of any signal kind.
-            if (link.kind == "audio" && (link.ports.size() != 1 || !link.ports.contains("audio")))
-                ctx.error("take.rack_capture", "an audio capture reads one port, ports.audio",
-                          "set ports.audio alone");
-            if (link.kind == "audio" && link.quantize)
-                ctx.error("take.rack_capture", "an audio capture is not quantized",
-                          "leave quantize out");
-        });
-        return b.build();
-    }();
-    return s;
-}
 
 template <>
 const Schema<Take>& schemaOf<Take>() {
@@ -1228,19 +793,6 @@ const Schema<MediaSource>& schemaOf<MediaSource>() {
         b.field("sample_rate", &MediaSource::sampleRate, num().min(0));
         b.field("channels", &MediaSource::channels, intS().min(0));
         b.field("frames", &MediaSource::frames, schema::integer().min(0));
-        return b.build();
-    }();
-    return s;
-}
-
-template <>
-const Schema<MidiSource>& schemaOf<MidiSource>() {
-    static const Schema<MidiSource> s = [] {
-        ObjectBuilder<MidiSource> b = schema::object<MidiSource>("midi");
-        b.field("sequence", &MidiSource::sequence, sequenceSchema());
-        b.field("pooled", &MidiSource::pooled, boolean());
-        dflt(b, false);
-        b.field("music_base", &MidiSource::musicBase, sequenceSchema());  // 2.25
         return b.build();
     }();
     return s;
@@ -1486,112 +1038,6 @@ const Schema<AutomationItem>& schemaOf<AutomationItem>() {
     return s;
 }
 
-Schema<CableEnd> cableEndSchema() {
-    auto ex = json::Value::object({{"type", "string"}, {"pattern", std::string(kCableEndPattern)}});
-    return Schema<CableEnd>(
-        "cable end",
-        [](const json::Value& v, CableEnd& out, schema::DecodeCtx& c, const std::string& p) {
-            auto end = v.isString() ? CableEnd::parse(v.asString()) : std::nullopt;
-            if (!end) {
-                c.error("schema.cable_end", "expected \"<module>.<key>\"", p,
-                        "e.g. \"mo_3.out\", \"mo_4.cutoff\" or \"fx_9.12\"");
-                return false;
-            }
-            out = std::move(*end);
-            return true;
-        },
-        [](const CableEnd& end) { return json::Value(end.str()); }, ex);
-}
-
-namespace {
-// A module's knobs by key: numbers, choices' keys and toggles' bools.
-Schema<json::Value> moduleParamsSchema() {
-    auto spec = json::Value::object({{"type", "object"}});
-    json::Value values = json::Value::object();
-    values["type"] =
-        json::Array{json::Value("number"), json::Value("string"), json::Value("boolean")};
-    spec["additionalProperties"] = std::move(values);
-    return {"module params",
-            [](const json::Value& v, json::Value& out, schema::DecodeCtx& c, const std::string& p) {
-                if (!v.isObject()) {
-                    c.error("schema.type", "expected an object of parameter values", p);
-                    return false;
-                }
-                for (const auto& m : v.asObject())
-                    if (!(m.value.isNumber() && std::isfinite(m.value.asDouble())) &&
-                        !m.value.isString() && !m.value.isBool()) {
-                        c.error("schema.type", "a parameter is a number, a choice's key or a bool",
-                                json::pointerJoin(p, m.key), "e.g. {\"cutoff\": 800}");
-                        return false;
-                    }
-                out = v;
-                return true;
-            },
-            [](const json::Value& v) { return v; }, spec};
-}
-}  // namespace
-
-template <>
-const Schema<Rack>& schemaOf<Rack>() {
-    static const Schema<Rack> s = [] {
-        const Rack d;
-        ObjectBuilder<Rack> b = schema::object<Rack>("rack");
-        b.field("track", &Rack::track, idSchema());
-        b.field("name", &Rack::name, str());
-        dflt(b, d.name);
-        return b.build();
-    }();
-    return s;
-}
-
-template <>
-const Schema<RackModule>& schemaOf<RackModule>() {
-    static const Schema<RackModule> s = [] {
-        const RackModule d;
-        ObjectBuilder<RackModule> b = schema::object<RackModule>("module");
-        b.field("rack", &RackModule::rack, idSchema());
-        b.field("type", &RackModule::type, str());
-        b.field("version", &RackModule::version, str());
-        dflt(b, d.version);
-        b.field("label", &RackModule::label, str());
-        dflt(b, d.label);
-        b.field("x", &RackModule::x, num().range(-kMaxRackCoordinate, kMaxRackCoordinate));
-        dflt(b, d.x);
-        b.field("y", &RackModule::y, num().range(-kMaxRackCoordinate, kMaxRackCoordinate));
-        dflt(b, d.y);
-        b.field("params", &RackModule::params, moduleParamsSchema());
-        dflt(b, d.params);
-        b.field("bypass", &RackModule::bypass, boolean());
-        dflt(b, d.bypass);
-        b.field("source", &RackModule::source, idSchema());
-        b.field("source_off", &RackModule::sourceOff, boolean());
-        dflt(b, d.sourceOff);
-        b.field("source_sends", &RackModule::sourceSends, boolean());
-        dflt(b, d.sourceSends);
-        b.field("device", &RackModule::device, str());
-        b.field("fx", &RackModule::fx, idSchema());
-        b.field("learn", &RackModule::learn, schema::arrayOf(paramLearnSchema()));
-        dflt(b, d.learn);
-        return b.build();
-    }();
-    return s;
-}
-
-template <>
-const Schema<Cable>& schemaOf<Cable>() {
-    static const Schema<Cable> s = [] {
-        const Cable d;
-        ObjectBuilder<Cable> b = schema::object<Cable>("cable");
-        b.field("from", &Cable::from, cableEndSchema());
-        b.field("to", &Cable::to, cableEndSchema());
-        b.field("amount", &Cable::amount, num());
-        b.field("color", &Cable::color, str());
-        dflt(b, d.color);
-        return b.build();
-    }();
-    return s;
-}
-
 template <>
 const Schema<Scene>& schemaOf<Scene>() {
     static const Schema<Scene> s = [] {
@@ -1606,9 +1052,6 @@ const Schema<Scene>& schemaOf<Scene>() {
     }();
     return s;
 }
-
-template <>
-const Schema<ContextPoint>& schemaOf<ContextPoint>();
 
 namespace {
 
@@ -1696,31 +1139,6 @@ const Schema<Clip>& schemaOf<Clip>() {
 }
 
 template <>
-const Schema<Modulation>& schemaOf<Modulation>() {
-    static const Schema<Modulation> s = [] {
-        const Modulation d;
-        auto source = schema::object<ModSource>("mod_source")
-                          .field("module", &ModSource::module, idSchema())
-                          .field("input", &ModSource::input, str().minLength(1))
-                          .build();
-        auto target = schema::object<EnvTarget>("env_target")
-                          .field("object", &EnvTarget::object, idSchema())
-                          .field("param", &EnvTarget::param, str().minLength(1))
-                          .build();
-        ObjectBuilder<Modulation> b = schema::object<Modulation>("modulation");
-        b.field("source", &Modulation::source, source);
-        b.field("target", &Modulation::target, target);
-        b.field("depth", &Modulation::depth, num());
-        b.field("enabled", &Modulation::enabled, boolean());
-        dflt(b, d.enabled);
-        b.field("lane", &Modulation::lane, boolean());
-        dflt(b, d.lane);
-        return b.build();
-    }();
-    return s;
-}
-
-template <>
 const Schema<Marker>& schemaOf<Marker>() {
     static const Schema<Marker> s = [] {
         const Marker d;
@@ -1752,26 +1170,6 @@ const Schema<Region>& schemaOf<Region>() {
         dflt(b, d.color);
         b.field("section", &Region::section, boolean());
         dflt(b, d.section);
-        return b.build();
-    }();
-    return s;
-}
-
-template <>
-const Schema<ContextPoint>& schemaOf<ContextPoint>() {
-    static const Schema<ContextPoint> s = [] {
-        const ContextPoint d;
-        ObjectBuilder<ContextPoint> b = schema::object<ContextPoint>("context_point");
-        b.field("beat", &ContextPoint::beat, num());
-        b.field("type", &ContextPoint::type,
-                schema::enumeration<ContextType>(
-                    {{ContextType::Key, "key"}, {ContextType::Chord, "chord"}}));
-        b.field("tonic", &ContextPoint::tonic, str());
-        dflt(b, d.tonic);
-        b.field("scale", &ContextPoint::scale, str());
-        dflt(b, d.scale);
-        b.field("symbol", &ContextPoint::symbol, str());
-        dflt(b, d.symbol);
         return b.build();
     }();
     return s;

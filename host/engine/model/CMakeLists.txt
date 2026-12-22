@@ -14,12 +14,15 @@ supple_add_library(model
     src/item_edits.cpp
     src/item_time.cpp
     src/launcher.cpp
+    src/midi_schemas.cpp
     src/migration.cpp
     src/music_recipe.cpp
+    src/music_schemas.cpp
     src/note_turns.cpp
     src/project_file.cpp
     src/project_json.cpp
     src/project_repair.cpp
+    src/rack_schemas.cpp
     src/render_settings.cpp
     src/schemas.cpp
     src/session.cpp
