@@ -35,188 +35,31 @@ std::vector<Change> coalesce(const std::vector<Change>& a, const std::vector<Cha
     return out;
 }
 
-namespace {
-
-template <class T>
-EntryInfo info(const IdMap<T>& m, Id id) {
-    const auto* e = m.entry(id);
-    return e ? EntryInfo{true, e->rev} : EntryInfo{};
-}
-}  // namespace
-
 EntryInfo entryInfo(const Session& s, Id id) {
-    switch (id.kind) {
-        case Kind::Project:
-            return {true, s.version};
-        case Kind::Track:
-            return info(s.tracks, id);
-        case Kind::Item:
-            return info(s.items, id);
-        case Kind::Take:
-            return info(s.takes, id);
-        case Kind::Media:
-            return info(s.media, id);
-        case Kind::Midi:
-            return info(s.midi, id);
-        case Kind::Fx:
-            return info(s.fx, id);
-        case Kind::Route:
-            return info(s.routes, id);
-        case Kind::Envelope:
-            return info(s.envelopes, id);
-        case Kind::AutoItem:
-            return info(s.autoItems, id);
-        case Kind::Marker:
-            return info(s.markers, id);
-        case Kind::Region:
-            return info(s.regions, id);
-        case Kind::Group:
-            return info(s.groups, id);
-        case Kind::TempoPoint:
-            return info(s.tempo, id);
-        case Kind::Meter:
-            return info(s.meters, id);
-        case Kind::Rack:
-            return info(s.racks, id);
-        case Kind::Module:
-            return info(s.modules, id);
-        case Kind::Cable:
-            return info(s.cables, id);
-        case Kind::Modulation:
-            return info(s.modulations, id);
-        case Kind::Context:
-            return info(s.context, id);
-        case Kind::Scene:
-            return info(s.scenes, id);
-        case Kind::Clip:
-            return info(s.clips, id);
-        // Kinds with no Session collection. No `default`: a new kind must be
-        // placed here or above, or the build fails (-Wswitch).
-        case Kind::Lane:
-        case Kind::RenderJob:
-            return {};
-    }
-    return {};
+    if (id.kind == Kind::Project) return {true, s.version};
+    EntryInfo out;
+    withCollection(s, id.kind, [&](const auto& map) {
+        if (const auto* e = map.entry(id)) out = {true, e->rev};
+    });
+    return out;
 }
 
 json::Value objectJson(const Session& s, Id id) {
-    auto enc = [&](const auto& map) -> json::Value {
-        const auto* v = map.find(id);
-        return v ? toJson(*v) : json::Value();
-    };
-    switch (id.kind) {
-        case Kind::Project:
-            return toJson(*s.project);
-        case Kind::Track:
-            return enc(s.tracks);
-        case Kind::Item:
-            return enc(s.items);
-        case Kind::Take:
-            return enc(s.takes);
-        case Kind::Media:
-            return enc(s.media);
-        case Kind::Midi:
-            return enc(s.midi);
-        case Kind::Fx:
-            return enc(s.fx);
-        case Kind::Route:
-            return enc(s.routes);
-        case Kind::Envelope:
-            return enc(s.envelopes);
-        case Kind::AutoItem:
-            return enc(s.autoItems);
-        case Kind::Marker:
-            return enc(s.markers);
-        case Kind::Region:
-            return enc(s.regions);
-        case Kind::Group:
-            return enc(s.groups);
-        case Kind::TempoPoint:
-            return enc(s.tempo);
-        case Kind::Meter:
-            return enc(s.meters);
-        case Kind::Rack:
-            return enc(s.racks);
-        case Kind::Module:
-            return enc(s.modules);
-        case Kind::Cable:
-            return enc(s.cables);
-        case Kind::Modulation:
-            return enc(s.modulations);
-        case Kind::Context:
-            return enc(s.context);
-        case Kind::Scene:
-            return enc(s.scenes);
-        case Kind::Clip:
-            return enc(s.clips);
-        case Kind::Lane:
-        case Kind::RenderJob:
-            return {};
-    }
-    return {};
+    if (id.kind == Kind::Project) return toJson(*s.project);
+    json::Value out;
+    withCollection(s, id.kind, [&](const auto& map) {
+        if (const auto* object = map.find(id)) out = toJson(*object);
+    });
+    return out;
 }
 
 namespace {
 
 // The JSON Schema of an object's encoding: it marks the ID fields.
 template <class T>
-const json::Value& schemaFor(const IdMap<T>&) {
+const json::Value& schemaFor() {
     static const json::Value schema = schemaOf<T>().jsonSchema();
     return schema;
-}
-const json::Value* objectSchema(const Session& s, Id id) {
-    switch (id.kind) {
-        case Kind::Project: {
-            static const json::Value schema = schemaOf<Project>().jsonSchema();
-            return &schema;
-        }
-        case Kind::Track:
-            return &schemaFor(s.tracks);
-        case Kind::Item:
-            return &schemaFor(s.items);
-        case Kind::Take:
-            return &schemaFor(s.takes);
-        case Kind::Media:
-            return &schemaFor(s.media);
-        case Kind::Midi:
-            return &schemaFor(s.midi);
-        case Kind::Fx:
-            return &schemaFor(s.fx);
-        case Kind::Route:
-            return &schemaFor(s.routes);
-        case Kind::Envelope:
-            return &schemaFor(s.envelopes);
-        case Kind::AutoItem:
-            return &schemaFor(s.autoItems);
-        case Kind::Marker:
-            return &schemaFor(s.markers);
-        case Kind::Region:
-            return &schemaFor(s.regions);
-        case Kind::Group:
-            return &schemaFor(s.groups);
-        case Kind::TempoPoint:
-            return &schemaFor(s.tempo);
-        case Kind::Meter:
-            return &schemaFor(s.meters);
-        case Kind::Rack:
-            return &schemaFor(s.racks);
-        case Kind::Module:
-            return &schemaFor(s.modules);
-        case Kind::Cable:
-            return &schemaFor(s.cables);
-        case Kind::Modulation:
-            return &schemaFor(s.modulations);
-        case Kind::Context:
-            return &schemaFor(s.context);
-        case Kind::Scene:
-            return &schemaFor(s.scenes);
-        case Kind::Clip:
-            return &schemaFor(s.clips);
-        case Kind::Lane:
-        case Kind::RenderJob:
-            return nullptr;
-    }
-    return nullptr;
 }
 
 }  // namespace
@@ -370,9 +213,12 @@ json::Value remapIds(const json::Value& args, const json::Value& schema,
 }
 
 json::Value withTargetIds(const Session& s, Id id, const std::map<Id, Id>& remap) {
-    const json::Value* schema = objectSchema(s, id);
-    json::Value object = objectJson(s, id);
-    return schema ? remapIds(object, *schema, remap) : object;
+    if (id.kind == Kind::Project) return remapIds(toJson(*s.project), schemaFor<Project>(), remap);
+    json::Value out;
+    withCollection(s, id.kind, [&]<class T>(const IdMap<T>& map) {
+        if (const T* object = map.find(id)) out = remapIds(toJson(*object), schemaFor<T>(), remap);
+    });
+    return out;
 }
 
 std::set<std::uint64_t> reachableFrom(const std::map<std::uint64_t, Version>& versions,

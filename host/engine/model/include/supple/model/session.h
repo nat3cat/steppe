@@ -159,6 +159,15 @@ SUPPLE_MODEL_TRAITS(Scene, Scene, scenes)
 SUPPLE_MODEL_TRAITS(Clip, Clip, clips)
 #undef SUPPLE_MODEL_TRAITS
 
+// Calls f(map) with the collection that holds the objects of `kind`; not at all for the project
+// and for kinds without one.
+template <class F>
+void withCollection(const Session& s, Kind kind, F&& f) {
+    forEachCollection(s, [&]<class T>(const IdMap<T>& map) {
+        if (Traits<T>::kind == kind) f(map);
+    });
+}
+
 // One object-level change made by a transaction.
 struct Change {
     enum class Op : std::uint8_t { Add, Remove, Update };

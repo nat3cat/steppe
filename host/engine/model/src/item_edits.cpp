@@ -3,6 +3,7 @@
 #include "supple/model/item_edits.h"
 #include <algorithm>
 #include <set>
+#include "sound_json.h"
 #include "supple/base/sha256.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/freeze.h"
@@ -115,9 +116,7 @@ std::string itemEditFingerprint(const Session& s, std::span<const Id> selected) 
     for (const auto& entry : s.modulations)
         if (entry.value->target.object.kind == Kind::Fx && ids.contains(entry.value->target.object))
             ids.insert(entry.id);
-    std::map<Id, Id> remap;
-    Counters counters;
-    for (Id id : ids) remap[id] = Id{id.kind, ++counters[id.kind]};
+    const auto numbers = renumbered(ids);
     auto value = json::Value::array();
     auto project = toJson(*s.project);
     for (const char* key : {"sample_rate", "timebase", "seed", "media_dir"})
@@ -126,18 +125,14 @@ std::string itemEditFingerprint(const Session& s, std::span<const Id> selected) 
     for (const auto& entry : s.meters) value.push_back(toJson(*entry.value));
     for (const auto& entry : s.tracks)
         if (ids.contains(entry.id)) {
-            value.push_back(remap.at(entry.id).str());
+            value.push_back(numbers.at(entry.id).str());
             value.push_back(trackTimebaseSchema().encode(entry.value->timebase));
         }
-    auto append = [&](const auto& map) {
+    const auto append = [&](const auto& map) {
         for (const auto& entry : map)
             if (ids.contains(entry.id)) {
-                using T = std::remove_cvref_t<decltype(*entry.value)>;
-                auto object = toJson(*entry.value);
-                if constexpr (std::is_same_v<T, MediaSource>)
-                    if (!entry.value->hash.empty()) object.asObject().erase("path");
-                value.push_back(remap.at(entry.id).str());
-                value.push_back(remapIds(object, schemaOf<T>().jsonSchema(), remap));
+                value.push_back(numbers.at(entry.id).str());
+                value.push_back(soundJson(*entry.value, numbers));
             }
     };
     append(s.items);
@@ -147,15 +142,7 @@ std::string itemEditFingerprint(const Session& s, std::span<const Id> selected) 
     append(s.midi);
     append(s.envelopes);
     append(s.autoItems);
-    // A route's lane is the GUI's, not its sound; its source module is not
-    // remapped: it lies outside the print, like a sidechain's source.
-    for (const auto& entry : s.modulations)
-        if (ids.contains(entry.id)) {
-            auto modulation = toJson(*entry.value);
-            modulation.asObject().erase("lane");
-            value.push_back(remap.at(entry.id).str());
-            value.push_back(remapIds(modulation, schemaOf<Modulation>().jsonSchema(), remap));
-        }
+    append(s.modulations);
     return "sha256:" + sha256Hex(json::writeCompact(value));
 }
 }  // namespace supple::model

@@ -5,6 +5,7 @@
 #include <set>
 #include <span>
 #include <vector>
+#include "sound_json.h"
 #include "supple/base/sha256.h"
 #include "supple/model/schemas.h"
 #include "supple/model/versions.h"
@@ -122,18 +123,6 @@ std::set<Id> objectsOf(const std::vector<Holding>& holdings) {
     for (const auto& [object, track] : holdings) ids.insert(object);
     return ids;
 }
-template <class T>
-void append(json::Value& values, const IdMap<T>& objects, const std::set<Id>& ids,
-            const std::map<Id, Id>& remap) {
-    for (const auto& e : objects)
-        if (ids.count(e.id)) {
-            auto value = toJson(*e.value);
-            if constexpr (std::is_same_v<T, MediaSource>) {
-                if (!e.value->hash.empty()) value.asObject().erase("path");
-            }
-            values.push_back(remapIds(value, schemaOf<T>().jsonSchema(), remap));
-        }
-}
 json::Value timing(const Session& s) {
     auto value = json::Value::object({{"sample_rate", s.project->sampleRate},
                                       {"timebase", timebaseSchema().encode(s.project->timebase)},
@@ -144,18 +133,13 @@ json::Value timing(const Session& s) {
     for (const auto& e : s.meters) value["meters"].push_back(toJson(*e.value));
     return value;
 }
-}  // namespace
-
-namespace {
 std::string dependencyHash(const Session& s, Id track, const std::set<Id>& leaveOut) {
     auto ids = objectsOf(printObjects(s, {&track, 1}));
     for (Id id : leaveOut) ids.erase(id);
     // The racks homed here are locked too, though not owned (ADR-0075).
     const auto rack = objectsOf(rackObjects(s, {&track, 1}));
     ids.insert(rack.begin(), rack.end());
-    std::map<Id, Id> remap;
-    Counters counters;
-    for (Id id : ids) remap[id] = Id{id.kind, ++counters[id.kind]};
+    const auto numbers = renumbered(ids);
     json::Value value = timing(s);
     value["seed"] = toJson(*s.project)["seed"];
     const auto* t = s.tracks.find(track);
@@ -183,38 +167,24 @@ std::string dependencyHash(const Session& s, Id track, const std::set<Id>& leave
         sound.freeze.reset();
         // Inactive record configuration never reaches the offline signal.
         sound.record = {};
-        value["track"] = remapIds(toJson(sound), schemaOf<Track>().jsonSchema(), remap);
+        value["track"] = soundJson(sound, numbers);
     }
     auto objects = json::Value::array();
-    append(objects, s.items, ids, remap);
-    append(objects, s.takes, ids, remap);
-    append(objects, s.fx, ids, remap);
-    append(objects, s.media, ids, remap);
-    append(objects, s.midi, ids, remap);
-    append(objects, s.envelopes, ids, remap);
-    append(objects, s.autoItems, ids, remap);
-    // A rack's layout and labels are not its sound. Its learn bindings are:
-    // a controller turns its knobs, which play through its sends.
-    for (const auto& e : s.modules)
-        if (ids.count(e.id)) {
-            auto module = toJson(*e.value);
-            for (const char* key : {"x", "y", "label"}) module.asObject().erase(key);
-            objects.push_back(remapIds(module, schemaOf<RackModule>().jsonSchema(), remap));
-        }
-    for (const auto& e : s.cables)
-        if (ids.count(e.id)) {
-            auto cable = toJson(*e.value);
-            cable.asObject().erase("color");
-            objects.push_back(remapIds(cable, schemaOf<Cable>().jsonSchema(), remap));
-        }
-    // A route's lane is the GUI's, not its sound. Its source is not remapped:
-    // like a sidechain's source, it lies outside the print.
-    for (const auto& e : s.modulations)
-        if (ids.count(e.id)) {
-            auto modulation = toJson(*e.value);
-            modulation.asObject().erase("lane");
-            objects.push_back(remapIds(modulation, schemaOf<Modulation>().jsonSchema(), remap));
-        }
+    const auto append = [&](const auto& map) {
+        for (const auto& e : map)
+            if (ids.count(e.id)) objects.push_back(soundJson(*e.value, numbers));
+    };
+    append(s.items);
+    append(s.takes);
+    append(s.fx);
+    append(s.media);
+    append(s.midi);
+    append(s.envelopes);
+    append(s.autoItems);
+    // With its learn bindings: a controller turns a module's knobs, which play through its sends.
+    append(s.modules);
+    append(s.cables);
+    append(s.modulations);
     value["objects"] = std::move(objects);
     return "sha256:" + sha256Hex(json::writeCompact(value));
 }

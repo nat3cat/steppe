@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include "supple/model/freeze.h"
+#include "supple/model/item_edits.h"
 #include "supple/model/schemas.h"
 using namespace supple;
 using namespace supple::model;
@@ -207,4 +208,72 @@ TEST_CASE("freeze model: moving a rack to or from a frozen channel is locked") {
     EditTxn rename(s, 4);
     rename.modify<Rack>(rack, [&](auto& r) { r.name = "Free"; });
     CHECK(rename.commit());
+}
+
+// Saved projects hold a freeze's hash, and a saved consolidation the fingerprint of its items: the
+// same content gives the same text in every version.
+TEST_CASE("freeze model: the hashes projects hold do not change") {
+    EditTxn edit(Session::create(), 1);
+    const auto channel = [&] {
+        Track track;
+        track.parent = kMaster;
+        const Id id = edit.create(track);
+        edit.modify<Track>(kMaster, [&](Track& master) { master.children.push_back(id); });
+        return id;
+    };
+    const auto plugin = [&](const char* name) {
+        FxInstance fx;
+        fx.plugin = {"clap", name, "", "", ""};
+        return edit.create(fx);
+    };
+    // Another track's objects come first, so the numbers of this one's are not from 1.
+    const Id other = channel(), unrelated = plugin("test.other");
+    edit.modify<Track>(other, [&](Track& t) { t.chain = {unrelated}; });
+    const Id track = channel(), fx = plugin("test.filter"), takeFx = plugin("test.gain");
+    edit.modify<Track>(track, [&](Track& t) { t.chain = {fx}; });
+
+    Take hashed, unhashed, notes;
+    hashed.source = edit.create(
+        MediaSource{"rec/a.wav", "sha256:" + std::string(64, 'a'), "wav", 48000, 2, 96000});
+    hashed.chain = {takeFx};
+    unhashed.source = edit.create(MediaSource{"rec/b.wav", "", "wav", 48000, 1, 48000});
+    notes.source = edit.create(MidiSource{});
+    std::vector<Id> items;
+    double at = 0;
+    for (const Take& take : {hashed, unhashed, notes}) {
+        Item item;
+        item.track = track;
+        item.position = at++;
+        item.length = 1;
+        item.takes = {edit.create(take)};
+        item.activeTake = item.takes.front();
+        items.push_back(edit.create(item));
+    }
+    Envelope lane;
+    lane.target = {takeFx, "gain"};
+    lane.points = {{0, 0.5}, {1, 0.75}};
+    AutomationItem block;
+    block.envelope = edit.create(lane);
+    block.length = 1;
+    block.sourceLength = 1;
+    edit.create(block);
+
+    const Id rack = edit.create(Rack{track, "Movement"});
+    const auto module = [&](const char* type) {
+        RackModule m;
+        m.rack = rack;
+        m.type = type;
+        m.label = "named";
+        m.x = 40;
+        return edit.create(m);
+    };
+    const Id lfo = module("com.suppleaudio.rack.lfo"), out = module(kModOutModule.data());
+    edit.create(Cable{{lfo, "out"}, {out, "in_1"}, std::nullopt, "red"});
+    edit.create(Modulation{{out, "in_1"}, {takeFx, "gain"}, 0.25, true, false});
+    const Session s = requireValue(edit.commit());
+
+    CHECK(freezeDependencyHash(s, track) ==
+          "sha256:9dd163294d0fd9334f233ee09acef8e4a4ad42f3e5bbe6ae1cd98297f350f618");
+    CHECK(itemEditFingerprint(s, items) ==
+          "sha256:1e7fff049880fd84fe34b3fb887b3281709f306b52c16a962fe9b7334132105f");
 }
