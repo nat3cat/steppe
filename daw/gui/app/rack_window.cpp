@@ -6,18 +6,19 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <map>
 #include <set>
 
 #include "learn_dialog.h"
 #include "mod_source.h"
 #include "plugin_browser.h"
+#include "supple/base/ascii.h"
+#include "supple/base/chars.h"
 #include "supple/engine/midi_control.h"
 #include "supple/engine/music.h"
+#include "supple/json/get.h"
 #include "supple/rack/host_modules.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/list.h"
@@ -49,14 +50,18 @@ constexpr std::string_view kPresetPrefix = "preset:";
 constexpr float kBrowserW = 272, kHeaderH = 46, kStatusH = 28;
 constexpr auto kTelemetryInterval = std::chrono::milliseconds(33);
 
-std::string lower(std::string s) {
-    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
+// The ids a command's result lists under `key`.
+std::set<model::Id> idsIn(const json::Value& result, const char* key) {
+    std::set<model::Id> out;
+    for (const auto& x : json::items(result, key))
+        if (auto id = x.isString() ? model::Id::parse(x.asString()) : std::nullopt) out.insert(*id);
+    return out;
 }
 
-std::string str(const json::Value& v, const char* key) {
-    const json::Value* x = v.find(key);
-    return x && x->isString() ? x->asString() : std::string();
+json::Value listOf(const auto& ids) {
+    json::Value out = json::Value::array();
+    for (model::Id id : ids) out.push_back(id.str());
+    return out;
 }
 
 }  // namespace
@@ -255,7 +260,7 @@ struct RackSearch {
     std::vector<std::string> words;
 
     explicit RackSearch(const std::string& text) {
-        for (char ch : lower(text)) {
+        for (char ch : ascii::lower(text)) {
             if (ch != ' ' && ch != '\t')
                 query += ch;
             else if (!query.empty() && query.back() != ' ')
@@ -290,15 +295,15 @@ struct RackSearch {
     int rank(const std::string& label, const std::string& id, const std::string& terms,
              const std::vector<std::string>& tags, const std::string& related) const {
         if (words.empty()) return 0;
-        const std::string name = lower(label);
-        const std::string key = lower(id);
+        const std::string name = ascii::lower(label);
+        const std::string key = ascii::lower(id);
         if (name == query || key == query || key.ends_with("." + query)) return 0;
         if (name.starts_with(query)) return 1;
         if (name.find(" " + query) != std::string::npos) return 2;
         // IR is an exact tag on Imprint, but also two letters of FIR Taps.
         if (std::find(tags.begin(), tags.end(), query) != tags.end()) return 3;
         if (name.find(query) != std::string::npos) return 4;
-        std::string hay = name + " " + key + " " + lower(terms);
+        std::string hay = name + " " + key + " " + ascii::lower(terms);
         // Prefer a function named up front to one mentioned in passing.
         // This also lets “bandpass”, “band-pass” and “band pass” agree.
         std::erase(hay, '-');
@@ -803,8 +808,7 @@ class RackBrowser : public ui::Node {
                 if (y + h >= b.y && y <= b.bottom()) {
                     if (!r.entry) {
                         std::string head = r.heading;
-                        for (char& ch : head)
-                            ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+                        for (char& ch : head) ch = ascii::upper(ch);
                         c.text({b.x + 2, y + 6, b.w - 4, h - 6}, head, ui::Font::UiBold, 9.5f,
                                t.color("ink-faint"), ui::kLeft | ui::kMiddle);
                     } else {
@@ -1439,48 +1443,37 @@ std::vector<RackBrowser::Entry> entriesOf(const rack::Catalog& catalog,
     });
     // Rack patches: whole patches, loaded as a module type is added.
     std::vector<RackBrowser::Entry> saved, factory;
-    if (const json::Value* list = presets.find("presets"); list && list->isArray())
-        for (const auto& p : list->asArray()) {
-            RackBrowser::Entry e;
-            e.name = str(p, "name");
-            e.id = std::string(kPresetPrefix) + e.name;
-            e.preset = true;
-            const json::Value* f = p.find("factory");
-            e.factory = f && f->isBool() && f->asBool();
-            e.category = e.factory ? Category{"Generative"} : Category{"Yours"};
-            auto count = [&](const char* key) {
-                const json::Value* n = p.find(key);
-                return n && n->isNumber() ? static_cast<long>(n->asInt()) : 0L;
-            };
-            const long modules = count("modules"), cables = count("cables");
-            std::string contents =
-                std::to_string(modules) + (modules == 1 ? " module" : " modules");
-            if (cables > 0)
-                contents += ", " + std::to_string(cables) + (cables == 1 ? " cable" : " cables");
-            if (const json::Value* types = p.find("types"); types && types->isArray()) {
-                std::string names;
-                for (const auto& t : types->asArray()) {
-                    if (e.factory) {
-                        if (t.asString() == model::kInModule) e.category = {"Effects", 2};
-                        if (t.asString() == model::kNotesModule) e.category = {"Instruments", 1};
-                    }
-                    const rack::Catalog::Entry* ce = catalog.find(t.asString());
-                    if (ce) {
-                        const auto& info = ce->type->info();
-                        e.extra += " " + info.id.substr(info.id.rfind('.') + 1);
-                        e.related += " " + tagsLine(info.tags);
-                    }
-                    names +=
-                        (names.empty() ? ": " : ", ") + (ce ? ce->type->info().name : t.asString());
-                }
-                contents += names;
+    for (const auto& p : json::items(presets, "presets")) {
+        RackBrowser::Entry e;
+        e.name = json::text(p, "name");
+        e.id = std::string(kPresetPrefix) + e.name;
+        e.preset = true;
+        e.factory = json::flag(p, "factory");
+        e.category = e.factory ? Category{"Generative"} : Category{"Yours"};
+        const auto modules = json::integer(p, "modules"), cables = json::integer(p, "cables");
+        std::string contents = std::to_string(modules) + (modules == 1 ? " module" : " modules");
+        if (cables > 0)
+            contents += ", " + std::to_string(cables) + (cables == 1 ? " cable" : " cables");
+        std::string names;
+        for (const auto& t : json::items(p, "types")) {
+            if (e.factory) {
+                if (t.asString() == model::kInModule) e.category = {"Effects", 2};
+                if (t.asString() == model::kNotesModule) e.category = {"Instruments", 1};
             }
-            e.description = str(p, "description");
-            if (e.description.empty()) e.description = contents;
-            e.detail =
-                std::string(e.factory ? "Factory patch" : "Your patch") + " \u00b7 " + contents;
-            (e.factory ? factory : saved).push_back(std::move(e));
+            const rack::Catalog::Entry* ce = catalog.find(t.asString());
+            if (ce) {
+                const auto& info = ce->type->info();
+                e.extra += " " + info.id.substr(info.id.rfind('.') + 1);
+                e.related += " " + tagsLine(info.tags);
+            }
+            names += (names.empty() ? ": " : ", ") + (ce ? ce->type->info().name : t.asString());
         }
+        contents += names;
+        e.description = json::text(p, "description");
+        if (e.description.empty()) e.description = contents;
+        e.detail = std::string(e.factory ? "Factory patch" : "Your patch") + " \u00b7 " + contents;
+        (e.factory ? factory : saved).push_back(std::move(e));
+    }
     std::stable_sort(factory.begin(), factory.end(), [](const auto& a, const auto& b) {
         return a.category.order < b.category.order;
     });
@@ -1488,7 +1481,7 @@ std::vector<RackBrowser::Entry> entriesOf(const rack::Catalog& catalog,
         entries.insert(entries.end(), std::make_move_iterator(group->begin()),
                        std::make_move_iterator(group->end()));
     for (auto& e : entries) {
-        e.related = lower(e.related);
+        e.related = ascii::lower(e.related);
         std::erase(e.related, '-');
     }
     return entries;
@@ -1530,14 +1523,12 @@ Status RackWindow::reload() {
     if (rack_ && !scene.cables.empty()) {
         auto args = json::Value::object({{"rack", rack_->str()}});
         if (auto got = dispatcher_.execute({"rack.get", std::move(args), kOrigin}))
-            if (const json::Value* cables = got->find("cables"); cables && cables->isArray())
-                for (const auto& c : cables->asArray()) {
-                    const json::Value* fb = c.find("feedback");
-                    if (!fb || !fb->isBool() || !fb->asBool()) continue;
-                    const auto id = model::Id::parse(str(c, "cable"));
-                    for (auto& k : scene.cables)
-                        if (id && k.id == *id) k.feedback = true;
-                }
+            for (const auto& c : json::items(*got, "cables")) {
+                if (!json::flag(c, "feedback")) continue;
+                const auto id = model::Id::parse(json::text(c, "cable"));
+                for (auto& k : scene.cables)
+                    if (id && k.id == *id) k.feedback = true;
+            }
     }
     // A plug-in parameter's socket shows the parameter's name.
     for (auto& m : scene.modules)
@@ -1693,20 +1684,16 @@ json::Value RackWindow::saveLayout() const {
 void RackWindow::loadLayout(const json::Value& layout) {
     views_.clear();
     if (!layout.isObject()) return;
-    if (const auto* r = layout.find("rack"); r && r->isString())
-        if (auto id = model::Id::parse(r->asString()); id && id->kind == model::Kind::Rack)
-            rack_ = id;
-    if (const auto* b = layout.find("browser"); b && b->isBool()) browserVisible_ = b->asBool();
+    if (auto id = model::Id::parse(json::text(layout, "rack")); id && id->kind == model::Kind::Rack)
+        rack_ = id;
+    browserVisible_ = json::flag(layout, "browser", browserVisible_);
     if (const auto* views = layout.find("views"); views && views->isObject())
         for (const auto& m : views->asObject()) {
             const auto id = model::Id::parse(m.key);
             if (!id || id->kind != model::Kind::Rack || !m.value.isObject()) continue;
-            auto num = [&](const char* k, double def) {
-                const auto* v = m.value.find(k);
-                return v && v->isNumber() && std::isfinite(v->asDouble()) ? v->asDouble() : def;
-            };
-            views_[*id] = {num("x", 0), num("y", 0),
-                           std::clamp(num("zoom", 1), RackSpace::kMinZoom, RackSpace::kMaxZoom)};
+            views_[*id] = {json::number(m.value, "x"), json::number(m.value, "y"),
+                           std::clamp(json::number(m.value, "zoom", 1), RackSpace::kMinZoom,
+                                      RackSpace::kMaxZoom)};
         }
     if (isOpen()) {
         version_ = ~std::uint64_t{0};
@@ -1731,7 +1718,7 @@ Status RackWindow::addRack(std::optional<model::Id> track) {
     if (track) args["track"] = track->str();
     auto r = exec("rack.add", std::move(args));
     if (!r) return std::move(r).error();
-    const auto id = model::Id::parse(str(*r, "rack"));
+    const auto id = model::Id::parse(json::text(*r, "rack"));
     open(id);
     show(id);
     return {};
@@ -1760,7 +1747,8 @@ Status RackWindow::addModule(const std::string& type, std::optional<ui::Point> a
                 }
                 if (auto r = exec("module.add", std::move(args)); r && space_) {
                     sync();
-                    if (auto made = model::Id::parse(str(*r, "module"))) space_->select({*made});
+                    if (auto made = model::Id::parse(json::text(*r, "module")))
+                        space_->select({*made});
                 }
             },
             "Add a plug-in to the rack");
@@ -1779,7 +1767,7 @@ Status RackWindow::addModule(const std::string& type, std::optional<ui::Point> a
     if (!r) return std::move(r).error();
     sync();
     if (space_)
-        if (auto id = model::Id::parse(str(*r, "module"))) space_->select({*id});
+        if (auto id = model::Id::parse(json::text(*r, "module"))) space_->select({*id});
     return {};
 }
 
@@ -2013,9 +2001,13 @@ void RackWindow::cableMenu(model::Id id, ui::Point at) {
                  openPrompt(
                      root(), "rack.cable.amount", shown, {at.x, at.y, 120, 0},
                      [this, id, scale](const std::string& typed) {
-                         char* end = nullptr;
-                         const double v = std::strtod(typed.c_str(), &end);
-                         if (end == typed.c_str() || !std::isfinite(v)) {
+                         // The unit may stay: "+35 %".
+                         std::string_view number = ascii::trim(typed);
+                         if (number.starts_with('+')) number.remove_prefix(1);
+                         double v = 0;
+                         const auto read =
+                             fromChars(number.data(), number.data() + number.size(), v);
+                         if (read.ec != std::errc{} || !std::isfinite(v)) {
                              report(Error("cable.amount", "“" + typed + "” is not a number"));
                              return false;
                          }
@@ -2101,7 +2093,7 @@ Status RackWindow::addWired(const std::string& type, ui::Point sp,
         if (!added) return views::modulationRefusal(app_.head(), "module.add", added.error());
         made = *added;
         if (key.empty()) return made;
-        model::CableEnd end{*model::Id::parse(str(made, "module")), key};
+        model::CableEnd end{*model::Id::parse(json::text(made, "module")), key};
         auto cable = json::Value::object(
             {{"from", (fromOutput ? *from : end).str()}, {"to", (fromOutput ? end : *from).str()}});
         SUPPLE_TRY(dispatcher_.execute({"cable.add", std::move(cable), kOrigin}));
@@ -2110,19 +2102,15 @@ Status RackWindow::addWired(const std::string& type, ui::Point sp,
     if (!r) return std::move(r).error();
     sync();
     if (space_)
-        if (auto id = model::Id::parse(str(made, "module"))) space_->select({*id});
+        if (auto id = model::Id::parse(json::text(made, "module"))) space_->select({*id});
     return {};
 }
 
 bool RackWindow::copySelected() {
     if (!space_ || space_->selection().empty()) return false;
-    json::Value list = json::Value::array();
-    for (model::Id id : space_->selection()) list.push_back(id.str());
-    auto args = json::Value::object({{"modules", std::move(list)}});
-    auto r = exec("module.copy", std::move(args));
+    auto r = exec("module.copy", json::Value::object({{"modules", listOf(space_->selection())}}));
     if (!r) return false;
-    const auto* count = r->find("modules");
-    const int n = count && count->isNumber() ? static_cast<int>(count->asDouble()) : 0;
+    const auto n = json::integer(*r, "modules");
     if (status_)
         status_->setText("Copied " + std::to_string(n) + (n == 1 ? " module" : " modules"));
     return true;
@@ -2130,17 +2118,10 @@ bool RackWindow::copySelected() {
 
 void RackWindow::duplicateSelected() {
     if (!space_ || space_->selection().empty()) return;
-    json::Value args = json::Value::object();
-    json::Value list = json::Value::array();
-    for (model::Id id : space_->selection()) list.push_back(id.str());
-    args["modules"] = std::move(list);
-    auto r = exec("module.duplicate", std::move(args));
+    auto r =
+        exec("module.duplicate", json::Value::object({{"modules", listOf(space_->selection())}}));
     if (!r || !space_) return;
-    std::set<model::Id> made;
-    if (const auto* ids = r->find("modules"); ids && ids->isArray())
-        for (const auto& x : ids->asArray())
-            if (auto id = x.isString() ? model::Id::parse(x.asString()) : std::nullopt)
-                made.insert(*id);
+    const std::set<model::Id> made = idsIn(*r, "modules");
     sync();
     space_->select(made);
     space_->reveal(made);
@@ -2156,11 +2137,7 @@ Status RackWindow::paste(ui::Point sp) {
     // A pasted Notes module that would loop a modulation, in the GUI's
     // words (gui.md §2); the callers report it.
     if (!r) return views::modulationRefusal(app_.head(), "rack.paste", std::move(r).error());
-    std::set<model::Id> made;
-    if (const auto* ids = r->find("modules"); ids && ids->isArray())
-        for (const auto& x : ids->asArray())
-            if (auto id = x.isString() ? model::Id::parse(x.asString()) : std::nullopt)
-                made.insert(*id);
+    const std::set<model::Id> made = idsIn(*r, "modules");
     sync();
     if (space_) {
         space_->select(made);
@@ -2204,11 +2181,7 @@ void RackWindow::tidyUp() {
     const std::set<model::Id> selected = space_->selection();
     const bool some = selected.size() > 1;
     auto args = json::Value::object({{"rack", rack_->str()}});
-    if (some) {
-        json::Value list = json::Value::array();
-        for (model::Id id : selected) list.push_back(id.str());
-        args["modules"] = std::move(list);
-    }
+    if (some) args["modules"] = listOf(selected);
     if (!exec("rack.arrange", std::move(args))) return;
     sync();
     if (some)
@@ -2260,9 +2233,9 @@ void RackWindow::captureNotes(model::Id module, model::Id track, int bars) {
     args["link"] = true;  // Linked captures… refreshes it (rack.md §7.4)
     auto r = exec("rack.capture", std::move(args));
     if (!r) return;
-    const json::Value* job = r->find("job");
-    if (!job || !job->isString()) return;
-    capture_ = Capturing{job->asString(), track, "Capturing notes\u2026"};
+    const std::string job = json::text(*r, "job");
+    if (job.empty()) return;
+    capture_ = Capturing{job, track, "Capturing notes\u2026"};
     notice_.clear();
     showCapture();
 }
@@ -2271,7 +2244,7 @@ bool RackWindow::pollCapture() {
     if (!capture_) return false;
     auto args = json::Value::object({{"job", capture_->job}});
     auto got = dispatcher_.execute({"job.get", std::move(args), kOrigin});
-    const std::string state = got ? str(*got, "status") : std::string();
+    const std::string state = got ? json::text(*got, "status") : std::string();
     if (state == "running") {
         const json::Value* progress = got->find("progress");
         const json::Value* fraction = progress ? progress->find("fraction") : nullptr;
@@ -2293,7 +2266,7 @@ bool RackWindow::pollCapture() {
     } else if (state == "done") {
         const json::Value* result = got->find("result");
         const json::Value* count = result ? result->find("notes") : nullptr;
-        const int n = count && count->isNumber() ? static_cast<int>(count->asDouble()) : 0;
+        const auto n = result ? json::integer(*result, "notes") : 0;
         const std::string notes = std::to_string(n) + (n == 1 ? " note" : " notes");
         const std::string where = track && app_.head().tracks.contains(*track)
                                       ? model::trackLabel(app_.head(), *track)
@@ -2307,7 +2280,7 @@ bool RackWindow::pollCapture() {
         noticeVersion_ = app_.head().version;
     } else if (state == "failed") {
         const json::Value* e = got->find("error");
-        const std::string code = e ? str(*e, "code") : std::string();
+        const std::string code = e ? json::text(*e, "code") : std::string();
         // The rack, the channel's items or the tempo changed while it
         // rendered: nothing was added (or replaced).
         if (code == "rack.capture_stale")
@@ -2318,8 +2291,8 @@ bool RackWindow::pollCapture() {
         else if (code == "rack.capture_edited")
             report(Error(code, "The take changed during refresh. Your edits were kept."));
         else
-            report(Error(code, e ? str(*e, "message") : "The capture failed", "",
-                         e ? str(*e, "hint") : std::string()));
+            report(Error(code, e ? json::text(*e, "message") : "The capture failed", "",
+                         e ? json::text(*e, "hint") : std::string()));
     } else {
         notice_ = refresh ? "Refresh stopped" : "Capture stopped";
         noticeVersion_ = app_.head().version;
@@ -2393,10 +2366,10 @@ struct LinkRow {
 };
 LinkRow linkRow(const model::Session& s, const json::Value& link) {
     LinkRow row;
-    row.take = str(link, "take");
-    row.stateHash = str(link, "state_hash");
-    const std::string status = str(link, "status");
-    const auto track = model::Id::parse(str(link, "track"));
+    row.take = json::text(link, "take");
+    row.stateHash = json::text(link, "state_hash");
+    const std::string status = json::text(link, "status");
+    const auto track = model::Id::parse(json::text(link, "track"));
     if (track && s.tracks.contains(*track)) row.track = *track;
     const json::Value* position = link.find("position");
     if (row.track && position && position->isNumber())
@@ -2407,29 +2380,26 @@ LinkRow linkRow(const model::Session& s, const json::Value& link) {
     else
         row.label = "Take " + row.take;
     // A take the item does not play is still listed, and refreshes.
-    if (const json::Value* active = link.find("active");
-        active && active->isBool() && !active->asBool())
-        row.label += " (inactive take)";
-    const std::string name = str(link, "name");
+    if (!json::flag(link, "active", true)) row.label += " (inactive take)";
+    const std::string name = json::text(link, "name");
     if (!name.empty()) row.label += ": " + name;
     // Audio and CV links share the schema (ADR-0156); the build that
     // renders them reads current or stale, and they refresh the same way.
-    const std::string kind = str(link, "kind");
+    const std::string kind = json::text(link, "kind");
     if (!kind.empty() && kind != "midi") row.label += " [" + kind + "]";
     if (status == "current") {
         row.detail = "current";
         row.refreshable = true;
     } else if (status == "stale") {
         std::string changed;
-        if (const json::Value* c = link.find("changed"); c && c->isArray())
-            for (const auto& what : c->asArray())
-                if (what.isString()) changed += (changed.empty() ? "" : ", ") + what.asString();
+        for (const auto& what : json::items(link, "changed"))
+            if (what.isString()) changed += (changed.empty() ? "" : ", ") + what.asString();
         row.detail = changed.empty() ? "changed" : changed + " changed";
         row.refreshable = true;
     } else if (status == "edited") {
         row.detail = "edited by hand";  // a refresh would discard the edits
     } else if (status == "missing") {
-        row.detail = "missing: " + str(link, "missing");
+        row.detail = "missing: " + json::text(link, "missing");
     } else if (status == "unsupported") {
         row.detail = "not supported";
     } else {
@@ -2446,19 +2416,17 @@ void RackWindow::linksMenu(model::Id rack, ui::Point at) {
     if (!r) return;
     const model::Session& s = app_.head();
     std::vector<ui::MenuItem> items;
-    const json::Value* links = r->find("links");
     bool edited = false;
-    if (links && links->isArray())
-        for (const auto& link : links->asArray()) {
-            if (!link.isObject()) continue;
-            LinkRow row = linkRow(s, link);
-            edited = edited || str(link, "status") == "edited";
-            items.push_back({row.label, row.detail,
-                             [this, take = row.take, hash = row.stateHash, track = row.track] {
-                                 refreshLink(take, hash, track);
-                             },
-                             row.refreshable && !capture_ && !row.stateHash.empty()});
-        }
+    for (const auto& link : json::items(*r, "links")) {
+        if (!link.isObject()) continue;
+        LinkRow row = linkRow(s, link);
+        edited = edited || json::text(link, "status") == "edited";
+        items.push_back({row.label, row.detail,
+                         [this, take = row.take, hash = row.stateHash, track = row.track] {
+                             refreshLink(take, hash, track);
+                         },
+                         row.refreshable && !capture_ && !row.stateHash.empty()});
+    }
     if (items.empty()) items.push_back({"No linked captures of this rack", "", {}, false});
     if (edited) {
         items.push_back(ui::MenuItem::divider());
@@ -2486,9 +2454,9 @@ void RackWindow::refreshLink(const std::string& take, const std::string& stateHa
             report(views::modulationRefusal(app_.head(), "rack.capture.refresh", r.error()));
         return;
     }
-    const json::Value* job = r->find("job");
-    if (!job || !job->isString()) return;
-    capture_ = Capturing{job->asString(), track, "Refreshing capture\u2026", true};
+    const std::string job = json::text(*r, "job");
+    if (job.empty()) return;
+    capture_ = Capturing{job, track, "Refreshing capture\u2026", true};
     error_.clear();
     notice_.clear();
     showCapture();
@@ -2510,12 +2478,11 @@ void RackWindow::notesInputMenu(model::Id module, ui::Point at) {
     // The devices the engine holds open (engine.inputs), as the channel
     // input menu lists them; a saved one it does not list stays shown.
     auto r = dispatcher_.execute({"engine.inputs", json::Value::object(), kOrigin});
-    const json::Value* running = r ? r->find("running") : nullptr;
-    const json::Value* midi = r ? r->find("midi") : nullptr;
     bool listed = !current || current->empty();
-    if (running && running->isBool() && running->asBool() && midi && midi->isArray()) {
-        if (!midi->asArray().empty()) items.push_back(ui::MenuItem::divider());
-        for (const auto& d : midi->asArray()) {
+    if (r && json::flag(*r, "running")) {
+        const auto& midi = json::items(*r, "midi");
+        if (!midi.empty()) items.push_back(ui::MenuItem::divider());
+        for (const auto& d : midi) {
             if (!d.isString() || d.asString().empty()) continue;
             const std::string name = d.asString();
             listed = listed || name == *current;
@@ -2608,8 +2575,7 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
     // A generated voice is one, whether or not the scan lists its plug-in.
     const auto* shown = space_->scene().module(module);
     if (inst && ((shown && shown->instrument) || engine::isMusicInstrument(inst->plugin))) {
-        const json::Value* pv = m->params.isObject() ? m->params.find("per_voice") : nullptr;
-        const bool on = pv && pv->isBool() && pv->asBool();
+        const bool on = json::flag(m->params, "per_voice");
         items.push_back({"Per-voice expression", "",
                          [setOn, module, on] {
                              setOn(module, "params", json::Value::object({{"per_voice", !on}}));
@@ -2787,10 +2753,7 @@ Status RackWindow::loadPreset(const std::string& name, std::optional<ui::Point> 
     if (!r) return r.error();
     sync();
     // The preset's modules, selected and in view.
-    std::set<model::Id> made;
-    if (const json::Value* list = r->find("modules"); list && list->isArray())
-        for (const auto& id : list->asArray())
-            if (auto parsed = model::Id::parse(id.asString())) made.insert(*parsed);
+    const std::set<model::Id> made = idsIn(*r, "modules");
     if (space_ && !made.empty()) {
         space_->select(made);
         space_->reveal(made);
@@ -2809,11 +2772,7 @@ void RackWindow::savePreset(std::optional<std::vector<model::Id>> modules) {
     const ui::Rect where{b.x + b.w / 2 - 120, b.y + 12, 240, 0};
     auto save = [this, modules](const std::string& name, bool replace) -> Result<json::Value> {
         auto args = json::Value::object({{"rack", rack_->str()}, {"name", name}});
-        if (modules) {
-            json::Value ids = json::Value::array();
-            for (const auto& id : *modules) ids.push_back(id.str());
-            args["modules"] = std::move(ids);
-        }
+        if (modules) args["modules"] = listOf(*modules);
         if (replace) args["replace"] = true;
         return dispatcher_.execute({"rack.preset.save", std::move(args), kOrigin});
     };
@@ -2855,11 +2814,8 @@ void RackWindow::browserMenu(const std::string& type, ui::Point at) {
         // Factory patches stay; deleting a saved one of the same name
         // brings the factory one back.
         bool factory = false;
-        if (const json::Value* list = presets_.find("presets"); list && list->isArray())
-            for (const auto& p : list->asArray())
-                if (str(p, "name") == name)
-                    if (const json::Value* f = p.find("factory"); f && f->isBool())
-                        factory = f->asBool();
+        for (const auto& p : json::items(presets_, "presets"))
+            if (json::text(p, "name") == name) factory = json::flag(p, "factory");
         if (!factory)
             items.push_back({"Delete patch", "", [this, name] {
                                  auto args = json::Value::object({{"name", name}});
@@ -2943,7 +2899,7 @@ void RackWindow::showSource(const std::string& type) {
     auto args = json::Value::object({{"type", type}});
     auto got = exec("module.get", std::move(args));
     if (!got) return;
-    const std::string origin = str(*got, "origin");
+    const std::string origin = json::text(*got, "origin");
     const rack::Catalog::Entry* entry = catalog_ ? catalog_->find(type) : nullptr;
     const std::string title = entry ? entry->type->info().name : type;
     const bool library = origin == "library";
@@ -2977,8 +2933,9 @@ void RackWindow::showSource(const std::string& type) {
                 [this, type, title] {
                     std::string base;
                     for (char ch : title)
-                        if (std::isalnum(static_cast<unsigned char>(ch)))
-                            base += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        if (const char c = ascii::lower(ch);
+                            (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+                            base += c;
                     if (base.empty()) base = "module";
                     // A free library name and id: "vco", then "vco_2"...
                     std::string copy = base;
@@ -3000,7 +2957,7 @@ void RackWindow::showSource(const std::string& type) {
     body.layout.dir = ui::Layout::Dir::Column;
     body.layout.padding = {12, 0, 12, 12};
     body.layout.gap = 9;
-    code = &body.emplace<ui::TextArea>("rack.source.text", str(*got, "source"));
+    code = &body.emplace<ui::TextArea>("rack.source.text", json::text(*got, "source"));
     code->layout.height = ui::SizeRule::fraction();
     note = &body.emplace<ui::Label>(
         "rack.source.status",
@@ -3018,26 +2975,19 @@ void RackWindow::showSource(const std::string& type) {
                 return;
             }
             std::vector<ui::TextArea::Mark> marks;
-            if (const json::Value* d = r->find("diagnostics"); d && d->isArray())
-                for (const auto& x : d->asArray()) {
-                    ui::TextArea::Mark mk;
-                    if (const auto* l = x.find("line"); l && l->isNumber())
-                        mk.line = static_cast<int>(l->asInt());
-                    if (const auto* c = x.find("column"); c && c->isNumber())
-                        mk.column = static_cast<int>(c->asInt());
-                    mk.message = str(x, "message");
-                    if (const std::string hint = str(x, "hint"); !hint.empty())
-                        mk.message += " (" + hint + ")";
-                    mk.error = str(x, "severity") != "warning";
-                    marks.push_back(std::move(mk));
-                }
-            const json::Value* ok = r->find("ok");
-            const json::Value* reloaded = r->find("reloaded");
-            if (ok && ok->isBool() && ok->asBool())
-                note->setText(
-                    "Compiled; " +
-                    std::to_string(reloaded && reloaded->isNumber() ? reloaded->asInt() : 0) +
-                    " playing modules reloaded.");
+            for (const auto& x : json::items(*r, "diagnostics")) {
+                ui::TextArea::Mark mk;
+                mk.line = static_cast<int>(json::integer(x, "line", mk.line));
+                mk.column = static_cast<int>(json::integer(x, "column", mk.column));
+                mk.message = json::text(x, "message");
+                if (const std::string hint = json::text(x, "hint"); !hint.empty())
+                    mk.message += " (" + hint + ")";
+                mk.error = json::text(x, "severity") != "warning";
+                marks.push_back(std::move(mk));
+            }
+            if (json::flag(*r, "ok"))
+                note->setText("Compiled; " + std::to_string(json::integer(*r, "reloaded")) +
+                              " playing modules reloaded.");
             else
                 note->setText(marks.empty() ? std::string("It does not compile.")
                                             : "Line " + std::to_string(marks.front().line) + ": " +
