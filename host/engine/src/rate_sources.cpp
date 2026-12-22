@@ -280,9 +280,8 @@ std::int64_t makeFallbacks(Plan& p, bool read, bool stretch) {
 Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
                                std::int64_t device) {
     if (previous && stretchLeadMoved(p, *previous))
-        return Error("playrate.history",
-                     "a compensated stretch source needs fresh converter history", {},
-                     "prepare a fresh seek at the consumed position");
+        return Error("playrate.history", "a stretched item moved in time with its latency", {},
+                     "stop playback and try again");
     // A changed trajectory, or the same one read by other converters (stretch
     // or tape, Plan::rateStretch), switches sources: this plan's own take
     // over at rateSwitchDevice, crossfaded from the previous plan's
@@ -334,8 +333,8 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
         device - first >
             static_cast<std::int64_t>(std::min(old.capacity(), p.timelines[0]->capacity()) / 2) ||
         !old.hasHistory(first, device))
-        return Error("playrate.history", "the changed graph needs unavailable clock history", {},
-                     "prepare a fresh seek at the consumed position");
+        return Error("playrate.history", "the edit needs more of the playrate's past than is kept",
+                     {}, "stop playback and try again");
     old.ensure(last);
     p.scalarHistory.clear();
     if (previous)

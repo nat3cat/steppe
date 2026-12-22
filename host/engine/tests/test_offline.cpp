@@ -1622,7 +1622,7 @@ TEST_CASE("parameter clear and rescan retain envelopes and re-resolve orphaned a
     CHECK(lanes(orphaned).empty());
     CHECK(std::any_of(orphaned.warnings.begin(), orphaned.warnings.end(), [&](const auto& warning) {
         return warning.find(fx.str()) != std::string::npos &&
-               warning.find("orphaned automation parameter 7") != std::string::npos;
+               warning.find("the envelope of 7 moves nothing") != std::string::npos;
     }));
     REQUIRE(instance->startProcessing());
     REQUIRE(detail::processBlock(orphaned, 0, 128));
@@ -1632,6 +1632,30 @@ TEST_CASE("parameter clear and rescan retain envelopes and re-resolve orphaned a
                 stage.blockEvents.begin(), stage.blockEvents.end(),
                 [](const auto& event) { return event.kind == host::Event::Kind::Param; }));
     instance->stopProcessing();
+}
+
+TEST_CASE("a pitch envelope from a file is named: it does not play") {
+    auto pool = makePool();
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
+    const auto track = addTrack(edit, "Pitched");
+    addNote(edit, track, 0, 2);
+    const auto base = commit(edit);
+    const auto take = *base.items.begin()->value->activeTake;
+    const auto warned = [&](const char* param) {
+        model::EditTxn more(base, 2);
+        model::Envelope envelope;
+        envelope.target = {take, param};
+        envelope.points = {{0, 0, model::PointShape::Linear, 0},
+                           {1, 1, model::PointShape::Linear, 0}};
+        const auto env = more.create(envelope);
+        const auto session = commit(more);
+        const auto plan = detail::compile(session, pool, 0, 128).value();
+        return std::any_of(plan.warnings.begin(), plan.warnings.end(), [&](const auto& warning) {
+            return warning.starts_with(env.str() + ": the pitch envelope of " + take.str());
+        });
+    };
+    CHECK(warned("pitch"));
+    CHECK_FALSE(warned("pan"));
 }
 
 TEST_CASE("NoteEnd matches overlapping voices by id tuple and wildcards") {

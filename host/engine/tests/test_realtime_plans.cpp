@@ -430,7 +430,7 @@ TEST_CASE("main servicing publishes a new plan for parameter clear and rescan") 
     checkLanes();
     CHECK(instance->active());
     CHECK(std::any_of(engine.warnings().begin(), engine.warnings().end(), [](const auto& warning) {
-        return warning.find("orphaned automation parameter 7") != std::string::npos;
+        return warning.find("the envelope of 7 moves nothing") != std::string::npos;
     }));
 }
 

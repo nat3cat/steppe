@@ -258,8 +258,9 @@ Status Engine::Impl::prepareRateHandover(detail::Plan& p, detail::Plan& previous
         old.inheritControls(*previous.timelines[clockClass]);
         const auto past = seed.device - p.rateDeviceMargin - 64;
         if (!old.copyPast(*previous.timelines[clockClass], past, seed.device))
-            return Error("playrate.history", "the changed graph needs unavailable clock history",
-                         {}, "prepare a fresh seek at the consumed position");
+            return Error("playrate.history",
+                         "the edit needs more of the playrate's past than is kept", {},
+                         "stop playback and try again");
     }
     // The old trajectory through the hand's window (configureRateTransition
     // extends it through the switch's).
@@ -304,8 +305,8 @@ Status Engine::Impl::prepareRateHandover(detail::Plan& p, detail::Plan& previous
         hand.device += hand.stream - from;
         p.handAt = hand.stream;
     }
-    return Error("playrate.prepare_late", "source preparation could not reach a future boundary",
-                 {}, "prepare a fresh seek at the consumed position");
+    return Error("playrate.prepare_late", "the audio for the new playrate was not ready in time",
+                 {}, "stop playback and try again");
 }
 
 Status Engine::Impl::prepareRatePlan(detail::Plan& p) {
@@ -402,7 +403,8 @@ void Engine::Impl::recoverRate() {
 
 void Engine::Impl::seekToRecover() {
     if (const auto ready = prepareSeek(transport().seconds); !ready)
-        control().warnings_.push_back("playrate recovery: " + ready.error().toString());
+        control().warnings_.push_back("playback could not pick up the new playrate: " +
+                                      ready.error().toString());
 }
 
 std::int64_t Engine::Impl::rateLead() const {
@@ -426,8 +428,8 @@ void Engine::Impl::compileDeferredEdit() {
     const auto dir = control().rateDeferredDir_;
     control().rateDeferred_ = false;
     if (const auto loaded = load(*session, dir); !loaded)
-        control().warnings_.push_back("deferred playrate edit: " + loaded.error().toString() +
-                                      "; it never played: the engine plays the session before it");
+        control().warnings_.push_back("an edit could not be played: " + loaded.error().toString() +
+                                      "; it never played: you hear the project as it was before");
 }
 
 }  // namespace supple::engine

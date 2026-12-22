@@ -235,7 +235,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                         id.str() + ": " +
                         (prepared && found != prepared->takes.end() && found->second.error
                              ? found->second.error->message
-                             : "source audio is not prepared"));
+                             : "its audio is not ready"));
                 } else {
                     const MediaVariant variant = variantOf(*take);
                     Clip& c = pl.audio;

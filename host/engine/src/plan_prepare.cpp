@@ -220,7 +220,7 @@ Status prepareStage(Plan& p, Stage& st) {
     if (st.instance) SUPPLE_TRY(prepareInstance(p, st));
     if (const auto* failure = p.pool->failure(st.fx))
         p.warnings.push_back(st.fx.str() + ": " + failure->code + ": " + failure->message +
-                             "; compensated pass-through; use fx.restart");
+                             "; audio passes through unprocessed; fx.restart starts it again");
     st.dry.init(st.latency);
     st.out.init(p.block);
     st.key.init(st.keyed ? p.block : 0);
@@ -359,14 +359,15 @@ void prepareLanes(Plan& p, const Session& s) {
                 if (points.empty()) continue;
                 auto resolved = paramLane(*st.instance, env.target.param, schemas);
                 if (!resolved) {
-                    p.warnings.push_back(st.fx.str() + ": orphaned automation parameter " +
-                                         env.target.param + ": " + resolved.error().message);
+                    p.warnings.push_back(st.fx.str() + ": the envelope of " + env.target.param +
+                                         " moves nothing: " + resolved.error().message);
                     continue;
                 }
                 if (p.pool->automationCleared(st.fx, resolved->lane.clapId)) {
-                    p.warnings.push_back(st.fx.str() + ": automation cleared for parameter " +
+                    p.warnings.push_back(st.fx.str() + ": the plug-in stopped the automation of " +
                                          env.target.param +
-                                         "; envelope retained until rescan/reload");
+                                         "; the envelope is kept, and plays again when the "
+                                         "plug-in lists its parameters anew");
                     continue;
                 }
                 for (const auto& pt : points) {
@@ -822,8 +823,8 @@ Status prepareRate(Plan& p) {
     const auto capacity = static_cast<std::size_t>(
         2 * (2 * p.rateDeviceMargin + p.block + static_cast<std::int64_t>(p.rate * 4.5) + 256));
     if (capacity > (1u << 24))
-        return Error("playrate.budget", "source clock history exceeds the render budget", {},
-                     "reduce plugin latency or render high-latency chains to audio");
+        return Error("playrate.budget", "the plug-ins' latency is too long for a changed playrate",
+                     {}, "reduce plugin latency or render high-latency chains to audio");
     for (auto& timeline : p.timelines)
         timeline =
             std::make_unique<PlayrateTimeline>(capacity, p.masterPlayrate.rate, points,

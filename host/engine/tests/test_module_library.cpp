@@ -2423,7 +2423,7 @@ TEST_CASE("a deferred playrate edit whose reload fails never frees what the play
             REQUIRE(f.app->instances().find(d.fx) != nullptr);
             REQUIRE(engine.processErrors() == errors);
             for (const auto& warning : engine.warnings())
-                failed |= warning.find("deferred playrate edit") != std::string::npos;
+                failed |= warning.find("an edit could not be played") != std::string::npos;
         }
         REQUIRE(failed);
         CHECK(engine.planGeneration() == generation);

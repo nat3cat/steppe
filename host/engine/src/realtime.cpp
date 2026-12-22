@@ -118,8 +118,8 @@ void Engine::Impl::service(const BackendStatus* device) {
         launcher().service();
         if (const auto deferred = pluginOutputs_.takeModulationDeferred())
             control().warnings_.push_back("modulation: " + std::to_string(deferred) +
-                                          " events waited past their grid point for room in a "
-                                          "block (modulation.events)");
+                                          " values were sent late: too many plug-in parameters are "
+                                          "modulated at once (modulation.events)");
         recoverRate();
         compileDeferredEdit();
     }
@@ -238,9 +238,9 @@ void Engine::Impl::reloadIfNeeded(bool reload) {
     // loadNow deferred this reload itself (a playrate span ahead).
     if (control().rateDeferred_) control().reloadOwed_ = true;
     if (!loaded)
-        control().warnings_.push_back(
-            (reload ? "plugin notification reload: " : "device latency reload: ") +
-            loaded.error().toString());
+        control().warnings_.push_back((reload ? "a plug-in's change could not be applied: "
+                                              : "the device's new latency could not be applied: ") +
+                                      loaded.error().toString());
 }
 
 }  // namespace supple::engine

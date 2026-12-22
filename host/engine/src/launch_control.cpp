@@ -468,8 +468,8 @@ void LaunchControl::judgeAckDrops() {
     acksLost_ = true;
     capture_.launchLost();
     playback_.warn(
-        "launch: the audio path's report of a launch was lost (its queue was full): the "
-        "launch log misses a launch that was heard, so no capture from now on is as heard");
+        "launch: a launch that was heard is missing from the log, so a capture may miss it; "
+        "restart the audio before you capture again");
 }
 
 // --- Returns to the arrangement ---
@@ -577,8 +577,8 @@ void LaunchControl::logLostReturns() {
     }
     log_.sort(logged);
     playback_.warn(
-        "launch: the audio path's report of a return to the arrangement was lost (its queue "
-        "was full): placed where an immediate launch.arrangement would land");
+        "launch: it is not known exactly where a track went back to the arrangement; a capture "
+        "running now has it a little later than it was heard");
 }
 
 // --- Service, and placing again ---
@@ -589,8 +589,8 @@ void LaunchControl::service() {
     if (const auto n = queue_.faults.undoLost.load(std::memory_order_relaxed); n != undoLostSeen_) {
         undoLostSeen_ = n;
         playback_.warn(
-            "launch: more launches than a channel can take back were applied "
-            "ahead of the listener before a stop or locate; the oldest stayed");
+            "launch: too many launches of one track were waiting when playback stopped or "
+            "moved; the oldest stays switched on");
     }
     capture_.service();
     placeReturns();

@@ -38,8 +38,8 @@ its own cursor, because a strip, its sends and a rack may run in different execu
 - **An automation item cuts a segment, it does not reshape it.** Outside the item the original curve plays,
   over its original length.
 
-A take can have envelopes for level, pan and mute. `pitch` can only come from a file, is never played, and
-nothing warns.
+A take can have envelopes for level, pan and mute. `pitch` can only come from a file and doesn't play; the plan
+warns.
 
 An FX that an envelope or a route controls does not take patch edits on the running plan: they compile, or the
 next event would undo them.

@@ -65,9 +65,9 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
                 }
             }
             if (unsafe)
-                return Error(
-                    "record.playrate", "a non-unity source trajectory is still audible or queued",
-                    "/project/playrate/rate", "stop playback and restore unity before recording");
+                return Error("record.playrate", "audio at another playrate is still to be heard",
+                             "/project/playrate/rate",
+                             "stop playback, set the playrate to 1, then record");
         }
     }
     if (targets.empty())

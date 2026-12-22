@@ -621,6 +621,15 @@ Automation compileEnvelope(const Session& s, Id id, const model::Envelope& env, 
     return curve;
 }
 
+// Whether `take` is what an item or a clip of the plan's tracks plays.
+bool playsTake(const Session& s, Id take, const std::map<Id, std::size_t>& index) {
+    const auto plays = [&](const auto& entry) {
+        return entry.value->activeTake == take && index.count(entry.value->track);
+    };
+    return std::any_of(s.items.begin(), s.items.end(), plays) ||
+           std::any_of(s.clips.begin(), s.clips.end(), plays);
+}
+
 void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>& index,
                       std::int64_t origin) {
     for (const auto& e : s.envelopes) {
@@ -691,7 +700,13 @@ void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>
                            : param == "mute" ? &tc.mute
                                              : nullptr;
                 }
-            if (!slot) continue;  // an inactive take's, or not one the engine plays
+            if (!slot) {
+                // Only a file brings one (env.add refuses it).
+                if (param == "pitch" && playsTake(s, o, index))
+                    p.warnings.push_back(e.id.str() + ": the pitch envelope of " + o.str() +
+                                         " does not play; use the take's own pitch");
+                continue;  // or an inactive take's
+            }
         } else if (o.kind == Kind::Group) {
             continue;  // compiled below as per-consumer VCA controls
         } else if (o.kind == Kind::Fx) {
@@ -703,7 +718,7 @@ void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>
             *slot = std::move(a);
         else
             p.warnings.push_back(e.id.str() + ": automation of " + o.str() + " " + param +
-                                 " is not rendered yet");
+                                 " does not play");
     }
 }
 
@@ -856,7 +871,8 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
             const auto& v = controls.at(id);
             controlPoints += v.volume.points.size() + v.gate.points.size();
             if (controlPoints > 1000000)
-                return Error("automation.budget", "VCA consumers exceed one million curve points",
+                return Error("automation.budget",
+                             "the VCAs' envelopes have too many points for the strips they control",
                              "/groups", "reduce VCA automation points or membership");
             n.vcas.values.push_back(v);
         }
@@ -880,8 +896,10 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
                     controlPoints += vca.gate.points.size();
                 }
                 if (controlPoints > 1000000)
-                    return Error("automation.budget", "MIDI sends exceed the VCA curve budget",
-                                 "/groups", "reduce VCA mute automation or MIDI fan-out");
+                    return Error(
+                        "automation.budget",
+                        "the VCAs' envelopes have too many points for the MIDI sends they control",
+                        "/groups", "reduce VCA mute automation or MIDI fan-out");
             }
             continue;
         }
@@ -899,8 +917,10 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
                 controlPoints += vca.gate.points.size();
             }
             if (controlPoints > 1000000)
-                return Error("automation.budget", "rack sends exceed the VCA curve budget",
-                             "/groups", "reduce VCA mute automation or rack sends");
+                return Error(
+                    "automation.budget",
+                    "the VCAs' envelopes have too many points for the rack sends they control",
+                    "/groups", "reduce VCA mute automation or rack sends");
             e.staticGain = sendGain(e.volumeDb, model::Tap::PreFader, 0);
             continue;
         }
@@ -920,7 +940,8 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
             for (const auto& v : source.vcas.values)
                 controlPoints += v.volume.points.size() + v.gate.points.size();
             if (controlPoints > 1000000)
-                return Error("automation.budget", "VCA consumers exceed one million curve points",
+                return Error("automation.budget",
+                             "the VCAs' envelopes have too many points for the strips they control",
                              "/groups", "reduce VCA automation points or sends");
             e.vcas = source.vcas;
         }
