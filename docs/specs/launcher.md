@@ -128,6 +128,9 @@ While the transport is stopped a launch is not quantized. It starts the song, an
 `play()` places what was launched while stopped before the transport runs, because the next service would find
 the boundary after that sample.
 
+A launch during a [count-in](realtime.md#what-the-callback-adds) is one made while playing. The count runs on,
+and the clip takes the first boundary that can still be reached: with quantize at a bar, the song's second bar.
+
 `launch.later` means that the transport is relocating or that a rate change is still on its way, so the
 trajectory to the boundary isn't known. The caller may try again at once.
 

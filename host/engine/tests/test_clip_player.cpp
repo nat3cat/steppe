@@ -1019,6 +1019,38 @@ TEST_CASE(
     }
 }
 
+TEST_CASE("play and a launch during a count-in leave the count running" *
+          doctest::description("rt")) {
+    // The song starts when the count the player heard begin is over. A clip
+    // launched meanwhile takes the first boundary that can still be reached,
+    // as one launched while playing does: the song's second bar.
+    constexpr std::uint32_t kBlock = 480;
+    constexpr std::int64_t kBar = 96000;
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        INFO("anticipative " << options.anticipative);
+        Project p;
+        twoTracks(p);
+        AppLive live(p, options, kBlock, 4 * kBar);
+        const Engine& engine = *p.app->engine();
+        p.run("transport.metronome", R"({"count_in_bars": 1, "count_in_playback": true})");
+        p.run("transport.play", "{}");
+        live.until(kBar / 2);
+        REQUIRE(engine.transport().countingIn);
+        p.run("transport.play", "{}");
+        const auto done = p.run("launch.clip", R"({"clip": "cl_1"})");
+        CHECK(done.find("beat")->asDouble() == 4);
+        live.until(kBar);
+        CHECK(engine.transport().sample == 0);
+        live.until(kBar + kBar / 2);
+        CHECK_FALSE(engine.transport().countingIn);
+        CHECK(engine.transport().sample == kBar / 2);
+        live.until(3 * kBar);
+        const auto log = engine.launchLog();
+        REQUIRE(log.size() == 1);
+        CHECK(log[0].anchorSample == kBar);
+    }
+}
+
 // --- A clip's take chain (ADR-0097) -----------------------
 
 TEST_CASE("a clip with a take chain launched while stopped plays from the play start" *

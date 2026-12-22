@@ -81,12 +81,16 @@ is under way it goes on with the last one. A request is never lost, only replace
 another. Positions that threads exchange are `{epoch, stream frame}`: frames counted from the epoch's start,
 which the loop doesn't fold. Whatever carries an older epoch is stale and is dropped.
 
-**Leaving an epoch** (`leaveEpoch`) happens in this order in every executor:
+**Leaving an epoch** (`leaveEpoch`) is the same work in every executor:
 
 1. establish where the epoch's hearing ended. The callback knows; the renderer waits for it, with a limit;
 2. take back the launches nobody heard ([the launcher](launcher.md#heard-or-not));
 3. locate the nodes at the new position and reset the plug-ins, once;
 4. publish that the epoch has been entered.
+
+The renderer and the in-callback executor do it in this order. The live part publishes at once and locates its
+nodes later: where the epoch starts is the renderer's to say, and the renderer waits for the callback to have
+left the old one.
 
 A relocated plan is in the state in which an offline render from that position begins: cursors placed, voices
 and delays empty, plug-ins reset, racks restarted. A wrap at the loop's end is not a relocation. It ends held
@@ -239,11 +243,15 @@ and older ones are freed.
 **The metronome** and the count-in play on outputs 1 and 2 after the smoothing, so a cut doesn't shape a
 click.
 
+**A count-in** is part of the play request. Playing already begins with it, although the position holds: `play`
+during the count changes nothing, and a pause ends it.
+
 ## Waiting for the audio thread
 
-Transport commands answer with the state they caused, so they wait up to a second for two cycles. If the
-device hasn't run them they are refused with `engine.transport`. The request stands and takes effect when the
-device runs again; it is not to be repeated.
+Transport commands answer with the state they caused, so they wait for it, up to a second: until the renderer
+has entered the request's epoch and the callback plays or stands still as asked. With everything in the callback
+they wait for two cycles of a device that has its own thread. If the device hasn't acted by then they are refused
+with `engine.transport`. The request stands and takes effect when the device runs again; it is not to be repeated.
 
 Tests drive a dummy device by hand. `Engine::awaitPlan` waits until a published plan has reached the callback,
 `Engine::awaitRendered` until the renderer is full or holds. Neither may be called on an audio thread. Their
