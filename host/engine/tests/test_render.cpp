@@ -475,12 +475,10 @@ TEST_CASE("a dry run checks the cover without reading it; a render reads it") {
     CHECK(holds(mix["path"].asString(), "image/png"));
 }
 
-TEST_CASE(
-    "a broken user render default answers a code each render.* command declares (round "
-    "180 F4)") {
+TEST_CASE("a broken user render default answers a code each render.* command declares ") {
     // resolveFor reads the default (readPreset), and json::parse answers
     // json.parse.<what>: the json.parse.* family every render, the settings
-    // and the presets that read it declare. The reviewer's probe D.
+    // and the presets that read it declare.
     Rig r;
     r.song();
     r.run("render.preset.save", R"({"default":true,"settings":{"tail_s":1}})");
@@ -499,7 +497,7 @@ TEST_CASE(
         const Error e = r.fails(name, args);
         INFO("code " << e.code << " | hint " << e.hint);
         CHECK(e.code.rfind("json.parse.", 0) == 0);
-        CHECK(e.path == "/args/default");  // read from the default (round 184 F2)
+        CHECK(e.path == "/args/default");  // read from the default
         const cmd::CommandInfo* info = r.registry.find(name);
         REQUIRE(info);
         CHECK(std::any_of(info->errors.begin(), info->errors.end(),
@@ -516,9 +514,7 @@ TEST_CASE(
     CHECK(member.path.rfind("/args/default/settings/", 0) == 0);
 }
 
-TEST_CASE(
-    "a render default that cannot be read answers file.open at /default, told from a write "
-    "(round 184 F2)") {
+TEST_CASE("a render default that cannot be read answers file.open at /default, told from a write") {
     // file.open is core-base's code for a file that cannot be opened, to
     // read or to write. Only the path says the default was being read.
     Rig r;
@@ -562,7 +558,7 @@ TEST_CASE(
 
 TEST_CASE("a named preset that cannot be read answers its code at /name, as the default's") {
     // render.preset.load {name} reads the file through findRenderPreset,
-    // which puts the reader's errors under /name (round 184 F2's follow-up).
+    // which puts the reader's errors under /name.
     Rig r;
     r.run("render.preset.save", R"({"name":"Archive","settings":{"tail_s":1}})");
     const fs::path file = r.dir.path / "render-presets" / "Archive.json";
@@ -615,7 +611,7 @@ TEST_CASE("a named preset that cannot be read answers its code at /name, as the 
 
 TEST_CASE(
     "render.preset.list reports a damaged preset with its read code; render.preset.delete "
-    "removes it unread (round 186 F1)") {
+    "removes it unread") {
     // A damaged user preset is listed as {name, damaged: {code, path}}, the
     // path as render.preset.load {name} would answer it, so a client can show
     // it and offer its removal. Deleting never reads the file.
@@ -636,7 +632,7 @@ TEST_CASE(
         REQUIRE(archive.isObject());
         CHECK(archive.find("settings") == nullptr);
         REQUIRE(archive.find("factory"));
-        CHECK_FALSE(archive["factory"].asBool());  // round 190 S1
+        CHECK_FALSE(archive["factory"].asBool());
         REQUIRE(archive.find("damaged"));
         json::Value& d = archive["damaged"];
         const std::string code = d["code"].asString();
@@ -676,7 +672,7 @@ TEST_CASE(
     }
     damaged("/args/name/settings/", false);
     removed();
-    // A file that is not a preset: schema.* at the name (round 190 F2).
+    // A file that is not a preset: schema.* at the name.
     {
         std::ofstream out(file, std::ios::trunc);
         out << "[]";
@@ -684,8 +680,8 @@ TEST_CASE(
     CHECK(damaged("/args/name", true).rfind("schema.", 0) == 0);
     removed();
     // A link to nothing: listed as damaged, and load answers the same, not
-    // preset_unknown; delete removes the link, not its target (round 190
-    // F1). Windows makes a symbolic link only with the privilege (or
+    // preset_unknown; delete removes the link, not its target.
+    // Windows makes a symbolic link only with the privilege (or
     // developer mode): without it this part is skipped there.
     {
         fs::remove(file);
@@ -744,9 +740,7 @@ TEST_CASE(
 #endif
 }
 
-TEST_CASE(
-    "a preset that cannot be removed answers render.preset_write, not preset_unknown (round "
-    "183 S2)") {
+TEST_CASE("a preset that cannot be removed answers render.preset_write, not preset_unknown ") {
     Rig r;
     r.run("render.preset.save", R"({"name":"Archive","settings":{"tail_s":1}})");
     const fs::path dir = r.dir.path / "render-presets";

@@ -19,7 +19,7 @@ schema::Schema<std::string> idArg(const char* kindPrefix, const char* what) {
         .doc(std::string(what) + " id, e.g. \"" + kindPrefix + "_1\".");
 }
 
-// model::kRouteWarningReasons as a string enum (review round 195 F4).
+// model::kRouteWarningReasons as a string enum.
 schema::Schema<model::RouteWarningReason> routeWarningReasonSchema() {
     return schema::enumeration<model::RouteWarningReason>(model::kRouteWarningReasons);
 }

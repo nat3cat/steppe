@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The modulation commands (ADR-0096 M5): routes added, refused, copied and
+// The modulation commands: routes added, refused, copied and
 // removed with the tracks, takes and FX they touch, cycles refused, and the
 // codes each command answers. Its own entry so test_app fits a native CI
-// runner (round 227); the shared helpers are app_test_support.h.
+// runner; the shared helpers are app_test_support.h.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 
@@ -180,7 +180,7 @@ TEST_CASE_FIXTURE(
     ModulationRig,
     "modulation commands: a parameter that is not modulatable takes a route through its "
     "envelope") {
-    // ADR-0096 step M4: the fixed gain's gain is automatable, continuous and
+    // The fixed gain's gain is automatable, continuous and
     // not modulatable; its latency is a choice, so it stays refused.
     app->setupFixture(d, "song_with_mod_out");
     run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.fixed-gain"})");  // fx_2
@@ -210,7 +210,7 @@ TEST_CASE_FIXTURE(
         R"({"source": {"module": "mo_2", "input": "in_1"}, "target": {"fx": "fx_2", "param": "1"}, "depth": 0.1})");
     CHECK(latency.code == "modulation.target");
     // A choice is refused as such, its hint not the envelope a route through
-    // it would want (review 63 F1): adding one changes nothing.
+    // it would want: adding one changes nothing.
     CHECK(latency.message == "Latency is stepped (or a list), so a route cannot move it");
     CHECK(latency.hint ==
           "automate it with envelope points instead (env.add {fx, param, points}); routes take "
@@ -219,8 +219,8 @@ TEST_CASE_FIXTURE(
         refusal("modulate", R"({"target": {"fx": "fx_2", "param": "1"}, "source": "lfo"})");
     CHECK(choice.code == "modulation.target");
     CHECK(choice.message == latency.message);
-    // A name it lacks: the hint names what an envelope reaches, as such
-    // (review 64 F1), though no parameter takes a route directly.
+    // A name it lacks: the hint names what an envelope reaches, as such,
+    // though no parameter takes a route directly.
     const auto unknown = refusal(
         "modulation.add",
         R"({"source": {"module": "mo_2", "input": "in_1"}, "target": {"fx": "fx_2", "param": "nope"}, "depth": 0.1})");
@@ -262,7 +262,7 @@ TEST_CASE_FIXTURE(
     ModulationRig,
     "modulation commands: removing a route's source or target removes it, with a warning") {
     app->setupFixture(d, "song_with_modulation");
-    // Each names its cause (round 193, the GUI): the FX is the target; the
+    // Each names its cause: the FX is the target; the
     // rack and its Mod Out (the source) go with the module, rack or track.
     const auto removedBy = [&](std::string name, std::string_view args, const char* reason) {
         CAPTURE(name);
@@ -301,8 +301,7 @@ TEST_CASE_FIXTURE(
 TEST_CASE_FIXTURE(
     ModulationRig,
     "modulation commands: a modulated send turned MIDI loses its route, with a warning") {
-    // Review round 52, F1. Commands cannot add a mixer target before step M2,
-    // but a file can hold one; the route goes the way a removed target's does.
+    // The route goes the way a removed target's does.
     app->setupFixture(d, "song_with_mod_out");
     run("track.add", R"({"name": "Verb", "type": "buss"})");
     run("track.add", R"({"name": "Keys"})");
@@ -592,8 +591,8 @@ struct TakeRoutes : ModulationRig {
 };
 }  // namespace
 
-TEST_CASE_FIXTURE(
-    TakeRoutes, "modulation commands: a route into a take that does not play is inert: take (M5)") {
+TEST_CASE_FIXTURE(TakeRoutes,
+                  "modulation commands: a route into a take that does not play is inert: take") {
     // Transport's `playing` into mo_2.in_1, so a route is fed (no `source`).
     run("module.add", R"({"rack": "rk_1", "type": "transport"})");  // mo_3
     run("cable.add", R"({"from": "mo_3.playing", "to": "mo_2.in_1"})");
@@ -652,9 +651,8 @@ TEST_CASE_FIXTURE(
     CHECK(pieces[firstFirst ? 1 : 0].second == "take");
 }
 
-TEST_CASE_FIXTURE(
-    TakeRoutes,
-    "modulation commands: take.add {from} copies the routes into the FX it copies (M5)") {
+TEST_CASE_FIXTURE(TakeRoutes,
+                  "modulation commands: take.add {from} copies the routes into the FX it copies") {
     const std::string fx = takeFx("com.suppleaudio.test.gain");
     route(fx, "gain", 0.25);
     // A copy of the take within its item: its FX's copy carries the route,
@@ -685,10 +683,10 @@ TEST_CASE_FIXTURE(
 TEST_CASE_FIXTURE(
     TakeRoutes,
     "modulation commands: take.add {from} copies the take's envelopes, so a route through one "
-    "stays live (M5)") {
+    "stays live") {
     // The copy is a copy like any other (copyTake): its FX and take carry
     // their envelopes, so a route into a parameter reached through its
-    // envelope (the fixed gain's gain, ADR-0096 M4) plays on the copy too,
+    // envelope (the fixed gain's gain) plays on the copy too,
     // and the whole survives a save and reopen.
     const std::string lfo =
         run("module.add", R"({"rack": "rk_1", "type": "lfo"})").find("module")->asString();
@@ -746,7 +744,7 @@ TEST_CASE_FIXTURE(
     CHECK(inert(d2) == std::vector<std::string>{"take", ""});
 }
 
-TEST_CASE("each command declares the modulation codes it answers (ADR-0096 M5)") {
+TEST_CASE("each command declares the modulation codes it answers") {
     EngineRegistry registry;
     auto need = [&](std::string_view name, std::string_view code) {
         CHECK_MESSAGE(errorCodes(registry, name).contains(std::string(code)), name << ": " << code);
@@ -781,9 +779,8 @@ TEST_CASE("each command declares the modulation codes it answers (ADR-0096 M5)")
     need("item.mix-to-track.commit", "item.mix_stale");
 }
 
-TEST_CASE_FIXTURE(
-    ModulationRig,
-    "modulation commands: track.duplicate copies every route into the track (round 192 F1 f)") {
+TEST_CASE_FIXTURE(ModulationRig,
+                  "modulation commands: track.duplicate copies every route into the track") {
     // Its fader, pan and width, its send's level, its chain FX and its take
     // FX: each route onto the copy's counterpart, with the same source and
     // depth, in one undo step. A route into another track is not copied.
@@ -861,11 +858,10 @@ TEST_CASE_FIXTURE(
     CHECK(app->view().modulations.size() == 7);
 }
 
-TEST_CASE_FIXTURE(
-    TakeRoutes,
-    "modulation: a route through a take FX's envelope moves it, at any block size (M5, R3)") {
-    // The fixed gain's gain is reached only through its envelope (ADR-0096
-    // M4). In a take's chain the lane runs on the plan's grid as a track
+TEST_CASE_FIXTURE(TakeRoutes,
+                  "modulation: a route through a take FX's envelope moves it, at any block size") {
+    // The fixed gain's gain is reached only through its envelope.
+    // In a take's chain the lane runs on the plan's grid as a track
     // chain's does, so the route moves the print, the same at 37, 128 and
     // 512, and a disabled route leaves the envelope's level.
     run("module.add", R"({"rack": "rk_1", "type": "transport"})");  // mo_3
@@ -895,7 +891,7 @@ TEST_CASE_FIXTURE(
 
 TEST_CASE_FIXTURE(
     TakeRoutes,
-    "modulation commands: a take FX is a target, and copies of its take keep its routes (M5)") {
+    "modulation commands: a take FX is a target, and copies of its take keep its routes") {
     const auto warned = [](const json::Value& r, std::string_view code,
                            std::string_view reason = {}) {
         const json::Value* warnings = r.find("warnings");
@@ -962,7 +958,7 @@ TEST_CASE_FIXTURE(
 
 namespace {
 // The "song" project with a gain on tr_1 that a follower of a new track,
-// Listened, modulates through its rack (rounds 193 to 204).
+// Listened, modulates through its rack.
 struct FollowedGain : ModulationRig {
     std::string listened, gain, rack;
     void follow(const char* listenedArgs) {
@@ -984,9 +980,8 @@ struct CycleVariant : FollowedGain {
 };
 }  // namespace
 
-TEST_CASE_FIXTURE(
-    FollowedGain,
-    "modulation commands: fx.move onto a track the rack hears is refused (round 193 R2)") {
+TEST_CASE_FIXTURE(FollowedGain,
+                  "modulation commands: fx.move onto a track the rack hears is refused") {
     // A gain on tr_1 modulated by a follower of Listened: moved onto
     // Listened, the rack would hear the FX it moves. The refusal is the
     // declared modulation.cycle at the moved-to track, and nothing moves.
@@ -1000,9 +995,9 @@ TEST_CASE_FIXTURE(
     CHECK(std::find(chain.begin(), chain.end(), *model::Id::parse(gain)) != chain.end());
 }
 
-TEST_CASE_FIXTURE(FollowedGain,
-                  "modulation commands: a send or parent send into what the rack hears is refused "
-                  "(round 195 F2)") {
+TEST_CASE_FIXTURE(
+    FollowedGain,
+    "modulation commands: a send or parent send into what the rack hears is refused") {
     // A gain on tr_1 modulated by a follower of the buss Listened. Each edit
     // that would feed Listened from tr_1 closes a cycle (tr_1 -> Listened ->
     // the rack -> tr_1): a send (route.add, route.set re-targeted), tr_1
@@ -1040,10 +1035,8 @@ TEST_CASE_FIXTURE(FollowedGain,
             "parent send off");
 }
 
-TEST_CASE(
-    "modulation commands: a Notes module or a rack input closing a cycle is refused "
-    "(rounds 198 F1, 199, 200)") {
-    // As round 195 F2's: a gain on tr_1 modulated by a follower of the buss
+TEST_CASE("modulation commands: a Notes module or a rack input closing a cycle is refused") {
+    // A gain on tr_1 is modulated by a follower of the buss
     // Listened (rk_1), plus a channel Other. Variants 0-3: a Notes module in
     // rk_1 that follows Other while tr_1 sends MIDI to Other hears tr_1:
     // tr_1 -> rk_1 -> tr_1 (made following Other, its source set to Other,
@@ -1051,17 +1044,17 @@ TEST_CASE(
     // rack has a sourceless Notes module that tr_1's MIDI send to Synth
     // reaches; Other sends into Listened; Synth's Out picked as Other's
     // input closes rk_2 -> Other -> Listened -> rk_1 -> tr_1 -> rk_2.
-    // Round 200: variant 5 pastes a Notes module that follows Other into
+    // Variant 5 pastes a Notes module that follows Other into
     // rk_1; variants 6 and 7 move rk_1 onto Other, tr_1 sending MIDI to
     // Other, then load a preset with a sourceless Notes module or patch one
     // in (refused by the nested module.add at the module's entry); variants
     // 8 and 9 are variant 4 with the parent send turned off, or turned on
-    // when it already was: the record rack closed the cycle (F3). Round 202
-    // F1: variant 10 is variant 4 with Other under Listened, its parent send
+    // when it already was: the record rack closed the cycle.
+    // Variant 10 is variant 4 with Other under Listened, its parent send
     // off, turned on with the record rack: Other's send to Listened makes
     // the parent send redundant, so the answer is the record rack's, and
-    // following its hint (the parent send alone) is accepted. Round 204 F1:
-    // an argument that leaves the stored value as it is picks no row, so
+    // following its hint (the parent send alone) is accepted.
+    // An argument that leaves the stored value as it is picks no row, so
     // variant 11 (route.set of Other's send to Listened {from: tr_1, to:
     // Listened, unchanged}) answers /from, and variant 12 (module.set {source:
     // Other, unchanged, source_sends: true}) answers /source_sends; following
@@ -1180,7 +1173,7 @@ void CycleVariant::refuse(int variant) {
         args["module"] = module;
         args["source"] = other;
         args["source_sends"] = true;
-    } else {  // Synth's Out as Other's input (round 199 probe I; 8, 9 round 200 F3; 10)
+    } else {  // Synth's Out as Other's input
         const std::string synth = run("track.add", R"({"name": "Synth"})")["track"].asString();
         auto addRack = json::Value::object({{"track", synth}});
         json::Value made = run("rack.add", addRack);
@@ -1237,9 +1230,8 @@ void CycleVariant::refuse(int variant) {
     }
 }
 
-TEST_CASE_FIXTURE(
-    ModulationRig,
-    "modulation commands: exploding takes onto tracks may not close a cycle (M5, G2)") {
+TEST_CASE_FIXTURE(ModulationRig,
+                  "modulation commands: exploding takes onto tracks may not close a cycle") {
     app->setupFixture(d, "song");
     // T (tr_3) sits in the buss F (tr_2) with its parent send off, so a rack
     // on T may follow F and modulate an FX on T's second take: T does not
@@ -1275,8 +1267,7 @@ TEST_CASE_FIXTURE(
 
 TEST_CASE_FIXTURE(
     ModulationRig,
-    "modulation commands: a copy past 4096 routes is refused whole; a recording's is trimmed "
-    "(M5)") {
+    "modulation commands: a copy past 4096 routes is refused whole; a recording's is trimmed") {
     app->setupFixture(d, "song_with_mod_out");
     const auto added = run("item.add", R"({"track": "tr_1", "bar": 1, "notation": "1: C4:w"})");
     const std::string item = added.find("item")->asString();
@@ -1327,7 +1318,7 @@ TEST_CASE_FIXTURE(
     CHECK(t.preview().modulations.size() == model::kMaxModulations);
     // A copy whose source the destination lacks (a paste from a retained
     // version naming a Mod Out since removed) goes first, with reason
-    // source (round 193: the warning carries it).
+    // source.
     model::EditTxn u(app->head(), app->head().version + 1);
     model::Modulation orphan = *app->head().modulations.find(original);
     orphan.source.module = *model::Id::parse("mo_1");  // the rack's Out, not a Mod Out

@@ -2394,10 +2394,10 @@ TEST_CASE("a playrate move lands just past what the converters read ahead, never
 }
 
 TEST_CASE("a deferred playrate edit whose reload fails never frees what the playing plan runs") {
-    // Review 37 F1. A structural edit inside a prepared playrate span is
-    // deferred; when its reload failed before taking a generation, the engine
-    // went on naming the unplayed session as its latest, and the prune freed
-    // the instances it dropped while the playing plan still ran them.
+    // A structural edit inside a prepared playrate span is deferred. When its
+    // reload fails before taking a generation, the engine names the playing
+    // session as its latest again: a prune by the unplayed one would free
+    // instances the playing plan still runs.
     for (bool anticipative : {false, true}) {
         CAPTURE(anticipative);
         Deferral d(true, anticipative);
@@ -2452,13 +2452,12 @@ TEST_CASE("a deferred playrate edit whose reload fails never frees what the play
 }
 
 TEST_CASE("a deferred structural edit compiles even while a playrate move waits in a full queue") {
-    // Review 37b F1. Knob moves faster than the audio consumes them fill the
-    // scalar queue, and a refused last move stays pending (scalarPending_).
-    // A structural edit deferred meanwhile reached service()'s reload, where
-    // the scalar shortcut took it without compiling: the edit never played,
-    // nothing said so, and the prune against the latest session freed what
-    // the playing plan ran. In-callback, so nothing drains the queue between
-    // the moves. The control's last move repeats the queued value, so
+    // Knob moves faster than the audio consumes them fill the scalar queue,
+    // and a refused last move stays pending (scalarPending_). The reload of a
+    // structural edit deferred meanwhile must compile it: the scalar shortcut
+    // would take it unheard and unsaid, and the prune against the latest
+    // session free what the playing plan runs. In-callback, so nothing drains
+    // the queue between the moves. The control's last move repeats the queued value, so
     // nothing stays pending.
     for (bool refused : {true, false}) {
         CAPTURE(refused);
@@ -2490,12 +2489,11 @@ TEST_CASE("a deferred structural edit compiles even while a playrate move waits 
 }
 
 TEST_CASE("a context edit made while a structural edit is deferred does not swallow it") {
-    // ADR-0095, review round 53 F2. A structural edit deferred past a future non-unity
-    // plan waits as `latest_`. A chord edit then reloads and differs from `latest_` in
-    // the context alone; the context shortcut must not take it in a way that loses the
-    // waiting edit. (loadContextOnly also carries loadScalarRate's deferral guards; this
-    // test pins the outcome, that the removal still compiles and plays, not the guards.
-    // They are redundant by construction: the shortcut adopts the whole new session,
+    // A structural edit deferred past a future non-unity plan waits as `latest_`. A chord edit then
+    // reloads and differs from `latest_` in the context alone; the context shortcut must not take
+    // it in a way that loses the waiting edit. (loadContextOnly also carries loadScalarRate's
+    // deferral guards; this test pins the outcome, that the removal still compiles and plays, not
+    // the guards. They are redundant by construction: the shortcut adopts the whole new session,
     // which holds the removal, and every path they protect reloads latest_ itself. They
     // are kept to match the other shortcuts.)
     Deferral d(true);
@@ -2525,12 +2523,11 @@ TEST_CASE("a context edit made while a structural edit is deferred does not swal
 }
 
 TEST_CASE("a playrate move a full queue refused still plays after a deferred edit fails") {
-    // Review 37c F1. A refused move (full scalar queue) stays pending. A
-    // structural edit deferred meanwhile clears that when its reload starts
-    // compiling, since the compile would carry the move; when the compile
-    // failed, the restore put the session back but not the pending move,
-    // and nothing retried it. In-callback, so nothing drains the queue
-    // between the moves.
+    // A refused move (full scalar queue) stays pending. A structural edit
+    // deferred meanwhile clears that when its reload starts compiling, since
+    // the compile would carry the move; when the compile fails, the restore
+    // puts back the pending move with the session. In-callback, so nothing
+    // drains the queue between the moves.
     Deferral d(false);
     auto& engine = d.engine();
     d.prepareRateSpan();
@@ -2553,10 +2550,9 @@ TEST_CASE("a playrate move a full queue refused still plays after a deferred edi
 }
 
 TEST_CASE("a deferred edit that never played is reported even when a later load fails first") {
-    // Review 37b suggestion 1. A seek's reload ends a deferral in failure,
-    // which queues the "never played" error for the app's next tick. An
-    // unrelated edit whose own load fails before that tick took the queued
-    // error and emitted only its own.
+    // A seek's reload ends a deferral in failure, which queues the "never
+    // played" error for the app's next tick. An unrelated edit whose own load
+    // fails before that tick emits both.
     Deferral d(false);
     auto& f = d.f;
     auto& engine = d.engine();

@@ -751,7 +751,7 @@ std::vector<model::Id> childrenOf(const model::Session& s, std::string_view trac
 }
 }  // namespace
 
-TEST_CASE_FIXTURE(Commands, "track.move re-parents, reorders, and refuses a cycle (review 14 D5)") {
+TEST_CASE_FIXTURE(Commands, "track.move re-parents, reorders, and refuses a cycle") {
     run(bus, "track.add", R"({"name":"A","type":"buss"})");  // tr_1
     run(bus, "track.add", R"({"name":"B","type":"buss"})");  // tr_2
     run(bus, "track.add", R"({"name":"C","index":0})");      // tr_3, first under the master
@@ -3250,7 +3250,7 @@ TEST_CASE_FIXTURE(Commands,
 }
 
 // ---------------------------------------------------------------------------------------
-// Plug-in parameter references (session-model; review round 72 D1 to D4)
+// Plug-in parameter references (session-model)
 
 namespace {
 bool hasWarning(const std::vector<schema::Warning>& warnings, std::string_view code) {
@@ -3303,7 +3303,7 @@ TEST_CASE("plug-in parameter references: one resolver for keys, ids and names") 
     }
     // A parameter no key describes keeps its id.
     CHECK(resolveParam(list, &schema, "Drive", "P")->canonical == "0");
-    // Round 79 J2: an entry without an id is not a key (the host refuses
+    // An entry without an id is not a key (the host refuses
     // such a schema; this keeps one spelling if one got through).
     const auto idless = *json::parse(R"({"params":{"mix":{"name":"Mix"}}})");
     auto bare = requireValue(resolveParam(list, &idless, "mix", "P"));
@@ -3315,9 +3315,9 @@ TEST_CASE("plug-in parameter references: one resolver for keys, ids and names") 
 TEST_CASE_FIXTURE(
     Vst3Commands,
     "plug-in parameter references: a VST3's parameter is one parameter however named") {
-    // D1: an envelope by id, then by name, made two lanes; D2: a name in
-    // another case was refused by envelopes and taken by routes. Both are
-    // stored as the canonical id and answered with the display name.
+    // By id, by name and by a name in another case: each is stored as the
+    // canonical id and answered with the display name, for envelopes and
+    // routes alike.
     json::Value listed = run(bus, "plugin.list", R"({"filter":"Test VST3 Gain"})");
     std::string plugin;
     for (const auto& p : listed["plugins"].asArray())
@@ -3363,7 +3363,7 @@ TEST_CASE_FIXTURE(
 
 TEST_CASE_FIXTURE(
     Commands, "plug-in parameter references: an ambiguous name is refused and warned of at open") {
-    // D3: two parameters named "Gain". A command refuses the name and lists
+    // Two parameters named "Gain". A command refuses the name and lists
     // the ids; the id works. An older file that stored the name opens, binds
     // the first, and says so; two envelopes on one parameter are warned of.
     run(bus, "track.add", R"({"name":"Fx"})");
@@ -3378,7 +3378,7 @@ TEST_CASE_FIXTURE(
         failure(bus, "modulate", R"({"target":{"fx":"fx_1","param":"gain"},"source":"lfo"})");
     CHECK(route.code == "modulation.target");
     CHECK(route.hint.find("0 (Gain)") != std::string::npos);
-    // Round 75 G3: a name the plug-in lacks names the plug-in, as env.add does.
+    // A name the plug-in lacks names the plug-in, as env.add does.
     const auto lacking =
         failure(bus, "modulate", R"({"target":{"fx":"fx_1","param":"nope"},"source":"lfo"})");
     CHECK(lacking.message == "Test Twin Gain has no parameter \"nope\"");
@@ -3399,7 +3399,7 @@ TEST_CASE_FIXTURE(
     REQUIRE(app->open(dir.path / "older.json", &warnings));
     CHECK(hasWarning(warnings, "param.ambiguous"));
     CHECK(hasWarning(warnings, "env.duplicate"));
-    // Round 75 G3: the hint is said once.
+    // The hint is said once.
     for (const auto& w : warnings)
         if (w.code == "param.ambiguous") {
             CAPTURE(w.message);
@@ -3415,7 +3415,7 @@ TEST_CASE_FIXTURE(
 TEST_CASE_FIXTURE(
     Commands,
     "plug-in parameter references: an older spelling on a semantic plug-in is warned of") {
-    // Review round 75: an older file's envelope by id, and a route by name,
+    // An older file's envelope by id, and a route by name,
     // on a semantic plug-in play, but no lookup by parameter finds them. The
     // warning at open says what does not work and how to fix it.
     run(bus, "track.add", R"({"name":"Fx"})");
@@ -3440,7 +3440,7 @@ TEST_CASE_FIXTURE(
             CHECK(w.message.find("lane lookup does not find it") != std::string::npos);
             CHECK(w.message.find("env.remove") != std::string::npos);
             CHECK(w.message.find("as gain") != std::string::npos);
-            // Round 79 J1: re-add under the same spelling, which converts.
+            // Re-add under the same spelling, which converts.
             CHECK(w.message.find("same points under the same spelling, \"0\"") !=
                   std::string::npos);
             CHECK(w.message.find("converting the points") != std::string::npos);
@@ -3461,7 +3461,7 @@ TEST_CASE_FIXTURE(
 
 TEST_CASE_FIXTURE(Commands,
                   "plug-in parameter references: a parameter the plug-in does not automate") {
-    // D4: the refusal no longer tells the caller to automate what cannot be
+    // The refusal no longer tells the caller to automate what cannot be
     // automated, and env.add refuses it too; fx.param.set still sets it.
     run(bus, "track.add", R"({"name":"Fx"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.manual-gain"})");

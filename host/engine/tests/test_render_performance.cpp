@@ -160,12 +160,12 @@ TEST_CASE("a performance render refuses what it cannot play, one code per cause"
         {"a given object cannot be as heard", "render.dry-run",
          withPerformance(j(R"({"as_heard": true})"), given()), "render.not_as_heard",
          "/args/performance"},
-        // start_beat or end_beat in the call (round 174 F3).
+        // start_beat or end_beat in the call.
         {"start_beat in the call", "render.mix",
          withPerformance(j(R"({"start_beat": 8})"), given()), "render.args", "/args/start_beat"},
         {"end_beat in the call", "render.dry-run",
          withPerformance(j(R"({"end_beat": 16})"), given()), "render.args", "/args/end_beat"},
-        // A clip launch with no clip, a clip of another track (F5).
+        // A clip launch with no clip, a clip of another track.
         {"a clip launch with no clip", "render.dry-run", withPerformance(j("{}"), launches(R"([
         {"frame": 96000, "track": "tr_1", "action": "clip", "anchor": 96000,
          "anchor_beat": 4}])")),
@@ -196,7 +196,7 @@ TEST_CASE("a performance render refuses what it cannot play, one code per cause"
     CHECK(dry["range"]["end_beat"].asDouble() == doctest::Approx(8));
 }
 
-TEST_CASE("a dry run with a performance renders the mix whatever the saved source (round 174 F2)") {
+TEST_CASE("a dry run with a performance renders the mix whatever the saved source") {
     Project p;
     twoTracks(p);
     p.run("project.set", R"({"render": {"source": "regions"}})");
@@ -210,7 +210,7 @@ TEST_CASE("a dry run with a performance renders the mix whatever the saved sourc
     CHECK(e.hint.find("operation mix") != std::string::npos);
 }
 
-TEST_CASE("a looped performance's range is the song span it covers (round 174 F4)") {
+TEST_CASE("a looped performance's range is the song span it covers") {
     // A bar looped three times: the range ends at the loop's end (bar 2,
     // beat 4), not at three bars of running time.
     Project p;
@@ -383,7 +383,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("a clip removed and restored within one block leaves the capture edited (G2)") {
+TEST_CASE("a clip removed and restored within one block leaves the capture edited") {
     // A client that sends without waiting: the executors may skip the plan
     // without cl_1 and play on, though a return was recorded. The capture
     // says it is not as heard.
@@ -433,7 +433,7 @@ json::Value laterCapture(Project& p, AppLive& live, F&& edit) {
 }
 }  // namespace
 
-TEST_CASE("a removal undone before the executors took it is not a return (round 172 K1)") {
+TEST_CASE("a removal undone before the executors took it is not a return") {
     // The executor went from the plan with cl_1 to the one with it again:
     // it never returned tr_1, and acked nothing. launch.state says cl_1,
     // and a later capture with no edit of its own lacks only a play start
@@ -453,7 +453,7 @@ TEST_CASE("a removal undone before the executors took it is not a return (round 
     CHECK(why == R"(["began_mid_run","began_in_note"])");
 }
 
-TEST_CASE("a removal the executors took, then its undo, is a return (round 174)") {
+TEST_CASE("a removal the executors took, then its undo, is a return") {
     // The executor returned tr_1 at the removal's next block; the undo brings
     // cl_1 back to the plan, not to the track: launch.state says the
     // arrangement, and a capture after both lacks only a play start (and
@@ -476,7 +476,7 @@ TEST_CASE("a removal the executors took, then its undo, is a return (round 174)"
     CHECK(why == R"(["began_mid_run","began_in_note"])");
 }
 
-TEST_CASE("a plug-in that failed before the capture leaves it not as heard (round 174 U1)") {
+TEST_CASE("a plug-in that failed before the capture leaves it not as heard") {
     // The failed bridge leaves the effect dry without a processing error.
     // A fresh render pool can run the effect.
     host::setBridgeExecutable(BRIDGE_PATH);
@@ -519,7 +519,7 @@ TEST_CASE("a launch ack lost to a full ring leaves every later capture not as he
     live.until(20 * kBlock);
     CHECK_FALSE(p.run("launch.state", "{}")["unlogged"].asBool());
     p.run("launch.clip", R"({"clip": "cl_1"})");  // on bar 2, frame 96000
-    // Filled after the launch, which reads the acks first (round 205 F2).
+    // Filled after the launch, which reads the acks first.
     REQUIRE(EngineTestAccess::fillLaunchRing(*p.app->engine()) > 0);
     live.backend.run(760 - 20);  // past it, with no service
     live.cycles = 760;
@@ -533,8 +533,8 @@ TEST_CASE("a launch ack lost to a full ring leaves every later capture not as he
     std::string why = json::writeCompact(dry["not_heard_because"]);
     INFO(why);
     CHECK(why == R"(["launch_unlogged"])");
-    // launch.state says what it knows: the log may miss a launch (round
-    // 178 F4); its tracks may be stale.
+    // launch.state says what it knows: the log may miss a launch, and
+    // its tracks may be stale.
     CHECK(p.run("launch.state", "{}")["unlogged"].asBool());
     // Begun later: still not as heard for it.
     p.run("launch.capture", R"({"on": true})");
@@ -592,7 +592,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("a return on a latency-delayed track is logged on its timeline (round 176 F2)") {
+TEST_CASE("a return on a latency-delayed track is logged on its timeline") {
     // tr_1 is delayed 64 frames by tr_2's latent gain. Its return switches
     // its input at stream S, which is S - 64 on its timeline, where its
     // launches are placed: the whole log replayed equals live.
@@ -661,7 +661,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("a rate handoff the callback skips leaves each class move acked once (round 180 F1)") {
+TEST_CASE("a rate handoff the callback skips leaves each class move acked once") {
     // Under a playrate the callback skips every handoff of an old epoch. A
     // is the callback's plan, B the skipped one(s), C the plan it adopts
     // after a seek; L live, R rendered. A node live in A is the callback's
@@ -771,7 +771,7 @@ TEST_CASE("a rate handoff the callback skips leaves each class move acked once (
     }
 }
 
-TEST_CASE("an engine stop and start forget the handoff the callback skipped (round 180 F2)") {
+TEST_CASE("an engine stop and start forget the handoff the callback skipped") {
     // classBase_ points into plans_, which stop() frees; a restarted engine
     // must not judge its first handoff against it.
     Project p;
@@ -798,7 +798,7 @@ TEST_CASE("an engine stop and start forget the handoff the callback skipped (rou
     }
 }
 
-TEST_CASE("a launch ack lost just before the capture ends still marks it (round 178 F3)") {
+TEST_CASE("a launch ack lost just before the capture ends still marks it") {
     // The drop is not serviced before launch.capture off closes the capture.
     Project p;
     twoTracks(p);
@@ -807,7 +807,7 @@ TEST_CASE("a launch ack lost just before the capture ends still marks it (round 
     REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");  // on bar 2, frame 96000
-    // Filled after the launch, which reads the acks first (round 205 F2).
+    // Filled after the launch, which reads the acks first.
     REQUIRE(EngineTestAccess::fillLaunchRing(*p.app->engine()) > 0);
     live.backend.run(760 - 20);  // past it, with no service
     live.cycles = 760;
@@ -863,7 +863,7 @@ bool declares(const cmd::CommandInfo& info, const std::string& c) {
 }
 }  // namespace
 
-TEST_CASE("each render.* command declares every code its sources answer (round 183 F1)") {
+TEST_CASE("each render.* command declares every code its sources answer") {
     // A lint per command, so that no command leans on another's entry: a
     // client words a refusal from the registry entry of the command it ran
     // (engine.md §3.1). Schema codes are every command's and not listed. A
@@ -939,9 +939,8 @@ TEST_CASE("each render.* command declares every code its sources answer (round 1
             any = any || declares(*info(name), c);
         if (!any) undeclared.push_back("render.preset.*: " + c + " (" + file + ")");
     }
-    // The union above cannot see one command drop a code another declares
-    // (round 185 S1, the reviewer's MP1 and MP2), so per command: each that
-    // reads a preset or the default declares the reads, render.preset.save
+    // The union above cannot see one command drop a code another declares, so per
+    // command: each that reads a preset or the default declares the reads, render.preset.save
     // the writes too, and render.settings resolveFor's own refusals.
     const std::vector<std::string> reads = {"file.open", "file.read", "file.too_large",
                                             "json.parse.trailing_comma"};
@@ -966,7 +965,7 @@ TEST_CASE("each render.* command declares every code its sources answer (round 1
             if (!declares(*info(queue), e.code))
                 undeclared.push_back(std::string(queue) + ": " + e.code + " (as " + render + ")");
     CHECK(declares(*info("render.queue.run"), "render.queue_empty"));
-    CHECK(declares(*info("render.preset.delete"), "render.preset_write"));  // round 183 S2
+    CHECK(declares(*info("render.preset.delete"), "render.preset_write"));
     std::string list;
     for (const std::string& u : undeclared) list += u + "\n";
     INFO("undeclared:\n" << list);
@@ -1109,7 +1108,7 @@ TEST_CASE("a capture begun while playing inside a sounding note says began_in_no
         }
     }
     SUBCASE("fixed as the capture began: removing the notes after it changes nothing") {
-        // round 220 F2: the fact was judged from the newest plan at each read.
+        // The fact is judged once, not from the newest plan at each read.
         Project p;
         twoTracks(p);
         AppLive live(p, kInCallback, kBlock, 48000 * 9);
@@ -1133,7 +1132,7 @@ TEST_CASE("a capture begun while playing inside a sounding note says began_in_no
         CHECK(reasons(p) == Reasons{"began_mid_run", "began_in_note"});
     }
     SUBCASE("a note the sustain pedal holds past its off, arrangement and clip") {
-        // round 220 F3: G3 ends at beat 3 of bar 1 (48000) with the pedal
+        // G3 ends at beat 3 of bar 1 (48000) with the pedal
         // (CC 64) down to bar 2 beat 3 (144000): on an instrument that
         // honours it the note sounds on. The clip (launched on bar 2,
         // 96000) holds its G3 (to 120000) with the pedal to its beat 4

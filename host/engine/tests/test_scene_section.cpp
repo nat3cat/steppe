@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Scene <-> section over the bus (ADR-0097, step L4a): scene.insert,
+// Scene <-> section over the bus (ADR-0097): scene.insert,
 // scene.capture and arrangement.build, their refusals, one undo step each,
 // save and reopen, and the round trip between a scene and a section.
 #include <doctest/doctest.h>
@@ -668,7 +668,7 @@ TEST_CASE("arrangement.build lays scenes one after the other, each with its sect
     CHECK(l.head().items.size() == 6);
 }
 
-// --- write_context (ADR-0098 X5) -------------------------------------------------------
+// --- write_context (ADR-0098) -------------------------------------------------------
 
 namespace {
 
@@ -915,7 +915,7 @@ TEST_CASE(
 }
 
 TEST_CASE("scene.insert lays a clip take's FX envelope in timeline beats, pass after pass") {
-    // Review round 69 F2 (the reviewer's probe P2): cl_1, a four-beat loop,
+    // cl_1, a four-beat loop,
     // has the gain fixture on its take with an envelope from 0 dB at beat 0
     // to -24 dB at beat 3, in clip time (C2). Laid at bar 3 for two bars,
     // the item's copy repeats it each pass from the item's start: the value

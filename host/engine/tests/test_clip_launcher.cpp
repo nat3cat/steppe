@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip launcher's model commands over the bus (ADR-0097, step L1):
+// The clip launcher's model commands over the bus (ADR-0097):
 // scene.*, clip.*, item.add {clip}, the cascades and session.describe.
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>
@@ -311,7 +311,7 @@ TEST_CASE("clip.set edits fields; a null quantize returns to the project's") {
 }
 
 TEST_CASE("clip.set fades an audio clip; a MIDI clip refuses a fade") {
-    // S3 step C: an audio clip's fades, as an item's (schema 2.22).
+    // An audio clip's fades, as an item's (schema 2.22).
     Launcher l;
     auto args = j(R"({"track": "tr_1", "scene": "sc_1"})");
     args["audio_file"] = l.wav("pad.wav", 1.5).string();
@@ -343,7 +343,7 @@ TEST_CASE("clip.set fades an audio clip; a MIDI clip refuses a fade") {
 }
 
 TEST_CASE("an audio item's fades go to its clip and back; a MIDI item's are not kept") {
-    // S3 step C: item -> clip -> item keeps both fades and their shapes,
+    // Item -> clip -> item keeps both fades and their shapes,
     // through a save and reopen.
     Launcher l;
     l.run("track.add", R"({"name": "Pad"})");  // tr_2
@@ -378,7 +378,7 @@ TEST_CASE("an audio item's fades go to its clip and back; a MIDI item's are not 
 }
 
 TEST_CASE("scene.insert lays a repeating audio clip with fades one item per pass") {
-    // S3 step C, Q4 rule 2: one looped item could only fade at its outer
+    // One looped item could only fade at its outer
     // edges. A 0.75 s period over a 2 s bar: passes at 0, 0.75 and 1.5 s, the
     // last cut at 0.5 s, keeping its fade-in, its fade-out past the cut.
     Launcher l;
@@ -411,7 +411,7 @@ TEST_CASE("scene.insert lays a repeating audio clip with fades one item per pass
 }
 
 TEST_CASE("scene.insert plays out a pass its span's end cuts inside the clip's fade-out") {
-    // Review round 135, N1: as launch.commit lays a clip still playing at a
+    // As launch.commit lays a clip still playing at a
     // capture's end, never a hard cut through a fade. A 0.75 s period with a
     // 0.3 s fade-out (from 0.45 s) over a 2 s bar: the third pass, cut at
     // 0.5 s, runs on to its end at 2.25 s under its fade-out.
@@ -711,8 +711,8 @@ TEST_CASE("midi.write warns when the notation runs past the clip's or item's len
 
 TEST_CASE("midi.edit's scale ops on a clip read the clip's own context, never the project's") {
     Launcher l;
-    // The project is in C minor from the start; the clip was written in D minor (defect D1:
-    // its A1 used to be read in C minor and snapped to Ab1).
+    // The project is in C minor from the start; the clip was written in D minor:
+    // its A1 is read there, where C minor would snap it to Ab1.
     l.run("key.set", R"({"at": 0, "tonic": "C", "scale": "minor"})");
     l.run("chord.set", R"({"at": 0, "symbol": "Cm"})");
     l.run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: A1:w"})");
@@ -833,7 +833,7 @@ TEST_CASE("midi.get names each note by its own place: a clip's chords, a followi
 
 // under Ab. The cases below move the notes against the song (a split, a trim, a rate, an own
 // context with a phase and a period): each note is named by the chord it sounds under, the
-// place `model::notePlace` gives it, not by its source beat (round 108 S1).
+// place `model::notePlace` gives it, not by its source beat.
 namespace {
 struct Placed {
     Launcher l;
@@ -1179,7 +1179,7 @@ TEST_CASE("item.export writes a clip's MIDI") {
     CHECK(r["notes"].asInt() == 3);
 }
 
-TEST_CASE("item.export of a following item writes what sounds, as after a bake (round 85 G4)") {
+TEST_CASE("item.export of a following item writes what sounds, as after a bake") {
     Launcher l;
     l.run("key.set", R"({"at": 0, "tonic": "Eb", "scale": "major"})");
     l.run("take.set", R"({"take": "tk_1", "context": "1: key C major ~:w", "follow": "key"})");
@@ -1300,12 +1300,12 @@ TEST_CASE("clip audio is prepared after the arrangement, in launch order, as far
         REQUIRE(l.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
                                    EngineOptions{.anticipative = false, .workers = 0}));
         CHECK(l.fails("launch.clip", R"({"clip": "cl_2"})").code == "launch.memory");
-        // The launcher's refusals (step E): cl_2 alone; sc_2 still launches cl_4.
+        // The launcher's refusals: cl_2 alone; sc_2 still launches cl_4.
         const auto memory = l.app->launchRefusal(id("cl_2"));
         CHECK((memory ? memory->code : "") == "launch.memory");
         CHECK_FALSE(l.app->launchRefusal(id("cl_4")));
         CHECK_FALSE(l.app->sceneLaunchRefusal(id("sc_2")));
-        // The batch (round 147 F1) gives the same: cl_2 alone.
+        // The batch gives the same: cl_2 alone.
         const auto batch = l.app->launchRefusals();
         REQUIRE(batch.clips.size() == 1);
         CHECK(batch.clips.begin()->first == id("cl_2"));
@@ -1325,7 +1325,7 @@ TEST_CASE("clip audio is prepared after the arrangement, in launch order, as far
           std::vector<model::Id>{id("cl_3")});
 }
 
-// --- clip context (ADR-0098, step X1) ------------------------------------------------
+// --- clip context (ADR-0098) ------------------------------------------------
 
 namespace {
 
@@ -1584,7 +1584,7 @@ TEST_CASE(
     const auto spanned = l.run("clip.add", std::string(R"({"track": "tr_1", "scene": "sc_1", )") +
                                                kTwoBars + R"(, "context_at": {"at": 14}})");
     // The chord the later build wrote at beat 6 is "no chord" in the clip, as it reads in the
-    // project: Cm does not carry on over it (H4); the key, which has no such point, says that
+    // project: Cm does not carry on over it; the key, which has no such point, says that
     // the earlier one does.
     CHECK(pointsOf(clipOf(l, "cl_1")) == "key@0 C minor, chord@0 Cm, chord@6 ");
     CHECK_FALSE(model::chordAt(clipOf(l, "cl_1"), 7).has_value());
@@ -1887,7 +1887,7 @@ TEST_CASE("laying a clip copies its notes and warns when its key is not the proj
     const auto followed = l.run("item.add", R"({"track": "tr_1", "bar": 9, "clip": "cl_1"})");
     CHECK(warningCodes(followed).find("context.mismatch") == std::string::npos);
     CHECK(followed.find("followed")->find("mode")->asString() == "key");
-    // The notes stay as written (A1); they sound as C minor's G1, D minor's fifth.
+    // The notes stay as written; they sound as C minor's G1, D minor's fifth.
     CHECK(pitchesOf(l, followed.find("item")->asString()) == "33@0");
     CHECK(soundsOf(l, followed.find("item")->asString()) == "31@0");
     CHECK(followed.find("followed")->find("mismatch") == nullptr);
@@ -1943,7 +1943,7 @@ TEST_CASE("the mismatch warning finds a key change inside the span, and comes fr
     CHECK(warningCodes(agrees).empty());
 }
 
-// --- following at placement (ADR-0098 X2) ------------------------------------------------------
+// --- following at placement (ADR-0098) ------------------------------------------------------
 
 TEST_CASE("laying a clip as written warns when its chords are not the project's, key or no key") {
     Launcher l;
@@ -2320,7 +2320,7 @@ TEST_CASE("followed.regions run across a bar where no note starts") {
           "5-5 transpose D minor>E minor 2, 7-7 transpose D minor>F minor 3");
 }
 
-// --- X4d: a take's own context and follow (ADR-0098, following is playback) ------------------
+// --- a take's own context and follow (ADR-0098, following is playback) ------------------
 
 TEST_CASE("take.set gives a take a context and a follow: the notes stay as written") {
     Launcher l;
@@ -2617,7 +2617,7 @@ TEST_CASE("bake then follow sounds as before, with a key change a hair either si
     CHECK(tried >= 20);
 }
 
-TEST_CASE("take.bake keeps the last of two song keys that round onto one source beat (M1)") {
+TEST_CASE("take.bake keeps the last of two song keys that round onto one source beat") {
     Launcher l;
     l.run("key.set", R"({"at": 0, "tonic": "C", "scale": "major"})");
     // Notes on every beat of two bars, laid at beat 16 and played at half rate: a song beat is
@@ -2642,7 +2642,7 @@ TEST_CASE("take.bake keeps the last of two song keys that round onto one source 
     CHECK(baked.context[1].tonic == "F");
 }
 
-TEST_CASE("midi.edit quantize puts a note of a looped part on the grid it plays on (Q2)") {
+TEST_CASE("midi.edit quantize puts a note of a looped part on the grid it plays on") {
     Launcher l;
     // Two bars (an 8-beat loop) with one note a sixteenth into bar 2 (source beat 4.25), at
     // playrate 1.5, laid at beat 32 and looped, then cut after one 8-beat span (beat 40): the
@@ -2847,7 +2847,7 @@ TEST_CASE("take.set context on a part cut from a take reads bar 1 at the item's 
     CHECK(place->take.key.has_value());
 }
 
-TEST_CASE("take.set names every lead-sheet fault take.context_syntax (round 85 G13)") {
+TEST_CASE("take.set names every lead-sheet fault take.context_syntax") {
     Launcher l;
     for (const char* text : {"2: {C}:w\n1: {G}:w\n", "{C}:w\n", "1: {C}:w\n1: {G}:w\n"}) {
         json::Value args = j(R"({"take": "tk_1"})");
@@ -3014,7 +3014,7 @@ TEST_CASE("edits that touch no phase keep each note's context beat, and sound as
     }
 }
 
-TEST_CASE("edits keep a take's non-zero phase, and its second key (round 88 K6)") {
+TEST_CASE("edits keep a take's non-zero phase, and its second key") {
     Launcher l;
     l.run("key.set", R"({"at": 0, "tonic": "Eb", "scale": "major"})");
     l.run("key.set", R"({"at": 20.25, "tonic": "F", "scale": "major"})");
@@ -3069,7 +3069,7 @@ TEST_CASE("edits keep a take's non-zero phase, and its second key (round 88 K6)"
     }
 }
 
-TEST_CASE("a clip made from an item whose context is longer than a clip holds says so (K4)") {
+TEST_CASE("a clip made from an item whose context is longer than a clip holds says so") {
     Launcher l;
     l.run("key.set", R"({"at": 0, "tonic": "C", "scale": "major"})");
     // A one-bar clip with sixteen chord changes in it, laid over 260 bars: its take repeats them
@@ -3096,7 +3096,7 @@ static void longContextItem(Launcher& l) {
     l.run("scene.insert", R"({"scene": "sc_1", "bar": 9, "bars": 260})");
 }
 
-TEST_CASE("scene.capture of an item whose context is longer than a clip holds says so (K4)") {
+TEST_CASE("scene.capture of an item whose context is longer than a clip holds says so") {
     Launcher l;
     longContextItem(l);
     l.run("region.add", R"({"start": 32, "end": 1072, "name": "Long"})");
@@ -3181,7 +3181,7 @@ TEST_CASE("take.bake replays on another branch with the pitches the user heard")
     CHECK(l.head().takes.find(id("tk_1"))->follow == model::ClipFollow::None);
 }
 
-TEST_CASE("midi.get {sounding} answers in item time, and counts what it answered (G9, G10)") {
+TEST_CASE("midi.get {sounding} answers in item time, and counts what it answered") {
     Launcher l;
     l.run("key.set", R"({"at": 0, "tonic": "Eb", "scale": "major"})");
     l.run("take.set", R"({"take": "tk_1", "context": "1: key C major ~:w", "follow": "key"})");

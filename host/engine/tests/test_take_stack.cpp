@@ -993,8 +993,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "the route warnings' reason words are one list: the code's, the schema's and the spec's "
-    "(round 195 F4)") {
+    "the route warnings' reason words are one list: the code's, the schema's and the spec's") {
     // Every emitter writes a model::RouteWarningReason, as its word
     // (reasonWord); the recording warning's schema exports the same words;
     // and session-model.md lists exactly these under the warnings that
@@ -1039,7 +1038,7 @@ TEST_CASE(
         CHECK_MESSAGE(inCode.count(w), "not in the code: " << w);
 }
 
-TEST_CASE("an overdub past the route limit says why in its record.warning event (round 194)") {
+TEST_CASE("an overdub past the route limit says why in its record.warning event") {
     // The item's take has a gain modulated from the rack's Mod Out; the
     // project holds the most routes it may. The overdub's copy of the take
     // copies the route, which the commit drops (a recording is never
@@ -1108,7 +1107,7 @@ TEST_CASE("midi_overdub keeps its own rule: a take with the played notes added")
     CHECK(f.notes(item.takes[1]).notes.size() == 2);
 }
 
-// Round 134 G3/G4: a commit's own warnings go out as record.warning events once the takes are in
+// A commit's own warnings go out as record.warning events once the takes are in
 // the project, so a client that did not stop the recording (the GUI, when an agent, a MIDI
 // controller or the engine stopped it) still sees where each take went; once each, and none for a
 // commit that adds none.

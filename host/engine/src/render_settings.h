@@ -53,8 +53,8 @@ struct RenderPreset {
     bool factory = false;
     rs::Settings settings;
     // A user preset whose file cannot be read: the error reading it, its
-    // path under /args/name as render.preset.load {name} answers it (round
-    // 186 F1). `settings` is then empty.
+    // path under /args/name as render.preset.load {name} answers it.
+    // `settings` is then empty.
     std::optional<Error> damaged;
 };
 // Factory presets (compiled in, read-only), then the user's, by name. A

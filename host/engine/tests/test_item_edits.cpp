@@ -362,7 +362,7 @@ TEST_CASE("consolidating MIDI items refuses when only some follow, or a chased n
     CHECK(f.app->head().items.size() == 3);  // nothing changed
 }
 
-TEST_CASE("consolidating an item whose context is longer than a take holds refuses (round 91 M3)") {
+TEST_CASE("consolidating an item whose context is longer than a take holds refuses") {
     Fixture f(false);
     f.run("track.add", R"({"name":"Keys"})");  // tr_1
     f.run("scene.add", R"({"name":"One"})");   // sc_1
@@ -392,7 +392,7 @@ TEST_CASE("consolidating an item whose context is longer than a take holds refus
     CHECK(text.find("context too long") != std::string::npos);
 }
 
-TEST_CASE("consolidating a lone following item keeps a note held into its start (round 85 G11)") {
+TEST_CASE("consolidating a lone following item keeps a note held into its start") {
     Fixture f;
     f.run("track.add", R"({"name":"Keys"})");  // tr_2
     f.run("key.set", R"({"at":0,"tonic":"Eb","scale":"major"})");
@@ -605,7 +605,7 @@ TEST_CASE("item.mix-to-track sums the selected items' strips onto a new muted ch
     CHECK(f.app->head().tracks.size() == tracks);
 }
 
-TEST_CASE("healing joins take FX routes that match, and refuses ones that differ (M5)") {
+TEST_CASE("healing joins take FX routes that match, and refuses ones that differ") {
     Fixture f;
     f.run("rack.add", R"({"track":"tr_1"})");                    // rk_1, mo_1 its Out
     f.run("module.add", R"({"rack":"rk_1","type":"mod_out"})");  // mo_2
@@ -654,7 +654,7 @@ void beatModulated(Fixture& f) {
 }
 }  // namespace
 
-TEST_CASE("item.apply-fx prints a modulated take FX exactly as it plays (M5, F10)") {
+TEST_CASE("item.apply-fx prints a modulated take FX exactly as it plays") {
     // The take's gain moved by Transport's beat phase: the track over the
     // item's span sounds the same before the bake and after it, when the
     // printed take plays without the FX (mode replace removes them, and the
@@ -685,7 +685,7 @@ TEST_CASE("item.apply-fx prints a modulated take FX exactly as it plays (M5, F10
     CHECK(bool(after.audio.channels == before.audio.channels));
 }
 
-TEST_CASE("item.consolidate prints modulated take FX exactly as they play (M5, F10)") {
+TEST_CASE("item.consolidate prints modulated take FX exactly as they play") {
     // Two items whose takes' gains a route moves (the duplicate copies it):
     // the track sounds the same before and after, the routes going with the
     // baked FX.
@@ -706,7 +706,7 @@ TEST_CASE("item.consolidate prints modulated take FX exactly as they play (M5, F
     CHECK(bool(after.audio.channels == before.audio.channels));
 }
 
-TEST_CASE("item.consolidate.commit is stale when a route into a baked FX changed (M5, G6)") {
+TEST_CASE("item.consolidate.commit is stale when a route into a baked FX changed") {
     // The render is taken with one depth; the route changes before the
     // commit, so what was printed is no longer what plays: refused as stale.
     Fixture f;
@@ -765,7 +765,7 @@ json::Value consolidated(Fixture& f, const std::function<void()>& edit) {
 }
 }  // namespace
 
-TEST_CASE("item.consolidate is stale when the route's source changed during it (round 192 F4)") {
+TEST_CASE("item.consolidate is stale when the route's source changed during it") {
     // The stale check covers what the render read, not only the route: the
     // LFO's rate on another channel's rack changes what the gain printed.
     for (const bool edited : {false, true}) {
@@ -789,7 +789,7 @@ TEST_CASE("item.consolidate is stale when the route's source changed during it (
     }
 }
 
-TEST_CASE("item.consolidate is stale when a followed track changed during it (round 192 F4)") {
+TEST_CASE("item.consolidate is stale when a followed track changed during it") {
     // A Follower source reads tr_2's signal: an edit to tr_2 is an edit to
     // what the render read. tr_3 is read by nothing: its edit is accepted.
     for (const char* edit : {"followed", "elsewhere"}) {
@@ -815,7 +815,7 @@ TEST_CASE("item.consolidate is stale when a followed track changed during it (ro
     }
 }
 
-TEST_CASE("item.consolidate is stale when a Notes source's item moves during it (round 193 R1)") {
+TEST_CASE("item.consolidate is stale when a Notes source's item moves during it") {
     // Other is tr_2; Keys (tr_3) holds a MIDI item; the rack (on Modulators,
     // tr_4, which modulate makes) has a Notes module playing Keys, its sends
     // off, into the Mod Out input that modulates tk_1's gain. Moving that item onto
@@ -824,7 +824,7 @@ TEST_CASE("item.consolidate is stale when a Notes source's item moves during it 
     // Renumbering the closure's tracks in order (the master, tr_1 and tr_4
     // as tr_1, tr_2 and tr_3; Keys, outside it, kept as written) once hashed
     // the first the same: the item's track went from Keys's raw "tr_3" to
-    // Modulators renumbered "tr_3" (P9).
+    // Modulators renumbered "tr_3".
     for (const char* to : {"rack", "new"}) {
         INFO("to " << std::string(to));
         Fixture f;
@@ -877,7 +877,7 @@ TEST_CASE("item.consolidate is stale when a Notes source's item moves during it 
     }
 }
 
-TEST_CASE("item.mix-to-track is not stale for an edit its render does not read (round 193)") {
+TEST_CASE("item.mix-to-track is not stale for an edit its render does not read") {
     // A track added (and another's volume) during the mix: its private view's
     // buss and routes take numbers from counters that creation moves, so they
     // are hashed in a range of their own; the result commits.
@@ -893,9 +893,7 @@ TEST_CASE("item.mix-to-track is not stale for an edit its render does not read (
     CHECK(status.find("status")->asString() == "done");
 }
 
-TEST_CASE(
-    "item.mix-to-track is stale when a warp peer of its take changes during it "
-    "(round 195 F3)") {
+TEST_CASE("item.mix-to-track is stale when a warp peer of its take changes during it") {
     // it_1 and its copy it_2, moved onto Peer (tr_2), quantized together:
     // tk_1 and tk_2 are warp peers, and the render of it_1 reads tk_2's
     // bundle (offline.cpp keeps a selected take's peers). tr_2 is outside
@@ -926,7 +924,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("item.mix-to-track is stale when the route's source changed during it (round 192 F4)") {
+TEST_CASE("item.mix-to-track is stale when the route's source changed during it") {
     for (const bool edited : {false, true}) {
         INFO("edited " << edited);
         Fixture f;
@@ -946,7 +944,7 @@ TEST_CASE("item.mix-to-track is stale when the route's source changed during it 
     }
 }
 
-TEST_CASE("item.mix-to-track prints a modulated take FX as it plays (M5, F10)") {
+TEST_CASE("item.mix-to-track prints a modulated take FX as it plays") {
     // One modulated item through its strip: with Console 9 off the mix is
     // that strip's stem, the take's gain moving as it does in playback.
     Fixture f;

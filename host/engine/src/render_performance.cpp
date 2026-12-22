@@ -87,7 +87,7 @@ Status checkPerformance(const CapturedPerformance& p, const model::Session& s, d
                          "render a version that has the track (version), or give the "
                          "performance without its launches");
         if (e.action != "clip") continue;
-        if (!e.clip)  // round 174 F5: its own code
+        if (!e.clip)
             return Error("render.performance.no_clip",
                          "launch " + std::to_string(i) + " is a clip launch that names no clip",
                          path + "/clip",
@@ -214,7 +214,7 @@ Result<RenderPerformance> resolvePerformance(EngineApp& app, const PerformanceRe
     const time::TimeMap& tm = *s.timeMap;
     out.startBeat = tm.beatAt(double(out.perf.start) / rate);
     // The song span it covers: under a loop it runs past the loop's end only
-    // as wraps, so its span ends there (round 174 F4).
+    // as wraps, so its span ends there.
     std::int64_t last = out.perf.start + out.perf.frames;
     if (out.perf.loop && out.perf.start < out.perf.loop->end && last > out.perf.loop->end)
         last = out.perf.loop->end;

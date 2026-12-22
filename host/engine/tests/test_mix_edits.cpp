@@ -896,7 +896,7 @@ void awaitFull(Engine& engine) {
 // After a load that compiled: the renderer has taken the plan. It takes a
 // plan at the top of its next pass, so one still finishing the pass that
 // filled it when the load lands would find room once the callback plays on
-// and render one more block from the old plan (round 65 F1). Waiting here,
+// and render one more block from the old plan. Waiting here,
 // with the renderer full, makes it take the plan where it stands.
 void awaitAdopted(Engine& engine) {
     while (!engine.awaitPlan()) {
@@ -1051,7 +1051,7 @@ TEST_CASE(
     "a rendered edit and then a live one switch together while the first is ahead "
     "(ADR-0093)" *
     doctest::description("rt")) {
-    // Round 42b: a and b muted, the vocal playing. One edit unmutes a (the
+    // a and b muted, the vocal playing. One edit unmutes a (the
     // renderer's values), the next mutes the vocal (the callback's). The
     // callback takes the second at its next block, the renderer took the
     // first where it was rendering, up to the render-ahead later in the
@@ -1133,7 +1133,7 @@ TEST_CASE(
     "a rendered edit taken while the renderer is inside a block still gates a live one "
     "(ADR-0093)" *
     doctest::description("rt")) {
-    // Round 42 suggestion 1. A rendered edit published while the renderer is
+    // A rendered edit published while the renderer is
     // inside a block (it took the values at the block's start) is heard from
     // that block's end, renderedStream_ + renderBlock, not from
     // renderedStream_. A live edit with the callback between the two must
@@ -1255,7 +1255,7 @@ TEST_CASE("FX wet and bypass edits while playing sound exactly like a compiled r
 
 TEST_CASE("wet and bypass edits on input and take chains sound like a compiled reload" *
           doctest::description("rt")) {
-    // Round 42: stages other than a track's chain have mix slots too. A take
+    // Stages other than a track's chain have mix slots too. A take
     // chain on a rendered audio item and an input chain on the monitored
     // vocal, each a -12 dB gain.
     const Wet w = wetSession();
@@ -1400,7 +1400,7 @@ TEST_CASE("mute and solo edits while playing sound exactly like a compiled reloa
         // Silences b alone.
         {"solo the live track, defeat another", m.session,
          solo({{w.vocal, model::Solo::InPlace}, {m.a, model::Solo::Defeat}}), Path::Rendered},
-        // Silences the vocal and lets b play, or the reverse (round 42).
+        // Silences the vocal and lets b play, or the reverse.
         {"solo moves from the live track to a rendered one", vocalSoloed,
          solo({{w.vocal, model::Solo::Off}, {m.b, model::Solo::On}}), Path::Split},
         {"solo moves from a rendered track to the live one", bSoloed,

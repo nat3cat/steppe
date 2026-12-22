@@ -663,7 +663,7 @@ TEST_CASE("freeze: a frozen home locks its racks' learn bindings (ADR-0075)") {
     f.run("module.learn.remove", "{\"module\":\"" + vca + "\",\"param\":\"level\"}");
 }
 
-TEST_CASE("freeze: a modulated take FX prints as it plays (M5, F10)" * doctest::description("rt")) {
+TEST_CASE("freeze: a modulated take FX prints as it plays" * doctest::description("rt")) {
     // A rack on another channel moves the gain in the item's take chain by
     // Transport's beat phase: the frozen print equals the unfrozen track's
     // pre-fader sound, and the route is in the freeze's dependencies.

@@ -286,7 +286,7 @@ TEST_CASE("the media a plan plays is prepared off the model thread and arrives c
     CHECK(ready());
 }
 
-TEST_CASE("take.add {from} copies a peered take out of its bundle (round 192 F1 g)") {
+TEST_CASE("take.add {from} copies a peered take out of its bundle") {
     // A take in a warp bundle copied within its item stands alone: the copy
     // has no warp peers, and the bundle keeps its two. Before take.add went
     // through copyTake the copy kept the source's peers verbatim, which the
