@@ -33,6 +33,7 @@
 #include "supple/audio/audio_file.h"
 #include "supple/base/result.h"
 #include "supple/engine/instance_pool.h"
+#include "supple/engine/launch.h"
 #include "supple/host/clap_host.h"
 #include "supple/model/session.h"
 
@@ -154,33 +155,6 @@ class MediaCache {
 // thirty times the live path's 2 s, since an offline render loses only time
 // by waiting; a hung plug-in still fails the render within it.
 inline constexpr int kOfflineBridgeDeadlineMs = 60'000;
-
-// One applied launch of the clip launcher (ADR-0097, engine.md §1.4.2), as
-// the engine logs it: at `runningFrame` (stream frames since the play start)
-// `track` starts `clip`, returns to the arrangement or stops; `anchorSample`
-// (song samples from the plan's start) and `anchorBeat` are the song position
-// of that frame, from which the clip's phase runs.
-struct LaunchLogEntry {
-    enum class Action : std::uint8_t { Clip, Arrangement, Stop };
-    std::int64_t runningFrame = 0;
-    model::Id track;
-    Action action = Action::Clip;
-    model::Id clip;
-    std::int64_t anchorSample = 0;
-    double anchorBeat = 0;
-    std::uint64_t epoch = 0;  // the transport epoch it applied in (the replay ignores it)
-    // The scene a scene launch (launch.scene) launched it as; none for a
-    // track's own launch, so a commit knows a scene was launched whole
-    // without guessing from clips that started together (the replay ignores it).
-    std::optional<model::Id> scene;
-    // The unwrapped song sample of the switch's boundary: its anchor plus
-    // the transport loop passes before it, on the song's own running count
-    // (the master playrate's timeline, or the song position at unity), so
-    // a capture measures song time between launches under a playrate too
-    // (S3 B). At unity it moves with runningFrame (the replay ignores it).
-    std::int64_t songFrame = 0;
-    bool operator==(const LaunchLogEntry&) const = default;
-};
 
 struct OfflineSettings {
     // Playback/stems apply master rate; analysis and item-FX renders opt out.

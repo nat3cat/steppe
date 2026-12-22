@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// What recording takes and gives (ADR-0014): the targets a recording is
+// started with, and the takes, runs and failures it hands back.
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "supple/base/result.h"
+#include "supple/model/ids.h"
+
+namespace supple::engine {
+
+// Recording (ADR-0014): one armed track's input.
+struct RecordTarget {
+    model::Id track;
+    std::vector<int> inputs;  // device input channels, 0-based (one per file channel)
+    std::filesystem::path file;
+    // MIDI instead of audio (ADR-0016): which device events it records.
+    struct Midi {
+        std::uint64_t ports = 0;
+        int fromChannel = 0, toChannel = 0;
+        // Include Note Out routes, on the destination's musical input clock.
+        // startRecording resolves its shift from the loaded plan.
+        bool routed = false;
+        std::int64_t shift = 0;
+    };
+    std::optional<Midi> midi;
+    // A master's output instead of device input (ADR-0057): two channels,
+    // the master's mix before its own items. startRecording sets
+    // `outputShift`, the master's timeline shift where that mix is produced.
+    bool output = false;
+    std::int64_t outputShift = 0;
+    // A rack's Out instead of device channels: stereo input, before items
+    // and inserts, after input FX. outputShift is its input clock + input FX.
+    bool rackInput = false;
+};
+
+// A master recording its output (ADR-0057): its own items do not play
+// within [startSeconds, endSeconds) (the punch range), or anywhere when
+// `everywhere`, so what is heard there is what is recorded.
+struct RecordingMaster {
+    model::Id master;
+    bool everywhere = true;
+    double startSeconds = 0, endSeconds = 0;
+};
+
+// A recorded MIDI message, where it was heard, and in which run (loop pass).
+struct RecordedMidiEvent {
+    std::int64_t timeline = 0;
+    std::uint32_t run = 0;
+    std::uint8_t bytes[3] = {0, 0, 0};
+    // Note Out's stable route/voice address; device messages retain -1.
+    model::Id route = {};
+    int voice = -1;
+};
+
+// A contiguous run of a recording on the timeline (ADR-0015): a loop wrap
+// starts a new one. Frames from `fileFrame` on were heard at `timeline` on.
+struct RecordedSegment {
+    std::int64_t fileFrame = 0;
+    std::int64_t timeline = 0;
+};
+
+// A writer-thread failure, consumed by the model before recording stops.
+struct RecordingError {
+    model::Id track;
+    std::filesystem::path file;
+    Error error;
+};
+
+// Punch placement in recording sample-rate frames, independent of later transport.
+struct RecordedPunch {
+    bool enabled = false;
+    std::int64_t start = 0, end = 0;
+    bool operator==(const RecordedPunch&) const = default;
+};
+
+struct RecordedTake {
+    model::Id track;
+    std::filesystem::path file;
+    // Optional known digest (e.g. a recovered take). stopRecording leaves it
+    // empty: EngineApp hashes closed audio files in a background job.
+    std::string hash;
+    std::filesystem::path journal;  // owned audio placement journal, retired after save
+    std::int64_t startSample = 0;   // timeline sample of the file's first frame (may be < 0)
+    std::int64_t frames = 0;
+    // The runs, in file order; the first is {0, startSample}. More than one:
+    // loop passes (`loop` is the loop they were recorded in), or runs split
+    // by seeks while no loop was active (`loop` is then [0, 0]).
+    std::vector<RecordedSegment> segments;
+    struct {
+        std::int64_t start = 0, end = 0;
+    } loop;
+    std::uint64_t overflowFrames = 0;  // input lost because the disk fell behind
+    std::string error;                 // first file/sidecar error of this target, if any
+    std::optional<Error> failure;      // structured first error, including stop/close failures
+    std::vector<Error> warnings;       // e.g. recording.loop_runs_full; retained passes are usable
+    double sampleRate = 0;             // of the file and of startSample (the engine's rate)
+    // MIDI (ADR-0016): no file; `frames` is the length recorded, `segments`
+    // the runs, the events in time order.
+    std::optional<RecordedPunch> punch = {};  // authoritative when present
+    bool isMidi = false;
+    std::vector<RecordedMidiEvent> midi;
+};
+
+}  // namespace supple::engine
