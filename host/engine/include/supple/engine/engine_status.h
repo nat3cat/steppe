@@ -19,7 +19,7 @@ struct MeterDrops {
     std::int64_t renderer = 0, callback = 0;
 };
 
-// One thread class's scheduling as engine.status reports it (ADR-0026).
+// One thread class's scheduling as engine.status reports it (ADR-0012).
 struct ThreadClass {
     ThreadPolicy::Kind policy = ThreadPolicy::Kind::None;
     std::int64_t priority = 0;
@@ -44,7 +44,7 @@ struct EngineBridgeTiming {
 EngineBridgeTiming bridgeTimingStatus(const host::BridgeTiming::Calls& live,
                                       const Engine::BridgeOverruns& overruns);
 
-// The live helpers' audio workgroup membership (ADR-0038); see WorkgroupStatus.
+// The live helpers' audio workgroup membership (ADR-0004); see WorkgroupStatus.
 struct EngineWorkgroup {
     std::string state = "none";
     std::int64_t joined = 0, failed = 0, osError = 0;
@@ -60,7 +60,7 @@ struct DeviceReadout {
     std::int64_t deviceLatency = 0;  // frames
     std::int64_t xruns = 0;          // the device's, plus bridgeLate
     std::int64_t processErrors = 0;
-    std::int64_t bridgeLate = 0;  // callback cycles a bridged plug-in made late (ADR-0081)
+    std::int64_t bridgeLate = 0;  // callback cycles a bridged plug-in made late
     std::int64_t anticipationMisses = 0;
     bool restartNeeded = false;
     DeadlineReport deadline;  // the callback against its deadline; zero while stopped
@@ -81,7 +81,7 @@ struct EngineStatus : DeviceReadout {
     std::vector<MidiPortWarning> midiWarnings;
     bool midiDevicesChanged = false;
     std::string midiDevicesMessage;
-    bool anticipative = false;  // rendering ahead on the worker pool (ADR-0012)
+    bool anticipative = false;  // rendering ahead on the worker pool
     std::int64_t liveHelpers = 0;
     EngineScheduling scheduling;  // recorded at start; "none" while stopped
     CpuPlacement cpuPlacement;
@@ -106,11 +106,11 @@ struct EngineStatus : DeviceReadout {
     // fx of a plug-in this run has disabled (plugin.override): placeholders now.
     std::vector<std::string> disabledFx;
     // Isolated instances whose bridge audio thread was refused its scheduling
-    // class (ADR-0026, ADR-0081).
+    // class (ADR-0081).
     std::vector<std::string> bridgeThreadsRefused;
     std::int64_t dropped = 0, voiceDropped = 0;  // plug-in output/voice transport
     std::int64_t modulationDeferred = 0;         // ADR-0096: events that waited for room
     json::Value failedErrors = json::Value::array();
-    SyncReport sync;  // external sync (ADR-0071)
+    SyncReport sync;  // external sync (ADR-0070)
 };
 }  // namespace supple::engine

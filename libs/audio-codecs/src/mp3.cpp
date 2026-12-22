@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // MP3 through LAME 3.100 (third_party/lame-3.100, LGPL-2.0-or-later, the
-// approved exception of ADR-0055 §8; this library is linked only into the DAW).
+// approved exception of ADR-0055; this library is linked only into the DAW).
 #include "supple/codecs/codecs.h"
 
 #include <algorithm>

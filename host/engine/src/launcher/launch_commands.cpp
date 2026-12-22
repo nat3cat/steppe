@@ -89,7 +89,7 @@ model::LaunchQuantize quantizeOf(const model::Session& s, const model::Clip* cli
 }
 
 // launch.follow_budget for a clip just launched whose follow the budget
-// forced (ADR-0098): the running plan's outcome for it.
+// forced: the running plan's outcome for it.
 void warnFollowBudget(EngineApp& app, model::Id track, model::Id clip, Context& ctx,
                       const std::string& path) {
     const Engine* engine = app.engine();
@@ -114,7 +114,7 @@ auto onceSettled(Engine& engine, Ask&& ask) {
 }
 
 // Places the requests on one target and, for a clip launched while
-// stopped, starts the transport (ADR-0097: it applies at the play start).
+// stopped, starts the transport (it applies at the play start).
 Result<LaunchDone> launchNow(EngineApp& app, Action action,
                              const std::vector<LaunchRequest>& requests,
                              model::LaunchQuantize quantize, const std::string& path) {
@@ -160,7 +160,7 @@ Result<LaunchDone> toAll(EngineApp& app, Context&, Action action, const TrackArg
         auto id = existing<model::Track>(s, *a.track, "/track");
         if (!id) return std::move(id).error();
         const model::Track& tr = *s.tracks.find(*id);
-        // A frozen track already follows the arrangement (ADR-0097).
+        // A frozen track already follows the arrangement.
         if (tr.freeze) return LaunchDone{std::string(actionName(action)), {}, {}, {}, false};
         const auto state = (*engine)->launchState();
         const bool hasClips =

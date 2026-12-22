@@ -45,21 +45,21 @@ using model::Id;
 using model::Kind;
 using model::Session;
 
-struct RackNode;  // rack_node.h (ADR-0062)
+struct RackNode;  // rack_node.h
 
 struct Edge {
     std::size_t from = 0;     // node index
     std::size_t to = 0;       // node index of the destination
     Id fromId{};              // the source node's id (indexForCarry)
     std::optional<Id> route;  // empty for parent sends
-    // A key route (ADR-0018): the destination chain stage whose sidechain
-    // input this feeds (-1: the node's input sum).
+    // A key route: the destination chain stage whose sidechain input this
+    // feeds (-1: the node's input sum).
     int stage = -1;
     model::Tap tap = model::Tap::PostFader;
     double volumeDb = 0.0, pan = 0.0;
     double staticGain = 1;
-    // The source strip's pan (ADR-0066): a following send uses its mode,
-    // positions and law, a positioned one pan mode with that law.
+    // The source strip's pan: a following send uses its mode, positions and
+    // law, a positioned one pan mode with that law.
     PanSettings source;
     PanCache panCache;
     PanSettings panSettings(double position, std::int64_t at) SUPPLE_RT {
@@ -100,7 +100,7 @@ struct Edge {
     }
     bool encode = false, followPan = true, muted = false;
     // A write pass holds the route's or its source strip's level or pan at
-    // the static value instead of the compiled curve (ADR-0061).
+    // the static value instead of the compiled curve.
     bool holdVolume = false, holdPan = false, holdStripVolume = false, holdStripPan = false;
     bool volumeCurve() const SUPPLE_RT { return autoVolume.active() && !holdVolume; }
     bool panCurve() const SUPPLE_RT { return autoPan.active() && !holdPan; }
@@ -119,12 +119,12 @@ struct Edge {
     Stereo encoded;
     Delay delay;
     bool preserveDelayOnLocate = false;
-    // Channel pairs that touch a strip's auxiliary channels (ADR-0020, 0-based
-    // channels: 0/1 the main pair): linear, at the route's level, mute and
-    // polarity (its envelopes act on the main pair). A source's auxiliary
-    // channel is read after its chain; a main channel at the route's tap
-    // (post fader: before the encode, at the strip's level). `auxOnly`: the
-    // route maps nothing between main pairs.
+    // Channel pairs that touch a strip's auxiliary channels (0-based channels:
+    // 0/1 the main pair): linear, at the route's level, mute and polarity (its
+    // envelopes act on the main pair). A source's auxiliary channel is read
+    // after its chain; a main channel at the route's tap (post fader: before
+    // the encode, at the strip's level). `auxOnly`: the route maps nothing
+    // between main pairs.
     struct AuxLink {
         int from = 0, to = 0;
         MonoDelay delay;
@@ -133,27 +133,27 @@ struct Edge {
     std::vector<AuxLink> auxLinks;
     bool auxOnly = false;
     std::vector<float> auxTmp;
-    // Racks (ADR-0062): a send into the target rack's In module `rackIn`
-    // (linear: its encoder runs without a console curve), or the source rack's Out
-    // module `rackOut` into a channel (its record input). -1: neither.
+    // Racks: a send into the target rack's In module `rackIn` (linear: its encoder
+    // runs without a console curve), or the source rack's Out module `rackOut`
+    // into a channel (its record input). -1: neither.
     int rackIn = -1, rackOut = -1;
     std::int64_t rackLatency = 0, rackPadding = 0;
-    // A rack send (ADR-0075): `rackOut` into a buss or master. Its level and
-    // mute run at the rack node into `encoded` (linear, never console encoded), and
-    // it joins the destination after the decode. It follows the mute and solo
-    // of the rack's home channel (`rackHome`, a node index): `homeMute` from
-    // its mix slot, `stripMute` its mute curve, `vcas` its VCAs' mutes.
+    // A rack send: `rackOut` into a buss or master. Its level and mute run at the
+    // rack node into `encoded` (linear, never console encoded), and it joins the
+    // destination after the decode. It follows the mute and solo of the rack's home
+    // channel (`rackHome`, a node index): `homeMute` from its mix slot, `stripMute`
+    // its mute curve, `vcas` its VCAs' mutes.
     bool rackSend = false, homeMute = false, homeSilenced = false;
     int rackHome = -1;
-    // Its level's modulation (ADR-0096): an index into its source node's
-    // `mixMods`, the node that applies the level; -1: none.
+    // Its level's modulation: an index into its source node's `mixMods`, the
+    // node that applies the level; -1: none.
     int modVolume = -1;
-    // A MIDI send (ADR-0067): from a channel's MIDI stream or a Note Out
-    // (`rackNotes`), to a channel or a Notes module (`midiNotes`). Queues and
-    // voices belong to the destination, and stay on its executor; delay
-    // matches the solved PDC. A voice per source voice slot (a Note Out: per
-    // channel); a track destination takes its voices as inputs from
-    // `midiSourceBase` (Node::midiInput).
+    // A MIDI send: from a channel's MIDI stream or a Note Out (`rackNotes`),
+    // to a channel or a Notes module (`midiNotes`). Queues and voices belong
+    // to the destination, and stay on its executor; delay matches the solved
+    // PDC. A voice per source voice slot (a Note Out: per channel); a track
+    // destination takes its voices as inputs from `midiSourceBase`
+    // (Node::midiInput).
     bool midi = false;
     int rackNotes = -1, midiNotes = -1, midiFrom = 0, midiTo = 0, midiSourceBase = 0;
     struct MidiPending {
@@ -185,21 +185,21 @@ struct Node {
     // Note Out events actually delivered this block, also without an instrument.
     // Capacity is fixed in prepareRackMidi; only this node's executor writes it.
     std::vector<RoutedMidiEvent> routedMidi;
-    // Track MIDI (ADR-0067) is independent of the audio/instrument stage.
-    // `midiStage` collects this block's inputs: item notes (compiled ids
-    // below midiLiveBase), live keys (midiLiveBase + channel * 128 + key) and
-    // routed voices (from midiRoutedBase, a range per incoming send). Held
-    // notes take slots of a pool sized by how many can sound at once
-    // (prepareRackMidi), so budgets and adoption scale with held voices, not
-    // with the notes in the timeline. The streams a send taps carry slot ids;
-    // post-FX is the chain's MIDI bus after the chain (ADR-0068).
+    // Track MIDI is independent of the audio/instrument stage. `midiStage`
+    // collects this block's inputs: item notes (compiled ids below
+    // midiLiveBase), live keys (midiLiveBase + channel * 128 + key) and routed
+    // voices (from midiRoutedBase, a range per incoming send). Held notes take
+    // slots of a pool sized by how many can sound at once (prepareRackMidi),
+    // so budgets and adoption scale with held voices, not with the notes in
+    // the timeline. The streams a send taps carry slot ids; post-FX is the
+    // chain's MIDI bus after the chain.
     Stage midiStage;
     std::vector<host::Event> midiPreFx, midiPostFx, midiSortScratch;
     std::vector<std::uint8_t> midiPreTimeline, midiPostTimeline;  // parallel event origins
     std::vector<std::int32_t> midiInstrument;  // parallel to midiPreFx: the note target's id
     std::vector<std::uint8_t> midiChain;       // parallel to midiPreFx: the chain hears it
-    // The chain's MIDI bus (ADR-0068): this block's events between stages,
-    // the note-output stages in chain order, the bus ids (pre-FX slots, then
+    // The chain's MIDI bus: this block's events between stages, the
+    // note-output stages in chain order, the bus ids (pre-FX slots, then
     // kBusVoices per note-output stage), and the post-FX held state.
     std::vector<BusEvent> midiBus, midiBusNext, midiBusGen;
     std::vector<int> midiBusStages;
@@ -230,16 +230,16 @@ struct Node {
     // `in` by the source node's id, ties in `in` order (indexForCarry): an
     // adoption's candidates for an in-edge's predecessor (inEdgesFrom).
     std::vector<std::uint32_t> inBySource;
-    // A rack (ADR-0062): its runtime, its Out modules' audio this block and
-    // the sends its In modules take. No chain, fader or console stage.
+    // A rack: its runtime, its Out modules' audio this block and the sends its
+    // In modules take. No chain, fader or console stage.
     std::shared_ptr<RackNode> rack;
     std::vector<Stereo> rackOuts, rackIns;
     std::vector<Stage> rackStages;  // its plugin modules' plug-ins
     std::optional<model::TrackFreeze> freeze;
     std::shared_ptr<const audio::AudioData> frozenAudio;
-    // Auxiliary channels 3.. (ADR-0020): summed from routes, read and written
-    // by plug-in pins, read by routes after the chain; never faded, panned or
-    // sent to the parent.
+    // Auxiliary channels 3..: summed from routes, read and written by plug-in
+    // pins, read by routes after the chain; never faded, panned or sent to the
+    // parent.
     int auxCount = 0;
     std::vector<std::vector<float>> aux;
     float* channel(int c) SUPPLE_RT {
@@ -250,9 +250,9 @@ struct Node {
     std::vector<std::size_t> in;     // incoming edges, in summation order
     std::vector<std::size_t> out;    // source-owned send encoders
     std::vector<std::size_t> modIn;  // incoming modulation edges (Plan::modEdges)
-    // Mixer targets of modulation routes (ADR-0096), bound by prepare: the
-    // node's volume, pan and width (indices into `mixMods`, -1: none), and
-    // its sends' levels (Edge::modVolume).
+    // Mixer targets of modulation routes, bound by prepare: the node's volume,
+    // pan and width (indices into `mixMods`, -1: none), and its sends' levels
+    // (Edge::modVolume).
     struct MixMod {
         std::vector<std::uint32_t> routes;  // Plan::modEdges indices, summed
         Id object{};                        // the track or route
@@ -302,8 +302,8 @@ struct Node {
                                     : 0) -
                clip.deviceShift;
     }
-    // The clip launcher (ADR-0097): the channel's clips, what it plays, and
-    // this block's arrangement gain (null: 1 throughout) with its buffers.
+    // The clip launcher: the channel's clips, what it plays, and this block's
+    // arrangement gain (null: 1 throughout) with its buffers.
     std::vector<ClipPlayer> players;
     // Audio players this plan keeps only to fade out: the previous plan's
     // whose clip this one lacks (a removal, or a freeze), without their take
@@ -316,8 +316,8 @@ struct Node {
     // The most latency among its clips' chains: how early a launch reaches
     // them (NodeLaunch::next).
     std::int64_t launchLead = 0;
-    // A route edge into a stage of one of its clip chains, enabled or not
-    // (ADR-0096), decided at compile: the incoming clip's chain is entered
+    // A route edge into a stage of one of its clip chains, enabled or not,
+    // decided at compile: the incoming clip's chain is entered
     // (NodeLaunch::entry) and runs on silence until its input switches, so its
     // first grid point falls before the onset at any block size.
     bool modClipChain = false;
@@ -344,24 +344,24 @@ struct Node {
     // MIDI sizing (prepareRackMidi): the most clip notes sounding at once and
     // the most clip events in a block-long window, over the players.
     std::size_t clipVoices = 0, clipWindow = 0;
-    // Masters (ADR-0057): their own items play after the plain gain/pan stage,
-    // into `items`, and join `post` there (ramped by the master's mute only);
-    // `mix` keeps the output before them, what a master's recording takes.
+    // Masters: their own items play after the plain gain/pan stage, into
+    // `items`, and join `post` there (ramped by the master's mute only); `mix`
+    // keeps the output before them, what a master's recording takes.
     // `itemShift`: the timeline shift where the items play (the input's on
     // channels, the input's plus the chain's on masters).
     bool postItems = false;
     std::int64_t itemShift = 0;
     Stereo items, mix;
-    // While it records (ADR-0057), a master's items are silent from
-    // `silentFrom` to `silentTo` (plan samples of the timeline: the punch
-    // range); silent everywhere, they are left out of the plan instead.
+    // While it records, a master's items are silent from `silentFrom` to
+    // `silentTo` (plan samples of the timeline: the punch range); silent
+    // everywhere, they are left out of the plan instead.
     std::int64_t silentFrom = 0, silentTo = 0;
     bool dropItems = false;  // lane_mute, or recording with its items silent everywhere
     bool hasItems() const SUPPLE_RT { return !clips.empty() || !takeChains.empty(); }
     int noteTarget = -1;  // chain index receiving note events
     double volumeDb = 0.0, pan = 0.0;
     double staticGain = 1;
-    PanSettings panSettings;  // its pan comes from `pan` or its envelope (ADR-0066)
+    PanSettings panSettings;  // its pan comes from `pan` or its envelope
     PanCache panCache;
     model::StripType type = model::StripType::Channel;
     bool mute = false, master = false, decodeInput = false;
@@ -375,13 +375,13 @@ struct Node {
     FaderControl fader;
     ConsoleEncode keyEncoder;
     FaderControl keyFader;  // mute/fader/pan without audible-send solo suppression
-    // Input monitoring (ADR-0014): the device inputs this track hears (0-based;
-    // one = mono to both sides), and whether it is live (monitors, or is fed
-    // by a node that does).
+    // Input monitoring: the device inputs this track hears (0-based; one = mono
+    // to both sides), and whether it is live (monitors, or is fed by a node
+    // that does).
     std::vector<int> monitorInputs;
     bool tapeAuto = false;  // monitor auto: the input is heard only while stopped or recording
-    // MIDI monitoring (ADR-0016): the device and channel mapping this track
-    // plays live; the engine resolves the device to ports.
+    // MIDI monitoring: the device and channel mapping this track plays live;
+    // the engine resolves the device to ports.
     struct MidiIn {
         std::string device;
         int fromChannel = 0, toChannel = 0;
@@ -403,7 +403,7 @@ struct Node {
         return (autoWidth.active() && !holdWidth) || (autoPanLeft.active() && !holdPanLeft) ||
                (autoPanRight.active() && !holdPanRight) || (autoPanBoost.active() && !holdPanBoost);
     }
-    bool holdVolume = false, holdPan = false;  // a write pass holds them (ADR-0061)
+    bool holdVolume = false, holdPan = false;  // a write pass holds them
     bool volumeCurve() const SUPPLE_RT { return autoVolume.active() && !holdVolume; }
     bool panCurve() const SUPPLE_RT { return autoPan.active() && !holdPan; }
     VcaControls vcas;
@@ -427,18 +427,18 @@ void forEachStage(N& node, F&& f) {
         for (auto& st : tc.chain) f(st);
 }
 
-// A master whose output is recorded (ADR-0057): armed, or still recording.
-// Where the callback runs the node it records the node's buffer; where the
-// renderer does, the renderer copies it into the plan's record ring `ring`
-// each block and the callback pulls it into `pulled` as it plays.
+// A master whose output is recorded: armed, or still recording. Where the
+// callback runs the node it records the node's buffer; where the renderer
+// does, the renderer copies it into the plan's record ring `ring` each
+// block and the callback pulls it into `pulled` as it plays.
 struct RecordTap {
     std::size_t node = 0;
     int ring = -1;  // index into Plan::recordRings; -1: the callback runs the node
     Stereo pulled;
 };
 
-// A master's main pair at the device (ADR-0056): 0-based device channels;
-// right < 0 plays mono, (L+R)/2, on `left`.
+// A master's main pair at the device: 0-based device channels; right < 0
+// plays mono, (L+R)/2, on `left`.
 struct OutputTap {
     std::size_t node = 0;
     int left = 0, right = 1;
@@ -464,11 +464,11 @@ struct Plan {
     // device_smoothing.h).
     std::uint64_t monitoredOutputs = 0;
     std::vector<Edge> edges;
-    std::vector<ModEdge> modEdges;  // modulation routes (ADR-0096), in route id order
-    // Telemetry (ADR-0096): each bound target's last offset, written by the
-    // executor that runs it (relaxed), read by the main thread. A plug-in's
-    // is a fraction of its CLAP range, a mixer target's in dB or percent.
-    // modOffsetOf maps each modEdges entry to its target's slot (-1: inert).
+    std::vector<ModEdge> modEdges;  // modulation routes, in route id order
+    // Telemetry: each bound target's last offset, written by the executor that
+    // runs it (relaxed), read by the main thread. A plug-in's is a fraction of
+    // its CLAP range, a mixer target's in dB or percent. modOffsetOf maps each
+    // modEdges entry to its target's slot (-1: inert).
     std::unique_ptr<std::atomic<double>[]> modOffsets;
     static_assert(std::atomic<double>::is_always_lock_free, "the executors store offsets");
     std::vector<int> modOffsetOf;
@@ -480,7 +480,7 @@ struct Plan {
         std::uint32_t node = 0;
     };
     std::vector<NodeKey> nodeIndex;
-    // The project's console stages (ADR-0106): every encoder's and decoder's.
+    // The project's console stages: every encoder's and decoder's.
     model::ConsoleAlgorithm consoleEncode = model::ConsoleAlgorithm::Console9;
     model::ConsoleAlgorithm consoleDecode = model::ConsoleAlgorithm::Console9;
     model::Playrate masterPlayrate;
@@ -488,8 +488,8 @@ struct Plan {
     bool rateEnabled = false;
     // ... with stretch converters: the pitch is preserved.
     bool rateStretch = false;
-    // An external sync chase can change the rate (ADR-0071): the rate path on with stretch
-    // converters even at 1.0, the chase scale composed into masterPlayrate.rate.
+    // An external sync chase can change the rate: the rate path on with stretch converters
+    // even at 1.0, the chase scale composed into masterPlayrate.rate.
     bool syncRate = false;
     // Curves/anchors are complete before publication. Executors advance their
     // disjoint windows and source DSP state; scalar transactions use RT queues.
@@ -546,14 +546,14 @@ struct Plan {
     // depend on that session staying alive (the real-time engine outlives it).
     std::shared_ptr<const time::TimeMap> timeMap;
     std::vector<std::string> warnings;
-    // Channels compile their clips' players (ADR-0097). Off for an offline
-    // render with no launch log: renders play the arrangement only.
+    // Channels compile their clips' players. Off for an offline render with no
+    // launch log: renders play the arrangement only.
     bool clipPlayers = true;
-    // The project's context as following clips read it (ADR-0098), built with
-    // the first such clip.
+    // The project's context as following clips read it, built with the first
+    // such clip.
     std::optional<ProjectFollow> follow;
-    // A real-time plan: a plug-in's own gesture holds its writing lanes
-    // (ADR-0061). Offline renders have no hand.
+    // A real-time plan: a plug-in's own gesture holds its writing lanes.
+    // Offline renders have no hand.
     bool gestureHolds = false;
     std::filesystem::path projectDir;
     std::shared_ptr<const PreparedSources> preparedSources;
@@ -562,9 +562,9 @@ struct Plan {
     std::unique_ptr<TaskGraph> graph;        // node dependencies, for processBlockOn
     bool anyLive = false;                    // some node monitors input
     bool heldLive = false;                   // some node is live only through keepLive
-    // The two executors' shares (ADR-0014): the renderer's nodes (all when
-    // nothing is live) with their task graph, the callback's live nodes (in
-    // order), each side's instances (sorted), and the frontier edges.
+    // The two executors' shares: the renderer's nodes (all when nothing is
+    // live) with their task graph, the callback's live nodes (in order), each
+    // side's instances (sorted), and the frontier edges.
     std::vector<std::size_t> rendererNodes, liveNodes;
     std::unique_ptr<TaskGraph> rendererGraph, liveGraph;
     std::vector<host::Instance*> rendererInstances, liveInstances;
@@ -577,15 +577,15 @@ struct Plan {
     std::vector<std::size_t> frontier;
     std::unique_ptr<ChunkRing> rateOutput;  // canonical rate blocks, nonsplit renderer only
     std::vector<std::unique_ptr<ChunkRing>> frontierRings;  // allocated by the engine
-    // Recorded masters (ADR-0057), in node order; their rings are allocated
-    // by the engine for the taps the renderer runs, like frontier rings.
+    // Recorded masters, in node order; their rings are allocated by the engine
+    // for the taps the renderer runs, like frontier rings.
     std::vector<RecordTap> recordTaps;
     std::vector<std::unique_ptr<ChunkRing>> recordRings;
     // Split: the renderer hands the callback something (frontier or record rings).
     bool feedsCallback() const SUPPLE_RT { return !frontier.empty() || !recordRings.empty(); }
     // Rate plans: prepared by the control thread before publication. Unity
-    // plans: filled by the renderer before its callback handoff (ADR-0014/15).
-    // Stream position is in frames into the transport epoch.
+    // plans: filled by the renderer before its callback handoff. Stream
+    // position is in frames into the transport epoch.
     std::int64_t handAt = 0;
     std::uint64_t handEpoch = 0;
     // The renderer, playing, carried the nodes this plan moves into the live
@@ -627,7 +627,7 @@ struct Plan {
     std::atomic<std::uint64_t>* processErrors = nullptr;
 };
 
-// What a recorded master records (ADR-0057): its output before its own items.
+// What a recorded master records: its output before its own items.
 inline const Stereo& recordSignal(const Node& n) SUPPLE_RT {
     return n.postItems && n.hasItems() ? n.mix : n.post;
 }

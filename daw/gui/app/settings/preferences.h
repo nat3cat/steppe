@@ -38,11 +38,11 @@ struct Preferences {
     std::filesystem::path renderDirectory{};  // empty: the app's default (mediaHome())
     bool copyImports = true;  // imported audio is copied into the project's media folder
     // A recording pass over an item is a new take of it; off, it is laid on top
-    // as an item (ADR-0103).
+    // as an item (ADR-0014).
     bool stackRecordedTakes = true;
     AudioDeviceSettings audio;      // the device the engine starts with
     bool renderOpenFolder = false;  // open the render folder when a render finishes
-    engine::SyncSettings sync;      // external sync and LTC output (ADR-0071)
+    engine::SyncSettings sync;      // external sync and LTC output (ADR-0070)
     // Where third-party plug-ins left on inherit run (ADR-0081).
     model::Isolation pluginIsolation = model::Isolation::InProcess;
     // Applied without asking when a crash report points at that build.

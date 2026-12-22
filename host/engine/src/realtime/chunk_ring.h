@@ -20,7 +20,7 @@ namespace supple::engine::detail {
 struct Chunk {
     std::uint64_t epoch = 0;
     std::int64_t start = 0;   // plan (timeline) sample of the first frame
-    std::int64_t stream = 0;  // frames rendered in this epoch before it (ADR-0015)
+    std::int64_t stream = 0;  // frames rendered in this epoch before it
     std::uint32_t frames = 0;
     std::vector<float> l, r;
     // The root ring only: device output channels 3 and up (ADR-0056).

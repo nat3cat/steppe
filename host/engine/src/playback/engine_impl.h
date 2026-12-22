@@ -65,8 +65,8 @@ class DeadlineStats;
 class DeviceSmoother;
 }  // namespace detail
 
-// ADR-0107: Engine checks, in Debug builds without RealtimeSanitizer, that
-// each group of its state is touched only by the thread that owns it
+// Engine checks, in Debug builds without RealtimeSanitizer, that each
+// group of its state is touched only by the thread that owns it
 // (checkOwner). Release and rtsan builds compile the checks out.
 #if !defined(NDEBUG) && !defined(SUPPLE_RTSAN_ENABLED)
 #define SUPPLE_ENGINE_OWNER_CHECKS 1
@@ -216,8 +216,8 @@ struct Engine::Impl {
     void cycle(const float* const* in, float* const* out, std::uint32_t frames) SUPPLE_RT;
     // cycle() after its bookkeeping: count-in, then the transport's work.
     void cycleTransport(const float* const* in, float* const* out, std::uint32_t frames) SUPPLE_RT;
-    // External sync (ADR-0071): the runtime the main thread published, the
-    // one the callback adopted, every one the main thread still owns.
+    // External sync: the runtime the main thread published, the one the
+    // callback adopted, every one the main thread still owns.
     void runSync(const float* const* in, float* const* out, std::uint32_t frames,
                  double timelineBefore, std::uint64_t epochBefore, bool playingBefore) SUPPLE_RT;
     void publishSyncStatus(const SyncStatus& status) SUPPLE_RT;
@@ -266,8 +266,7 @@ struct Engine::Impl {
                            std::uint32_t midiBase) SUPPLE_RT;
     // Returns the frames rendered (fewer than asked at a loop wrap).
     // `offset`: where this part starts in the cycle (for the device MIDI).
-    // The device outputs from `offset` (ADR-0056): silence, or the plan's
-    // output masters.
+    // The device outputs from `offset`: silence, or the plan's output masters.
     void silence(float* const* out, std::uint32_t offset, std::uint32_t k) const SUPPLE_RT;
     void writeDevice(const detail::Plan& p, float* const* out, std::uint32_t offset,
                      std::uint32_t k) const SUPPLE_RT;
@@ -308,12 +307,12 @@ struct Engine::Impl {
     };
     Pulled pullAhead(float* const* out, std::uint32_t frames) SUPPLE_RT;
     static constexpr std::int64_t kNothingPlayed = INT64_MIN;
-    // Pre-roll (ADR-0012): whether the callback may start hearing `epoch`, a
-    // cycle of `frames` at its start. The renderer must have rendered a whole
-    // render block of it, the whole cycle and the device's period (at most
-    // the render-ahead span; prerollFrames): a first chunk cut short (a
-    // launch's switch frame on a compensated track, a loop wrap) is not
-    // enough, nor one block of a period a backend runs back to back (JACK).
+    // Pre-roll: whether the callback may start hearing `epoch`, a cycle of
+    // `frames` at its start. The renderer must have rendered a whole render
+    // block of it, the whole cycle and the device's period (at most the
+    // render-ahead span; prerollFrames): a first chunk cut short (a launch's
+    // switch frame on a compensated track, a loop wrap) is not enough, nor one
+    // block of a period a backend runs back to back (JACK).
     bool primeReady(std::uint64_t epoch, std::uint32_t frames) const SUPPLE_RT;
     std::int64_t prerollFrames(std::uint32_t frames) const SUPPLE_RT;
     // Device timing (main thread): the backend's period and latencies as
@@ -357,8 +356,8 @@ struct Engine::Impl {
     void awaitFarewell();
     void releasePlugins();
     void publishLiveWorkers(Backend& backend);
-    // The background policy start() asks for under the callback's (ADR-0026),
-    // or why none: for the renderer and `helpers` pool threads.
+    // The background policy start() asks for under the callback's, or why
+    // none: for the renderer and `helpers` pool threads.
     struct BackgroundRequest {
         ThreadPolicy want{ThreadPolicy::Kind::Normal, 0};
         std::string refused;
@@ -503,7 +502,7 @@ struct Engine::Impl {
     bool releasesStaleCurve() const;  // a load must compile
     void applyPendingHolds();         // after a shortcut that publishes no plan
 
-    // --- State, by owner (ADR-0107) ---
+    // --- State, by owner ---
     // Every data member sits with the thread that may touch it, or in Shared
     // under the protocol by which two threads do. Declared so that the start
     // constants (the helper pools and the ring) are destroyed first; stop(),
@@ -578,7 +577,7 @@ struct Engine::Impl {
         std::vector<model::Id> dirtyStates_;
 #if defined(__APPLE__)
         // macOS without a device policy: whether the pool and the renderer set the
-        // background policy on themselves as they started (start(), ADR-0026).
+        // background policy on themselves as they started (start(), ADR-0012).
         Status selfApplied_;
 #endif
         std::vector<std::string> startWarnings_;  // scheduling fallbacks, kept with plan warnings
@@ -596,8 +595,8 @@ struct Engine::Impl {
         std::filesystem::path rateDeferredDir_;
         std::vector<model::EnvTarget> writeHolds_, staleCurves_;
         std::uint64_t mixEdits_ = 0;
-        // ADR-0093: the stream position, in this epoch, by which the renderer has
-        // taken the last published edit it reads (applyMixValues).
+        // The stream position, in this epoch, by which the renderer has taken the
+        // last published edit it reads (applyMixValues).
         std::uint64_t renderedAheadEpoch_ = 0;
         std::int64_t renderedAheadUntil_ = 0;
         std::uint64_t patchEdits_ = 0;
@@ -607,16 +606,16 @@ struct Engine::Impl {
         double ratePreparationSeconds_ = 0;
         std::unique_ptr<detail::Recorder> recorderOwned_;  // recording (Shared::Recording)
         std::vector<RecordedTake> stoppedTakes_;  // main thread; retained until stopRecording()
-        std::vector<RecordingMaster> recordingMasters_;  // main thread (ADR-0057)
+        std::vector<RecordingMaster> recordingMasters_;  // main thread
     };
     ControlState control_;
 
     // Touched by more than one thread: one struct per protocol, its writers
     // and readers named in its comment.
     struct Shared {
-        // Transport (ADR-0015): the main thread writes (play, pause, seek,
-        // setLoop); the executors read the epoch with its seek and loop under
-        // xportSeq_ (readTransport).
+        // Transport: the main thread writes (play, pause, seek, setLoop); the
+        // executors read the epoch with its seek and loop under xportSeq_
+        // (readTransport).
         struct Transport {
             // Transport requests: coalescing atomics (the latest request wins and none
             // is ever dropped), read by the audio thread at the start of each cycle.
@@ -633,7 +632,7 @@ struct Engine::Impl {
             // Epoch bumps (seek, pause, setLoop) with the seek target and the loop,
             // and play requests with a count-in's, written by the main thread alone
             // under one sequence lock (odd while writing), so an executor starting
-            // an epoch gets exactly its seek, loop and play request (ADR-0015).
+            // an epoch gets exactly its seek, loop and play request.
             std::atomic<std::uint64_t> xportSeq_{0};
             std::atomic<std::int64_t> loopStart_{0}, loopEnd_{0};
             std::atomic<bool> loopOn_{false};
@@ -648,7 +647,7 @@ struct Engine::Impl {
         // thread's collection reads.
         struct Handoff {
             std::atomic<detail::Plan*> latestPlan_{nullptr};
-            std::atomic<detail::Plan*> handPlan_{nullptr};  // renderer -> callback (ADR-0014)
+            std::atomic<detail::Plan*> handPlan_{nullptr};  // renderer -> callback
             std::atomic<std::uint64_t> callbackGen_{0};     // the callback's plan generation
             std::atomic<std::uint64_t> stoppedGen_{0};
             // Rendered plans cannot be coalesced: callback-owned sources must consume
@@ -694,12 +693,11 @@ struct Engine::Impl {
             std::atomic<bool> holdSeen_{false};
             // Tests: holdRendererFrom().
             std::atomic<std::int64_t> holdFrom_{INT64_MAX};
-            // The render-ahead horizon (ADR-0012): how far the renderer
-            // renders ahead of what the callback played, and the most the
-            // callback's pre-roll waits for. The main thread sets it as the
-            // device starts and whenever its period moves (setHorizon;
-            // StartConstants::aheadFrames_ is its own copy); INT64_MAX before.
-            // With it the device's period, for the pre-roll (prerollFrames).
+            // The render-ahead horizon: how far the renderer renders ahead of what the
+            // callback played, and the most the callback's pre-roll waits for. The
+            // main thread sets it as the device starts and whenever its period moves
+            // (setHorizon; StartConstants::aheadFrames_ is its own copy); INT64_MAX
+            // before. With it the device's period, for the pre-roll (prerollFrames).
             std::atomic<std::int64_t> primeAhead_{INT64_MAX};
             std::atomic<std::int64_t> primePeriod_{0};
             std::atomic<std::uint64_t> epochDone_{0};  // renderer: the epoch it has relocated for
@@ -731,7 +729,7 @@ struct Engine::Impl {
         };
         Played played;
 
-        // The clip launcher's exchange (ADR-0097).
+        // The clip launcher's exchange.
         detail::LaunchQueue launch;
 
         // Control MIDI and meters: the callback pushes the MIDI, and counts what
@@ -757,9 +755,9 @@ struct Engine::Impl {
         };
         Counters counters;
 
-        // External sync (ADR-0071, ADR-0073): the main thread publishes runtimes
-        // and asks for the farewell; the callback adopts them and publishes its
-        // status words, latencies and output counts.
+        // External sync: the main thread publishes runtimes and asks for the
+        // farewell; the callback adopts them and publishes its status words,
+        // latencies and output counts.
         struct Sync {
             std::atomic<detail::SyncRuntime*> syncNext_{nullptr}, syncAdopted_{nullptr};
             std::atomic<std::int64_t> syncOutputLatency_{0}, syncInputLatency_{0},
@@ -767,7 +765,7 @@ struct Engine::Impl {
             std::array<std::atomic<std::uint64_t>, kMaxSyncOutputs> syncOutSent_{},
                 syncOutDropped_{};
             // Engine stop: the main thread asks the callback for the runtime's
-            // farewell (Stop to running slaves) and waits for it (ADR-0073 §9).
+            // farewell (Stop to running slaves) and waits for it.
             std::atomic<bool> syncFarewell_{false}, syncTransportRunning_{false};
             std::atomic<std::uint32_t> syncFarewells_{0};
             std::array<std::atomic<std::uint64_t>, kSyncWords> syncWords_{};
@@ -839,8 +837,8 @@ struct Engine::Impl {
             Hook deferredWoken;  // the main thread was woken for a deferred edit
             // relocate()'s waits for the callback to enter an epoch end only
             // at a wake or the renderer's quit, never at their timeout, and
-            // awaitRendered() does not wake a renderer still relocating
-            // (ADR-0107): a missed wake hangs the test.
+            // awaitRendered() does not wake a renderer still relocating: a missed wake
+            // hangs the test.
             std::atomic<bool> patientRelocateForTests_{false};
         };
         TestHooks testHooks;
@@ -890,9 +888,9 @@ struct Engine::Impl {
     };
     CallbackState callback_;
 
-    // The executors' own (ADR-0107): one ExecutorState per executor, each
-    // touched by one thread while the engine runs. exec(Executor::Callback)
-    // and exec(Executor::Live) are the device callback's, exec(Renderer) the
+    // The executors' own: one ExecutorState per executor, each touched by one
+    // thread while the engine runs. exec(Executor::Callback) and
+    // exec(Executor::Live) are the device callback's, exec(Renderer) the
     // renderer's. The mode is fixed at construction, so an engine uses
     // Callback alone (in-callback) or Renderer and Live (anticipative); the
     // others stay empty. Before start() and once stop() has stopped the
@@ -923,10 +921,10 @@ struct Engine::Impl {
     };
     std::array<ExecutorState, 3> exec_;  // by Executor; through exec()
 
-    // Debug owner-thread checks (ADR-0107). Engine code reaches the
-    // thread-owned groups through control(), callback() and exec(),
-    // which check the calling thread when SUPPLE_ENGINE_OWNER_CHECKS is set
-    // and are plain member reads otherwise:
+    // Debug owner-thread checks. Engine code reaches the thread-owned groups
+    // through control(), callback() and exec(), which check the calling thread
+    // when SUPPLE_ENGINE_OWNER_CHECKS is set and are plain member reads
+    // otherwise:
     // - ControlState: any thread but an executor's (one inside cycle(), the
     //   renderer).
     // - CallbackState, exec(Callback), exec(Live): the thread inside cycle()
@@ -987,20 +985,19 @@ struct Engine::Impl {
         checkOwner(Owner::Callback);
         return callback_;
     }
-    // Plan adoption (ADR-0107 §Decision 3): one routine for every executor, in
-    // one order. (a) Carry from the old plan for the executor's NodeClass:
-    // live notes where it hears the device, rate sources, the mix; the
-    // renderer's continuable carry into the live share. (b) Its rack modules,
-    // then its share of the plan's instances (adoptShare, handing the live
-    // share over unreset when continuable). (c) The swap and the rate hand
-    // position. (d) Locate its nodes at the continuation (restartConsole
-    // false), or leave that to the live region's first block (liveRender);
-    // the renderer then sets the plan's hand position. (e) Its
-    // acknowledgements: the live region's class moves (ackClassMoves), then
-    // its returns (ackReturns). (f) Publish its generation: stoppedGen_ (the
-    // in-callback executor; the renderer, with its handoff to the callback)
-    // or callbackGen_ (the live region). What differs by executor is named in
-    // AdoptArgs.
+    // Plan adoption (ADR-0107 3): one routine for every executor, in one
+    // order. (a) Carry from the old plan for the executor's NodeClass: live
+    // notes where it hears the device, rate sources, the mix; the renderer's
+    // continuable carry into the live share. (b) Its rack modules, then its
+    // share of the plan's instances (adoptShare, handing the live share over
+    // unreset when continuable). (c) The swap and the rate hand position. (d)
+    // Locate its nodes at the continuation (restartConsole false), or leave
+    // that to the live region's first block (liveRender); the renderer then
+    // sets the plan's hand position. (e) Its acknowledgements: the live
+    // region's class moves (ackClassMoves), then its returns (ackReturns). (f)
+    // Publish its generation: stoppedGen_ (the in-callback executor; the
+    // renderer, with its handoff to the callback) or callbackGen_ (the live
+    // region). What differs by executor is named in AdoptArgs.
     struct AdoptArgs {
         Executor executor = Executor::Live;
         // Where it adopts: its acknowledgements' epoch, and (Callback, Live)
@@ -1058,17 +1055,16 @@ struct Engine::Impl {
     // The device callback can share in-process resets with its live pool.
     void resetOwned(ExecutorState& x, NodeClass cls = NodeClass::All) SUPPLE_RT;
 
-    // Epoch leave (ADR-0107 §Decision 4): one routine for every executor, in
-    // one order. (a) The heard end of the epoch it leaves, the caller's: the
-    // callback's own stream; the renderer's, after its bounded wait for the
-    // callback (relocate(): no real-time function may wait), or not known
-    // yet. (b) The launches it leaves (LaunchQueue::leave), judged only on the
-    // callback; the renderer's wait for the callback's end when that is not
-    // known (leavePending). (c)
-    // Relocate: to the seek's sample, or the heard position, its nodes
-    // located afresh (restartConsole) and what it owns reset (resetOwned);
-    // the live region's waits for the renderer to place the epoch
-    // (liveRender). (d) Publish the epoch it entered: the renderer's
+    // Epoch leave (ADR-0107 4): one routine for every executor, in one order.
+    // (a) The heard end of the epoch it leaves, the caller's: the callback's
+    // own stream; the renderer's, after its bounded wait for the callback
+    // (relocate(): no real-time function may wait), or not known yet. (b) The
+    // launches it leaves (LaunchQueue::leave), judged only on the callback;
+    // the renderer's wait for the callback's end when that is not known
+    // (leavePending). (c) Relocate: to the seek's sample, or the heard
+    // position, its nodes located afresh (restartConsole) and what it owns
+    // reset (resetOwned); the live region's waits for the renderer to place
+    // the epoch (liveRender). (d) Publish the epoch it entered: the renderer's
     // epochDone_ and epochStart_; the callback's rtEpoch_ and rtEpochSeen_.
     // What differs by executor is named in LeaveArgs.
     struct LeaveArgs {
@@ -1110,7 +1106,7 @@ struct Engine::Impl {
     // (the live region: the epoch it publishes as the callback's, rtEpoch_).
     void leaveEpoch(ExecutorState& x, const TransportSnapshot& t, const LeaveArgs& args) SUPPLE_RT;
     // A pause resets in leaveEpoch. A start resets only the non-live
-    // nodes so monitoring continues (ADR-0107).
+    // nodes so monitoring continues.
     void transition(ExecutorState& x, bool want) SUPPLE_RT;
 
     // Written by start() before the backend runs (and cleared by stop() once it
@@ -1122,7 +1118,7 @@ struct Engine::Impl {
         // What the device granted, set once start() has returned: the main
         // thread's. The audio path reads deviceRate_ instead.
         BackendConfig config_;
-        // Anticipation (ADR-0012): the renderer's chunks for the callback (null:
+        // Anticipation: the renderer's chunks for the callback (null:
         // in-callback). Seek and pause bump epoch_; the callback drops chunks of
         // older epochs.
         std::unique_ptr<detail::ChunkRing> ring_;

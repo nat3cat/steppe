@@ -140,9 +140,9 @@ class Instance {
     // of bridgeDeadlineMs() (0, the default, uses that); lifecycle commands
     // get 5/2 of it plus 2 s, and so do control requests (activation,
     // parameters, patches) at least, beyond their own timeouts. An offline
-    // render sets it while it runs (ADR-0090). It is atomic: any thread may
-    // set it at any time, and a wait already under way keeps the deadline
-    // it started with. No effect in process; callDeadlineMs() is then 0.
+    // render sets it while it runs. It is atomic: any thread may set it at any
+    // time, and a wait already under way keeps the deadline it started with.
+    // No effect in process; callDeadlineMs() is then 0.
     void setCallDeadlineMs(int ms);
     int callDeadlineMs() const;
     // Bridged: kills this instance's bridge now, from any thread, and fails
@@ -150,31 +150,31 @@ class Instance {
     // waiting on it off the callback, on any thread, returns within one wait
     // step (10 ms), and a control request as its socket closes. For work
     // that no longer wants the answer and owns every instance in the bridge,
-    // such as a stopped offline render with its own pool (ADR-0090). No
-    // effect in process.
+    // such as a stopped offline render with its own pool. No effect in
+    // process.
     void abandonBridge();
     // Bridged: its bridge's audio thread was refused the scheduling class the
-    // last audio-thread call asked for (ADR-0026, ADR-0081); false in process.
+    // last audio-thread call asked for; false in process.
     bool bridgeThreadRefused() const;
 
     // --- ports (valid after create; a stereo configuration is selected when offered) ---
     const PluginPorts& ports() const { return ports_; }
     // The main ports' widths. A mono main port meets a stereo block in
-    // process() (ADR-0104): its input is the mean of the block's first two
-    // channels, its output is copied to the block's second channel.
+    // process(): its input is the mean of the block's first two channels, its
+    // output is copied to the block's second channel.
     std::uint32_t audioInputChannels() const { return ports_.in; }
     std::uint32_t audioOutputChannels() const { return ports_.out; }
     // Any thread, also during a restart: it never changes.
     bool acceptsNotes() const { return ports_.acceptsNotes; }
-    // The plug-in declares note output (ADR-0068): a CLAP output note port
-    // (note-ports, is_input false) or a VST3 event output bus. Its process()
-    // then may append NoteOn/NoteOff/NoteChoke/Midi output events.
+    // The plug-in declares note output: a CLAP output note port (note-ports,
+    // is_input false) or a VST3 event output bus. Its process() then may
+    // append NoteOn/NoteOff/NoteChoke/Midi output events.
     bool outputsNotes() const { return ports_.outputsNotes; }
     // The sidechain (key) input: a CLAP plug-in's first non-main input port, a
-    // VST3's first auxiliary input bus; 0 when it has none (ADR-0018).
+    // VST3's first auxiliary input bus; 0 when it has none.
     std::uint32_t sidechainChannels() const { return ports_.key; }
     // The output ports past the main one (a multi-out instrument's), in
-    // order; their channels are ProcessBlock::auxOutputs (ADR-0021).
+    // order; their channels are ProcessBlock::auxOutputs.
     const std::vector<AudioPortInfo>& auxOutputPorts() const { return ports_.aux; }
     std::uint32_t auxOutputChannels() const { return ports_.auxChannels(); }
     // Whether a key is connected; set before activate(). CLAP plug-ins see an
@@ -257,7 +257,7 @@ class Instance {
     // answered yet (startUnanswered()).
     bool startProcessing() SUPPLE_RT;
     // The last startProcessing() of a bridged instance passed its live
-    // deadline unanswered (ADR-0081): not a refusal; ask again later.
+    // deadline unanswered: not a refusal; ask again later.
     bool startUnanswered() const SUPPLE_RT;
     void stopProcessing() SUPPLE_RT;
     bool processing() const { return processing_; }
@@ -310,7 +310,7 @@ class Instance {
     // How many times the plug-in may have lost or replaced its parameter
     // modulation: activate(), reset(), setPatch() and loadState() each count,
     // whether or not they succeed. A host that sends only changed
-    // modulation amounts resends them all once this moves (ADR-0096).
+    // modulation amounts resends them all once this moves.
     std::uint32_t modulationEpoch() const {
         return modulationEpoch_.load(std::memory_order_relaxed);
     }
@@ -417,9 +417,9 @@ class Instance {
     const clap_plugin_t* raw() const;  // null for anything but a CLAP in this process
 
   private:
-    // The instance's cell in the execution table (diagnostics-context, ADR-0083): claimed
-    // in create(), given back when the instance's own members are gone. The first member,
-    // so the last destroyed.
+    // The instance's cell in the execution table (diagnostics-context): claimed in
+    // create(), given back when the instance's own members are gone. The first member, so
+    // the last destroyed.
     class Cell {
       public:
         Cell() = default;

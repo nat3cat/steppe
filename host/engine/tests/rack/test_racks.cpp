@@ -158,7 +158,7 @@ TEST_CASE("racks: an Out module plays into the channel whose input it is") {
     const auto l = renderLeft(ramp.s, 1.0);
     REQUIRE(l.size() == 48000);
     // The beat phase ramps 0..1 every half second at 120 BPM; the channel
-    // reaches the master at the neutral strip's gain (ADR-0019).
+    // reaches the master at the neutral strip's gain.
     const double g = 1.0;
     CHECK(double(l[6000]) / g == doctest::Approx(0.25).epsilon(2e-3));
     CHECK(double(l[23990]) / g == doctest::Approx(1.0).epsilon(2e-3));
@@ -556,7 +556,7 @@ TEST_CASE("racks: a cable modulates a plug-in's parameter, and stops when it goe
         if (modulated) cable(t, transport, "playing", fx, "gain", 0.1);
         return commit(t);
     };
-    // The fixture's gain: -60..12 dB, its CLAP value normalized (ADR-0010).
+    // The fixture's gain: -60..12 dB, its CLAP value normalized.
     params::ParamSpec spec;
     spec.type = params::Type::Float;
     spec.unit = units::Unit::dB;
@@ -744,7 +744,7 @@ double worstFrom(const std::vector<float>& captured, std::size_t from,
 }
 }  // namespace
 
-// ADR-0062, render.md: a seek, and a play from a
+// A seek, and a play from a
 // position, restart the rack's modules as they reset plug-ins, so what
 // follows is the offline render's whatever the modules played before.
 TEST_CASE("racks: a seek, or a play after a restart, starts the modules afresh as offline" *
@@ -964,8 +964,8 @@ TEST_CASE("racks: a song-following module seeks off the grid as offline" *
         }
 }
 
-// A loop going round keeps the history (ADR-0015): modules and feedback
-// samples run on, as one continuous offline render does.
+// A loop going round keeps the history: modules and feedback samples run
+// on, as one continuous offline render does.
 TEST_CASE("racks: a loop wrap keeps a feedback rack's history" * doctest::description("rt")) {
     for (const bool anticipative : {false, true}) {
         INFO("anticipative " << anticipative);
@@ -1723,7 +1723,7 @@ TEST_CASE(
 
 TEST_CASE("racks: In sends preserve tap level and pan without Console 9 trim" *
           doctest::description("rt")) {
-    // Whatever the project's console stages (ADR-0106): an In send stays linear.
+    // Whatever the project's console stages: an In send stays linear.
     for (unsigned console = 0; console < model::kConsoleAlgorithms; ++console) {
         CAPTURE(console);
         model::Project project;
@@ -1772,7 +1772,7 @@ TEST_CASE("racks: In sends preserve tap level and pan without Console 9 trim" *
         REQUIRE(sourceNode);
         REQUIRE(rackNode);
         REQUIRE(rackNode->rackIns.size() == 1);
-        // The source strip's law: 0 dB by default (ADR-0066).
+        // The source strip's law: 0 dB by default.
         const auto [panLeft, panRight] = supple::engine::detail::panSides(-.37, {});
         REQUIRE(sourceNode->preFader.l[64] != 0);
         REQUIRE(sourceNode->preFader.r[64] != 0);
@@ -2465,9 +2465,9 @@ TEST_CASE("MIDI sends: all-notes-off releases precede a same-frame reattack" *
 
 TEST_CASE("MIDI sends: a source mute or a route mute while playing needs no plan" *
           doctest::description("rt")) {
-    // ADR-0093: a post-fader MIDI send follows its source's mute, and its own,
-    // from the slots. Its source runs on the same executor as its target (the
-    // live region takes both), so the send reads the source's synced mute.
+    // A post-fader MIDI send follows its source's mute, and its own, from the
+    // slots. Its source runs on the same executor as its target (the live
+    // region takes both), so the send reads the source's synced mute.
     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id source = addChannel(t), target = addChannel(t);
     t.modify<model::Track>(source, [](auto& tr) { tr.parentSend.enabled = false; });
@@ -2553,7 +2553,7 @@ TEST_CASE("MIDI sends: a source mute or a route mute while playing needs no plan
                 return x.size();
             };
             // No node is live, so in both executors the value edit
-            // plays sample for sample like the compiled reload (ADR-0093).
+            // plays sample for sample like the compiled reload.
             REQUIRE(heard(fast) < fast.size());
             CHECK(heard(fast) >= 100 * 256);
             CHECK(fast == compiled);
@@ -2562,8 +2562,8 @@ TEST_CASE("MIDI sends: a source mute or a route mute while playing needs no plan
 
 TEST_CASE("racks: a rack FX's wet or bypass edit while playing sounds like a compiled reload" *
           doctest::description("rt")) {
-    // A rack's plug-in stages have mix slots too (ADR-0093). The
-    // Transport's ramp through a VCA and a -12 dB gain into the Out.
+    // A rack's plug-in stages have mix slots too. The Transport's ramp through
+    // a VCA and a -12 dB gain into the Out.
     model::Project project;
     project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
@@ -2899,8 +2899,8 @@ TEST_CASE("MIDI sends: solo follows a MIDI send downstream only") {
 }
 
 TEST_CASE("solo: a plan and the readouts silence the same tracks") {
-    // ADR-0093: one function (model::soloSilencedTracks) decides solo for the
-    // engine's plans and for effectiveTrackLevel, so they cannot disagree.
+    // One function (model::soloSilencedTracks) decides solo for the engine's
+    // plans and for effectiveTrackLevel, so they cannot disagree.
     namespace d = supple::engine::detail;
     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     auto child = [&](Id parent, model::StripType type = model::StripType::Channel) {
@@ -3100,7 +3100,7 @@ TEST_CASE("MIDI sends: a relay chain's reservations grow by each hop, not twice"
     for (Id id : chain) CHECK(node(id).midiDropped == 0);
 }
 
-// --- The FX chain as a MIDI bus (ADR-0068) -------------------------------------------------
+// --- The FX chain as a MIDI bus ------------------------------------------------------------
 
 namespace {
 constexpr const char* kEcho = "com.suppleaudio.test.note-echo";  // notes out a fifth up
@@ -3521,7 +3521,7 @@ TEST_CASE("MIDI bus: held notes survive plan swaps; a removed or bypassed plug-i
     for (auto* instance : started) instance->stopProcessing();
 }
 
-// --- Rack sends (ADR-0075) ---------------------------------------------------
+// --- Rack sends --------------------------------------------------------------
 
 namespace {
 // A channel `home` under the buss `buss` (or the master), its rack's Out its
@@ -3675,8 +3675,8 @@ TEST_CASE("rack sends: the Out joins a buss once, after its decode, never encode
 }
 
 TEST_CASE("rack sends: a home mute, a solo or a send mute while playing needs no plan") {
-    // ADR-0093: the send follows its home channel's mute and solo flag from
-    // the slots, sample for sample as after a compiled reload.
+    // The send follows its home channel's mute and solo flag from the slots,
+    // sample for sample as after a compiled reload.
     const RackSend r(false, false, false);
     auto play = [&](const model::Session& next, int run) {
         auto [pool, media, backend, engine] =
@@ -3850,7 +3850,7 @@ TEST_CASE("rack sends: real-time output equals the offline render" * doctest::de
     }
 }
 
-TEST_CASE("rack sends: the rack's executor owns its sends' automation cursors (ADR-0075)") {
+TEST_CASE("rack sends: the rack's executor owns its sends' automation cursors") {
     // The buss is live, the rack renders ahead: a live-class wrap or locate
     // (the callback's) must leave the send's cursors to the rack's executor,
     // which resets them through the rack node's `out` edges. Otherwise both
@@ -3902,7 +3902,7 @@ TEST_CASE("rack sends: a loop wrap and a seek leave the rack's executor its send
           doctest::description("rt")) {
     // The buss plays live, the rack renders ahead; the send is automated.
     // Wrapping or seeking the live class must not touch the send's curves:
-    // the rack's executor reads them (ADR-0075; run under tsan).
+    // the rack's executor reads them (run under tsan).
     const RackSend r(false);
     const auto s = r.with([&](model::EditTxn& t) {
         automateSend(t, r.send);
@@ -3973,7 +3973,7 @@ double peakIn(const std::vector<float>& x, std::size_t from, std::size_t to) {
 }
 }  // namespace
 
-TEST_CASE("rack sends: a write pass holds the send's level over its curve (ADR-0061)" *
+TEST_CASE("rack sends: a write pass holds the send's level over its curve" *
           doctest::description("rt")) {
     // The buss hears only the send: the home channel plays to the master at
     // -inf (its fader never moves the send). The send's level is -inf, its
@@ -4019,13 +4019,13 @@ TEST_CASE("rack sends: a write pass holds the send's level over its curve (ADR-0
 
 TEST_CASE("rack sends: home mute and send level are mix edits beside a hardware MIDI route" *
           doctest::description("rt")) {
-    // With a hardware MIDI route a home mute toggle is a mix-only edit
-    // (ADR-0072); the send follows it from the home's slot. A level edit on
-    // the send is a mix value too (no compile). Console 9 is off so that
-    // the master's decode does not bend the level ratio. In the anticipative
-    // executor the hardware route makes the home live while the renderer
-    // runs the rack, which reads the home's mute for the send: the mute
-    // changes both executors' values and compiles (ADR-0093).
+    // With a hardware MIDI route a home mute toggle is a mix-only edit; the
+    // send follows it from the home's slot. A level edit on the send is a mix
+    // value too (no compile). Console 9 is off so that the master's decode
+    // does not bend the level ratio. In the anticipative executor the hardware
+    // route makes the home live while the renderer runs the rack, which reads
+    // the home's mute for the send: the mute changes both executors' values
+    // and compiles.
     const RackSend r(false, false, false);
     const auto base = r.with([&](model::EditTxn& t) {
         t.modify<model::Track>(r.home, [](auto& x) { x.volumeDb = model::kSilenceDb; });
@@ -4076,9 +4076,9 @@ TEST_CASE("rack sends: home mute and send level are mix edits beside a hardware 
 
 TEST_CASE("rack sends: a VCA mute over a live home compiles where the renderer runs the rack" *
           doctest::description("rt")) {
-    // ADR-0093: beside a hardware MIDI route the home is live, while the
-    // renderer runs the rack, which reads the home's VCAs for the send. A
-    // mute of a VCA over the home changes values both executors read.
+    // Beside a hardware MIDI route the home is live, while the renderer runs
+    // the rack, which reads the home's VCAs for the send. A mute of a VCA over
+    // the home changes values both executors read.
     const RackSend r(false, false, false);
     Id vca;
     const auto base = r.with([&](model::EditTxn& t) {
@@ -4117,9 +4117,8 @@ TEST_CASE("rack sends: a VCA mute over a live home compiles where the renderer r
 }
 
 TEST_CASE("a key route takes no value edit: its mute compiles and it carries no VCAs") {
-    // The split check (ADR-0093) gives a key route's values to its
-    // destination, as syncMix does; no value edit reaches them while these
-    // hold.
+    // The split check gives a key route's values to its destination, as
+    // syncMix does; no value edit reaches them while these hold.
     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id a = addChannel(t), b = addChannel(t);
     model::FxInstance fx;

@@ -35,10 +35,10 @@ void carryRackMidi(Plan& to, Plan& from, NodeClass toClass, NodeClass fromClass)
 std::size_t matchSend(const Plan& to, const Edge& edge, const Plan& from,
                       const Node& old) SUPPLE_RT;
 bool sameSend(const Plan& to, const Edge& edge, const Plan& from, const Edge& old) SUPPLE_RT;
-// The FX chain as a MIDI bus (ADR-0068), in processNode: beginMidiBus before
-// the note target's releases (which note-output stages run; releases of what
-// no longer reaches a stage; false: the pre-FX stream does not reach the
-// note target), fillMidiBus after finishTrackMidi, feedMidiBus before and
+// The FX chain as a MIDI bus, in processNode: beginMidiBus before the note
+// target's releases (which note-output stages run; releases of what no
+// longer reaches a stage; false: the pre-FX stream does not reach the note
+// target), fillMidiBus after finishTrackMidi, feedMidiBus before and
 // stageMidiBus after each stage, finishMidiBus (midiPostFx) after the chain.
 bool midiBusReaches(const Node& node, int part, std::size_t at) SUPPLE_RT;
 bool beginMidiBus(Node& node, const void* self) SUPPLE_RT;

@@ -24,7 +24,7 @@ using detail::literal;
 using detail::Component;
 using detail::ExportRecord;
 
-// Channels a rack cable carries (ADR-0062).
+// Channels a rack cable carries.
 constexpr int kChannels = 16;
 
 constexpr std::string_view kKindNames[] = {"audio", "cv", "pitch", "gate", "unipolar", "phase"};

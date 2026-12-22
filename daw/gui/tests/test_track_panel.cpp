@@ -339,7 +339,8 @@ TEST_CASE("the TCP toggles mute, solo, arm and monitor on the strip") {
     press(root, panel->controlNode(tr2, "monitor"));  // Off -> On
     CHECK(s.app->head().tracks.find(tr2)->record.monitor == model::Monitor::On);
     sync();
-    // Polarity and mono sit on the level row, before the fader (ADR-0022).
+    // Polarity and mono sit on the level row, before the fader
+    // (docs/specs/session-model.md).
     REQUIRE(panel->controlNode(tr2, "polarity"));
     CHECK(panel->controlNode(tr2, "mono")->bounds().right() <=
           panel->controlNode(tr2, "fader")->bounds().x);
@@ -353,8 +354,8 @@ TEST_CASE("the TCP toggles mute, solo, arm and monitor on the strip") {
     press(root, panel->controlNode(tr2, "polarity"));
     CHECK_FALSE(s.app->head().tracks.find(tr2)->phaseInvert);
     CHECK(tcp.error.empty());
-    // A master has no row until it is armed or holds an item (ADR-0057); then
-    // its lane's header has its arm and the lane mute, nothing else.
+    // A master has no row until it is armed or holds an item; then its lane's
+    // header has its arm and the lane mute, nothing else.
     const model::Id master = model::kMaster;
     CHECK(panel->controlNode(master, "arm") == nullptr);  // the master is not a row
     REQUIRE(s.dispatcher->execute(

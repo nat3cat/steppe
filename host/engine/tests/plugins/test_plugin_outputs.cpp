@@ -369,9 +369,9 @@ TEST_CASE_FIXTURE(AppRig, "app rejects plug-in outputs from a replaced plan and 
 
 TEST_CASE_FIXTURE(AppRig,
                   "a plug-in output from before a patch-only edit is not committed over it") {
-    // A patch-only edit compiles no plan (ADR-0092), so the plan generation
-    // no longer tells outputs the plug-in produced before the edit from
-    // those after it: the patch sequence they carry does.
+    // A patch-only edit compiles no plan, so the plan generation no longer
+    // tells outputs the plug-in produced before the edit from those after it:
+    // the patch sequence they carry does.
     run("track.add", R"({"name":"Gain"})");
     run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})");
     REQUIRE(

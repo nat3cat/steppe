@@ -26,7 +26,7 @@ TEST_CASE(
     "an audio clip launches while the master playrate keeps the pitch, one with take FX too") {
     // Launched audio reads through a stretch converter warmed up before its
     // switch; a clip read through its take chain too, the converter before
-    // the chain (ADR-0097).
+    // the chain.
     Project p;
     twoTracks(p);
     p.run("scene.add", "{}");  // sc_3
@@ -65,7 +65,7 @@ TEST_CASE("a looped replay is refused under a master playrate") {
     CHECK(renderOffline(p.app->head(), pool, settings));
 }
 
-// --- Launches under a master playrate (ADR-0097) ---
+// --- Launches under a master playrate ---
 
 TEST_CASE("launches under a master playrate play as the offline replay, in both executors" *
           doctest::description("rt")) {
@@ -140,8 +140,8 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
     CHECK(moved());
     for (const model::Id clip : {midi, audio, take})
         CHECK_FALSE(refusalOf(p.app->launchRefusals().clips, clip));
-    // Keeping the pitch: nothing is refused, the take-FX clip either
-    // (ADR-0097), nor the scene holding it.
+    // Keeping the pitch: nothing is refused, the take-FX clip either, nor the
+    // scene holding it.
     p.run("transport.playrate.set", R"({"rate": 0.5, "preserve_pitch": true})");
     REQUIRE(p.app->engine()->awaitPlan());
     CHECK(moved());
@@ -632,12 +632,12 @@ TEST_CASE(
     "under a pitch-keeping rate a capture runs over a switch near the track's audio, and the "
     "commit warns there" *
     doctest::description("rt")) {
-    // How far a stretch converter reaches, at the commit (ADR-0097): tr_2's
-    // item (5 s of a ramp) ends 0.1 s or 1 s before tr_2's switch to a MIDI
-    // clip on bar 4 (song 288000). The capture runs on either way. Within the
-    // converter's reach the commit warns launch.commit.stretched for tr_2;
-    // clear of it it does not, and is exact to its last sample: the converter
-    // reads nothing of the item there.
+    // How far a stretch converter reaches, at the commit: tr_2's item (5 s of
+    // a ramp) ends 0.1 s or 1 s before tr_2's switch to a MIDI clip on bar 4
+    // (song 288000). The capture runs on either way. Within the converter's
+    // reach the commit warns launch.commit.stretched for tr_2; clear of it it
+    // does not, and is exact to its last sample: the converter reads nothing
+    // of the item there.
     for (const double gap : {0.1, 1.0})
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             INFO("gap " << gap << " s, anticipative " << options.anticipative);
@@ -690,10 +690,9 @@ TEST_CASE(
 
 TEST_CASE("a launched audio clip under a pitch-keeping rate: a capture runs on, arming is allowed" *
           doctest::description("rt")) {
-    // ADR-0097: a plan that keeps the pitch arriving while cl_2 plays leaves
-    // a running capture on, without a warning, and arming while it plays is
-    // allowed. The capture records that the pitch was kept (launch.commit
-    // warns).
+    // A plan that keeps the pitch arriving while cl_2 plays leaves a running
+    // capture on, without a warning, and arming while it plays is allowed. The
+    // capture records that the pitch was kept (launch.commit warns).
     Project p;
     twoTracks(p);
     const model::Session unity = p.app->head();

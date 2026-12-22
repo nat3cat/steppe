@@ -367,8 +367,8 @@ void ParamPanel::openMenu(const Param& param, ui::Point at) {
     if (param.writable && openLearn)
         items.push_back({"MIDI learn: " + name + "…", "", [this, key, name] { learn(key, name); }});
     // The track that applies the effect: the one whose chain or input chain
-    // holds it, or for a take's FX the track of the take's item or clip
-    // (ADR-0096). A follower cannot hear it, and its freeze holds it.
+    // holds it, or for a take's FX the track of the take's item or clip. A
+    // follower cannot hear it, and its freeze holds it.
     std::optional<model::Id> owner = model::trackOfChainFx(s, fx_);
     if (!owner) owner = model::trackOfTakeFx(s, fx_);
     items.push_back(modulateItem(

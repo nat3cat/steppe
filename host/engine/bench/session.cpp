@@ -138,7 +138,7 @@ Result<json::Value> exportSession(EngineApp& app) {
     auto out = json::Value::object({{"schema", "supple.capacity-export/1.0"},
                                     {"sample_rate", app.head().project->sampleRate},
                                     {"tempo", 120}});
-    // The centre's gain under the project's pan law (ADR-0066).
+    // The centre's gain under the project's pan law (ADR-0019).
     const model::PanLaw law = app.head().project->panLaw;
     out["pan_law"] = law.boost        ? 1.0
                      : law.db == -3.0 ? std::numbers::sqrt2 / 2

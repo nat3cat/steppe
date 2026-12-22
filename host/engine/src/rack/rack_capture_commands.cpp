@@ -43,8 +43,8 @@ struct CaptureCommitArgs {
     double at = 0, beats = 0;
     std::int64_t voices = 0;
     std::vector<std::string> warnings;
-    // With link: true (ADR-0156), what the take keeps to render again. Its output_hash is
-    // the source's, its fingerprints the snapshot's.
+    // With link: true, what the take keeps to render again. Its output_hash is the
+    // source's, its fingerprints the snapshot's.
     std::optional<model::RackCapture> link;
 };
 auto captureCommitSchema() {
@@ -70,7 +70,7 @@ struct SignalCommitArgs {
     double at = 0;
     double peak = 0;
     std::vector<std::string> warnings;
-    // With link: true (ADR-0156, kind audio), what the take keeps to render again. Its
+    // With link: true (kind audio), what the take keeps to render again. Its
     // output_hash is the media's file hash, its fingerprints the snapshot's.
     std::optional<model::RackCapture> link;
 };
@@ -421,8 +421,7 @@ void addCapture(cmd::Registry& registry) {
                  .field("async", &CaptureArgs::async)
                  .defaultValue(false)
                  .field("link", &CaptureArgs::link,
-                        schema::boolean().doc(
-                            "Keep the take, MIDI or audio, linked to the rack (ADR-0156)."))
+                        schema::boolean().doc("Keep the take, MIDI or audio, linked to the rack."))
                  .defaultValue(false)
                  .field("rack", &CaptureArgs::rack,
                         schema::string().pattern("^rk_[0-9]+$", "Rack id").doc("Rack id"))

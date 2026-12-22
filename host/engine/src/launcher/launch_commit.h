@@ -78,7 +78,7 @@ struct CommitDone {
 // for each scene launched whole. Runs in the caller's transaction; errors
 // point under /performance. `stretched`: it played under a plan that keeps
 // the pitch, so where it lays launched audio or cuts arrangement audio it
-// warns launch.commit.stretched (ADR-0097).
+// warns launch.commit.stretched.
 Result<CommitDone> commitPerformance(cmd::Context& ctx, const CapturedPerformance& perf,
                                      bool pooled, bool stretched = false);
 

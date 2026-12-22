@@ -438,9 +438,9 @@ TEST_CASE("a bridged instance's own call deadline outlasts a stall the process-w
     }
 }
 TEST_CASE("a bridged plug-in late for the callback's deadline is silent for that block only") {
-    // ADR-0081: a block not answered by the live deadline is silence, the
-    // request stays outstanding and is answered before the next one; the
-    // process is not checked or killed by the audio thread.
+    // A block not answered by the live deadline is silence, the request stays
+    // outstanding and is answered before the next one; the process is not
+    // checked or killed by the audio thread.
     setBridgeExecutable(BRIDGE_PATH);
     auto remote = bridged("com.suppleaudio.test.crash");
     Instance& c = *remote;
@@ -892,10 +892,10 @@ TEST_CASE("native missing bridge executable preserves the structured host error"
 }
 
 TEST_CASE("abandoning a bridge returns a call waiting on it from another thread") {
-    // A stopped offline render kills its own bridges from a watch thread
-    // (ADR-0090). The gain holds the call at a gate; the
-    // instance's deadline is 60 s, so only the abandonment can end the wait
-    // within the test, and the failure says which did.
+    // A stopped offline render kills its own bridges from a watch thread. The
+    // gain holds the call at a gate; the instance's deadline is 60 s, so only
+    // the abandonment can end the wait within the test, and the failure says
+    // which did.
     setBridgeExecutable(BRIDGE_PATH);
     using supple::test::GatedCall;
     for (const GatedCall call : {GatedCall::Activate, GatedCall::Process}) {
@@ -1111,9 +1111,9 @@ TEST_CASE("process fault quarantine is sticky, wakes main, stops cleanly and spa
 
 #if defined(_WIN32)
 TEST_CASE("a Windows bridge wait ends at its timeout or its wake, with or without the timer") {
-    // ADR-0102. Outcomes only: a wait nothing wakes times out, a woken one
-    // returns before its long timeout. How late a timed wait ends is
-    // measured (the hung-bridge case prints it), not asserted.
+    // Outcomes only: a wait nothing wakes times out, a woken one returns
+    // before its long timeout. How late a timed wait ends is measured (the
+    // hung-bridge case prints it), not asserted.
     struct Restore {
         ~Restore() { bridge::SharedSignals::withoutHighResolutionTimer = false; }
     } restore;

@@ -61,12 +61,12 @@ struct AppOptions {
     // from that worker between two chunks, with nothing locked, so a test can save mid-read.
     std::size_t hashChunkBytes = 0;
     std::function<void()> hashChunkHook;
-    // External sync's locate time (ADR-0071 §4): how long a seek takes to be
-    // heard, which starts and relocates lead by. Unset: measured on the
-    // steady clock as the app seeks (production). Set: that many seconds
-    // (clamped to 0-0.5), never measured, for a device whose time does not
-    // pass while the main thread seeks (the dummy backend's manual mode;
-    // tests, which must not pass or fail by the wall clock).
+    // External sync's locate time (ADR-0070): how long a seek takes to be
+    // heard, which starts and relocates lead by. Unset: measured on the steady
+    // clock as the app seeks (production). Set: that many seconds (clamped to
+    // 0-0.5), never measured, for a device whose time does not pass while the
+    // main thread seeks (the dummy backend's manual mode; tests, which must
+    // not pass or fail by the wall clock).
     std::optional<double> syncLocateSeconds;
     // The file audition's cap (ADR-0094), in frames so that its memory is
     // bounded at any rate: neither the decoded file nor the voice resampled to

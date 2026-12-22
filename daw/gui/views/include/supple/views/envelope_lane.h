@@ -28,11 +28,11 @@ struct EnvScale {
     double fromNorm(double norm) const;                   // the inverse, clamped to the range
     std::string text(double value) const;                 // "-6.0 dB", "30L", "muted", "1.20 kHz"
     double reference() const;  // the lane's guide line: unity, centre, default
-    // Modulation (ADR-0096, "Depth units"): the domain a route's depth adds
-    // in. A plug-in parameter's is its CLAP value (a stock plug-in's float
-    // parameter: its position on the curve, 0..1); a mixer value's is its
-    // own unit (dB, percent). modulationUnit() is depth 1 in that domain:
-    // the CLAP range for a plug-in parameter, 1 for the rest.
+    // Modulation: the domain a route's depth adds in. A plug-in parameter's is
+    // its CLAP value (a stock plug-in's float parameter: its position on the
+    // curve, 0..1); a mixer value's is its own unit (dB, percent).
+    // modulationUnit() is depth 1 in that domain: the CLAP range for a plug-in
+    // parameter, 1 for the rest.
     double toModulation(double value) const;
     double fromModulation(double m) const;  // a plug-in's clamped to its CLAP range
     double modulationUnit() const;
@@ -86,9 +86,9 @@ bool chainModulated(const model::Session& session, model::Id track);
 bool routeOn(const model::Session& session, const model::EnvTarget& target);
 bool fxModulationOn(const model::Session& session, model::Id fx);
 bool chainModulationOn(const model::Session& session, model::Id track);
-// Modulation (ADR-0096). Whether a route's source input carries 0..1 (every
-// cable into it from a unipolar, gate or phase output); the app supplies it
-// from the rack catalog, and without it every source counts as -1..1.
+// Modulation. Whether a route's source input carries 0..1 (every cable into
+// it from a unipolar, gate or phase output); the app supplies it from the
+// rack catalog, and without it every source counts as -1..1.
 using UnipolarSource = std::function<bool(const model::Session&, const model::ModSource&)>;
 // Whether some route on `target` asks for its lane (`lane`, enabled or not).
 bool modulationLane(const model::Session& session, const model::EnvTarget& target);
@@ -102,10 +102,9 @@ std::optional<ui::ModulationView> modulationBand(const model::Session& session,
                                                  const model::EnvTarget& target,
                                                  const EnvScale& scale,
                                                  const UnipolarSource& unipolar);
-// Whether a strip's control takes modulation (ADR-0096): a
-// track's volume and pan, and a channel's or buss's width in width mode,
-// while it is not frozen. A dual pan's bars, switches and a VCA's controls
-// do not.
+// Whether a strip's control takes modulation: a track's volume and pan,
+// and a channel's or buss's width in width mode, while it is not frozen. A
+// dual pan's bars, switches and a VCA's controls do not.
 bool stripModulatable(const model::Session& s, const model::Id& object, std::string_view param);
 
 // A modulated control: the span the enabled routes on `target`

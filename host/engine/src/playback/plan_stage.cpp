@@ -84,9 +84,9 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
     if (st.lanes.empty() || stageQuarantined(st)) return;
     const std::size_t before = st.blockEvents.size();
     // The value a lane sends at `sample`, frame `frame` of the block: its
-    // curve's, plus the sum of the routes it carries (ADR-0096),
-    // clamped to the parameter's range. While a source rack's modules are
-    // owned elsewhere, the last sum holds (as modulateStage's Mod Outs do).
+    // curve's, plus the sum of the routes it carries, clamped to the
+    // parameter's range. While a source rack's modules are owned elsewhere,
+    // the last sum holds (as modulateStage's Mod Outs do).
     const auto valueAt = [&](ParamLane& ln, std::int64_t sample, std::uint32_t frame) {
         const double base = ln.clapAt(sample);
         if (!p || !ln.modCount) return base;
@@ -108,8 +108,8 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
         return std::clamp(base + sum, ln.lo, ln.hi);
     };
     for (ParamLane& ln : st.lanes) {
-        // Held by a write pass (ADR-0061): the plug-in keeps the hand's
-        // value. Released, the lane sends its value at once.
+        // Held by a write pass: the plug-in keeps the hand's value. Released, the
+        // lane sends its value at once.
         if (ln.holding()) {
             ln.lastSent = std::numeric_limits<double>::quiet_NaN();
             continue;
@@ -208,17 +208,17 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
     if (st.blockEvents.size() > before) sortEventsByTime(st.blockEvents, sortScratch);
 }
 
-// Modulation (ADR-0096), after the stage's automation: at each point of the
-// absolute kAutomationStep grid, one PARAM_MOD per slot whose routes' sum
-// differs from the memo, or for every slot while the memo is stale; and at
-// a run's first frame (Stage::modRunStart: a restarting locate, a loop
-// wrap, an offline render's first block), on the grid or not, where the
-// memo is stale. An adoption or a handoff keeps to the grid. A slot
-// with no route this plan is sent one 0 if the memo lists it, then leaves
-// it. Only a stage that will process is sent anything; otherwise the memo
-// goes stale, as it does when the instance or its modulationEpoch() moves.
-// A slot fed by a rack whose modules the other executor still owns sends
-// nothing this block (its Mod Outs hold).
+// Modulation, after the stage's automation: at each point of the absolute
+// kAutomationStep grid, one PARAM_MOD per slot whose routes' sum differs
+// from the memo, or for every slot while the memo is stale; and at a run's
+// first frame (Stage::modRunStart: a restarting locate, a loop wrap, an
+// offline render's first block), on the grid or not, where the memo is
+// stale. An adoption or a handoff keeps to the grid. A slot with no route
+// this plan is sent one 0 if the memo lists it, then leaves it. Only a
+// stage that will process is sent anything; otherwise the memo goes stale,
+// as it does when the instance or its modulationEpoch() moves. A slot fed
+// by a rack whose modules the other executor still owns sends nothing this
+// block (its Mod Outs hold).
 void modulateStage(Plan& p, Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
                    const void* self, std::vector<host::Event>* sortScratch) SUPPLE_RT {
     // A run's start is this block's whatever is sent: a stage with no route
@@ -324,9 +324,9 @@ std::uint32_t downsample(dsp::HalfbandOversampler& f, const float* x, float* y, 
     return bad;
 }
 
-// Write holds (ADR-0061): the plug-in's own gesture on a writing lane holds
-// it from the next block, until the gesture ends or, latching, until the
-// transport stops. A stop ends every hold of the pass.
+// Write holds: the plug-in's own gesture on a writing lane holds it from
+// the next block, until the gesture ends or, latching, until the transport
+// stops. A stop ends every hold of the pass.
 void holdGestures(Stage& st, bool playing) SUPPLE_RT {
     for (ParamLane& ln : st.lanes) {
         if (!ln.writes) continue;
@@ -674,7 +674,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
 namespace {
 
 // A multi-out plug-in's auxiliary outputs replace the track channels they
-// are pinned to (ADR-0021), unless it is bypassed or did not run.
+// are pinned to, unless it is bypassed or did not run.
 void writeAuxOutputs(Node& node, const Stage& st, std::uint32_t n) SUPPLE_RT {
     if (!st.auxWritten || st.bypass) return;
     for (std::size_t k = 0; k < st.auxOutPin.size(); ++k)
@@ -684,9 +684,9 @@ void writeAuxOutputs(Node& node, const Stage& st, std::uint32_t n) SUPPLE_RT {
 
 }  // namespace
 
-// A stage of a strip with auxiliary channels, or with pins (ADR-0020): the
-// plug-in reads its input pins and writes its output pins (its dry signal is
-// its input's); the channels it does not write are delayed by its latency. A
+// A stage of a strip with auxiliary channels, or with pins: the plug-in
+// reads its input pins and writes its output pins (its dry signal is its
+// input's); the channels it does not write are delayed by its latency. A
 // bypassed or idle pinned stage passes every channel through, delayed.
 bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Transport& transport,
                std::int64_t pos, const void* self) SUPPLE_RT {

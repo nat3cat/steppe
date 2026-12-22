@@ -103,8 +103,8 @@ void ClipPage::addFields(ui::Node& box) {
                           choicesOf(kQuantize), [this](const std::string& value) {
                               set("quantize", value.empty() ? json::Value() : json::Value(value));
                           });
-    // How the clip's notes are mapped when it is laid (ADR-0098): its key or
-    // its chords onto the place's.
+    // How the clip's notes are mapped when it is laid: its key or its chords
+    // onto the place's.
     follow_ = &dropdown(row(box, "clip.follow", "Follow"), "clip.follow", {}, choose("follow"));
     mute_ = &cell(row(box, "clip.state", "State"), "clip.mute", "Mute", "mute",
                   [this](bool on) { set("mute", on); });

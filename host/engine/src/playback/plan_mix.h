@@ -17,20 +17,19 @@ namespace supple::engine::detail {
 // Console 9 fader law) and a send's (route plus, post fader, source level).
 double stripGain(bool master, double db) SUPPLE_RT;
 double sendGain(double routeDb, model::Tap tap, double sourceDb) SUPPLE_RT;
-// Mix-value publication (ADR-0060). `holds`: the volume/pan targets a write
-// pass holds (ADR-0061); `released`, targets released since the last
-// publication even if held again (a lane the published bank holds counts one
-// release). Main thread, before or after the plan is published.
+// Mix-value publication. `holds`: the volume/pan targets a write pass holds;
+// `released`, targets released since the last publication even if held again
+// (a lane the published bank holds counts one release). Main thread, before
+// or after the plan is published.
 void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarget> holds,
                 std::span<const model::EnvTarget> released = {});
-// Main thread (ADR-0093): whether publishing `s` into a split plan would
-// change a mute, solo, route mute, wet or bypass that the callback reads, and
-// one that the renderer reads. The callback takes values at its next block
-// and the renderer at its own position, up to the render-ahead later in the
-// stream, so an edit that changes both compiles (Engine::Impl::tryLiveEdit): in
-// between the output would be neither session's. Compared with the values
-// the slots hold, which only the main thread writes. Both false outside a
-// split plan.
+// Main thread: whether publishing `s` into a split plan would change a mute,
+// solo, route mute, wet or bypass that the callback reads, and one that the
+// renderer reads. The callback takes values at its next block and the renderer
+// at its own position, up to the render-ahead later in the stream, so an edit
+// that changes both compiles (Engine::Impl::tryLiveEdit): in between the output
+// would be neither session's. Compared with the values the slots hold, which
+// only the main thread writes. Both false outside a split plan.
 struct ExecutorChanges {
     bool live = false, rendered = false;
 };

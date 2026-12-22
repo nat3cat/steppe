@@ -77,7 +77,7 @@ double Engine::Impl::effectivePlayrate() const {
 }
 
 bool Engine::Impl::applyScalarRate(detail::Plan& plan, double saved) {
-    // A chasing sync plan plays the saved rate times the chase scale (ADR-0071).
+    // A chasing sync plan plays the saved rate times the chase scale (ADR-0070).
     const auto value = plan.syncRate ? std::clamp(saved * control().syncScale_, .25, 4.) : saved;
     // A rate-enabled plan glides through exactly 1.0 like any other value (a
     // MIDI knob's centre lands there), on the converters it was compiled with.
@@ -117,7 +117,7 @@ bool Engine::Impl::applyScalarRate(detail::Plan& plan, double saved) {
         // render ahead of what the callback last played: the same point as
         // the frontier when the renderer is caught up.
         // With every node live (a sync plan) nothing renders ahead of the
-        // callback, so the edit lands after the device's latency (ADR-0071).
+        // callback, so the edit lands after the device's latency.
         if (start_.options_.anticipative &&
             published.epoch == shared_.xport.epoch_.load(std::memory_order_acquire) &&
             !plan.rendererNodes.empty()) {

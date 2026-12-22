@@ -79,8 +79,8 @@ struct TrackLaunch {
     std::optional<double> position;  // Clip: in its period, in the clip's unit
     std::optional<LaunchPending> queued;
     // What the player of the clip it plays (else of the one it has queued)
-    // follows (ADR-0098), and whether the follow budget forced that; unset
-    // when it plays no clip and has none queued.
+    // follows, and whether the follow budget forced that; unset when it plays
+    // no clip and has none queued.
     enum class Followed : std::uint8_t { None, Key, Chords };
     std::optional<Followed> followed;
     bool followBudget = false;

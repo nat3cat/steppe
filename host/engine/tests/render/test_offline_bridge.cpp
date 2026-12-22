@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Offline renders and bridged plug-ins (ADR-0090): a stalled bridge is
+// Offline renders and bridged plug-ins (ADR-0081): a stalled bridge is
 // waited for, a plug-in that fails while the render runs fails it, and a
 // stop or a cancel does not wait for a bridged call.
 #include <doctest/doctest.h>

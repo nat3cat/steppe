@@ -27,7 +27,7 @@ std::string pairText(const Pair& pair) {
 }
 
 // The first pair of a plug-in's outputs; the channels after it are its
-// auxiliary outputs' (ADR-0021).
+// auxiliary outputs' (ADR-0020).
 Pair mainOut(const model::PinMap& pins) {
     return {pins.out.begin(), pins.out.begin() + std::min<std::ptrdiff_t>(2, std::ssize(pins.out))};
 }

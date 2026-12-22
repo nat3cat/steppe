@@ -1606,8 +1606,8 @@ TEST_CASE("music: locate a strike in recorded audio before remapping it to today
     CHECK(check["active"].at(0).find("pitch")->asInt() == 62);
 }
 
-// Computed buffers (ADR-0150) appear in music.check and music.preview only
-// when the score uses them, as finite JSON that repeats exactly.
+// Computed buffers appear in music.check and music.preview only when the
+// score uses them, as finite JSON that repeats exactly.
 Value withSource(const std::string& source, bool preview = false) {
     auto args = Value::object({{"source", source}, {"length", 2}, {"seed", 5}});
     if (preview) args["preview"] = false;

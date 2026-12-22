@@ -135,7 +135,7 @@ class Root {
     // A utility window can reserve a shortcut throughout its own content,
     // before a focused control sees it. Popups keep their own keys.
     std::function<bool(const KeyEvent&)> onShortcut;
-    // Keys no focused node used, while no popup is open (shortcuts, §6);
+    // Keys no focused node used, while no popup is open (shortcuts);
     // true when consumed.
     std::function<bool(const KeyEvent&)> onUnhandledKey;
     void text(std::string_view utf8);

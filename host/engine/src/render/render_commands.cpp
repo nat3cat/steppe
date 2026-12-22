@@ -25,7 +25,7 @@ json::Value mixResult(json::Value result) {
             out["peak_dbfs"] = std::round(peak->asDouble() * 100) / 100;
     }
     if (const auto* skipped = result.find("skipped")) out["skipped"] = *skipped;
-    // Several masters (ADR-0056): the first file on top, every file listed.
+    // Several masters: the first file on top, every file listed.
     if (files && files->size() > 1) out["files"] = *files;
     return out;
 }

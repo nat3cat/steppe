@@ -66,12 +66,12 @@ Status copyFolder(const std::filesystem::path& from, const std::filesystem::path
 bool resolvedInside(const std::filesystem::path& root, const std::filesystem::path& path,
                     std::vector<std::filesystem::path>* missing = nullptr);
 
-// Every file crash recovery opens goes through these (ADR-0078): autosaves,
-// the copies kept for the first save, recording sidecars and WAVs, MIDI
-// journals. A file that does not resolve inside `root` (the folder recovery
-// may use) is not opened: recover.outside. An empty `root` confines nothing.
-// Only a regular file is read (a link to one is followed): a named pipe, a
-// device or a folder is refused without being waited on, recover.not_file.
+// Every file crash recovery opens goes through these: autosaves, the copies
+// kept for the first save, recording sidecars and WAVs, MIDI journals. A
+// file that does not resolve inside `root` (the folder recovery may use) is
+// not opened: recover.outside. An empty `root` confines nothing. Only a
+// regular file is read (a link to one is followed): a named pipe, a device
+// or a folder is refused without being waited on, recover.not_file.
 Status recoveryFileInside(const std::filesystem::path& root, const std::filesystem::path& file);
 Result<std::vector<std::uint8_t>> readRecoveryFile(const std::filesystem::path& root,
                                                    const std::filesystem::path& file,

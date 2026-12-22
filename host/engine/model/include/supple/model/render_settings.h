@@ -81,7 +81,7 @@ using Matrix = std::map<std::string, std::vector<std::string>>;
 
 struct Settings {
     std::optional<Source> source;
-    // The mix's masters, one file each (ADR-0056); absent: the main master.
+    // The mix's masters, one file each; absent: the main master.
     std::optional<std::vector<std::string>> masters;
     std::optional<Bounds> bounds;
     std::optional<double> startBeat, endBeat, tailS;

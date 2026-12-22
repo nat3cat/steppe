@@ -39,8 +39,8 @@ enum class Cmd : std::uint32_t { Process = 1, StartProcessing, StopProcessing, R
 struct Header {
     std::uint32_t magic, version;
     std::uint32_t maxFrames, inChannels, outChannels;
-    std::uint32_t keyChannels, keyActive;            // the sidechain input (ADR-0018)
-    std::uint32_t auxOutChannels;                    // auxiliary outputs (ADR-0021)
+    std::uint32_t keyChannels, keyActive;            // the sidechain input (ADR-0020)
+    std::uint32_t auxOutChannels;                    // auxiliary outputs
     alignas(64) std::atomic<std::uint32_t> request;  // bumped by the host (futex word)
     alignas(64) std::atomic<std::uint32_t> done;     // = request when finished (futex word)
     alignas(64) std::uint32_t cmd;
@@ -58,7 +58,7 @@ struct Header {
     std::uint32_t outEventCount, outEventsDropped, outEventsUnsupported;
     std::uint32_t processing;  // the plugin's processing state after the command
     std::uint32_t sleeping;    // Process: it asked to rest until something new comes
-    // Every command: the class the audio thread runs it in (ADR-0026,
+    // Every command: the class the audio thread runs it in (ADR-0012,
     // ADR-0081). audioClass 1: background, ThreadPolicy kind and priority in
     // audioPolicy/audioPriority (kind 0, None, keeps the current one); 2: live,
     // the callback's class (Linux: livePolicy/livePriority; macOS: a

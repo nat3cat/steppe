@@ -817,7 +817,7 @@ Followed follow(int pitch, const Place& from, const Place& to, FollowMode mode) 
     }
     // The octave: the figure moves as a block by the roots' nearest interval,
     // and the note takes its target class nearest to that, a tie down. So one
-    // pair of chords gives one voicing whatever the keys (ADR-0098, E1).
+    // pair of chords gives one voicing whatever the keys (ADR-0098).
     const int reference = pitch + ivBetween(fromRoot, toRoot);
     const int d = floorMod(target - reference, 12);
     out.pitch = fold(reference + (d < 6 ? d : d - 12));  // 6 is a tie: down

@@ -38,7 +38,7 @@ std::optional<std::string> MidiEditor::modelText(bool named) const {
     options.meterAt = meterAtItem(
         app_.head(), owner->item ? model::itemSpan(app_.head(), *owner->item).startBeat : 0.0);
     if (named && state_.writtenPlace && owner->take) {
-        // Each note by the place the roll's label reads (ADR-0100), from its
+        // Each note by the place the roll's label reads (ADR-0095), from its
         // source tick to its roll beat.
         const double ppq = owner->source->sequence.ppq > 0
                                ? static_cast<double>(owner->source->sequence.ppq)

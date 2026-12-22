@@ -19,8 +19,8 @@ namespace supple::engine {
 // Called by track.remove: a track's racks go with it, except
 // a rack that another channel hears (its Out as the channel's input, else a
 // Note Out's MIDI). That rack moves home to the first such channel, keeping
-// the name it showed. Returns a warning per rack, naming its rack sends
-// (ADR-0062): removed with it, or now following the new home.
+// the name it showed. Returns a warning per rack, naming its rack sends:
+// removed with it, or now following the new home.
 std::vector<schema::Warning> removeRacksOn(model::EditTxn& t, const model::Session& s, Id track) {
     std::vector<schema::Warning> warnings;
     for (const auto& r : s.racks) {
@@ -107,7 +107,7 @@ json::Value outsOf(const model::Session& s, Id rack,
         json::Value feeds = json::Value::array(), sends = json::Value::array();
         for (const auto& r : s.routes)
             if (r.value->from.module == e.id && r.value->to.track) {
-                if (model::rackSendHome(s, *r.value)) {  // ADR-0062
+                if (model::rackSendHome(s, *r.value)) {
                     auto send = json::Value::object(
                         {{"route", r.id.str()}, {"to", r.value->to.track->str()}});
                     sends.push_back(std::move(send));

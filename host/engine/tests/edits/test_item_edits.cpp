@@ -286,7 +286,7 @@ TEST_CASE("consolidation joins MIDI items across a gap, and layers a lone item's
 }
 
 namespace {
-// What an item's active take sounds as: "pitch@beat", by beat (ADR-0098).
+// What an item's active take sounds as: "pitch@beat", by beat.
 std::vector<std::pair<long long, int>> heardBy(const model::Session& s, model::Id item) {
     std::vector<std::pair<long long, int>> out;
     const double start = model::itemSpan(s, *s.items.find(item)).startBeat;

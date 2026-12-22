@@ -32,9 +32,9 @@ inline constexpr std::int64_t kMaxFrames = 12000000;
 
 inline constexpr std::size_t kPartLimit = 4096;  // notes and controls, separately
 inline constexpr std::size_t kCurveLimit = 1024;
-// Numerical buffers in the score (ADR-0150). Live native memory, the sum of
-// charged work units and the number of distinct buffers one program may play,
-// counted across all its voices.
+// Numerical buffers in the score. Live native memory, the sum of charged work
+// units and the number of distinct buffers one program may play, counted
+// across all its voices.
 inline constexpr std::size_t kBufferBytes = 128 * 1024 * 1024;
 inline constexpr std::uint64_t kBufferWork = 600000000;
 inline constexpr std::size_t kBufferPlays = 64;

@@ -68,7 +68,7 @@ struct RenderResult {
 // Activates inactive instances (at the settings' rate and block size),
 // renders on a dedicated audio thread, and leaves the instances active.
 // Main ports must be mono or stereo (a mono one meets the stereo chain in the
-// host, ADR-0104); every stage after the first takes audio.
+// host); every stage after the first takes audio.
 Result<RenderResult> render(std::span<host::Instance* const> chain, const RenderSettings& settings,
                             const RenderRequest& request);
 

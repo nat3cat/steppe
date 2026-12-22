@@ -89,7 +89,7 @@ std::vector<Holding> printObjects(const Session& s, std::span<const Id> tracks) 
     return out;
 }
 
-// What the racks homed on each track sound like (ADR-0075): their modules,
+// What the racks homed on each track sound like (ADR-0062): their modules,
 // cables, plugin modules' plug-ins, and the envelopes and automation items on
 // them.
 std::vector<Holding> rackObjects(const Session& s, std::span<const Id> tracks) {
@@ -136,7 +136,7 @@ json::Value timing(const Session& s) {
 std::string dependencyHash(const Session& s, Id track, const std::set<Id>& leaveOut) {
     auto ids = objectsOf(printObjects(s, {&track, 1}));
     for (Id id : leaveOut) ids.erase(id);
-    // The racks homed here are locked too, though not owned (ADR-0075).
+    // The racks homed here are locked too, though not owned.
     const auto rack = objectsOf(rackObjects(s, {&track, 1}));
     ids.insert(rack.begin(), rack.end());
     const auto numbers = renumbered(ids);

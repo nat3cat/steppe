@@ -32,7 +32,7 @@ class LiveBridgeDeadline {
   private:
     std::int64_t previous_;
 };
-// ADR-0085: a live pool's view of its threads' bridged waits. While one is
+// ADR-0024: a live pool's view of its threads' bridged waits. While one is
 // set on the calling thread (LiveBridgeWaitScope), a bridged call under a
 // live deadline that has not been answered within its spin, and so blocks,
 // counts itself in `blocked` for as long as it blocks, then calls

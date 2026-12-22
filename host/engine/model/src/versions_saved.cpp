@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The versions a project file keeps (ADR-0076).
+// The versions a project file keeps (ADR-0008).
 #include "supple/model/versions.h"
 
 #include "version_objects.h"

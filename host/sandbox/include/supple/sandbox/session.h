@@ -45,8 +45,8 @@ struct SessionOptions {
     // Plugin search path (dirs or .clap files). Empty = host::defaultSearchPath().
     std::vector<std::filesystem::path> pluginPath;
     std::filesystem::path presetDir;  // empty = <workdir>/presets
-    // DSP scripts (ADR-0032): <scriptDir>/<name>/<name>.cpp, each a plugin of
-    // the script player. Empty = <workdir>/scripts.
+    // DSP scripts: <scriptDir>/<name>/<name>.cpp, each a plugin of the script
+    // player. Empty = <workdir>/scripts.
     std::filesystem::path scriptDir;
     host::HostIdentity identity;
     // Evaluation tooling: save compiler-produced note data beside each WAV.
@@ -70,8 +70,9 @@ struct RenderInput {
     std::vector<midi::Meter> barMeters;     // notation compiler output for evaluation sidecars
     std::optional<double> tailSeconds;      // this render only (<= 60)
     std::string name;                       // free label kept with the render
-    // Also write a listening copy beside the render (ADR-0105): 16-bit PCM
-    // WAV at the render's rate, TPDF-dithered with a fixed seed.
+    // Also write a listening copy beside the render
+    // (docs/specs/command-bus.md): 16-bit PCM WAV at the render's rate,
+    // TPDF-dithered with a fixed seed.
     bool preview = false;
 };
 

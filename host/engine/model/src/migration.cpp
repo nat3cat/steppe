@@ -164,7 +164,7 @@ void warnInput(const ProjectWarnings& warn, const Session& s, Id track, const st
          "/tracks/" + track.str() + "/record");
 }
 
-// Before 2.12 a track could have an audio and a MIDI input at once (ADR-0074).
+// Before 2.12 a track could have an audio and a MIDI input at once (ADR-0062).
 // A MIDI-only record.input alias is one input; distinct references must be
 // resolved.
 Result<Session> keepOneInput(Session s, const ProjectWarnings& warn) {
@@ -228,9 +228,9 @@ Result<Session> placeClipEnvelopes(Session s) {
     return migrated.commit();
 }
 
-// Up to 2.8, selecting a keyboard could replace the rack Out's route
-// (ADR-0065). Restores only the rack input, so loading such a file agrees with
-// loading what a later build saved of it.
+// Up to 2.8, selecting a keyboard could replace the rack Out's route. Restores
+// only the rack input, so loading such a file agrees with loading what a later
+// build saved of it.
 Session restoreRackInputs(Session s, const ProjectWarnings& warn) {
     struct Repair {
         Id track, midi, out;

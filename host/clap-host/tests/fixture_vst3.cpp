@@ -38,7 +38,7 @@ const FUID kAdapterId(0x11000108, 0x22000202, 0x33000303, 0x44000404);
 // SDK's getState, which answers kNotImplemented.
 const FUID kStatelessId(0x11000109, 0x22000202, 0x33000303, 0x44000404);
 const FUID kStatelessControllerId(0x1100010A, 0x22000202, 0x33000303, 0x44000404);
-// Note output (ADR-0068): an event input and an event output bus.
+// Note output: an event input and an event output bus.
 const FUID kNoteEchoId(0x1100010B, 0x22000202, 0x33000303, 0x44000404);
 // A stepped parameter reported back quantized, and an editor edit the host can ask for.
 const FUID kSteppedEchoId(0x1100010C, 0x22000202, 0x33000303, 0x44000404);
@@ -185,27 +185,26 @@ class TestView final : public CPluginView, public IPlugViewContentScaleSupport {
 
 class Fixture final : public SingleComponentEffect {
   public:
-    // MultiOut (ADR-0021): an instrument with a main output (0.125) and an
-    // auxiliary "Kick" output bus (0.25), constant levels. Adapter: a gain that
-    // offers stereo but refuses it at setBusArrangements and settles on mono.
-    // NoteEcho (ADR-0068): a gain (as Gain) whose input notes come out a fifth up
-    // (note on/off, same channel, id and velocity); each note on is followed by
-    // a legacy CC 74 = velocity and a poly pressure 0.5 on the new key, and a
-    // pitch bend (LSB 1, MSB 64) and a data (SysEx) event at the block's end.
-    // SteppedEcho: "Steps" (id 1) has four steps, and
-    // each value the host sends Steps or Level comes back in the processor's
-    // output, a Steps value as the step it lands on, as a stepped plug-in
-    // reports what it plays. Setting "Edit" (id 2) to v > 0 is the editor
-    // acting on the continuous "Level" (id 3) through the component handler,
-    // on the main thread, as a real editor's callback: below 0.1 it grabs
-    // Level (beginEdit), from 0.9 it lets go (endEdit), and in between it
-    // moves Level to v (performEdit: within a grab, or alone).
-    // Presets: a gain whose hidden "Action" (id 2) stands for its editor. 0.25
-    // loads a preset (gain 0.9, announced as kParamValuesChanged alone), 0.5
-    // renames the gain "Drive" and adds "Tone" (id 3, kParamTitlesChanged), 0.625
-    // adds kSlots more (ids from kFirstSlot, kParamTitlesChanged), 0.75 marks its
-    // project changed through IComponentHandler2, 1 asks to be reloaded. A state it
-    // is given is announced like a preset.
+    // MultiOut: an instrument with a main output (0.125) and an auxiliary "Kick"
+    // output bus (0.25), constant levels. Adapter: a gain that offers stereo but
+    // refuses it at setBusArrangements and settles on mono. NoteEcho: a gain (as
+    // Gain) whose input notes come out a fifth up (note on/off, same channel, id
+    // and velocity); each note on is followed by a legacy CC 74 = velocity and a
+    // poly pressure 0.5 on the new key, and a pitch bend (LSB 1, MSB 64) and a data
+    // (SysEx) event at the block's end. SteppedEcho: "Steps" (id 1) has four steps,
+    // and each value the host sends Steps or Level comes back in the processor's
+    // output, a Steps value as the step it lands on, as a stepped plug-in reports
+    // what it plays. Setting "Edit" (id 2) to v > 0 is the editor acting on the
+    // continuous "Level" (id 3) through the component handler, on the main thread,
+    // as a real editor's callback: below 0.1 it grabs Level (beginEdit), from 0.9
+    // it lets go (endEdit), and in between it moves Level to v (performEdit: within
+    // a grab, or alone). Presets: a gain whose hidden "Action" (id 2) stands for
+    // its editor. 0.25 loads a preset (gain 0.9, announced as kParamValuesChanged
+    // alone), 0.5 renames the gain "Drive" and adds "Tone" (id 3,
+    // kParamTitlesChanged), 0.625 adds kSlots more (ids from kFirstSlot,
+    // kParamTitlesChanged), 0.75 marks its project changed through
+    // IComponentHandler2, 1 asks to be reloaded. A state it is given is announced
+    // like a preset.
     enum Kind {
         Gain,
         Sine,

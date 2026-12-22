@@ -198,9 +198,9 @@ class Notes final : public HostModule {
     int triggerFrames_ = 48;
 };
 
-// Mod Out (ADR-0096): each input's first channel, clamped to -1..1, taken
-// at each point of the rack's grid and held until the next. The host binds,
-// per block, a buffer per input it routes (null: unrouted) and reads each
+// Mod Out: each input's first channel, clamped to -1..1, taken at each
+// point of the rack's grid and held until the next. The host binds, per
+// block, a buffer per input it routes (null: unrouted) and reads each
 // frame's held value; a host that cannot run the module this block keeps
 // what `held()` last gave.
 class ModOut final : public HostModule {

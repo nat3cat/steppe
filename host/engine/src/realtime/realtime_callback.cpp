@@ -54,9 +54,9 @@ void pushMeters(MeterBank& bank, const detail::Plan& plan, const std::vector<std
 
 namespace {
 
-// Recorded masters the renderer runs (ADR-0057): the frames [stream, stream +
-// frames) of epoch `e` the callback is playing, from their record rings.
-// Called whenever the callback plays, recording or not, so the rings drain.
+// Recorded masters the renderer runs: the frames [stream, stream + frames) of
+// epoch `e` the callback is playing, from their record rings. Called whenever
+// the callback plays, recording or not, so the rings drain.
 void pullRecordTaps(detail::Plan& p, std::uint64_t e, std::int64_t stream,
                     std::uint32_t frames) SUPPLE_RT {
     for (detail::RecordTap& tap : p.recordTaps)
@@ -116,15 +116,15 @@ struct InCycle {
     }
 };
 
-// ADR-0081: bridged calls on this thread, and on the live helpers serving
-// this cycle, wait no later than the cycle's start plus its period or
-// 2 ms, whichever is larger. A cycle with a late call ran past its period.
-// The period is fixed here, before any bridged call (the final callback
-// below stops plug-ins), so before the cycle acquires its plan: in the
-// one cycle that first adopts a plan, a callback preempted between here
-// and that acquire for longer than the rest of start() and a whole load()
-// may still read the requested rate, and that cycle's deadline is off by
-// the requested-to-granted ratio. Later cycles read the granted rate.
+// Bridged calls on this thread, and on the live helpers serving this
+// cycle, wait no later than the cycle's start plus its period or 2 ms,
+// whichever is larger. A cycle with a late call ran past its period. The
+// period is fixed here, before any bridged call (the final callback below
+// stops plug-ins), so before the cycle acquires its plan: in the one cycle
+// that first adopts a plan, a callback preempted between here and that
+// acquire for longer than the rest of start() and a whole load() may still
+// read the requested rate, and that cycle's deadline is off by the
+// requested-to-granted ratio. Later cycles read the granted rate.
 struct BridgeCycle {
     Engine::Impl& engine;
     std::uint64_t late = host::bridgeLateCalls();
@@ -208,8 +208,8 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
         start_.hardwareMidi_->input(start_.midiSource_->midi().input(),
                                     shared_.handoff.latestPlan_.load(std::memory_order_acquire));
     pushControlMidi();
-    // External sync (ADR-0071): the runtime the main thread published, and
-    // the transport as the previous cycle left it.
+    // External sync: the runtime the main thread published, and the transport
+    // as the previous cycle left it.
     if (auto* next = shared_.sync.syncNext_.load(std::memory_order_acquire);
         next != callback().syncRt_) {
         sayFarewell();  // the old runtime stops its slaves before it is dropped
@@ -308,7 +308,7 @@ void Engine::Impl::cycleTransport(const float* const* in, float* const* out,
     cycleBody(in, out, frames, 0);
 }
 
-// Each callback's device control messages, once, for MIDI learn (ADR-0027).
+// Each callback's device control messages, once, for MIDI learn.
 void Engine::Impl::pushControlMidi() SUPPLE_RT {
     if (!start_.midiSource_) return;
     bool changed = false;
@@ -590,7 +590,7 @@ void Engine::Impl::actAsMain(const Shared::TestHooks::Hook& hook) SUPPLE_RT {
 #endif
 }
 
-// --- anticipation (ADR-0012) -----------------------------------------------------------------
+// --- anticipation ----------------------------------------------------------------------------
 
 void Engine::Impl::silence(float* const* out, std::uint32_t offset,
                            std::uint32_t k) const SUPPLE_RT {
@@ -637,7 +637,7 @@ Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t fr
         ring.pop();
         callback().rtOffset_ = 0;
     }
-    if (lx.plan_)  // a recorded master's ring flushes with it (ADR-0057)
+    if (lx.plan_)  // a recorded master's ring flushes with it
         for (const auto& record : lx.plan_->recordRings) record->dropBefore(e);
     // Pre-roll: time holds still. After a miss it holds again until the
     // renderer is a pre-roll ahead (rtReprime_), so that playback does not
@@ -968,9 +968,9 @@ std::uint32_t Engine::Impl::pullFrontier(detail::Plan& p, std::uint32_t k,
                                          bool& playing) SUPPLE_RT {
     const ExecutorState& lx = exec(Executor::Live);
     const std::uint64_t epoch = callback().rtEpoch_;
-    // Pre-roll until a whole render block of the epoch is rendered (ADR-0012):
-    // time holds still, the monitored input is heard. Its rings let go of older
-    // epochs' chunks meanwhile: the renderer may be waiting for that room.
+    // Pre-roll until a whole render block of the epoch is rendered: time holds
+    // still, the monitored input is heard. Its rings let go of older epochs'
+    // chunks meanwhile: the renderer may be waiting for that room.
     if (playing && p.feedsCallback() && !callback().rtPrimed_) {
         for (const auto& ring : p.frontierRings) ring->dropBefore(epoch);
         for (const auto& ring : p.recordRings) ring->dropBefore(epoch);
@@ -985,7 +985,7 @@ std::uint32_t Engine::Impl::pullFrontier(detail::Plan& p, std::uint32_t k,
     for (std::size_t j = 0; j < p.frontier.size(); ++j)
         heard = std::min(heard, pull(*p.frontierRings[j], p.edges[p.frontier[j]].frontierBuf));
     std::uint32_t found = heard;
-    for (detail::RecordTap& tap : p.recordTaps)  // recorded masters (ADR-0057)
+    for (detail::RecordTap& tap : p.recordTaps)  // recorded masters
         if (tap.ring >= 0)
             found = std::min(found,
                              pull(*p.recordRings[static_cast<std::size_t>(tap.ring)], tap.pulled));

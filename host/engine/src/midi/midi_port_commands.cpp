@@ -206,7 +206,7 @@ struct PortEdit {
     std::string port;
     std::optional<bool> enabled, reset;
     std::optional<double> offset;
-    std::optional<bool> clock, transport, spp, mtc, clockWhileStopped;  // outputs (ADR-0070)
+    std::optional<bool> clock, transport, spp, mtc, clockWhileStopped;  // outputs
 };
 }  // namespace
 void registerMidiPortCommands(cmd::Registry& registry) {

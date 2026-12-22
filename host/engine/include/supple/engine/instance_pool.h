@@ -25,7 +25,7 @@
 namespace supple::engine {
 
 namespace detail {
-class RackPool;  // the module instances of racks (ADR-0062)
+class RackPool;  // the module instances of racks
 }
 
 // Owns the plugin instances for a session's fx objects (main thread). An
@@ -72,17 +72,17 @@ class InstancePool {
     // `generation` (the real-time engine sets the next plan's generation).
     void setGeneration(std::uint64_t generation);
     // The racks' module instances, which follow the same generations and
-    // pruning (ADR-0062).
+    // pruning.
     detail::RackPool& racks() { return *racks_; }
     // The next get() for `id` creates a new instance (fx.restart); the old
     // one lives until prune().
     void restart(model::Id id);
-    // Where an fx left on inherit runs (ADR-0081): a stock plug-in (one in
-    // the stock directory) in process, any other at this default (inherit
-    // means in process), in process when it is bridged and no bridge
-    // executable is set. It applies as instances are made: an instance made
-    // before keeps its process until it is made again (fx.restart, a new
-    // plug-in, a project opened). In process unless set.
+    // Where an fx left on inherit runs: a stock plug-in (one in the stock
+    // directory) in process, any other at this default (inherit means in
+    // process), in process when it is bridged and no bridge executable is set.
+    // It applies as instances are made: an instance made before keeps its
+    // process until it is made again (fx.restart, a new plug-in, a project
+    // opened). In process unless set.
     void setDefaultIsolation(model::Isolation isolation);
     model::Isolation defaultIsolation() const { return defaultIsolation_; }
     // The stock plug-ins' directory; host::stockPluginDir() unless set.
@@ -102,10 +102,10 @@ class InstancePool {
     void restartPlugin(std::string_view format, std::string_view id);
     // The plug-ins, one entry each, with an instance in this process that was
     // active at some point and has not failed: a run that ended cleanly with
-    // them loaded normally (ADR-0083). `since` is when the first of their
-    // instances was seen active (the file system's clock, so that it compares
-    // with a crash report's file time): the run says nothing about a report
-    // written after it.
+    // them loaded normally. `since` is when the first of their instances was
+    // seen active (the file system's clock, so that it compares with a crash
+    // report's file time): the run says nothing about a report written after
+    // it.
     struct Ran {
         host::PluginInfo info;
         std::filesystem::file_time_type since;
@@ -138,9 +138,9 @@ class InstancePool {
     // compile's cost by count.
     std::uint64_t restartLookups() const { return restartLookups_; }
     std::vector<std::pair<model::Id, Error>> failedErrors() const;
-    // The id of the local crash report the death of this instance's bridge may have caused
-    // (ADR-0083), or empty: not isolated, not failed, the bridge did not die of a signal
-    // or an exception, or its end has not been observed yet (the next service of the failed
+    // The id of the local crash report the death of this instance's bridge may have caused,
+    // or empty: not isolated, not failed, the bridge did not die of a signal or an
+    // exception, or its end has not been observed yet (the next service of the failed
     // instance does). The report may not exist.
     std::string failureIncident(model::Id id) const;
     // Isolated instances whose bridge audio thread was refused its class.
@@ -159,17 +159,16 @@ class InstancePool {
     bool anyAutomationCleared() const;   // for any instance
     void resetAutomation(model::Id id);  // explicit model reload
     // Main thread, from a plan's prepare: the CLAP parameters of `id` any plan
-    // has modulated, `now` added, sorted (ADR-0096). A plan keeps a memo slot
-    // for each, so one carried from an earlier plan always fits, and a
-    // parameter no longer modulated can still be sent its 0.
+    // has modulated, `now` added, sorted. A plan keeps a memo slot for each,
+    // so one carried from an earlier plan always fits, and a parameter no
+    // longer modulated can still be sent its 0.
     std::vector<std::uint32_t> modulatedParams(model::Id id, std::span<const std::uint32_t> now);
-    // A modulated FX whose latency moved (ADR-0096): service()
-    // marks an FX that the last prepared plan modulated (`now` not empty)
-    // when its latency changes. A prepare then asks with `routes`, the text
-    // of the routes into it: the first ask after the mark keeps that text and
-    // says disabled; later asks say disabled while the text is the same. A
-    // route edit or a replaced instance ends it; so does reopening the
-    // project, which makes a new pool.
+    // A modulated FX whose latency moved: service() marks an FX that the last
+    // prepared plan modulated (`now` not empty) when its latency changes. A
+    // prepare then asks with `routes`, the text of the routes into it: the
+    // first ask after the mark keeps that text and says disabled; later asks
+    // say disabled while the text is the same. A route edit or a replaced
+    // instance ends it; so does reopening the project, which makes a new pool.
     bool modulationDisabled(model::Id id, const std::string& routes);
     bool modulationDisabled(model::Id id) const;  // for reports
     // Main thread, only after applying plug-in-originated values to its model

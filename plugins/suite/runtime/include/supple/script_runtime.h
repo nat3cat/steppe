@@ -333,11 +333,11 @@ bool reserve(std::int64_t bytes);
 std::size_t bufferAllocations();
 
 // While one lives on a thread, a copy made there is a prepared state kept to
-// restart from (rack::Instance, ADR-0062; suite::Generation's reset copy):
-// a Buffer whose content is all zero, and a DelayLine nothing was pushed into
-// since it was prepared or cleared, keep none of it, and a later copy from
-// them clears in place. Made off the audio thread; a copy in place (equal
-// sizes, what a restart does) never reads it.
+// restart from (rack::Instance; suite::Generation's reset copy): a Buffer
+// whose content is all zero, and a DelayLine nothing was pushed into since it
+// was prepared or cleared, keep none of it, and a later copy from them clears
+// in place. Made off the audio thread; a copy in place (equal sizes, what a
+// restart does) never reads it.
 class PristineCopy {
   public:
     PristineCopy();
@@ -453,9 +453,9 @@ struct ParamBinding {
     }
 };
 
-// How the rack reaches a module's ports (ADR-0062). An input's channel c
-// starts at base + c * stride (stride 0: one buffer every channel reads);
-// `zero` is frames of zeros, what a poly cable's missing channels read.
+// How the rack reaches a module's ports. An input's channel c starts at
+// base + c * stride (stride 0: one buffer every channel reads); `zero` is
+// frames of zeros, what a poly cable's missing channels read.
 struct PortBinding {
     static void bindInput(Input& in, const double* base, const double* zero, int stride,
                           int channels, int frames) {

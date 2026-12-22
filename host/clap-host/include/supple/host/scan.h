@@ -24,9 +24,9 @@ struct PluginInfo {
     bool semantic = false;    // implements com.suppleaudio.semantic-params/1
 };
 
-// Scans files or directories (recursively) for .clap binaries and .vst3 bundles.
-// Third-party modules run in one supervised bridge child per module (ADR-0013).
-// Its outcome is cached until the module changes; Rescan::Failed tries a failed one again.
+// Scans files or directories (recursively) for.clap binaries and.vst3 bundles. Third-party
+// modules run in one supervised bridge child per module. Its outcome is cached until the
+// module changes; Rescan::Failed tries a failed one again.
 Result<std::vector<PluginInfo>> scan(std::span<const std::filesystem::path> dirsOrFiles);
 // What the owner of a catalogue wants read again: nothing it knows already, the
 // modules that changed since, or those and the ones whose last scan failed (what

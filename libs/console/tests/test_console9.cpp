@@ -569,8 +569,8 @@ TEST_CASE("the Channel pan law at centre is measured as sin(pi/4) per channel") 
 }
 
 TEST_CASE("Unity staging has no pan stage and an encode/decode pair is unity") {
-    // ADR-0066: the host pans before the encode, the Channel has no ×0.7639
-    // trim and the Buss's ×2 is ×φ, the inverse of the curves' slope.
+    // The host pans before the encode, the Channel has no ×0.7639 trim and the
+    // Buss's ×2 is ×φ, the inverse of the curves' slope.
     const auto pair = [](bool linear, double pan, float x) {
         Channel channel;
         Buss buss;

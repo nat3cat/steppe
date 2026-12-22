@@ -660,7 +660,7 @@ TEST_CASE("colour is state: an off pill and a quiet button at rest are ink alone
     CHECK(sum > rest);
 }
 
-TEST_CASE("a split pan control: two bars, each its own value and home (ADR-0066)") {
+TEST_CASE("a split pan control: two bars, each its own value and home") {
     REQUIRE_GL();
     Root root(*fixture().window, fixture().fonts, Theme::dark());
     auto content = std::make_unique<Node>("root");

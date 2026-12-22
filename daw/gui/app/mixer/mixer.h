@@ -11,10 +11,10 @@
 // scroll; click: the routing matrix; Alt+click or right-click: delete), the
 // input and "out" (click: the routing matrix; drag: a send), monitoring and arm on channels,
 // pan, fader and meter, mute and solo; the project's console encode and decode
-// (ADR-0106) in the header. The panel's top edge resizes it (only the chain section grows).
-// Dragging a strip's empty part reorders it among its siblings. Every change
-// is a command, and a control on a selected strip acts on the whole selection
-// (SelectionEdit); a fader or pan drag, a reorder or a copy is one undo step.
+// (ADR-0019) in the header. The panel's top edge resizes it (only the chain section grows).
+// Dragging a strip's empty part reorders it among its siblings. Every change is a command,
+// and a control on a selected strip acts on the whole selection (SelectionEdit); a fader or
+// pan drag, a reorder or a copy is one undo step.
 #pragma once
 
 #include <chrono>
@@ -91,8 +91,8 @@ class Mixer {
     std::function<std::size_t(model::Id)> trackNumber;
     std::function<std::string(const model::Id& track)> inputText;
     std::function<void(const model::Id& track, const ui::Rect& anchor)> pickInput;
-    // The masters' output button (ADR-0056): what it says ("out 1/2") and the
-    // hardware outputs menu (the shell's, shared with the TCP).
+    // The masters' output button: what it says ("out 1/2") and the hardware
+    // outputs menu (the shell's, shared with the TCP).
     std::function<std::string(const model::Id& track)> outputText;
     std::function<void(const model::Id& track, const ui::Rect& anchor)> pickOutput;
     std::function<void(const model::Id&, const ui::Rect&)> envelopes;
@@ -109,7 +109,7 @@ class Mixer {
         ui::Fader* fader = nullptr;
         ui::PanControl* pan = nullptr;
         ui::Toggle *mute = nullptr, *solo = nullptr, *arm = nullptr;
-        ui::Toggle *polarity = nullptr, *mono = nullptr;  // ADR-0022
+        ui::Toggle *polarity = nullptr, *mono = nullptr;  // docs/specs/session-model.md
         ui::MonitorButton* monitor = nullptr;
         ui::Label* value = nullptr;
         ui::Meter* meter = nullptr;
@@ -224,8 +224,8 @@ class Mixer {
     std::uint64_t shownSelection_ = 0;  // Selection::revision() the strips show
     void showSelection();
     ui::Node* panel_ = nullptr;
-    ui::Node* row_ = nullptr;                                           // the strips' container
-    ui::Dropdown *consoleEncode_ = nullptr, *consoleDecode_ = nullptr;  // ADR-0106
+    ui::Node* row_ = nullptr;  // the strips' container
+    ui::Dropdown *consoleEncode_ = nullptr, *consoleDecode_ = nullptr;
     void setConsole(const char* field, const std::string& algorithm);
     std::vector<Strip> strips_, vcaStrips_;
     float height_ = defaultHeight(), shown_ = 0;  // asked for; on screen
@@ -239,8 +239,8 @@ class Mixer {
     FxAttention attention_{app_};  // disabled and failed plug-ins: the marks' one rule
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     std::uint64_t gesture_ = 0;  // a serial per drag: separate drags are separate undo steps
-    // Modulation (ADR-0096): a depth drag on a control's bar (modulation.set
-    // on the route it edits; a drag is one undo step), and the bars.
+    // Modulation: a depth drag on a control's bar (modulation.set on the route
+    // it edits; a drag is one undo step), and the bars.
     void setDepth(const model::EnvTarget& target, double depth, ui::Gesture g);
     void showModulation(Strip& st, const model::Track& t);
     std::map<model::Id, double> live_;  // telemetry: each route's target's offset now

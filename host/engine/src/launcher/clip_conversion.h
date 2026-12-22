@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The conversion rule between an item and a clip (ADR-0097 "Converting between an
-// item and a clip").
+// The conversion rule between an item and a clip (ADR-0097).
 #pragma once
 
 #include <functional>
@@ -17,9 +16,9 @@ namespace supple::engine {
 double firstBarBeats(const model::Session& s);
 
 // An envelope on a take's FX moving between an item, where it is in timeline
-// position, and a clip, where it is in clip time from the clip's start
-// (ADR-0097): rewrites its points and timebase.
-// Points before 0 go, with the curve's value at 0 kept as a point there.
+// position, and a clip, where it is in clip time from the clip's start:
+// rewrites its points and timebase. Points before 0 go, with the curve's
+// value at 0 kept as a point there.
 using FxEnvelopeMap = std::function<void(model::Envelope&)>;
 // Into a clip of `kind` from an item starting at `startBeat` (`startSec`):
 // beats from its start on a MIDI clip, seconds on an audio clip.
@@ -46,15 +45,15 @@ FxEnvelopeMap takeEnvelopesFromClip(const model::Session& s, model::ClipKind kin
 void convertTakeFxEnvelopes(model::EditTxn& t, const model::Session& s, model::Id take,
                             const FxEnvelopeMap& map);
 
-// Copies `takes` into new takes for another owner, as ADR-0097 "Converting
-// between an item and a clip" says: FX, envelopes and their automation items
-// come along; a MIDI source is copied unless it is pooled, or shared and
-// made pooled when `pooled`. `envelopePos` maps each take envelope point's
-// position from the old owner's unit to the new one's (null: unchanged); a
-// take envelope with automation items cannot be mapped (clip.unsupported).
-// `fxEnvelope` maps the envelopes on its FX the same way (null: unchanged),
-// which cannot carry automation items either. `takeEnvelope`, when given,
-// maps each take envelope whole instead of `envelopePos` point by point
+// Copies `takes` into new takes for another owner: FX,
+// envelopes and their automation items come along; a MIDI source is copied
+// unless it is pooled, or shared and made pooled when `pooled`.
+// `envelopePos` maps each take envelope point's position from the old
+// owner's unit to the new one's (null: unchanged); a take envelope with
+// automation items cannot be mapped (clip.unsupported). `fxEnvelope` maps
+// the envelopes on its FX the same way (null: unchanged), which cannot carry
+// automation items either. `takeEnvelope`, when given, maps each take
+// envelope whole instead of `envelopePos` point by point
 // (takeEnvelopesFromClip). `path` is where errors point.
 Result<std::vector<model::Id>> copyTakesFor(model::EditTxn& t, const model::Session& s,
                                             const std::vector<model::Id>& takes, bool pooled,
@@ -63,11 +62,10 @@ Result<std::vector<model::Id>> copyTakesFor(model::EditTxn& t, const model::Sess
                                             const FxEnvelopeMap& fxEnvelope = {},
                                             const FxEnvelopeMap& takeEnvelope = {});
 
-// The item a clip's `take` makes at `pos` on `track` (ADR-0097 "Converting
-// between an item and a clip"): its length, loop, gain, mute and colour,
-// with no takes yet. `envelopePos` is set to the take envelope conversion
-// (null for a MIDI clip, whose beats stay). A loop window an item cannot
-// express is clip.unsupported.
+// The item a clip's `take` makes at `pos` on `track`: its length, loop,
+// gain, mute and colour, with no takes yet. `envelopePos` is set to the
+// take envelope conversion (null for a MIDI clip, whose beats stay). A
+// loop window an item cannot express is clip.unsupported.
 struct ClipItem {
     model::Item item;
     std::function<double(double)> envelopePos;
@@ -110,13 +108,13 @@ Result<model::Clip> clipFromItem(model::EditTxn& t, const model::Session& s, mod
 void nameItemFromClip(model::EditTxn& t, const model::Clip& clip, const model::Item& item);
 
 // A clip laid on the timeline as an item over [startBeat, endBeat) on the
-// clip's own track (scene.insert; ADR-0097 "Scene <-> section: the rules"):
-// a `once` clip lasts its length or the span if shorter; a `loop` clip the
-// span, as one looping item when it repeats within the span, which only a
-// loop over the whole content with a length of whole repeats allows
-// (scene.insert.period otherwise). An audio clip with a fade that repeats is
-// laid one item per pass instead, each faded as its pass. Takes
-// are copied as for item.add {clip}. The items laid, in order.
+// clip's own track (scene.insert): a `once` clip lasts its length or the
+// span if shorter; a `loop` clip the span, as one looping item when it
+// repeats within the span, which only a loop over the whole content with a
+// length of whole repeats allows (scene.insert.period otherwise). An audio
+// clip with a fade that repeats is laid one item per pass instead, each
+// faded as its pass. Takes are copied as for item.add {clip}. The items
+// laid, in order.
 Result<std::vector<model::Id>> layClipOnTimeline(model::EditTxn& t, const model::Session& s,
                                                  const model::Clip& clip, double startBeat,
                                                  double endBeat, bool pooled,

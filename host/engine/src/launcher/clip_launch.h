@@ -13,7 +13,7 @@
 
 namespace supple::engine::detail {
 
-// --- The clip launcher (ADR-0097; clip_player.cpp) ---
+// --- The clip launcher (clip_player.cpp) ---
 // A channel's `clips` as players, after its timeline events (whose ids its
 // clip notes continue from). Main thread, at compile.
 void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> clips);
@@ -47,7 +47,7 @@ void launchRelocated(Node& n) SUPPLE_RT;
 // A plan swap: what the channel plays carries by clip id; a clip the new
 // plan lacks (or a node with no players) returns it to the arrangement.
 void carryLaunch(const Node& old, Node& n) SUPPLE_RT;
-// --- Launches applied ahead of the listener (ADR-0097) ---
+// --- Launches applied ahead of the listener ---
 
 // Notes what a launch is about to do to the node (`feed` < 0) or to its rack's Notes feed
 // `feed`, before the executor does it: its switch frame `key`, in `epoch`.
@@ -89,7 +89,7 @@ inline bool launchWarms(const Node& n, LaunchState::Kind kind, int player) SUPPL
 }
 // How long before its switch that warm-up starts (prewarm): launchWarm, and
 // for a clip played through its take chain the chain's lead before that, its
-// input reading the lead ahead (ADR-0097). 0: none.
+// input reading the lead ahead. 0: none.
 inline std::int64_t launchWarmLead(const Node& n, LaunchState::Kind kind, int player) SUPPLE_RT {
     if (!launchWarms(n, kind, player)) return 0;
     return n.launchWarm +
@@ -98,7 +98,7 @@ inline std::int64_t launchWarmLead(const Node& n, LaunchState::Kind kind, int pl
 // How early that launch reaches the node: its clip chains' lead, or its
 // warm-up when it has one. MIDI, stops and returns keep the lead alone. A
 // modulated clip chain's entry adds one grid interval to the lead for a clip
-// launch (ADR-0096).
+// launch.
 inline std::int64_t launchEarly(const Node& n, LaunchState::Kind kind, int player) SUPPLE_RT {
     const std::int64_t warm = launchWarmLead(n, kind, player);
     const std::int64_t lead =
@@ -179,7 +179,7 @@ ClipChainInput clipChainInput(const Node& n, int player) SUPPLE_RT;
 // node's frame `pos`: its song position, whole samples on a unity plan and
 // the rate timeline's (fractional) on a playrate plan. The crossfade is
 // launchFadeFrames song samples, heard as 5 ms divided by the rate, as a
-// committed item's fade is (ADR-0097).
+// committed item's fade is.
 inline double launchClock(const Plan& p, const Node& n, std::int64_t pos) SUPPLE_RT {
     const std::int64_t device = pos - n.timelineShift;
     return p.rateEnabled ? p.timelines[n.live ? 1 : 0]->position(device) : double(device);

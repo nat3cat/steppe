@@ -225,7 +225,7 @@ TEST_CASE("meters report what has been heard, not what has been rendered" *
     // A strip's meter is its signal after the fader and after the pan law, and
     // before the Console 9 encode — so a -6 dBFS item on a -6 dB fader reads
     // its own peak times the fader law times the pan law at centre: unity
-    // under the default 0 dB law (ADR-0066).
+    // under the default 0 dB law.
     const double panLeft = 1.0;
     double sourcePeak = 0.0;
     for (std::size_t i = 0; i < 9600 && i < tone.channels[0].size(); ++i)

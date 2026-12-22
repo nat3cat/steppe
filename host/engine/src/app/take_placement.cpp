@@ -30,7 +30,7 @@ using model::Id;
 namespace {
 
 // A recording's runs on the timeline, and the items and takes they become
-// (ADR-0015, ADR-0016).
+// (ADR-0014, ADR-0068).
 struct Run {
     std::int64_t from, to, t0;  // file frames [from, to) heard from timeline t0
     std::size_t index;          // into the segments (a MIDI event's run)
@@ -114,7 +114,7 @@ void appendRecorded(midi::Sequence& seq, const RecordedTake& r, std::size_t run,
     while (!open.empty()) close(open.begin()->first, runEnd, 0);  // still held
 }
 
-// --- take stacking (ADR-0103) ----------------------------------------------------------
+// --- take stacking ---------------------------------------------------------------------
 
 std::pair<std::int64_t, std::int64_t> itemSamples(const model::Session& s, const model::Item& it,
                                                   double rate) {
@@ -226,9 +226,9 @@ void warnBeyond(const model::Session& s, const RecordedTake& r, const ItemPlan& 
          "/item", "item.set {length} or item.trim reveals it", r.track.str(), r.file.string()});
 }
 
-// What a pass makes heard (ADR-0103): each pass over [lo, hi) of the timeline, a newer one over an
-// older one, cut to the run [from, to). A stretch no pass covers is not listed (it keeps what it
-// played); neighbours of one pass are one stretch.
+// What a pass makes heard: each pass over [lo, hi) of the timeline, a newer one over an older one,
+// cut to the run [from, to). A stretch no pass covers is not listed (it keeps what it played);
+// neighbours of one pass are one stretch.
 struct Heard {
     std::int64_t lo, hi;
     std::size_t pass;
@@ -383,12 +383,11 @@ RecordedInfo notPlaced(const model::Session& s, const RecordedTake& r) {
     return info;
 }
 
-// midi_overdub (ADR-0016): the recording merges into the MIDI item under its
-// first heard position, as a new take (the old one stays for undo and take
-// switching). False when there is no such item (a new item is made then), or when its active
-// take follows the project's context (ADR-0098, following is playback): a pass never changes
-// what a following take sounds and never loses what was played, so the notes are committed as new
-// items and `*kept` names the item that was left alone.
+// midi_overdub: the recording merges into the MIDI item under its first heard position, as a new
+// take (the old one stays for undo and take switching). False when there is no such item (a new
+// item is made then), or when its active take follows the project's context (ADR-0098, following
+// is playback): a pass never changes what a following take sounds and never loses what was
+// played, so the notes are committed as new items and `*kept` names the item that was left alone.
 Result<bool> overdubMidi(model::EditTxn& t, const model::Session& s, const RecordedTake& r,
                          const std::vector<Run>& runs, double rate, std::vector<RecordedInfo>& out,
                          std::optional<Id>* kept) {
@@ -454,7 +453,7 @@ Result<bool> overdubMidi(model::EditTxn& t, const model::Session& s, const Recor
     return false;
 }
 
-// MIDI (ADR-0016): a source per take in the project's PPQ from the item start.
+// MIDI: a source per take in the project's PPQ from the item start.
 
 RecordedInfo infoOf(const RecordedTake& r, const ItemPlan& ip, double rate) {
     RecordedInfo info;
@@ -540,7 +539,7 @@ RecordedInfo addItem(model::EditTxn& t, const model::Session& s, const RecordedT
     return info;
 }
 
-// The runs on the timeline (ADR-0015): one per loop pass, or one.
+// The runs on the timeline: one per loop pass, or one.
 std::vector<Run> runsOf(const RecordedTake& r) {
     std::vector<RecordedSegment> segs = r.segments;
     if (segs.empty()) segs.push_back({0, r.startSample});
@@ -697,7 +696,7 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
         const std::vector<ItemPlan> items = itemsOf(r, runs, how.punch, rate);
         if (items.empty() || (r.isMidi && r.midi.empty())) continue;
         // midi_overdub keeps its own rule: it merges into the item under it. The other modes make
-        // a take of that item when asked to (ADR-0103).
+        // a take of that item when asked to.
         const bool overdub = r.isMidi && track->record.mode == model::RecordMode::MidiOverdub;
         std::optional<Id> kept;  // a following item the overdub left alone
         if (overdub) {

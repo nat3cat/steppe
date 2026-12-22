@@ -33,7 +33,7 @@ struct ChordFieldHost {
     std::function<float(double beat)> xAt;
     // The symbol the field starts with for `beat`; unset: the project's
     // chord point there (chordSymbolAt). A launcher clip's roll gives its
-    // own (ADR-0098).
+    // own.
     std::function<std::string(double beat)> symbolAt = {};
 };
 

@@ -398,7 +398,7 @@ TEST_CASE("MIDI learn: the last touched parameter is the window's last edit") {
 
 TEST_CASE("MIDI learn: a control's label names its note by the default table, never the context") {
     // A control is a key on a device, not a pitch in the song: its label does not change with
-    // the key or chord (ADR-0100; the pitch a context spells is a different thing).
+    // the key or chord (the pitch a context spells is a different thing).
     CHECK(describe(*controlOf(msg(0x90, 61, 100), "")) == "Note C#4 · ch 1");
     CHECK(describe(*controlOf(msg(0x90, 63, 100), "")) == "Note Eb4 · ch 1");
     Rig rig;

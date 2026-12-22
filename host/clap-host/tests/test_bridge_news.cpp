@@ -144,10 +144,10 @@ TEST_CASE("CLAP main-thread requests publish before waking and deferred restart 
 
 TEST_CASE("bridge services audio callbacks and closed-editor timers without a Service request") {
     const auto info = find("com.suppleaudio.test.edge");
-    // The product's failure deadline (ADR-0013: 7 s for a lifecycle command)
-    // fails a bridge that a loaded machine stalls. This test is about
-    // servicing, not that deadline: it waits as long as any healthy bridge
-    // needs (as the engine tests do, bridge_patience.cpp).
+    // The product's failure deadline (7 s for a lifecycle command) fails a
+    // bridge that a loaded machine stalls. This test is about servicing, not
+    // that deadline: it waits as long as any healthy bridge needs (as the
+    // engine tests do, bridge_patience.cpp).
     struct Patience {
         int previous = bridgeDeadlineMs();
         Patience() { setBridgeDeadlineMs(60'000); }

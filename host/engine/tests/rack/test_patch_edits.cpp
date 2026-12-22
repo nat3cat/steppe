@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Patch-only FX edits reach the running instances without a plan
-// (ADR-0092): dummy devices and the fixture plug-ins only.
+// (ADR-0060): dummy devices and the fixture plug-ins only.
 #include <doctest/doctest.h>
 #include "../../../clap-host/tests/gain_control.h"
 #include "engine_fixture.h"
@@ -356,12 +356,12 @@ TEST_CASE("a patch-only edit while stopped compiles no plan either") {
     const auto generation = engine.planGeneration();
     REQUIRE(engine.load(repatched(p, 3)));
     CHECK(engine.planGeneration() == generation);
-    // The gain's value is normalized over -60..12 dB (ADR-0010).
+    // The gain's value is normalized over -60..12 dB.
     CHECK(pool.find(p.trackGain)->paramValue(0).value() == doctest::Approx((-14 + 60) / 72.0));
     engine.stop();
 }
 
-TEST_CASE("whatever a patch changes that a plan holds makes the edit a compile (ADR-0092)") {
+TEST_CASE("whatever a patch changes that a plan holds makes the edit a compile") {
     // Each case trips one guard of loadPatches alone. The gain's test control
     // makes the next patch do something besides its values. Two guards have
     // no case: a frozen owner (a commit never changes what a frozen track

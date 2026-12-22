@@ -40,22 +40,22 @@ struct Playrate {
     bool operator==(const Playrate&) const = default;
 };
 
-// Pan laws (ADR-0066): the centre's attenuation for a mono source, as
-// REAPER offers them. Boost (gain compensation) keeps the centre at 0 dB and
-// raises the sides instead.
+// Pan laws: the centre's attenuation for a mono source, as REAPER offers
+// them. Boost (gain compensation) keeps the centre at 0 dB and raises the
+// sides instead.
 inline constexpr std::array<double, 5> kPanLawsDb = {0.0, -2.5, -3.0, -4.5, -6.0};
 struct PanLaw {
     double db = 0.0;  // one of kPanLawsDb
     bool boost = false;
     bool operator==(const PanLaw&) const = default;
 };
-// How a channel's or buss's pan places its two inputs (ADR-0066): pan
-// (balance stereo, pan mono), dual (each input panned on its own) or width
+// How a channel's or buss's pan places its two inputs: pan (balance
+// stereo, pan mono), dual (each input panned on its own) or width
 // (mid/side width, then pan).
 enum class PanMode : std::uint8_t { Pan, Dual, Width };
 
-// When a launch lands (ADR-0097): the next bar, beat or grid line, or as
-// soon as the executors can agree (None).
+// When a launch lands: the next bar, beat or grid line, or as soon as the
+// executors can agree (None).
 enum class LaunchQuantize : std::uint8_t {
     Bar,
     Beat,
@@ -67,9 +67,9 @@ enum class LaunchQuantize : std::uint8_t {
     None
 };
 
-// The console summing algorithms (ADR-0106): every strip's encode and every
-// buss's and master's decode. None is the level-matched linear stage (Console
-// 9 off, ADR-0019 §6); the curves are libs/console.
+// The console summing algorithms: every strip's encode and every buss's and
+// master's decode. None is the level-matched linear stage (Console 9 off);
+// the curves are libs/console.
 enum class ConsoleAlgorithm : std::uint8_t {
     None,
     Console9,
@@ -88,20 +88,20 @@ struct Project {
     int ppq = 960;
     Timebase timebase = Timebase::Beats;
     std::string mediaDir = "media";
-    // Project-wide console stages (ADR-0106); file fields console_encode and
+    // Project-wide console stages; file fields console_encode and
     // console_decode, with the legacy console9 bool derived from them.
     ConsoleAlgorithm consoleEncode = ConsoleAlgorithm::Console9;
     ConsoleAlgorithm consoleDecode = ConsoleAlgorithm::Console9;
-    PanLaw panLaw;  // channels' and busses' default (ADR-0066)
+    PanLaw panLaw;  // channels' and busses' default
     Playrate playrate;
-    // The project's timecode (ADR-0071): its frame rate, and the label at
-    // timeline 0. MTC, LTC and the timecode display use it.
+    // The project's timecode: its frame rate, and the label at timeline 0.
+    // MTC, LTC and the timecode display use it.
     sync::TimecodeMapping timecode{sync::FrameRate::Fps30, {}};
     std::vector<Id> masters{kMaster};
     std::uint64_t seed = 0;
     std::uint64_t historyBudgetBytes = 1ULL << 30;
     json::Value render = json::Value::object();           // render.* defaults and matrix
-    LaunchQuantize launchQuantize = LaunchQuantize::Bar;  // clips' default (ADR-0097)
+    LaunchQuantize launchQuantize = LaunchQuantize::Bar;  // clips' default
     bool operator==(const Project&) const = default;
     // The legacy console9 switch: both stages Console 9 when on, both linear
     // (None) when off.
@@ -158,13 +158,13 @@ inline constexpr std::array<std::string_view, 8> kTrackColors = {
     "red", "orange", "yellow", "green", "teal", "blue", "violet", "grey"};
 bool validTrackColor(std::string_view color);
 
-// A strip's channels at most (ADR-0020, ADR-0021): the main pair and up to
-// 126 auxiliary channels (a multi-out instrument's outputs), as REAPER.
+// A strip's channels at most: the main pair and up to 126 auxiliary
+// channels (a multi-out instrument's outputs), as REAPER.
 inline constexpr int kMaxTrackChannels = 128;
-// Device output channels a master can play to (ADR-0056).
+// Device output channels a master can play to.
 inline constexpr int kMaxDeviceOutputs = 64;
 
-// Whole-chain pre-fader render, with original objects retained (ADR-0054).
+// Whole-chain pre-fader render, with original objects retained.
 struct TrackFreeze {
     Id source;
     std::int64_t contentFrames = 0, tailFrames = 0, latencyFrames = 0;
@@ -172,9 +172,9 @@ struct TrackFreeze {
     bool operator==(const TrackFreeze&) const = default;
 };
 
-// MIDI learn (ADR-0027): a controller message that drives a parameter. The
-// device is an input port's name, matched like a MIDI route's (a
-// case-insensitive substring; empty: any device).
+// MIDI learn: a controller message that drives a parameter. The device is
+// an input port's name, matched like a MIDI route's (a case-insensitive
+// substring; empty: any device).
 enum class ControlKind : std::uint8_t { Cc, Note, PitchBend, Program };
 // How a CC's value moves the parameter: to the knob's position (absolute),
 // by signed steps in one of three encoder conventions (relative 1: 127 = -1,
@@ -200,21 +200,20 @@ struct ControlBinding {
     bool operator==(const ControlBinding&) const = default;
 };
 
-// MIDI learn on a track's, a send's or a VCA's own controls (ADR-0058): the
-// fader, pan and buttons. `param` names the control: volume, pan, mute, solo,
+// MIDI learn on a track's, a send's or a VCA's own controls: the fader, pan
+// and buttons. `param` names the control: volume, pan, mute, solo,
 // phase_invert, mono, armed, monitor or lane_mute on a track; volume, pan,
 // mute, phase_invert, mono or tap:post_fader|pre_fader|pre_fx on a send;
-// volume, mute or solo on a VCA.
-// Soft takeover applies to a level or pan.
+// volume, mute or solo on a VCA. Soft takeover applies to a level or pan.
 struct ControlLearn : ControlBinding {
     std::string param;
     bool operator==(const ControlLearn&) const = default;
 };
 
-// What a track's FX chain does with its MIDI (ADR-0068). bus: the chain is a
-// MIDI bus (every plug-in with a note input hears it, note-output plug-ins
-// feed it); instrument: as before 2.10, only the first plug-in with a note
-// input hears the track's MIDI and plug-ins' note output goes nowhere.
+// What a track's FX chain does with its MIDI. bus: the chain is a MIDI bus
+// (every plug-in with a note input hears it, note-output plug-ins feed it);
+// instrument: as before 2.10, only the first plug-in with a note input hears
+// the track's MIDI and plug-ins' note output goes nowhere.
 enum class ChainMidi : std::uint8_t { Bus, Instrument };
 
 struct Track {
@@ -223,30 +222,30 @@ struct Track {
     std::optional<Id> parent;  // empty exactly for masters
     std::vector<Id> children;
     // 1-2: the strip's main pair; 3..kMaxTrackChannels add auxiliary channels
-    // (ADR-0020) that routes and plug-in pins address, outside the fader, pan
-    // and parent send.
+    // that routes and plug-in pins address, outside the fader, pan and parent
+    // send.
     int channels = 2;
     double volumeDb = 0.0;
     double pan = 0.0;  // % -100..100
-    // Pan mode and law (ADR-0066; channels and busses: a master balances).
-    // `width` is used in width mode, `panLeft`/`panRight` in dual mode; an
-    // absent law follows the project's.
+    // Pan mode and law (channels and busses: a master balances). `width` is
+    // used in width mode, `panLeft`/`panRight` in dual mode; an absent law
+    // follows the project's.
     PanMode panMode = PanMode::Pan;
     double width = 100.0;                       // % -100..100
     double panLeft = -100.0, panRight = 100.0;  // % -100..100
     std::optional<PanLaw> panLaw;
     bool mute = false;
     // Polarity and mono switches on the main pair, after the chain and before
-    // the fader (ADR-0022).
+    // the fader (docs/specs/session-model.md).
     bool phaseInvert = false, mono = false;
     Solo solo = Solo::Off;
     ParentSend parentSend;
-    // Masters only (ADR-0056): the device output channels the main pair plays
-    // to, 1-based: two (left, right), one (mono, (L+R)/2) or none. Unset: the
-    // main master plays to 1/2, other masters to none (hardwareOutputs()).
+    // Masters only: the device output channels the main pair plays to,
+    // 1-based: two (left, right), one (mono, (L+R)/2) or none. Unset: the main
+    // master plays to 1/2, other masters to none (hardwareOutputs()).
     std::optional<std::vector<int>> hwOutput;
-    // Masters only (ADR-0057): silences the master's own items (its prints),
-    // nothing else.
+    // Masters only: silences the master's own items (its prints), nothing
+    // else.
     bool laneMute = false;
     RecordSettings record;
     TrackTimebase timebase = TrackTimebase::Project;
@@ -256,7 +255,7 @@ struct Track {
     bool locked = false, hiddenTcp = false, hiddenMixer = false;
     std::optional<TrackFreeze> freeze;
     int folderCompact = 0;            // 0 normal, 1 small, 2 collapsed
-    std::vector<ControlLearn> learn;  // MIDI learn, one per control (ADR-0058)
+    std::vector<ControlLearn> learn;  // MIDI learn, one per control
     bool operator==(const Track&) const = default;
 };
 
@@ -272,13 +271,14 @@ inline std::vector<int> hardwareOutputs(const Track& track, Id id) {
     return id == kMaster ? std::vector<int>{1, 2} : std::vector<int>{};
 }
 
-// Track edit links and an optional audio-free VCA control (ADR-0052).
+// Track edit links and an optional audio-free VCA control
+// (docs/specs/session-model.md).
 inline constexpr std::size_t kMaxVcaControllers = 32;
 struct Vca {
     double volumeDb = 0.0;
     bool mute = false, solo = false;
     std::vector<Id> followers;
-    std::vector<ControlLearn> learn;  // MIDI learn, one per control (ADR-0058)
+    std::vector<ControlLearn> learn;  // MIDI learn, one per control
     bool operator==(const Vca&) const = default;
 };
 struct TrackGroup {
@@ -333,10 +333,10 @@ struct TakeMarker {
     std::string name, color;
 };
 
-// A point of the project's context track (ADR-0095): a key or a chord that holds
-// from `beat` until the next point of its type. The strings are data: a later
-// build may write a scale or a chord quality this one lacks, so the model keeps
-// them and only the commands (and the harmony library) judge them.
+// A point of the project's context track: a key or a chord that holds from
+// `beat` until the next point of its type. The strings are data: a later build
+// may write a scale or a chord quality this one lacks, so the model keeps them
+// and only the commands (and the harmony library) judge them.
 enum class ContextType : std::uint8_t { Key, Chord };
 inline constexpr std::size_t kMaxContextPoints = 4096;  // per type
 struct ContextPoint {
@@ -347,9 +347,9 @@ struct ContextPoint {
     bool operator==(const ContextPoint&) const = default;
 };
 
-// What a MIDI take's or clip's notes sound as (ADR-0098): as written, by the key, or by the
-// chords. A clip's `follow` is how it plays when launched and the default when it is laid; a
-// take's `follow` is how its own notes sound (schema 2.21, "Take context and follow").
+// What a MIDI take's or clip's notes sound as: as written, by the key, or by the chords. A
+// clip's `follow` is how it plays when launched and the default when it is laid; a take's
+// `follow` is how its own notes sound (schema 2.21, "Take context and follow").
 enum class ClipFollow : std::uint8_t { None, Key, Chords };
 
 // The code a take's audio or MIDI, or an automation item's points, were rendered from
@@ -406,10 +406,10 @@ struct MusicRecipe {
 };
 
 // A take a `rack.capture {link: true}` printed and keeps linked to its rack (schema 2.29,
-// ADR-0156, music-racks.md#linked-captures): what renders it again, the hash of the notes it last
-// wrote (edits by hand differ from it) and the fingerprints of what it heard. Never rendered on its
-// own: only an explicit refresh replaces the take's notes. The rack may be gone; the link then
-// reads missing.
+// music-racks.md#linked-captures): what renders it again, the hash of the notes it last wrote
+// (edits by hand differ from it) and the fingerprints of what it heard. Never rendered on its own:
+// only an explicit refresh replaces the take's notes. The rack may be gone; the link then reads
+// missing.
 struct RackCaptureFingerprint {
     // "sha256:<hex>" each, of the canonical JSON of: the rack, its modules, their plug-ins and
     // the cables leaving them; the automation of those; tempo, meters, sample rate and
@@ -450,11 +450,11 @@ struct Take {
     std::vector<Id> warpPeers;
     std::vector<TakeMarker> takeMarkers;
     std::vector<Id> chain;
-    // A MIDI take's key and chords and how its notes follow them (schema 2.21, ADR-0098
-    // "Amendment: following is playback"). `context` is in context beats, which run with the
-    // source: a note's context beat is `contextPhase` plus its unwrapped source beat, modulo
-    // `contextPeriod` when there is one. Only an item's MIDI take holds any of the four; a
-    // clip's takes and audio takes hold none (model/follow.h has the rules and the readers).
+    // A MIDI take's key and chords and how its notes follow them (schema 2.21). `context` is
+    // in context beats, which run with the source: a note's context beat is `contextPhase`
+    // plus its unwrapped source beat, modulo `contextPeriod` when there is one. Only an
+    // item's MIDI take holds any of the four; a clip's takes and audio takes hold none
+    // (model/follow.h has the rules and the readers).
     std::vector<ContextPoint> context;
     std::optional<double> contextPeriod;
     double contextPhase = 0.0;
@@ -483,8 +483,8 @@ struct MidiSource {
 
 enum class Isolation : std::uint8_t { Inherit, InProcess, SharedBridge, Dedicated };
 enum class PdcMode : std::uint8_t { Compensate, Ignore };
-// A note-output plug-in's place on its track's MIDI bus (ADR-0068): its
-// output replaces what reached it, or is merged with it.
+// A note-output plug-in's place on its track's MIDI bus: its output
+// replaces what reached it, or is merged with it.
 enum class MidiOutputMode : std::uint8_t { Replace, Merge };
 
 struct PluginRef {
@@ -493,12 +493,12 @@ struct PluginRef {
     bool operator==(const PluginRef&) const = default;
 };
 
-// Which of its track's channels (1-based, ADR-0020) a plug-in reads and
-// writes: its main input pair, its main output pair, and its sidechain (key)
-// input — a detector fed from, say, channels 3/4. Empty: 1/2 in and out, the
-// key from key routes only. `out` past its first two entries names a track
-// channel for each of the plug-in's auxiliary output channels in order (a
-// multi-out instrument's "Kick" on 3/4, ADR-0021); 0 leaves one unconnected.
+// Which of its track's channels (1-based) a plug-in reads and writes: its
+// main input pair, its main output pair, and its sidechain (key) input — a
+// detector fed from, say, channels 3/4. Empty: 1/2 in and out, the key from
+// key routes only. `out` past its first two entries names a track channel
+// for each of the plug-in's auxiliary output channels in order (a multi-out
+// instrument's "Kick" on 3/4); 0 leaves one unconnected.
 struct PinMap {
     std::vector<int> in, out, key;
     bool empty() const { return in.empty() && out.empty() && key.empty(); }
@@ -531,7 +531,7 @@ struct FxInstance {
     std::optional<json::Value> patch;
     std::optional<std::string> state;  // "sha256:<hex>" into Session::blobs
     std::map<std::uint32_t, double> params;
-    std::vector<ParamLearn> learn;  // MIDI learn, one per parameter (ADR-0027)
+    std::vector<ParamLearn> learn;  // MIDI learn, one per parameter
     bool operator==(const FxInstance&) const = default;
 };
 
@@ -539,11 +539,11 @@ enum class Tap : std::uint8_t { PostFader, PreFader, PreFx };
 
 struct RouteEnd {
     std::optional<Id> track;
-    std::optional<Id> fx;  // to only: a plug-in's sidechain input (key), ADR-0018
+    std::optional<Id> fx;  // to only: a plug-in's sidechain input (key), ADR-0020
     std::optional<std::vector<int>> hwChannels;  // hw_input (from) / hw_output (to), 1-based
     std::optional<std::string> midiDevice;  // MIDI input (from) or hardware output (to), by name
-    // A rack's module (ADR-0062): from an Out module (a channel's record
-    // input), to an In module (a send into the rack).
+    // A rack's module: from an Out module (a channel's record input), to an In
+    // module (a send into the rack).
     std::optional<Id> module;
     bool operator==(const RouteEnd&) const = default;
 };
@@ -576,7 +576,7 @@ struct Route {
     bool mute = false, phaseInvert = false, mono = false;
     ChannelMap channels;
     std::optional<MidiRouting> midi;  // empty = audio only
-    std::vector<ControlLearn> learn;  // MIDI learn, one per control (ADR-0058)
+    std::vector<ControlLearn> learn;  // MIDI learn, one per control
     bool operator==(const Route&) const = default;
 };
 
@@ -626,7 +626,7 @@ struct AutomationItem {
     std::optional<MusicRecipe> music;  // the item's own: the model does not match it in a pool
 };
 
-// --- modular racks (ADR-0062, rack.md#in-the-project) ------------------------------------
+// --- modular racks (rack.md#in-the-project) ----------------------------------------------
 
 inline constexpr std::size_t kMaxRacks = 64;
 inline constexpr std::size_t kMaxRackModules = 512, kMaxRackCables = 4096;
@@ -641,7 +641,7 @@ inline constexpr std::string_view kInModule = "com.suppleaudio.rack.in";
 inline constexpr std::string_view kPluginModule = "com.suppleaudio.rack.plugin";
 inline constexpr std::string_view kNotesOutModule = "com.suppleaudio.rack.notes-out";
 inline constexpr std::string_view kNotesModule = "com.suppleaudio.rack.notes";
-// A rack's way out for control signals (ADR-0096): inputs in_1 .. in_16.
+// A rack's way out for control signals: inputs in_1.. in_16.
 inline constexpr std::string_view kModOutModule = "com.suppleaudio.rack.mod-out";
 inline constexpr int kModOutInputs = 16;
 inline constexpr std::size_t kMaxRackModOuts = 32;
@@ -665,8 +665,8 @@ struct RackModule {
     bool bypass = false;
     std::optional<Id> source;  // Notes: unset uses the home track
     bool sourceOff = false;    // Notes: source "none", device and incoming sends still play
-    // Notes: hears the MIDI sends into its source track (ADR-0067). Files
-    // older than 2.10 load with false where such a send exists.
+    // Notes: hears the MIDI sends into its source track. Files older than 2.10
+    // load with false where such a send exists.
     bool sourceSends = true;
     // Notes: a live MIDI input it always plays, matched as a MIDI route's
     // device (a case-insensitive substring; "": any device).
@@ -748,14 +748,14 @@ struct Clip {
     std::string name, color;
     bool mute = false;
     double gainDb = 0.0;
-    // Audio clips only (schema 2.22, ADR-0097 revision 2026-11-23): an item's
-    // fades, shaping each pass of the period, in seconds of played time.
+    // Audio clips only (schema 2.22): an item's fades, shaping each pass of
+    // the period, in seconds of played time.
     Fade fadeIn, fadeOut;
-    // The key and chords the clip was written against (ADR-0098): the context
-    // track's points with `beat` counted from the clip's start in beats, by
-    // beat and then type (key first), each on the 1/960 grid. An audio clip
-    // holds at most a key at 0. `follow` other than None needs a MIDI clip with
-    // a readable key at 0.
+    // The key and chords the clip was written against: the context track's
+    // points with `beat` counted from the clip's start in beats, by beat and
+    // then type (key first), each on the 1/960 grid. An audio clip holds at
+    // most a key at 0. `follow` other than None needs a MIDI clip with a
+    // readable key at 0.
     std::vector<ContextPoint> context;
     ClipFollow follow = ClipFollow::None;
     bool operator==(const Clip&) const = default;
@@ -773,7 +773,7 @@ struct Region {
     double start = 0.0, end = 0.0;
     Timebase timebase = Timebase::Beats;
     std::string name, color;
-    bool section = true;  // a section of the song (ADR-0095); false: a plain range
+    bool section = true;  // a section of the song; false: a plain range
 };
 
 }  // namespace supple::model

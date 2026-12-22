@@ -50,10 +50,10 @@ std::size_t drawMidiBody(ui::RectRenderer& notes, const ui::Rect& r, const model
                          const model::MidiSource& source, const MidiWindow& window,
                          std::uint32_t rgba, std::uint32_t border);
 
-// A following take's notes where they sound (ADR-0098):
-// each heard occurrence (model::soundingNotes) at its song beat less
-// `itemBeat`, at the pitch it sounds, the range fitted as drawMidiBody fits
-// it; at most 8192 glyphs. Returns the notes drawn.
+// A following take's notes where they sound: each heard occurrence
+// (model::soundingNotes) at its song beat less `itemBeat`, at the pitch it
+// sounds, the range fitted as drawMidiBody fits it; at most 8192 glyphs.
+// Returns the notes drawn.
 std::size_t drawSoundingBody(ui::RectRenderer& notes, const ui::Rect& r,
                              std::span<const model::SoundingNote> heard, const model::Take& take,
                              const model::MidiSource& source, const MidiWindow& window,

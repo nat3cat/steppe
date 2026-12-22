@@ -16,9 +16,9 @@ namespace supple::engine::detail {
 
 namespace {
 
-// A following clip's note (ADR-0098): its key as the tables map it, by the
-// clip beat where it began and the song beat where that start sounds (`base`
-// the pass's song beat), a note-off as its note-on.
+// A following clip's note: its key as the tables map it, by the clip beat
+// where it began and the song beat where that start sounds (`base` the
+// pass's song beat), a note-off as its note-on.
 void followEvent(const Plan& p, const ClipPlayer& pl, const ClipEvent& ce, double base,
                  host::Event& e) SUPPLE_RT {
     if (!pl.follow || !p.follow) return;

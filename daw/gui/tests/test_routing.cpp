@@ -138,7 +138,7 @@ TEST_CASE("routing matrix: rules shown, a double click sends, the send edits and
     CHECK(m.sendsAt(routing.row(keys), routing.col(drums)).front()->mapTo ==
           std::vector<int>{2, 1});
     CHECK(routing.root().find("routing.channels")->valueText() == "Swap R/L");
-    // A 4-channel destination offers its aux pair (ADR-0020): row 7, "1/2 -> 3/4".
+    // A 4-channel destination offers its aux pair: row 7, "1/2 -> 3/4".
     f.exec("track.set", R"({"track":")" + drums + R"(","channels":4})");
     matrix.sync();
     REQUIRE(routing.root().click("routing.channels"));
@@ -223,7 +223,7 @@ TEST_CASE("routing matrix: a rack's In modules are columns; a cell sends into on
     REQUIRE(routing.root().click("routing.remove"));
     CHECK(m.sendsAt(routing.row(keys, 1), col).empty());
     CHECK_FALSE(f.app->head().routes.find(*model::Id::parse(send)));
-    // An auxiliary pair sends into the In module's pair (ADR-0021).
+    // An auxiliary pair sends into the In module's pair.
     f.exec("track.set", R"({"track":")" + keys + R"(","channels":4})");
     matrix.sync();
     REQUIRE(matrix.doubleClickCell(routing.row(keys, 3), col));
@@ -237,7 +237,7 @@ TEST_CASE("routing matrix: a rack's In modules are columns; a cell sends into on
     CHECK(aux->channels.to == std::vector<int>{1, 2});
 }
 
-TEST_CASE("routing matrix: a rack's Out rows send to busses and masters only (ADR-0075)") {
+TEST_CASE("routing matrix: a rack's Out rows send to busses and masters only") {
     Fixture f;
     if (!f.ok) return;
     const std::string synth = f.exec("track.add", R"({"name":"Synth"})")["track"].asString();
@@ -477,7 +477,7 @@ TEST_CASE(
     CHECK(route(drumsSend).volumeDb == doctest::Approx(-6.0));
 }
 
-TEST_CASE("routing matrix: a multi-out instrument's outputs get rows that send them (ADR-0021)") {
+TEST_CASE("routing matrix: a multi-out instrument's outputs get rows that send them") {
     Fixture f({FIXTURE_CLAP_PATH});
     if (!f.ok) return;
     const std::string drums = f.exec("track.add", R"({"name":"Drums"})")["track"].asString();

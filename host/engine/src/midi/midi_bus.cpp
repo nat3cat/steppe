@@ -189,13 +189,13 @@ class StageOutput {
         node_.midiBusGen.clear();
     }
 
-    // ADR-0088: a block whose output never arrived (a late or skipped bridged
-    // block, or a failed bridge), or a plug-in that faulted or was reset
-    // mid-block (runStage marks those lost too), lost whatever ends the
-    // plug-in sent. What its output holds ends now, at the block's start, and
-    // each channel it moved a controller on is reset, so nothing downstream
-    // stays held; the plug-in's own later ends of those notes match nothing
-    // and pass no further.
+    // A block whose output never arrived (a late or skipped bridged block, or
+    // a failed bridge), or a plug-in that faulted or was reset mid-block
+    // (runStage marks those lost too), lost whatever ends the plug-in sent.
+    // What its output holds ends now, at the block's start, and each channel
+    // it moved a controller on is reset, so nothing downstream stays held; the
+    // plug-in's own later ends of those notes match nothing and pass no
+    // further.
     void endLost() SUPPLE_RT {
         for (std::size_t s = 0; s < st_.busHeld.size(); ++s)
             if (st_.busHeld[s].high) end(s, host::Event::Kind::NoteOff, 0);

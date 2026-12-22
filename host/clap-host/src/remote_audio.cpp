@@ -21,10 +21,10 @@ bool RemoteInstance::answered(std::uint32_t req, Cmd cmd) SUPPLE_RT {
         if (hdr_->done.load(std::memory_order_acquire) == req) return true;
     spun_ = false;
     if (const std::int64_t live = currentLiveBridgeDeadline()) {
-        // The callback's wait (ADR-0081): timed waits on the done word up to
-        // the cycle's deadline, and nothing else. Only the wait itself is
-        // sanctioned, so RealtimeSanitizer checks the rest of this path.
-        // While it blocks, its pool's idle helpers park (ADR-0085).
+        // The callback's wait: timed waits on the done word up to the cycle's
+        // deadline, and nothing else. Only the wait itself is sanctioned, so
+        // RealtimeSanitizer checks the rest of this path. While it blocks, its
+        // pool's idle helpers park.
         const LiveBridgeBlocked blocked;
         for (;;) {
             const std::uint32_t seen = hdr_->done.load(std::memory_order_acquire);
@@ -39,8 +39,8 @@ bool RemoteInstance::answered(std::uint32_t req, Cmd cmd) SUPPLE_RT {
 #endif
         }
     }
-    // Off the callback (ADR-0013): waits with a failure deadline, checking
-    // the bridge is alive and killing a hung one, all sanctioned there.
+    // Off the callback: waits with a failure deadline, checking the bridge is
+    // alive and killing a hung one, all sanctioned there.
     rt::ScopedSanctionedSyscall background;
     // Lifecycle commands may page in a plugin's code; a block must not stall
     // the renderer long, but a loaded machine must not get a healthy plugin
@@ -48,8 +48,8 @@ bool RemoteInstance::answered(std::uint32_t req, Cmd cmd) SUPPLE_RT {
     const int own = callDeadlineMs_.load(std::memory_order_relaxed);
     const int deadlineMs = own > 0 ? own : bridgeDeadlineMs();
     int limitMs = cmd == Cmd::Process ? deadlineMs : lifecycleDeadlineMs(deadlineMs);
-    // A start posted under a live deadline has been running since then
-    // (ADR-0101): only the rest of its lifecycle deadline is left.
+    // A start posted under a live deadline has been running since then: only
+    // the rest of its lifecycle deadline is left.
     if (cmd == Cmd::StartProcessing && startAskedNs_)
         limitMs = lifecycleLeftMs(limitMs, steadyNanoseconds() - startAskedNs_);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(limitMs);
@@ -81,8 +81,8 @@ void RemoteInstance::late() SUPPLE_RT {
     const std::int64_t now = steadyNanoseconds();
     if (!lateSince_)
         lateSince_ = now;
-    else if (now - lateSince_ >= lateFailNs_)  // 50 ms (ADR-0081)
-        process_->fail(BridgeProcess::kHung);  // main kills it when it reaps (ADR-0081)
+    else if (now - lateSince_ >= lateFailNs_)  // 50 ms
+        process_->fail(BridgeProcess::kHung);  // main kills it when it reaps
 }
 
 namespace {
@@ -221,8 +221,8 @@ void RemoteInstance::lifecycle(Cmd cmd) SUPPLE_RT {
     if (cmd == Cmd::Reset) dropCarriedNotes();  // they came before it
     if (cmd == Cmd::StopProcessing) startUnanswered_ = false;
     if (!hdr_ || process_->failed()) return;
-    // Behind a start still unanswered, in the callback: kept, not waited for
-    // (ADR-0101); sent once the start's answer is seen.
+    // Behind a start still unanswered, in the callback: kept, not waited for;
+    // sent once the start's answer is seen.
     if (pending_ && startAskedNs_ && currentLiveBridgeDeadline()) {
         lifecycle_ = static_cast<std::uint8_t>(lifecycle_ | keepBit(cmd));
         return;
@@ -331,10 +331,10 @@ bool RemoteInstance::command(Cmd cmd) SUPPLE_RT {
 RemoteInstance::Sent RemoteInstance::post(Cmd cmd) SUPPLE_RT {
     if (!hdr_ || process_->failed()) return Sent::Unsent;
     // The sanctioned exception to the audio thread's no-syscall rule is
-    // waking the bridge and waiting for it (ADR-0013, and in the callback
-    // ADR-0081): each scoped where it happens, here and in answered().
-    // The class the bridge's thread runs this in: live under a live deadline
-    // (ADR-0081), else the background class (ADR-0026).
+    // waking the bridge and waiting for it (and in the callback ADR-0081):
+    // each scoped where it happens, here and in answered(). The class the
+    // bridge's thread runs this in: live under a live deadline, else the
+    // background class.
     const ThreadPolicy background = bridgeAudioPolicy(), live = liveBridgeAudioPolicy();
     hdr_->audioClass = currentLiveBridgeDeadline() ? 2 : 1;
     hdr_->audioPolicy = static_cast<std::uint32_t>(background.kind);
@@ -395,8 +395,8 @@ RemoteInstance::Sent RemoteInstance::post(Cmd cmd) SUPPLE_RT {
     timing.late.fetch_add(1, std::memory_order_relaxed);
     outstanding_ = req;
     pending_ = true;
-    // A start is judged by the lifecycle deadline from here (ADR-0101), not
-    // by the late rule, which is for blocks (ADR-0081 §4).
+    // A start is judged by the lifecycle deadline from here, not by the late
+    // rule, which is for blocks.
     if (cmd == Cmd::StartProcessing)
         startAskedNs_ = posted;
     else
@@ -407,10 +407,10 @@ RemoteInstance::Sent RemoteInstance::post(Cmd cmd) SUPPLE_RT {
 bool RemoteInstance::startProcessing() SUPPLE_RT {
     startUnanswered_ = false;
     if (!hdr_ || process_->failed()) return false;
-    // A start a live deadline passed (ADR-0101): looked at, never waited for
-    // again, so the cycles until its answer are not late; failed as hung only
-    // once the lifecycle deadline has passed since it was posted, as a start
-    // off the callback is. The main thread kills the bridge when it reaps.
+    // A start a live deadline passed: looked at, never waited for again, so
+    // the cycles until its answer are not late; failed as hung only once the
+    // lifecycle deadline has passed since it was posted, as a start off the
+    // callback is. The main thread kills the bridge when it reaps.
     if (pending_ && startAskedNs_ && currentLiveBridgeDeadline()) {
         if (hdr_->done.load(std::memory_order_acquire) != outstanding_) {
             const int own = callDeadlineMs_.load(std::memory_order_relaxed);
@@ -453,8 +453,8 @@ Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
         for (std::uint32_t c = 0; b.auxOutputs && c < b.auxOutputChannels; ++c)
             std::fill_n(b.auxOutputs[c], b.frames, 0.0f);
     };
-    // Its output never arrives (ADR-0088): the engine ends what it held.
-    // Late for this call whether or not it has a sink to mark.
+    // Its output never arrives: the engine ends what it held. Late for this
+    // call whether or not it has a sink to mark.
     auto lose = [&] {
         silence();
         if (out) out->lost = true;
@@ -467,7 +467,7 @@ Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
     if (!settle()) {
         // Still busy with a late request: this block is skipped too. Its
         // output is silence and its audio is lost, but what it tells the
-        // plug-in reaches it with the next block it processes (ADR-0081 §4).
+        // plug-in reaches it with the next block it processes.
         carry(b.events);
         return lose();
     }

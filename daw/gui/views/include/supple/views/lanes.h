@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The track lanes: the arrange view's item area (docs/specs/gui-arrange.md#items). Items are
-// drawn with the bulk GL layers (§3): bodies, fades and MIDI notes as
+// drawn with the bulk GL layers: bodies, fades and MIDI notes as
 // instanced rectangles, audio as min/max bands sampled from peak pyramids,
 // fades as polyline bands. Rows and items outside the painted region are
 // skipped (virtualized); the row geometry comes from the shared TrackLayout.
@@ -94,10 +94,10 @@ class Lanes : public ui::Node {
     // Where an item's fades are drawn: its body, under the name bar.
     static ui::Rect fadeArea(const ui::Rect& item);
     // The colour an item is drawn in: its own (item.set {color}) when it has
-    // one the theme knows, else its track's (§7), else its strip type's.
+    // one the theme knows, else its track's, else its strip type's.
     static ui::Color itemColor(const ui::Theme& theme, const model::Item& item,
                                const model::Track* track, model::StripType type);
-    // A track's colour (§7): its own when the theme knows it, else its strip
+    // A track's colour: its own when the theme knows it, else its strip
     // type's. Its items without a colour and its written automation use it.
     static ui::Color trackColor(const ui::Theme& theme, const model::Track* track,
                                 model::StripType type);

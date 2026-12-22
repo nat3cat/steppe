@@ -324,9 +324,9 @@ void rateEvents(Plan& p, bool live, std::span<const TimedEvent> events, Stage& s
         // After a locate the window is inclusive at its start (not
         // nextafter(here, -inf): at the song's start that is a subnormal,
         // which the audio threads' DAZ reads as zero, so a note at sample 0
-        // fell outside the window; ADR-0025). A chain running ahead (shift
-        // < 0, a compensated take) starts it at the locate itself: its notes
-        // between there and its look-ahead are due, and play at once, late.
+        // fell outside the window; ADR-0012). A chain running ahead (shift < 0, a
+        // compensated take) starts it at the locate itself: its notes between
+        // there and its look-ahead are due, and play at once, late.
         const bool inclusive = fresh;
         if (fresh) {
             before = shift < 0 ? std::min(here, clock.phase(pos + i)) : here;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// External sync in the engine (ADR-0071, ADR-0073): the runtime the callback
-// runs, its configuration and its status.
+// External sync in the engine (ADR-0070): the runtime the callback runs, its
+// configuration and its status.
 #include "playback/engine_impl.h"
 
 #include <algorithm>
@@ -21,9 +21,9 @@ void Engine::Impl::sayFarewell() SUPPLE_RT {
     shared_.sync.syncTransportRunning_.store(false, std::memory_order_relaxed);
 }
 
-// External sync (ADR-0071): after the transport's work, so the LTC output
-// replaces its channel after the masters are written, and the tracker sees
-// the timeline this cycle played.
+// External sync: after the transport's work, so the LTC output replaces
+// its channel after the masters are written, and the tracker sees the
+// timeline this cycle played.
 void Engine::Impl::runSync(const float* const* in, float* const* out, std::uint32_t frames,
                            double timelineBefore, std::uint64_t epochBefore,
                            bool playingBefore) SUPPLE_RT {

@@ -197,8 +197,8 @@ LinkRow linkRow(const model::Session& s, const json::Value& link) {
     if (!json::flag(link, "active", true)) row.label += " (inactive take)";
     const std::string name = json::text(link, "name");
     if (!name.empty()) row.label += ": " + name;
-    // Audio and CV links share the schema (ADR-0156); the build that
-    // renders them reads current or stale, and they refresh the same way.
+    // Audio and CV links share the schema; the build that renders them reads
+    // current or stale, and they refresh the same way.
     const std::string kind = json::text(link, "kind");
     if (!kind.empty() && kind != "midi") row.label += " [" + kind + "]";
     if (status == "current") {

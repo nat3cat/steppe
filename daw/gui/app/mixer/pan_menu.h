@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A strip's pan control by its pan mode (docs/specs/gui-arrange.md#track-panel, ADR-0066). The
+// A strip's pan control by its pan mode (docs/specs/gui-arrange.md#track-panel, ADR-0019). The
 // pan's right-click menu, with its mode, law and gain compensation, is the parameter menu's
 // (param_menu.h).
 #pragma once

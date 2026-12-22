@@ -24,7 +24,7 @@ struct BackendConfig {
     std::uint32_t blockSize = 256;
     std::uint32_t inputs = 0, outputs = 2;
     bool midiInputs = false;   // open the device's MIDI inputs too (ADR-0068)
-    bool midiOutputs = false;  // open hardware MIDI destinations (ADR-0068)
+    bool midiOutputs = false;  // open hardware MIDI destinations
 };
 
 // What a running backend reports (for engine.status).

@@ -76,13 +76,13 @@ struct RecoverableInfo {
     std::string track;
     double startSeconds = 0, seconds = 0;
     std::int64_t channels = 0;
-    // A MIDI take's journal (ADR-0080): how many events it holds (channels 0).
+    // A MIDI take's journal: how many events it holds (channels 0).
     std::optional<std::int64_t> midiEvents;
 };
 
 // An unsaved project a run left behind (it crashed or was killed): its
-// folder beside the scratch folder, no longer locked, with something in it
-// (ADR-0078).
+// folder beside the scratch folder, no longer locked, with something in
+// it.
 struct RecoverableSession {
     std::string session;                      // the folder's name
     std::optional<std::int64_t> startedMs;    // when that run started (Unix ms)
@@ -149,10 +149,10 @@ class EngineApp : public cmd::Host,
     void clearScratch();
     // Kept for the app's life, so register every reader before the first save.
     void addScratchReader(ScratchReader reader);
-    // Unsaved projects earlier runs left behind (ADR-0078), oldest first:
-    // folders beside the scratch folder whose lock no running app holds and
-    // that hold an autosave or a file. Unreadable autosaves are skipped with
-    // a warning. Empty without a scratch folder.
+    // Unsaved projects earlier runs left behind, oldest first: folders beside
+    // the scratch folder whose lock no running app holds and that hold an
+    // autosave or a file. Unreadable autosaves are skipped with a warning.
+    // Empty without a scratch folder.
     std::vector<RecoverableSession> recoverableSessions(
         std::vector<RecordingWarning>* warnings = nullptr) const;
     // How many there are, without reading their autosaves.
@@ -208,14 +208,14 @@ class EngineApp : public cmd::Host,
     void settleCleanSuspects();
 
     InstancePool& instances() override { return *pool_; }
-    // Each bound modulation route's target's live offset (ADR-0096;
-    // Engine::modulationOffsets): empty without a running engine.
+    // Each bound modulation route's target's live offset
+    // (Engine::modulationOffsets): empty without a running engine.
     std::map<model::Id, double> modulationOffsets() const {
         return engine() ? engine()->modulationOffsets() : std::map<model::Id, double>{};
     }
     // What each track with clips plays as heard and what it has queued
-    // (ADR-0097; Engine::launchState), for the launcher pane and the render
-    // dialog: empty without a running engine. Model thread.
+    // (Engine::launchState), for the launcher pane and the render dialog:
+    // empty without a running engine. Model thread.
     std::vector<TrackLaunch> launchState() const {
         return engine() ? engine()->launchState() : std::vector<TrackLaunch>{};
     }
@@ -234,9 +234,9 @@ class EngineApp : public cmd::Host,
 
     // --- project files ------------------------------------------------------------
     // Atomic; becomes the project path. The file holds main's head and every
-    // branch (ADR-0076); `history` also keeps undo history. `warnings` names
-    // each running plug-in whose state could not be read: the file keeps the
-    // state it had before.
+    // branch; `history` also keeps undo history. `warnings` names each running
+    // plug-in whose state could not be read: the file keeps the state it had
+    // before.
     Status save(const std::filesystem::path& path, std::vector<schema::Warning>* warnings = nullptr,
                 bool history = false);
     // Replaces the history with the file's: its branches and current branch.
@@ -264,16 +264,16 @@ class EngineApp : public cmd::Host,
     // unsaved one) always names the original.
     void setCopyImportedMedia(bool on) { copyImports_ = on; }
     // On (the default, here and in the GUI), a recording pass over an item is a new take of it;
-    // off, every pass is laid as new items (ADR-0103). Read when a recording is committed and
-    // stored in that commit's record.commit arguments, so a replay does not depend on it.
+    // off, every pass is laid as new items. Read when a recording is committed and stored in
+    // that commit's record.commit arguments, so a replay does not depend on it.
     void setStackRecordedTakes(bool on) { stackRecordedTakes_ = on; }
     bool stackRecordedTakes() const { return stackRecordedTakes_; }
     bool copyImportedMedia() const { return copyImports_; }
-    // Where third-party plug-ins left on inherit run (the GUI's preference,
-    // ADR-0081): in_process, shared_bridge or dedicated, applied as their
-    // instances are made (InstancePool::setDefaultIsolation); stock plug-ins
-    // stay in process. engine.status warns of an instance kept in process
-    // because no bridge was found. inherit is not a preference.
+    // Where third-party plug-ins left on inherit run (the GUI's preference):
+    // in_process, shared_bridge or dedicated, applied as their instances are
+    // made (InstancePool::setDefaultIsolation); stock plug-ins stay in
+    // process. engine.status warns of an instance kept in process because no
+    // bridge was found. inherit is not a preference.
     Status setPluginIsolation(model::Isolation isolation);
     // Where `fx` runs, or would if its instance were made now.
     model::Isolation effectiveIsolation(model::Id fx) const;
@@ -386,11 +386,11 @@ class EngineApp : public cmd::Host,
                                                   std::string_view label = "record",
                                                   bool mayStack = true);
     // record.commit on another branch: puts `takes` in the open transaction as the commit did, with
-    // its `punch` and `stack` (ADR-0103).
+    // its `punch` and `stack`.
     Status replayRecording(const std::vector<RecordedTake>& takes, const TransportRange& punch,
                            bool stack);
 
-    // --- recordings (crash recovery, ADR-0014 §3) -----------------------------------
+    // --- recordings (crash recovery) ------------------------------------------------
     // Where media lives: next to the project file, or the work directory's
     // media/ before the project has one. Recordings go to its rec/.
     std::filesystem::path mediaDir() const;
@@ -424,7 +424,7 @@ class EngineApp : public cmd::Host,
     // audition.*: a file, or audio made in memory, played outside the project.
     AuditionPlayer& audition() { return audition_; }
     const AuditionPlayer& audition() const { return audition_; }
-    // External sync (ADR-0071).
+    // External sync.
     SyncFollower& sync() { return sync_; }
     const SyncFollower& sync() const { return sync_; }
 
@@ -447,7 +447,7 @@ class EngineApp : public cmd::Host,
     std::uint64_t serviceClockMs() const;
     void workQueued() override { mainWake_.notify(); }
 
-    // --- MIDI learn (ADR-0027) --------------------------------------------------------
+    // --- MIDI learn -------------------------------------------------------------------
     // A device's control message and the name of its input port.
     struct ControlEvent {
         ControlMidiEvent midi;
@@ -488,9 +488,9 @@ class EngineApp : public cmd::Host,
     std::filesystem::path newerAutosave(const std::filesystem::path& project) const;
 
     // --- scripting ------------------------------------------------------------------
-    // The Lua runtime scripts run in (ADR-0006). Attach the command dispatcher
-    // once it exists: scripts then reach the bus and receive its events after
-    // the command that emitted them. Null before that; script.run says so.
+    // The Lua runtime scripts run in. Attach the command dispatcher once it
+    // exists: scripts then reach the bus and receive its events after the
+    // command that emitted them. Null before that; script.run says so.
     void attachCommands(cmd::Dispatcher& dispatcher);
     lua::Runtime* scripting() { return scripts_.get(); }
 

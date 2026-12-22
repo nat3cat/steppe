@@ -251,7 +251,7 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     // Copying imports, toggled.
     REQUIRE(f.root->click("prefs.imports.set"));
     CHECK_FALSE(f.app->copyImportedMedia());
-    // Third-party plug-ins' isolation (ADR-0081), from the menu.
+    // Third-party plug-ins' isolation, from the menu.
     CHECK(f.node("prefs.isolation.set")->valueText() == "In the app");
     REQUIRE(f.root->click("prefs.isolation.set"));
     auto* isolationMenu = dynamic_cast<ui::List*>(f.root->find("prefs.isolation.menu"));
@@ -263,7 +263,7 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     CHECK_FALSE(
         store.change([&](gui::Preferences& p) { p.pluginIsolation = model::Isolation::Inherit; }));
     CHECK(f.app->plugins().isolation() == model::Isolation::SharedBridge);
-    // Recording over an item (ADR-0103), from the menu: the engine's setting at once.
+    // Recording over an item, from the menu: the engine's setting at once.
     CHECK(f.app->stackRecordedTakes());
     CHECK(f.node("prefs.stack.set")->valueText() == "New take");
     REQUIRE(f.root->click("prefs.stack.set"));

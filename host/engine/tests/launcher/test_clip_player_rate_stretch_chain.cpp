@@ -61,7 +61,7 @@ std::string chainedTracks(Project& p, int latent = 2) {
 
 // A route moving `fx`'s gain from a rack on a track of its own (tr_3):
 // Transport's `playing` into a Mod Out, so tr_2's clip chain is modulated
-// (ADR-0096) and its launches enter the chain early.
+// and its launches enter the chain early.
 void modulate(Project& p, const std::string& fx) {
     p.run("track.add", R"({"name": "Mods"})");                        // tr_3
     p.run("rack.add", R"({"track": "tr_3"})");                        // rk_1, mo_1 its Out

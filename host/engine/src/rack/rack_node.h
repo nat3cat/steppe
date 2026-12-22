@@ -42,11 +42,11 @@ struct NotesFeed {
     int fromChannel = 0, toChannel = 0;
     bool sourceAuto = false;
     std::uint64_t liveGeneration = 0;  // the Notes module's live input (RackPool)
-    // The clip launcher (ADR-0097): what its source track plays, switched by
-    // the same launches at the rack's own position, and the track's MIDI
-    // clips. While a clip, a stop or a held clip holds the track, the
-    // timeline's events pass unplayed; `releaseHeld`: end what the track
-    // source holds at the next block's start (the switch).
+    // The clip launcher: what its source track plays, switched by the same
+    // launches at the rack's own position, and the track's MIDI clips. While a
+    // clip, a stop or a held clip holds the track, the timeline's events pass
+    // unplayed; `releaseHeld`: end what the track source holds at the next
+    // block's start (the switch).
     LaunchState launch;
     std::vector<ClipPlayer> players;      // the source track's MIDI clips
     std::vector<host::Event> clipEvents;  // this block's, reserved
@@ -88,17 +88,17 @@ struct RackNode {
     std::vector<std::int64_t> outLatencies;
     std::vector<rack::host::In*> ins;  // Node::rackIns
     std::vector<Id> inIds;
-    // Mod Out modules (ADR-0096), in module id order, and their latencies.
-    // `modValues[k * kModOutInputs + i]`: input i of Mod Out k at each frame
-    // of the block, sized only where a modulation route reads it; `modHeld`,
-    // each one's value at the end of the last block this plan ran.
+    // Mod Out modules, in module id order, and their latencies. `modValues[k *
+    // kModOutInputs + i]`: input i of Mod Out k at each frame of the block,
+    // sized only where a modulation route reads it; `modHeld`, each one's
+    // value at the end of the last block this plan ran.
     std::vector<rack::host::ModOut*> modOuts;
     std::vector<Id> modOutIds;
     std::vector<std::int64_t> modOutLatencies;
     std::vector<std::vector<double>> modValues;
     std::vector<double> modHeld;
     // This block the modules were the other executor's: Mod Outs held their
-    // last values and emitters send nothing (ADR-0096, M-f).
+    // last values and emitters send nothing (M-f).
     bool modStale = false;
     std::vector<NotesFeed> notes;
     std::vector<NotesOutBinding> notesOut;

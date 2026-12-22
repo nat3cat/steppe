@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The transport on the main thread (ADR-0015): play, seek, loop, where it is,
+// The transport on the main thread (ADR-0014): play, seek, loop, where it is,
 // and waiting for the audio side to follow.
 #include "playback/engine_impl.h"
 
@@ -386,8 +386,8 @@ bool Engine::Impl::awaitRendered(std::int64_t frames, double timeoutSeconds) {
             if (!want) return true;
             const std::int64_t played = playedStream(e);
             // Before the epoch is heard the callback waits for a whole render
-            // block and the device's period (pre-roll, ADR-0012), unless a
-            // test holds the renderer short.
+            // block and the device's period (pre-roll), unless a test holds the
+            // renderer short.
             std::int64_t goal = std::min(frames, start_.aheadFrames_);
             if (played == 0) goal = std::max(goal, prerollFrames(0));
             goal =
@@ -415,8 +415,8 @@ bool Engine::Impl::awaitRendered(std::int64_t frames, double timeoutSeconds) {
         if (std::chrono::steady_clock::now() > deadline) return false;
         // A renderer without work (every node live) waits for no consumption:
         // wake it, so it reports the stream position it keeps ahead. Not one
-        // still relocating for `e` under the tests' patient switch (ADR-0107): the transport write
-        // and the callback's entry wake it there, and this poll would hide a missed one.
+        // still relocating for `e` under the tests' patient switch: the transport write and the
+        // callback's entry wake it there, and this poll would hide a missed one.
         if (!shared_.testHooks.patientRelocateForTests_.load(std::memory_order_relaxed) ||
             shared_.rendered.epochDone_.load() >= e)
             wakeRenderer();

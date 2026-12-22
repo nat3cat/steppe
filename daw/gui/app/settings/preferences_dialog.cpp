@@ -42,7 +42,7 @@ const char* threadNote(const engine::Engine* running) {
     return "";
 }
 
-// Record over an item: a new take of it (ADR-0103), or laid on top as an item.
+// Record over an item: a new take of it (ADR-0014), or laid on top as an item.
 const char* stackLabel(bool on) { return on ? "New take" : "Layer on top"; }
 
 std::string isolationLabel(model::Isolation i) {
@@ -439,7 +439,7 @@ void PreferencesDialog::refresh() {
     // The engine's own setting: an agent's record.set shows here too.
     if (shown_.stack) shown_.stack->setText(stackLabel(app.stackRecordedTakes()));
     if (shown_.isolation) shown_.isolation->setText(isolationLabel(now.pluginIsolation));
-    // Held without the option while a bridged plug-in plays live (ADR-0086).
+    // Held without the option while a bridged plug-in plays live (ADR-0081).
     const auto& latency = app.engineHost().cpuIdleLatency();
     protectionNote(
         shown_.latencyNote, latency,

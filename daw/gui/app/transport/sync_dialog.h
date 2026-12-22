@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Sync settings… (the tempo button's right-click menu;
-// docs/specs/gui-dialogs.md#timecode-and-sync, ADR-0071): the external sync
+// docs/specs/gui-dialogs.md#timecode-and-sync, ADR-0070): the external sync
 // source and its input (a MIDI port, or an audio input channel for LTC), follow
 // tempo, the offset, what a signal loss does, LTC output, and the project's
 // timecode. Each change is one sync.set and is saved with the preferences; an

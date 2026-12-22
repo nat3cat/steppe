@@ -430,7 +430,7 @@ inline void liveIsReplay(const model::Session& s, const fs::path& dir, const Liv
     CHECK(maxDiff(live.left, live.latency, *replays.plain, frames) > 0.0);
 }
 
-// --- Capturing a performance and committing it (ADR-0097) ---
+// --- Capturing a performance and committing it ---
 
 // The app's own engine on a manual backend, driven cycle by cycle in
 // either executor, its service run after each stretch.
@@ -623,7 +623,7 @@ inline const EngineOptions kAnticipative{.workers = 0};
 using supple::engine::test::fullSet;
 using supple::engine::test::pairwise;
 
-// --- A captured performance, committed (ADR-0097) ---
+// --- A captured performance, committed ---
 
 struct Captured {
     std::vector<LaunchLogEntry> log;

@@ -67,12 +67,12 @@ struct ItemLevel {
 };
 
 struct ClipPlayer;
-// A launched audio clip read on the playrate path (ADR-0097): a tape
-// converter fed the player's source positions, one per frame from the song
-// position the rate timeline gives. Its 64-frame output holds for one quantum
-// and one reading (player, anchor, unanchored, the output's loop pass);
-// another reading of the same quantum computes it again (the tape reader
-// keeps no state between quanta).
+// A launched audio clip read on the playrate path: a tape converter fed the
+// player's source positions, one per frame from the song position the rate
+// timeline gives. Its 64-frame output holds for one quantum and one reading
+// (player, anchor, unanchored, the output's loop pass); another reading of
+// the same quantum computes it again (the tape reader keeps no state between
+// quanta).
 struct PlayerReading {
     std::int64_t until = INT64_MAX;  // the reading's (PlayerSource::until)
     std::int64_t hold = INT64_MAX;   // and its PlayerSource::hold
@@ -136,14 +136,14 @@ struct Clip {
     int takeChain = -1;  // >= 0: it plays into that take chain, not the track's sum
 };
 
-// A clip of the clip launcher (ADR-0097, launcher.md), compiled into
-// its channel's node. Its phase is a pure function of the song position
-// and the anchor its launch set: `(song − anchor) mod period`, in beats for
-// a MIDI clip and timeline samples for an audio clip.
+// A clip of the clip launcher (launcher.md), compiled into its channel's
+// node. Its phase is a pure function of the song position and the anchor
+// its launch set: `(song − anchor) mod period`, in beats for a MIDI clip
+// and timeline samples for an audio clip.
 struct ClipEvent {
     double beat = 0;  // within the period, [0, period]; note-offs may sit at the period
     // Where its note began (a note-on's own beat, a note-off's note-on's): a
-    // following clip maps both by that start (ADR-0098).
+    // following clip maps both by that start.
     double start = 0;
     host::Event event;
     NoteOrigin origin{};
@@ -165,14 +165,14 @@ struct ClipPlayer {
     // a beat), every pass of the loop window already laid out.
     double periodBeats = 0;
     std::vector<ClipEvent> events;
-    // A following clip's pitch tables (ADR-0098); none: it plays as written.
+    // A following clip's pitch tables; none: it plays as written.
     std::optional<ClipFollowTables> follow;
     // What it follows by (launch.state's `followed`), and whether the budget
     // forced that (`follow_budget`).
     FollowOutcome followed = FollowOutcome::None;
     bool followBudget = false;
     // Its take's chain (Node::takeChains), or -1: it plays straight into the
-    // track (ADR-0097).
+    // track.
     int chain = -1;
 };
 // An audio clip's own fades at `phase` song samples into a pass of its
@@ -260,8 +260,8 @@ struct NodeLaunch {
 // A crossfade's length at a switch: 5 ms of timeline samples.
 inline constexpr double kLaunchFadeSeconds = 0.005;
 // What one launch did to a node, or to one of its rack's Notes feeds, kept
-// until the listener has heard its switch (ADR-0097): the state before, so that
-// a stop or locate before the switch is heard takes it back (takeBackLaunches).
+// until the listener has heard its switch: the state before, so that a stop or
+// locate before the switch is heard takes it back (takeBackLaunches).
 struct LaunchUndo {
     std::uint64_t epoch = 0;  // the epoch it was applied in
     std::int64_t key = 0;     // its switch frame: its slot's target plus its channel's shift
@@ -330,13 +330,13 @@ struct TakeChain {
     Automation volume, pan, mute;  // the take's envelopes (dB, %, 0/1), output side
     Stereo buf;
     bool active = false;  // processed in the last block: the chain is fresh at each entry
-    // A clip launcher clip's chain (ADR-0097): `item` is the clip, `player`
-    // its Node::players entry (-1: none, it never plays). Its input runs the
+    // A clip launcher clip's chain: `item` is the clip, `player` its
+    // Node::players entry (-1: none, it never plays). Its input runs the
     // node's launch lead ahead (Node::launchLead), its output is delayed by
-    // the lead less its own latency, so every clip chain on a node switches
-    // at the same frame. The take's envelopes are from the clip's start as
-    // heard: beats on a MIDI clip (kClipBeatTicks per beat), samples on an
-    // audio clip (its points are seconds).
+    // the lead less its own latency, so every clip chain on a node switches at
+    // the same frame. The take's envelopes are from the clip's start as heard:
+    // beats on a MIDI clip (kClipBeatTicks per beat), samples on an audio clip
+    // (its points are seconds).
     bool clipChain = false;
     int player = -1;
     Stereo delay;             // lead - latency frames, a ring

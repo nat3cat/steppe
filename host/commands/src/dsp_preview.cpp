@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// dsp.preview, a plug-in's editor as a picture (ADR-0032 §8): a fresh instance, set by a patch,
-// plays a test signal while its editor is watched, so that meters and the script's own displays
-// show what played. The editor then takes the pointer actions given and is drawn without a window,
-// with what they edited as a merge patch.
+// dsp.preview, a plug-in's editor as a picture (ADR-0032): a fresh instance, set by a patch, plays
+// a test signal while its editor is watched, so that meters and the script's own displays show
+// what played. The editor then takes the pointer actions given and is drawn without a window, with
+// what they edited as a merge patch.
 #include <cmath>
 #include <cstdint>
 #include <filesystem>

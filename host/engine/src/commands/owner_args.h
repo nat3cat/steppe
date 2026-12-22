@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Commands on a take take the item or the clip that holds it (ADR-0097 "The take owner").
+// Commands on a take take the item or the clip that holds it (ADR-0097).
 #pragma once
 
 #include <functional>
@@ -14,8 +14,8 @@
 
 namespace supple::engine {
 
-// The `item` argument of a content command, which takes an item or a clip
-// (ADR-0097 "The take owner"); merges remap both kinds.
+// The `item` argument of a content command, which takes an item or a clip;
+// merges remap both kinds.
 schema::Schema<std::string> ownerIdArg(const char* what = "Item or clip");
 // The `item` argument of a timeline command: a clip's id is accepted only so
 // that refuseClip can say what to use instead.
@@ -40,7 +40,7 @@ double ownerStartBeat(const model::Session& s, model::Id owner);
 // The kind of the clip holding `take`, or nullopt when an item holds it.
 std::optional<model::ClipKind> clipKindOfTake(const model::Session& s, model::Id take);
 // The kind of the clip whose take's FX `fx` is, or nullopt for any other FX.
-// Its envelopes are in clip time, as the take's own (ADR-0097).
+// Its envelopes are in clip time, as the take's own.
 std::optional<model::ClipKind> clipKindOfFx(const model::Session& s, model::Id fx);
 
 }  // namespace supple::engine

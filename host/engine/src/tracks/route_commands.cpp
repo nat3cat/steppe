@@ -378,7 +378,7 @@ class RouteBuilder {
         if (fields_.mono) route_.mono = *fields_.mono;
         if (fields_.phaseInvert) route_.phaseInvert = *fields_.phaseInvert;
         if (fields_.channels) route_.channels = *fields_.channels;
-        // The main pair, plus a strip's auxiliary channels (ADR-0020).
+        // The main pair, plus a strip's auxiliary channels.
         if (fields_.channels || newEnds_)
             return checkChannels(std::max(2, source.channels),
                                  to.track ? std::max(2, s_.tracks.find(*to.track)->channels) : 2);

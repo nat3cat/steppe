@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 // Names and scheduling for the threads the host owns (realtime.md,
-// ADR-0026, ADR-0034). Setup only: never call from an audio path.
+// ADR-0012, ADR-0003). Setup only: never call from an audio path.
 #pragma once
 
 #include <cstdint>

@@ -14,7 +14,7 @@ using namespace supple::engine;
 
 TEST_CASE("engine bridge failures retain scope, structured errors and restart ownership") {
     host::setBridgeExecutable(BRIDGE_PATH);
-    // Mode 2 hangs: the product's deadline kills it (ADR-0013).
+    // Mode 2 hangs: the product's deadline kills it.
     const test::BridgeDeadline productDefault(2000);
     for (double mode : {1.0, 2.0}) {
         CAPTURE(mode);
@@ -183,9 +183,9 @@ TEST_CASE("inherit resolves third-party plug-ins to the default isolation, stock
 }
 
 TEST_CASE("the engine says when the callback processes a bridged plug-in") {
-    // ADR-0086: the idle-latency request follows this. The in-callback
-    // executor processes every node; with the renderer, the callback has only
-    // the live (monitored) ones.
+    // The idle-latency request follows this. The in-callback executor
+    // processes every node; with the renderer, the callback has only the live
+    // (monitored) ones.
     host::setBridgeExecutable(BRIDGE_PATH);
     auto session = [](model::Isolation isolation, bool monitored) {
         model::EditTxn edit(model::Session::create(model::Project::linear()), 1);

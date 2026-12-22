@@ -234,7 +234,7 @@ Result<FollowedInfo> followPlacedItem(const model::Session& s, model::EditTxn& t
     if (copiedBecause) outcome = model::ClipFollow::None;
 
     // Every laid MIDI take carries the clip's context and the outcome; the notes stay as
-    // written (ADR-0098 "following is playback"). A clip with no context leaves them be.
+    // written (ADR-0098). A clip with no context leaves them be.
     for (const model::Id takeId : item.takes) {
         const model::Take* take = now.takes.find(takeId);
         if (!take || !model::takeIsMidi(*take)) continue;

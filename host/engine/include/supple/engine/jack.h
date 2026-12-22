@@ -84,7 +84,7 @@ class JackBackend : public Backend {
     // The device's physical capture ports, in order, from a short-lived
     // client (no activation): how many inputs start() should open.
     static Result<std::vector<std::string>> captureNames(const Options& options = {});
-    // The physical playback ports (ADR-0056: one engine output each), likewise.
+    // The physical playback ports (one engine output each), likewise.
     static Result<std::vector<std::string>> playbackNames(const Options& options = {});
 
   private:

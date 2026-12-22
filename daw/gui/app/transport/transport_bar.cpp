@@ -41,7 +41,7 @@ class RateMenuControl : public Base {
     }
 };
 
-// The tempo button (ADR-0071): a click edits the tempo, a right click opens
+// The tempo button (ADR-0070): a click edits the tempo, a right click opens
 // the sync menu; tinted while external sync runs: green when locked, the
 // accent while it acquires or chases, red when no signal arrives.
 class TempoButton : public ui::Button {

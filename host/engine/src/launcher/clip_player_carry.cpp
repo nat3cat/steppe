@@ -241,7 +241,7 @@ void primeLaunchSpare(const Plan& p, Node& n, const LaunchLogEntry& playing) {
     if (!timeline.holds(q - (quanta * kRateQuantum - latency)) || !timeline.holds(q + latency) ||
         q + latency >= timeline.frontier())
         return;
-    // FTZ/DAZ, as processNode primes it at its first use (ADR-0025).
+    // FTZ/DAZ, as processNode primes it at its first use (ADR-0012).
     dsp::DenormalGuard denormals;
     // Unanchored only after a relocation (a new epoch) or a cold start; its
     // loop cycle the switch's, on the unwrapped count (LaunchLogEntry::songFrame).
@@ -286,7 +286,7 @@ void carryReader(Node& n, PlayerReader& to, PlayerReader& from) SUPPLE_RT {
 void carryLaunchReaders(Node& old, Node& n) SUPPLE_RT {
     for (std::size_t k = 0; k < n.launchReaders.size(); ++k)
         carryReader(n, n.launchReaders[k], old.launchReaders[k]);
-    // A take chain's input and warm-up (ADR-0097), by its clip and take.
+    // A take chain's input and warm-up, by its clip and take.
     for (TakeChain& from : old.takeChains)
         if (TakeChain* to = chainLike(n, from)) {
             carryReader(n, to->clipReader, from.clipReader);

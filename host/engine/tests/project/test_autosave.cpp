@@ -92,7 +92,7 @@ TEST_CASE("autosave numbering preserves other files and cannot overflow") {
     }
 }
 
-// --- project files keep branches (ADR-0076) -------------------------------------------------
+// --- project files keep branches ------------------------------------------------------------
 
 namespace {
 
@@ -614,20 +614,19 @@ TEST_CASE("a saved branch step that is not an edit is refused at open and at rep
 }
 
 TEST_CASE("every edit command a saved branch may replay has been audited") {
-    // A saved branch can name any of these, and a merge runs it (ADR-0076,
-    // "Replayable steps"). Each was checked to change only the session and at
-    // most add new files to the project's media folder. A new edit command
-    // must be checked the same way before it joins this list.
-    // Reading files is no new power: a project's media may name any path. Each
-    // writes only new files in the media folder (item.add copies, renders,
-    // freezes); rack.preset.load installs nothing while replaying. The scene
-    // commands take no file: they copy takes as clip.add {item} and
-    // item.add {clip} do (ADR-0097).
+    // A saved branch can name any of these, and a merge runs it. Each was
+    // checked to change only the session and at most add new files to the
+    // project's media folder. A new edit command must be checked the same way
+    // before it joins this list. Reading files is no new power: a project's
+    // media may name any path. Each writes only new files in the media folder
+    // (item.add copies, renders, freezes); rack.preset.load installs nothing
+    // while replaying. The scene commands take no file: they copy takes as
+    // clip.add {item} and item.add {clip} do.
     static const std::set<std::string> audited{
         "arrangement.build", "audio.quantize", "audio.warp.detach", "audio.warp.reset",
         "autoitem.add", "autoitem.duplicate", "autoitem.remove", "autoitem.set", "autoitem.unpool",
         "cable.add", "cable.remove", "cable.set", "chord.remove", "chord.set",
-        "clip.add",  // as item.add (ADR-0097)
+        "clip.add",  // as item.add
         "clip.duplicate", "clip.move", "clip.remove", "clip.set", "context.write", "env.add",
         "env.points.set", "env.remove", "env.set", "env.write.commit", "fx.add", "fx.chain.load",
         "fx.copy", "fx.learn.remove", "fx.learn.set", "fx.move", "fx.param.set", "fx.patch.merge",
@@ -714,7 +713,7 @@ TEST_CASE("a recording committed on a branch reaches main through a replayed mer
     CHECK(resolved(main.media.begin()->value->path) == resolved(branchMedia));
 }
 
-// --- unsaved projects left behind (ADR-0078) ------------------------------------------------
+// --- unsaved projects left behind -----------------------------------------------------------
 
 namespace {
 
@@ -900,8 +899,8 @@ TEST_CASE("folders left behind with nothing in them go when an app starts, after
 }
 
 TEST_CASE("a recovered autosave's saved steps are checked like an opened file's") {
-    // ADR-0076 decision 9 applies to every project file the engine reads:
-    // an autosave left behind is someone's file too.
+    // ADR-0008 applies to every project file the engine reads: an autosave
+    // left behind is someone's file too.
     Unsaved u;
     EngineRegistry registry;
     const std::string left = "20261114-090000-77";
@@ -1003,7 +1002,7 @@ TEST_CASE("a session with no readable autosave recovers only recordings it can p
 }
 
 TEST_CASE("a saved project's newer autosave is opened only when asked, keeping the file's path") {
-    // ADR-0078 decision 6: offered, never loaded unasked; it stays unsaved.
+    // Offered, never loaded unasked; it stays unsaved.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
@@ -1659,8 +1658,8 @@ TEST_CASE("an autosave offered after a first save or a save as survives saving f
 
 TEST_CASE(
     "an unsaved session's MIDI journals come back on their track, or on the Recovered channel") {
-    // ADR-0080 with ADR-0078: a session a crash left behind holds the
-    // journal of a MIDI take that was never committed.
+    // ADR-0014 with ADR-0078: a session a crash left behind holds the journal
+    // of a MIDI take that was never committed.
     Unsaved u;
     const std::string left = "20261114-090000-51";
     const fs::path folder = u.folder(left);
@@ -2119,7 +2118,7 @@ TEST_CASE("a save that moves or copies the media retires the journal where the t
 
 TEST_CASE("replacing an unsaved project without saving discards its journals with its folder") {
     // An unsaved project's folder goes when it is replaced without saving (after the app asks),
-    // MIDI journals included: ADR-0080 names this as its one exception.
+    // MIDI journals included: the one time a journal goes with nothing saved.
     Unsaved u;
     EngineRegistry registry;
     {

@@ -182,7 +182,7 @@ TEST_CASE("normalization round-trips to 1e-9 relative on every curve, endpoints 
     CHECK(fromNormalized(cutoff, std::numeric_limits<double>::quiet_NaN()) == 1000.0);
 }
 
-TEST_CASE("CLAP value domain per ADR-0010") {
+TEST_CASE("CLAP value domain") {
     const ParamSpec& cutoff = P("filter.cutoff");
     CHECK(toClap(cutoff, 20000) == 1.0);
     CHECK(fromClap(cutoff, toClap(cutoff, 1234.5)) == doctest::Approx(1234.5).epsilon(1e-12));

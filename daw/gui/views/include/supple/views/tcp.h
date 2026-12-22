@@ -67,9 +67,8 @@ struct TcpCallbacks {
                        std::function<void()> rename)>
         menu;
     // A right-click on a fader, pan or button: its parameter menu (MIDI learn,
-    // lane, reset; ADR-0058).
-    // `param` is the control as track `learn` names it (volume, pan, mute,
-    // solo, phase_invert, mono, armed, monitor, lane_mute).
+    // lane, reset). `param` is the control as track `learn` names it (volume,
+    // pan, mute, solo, phase_invert, mono, armed, monitor, lane_mute).
     std::function<void(const model::Id& track, const std::string& param, const ui::Rect& anchor)>
         learn;
     // Output drags commit one send on release; a click opens the matrix.
@@ -133,9 +132,9 @@ class TcpPanel : public ui::Node {
     // The shared viewport scrolled: the rows move with the lanes at the next
     // paint (one panel re-arranged, not the whole window).
     void scrolled();
-    // The strip types to add ("tcp.addmenu": Channel, Buss, Master; ADR-0019),
-    // at `anchor`: the header's "Add track" opens it below itself, a right-click
-    // on the panel's empty space at the pointer.
+    // The strip types to add ("tcp.addmenu": Channel, Buss, Master), at
+    // `anchor`: the header's "Add track" opens it below itself, a right-click on
+    // the panel's empty space at the pointer.
     void openAddMenu(const ui::Rect& anchor, ui::Placement placement);
 
   private:

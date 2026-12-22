@@ -40,7 +40,7 @@ class FxQueries {
     Result<bool> acceptsNotes(model::Id id, const model::FxInstance& fx);
     // The names it gives notes now (CLAP_EXT_NOTE_NAME).
     Result<std::vector<host::NoteNameInfo>> noteNames(model::Id id, const model::FxInstance& fx);
-    // Its output ports past the main one (a multi-out instrument's), ADR-0021.
+    // Its output ports past the main one (a multi-out instrument's), ADR-0020.
     Result<std::vector<host::AudioPortInfo>> auxOutputs(const model::FxInstance& fx);
     // The latency it reports, in samples: activated at the project's rate when nothing plays it.
     // `compensated`: in the frames the plan makes up for, with oversampling and offline FX.

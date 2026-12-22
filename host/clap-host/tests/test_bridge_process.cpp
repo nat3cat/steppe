@@ -214,8 +214,8 @@ int bridgeAudioThreadPolicy(int pid) {
 }  // namespace
 
 TEST_CASE("a bridged audio thread takes the class each call asks for, and says when refused") {
-    // ADR-0081 point 5: live calls run in the callback's class, others in the
-    // background class; a refusal is reported (it used to leave no trace).
+    // Live calls run in the callback's class, others in the background class;
+    // a refusal is reported (it used to leave no trace).
     setBridgeExecutable(BRIDGE_PATH);
     auto inst = create(find("com.suppleaudio.test.gain"), true);
     Instance& g = *inst;
@@ -261,7 +261,7 @@ TEST_CASE("isolation: a missing bridge is a clean error") {
 }
 
 TEST_CASE("bridged calls report where their time went") {
-    // ADR-0081 diagnostics: a call's wait splits into the bridge seeing it,
+    // A call's wait splits into the bridge seeing it,
     // running it and the host seeing its answer; live calls apart, with the
     // late ones and those posted after their deadline.
     setBridgeExecutable(BRIDGE_PATH);

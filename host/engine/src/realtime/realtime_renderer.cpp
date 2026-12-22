@@ -35,7 +35,7 @@ std::uint64_t Engine::Impl::relocate(std::uint64_t previous, TransportSnapshot& 
     // Waits, bounded by `safety`, for the callback to enter `epoch` (it wakes
     // the renderer as it does) or for the renderer's quit. Under the tests'
     // patient switch the wait ends only at those wakes, so a missed wake
-    // hangs a threaded test instead of costing a timeout (ADR-0107).
+    // hangs a threaded test instead of costing a timeout.
     const auto awaitEntered = [&](std::chrono::steady_clock::duration safety) {
         const auto deadline = std::chrono::steady_clock::now() + safety;
         const bool patient =
@@ -51,14 +51,14 @@ std::uint64_t Engine::Impl::relocate(std::uint64_t previous, TransportSnapshot& 
                 return;
         }
     };
-    // What it applied ahead of the listener in `previous` (ADR-0097): the
-    // frames heard there are final once the callback has entered the new
-    // epoch, so it waits for that here on a seek as well (bounded, as for a
-    // pause below); a manual backend's callback runs only when its caller
-    // says, so its count is final already. Only its own nodes: on a split
-    // plan the live ones are the callback's, which writes their records as it
-    // adopts a plan (carryLaunchUndos), and the renderer takes back only its
-    // own (takeBackNodes, class 0).
+    // What it applied ahead of the listener in `previous`: the frames heard
+    // there are final once the callback has entered the new epoch, so it waits
+    // for that here on a seek as well (bounded, as for a pause below); a
+    // manual backend's callback runs only when its caller says, so its count
+    // is final already. Only its own nodes: on a split plan the live ones are
+    // the callback's, which writes their records as it adopts a plan
+    // (carryLaunchUndos), and the renderer takes back only its own
+    // (takeBackNodes, class 0).
     const bool undos =
         rx.plan_ &&
         std::any_of(rx.plan_->nodes.begin(), rx.plan_->nodes.end(), [&](const detail::Node& n) {
@@ -166,7 +166,7 @@ std::int64_t Engine::Impl::rendererSpaceTarget(std::uint64_t epoch) const {
     } else {
         requireSlot(rx.plan_->rateOutput ? *rx.plan_->rateOutput : *start_.ring_);
     }
-    for (const auto& ring : rx.plan_->recordRings) requireSlot(*ring);  // ADR-0057
+    for (const auto& ring : rx.plan_->recordRings) requireSlot(*ring);
     return target;
 }
 
@@ -178,7 +178,7 @@ bool Engine::Impl::rendererHasRoom(std::uint64_t epoch) const {
         rx.stream_ >= shared_.rendered.holdFrom_.load(std::memory_order_acquire) ||
         rx.stream_ - played >= shared_.rendered.primeAhead_.load(std::memory_order_acquire))
         return false;
-    for (const auto& ring : rx.plan_->recordRings)  // recorded masters (ADR-0057)
+    for (const auto& ring : rx.plan_->recordRings)  // recorded masters
         if (!ring->slot()) return false;
     if (rx.plan_->split) {
         if (!rx.plan_->feedsCallback()) return false;
@@ -189,8 +189,8 @@ bool Engine::Impl::rendererHasRoom(std::uint64_t epoch) const {
     return (rx.plan_->rateOutput ? rx.plan_->rateOutput->slot() : start_.ring_->slot()) != nullptr;
 }
 
-// The anticipation thread (ADR-0012): renders the session ahead of the callback,
-// a block at each pass, until the engine stops.
+// The anticipation thread: renders the session ahead of the callback, a block at
+// each pass, until the engine stops.
 class Engine::Impl::RenderLoop {
   public:
     RenderLoop(Impl& engine, std::uint64_t epoch) : e_(engine), seen_(epoch) {}
@@ -547,8 +547,8 @@ void Engine::Impl::RenderLoop::fill(detail::Chunk& c, const detail::Stereo& from
 
 void Engine::Impl::RenderLoop::publishChunks(std::uint32_t n, bool ok) {
     detail::Plan& p = *rx_.plan_;
-    // Recorded masters first (ADR-0057): the callback that sees this
-    // block's frontier or root chunk then finds their chunk too.
+    // Recorded masters first: the callback that sees this block's frontier or
+    // root chunk then finds their chunk too.
     for (const detail::RecordTap& tap : p.recordTaps)
         if (tap.ring >= 0) {
             detail::ChunkRing& ring = *p.recordRings[static_cast<std::size_t>(tap.ring)];
@@ -562,7 +562,7 @@ void Engine::Impl::RenderLoop::publishChunks(std::uint32_t n, bool ok) {
         }
         return;
     }
-    // The device's channels (ADR-0056).
+    // The device's channels.
     detail::ChunkRing& output = p.rateOutput ? *p.rateOutput : *e_.start_.ring_;
     detail::Chunk& c = *output.slot();
     fill(c, p.nodes[p.mainMaster].post, n, ok);

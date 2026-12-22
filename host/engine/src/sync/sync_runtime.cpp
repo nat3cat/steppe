@@ -268,7 +268,7 @@ void SyncRuntime::writeLtc(const SyncCycle& c) SUPPLE_RT {
     // Output frame d carries the timeline processed at d - latency: the audio
     // leaving with it: [d0 - L, d0 - L + n) of what was processed. The
     // hardware MIDI lead's history then delays this channel with the rest of
-    // the audio, so it is not counted here (ADR-0070).
+    // the audio, so it is not counted here.
     const std::int64_t latency = std::max<std::int64_t>(c.planLatency - c.audioLead, 0);
     const std::int64_t from = c.device - latency, to = from + c.frames;
     const double frameSeconds = sync::toSeconds(1.0, config_.timecode.rate);
@@ -420,8 +420,8 @@ void SyncRuntime::writeMidi(const SyncCycle& c) SUPPLE_RT {
         const SyncOutput& out = config_.outputs[i];
         if (!out.sends()) continue;
         // Output frame d carries what the audio processed at d - delay
-        // leaves with (ADR-0070): the plan's latency, then the
-        // port's audio-minus-MIDI latency and the user's offset.
+        // leaves with: the plan's latency, then the port's audio-minus-MIDI
+        // latency and the user's offset.
         const std::int64_t delay =
             std::max<std::int64_t>(c.planLatency, 0) + delays_[i].load(std::memory_order_relaxed);
         sync::EventBuffer events(eventStorage_);

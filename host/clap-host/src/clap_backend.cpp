@@ -130,7 +130,7 @@ void ClapBackend::readExtensions() {
 }
 
 // Of the port configurations with stereo main ports (or no main input), the one with the most
-// output ports: a multi-out instrument's outputs reach the track (ADR-0021).
+// output ports: a multi-out instrument's outputs reach the track (ADR-0020).
 void ClapBackend::chooseStereo() {
     const auto* configs = extension<clap_plugin_audio_ports_config_t>(CLAP_EXT_AUDIO_PORTS_CONFIG);
     if (!configs) return;

@@ -927,7 +927,7 @@ TEST_CASE("a loop shorter than a render block still lets the renderer get its le
         REQUIRE(plan.frontierRings.size() == 2);
         for (const auto& ring : plan.frontierRings) rings.push_back(ring.get());
     }
-    SUBCASE("the record ring of a recorded master the renderer runs (ADR-0057)") {
+    SUBCASE("the record ring of a recorded master the renderer runs") {
         model::EditTxn t(synthSession(-12.0, nullptr, 2), 2);
         t.modify<model::Track>(kMaster, [](auto& m) { m.record.armed = true; });
         REQUIRE(engine.load(t.commit().value()));

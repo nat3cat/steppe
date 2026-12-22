@@ -33,7 +33,7 @@ namespace supple::gui {
 // removes notes.
 std::vector<std::string> keySections(const ui::Root& root);
 
-// GUI-only commands: `gui.selection` (read-only selection for agents, §1.2).
+// GUI-only commands: `gui.selection` (read-only selection for agents).
 void registerGuiCommands(cmd::Registry& registry, const views::Selection& selection);
 
 class AppActions {

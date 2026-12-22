@@ -198,8 +198,7 @@ TEST_CASE_FIXTURE(
     }
 }
 
-TEST_CASE_FIXTURE(Commands,
-                  "project.set timecode: rate and start, alone or together, undoable (ADR-0071)") {
+TEST_CASE_FIXTURE(Commands, "project.set timecode: rate and start, alone or together, undoable") {
     auto info = run(bus, "project.get", "{}");
     CHECK(info["timecode"]["rate"].asString() == "30");
     CHECK(info["timecode"]["start"].asString() == "00:00:00:00");
@@ -236,8 +235,8 @@ TEST_CASE_FIXTURE(Commands,
     CHECK(reopened.project->timecode == app->head().project->timecode);
 }
 
-TEST_CASE_FIXTURE(
-    Commands, "project.set console_encode and console_decode, the console9 shorthand (ADR-0106)") {
+TEST_CASE_FIXTURE(Commands,
+                  "project.set console_encode and console_decode, the console9 shorthand") {
     using A = model::ConsoleAlgorithm;
     run(bus, "project.set", R"({"console9": true})");  // the fixture starts linear
     const auto stages = [&] {
@@ -334,8 +333,7 @@ TEST_CASE_FIXTURE(Commands,
     CHECK(model::nextTrackColor(app->head()) != next);  // it counts as used
 }
 
-TEST_CASE_FIXTURE(Commands,
-                  "auxiliary channels over the bus: channels, routes to 3/4, key pins (ADR-0020)") {
+TEST_CASE_FIXTURE(Commands, "auxiliary channels over the bus: channels, routes to 3/4, key pins") {
     run(bus, "track.add", R"({"name":"Source"})");
     run(bus, "track.add", R"({"name":"Bus","type":"buss"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
@@ -386,8 +384,7 @@ TEST_CASE_FIXTURE(Commands,
     CHECK(failure(bus, "track.add", R"({"type":"buss","channels":1})").code == "track.channels");
 }
 
-TEST_CASE_FIXTURE(Commands,
-                  "a multi-out instrument grows its track and pins its outputs (ADR-0021)") {
+TEST_CASE_FIXTURE(Commands, "a multi-out instrument grows its track and pins its outputs") {
     auto track = [&](const char* id) { return *app->head().tracks.find(*model::Id::parse(id)); };
     auto fx = [&](const char* id) { return *app->head().fx.find(*model::Id::parse(id)); };
     run(bus, "track.add", R"({"name":"Drums"})");
@@ -858,8 +855,8 @@ TEST_CASE_FIXTURE(Commands,
             .empty());
 }
 
-TEST_CASE_FIXTURE(
-    Commands, "key routes over the bus: route.add {fx}, validation, listing, removal (ADR-0018)") {
+TEST_CASE_FIXTURE(Commands,
+                  "key routes over the bus: route.add {fx}, validation, listing, removal") {
     run(bus, "track.add", R"({"name":"Kick"})");
     run(bus, "track.add", R"({"name":"Bass"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
@@ -932,7 +929,7 @@ TEST_CASE_FIXTURE(
     CHECK(app->head().tracks.find(*model::Id::parse("tr_3"))->color.empty());
     rejected("item.move", R"({"item":"it_1","track":"tr_2"})", "track.strip_type");
     rejected("item.add", R"({"track":"tr_2"})", "track.strip_type");  // a buss
-    // A master holds audio items only (ADR-0057).
+    // A master holds audio items only.
     rejected("item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})", "track.strip_type");
     rejected("item.move", R"({"item":"it_1","track":"tr_1"})", "track.strip_type");
     rejected("route.add", R"({"from":"tr_0","to":"tr_2"})", "route.strip_type");
@@ -949,7 +946,7 @@ TEST_CASE_FIXTURE(
     const auto alt = run(bus, "render.mix", R"({"master":"tr_1","name":"alt","end_beat":1})");
     CHECK(peak(main.find("path")->asString()) == 0);
     CHECK(peak(alt.find("path")->asString()) > 0.01);
-    // Hardware outputs and several masters in one mix (ADR-0056).
+    // Hardware outputs and several masters in one mix.
     rejected("track.set", R"({"track":"tr_2","hw_output":[3,4]})", "track.strip_type");
     rejected("track.set", R"({"track":"tr_1","hw_output":[3,3]})", "track.hw_output");
     run(bus, "track.set", R"({"track":"tr_1","hw_output":[3,4]})");
@@ -2968,8 +2965,7 @@ TEST_CASE_FIXTURE(RackSends,
     CHECK(app->head().routes.find(*model::Id::parse(send)));
 }
 
-TEST_CASE_FIXTURE(RackSends,
-                  "rack sends: choosing another input on the home leaves its sends (ADR-0074)") {
+TEST_CASE_FIXTURE(RackSends, "rack sends: choosing another input on the home leaves its sends") {
     const model::Id pad = *model::Id::parse("tr_1"), outId = *model::Id::parse(out);
     // The Out is the home's one input and also a send source.
     const auto sendId = *model::Id::parse(

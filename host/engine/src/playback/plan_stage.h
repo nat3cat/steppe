@@ -30,7 +30,7 @@ struct Stage {
     std::vector<BusVoice> busHeld;
     // For each of its first 8 output ports, the channels (a bit each) its MIDI
     // output has moved a controller, pitch bend or pressure on since it last
-    // reset them: what a block whose output is lost resets (ADR-0088).
+    // reset them: what a block whose output is lost resets (ADR-0081).
     std::array<std::uint16_t, 8> busControllers{};
     host::Instance* instance = nullptr;  // null: placeholder (pass-through)
     Id fx;
@@ -69,22 +69,22 @@ struct Stage {
     std::int64_t latency = 0;
     Delay dry;  // bypassed or partly-dry signal, delayed to match the stage
     Stereo out;
-    // The key (ADR-0018): key edges sum here before the stage runs.
+    // The key (ADR-0020): key edges sum here before the stage runs.
     bool keyed = false;
     std::uint32_t keyChannels = 0;  // the plug-in's (1: the key is mixed to mono)
     Stereo key;
-    // Pins (ADR-0020): the track channels (0-based) the plug-in reads, writes
-    // (-1: none) and keys from. Pinned stages, and every stage of a strip with
-    // auxiliary channels, delay the channels they do not write by their
-    // latency (chanDelay, one per track channel).
+    // Pins: the track channels (0-based) the plug-in reads, writes (-1: none)
+    // and keys from. Pinned stages, and every stage of a strip with auxiliary
+    // channels, delay the channels they do not write by their latency
+    // (chanDelay, one per track channel).
     int inPin[2] = {0, 1}, outPin[2] = {0, 1};
     std::vector<int> keyPins;
     bool pinned = false;
     std::vector<MonoDelay> chanDelay;
     Stereo pinBuf;
-    // Auxiliary outputs (ADR-0021): the track channel (0-based; -1: none)
-    // each of the plug-in's auxiliary output channels writes, as far as it
-    // has them; their buffers for one block and the pointers process() gets.
+    // Auxiliary outputs: the track channel (0-based; -1: none) each of the
+    // plug-in's auxiliary output channels writes, as far as it has them; their
+    // buffers for one block and the pointers process() gets.
     std::vector<int> auxOutPin;
     std::vector<std::vector<float>> auxOut;
     std::vector<float*> auxOutPtr;
@@ -102,7 +102,7 @@ struct Stage {
     std::size_t releases = 0;  // leading addressed releases already use running ids
     std::uint64_t voiceDropped = 0;
     // Modulation events that waited past their grid point for room: a full
-    // block, or a bridged block's cut (ADR-0096); the engine reports them.
+    // block, or a bridged block's cut; the engine reports them.
     std::uint64_t modDeferred = 0;
     std::vector<host::OutputEvent> outStorage;
     host::OutputEvents outEvents;

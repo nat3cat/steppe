@@ -216,7 +216,7 @@ TEST_CASE("audition: the engine frees a voice once the callback no longer reads 
 }
 
 TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, then ends") {
-    // ADR-0094 through the commands. The file is read and resampled off the
+    // Through the commands. The file is read and resampled off the
     // model thread: audition.play answers at once (decoding), tick() hands
     // the voice to the engine when it is ready. The cap is in frames at the
     // higher of the file's and the device's rates: a 44.1 kHz file plays the

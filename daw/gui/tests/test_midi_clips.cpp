@@ -1400,8 +1400,8 @@ TEST_CASE("clip context edit: the printed lead sheet covers the clip's bars in t
 }
 
 TEST_CASE("MIDI editor: a clip laid in another key shows its notes outside the key") {
-    // ADR-0098: items keep no link to their clip, so the item's roll shows
-    // the mismatch by what it can see: notes outside the key at their beat.
+    // Items keep no link to their clip, so the item's roll shows the mismatch
+    // by what it can see: notes outside the key at their beat.
     Fixture f;
     if (!f.ok) return;
     f.exec("key.set", R"({"at":0,"tonic":"A","scale":"minor"})");
@@ -1451,8 +1451,7 @@ TEST_CASE("MIDI editor: a launcher clip opens at beat 0 in its own key and chord
     Fixture f;
     if (!f.ok) return;
     // The project is in Eb major, then A major, with chords. A clip has no
-    // place in time: it reads only its own context (ADR-0098), never the
-    // project's.
+    // place in time: it reads only its own context, never the project's.
     f.exec("key.set", R"({"at":0,"tonic":"Eb","scale":"major"})");
     f.exec("key.set", R"({"at":2,"tonic":"A","scale":"major"})");
     f.exec("chord.set", R"({"at":0,"symbol":"Ebmaj7"})");

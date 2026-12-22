@@ -23,12 +23,12 @@ Status checkStrips(const Plan& p);
 // runs at (0: the project's; the real-time engine runs at the device's —
 // positions are in seconds and media is resampled, so any rate works).
 // `keepLive`: tracks that stay in the live region even unmonitored (sorted).
-// `recording`: masters recording their output (ADR-0057): each gets a record
+// `recording`: masters recording their output (ADR-0056): each gets a record
 // tap (as every armed master does) and its items are silent where it records.
-// `sync`: compile the plan external sync runs (ADR-0071): with `allLive`,
+// `sync`: compile the plan external sync runs (ADR-0070): with `allLive`,
 // every node in the live region; with `rate` (a chase can change the rate),
-// the master rate path on with pitch preserved and stretch converters even
-// at 1.0, the rate times `rateScale`.
+// the master rate path on with pitch preserved and stretch converters even at
+// 1.0, the rate times `rateScale`.
 struct SyncOverrides {
     double rateScale = 1.0;
     bool allLive = true;
@@ -44,7 +44,7 @@ Status prepare(Plan& p, const Session& s);
 // Whether a plug-in's parameter rescan can change what a plan holds of it:
 // its parameter list (INFO or ALL, or a rescan without flags). A rescan of
 // values or their text, which a plug-in reports after a patch or a preset,
-// cannot: a plan holds no values (ADR-0092).
+// cannot: a plan holds no values (ADR-0060).
 inline bool rescansParamList(const host::Instance::Notifications& n) {
     constexpr std::uint32_t kValues = CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_TEXT;
     return n.paramsRescan && (n.paramsRescanFlags == 0 || (n.paramsRescanFlags & ~kValues) != 0);

@@ -384,7 +384,7 @@ class ClipAdder {
         clip_.activeTake = clip_.takes.front();
     }
 
-    // The context the clip was written against (ADR-0098), and its follow.
+    // The context the clip was written against, and its follow.
     Status applyContext() {
         auto stated = statedContext(ctx_, s_, clip_.kind, clip_.length, args_.context,
                                     args_.contextAt, under_);
@@ -526,7 +526,7 @@ Result<Empty> clipSet(const ClipSetArgs& a, Context& ctx) {
     if (a.fadeInShape) clip.fadeIn.shape = *a.fadeInShape;
     if (a.fadeOutShape) clip.fadeOut.shape = *a.fadeOutShape;
     if (a.mode) clip.mode = *a.mode;
-    // The clip's context and follow (ADR-0098): stated against the clip as it will be.
+    // The clip's context and follow: stated against the clip as it will be.
     auto stated =
         statedContext(ctx, s, clip.kind, clip.length, a.context, a.contextAt, std::nullopt);
     if (!stated) return std::move(stated).error();

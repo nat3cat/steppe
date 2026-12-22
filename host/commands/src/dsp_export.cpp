@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// dsp.export (ADR-0032 §5): a script as a plug-in for other hosts, or as a project that builds one.
+// dsp.export (ADR-0032): a script as a plug-in for other hosts, or as a project that builds one.
 #include <cstdint>
 #include <filesystem>
 #include <optional>

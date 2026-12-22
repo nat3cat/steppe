@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Mix-value edits on the running plan (ADR-0060), automation write holds
-// (ADR-0061) and patch-only FX edits (ADR-0092): the main-thread side. The
-// executors' side of mix values is syncMix (plan.cpp).
+// (ADR-0061) and patch-only FX edits: the main-thread side. The executors'
+// side of mix values is syncMix (plan.cpp).
 #include <algorithm>
 #include <tuple>
 
@@ -136,8 +136,8 @@ bool classify(const model::Session& a, const model::Session& b, const detail::Pl
                 accept(edit.mix, x, y, &model::Route::mute);
                 return x == y;
             }
-            // A rack send's level and mute (ADR-0075): it is never encoded,
-            // so any level is a mix value (publishMix, syncMix).
+            // A rack send's level and mute: it is never encoded, so any level is a mix
+            // value (publishMix, syncMix).
             if (!x.midi && x.from.module && model::rackSendHome(a, x) &&
                 model::rackSendHome(b, y)) {
                 accept(edit.mix, x, y, &model::Route::volumeDb, &model::Route::mute);
@@ -265,7 +265,7 @@ bool Engine::Impl::applyPatches(const model::Session& session,
 
 bool Engine::Impl::applyMixValues(detail::Plan& plan, const model::Session& session) {
     // Editing a route into an FX whose routes a latency change turned off
-    // turns them on again (ADR-0096, M-d): that takes a compile.
+    // turns them on again (M-d): that takes a compile.
     if (!control().latest_->modulations.sameStorage(session.modulations))
         for (const auto& e : session.modulations) {
             const model::Modulation* was = control().latest_->modulations.find(e.id);
@@ -273,12 +273,12 @@ bool Engine::Impl::applyMixValues(detail::Plan& plan, const model::Session& sess
                 plugins_.modulationDisabled(e.value->target.object))
                 return false;
         }
-    // ADR-0093: the callback takes values at its next block, the renderer
-    // where it is rendering, up to the render-ahead later in the stream. An
-    // edit both read compiles, and so does one the callback reads while an
-    // earlier one the renderer reads is still ahead of what the callback has
-    // played: until then the two would play neither session. Either way both
-    // then switch at the handover.
+    // The callback takes values at its next block, the renderer where it is
+    // rendering, up to the render-ahead later in the stream. An edit both read
+    // compiles, and so does one the callback reads while an earlier one the
+    // renderer reads is still ahead of what the callback has played: until
+    // then the two would play neither session. Either way both then switch at
+    // the handover.
     const auto changes = detail::changedExecutors(plan, session);
     const auto epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
     const bool renderedAhead = control().renderedAheadEpoch_ == epoch &&

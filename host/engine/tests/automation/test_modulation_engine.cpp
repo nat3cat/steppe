@@ -340,7 +340,7 @@ Render render(const model::Session& s, double seconds, std::uint32_t block = 512
     return {r.audio.channels[0], r.warnings};
 }
 
-// The fixture's gain: -60..12 dB, its CLAP value normalized (ADR-0010).
+// The fixture's gain: -60..12 dB, its CLAP value normalized.
 double gainAt(double clapOffset) {
     params::ParamSpec spec;
     spec.type = params::Type::Float;
@@ -481,9 +481,9 @@ TEST_CASE("modulation: an input-chain plug-in has room for its automation and mo
 }
 
 TEST_CASE("modulation: a target whose latency moves while modulated turns its routes off") {
-    // ADR-0096, amendment M-d: the plug-in reports latency only after it has
-    // changed, so the engine turns the routes into that FX off until one of
-    // them is edited. Here a patch edit moves the gain's latency.
+    // The plug-in reports latency only after it has changed, so the engine
+    // turns the routes into that FX off until one of them is edited. Here a
+    // patch edit moves the gain's latency.
     const Emit on("playing", 0.1);
     model::EditTxn t(on.s, 2);
     t.modify<model::FxInstance>(on.gain, [](model::FxInstance& fx) {
@@ -722,8 +722,8 @@ TEST_CASE("modulation: from a seek and over loop wraps, both executors play it a
 
 TEST_CASE("modulation: a target handed to the live executor mid-play keeps its offsets" *
           doctest::description("rt")) {
-    // Arming B makes it live (ADR-0096, M-f): its plug-ins and the rack that
-    // modulates them move to the callback, carrying the memo and held values.
+    // Arming B makes it live (M-f): its plug-ins and the rack that modulates
+    // them move to the callback, carrying the memo and held values.
     const model::Session s = latentPair(model::Isolation::InProcess);
     model::EditTxn t(s, 3);
     const Id b = s.tracks.find(kMaster)->children.at(1);
@@ -759,7 +759,7 @@ TEST_CASE("modulation: a target handed to the live executor mid-play keeps its o
 
 TEST_CASE("modulation: depth and enabled reach a running plan without a compile" *
           doctest::description("rt")) {
-    // ADR-0096, M-h: a depth drag is a mix value, as a fader is; lane compiles.
+    // A depth drag is a mix value, as a fader is; lane compiles.
     const Emit emit("playing", 0.1);
     const auto edited = [&](const model::Session& from, auto&& change) {
         model::EditTxn t(from, from.version + 1);
@@ -1426,9 +1426,9 @@ TEST_CASE("modulation: a handover that also changes the routes sends the new off
 }
 
 TEST_CASE("modulation: an event that finds no room waits for the next grid point, counted") {
-    // ADR-0096: events dropped for capacity are counted and reported. The
-    // emitter keeps a value that does not fit and sends the then-current one
-    // at a later grid point; each wait counts.
+    // Events dropped for capacity are counted and reported. The emitter keeps
+    // a value that does not fit and sends the then-current one at a later grid
+    // point; each wait counts.
     const Emit emit("playing", 0.1);
     Prepared p(emit.s);
     d::Stage* stage = nullptr;
@@ -1461,8 +1461,8 @@ TEST_CASE("modulation: an event that finds no room waits for the next grid point
 
 TEST_CASE("modulation: telemetry gives each bound route its target's live offset" *
           doctest::description("rt")) {
-    // ADR-0096: a plug-in's offset as a fraction of its range, a mixer
-    // target's in its unit; routes on one target read the same sum.
+    // A plug-in's offset as a fraction of its range, a mixer target's in its
+    // unit; routes on one target read the same sum.
     const Emit emit("playing", 0.1);
     const auto s = mixed(emit, [&](model::EditTxn& t) {
         modulate(t, emit.modOut, emit.b, "volume", -6.0);
@@ -1532,10 +1532,10 @@ TEST_CASE("modulation: a stem of a modulated track carries it, its source rack k
 
 namespace {
 
-// ADR-0096. B's gain becomes the fixed gain, whose gain is
-// automatable but not modulatable. With `envelope`, an envelope holds it at
-// -6 dB (its CLAP value, the fixture's normalized one), and a route of
-// `depth` reaches it through that envelope's lane.
+// B's gain becomes the fixed gain, whose gain is automatable but not
+// modulatable. With `envelope`, an envelope holds it at -6 dB (its CLAP
+// value, the fixture's normalized one), and a route of `depth` reaches it
+// through that envelope's lane.
 model::Session throughEnvelope(const char* source, std::optional<double> depth,
                                bool envelope = true,
                                model::Isolation isolation = model::Isolation::InProcess) {
@@ -1708,10 +1708,9 @@ TEST_CASE(
 
 namespace {
 
-// ADR-0061: B's gain is the fixed gain (automatable, not
-// modulatable), its envelope moving from -30 dB to 0 dB over a second, in
-// `mode`; `modulated`, a route of depth 0.2 from the beat phase reaches it
-// through that envelope (ADR-0096).
+// B's gain is the fixed gain (automatable, not modulatable), its envelope
+// moving from -30 dB to 0 dB over a second, in `mode`; `modulated`, a
+// route of depth 0.2 from the beat phase reaches it through that envelope.
 struct HeldLane {
     model::Session s;
     Id gain, b;
@@ -1755,13 +1754,12 @@ double dbGain(double db) { return std::pow(10.0, db / 20.0); }
 TEST_CASE(
     "write holds: a touch over a moving lane plays the hand, and the rest the offline render" *
     doctest::description("rt")) {
-    // ADR-0061: from the block after the plug-in's
-    // gesture begins to the one it ends in, the lane sends nothing, so the
-    // plug-in plays what the hand set, whatever the curve or the modulation
-    // does. Released, the lane sends at once and from its next grid point
-    // the output is the offline render's again. In the callback, and in an
-    // anticipative engine's live executor (B armed); the renderer's own
-    // run is the next case.
+    // From the block after the plug-in's gesture begins to the one it ends in,
+    // the lane sends nothing, so the plug-in plays what the hand set, whatever
+    // the curve or the modulation does. Released, the lane sends at once and
+    // from its next grid point the output is the offline render's again. In
+    // the callback, and in an anticipative engine's live executor (B armed);
+    // the renderer's own run is the next case.
     constexpr std::uint32_t kBlock = 128;
     constexpr std::int64_t kBefore = 100, kAfter = 100;
     for (const bool modulated : {false, true}) {
@@ -1834,10 +1832,10 @@ TEST_CASE(
     "write holds: the renderer holds a latch past its gesture, across a plan swap, until "
     "the transport stops") {
     // A latching mode holds the hand's last value after the gesture ends,
-    // to the pass's end (ADR-0061). B is the renderer's here. The hold comes
-    // with the plan swap the pass's commit makes; a stop ends it and the
-    // lane sends again. Each step runs well past the render-ahead, so the
-    // renderer has processed what the hand did (decided by its state).
+    // to the pass's end. B is the renderer's here. The hold comes with the
+    // plan swap the pass's commit makes; a stop ends it and the lane sends
+    // again. Each step runs well past the render-ahead, so the renderer has
+    // processed what the hand did (decided by its state).
     const HeldLane held = movingLane(false, model::EnvMode::Latch);
     params::ParamSpec spec;
     spec.type = params::Type::Float;
@@ -1922,7 +1920,7 @@ TEST_CASE("write holds: the main thread's hold keeps a latch and its release let
     engine.stop();
 }
 
-// --- Take FX targets (ADR-0096) ------------------------------------
+// --- Take FX targets -----------------------------------------------
 
 namespace {
 
@@ -2125,8 +2123,8 @@ TEST_CASE("modulation: a route into an inactive take is an edge that sends nothi
 TEST_CASE("modulation: telemetry reports a route into a take FX while its take plays" *
           doctest::description("rt")) {
     // A take chain's stage is bound like a chain stage, so its route has a
-    // telemetry slot (ADR-0096): Transport's `playing` x -0.25 once the
-    // item plays. A route into a take that does not play has none.
+    // telemetry slot: Transport's `playing` x -0.25 once the item plays. A
+    // route into a take that does not play has none.
     ConstantFile file;
     const TakeRoute route(file, "playing", -0.25);
     InstancePool pool = makePool();

@@ -51,7 +51,7 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakes(const std::vector<Recor
 Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<RecordedTake>& takes,
                                                             std::string_view label, bool mayStack) {
     // Decided once, here, and stored in record.commit's arguments, so that a replay (another
-    // branch, redo, a merge) builds the same project whatever the setting is then (ADR-0103).
+    // branch, redo, a merge) builds the same project whatever the setting is then (ADR-0014).
     const bool stack = mayStack && stackRecordedTakes_;
     std::vector<std::pair<Id, RecordedTake>> unhashed;
     const model::Session initial = view();  // commitTakes checked the passes' bounds
@@ -108,7 +108,7 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
     // A pass's own warnings went out as record.warning events as it was placed. The commit's
     // (where a take went: take stacking's, the take.comp's it made) follow now that the takes are
     // in the project, so a client sees every one whatever stopped the recording: a command from
-    // any client, or the engine halting (ADR-0103).
+    // any client, or the engine halting.
     {
         std::set<std::tuple<std::string, std::string, std::string>> sent;
         for (const RecordedTake& r : takes)
@@ -123,8 +123,8 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
         }
     }
     // The takes are in the project now; owned journals go once a saved
-    // file or autosave holds them (ADR-0080/0082). One that was not placed
-    // keeps its journal: that is what project.recover reads.
+    // file or autosave holds them. One that was not placed keeps its journal:
+    // that is what project.recover reads.
     std::set<std::string> unplaced;
     for (const RecordedInfo& info : out)
         if (info.item.empty()) unplaced.insert(info.file);
@@ -154,7 +154,7 @@ Placement EngineApp::placement(const TransportRange& punch, bool stack) {
     Placement how;
     how.punch = punch;
     how.stack = stack;
-    // The commit's own transaction is the one take.comp writes into (ADR-0103).
+    // The commit's own transaction is the one take.comp writes into.
     if (stack && commands_ && commands_->registry().find("take.comp"))
         how.comp = [this](json::Value args,
                           std::vector<RecordingWarning>& warnings) -> Result<json::Value> {

@@ -525,7 +525,7 @@ void PluginEdits::captureAll(std::vector<schema::Warning>* failures) {
 // step. An error is the plug-in's: it could not say what its state is.
 Status PluginEdits::capture(Id id) {
     const model::Session& s = history_.head();
-    // Frozen, its racks' plug-ins are locked too (ADR-0075): their state stays.
+    // Frozen, its racks' plug-ins are locked too (ADR-0062): their state stays.
     if (model::frozenOwner(s, id) || model::frozenRackHome(s, id)) return okStatus();
     const model::FxInstance* fx = s.fx.find(id);
     if (!fx) return okStatus();

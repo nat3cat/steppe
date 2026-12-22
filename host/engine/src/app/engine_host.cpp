@@ -26,7 +26,7 @@ Result<Device> openDevice(const AppOptions& app, std::string_view kind, std::uin
     config.blockSize = block;
     config.inputs = 2;          // at least the device's first stereo pair, for recording
     config.midiOutputs = true;  // device output API (ADR-0068); routing is separate
-    config.midiInputs = true;   // its MIDI inputs, for MIDI tracks (ADR-0068)
+    config.midiInputs = true;   // its MIDI inputs, for MIDI tracks
     if (kind == "jack") {
 #if defined(__linux__)
         JackOptions o;
@@ -237,7 +237,7 @@ void EngineHost::service() {
     polled_ = backend_->status();
     engine_->service(&*polled_);
     faults_->note(*engine_);  // a callback thread may appear long after the start
-    // The idle-latency request is held while a bridged plug-in plays live (ADR-0086).
+    // The idle-latency request is held while a bridged plug-in plays live.
     (void)protections_->setBridgedLive(engine_->bridgedLive(), true);
 }
 
@@ -359,7 +359,7 @@ void EngineHost::report(EngineStatus& st) {
     };
     if (st.thpOptOut.error) warn(*st.thpOptOut.error);
     // An automatic hold that failed is no warning: audio plays without it, and on many systems
-    // only root may make the request (ADR-0086).
+    // only root may make the request.
     if (st.cpuIdleLatency.error && st.cpuIdleLatency.requested) warn(*st.cpuIdleLatency.error);
     if (st.memoryLock.error) warn(*st.memoryLock.error);
     if (!engine_) return;

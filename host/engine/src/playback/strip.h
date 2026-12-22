@@ -33,7 +33,7 @@ struct ControlRamp {
         return value;
     }
 };
-// The fader, the pan matrix's four coefficients (ADR-0066) and the mute gate.
+// The fader, the pan matrix's four coefficients (ADR-0019) and the mute gate.
 struct FaderControl {
     ControlRamp gain, gate;
     ControlRamp pan[4];  // ll, rl, lr, rr
@@ -84,8 +84,9 @@ inline void applyPan(const PanMatrix& m, float l, float r, double& ol, double& o
     ol = m.ll * a + m.rl * b;
     or_ = m.lr * a + m.rr * b;
 }
-// The strip's polarity and mono switches (ADR-0022). A switch ramps over the
-// smoothing time like mute (polarity through silence), so it never clicks.
+// The strip's polarity and mono switches (docs/specs/session-model.md). A
+// switch ramps over the smoothing time like mute (polarity through silence),
+// so it never clicks.
 struct UtilityControl {
     ControlRamp polarity, mono;
     bool valid = false;
@@ -113,11 +114,10 @@ struct UtilityControl {
     void reset() SUPPLE_RT { *this = {}; }
 };
 
-// A console stage (ADR-0019, ADR-0106): the encode at the end of a strip or
-// send, or the decode at a buss's or master's input, running one of the eight
-// project algorithms at Unity staging. None and Console9 are console9.h's stages
-// (None is the linear one); the rest are everyconsole.h's. Every choice is a
-// plain value: no allocation.
+// A console stage: the encode at the end of a strip or send, or the decode at a
+// buss's or master's input, running one of the eight project algorithms at Unity
+// staging. None and Console9 are console9.h's stages (None is the linear one);
+// the rest are everyconsole.h's. Every choice is a plain value: no allocation.
 template <bool Encode>
 struct ConsoleStage {
     using Algorithm = model::ConsoleAlgorithm;
@@ -187,7 +187,7 @@ struct ConsoleStage {
     Algorithm algorithm = Algorithm::Console9;
     std::uint32_t left = 0, span = 1;
     double lastGain = 1, fadeFrom = 0;
-    // Unity staging (ADR-0066): the strip pans before the encode.
+    // Unity staging: the strip pans before the encode.
     void init(console::Seeds s, Algorithm a) {
         seeds = s;
         algorithm = a;

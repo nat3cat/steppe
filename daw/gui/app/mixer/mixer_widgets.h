@@ -100,8 +100,8 @@ class FxSlot : public DragButton {
     // left edge, amber for disabled and red for failed.
     enum class State { On, Bypassed, Offline, Disabled, Failed };
     State state = State::On;
-    // A parameter of it is modulated (ADR-0096): views::kModMark at its right
-    // in `signal-cv`, the name centred in the room left of it.
+    // A parameter of it is modulated: views::kModMark at its right in
+    // `signal-cv`, the name centred in the room left of it.
     bool modulated = false;
     bool modulationOn = true;  // false: every route is off, the mark dimmed
     std::string valueText() const override;
@@ -135,9 +135,9 @@ class NameEdit : public ui::Node {
 
 // A rack that feeds a channel, above its plug-ins (signal order): its name on
 // a rack module's face, and a faint "rack". A modulator rack (one homed on the
-// strip's track that holds a Mod Out, ADR-0096) is a mod slot: the same face
-// with "mod" in signal-cv, the colour modulation has everywhere. A click opens
-// the rack window on it (a double-click's second press does nothing more); a
+// strip's track that holds a Mod Out) is a mod slot: the same face with "mod"
+// in signal-cv, the colour modulation has everywhere. A click opens the rack
+// window on it (a double-click's second press does nothing more); a
 // right-click is the strip's.
 class RackSlot : public ui::Button {
   public:

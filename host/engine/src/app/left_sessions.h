@@ -28,11 +28,11 @@ void pruneEmptySessions(const std::filesystem::path& own);
 // Whether `folder` holds anything but its lock file and what jobs had not
 // finished (empty folders do not count), and the size of its files.
 bool sessionContent(const std::filesystem::path& folder, std::int64_t* bytes = nullptr);
-// A recovered session's media live in its folder (ADR-0078): on each branch
-// whose media_dir does not resolve inside it (resolvedInside, as it is on
-// disk now: "a/../media" that does is kept), one more version puts it back
-// to the default. Only a file not written by this program names such a
-// folder. If the default does not resolve inside either (a link out), the
+// A recovered session's media live in its folder: on each branch whose
+// media_dir does not resolve inside it (resolvedInside, as it is on disk
+// now: "a/../media" that does is kept), one more version puts it back to
+// the default. Only a file not written by this program names such a folder.
+// If the default does not resolve inside either (a link out), the
 // recordings there are not recovered: recover() asks the same test.
 Status confineMedia(model::VersionStore& store, const std::filesystem::path& folder,
                     std::vector<RecordingWarning>& warnings);

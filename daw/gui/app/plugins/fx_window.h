@@ -117,8 +117,8 @@ class FxWindow {
     void refresh();
     void setStatus(std::string message);
 
-    // MIDI learn's "enable only when" (ADR-0027): the window shows `fx` (its
-    // track's or take's chain), and has the keyboard focus.
+    // MIDI learn's "enable only when": the window shows `fx` (its track's or
+    // take's chain), and has the keyboard focus.
     bool shows(model::Id fx) const;
     bool hasFocus() const;
 
@@ -131,11 +131,11 @@ class FxWindow {
     // is testable without an engine that can crash a bridge.
     static std::string badgeText(const model::FxInstance& fx, model::Isolation effective,
                                  bool failed);
-    // The pins button's text (ADR-0020): "pins 1/2", "3/4 → 1/2", "key 3/4".
+    // The pins button's text: "pins 1/2", "3/4 → 1/2", "key 3/4".
     static std::string pinsText(const model::PinMap& pins);
     // The pins menu of a track-chain effect: input pair, output pair, key.
     void openPinsMenu(model::Id fx, const ui::Rect& anchor);
-    // A note-output plug-in's place on the track's MIDI bus (ADR-0068).
+    // A note-output plug-in's place on the track's MIDI bus.
     void openMidiOutputMenu(model::Id fx, const ui::Rect& anchor);
     void openChainMidiMenu(const ui::Rect& anchor);  // the track's chain_midi
     FxAttention& attention() { return attention_; }

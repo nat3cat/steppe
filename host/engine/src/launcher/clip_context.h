@@ -98,12 +98,12 @@ std::vector<model::ContextPoint> composeContext(
     std::vector<ClipNote>& notes);
 
 // The `context.mismatch` warning for a MIDI clip laid as an item over [start, start +
-// length) beats with its notes copied (ADR-0098, follow none): when at some beat of the span
-// the clip's key (at its clip beat: the beat from the item's start through the clip's
-// period, `phase` beats into it at the start) and the project's key both hold and differ in
-// tonic pitch class or scale. It names the clip, both keys and the first project bar where
-// they differ. In the same key (or with none to compare) it is also given for the first beat
-// at which the clip's chord and the project's both hold and differ (root, quality or bass),
+// length) beats with its notes copied (follow none): when at some beat of the span the
+// clip's key (at its clip beat: the beat from the item's start through the clip's period,
+// `phase` beats into it at the start) and the project's key both hold and differ in tonic
+// pitch class or scale. It names the clip, both keys and the first project bar where they
+// differ. In the same key (or with none to compare) it is also given for the first beat at
+// which the clip's chord and the project's both hold and differ (root, quality or bass),
 // naming both chords. A clip with no note off channel 10 (drums, or empty) gives none, and
 // neither does an enharmonic spelling. For a key mismatch, `what` (when given) gets the keys
 // and the bar; a chord mismatch leaves it as it is.

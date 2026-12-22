@@ -124,7 +124,7 @@ LiveWorkers::Hooks countParks(std::atomic<int>& parks) {
     return hooks;
 }
 // A task that holds a blocking bridged wait, as a late-answering bridged call
-// counts one (ADR-0085), until `until` holds or a bound of iterations passes.
+// counts one, until `until` holds or a bound of iterations passes.
 template <typename Until>
 void blockLikeABridgedCall(Until until) SUPPLE_RT {
     const supple::host::LiveBridgeBlocked blocked;
@@ -133,9 +133,9 @@ void blockLikeABridgedCall(Until until) SUPPLE_RT {
 }  // namespace
 
 TEST_CASE("live pool: idle helpers park while a bridged call blocks, and run its successors") {
-    // ADR-0085. Task 0 blocks as a bridged call does; tasks 1 to 3 wait on
-    // it, so the job's idle helpers find nothing ready and park. Task 0's
-    // wait ends only once one has parked, and its end must wake them.
+    // Task 0 blocks as a bridged call does; tasks 1 to 3 wait on it, so the
+    // job's idle helpers find nothing ready and park. Task 0's wait ends only
+    // once one has parked, and its end must wake them.
     std::atomic<int> parks{0};
     LiveWorkers workers(3, countParks(parks));
     struct Ctx {
@@ -165,8 +165,7 @@ TEST_CASE("live pool: idle helpers park while a bridged call blocks, and run its
 }
 
 TEST_CASE("live pool: helpers never park in a job without blocked bridged calls") {
-    // In-process work is unchanged by ADR-0085: helpers idle behind a long
-    // task spin, as ADR-0024 has them.
+    // Helpers that are idle behind a long task in this process spin.
     std::atomic<int> parks{0};
     LiveWorkers workers(3, countParks(parks));
     Run r;

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // The audio device's settings: what the engine starts with, saved as "audio"
 // in preferences.json, and the arguments engine.start takes for them
-// (ADR-0050).
+// (ADR-0004).
 #pragma once
 
 #include <span>

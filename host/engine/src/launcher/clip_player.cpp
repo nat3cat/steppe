@@ -134,9 +134,9 @@ void makeReader(PlayerReader& r, const Plan& p) {
 
 namespace {
 
-// A following clip's tables (ADR-0098): what placement would follow, by
-// tables within the budget, else by its key, else as written. Its player and
-// a Notes feed's player of it share them.
+// A following clip's tables: what placement would follow, by tables within
+// the budget, else by its key, else as written. Its player and a Notes
+// feed's player of it share them.
 ClipFollowBuild followPlayer(Plan& p, const ClipPlayer& pl, const model::Clip& clip,
                              const Session& s) {
     const bool pitched = std::any_of(pl.events.begin(), pl.events.end(), [](const ClipEvent& e) {
@@ -200,8 +200,8 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                     ? s.midi.find(*take->source)
                     : nullptr;
             if (src) midiEvents(pl, clip, id, *take, *src, nextId);
-            // Following live (ADR-0098): what placement would follow, by
-            // tables within the budget, else by its key, else as written.
+            // Following live: what placement would follow, by tables within the
+            // budget, else by its key, else as written.
             if (clip.follow != model::ClipFollow::None) {
                 ClipFollowBuild built = followPlayer(p, pl, clip, s);
                 if (built.overBudget)
@@ -260,8 +260,8 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
         n.players.push_back(std::move(pl));
     }
     // Their take chains (compiled with the timeline's): the clip's and the
-    // take's gain and pan apply after the chain, as an item's do (ADR-0097).
-    // A chain without a player never plays.
+    // take's gain and pan apply after the chain, as an item's do. A chain
+    // without a player never plays.
     for (std::size_t k = 0; k < n.takeChains.size(); ++k) {
         TakeChain& tc = n.takeChains[k];
         if (!tc.clipChain) continue;
@@ -296,7 +296,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
     // A clip with take FX or envelopes reads through its chain's input, from
     // the source through the stretch converter into the take FX, and with the
     // pitch kept warms its launch up on a second reader, its input the
-    // chain's lead ahead (ADR-0097).
+    // chain's lead ahead.
     for (TakeChain& tc : n.takeChains)
         if (tc.clipChain && tc.player >= 0 &&
             !n.players[static_cast<std::size_t>(tc.player)].midi) {

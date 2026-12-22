@@ -175,9 +175,9 @@ bool Engine::Impl::servicePlugins() {
             dirty.push_back(fx.id);
         // A restart waiting on processing takes the plug-in off the
         // executors; once restarted, its (new) latency is compensated.
-        // A values rescan matters only to automation (ADR-0092): one the
-        // plug-in had cleared plays again, and an envelope's values are
-        // sent again over what the plug-in changed.
+        // A values rescan matters only to automation (ADR-0060): one the plug-in
+        // had cleared plays again, and an envelope's values are sent again over
+        // what the plug-in changed.
         const bool rescan =
             detail::rescansParamList(notes) ||
             (notes.paramsRescan && (cleared || detail::automated(*control().latest_, fx.id)));

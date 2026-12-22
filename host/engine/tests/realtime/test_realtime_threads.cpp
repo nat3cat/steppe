@@ -372,7 +372,7 @@ TEST_CASE("CPU placement runs once before publication, respects opt-out and fail
     }
 }
 
-TEST_CASE("background threads run real-time below a real-time callback (ADR-0026)") {
+TEST_CASE("background threads run real-time below a real-time callback") {
     auto pool = makePool();
     MediaCache media;
     struct Case {
@@ -546,7 +546,7 @@ TEST_CASE("background elevation refusals keep every background thread normal and
         REQUIRE(engine.start(backend, {.blockSize = 128}));
         CHECK(engine.scheduling().renderer == kNormal);
         CHECK(engine.scheduling().background == kNormal);
-        // A zero RT priority limit is refused before the CPU cap (ADR-0026).
+        // A zero RT priority limit is refused before the CPU cap.
         CHECK(warnsNormal(engine, softLimit(RLIMIT_RTPRIO) < 1 ? "RLIMIT_RTPRIO" : "allowed CPUs"));
         engine.stop();
     }

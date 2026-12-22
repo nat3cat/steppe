@@ -100,7 +100,7 @@ inline constexpr std::uint64_t kBusNoteOrigin = UINT64_MAX - 1;
 inline constexpr std::int32_t kBusNoteBase = kRoutedNoteBase + (1 << 29);
 inline constexpr std::size_t kBusVoices = 256;  // held notes per note-output plug-in
 // A note-output plug-in's output sink: the bridge arena's room, so every
-// isolation accepts and refuses the same pushes (ADR-0068 §5).
+// isolation accepts and refuses the same pushes.
 inline constexpr std::size_t kBusOutputEvents = 1024;
 // The most bus events a note-output stage adds in one block: each output
 // event (a note on ending a held note first), and releases of every voice.
@@ -128,8 +128,8 @@ struct PostVoice {
     std::uint8_t velocity = 96;
 };
 
-// One held note of a track's MIDI stream (ADR-0067). The input is what it
-// came in as: an item note's compiled id, a live key or a routed voice
+// One held note of a track's MIDI stream. The input is what it came in as:
+// an item note's compiled id, a live key or a routed voice
 // (Node::midiInput). An orphan lost its input at adoption (an edited note, a
 // changed or removed send): it ends at the next block's start.
 struct MidiSlot {

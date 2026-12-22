@@ -68,7 +68,7 @@ TEST_CASE_FIXTURE(AppRig, "an LLM records a take over the bus, hears it back and
     CHECK(app->head().items.size() == 0);
 }
 
-TEST_CASE_FIXTURE(AppRig, "an LLM prints the mix onto the master over the bus (ADR-0057)") {
+TEST_CASE_FIXTURE(AppRig, "an LLM prints the mix onto the master over the bus") {
     run("batch", R"({"steps": [
         {"command": "track.add", "args": {"name": "Pad"}, "as": "t"},
         {"command": "fx.add", "args": {"track": "${t.track}", "plugin": "Test Sine"}},

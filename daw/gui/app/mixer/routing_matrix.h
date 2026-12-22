@@ -2,13 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 // The routing matrix (docs/specs/gui-arrange.md#routing-matrix): strips (in hierarchy) ×
 // strips, plug-in keys and racks' In modules, from route.matrix. A strip with auxiliary channels
-// (a multi-out instrument's outputs, ADR-0021) has a row per channel pair
-// under its own, named by the outputs. A click selects a cell (Ctrl toggles,
-// Shift extends; a row's or column's name takes all of it, the corner every
-// cell); a double click sends from that pair. Every control below acts on the
-// selection: Add and Remove, the tap, level and pan (a drag moves each send by
-// the same amount), channels, polarity and mute. Cells the routing rules
-// reject are drawn disabled and say why on hover.
+// (a multi-out instrument's outputs, ADR-0020) has a row per channel pair under its own, named
+// by the outputs. A click selects a cell (Ctrl toggles, Shift extends; a row's or column's name
+// takes all of it, the corner every cell); a double click sends from that pair. Every control
+// below acts on the selection: Add and Remove, the tap, level and pan (a drag moves each send by
+// the same amount), channels, polarity and mute. Cells the routing rules reject are drawn
+// disabled and say why on hover.
 #pragma once
 
 #include <functional>
@@ -51,7 +50,7 @@ class RoutingMatrix {
     std::vector<ui::MenuItem> audioSignalMenu(bool row, std::size_t index);
     void splitAllAudio(bool split);
     // A hardware port header's right-click menu: Enabled; for outputs the
-    // clock members (ADR-0073) and Reset notes on stop; Timing offset….
+    // clock members and Reset notes on stop; Timing offset….
     std::vector<ui::MenuItem> midiPortMenu(bool output, const std::string& port);
     void sync();  // reload when the session changed while open
 

@@ -508,7 +508,7 @@ void Chrome::fill() {
         bar.emplace<MenuTitle>(menu.title,
                                [this, menu](const ui::Rect& anchor) { openMenu(menu, anchor); });
     // A rule sets the toolbar off from the menus; its buttons are quiet at
-    // rest (§7), so the row reads as menus first, shortcuts second.
+    // rest, so the row reads as menus first, shortcuts second.
     auto& gap = bar.emplace<ToolbarRule>("chrome.gap");
     gap.layout.width = ui::SizeRule::fixed(17);
     gap.layout.height = ui::SizeRule::fixed(16);

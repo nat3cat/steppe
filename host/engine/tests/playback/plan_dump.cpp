@@ -206,7 +206,7 @@ void dumpOrigin(Dump& d, std::string_view a, const NoteOrigin& o) {
           std::array<std::int64_t, 5>{static_cast<std::int64_t>(o.item),
                                       static_cast<std::int64_t>(o.take),
                                       static_cast<std::int64_t>(o.source), o.tick, o.pass});
-    if (o.followed) d.put(a, "followed", true);  // a following take's (ADR-0098)
+    if (o.followed) d.put(a, "followed", true);  // a following take's
     if (o.keyless()) d.put(a, "written", static_cast<std::int64_t>(o.written));  // its address
 }
 
@@ -258,7 +258,7 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
             d.put(la, "range", std::array{lane.lo, lane.hi});
             d.put(la, "telemetry", lane.telemetry);
         }
-        // Its write hold's inputs (ADR-0061); the hold is runtime state.
+        // Its write hold's inputs; the hold is runtime state.
         d.put(la, "envelope", lane.envelope);
         d.put(la, "writes", std::array{lane.writes, lane.latches});
     }
@@ -414,7 +414,7 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     d.put(a, "outs", r.outIds);
     d.put(a, "outLatencies", r.outLatencies);
     d.put(a, "ins", r.inIds);
-    // Mod Outs (ADR-0096); their values and held values are runtime state.
+    // Mod Outs; their values and held values are runtime state.
     d.put(a, "modOuts", r.modOutIds);
     d.put(a, "modOutLatencies", r.modOutLatencies);
     for (std::size_t i = 0; i < r.modValues.size(); ++i)
@@ -440,8 +440,8 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
         d.put(fa, "channels", std::array{f.fromChannel, f.toChannel});
         d.put(fa, "sourceAuto", f.sourceAuto);
         d.put(fa, "liveGeneration", f.liveGeneration);
-        // Its source track's launches (ADR-0097): the compiled MIDI clips;
-        // what plays is state.
+        // Its source track's launches: the compiled MIDI clips; what plays is
+        // state.
         d.put(fa, "follows", f.follows);
         for (std::size_t k = 0; k < f.players.size(); ++k) {
             const ClipPlayer& pl = f.players[k];
@@ -512,7 +512,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
     d.put(a, "master", n.master);
-    // Track MIDI (ADR-0067, ADR-0068): the compiled sizes and bounds.
+    // Track MIDI: the compiled sizes and bounds.
     d.size(a, "routedMidi", n.routedMidi);
     dumpStage(d, at(a, "midiStage"), n.midiStage);
     d.put(a, "midiBusStages", n.midiBusStages);
@@ -524,7 +524,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.size(a, "midiInput", n.midiInput);
     d.size(a, "midiRouted", n.midiRouted);
     d.put(a, "midiBases", std::array{n.midiLiveBase, n.midiRoutedBase});
-    // The clip launcher (ADR-0097): the compiled players; what plays is state.
+    // The clip launcher: the compiled players; what plays is state.
     d.put(a, "players", static_cast<std::uint64_t>(n.players.size()));
     d.put(a, "retiring", static_cast<std::uint64_t>(n.retiring.size()));
     for (std::size_t k = 0; k < n.players.size(); ++k) {
@@ -538,15 +538,15 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
         d.put(pa, "events", static_cast<std::uint64_t>(pl.events.size()));
         d.put(pa, "audio", pl.audio.data != nullptr);
         d.put(pa, "chain", pl.chain);
-        // A following clip's tables (ADR-0098): key only, regions, pairs.
+        // A following clip's tables: key only, regions, pairs.
         if (pl.follow)
             d.put(pa, "follow",
                   std::array<std::uint64_t, 3>{pl.follow->keyOnly, pl.follow->clip.place.size(),
                                                pl.follow->rows.size()});
     }
-    // Its clip chains' lead (ADR-0097); what is on its way is state.
+    // Its clip chains' lead; what is on its way is state.
     d.put(a, "launchLead", n.launchLead);
-    // Whether its launches enter a modulated clip chain early (ADR-0096).
+    // Whether its launches enter a modulated clip chain early.
     d.put(a, "modClipChain", n.modClipChain);
     // Its readers on the playrate path: whether the plan made them.
     d.put(a, "launchReaders", n.launchReaders[0].state != nullptr);
@@ -576,7 +576,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "in", n.in);
     d.put(a, "out", n.out);
     d.put(a, "modIn", n.modIn);
-    // Mixer targets (ADR-0096): what each sums; its state is the block's.
+    // Mixer targets: what each sums; its state is the block's.
     d.put(a, "modTargets", std::array{n.modVolume, n.modPan, n.modWidth});
     for (std::size_t i = 0; i < n.mixMods.size(); ++i) {
         const auto& mm = n.mixMods[i];
@@ -645,7 +645,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "meterSlot", n.meterSlot);
 }
 
-// A modulation edge (ADR-0096); its delay's contents are runtime state.
+// A modulation edge; its delay's contents are runtime state.
 void dumpModEdge(Dump& d, std::string_view a, const ModEdge& e) {
     [[maybe_unused]] const auto& [route, from, to, fromId, toId, modOut, input, target, stage,
                                   inputStage, takeChain, takeStage, unplayed, clapId, viaLane,
@@ -829,7 +829,7 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "timeMap", p.timeMap != nullptr);
     d.put(a, "warnings", p.warnings);
     d.put(a, "clipPlayers", p.clipPlayers);
-    // The project's side of following (ADR-0098): its regions' sizes.
+    // The project's side of following: its regions' sizes.
     d.put(a, "follow",
           p.follow ? std::array<std::uint64_t, 2>{p.follow->full.place.size(),
                                                   p.follow->keys.place.size()}
@@ -857,7 +857,7 @@ std::string dumpPlan(const Plan& p) {
     for (const Plan::NodeKey& k : p.nodeIndex)
         index.push_back(k.id.str() + "=" + std::to_string(k.node));
     d.put(a, "nodeIndex", index);
-    // The executors' shares (ADR-0014) and their task graphs.
+    // The executors' shares and their task graphs.
     d.put(a, "live", std::array{p.anyLive, p.heldLive, p.split});
     d.put(a, "rendererNodes", p.rendererNodes);
     d.put(a, "liveNodes", p.liveNodes);
@@ -881,7 +881,7 @@ std::string dumpPlan(const Plan& p) {
               std::array<std::int64_t, 2>{static_cast<std::int64_t>(p.recordTaps[i].node),
                                           p.recordTaps[i].ring});
     d.put(a, "recordRings", static_cast<std::uint64_t>(p.recordRings.size()));
-    // Device MIDI (ADR-0016, ADR-0067).
+    // Device MIDI.
     for (std::size_t i = 0; i < p.hardwareMidi.size(); ++i) {
         const HardwareRoute& h = *p.hardwareMidi[i];
         const auto ha = at(a, "hardwareMidi", i);
@@ -910,7 +910,7 @@ std::string dumpPlan(const Plan& p) {
     for (const ProcessedInput& in : p.processedInputs)
         processed.push_back(in.track.str() + "+" + std::to_string(in.latency));
     d.put(a, "processedInputs", processed);
-    // Mix values (ADR-0060, ADR-0093): the published bank as published so far.
+    // Mix values: the published bank as published so far.
     if (p.mix) {
         const MixSlots& m = *p.mix;
         const MixSlots::Bank& bank = m.current();

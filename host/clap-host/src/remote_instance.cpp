@@ -65,7 +65,7 @@ RemoteInstance::~RemoteInstance() {
         std::erase(process_->members_, this);
         std::erase(process_->refreshOnly_, this);
         // With the time every request has: a shorter one would kill the bridge, and every
-        // plug-in that shares it, when a stalled machine is slow to answer (ADR-0090).
+        // plug-in that shares it, when a stalled machine is slow to answer (ADR-0081).
         if (instanceId_ && !failed()) (void)ask(msg::Destroy{});
     }
     unmap();

@@ -13,7 +13,7 @@ if(WIN32)
 endif()
 
 # Every executable target under `dir`, recursively, gets the UTF-8 code-page
-# manifest (ADR-0044). Called once at the end of the root CMakeLists.
+# manifest (ADR-0035). Called once at the end of the root CMakeLists.
 function(supple_windows_utf8_manifests dir)
   get_property(targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
   foreach(target IN LISTS targets)

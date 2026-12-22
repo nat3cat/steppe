@@ -337,7 +337,7 @@ TEST_CASE("region.add and region.set take section, and region.list shows it") {
 }
 
 // ---------------------------------------------------------------------------------------
-// The lead sheet (ADR-0095): context.get's text and context.write.
+// The lead sheet: context.get's text and context.write.
 
 namespace {
 const char* const kSong =
@@ -586,7 +586,7 @@ TEST_CASE("context.write refuses what is wrong, naming the bar, and changes noth
 }
 
 // ---------------------------------------------------------------------------------------
-// midi.edit: transpose_degrees, snap_to_scale, fit_to_chord (ADR-0095).
+// midi.edit: transpose_degrees, snap_to_scale, fit_to_chord.
 
 namespace {
 

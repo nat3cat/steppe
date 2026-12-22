@@ -53,7 +53,7 @@ void removeRoute(Project& p, const std::string& id) {
     p.runArgs("modulation.remove", args);
 }
 
-// The gain fixture's level at -6 dB moved by `clapOffset` (ADR-0010), as
+// The gain fixture's level at -6 dB moved by `clapOffset`, as
 // test_modulation_engine.cpp computes it.
 double gainAt(double clapOffset) {
     params::ParamSpec spec;
@@ -321,8 +321,8 @@ namespace {
 // A live run at block 32 that launches cl_1 on the next bar and pauses in the
 // block after its clip chain's entry (one grid interval before the switch),
 // before the switch's block; it plays again 300 cycles later and the launch,
-// not heard, is placed again (ADR-0097). With `seekTo` (song samples) it
-// seeks there instead, playing on.
+// not heard, is placed again. With `seekTo` (song samples) it seeks there
+// instead, playing on.
 struct StoppedEntry {
     std::vector<float> out;
     std::uint32_t latency = 0;
@@ -641,14 +641,14 @@ TEST_CASE(
     "its onset and plays as offline; a take chain that does not run consumes a run's start" *
     doctest::description("rt")) {
     // At 113 BPM the item on bar 3 starts off the grid (song sample 203894).
-    // Its chain is entered one grid interval before its onset (ADR-0096), so
-    // the grid point before the onset is in a block it runs and the onset is
-    // routed, live and offline alike, in both executors. Before the onset,
-    // the item's chain and the idle clip cl_1's chain do not run: each
-    // consumes the run's start a play start or a seek gives it
-    // (skipModulation), so a chain that first runs in a plan an adoption
-    // brings keeps to the grid (no test reached the take chains' skips). The
-    // flags are read in-callback, on this thread.
+    // Its chain is entered one grid interval before its onset, so the grid
+    // point before the onset is in a block it runs and the onset is routed,
+    // live and offline alike, in both executors. Before the onset, the item's
+    // chain and the idle clip cl_1's chain do not run: each consumes the run's
+    // start a play start or a seek gives it (skipModulation), so a chain that
+    // first runs in a plan an adoption brings keeps to the grid (no test
+    // reached the take chains' skips). The flags are read in-callback, on this
+    // thread.
     Project p;
     offGrid(p);
     (void)itemChain(p, 3);

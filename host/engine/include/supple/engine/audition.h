@@ -9,10 +9,10 @@
 
 namespace supple::engine {
 
-// A file audition (ADR-0094): decoded audio at the device's rate, played on
-// outputs 1/2 after the project's output and outside it. Immutable once
-// published. `right` empty: mono, played on both. `loop`: its first frame
-// follows its last until a stop or a replacement; otherwise it plays once.
+// A file audition: decoded audio at the device's rate, played on outputs
+// 1/2 after the project's output and outside it. Immutable once published.
+// `right` empty: mono, played on both. `loop`: its first frame follows its
+// last until a stop or a replacement; otherwise it plays once.
 struct AuditionVoice {
     std::vector<float> left, right;
     bool loop = false;

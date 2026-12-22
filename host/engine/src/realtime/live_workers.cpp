@@ -118,7 +118,7 @@ LiveWorkers::LiveWorkers(unsigned helpers, Hooks hooks, Backend* backend)
                 nameThread("audio-live-" + std::to_string(i + 1));
                 (void)diagctx::registerThread(diagctx::ThreadRole::AudioLive,
                                               static_cast<std::uint16_t>(i + 1));
-                rt::prefaultStack();  // ADR-0025
+                rt::prefaultStack();
                 const bool elevated = startup_.enter(i);
                 ThreadStartup::Cleanup cleanup{elevated ? nativeBackend_ : nullptr};
                 loop(i);
@@ -167,8 +167,8 @@ void LiveWorkers::enableAuto(CpuPlacement placement) {
 }
 
 void LiveWorkers::help(TaskGraph& g, Fn fn, void* context, int self) SUPPLE_RT {
-    // ADR-0085: an idle helper parks only while one of the job's bridged
-    // calls blocks; otherwise (and always in-process) it spins, as before.
+    // ADR-0024: an idle helper parks only while one of the job's bridged calls
+    // blocks; otherwise (and always in-process) it spins, as before.
     const bool mayPark = self >= 0 && self < 64;
     while (g.remaining.load(std::memory_order_acquire) != 0) {
         std::uint32_t task = 0;
@@ -218,8 +218,8 @@ void LiveWorkers::park(TaskGraph& g, int self) SUPPLE_RT {
     if (waiters_.blocked.load(std::memory_order_seq_cst) != 0 && g.ready.empty() &&
         g.remaining.load(std::memory_order_acquire) != 0) {
         event(Event::Park);
-        // ADR-0085: a helper's wait within a job, only while a bridged call
-        // in the job blocks; woken by a push or by that call's end.
+        // A helper's wait within a job, only while a bridged call in the job
+        // blocks; woken by a push or by that call's end.
         rt::ScopedSanctionedSyscall wait;
         rt::wait(word, seen);
     }

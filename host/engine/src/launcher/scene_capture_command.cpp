@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// scene.capture: a section's items as the clips of a new scene (ADR-0097
-// "Scene <-> section").
+// scene.capture: a section's items as the clips of a new scene (ADR-0097).
 #include <optional>
 #include <string>
 #include <vector>
@@ -118,7 +117,7 @@ class SectionItems {
 };
 
 // The clip an item of the section makes, with the key and chords it sat under
-// (ADR-0098) unless its take follows and so brings its own.
+// unless its take follows and so brings its own.
 Result<model::Clip> captureItem(Context& ctx, const model::Session& s, Id item, double section,
                                 bool pooled) {
     bool cut = false;

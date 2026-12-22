@@ -284,9 +284,9 @@ void runSchedule(Node& n, std::int64_t pos, std::uint32_t frames, bool playing) 
             if (!r.modValues[i].empty()) r.modHeld[i] = r.modValues[i][frames - 1];
 }
 
-// A rack send (ADR-0062): an Out's signal at its route's level and mute,
-// following its home channel's mute and solo, linear (never console encoded).
-// The destination adds it after its decode.
+// A rack send: an Out's signal at its route's level and mute, following its
+// home channel's mute and solo, linear (never console encoded). The
+// destination adds it after its decode.
 void sendOut(const Plan& p, const Node& n, Edge& e, std::int64_t pos,
              std::uint32_t frames) SUPPLE_RT {
     const Stereo& out = n.rackOuts[static_cast<std::size_t>(e.rackOut)];
@@ -301,7 +301,7 @@ void sendOut(const Plan& p, const Node& n, Edge& e, std::int64_t pos,
         double g = e.staticGain;
         if (volumeCurve || modulated) {
             double db = volumeCurve ? e.autoVolume.at(at) : e.volumeDb;
-            // Modulation after automation, kept in range (ADR-0096, M-i).
+            // Modulation after automation, kept in range (M-i).
             if (modulated && db > model::kSilenceDb)
                 db = std::clamp(db + n.modOffset(e.modVolume, i), model::kSilenceDb, kMixMaxDb);
             g = db <= model::kSilenceDb ? 0.0 : console9::faderGain(db);

@@ -225,7 +225,7 @@ Status Vst3Backend::activate(const Activation& how) {
     if (ports_.in) s.component->activateBus(vst::kAudio, vst::kInput, 0, true);
     if (ports_.out) s.component->activateBus(vst::kAudio, vst::kOutput, 0, true);
     // Every auxiliary output bus: a multi-out instrument's outputs reach the
-    // track (ADR-0021).
+    // track (ADR-0020).
     for (std::size_t b = 1; b < s.outBusChannels.size(); ++b)
         if (s.outBusChannels[b])
             s.component->activateBus(vst::kAudio, vst::kOutput, static_cast<Steinberg::int32>(b),

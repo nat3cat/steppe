@@ -232,7 +232,7 @@ std::vector<TrackRow> TrackLayout::planRows() const {
         const model::Track* t = session_.tracks.find(id);
         if (!t) return;
         const bool master = t->type == model::StripType::Master;
-        // A master has a row only as its lane: armed or holding items (ADR-0057).
+        // A master has a row only as its lane: armed or holding items (ADR-0056).
         const bool row = (!master || shownMasters.contains(id)) && !t->hiddenTcp;
         if (row)
             rows.push_back({id, t->type, depth, std::nullopt, std::nullopt, master ? 0 : ++number});

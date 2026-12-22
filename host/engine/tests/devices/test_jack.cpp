@@ -119,7 +119,7 @@ TEST_CASE("capture names retain channel indices when a connection fails") {
     fake.reset();
 }
 
-TEST_CASE("playback ports: one engine output each; extra outputs stay unconnected (ADR-0056)") {
+TEST_CASE("playback ports: one engine output each; extra outputs stay unconnected") {
     FakeJack& fake = fakeJack();
     fake.reset();
     auto names = JackBackend::playbackNames(fakeOptions());
@@ -488,7 +488,7 @@ TEST_CASE("real JACK: silence at 64 frames" *
     CHECK(rec.finalOnAudioThread.load());
 }
 
-TEST_CASE("MIDI from each device reaches the callback in its block (ADR-0016)") {
+TEST_CASE("MIDI from each device reaches the callback in its block") {
     FakeJack& fake = fakeJack();
     fake.reset(1024);  // four engine blocks of 256 per period
     JackBackend backend(fakeOptions());
@@ -533,7 +533,7 @@ TEST_CASE("MIDI from each device reaches the callback in its block (ADR-0016)") 
     fake.reset();
 }
 
-TEST_CASE("sync messages reach the callback beside the channel messages (ADR-0071)") {
+TEST_CASE("sync messages reach the callback beside the channel messages") {
     FakeJack& fake = fakeJack();
     fake.reset(1024);
     JackBackend backend(fakeOptions());

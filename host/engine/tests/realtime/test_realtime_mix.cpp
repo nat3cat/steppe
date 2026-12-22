@@ -227,7 +227,7 @@ TEST_CASE("real-time output equals the offline render (any block size)" *
         }
 }
 
-TEST_CASE("pan modes and laws: real-time output equals the offline render (ADR-0066)" *
+TEST_CASE("pan modes and laws: real-time output equals the offline render" *
           doctest::description("rt")) {
     // Four strips: dual, width under an automated pan, a boosted -4.5 dB
     // project law, and a strip of its own -6 dB law with a following send into
@@ -293,7 +293,7 @@ TEST_CASE("pan modes and laws: real-time output equals the offline render (ADR-0
         auto offline =
             renderOffline(isolated, pool, {.startSeconds = 0, .endSeconds = 2.0}).value();
         CHECK(pool.failedErrors().empty());  // a killed bridge fails as killed, not as audio
-        // Bridged plug-ins run in the callback too (ADR-0081).
+        // Bridged plug-ins run in the callback too.
         for (const EngineOptions& options : {patient(kInCallback), patient({.workers = 2})}) {
             INFO("anticipative " << options.anticipative);
             auto [rtPool, media, backend, engine] =
@@ -314,7 +314,7 @@ TEST_CASE("pan modes and laws: real-time output equals the offline render (ADR-0
     }
 }
 
-TEST_CASE("several masters play to their own device outputs, in step (ADR-0056)" *
+TEST_CASE("several masters play to their own device outputs, in step" *
           doctest::description("rt")) {
     // Two synths: one under the main master (outputs 1/2), one under a cue
     // master on 3/4 whose latent gain makes it the later of the two.
@@ -446,7 +446,7 @@ TEST_CASE("take FX: real-time output equals the offline render" * doctest::descr
     }
 }
 
-TEST_CASE("a master's own items: real-time output equals the offline render (ADR-0057)" *
+TEST_CASE("a master's own items: real-time output equals the offline render" *
           doctest::description("rt")) {
     // A print on the master, after its latent insert and its fader, beside the live synth.
     const auto dir = std::filesystem::temp_directory_path() /
@@ -683,7 +683,7 @@ TEST_CASE("plugin automation: real-time output equals the offline render" *
     }
 }
 
-// --- the transport loop (ADR-0015) --------------------------------------------------------------
+// --- the transport loop -------------------------------------------------------------------------
 
 TEST_CASE("loop playback wraps without a gap: the output is the offline render, unrolled" *
           doctest::description("rt")) {
@@ -846,7 +846,7 @@ TEST_CASE("master playrate: a note at tick 0 sounds, offline and in real time" *
         }
 }
 
-TEST_CASE("selectable console summing: real-time output equals the offline render (ADR-0106)" *
+TEST_CASE("selectable console summing: real-time output equals the offline render" *
           doctest::description("rt")) {
     // Three synths, one through a buss by a -3 dB send: every encode and
     // decode stage, under matched and mismatched everyconsole pairs.
@@ -921,7 +921,7 @@ TEST_CASE("seeking restarts the console seeds in both executors" * doctest::desc
     }
 }
 
-TEST_CASE("a keyed plug-in plays in real time as offline, rendered ahead or live (ADR-0018)" *
+TEST_CASE("a keyed plug-in plays in real time as offline, rendered ahead or live" *
           doctest::description("rt")) {
     // synthSession's track (a sine and a 64-sample latent gain) keys a key mix
     // on a second track. Monitoring that track makes it live: the key then
@@ -1015,7 +1015,7 @@ TEST_CASE("a keyed plug-in plays in real time as offline, rendered ahead or live
             }
 }
 
-TEST_CASE("a key routed while playing reaches a plug-in that follows port activation (ADR-0018)" *
+TEST_CASE("a key routed while playing reaches a plug-in that follows port activation" *
           doctest::description("rt")) {
     // The key mix offers CLAP port activation: a processing instance cannot
     // be told its key is routed now, so it gets a fresh one that is.
@@ -1060,7 +1060,7 @@ TEST_CASE("a key routed while playing reaches a plug-in that follows port activa
     CHECK(engine.processErrors() == 0);
 }
 
-TEST_CASE("auxiliary channels play in real time as offline, rendered ahead or live (ADR-0020)" *
+TEST_CASE("auxiliary channels play in real time as offline, rendered ahead or live" *
           doctest::description("rt")) {
     // synthSession's track feeds channels 3/4 of a 4-channel buss whose key
     // mix keys from them. Monitoring a channel under the buss makes the buss
@@ -1141,7 +1141,7 @@ TEST_CASE("auxiliary channels play in real time as offline, rendered ahead or li
         }
 }
 
-TEST_CASE("a multi-out instrument's outputs play in real time as offline (ADR-0021)" *
+TEST_CASE("a multi-out instrument's outputs play in real time as offline" *
           doctest::description("rt")) {
     // Drums (6 channels, not to its parent) plays the multi-out fixture with
     // its Kick and Snare on 3/4 and 5/6; the Snare's pair feeds buss K. With

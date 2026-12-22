@@ -433,7 +433,7 @@ TEST_CASE("scan finds the fixtures with their capabilities") {
     CHECK_FALSE(sine.semantic);
     // music-racks.md#play-a-voice-note-by-note: note expressions and a per-note parameter.
     CHECK(find("com.suppleaudio.test.voice-sine").instrument);
-    // ADR-0096: automatable gain, not modulatable, no semantic keys.
+    // Automatable gain, not modulatable, no semantic keys.
     const auto fixed = find("com.suppleaudio.test.fixed-gain");
     CHECK_FALSE(fixed.semantic);
     auto bad = requireError(Instance::create(PluginInfo{.id = "nope", .path = kFixture}, {}));
@@ -486,9 +486,9 @@ TEST_CASE("gain: state round trip across instances") {
 }
 
 TEST_CASE("gain: activation, reset, patches and states move the modulation epoch") {
-    // ADR-0096: a host sending only changed param_mod amounts resends them all
-    // once the epoch moves; resets() itself counts only reset() (a rack's
-    // plugin module replays its held notes on it).
+    // A host sending only changed param_mod amounts resends them all once the
+    // epoch moves; resets() itself counts only reset() (a rack's plugin module
+    // replays its held notes on it).
     auto made = create(find("com.suppleaudio.test.gain"));
     auto& g = *made;
     auto epoch = g.modulationEpoch();
@@ -727,7 +727,7 @@ TEST_CASE("events: queued params wait when the arena is full; overflow is counte
     g.stopProcessing();
 }
 
-// --- isolation (ADR-0013) ----------------------------------------------------------------
+// --- isolation ---------------------------------------------------------------------------
 
 TEST_CASE("CLAP without port activation follows key buffers while processing") {
     auto made = create(find("com.suppleaudio.test.legacy-keymix"));

@@ -226,7 +226,7 @@ void RoutingMatrix::addDetails(ui::Node& panel) {
     add_->icon = ui::Icon::Plus;
     remove_->icon = ui::Icon::Trash;
     // Second row: the selected sends' controls. A right-click on one learns a
-    // MIDI control for it on every selected send (ADR-0058).
+    // MIDI control for it on every selected send (ADR-0027).
     auto& row = details_->emplace<ControlRow>("routing.details.controls");
     row.onContext = [this](ui::Point p) { return learnAt(p); };
     controls_ = &row;
@@ -379,7 +379,7 @@ std::string RoutingMatrix::hoverText(std::size_t row, std::size_t col) const {
             append(text, "mono input feeds both L and R");
         return pair + ": " + text;
     }
-    // A rack send follows its home channel's mute and solo (ADR-0075).
+    // A rack send follows its home channel's mute and solo (ADR-0062).
     std::string home;
     if (s.type == "rack_out" && !s.track.empty()) {
         home = s.track;
@@ -467,7 +467,7 @@ void RoutingMatrix::showSend() {
     const auto* x = shown();
     auto all = [&](auto is) { return x && std::ranges::all_of(sends, is); };
     for (const auto& n : controls_->children()) n->enabled = x != nullptr;
-    // A rack send has level and mute only (ADR-0075).
+    // A rack send has level and mute only.
     if (!model_.midi() && std::ranges::any_of(sends, &MatrixModel::Send::ofRack)) {
         for (ui::Node* widget : std::initializer_list<ui::Node*>{pan_, channels_, phase_})
             widget->enabled = false;
@@ -674,7 +674,7 @@ RoutingMatrix::Edit RoutingMatrix::connection(const MatrixModel::Source& s,
         args["to_midi"] = d.name;
     else
         args[d.kind == "key" ? "fx" : "to"] = d.id;
-    if (s.pair != 1)  // an auxiliary pair to the destination's main pair (ADR-0021)
+    if (s.pair != 1)  // an auxiliary pair to the destination's main pair
         args["channels"] = channelMap({s.pair, s.width == 2 ? s.pair + 1 : s.pair}, {1, 2});
     return {"route.add", std::move(args)};
 }
@@ -854,11 +854,10 @@ void RoutingMatrix::channelsMenu() {
         const model::Track* t = tid ? app_.head().tracks.find(*tid) : nullptr;
         return t ? std::max(2, t->channels) : 2;
     };
-    // The pair a send leaves from stays (its row, ADR-0021): the stereo
-    // choices for the main pair, then the destination's pairs as far as the
-    // shown send's has them (its auxiliary channels, ADR-0020). A choice goes
-    // to the selected sends from the same pair whose destinations have those
-    // channels.
+    // The pair a send leaves from stays (its row): the stereo choices for the
+    // main pair, then the destination's pairs as far as the shown send's has
+    // them (its auxiliary channels). A choice goes to the selected sends from
+    // the same pair whose destinations have those channels.
     const int pair = send->sourcePair();
     std::vector<ui::MenuItem> items;
     auto add = [&](const std::string& label, SendEdit edit) {

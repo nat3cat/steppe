@@ -219,8 +219,8 @@ TEST_CASE("launcher: a 2.17 file loads unchanged and saves as the current schema
 }
 
 TEST_CASE("launcher: a 2.18 file's envelopes on a clip take's FX load in clip time") {
-    // ADR-0097, amended 2026-11-20 (C2): they were timeline positions; they
-    // convert with the clip's anchor at 0. An item take's FX keeps its own.
+    // They were timeline positions; they convert with the clip's anchor at 0.
+    // An item take's FX keeps its own.
     Fixture f = fixture();
     EditTxn t(f.s, f.s.version + 1);
     FxInstance fx;
@@ -647,7 +647,7 @@ TEST_CASE("launcher: lost sc and cl counters never reuse an id another branch ho
     CHECK(freshScene != bridge);
 }
 
-// --- clip context (schema 2.20, ADR-0098) ---------------------------------------------
+// --- clip context (schema 2.20) -------------------------------------------------------
 
 namespace {
 

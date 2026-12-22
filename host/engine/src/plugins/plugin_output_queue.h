@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What the plug-ins report from the audio path (parameter changes; ADR-0092),
+// What the plug-ins report from the audio path (parameter changes; ADR-0060),
 // on its way to the main thread, with counts of what was dropped.
 #pragma once
 
@@ -47,8 +47,8 @@ class PluginOutputQueue {
     void addIdle(const PluginOutput& output);
     void dropIdle(model::Id fx, std::uint64_t count);
     std::uint64_t dropped() const { return dropped_.load() + idleDropped_; }
-    // Modulation events that waited past their grid point for room in a block
-    // (ADR-0096): all of them, and since the last asked.
+    // Modulation events that waited past their grid point for room in a block:
+    // all of them, and since the last asked.
     std::uint64_t modulationDeferred() const { return modDeferred_.load(); }
     std::uint64_t takeModulationDeferred();
 

@@ -14,9 +14,9 @@
 
 namespace supple::engine::rack_capture {
 
-// The link's fingerprints of `s` now (ADR-0156): the rack and its plug-ins and cables, their
-// automation, the timing map and master playrate, and the MIDI and routes the rack hears in the
-// window. `except` as for link().
+// The link's fingerprints of `s` now: the rack and its plug-ins and cables, their automation,
+// the timing map and master playrate, and the MIDI and routes the rack hears in the window.
+// `except` as for link().
 model::RackCaptureFingerprint fingerprint(const rack::Catalog& catalog, const model::Session& s,
                                           const model::RackCapture& link,
                                           std::optional<model::Id> except, bool* sibling = nullptr);

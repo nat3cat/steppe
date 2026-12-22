@@ -258,7 +258,7 @@ std::optional<ui::Rect> Shell::fileTargetAt(ui::Point p) const {
         const ui::Rect row = arrange_->rowRect(i);
         below = std::max(below, row.bottom());
         if (p.y < row.y || p.y >= row.bottom()) continue;
-        // A buss or an automation lane holds no items (ADR-0057).
+        // A buss or an automation lane holds no items (ADR-0056).
         if (!views::holdsItem(app_.head(), rows[i], nullptr)) return std::nullopt;
         return row.intersect(lanes);
     }
@@ -316,8 +316,8 @@ void Shell::sync(bool event) {
     const bool moved = showProject();
     arrange_->showSelection();  // the mixer selects too
     line_->show(countsText(app_.head()), note.current(root_->hint(), *actions_));
-    // Live values on the modulated controls and lanes (ADR-0096); nothing is
-    // redrawn while they hold still.
+    // Live values on the modulated controls and lanes; nothing is redrawn
+    // while they hold still.
     arrange_->setModulationOffsets(liveModulation_.read(commands_));
     // What each track with clips plays (ADR-0097): the launcher's playing,
     // queued and held cells, its Arr dots and the held tracks' lanes; and what

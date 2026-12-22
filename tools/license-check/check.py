@@ -31,7 +31,7 @@ SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh", ".m", ".mm"
 # Keep GPL approvals separate from the permissive dependency allow-list.
 GPL_LICENSES = {"GPL-3.0-only", "GPL-3.0-or-later"}
 # LGPL approved by name, DAW-only, statically linked into the GPL DAW: LAME
-# (ADR-0055 §8) and libltc (ADR-0070). Any other LGPL dependency still needs
+# (ADR-0055) and libltc (ADR-0070). Any other LGPL dependency still needs
 # the maintainer's approval.
 APPROVED_LGPL = {"lame": "LGPL-2.0-or-later", "libltc": "LGPL-3.0-or-later"}
 ISOLATION = pathlib.Path(__file__).resolve().parents[2] / "cmake" / "LicenseIsolation.cmake"
@@ -49,7 +49,7 @@ SPDX_RE = re.compile("SPDX-License-" + r"Identifier:[ \t]*([^\n]+)")
 def mit_component(rel):
     rel = pathlib.PurePosixPath(rel)
     parts = rel.parts
-    return (parts[0] in ("plugins", "modules") or  # modules/: ADR-0062 §9
+    return (parts[0] in ("plugins", "modules") or  # modules/: ADR-0062
             (len(parts) > 1 and parts[0] == "libs" and parts[1] in MIT_LIBRARIES) or
             str(rel) == "cmake/product.h.in")
 

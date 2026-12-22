@@ -22,17 +22,17 @@ namespace supple::ui {
 
 enum class Gesture { Begin, Move, End, Set };  // Set: one-shot (double-click reset, wheel, keys)
 
-// A modulated control (ADR-0096): what its modulation routes
-// can add to it and add now, in the control's own unit (dB on a fader, the
-// normalized 0..1 travel on a slider or knob, percent on a pan bar). Drawn
-// in signal-cv as the rack knob's ring is: the span faint, the live value
-// bright with a dot; a fader, slider or pan bar shows it as a bar beside its
-// track (over the cap, so the live value shows under the hand), a knob as an
-// arc on its travel. A drag that starts on the bar, within 8 units across it
-// (a knob's ring, face edge + 1 to + 7), changes `depth` and reports it
-// through the control's onDepth, as a rack knob's ring sets its cable's
-// amount; the value is left alone. No modifier is involved: Alt keeps its
-// meaning (a fader's or pan's "this member alone").
+// A modulated control: what its modulation routes can add to it and add now,
+// in the control's own unit (dB on a fader, the normalized 0..1 travel on a
+// slider or knob, percent on a pan bar). Drawn in signal-cv as the rack
+// knob's ring is: the span faint, the live value bright with a dot; a fader,
+// slider or pan bar shows it as a bar beside its track (over the cap, so the
+// live value shows under the hand), a knob as an arc on its travel. A drag
+// that starts on the bar, within 8 units across it (a knob's ring, face edge
+// + 1 to + 7), changes `depth` and reports it through the control's onDepth,
+// as a rack knob's ring sets its cable's amount; the value is left alone. No
+// modifier is involved: Alt keeps its meaning (a fader's or pan's "this
+// member alone").
 struct ModulationView {
     double low = 0, high = 0;    // the smallest and largest offset the routes can add
     std::optional<double> live;  // the offset now (telemetry); unset: not playing
@@ -41,9 +41,9 @@ struct ModulationView {
 };
 
 // One route as the span needs it: its depth in the control's unit, and
-// whether its signal is 0..1 (unipolar, gate, phase) or -1..1 (ADR-0096,
-// "Range"). The span is the sum over routes: depth × [-1, 1], or depth ×
-// [0, 1] for a unipolar route (a negative depth spans downwards).
+// whether its signal is 0..1 (unipolar, gate, phase) or -1..1. The span is
+// the sum over routes: depth × [-1, 1], or depth × [0, 1] for a unipolar
+// route (a negative depth spans downwards).
 struct ModulationRoute {
     double depth = 0;
     bool unipolar = false;
@@ -160,9 +160,9 @@ class Knob : public Slider {
     bool onModulation(Point p) const override;
 };
 
-// Pan -100 (left) .. +100 (right) as a horizontal bar from the centre. Split
-// (ADR-0066), it is two half-width bars side by side: dual pan's left and
-// right inputs, or a position and a width (-100 swapped .. 0 mono .. 100).
+// Pan -100 (left).. +100 (right) as a horizontal bar from the centre. Split,
+// it is two half-width bars side by side: dual pan's left and right inputs,
+// or a position and a width (-100 swapped.. 0 mono.. 100).
 class PanControl : public Node {
   public:
     // In a console strip the pan is a dial. Dual pan and stereo width

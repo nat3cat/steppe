@@ -101,7 +101,7 @@ Result<json::Value> SelectionEdit::set(json::Value args, const std::string& gest
             if (t->type != model::StripType::Channel && id != track) {
                 for (const char* field : {"monitor", "record_input", "record_midi", "record_rack"})
                     each.asObject().erase(field);
-                // Masters are armed to record their output (ADR-0057); busses never.
+                // Masters are armed to record their output (ADR-0056); busses never.
                 if (t->type == model::StripType::Buss) each.asObject().erase("armed");
             }
             const auto start = drag && start_.contains(id) ? start_.at(id) : *t;

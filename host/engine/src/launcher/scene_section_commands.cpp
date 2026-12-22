@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// scene.insert and arrangement.build: the launcher's scenes on the timeline (ADR-0097
-// "Scene <-> section"). scene_capture_command.cpp goes the other way.
+// scene.insert and arrangement.build: the launcher's scenes on the timeline
+// (ADR-0097). scene_capture_command.cpp goes the other way.
 #include <algorithm>
 #include <cmath>
 

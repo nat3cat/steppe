@@ -13,7 +13,7 @@ namespace {
 
 namespace model = supple::model;
 
-// The rule project.open applies to every saved step (ADR-0076).
+// The rule project.open applies to every saved step.
 supple::Status replayable(const model::Invocation& step) {
     return supple::engine::EditHistory::replayable(supple::engine::engineCommands(), step);
 }
@@ -24,8 +24,8 @@ void checkHead(const model::VersionStore& store) {
 
 }  // namespace
 
-// The path project.open takes: the document, then its branches (ADR-0076);
-// then what undo, redo and merges walk in what it restored.
+// The path project.open takes: the document, then its branches; then what
+// undo, redo and merges walk in what it restored.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     if (size > (1U << 20)) return 0;
     auto opened = model::parseProjectFile(

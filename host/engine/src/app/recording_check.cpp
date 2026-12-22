@@ -141,7 +141,7 @@ std::int64_t leftoverRecordings(const fs::path& folder, const fs::path& rec,
     if (!detail::resolvedInside(folder, rec)) return 0;  // not the session's: never looked at
     for (fs::directory_iterator it(rec, ec), end; !ec && it != end; it.increment(ec)) {
         const fs::path& f = it->path();
-        if (detail::isMidiJournal(f)) {  // ADR-0080: no sidecar; the journal says it all
+        if (detail::isMidiJournal(f)) {  // ADR-0014: no sidecar; the journal says it all
             if (!fs::is_regular_file(fs::symlink_status(f, ec))) continue;
             // Counted as recovery would place it: only with something played.
             if (auto c = detail::readMidiJournal(f, rec); c && !c->events.empty()) ++n;

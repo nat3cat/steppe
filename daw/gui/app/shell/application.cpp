@@ -560,7 +560,7 @@ void Application::joinSettings() {
         return preferences.change([&](Preferences& p) { p.rememberedLoads = std::move(loads); });
     };
     safeLoad.onStatus = [this](const std::string& message) { notices.say(message); };
-    // External sync (ADR-0071): the saved wiring reaches the engine; the
+    // External sync (ADR-0070): the saved wiring reaches the engine; the
     // dialog saves every change, an agent's sync.set included.
     if (auto applied = app->sync().set(preferences.values().sync); !applied)
         notices.error(applied.error(), "Sync");

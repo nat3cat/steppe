@@ -1120,7 +1120,7 @@ TEST_CASE("rack presets: a patch brings its own modules to another library") {
     CHECK(differs["warnings"].at(0).find("code")->asString() == "rack.preset_module");
 }
 
-TEST_CASE("rack presets: a replayed step does not install modules (ADR-0076)") {
+TEST_CASE("rack presets: a replayed step does not install modules") {
     Fixture here;
     here.write("level", kLevel);
     here.run("track.add", R"({"name": "Synth"})");
@@ -2294,8 +2294,8 @@ TEST_CASE("rack.get: a deferred structural edit cannot use the older prepared pl
 namespace {
 // A track playing at a master playrate of 0.8 in a manual 8 kHz engine, 32
 // cycles in, optionally with the gain fixture on it: the start of the
-// deferred-edit cases (ADR-0095). prepareRateSpan() then prepares a future
-// non-unity plan, inside whose span structural edits are deferred.
+// deferred-edit cases. prepareRateSpan() then prepares a future non-unity
+// plan, inside whose span structural edits are deferred.
 struct Deferral {
     // Before the app, so that it outlives the engine whatever stops it.
     DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};

@@ -145,7 +145,7 @@ enum class SnapMode { Nearest, Down, Up };
 std::optional<int> snapToPitchClasses(int pitch, std::span<const int> classes,
                                       SnapMode mode = SnapMode::Nearest);
 
-// --- following (ADR-0098, specs/harmony.md#following) -------------------------------------------
+// --- following (specs/harmony.md#following) -----------------------------------------------------
 
 enum class FollowMode { Key, Chords };
 enum class FollowedBy { Transpose, Degree, Chords, Copy };

@@ -32,7 +32,7 @@ schema::Schema<RuntimeProtectionStatus> runtimeProtectionSchema() {
         .build();
 }
 
-// memory_lock's fields, and whether a live bridged plug-in holds it (ADR-0086).
+// memory_lock's fields, and whether a live bridged plug-in holds it (ADR-0081).
 schema::Schema<RuntimeProtectionStatus> cpuIdleLatencySchema() {
     return schema::object<RuntimeProtectionStatus>("cpu_idle_latency_status")
         .field("requested", &RuntimeProtectionStatus::requested)
@@ -219,7 +219,7 @@ schema::Schema<EngineStatus> engineStatusSchema() {
         .field("voice_dropped", &EngineStatus::voiceDropped)
         .field("modulation_deferred", &EngineStatus::modulationDeferred,
                schema::integer().doc("Modulation events that waited past their grid point for "
-                                     "room in a block (ADR-0096)"))
+                                     "room in a block"))
         .field("failed_errors", &EngineStatus::failedErrors)
         .field("sync", &EngineStatus::sync, syncStatusSchema())
         .build();

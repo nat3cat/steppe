@@ -44,7 +44,7 @@ struct BenchProbe;
 
 struct EngineOptions {
     // Render ahead of the playhead on the anticipation thread and the worker
-    // pool (ADR-0012). Off: every node runs in the audio callback.
+    // pool. Off: every node runs in the audio callback.
     bool anticipative = true;
     std::uint32_t renderBlock = 1024;  // frames per anticipative block (64 .. 8192)
     // How far ahead of the playhead; the engine renders at least two render
@@ -52,15 +52,15 @@ struct EngineOptions {
     double renderAheadMs = 200.0;
     int workers = -1;                  // helpers per pool; -1: every allowed CPU but three
     BenchProbe* benchProbe = nullptr;  // benchmark only; preallocated, outlives stop()
-    // The floor of each callback cycle's bridge deadline (ADR-0081): bridged
-    // calls on live nodes wait until the cycle's start plus its period or
-    // this, whichever is larger. Tests raise it so that a loaded machine
-    // never makes a healthy bridged plug-in late.
+    // The floor of each callback cycle's bridge deadline: bridged calls on
+    // live nodes wait until the cycle's start plus its period or this,
+    // whichever is larger. Tests raise it so that a loaded machine never makes
+    // a healthy bridged plug-in late.
     double liveBridgeDeadlineMs = 2.0;
-    // The renderer's and background pool's scheduling (realtime.md,
-    // ADR-0026). Auto: real-time below a real-time callback, else normal. The
-    // others force it for benchmarks and tests (still below a real-time
-    // callback, within the same checks).
+    // The renderer's and background pool's scheduling (realtime.md). Auto:
+    // real-time below a real-time callback, else normal. The others force it
+    // for benchmarks and tests (still below a real-time callback, within the
+    // same checks).
     enum class Background { Auto, Normal, Fifo };
     Background background = Background::Auto;
     int backgroundPriority = 0;  // Fifo; 0: Engine::kBackgroundPriority
@@ -86,8 +86,8 @@ struct EngineOptions {
 // consumers convert them, honor DontRecord and never echo them back to DSP.
 struct PluginOutput {
     model::Id fx;
-    // The plan that produced it, and the patch sequence when its block began
-    // (ADR-0092): odd while patches are being applied.
+    // The plan that produced it, and the patch sequence when its block began:
+    // odd while patches are being applied.
     std::uint64_t planGeneration = 0, epoch = 0, patchSequence = 0;
     std::int64_t timelineSample = 0, streamSample = 0;
     host::OutputEvent event;
@@ -154,7 +154,7 @@ class Engine {
     // Compiles `session` and hands the plan to the audio thread. A session
     // that differs from the last one only in strip, send and VCA levels and
     // pans (and in the points of envelopes a write pass holds) updates the
-    // running plan instead, without compiling (ADR-0060).
+    // running plan instead, without compiling.
     Status load(const model::Session& session, const std::filesystem::path& projectDir = {});
     // A load() that playrate scheduling deferred returned success before
     // compiling. If the edit then fails to compile (in whichever load() takes
@@ -163,21 +163,20 @@ class Engine {
     std::optional<Error> takeUnplayedEdit();
     // The session the engine plays or, while an edit is deferred, will play.
     const std::shared_ptr<const model::Session>& latestSession() const;
-    // Automation writing (ADR-0061): the volume/pan targets a write pass
-    // holds at their static value instead of their envelope. Returns true
-    // when releasing a hold needs a load() of the current session to restore
-    // the envelope's curve; otherwise `apply` publishes the holds to the
-    // running plan (false: a load() follows, and takes them).
+    // Automation writing: the volume/pan targets a write pass holds at their
+    // static value instead of their envelope. Returns true when releasing a
+    // hold needs a load() of the current session to restore the envelope's
+    // curve; otherwise `apply` publishes the holds to the running plan (false:
+    // a load() follows, and takes them).
     bool setWriteHolds(std::vector<model::EnvTarget> holds, bool apply = true);
     const std::vector<model::EnvTarget>& writeHolds() const;
-    // Edits load() applied to the running plan without compiling (ADR-0060).
+    // Edits load() applied to the running plan without compiling.
     std::uint64_t mixEdits() const;  // main thread
     // Buffers compiles took from retired plans, and allocated anew (with
     // recycleBuffers; main thread).
     std::uint64_t buffersReused() const;
     std::uint64_t buffersMade() const;
-    // Patch-only FX edits load() applied to the instances without compiling
-    // (ADR-0092).
+    // Patch-only FX edits load() applied to the instances without compiling.
     std::uint64_t patchEdits() const;  // main thread
     // Main thread: makes ready what play() needs. Under a playrate that is a
     // plan prepared at the play position, which can fail; otherwise nothing.
@@ -189,9 +188,9 @@ class Engine {
     // Control thread: source preparation completes off-thread before publishing
     // the audible seek epoch. Structured failures leave the old epoch intact.
     Status prepareSeek(double seconds);
-    // The transport loop (ADR-0015): playback reaching `end` continues at
-    // `start` (a play position at or past the end plays on). Changing it
-    // re-renders what was rendered ahead, like a seek to where the listener is.
+    // The transport loop: playback reaching `end` continues at `start` (a play
+    // position at or past the end plays on). Changing it re-renders what was
+    // rendered ahead, like a seek to where the listener is.
     void setLoop(double startSeconds, double endSeconds, bool on);
     LoopRange loop() const;
     // The metronome: a click on every beat of the meter while the transport
@@ -205,23 +204,22 @@ class Engine {
     // count ends. The clicks sound with the metronome off too (at its level).
     // pause() cancels it. Live output only.
     void playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar);
-    // File audition (ADR-0094). Main thread: `voice` plays from its first
-    // sample at the next cycle, on outputs 1/2 after the project's output,
-    // in either executor, stopped or playing; what played fades out over
-    // 5 ms (a looping voice keeps wrapping under the fade). Null or empty
-    // stops. Returns the voice's serial (0 for a stop).
-    // A stop of the engine drops it; renders, recordings and meters never
-    // contain it.
+    // File audition. Main thread: `voice` plays from its first sample at the
+    // next cycle, on outputs 1/2 after the project's output, in either
+    // executor, stopped or playing; what played fades out over 5 ms (a looping
+    // voice keeps wrapping under the fade). Null or empty stops. Returns the
+    // voice's serial (0 for a stop). A stop of the engine drops it; renders,
+    // recordings and meters never contain it.
     std::uint64_t audition(std::shared_ptr<const AuditionVoice> voice);
     // Any thread: the voice playing and its frame.
     AuditionState auditionState() const;
     // Main thread (one consumer): the control messages the devices sent since
-    // the last call (ADR-0027), oldest first, appended to `out`; at most
-    // kControlRing are held between calls (more are counted as dropped).
+    // the last call, oldest first, appended to `out`; at most kControlRing are
+    // held between calls (more are counted as dropped).
     void takeControlMidi(std::vector<ControlMidiEvent>& out);
     std::uint64_t controlMidiDrops() const;
     static constexpr std::size_t kControlRing = 1024;
-    // The backend's MIDI input ports (ADR-0016); empty when stopped.
+    // The backend's MIDI input ports; empty when stopped.
     std::vector<std::string> midiPorts() const;
     TransportState transport() const;
     // The transport as last asked for: play() at once, before a cycle acts on it.
@@ -231,7 +229,7 @@ class Engine {
     // sync chase reads as last heard.
     double effectivePlayrate() const;
 
-    // --- external sync (ADR-0071) ----------------------------------------------------
+    // --- external sync ---------------------------------------------------------------
     // Main thread. The configuration the callback runs (now if running, else
     // from start()); a change of listens() or chases() recompiles the plan
     // (a sync plan has every node live, and the rate path on with pitch
@@ -241,11 +239,11 @@ class Engine {
     // What the callback last reported; the default while stopped or off.
     SyncStatus syncStatus() const;
     // The chase scale: the live playrate is the saved rate times it, through
-    // the scalar control path (ADR-0046) on a sync plan. Never saved.
+    // the scalar control path on a sync plan. Never saved.
     void setSyncRate(double scale);
     double syncRate() const;
-    // MIDI clock and MTC output (ADR-0073): messages written to, and refused
-    // by, each BackendMidi::outputs() index since start.
+    // MIDI clock and MTC output: messages written to, and refused by, each
+    // BackendMidi::outputs() index since start.
     std::uint64_t syncOutputSent(std::size_t port) const;
     std::uint64_t syncOutputDropped(std::size_t port) const;
     std::vector<std::string> midiOutputPorts() const;
@@ -286,7 +284,7 @@ class Engine {
     // pre-roll of a start or seek).
     std::uint64_t anticipationMisses() const;
     // Callback cycles in which a bridged plug-in did not answer by the
-    // cycle's bridge deadline (ADR-0081): each ran past its period.
+    // cycle's bridge deadline: each ran past its period.
     std::uint64_t bridgeLateCycles() const;
     // Callback cycles with bridged calls that ran past their period, by
     // cause (ADR-0081 diagnostics): a call's wait reached the deadline; the
@@ -301,8 +299,8 @@ class Engine {
     DeadlineReport deadlines() const;
     // Recording (main thread): capture starts with the first played cycle,
     // placed where the performer heard it (device and plan latency).
-    // Main thread: masters recording their output (ADR-0057), for the plans
-    // the next load() builds. Their record taps stay while they are listed.
+    // Main thread: masters recording their output, for the plans the next
+    // load() builds. Their record taps stay while they are listed.
     void setRecordingMasters(std::vector<RecordingMaster> masters);
     Status startRecording(std::vector<RecordTarget> targets, RecordedPunch punch = {});
     Status setRecordingPunch(RecordedPunch punch);  // model thread only, never the callback
@@ -324,10 +322,10 @@ class Engine {
     // callback's (once it has run, Linux only) and the live helpers'. For
     // counting their page faults (realtime.md).
     std::vector<std::thread::native_handle_type> deadlineThreads();
-    // The background threads' real-time priority (ADR-0026): below the
-    // kernel's threaded interrupts (50) and the audio threads rtkit grants
-    // other applications (up to 20). Any real-time level outruns normal
-    // desktop load, and 200 ms of render-ahead needs no more.
+    // The background threads' real-time priority: below the kernel's threaded
+    // interrupts (50) and the audio threads rtkit grants other applications
+    // (up to 20). Any real-time level outruns normal desktop load, and 200 ms
+    // of render-ahead needs no more.
     static constexpr int kBackgroundPriority = 10;
     // What each thread class runs with, recorded (and verified) at start; None
     // for a class without threads, and for all while stopped. Main thread.
@@ -353,24 +351,24 @@ class Engine {
     std::int64_t playedStream(std::uint64_t epoch) const;
     std::optional<RackLatencyInfo> rackLatencies(model::Id rack, std::uint64_t version) const;
     std::uint64_t planGeneration() const;  // main thread
-    // Moves by two with each patch-only edit (ADR-0092): plug-in outputs that
-    // carry another value were produced before it. Main thread.
+    // Moves by two with each patch-only edit: plug-in outputs that carry
+    // another value were produced before it. Main thread.
     std::uint64_t patchSequence() const;
-    // Main thread (ADR-0086): the last plan load() published has the device
-    // callback process a bridged plug-in (one on a live node, or any with
-    // the in-callback executor). False when stopped.
+    // Main thread: the last plan load() published has the device callback
+    // process a bridged plug-in (one on a live node, or any with the
+    // in-callback executor). False when stopped.
     bool bridgedLive() const;
     std::uint64_t pluginOutputDrops() const;
     // Modulation events that waited past their grid point for room (a full
-    // block or a bridged block's cut, ADR-0096): cumulative, any thread.
+    // block or a bridged block's cut): cumulative, any thread.
     std::uint64_t modulationDeferred() const;
-    // Telemetry (ADR-0096), main thread: each bound modulation route's
-    // target's last offset in the newest plan (a plug-in's as a fraction of
-    // its CLAP range, a mixer target's in dB or percent). An inert route,
-    // or one no plan binds yet, is absent.
+    // Telemetry, main thread: each bound modulation route's target's last
+    // offset in the newest plan (a plug-in's as a fraction of its CLAP range,
+    // a mixer target's in dB or percent). An inert route, or one no plan binds
+    // yet, is absent.
     std::map<model::Id, double> modulationOffsets() const;
 
-    // --- The clip launcher (ADR-0097, launcher.md) ---
+    // --- The clip launcher (launcher.md) ---
     // Main thread: queues the requests at the next `quantize` boundary at or
     // after the latest of their tracks' floors (none: the floor; stopped: the
     // play position, applied at the play start). A newer request for a track
@@ -394,8 +392,8 @@ class Engine {
     std::vector<LaunchPending> launchesPending() const;
     std::vector<TrackLaunch> launchState() const;
     // Main thread: what the running plan's player for `clip` on `track`
-    // follows by, and whether the follow budget forced that (ADR-0098);
-    // unset when the plan has no such player.
+    // follows by, and whether the follow budget forced that; unset when the
+    // plan has no such player.
     std::optional<ClipFollowed> clipFollowed(model::Id track, model::Id clip) const;
     // Main thread: the clips the running plan left out of the memory
     // budget (they cannot be launched; launch.memory).

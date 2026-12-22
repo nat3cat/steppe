@@ -531,7 +531,7 @@ TEST_CASE("TCP: the right-click menu renames, colours and deletes a track (one u
     pickRow("track.channels." + f.a.str(), 2);
     CHECK(f.app->head().tracks.find(f.a)->channels == 4);
     CHECK(f.history() == before + 1);
-    // A channel's racks (ADR-0062): Add rack, then Show rack and Add another.
+    // A channel's racks: Add rack, then Show rack and Add another.
     std::vector<std::string> added, shown;
     auto record = [](std::vector<std::string>& into) {
         return [&into](const json::Value& v) -> Status {
@@ -931,7 +931,7 @@ TEST_CASE("TCP: a click anywhere else ends a rename and keeps the edit") {
     CHECK(f.root->focused() != field);
 }
 
-TEST_CASE("a master's outputs menu lists the device's outputs and sets hw_output (ADR-0056)") {
+TEST_CASE("a master's outputs menu lists the device's outputs and sets hw_output") {
     SendsFixture f;
     const model::Id cue = f.add("master", "Cue");
     f.sync();

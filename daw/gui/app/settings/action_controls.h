@@ -60,8 +60,8 @@ class ActionControls {
     // The playrate knob's range (kRateRanges in playrate_range.h), chosen in
     // the transport bar's menu; "Transport: playrate (MIDI CC)" follows it.
     std::size_t playrateRange = 0;
-    // The send whose level or pan the routing matrix moved last (ADR-0058),
-    // for "Routing: last touched send (MIDI CC)".
+    // The send whose level or pan the routing matrix moved last, for "Routing:
+    // last touched send (MIDI CC)".
     void touchSend(model::Id route, std::string param);  // param: volume or pan
 
   private:

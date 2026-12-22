@@ -5,9 +5,9 @@
 #include "supple/base/rt.h"
 #include "supple/console/stage.h"
 
-// Selectable Airwindows console summing curves (ADR-0106): the six encode and
-// decode algorithms of EveryConsole other than Console 9 (console9.h). Stateless curves apart from
-// the dither streams: no filters, no sample rate, no allocation.
+// Selectable Airwindows console summing curves (ADR-0019): the six encode and decode algorithms of
+// EveryConsole other than Console 9 (console9.h). Stateless curves apart from the dither streams:
+// no filters, no sample rate, no allocation.
 namespace supple::everyconsole {
 using console::Seeds;
 using console::Staging;

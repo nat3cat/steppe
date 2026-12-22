@@ -36,7 +36,7 @@
 #include "supple/model/session.h"
 
 namespace supple::rack {
-class Catalog;   // module types (ADR-0062)
+class Catalog;   // module types
 class Instance;  // a module's state
 }  // namespace supple::rack
 
@@ -44,9 +44,9 @@ namespace supple::engine {
 
 class MediaCache;
 
-// The deadline of a bridged call in an offline render (ADR-0090): a minute,
-// thirty times the live path's 2 s, since an offline render loses only time
-// by waiting; a hung plug-in still fails the render within it.
+// The deadline of a bridged call in an offline render: a minute, thirty
+// times the live path's 2 s, since an offline render loses only time by
+// waiting; a hung plug-in still fails the render within it.
 inline constexpr int kOfflineBridgeDeadlineMs = 60'000;
 
 struct OfflineSettings {
@@ -61,8 +61,8 @@ struct OfflineSettings {
     // (or <projectDir> itself when the file is found there).
     std::filesystem::path projectDir;
     MediaCache* media = nullptr;  // null: a cache for this render only
-    // The module types racks use (ADR-0062); null: the pool's (the built-in
-    // ones unless it was given others).
+    // The module types racks use; null: the pool's (the built-in ones unless
+    // it was given others).
     std::shared_ptr<const rack::Catalog> modules;
     // Threads rendering the graph; 0: every allowed CPU but two. The output is
     // identical for any count.
@@ -87,8 +87,8 @@ struct OfflineSettings {
     double progressBase = 0.0, progressScale = 1.0;
     supple::StopToken stopToken;
     // How long a bridged call may go unanswered before the render fails its
-    // plug-in (ADR-0090); lifecycle commands get 5/2 of it plus 2 s. Tests
-    // shorten it; the product keeps the default.
+    // plug-in; lifecycle commands get 5/2 of it plus 2 s. Tests shorten it;
+    // the product keeps the default.
     int bridgeDeadlineMs = kOfflineBridgeDeadlineMs;
     // Internal (tests, L4 capture): replay these launches, in runningFrame
     // order, from the render's start, which must be the log's play start.

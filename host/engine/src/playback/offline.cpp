@@ -43,7 +43,7 @@ using model::Session;
 using namespace detail;
 
 namespace {
-// ADR-0090: a render's bridged calls wait with its own deadline, from its
+// ADR-0081: a render's bridged calls wait with its own deadline, from its
 // first activation to its last stopProcessing, and the process-wide one
 // returns after it.
 class RenderDeadlines {
@@ -61,8 +61,8 @@ class RenderDeadlines {
     std::vector<host::Instance*> instances_;
 };
 
-// ADR-0090: a stop or a cancel kills the render's own bridges, so a render
-// blocked in a bridged call (activation, reset, flush, start, a block or
+// A stop or a cancel kills the render's own bridges, so a render blocked
+// in a bridged call (activation, reset, flush, start, a block or
 // stopProcessing) returns within a wait step instead of at its deadline.
 // Every caller gives a render a pool of its own, so no one else uses them.
 // The watch looks every 10 ms; what it does is decided by the request, not
@@ -244,7 +244,7 @@ class OfflineRender {
     MediaCache localMedia_;
     Plan plan_;
     // From the compile on every bridged call of the render has its deadline and
-    // its stop (ADR-0090), activation while preparing included.
+    // its stop, activation while preparing included.
     std::optional<RenderDeadlines> deadlines_;
     std::optional<RenderWatch> watch_;
     std::vector<Watched> watched_;
@@ -324,7 +324,7 @@ Result<Session> OfflineRender::view() const {
     }
     // A stem of a channel or buss (isolated or through the master) and a
     // freeze capture leave the masters' own items out: they belong to no
-    // channel (ADR-0057). A master's mix keeps them.
+    // channel (ADR-0056). A master's mix keeps them.
     if (opt_.track || opt_.throughMaster || opt_.freezeTrack) {
         model::IdMap<model::Item>::Builder items(view.items);
         for (const auto& entry : view.items)
@@ -455,7 +455,7 @@ Status OfflineRender::selectOutput() {
         }
         // An analysis tap is isolated from the session's current solo state.
         for (Node& node : plan_.nodes) node.soloSilenced = false;
-        for (Edge& edge : plan_.edges) edge.homeSilenced = false;  // rack sends (ADR-0075)
+        for (Edge& edge : plan_.edges) edge.homeSilenced = false;  // rack sends (ADR-0062)
         chain = opt_.tap != model::Tap::PreFx;
     }
     outputLatency_ = output_->timelineShift + (chain ? output_->latChain : 0);
@@ -693,7 +693,7 @@ void OfflineRender::capture(std::int64_t pos, std::uint32_t n) {
     float* const l = out_[0].data() + pos;
     float* const r = out_[1].data() + pos;
     if (stemDecoder_) {
-        dsp::DenormalGuard denormals;  // as the graph's own decode (ADR-0025)
+        dsp::DenormalGuard denormals;  // as the graph's own decode (ADR-0012)
         for (std::uint32_t i = 0; i < n; ++i) stemDecoder_->sample(tap.l[i], tap.r[i], l[i], r[i]);
     } else {
         std::copy_n(tap.l.begin(), n, l);
@@ -766,7 +766,7 @@ void OfflineRender::render(detail::Workers& workers) {
             n = static_cast<std::uint32_t>(std::min<std::int64_t>(n, next->at - pos));
         failed_ = !(workers.helpers() ? processBlockOn(workers, plan_, song, n, looped)
                                       : processBlock(plan_, song, n, true, looped));
-        // A failed plug-in's output went silent (ADR-0013 §6).
+        // A failed plug-in's output went silent (ADR-0013).
         if (failed_ || std::any_of(watched_.begin(), watched_.end(),
                                    [](const Watched& w) { return w.lost(); }))
             break;
@@ -802,7 +802,7 @@ Status OfflineRender::outcome(const std::vector<std::string>& log) {
     // job's outcome, whatever the abandoned bridges' instances say.
     if (cancelled_ || watch_->abandoned() || RenderWatch::requested(opt_)) return renderCancelled();
     // Failed starting, processing or stopping: the render's audio is not
-    // what the session plays (ADR-0090).
+    // what the session plays.
     if (!lost.empty()) {
         const Watched& first = *lost.front();
         std::string message = first.instance->info().name + " (" + first.fx.str() +
@@ -912,7 +912,7 @@ Result<OfflineResult> OfflineRender::run() {
         for (auto& line : in->takeLog()) log.push_back(in->info().name + ": " + line);
     SUPPLE_TRY(outcome(log));
     // Read once the render is known good: a readout is a bridged request too,
-    // and a failed instance has none (ADR-0090).
+    // and a failed instance has none.
     std::map<std::string, json::Value> meters;
     for (const auto& fx : session_.fx)
         if (host::Instance* in = pool_.find(fx.id); in && !in->failed())

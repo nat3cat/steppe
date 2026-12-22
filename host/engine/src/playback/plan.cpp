@@ -188,7 +188,7 @@ void restartModulation(Node& n) SUPPLE_RT {
     };
     restart(n.inputChain);
     restart(n.chain);
-    // Its take chains too (ADR-0096).
+    // Its take chains too.
     for (TakeChain& tc : n.takeChains) restart(tc.chain);
 }
 
@@ -274,7 +274,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
         Edge& e = p.edges[ei];
         locateEdge(e, restartConsole);
         // A rack send's controls belong to the rack's executor, which resets
-        // them through its `out` edges (ADR-0075).
+        // them through its `out` edges (ADR-0062).
         if (!e.encode && !e.rackSend) e.eachCurve(restart);
     }
 }
@@ -324,7 +324,7 @@ void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
         // over it (the rack keeps its modules, the routes their delays).
         restartModulation(n);
         for (std::size_t ei : n.in)
-            if (!p.edges[ei].encode && !p.edges[ei].rackSend)  // the rack's (ADR-0075)
+            if (!p.edges[ei].encode && !p.edges[ei].rackSend)  // the rack's
                 p.edges[ei].eachCurve(restart);
     }
 }
@@ -469,7 +469,7 @@ auto* samePlugin(Chain& from, const Stage& st) SUPPLE_RT {
 
 // A locate may still be waiting for pooled module ownership: that reset stays
 // through another plan adoption by this executor. And what its Mod Outs last
-// held, by module and input: a handover holds it (ADR-0096).
+// held, by module and input: a handover holds it.
 void carryRack(RackNode& now, const RackNode& was) SUPPLE_RT {
     now.resetNotes |= was.resetNotes;
     now.resetModules |= was.resetModules;
@@ -556,12 +556,12 @@ void carryHeldNotes(Node& n, const Node& old) SUPPLE_RT {
     n.releaseLive = n.releaseLive || old.releaseLive;
 }
 
-// What a stage's plug-in was last sent, by CLAP id (ADR-0096): the
-// modulation, the echo window's clock, its open gestures, and each lane's
-// held sum, echo window and write hold (ADR-0061). `ParamLane::held` and
-// `holdReleaseGen` are the plan's own already (its initial bank); a latch
-// goes along unless its hold was released in between. An earlier plan's
-// slots of the same plug-in always fit.
+// What a stage's plug-in was last sent, by CLAP id: the modulation, the
+// echo window's clock, its open gestures, and each lane's held sum, echo
+// window and write hold. `ParamLane::held` and `holdReleaseGen` are the
+// plan's own already (its initial bank); a latch goes along unless its
+// hold was released in between. An earlier plan's slots of the same
+// plug-in always fit.
 void carrySent(Stage& st, const Stage& os) SUPPLE_RT {
     st.modHeard = os.modHeard;
     st.modEpoch = os.modEpoch;
@@ -870,7 +870,7 @@ void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarg
     // Seed from the published bank so compiled defaults and untouched fields
     // (rack nodes, parent sends, Note Out routes, lane release gens) persist.
     next.copyFrom(prev);
-    // Solo (ADR-0093): the same function compile uses; a rack keeps its flag.
+    // Solo (ADR-0060): the same function compile uses; a rack keeps its flag.
     const std::set<Id> silenced = model::soloSilencedTracks(s);
     for (std::size_t i = 0; i < p.nodes.size(); ++i) {
         const Id id = p.nodes[i].id;
@@ -891,7 +891,7 @@ void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarg
         if (!r) continue;
         MixSlots::RouteValue& slot = next.routes[i];
         slot.mute = r->mute;
-        if (e.rackSend) {  // its level, no pan (ADR-0075)
+        if (e.rackSend) {  // its level, no pan
             slot.volumeDb = r->volumeDb;
             slot.pan = 0.0;
             continue;
@@ -992,8 +992,8 @@ ExecutorChanges changedExecutors(const Plan& p, const model::Session& s) {
 }
 
 void dropClipChains(Plan& p) {
-    // A route into a dropped clip chain's stage is left unplayed (ADR-0096);
-    // item chains come first in each node, so their indices stand.
+    // A route into a dropped clip chain's stage is left unplayed; item chains
+    // come first in each node, so their indices stand.
     for (ModEdge& me : p.modEdges) {
         if (me.takeChain < 0) continue;
         const auto& chains = p.nodes[me.to].takeChains;
@@ -1089,7 +1089,7 @@ void applyMixBank(Plan& p, NodeClass cls, const MixSlots::Bank& bank) SUPPLE_RT 
         e.holdStripPanBoost = source.holdPanBoost;
         e.staticGain = e.rackSend ? sendGain(e.volumeDb, model::Tap::PreFader, 0)
                                   : sendGain(e.volumeDb, e.tap, source.volumeDb);
-        // A rack send follows its home channel's mute (ADR-0075).
+        // A rack send follows its home channel's mute.
         if (e.rackSend && e.rackHome >= 0) {
             const MixSlots::StripValue& home = bank.strips[static_cast<std::size_t>(e.rackHome)];
             e.homeMute = home.mute;

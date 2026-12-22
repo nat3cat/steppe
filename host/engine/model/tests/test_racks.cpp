@@ -207,7 +207,7 @@ TEST_CASE("racks: invariants refuse broken patches") {
     }
 }
 
-TEST_CASE("racks: a rack send to a buss saves, reopens and follows its home (ADR-0075)") {
+TEST_CASE("racks: a rack send to a buss saves, reopens and follows its home") {
     Patch p = patch();
     EditTxn t(p.s, 2);
     Track buss;
@@ -559,8 +559,8 @@ TEST_CASE(
             doc["tracks"][p.channel.str()]["record"]["midi_input"] = midiId.str();
             doc["routes"][midiId.str()] = toJson(midi);
             doc["project"]["next_ids"]["sd"] = static_cast<std::int64_t>(midiId.n + 1);
-            // From 2.12 (ADR-0074) a conflict is invalid, not migrated; 2.13
-            // (rack sends, ADR-0075) keeps that rule.
+            // From 2.12 a conflict is invalid, not migrated; 2.13 (rack sends) keeps
+            // that rule.
             for (const char* version : {"supple.project/2.12", "supple.project/2.13"}) {
                 doc["schema"] = version;
                 CHECK_FALSE(projectFromJson(doc));
@@ -663,7 +663,7 @@ TEST_CASE("track inputs: old files warn when multiple rack Outs are unrouted") {
 
 namespace {
 
-// A channel item whose take a rack capture printed and keeps linked (ADR-0156).
+// A channel item whose take a rack capture printed and keeps linked.
 struct Linked {
     Session s;
     Id item, take, source;

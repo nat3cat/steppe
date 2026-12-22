@@ -842,9 +842,9 @@ TEST_CASE(
 }
 
 TEST_CASE("a plain CLAP plug-in's modulatable parameter is editable in the FX window") {
-    // ADR-0096 M3: a plug-in without semantic keys lists its CLAP parameters;
-    // a modulatable one gets a slider over its declared range (fx.param.set by
-    // id, a drag one undo step) and the menu's Modulate.
+    // A plug-in without semantic keys lists its CLAP parameters; a modulatable
+    // one gets a slider over its declared range (fx.param.set by id, a drag
+    // one undo step) and the menu's Modulate.
     Fixture f(true);
     if (!f.ok) return;
     const model::Id track = f.addTrack("Raw");
@@ -965,11 +965,11 @@ TEST_CASE("a parameter's env button adds its envelope, also where a route has th
 }
 
 TEST_CASE("a parameter reached through its envelope takes Modulate; an idle route says why") {
-    // ADR-0096 M4: a plug-in parameter that is automatable but not
-    // modulatable (the fixed gain's, as any VST3 one) is marked
-    // modulatable_by_envelope. Its row is editable and its Modulate enabled;
-    // modulate adds the one-point envelope that carries the route, and with
-    // that envelope off the route is idle and the menu names the reason.
+    // A plug-in parameter that is automatable but not modulatable (the fixed
+    // gain's, as any VST3 one) is marked modulatable_by_envelope. Its row is
+    // editable and its Modulate enabled; modulate adds the one-point envelope
+    // that carries the route, and with that envelope off the route is idle and
+    // the menu names the reason.
     Fixture f(true);
     if (!f.ok) return;
     const model::Id track = f.addTrack("Fixed");
@@ -1211,7 +1211,7 @@ TEST_CASE("the FX chain badges each effect's state, and a failed one offers a re
     inst.offline = true;
     CHECK(gui::FxWindow::badgeText(inst, model::Isolation::SharedBridge, true) ==
           "shared bridge · offline · failed");
-    // On inherit: where the preference put it (ADR-0081), marked as the default.
+    // On inherit: where the preference put it, marked as the default.
     inst.isolation = model::Isolation::Inherit;
     inst.offline = false;
     CHECK(gui::FxWindow::badgeText(inst, model::Isolation::SharedBridge, false) ==
@@ -1342,8 +1342,7 @@ TEST_CASE("a failed effect links to the report its bridge's death left") {
     CHECK(f.uiRoot().find("fx.report." + id) == nullptr);
 }
 
-TEST_CASE(
-    "the FX chain's pins choose a plugin's channels on a strip with aux channels (ADR-0020)") {
+TEST_CASE("the FX chain's pins choose a plugin's channels on a strip with aux channels") {
     Fixture f;
     if (!f.ok) return;
     const model::Id track = f.addTrack("Guitar");
@@ -2171,10 +2170,10 @@ TEST_CASE("a modulated row's mark dims on a frozen track, as the mixer slot's do
 }
 
 TEST_CASE("a take's FX: Modulate leaves out its own track, and an unheard take's route says why") {
-    // ADR-0096 M5: a take FX's track is its item's; a follower of that track
-    // would close a cycle, so the menu does not offer it. A route into the
-    // FX of a take the plan does not play is inert "take" (modulation.list),
-    // worded from the model: another take heard, or the item muted.
+    // A take FX's track is its item's; a follower of that track would close a
+    // cycle, so the menu does not offer it. A route into the FX of a take the
+    // plan does not play is inert "take" (modulation.list), worded from the
+    // model: another take heard, or the item muted.
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");

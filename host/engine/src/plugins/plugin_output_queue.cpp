@@ -34,7 +34,7 @@ bool PluginOutputQueue::publish(Plan& p, Side side, bool split, const Block& at)
     bool changed = false;
     for (Node& node : p.nodes) {
         if (split && node.live == renderer) continue;
-        // A MIDI send's notes or events past its prepared capacity (ADR-0067)
+        // A MIDI send's notes or events past its prepared capacity (ADR-0068)
         // count with the voices an instrument could not track.
         changed |= node.midiDropped != 0;
         voicesDropped_.fetch_add(node.midiDropped, std::memory_order_relaxed);

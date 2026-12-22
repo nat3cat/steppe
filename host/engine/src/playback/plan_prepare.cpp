@@ -129,7 +129,7 @@ std::int64_t layoutChain(std::vector<Stage>& chain, bool allowParallel, std::siz
     return total;
 }
 
-// Whether a stage hosts the plug-in's main ports (ADR-0104): mono or stereo
+// Whether a stage hosts the plug-in's main ports (ADR-0020): mono or stereo
 // on each side (an instrument has no input), or no audio at all for a
 // notes-only plug-in. Any other layout costs only its stage, never the plan:
 // the stage passes audio through, warned, as if the plug-in were missing.
@@ -230,7 +230,7 @@ Status prepareStage(Plan& p, Stage& st) {
         reservedVoices(st.voices, 4096);
         reservedVoices(st.pendingVoices, 4096);
     }
-    // A note-output plug-in's events feed the MIDI bus (ADR-0068).
+    // A note-output plug-in's events feed the MIDI bus.
     sizedOutputs(st.outStorage,
                  st.instance && st.instance->outputsNotes() ? kBusOutputEvents : 256);
     st.outEvents.storage = st.outStorage;
@@ -275,7 +275,7 @@ Status prepareChain(Plan& p, Node& n) {
             st.busPart = static_cast<int>(n.midiBusStages.size());
             n.midiBusStages.push_back(stageIndex);
         }
-        // Auxiliary outputs as far as the plug-in has them (ADR-0021).
+        // Auxiliary outputs as far as the plug-in has them.
         const std::size_t auxOuts = st.instance ? st.instance->auxOutputChannels() : 0;
         if (st.auxOutPin.size() > auxOuts) st.auxOutPin.resize(auxOuts);
         while (!st.auxOutPin.empty() && st.auxOutPin.back() < 0) st.auxOutPin.pop_back();
@@ -345,9 +345,8 @@ void prepareLanes(Plan& p, const Session& s) {
             st.lanes.clear();
             if (!st.instance || st.instance->processFault() != host::Instance::ProcessFault::None)
                 return;
-            // On a clip's take FX its lanes are in clip time (ADR-0097):
-            // beats on a MIDI clip, seconds on an audio one, from the clip's
-            // start.
+            // On a clip's take FX its lanes are in clip time: beats on a MIDI clip,
+            // seconds on an audio one, from the clip's start.
             const model::Clip* clipOf = nullptr;
             for (const TakeChain& tc : node.takeChains)
                 if (tc.clipChain && &st >= tc.chain.data() &&
@@ -457,12 +456,11 @@ void solveLatencies(Plan& p) {
         // compensation; a mixer target follows the whole chain and reads one
         // grid interval ahead for its interpolation, so its value arrives
         // that much earlier. A frozen track's FX (no stage: the print plays)
-        // is outside compensation too. A take-chain stage (ADR-0096) runs
-        // ahead of the track by its chain's lead (an item's latency, a clip's
-        // launch lead), less its place in the chain, from where the items
-        // play: negative for a channel's items and clips, possibly positive
-        // for a master's items. A take the plan does not play is outside
-        // compensation.
+        // is outside compensation too. A take-chain stage runs ahead of the track
+        // by its chain's lead (an item's latency, a clip's launch lead), less its
+        // place in the chain, from where the items play: negative for a channel's
+        // items and clips, possibly positive for a master's items. A take the plan
+        // does not play is outside compensation.
         for (std::size_t mi : n.modIn) {
             ModEdge& me = p.modEdges[mi];
             std::int64_t before = 0;
@@ -537,12 +535,12 @@ void solveLatencies(Plan& p) {
             zeroed(e.auxTmp, e.auxLinks.empty() ? 0 : block);
         }
     }
-    // A route into a take the plan does not play holds no delay (ADR-0096):
-    // it sends nothing, and its edge only orders the nodes.
+    // A route into a take the plan does not play holds no delay: it sends
+    // nothing, and its edge only orders the nodes.
     for (ModEdge& me : p.modEdges)
         if (me.unplayed) me.delay.init(0);
     // A key route from one output master into another's path can pull the
-    // first one earlier than the others (ADR-0056).
+    // first one earlier than the others.
     for (const OutputTap& o : p.outputs) {
         const Node& m = p.nodes[o.node];
         if (const auto early = p.outputLatency - m.timelineShift - m.latChain; early > 0)
@@ -563,7 +561,7 @@ void alignAutomation(Plan& p) {
         n.vcas.shift(at);
         for (std::size_t ei : n.in) {
             Edge& e = p.edges[ei];
-            // A rack send's controls act at the rack, on its Out (ADR-0075).
+            // A rack send's controls act at the rack, on its Out (ADR-0062).
             auto shift = e.rackSend ? p.nodes[e.from].timelineShift + e.rackLatency
                          : e.encode
                              ? (p.nodes[e.from].timelineShift + tapOffset(p.nodes[e.from], e.tap))
@@ -692,7 +690,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
     return okStatus();
 }
 
-// Clips past the memory budget (ADR-0097 "Memory"): named once.
+// Clips past the memory budget: named once.
 void warnSkippedClips(Plan& p) {
     if (p.preparedSources && !p.preparedSources->clipsSkipped.empty()) {
         std::string names;
@@ -876,7 +874,7 @@ Status prepareRate(Plan& p) {
     return okStatus();
 }
 
-// Wet and bypass slots (ADR-0093), once every stage list is final.
+// Wet and bypass slots (ADR-0060), once every stage list is final.
 void fillStageSlots(Plan& p) {
     MixSlots& mix = *p.mix;
     mix.stageFx.clear();

@@ -122,7 +122,7 @@ Workers::Workers(unsigned helpers, Hooks hooks, Backend* backend, std::optional<
                 nameThread("audio-bg-" + std::to_string(i + 1));
                 (void)diagctx::registerThread(diagctx::ThreadRole::AudioBackground,
                                               static_cast<std::uint16_t>(i + 1));
-                rt::prefaultStack();  // ADR-0025
+                rt::prefaultStack();
                 const bool elevated = startup_.enter(i);
                 ThreadStartup::Cleanup cleanup{elevated ? nativeBackend_ : nullptr};
                 loop(i);
@@ -163,7 +163,7 @@ ThreadPolicy Workers::policy() {
 unsigned Workers::defaultHelpers() {
     // The CPUs the calling thread may run on (taskset, cpusets), not every
     // online core: a larger pool would only contend and fail the real-time
-    // CPU cap (ADR-0026).
+    // CPU cap (ADR-0012).
     const unsigned cpus = availableCpus();
     return cpus > 3 ? cpus - 3 : 0;  // cpus - 2 workers, the caller being one
 }

@@ -1218,7 +1218,7 @@ TEST_CASE("the side panel's browser lists the opened project's media, not the la
 }
 
 // Play, beside Add on the Files and Media pages: the chosen audio file is
-// heard before it is added (audition.play, ADR-0094), and what ends it.
+// heard before it is added (audition.play), and what ends it.
 TEST_CASE("the side panel's browser plays the chosen audio file until something ends it") {
     Fixture f;
     if (!f.ok) return;

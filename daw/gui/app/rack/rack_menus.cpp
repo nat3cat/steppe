@@ -143,7 +143,7 @@ void RackWindow::notesSourceMenu(model::Id module, ui::Point at) {
         add(model::trackLabel(s, e.id), "", e.id.str(), !m->sourceOff && m->source == e.id).swatch =
             swatch(e.id);
     }
-    // Whether it also plays the MIDI sent into that track (ADR-0067).
+    // Whether it also plays the MIDI sent into that track (ADR-0068).
     items.push_back(ui::MenuItem::divider());
     items.push_back(
         {.label = "Hear MIDI sends",

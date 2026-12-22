@@ -206,7 +206,7 @@ bool BarStrip::pressRows(const ui::PointerEvent& e) {
         takePoint(e, chord ? Held::Chord : Held::Key, beat, std::move(text));
         return true;
     }
-    // A clip's own context (ADR-0098): its menu on a right-click.
+    // A clip's own context: its menu on a right-click.
     if (s_.clip && e.button == 3) {
         editor_.openContextMenu(gridBeat, chord, e.pos);
         return true;
@@ -252,7 +252,7 @@ void BarStrip::paint(ui::Canvas& c) {
         const float chordH = s_.chords.empty() ? 0.0f : kChordRowHeight;
         const Geometry rowG{s_, area};
         // A clip's last chord ends with the clip, a take's with the item
-        // (ADR-0098: their points lie inside them); the project's runs on.
+        // (their points lie inside them); the project's runs on.
         const std::optional<float> end = s_.clip ? std::optional<float>(rowG.xOf(s_.contextEnd))
                                          : s_.chordsEnd
                                              ? std::optional<float>(rowG.xOf(*s_.chordsEnd))

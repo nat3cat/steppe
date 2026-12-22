@@ -1979,7 +1979,7 @@ TEST_CASE("render dialog: regions checklist, the matrix grid and the chain rate 
     CHECK(audio.sampleRate == 44100);
 }
 
-TEST_CASE("render dialog: with several masters the mix lists them, a file each (ADR-0056)") {
+TEST_CASE("render dialog: with several masters the mix lists them, a file each") {
     Fixture f;
     if (!f.ok) return;
     gui::test::linkGeneratedMedia(f.app->mediaDir());

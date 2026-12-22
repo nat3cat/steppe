@@ -48,7 +48,7 @@ double energy(const std::vector<float>& v, std::size_t from, std::size_t to) {
 }  // namespace
 
 TEST_CASE("renderer serves a VST3 that settles on mono: it hears the mean, plays both sides") {
-    // ADR-0104: the adapter offers stereo and settles on a mono gain of 0.5.
+    // The adapter offers stereo and settles on a mono gain of 0.5.
     host::setBridgeExecutable(BRIDGE_PATH);
     const std::filesystem::path module = FIXTURE_VST3_PATH;
     auto found = requireValue(host::scan(std::span(&module, 1)));
@@ -218,8 +218,7 @@ TEST_CASE("renderer mixes a mono key at exact samples and zero pads it" *
 }
 
 #if defined(__SSE2__)
-TEST_CASE("a chain renders with FTZ and DAZ, as in a session (ADR-0025)" *
-          doctest::description("rt")) {
+TEST_CASE("a chain renders with FTZ and DAZ, as in a session" * doctest::description("rt")) {
     auto edge = make("com.suppleaudio.test.edge");
     const std::uint8_t probe[4] = {50, 0, 0, 0};  // the underflow probe
     REQUIRE(edge->loadState(probe));

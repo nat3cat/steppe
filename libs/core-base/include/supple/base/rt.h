@@ -77,7 +77,7 @@ void wait(std::atomic<std::uint32_t>& word, std::uint32_t seen);
 // Non-RT only: rechecks after spurious wakes/EINTR, returns false at deadline.
 bool waitUntil(std::atomic<std::uint32_t>& word, std::uint32_t seen,
                std::chrono::steady_clock::time_point deadline);
-// Owned audio threads, once before their first job (ADR-0025): commits the
+// Owned audio threads, once before their first job (ADR-0012): commits the
 // 128 KiB of stack below the caller, so DSP does not first-touch it while
 // timed. Does nothing when less than 512 KiB of stack remains. Not real-time.
 void prefaultStack();

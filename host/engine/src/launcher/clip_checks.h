@@ -18,7 +18,7 @@ class EngineApp;
 Status checkClipTakeUnwarped(const model::Session& s, model::Id take, const std::string& path);
 
 // The clip.memory check: the clips' resident audio in `after` must all fit
-// beside the arrangement's within the preparation budget (ADR-0097 "Memory").
+// beside the arrangement's within the preparation budget (ADR-0097).
 Status checkClipMemory(EngineApp& app, const model::Session& after, const std::string& path);
 
 // The clip.removed warning naming `clips`, or none when there are none.

@@ -40,8 +40,8 @@ std::vector<ui::MenuItem> RoutingMatrix::midiPortMenu(bool output, const std::st
     };
     flag("Enabled", "enabled", settings.enabled);
     if (output) {
-        // What the port sends to a device that follows Steppe (ADR-0073);
-        // each is one midi.outputs.set.
+        // What the port sends to a device that follows Steppe; each is one
+        // midi.outputs.set.
         items.push_back(ui::MenuItem::divider());
         flag("Send clock", "clock", settings.clock);
         flag("Send transport", "transport", settings.transport);

@@ -10,7 +10,7 @@ namespace supple::engine::detail {
 // roll back if any refuses. Main publishes live jobs only after finish(),
 // which returns once every thread has taken or rolled back its policy.
 // Without a device policy, `self` is a policy each helper sets on itself
-// instead: macOS takes a thread's QoS only from the thread (ADR-0026).
+// instead: macOS takes a thread's QoS only from the thread (ADR-0012).
 class ThreadStartup {
   public:
     // A test seam for `self`: sets `policy` on the calling thread, which is

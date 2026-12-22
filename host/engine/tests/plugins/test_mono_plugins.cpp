@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Mono plug-ins (ADR-0104): a mono main port meets the engine's stereo pair in
+// Mono plug-ins (ADR-0020): a mono main port meets the engine's stereo pair in
 // the host, alike in process and bridged, offline and in both executors; a
 // layout the engine cannot host costs only its own stage.
 #include <doctest/doctest.h>

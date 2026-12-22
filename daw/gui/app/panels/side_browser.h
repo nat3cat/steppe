@@ -67,9 +67,8 @@ class SideBrowser {
     void sync();
 
     // Play, beside Add on the Files and Media pages: the chosen audio file
-    // is heard on outputs 1/2 before it is added (`audition.play`,
-    // ADR-0094); the button reads Stop meanwhile. The file played from
-    // here, empty when none is.
+    // is heard on outputs 1/2 before it is added (`audition.play`); the button
+    // reads Stop meanwhile. The file played from here, empty when none is.
     const std::filesystem::path& auditioned() const;
     // The engine's `audition.error` event: a file that could not be read
     // after all. Said on the page when it is the one played from here.

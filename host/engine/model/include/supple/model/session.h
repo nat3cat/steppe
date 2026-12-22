@@ -73,11 +73,11 @@ struct Session {
     IdMap<Rack> racks;
     IdMap<RackModule> modules;
     IdMap<Cable> cables;
-    IdMap<Modulation> modulations;  // mr_* (ADR-0096)
+    IdMap<Modulation> modulations;  // mr_*
     IdMap<ContextPoint> context;
     // Derived from `context`: rebuilt when its storage changes (EditTxn).
     std::shared_ptr<const ContextView> contextView = std::make_shared<const ContextView>();
-    IdMap<Scene> scenes;  // sc_* (ADR-0097)
+    IdMap<Scene> scenes;  // sc_*
     IdMap<Clip> clips;    // cl_*
     BlobStore blobs;      // "sha256:<hex>"
     // Unknown top-level project sections (including extensions) survive
@@ -242,9 +242,9 @@ class EditTxn {
     }
     // Removes an object and what cannot be without it: an envelope's automation
     // items, the envelopes on a strip, take, route, plug-in, module or group, the
-    // modulation routes from a module or into a target (ADR-0096), and the
-    // routes that key a plug-in. session_edits.h has the removals that also
-    // take what an object owns.
+    // modulation routes from a module or into a target, and the routes that key a
+    // plug-in. session_edits.h has the removals that also take what an object
+    // owns.
     template <class T>
     bool remove(Id id) {
         if (!Traits<T>::map(draft_).erase(id)) return false;
@@ -274,13 +274,13 @@ class EditTxn {
     // inside a batch read their earlier steps' effects through this).
     Session preview() const;
 
-    // A modulation route made by copying `original` (ADR-0096): checked
-    // once the command has placed its copies (its source, cycles, the
-    // limit), which only the whole edit can tell. In creation order.
+    // A modulation route made by copying `original`: checked once the command
+    // has placed its copies (its source, cycles, the limit), which only the
+    // whole edit can tell. In creation order.
     void copiedRoute(Id made, Id original) { copiedRoutes_.emplace_back(made, original); }
     std::vector<std::pair<Id, Id>> takeCopiedRoutes() { return std::exchange(copiedRoutes_, {}); }
     // A route an edit removes while a twin lives on (a join's right-hand
-    // routes): no modulation.removed warning names it (ADR-0096).
+    // routes): no modulation.removed warning names it.
     void routeLivesOn(Id route) { routesLivingOn_.push_back(route); }
     const std::vector<Id>& routesLivingOn() const { return routesLivingOn_; }
 
@@ -328,31 +328,30 @@ Status validateStripRules(const Session& s);
 std::optional<Id> trackOfFx(const Session& s, Id fx);
 // The track whose FX chain or input chain holds `fx`, if any.
 std::optional<Id> trackOfChainFx(const Session& s, Id fx);
-// Where a take FX is (ADR-0096): its take, the item or clip that holds the
-// take, and that item's or clip's track.
+// Where a take FX is: its take, the item or clip that holds the take, and
+// that item's or clip's track.
 struct TakeFxOwner {
     Id take, owner, track;  // owner: an it_* or a cl_*
 };
 std::optional<TakeFxOwner> takeFxOwner(const Session& s, Id fx);
-// Whether the engine plays that take (ADR-0096): it is its item's active
-// take and the item is not muted, or its clip's active take. The plan
-// compiles take chains by it (plan.cpp, the take chains), and a route into
-// the FX of a take it does not play is inert, reported by modulation.list
-// as `take`. What the plan adds at run time (a lane mute,
-// a recording's silence, a render without launches) is not the model's.
+// Whether the engine plays that take: it is its item's active take and the
+// item is not muted, or its clip's active take. The plan compiles take
+// chains by it (plan.cpp, the take chains), and a route into the FX of a
+// take it does not play is inert, reported by modulation.list as `take`.
+// What the plan adds at run time (a lane mute, a recording's silence, a
+// render without launches) is not the model's.
 bool takeFxPlays(const Session& s, const TakeFxOwner& owner);
 // The track that holds the item or clip whose take's chain holds `fx`, if any.
 std::optional<Id> trackOfTakeFx(const Session& s, Id fx);
-// The plan node that applies a modulation route's target (ADR-0096): the
-// track of an FX in a chain or input chain, or in a take's chain (the track
-// of the take's item or clip), the track of a mixer target, or for a
-// send's level the node that applies it (its source strip, or the rack of a
-// rack send). nullopt for a target no route may have.
+// The plan node that applies a modulation route's target: the track of an
+// FX in a chain or input chain, or in a take's chain (the track of the
+// take's item or clip), the track of a mixer target, or for a send's level
+// the node that applies it (its source strip, or the rack of a rack send).
+// nullopt for a target no route may have.
 std::optional<Id> modulationTargetNode(const Session& s, const EnvTarget& target);
 // Removes the modulation routes whose source or target is gone or no longer
 // fits the invariants, or that close a cycle: a file that went through an
-// older build (ADR-0096, amendment G-c). Returns each with the reason, in
-// the order removed.
+// older build. Returns each with the reason, in the order removed.
 std::vector<std::pair<Id, std::string>> dropUnplayableModulations(Session& s);
 // The modulation routes whose source or target an edit took away or made
 // unfit (a removed module, FX, track or route; a send turned MIDI), with the
@@ -394,8 +393,8 @@ struct StrandedModulation {
 std::vector<StrandedModulation> strandedModulations(const Session& s);
 // Of the routes in `ordered`, those that close a cycle, taken in that order:
 // each is checked with the routes outside `ordered` and the earlier ones that
-// did not, so the same ones are found every time (ADR-0096: the routes a
-// copy made, once the copies are placed).
+// did not, so the same ones are found every time (the routes a copy made,
+// once the copies are placed).
 std::vector<Id> modulationsClosingCycles(const Session& s, const std::vector<Id>& ordered);
 // The kinds of edge the cycle check walks (docs/specs/automation.md#loops): a child feeds its
 // parent; a route's source feeds its destination; a MIDI send's source feeds the rack of each Notes
@@ -429,11 +428,11 @@ std::vector<CycleEdge> cycleEdges(const Session& s);
 bool hasCycleWithout(const Session& s, const std::vector<CycleEdge>& removed);
 // Whether the modulation routes into FX `a` and into FX `b` match one for
 // one: the same source module and input, parameter, depth, enabled and lane
-// (ADR-0096: what item.heal and take.comp require of the pieces they join).
+// (what item.heal and take.comp require of the pieces they join).
 bool sameModulations(const Session& s, Id a, Id b);
 // The modulation routes into FX `fx`, in id order.
 std::vector<Id> modulationsInto(const Session& s, Id fx);
-// The plugin module that holds `fx` (ADR-0062), if any.
+// The plugin module that holds `fx`, if any.
 std::optional<Id> moduleOfFx(const Session& s, Id fx);
 // The rack a cable end is in: its module's, or for a plug-in's parameter its
 // plugin module's.
@@ -451,12 +450,12 @@ bool sendsTo(const Session& s, Id from, Id to);
 
 // The Notes modules that read `track`'s pre-FX stream, so also hear the MIDI
 // routed to it. `source` is the route's source node: a Notes module never
-// hears its own rack's Note Out through its source track (ADR-0067), so the
-// Notes modules of a source rack are left out.
+// hears its own rack's Note Out through its source track, so the Notes
+// modules of a source rack are left out.
 std::vector<Id> midiFollowers(const Session& session, Id track, std::optional<Id> source = {});
-// A rack send (ADR-0075): an audio route from an Out module to a buss or
-// master. Its rack's home channel, whose mute and solo it follows; nullopt
-// for any other route (an Out as a channel's input is not a send).
+// A rack send: an audio route from an Out module to a buss or master. Its
+// rack's home channel, whose mute and solo it follows; nullopt for any
+// other route (an Out as a channel's input is not a send).
 std::optional<Id> rackSendHome(const Session& s, const Route& r);
 // The independent MIDI input, falling back to the legacy record.input route.
 const Route* midiInputRoute(const Session& s, Id track);

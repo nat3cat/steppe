@@ -22,8 +22,8 @@ struct RenderArgs {
     std::optional<double> bars, seconds, tempo, tailS;
     std::optional<std::string> name;
     Analyze analyze = Analyze::None;
-    bool preview = false;       // ADR-0105
-    bool includeAudio = false;  // ADR-0105
+    bool preview = false;       // docs/specs/command-bus.md
+    bool includeAudio = false;  // docs/specs/command-bus.md
 };
 struct RenderResultArgs {
     std::string render, path;

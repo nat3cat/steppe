@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Pan laws and modes (ADR-0066): a strip's pan as a 2×2 matrix from its
+// Pan laws and modes (ADR-0019): a strip's pan as a 2×2 matrix from its
 // inputs to its outputs, applied before its console encode.
 #pragma once
 #include <algorithm>

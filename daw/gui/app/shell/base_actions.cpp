@@ -239,7 +239,7 @@ void addProject(AppActions& a) {
             when([&a, value = entry.value] { return a.app().head().project->timebase == value; });
         a.registry().add(std::move(timebase));
     }
-    // The pan law of the channels and busses that follow the project (ADR-0066).
+    // The pan law of the channels and busses that follow the project (ADR-0019).
     auto setPanLaw = [&a](double db, bool boost) {
         return a.commands().tryRun(
             "project.set",
@@ -276,7 +276,7 @@ void addProject(AppActions& a) {
          .checked = when([&a] { return a.app().head().project->panLaw.boost; })});
 }
 
-// External sync's source (ADR-0071): the tempo button's menu entries.
+// External sync's source (ADR-0070): the tempo button's menu entries.
 void addSync(AppActions& a) {
     struct Source {
         const char *source, *label;

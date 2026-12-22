@@ -34,9 +34,8 @@
 
 namespace supple::engine {
 
-// One block's measurements of one strip, in the same coordinates a Chunk uses
-// (ADR-0012): the transport epoch and the frames processed in it before this
-// block.
+// One block's measurements of one strip, in the same coordinates a Chunk
+// uses: the transport epoch and the frames processed in it before this block.
 struct MeterEntry {
     std::uint64_t epoch = 0;
     std::uint64_t generation = 0;  // the slot's allocation identity, copied from the plan

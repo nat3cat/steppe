@@ -15,12 +15,12 @@
 namespace supple::host {
 
 // A lifecycle command's failure deadline for a `process` deadline of
-// `deadlineMs` (ADR-0013 §5): 5/2 of it plus 2 s.
+// `deadlineMs` (ADR-0013): 5/2 of it plus 2 s.
 int lifecycleDeadlineMs(int deadlineMs) SUPPLE_RT;
 // What is left of a `limitMs` deadline `elapsedNs` after it began, in whole
 // milliseconds rounded up, at least 0: a start posted under a live deadline
 // and waited for off the callback has only the rest of its lifecycle
-// deadline (ADR-0101).
+// deadline (ADR-0081).
 int lifecycleLeftMs(int limitMs, std::int64_t elapsedNs) SUPPLE_RT;
 
 // Bridged calls' timing (BridgeTiming), live and background apart.

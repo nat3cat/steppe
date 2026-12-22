@@ -118,10 +118,10 @@ model::Id levelLane(Vst3App& rig, const char* mode) {
     return env;
 }
 
-// An app with a track, a plug-in modulated through its envelope by a fast LFO
-// (ADR-0096), the plug-in echoing each value it is sent (the gui-lead's
-// second walk, defect 1). `clap`: the edge fixture in its echo mode (36), its
-// parameter 7 (automatable, not modulatable); else Test VST3 Gain's Gain.
+// An app with a track, a plug-in modulated through its envelope by a fast
+// LFO, the plug-in echoing each value it is sent (the gui-lead's second walk,
+// defect 1). `clap`: the edge fixture in its echo mode (36), its parameter 7
+// (automatable, not modulatable); else Test VST3 Gain's Gain.
 struct EchoRig {
     Root root;
     std::unique_ptr<EngineApp> app;
@@ -210,11 +210,11 @@ struct EchoRig {
 
 TEST_CASE("the values the host sends a plug-in are not its edits, though it echoes them") {
     // The gui-lead's second walk, defect 1: a VST3 parameter modulated through
-    // its envelope (ADR-0096) flooded the history with "Plug-in parameter
-    // edit" entries, playing or stopped, and a writing mode wrote points. Both
-    // fixtures echo each value they are sent; over seconds of modulated
-    // running, stopped and playing: no version, no point, the history as it
-    // was. In both executors, and bridged (the bridge carries the outputs).
+    // its envelope flooded the history with "Plug-in parameter edit" entries,
+    // playing or stopped, and a writing mode wrote points. Both fixtures echo
+    // each value they are sent; over seconds of modulated running, stopped and
+    // playing: no version, no point, the history as it was. In both executors,
+    // and bridged (the bridge carries the outputs).
     struct Run {
         bool anticipative;
         const char* isolation;

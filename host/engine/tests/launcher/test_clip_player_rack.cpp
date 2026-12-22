@@ -107,8 +107,8 @@ TEST_CASE("a launch missed before it is decided lands on neither the track nor i
     // The main thread stalls between publishing a launch and deciding it,
     // while the executors play past its bar. The executor that reaches a
     // frame of it undecided marks it missed: nothing switches there. Placed
-    // again at once by launch() (ADR-0097), it switches the track and the
-    // rack together on the next bar.
+    // again at once by launch(), it switches the track and the rack together
+    // on the next bar.
     for (const bool device : {false, true}) {
         Project p;
         rackFollows(p, device);

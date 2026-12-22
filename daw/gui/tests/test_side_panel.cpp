@@ -407,7 +407,7 @@ TEST_CASE("inspector: it says what is selected, and follows the selection and th
 }
 
 TEST_CASE("inspector: a MIDI take's Follow and Bake") {
-    // ADR-0098: take.set {follow}, and take.bake.
+    // Take.set {follow}, and take.bake.
     Fixture f;
     if (!f.ok) return;
     const std::string keys = f.exec("track.add", R"({"name":"Keys"})")["track"].asString();
@@ -465,7 +465,7 @@ TEST_CASE("inspector: a MIDI take's Follow and Bake") {
 }
 
 TEST_CASE("inspector: one item's Timebase, and Written in while its take has a context") {
-    // ADR-0098: the take's own key, read-only.
+    // The take's own key, read-only.
     Fixture f;
     if (!f.ok) return;
     const std::string keys = f.exec("track.add", R"({"name":"Keys"})")["track"].asString();
@@ -1684,8 +1684,8 @@ TEST_CASE("inspector: a grouped comp piece that differs from its group names the
 }
 
 TEST_CASE("inspector: an item's and a clip's Modulation rows list their heard take's routes") {
-    // ADR-0096: one item or clip shows the routes into its active take's FX, as
-    // a track's row does: a line per route to its source.
+    // One item or clip shows the routes into its active take's FX, as a track's
+    // row does: a line per route to its source.
     Fixture f;
     if (!f.ok) return;
     const std::string bass = f.exec("track.add", R"({"name":"Bass"})")["track"].asString();

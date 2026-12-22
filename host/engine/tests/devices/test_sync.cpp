@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// External sync in the engine (ADR-0071): a manual dummy device scripted with
+// External sync in the engine (ADR-0070): a manual dummy device scripted with
 // MIDI clock, MTC and LTC from libs/sync's generators; the transport follows,
 // the chase rate never reaches the project, offline renders ignore it, and
-// LTC output decodes back to the transport. MIDI clock and MTC output
-// (ADR-0073) land on the device's captured MIDI where their audio is heard.
+// LTC output decodes back to the transport. MIDI clock and MTC output land on
+// the device's captured MIDI where their audio is heard.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 
@@ -739,7 +739,7 @@ TEST_CASE("midi clock without follow tempo: Start plays where the master is hear
     }
 }
 
-// --- MIDI clock and MTC output (ADR-0073) ------------------------------------
+// --- MIDI clock and MTC output -----------------------------------------------
 
 namespace {
 
@@ -958,8 +958,8 @@ TEST_CASE("midi clock output: per-port offset, and a port faster than its audio 
         CAPTURE(ahead);
         // Synth's MIDI is 100 frames faster than its audio; Clock Out's 300
         // slower, so its clock must leave 300 frames before the audio it
-        // belongs to: the shared audio lead (ADR-0073 §10) delays the audio
-        // instead of predicting the clock.
+        // belongs to: the shared audio lead delays the audio instead of predicting
+        // the clock.
         Rig rig(ahead, 2, static_cast<std::int64_t>(kRate * 4), {100, -300});
         rig.item(clicks(4, {0.5}));
         rig.run("midi.outputs.set",
@@ -1140,9 +1140,9 @@ TEST_CASE("midi clock output: a clock-only lead is reported and previewed") {
 
 TEST_CASE("midi clock output: a port earlier than the audio leads it, and clock follows the lead") {
     // Synth sends 20 ms before its audio, more than the plan's 512 frames of
-    // latency: the shared hardware MIDI lead (ADR-0072) covers it although
-    // it carries no routed notes, and Clock Out, at offset 0, then waits
-    // with the delayed audio (ADR-0073 §10).
+    // latency: the shared hardware MIDI lead covers it although it carries no
+    // routed notes, and Clock Out, at offset 0, then waits with the delayed
+    // audio.
     for (bool ahead : {false, true}) {
         CAPTURE(ahead);
         Rig rig(ahead, 2, static_cast<std::int64_t>(kRate * 4));
@@ -1427,8 +1427,8 @@ TEST_CASE("midi ports: a file that cannot be used is reported and kept, and the 
 }
 
 TEST_CASE("midi outputs: one command set carries routing and clock members") {
-    // Hardware routing (ADR-0072) and clock output (ADR-0073) once each had
-    // their own midi.outputs.*: one registration, with both sets of members.
+    // Hardware routing and clock output once each had their own
+    // midi.outputs.*: one registration, with both sets of members.
     EngineRegistry registry;
     int outputs = 0;
     for (const cmd::CommandInfo* info : registry.all())
@@ -1538,7 +1538,7 @@ TEST_CASE("midi clock output: engine stop sends Stop from a running cycle") {
         REQUIRE(r);
     };
     run("midi.outputs.set", R"({"port": "Synth", "clock": true, "transport": true})");
-    // A note held on the same port through hardware MIDI routing (ADR-0072).
+    // A note held on the same port through hardware MIDI routing.
     run("track.add", R"({"name": "Keys"})");
     run("item.add", R"({"track": "tr_1", "notation": "voice a; 1: C4:w"})");
     run("route.add", R"({"from": "tr_1", "to_midi": "Synth", "midi": {}})");
@@ -1558,8 +1558,8 @@ TEST_CASE("midi clock output: engine stop sends Stop from a running cycle") {
     app->stopEngine();
     const auto& sent = backend.midiCapture();
     REQUIRE_FALSE(sent.empty());
-    // One stop path (ADR-0073 §9): running cycles carry the slave's Stop,
-    // then the held note's release, in that order on the port.
+    // One stop path: running cycles carry the slave's Stop, then the held
+    // note's release, in that order on the port.
     int stops = 0;
     std::size_t stopAt = sent.size(), offAt = sent.size(), onAt = sent.size();
     for (std::size_t i = 0; i < sent.size(); ++i) {
@@ -1584,9 +1584,9 @@ TEST_CASE("midi clock output: engine stop sends Stop from a running cycle") {
 }
 
 TEST_CASE("sync: a clock chase leaves MIDI capture possible, on the song positions heard") {
-    // A chasing source plays through the rate path with the pitch kept (ADR-0071), here at 1 with
-    // no master yet. A capture of launched MIDI clips is allowed there and commits each launch at
-    // the song position it was heard at.
+    // A chasing source plays through the rate path with the pitch kept, here at 1 with no master
+    // yet. A capture of launched MIDI clips is allowed there and commits each launch at the song
+    // position it was heard at.
     for (bool ahead : {false, true}) {
         CAPTURE(ahead);
         Rig rig(ahead);

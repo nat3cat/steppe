@@ -110,7 +110,7 @@ class LaneLabels : public ui::Node {
                         c.fillRect({x, r.bottom() - 3, std::min(6.f, r.right() - x), 2},
                                    t.color("ink-quiet").withAlpha(.5f));
                 }
-                const bool laneMuted = owner && owner->laneMute;  // a master's prints (ADR-0057)
+                const bool laneMuted = owner && owner->laneMute;  // a master's prints (ADR-0056)
                 const auto tint = Lanes::itemColor(t, *item, owner, lanes_.layout_.rows()[i].type);
                 const bool dim =
                     item->mute || laneMuted || lanes_.layout_.heldTracks.contains(item->track);

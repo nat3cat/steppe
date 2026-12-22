@@ -356,7 +356,7 @@ TEST_CASE("a scope's address lies on the stack its thread registered") {
     CHECK(recorded < high);
 }
 
-// ---- Overhead, informational (ADR-0083) ------------------------------------------
+// ---- Overhead, informational ------------------------------------------
 // What a scope costs on the audio path, measured in an optimized build: alone, and with
 // several workers each in a scope on an instance of its own at the same moment. The cells
 // each fill a cache line for that reason: measured on the 16-byte cells that came first (four

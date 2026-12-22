@@ -101,7 +101,7 @@ Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
     if (!clearScripts_) scripts_->clear();
     history_.replace(std::move(store));
     // A saved project's journals stay on disk, offered on its next open; an unsaved one's went with
-    // its folder above (ADR-0078, ADR-0080).
+    // its folder above (ADR-0078, ADR-0014).
     *file_ = ProjectFile{std::move(file), versions().heads(), {}};
     written_ = {file_->heads, serviceClockMs()};
     const Status prepared = prepare ? prepare() : Status{};
@@ -255,9 +255,9 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     return okStatus();
 }
 
-// The user's modules the project plays go with it, as its media do (ADR-0062): those of every
-// version, since the file keeps branches and may keep undo (ADR-0076). A version the save squashes
-// away costs at most an unused copy.
+// The user's modules the project plays go with it, as its media do: those of every version, since
+// the file keeps branches and may keep undo (ADR-0008). A version the save squashes away costs at
+// most an unused copy.
 void EngineApp::saveUsedModules(const fs::path& project, std::vector<schema::Warning>* warnings) {
     const fs::path dir = projectModuleDir(project);
     if (dir.empty()) return;

@@ -58,9 +58,9 @@ TEST_CASE("recording writer errors stay visible while healthy targets continue")
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
-// ADR-0103: a recording's commit warnings reach the status line from the
-// engine's record.warning events, whoever stopped it: here an agent's transport.stop, then the
-// engine halting with nobody's command to answer. Every record.warning shows, each message once.
+// A recording's commit warnings reach the status line from the engine's record.warning events,
+// whoever stopped it: here an agent's transport.stop, then the engine halting with nobody's
+// command to answer. Every record.warning shows, each message once.
 TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     App a;

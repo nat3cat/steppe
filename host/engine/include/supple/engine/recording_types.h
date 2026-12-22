@@ -15,12 +15,12 @@
 
 namespace supple::engine {
 
-// Recording (ADR-0014): one armed track's input.
+// Recording: one armed track's input.
 struct RecordTarget {
     model::Id track;
     std::vector<int> inputs;  // device input channels, 0-based (one per file channel)
     std::filesystem::path file;
-    // MIDI instead of audio (ADR-0016): which device events it records.
+    // MIDI instead of audio: which device events it records.
     struct Midi {
         std::uint64_t ports = 0;
         int fromChannel = 0, toChannel = 0;
@@ -30,9 +30,9 @@ struct RecordTarget {
         std::int64_t shift = 0;
     };
     std::optional<Midi> midi;
-    // A master's output instead of device input (ADR-0057): two channels,
-    // the master's mix before its own items. startRecording sets
-    // `outputShift`, the master's timeline shift where that mix is produced.
+    // A master's output instead of device input: two channels, the master's
+    // mix before its own items. startRecording sets `outputShift`, the
+    // master's timeline shift where that mix is produced.
     bool output = false;
     std::int64_t outputShift = 0;
     // A rack's Out instead of device channels: stereo input, before items
@@ -40,8 +40,8 @@ struct RecordTarget {
     bool rackInput = false;
 };
 
-// A master recording its output (ADR-0057): its own items do not play
-// within [startSeconds, endSeconds) (the punch range), or anywhere when
+// A master recording its output: its own items do not play within
+// [startSeconds, endSeconds) (the punch range), or anywhere when
 // `everywhere`, so what is heard there is what is recorded.
 struct RecordingMaster {
     model::Id master;
@@ -59,8 +59,8 @@ struct RecordedMidiEvent {
     int voice = -1;
 };
 
-// A contiguous run of a recording on the timeline (ADR-0015): a loop wrap
-// starts a new one. Frames from `fileFrame` on were heard at `timeline` on.
+// A contiguous run of a recording on the timeline: a loop wrap starts a new
+// one. Frames from `fileFrame` on were heard at `timeline` on.
 struct RecordedSegment {
     std::int64_t fileFrame = 0;
     std::int64_t timeline = 0;
@@ -101,8 +101,8 @@ struct RecordedTake {
     std::optional<Error> failure;      // structured first error, including stop/close failures
     std::vector<Error> warnings;       // e.g. recording.loop_runs_full; retained passes are usable
     double sampleRate = 0;             // of the file and of startSample (the engine's rate)
-    // MIDI (ADR-0016): no file; `frames` is the length recorded, `segments`
-    // the runs, the events in time order.
+    // MIDI: no file; `frames` is the length recorded, `segments` the runs, the
+    // events in time order.
     std::optional<RecordedPunch> punch = {};  // authoritative when present
     bool isMidi = false;
     std::vector<RecordedMidiEvent> midi;

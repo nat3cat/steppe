@@ -38,10 +38,10 @@ class StripMenus {
     std::string inputLabel(const model::Id& track) const;
     std::string outputLabel(const model::Id& track) const;  // "out 1/2", "out —"
 
-    // One record input: audio, MIDI or a rack's Out (ADR-0074).
+    // One record input: audio, MIDI or a rack's Out.
     void openInputs(const model::Id& track, const ui::Rect& anchor);
-    // A master's hardware outputs (ADR-0056): None, the device's pairs, then
-    // each output alone (mono).
+    // A master's hardware outputs: None, the device's pairs, then each output
+    // alone (mono).
     void openOutputs(const model::Id& track, const ui::Rect& anchor);
     // The automation lanes of a track, its effects and its sends, or of a VCA:
     // each shown or hidden (made on first show, flat at the control's value),

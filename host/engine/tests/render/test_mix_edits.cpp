@@ -249,7 +249,7 @@ TEST_CASE("what a running plan cannot take still compiles") {
     };
     // A send's encoding is structural: a send to 0 dB drops its encoder, and
     // a send that starts following its source's pan gains one. (Mute and solo
-    // are values since ADR-0093; see below.)
+    // are values since ADR-0060; see below.)
     CHECK(compiles([&](auto& t) {
         t.template modify<model::Route>(m.sendA, [](auto& r) { r.volumeDb = 0; });
     }));
@@ -277,7 +277,7 @@ TEST_CASE("what a running plan cannot take still compiles") {
             x.channels = 4;
         });
     }));
-    // A curve on a level, unless a write pass holds it (ADR-0061).
+    // A curve on a level, unless a write pass holds it.
     CHECK(compiles([&](auto& t) {
         model::Envelope env;
         env.target = {m.a, "volume"};
@@ -348,14 +348,13 @@ TEST_CASE("a playrate edit together with a rack edit compiles (not scalar-only)"
     engine.stop();
 }
 
-// ADR-0095: the plan does not read the context track, so an edit of only its points
-// compiles nothing; any other change with it compiles as that change does, and the
-// same session again is still a maintenance reload that compiles (the shortcut needs
-// the cx storage to differ). This pins those outcomes. It does not exercise the
-// deferral guards of loadContextOnly, which are redundant by construction (every path
-// they protect reloads latest_ itself, and the storage rule refuses a session equal to
-// the running one): they are kept to match the other shortcuts. See engine.md, "Editing
-// a running plan".
+// The plan does not read the context track, so an edit of only its points compiles
+// nothing; any other change with it compiles as that change does, and the same session
+// again is still a maintenance reload that compiles (the shortcut needs the cx storage
+// to differ). This pins those outcomes. It does not exercise the deferral guards of
+// loadContextOnly, which are redundant by construction (every path they protect reloads
+// latest_ itself, and the storage rule refuses a session equal to the running one):
+// they are kept to match the other shortcuts. See engine.md, "Editing a running plan".
 TEST_CASE("a context-only edit compiles nothing and the same session again does") {
     Mix m = mixSession();
     auto [pool, media, backend, engine] =
@@ -803,7 +802,7 @@ TEST_CASE("mix edits reach live and rendered nodes alike, across the frontier" *
 namespace {
 // mixSession() with a gain at -12 dB after each instrument, and a monitored
 // vocal with its own gain: the instruments' gains run in the renderer, the
-// vocal's in the callback (ADR-0093 edits reach both).
+// vocal's in the callback (ADR-0060 edits reach both).
 struct Wet {
     Mix m;
     Id vocal, gainA, gainB, gainVocal;
@@ -919,16 +918,16 @@ std::size_t rendererResumesAt(const EngineOptions& options, std::size_t playhead
 // only the renderer's, only the callback's (a live node's), or both.
 enum class Path { Rendered, Live, Split };
 
-// The value edit against the compiled reload and the unedited run (ADR-0093).
-// In the callback executor they are equal. In the anticipative one, with the
+// The value edit against the compiled reload and the unedited run. In the
+// callback executor they are equal. In the anticipative one, with the
 // renderer full at the edit, a compiled reload is heard from where the
-// renderer resumes. A value edit heard only on rendered tracks is too, and
-// is then equal to the compiled reload sample for sample. One heard on a
-// live track plays there from the next block, and equals the compiled
-// reload once that reload's ramp (Plan::smoothFrames, 480) is done. One
-// that changes both executors' values compiles there, so both switch at the
-// handover: the callback and the renderer take values at different stream
-// positions, and between them the output would be neither session's.
+// renderer resumes. A value edit heard only on rendered tracks is too, and is
+// then equal to the compiled reload sample for sample. One heard on a live
+// track plays there from the next block, and equals the compiled reload once
+// that reload's ramp (Plan::smoothFrames, 480) is done. One that changes both
+// executors' values compiles there, so both switch at the handover: the
+// callback and the renderer take values at different stream positions, and
+// between them the output would be neither session's.
 void checkLikeCompiled(const model::Session& base, const model::Session& next, Path path) {
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 1}}) {
         CAPTURE(options.anticipative);
@@ -1022,7 +1021,7 @@ TwoEdits playTwo(const model::Session& base, const model::Session& first,
 
 TEST_CASE(
     "a rendered edit and then a live one switch together while the first is ahead "
-    "(ADR-0093)" *
+    "" *
     doctest::description("rt")) {
     // a and b muted, the vocal playing. One edit unmutes a (the
     // renderer's values), the next mutes the vocal (the callback's). The
@@ -1104,7 +1103,7 @@ struct ProcessHold {
 
 TEST_CASE(
     "a rendered edit taken while the renderer is inside a block still gates a live one "
-    "(ADR-0093)" *
+    "" *
     doctest::description("rt")) {
     // A rendered edit published while the renderer is
     // inside a block (it took the values at the block's start) is heard from
@@ -1202,8 +1201,8 @@ TEST_CASE(
 
 TEST_CASE("FX wet and bypass edits while playing sound exactly like a compiled reload" *
           doctest::description("rt")) {
-    // ADR-0093: no plan; the stage's own ramp crossfades, as after a compile.
-    // The instruments' gains run in the renderer, the vocal's live.
+    // No plan; the stage's own ramp crossfades, as after a compile. The
+    // instruments' gains run in the renderer, the vocal's live.
     const Wet w = wetSession();
     for (const auto& [name, fxs, bypass, path] :
          std::vector<std::tuple<std::string, std::vector<Id>, bool, Path>>{
@@ -1336,9 +1335,9 @@ TEST_CASE("an FX wet or bypass edit compiles with anything else, or when the FX 
 
 TEST_CASE("mute and solo edits while playing sound exactly like a compiled reload" *
           doctest::description("rt")) {
-    // ADR-0093: track, VCA and route mutes, track and VCA solo, solo-defeat,
-    // on rendered tracks (a, b, the buss; the VCA holds a and b) and a live
-    // one (the vocal).
+    // Track, VCA and route mutes, track and VCA solo, solo-defeat, on rendered
+    // tracks (a, b, the buss; the VCA holds a and b) and a live one (the
+    // vocal).
     const Wet w = wetSession();
     const Mix& m = w.m;
     auto soloed = [&](Id track) {
@@ -1404,8 +1403,7 @@ TEST_CASE("mute and solo edits while playing sound exactly like a compiled reloa
     }
 }
 
-TEST_CASE("an edit is split wherever a value it changes is read (ADR-0093)" *
-          doctest::description("rt")) {
+TEST_CASE("an edit is split wherever a value it changes is read" * doctest::description("rt")) {
     // Each split case changes values in both executors through one branch of
     // changedExecutors alone: a VCA mute read by a live member, a send whose
     // owner is live, a hardware MIDI route read by its live source. Each

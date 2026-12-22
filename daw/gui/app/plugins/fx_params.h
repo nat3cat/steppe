@@ -38,8 +38,8 @@ class ParamPanel {
     // Builds the rows for `fx` under `parent` (a column). Returns how many
     // parameters are shown; an error is returned to display in the panel.
     Result<std::size_t> build(ui::Node& parent, model::Id fx);
-    // The modulatable sliders' live values (telemetry, ADR-0096): call
-    // each pass; redraws only when they move.
+    // The modulatable sliders' live values (telemetry): call each pass;
+    // redraws only when they move.
     void tickLive();
     // Opens the MIDI learn dialog (each row's "MIDI" button; unset: no button).
     std::function<void(LearnRequest)> openLearn;
@@ -54,8 +54,8 @@ class ParamPanel {
     std::size_t semanticRows(ui::Node& parent, const json::Value& params);
     void semanticRow(ui::Node& parent, const Param& param);
     void slider(ui::Node& row, const std::string& key, Travel travel);
-    // The parameter's modulation routes on its slider (ADR-0096), and a depth
-    // drag on their bar (modulation.set).
+    // The parameter's modulation routes on its slider, and a depth drag on
+    // their bar (modulation.set).
     std::optional<ui::ModulationView> modulationView(const std::string& key);
     void setDepth(const std::string& key, double depth);
     // Whether `g` is an edit of `control`; a drag's edits are one undo step.

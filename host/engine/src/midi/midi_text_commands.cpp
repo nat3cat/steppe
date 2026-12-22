@@ -32,8 +32,7 @@ struct MidiWriteResult {
 
 struct MidiGetArgs {
     std::string item;
-    bool sounding = false;  // what sounds, not what is written (ADR-0098,
-                            // following is playback)
+    bool sounding = false;  // what sounds, not what is written
     std::optional<double> from,
         to;  // song beats, with sounding: the heard notes of that range
 };
@@ -113,8 +112,8 @@ std::optional<MidiContext> midiContext(const model::Session& s, const model::Ite
     return out;
 }
 
-// A clip's context as midi.get answers it (ADR-0098): the runs by clip bar and
-// beat, and the lead sheet text. Nothing for a clip with no context.
+// A clip's context as midi.get answers it: the runs by clip bar and beat, and
+// the lead sheet text. Nothing for a clip with no context.
 std::optional<MidiContext> midiContext(const model::Session& s, const model::Clip& clip) {
     if (clip.context.empty()) return std::nullopt;
     const auto meterAt = meterContext(s, 0);
@@ -142,9 +141,9 @@ std::string followName(model::ClipFollow follow) {
                                                  : "none";
 }
 
-// A clip records the chord symbols of its text as its chords (ADR-0098): they
-// replace the ones it had when they differ. Its keys stay, and a text without
-// symbols leaves its context alone.
+// A clip records the chord symbols of its text as its chords: they replace
+// the ones it had when they differ. Its keys stay, and a text without symbols
+// leaves its context alone.
 void recordChords(Context& ctx, const model::Session& s, model::EditTxn& txn, Id id,
                   const std::vector<notation::ChordSymbol>& symbols, int ppq, double startOffset,
                   double playrate) {
@@ -215,8 +214,8 @@ Result<MidiWriteResult> midiWrite(const MidiWriteArgs& a, Context& ctx) {
         music_code::preserveMidi(s, *take, old, compiled->source);
     model::EditTxn& txn = app.txn();
     // A source of its own starts at the item's start again, and the take's
-    // context beat there stays what it was (ADR-0098: the context is anchored to
-    // the source).
+    // context beat there stays what it was (the context is anchored to the
+    // source).
     if (!old.pooled)
         txn.modify<model::Take>(*active, [](model::Take& tk) {
             if (!tk.context.empty()) tk.contextPhase += tk.startOffset;

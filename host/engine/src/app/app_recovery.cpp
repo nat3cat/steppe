@@ -53,7 +53,7 @@ Status EngineApp::mediaInsideProject() {
     // A project with no folder (a headless engine's unsaved one) keeps its
     // media in the engine's own <workdir>/media, which no file names. An
     // unsaved project with a session folder is held to that folder: its
-    // state may have come from a recovered autosave (ADR-0078).
+    // state may have come from a recovered autosave.
     const fs::path project = projectDir();
     if (project.empty()) return okStatus();
     auto outside = [&](const std::string& why) {
@@ -173,7 +173,7 @@ Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
     if (store) {
         // An unsaved project's media live in its session folder: a media_dir
         // that leads elsewhere was not written by this program, and nothing
-        // recorded, rendered or replayed may follow it out (ADR-0078).
+        // recorded, rendered or replayed may follow it out.
         SUPPLE_TRY(confineMedia(*store, *folder, out.warnings));
     } else {
         // The tracks they were recorded on are in the unreadable autosave:
@@ -433,7 +433,7 @@ Result<std::vector<RecordedInfo>> EngineApp::recover(const std::vector<std::stri
             continue;
         }
         const detail::RecordingInfo* side = &*check.side;
-        if (check.midi) {  // placed as stop places it (ADR-0080)
+        if (check.midi) {  // placed as stop places it
             t = *check.midi;
             // Note Out addresses of routes this project no longer has: the
             // events stay, unaddressed. Each voice keeps its own identity
@@ -455,7 +455,7 @@ Result<std::vector<RecordedInfo>> EngineApp::recover(const std::vector<std::stri
             return Error("recover.no_track",
                          r->file + " was recorded on " + t.track.str() + ", which is gone",
                          "/track", "give a track to put it on");
-        // A master's own recordings recover onto it (ADR-0057: audio items).
+        // A master's own recordings recover onto it (audio items).
         if (s.tracks.find(t.track)->type == model::StripType::Buss)
             return Error("track.strip_type", "recover recordings onto a channel or master",
                          "/track", "choose a child channel of the buss instead");

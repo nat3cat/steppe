@@ -220,7 +220,7 @@ void addFxRemove(cmd::Registry& registry) {
 }
 
 // Pins name channels the track has. `out` may go on past its pair with a channel for each
-// auxiliary output (ADR-0020), 0 leaving one unconnected.
+// auxiliary output, 0 leaving one unconnected.
 Status checkPins(const model::PinMap& pins, int channels) {
     const auto check = [&](const std::vector<int>& list, const std::string& name,
                            std::size_t most) -> Status {

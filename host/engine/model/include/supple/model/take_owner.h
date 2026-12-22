@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Who holds a take (ADR-0097, "The take owner"). Every take belongs to
-// exactly one owner, an item or a clip. Code that asks which owner holds a
-// take, or what an owner holds, goes through here rather than scanning
-// `items` or `clips`.
+// Who holds a take (ADR-0097). Every take belongs to exactly one owner, an
+// item or a clip. Code that asks which owner holds a take, or what an
+// owner holds, goes through here rather than scanning `items` or `clips`.
 #pragma once
 
 #include <cstddef>

@@ -5,7 +5,7 @@
 // saved as "audio" in preferences.json. A change restarts a running engine at
 // once. On Linux the rate and buffer are requests to PipeWire through JACK, or
 // forced on the graph while the engine runs; on macOS and Windows they open the
-// native device (ADR-0050).
+// native device (ADR-0004).
 #pragma once
 
 #include <functional>

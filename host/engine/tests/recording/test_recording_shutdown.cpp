@@ -488,11 +488,11 @@ void sameTake(const RecordedTake& a, const RecordedTake& b) {
 }  // namespace
 
 TEST_CASE("a MIDI take's journal places what stopping would commit, written off the audio thread") {
-    // ADR-0080. capture(), captureMidi() and captureRoutedMidi() are the
-    // audio thread's (SUPPLE_RT, checked under the rtsan preset): they only
-    // push to the rings and publish how far capture got; the writer thread
-    // journals. A journal read while recording places the take as finish()
-    // does, loop passes included.
+    // Capture(), captureMidi() and captureRoutedMidi() are the audio thread's
+    // (SUPPLE_RT, checked under the rtsan preset): they only push to the rings
+    // and publish how far capture got; the writer thread journals. A journal
+    // read while recording places the take as finish() does, loop passes
+    // included.
     const fs::path dir =
         fs::temp_directory_path() / ("supple-midi-journal-" + std::to_string(test::processId()));
     fs::remove_all(dir);
@@ -662,9 +662,9 @@ TEST_CASE("a MIDI journal holds only what its writer writes: channel messages an
 }
 
 TEST_CASE("a MIDI take a crash interrupted comes back from its journal, and goes once saved") {
-    // ADR-0080: a MIDI take had no crash-recovery file; now its journal is
-    // offered by project.recoverable and placed by project.recover as stop
-    // would have committed it. Once a saved file holds the take, it goes.
+    // A MIDI take had no crash-recovery file; now its journal is offered by
+    // project.recoverable and placed by project.recover as stop would have
+    // committed it. Once a saved file holds the take, it goes.
     ProcessTempDir root{"supple-midi-crash-"};
     auto created = createApp({.workdir = root.path});
     auto& app = *created;

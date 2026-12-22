@@ -27,11 +27,11 @@ struct RecordedInfo {
     double seconds = 0;
     std::int64_t lostFrames = 0;     // input lost (the disk fell behind, playback dropped out)
     std::vector<std::string> takes;  // every take (one per loop pass)
-    bool stacked = false;            // the takes went into an existing item (ADR-0103)
+    bool stacked = false;            // the takes went into an existing item
     std::vector<RecordingWarning> warnings;
 };
 
-// A transport range (loop or punch), in seconds (ADR-0015).
+// A transport range (loop or punch), in seconds (ADR-0014).
 struct TransportRange {
     bool enabled = false;
     double start = 0, end = 0;
@@ -135,7 +135,7 @@ class TransportControl {
     double playStart_ = 0;  // stop() returns here
     std::vector<std::filesystem::path> recordingFiles_;
     std::set<std::filesystem::path> failuresReported_;
-    bool recordingMasters_ = false;  // armed masters record their output (ADR-0057)
+    bool recordingMasters_ = false;  // armed masters record their output (ADR-0056)
     // The head's master playrate envelope, expanded.
     struct PlayrateCurve {
         model::Id envelope;

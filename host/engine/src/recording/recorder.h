@@ -52,11 +52,11 @@ class FrameRing {
     alignas(64) std::atomic<std::size_t> read_{0};
 };
 
-// A track's input after its input FX (ADR-0014): what it records
-// instead of the raw device channels, and the latency of those FX. For a
-// recorded master (ADR-0056), its output before its own items; the recorder
-// places it from the target's outputShift and ignores `latency`. A rack Out
-// uses its channel's pre-FX tap, with outputShift including its input FX.
+// A track's input after its input FX: what it records instead of the raw
+// device channels, and the latency of those FX. For a recorded master, its
+// output before its own items; the recorder places it from the target's
+// outputShift and ignores `latency`. A rack Out uses its channel's pre-FX
+// tap, with outputShift including its input FX.
 struct ProcessedInput {
     model::Id track;
     const float* channels[2] = {nullptr, nullptr};
@@ -73,15 +73,15 @@ struct RoutedMidiEvent {
 class Recorder {
   public:
     // `loop`: the one in effect as recording starts. Takes are cut into its
-    // passes, and the journals' headers name it (ADR-0014).
+    // passes, and the journals' headers name it.
     Recorder(std::vector<RecordTarget> targets, double rate, std::int64_t latency,
              LoopRange loop = {}, RecordedPunch punch = {});
     Status setPunch(RecordedPunch punch);  // model thread; writer snapshots off RT
     ~Recorder();
-    // While slaved (ADR-0070) the timeline moves at the chase rate, not one
-    // frame per frame: a position within a block of the expected one is the
-    // same run (the take drifts by the chase rate's distance from 1); only a
-    // larger jump (a locate, a loop wrap) starts a new one. Before capture.
+    // While slaved the timeline moves at the chase rate, not one frame per
+    // frame: a position within a block of the expected one is the same run
+    // (the take drifts by the chase rate's distance from 1); only a larger
+    // jump (a locate, a loop wrap) starts a new one. Before capture.
     void setDriftTolerant(bool on) { driftTolerant_ = on; }
     // Creates the files (WAVs, and the MIDI targets' journals at their
     // `file`) and starts the writer thread.
@@ -94,7 +94,7 @@ class Recorder {
     void capture(const float* const* in, std::uint32_t inChannels, std::uint32_t frames,
                  std::int64_t pos, std::span<const ProcessedInput> processed = {}) SUPPLE_RT;
     // Audio thread, after capture() for the same part of the cycle: the
-    // device MIDI in frames [offset, offset + frames) of `events` (ADR-0068).
+    // device MIDI in frames [offset, offset + frames) of `events`.
     void captureMidi(std::span<const MidiInputEvent> events, std::uint32_t offset,
                      std::uint32_t frames) SUPPLE_RT;
     void captureRoutedMidi(model::Id track, std::span<const RoutedMidiEvent> events,
@@ -121,9 +121,9 @@ class Recorder {
         Status firstError = okStatus();
         std::atomic<bool> errorPending{false};
         // Input FX latency (set at the first frame), or a master's offset
-        // (set at construction, ADR-0056): `skip` frames still to drop,
-        // `shift` how far the file runs behind the captured frames (ahead of
-        // them when negative: the start is padded with silence).
+        // (set at construction): `skip` frames still to drop, `shift` how far the
+        // file runs behind the captured frames (ahead of them when negative: the
+        // start is padded with silence).
         std::int64_t skip = 0, shift = 0;
         std::size_t processedHint = 0;  // audio-thread index hint into processedInputs
     };

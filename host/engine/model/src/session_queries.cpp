@@ -112,7 +112,7 @@ std::optional<Id> modulationTargetNode(const Session& s, const EnvTarget& target
     const Id o = target.object;
     if (o.kind == Kind::Fx) {
         if (auto track = trackOfChainFx(s, o)) return track;
-        return trackOfTakeFx(s, o);  // ADR-0096
+        return trackOfTakeFx(s, o);
     }
     if (o.kind == Kind::Track && s.tracks.contains(o)) return o;
     if (const Route* r = o.kind == Kind::Route ? s.routes.find(o) : nullptr) {

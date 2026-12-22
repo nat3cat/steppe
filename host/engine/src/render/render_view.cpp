@@ -55,7 +55,7 @@ Session upstreamSession(const Session& source, Id target, bool auditionNotes) {
             if (excluded(*entry.value)) continue;
             const auto [from, to] = routeNodes(source, *entry.value);
             if (from && to && keep.count(*to)) changed |= keep.insert(*from).second;
-            // A rack send follows its home channel's mute (ADR-0075).
+            // A rack send follows its home channel's mute.
             if (const auto home = model::rackSendHome(source, *entry.value);
                 home && to && keep.count(*to))
                 changed |= keep.insert(*home).second;

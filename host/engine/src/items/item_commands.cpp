@@ -23,7 +23,7 @@ struct ItemAddArgs {
     std::optional<std::int64_t> bar;
     std::optional<double> length;  // beats
     std::optional<std::string> notation, audioFile, midiFile;
-    std::optional<std::string> clip;          // a copy of a clip's takes (ADR-0097)
+    std::optional<std::string> clip;          // a copy of a clip's takes
     std::optional<model::ClipFollow> follow;  // how the clip's notes follow the context
     std::optional<std::string> name;
 };
@@ -84,8 +84,7 @@ struct SplitResult {
 };
 
 // item.add {clip}: a new item from a copy of the clip's takes, converted
-// at the tempo where it lands (ADR-0097 "Converting between an item and a
-// clip").
+// at the tempo where it lands (ADR-0097).
 Result<ItemAddResult> addItemFromClip(Context& ctx, const model::Session& s, model::EditTxn& t,
                                       Id track, double pos, const std::string& text,
                                       std::optional<model::ClipFollow> follow) {

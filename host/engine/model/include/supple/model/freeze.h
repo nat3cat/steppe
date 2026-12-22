@@ -15,7 +15,7 @@ std::vector<Id> freezeFxIds(const Session&, Id track);
 // Includes input/take FX, pooled sources, envelopes and automation items.
 std::optional<Id> frozenOwner(const Session&, Id object);
 // The frozen channel whose racks hold `object` (a module, cable, plugin
-// module's plug-in, or an envelope or automation item on them; ADR-0075).
+// module's plug-in, or an envelope or automation item on them; ADR-0062).
 // The freeze locks them (their edits fail with track.frozen) but does not
 // own them: the rack keeps running for its rack sends.
 std::optional<Id> frozenRackHome(const Session&, Id object);

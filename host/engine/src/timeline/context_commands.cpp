@@ -270,7 +270,7 @@ auto chordInfoSchema() {
 }
 
 // Each following item with a heard note that has no key to read at its place, since
-// such a note sounds as written without another trace (ADR-0098).
+// such a note sounds as written without another trace.
 void warnFollowingNoKey(Context& ctx, const model::Session& after) {
     for (const auto& e : after.items) {
         const model::Item& it = *e.value;

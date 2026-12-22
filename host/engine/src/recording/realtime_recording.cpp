@@ -17,7 +17,7 @@
 
 namespace supple::engine {
 
-// --- recording (ADR-0014) --------------------------------------------------------------------
+// --- recording -------------------------------------------------------------------------------
 
 namespace {
 
@@ -75,7 +75,7 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
     if (control().latest_) SUPPLE_TRY(model::validateRecordingPlayrate(*control().latest_));
     SUPPLE_TRY(detail::validateRecordingPunch(punch));
     // While slaved the chase rate stays close to 1 and is not part of the
-    // project: recording goes ahead (ADR-0070). Only the saved rate counts.
+    // project: recording goes ahead. Only the saved rate counts.
     const auto* slaved = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (shared_.rate.rateScheduling_.load(std::memory_order_acquire) &&
         !(slaved && slaved->syncRate)) {

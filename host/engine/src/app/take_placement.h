@@ -18,7 +18,7 @@ using CompTake =
 
 struct Placement {
     TransportRange punch;  // as it was when the takes were recorded
-    // A pass over an item is a take of it (ADR-0103); else every pass is laid as new items. With
+    // A pass over an item is a take of it (ADR-0014); else every pass is laid as new items. With
     // `comp`, a pass over a part of the item is heard where it was recorded.
     bool stack = false;
     CompTake comp;

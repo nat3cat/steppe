@@ -31,8 +31,8 @@ struct Context {
     json::Value prompted = json::Value::object();  // a built-in's prompted arguments
 };
 
-// A controller's message for an action that follows it (MIDI learn,
-// ADR-0027): its position 0..1, or signed encoder steps.
+// A controller's message for an action that follows it (MIDI learn): its
+// position 0..1, or signed encoder steps.
 struct ControlValue {
     double value = 0;
     int steps = 0;

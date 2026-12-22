@@ -72,7 +72,7 @@ FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dia
     actions_.addUi("ui.file.save", "File: save", [this] { saveProject(false); });
     actions_.addUi("ui.file.save_as", "File: save as…",
                    [this] { chooseProjectFile([this](const auto& path) { saveAs(path); }); });
-    // Main's undo and redo steps kept in the file too (ADR-0076).
+    // Main's undo and redo steps kept in the file too (ADR-0008).
     actions_.addUi("ui.file.save_history", "File: save with undo history",
                    [this] { saveProject(true); });
     actions_.addUi("ui.file.import", "File: import…", [this] {

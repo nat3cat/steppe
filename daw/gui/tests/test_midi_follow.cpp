@@ -290,8 +290,8 @@ TEST_CASE("a following take's roll: the pencil writes what sounds as the row, or
     CHECK(f.notes().asArray().size() == before);
     REQUIRE(errors.size() == 1);
     CHECK(errors[0] == "MIDI: nothing written sounds as G#4 here: draw it in Written");
-    // Under the song's Ab chord the same row is named as its root (ADR-0100);
-    // a key follow ignores the chord, so still nothing sounds as it.
+    // Under the song's Ab chord the same row is named as its root; a key
+    // follow ignores the chord, so still nothing sounds as it.
     f.exec("chord.set", R"({"at":4,"symbol":"Ab"})");
     f.frame();
     f.click(f.at(2.6, 68), {.clicks = 2});
@@ -413,9 +413,9 @@ struct Chorded {
 };
 }  // namespace
 
-// ADR-0100: the roll's labels spell each note by the key and chord where it
-// starts, by the place midi.get names it at (model::writtenNamePlace), so the
-// two agree however the take is moved against the song.
+// The roll's labels spell each note by the key and chord where it starts, by
+// the place midi.get names it at (model::writtenNamePlace), so the two agree
+// however the take is moved against the song.
 TEST_CASE("the roll names each note by its chord, as midi.get does") {
     Fixture f;
     if (!f.ok) return;

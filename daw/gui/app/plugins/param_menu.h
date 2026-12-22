@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The parameter menu (docs/specs/gui-arrange.md#track-panel; ADR-0058 and ADR-0066 notes): a
-// right-click on a strip's fader, pan or button, in the track panel or the
-// mixer, or on a VCA's fader, mute or solo opens one menu, the same in both
-// places:
+// The parameter menu (docs/specs/gui-arrange.md#track-panel; ADR-0027 and ADR-0019): a
+// right-click on a strip's fader, pan or button, in the track panel or the mixer, or on a
+// VCA's fader, mute or solo opens one menu, the same in both places:
 // - MIDI learn… for the control, naming what is bound now (a pan has one
 //   entry per bar of its mode, and one for its gain compensation);
 // - Show or Hide lane where the parameter can be automated, as the lanes

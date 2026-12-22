@@ -21,7 +21,7 @@ std::tm localTime(std::time_t time) {
 
 unsigned long processId() { return static_cast<unsigned long>(::getpid()); }
 // Milliseconds since the kernel started this process (exec and dynamic
-// loading included), for the cold-start gate (ADR-0005 §5: < 300 ms).
+// loading included), for the cold-start gate (ADR-0005: < 300 ms).
 double millisecondsSinceProcessStart() {
 #if defined(__linux__)
     std::ifstream stat("/proc/self/stat");

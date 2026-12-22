@@ -71,8 +71,8 @@ inline void project(Project& p, bool liveFeed) {
               : R"({"rack": "rk_1", "type": "notes", "source": "tr_3"})");  // mo_2
     p.run("cable.add", R"({"from": "mo_2.gate", "to": "mo_1.l"})");
     // cl_3 through a gain in its take chain, which a route from Transport's
-    // `playing` (in a rack on tr_2) moves (ADR-0096): tr_2's launches enter
-    // its clip chain early (preenter), under the same invariants.
+    // `playing` (in a rack on tr_2) moves: tr_2's launches enter its clip
+    // chain early (preenter), under the same invariants.
     const std::string rack = p.run("rack.add", R"({"track": "tr_2"})")["rack"].asString();
     const std::string out =
         p.run("module.add", R"({"rack": ")" + rack + R"(", "type": "mod_out"})")["module"]

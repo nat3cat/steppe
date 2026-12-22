@@ -123,8 +123,8 @@ Status validateStripRules(const Session& s) {
             if (t.parent || !roots.contains(e.id))
                 return trackError("a master must be a listed root", path + "/parent",
                                   "give a master no parent and list it in project.masters");
-            // A master's pan is a balance (ADR-0019 §5); modes and laws are
-            // a channel's or buss's (ADR-0066).
+            // A master's pan is a balance (ADR-0019); modes and laws are a channel's
+            // or buss's.
             const Track plain;
             if (t.panMode != plain.panMode || t.width != plain.width ||
                 t.panLeft != plain.panLeft || t.panRight != plain.panRight || t.panLaw)
@@ -147,7 +147,7 @@ Status validateStripRules(const Session& s) {
         if (t.type == StripType::Channel && !t.children.empty())
             return trackError("a channel cannot have children", path + "/children",
                               "add a buss and place the channels under it");
-        // A master may be armed: it records its output (ADR-0057). Inputs,
+        // A master may be armed: it records its output (ADR-0056). Inputs,
         // monitoring, record modes and input FX stay on channels.
         if (t.type != StripType::Channel &&
             ((t.record.armed && t.type != StripType::Master) || t.record.input ||
@@ -169,7 +169,7 @@ Status validateStripRules(const Session& s) {
                  learn.param == "pan_right" || learn.param == "pan_boost"))
                 return trackError("a master has no " + learn.param, path + "/learn",
                                   "learn these pan controls on a channel or buss");
-        if (t.hwOutput) {  // ADR-0056
+        if (t.hwOutput) {
             const auto& out = *t.hwOutput;
             if (t.type != StripType::Master)
                 return trackError("only masters play to hardware outputs", path + "/hw_output",
@@ -180,7 +180,7 @@ Status validateStripRules(const Session& s) {
                     path + "/hw_output", "e.g. [3, 4] for a pair, [5] for mono, [] for none");
         }
         // A MIDI-only input may retain its legacy alias in record.input;
-        // two distinct routes would be two inputs (ADR-0074).
+        // two distinct routes would be two inputs (ADR-0062).
         if (t.record.input && t.record.midiInput && t.record.input != t.record.midiInput)
             return Error("track.record_input", "a track has one input: audio, MIDI or rack",
                          path + "/record/input",
@@ -209,7 +209,7 @@ Status validateStripRules(const Session& s) {
             return trackError("only channels and masters hold items",
                               "/items/" + e.id.str() + "/track",
                               "put the items on a child channel and route it into the buss");
-        // A master's items are prints of a mix (ADR-0057): audio only.
+        // A master's items are prints of a mix: audio only.
         if (t && t->type == StripType::Master)
             for (Id take : e.value->takes)
                 if (const Take* tk = s.takes.find(take);
@@ -255,7 +255,7 @@ Status validateStripRules(const Session& s) {
                     "route hardware into a channel, then send that channel to the key");
             continue;
         }
-        if (r.to.hwChannels)  // ADR-0056: a master's hw_output, not a route
+        if (r.to.hwChannels)  // A master's hw_output, not a route
             return Error("route.hw_output", "hardware outputs are set on a master, not routed",
                          "/routes/" + e.id.str() + "/to",
                          "route the track into a master and set that master's hw_output "
@@ -272,7 +272,7 @@ Status validateStripRules(const Session& s) {
             if (to->type == StripType::Channel && !r.from.hwChannels && !r.from.module)
                 return routeError(e.id, "a channel accepts only hardware and rack inputs", "to",
                                   "add a buss and route the channels into it; use fx for a key");
-            // A buss or master takes a rack's Out as a rack send (ADR-0075).
+            // A buss or master takes a rack's Out as a rack send.
             if (to->type != StripType::Channel && !r.from.track && !r.from.module)
                 return routeError(
                     e.id, "a buss/master accepts audio only from tracks", "from",

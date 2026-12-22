@@ -291,7 +291,7 @@ struct Checker {
         }
         if (scope != SignalPaths::Scope::All) return;
         // A modulation route is an edge from its source's rack to the node
-        // that applies its target (ADR-0096).
+        // that applies its target.
         for (const auto& e : s.modulations) {
             if (skipRoutes && skipRoutes->count(e.id)) continue;
             const RackModule* m = s.modules.find(e.value->source.module);
@@ -374,7 +374,7 @@ struct Checker {
                         fail(at("routes", e.id, "learn"), "MIDI sends can learn mute only");
             } else if (r.from.module && r.to.track) {
                 // A channel takes an Out as its input; a buss or master takes
-                // it as a rack send, level and mute only (ADR-0075).
+                // it as a rack send, level and mute only (ADR-0062).
                 const Track* t = s.tracks.find(*r.to.track);
                 if (t && t->type == StripType::Channel && t->record.input != e.id)
                     fail(at("routes", e.id, "to"),
@@ -880,7 +880,7 @@ Status checkStructure(const Session& s, bool editValidated, EditTxn::Source sour
     c.modulations();
     c.context();
     c.envelopes();
-    checkLauncher(s, c.errors);     // scenes and clips (ADR-0097)
+    checkLauncher(s, c.errors);     // scenes and clips
     checkTakeContext(s, c.errors);  // a take's context and follow (ADR-0098)
     if (c.errors.empty()) return {};
     if (c.errors.size() == 1) return c.errors.front();

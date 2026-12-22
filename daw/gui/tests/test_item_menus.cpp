@@ -359,8 +359,8 @@ TEST_CASE("arrange gestures: the menus paste where they open; the menu bar's has
 }
 
 TEST_CASE("arrange gestures: the Item menu sets how a MIDI take sounds against the song") {
-    // ADR-0098: Play as written, Follow the song's key or chords, and Bake into
-    // notes, for an item whose heard take is MIDI.
+    // Play as written, Follow the song's key or chords, and Bake into notes,
+    // for an item whose heard take is MIDI.
     Fixture f;
     if (!f.ok) return;
     auto& g = f.view->gestures();

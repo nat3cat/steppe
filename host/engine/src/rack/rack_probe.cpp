@@ -40,9 +40,9 @@ struct ProbeArgs {
 double rounded(double x, double step = 1e-4) { return std::round(x / step) * step; }
 
 // The key and chord that hold at a running frame of the probe's render (from_beat's window), as
-// the session's context track has them (ADR-0095). Everything it reads is the project's: the
-// context points, the tempo map, the master playrate and from_beat, so the same project and
-// arguments name the same notes.
+// the session's context track has them. Everything it reads is the project's: the context
+// points, the tempo map, the master playrate and from_beat, so the same project and arguments
+// name the same notes.
 using PlaceAt = std::function<harmony::Place(double frame)>;
 
 // The lowest master playrate the probe's render plays at, never above 1 (above it the render is

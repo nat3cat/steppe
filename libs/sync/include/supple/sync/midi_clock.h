@@ -61,7 +61,7 @@ struct ClockReceiverConfig {
     // Tempo loop bandwidth (Hz): lower is steadier, higher follows tempo
     // changes faster. 0.3 Hz: tempo within 0.06% under +-1 ms of jitter.
     // A step that puts a clock half a period off restarts the loop, which
-    // then re-acquires in a few beats (spec §3.2).
+    // then re-acquires in a few beats.
     double bandwidthHz = 0.3;
     // No clock for this long (or for 4 clock periods, if longer) means the
     // signal is lost: not present, not locked. Running state stays as the

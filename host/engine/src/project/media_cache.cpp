@@ -199,7 +199,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         auto take = *t;
         take.transients.reset();
         take.music.reset();
-        take.rackCapture.reset();  // a link (ADR-0156) is provenance only
+        take.rackCapture.reset();  // a link is provenance only
         take.chain.clear();
         take.takeMarkers.clear();
         take.name.clear();
@@ -422,8 +422,8 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         }
     }
     // Clips after the arrangement, in launch order, as far as the budget goes
-    // (ADR-0097 "Memory"). A clip's take is never warped (clip.add refuses
-    // one), so it is a variant of the whole source.
+    // (ADR-0097). A clip's take is never warped (clip.add refuses one), so it
+    // is a variant of the whole source.
     const ResidentSamples resident = residentSamples(s, dir, rate);
     out->clipsSkipped = resident.clipsSkipped;
     for (const model::Id id : clipsInLaunchOrder(s)) {

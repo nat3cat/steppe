@@ -317,7 +317,7 @@ void Mixer::addSends(Strip& st, ui::Node& body) {
 
 // Where the signal enters and leaves: a channel's record input, and "out",
 // where a click opens the routing matrix and a drag onto a buss or master
-// makes a send. A master's picks the device outputs it plays to (ADR-0056).
+// makes a send. A master's picks the device outputs it plays to.
 void Mixer::addRouting(Strip& st, ui::Node& body, const model::Track& t) {
     const model::Id id = st.id;
     const std::string& tid = st.track;
@@ -377,7 +377,7 @@ void Mixer::addPosition(Strip& st, ui::Node& body, const model::Track& t) {
     st.mono->hint = views::names::kMono;
     st.pan->rotary = true;
     st.pan->layout.height = ui::SizeRule::fixed(kPositionH);
-    // Each bar sets what the strip's pan mode gives it (ADR-0066).
+    // Each bar sets what the strip's pan mode gives it.
     const auto bar = [this, tid, id, control = st.pan](int part) {
         return [this, tid, id, control, part](double value, ui::Gesture g) {
             const model::Track* now = app_.head().tracks.find(id);
@@ -388,7 +388,7 @@ void Mixer::addPosition(Strip& st, ui::Node& body, const model::Track& t) {
     };
     st.pan->onChange = bar(0);
     st.pan->onSecondChange = bar(1);
-    // A drag on a modulated bar edits its route's depth (ADR-0096).
+    // A drag on a modulated bar edits its route's depth.
     st.pan->onDepth = [this, id](int part, double depth, ui::Gesture g) {
         if (const model::Track* now = app_.head().tracks.find(id))
             setDepth({id, panField(*now, part)}, depth, g);
@@ -397,9 +397,9 @@ void Mixer::addPosition(Strip& st, ui::Node& body, const model::Track& t) {
 }
 
 // Over the fader: arm, monitor, mute, solo, one cell each and always in that
-// place. A buss has no arm or monitor and a master no monitor (ADR-0057: a
-// master records its output): their cells stay empty, so M and S line up
-// across every strip.
+// place. A buss has no arm or monitor and a master no monitor (a master
+// records its output): their cells stay empty, so M and S line up across
+// every strip.
 void Mixer::addStateRow(Strip& st, ui::Node& body, const model::Track& t) {
     const std::string& tid = st.track;
     auto& row = ui::addRow(body, "mixer.state." + tid, kStateH, kCellGap);

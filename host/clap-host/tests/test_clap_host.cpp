@@ -66,7 +66,7 @@ TEST_CASE("a multi-out instrument's auxiliary outputs reach the block, in proces
     }
 }
 
-TEST_CASE("a mono main port meets a stereo block: the mean in, both sides out (ADR-0104)") {
+TEST_CASE("a mono main port meets a stereo block: the mean in, both sides out") {
     // The fixtures' tremolo starts at 0.75 (frame 0). Left 1, right 0.5:
     // a mono input hears 0.75; a stereo one, mono-sum, 0.75 * 1 + 0.25 * 0.5.
     setBridgeExecutable(BRIDGE_PATH);
@@ -426,7 +426,7 @@ TEST_CASE("isolation: a bridged instance behaves like the in-process one") {
     r.deactivate();
 }
 
-TEST_CASE("a sidechain key reaches CLAP and VST3 plug-ins, in process and isolated (ADR-0018)") {
+TEST_CASE("a sidechain key reaches CLAP and VST3 plug-ins, in process and isolated") {
     // Every declared port gets a buffer (the key-mix fixture errors otherwise);
     // the key sums into the output; without a key the plug-in hears silence.
     auto check = [](Instance& inst, bool keyActive) {

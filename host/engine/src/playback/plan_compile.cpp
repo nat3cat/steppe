@@ -22,7 +22,7 @@
 namespace supple::engine::detail {
 
 namespace {
-// A strip's pan controls (ADR-0066); a master's pan is a balance.
+// A strip's pan controls (ADR-0019); a master's pan is a balance.
 PanSettings stripPan(const model::Project& project, const model::Track& t) {
     if (t.type == model::StripType::Master) return {model::PanMode::Pan, t.pan, 100, -100, 100, {}};
     return {t.panMode, t.pan, t.width, t.panLeft, t.panRight, model::panLawOf(project, t)};
@@ -47,7 +47,7 @@ Result<std::vector<Id>> topoOrder(const Session& s) {
     std::map<Id, std::set<Id>> feeds;  // source -> targets
     std::map<Id, int> indeg;
     for (const auto& e : s.tracks) indeg[e.id];
-    for (const auto& e : s.racks) indeg[e.id];  // racks are nodes too (ADR-0062)
+    for (const auto& e : s.racks) indeg[e.id];  // racks are nodes too
     auto link = [&](Id a, Id b) {
         if (feeds[a].insert(b).second) ++indeg[b];
     };
@@ -137,7 +137,7 @@ void pinStage(Plan& p, const Node& n, const model::PinMap& pins, Stage& st) {
         st.inPin[0] = pins.in[0] - 1;
         st.inPin[1] = pins.in[pins.in.size() > 1 ? 1 : 0] - 1;
     }
-    // out: the main pair, then the auxiliary outputs' channels (ADR-0021).
+    // out: the main pair, then the auxiliary outputs' channels.
     const std::vector<int> mainOut(
         pins.out.begin(),
         pins.out.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(2, pins.out.size())));
@@ -186,9 +186,9 @@ void compileStrip(Plan& p, Node& n, std::size_t index, const model::Project& pro
     n.type = t.type;
     n.master = t.type == model::StripType::Master;
     n.decodeInput = t.type != model::StripType::Channel;
-    n.postItems = n.master;  // a master's items join after its plain stage (ADR-0057)
+    n.postItems = n.master;  // a master's items join after its plain stage
     // A recorded master (armed, or still recording) and its items while it
-    // records: silent in the punch range, else everywhere (ADR-0057).
+    // records: silent in the punch range, else everywhere (ADR-0056).
     const auto recorded = std::find_if(recording.begin(), recording.end(),
                                        [&](const RecordingMaster& r) { return r.master == n.id; });
     if (n.master && (t.record.armed || recorded != recording.end()))
@@ -400,7 +400,7 @@ void EdgeCompiler::midi(Id id, const model::Route& r) {
 }
 
 // Racks (ADR-0062): an Out module into its channel, unity. An Out into a buss
-// or master is a rack send (ADR-0075), at its level and mute.
+// or master is a rack send, at its level and mute.
 void EdgeCompiler::rackOut(Id id, const model::Route& r) {
     const model::RackModule* m = s.modules.find(*r.from.module);
     if (!m || !index.count(m->rack) || !index.count(*r.to.track)) return;
@@ -444,7 +444,7 @@ void EdgeCompiler::audio(Id id, const model::Route& r) {
     ed.rackIn = rackIn;
     ed.from = index.at(*r.from.track);
     ed.route = id;
-    if (r.to.fx) {  // a key route: into that stage's sidechain input (ADR-0018)
+    if (r.to.fx) {  // a key route: into that stage's sidechain input
         const model::Track& owner = *s.tracks.find(*toTrack);
         ed.stage = static_cast<int>(std::find(owner.chain.begin(), owner.chain.end(), *r.to.fx) -
                                     owner.chain.begin());
@@ -471,8 +471,8 @@ void EdgeCompiler::audio(Id id, const model::Route& r) {
     add(std::move(ed), *toTrack, 1 + id.n);
 }
 
-// Main pairs make the matrix; pairs that touch auxiliary channels become links
-// (ADR-0020).
+// Main pairs make the matrix; pairs that touch auxiliary channels become
+// links.
 void EdgeCompiler::mapChannels(Edge& ed, const model::Route& r, Id id, int fromChannels,
                                int toChannels) {
     float m[2][2] = {{0.0f, 0.0f}, {0.0f, 0.0f}};
@@ -503,8 +503,8 @@ void compileEdges(Plan& p, const Session& s, const std::map<Id, std::size_t>& in
     EdgeCompiler(p, s, index).run();
 }
 
-// Modulation routes (ADR-0096), in route id order. Every route is an
-// edge, enabled or not (amendment M-l).
+// Modulation routes, in route id order. Every route is an edge, enabled or
+// not (amendment M-l).
 void compileModulations(Plan& p, const Session& s, const std::map<Id, std::size_t>& index) {
     for (const auto& e : s.modulations) {
         const model::Modulation& m = *e.value;
@@ -545,8 +545,7 @@ void compileModulations(Plan& p, const Session& s, const std::map<Id, std::size_
             } else if (input != owner.inputChain.end()) {
                 me.inputStage = static_cast<int>(input - owner.inputChain.begin());
             } else if (const auto where = model::takeFxOwner(s, m.target.object)) {
-                // A take FX (ADR-0096): the chain the plan compiled for its
-                // take, if it plays it.
+                // A take FX: the chain the plan compiled for its take, if it plays it.
                 const auto& chains = p.nodes[me.to].takeChains;
                 for (std::size_t c = 0; c < chains.size() && me.takeChain < 0; ++c) {
                     if (chains[c].take != where->take) continue;
@@ -561,7 +560,7 @@ void compileModulations(Plan& p, const Session& s, const std::map<Id, std::size_
                     p.nodes[me.to].modClipChain = true;  // its launches enter early
             }
         } else if (s.tracks.contains(*target) && s.tracks.find(*target)->freeze) {
-            me.inert = true;  // a frozen track's routes are inert (ADR-0096 "Freeze")
+            me.inert = true;  // a frozen track's routes are inert
         }
         p.nodes[me.to].modIn.push_back(p.modEdges.size());
         p.modEdges.push_back(std::move(me));
@@ -576,12 +575,12 @@ void compileSolo(Plan& p, const Session& s) {
         if (!n.rack) n.soloSilenced = silenced.contains(n.id);
 }
 
-// The master playrate, as an external sync chases it (ADR-0071).
+// The master playrate, as an external sync chases it (ADR-0070).
 void compilePlayrate(Plan& p, const Session& s, const SyncOverrides* sync) {
     p.masterPlayrate = s.project->playrate;
     p.rateEnabled = p.masterPlayrate.rate != 1 || model::activePlayrateEnvelope(s).has_value();
     if (sync && sync->rate) {
-        // External sync chases with the live rate, pitch preserved (ADR-0071).
+        // External sync chases with the live rate, pitch preserved.
         p.syncRate = true;
         p.rateEnabled = true;
         p.masterPlayrate.preservePitch = true;
@@ -670,9 +669,8 @@ void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>
                 for (TakeChain& tc : n.takeChains) {
                     if (tc.take != o) continue;
                     if (tc.clipChain) {
-                        // A clip's, wherever it plays (ADR-0097): from its
-                        // start, in beats on a MIDI clip (kClipBeatTicks) and
-                        // seconds on an audio one (samples).
+                        // A clip's, wherever it plays: from its start, in beats on a MIDI clip
+                        // (kClipBeatTicks) and seconds on an audio one (samples).
                         const model::Clip* clip = s.clips.find(tc.item);
                         const bool midi = clip && clip->kind == model::ClipKind::Midi;
                         a.points.clear();
@@ -726,7 +724,7 @@ void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>
 // audio crosses the frontier: its rings carry the main pair, so a strip that
 // feeds a live strip's aux channels, or is fed from aux into a live one, plays
 // live too, and what it feeds. A modulation edge carries no audio, so its
-// source and target run in one executor (ADR-0096).
+// source and target run in one executor.
 void joinExecutors(Plan& p) {
     std::vector<std::size_t> pulled;  // racks a modulation target made live
     for (bool changed = true; changed;) {
@@ -832,7 +830,7 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
         }
     // External sync runs the whole graph in the callback, as monitoring
     // does for what it reaches, so transport and rate changes are heard after
-    // the device's latency rather than the render-ahead (ADR-0071).
+    // the device's latency rather than the render-ahead.
     if (sync && sync->allLive)
         for (Node& n : p.nodes) n.live = p.anyLive = true;
     // The master is the output: live whenever anything is (even a monitored
@@ -903,7 +901,7 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
             }
             continue;
         }
-        if (e.rackSend) {  // ADR-0075: run by the rack, after its Out
+        if (e.rackSend) {  // Run by the rack, after its Out
             p.nodes[e.from].out.push_back(static_cast<std::size_t>(&e - p.edges.data()));
             if (e.rackHome >= 0) {
                 const Node& home = p.nodes[static_cast<std::size_t>(e.rackHome)];
@@ -925,7 +923,7 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
             continue;
         }
         if (e.rackOut >= 0) continue;  // a rack's Out: its audio as is
-        // A modulated level moves, so it takes the encoder (ADR-0096).
+        // A modulated level moves, so it takes the encoder.
         const bool modulated =
             e.route && std::any_of(s.modulations.begin(), s.modulations.end(), [&](const auto& m) {
                 return m.value->target.object == *e.route && m.value->target.param == "volume";
@@ -1032,7 +1030,7 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
     std::map<Id, std::size_t> index;
     for (std::size_t i = 0; i < order->size(); ++i) index[(*order)[i]] = i;
     p.mainMaster = index.at(model::kMaster);
-    for (Id m : s.project->masters) {  // ADR-0056
+    for (Id m : s.project->masters) {
         const auto channels = model::hardwareOutputs(*s.tracks.find(m), m);
         if (channels.empty()) continue;
         p.outputs.push_back(
@@ -1066,7 +1064,7 @@ Status checkStrips(const Plan& p) {
                          "report this track-type compiler inconsistency with the project and "
                          "session.describe; a valid track should not fail this check");
         // Items play on channels before the chain and on masters after the
-        // plain stage (ADR-0057): never into a summing input, never on a buss.
+        // plain stage: never into a summing input, never on a buss.
         if (n.postItems != n.master ||
             (n.type == model::StripType::Buss && (n.hasItems() || !n.events.empty())))
             return Error("engine.strip_order", "items are placed where the track type forbids", {},
@@ -1082,12 +1080,12 @@ Status checkStrips(const Plan& p) {
                 return Error("engine.strip_edge", "input is not topologically ordered", {},
                              "report this routing compiler inconsistency with the project and "
                              "session.describe, including the affected routes from route.list");
-            // Racks (ADR-0062): an Out module's audio enters its channel as is;
-            // a send into an In module is linear, through its own encoder.
+            // Racks: an Out module's audio enters its channel as is; a send into an In
+            // module is linear, through its own encoder.
             if (e.midi) continue;
             if (e.rackOut >= 0 || e.rackIn >= 0) {
                 // A channel takes an Out as its input; a summing strip, as
-                // a rack send after its decode (ADR-0075).
+                // a rack send after its decode.
                 if ((e.rackOut >= 0) == e.encode || (e.rackIn >= 0) != bool(n.rack) ||
                     (e.rackOut >= 0 && !p.nodes[e.from].rack) ||
                     (e.rackOut >= 0 && e.rackSend != n.decodeInput) ||
@@ -1105,7 +1103,7 @@ Status checkStrips(const Plan& p) {
                                  "session.describe, including the affected routes from route.list");
                 continue;
             }
-            if (e.auxOnly) {  // linear links into auxiliary channels (ADR-0020)
+            if (e.auxOnly) {  // linear links into auxiliary channels
                 if (e.encode)
                     return Error("engine.strip_edge", "aux-only routes are not encoded", {},
                                  "report this routing compiler inconsistency with the project and "

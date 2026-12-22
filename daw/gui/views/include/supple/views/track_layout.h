@@ -38,8 +38,8 @@ struct TrackRow {
     bool operator==(const TrackRow&) const = default;
 };
 
-// The masters that have an arrange row (ADR-0057): their lane, for a master
-// that is armed or holds items.
+// The masters that have an arrange row: their lane, for a master that is
+// armed or holds items.
 std::set<model::Id> masterLanes(const model::Session& session);
 
 // Whether every take of `item` is audio (or empty).
@@ -51,8 +51,8 @@ inline bool audioItem(const model::Session& session, const model::Item& item) {
     return true;
 }
 
-// Whether a row can hold `item` (any item when null; ADR-0057): a channel any
-// item, a master's lane audio items only, busses and automation lanes none.
+// Whether a row can hold `item` (any item when null): a channel any item, a
+// master's lane audio items only, busses and automation lanes none.
 inline bool holdsItem(const model::Session& session, const TrackRow& row, const model::Item* item) {
     if (row.lane() || row.type == model::StripType::Buss) return false;
     return row.type == model::StripType::Channel || !item || audioItem(session, *item);
@@ -148,13 +148,13 @@ class TrackLayout {
     // A modulation route's signal range (the app reads the rack catalog);
     // empty: every source -1..1. The lanes' bands read it.
     UnipolarSource unipolarSource;
-    // Modulation telemetry (ADR-0096): each bound route's target's live
-    // offset (EngineApp::modulationOffsets), given each pass through
+    // Modulation telemetry: each bound route's target's live offset
+    // (EngineApp::modulationOffsets), given each pass through
     // ArrangeView::setModulationOffsets; empty while nothing plays.
     std::map<model::Id, double> liveOffsets;
-    // The tracks a clip, or a launcher stop, holds now (ADR-0097; given each
-    // pass through ArrangeView::setLaunchState): their items dim, as muted
-    // ones, since the arrangement is not what they play.
+    // The tracks a clip, or a launcher stop, holds now (given each pass
+    // through ArrangeView::setLaunchState): their items dim, as muted ones,
+    // since the arrangement is not what they play.
     std::set<model::Id> heldTracks;
     // The lane row of a target (with or without an envelope).
     std::optional<std::size_t> indexOfTarget(const model::EnvTarget& target) const;

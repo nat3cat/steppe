@@ -182,7 +182,7 @@ void replayRetirementCheckpoint() {
 json::Value args(std::string_view text) { return json::parse(text).value(); }
 std::string content(const model::Session& s) {
     auto doc = model::projectToJson(s);
-    // ADR-0008: undo retains lineage allocation high-water marks.
+    // Undo retains lineage allocation high-water marks.
     doc["project"].asObject().erase("next_ids");
     return json::writeCanonical(doc);
 }

@@ -493,7 +493,7 @@ TEST_CASE("masters' hardware outputs: defaults, round trip and the 2.3 route for
     CHECK(warnings[0].code == "project.hw_output_route");
 }
 
-TEST_CASE("masters: arm, audio items and lane mute round trip (ADR-0057)") {
+TEST_CASE("masters: arm, audio items and lane mute round trip") {
     EditTxn t(Session::create(), 1);
     Track alt;
     alt.type = StripType::Master;
@@ -1032,7 +1032,7 @@ TEST_CASE("render settings: a 2.2 file migrates to schema 2.3 and reopens byte-i
     }
 }
 
-TEST_CASE("pan modes and laws save, reopen and are refused on masters (ADR-0066)") {
+TEST_CASE("pan modes and laws save, reopen and are refused on masters") {
     EditTxn t(Session::create(), 1);
     auto project = t.project();
     project.panLaw = {-4.5, true};
@@ -1134,7 +1134,7 @@ TEST_CASE("pan controls: envelopes and learn round trip and refuse masters") {
     CHECK(bus.commit());
 }
 
-TEST_CASE("project timecode saves, reopens and defaults for old projects (ADR-0071)") {
+TEST_CASE("project timecode saves, reopens and defaults for old projects") {
     // Old files (and new ones at the default) have no timecode: 30 fps from
     // 00:00:00:00, and nothing is written for it.
     for (const char* format : {"supple.project/2.9", "supple.project/2.11"}) {
@@ -1238,7 +1238,7 @@ TEST_CASE("every collection reaches a known section at the depth the file lists 
     }
 }
 
-TEST_CASE("console summing: console_encode and console_decode round trip (ADR-0106)") {
+TEST_CASE("console summing: console_encode and console_decode round trip") {
     using A = ConsoleAlgorithm;
     struct Case {
         A encode, decode;

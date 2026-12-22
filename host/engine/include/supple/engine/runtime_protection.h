@@ -40,15 +40,15 @@ struct RuntimeProtectionError {
 struct RuntimeProtectionStatus {
     bool requested = false;
     bool active = false;
-    // The CPU idle-latency request only (ADR-0086): a bridged plug-in plays
-    // live, so the request is held without being asked for. Linux only;
-    // macOS and Windows have no per-process request of this kind.
+    // The CPU idle-latency request only (ADR-0081): a bridged plug-in plays
+    // live, so the request is held without being asked for. Linux only; macOS
+    // and Windows have no per-process request of this kind.
     bool automatic = false;
     std::optional<RuntimeProtectionError> error;
 };
 
 // While the engine runs on Linux, the process is kept out of transparent huge
-// pages (ADR-0084): khugepaged collapsing its heap stalls an audio thread that
+// pages (ADR-0012): khugepaged collapsing its heap stalls an audio thread that
 // touches the range, behind a low-priority kernel thread holding the process's
 // address-space lock. `advisedOnly`: regions a plug-in advised (MADV_HUGEPAGE)
 // keep huge pages, on kernels from 6.18; otherwise none do. Never active on

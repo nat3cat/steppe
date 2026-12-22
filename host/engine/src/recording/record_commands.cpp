@@ -54,8 +54,8 @@ schema::Schema<RecordSettings> recordSettingsSchema() {
 }
 
 schema::Schema<RecordCommitArgs> recordCommitSchema() {
-    // The bounds of a MIDI journal (ADR-0014): a replayed record.commit is
-    // read from a project's history, the same file boundary.
+    // The bounds of a MIDI journal: a replayed record.commit is read from a
+    // project's history, the same file boundary.
     constexpr double limit = static_cast<double>(detail::kRecordingClockLimit);
     const auto clock = schema::integer().range(-limit, limit);
     const auto length = schema::integer().range(0, limit);
@@ -146,8 +146,8 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
         for (std::size_t k = 0; k < t.events.size(); ++k) {
             const RecMidiArg& e = t.events[k];
             const std::string event = at + "/events/" + std::to_string(k);
-            // A channel message as captured (ADR-0014): a status
-            // 0x80..0xEF, then two 7-bit data bytes.
+            // A channel message as captured: a status 0x80..0xEF, then two 7-bit data
+            // bytes.
             if (e.bytes.size() != 3 || e.bytes[0] < 0x80 || e.bytes[0] > 0xef ||
                 e.bytes[1] > 0x7f || e.bytes[2] > 0x7f)
                 return Error("record.midi", "a recorded MIDI event is not a channel message",
@@ -256,8 +256,8 @@ json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const Trans
         t.track = r.track.str();
         std::error_code ec;
         const fs::path rel = media.empty() ? fs::path() : fs::relative(r.file, media, ec);
-        // A MIDI take's file is its crash-recovery journal (ADR-0014): not
-        // part of what a merge replays.
+        // A MIDI take's file is its crash-recovery journal: not part of what a
+        // merge replays.
         if (!r.isMidi)
             t.file = !ec && !rel.empty() && *rel.begin() != ".." ? rel.generic_string()
                                                                  : r.file.string();

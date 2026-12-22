@@ -198,11 +198,11 @@ std::set<Id> soloSilencedTracks(const Session& s) {
         if (e.value->from.track && e.value->to.track) {
             // A MIDI send keeps what its soloed source plays audible, but a
             // soloed destination does not bring back its source's sound: the
-            // MIDI arrives whether or not the source is heard (ADR-0067).
+            // MIDI arrives whether or not the source is heard (ADR-0068).
             down[*e.value->from.track].push_back(*e.value->to.track);
             if (!e.value->midi) up[*e.value->to.track].push_back(*e.value->from.track);
         } else if (const auto home = rackSendHome(s, *e.value)) {
-            // A rack send is its home channel's send (ADR-0075).
+            // A rack send is its home channel's send (ADR-0062).
             down[*home].push_back(*e.value->to.track);
             up[*e.value->to.track].push_back(*home);
         }

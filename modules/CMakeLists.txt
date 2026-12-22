@@ -127,7 +127,7 @@ target_include_directories(rack-stock PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/rack/in
 target_link_libraries(rack-stock PUBLIC supple::script-runtime)
 supple_target_defaults(rack-stock)
 # As a source export builds a script: no contraction, signed overflow wraps,
-# so the C++ build plays the same bits as the JIT (ADR-0032).
+# so the C++ build plays the same bits as the JIT.
 supple_compile_options(rack-stock PRIVATE -ffp-contract=off -fwrapv ${_supple_kernel_flags})
 # Generated wrappers live in per-module namespaces. Group them so the
 # compiler parses the script runtime once per batch of modules.

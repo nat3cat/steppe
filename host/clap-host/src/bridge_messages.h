@@ -24,7 +24,7 @@ namespace supple::host::bridge {
 inline constexpr std::uint32_t kVersion = 34;
 
 inline constexpr std::uint32_t kMaxChannels = 16;  // of the main input, main output and key
-// A plug-in's further auxiliary output channels go to scratch in the bridge (ADR-0021).
+// A plug-in's further auxiliary output channels go to scratch in the bridge.
 inline constexpr std::uint32_t kMaxAuxChannels = 128;
 inline constexpr std::uint32_t kMaxAuxPorts = 128;
 inline constexpr std::uint32_t kMaxParamClears = 4096;
@@ -140,8 +140,8 @@ struct Acknowledge : Nothing {
     using Reply = std::vector<std::uint32_t>;
 };
 
-// The file sent with it is where the bridge describes its plug-ins and its own crash
-// (ADR-0083). `version` is the record's.
+// The file sent with it is where the bridge describes its plug-ins and its own
+// crash. `version` is the record's.
 struct KeepRun {
     static constexpr Op kOp = Op::KeepRun;
     using Reply = Nothing;

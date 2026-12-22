@@ -140,7 +140,7 @@ Status RuntimeProtection::setPreventDeepIdle(bool requested, bool running) {
 
 Status RuntimeProtection::setBridgedLive(bool live, bool running) {
 #if !defined(__linux__)
-    live = false;  // no per-process idle-latency request to hold (ADR-0086)
+    live = false;  // no per-process idle-latency request to hold
 #endif
     if (live == latency_.automatic) return {};
     latency_.automatic = live;
@@ -187,8 +187,8 @@ Status RuntimeProtection::applyLatency() {
         // Linux closes even on EINTR, so retrying could close a reused fd.
         (void)ops_->closeLatency(fd);
     }
-    // Held for a live bridged plug-in without the option (ADR-0086): no
-    // option to disable, and audio plays without it.
+    // Held for a live bridged plug-in without the option (ADR-0081): no option
+    // to disable, and audio plays without it.
     const bool automatic = !latency_.requested;
     std::string hint = automatic ? "the request is made only while a bridged plug-in plays live, "
                                    "and audio plays without it; retry after resolving the device "
@@ -238,7 +238,7 @@ void RuntimeProtection::applyThp() {
                                                 " (errno " + std::to_string(value) + ")",
                                             "/thp_opt_out", hint, value};
     };
-    // What the process already has stays (ADR-0084): whatever launched it, or
+    // What the process already has stays (ADR-0012): whatever launched it, or
     // a plug-in, may have kept it out of huge pages entirely (1), stricter
     // than advised-only, or as advised-only (3). Only from none (0) does the
     // engine change it, and only that is undone at stop.
@@ -326,7 +326,7 @@ void RuntimeProtection::start() {
 }
 
 void RuntimeProtection::stop() {
-    latency_.automatic = false;  // no engine, no live plug-in (ADR-0086)
+    latency_.automatic = false;  // no engine, no live plug-in
     if (!latency_.requested) latency_.error.reset();
     (void)releaseLatency();
     (void)releaseMemory();

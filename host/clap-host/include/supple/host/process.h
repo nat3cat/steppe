@@ -57,7 +57,7 @@ struct Transport {
 };
 
 // An audio port past the main one: a multi-out instrument's "Kick" or
-// "Out 3-4" (ADR-0021).
+// "Out 3-4" (ADR-0020).
 struct AudioPortInfo {
     std::string name;
     std::uint32_t channels = 0;
@@ -68,12 +68,12 @@ struct ProcessBlock {
     std::uint32_t inputChannels = 0;
     float* const* outputs = nullptr;  // main output channels
     std::uint32_t outputChannels = 0;
-    // The key (ADR-0018): the plug-in's sidechain input; null = silence.
+    // The key: the plug-in's sidechain input; null = silence.
     const float* const* sidechain = nullptr;
     std::uint32_t sidechainChannels = 0;
-    // The outputs past the main port (ADR-0021): every auxiliary output
-    // port's channels in declaration order. Null, or fewer channels than the
-    // plug-in has: the rest go to scratch.
+    // The outputs past the main port: every auxiliary output port's channels
+    // in declaration order. Null, or fewer channels than the plug-in has: the
+    // rest go to scratch.
     float* const* auxOutputs = nullptr;
     std::uint32_t auxOutputChannels = 0;
     std::uint32_t frames = 0;
@@ -128,7 +128,7 @@ struct OutputEvent {
 // `lost`: the block's output never arrived and never will (a bridged block
 // that missed its live deadline or was skipped behind one, or a failed
 // bridge): process() returned silence and no events, whatever the plug-in
-// made of it (ADR-0088).
+// made of it (ADR-0081).
 struct OutputEvents {
     std::span<OutputEvent> storage;
     std::size_t count = 0;

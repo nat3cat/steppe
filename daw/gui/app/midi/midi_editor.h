@@ -92,10 +92,9 @@ class MidiEditor {
     // The peak service an audio clip's waveform reads (the app's); none: no
     // waveform is drawn. peaksReady() repaints it when a pyramid arrives.
     void setPeaks(peaks::PeakService* peaks) { peaks_ = peaks; }
-    // Modulation on the clip-time lanes (ADR-0096): which
-    // sources are 0..1, for the band, and the engine's live offsets (the
-    // arrange's, each pass), for the live dot. Unset: every source counts
-    // as -1..1 and no live value is drawn.
+    // Modulation on the clip-time lanes: which sources are 0..1, for the band,
+    // and the engine's live offsets (the arrange's, each pass), for the live
+    // dot. Unset: every source counts as -1..1 and no live value is drawn.
     void setModulation(const views::UnipolarSource* unipolar,
                        const std::map<model::Id, double>* live) {
         unipolar_ = unipolar;
@@ -144,9 +143,9 @@ class MidiEditor {
     // The chord field for the song's chord at a project beat, opened at a
     // window point.
     void editSongChord(double beat, ui::Point at);
-    // The open clip's or item take's own key and chords (ADR-0098), at beats of the strip over the
-    // roll: the chord field; the right-click menu (`chord`: the beat of the chord point under the
-    // pointer); a point moved, or copied, as a drag does.
+    // The open clip's or item take's own key and chords, at beats of the strip over the roll: the
+    // chord field; the right-click menu (`chord`: the beat of the chord point under the pointer);
+    // a point moved, or copied, as a drag does.
     void editContextChord(double beat, ui::Point at);
     void openContextMenu(double beat, std::optional<double> chord, ui::Point at);
     void moveContextPoint(model::ContextType type, double from, double to, bool copy);

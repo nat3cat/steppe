@@ -890,7 +890,7 @@ TEST_CASE("a MIDI clip plays through the track's MIDI send") {
     }
 }
 
-// --- A rack's Notes module follows its source track (ADR-0097) -----
+// --- A rack's Notes module follows its source track ----------------
 
 TEST_CASE("an applied launch frees its slot once every executor is done with it" *
           doctest::description("rt")) {
@@ -1079,7 +1079,7 @@ TEST_CASE("play and a launch during a count-in leave the count running" *
     }
 }
 
-// --- A clip's take chain (ADR-0097) -----------------------
+// --- A clip's take chain ----------------------------------
 
 TEST_CASE("a clip with a take chain launched while stopped plays from the play start" *
           doctest::description("rt")) {
@@ -1310,8 +1310,8 @@ TEST_CASE("a clip through its take's chain keeps its phase when the song wraps b
 }
 
 TEST_CASE("a launch onto a track with a clip chain waits the chain's latency longer") {
-    // ADR-0097: the input side takes the launch the lead early, so the floor
-    // is that much later.
+    // The input side takes the launch the lead early, so the floor is that
+    // much later.
     for (const bool latent : {false, true}) {
         CAPTURE(latent);
         Project p;
@@ -1338,7 +1338,7 @@ TEST_CASE("a launch onto a track with a clip chain waits the chain's latency lon
     }
 }
 
-// --- Capturing a performance and committing it (ADR-0097) ------------------
+// --- Capturing a performance and committing it -----------------------------
 
 namespace {
 
@@ -2117,7 +2117,7 @@ TEST_CASE("launch.commit: history, undo, pooling and refusals") {
         return requireError(p.bus->execute({name, args, kOrigin}));
     };
     // Stopped with nothing kept: nothing to commit (a kept capture commits
-    // with the engine stopped, ADR-0097).
+    // with the engine stopped).
     CHECK(fails("launch.commit", j("{}")).code == "launch.capture");
     CHECK(fails("launch.capture", j(R"({"on": true})")).code == "engine.stopped");
     // tr_1 plays cl_1 from bar 2 for a bar: a performance given outright,

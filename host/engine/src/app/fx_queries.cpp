@@ -251,7 +251,7 @@ Result<std::uint32_t> FxQueries::latencySamples(Id id, const model::FxInstance& 
 Result<FxQueries::PlainEdit> FxQueries::withPlainParams(Id id, const json::Value& values) {
     const auto s = client_.view();
     if (const auto owner = model::frozenOwner(s, id)) return model::frozenError(s, *owner, "/fx");
-    if (const auto home = model::frozenRackHome(s, id))  // a frozen home's rack (ADR-0075)
+    if (const auto home = model::frozenRackHome(s, id))  // a frozen home's rack (ADR-0062)
         return model::frozenError(s, *home, "/fx");
     if (!values.isObject())
         return Error("fx.params", "values must be an object", "/values",

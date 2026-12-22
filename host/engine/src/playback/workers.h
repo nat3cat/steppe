@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Internal: the engine's worker pool (ADR-0012/0023, realtime.md). It runs a
-// task graph — one render block of a plan, one task per node — on its
-// threads and the submitting thread together: a task starts once the tasks
-// it depends on have finished; ready tasks wait in a bounded lock-free queue.
-// Results do not depend on the thread count because every task reads only
-// finished inputs and writes only its own state.
+// Internal: the engine's worker pool (ADR-0012, realtime.md). It runs a task
+// graph — one render block of a plan, one task per node — on its threads and
+// the submitting thread together: a task starts once the tasks it depends on
+// have finished; ready tasks wait in a bounded lock-free queue. Results do
+// not depend on the thread count because every task reads only finished
+// inputs and writes only its own state.
 #pragma once
 
 #include <atomic>
@@ -68,8 +68,8 @@ struct TaskGraph {
     // Optional static cost of tasks [0, serialFrom) for the live pool's Auto
     // helper count (LiveDemand), set by the plan after build(): their weight
     // beyond one a task (a stage or module each, more for an instrument), and
-    // how many have a bridged stage, whose calls may block (ADR-0085). Unset,
-    // Auto weighs the tasks alone and keeps no helper for bridged waits.
+    // how many have a bridged stage, whose calls may block. Unset, Auto weighs
+    // the tasks alone and keeps no helper for bridged waits.
     std::uint32_t prefixWeight = 0;
     std::uint32_t prefixBridged = 0;
 
@@ -96,9 +96,9 @@ class Workers {
     // `self`: without a device `backend`, a policy each helper sets on itself as
     // it starts, all or none (ThreadStartup); startupStatus() says which.
     // `extra` threads besides the helpers join the same barrier (the renderer:
-    // ADR-0026 rule 3 leaves every background thread normal if any refuses):
-    // each calls enterStartup(helpers() + k) on itself, and the main thread
-    // then finishStartup(). Without them the constructor finishes it.
+    // ADR-0012 rule 3 leaves every background thread normal if any refuses):
+    // each calls enterStartup(helpers() + k) on itself, and the main thread then
+    // finishStartup(). Without them the constructor finishes it.
     Workers(unsigned helpers, Hooks hooks, Backend* backend = nullptr,
             std::optional<ThreadPolicy> self = std::nullopt, unsigned extra = 0);
     Status startupStatus() const { return startupStatus_; }
@@ -113,8 +113,8 @@ class Workers {
     // The default helper count: every CPU the calling thread may use but two,
     // less the caller.
     static unsigned defaultHelpers();
-    // Main thread: every helper's scheduling (ADR-0026), stopping at the first
-    // failure; the first helper's (None without helpers).
+    // Main thread: every helper's scheduling, stopping at the first failure;
+    // the first helper's (None without helpers).
     Status setPolicy(ThreadPolicy policy);
     ThreadPolicy policy();
 

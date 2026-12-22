@@ -443,7 +443,7 @@ std::string chordsOf(const Compiled& c) {
 }
 }  // namespace
 
-TEST_CASE("notation hands over the chord symbols as compiled (ADR-0098)") {
+TEST_CASE("notation hands over the chord symbols as compiled") {
     SUBCASE("two voices, a tie, a slash chord") {
         const auto c = requireValue(compile(
             "voice bass\n1: {Cm7}:h~ {Cm7}:h\n2: {F/A}:w\nvoice lead\n1: {Cm7}:w\n2: C4:w\n"));

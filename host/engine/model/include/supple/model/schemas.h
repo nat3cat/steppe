@@ -18,7 +18,7 @@ schema::Schema<StripType> stripTypeSchema();
 schema::Schema<RoutePan> routePanSchema();
 schema::Schema<PanLaw> panLawSchema();    // {db: 0|-2.5|-3|-4.5|-6, boost}
 schema::Schema<PanMode> panModeSchema();  // pan | dual | width
-// The project's timecode (ADR-0071): {rate: "30", start: "00:00:00:00"},
+// The project's timecode (ADR-0070): {rate: "30", start: "00:00:00:00"},
 // either member optional (30 fps, 00:00:00:00); the start is a label valid
 // at the rate (";" before the frames in drop-frame).
 schema::Schema<sync::TimecodeMapping> timecodeSchema();
@@ -41,7 +41,7 @@ schema::ObjectBuilder<T>& controlBindingFields(schema::ObjectBuilder<T>& b) {
     return b;
 }
 schema::Schema<ParamLearn> paramLearnSchema();          // {param, midi, mode, …} (ADR-0027)
-schema::Schema<ControlLearn> controlLearnSchema();      // {param, midi, mode, …} (ADR-0058)
+schema::Schema<ControlLearn> controlLearnSchema();      // {param, midi, mode, …}
 schema::Schema<TrackTimebase> trackTimebaseSchema();    // project | time | beats | beats_position
 schema::Schema<ItemTimebase> itemTimebaseSchema();      // track | time | beats | beats_position
 schema::Schema<ChainMidi> chainMidiSchema();            // bus | instrument (ADR-0068)

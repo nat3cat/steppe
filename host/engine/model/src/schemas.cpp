@@ -372,11 +372,11 @@ const Schema<Playrate>& schemaOf<Playrate>() {
     return s;
 }
 
-// The pre-2.24 `console9` bool (ADR-0106 §1). Read: when neither
-// console_encode nor console_decode is present, true is console9 both ways and
-// false none both ways; otherwise it is ignored. Written: false only when both
-// stages are none, so an older reader keeps linear summing (true, its default,
-// is omitted).
+// The pre-2.24 `console9` bool (ADR-0019). Read: when neither console_encode
+// nor console_decode is present, true is console9 both ways and false none
+// both ways; otherwise it is ignored. Written: false only when both stages are
+// none, so an older reader keeps linear summing (true, its default, is
+// omitted).
 constexpr std::string_view kLegacyConsole9 = "console9";
 static Schema<Project> legacyConsole9(Schema<Project> base) {
     json::Value ex = base.jsonSchema();
@@ -752,9 +752,9 @@ const Schema<Take>& schemaOf<Take>() {
         dflt(b, d.takeMarkers);
         b.field("chain", &Take::chain, ids());
         dflt(b, d.chain);
-        // Context and follow (2.21, ADR-0098 amended). The values are read as written and
-        // made fit after the open (fitTakeContext), so a point or a period against the rules
-        // opens with a warning and never fails the file.
+        // Context and follow (2.21, ADR-0098). The values are read as written and made fit
+        // after the open (fitTakeContext), so a point or a period against the rules opens
+        // with a warning and never fails the file.
         b.field("context", &Take::context, schema::arrayOf(schemaOf<ContextPoint>()));
         dflt(b, d.context);
         b.field("context_period", &Take::contextPeriod, num());
@@ -790,7 +790,7 @@ Schema<PinMap> pinMapSchema() {
     auto pins = schema::arrayOf(intS().range(1, kMaxTrackChannels));
     b.field("in", &PinMap::in, pins);
     dflt(b, d.in);
-    // Past the main pair, 0 leaves an auxiliary output unconnected (ADR-0021).
+    // Past the main pair, 0 leaves an auxiliary output unconnected (ADR-0020).
     b.field("out", &PinMap::out, schema::arrayOf(intS().range(0, kMaxTrackChannels)));
     dflt(b, d.out);
     b.field("key", &PinMap::key, pins);
@@ -1043,7 +1043,7 @@ namespace {
 
 // A `follow` (a clip's, schema 2.20; a take's, 2.21). A name this build does not know reads
 // as none with a follow_reset warning, so a file from a later build opens (the open never
-// fails for a context, ADR-0098).
+// fails for a context).
 Schema<ClipFollow> followSchema(const char* resetCode, const char* what) {
     return {std::string(what) + " follow",
             [resetCode](const json::Value& v, ClipFollow& out, schema::DecodeCtx& ctx,

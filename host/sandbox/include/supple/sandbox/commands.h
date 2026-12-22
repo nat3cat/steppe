@@ -38,8 +38,8 @@ class SandboxHost : public cmd::Host {
     explicit SandboxHost(std::unique_ptr<Session> session, std::filesystem::path commandLog = {});
 
     Session& session() { return *session_; }
-    // The Lua runtime scripts run in (ADR-0006): attach the dispatcher once it
-    // exists, then script.run works and scripts receive bus events.
+    // The Lua runtime scripts run in: attach the dispatcher once it exists,
+    // then script.run works and scripts receive bus events.
     void attachCommands(cmd::Dispatcher& dispatcher);
     lua::Runtime* scripting() { return scripts_.get(); }
     std::vector<std::pair<std::string, json::Value>> takeEvents();

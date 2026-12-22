@@ -238,8 +238,8 @@ void addTakeActivate(cmd::Registry& registry) {
     addChecked(registry, std::move(c));
 }
 
-// The take with the context and follow take.set asks for (ADR-0098), and what had
-// to give for them to fit.
+// The take with the context and follow take.set asks for, and what had to give
+// for them to fit.
 struct TakeContext {
     model::Take take;
     std::vector<model::ClipContextNote> notes;
@@ -525,7 +525,7 @@ Result<ItemResult> extractFromClip(EngineApp& app, const model::Session& s,
     shaped->item.takes = {take};
     shaped->item.activeTake = take;
     // The take gets the clip's context in its own beats and the clip's follow, as when a clip
-    // is laid (ADR-0098); a clip with none leaves the take's as they are.
+    // is laid; a clip with none leaves the take's as they are.
     if (clip.kind == model::ClipKind::Midi && !clip.context.empty())
         t.modify<model::Take>(take, [&](model::Take& k) {
             for (const auto& n : model::takeContextFromClip(k, clip, 0.0, clip.follow))

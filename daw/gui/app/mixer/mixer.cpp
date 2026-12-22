@@ -135,7 +135,7 @@ std::unique_ptr<ui::Node> Mixer::build() {
     grip.reset = [this] { setHeight(defaultHeight()); };
     auto& header = panel->emplace<ui::PanelBar>("mixer.header", kHeaderH);
     header.showFrom(header.emplace<ui::Heading>("mixer.title", ui::Icon::Mixer, "Mixer"), 398);
-    // The project's console summing (ADR-0106): the encode every strip ends
+    // The project's console summing (ADR-0019): the encode every strip ends
     // with and the decode every buss and master starts with, each a menu of
     // the eight algorithms.
     std::vector<ui::Choice> consoles;

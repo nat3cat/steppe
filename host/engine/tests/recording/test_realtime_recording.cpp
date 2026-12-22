@@ -99,7 +99,7 @@ bool waitForRecorder(Predicate predicate) {
 }
 
 // Two synths into the main master; the first also feeds a cue master with no
-// device outputs (ADR-0056/0057). Both masters armed.
+// device outputs. Both masters armed.
 struct MasterMix {
     model::Session session;
     Id cue, first, second;
@@ -172,9 +172,9 @@ TEST_CASE("a stalled recording writer preserves overflow gaps and loop file posi
 }
 
 TEST_CASE("a master's take starts with the device input's takes, padded by the round trip") {
-    // ADR-0057: device input captured at P was heard at P - 100 (round trip);
-    // the master's output at P belongs to P - 40 (its own shift). Its frames
-    // go 60 frames later in its file, so both files start at P - 100.
+    // Device input captured at P was heard at P - 100 (round trip); the
+    // master's output at P belongs to P - 40 (its own shift). Its frames go 60
+    // frames later in its file, so both files start at P - 100.
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-rec-master-" + std::to_string(supple::test::processId()));
     std::filesystem::remove_all(dir);

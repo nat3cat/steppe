@@ -246,7 +246,7 @@ TEST_CASE("playrate envelope scale: logarithmic ratios, unity and bounded editin
     CHECK_FALSE(views::envScale(env));
 }
 
-TEST_CASE("a master's lane: armed or holding items, above its automation lanes (ADR-0057)") {
+TEST_CASE("a master's lane: armed or holding items, above its automation lanes") {
     model::EditTxn txn(model::Session::create(), 1);
     model::Track track;
     track.parent = model::kMaster;
@@ -609,10 +609,10 @@ TEST_CASE("modulated targets have lanes keyed by target, with or without an enve
 }
 
 TEST_CASE("a plug-in lane's modulation band follows the parameter's curve (CLAP domain)") {
-    // The engine adds depth x the CLAP range to the CLAP value (ADR-0096),
-    // which for a stock plug-in's float parameter is its position on the
-    // curve. A log cutoff at 1 kHz, depth 0.1 bipolar, moves 0.1 of the travel
-    // each way: 0.3 decades, 501 Hz to 1995 Hz.
+    // The engine adds depth x the CLAP range to the CLAP value, which for a
+    // stock plug-in's float parameter is its position on the curve. A log
+    // cutoff at 1 kHz, depth 0.1 bipolar, moves 0.1 of the travel each way:
+    // 0.3 decades, 501 Hz to 1995 Hz.
     model::EditTxn txn(model::Session::create(), 1);
     model::FxInstance fx;
     fx.plugin.id = "log-cutoff-test";

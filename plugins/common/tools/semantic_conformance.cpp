@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
             const bool stepped = (cp->flags & CLAP_PARAM_IS_STEPPED) != 0;
             if (type == "float") {
                 check(cp->min == 0.0 && cp->max == 1.0 && !stepped,
-                      m.key + ": float params use the normalized CLAP range (ADR-0010)");
+                      m.key + ": float params use the normalized CLAP range");
                 const bool readonly =
                     e.find("flags") &&
                     json::writeCompact(*e.find("flags")).find("readonly") != std::string::npos;

@@ -181,7 +181,7 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
         built->masterPlayrate.rate == 1 && built->rateEnvelope.points.empty())
         built->rateStretch = true;  // a glide's converters (keepStretch)
     built->buffers = control().bufferPool_.get();
-    built->gestureHolds = true;  // ADR-0061: the hand holds its lanes
+    built->gestureHolds = true;  // The hand holds its lanes
     auto sources = media_.prepareSources(session, projectDir, start_.config_.sampleRate);
     if (!sources) return sources.error();
     built->preparedSources = *sources;
@@ -192,8 +192,8 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
 bool Engine::Impl::restartChangedKeys(const detail::Plan& plan) {
     // A key connected or disconnected is part of a VST3's activation (its
     // auxiliary bus) and of a CLAP plug-in's with port activation, which a
-    // processing instance cannot change: it gets a fresh one (ADR-0018).
-    // Other CLAP plug-ins hear the key or silence as is.
+    // processing instance cannot change: it gets a fresh one (ADR-0020). Other
+    // CLAP plug-ins hear the key or silence as is.
     bool changed = false;
     for (const detail::Node& n : plan.nodes)
         detail::forEachStage(n, [&](const detail::Stage& st) {
@@ -209,8 +209,7 @@ bool Engine::Impl::restartChangedKeys(const detail::Plan& plan) {
 void Engine::Impl::connectMidiPorts(detail::Plan& plan) {
     if (std::any_of(plan.nodes.begin(), plan.nodes.end(),
                     [](const detail::Node& n) { return n.midiIn.has_value() || n.rack; })) {
-        const std::vector<std::string> ports =
-            control().backend_->midi().inputs().names;  // ADR-0016
+        const std::vector<std::string> ports = control().backend_->midi().inputs().names;
         for (detail::Node& n : plan.nodes) {
             if (n.midiIn) n.midiIn->ports = midiPortMask(ports, n.midiIn->device);
             if (n.rack)  // Notes modules playing a device (ADR-0062)
@@ -245,7 +244,7 @@ void Engine::Impl::giveRings(detail::Plan& plan) {
                 std::make_unique<detail::ChunkRing>(chunks, quantum, true, start_.deviceOutputs_);
         }
         // A recorded master the renderer runs reaches the callback through a
-        // record ring (ADR-0057).
+        // record ring (ADR-0056).
         for (detail::RecordTap& tap : plan.recordTaps)
             if (!plan.split || !plan.nodes[tap.node].live) {
                 tap.ring = static_cast<int>(plan.recordRings.size());
@@ -296,7 +295,7 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
     control().midiSettingsDirty_ = false;
     control().outputLatency_ = static_cast<std::uint32_t>(plan->outputLatency);
     // Audio is heard after the plan's latency and the hardware MIDI lead,
-    // which every sending port's clock and MTC follow too (ADR-0073 §10).
+    // which every sending port's clock and MTC follow too (ADR-0070).
     shared_.sync.syncOutputLatency_.store(
         plan->outputLatency + plan->hardwareLead + control().device_.outputLatency,
         std::memory_order_relaxed);
@@ -304,7 +303,7 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
                                         std::memory_order_relaxed);
     shared_.sync.syncAudioLead_.store(plan->hardwareLead, std::memory_order_relaxed);
     control().warnings_ = plan->warnings;
-    for (const detail::OutputTap& o : plan->outputs)  // ADR-0056
+    for (const detail::OutputTap& o : plan->outputs)
         if (std::max(o.left, o.right) >= static_cast<int>(start_.deviceOutputs_))
             control().warnings_.push_back(
                 plan->nodes[o.node].id.str() + " plays to output " +
@@ -357,7 +356,7 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
     shared_.handoff.latestPlan_.store(plan.get(), std::memory_order_release);
     launcher().voidOldTrajectory(*plan);
     // The callback's instances: the live nodes', or all of them without the
-    // renderer (ADR-0086).
+    // renderer (ADR-0081).
     {
         const auto& callback = start_.options_.anticipative ? plan->liveInstances : plan->instances;
         control().bridgedLive_ =

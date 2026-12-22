@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Recording over an item makes a take of it (ADR-0103).
+// Recording over an item makes a take of it (ADR-0014).
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include <algorithm>

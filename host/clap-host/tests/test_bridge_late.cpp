@@ -26,10 +26,10 @@ using namespace supple;
 using namespace supple::host;
 
 namespace {
-// A scripted bridge audio thread for the live path (ADR-0081). It answers the
-// requests it receives in turn, the n-th (from 1) only once `allowed` >= n.
-// The gate is an atomic, so nothing depends on timing: a call made under a
-// deadline already past is late exactly when the peer holds its request.
+// A scripted bridge audio thread for the live path. It answers the requests
+// it receives in turn, the n-th (from 1) only once `allowed` >= n. The gate
+// is an atomic, so nothing depends on timing: a call made under a deadline
+// already past is late exactly when the peer holds its request.
 using Outcome = Instance::ProcessResult;
 struct GatedPeer {
     bridge::Layout layout{64, 2, 2};
@@ -178,7 +178,7 @@ TEST_CASE("a late bridged request stays outstanding when its number wraps throug
 
 TEST_CASE("what skipped blocks tell a late bridged plug-in reaches it with the next block") {
     // A block skipped while a late one is outstanding keeps its events for the next: with a note
-    // off among them, the note would sound on (ADR-0081 §4).
+    // off among them, the note would sound on.
     GatedPeer peer;
     Buffers buf(64);
     const Event on = note(Event::Kind::NoteOn, 60, 3);
@@ -845,9 +845,9 @@ TEST_CASE("a bridged start that misses its live deadline is unanswered, not refu
             CHECK(peer.instance->startUnanswered());
         }
         peer.release();
-        // Its answer is looked for, never waited for (ADR-0101): asked again
-        // until it is seen, the answer and not a second start. The bound
-        // only guards a bridge that died.
+        // Its answer is looked for, never waited for: asked again until it is
+        // seen, the answer and not a second start. The bound only guards a bridge
+        // that died.
         bool started = false;
         for (int asked = 0; !started; ++asked) {
             REQUIRE(asked < 60'000);

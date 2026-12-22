@@ -403,7 +403,7 @@ Result<std::vector<Id>> layClipOnTimeline(model::EditTxn& t, const model::Sessio
         }
         return laid;
     }
-    // How long the item lasts, in the clip's unit (ADR-0097 "Scene <-> section").
+    // How long the item lasts, in the clip's unit (ADR-0097).
     double length = clip.length;
     if (clip.mode == model::ClipMode::Once) {
         length = std::min(clip.length, span);

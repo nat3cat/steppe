@@ -28,7 +28,7 @@ std::string countsText(const model::Session& session);
 
 // What the engine's events of one pass (EngineApp::takeEvents) say about a
 // recording, whoever or whatever stopped it: a record.error, then each
-// record.warning once, joined by "; " (ADR-0103). Empty when they say nothing.
+// record.warning once, joined by "; ". Empty when they say nothing.
 std::string recordingNote(const model::Session& session,
                           const std::vector<std::pair<std::string, json::Value>>& events);
 

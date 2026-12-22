@@ -17,15 +17,15 @@ namespace supple::views {
 // What a command that laid clips on the timeline did with their keys, in a
 // few words for the status line, read from the answer's
 // `followed` blocks. The notes are laid as written and sound as the place
-// says (ADR-0098, following is playback): "Riff follows: sounds in E minor,
-// by degree", "Stabs follows the chords: sounds in E minor", "Keys is laid as
-// written: its key C minor differs from D minor at bar 21", "Beat is laid as
-// written: drums don't follow"; for scene.insert the scene and its bar, then
-// each clip, or counts when they would not fit; for launch.commit
-// "Committed: " and each launched clip laid as written under another key
-// (`mismatches`). `command` and `args` are what ran (item.add {clip},
-// scene.insert or launch.commit); nothing when no clip sounds moved or was
-// laid as written in another key.
+// says (following is playback): "Riff follows: sounds in E minor, by degree",
+// "Stabs follows the chords: sounds in E minor", "Keys is laid as written:
+// its key C minor differs from D minor at bar 21", "Beat is laid as written:
+// drums don't follow"; for scene.insert the scene and its bar, then each
+// clip, or counts when they would not fit; for launch.commit "Committed: "
+// and each launched clip laid as written under another key (`mismatches`).
+// `command` and `args` are what ran (item.add {clip}, scene.insert or
+// launch.commit); nothing when no clip sounds moved or was laid as written in
+// another key.
 std::optional<std::string> followNotice(const model::Session& session, const std::string& command,
                                         const json::Value& args, const json::Value& answer);
 

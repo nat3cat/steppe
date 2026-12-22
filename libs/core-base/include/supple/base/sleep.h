@@ -18,8 +18,8 @@ namespace supple {
 // that. Here the wait ends on a high-resolution waitable timer (Windows 10
 // 1803 and newer), owned by the calling thread, created on its first use and
 // closed when the thread exits: process-owned, no global timer change, the
-// same timer ADR-0102 gives the bridge waits. Where the timer cannot be
-// created or the wait fails, and on every other platform, it is
+// same timer ADR-0081 gives the bridge waits. Where the timer cannot be created
+// or the wait fails, and on every other platform, it is
 // std::this_thread::sleep_for.
 //
 // The guarantee is "not before": both return only once std::chrono::steady_clock has

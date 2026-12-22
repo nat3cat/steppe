@@ -201,7 +201,7 @@ Result<TransportInfo> TransportControl::record() {
     if (!punch) return punch.error();
     std::vector<std::filesystem::path> files;
     // A recording master's own items are silent where it records: in the punch range, else
-    // everywhere (ADR-0057). The plan changes before the recording starts.
+    // everywhere (ADR-0056). The plan changes before the recording starts.
     std::vector<RecordingMaster> masters;
     for (const RecordTarget& target : targets) {
         files.push_back(target.file);

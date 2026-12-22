@@ -193,7 +193,7 @@ void PluginBrowser::addFooter(ui::Node& page) {
     });
     auto& favourite =
         footer.emplace<ui::Button>(id("fav"), "Favourite", [this] { toggleFavourite(); });
-    // The secondary buttons are quiet (§7); in a panel they are symbols and Add is at the right.
+    // The secondary buttons are quiet; in a panel they are symbols and Add is at the right.
     rescan.icon = ui::Icon::Refresh;
     favourite.icon = ui::Icon::Favorite;
     rescan.quiet = favourite.quiet = true;

@@ -59,7 +59,7 @@ endif()
 target_link_libraries(${PRODUCT_SLUG}-bridge PRIVATE supple::clap-host supple::core-dsp
                       supple::diagnostics-context supple::diagnostics)
 if(WIN32)
-  target_link_libraries(${PRODUCT_SLUG}-bridge PRIVATE avrt)  # MMCSS for live audio (ADR-0081)
+  target_link_libraries(${PRODUCT_SLUG}-bridge PRIVATE avrt)  # MMCSS for live audio
 endif()
 supple_target_defaults(${PRODUCT_SLUG}-bridge)
 
@@ -131,8 +131,8 @@ if(SUPPLE_BUILD_TESTS)
                              BRIDGE_PATH="$<TARGET_FILE:${PRODUCT_SLUG}-bridge>")
 
 
-  # B6 (ADR-0013): bridged against in-process process() cost, on the gain
-  # fixture. A measurement tool; its test only proves that it runs.
+  # B6: bridged against in-process process() cost, on the gain fixture. A
+  # measurement tool; its test only proves that it runs.
   add_executable(bridge-bench tools/bridge_bench.cpp)
   target_link_libraries(bridge-bench PRIVATE supple::clap-host supple::core-json)
   supple_target_defaults(bridge-bench)

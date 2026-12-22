@@ -33,7 +33,7 @@ std::vector<int> numbers(const json::Value& v, const char* key) {
     return out;
 }
 
-// A row per strip, and one per auxiliary pair under it (ADR-0021).
+// A row per strip, and one per auxiliary pair under it (ADR-0020).
 void readSource(const json::Value& s, std::vector<MatrixModel::Source>& out) {
     MatrixModel::Source src;
     src.id = json::text(s, "id");
@@ -184,7 +184,7 @@ std::string MatrixModel::ruleFor(const Source& s, const Destination& d) const {
     }
     if (s.type == "midi_input" && d.kind != "track")
         return "connect a hardware input through a channel";
-    if (s.type == "rack_out") {  // to busses and masters (ADR-0075)
+    if (s.type == "rack_out") {  // to busses and masters
         if (d.kind == "track" && d.type != "channel") return {};
         return s.rule.empty() ? "a rack's Out sends to busses and masters" : s.rule;
     }
@@ -207,7 +207,7 @@ MatrixModel readSends(RoutingMode mode, const json::Value& matrix, const json::V
         m.destinations.push_back(readDestination(d));
     for (const auto& c : json::items(matrix, "cycles"))
         m.cycles.push_back({json::text(c, "from"), json::text(c, "to"), json::text(c, "names")});
-    // A rack's Out appears only as a rack send, to a buss or master (ADR-0075);
+    // A rack's Out appears only as a rack send, to a buss or master (ADR-0062);
     // as a channel's input it is not a send.
     auto takesRacks = [&](const std::string& id) {
         return std::ranges::any_of(m.destinations, [&](const auto& d) {

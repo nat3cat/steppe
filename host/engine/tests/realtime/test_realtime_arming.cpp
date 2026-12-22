@@ -309,10 +309,10 @@ TEST_CASE("a late handoff starts the newly live strip afresh: no note hangs" *
             }
 }
 
-// ADR-0081: on an armed, monitored track a bridged instrument hears the
-// keyboard and plays its timeline note, and a bridged echo plays its tail,
-// in both executors: the output is the in-process output, sample for sample
-// (they used to pass through, so the armed instrument was silent).
+// On an armed, monitored track a bridged instrument hears the keyboard and
+// plays its timeline note, and a bridged echo plays its tail, in both
+// executors: the output is the in-process output, sample for sample (they
+// used to pass through, so the armed instrument was silent).
 TEST_CASE("bridged plug-ins on an armed track play the keyboard as in-process ones do" *
           doctest::description("rt")) {
     host::setBridgeExecutable(BRIDGE_PATH);

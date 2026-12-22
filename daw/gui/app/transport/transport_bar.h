@@ -72,7 +72,7 @@ class TransportBar {
     void openTempoForm();
     void openMeterForm();
     void openRateMenu();
-    void openSyncMenu();  // the tempo button's right click (ADR-0071)
+    void openSyncMenu();  // the tempo button's right click
 
     engine::EngineApp& app_;
     AppActions& actions_;

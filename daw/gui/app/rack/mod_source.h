@@ -46,7 +46,7 @@ std::optional<ModSourceView> modSourceView(const model::Session& s, model::Id ro
 // parameters (chain and input chain) and its sends', in id order.
 std::vector<model::Id> modRoutesOfTrack(const model::Session& s, model::Id track);
 
-// The routes into the FX of `take`'s chain (ADR-0096), in id order.
+// The routes into the FX of `take`'s chain, in id order.
 std::vector<model::Id> modRoutesOfTake(const model::Session& s, model::Id take);
 
 // Runs ui.modulation.source for `route`.

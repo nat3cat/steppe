@@ -25,10 +25,10 @@ Status recordingBounds(const model::Session& s, const detail::RecordingInfo& sid
 // link out of the session is read or repaired. The listing, the recovery
 // itself and a session's preflight all ask this, so none accepts what
 // another refuses.
-// A MIDI journal (ADR-0080) is checked the same way: it reads (inside its
-// folder), it holds at least one event, and the take it places is inside
-// the timeline; `midi` is then that take, as stop would have committed it
-// up to the crash.
+// A MIDI journal is checked the same way: it reads (inside its folder), it
+// holds at least one event, and the take it places is inside the timeline;
+// `midi` is then that take, as stop would have committed it up to the
+// crash.
 struct RecordingCheck {
     std::optional<detail::RecordingInfo> side;
     std::optional<audio::WavStreamInfo> wav;  // set when it can be put back

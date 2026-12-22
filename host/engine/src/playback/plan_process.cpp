@@ -60,7 +60,7 @@ host::Transport transportAt(const Plan& p, std::int64_t sample, const LoopRange*
 }
 
 const Stereo& edgeSignal(const Plan& p, const Edge& e) SUPPLE_RT {
-    if (e.rackSend) return e.encoded;  // after the send's level and mute (ADR-0075)
+    if (e.rackSend) return e.encoded;  // after the send's level and mute
     if (e.rackOut >= 0) return p.nodes[e.from].rackOuts[static_cast<std::size_t>(e.rackOut)];
     if (e.encode) return e.encoded;
     const Node& src = p.nodes[e.from];
@@ -259,7 +259,7 @@ void sendFader(Node& node, Edge& e, std::int64_t pos, std::uint32_t n,
             volumeCurve || e.modVolume >= 0 || (post && (stripVolumeCurve || !e.vcas.empty()))
                 ? db <= model::kSilenceDb ? 0.0 : console9::faderGain(db)
                 : e.staticGain;
-        // A following send takes the strip's mode, positions and law (ADR-0066).
+        // A following send takes the strip's mode, positions and law (ADR-0019).
         const PanMatrix& panTarget = e.panCache.at(e.panSettings(pan, at));
         e.fader.set(g, panTarget, muted, automated, smooth);
     };
@@ -366,7 +366,7 @@ class NodeBlock {
     const LoopRange* const loop;
     bool hearInput = false;  // the device input is heard
     bool inputFx = false;    // the input chain ran, into inputBuf
-    bool postItems = false;  // a master's items, joined after its plain stage (ADR-0057)
+    bool postItems = false;  // a master's items, joined after its plain stage
 };
 
 // Modulation routes in: this block's source values, delayed, every block (a
@@ -515,7 +515,7 @@ void NodeBlock::playItems() SUPPLE_RT {
     }
 }
 
-// A recording master's items are silent in the punch range (ADR-0057).
+// A recording master's items are silent in the punch range (ADR-0056).
 void NodeBlock::silencePunch() SUPPLE_RT {
     if (!postItems || node.silentTo <= node.silentFrom) return;
     for (std::uint32_t i = 0; i < n; ++i) {
@@ -584,8 +584,8 @@ void NodeBlock::timelineMidi() SUPPLE_RT {
     launchMidi(p, node, pos, n);
 }
 
-// Live MIDI from the device (ADR-0016), playing or not, after timeline MIDI
-// at the same frame; not counted as held (a loop wrap does not cut what the
+// Live MIDI from the device, playing or not, after timeline MIDI at the
+// same frame; not counted as held (a loop wrap does not cut what the
 // performer holds).
 void NodeBlock::deviceMidi() SUPPLE_RT {
     if (!hearInput || !node.midiIn || p.deviceMidi.empty()) return;
@@ -643,7 +643,7 @@ void NodeBlock::automate(Stage& st) SUPPLE_RT {
                   &node.midiSortScratch);
 }
 
-// A keyed stage's key (ADR-0018).
+// A keyed stage's key.
 void NodeBlock::keyIn(Stage& st) SUPPLE_RT {
     const int stageIndex = static_cast<int>(&st - node.chain.data());
     st.key.clear(n);
@@ -685,13 +685,13 @@ bool NodeBlock::runChain() SUPPLE_RT {
         if (static_cast<int>(k) == node.noteTarget)
             trackVoices(st, &node.held, &node.liveHeld);
         else if (st.instance && st.instance->acceptsNotes())
-            trackVoices(st, nullptr);  // the bus's other listeners (ADR-0068)
+            trackVoices(st, nullptr);  // the bus's other listeners
     }
     return true;
 }
 
 // A frozen track's print in place of its chain, and a clip still fading out
-// after the freeze (ADR-0097).
+// after the freeze.
 void NodeBlock::playPrint() SUPPLE_RT {
     const auto origin = time::samplesAt(p.startSeconds, p.rate);
     for (std::uint32_t i = 0; i < n; ++i) {
@@ -702,7 +702,7 @@ void NodeBlock::playPrint() SUPPLE_RT {
                     ? node.frozenAudio->channels[c][static_cast<std::size_t>(frame)]
                     : 0.f;
     }
-    if (transport.playing) retiringIntoPrint(p, node, pos, n);  // after a freeze (ADR-0097)
+    if (transport.playing) retiringIntoPrint(p, node, pos, n);  // after a freeze
 }
 
 bool NodeBlock::run() SUPPLE_RT {
@@ -713,7 +713,7 @@ bool NodeBlock::run() SUPPLE_RT {
         st.processed = false;
     });
     sumInputs();
-    // Monitored device input enters with the inputs (spec §1.1); auto
+    // Monitored device input enters with the inputs; auto
     // monitoring plays the timeline instead while playing without recording.
     // Device state belongs to the callback; renderer-only nodes have no
     // monitored inputs and must not read it concurrently with liveRender().
@@ -722,7 +722,7 @@ bool NodeBlock::run() SUPPLE_RT {
     if (!runInputFx()) return false;
     hearDevice();
     if (node.decodeInput) node.decoder.process(node.sum.l.data(), node.sum.r.data(), n);
-    // Rack sends (ADR-0075): never encoded, so added after the decode, each
+    // Rack sends (ADR-0062): never encoded, so added after the decode, each
     // through its compensation delay.
     for (std::size_t ei : node.in)
         if (p.edges[ei].rackSend) addEdge(p, p.edges[ei], node.sum, pos, n);
@@ -736,8 +736,9 @@ bool NodeBlock::run() SUPPLE_RT {
     trackMidi();
     for (Stage& st : node.chain) automate(st);
     if (!runChain()) return false;
-    // Polarity and mono (ADR-0022), on the main pair after the chain: before
-    // the fader and the console encode, as the pre-fader taps hear it.
+    // Polarity and mono (docs/specs/session-model.md), on the main pair after
+    // the chain: before the fader and the console encode, as the pre-fader
+    // taps hear it.
     if (node.frozenAudio) {
         playPrint();
     } else {
@@ -762,7 +763,7 @@ bool NodeBlock::run() SUPPLE_RT {
 bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
                  const host::Transport& transport, const void* self,
                  const LoopRange* loop) SUPPLE_RT {
-    // ADR-0025: FTZ/DAZ for the whole node, on whichever thread runs it; the
+    // ADR-0012: FTZ/DAZ for the whole node, on whichever thread runs it; the
     // thread's own MXCSR is back when the node returns.
     dsp::DenormalGuard denormals;
     Node& node = p.nodes[index];

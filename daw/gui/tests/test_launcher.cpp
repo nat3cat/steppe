@@ -788,10 +788,9 @@ TEST_CASE("launcher: the pane dims what a press would be refused for, as the eng
     // The pane no longer copies the engine's rule; it asks
     // EngineApp::launchRefusal and sceneLaunchRefusal, again whenever
     // launchRefusalGeneration moves. Audio clips launch under a pitch-keeping
-    // playrate, one read through a take chain (here a take envelope) too
-    // (ADR-0097, revision 2026-11-29). A frozen track's clips are refused
-    // (track.frozen), engine or not; a scene left with nothing to play answers
-    // launch.scene.
+    // playrate, one read through a take chain (here a take envelope) too. A
+    // frozen track's clips are refused (track.frozen), engine or not; a scene
+    // left with nothing to play answers launch.scene.
     LauncherFixture f;
     f.song();
     using model::Id;
@@ -901,12 +900,12 @@ TEST_CASE("launcher: the pane dims what a press would be refused for, as the eng
 }
 
 TEST_CASE("launcher: a clip whose audio did not fit dims alone; its scene still launches") {
-    // ADR-0097 "Memory", as test_clip_launcher.cpp's "clip audio is prepared
-    // after the arrangement…": three mono sources made 2^26 frames long in
-    // the saved file (the estimate reads the model) and two fill the budget.
-    // In launch order (scene, then track) cl_3, cl_1, cl_2, cl_4: cl_2's
-    // source is skipped (launch.memory); cl_4 shares cl_1's and still fits,
-    // so Verse launches it and its ▶ stays bright.
+    // As in test_clip_launcher.cpp's "clip audio is prepared after the
+    // arrangement…": three mono sources made 2^26 frames long in the saved
+    // file (the estimate reads the model) and two fill the budget. In launch
+    // order (scene, then track) cl_3, cl_1, cl_2, cl_4: cl_2's source is
+    // skipped (launch.memory); cl_4 shares cl_1's and still fits, so Verse
+    // launches it and its ▶ stays bright.
     LauncherFixture f;
     f.exec("track.add", R"({"type":"channel","name":"Drums"})");     // tr_1
     f.exec("track.add", R"({"type":"channel","name":"Pad"})");       // tr_2

@@ -587,7 +587,7 @@ TEST_CASE("plugin describe falls back when semantic IDs do not match CLAP") {
     CHECK_FALSE(full["params"].find("gain"));
 }
 
-TEST_CASE("render previews are 16-bit WAVs named in inline_audio (ADR-0105)") {
+TEST_CASE("render previews are 16-bit WAVs named in inline_audio") {
     Root root;
     cmd::Registry registry;
     registerCommands(registry);

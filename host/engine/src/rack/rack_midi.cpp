@@ -326,10 +326,10 @@ void reserveStream(Node& node, const MidiRoom& room, std::uint32_t block) {
     stage.pendingVoices.reserve(stage.voices.capacity());
 }
 
-// The chain's MIDI bus (ADR-0068): bus ids are the pre-FX slots, then
-// kBusVoices for each note-output stage. A block's bus holds the pre-FX stream
-// and each such stage's output; the post-FX stream adds a release per bus
-// voice no longer reaching it.
+// The chain's MIDI bus: bus ids are the pre-FX slots, then kBusVoices for each
+// note-output stage. A block's bus holds the pre-FX stream and each such
+// stage's output; the post-FX stream adds a release per bus voice no longer
+// reaching it.
 Status reserveBus(Node& node, const MidiRoom& room) {
     const std::size_t parts = node.midiBusStages.size();
     const std::size_t busVoices = room.pool + parts * kBusVoices;
@@ -464,8 +464,8 @@ class StreamWriter {
     }
 
   private:
-    // `chain`: the track's plug-ins hear it (ADR-0068), unlike a note or
-    // controller of a take with its own instrument.
+    // `chain`: the track's plug-ins hear it, unlike a note or controller of a
+    // take with its own instrument.
     void emit(const host::Event& e, std::int32_t instrument, std::optional<bool> chain = {},
               bool timeline = false) SUPPLE_RT {
         if (node_.midiPreFx.size() == node_.midiPreFx.capacity() ||
@@ -631,9 +631,9 @@ void resetTrackMidi(Node& node) SUPPLE_RT {
         v = {};
     }
     refillFree(node);
-    // The pre-FX part of the bus ends with it (ADR-0068): its post-FX notes
-    // (sends see the new epoch) and what other plug-ins than the note target
-    // (whose own releases follow the seek) hold of it.
+    // The pre-FX part of the bus ends with it: its post-FX notes (sends see
+    // the new epoch) and what other plug-ins than the note target (whose own
+    // releases follow the seek) hold of it.
     const auto pool = node.midiHeld.size();
     for (std::size_t id = 0; id < pool && id < node.midiPostHeld.size(); ++id)
         node.midiPostHeld[id].high = false;
@@ -700,7 +700,7 @@ void queueTrack(Node& target, Edge& edge, const Node& source, std::int64_t at) S
             return std::any_of(stream.begin(), stream.end(),
                                [&](const auto& e) { return e.noteId == voice && e.time == 0; });
         };
-        // Post-FX: the bus after the chain (ADR-0068), its own held notes.
+        // Post-FX: the bus after the chain, its own held notes.
         if (pre)
             queueHeld(target, edge, source.midiBefore, at, [&](int voice) {
                 return source.midiBefore[static_cast<std::size_t>(voice)].orphan || starts(voice);
@@ -834,10 +834,10 @@ void carryPool(Node& node, const Node& old) SUPPLE_RT {
     }
 }
 
-// The chain's MIDI bus (ADR-0068): a note-output plug-in that continues (the
-// same instance) keeps its held notes and their ids; the post-FX held state
-// and every stage's bus notes follow their ids. A bus note whose id is gone
-// (its plug-in removed or re-created) ends at the next block's start.
+// The chain's MIDI bus: a note-output plug-in that continues (the same
+// instance) keeps its held notes and their ids; the post-FX held state and
+// every stage's bus notes follow their ids. A bus note whose id is gone (its
+// plug-in removed or re-created) ends at the next block's start.
 void carryBus(Node& node, const Node& old) SUPPLE_RT {
     node.midiOldPool = static_cast<std::int32_t>(old.midiHeld.size());
     for (const int index : node.midiBusStages) {

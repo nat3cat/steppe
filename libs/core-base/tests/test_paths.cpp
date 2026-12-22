@@ -117,10 +117,10 @@ TEST_CASE("platform paths select native user directories without creating them")
 #if defined(_WIN32)
 #include <windows.h>
 
-// Every executable carries the UTF-8 code-page manifest (ADR-0044): narrow
-// text is UTF-8 whatever the system locale, so a user folder outside the
-// legacy code page survives std::filesystem, the CRT environment (how the
-// script library reaches the player) and child processes.
+// Every executable carries the UTF-8 code-page manifest: narrow text is
+// UTF-8 whatever the system locale, so a user folder outside the legacy
+// code page survives std::filesystem, the CRT environment (how the script
+// library reaches the player) and child processes.
 TEST_CASE("Windows processes use UTF-8 for narrow paths and environment variables") {
     CHECK(GetACP() == CP_UTF8);
     const std::string folder = "C:/Zo\xc3\xab \xe6\x97\xa5\xe6\x9c\xac";  // "C:/Zoë 日本"

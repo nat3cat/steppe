@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-// Descriptors against synthetic signals with known answers (core-analysis §10).
+// Descriptors against synthetic signals with known answers (docs/specs/core-analysis.md).
 #include <doctest/doctest.h>
 #include <supple/base/environment.h>
 #include <supple/test/result.h>

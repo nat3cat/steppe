@@ -531,7 +531,7 @@ class Param {
     double value() const { return value_; }
     // The value at frame i of the current block: glided for a smoothed()
     // parameter, the block's value otherwise. In a module, with the cables
-    // into it of channel 0 (ADR-0062).
+    // into it of channel 0.
     double at(int i) const { return at(i, 0); }
     // A module's: the value at frame i with the cables into it of channel c
     // (a mono cable reaches every channel; past a poly cable's channels, the
@@ -1078,7 +1078,7 @@ class Instrument : public Plugin {
 // so.
 class NoteEffect : public Plugin {};
 
-// --- modules (ADR-0062) -----------------------------------------------------------
+// --- modules ----------------------------------------------------------------------
 //
 // A module is a unit of a modular rack: ports joined by cables, parameters
 // (knobs) that cables also move. Its struct derives from Module and declares

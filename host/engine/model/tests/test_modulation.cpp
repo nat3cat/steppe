@@ -502,7 +502,7 @@ TEST_CASE("modulation: a rack modulating its own rack send's level is told why")
 }
 
 TEST_CASE("modulation: a frozen target keeps its routes locked, but their source can go") {
-    // The source lies outside the print, as a sidechain's does (ADR-0096 "Freeze").
+    // The source lies outside the print, as a sidechain's does.
     Fixture f = fixture();
     Id id;
     auto modulated = requireValue(with(f.s, route(f.modOut, f.fx, "cutoff", 0.5), &id));
@@ -631,7 +631,7 @@ TEST_CASE("modulation: a lost mr counter never reuses an id another branch holds
     CHECK(opened.store.head("main")->next[Kind::Modulation] > second.n);
 }
 
-// --- Take FX targets (ADR-0096) ------------------------------------
+// --- Take FX targets -----------------------------------------------
 
 namespace {
 // An item on `track` whose one (empty) take holds a plug-in in its chain.

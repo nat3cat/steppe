@@ -53,11 +53,11 @@ class Ruler : public ui::Node {
     RulerStats stats;
     void paint(ui::Canvas& c) override;
 
-    // Key changes (ADR-0095) in the meter half of the tempo row, in quiet
-    // ink: a key that starts on a meter change's beat follows its label;
-    // any other has its own tick. Each label stops short of the next flag.
-    // The key that holds at the view's left edge, its change scrolled out of
-    // view, names itself there, without a tick (nothing there to drag).
+    // Key changes in the meter half of the tempo row, in quiet ink: a key that
+    // starts on a meter change's beat follows its label; any other has its own
+    // tick. Each label stops short of the next flag. The key that holds at the
+    // view's left edge, its change scrolled out of view, names itself there,
+    // without a tick (nothing there to drag).
     struct KeyFlag {
         double beat = 0;
         std::string text;  // "Eb major", as written ("?") when this build cannot read it
@@ -80,11 +80,10 @@ class Ruler : public ui::Node {
     // What a new key at `beat` starts from: the key holding there, else C major.
     std::string keyTextAt(double beat) const;
 
-    // The chord row (ADR-0095): each chord a cell from its beat to the next
-    // chord point, named in letters as the notation writes it ("?" after a
-    // symbol this build cannot read); a "no chord" point ends the cell before
-    // it and draws a short tick. A chord being dragged is drawn where it would
-    // land.
+    // The chord row: each chord a cell from its beat to the next chord point,
+    // named in letters as the notation writes it ("?" after a symbol this
+    // build cannot read); a "no chord" point ends the cell before it and draws
+    // a short tick. A chord being dragged is drawn where it would land.
     struct ChordCell {
         double beat = 0;
         double end = 0;      // the beat its cell ends at (the next chord point)

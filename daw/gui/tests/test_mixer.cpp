@@ -805,7 +805,8 @@ TEST_CASE("mixer: a selected strip's controls act on every selected track, one u
     CHECK(f.track(c).solo == model::Solo::On);
     CHECK(f.track(a).solo == model::Solo::Off);
     f.refresh();
-    // Polarity and mono (ADR-0022) spread like mute, busses included.
+    // Polarity and mono (docs/specs/session-model.md) spread like mute, busses
+    // included.
     s0 = steps();
     REQUIRE(f.root->click("mixer.polarity." + bus));
     CHECK(f.track(a).phaseInvert);
@@ -993,7 +994,7 @@ TEST_CASE("mixer: the chain's empty part takes a double-click (plugin browser); 
     REQUIRE(f.root->click("mixer.input." + a));
     REQUIRE(picked.size() == 1);
     CHECK(picked[0].str() == a);
-    // A master's out button: its hardware outputs (ADR-0056), not a send.
+    // A master's out button: its hardware outputs, not a send.
     REQUIRE(f.strip(model::kMaster.str()).out);
     CHECK(f.strip(model::kMaster.str()).out->valueText() == "out 1/2");
     REQUIRE(f.root->click("mixer.out.tr_0"));

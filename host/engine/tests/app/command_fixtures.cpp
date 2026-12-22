@@ -77,7 +77,7 @@ void setupFixture(EngineApp& app, cmd::Dispatcher& d, std::string_view fixture) 
         return;
     }
     // Beside this run's unsaved folder, one a crashed run left: project "Sketch"
-    // autosaved with tr_1 "Vocal", then rec/Vocal-1.wav recorded and never committed (ADR-0078).
+    // autosaved with tr_1 "Vocal", then rec/Vocal-1.wav recorded and never committed.
     if (fixture == "session_left_behind") {
         AppOptions options = app.options();
         options.scratchDir = options.scratchDir.parent_path() / "20261114-090000-4242";
@@ -185,7 +185,7 @@ void setupFixture(EngineApp& app, cmd::Dispatcher& d, std::string_view fixture) 
                     "beats": 2, "at": 8, "notes": "voice v; 1: C4:q E4:q r:h", "link": true})");
             return;
         }
-        if (fixture == "song_with_rack_buss") {  // + tr_2 "Verb", a buss (ADR-0075)
+        if (fixture == "song_with_rack_buss") {  // + tr_2 "Verb", a buss
             run("track.add", R"({"name":"Verb","type":"buss"})");
             return;
         }
@@ -249,7 +249,7 @@ void setupFixture(EngineApp& app, cmd::Dispatcher& d, std::string_view fixture) 
         return;
     }
     if (fixture == "song_with_keymix" || fixture == "song_with_keymix_4ch") {
-        // + tr_2 "Keyed" with fx_1, a key mix (ADR-0018); 4ch: tr_2 has channels 3/4 (ADR-0020)
+        // + tr_2 "Keyed" with fx_1, a key mix; 4ch: tr_2 has channels 3/4
         run("track.add", R"({"name": "Keyed"})");
         run("fx.add", R"({"track": "tr_2", "plugin": "com.suppleaudio.test.keymix"})");
         if (fixture == "song_with_keymix_4ch")

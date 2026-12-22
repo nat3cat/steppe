@@ -25,8 +25,8 @@ struct MidiInputEvent {
 };
 inline constexpr std::size_t kMaxMidiInputEvents = 1024;  // per device period
 
-// Hardware output, relative to the current engine callback (ADR-0068).
-// Complete MIDI 1.0 messages, including system common/realtime and bounded SysEx.
+// Hardware output, relative to the current engine callback. Complete MIDI 1.0
+// messages, including system common/realtime and bounded SysEx.
 struct MidiOutputEvent {
     std::uint32_t frame = 0;
     std::uint16_t port = 0;  // index into BackendMidi::outputs()

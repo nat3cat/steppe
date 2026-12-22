@@ -7,7 +7,7 @@
 
 namespace supple::engine {
 
-// The transport's loop (ADR-0015), in plan samples.
+// The transport's loop (ADR-0014), in plan samples.
 struct LoopRange {
     std::int64_t start = 0, end = 0;
     bool on = false;

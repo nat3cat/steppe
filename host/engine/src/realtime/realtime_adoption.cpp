@@ -94,8 +94,7 @@ void Engine::Impl::startFree(std::vector<host::Instance*>& owned,
             in->reset();
             if (in->processFault() != host::Instance::ProcessFault::None || in->startUnanswered()) {
                 // Quarantined, or a bridge that has not answered by the live
-                // deadline (ADR-0081): release ownership without counting a
-                // start refusal.
+                // deadline: release ownership without counting a start refusal.
                 in->setOwner(nullptr);
                 continue;
             }
@@ -201,7 +200,7 @@ void Engine::Impl::resetOwned(ExecutorState& x, NodeClass cls) SUPPLE_RT {
     }
 }
 
-// --- the live region (ADR-0014) -----------------------------------------------------------
+// --- the live region ----------------------------------------------------------------------
 
 namespace {
 // A node that joined the running live region without a continuous handoff:

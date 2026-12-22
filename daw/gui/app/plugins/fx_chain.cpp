@@ -77,9 +77,9 @@ void FxWindow::buildInputChain(ui::Node& body, const model::Track& track) {
     body.emplace<EmptyInputSpace>([this] { openBrowser(true); });
 }
 
-// What the chain does with the track's MIDI (ADR-0068) is shown where it
-// matters (a plug-in that sends notes, or two that take them) or where the
-// mode is already set.
+// What the chain does with the track's MIDI is shown where it matters (a
+// plug-in that sends notes, or two that take them) or where the mode is
+// already set.
 void FxWindow::buildChainHeader(ui::Node& body, const model::Track& track) {
     const bool instrumentOnly = track.chainMidi == model::ChainMidi::Instrument;
     const auto sends = [this](model::Id fx) { return notesOf(fx).out; };
@@ -205,14 +205,14 @@ void FxWindow::buildRowState(ui::Node& state, const std::string& prefix, model::
     const auto owner = input ? std::nullopt : model::trackOfFx(app_.head(), fx);
     const model::Track* track = owner ? app_.head().tracks.find(*owner) : nullptr;
     if (!track) return;
-    // Pins (ADR-0020): shown where there is a choice — a strip with
-    // auxiliary channels, or pins already set.
+    // Pins: shown where there is a choice — a strip with auxiliary channels,
+    // or pins already set.
     if (track->channels > 2 || !inst.pins.empty()) {
         auto& pins = state.emplace<ui::Button>(prefix + "pins." + id, pinsText(inst.pins));
         pins.onClick = [this, fx, at = &pins] { openPinsMenu(fx, at->bounds()); };
     }
     // A plug-in that sends notes on a track's chain: what the plug-ins after
-    // it, and the post-FX MIDI sends, hear (ADR-0068).
+    // it, and the post-FX MIDI sends, hear.
     if (std::ranges::find(track->chain, fx) != track->chain.end() && notesOf(fx).out) {
         const bool merge = inst.midiOutput == model::MidiOutputMode::Merge;
         auto& midi = state.emplace<ui::Button>(prefix + "midiout." + id,

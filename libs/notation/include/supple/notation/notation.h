@@ -92,7 +92,7 @@ struct DecompileOptions {
     // Spells pitch names by this key (harmony::spell). Unset: the default table,
     // which is what the output has always used.
     std::optional<harmony::Key> key;
-    // The key and chord at an item tick (ADR-0100). When set it names each note by the place at
+    // The key and chord at an item tick (ADR-0095). When set it names each note by the place at
     // the note's start, a tied continuation by its first piece's, and `key` is not read. A
     // `lane poly` line is named by the key at its first point.
     std::function<harmony::Place(std::int64_t tick)> placeAt;
@@ -103,7 +103,7 @@ Result<std::string> decompile(const midi::Sequence& sequence, const DecompileOpt
 // A duration token as the notation reads it (`q.`, `h+e`, `e3`, `700t`) in ticks at
 // `ppq`, and the shortest token the decompiler would write for a tick count (a sum
 // of two tokens, else `Nt`). Errors: `notation.bad_duration`, `notation.tick_fraction`;
-// zero is not a duration here. The lead sheet shares them (ADR-0095).
+// zero is not a duration here. The lead sheet shares them.
 Result<std::int64_t> parseDuration(std::string_view token, int ppq);
 std::string durationText(std::int64_t ticks, int ppq);
 

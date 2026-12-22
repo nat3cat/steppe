@@ -55,8 +55,8 @@ class EventBuffer {
 // Monotonic map between device frames and transport position over one
 // segment of continuous motion: beats (quarter notes) for MIDI clock,
 // timeline seconds for MTC and LTC. The engine implements it from its tempo
-// map and playrate clock (ADR-0045), so tempo changes and playrate changes
-// inside a block are exact. positionAt() must be non-decreasing in `frame`.
+// map and playrate clock, so tempo changes and playrate changes inside a
+// block are exact. positionAt() must be non-decreasing in `frame`.
 class PositionMap {
   public:
     virtual ~PositionMap() = default;

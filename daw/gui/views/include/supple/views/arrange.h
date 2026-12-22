@@ -98,7 +98,7 @@ struct RulerRows {
     float time = 15;                           // m:ss.mmm; the punch range
     float tempo = 24;                          // tempo and meter flags, key changes
     float region = 17;                         // regions
-    float chord = 0;                           // chords (ADR-0095): kChordHeight when shown, else 0
+    float chord = 0;                           // chords: kChordHeight when shown, else 0
     float marker = 18;                         // markers
     float tempoTop() const { return beat + time; }
     float regionTop() const { return beat + time + tempo; }
@@ -175,8 +175,8 @@ class ArrangeView : public ui::Node {
     double punchStart() const { return transport_.punchStart; }
     double punchEnd() const { return transport_.punchEnd; }
     void installOverlay(ui::Root& root);  // the playhead, over the whole window
-    // Modulation telemetry (ADR-0096), each pass: the modulated controls' live
-    // values and the lanes' live dot at the playhead follow.
+    // Modulation telemetry, each pass: the modulated controls' live values and
+    // the lanes' live dot at the playhead follow.
     void setModulationOffsets(std::map<model::Id, double> offsets);
 
     Lanes& lanes() { return *lanes_; }

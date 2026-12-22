@@ -124,9 +124,9 @@ std::optional<PlaceReading> placeAt(const Session& s, Id item, Id take, double s
 // places already read. A take that does not follow, and channel 10, give the note as written.
 harmony::Followed soundsAt(const PlaceReading& place, int channel, int key);
 
-// The place a note is named by (harmony::spell, ADR-0100): the key and chord holding where it
-// starts. midi.get's text and the roll's labels and messages read it here, so the two name a
-// note alike. A place before beat 0 (of the song, or of a clip) reads beat 0's context: nothing
+// The place a note is named by (harmony::spell): the key and chord holding where it starts.
+// midi.get's text and the roll's labels and messages read it here, so the two name a note
+// alike. A place before beat 0 (of the song, or of a clip) reads beat 0's context: nothing
 // sounds there, and the first point holds before itself.
 //
 // The song's key and chord at `songBeat` (a heard note, or a take that does not follow).

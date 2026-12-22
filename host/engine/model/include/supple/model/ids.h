@@ -34,12 +34,12 @@ enum class Kind : std::uint8_t {
     Group,          // gr
     Lane,           // ln
     RenderJob,      // rj
-    Rack,           // rk  a modular rack (ADR-0062)
+    Rack,           // rk  a modular rack
     Module,         // mo  a module in a rack
     Cable,          // cb  a cable between modules
-    Modulation,     // mr  a modulation route (ADR-0096)
-    Context,        // cx  a key or chord point of the context track (ADR-0095)
-    Scene,          // sc  a launcher column (ADR-0097)
+    Modulation,     // mr  a modulation route
+    Context,        // cx  a key or chord point of the context track
+    Scene,          // sc  a launcher column
     Clip,           // cl  a channel's material for one scene
     Project = 255,  // non-allocated singleton, used in changes/diffs
 };

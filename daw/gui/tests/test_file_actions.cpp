@@ -798,7 +798,7 @@ TEST_CASE(
     CHECK(std::filesystem::exists(a.dir / "song" / "song.json"));
     CHECK_FALSE(files.unsaved.dirty());
     // An edit on another branch is unsaved too, though main is as saved: the
-    // file keeps every branch (ADR-0076).
+    // file keeps every branch.
     a.exec("branch.create", R"({"name": "agent/claude/idea"})");
     a.exec("track.add", R"({"name": "Idea"})");
     a.exec("branch.switch", R"({"name": "main"})");
@@ -1084,11 +1084,11 @@ TEST_CASE("project replacement clears the item clipboard") {
 }
 
 TEST_CASE("file actions: unsaved work a run left behind is offered, never opened unasked") {
-    // ADR-0078: File > Recover unsaved work… (and at start) lists what earlier
-    // runs left; nothing loads until the user picks Recover.
-    // Session folders are named by local start time, as the GUI names them:
-    // the earlier run started a few minutes ago, so its row reads in order
-    // with its autosave's (real) time.
+    // File > Recover unsaved work… (and at start) lists what earlier runs
+    // left; nothing loads until the user picks Recover. Session folders are
+    // named by local start time, as the GUI names them: the earlier run
+    // started a few minutes ago, so its row reads in order with its autosave's
+    // (real) time.
     auto stamp = [](std::time_t when) {
         const std::tm local = gui::localTime(when);
         char text[32] = {};
@@ -1163,8 +1163,8 @@ TEST_CASE("file actions: unsaved work a run left behind is offered, never opened
 }
 
 TEST_CASE("file actions: opening a saved project offers its newer autosave, never loads it") {
-    // ADR-0078 decision 6: an autosave newer than the file is offered on
-    // open; Open autosave brings it back unsaved, under the file's path.
+    // An autosave newer than the file is offered on open; Open autosave brings
+    // it back unsaved, under the file's path.
     App a;
     REQUIRE(a.ok);
     const auto file = a.dir / "song" / "song.json";

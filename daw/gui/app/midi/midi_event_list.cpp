@@ -44,7 +44,7 @@ bool pitchNumber(std::string_view text, int& value) {
     if (note == std::string_view::npos || text.front() == ' ') return false;
     text.remove_prefix(1);
     // A sharp is +1, a flat -1, up to two of one kind: a chord tone's
-    // spelling shows `##` and `bb` (ADR-0100), and the cell takes what it shows.
+    // spelling shows `##` and `bb` (ADR-0095), and the cell takes what it shows.
     int sharp = 0;
     const char sign = text.front();
     while ((sign == '#' || sign == 'b') && !text.empty() && text.front() == sign &&
@@ -313,8 +313,8 @@ void MidiEventList::select(std::size_t row, unsigned mods) {
 MidiEventList::RowText MidiEventList::rowText(std::size_t row) const {
     if (row >= rows_.size()) return {};
     const Row& r = rows_[row];
-    // A note by the place the roll's label reads (ADR-0100): the written
-    // note's, as the list shows written notes.
+    // A note by the place the roll's label reads: the written note's, as the
+    // list shows written notes.
     const auto place = [this](const Row& at) {
         const auto& s = editor_.state();
         return s.writtenPlace ? s.writtenPlace(at.beat) : harmony::Place{};

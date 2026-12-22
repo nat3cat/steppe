@@ -85,7 +85,7 @@ void addPlayrateSet(cmd::Registry& registry) {
         "rate: finite 0.25..4.0 (default 1); preserve_pitch defaults false in a new project. "
         "Omitted fields keep their values. Updates during a drag use Origin.gesture like "
         "track faders, and write/touch/latch capture tr_0/playrate coarsely: unlike track "
-        "levels (ADR-0061), the curve keeps playing while it is written (no hold or touch "
+        "levels, the curve keeps playing while it is written (no hold or touch "
         "return). Recording requires unity. "
         "Settings are saved/undoable. File sources convert before take FX and live input "
         "mixing; instruments retain their pitch. While playing, scalar edits ramp (while "

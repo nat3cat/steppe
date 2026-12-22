@@ -495,7 +495,7 @@ Instance::ProcessResult Instance::processBlock(const ProcessBlock& block,
     }
     if (!active_ || !processing_) return ProcessResult::Skipped;
     AudioEntry entry(cell_.id(), isolated(), Entry::Process);
-    // A mono main port meets the engine's stereo pair here (ADR-0104): it hears
+    // A mono main port meets the engine's stereo pair here (ADR-0020): it hears
     // (L + R) * 0.5, and its output is both sides.
     ProcessBlock b = block;
     const float* monoIn[1] = {monoIn_.data()};

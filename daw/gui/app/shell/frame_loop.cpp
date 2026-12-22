@@ -153,7 +153,7 @@ void FrameLoop::take(const SDL_Event& event) {
         });
     });
     if (taken || editors_.handle(event)) return;
-    // Bridged Cocoa editors follow the app's window back to the front (ADR-0041).
+    // Bridged Cocoa editors follow the app's window back to the front (ADR-0005).
     if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED &&
         SDL_GetWindowFromEvent(&event) == window_.sdl())
         editors_.appActivated();

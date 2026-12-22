@@ -140,7 +140,7 @@ void loadNotes(RollModel& m, const MidiOwner& owner, int ccNumber) {
     }
 }
 
-// The places notes are named by, as midi.get names them (ADR-0100): an item's
+// The places notes are named by, as midi.get names them (ADR-0095): an item's
 // written note at its unwrapped source beat, a clip's where it first sounds
 // (ClipContextAxis, as midi.edit), and a heard note at its song beat.
 void loadPlaces(RollModel& m, const std::shared_ptr<const model::Session>& session,

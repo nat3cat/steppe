@@ -75,7 +75,7 @@ class LiveWorkers {
     // Entered/Leave surround job access; Missed: the job was closed or chose
     // fewer helpers. Published/JoinWait run on the caller.
     // Park: a helper is about to wait within a job, which it does only while
-    // one of the job's bridged calls blocks (ADR-0085).
+    // one of the job's bridged calls blocks.
     enum class Event { Join, Claimed, Entered, Leave, Missed, Idle, Published, JoinWait, Park };
     struct Hooks {
         void (*event)(void*, Event) = nullptr;
@@ -154,11 +154,11 @@ class LiveWorkers {
     // enter, so a wake left from a wider job cannot widen this one.
     unsigned width_ = 0;
     LiveDemand demand_;
-    // The callback's bridge deadline for this job (ADR-0081), which helpers
-    // take for their bridged calls; 0 for none.
+    // The callback's bridge deadline for this job, which helpers take for
+    // their bridged calls; 0 for none.
     std::int64_t deadline_ = 0;
-    // The job's threads' blocking bridged waits (ADR-0085), set on each of
-    // them for the job; helpers park only while one blocks.
+    // The job's threads' blocking bridged waits, set on each of them for the
+    // job; helpers park only while one blocks.
     host::LiveBridgeWaiters waiters_{.ended = &LiveWorkers::bridgeWaitEnded, .context = this};
     std::atomic<std::uint64_t> parked_{0};  // a bit per parked helper
 };

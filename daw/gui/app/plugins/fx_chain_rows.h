@@ -46,10 +46,10 @@ class Row : public ui::Node {
     bool moving_ = false;
 };
 
-// A chain row's plug-in name. When a parameter of it is modulated
-// (ADR-0096), the mixer slot's mark follows the name (ui::Label::setMark),
-// dimmed as the slot's is: while every route is off, or on a frozen track.
-// The accessible text says so as the slot's does.
+// A chain row's plug-in name. When a parameter of it is modulated, the
+// mixer slot's mark follows the name (ui::Label::setMark), dimmed as the
+// slot's is: while every route is off, or on a frozen track. The
+// accessible text says so as the slot's does.
 class RowName : public ui::Label {
   public:
     RowName(std::string id, std::string text, std::string color)

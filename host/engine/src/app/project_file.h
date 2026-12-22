@@ -12,7 +12,7 @@
 #include "supple/schema/schema.h"
 
 namespace supple::engine {
-// Whether a merge may run a saved step again (ADR-0076). Every project file the engine reads,
+// Whether a merge may run a saved step again (ADR-0008). Every project file the engine reads,
 // opened, listed or recovered, checks its steps with this.
 Status replayableStep(const model::Invocation& step);
 
@@ -35,15 +35,15 @@ struct FileOnDisk {
     void noteOpened();
 
     // A file whose branches could not be restored when it was opened: the first save over it keeps
-    // a copy (ADR-0076).
+    // a copy.
     std::filesystem::path branchesUnread;
     Status keepUnreadBranches(const std::filesystem::path& saving,
                               std::vector<schema::Warning>* warnings);
 
-    // Raw files a recovery must not lose (ADR-0078): an autosave whose branches were not restored,
-    // or one that could not be read at all. Each is a copy beside the autosaves (a name rotation
-    // leaves alone), published beside the file by the first save as <file><kind>.bak before the
-    // autosaves go, then removed.
+    // Raw files a recovery must not lose: an autosave whose branches were not restored, or one
+    // that could not be read at all. Each is a copy beside the autosaves (a name rotation leaves
+    // alone), published beside the file by the first save as <file><kind>.bak before the autosaves
+    // go, then removed.
     struct Keep {
         std::filesystem::path copy;
         std::string kind;  // ".pre-branches", ".unreadable-autosave"
@@ -64,8 +64,8 @@ struct FileOnDisk {
 struct ProjectFile : FileOnDisk {
     model::VersionStore::Heads heads;  // the versions it holds
 
-    // Audio/MIDI journals (ADR-0080/0082) of takes committed in this project and not yet in a saved
-    // file or autosave: not leftovers; deleted once one is.
+    // Audio/MIDI journals (ADR-0014) of takes committed in this project and not yet in a saved file
+    // or autosave: not leftovers; deleted once one is.
     std::vector<std::filesystem::path> journals;
     // Puts the audio they describe on the disk, before a file names it.
     Status checkpointJournals() const;

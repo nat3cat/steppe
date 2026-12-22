@@ -107,7 +107,7 @@ TEST_CASE("Console 9: unity staging, level matched off, correlated summing and s
     auto pool = emptyPool();
     auto on = plan(monitored(true), pool), off = plan(monitored(false), pool);
     const auto a = run(on, .001f, 128), b = run(off, .001f, 127);
-    // Unity staging under the default 0 dB law (ADR-0066): a centred hop is unity.
+    // Unity staging under the default 0 dB law: a centred hop is unity.
     CHECK(std::fabs(20 * std::log10(static_cast<double>(a[100]) / .001)) < 1e-4);
     CHECK(std::abs(a[100] - b[100]) < 1e-9f);
     locate(on, 0);
@@ -136,7 +136,7 @@ TEST_CASE("Console 9: unity staging, level matched off, correlated summing and s
     CHECK(run(quiet, 0, 127) == silence);
 }
 
-TEST_CASE("pan laws: centre cuts, balance edges, boost and the curve family (ADR-0066)") {
+TEST_CASE("pan laws: centre cuts, balance edges, boost and the curve family") {
     const auto db = [](double g) { return 20 * std::log10(g); };
     for (const double law : model::kPanLawsDb) {
         const auto [l, r] = panSides(0, {law, false});
@@ -174,7 +174,7 @@ TEST_CASE("pan laws: centre cuts, balance edges, boost and the curve family (ADR
     CHECK(ll + lr == doctest::Approx(1.0).epsilon(1e-12));
 }
 
-TEST_CASE("pan modes: pan, dual and width matrices (ADR-0066)") {
+TEST_CASE("pan modes: pan, dual and width matrices") {
     using model::PanMode;
     const model::PanLaw zero{}, cut{-3, false};
     // Pan: a balance on the 0 dB law; centred it is the identity.
@@ -214,9 +214,9 @@ TEST_CASE("pan modes: pan, dual and width matrices (ADR-0066)") {
 }
 
 TEST_CASE("Console 9: hops are unity; only each strip's own pan law cuts the centre") {
-    // ADR-0066: channel -> buss -> buss -> master. Under the 0 dB law the
-    // centred source arrives at its own level, through any number of busses;
-    // under -3 dB each of the three strips' pans cuts the centre 3 dB.
+    // Channel -> buss -> buss -> master. Under the 0 dB law the centred source
+    // arrives at its own level, through any number of busses; under -3 dB each
+    // of the three strips' pans cuts the centre 3 dB.
     auto pool = emptyPool();
     for (const bool console9 : {false, true})
         for (const double law : {0.0, -3.0}) {
@@ -459,7 +459,7 @@ std::pair<std::vector<double>, std::vector<double>> runStereo(Plan& p, float l, 
 }
 }  // namespace
 
-TEST_CASE("strip polarity and mono act before the fader and the encode, ramped (ADR-0022)") {
+TEST_CASE("strip polarity and mono act before the fader and the encode, ramped") {
     auto pool = emptyPool();
     for (bool console9 : {false, true}) {
         CAPTURE(console9);
@@ -547,7 +547,7 @@ TEST_CASE("engine.strips-fuzz: typed graphs, all taps, keys, PDC and determinist
             if (random() % 2) envelope(t, ch, "pan", -30, 30);
         }
         if (iteration % 2) fx(t, buses[2], "com.suppleaudio.test.gain", true);
-        if (random() % 2) {  // a master's own item with take FX (ADR-0057)
+        if (random() % 2) {  // a master's own item with take FX
             model::FxInstance f;
             f.plugin.id = "com.suppleaudio.test.gain";
             model::Take take;

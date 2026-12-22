@@ -118,10 +118,10 @@ class Instance {
     // executor processes it.
     void reset();
     // The same fresh start on the audio thread, by the owning executor: a
-    // locate's (ADR-0062). The module plays on as a new instance would,
-    // its knobs, the schedule's bindings and its status kept. Never
-    // allocates: prepare() keeps a copy of the struct as it left it, which
-    // this copies back in place.
+    // locate's. The module plays on as a new instance would, its knobs, the
+    // schedule's bindings and its status kept. Never allocates: prepare()
+    // keeps a copy of the struct as it left it, which this copies back in
+    // place.
     void restart() SUPPLE_RT;
 
     // --- the schedule's (audio thread) ----------------------------------------

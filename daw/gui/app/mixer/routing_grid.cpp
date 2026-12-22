@@ -108,7 +108,7 @@ ui::Color RoutingGrid::typeColor(const ui::Theme& t, const std::string& type,
                                  const std::string& id) const {
     if (type == "channel" || type == "master" || type == "buss")
         if (auto colour = hooks_.tint(t, id)) return *colour;
-    // A rack's Out and Note Out rows are teal (ADR-0075).
+    // A rack's Out and Note Out rows are teal (ADR-0062).
     return t.color(type == "note_out" || type == "rack_out" ? "track-teal"
                    : type == "master"                       ? "master"
                    : type == "buss"                         ? "buss"

@@ -295,7 +295,7 @@ TEST_CASE(
     CHECK(registered(role).empty());  // the pool joined its threads, so their slots are free
 }
 
-// ADR-0026 rule 3 on macOS's self-applied path: the renderer joins the pool's
+// Where each thread applies the policy to itself (macOS), the renderer joins the pool's
 // startup barrier as an extra thread, so a refusal by any one of them, the
 // renderer after every helper took the policy included, leaves all of them
 // normal. The OS call is replaced by a recorder.

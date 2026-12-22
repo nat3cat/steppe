@@ -192,8 +192,8 @@ TEST_CASE("MIDI bus: plug-in note output nulls offline in both executors and all
           doctest::description("rt")) {
     // The source's echo plays its sine a fifth up, then a latent plug-in;
     // a post-fader send carries the echo's notes to a channel's sine and to
-    // a rack whose Notes plays a sine module (ADR-0068). Variants: replace,
-    // merge, and the source's chain without a bus (chain_midi: instrument).
+    // a rack whose Notes plays a sine module. Variants: replace, merge, and
+    // the source's chain without a bus (chain_midi: instrument).
     for (int variant : {0, 1, 2}) {
         CAPTURE(variant);
         const auto mode =
@@ -270,7 +270,7 @@ TEST_CASE("MIDI bus: plug-in note output nulls offline in both executors and all
                 requireValue(renderOffline(isolated, pool, {.startSeconds = 0, .endSeconds = 2.0}));
             CHECK(pool.failedErrors().empty());  // a killed bridge fails as killed, not as audio
             CHECK(offline.audio.channels == reference.audio.channels);
-            // Bridged plug-ins run in the callback too (ADR-0081).
+            // Bridged plug-ins run in the callback too.
             for (const auto& options : {patient(kInCallback), patient({.workers = 2})}) {
                 CAPTURE(options.anticipative);
                 auto [rtPool, media, backend, engine] = ManualRig(
@@ -294,13 +294,13 @@ TEST_CASE("MIDI bus: plug-in note output nulls offline in both executors and all
 
 TEST_CASE("a bridged note plug-in's lost block ends the notes its output held" *
           doctest::description("rt")) {
-    // ADR-0088. The echo plays key 60 as 67 (with CC 74) to a hardware MIDI
-    // send. Key 119, at 60's end, makes the echo's block wait on a gate in
-    // shared memory that the test opens only after the run: that block, which
-    // held the echo's 67 off, is lost however loaded the machine is, and the
-    // 1 s deadline keeps every healthy block on time. The host must end 67
-    // and reset the controllers itself. (A shorter pair of times would
-    // let a loaded machine skip the check.)
+    // The echo plays key 60 as 67 (with CC 74) to a hardware MIDI send. Key
+    // 119, at 60's end, makes the echo's block wait on a gate in shared memory
+    // that the test opens only after the run: that block, which held the
+    // echo's 67 off, is lost however loaded the machine is, and the 1 s
+    // deadline keeps every healthy block on time. The host must end 67 and
+    // reset the controllers itself. (A shorter pair of times would let a
+    // loaded machine skip the check.)
     host::setBridgeExecutable(BRIDGE_PATH);
     // The gate: a page the bridge maps too (a file on POSIX, a section on Windows).
     const std::string gateName = supple::test::SharedPage::nameFor("supple-echo-gate");

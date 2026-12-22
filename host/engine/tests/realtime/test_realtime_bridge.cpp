@@ -149,9 +149,9 @@ TEST_CASE("isolation: the dry signal and its sibling survive a bridge crash" *
 }
 
 TEST_CASE("live bridged effects play in the callback as in-process ones do") {
-    // ADR-0081: a bridged effect on a monitored track is processed by the
-    // callback (or its live helpers) under the cycle's bridge deadline, with
-    // the in-process output; it used to pass through with a warning.
+    // A bridged effect on a monitored track is processed by the callback (or
+    // its live helpers) under the cycle's bridge deadline, with the in-process
+    // output; it used to pass through with a warning.
     host::setBridgeExecutable(BRIDGE_PATH);
     auto monitored = [](model::Isolation isolation, Id& fxId) {
         auto base = monitoring(synthSession(0, "com.suppleaudio.test.gain"));
@@ -242,13 +242,12 @@ TEST_CASE("a bridged start answered after its live deadline is not taken for a r
     // (here the input: no latency) and is counted in bridgeLateCycles(),
     // which bounds them here (CI 44147509934: the third cycle was late).
     // Until the bridge's answer to the start is seen, the stage passes audio
-    // through and those cycles are not late (ADR-0101): on a slow runner the
-    // answer came three cycles after the release (CI 45267253541), which
-    // this case once counted as late.
-    // A guard against a bridge that never answers: after the release, a
-    // cycle still awaiting the start's answer sleeps 10 ms, so half of these
-    // outlast the 7 s lifecycle deadline at which the engine fails it as hung
-    // (ADR-0101); how fast cycles spin decides nothing.
+    // through and those cycles are not late: on a slow runner the answer came
+    // three cycles after the release (CI 45267253541), which this case once
+    // counted as late. A guard against a bridge that never answers: after the
+    // release, a cycle still awaiting the start's answer sleeps 10 ms, so half
+    // of these outlast the 7 s lifecycle deadline at which the engine fails it
+    // as hung; how fast cycles spin decides nothing.
     constexpr int kCycles = 2048;
     auto [pool, media, backend, engine] =
         ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
@@ -270,7 +269,7 @@ TEST_CASE("a bridged start answered after its live deadline is not taken for a r
     REQUIRE(instance);
     // The start held over three more cycles, as a slow runner's answer came
     // (CI 45267253541): each passes audio through and only looks for the
-    // answer, so none is late (ADR-0101).
+    // answer, so none is late.
     constexpr int kHeld = 3;
     int cycle = 1, unprocessed = 0, starting = 0, ramped = 0;
     for (; cycle <= kHeld; ++cycle) {
@@ -324,11 +323,11 @@ TEST_CASE("a bridged start answered after its live deadline is not taken for a r
 }
 
 TEST_CASE("a bridged start held over many cycles is not failed, and they are not late") {
-    // ADR-0101: the gain's start waits at a gate the test holds over 200
-    // cycles (each at least its period under the old rule, so more than its
-    // 50 ms of late calls). Only the first cycle, which posted the start,
-    // waited; the others looked for the answer, so they were not late, and
-    // the instance was not failed. Released, it starts and processes.
+    // The gain's start waits at a gate the test holds over 200 cycles (each at
+    // least its period under the old rule, so more than its 50 ms of late
+    // calls). Only the first cycle, which posted the start, waited; the others
+    // looked for the answer, so they were not late, and the instance was not
+    // failed. Released, it starts and processes.
     host::setBridgeExecutable(BRIDGE_PATH);
     std::optional<supple::test::LifecycleGate> gate(std::in_place,
                                                     supple::test::GatedCall::StartProcessing);
@@ -391,10 +390,10 @@ TEST_CASE("a bridged start held over many cycles is not failed, and they are not
 }
 
 TEST_CASE("a bridged start never answered fails as hung at the lifecycle deadline") {
-    // ADR-0101: with a 1 ms bridge deadline the lifecycle deadline is 2002 ms.
-    // The gain's start is held at the gate until then: the instance fails as
-    // hung, its stage having passed audio through, and none of the cycles
-    // after the first was late.
+    // With a 1 ms bridge deadline the lifecycle deadline is 2002 ms. The
+    // gain's start is held at the gate until then: the instance fails as hung,
+    // its stage having passed audio through, and none of the cycles after the
+    // first was late.
     host::setBridgeExecutable(BRIDGE_PATH);
     const supple::engine::test::BridgeDeadline deadline(1);
     std::optional<supple::test::LifecycleGate> gate(std::in_place,
@@ -439,7 +438,7 @@ TEST_CASE("a bridged start never answered fails as hung at the lifecycle deadlin
 }
 
 TEST_CASE("a cycle late before its bridged call is not blamed on the bridge") {
-    // ADR-0081 diagnostics: an in-process stage spends 20 ms, so the bridged
+    // An in-process stage spends 20 ms, so the bridged
     // gain after it is posted past the cycle's deadline. The overrun is the
     // in-process stage's, not the bridge's wait.
     host::setBridgeExecutable(BRIDGE_PATH);
@@ -473,8 +472,8 @@ TEST_CASE("a cycle late before its bridged call is not blamed on the bridge") {
     REQUIRE_FALSE(pool.find(crash)->isolated());
     // Until the gain has started: a start the live deadline passed is
     // answered on a later cycle, and until then no process call is posted,
-    // so nothing could be blamed (ADR-0101; Windows CI 45186989443 measured
-    // the two cycles below before it had started).
+    // so nothing could be blamed (Windows CI 45186989443 measured the two
+    // cycles below before it had started).
     for (int cycles = 0; !pool.find(gainId)->processing(); ++cycles) {
         REQUIRE_MESSAGE(cycles < kStartRoom, "the gain's start was never answered");
         REQUIRE_FALSE(pool.find(gainId)->failed());
@@ -497,11 +496,11 @@ TEST_CASE("a cycle late before its bridged call is not blamed on the bridge") {
 }
 
 TEST_CASE("a hung bridged plug-in on a live track fails within the bound; the rest plays") {
-    // ADR-0081: each callback waits for it only until the cycle's bridge
-    // deadline, its stage playing its compensated dry; after 50 ms of late
-    // cycles it fails (the failed node of ADR-0013) and the session plays on,
-    // unchanged. The hung track is hard left, the other hard right, so each
-    // can be checked against an explicit bypass.
+    // Each callback waits for it only until the cycle's bridge deadline, its
+    // stage playing its compensated dry; after 50 ms of late cycles it fails
+    // (the failed node of ADR-0013) and the session plays on, unchanged. The
+    // hung track is hard left, the other hard right, so each can be checked
+    // against an explicit bypass.
     host::setBridgeExecutable(BRIDGE_PATH);
     auto build = [](bool hung) {
         auto base = monitoring(synthSession(0, "com.suppleaudio.test.crash", 2));
@@ -532,10 +531,10 @@ TEST_CASE("a hung bridged plug-in on a live track fails within the bound; the re
     // then. Its start is asked in the callback with the live deadline; a
     // loaded machine can answer it cycles later, and until then each cycle
     // looks for the answer without waiting, so only the first is late
-    // (ADR-0101; CI 44201655657 and the Windows runs on 4809de6c). The cycle
-    // that finds the answer also asks its first process() with the live
-    // deadline (startFree runs before the plan), which a loaded machine can
-    // answer late too (ADR-0081; CI 45330926905): one more late cycle.
+    // (CI 44201655657 and the Windows runs on 4809de6c). The cycle that finds
+    // the answer also asks its first process() with the live deadline
+    // (startFree runs before the plan), which a loaded machine can answer late
+    // too (CI 45330926905): one more late cycle.
     int started = 0;
     std::uint64_t lateWhileStarting = 0, lateBeforeHang = 0;
     auto run = [&](bool hung, InstancePool& pool, Engine*& out, std::uint64_t& late) {
@@ -590,7 +589,7 @@ TEST_CASE("a hung bridged plug-in on a live track fails within the bound; the re
     std::uint64_t late = 0, referenceLate = 0;
     auto pool = makePool();
     const auto played = run(true, pool, none, late);
-    // ADR-0081 diagnostics: each late cycle waited to its deadline (at least
+    // Each late cycle waited to its deadline (at least
     // its period), so it ran over for that reason, and the calls say so.
     CHECK(overruns.lateWait >= 1);
     CHECK(overruns.lateWait <= late);

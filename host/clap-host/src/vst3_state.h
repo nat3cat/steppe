@@ -324,13 +324,13 @@ struct Vst3Backend::State {
     std::vector<std::uint32_t> inBusChannels, outBusChannels;
     std::vector<std::string> outBusNames;
     // The auxiliary output buses' channel pointers for one block (the block's
-    // aux outputs, else scratch) and their scratch (ADR-0021).
+    // aux outputs, else scratch) and their scratch (ADR-0020).
     std::vector<float*> outAuxPointers, outAuxScratch;
     std::vector<vst::AudioBusBuffers> inBuses, outBuses;
     std::vector<std::vector<float>> auxStorage;
     std::vector<float*> auxPointers;
     std::vector<float**> silentIn;  // each auxiliary input bus's silent channels
-    int keyBus = -1;                // the first auxiliary input bus (the key), ADR-0018
+    int keyBus = -1;                // the first auxiliary input bus (the key)
     bool keyActive = false;
     std::vector<float*> keyPointers;  // the block's key, padded with silence
     // Main bus 0's channel pointers for one block (the host's channels, then

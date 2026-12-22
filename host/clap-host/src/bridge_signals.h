@@ -63,7 +63,7 @@ class SharedSignals {
   public:
 #if defined(_WIN32)
     // Tests: create() makes no high-resolution timer, so timed waits take the
-    // sliced path that Windows before 10 1803 uses (ADR-0102).
+    // sliced path that Windows before 10 1803 uses (ADR-0081).
     static inline std::atomic<bool> withoutHighResolutionTimer{false};
     // Whether timed waits end on a high-resolution timer.
     bool highResolution() const { return timer_ != nullptr; }
@@ -81,8 +81,8 @@ class SharedSignals {
             clear();
             return false;
         }
-        // The timed waits' end (ADR-0102): a millisecond wait at the default
-        // timer resolution ends up to a 15.6 ms tick late. None: sliced waits.
+        // The timed waits' end: a millisecond wait at the default timer resolution
+        // ends up to a 15.6 ms tick late. None: sliced waits.
         if (!withoutHighResolutionTimer.load(std::memory_order_relaxed))
             timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                             TIMER_ALL_ACCESS);
@@ -125,7 +125,7 @@ class SharedSignals {
     // timer's lateness: it waits on the event and the timer together. Without
     // that timer (before Windows 10 1803) it waits in whole milliseconds only
     // while more than a timer tick is left, and spins on the word, looking at
-    // the event, for the rest (ADR-0102).
+    // the event, for the rest.
     long waitNs(std::atomic<std::uint32_t>& word, std::uint32_t seen, long long timeoutNs,
                 bool completion = false) {
 #if defined(_WIN32)
@@ -194,7 +194,7 @@ class SharedSignals {
   private:
 #if defined(_WIN32)
     HANDLE request_ = nullptr, done_ = nullptr;
-    HANDLE timer_ = nullptr;  // high-resolution, this side's timed waits (ADR-0102)
+    HANDLE timer_ = nullptr;  // high-resolution, this side's timed waits
 #endif
 };
 

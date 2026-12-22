@@ -33,10 +33,10 @@ class RemoteInstance;
 // nobody). Process-wide.
 void watchBridgeEndsForTests(void (*watch)(std::uint16_t ordinal, const bridge::BridgeEnd& end));
 
-// How long after a bridge was failed as hung by late blocks (ADR-0081) the main thread leaves it
-// alive before it kills it, so that a bridge that faulted as it was failed is not cut off while it
-// describes its crash. Tests only: a different grace in nanoseconds, or a negative value for the
-// default. Process-wide.
+// How long after a bridge was failed as hung by late blocks the main thread leaves it alive before
+// it kills it, so that a bridge that faulted as it was failed is not cut off while it describes
+// its crash. Tests only: a different grace in nanoseconds, or a negative value for the default.
+// Process-wide.
 void setBridgeKillGraceForTests(std::int64_t nanoseconds);
 
 // Tests only: the next `checks` liveness decisions of a bridge process answer "alive" whatever
@@ -110,8 +110,8 @@ class BridgeProcess {
     BridgeProcess() = default;
     Error malformedReply();
     Status initializeNotifications();
-    // Makes the file the bridge describes its plug-ins and its own crash in, and hands it over
-    // (ADR-0083). Without one the bridge works all the same.
+    // Makes the file the bridge describes its plug-ins and its own crash in, and hands it
+    // over. Without one the bridge works all the same.
     void keepRun();
     void watch();
     void notifySubscribers();

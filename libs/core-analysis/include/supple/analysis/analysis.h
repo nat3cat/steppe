@@ -118,7 +118,7 @@ struct Report {
 };
 
 Result<Report> analyze(const Signal& signal, const Options& options = {});
-// "schema": "supple.analysis-report/1.0"; values rounded per §8.
+// "schema": "supple.analysis-report/1.0"; values rounded.
 json::Value toJson(const Report& report, Detail detail = Detail::Summary);
 std::string summarize(const Report& report);  // one paragraph, ≤ 80 words
 
@@ -126,7 +126,7 @@ std::string summarize(const Report& report);  // one paragraph, ≤ 80 words
 // ("loudness.integrated_lufs", "spectral.centroid_hz.median", …).
 std::map<std::string, double> flatten(const Report& report);
 
-// --- comparison, profiles, masking (§6) ----------------------------------------------------
+// --- comparison, profiles, masking ----------------------------------------------------------
 
 struct DescriptorDelta {
     std::string key;

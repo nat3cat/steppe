@@ -70,8 +70,8 @@ std::string CaptureControl::refusalWords(const Error& e) {
         return e.path.size() >= tail.size() &&
                e.path.compare(e.path.size() - tail.size(), tail.size(), tail) == 0;
     };
-    // The copy's routes past the project's limit (ADR-0096 M5); the status
-    // line says it in full (views::modulationRefusal).
+    // The copy's routes past the project's limit (ADR-0096); the status line
+    // says it in full (views::modulationRefusal).
     if (e.code == "modulation.limit") return "it would make too many modulation routes";
     if (e.code == "item.locked") {
         // The launch whose stretch met it (/performance/launches/N) names the
@@ -312,11 +312,11 @@ Status CaptureControl::commit() {
         if (!r) return std::move(r).error();
     }
     // What launch.commit has not written: the take just ended, or one the app
-    // kept across an engine stop or a device restart (ADR-0097). A take already
-    // committed is skipped, so none is written twice, and so is one whose
-    // commit was undone: the user declined it. Nothing ran, or every track
-    // followed the arrangement throughout: there is nothing to write, and no
-    // empty undo step.
+    // kept across an engine stop or a device restart. A take already committed
+    // is skipped, so none is written twice, and so is one whose commit was
+    // undone: the user declined it. Nothing ran, or every track followed the
+    // arrangement throughout: there is nothing to write, and no empty undo
+    // step.
     const auto view = app_.captures().current();
     if (!pending(view)) return {};
     // A take the engine ended is said, once, as committed (the warnings of
@@ -338,8 +338,7 @@ Status CaptureControl::commit() {
     if (const std::string mod = views::modulationNote(app_.head(), *r); !mod.empty())
         said += (said.empty() ? "" : " ") + mod;
     // Audio played under a pitch-keeping playrate (launch.commit.stretched):
-    // the committed items do not play it back exactly (ADR-0097, revision
-    // 2026-11-29).
+    // the committed items do not play it back exactly.
     if (const json::Value* stretched = r->find("stretched"); stretched && stretched->isArray()) {
         std::string names;
         const auto& list = stretched->asArray();

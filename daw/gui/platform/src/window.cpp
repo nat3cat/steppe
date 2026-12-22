@@ -73,7 +73,7 @@ Error sdlError(std::string code, std::string what) {
 
 Result<std::unique_ptr<Platform>> Platform::start(Driver driver) {
     // Plugin editors are X11 children of our windows, so DAW windows are X11
-    // windows even on Wayland desktops (ADR-0005 §1).
+    // windows even on Wayland desktops (ADR-0005).
     SDL_SetHint(SDL_HINT_APP_ID, std::string(product::kSlug).c_str());
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER,
                 driver == Driver::Offscreen ? offscreenDriver() : desktopDriver());

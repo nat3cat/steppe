@@ -337,7 +337,7 @@ TEST_CASE("scene.capture makes a scene from the items of a section, one clip per
     CHECK(l.head().clips.empty());
 }
 
-TEST_CASE("scene.capture gives each clip the context under its item (ADR-0098)") {
+TEST_CASE("scene.capture gives each clip the context under its item") {
     Song l;
     l.run("key.set", R"({"at": 0, "tonic": "D", "scale": "minor"})");
     l.run("chord.set", R"({"at": 0, "symbol": "Dm"})");
@@ -668,7 +668,7 @@ TEST_CASE("arrangement.build lays scenes one after the other, each with its sect
     CHECK(l.head().items.size() == 6);
 }
 
-// --- write_context (ADR-0098) -------------------------------------------------------
+// --- write_context ------------------------------------------------------------------
 
 namespace {
 

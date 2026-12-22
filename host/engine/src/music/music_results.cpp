@@ -128,7 +128,7 @@ Schema<Buffers> buffersSchema() {
     add(play, "peak", &BufferPlay::peak, readingSchema(), "Linear peak.");
     add(play, "rms", &BufferPlay::rms, readingSchema(), "Linear RMS.");
     auto b = schema::object<Buffers>("music_buffers")
-                 .doc("Computed buffers, only for a score that made any (ADR-0150).");
+                 .doc("Computed buffers, only for a score that made any.");
     add(b, "created", &Buffers::created, "Buffers created.");
     add(b, "work", &Buffers::work, "Charged work units.");
     add(b, "work_limit", &Buffers::workLimit, "Work allowed per run.");

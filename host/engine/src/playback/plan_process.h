@@ -25,10 +25,10 @@ const Stereo& edgeSignal(const Plan& p, const Edge& e) SUPPLE_RT;
 
 // Audio thread: one block of node `index` at plan sample `pos` (its sources
 // must have been processed for this block). The node, its plug-ins included,
-// runs with FTZ/DAZ set; the caller's MXCSR is restored (ADR-0025).
-// `self`: with several executors, only stages whose instance this executor
-// owns are processed (the rest pass through); null: no ownership check.
-// `loop`: the executor's loop (take chains running ahead wrap early in it).
+// runs with FTZ/DAZ set; the caller's MXCSR is restored (ADR-0012). `self`:
+// with several executors, only stages whose instance this executor owns are
+// processed (the rest pass through); null: no ownership check. `loop`: the
+// executor's loop (take chains running ahead wrap early in it).
 bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t frames,
                  const host::Transport& transport, const void* self = nullptr,
                  const LoopRange* loop = nullptr) SUPPLE_RT;
@@ -64,18 +64,18 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
 // are not touched. Plan adoption passes restartConsole=false to preserve
 // console state and mixer ramps.
 void locate(Plan& p, std::int64_t pos, bool restartConsole = true) SUPPLE_RT;
-// A loop wrap (ADR-0015): moves the event and automation cursors of one
-// class of nodes (the renderer's, the live ones, or all) to `pos`, keeping
-// delay lines and plugin tails, restarting console seeds; notes held at the wrap get
-// note-offs at the start of the next block.
+// A loop wrap (ADR-0014): moves the event and automation cursors of one class of
+// nodes (the renderer's, the live ones, or all) to `pos`, keeping delay lines and
+// plugin tails, restarting console seeds; notes held at the wrap get note-offs at
+// the start of the next block.
 void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT;
 // A run starts at the plan's next block (ADR-0096, Stage::modRunStart):
 // locates and wraps start one per node; an offline render calls this
 // before its first block.
 void startModulationRun(Plan& p) SUPPLE_RT;
-// One stage's modulation events for a block (ADR-0096, plan_process.cpp): after its
-// automation, at each point of the absolute grid; `origin` is the plan's
-// first sample. Exposed for tests.
+// One stage's modulation events for a block (plan_process.cpp): after its
+// automation, at each point of the absolute grid; `origin` is the plan's first
+// sample. Exposed for tests.
 void modulateStage(Plan& p, Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
                    const void* self, std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
 // The device output for `k` frames (ADR-0056): every output master's main

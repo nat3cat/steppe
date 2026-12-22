@@ -281,9 +281,9 @@ TEST_CASE_FIXTURE(AppRig,
 TEST_CASE_FIXTURE(
     AppRig, "a touch over a parameter modulated through its envelope records the hand's values") {
     // ADR-0096 sends base + offset down the lane; a write pass holds the lane from the plug-in's
-    // gesture (ADR-0061), so the plug-in plays the hand's values and they are recorded as they
-    // are, with no offset taken off. The edge fixture's parameter 7 (mode 35) is automatable, not
-    // modulatable, 0..1e9; its editor emits 5, then 10.
+    // gesture, so the plug-in plays the hand's values and they are recorded as they are, with no
+    // offset taken off. The edge fixture's parameter 7 (mode 35) is automatable, not modulatable,
+    // 0..1e9; its editor emits 5, then 10.
     run("track.add", "{}");
     run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
     const model::Id fx{model::Kind::Fx, 1}, env{model::Kind::Envelope, 1};
@@ -322,11 +322,11 @@ TEST_CASE_FIXTURE(
 }
 
 TEST_CASE("a touch over a moving plug-in lane records the hand's values, modulated or not") {
-    // ADR-0061, amended 2026-11-20. The fixed gain's gain (automatable, not
-    // modulatable) has a moving envelope; with `modulated`, a macro at 100 %
-    // reaches it through that envelope with depth 0.1 of its range. A hand
-    // on the editor's knob over three blocks is recorded as it set it. A
-    // latch pass's hold then reaches the engine until the pass ends.
+    // The fixed gain's gain (automatable, not modulatable) has a moving
+    // envelope; with `modulated`, a macro at 100 % reaches it through that
+    // envelope with depth 0.1 of its range. A hand on the editor's knob over
+    // three blocks is recorded as it set it. A latch pass's hold then reaches
+    // the engine until the pass ends.
     params::ParamSpec spec;  // the fixture's gain, its CLAP value normalized
     spec.type = params::Type::Float;
     spec.unit = units::Unit::dB;

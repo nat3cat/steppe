@@ -537,7 +537,7 @@ TEST_CASE("MIDI sends: frozen channels keep sending timeline MIDI at every tap" 
 TEST_CASE("MIDI bus: a frozen channel's post-FX sends carry its timeline MIDI" *
           doctest::description("rt")) {
     // Its echo sends a fifth up while it plays; frozen, the chain no longer
-    // runs, and the freeze says so (ADR-0068).
+    // runs, and the freeze says so.
     Fixture f;
     f.run("track.add", R"({"name":"MIDI receiver"})");
     f.run("fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.sine"})");
@@ -567,7 +567,7 @@ TEST_CASE("MIDI bus: a frozen channel's post-FX sends carry its timeline MIDI" *
           "track.frozen");
 }
 
-TEST_CASE("freeze: a frozen home locks its racks, whose sends keep playing (ADR-0075)") {
+TEST_CASE("freeze: a frozen home locks its racks, whose sends keep playing") {
     Fixture f;
     // A rack on the frozen channel: VCA into its Out, a plug-in in the
     // patch, an envelope on a knob, and a rack send to a buss.
@@ -623,7 +623,7 @@ TEST_CASE("freeze: a frozen home locks its racks, whose sends keep playing (ADR-
     f.run("module.set", "{\"module\":\"" + vca + "\",\"params\":{\"level\":-6}}");
 }
 
-TEST_CASE("freeze: a frozen home locks its racks' learn bindings (ADR-0075)") {
+TEST_CASE("freeze: a frozen home locks its racks' learn bindings") {
     Fixture f;
     // A rack on the frozen channel with a VCA and a plug-in into its Out,
     // a controller on each, and a rack send to a buss.

@@ -13,7 +13,7 @@
 //
 // Use it for *lossy* channels (telemetry, meters) and for bounded command
 // queues whose producer handles `false`. State that must never be lost goes
-// through coalescing slots instead (see ARCHITECTURE.md §3).
+// through coalescing slots instead (ARCHITECTURE.md#threads).
 #pragma once
 
 #include <array>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// For tests only: points inside an offline render's watch (ADR-0090).
+// For tests only: points inside an offline render's watch (ADR-0081).
 #pragma once
 
 namespace supple::engine {

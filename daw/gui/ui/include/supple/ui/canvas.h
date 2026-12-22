@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Drawing for chrome (widgets, text, outlines) over NanoVG, in design units
 // and window coordinates. Bulk data (waveforms, notes) uses GL layers of
-// its own, never this (ADR-0005 §3).
+// its own, never this (ADR-0005).
 #pragma once
 
 #include <string>

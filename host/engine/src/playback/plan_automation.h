@@ -81,7 +81,7 @@ struct VcaControl {
     bool mute = false;
     Automation volume, gate;
     std::uint32_t slot = 0;  // into MixSlots::vcas
-    bool hold = false;       // a write pass holds the level (ADR-0061)
+    bool hold = false;       // a write pass holds the level
     bool curve() const SUPPLE_RT { return volume.active() && !hold; }
 };
 struct VcaControls {
@@ -143,8 +143,8 @@ struct ModEdge {
     // edge for order and liveness, `before` 0, with no delay and nothing sent.
     bool unplayed = false;
     std::uint32_t clapId = 0;  // a plug-in target's parameter, bound by prepare
-    // Applied by the parameter's envelope lane, which sends the summed value
-    // (ADR-0096), rather than as PARAM_MOD.
+    // Applied by the parameter's envelope lane, which sends the summed value,
+    // rather than as PARAM_MOD.
     bool viaLane = false;
     double depth = 0.0;
     bool enabled = true;
@@ -165,7 +165,7 @@ struct ModEdge {
 // as param events at every point and every kAutomationStep samples.
 inline constexpr std::uint32_t kAutomationStep = 32;
 // The top of a strip's or send's volume_db (the model's range): a modulated
-// level is clamped to it (ADR-0096).
+// level is clamped to it.
 inline constexpr double kMixMaxDb = 12.0;
 struct ParamLane {
     std::uint32_t clapId = 0;
@@ -177,10 +177,10 @@ struct ParamLane {
     // its own gesture, in that block or the next, is the host's value
     // repeated (dropEchoes), whatever the value.
     std::uint64_t sentBlock = 0;
-    // Modulation through the envelope (ADR-0096): its routes are
-    // Stage::laneModRoutes[modFirst .. modFirst + modCount); their sum,
-    // depth x signal x modRange, is added to the curve's value and the
-    // result clamped to [lo, hi], the parameter's range in the lane's domain.
+    // Modulation through the envelope: its routes are
+    // Stage::laneModRoutes[modFirst.. modFirst + modCount); their sum, depth x
+    // signal x modRange, is added to the curve's value and the result clamped
+    // to [lo, hi], the parameter's range in the lane's domain.
     std::uint32_t modFirst = 0, modCount = 0;
     double modRange = 0, lo = 0, hi = 0;
     double modSum = 0;   // the last sum, held while a source rack's modules are elsewhere
@@ -208,8 +208,8 @@ struct ParamLane {
     }
 };
 
-// One parameter of a stage's plug-in that modulation reaches, or reached
-// (ADR-0096), and the memo of what was last sent to it.
+// One parameter of a stage's plug-in that modulation reaches, or reached,
+// and the memo of what was last sent to it.
 struct ModParam {
     std::uint32_t clapId = 0;
     double range = 0.0;  // its CLAP max - min: a route's depth is a fraction of it

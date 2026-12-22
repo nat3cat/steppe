@@ -90,8 +90,8 @@ void renderLoop(Job& j) SUPPLE_RT {
         return j.tailEnd >= 0 ? std::min(j.maxTotal, j.tailEnd) : j.maxTotal;
     };
     while (pos < endNow()) {
-        // Each block runs as an engine node does (ADR-0025), so a chain
-        // renders here as it does in a session.
+        // Each block runs as an engine node does (ADR-0012), so a chain renders
+        // here as it does in a session.
         dsp::DenormalGuard denormals;
         const std::int64_t end = endNow();
         const auto n = static_cast<std::uint32_t>(std::min<std::int64_t>(s.blockSize, end - pos));
@@ -210,7 +210,7 @@ Result<RenderResult> render(std::span<host::Instance* const> chain, const Render
         return Error("render.transport", "tempo or time signature out of range", {},
                      "use tempo 1 .. 999 and a valid time signature");
     // Mono or stereo main ports (a mono one meets the stereo chain in the
-    // host, ADR-0104).
+    // host, ADR-0020).
     const auto validateLayout = [](const host::Instance& in, std::size_t i) -> Status {
         if (in.audioOutputChannels() < 1 || in.audioOutputChannels() > 2)
             return Error("render.layout", in.info().name + " does not have a mono or stereo output",

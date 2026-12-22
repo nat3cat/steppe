@@ -19,7 +19,7 @@ using namespace supple;
 using namespace supple::engine;
 using namespace clip_player_test;
 
-// --- A launched clip follows live (ADR-0098) -----------------------------
+// --- A launched clip follows live ----------------------------------------
 
 namespace {
 // Project context: C minor for bars 1-2, E minor from bar 3, with a chord a bar.
@@ -290,9 +290,9 @@ TEST_CASE(
 }
 
 TEST_CASE("launch.state says what a launched clip follows by, and nothing warns it unfollowed") {
-    // ADR-0098: launch.unfollowed went with live following; launch.state
-    // names the outcome the running plan uses for the clip a track plays,
-    // else the one it has queued, and leaves it out when there is neither.
+    // Launch.unfollowed went with live following; launch.state names the
+    // outcome the running plan uses for the clip a track plays, else the one
+    // it has queued, and leaves it out when there is neither.
     Project p;
     followingClip(p, "chords", "voice bass; 1: D3:q F3:q A3:q Bb3:q");
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
@@ -324,7 +324,7 @@ TEST_CASE("launch.state says what a launched clip follows by, and nothing warns 
     p.app->stopEngine();
 }
 
-// --- Timeline items follow at playback (ADR-0098) -----------------
+// --- Timeline items follow at playback ----------------------------
 
 TEST_CASE("timeline equals launcher for the same clip, its context read pass for pass") {
     // cl_1 is a bar of content looped over its two-bar length, written in D

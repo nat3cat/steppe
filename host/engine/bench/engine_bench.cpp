@@ -691,8 +691,8 @@ int main(int argc, char** argv) {
         result["thp_inherited"] = thp.inherited;
     }
     // Whether the 20 us idle-latency request was held at the interval's end,
-    // and why (ADR-0086): asked for, automatic (a bridged plug-in plays
-    // live), or refused (its errno).
+    // and why (ADR-0081): asked for, automatic (a bridged plug-in plays live),
+    // or refused (its errno).
     auto latency = json::Value::object(
         {{"active", idle.active},
          {"requested", idle.requested},

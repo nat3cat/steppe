@@ -112,10 +112,10 @@ OfflineResult render(const model::Session& s, InstancePool& pool, double seconds
         renderOffline(s, pool, {.startSeconds = 0.0, .endSeconds = seconds, .tailSeconds = tail}));
 }
 
-// A centred key route: its source strip's law, 0 dB by default (ADR-0066).
+// A centred key route: its source strip's law, 0 dB by default.
 constexpr double kCentre = 1.0;
-// A centred Channel -> Buss hop at unity (ADR-0066: the 0 dB law, unity
-// staging), and its near side hard panned: the 0 dB law never raises a side.
+// A centred Channel -> Buss hop at unity (the 0 dB law, unity staging), and
+// its near side hard panned: the 0 dB law never raises a side.
 constexpr double kStrip = 1.0;
 constexpr double kHardStrip = 1.0;
 
@@ -461,7 +461,7 @@ TEST_CASE("solo: soloed tracks and their signal path stay audible") {
     CHECK(peak(r2.audio.channels[0]) > 0.25 * kStrip * kStrip * 1.2);  // B is back
 }
 
-TEST_CASE("a master's own items play after its plain stage (ADR-0057)") {
+TEST_CASE("a master's own items play after its plain stage") {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-engine-print-" + std::to_string(supple::test::processId()));
     std::filesystem::remove_all(dir);
@@ -959,7 +959,7 @@ TEST_CASE("plugins see the transport loop (CLAP loop flags)") {
     CHECK_FALSE(detail::transportAt(plan, 60000, &off).loopActive);
 }
 
-TEST_CASE("a key route feeds a plug-in's sidechain, aligned with its stage (ADR-0018)") {
+TEST_CASE("a key route feeds a plug-in's sidechain, aligned with its stage") {
     // A plays a sine into the master; B has no audio of its own and a key mix
     // (out = main + key) keyed from A before its fader. With every track at the
     // centre, B's output is A's pre-fader signal through the route's and B's pan
@@ -1027,7 +1027,7 @@ TEST_CASE("a key route feeds a plug-in's sidechain, aligned with its stage (ADR-
     }
 }
 
-TEST_CASE("auxiliary channels: a route to 3/4 keys a plug-in through its pins (ADR-0020)") {
+TEST_CASE("auxiliary channels: a route to 3/4 keys a plug-in through its pins") {
     // A plays a sine (not to its parent); B is a 4-channel buss with a key mix
     // (out = main + key). Keyed by a key route (the reference), B outputs A's
     // pre-fader signal through the route's centre pan law; keyed from B's
@@ -1082,7 +1082,7 @@ TEST_CASE("auxiliary channels: a route to 3/4 keys a plug-in through its pins (A
     }
 }
 
-TEST_CASE("auxiliary channels stay in their strip; pins move them to the main pair (ADR-0020)") {
+TEST_CASE("auxiliary channels stay in their strip; pins move them to the main pair") {
     auto pool = makePool();
     // A's 1/2 into B's 3/4; B (4 channels) has `stage` pinned or not.
     auto build = [](std::optional<model::PinMap> pins, int channels = 4) {
@@ -1121,7 +1121,7 @@ TEST_CASE("auxiliary channels stay in their strip; pins move them to the main pa
     CHECK(peak(narrow.audio.channels[0]) < 1e-9);
 }
 
-TEST_CASE("a multi-out instrument's outputs reach their channels and route on (ADR-0021)") {
+TEST_CASE("a multi-out instrument's outputs reach their channels and route on") {
     // A (6 channels, not to its parent) plays the multi-out fixture: Main
     // 0.125 on 1/2, Kick 0.25 pinned to 3/4, Snare 0.5 to 5/6. A route from
     // one pair to buss K is what K (and the master) hears; linear console.

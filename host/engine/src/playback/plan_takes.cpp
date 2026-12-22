@@ -21,7 +21,7 @@ ItemLevel levelOf(double gainDb, const model::Take& take, const model::Fade& fad
                   const model::Fade& fadeOut, double rate) {
     ItemLevel level;
     const double g = dbToGain(gainDb) * dbToGain(take.gainDb) * (take.phaseInvert ? -1.0 : 1.0);
-    const auto [l, r] = balanceSides(take.pan / 100.0);  // ADR-0066 §4
+    const auto [l, r] = balanceSides(take.pan / 100.0);
     level.gainL = g * l;
     level.gainR = g * r;
     level.fadeIn = time::samplesAt(fadeIn.length, rate);
@@ -109,13 +109,12 @@ bool runTakeChain(Plan& p, TakeChain& tc, std::int64_t pos, std::uint32_t n,
 // runs `latency` ahead through its stages; the output, cut to the item's span
 // with the item and take gain, pan, fades and the take's envelopes, is added
 // to the track's sum. Outside its span it does not run; it starts fresh
-// (plugins reset) each time it is entered. A clip launcher clip's chain
-// (ADR-0097): its input, the node's launch lead ahead, reads the player as
-// the launch state stands on that side (prelaunch); its output, delayed back
-// to the switch, is weighed as launchAudio weighs a player's, with the clip's
-// and take's gain and pan and the take's envelopes at the clip position
-// heard. It runs while its clip is coming in, plays or fades out, fresh each
-// time it starts.
+// (plugins reset) each time it is entered. A clip launcher clip's chain: its
+// input, the node's launch lead ahead, reads the player as the launch state
+// stands on that side (prelaunch); its output, delayed back to the switch, is
+// weighed as launchAudio weighs a player's, with the clip's and take's gain
+// and pan and the take's envelopes at the clip position heard. It runs while
+// its clip is coming in, plays or fades out, fresh each time it starts.
 bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint32_t n,
                       const host::Transport& transport, const void* self,
                       const LoopRange* loop) SUPPLE_RT {
@@ -126,9 +125,9 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     const double clock0 = launchClock(p, node, pos);
     const ClipChainInput in =
         transport.playing ? clipChainInput(node, tc.player) : ClipChainInput{};
-    // Entered (ADR-0096): the incoming clip's chain from its entry, one grid
-    // interval before its input switches, running on silence; a chain already
-    // running (a relaunch) goes on as it is.
+    // Entered: the incoming clip's chain from its entry, one grid interval
+    // before its input switches, running on silence; a chain already running
+    // (a relaunch) goes on as it is.
     const PendingSwitch& entry = node.launch.entry;
     const bool entered = transport.playing && !in.on && entry.on &&
                          entry.action.kind == LaunchState::Kind::Clip &&
@@ -177,7 +176,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     tc.inputPlayer = inputPlayer;
     tc.inputAnchor = inputAnchor;
     // Its plug-ins' envelopes, in clip time, on each stage's input side, then
-    // their modulation on the node's grid (ADR-0096).
+    // their modulation on the node's grid.
     for (Stage& st : tc.chain) {
         const ClipLaneSource source{&p, &node, tc.player, in, pos, lead - st.before, loop};
         automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p, &source,
@@ -188,7 +187,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     if (!runTakeChain(p, tc, pos, n, transport, self)) return false;
     const bool enveloped = tc.volume.active() || tc.pan.active() || tc.mute.active();
     const std::size_t d = tc.delay.l.size();
-    Stereo& into = node.postItems ? node.items : node.sum;  // ADR-0057
+    Stereo& into = node.postItems ? node.items : node.sum;
     for (std::uint32_t i = 0; i < n; ++i) {
         float l = tc.buf.l[i], r = tc.buf.r[i];
         if (d > 0) {  // back to the switch: the lead less its own latency
@@ -233,9 +232,9 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         playClip(p, node.clips[static_cast<std::size_t>(tc.clip)], tc.buf, pos, n, tc.latency,
                  node.live);
     // The chain is entered one grid interval before its input reaches the
-    // item (ADR-0096): the grid point at or before the onset is then in a
-    // block it runs, whatever the block size, so its modulation and its
-    // lanes' first values reach the onset alike in every run.
+    // item: the grid point at or before the onset is then in a block it runs,
+    // whatever the block size, so its modulation and its lanes' first values
+    // reach the onset alike in every run.
     const std::int64_t entry = kAutomationStep;
     const double inputEnd = mappedAt(p, node.live, pos + n + tc.latency + entry, node.itemShift);
     const double outputStart = mappedAt(p, node.live, pos, node.itemShift);
@@ -307,7 +306,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
             unityTakeEvents(p, node.live, tc, tc.chain[static_cast<std::size_t>(tc.noteTarget)],
                             node.itemShift - tc.latency, pos, n, loop);
     }
-    for (Stage& st : tc.chain) {  // then their modulation (ADR-0096)
+    for (Stage& st : tc.chain) {  // then their modulation
         automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
                       &node.midiSortScratch);
         modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
@@ -335,7 +334,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
             l *= pl;
             r *= pr;
         }
-        Stereo& into = node.postItems ? node.items : node.sum;  // ADR-0057
+        Stereo& into = node.postItems ? node.items : node.sum;
         into.l[i] += static_cast<float>(static_cast<double>(tc.buf.l[i]) * l);
         into.r[i] += static_cast<float>(static_cast<double>(tc.buf.r[i]) * r);
     }

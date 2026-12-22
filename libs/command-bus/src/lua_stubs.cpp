@@ -197,7 +197,7 @@ std::string luaStubs(const Registry& registry) {
     text +=
         "-- bus diagnostics. Non-object results with bus warnings become "
         "{result=...,warnings=...}.\n";
-    text += "-- The `q` table of a script (libs/lua-bus, ADR-0006): every command is a\n";
+    text += "-- The `q` table of a script (libs/lua-bus): every command is a\n";
     text +=
         "-- function, `q.run(name, args)` reaches any of them by name, "
         "`q.batch(label, body)`\n";

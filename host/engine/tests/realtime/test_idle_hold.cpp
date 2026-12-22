@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// ADR-0086: the CPU idle-latency request is held while a bridged plug-in
+// ADR-0081: the CPU idle-latency request is held while a bridged plug-in
 // plays live, without the preference, on Linux; never elsewhere.
 #include <doctest/doctest.h>
 

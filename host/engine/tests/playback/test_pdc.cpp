@@ -266,7 +266,7 @@ TEST_CASE("read-ahead PDC: live dry and latent bus paths meet at one sample" *
         engine.stop();
         const auto& samples = backend.capture().channels[0];
         CHECK(std::count_if(samples.begin(), samples.end(), [](float x) { return x != 0; }) == 1);
-        constexpr double strip = 1.0;  // a centred hop at unity (ADR-0066)
+        constexpr double strip = 1.0;  // a centred hop at unity
         CHECK(samples[512 + 37] == doctest::Approx(.25 * strip * (1 + strip)).epsilon(1e-6));
         CHECK(engine.processErrors() == 0);
     }
@@ -371,7 +371,7 @@ TEST_CASE("read-ahead PDC: unity plugin transport follows its stage input" *
     for (auto* instance : plan.instances) instance->stopProcessing();
 }
 
-TEST_CASE("no compile-time decision depends on an FX's bypass or wet (ADR-0093)") {
+TEST_CASE("no compile-time decision depends on an FX's bypass or wet") {
     // A running plan takes wet and bypass without compiling, so a compile must
     // not decide anything from them: latencies, the latency solve, edge
     // delays, the live region, MIDI bus slots and note targets come out the

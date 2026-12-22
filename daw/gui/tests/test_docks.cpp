@@ -133,7 +133,7 @@ TEST_CASE("mixer: grouped strips, a fader drag is one undo step, toggles, pan, C
     const ui::Rect pb = strips[0].pan->bounds();
     f.drag({pb.x + pb.w / 2, pb.y + 8}, {pb.right() - 2, pb.y + 8});
     CHECK(track(keys)->pan > 50);
-    // The console stages are project menus (ADR-0106; test_mixer.cpp has the rest).
+    // The console stages are project menus (test_mixer.cpp has the rest).
     REQUIRE(f.root->click("mixer.console.encode"));
     CHECK(f.root->find("mixer.console.encode.menu"));
     f.root->closePopups();

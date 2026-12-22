@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The render processing chain (render.md Chain, ADR-0055 §6): seamless
-// loop fold, mono fold, normalization, true-peak limit, trim; then, per
-// output, resample, dither and encode; then the delivery checks. Offline
-// only (model/worker threads); deterministic: nothing reads the clock.
+// The render processing chain (render.md Chain, ADR-0055): seamless loop
+// fold, mono fold, normalization, true-peak limit, trim; then, per output,
+// resample, dither and encode; then the delivery checks. Offline only
+// (model/worker threads); deterministic: nothing reads the clock.
 #pragma once
 
 #include <cstdint>
@@ -49,7 +49,7 @@ Status limitTruePeak(audio::AudioData& data, double ceilingDb);
 // Step 7: removes frames below the threshold at either end (at least one
 // frame stays). Returns the frames removed from the start.
 std::size_t trimSilence(audio::AudioData& data, bool start, bool end, double thresholdDb);
-// Normalization then limiting, as before ADR-0055 (mode by name).
+// Normalization (its mode by name), then limiting.
 Status normalizeRenderAudio(audio::AudioData& data, std::string_view mode, double target,
                             std::optional<double> limitTruePeakDb = {});
 

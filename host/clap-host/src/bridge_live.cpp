@@ -32,8 +32,8 @@ ThreadPolicy unpack(std::uint32_t packed) SUPPLE_RT {
 
 std::atomic<int> gBridgeDeadlineMs{2000};
 
-thread_local std::int64_t tLiveDeadline = 0;             // ADR-0081; 0: none
-thread_local LiveBridgeWaiters* tLiveWaiters = nullptr;  // ADR-0085
+thread_local std::int64_t tLiveDeadline = 0;  // 0: none
+thread_local LiveBridgeWaiters* tLiveWaiters = nullptr;
 }  // namespace
 
 TimingCounters gTiming[2];

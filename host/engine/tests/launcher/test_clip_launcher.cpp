@@ -1252,11 +1252,11 @@ TEST_CASE("a content edit on a branch's clip merges with the clip's id remapped"
 }
 
 TEST_CASE("clip audio is prepared after the arrangement, in launch order, as far as it fits") {
-    // ADR-0097 "Memory". Three mono sources of 2^26 frames (hand-edited, as
-    // above): each costs 2^27 decoded and resampled, so two fill the budget.
-    // Launch order is scene, then track display order: cl_3, cl_1, cl_2,
-    // cl_4. cl_2's source does not fit and is skipped; cl_4 shares cl_1's
-    // source and costs nothing, so it still fits after the skip.
+    // Three mono sources of 2^26 frames (hand-edited, as above): each costs
+    // 2^27 decoded and resampled, so two fill the budget. Launch order is
+    // scene, then track display order: cl_3, cl_1, cl_2, cl_4. cl_2's source
+    // does not fit and is skipped; cl_4 shares cl_1's source and costs
+    // nothing, so it still fits after the skip.
     Launcher l;
     l.run("item.remove", R"({"item": "it_1"})");
     l.run("track.add", R"({"name": "Pad"})");  // tr_2
@@ -1320,7 +1320,7 @@ TEST_CASE("clip audio is prepared after the arrangement, in launch order, as far
           std::vector<model::Id>{id("cl_3")});
 }
 
-// --- clip context (ADR-0098) ------------------------------------------------
+// --- clip context -----------------------------------------------------------
 
 namespace {
 
@@ -1548,7 +1548,7 @@ TEST_CASE(
 
 TEST_CASE(
     "a key or chord this build cannot read is not taken, and nothing unreadable is recorded") {
-    // ADR-0098: unreadable is absent. The clip does not take the point, the answer names it
+    // Unreadable is absent. The clip does not take the point, the answer names it
     // (clip.context_dropped), and the resolved text history keeps holds none of it, so a
     // merge replays it.
     Launcher l;
@@ -1810,8 +1810,8 @@ std::string pitchesOf(Launcher& l, const std::string& item) {
     return out;
 }
 
-// What an item sounds as (ADR-0098: notes are stored as written and mapped when they sound):
-// "31@0 36@4", each heard note's pitch at its item beat, in sounding order (start, then note).
+// What an item sounds as (notes are stored as written and mapped when they sound): "31@0
+// 36@4", each heard note's pitch at its item beat, in sounding order (start, then note).
 std::string soundsOf(Launcher& l, const std::string& item) {
     const model::Session& s = l.head();
     const model::Id itemId = id(item.c_str());
@@ -1938,7 +1938,7 @@ TEST_CASE("the mismatch warning finds a key change inside the span, and comes fr
     CHECK(warningCodes(agrees).empty());
 }
 
-// --- following at placement (ADR-0098) ------------------------------------------------------
+// --- following at placement -----------------------------------------------------------------
 
 TEST_CASE("laying a clip as written warns when its chords are not the project's, key or no key") {
     Launcher l;
@@ -2315,7 +2315,7 @@ TEST_CASE("followed.regions run across a bar where no note starts") {
           "5-5 transpose D minor>E minor 2, 7-7 transpose D minor>F minor 3");
 }
 
-// --- a take's own context and follow (ADR-0098, following is playback) ------------------
+// --- a take's own context and follow (following is playback) ----------------------------
 
 TEST_CASE("take.set gives a take a context and a follow: the notes stay as written") {
     Launcher l;

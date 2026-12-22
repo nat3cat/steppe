@@ -72,11 +72,10 @@ class ItemGestures {
     std::function<void(std::optional<model::Id> track, double beat)> onNewMusic;
     std::function<void(model::Id item)> onOpenMidi;  // double-click on a MIDI item
     std::function<void(model::Id take)> onTakeFx;  // the item menu's Take FX… (the app's FX window)
-    // The Item menu's take entries for a MIDI take (ADR-0098): Play as
-    // written and Follow the song's key or chords (take.set {follow}, the
-    // app's takeFollowArgs), greyed with followRefusal's words when the take
-    // cannot follow; and Bake into notes (take.bake) on the selected items
-    // whose heard take follows.
+    // The Item menu's take entries for a MIDI take: Play as written and Follow
+    // the song's key or chords (take.set {follow}, the app's takeFollowArgs),
+    // greyed with followRefusal's words when the take cannot follow; and Bake
+    // into notes (take.bake) on the selected items whose heard take follows.
     std::function<void(model::Id item, model::ClipFollow follow)> onFollow;
     std::function<std::optional<std::string>(model::Id item)> followRefusal;
     std::function<void(const std::vector<model::Id>& items)> onBake;
@@ -325,7 +324,7 @@ class ItemGestures {
             double position = 0, end = 0;
             model::Id track;
             std::ptrdiff_t channelOffset = 0;
-            bool audio = true;  // a master's lane takes only audio items (ADR-0057)
+            bool audio = true;  // a master's lane takes only audio items
         };
         std::vector<Entry> items;
     } clipboard_;

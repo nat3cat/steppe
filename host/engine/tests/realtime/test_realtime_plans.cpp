@@ -434,10 +434,10 @@ TEST_CASE("main servicing publishes a new plan for parameter clear and rescan") 
 }
 
 TEST_CASE("a plug-in's values rescan publishes a plan only when automation depends on it") {
-    // ADR-0092: a plan holds a plug-in's parameter list, not its values. A
-    // values or text rescan (a preset chosen in its editor) reloads only if
-    // it re-enables automation the plug-in had cleared, or the FX has an
-    // active envelope, whose values a new plan sends again.
+    // A plan holds a plug-in's parameter list, not its values. A values or
+    // text rescan (a preset chosen in its editor) reloads only if it
+    // re-enables automation the plug-in had cleared, or the FX has an active
+    // envelope, whose values a new plan sends again.
     auto [pool, media, backend, engine] =
         ManualRig({.anticipative = false}, {.sampleRate = 48000, .blockSize = 64});
     auto session = edgeSession(12);

@@ -29,9 +29,8 @@
 
 namespace supple::gui {
 
-// The MIDI take an editor opens (ADR-0097 "The take owner"): an item's active
-// take, or a launcher clip's. A clip has no place in time: its beats count
-// from its own start.
+// The MIDI take an editor opens: an item's active take, or a launcher clip's.
+// A clip has no place in time: its beats count from its own start.
 struct MidiOwner {
     model::Id id;  // the item's or the clip's
     std::optional<model::Id> takeId;
@@ -81,9 +80,9 @@ struct RollEnvLane {
     views::EnvScale scale;
     double fallback = 0;  // the value without points
     std::string title;    // "Volume (take)", "Teasel · Drive (take)": the lane's one name
-    // A take FX parameter a modulation route shows (`lane`, ADR-0096)
-    // without any envelope on it: its value and the band, no points, no
-    // press but hide; `env` and `envelope` name nothing.
+    // A take FX parameter a modulation route shows (`lane`) without any
+    // envelope on it: its value and the band, no points, no press but hide;
+    // `env` and `envelope` name nothing.
     bool modOnly = false;
     model::EnvTarget target;
     // The lane's node id: "midi.env.<env>", or "midi.mod.<fx>.<param>".
@@ -186,8 +185,8 @@ struct RollModel {
     std::vector<double> barLines;  // project beats of the bars around the item
     int firstBar = 1;              // the project bar they start with
 
-    // The context the view reads (ADR-0095), in a window around the item:
-    // what holds at its start and each change after.
+    // The context the view reads, in a window around the item: what holds at
+    // its start and each change after.
     std::vector<RollKeySpan> keys;
     std::vector<RollMark> chords;
     std::vector<RollMark> keyMarks;  // a clip's own key points ("D dorian")
@@ -201,8 +200,8 @@ struct RollModel {
     std::string rowLabel, otherLabel;
     std::optional<double> chordsEnd, otherEnd;  // roll beats
 
-    // A following take (ADR-0098): the roll draws each note where it sounds
-    // and outlines its written pitch, or, with `written`, the other way round.
+    // A following take: the roll draws each note where it sounds and outlines
+    // its written pitch, or, with `written`, the other way round.
     bool following = false;
     bool written = false;
     bool soundingView() const { return following && !written; }
@@ -231,9 +230,8 @@ struct RollModel {
     // beat, and the take's own key there: a following take's.
     std::function<int(int pitch, int channel, double songBeat)> soundsAt;
     std::function<std::optional<harmony::Key>(double songBeat)> writtenKeyAt;
-    // The place a note is named by (ADR-0100), as midi.get names it: a
-    // written note's at its start in roll beats, a sounding one's at its song
-    // beat.
+    // The place a note is named by, as midi.get names it: a written note's at
+    // its start in roll beats, a sounding one's at its song beat.
     std::function<harmony::Place(double rollBeat)> writtenPlace;
     std::function<harmony::Place(double songBeat)> songPlace;
 

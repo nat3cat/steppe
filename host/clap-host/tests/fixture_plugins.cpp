@@ -15,7 +15,7 @@
 //     notes a fifth up and emits note/MIDI output of every kind (ADR-0068).
 //   com.suppleaudio.test.note-gen  — a note generator: no audio ports, an output
 //     note port and no input; key 50 at velocity 0.5 for 4800 frames of every
-//     9600, counted from activation or reset (ADR-0068).
+//     9600, counted from activation or reset.
 //   com.suppleaudio.test.edge  — stereo pass-through for host edge cases. Its
 //     4-byte state is a configuration: byte 0 = refuse start_processing,
 //     bytes 1..3 = reported tail in samples (little endian; mode 20: twice
@@ -23,10 +23,10 @@
 //     calls request_flush; param 7 ("Flushes") reads back how many times
 //     params.flush has been called. Byte 0 = 49: stereo delay, bytes 1..3 =
 //     latency in frames. Byte 0 = 50: an underflow probe, out = (in · 2^-100) · 2^100, exact for
-//     |in| >= 2^-26 and zero below it when process() runs with FTZ/DAZ (ADR-0025).
+//     |in| >= 2^-26 and zero below it when process() runs with FTZ/DAZ (ADR-0012).
 //   com.suppleaudio.test.mono-tremolo, mono-split, mono-sum, quad-out  — the
 //     tremolo on mono in/out, mono in/stereo out, stereo in/mono out and a
-//     four-channel output (ADR-0104; see kMonoLayouts).
+//     four-channel output (ADR-0020; see kMonoLayouts).
 #include <clap/clap.h>
 
 #include "shared_page.h"
@@ -205,7 +205,7 @@ const clap_plugin_descriptor_t* rawGainDescriptor() {
 }
 
 // The raw gain with its gain automatable but not modulatable: modulation
-// reaches it through its envelope (ADR-0096).
+// reaches it through its envelope.
 const clap_plugin_descriptor_t* fixedGainDescriptor() {
     static const auto descriptor = [] {
         auto value = *gainDescriptor();
@@ -1452,7 +1452,7 @@ clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_pro
     return E(pl)->config[0] == 11 ? CLAP_PROCESS_SLEEP : CLAP_PROCESS_CONTINUE;
 }
 
-// --- key mix (sidechain fixture, ADR-0018) --------------------------------------------------
+// --- key mix (sidechain fixture) ------------------------------------------------------------
 // Inputs: main (stereo), key (stereo), an extra mono port; outputs: main and
 // an auxiliary pair. out = main + key, exactly, so a key's alignment shows in
 // the output. A host that does not give every declared port a buffer gets
@@ -1528,7 +1528,7 @@ clap_process_status CLAP_ABI keyMixProcess(const clap_plugin_t* plugin, const cl
     return CLAP_PROCESS_CONTINUE;
 }
 
-// --- multi-out (a multi-output instrument, ADR-0021) ---------------------------------------
+// --- multi-out (a multi-output instrument) -------------------------------------------------
 // No inputs; outputs: "Main" (stereo), "Kick" (stereo) and "Snare" (stereo),
 // each a constant level (0.125, 0.25, 0.5 on both channels) so where each
 // lands shows in a render. A host that does not give every declared port a
@@ -1604,10 +1604,10 @@ clap_process_status CLAP_ABI multiOutProcess(const clap_plugin_t* pl, const clap
 // An effect that passes audio through until its Mode parameter says otherwise:
 // 1 crashes the process in process() (raise(SIGSEGV): a signal on POSIX, but on Windows the C
 // runtime ends the process with exit code 3 and no exception), 2 hangs it there, 3 takes
-// 20 ms over each block (a plug-in that misses a live deadline, ADR-0081), 4 writes through a bad
-// pointer: a signal on POSIX and an access violation on Windows, the crash a host classifies as
-// one on every platform. 5 faults when the instance is destroyed, 6 calls abort(), 7 runs the stack
-// out, 8 faults on a thread the plug-in made itself, 9 calls std::terminate(), 10 returns
+// 20 ms over each block (a plug-in that misses a live deadline), 4 writes through a bad pointer: a
+// signal on POSIX and an access violation on Windows, the crash a host classifies as one on every
+// platform. 5 faults when the instance is destroyed, 6 calls abort(), 7 runs the stack out, 8
+// faults on a thread the plug-in made itself, 9 calls std::terminate(), 10 returns
 // CLAP_PROCESS_ERROR, 11 writes non-finite audio (NaN on left, +inf on right).
 
 const clap_plugin_descriptor_t* crashDescriptor() {
@@ -1944,7 +1944,7 @@ clap_process_status CLAP_ABI voiceSineProcess(const clap_plugin_t* pl, const cla
     return CLAP_PROCESS_CONTINUE;
 }
 
-// --- note echo (plug-in note and MIDI output, ADR-0068) ----------------------------
+// --- note echo (plug-in note and MIDI output) --------------------------------------
 // A note effect with one input and one output note port and no audio ports
 // (its block outputs are cleared). Each input note below key 100 comes out a
 // fifth up (CLAP note on/off, same channel, note id and velocity) and a note
@@ -1952,11 +1952,10 @@ clap_process_status CLAP_ABI voiceSineProcess(const clap_plugin_t* pl, const cla
 // note. A MIDI 1.0 note in comes out a fifth up as MIDI. Key 120 emits a burst
 // of every kind, out of time order (see noteEchoStress); key 121 emits 300
 // CC 1 events, one per frame from the note's time (wrapping); key 119 takes
-// 30 ms over its block (a block that misses a live deadline, ADR-0088), or,
-// when SUPPLE_TEST_ECHO_GATE names a shared page of three atomic words
-// (SharedPage: a file on POSIX, a section on Windows), sets word 0, spins until the test sets word
-// 1 and sets word 2: a block that is late for exactly as long as the test wants, with no system
-// call.
+// 30 ms over its block (a block that misses a live deadline), or, when SUPPLE_TEST_ECHO_GATE names
+// a shared page of three atomic words (SharedPage: a file on POSIX, a section on Windows), sets
+// word 0, spins until the test sets word 1 and sets word 2: a block that is late for exactly as
+// long as the test wants, with no system call.
 
 std::atomic<unsigned>* echoGate() {
     // Mapped once, on the main thread (the plug-in's creation), kept for the
@@ -2127,8 +2126,8 @@ clap_process_status CLAP_ABI noteEchoProcess(const clap_plugin_t*, const clap_pr
     return CLAP_PROCESS_CONTINUE;
 }
 
-// A note generator (ADR-0068): it hears nothing and plays key 50 for 4800
-// frames of every 9600, counting frames from activation or reset.
+// A note generator: it hears nothing and plays key 50 for 4800 frames of
+// every 9600, counting frames from activation or reset.
 const clap_plugin_descriptor_t* noteGenDescriptor() {
     static const char* features[] = {CLAP_PLUGIN_FEATURE_NOTE_EFFECT, nullptr};
     static const clap_plugin_descriptor_t d = {CLAP_VERSION_INIT,
@@ -2214,7 +2213,7 @@ clap_process_status CLAP_ABI tremoloProcess(const clap_plugin_t* pl, const clap_
     return CLAP_PROCESS_CONTINUE;
 }
 
-// --- mono layouts (ADR-0104) --------------------------------------------------------
+// --- mono layouts -------------------------------------------------------------------
 // The tremolo on other main-port widths: mono in and out (mono-tremolo), mono
 // in and stereo out (mono-split: left the tremolo, right half of it), stereo in
 // and mono out (mono-sum: 0.75 left + 0.25 right, then the tremolo), and a

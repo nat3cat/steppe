@@ -132,7 +132,7 @@ TEST_CASE(
     CHECK(f.root->popupOpen());  // the track's menu
 }
 
-TEST_CASE("mixer: a pan's parameter menu sets its mode and law; its bars follow (ADR-0066)") {
+TEST_CASE("mixer: a pan's parameter menu sets its mode and law; its bars follow") {
     Fixture f;
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A");
@@ -555,9 +555,9 @@ TEST_CASE("mixer: a modulated fader shows the engine's live offset while it runs
 }
 
 TEST_CASE("mixer: a route nothing feeds draws idle, and the fader's menu says why") {
-    // ADR-0096: a route whose Mod Out input has no cable is inert ("source").
-    // The fader keeps its span but never shows a live value for it, though
-    // the engine reports one, and its menu names the reason in a greyed row.
+    // A route whose Mod Out input has no cable is inert ("source"). The fader
+    // keeps its span but never shows a live value for it, though the engine
+    // reports one, and its menu names the reason in a greyed row.
     Fixture f;
     if (!f.ok) return;
     const auto a = f.addTrack("channel", "A");

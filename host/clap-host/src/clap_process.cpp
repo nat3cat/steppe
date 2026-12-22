@@ -148,7 +148,7 @@ void ClapBackend::connectPorts(const ProcessBlock& block) SUPPLE_RT {
         in_.buffers[p].channel_count = in_.channels[p];
         in_.buffers[p].constant_mask = silent;
     }
-    std::uint32_t aux = 0;  // the ports past the main one share the block's list (ADR-0021)
+    std::uint32_t aux = 0;  // the ports past the main one share the block's list (ADR-0020)
     for (std::size_t p = 0; p < out_.channels.size(); ++p) {
         const bool main = static_cast<int>(p) == out_.main;
         float** channels = out_.channelsOf(p);

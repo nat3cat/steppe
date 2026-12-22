@@ -125,7 +125,7 @@ TEST_CASE("anticipative monitoring: live input and rendered playback, identical 
     project.setConsole9(true);
     project.seed = 5723;
     mode.setProject(project);
-    // The main master on outputs 3/4 (ADR-0056): the live executor writes them.
+    // The main master on outputs 3/4: the live executor writes them.
     mode.modify<model::Track>(kMaster, [](auto& m) { m.hwOutput = std::vector<int>{3, 4}; });
     s = mode.commit().value();
     constexpr std::int64_t kCycles = 400;  // 102400 frames at 256
@@ -247,7 +247,7 @@ TEST_CASE("anticipative monitoring with a loop: identical to the in-callback ref
     }
 }
 
-// --- MIDI input (ADR-0016)
+// --- MIDI input
 // ------------------------------------------------------------------------
 
 TEST_CASE("MIDI monitoring: a keyboard plays the instrument live, sample-accurately" *
@@ -484,7 +484,7 @@ TEST_CASE("anticipative Auto monitoring keeps callback state off renderer nodes"
 TEST_CASE("input FX process the armed input: monitored and recorded, aligned with the plain input" *
           doctest::description("rt")) {
     host::setBridgeExecutable(BRIDGE_PATH);
-    // In process and bridged (ADR-0081: a bridged input FX used to pass through).
+    // In process and bridged (a bridged input FX used to pass through).
     for (const auto isolation :
          {model::Isolation::InProcess, model::Isolation::SharedBridge, model::Isolation::Dedicated})
         for (const EngineOptions& options : {patient(kInCallback), patient({})}) {

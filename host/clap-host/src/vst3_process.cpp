@@ -369,7 +369,7 @@ Instance::ProcessResult Vst3Backend::process(const ProcessBlock& block,
         s.outBuses[0].numChannels = static_cast<Steinberg::int32>(ports_.out);
         s.outBuses[0].channelBuffers32 = s.mainOut.data();
     }
-    // Auxiliary outputs: the block's, then scratch (ADR-0021).
+    // Auxiliary outputs: the block's, then scratch (ADR-0020).
     for (std::size_t c = 0; c < s.outAuxPointers.size(); ++c) {
         const bool given = block.auxOutputs && c < block.auxOutputChannels;
         s.outAuxPointers[c] = given ? block.auxOutputs[c] : s.outAuxScratch[c];

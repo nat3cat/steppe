@@ -827,7 +827,7 @@ TEST_CASE("history budget preserves leases of snapshots replaced by media hash c
     CHECK_FALSE(vs.version(recorded));
 }
 
-// --- project files keep branches (ADR-0076) -------------------------------------------------
+// --- project files keep branches ------------------------------------------------------------
 
 namespace {
 
@@ -1062,7 +1062,7 @@ TEST_CASE("a damaged or stale branches section opens main alone") {
             }
         CHECK(open(damaged) == "history.saved");
     }
-    SUBCASE("a logged step the program may not replay (ADR-0076, review of item A #1)") {
+    SUBCASE("a logged step the program may not replay") {
         auto crafted = doc;
         bool replaced = false;
         for (auto& v : crafted["branches"]["versions"].asObject())
@@ -1203,8 +1203,8 @@ TEST_CASE("a project saved before branches were kept opens as main") {
 }
 
 TEST_CASE("a project file carries the autosave number it holds, beside its branches") {
-    // Autosaves are compared by number, not file time (ADR-0078). The count reads back, with or
-    // without a branches section, and leaves main's document and its hash alone.
+    // Autosaves are compared by number, not file time. The count reads back, with or without a
+    // branches section, and leaves main's document and its hash alone.
     for (bool branches : {false, true}) {
         CAPTURE(branches);
         VersionStore vs = branches ? diverged() : VersionStore(Session::create());

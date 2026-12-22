@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-// Following at placement (ADR-0098 "Following (X2)", amended "following is playback"): a clip
-// laid on the timeline as an item carries its context and `follow` onto its takes, and its
-// notes sound as the key (or chords) of the place they land says. `followPlacedItem` runs after
-// the item and its copied takes are in the transaction.
+// Following at placement (ADR-0098): a clip laid on the timeline as an item carries its context
+// and `follow` onto its takes, and its notes sound as the key (or chords) of the place they
+// land says. `followPlacedItem` runs after the item and its copied takes are in the
+// transaction.
 #include <optional>
 #include <string>
 #include <vector>
@@ -66,13 +66,13 @@ FollowedInfo followedBlock(const model::Session& now, model::Id itemId, const st
 // Lays the clip's context on every MIDI take of `itemId` (just laid from `clip`, its takes
 // copied): each take gets the clip's context in its own beats, its period and phase, and the
 // `follow` that `requested` (else the clip's own) says, or none when the clip cannot follow
-// (ADR-0098 "following is playback": the notes stay as written and are mapped when they
-// sound). Returns the answer's block, read from `model::soundingNotes`: how the notes sound
-// as, by bar. A clip that cannot follow, or one placed as `none`, is left as it is, with the
-// `context.mismatch` note when its key is not the project's under the item. `s` is the
-// session the command started from. Warnings go to `notes` (`context.no_key`,
-// `context.scale_shape`, `context.mismatch`). Placement never refuses: a pooled item may
-// follow, since the mapping belongs to each take. `path` is where warnings point.
+// (the notes stay as written and are mapped when they sound). Returns the answer's block,
+// read from `model::soundingNotes`: how the notes sound as, by bar. A clip that cannot
+// follow, or one placed as `none`, is left as it is, with the `context.mismatch` note when
+// its key is not the project's under the item. `s` is the session the command started from.
+// Warnings go to `notes` (`context.no_key`, `context.scale_shape`, `context.mismatch`).
+// Placement never refuses: a pooled item may follow, since the mapping belongs to each take.
+// `path` is where warnings point.
 Result<FollowedInfo> followPlacedItem(const model::Session& s, model::EditTxn& t, model::Id clipId,
                                       const model::Clip& clip, model::Id itemId,
                                       std::optional<model::ClipFollow> requested,

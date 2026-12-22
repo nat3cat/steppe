@@ -190,7 +190,7 @@ void Engine::Impl::startRenderer(Backend& backend) {
             self = request.want;
 #endif
     // The renderer joins the pool's barrier (`extra`), so one refusal leaves
-    // every background thread normal (ADR-0026 rule 3).
+    // every background thread normal (ADR-0012 rule 3).
     start_.workers_ = std::make_unique<detail::Workers>(backgroundHelpers, detail::Workers::Hooks{},
                                                         native, self, self ? 1u : 0u);
     if (auto policy = start_.workers_->startupStatus(); !policy && native)
@@ -209,7 +209,7 @@ void Engine::Impl::startRenderer(Backend& backend) {
         control().renderer_ = std::thread([this, first, rendererStartup, rendererSelf, native] {
             nameThread("audio-render");
             (void)diagctx::registerThread(diagctx::ThreadRole::AudioRender);
-            rt::prefaultStack();  // ADR-0025
+            rt::prefaultStack();
             if (rendererSelf) (void)start_.workers_->enterStartup(start_.workers_->helpers());
             const bool elevated = rendererStartup && rendererStartup->enter(0);
             detail::ThreadStartup::Cleanup cleanup{elevated ? native : nullptr};
@@ -380,7 +380,7 @@ void Engine::Impl::awaitFarewell() {
     // then has the device's latency to leave (bounded like the native
     // sender's close). The next, silenced cycle releases routed notes, so
     // each port gets its Stop before the note-offs; the final callback is
-    // the fallback for a device that runs no more cycles (ADR-0073 §9).
+    // the fallback for a device that runs no more cycles (ADR-0070).
     if (!shared_.sync.syncTransportRunning_.load(std::memory_order_acquire)) return;
     const auto acked = shared_.sync.syncFarewells_.load(std::memory_order_acquire);
     shared_.sync.syncFarewell_.store(true, std::memory_order_release);
@@ -441,8 +441,8 @@ void Engine::Impl::takeDevice(const BackendStatus& device, bool starting) {
     if (starting || device.outputLatency != control().device_.outputLatency)
         control().deviceCompiledFor_ = -1;
     control().device_ = {device.period, device.outputLatency, device.inputLatency};
-    // Read by the callback each cycle: external sync and LTC (ADR-0071,
-    // ADR-0073) place what they hear and send by these at once.
+    // Read by the callback each cycle: external sync and LTC place what they
+    // hear and send by these at once.
     shared_.sync.syncInputLatency_.store(device.inputLatency, std::memory_order_relaxed);
     shared_.sync.syncOutputLatency_.store(
         shared_.sync.syncPlanLatency_.load(std::memory_order_relaxed) + device.outputLatency,

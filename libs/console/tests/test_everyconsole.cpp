@@ -139,7 +139,7 @@ void nativeNull(Algorithm algorithm, const std::function<std::unique_ptr<test::R
                 sizeof(T) * 8, static_cast<unsigned long long>(total),
                 static_cast<unsigned long long>(compared));
 }
-// Independent statements of each curve (ADR-0106), in plain mathematical form.
+// Independent statements of each curve, in plain mathematical form.
 double clampTo(double x, double c) { return std::clamp(x, -c, c); }
 double expectedEncode(Algorithm a, Staging s, double x) {
     const bool unity = s == Staging::Unity;

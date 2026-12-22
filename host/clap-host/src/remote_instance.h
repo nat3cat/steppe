@@ -91,9 +91,9 @@ class RemoteInstance final : public Backend {
     // gets the answer, ADR-0081).
     bool startProcessing() SUPPLE_RT override;
     bool startUnanswered() const SUPPLE_RT override { return startUnanswered_; }
-    // While a late request is outstanding (ADR-0081 §4) these are kept, in
-    // this order and once each, and sent before the next block: stop, reset,
-    // flush. A reset drops the notes carried from skipped blocks.
+    // While a late request is outstanding these are kept, in this order and
+    // once each, and sent before the next block: stop, reset, flush. A reset
+    // drops the notes carried from skipped blocks.
     void stopProcessing() SUPPLE_RT override;
     void reset() SUPPLE_RT override;
     void flushParams() SUPPLE_RT override;
@@ -148,8 +148,8 @@ class RemoteInstance final : public Backend {
         if constexpr (std::is_base_of_v<bridge::msg::Changing, M>) process_->queueRefresh(this);
         return process_->ask(std::move(message), instanceId_, sent, patience(timeoutMs));
     }
-    // An instance with a deadline of its own (an offline render's, ADR-0090) gives its requests
-    // at least what its lifecycle commands get.
+    // An instance with a deadline of its own (an offline render's) gives its requests at least
+    // what its lifecycle commands get.
     int patience(int timeoutMs) const;
     enum class Sent : std::uint8_t { Answered, Late, Unsent };
     // Posts `cmd` and waits for its answer; Late leaves it outstanding.
@@ -170,8 +170,8 @@ class RemoteInstance final : public Backend {
     // Drops the carried parameters `events` set again.
     void supersede(std::span<const Event> events) SUPPLE_RT;
     // Whether request `req` was answered: within the live deadline when the
-    // calling thread has one (ADR-0081), else within the background one
-    // (ADR-0013), which fails and kills a bridge that misses it.
+    // calling thread has one, else within the background one (ADR-0013), which
+    // fails and kills a bridge that misses it.
     bool answered(std::uint32_t req, bridge::Cmd cmd) SUPPLE_RT;
     // The shared memory is the bridge's until it answers the request a late
     // live block left outstanding: waits for that answer first, then sends
@@ -191,7 +191,7 @@ class RemoteInstance final : public Backend {
     bool pending_ = false;           // apart from its number, which wraps through 0
     bool startUnanswered_ = false;
     // Steady ns of a start posted under a live deadline and not answered by
-    // it (the outstanding request, ADR-0101); 0: none.
+    // it (the outstanding request); 0: none.
     std::int64_t startAskedNs_ = 0;
     std::uint8_t lifecycle_ = 0;  // kept commands, a bit each (remote_audio.cpp)
     std::unique_ptr<Event[]> carried_ = std::make_unique<Event[]>(kMaxCarried);

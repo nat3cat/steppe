@@ -23,9 +23,9 @@ namespace supple::engine {
 // A main-thread transport write stalled halfway (preempted after the odd
 // sequence store), and the executors' view of the epoch.
 struct EngineTestAccess {
-    // An executor's own state (ADR-0107), without the debug owner-thread
-    // check: the tests read it between manual cycles, before start(), or
-    // once the executor has handed it over.
+    // An executor's own state, without the debug owner-thread check: the tests
+    // read it between manual cycles, before start(), or once the executor has
+    // handed it over.
     static Engine::Impl::ExecutorState& exec(Engine& e, Executor x) {
         return e.impl_->exec_[static_cast<std::size_t>(x)];
     }
@@ -392,7 +392,7 @@ struct EngineTestAccess {
     static std::uint64_t launchAcksDropped(const Engine& e) {
         return e.impl_->shared_.launch.faults.acksDropped.load();
     }
-    // The renderer's launch acks dropped as by a full ring (ADR-0097).
+    // The renderer's launch acks dropped as by a full ring.
     static void dropRendererAcks(Engine& e, bool on) {
         e.impl_->shared_.launch.testHooks.dropRendererAcks.store(on);
     }
@@ -405,11 +405,11 @@ struct EngineTestAccess {
             e.impl_->wakeRenderer();
         }
     }
-    // ADR-0107: the renderer's relocate() waits for the callback to enter an
-    // epoch without their timeout, and awaitRendered() stops polling a
-    // relocating renderer awake, so a missed wake hangs a threaded test (and
-    // its ctest timeout reports it) instead of costing a timeout. The
-    // renderer's quit still ends the waits: stop() never hangs on this.
+    // The renderer's relocate() waits for the callback to enter an epoch
+    // without their timeout, and awaitRendered() stops polling a relocating
+    // renderer awake, so a missed wake hangs a threaded test (and its ctest
+    // timeout reports it) instead of costing a timeout. The renderer's quit
+    // still ends the waits: stop() never hangs on this.
     static void patientRelocate(Engine& e, bool on) {
         e.impl_->shared_.testHooks.patientRelocateForTests_.store(on);
     }

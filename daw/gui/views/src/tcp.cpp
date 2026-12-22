@@ -167,7 +167,7 @@ class TcpPanel::Row : public ui::Node {
     std::optional<model::Id> dragTrack_, renameTrack_, resizeTrack_;
     int depth_ = 0;
     bool channel_ = true;
-    bool master_ = false;  // a master's lane (ADR-0057): name, arm and lane mute only
+    bool master_ = false;  // a master's lane (ADR-0056): name, arm and lane mute only
     bool renaming_ = false;
     std::string renameFrom_;  // the text the field opened with: unchanged, nothing is sent
     ui::Rect nameRect_{}, numberRect_{};
@@ -179,7 +179,8 @@ class TcpPanel::Row : public ui::Node {
     ui::Toggle* mute_ = nullptr;
     ui::Toggle* laneMute_ = nullptr;  // a master's lane: silences its own items
     ui::Toggle* solo_ = nullptr;
-    ui::Toggle* polarity_ = nullptr;  // polarity and mono (ADR-0022), on the fader row
+    ui::Toggle* polarity_ =
+        nullptr;  // polarity and mono (docs/specs/session-model.md), on the fader row
     ui::Toggle* mono_ = nullptr;
     ui::ArmButton* arm_ = nullptr;
     ui::MonitorButton* monitor_ = nullptr;
@@ -305,7 +306,7 @@ void TcpPanel::Row::buildLevels() {
             set("volume_db", db, *step, (fader_->gestureModifiers() & ui::kAlt) != 0);
     };
     pan_ = &emplace<ui::PanControl>(id() + ".pan");
-    // Split by the strip's pan mode (ADR-0066): dual's two inputs, or a
+    // Split by the strip's pan mode (ADR-0019): dual's two inputs, or a
     // position and a width.
     const auto panBar = [this](int part) {
         return [this, part](double value, ui::Gesture g) {
@@ -336,8 +337,8 @@ void TcpPanel::Row::buildLevels() {
     meter_ = &emplace<ui::Meter>(id() + ".meter", true);
 }
 
-// A drag on a modulated bar edits its first enabled route's depth (ADR-0096,
-// modulation.set); a drag is one undo step.
+// A drag on a modulated bar edits its first enabled route's depth
+// (modulation.set); a drag is one undo step.
 void TcpPanel::Row::setDepth(const char* param, double value, ui::Gesture g) {
     if (g == ui::Gesture::Begin) ++panel_.gestureSerial_;
     if (g == ui::Gesture::Begin || g == ui::Gesture::End) return;
@@ -545,7 +546,7 @@ void TcpPanel::Row::arrange(const ui::Canvas& canvas, const ui::Rect& r) {
     mute_->visible = solo_->visible = !master_;
     arm_->visible = channel_ || master_;
     monitor_->visible = channel_;
-    if (master_) {  // a master's lane (ADR-0057): its name, the lane's mute and arm
+    if (master_) {  // a master's lane: its name, the lane's mute and arm
         for (ui::Node* n : std::initializer_list<ui::Node*>{
                  input_, env_, out_, fader_, pan_, polarity_, mono_, meter_, fx_, addFx_, level_})
             n->visible = false;
@@ -803,7 +804,7 @@ void TcpPanel::selectTrack(model::Id track, unsigned mods) {
 }
 
 // The three strip types, offered by the header's "Add track" and by a
-// right-click on the panel's empty space (ADR-0019: exactly these).
+// right-click on the panel's empty space (exactly these).
 void TcpPanel::openAddMenu(const ui::Rect& anchor, ui::Placement placement) {
     ui::Root* r = root();
     if (!r || !cb_.addStrip) return;
@@ -1226,8 +1227,8 @@ void TcpPanel::updateSession(const model::Session& session, const std::set<model
         if (row->visible && row->bound()) row->refresh(session_);
 }
 
-// Modulation (ADR-0096): a bar beside the fader and each pan bar that a
-// route moves, with its live value; a dual pan's bars take none.
+// Modulation: a bar beside the fader and each pan bar that a route moves,
+// with its live value; a dual pan's bars take none.
 void TcpPanel::Row::showModulation(const model::Session& session) {
     if (!track_) return;
     const auto split = pan_->split();

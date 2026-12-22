@@ -36,7 +36,7 @@ inline constexpr std::uint64_t kAutosaveNumberMax = 9'223'372'036'854'775'807ULL
 // main alone and nothing to undo writes no `branches` section.
 // `autosavedThrough`: the highest numbered autosave (<file>-data/autosave-<n>)
 // this file holds the work of, written as `autosaved_through` (schema 2.15):
-// an autosave numbered above it is newer than the file (ADR-0078). At most
+// an autosave numbered above it is newer than the file. At most
 // kAutosaveNumberMax (a larger value is written as it).
 json::Value projectFileToJson(const VersionStore& store, bool history = false,
                               std::optional<std::uint64_t> autosavedThrough = std::nullopt);
@@ -54,8 +54,8 @@ struct OpenedProject {
 };
 // Which logged steps a saved branch may hold: a merge replays them, so a
 // file from someone else must not be able to name a step that does more than
-// edit the session (ADR-0076, "Replayable steps"). The engine passes its rule
-// (EditHistory::replayable); without one only the structure is checked.
+// edit the session. The engine passes its rule (EditHistory::replayable);
+// without one only the structure is checked.
 using InvocationCheck = std::function<Status(const Invocation&)>;
 // Main's document must load (its errors are the project's); a damaged or
 // stale branches section, or one with a step `check` refuses, only sets

@@ -34,15 +34,15 @@ struct MatrixModel {
         int depth = 0;
         bool parentSend = true;
         std::string rule;  // why it cannot feed strips (masters)
-        // The channels the row sends (ADR-0021): 1 is the strip's main pair;
-        // 3, 5... its auxiliary pairs (width 1: a last odd channel), whose
-        // rows follow the strip's with the outputs' names.
+        // The channels the row sends: 1 is the strip's main pair; 3, 5... its
+        // auxiliary pairs (width 1: a last odd channel), whose rows follow the
+        // strip's with the outputs' names.
         int pair = 1, width = 2;
         std::string signal;  // joined identity, independent of the L/R view
         int side = 0;        // 0: joined, 1: left, 2: right
         std::vector<int> deviceChannels;
         std::string strip;  // the strip's name, for an auxiliary row
-        std::string track;  // a rack Out's home channel (ADR-0075)
+        std::string track;  // a rack Out's home channel
         const std::string& label() const { return name.empty() ? id : name; }
         bool splits() const { return width == 2; }  // into L and R
         bool joined() const { return splits() && side == 0; }

@@ -405,11 +405,11 @@ void BridgeProcess::abandon() {
 // Main thread: observes exit without reaping the helper-owned leader.
 void BridgeProcess::reap() {
     if (pid_ <= 0) return;
-    // A live block may fail a hung bridge but never kills it (ADR-0081). The kill waits out the
-    // grace after the failure, so that a bridge that faulted as it was failed (50 ms of late
-    // blocks is far shorter than any other deadline) finishes its record first; a hung one is not
-    // kept for it longer than that. Not a wait: a later reap() kills.
-    // Nor does a block that found an answer no bridge gives: that bridge is killed at once.
+    // A live block may fail a hung bridge but never kills it. The kill waits out the grace after
+    // the failure, so that a bridge that faulted as it was failed (50 ms of late blocks is far
+    // shorter than any other deadline) finishes its record first; a hung one is not kept for it
+    // longer than that. Not a wait: a later reap() kills. Nor does a block that found an answer
+    // no bridge gives: that bridge is killed at once.
     const int why = failed_.load() ? failSignal_.load() : 0;
     if ((why == kHung || why == kProtocolViolation) && child_ && child_->alive()) {
         const std::int64_t failedAt = hungAt_.load(std::memory_order_acquire);

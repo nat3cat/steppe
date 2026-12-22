@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The audio callback's share of external sync (ADR-0070): receivers, the
-// chase tracker, the LTC encoder, and MIDI clock and MTC output (ADR-0070).
-// Built on the main thread for a configuration (it allocates the LTC
-// buffers and the timeline history), then owned by one callback.
+// chase tracker, the LTC encoder, and MIDI clock and MTC output. Built on
+// the main thread for a configuration (it allocates the LTC buffers and the
+// timeline history), then owned by one callback.
 #pragma once
 
 #include <array>
@@ -68,7 +68,7 @@ class SyncRuntime {
     bool process(const SyncCycle& cycle) SUPPLE_RT;
     // The runtime is leaving (replaced, or the engine stops): Stop at frame 0
     // of the current callback on every port whose transport runs, so no
-    // slave is left playing; it sends nothing after (ADR-0070).
+    // slave is left playing; it sends nothing after.
     void farewell(BackendMidi* out, std::atomic<std::uint64_t>* sent,
                   std::atomic<std::uint64_t>* dropped) SUPPLE_RT;
     // A port's transport is running (Stop would go out at a farewell).
@@ -106,8 +106,8 @@ class SyncRuntime {
     std::uint64_t clocksSinceStart_ = 0;
     double ltcEnd_ = 0.0;  // the timeline seconds LTC output reached
     // What LTC output labels: the timeline processed at each device frame,
-    // read back the plan's latency later, when that audio leaves (ADR-0070
-    // §9). A ring, sized on the main thread; older spans read as stopped.
+    // read back the plan's latency later, when that audio leaves. A ring,
+    // sized on the main thread; older spans read as stopped.
     struct Span {
         std::int64_t device = 0;  // first frame
         std::int64_t frames = 0;

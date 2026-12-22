@@ -141,7 +141,7 @@ void addProjectSave(cmd::Registry& registry) {
     c.args = schema::object<SaveArgs>("save_args")
                  .field("path", &SaveArgs::path)
                  .field("history", &SaveArgs::history,
-                        schema::boolean().doc("Also keep undo and redo history (ADR-0076)"))
+                        schema::boolean().doc("Also keep undo and redo history"))
                  .defaultValue(false)
                  .build();
     c.result = schema::object<SaveResult>("save_result")

@@ -511,7 +511,7 @@ TEST_CASE("MIDI turns: the point warns before a chord loses a strike at the limi
     CHECK(f.amount(1) == 2);
 }
 
-// The word popup (ADR-0133): offline edits only; the audio device stays stopped.
+// The word popup: offline edits only; the audio device stays stopped.
 namespace {
 using Amounts = std::map<std::string, double>;
 const std::string kWordKnobs = R"lua(

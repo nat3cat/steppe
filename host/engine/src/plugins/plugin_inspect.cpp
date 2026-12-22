@@ -47,7 +47,7 @@ ParameterListing semanticParams(const json::Value& params, bool vst3, std::strin
             const json::Value* type = entry.value.find("type");
             const bool continuous = type && type->isString() && type->asString() == "float";
             if (modulatable && !excluded) entry.value["modulatable"] = true;
-            // Through its envelope (ADR-0096).
+            // Through its envelope.
             if (!modulatable && automatable && continuous && !excluded)
                 entry.value["modulatable_by_envelope"] = true;
         }
@@ -73,8 +73,8 @@ ParameterListing plainParams(const model::FxInstance& fx, std::span<const host::
         if (p.flags & CLAP_PARAM_IS_READONLY) e["read_only"] = true;
         const bool writable = !(p.flags & (CLAP_PARAM_IS_READONLY | CLAP_PARAM_IS_BYPASS));
         if (!vst3 && (p.flags & CLAP_PARAM_IS_MODULATABLE) && writable) e["modulatable"] = true;
-        // Through its envelope (ADR-0096): automatable and
-        // continuous, not modulatable (any VST3 parameter).
+        // Through its envelope: automatable and continuous, not modulatable (any
+        // VST3 parameter).
         else if (writable && (p.flags & CLAP_PARAM_IS_AUTOMATABLE) &&
                  !(p.flags & (CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM)))
             e["modulatable_by_envelope"] = true;

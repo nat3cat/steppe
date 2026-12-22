@@ -118,7 +118,7 @@ void AudioThread::start(Instance& instance, std::mutex& lifecycle, MainThreadWak
         nameThread("audio-bridge");
         // Before the first block, so that a crash report names this thread.
         (void)diagctx::registerThread(diagctx::ThreadRole::BridgeAudio, number);
-        rt::prefaultStack();  // ADR-0025
+        rt::prefaultStack();
         serve(served, instance, lifecycle, wake);
     });
 }
@@ -228,7 +228,7 @@ bool AudioThread::process(Instance& instance) {
     // counted as in one process.
     OutputEvents sink{std::span(reinterpret_cast<OutputEvent*>(base + layout_.outEvents),
                                 std::min(header_->outEventCapacity, kMaxOutEvents))};
-    const dsp::DenormalGuard denormals;  // as the engine's nodes have it (ADR-0025)
+    const dsp::DenormalGuard denormals;  // as the engine's nodes have it (ADR-0012)
     const bool ok = instance.process(block, header_->outSink ? &sink : nullptr);
     header_->sleeping = instance.sleeping() ? 1 : 0;
     header_->outEventCount = static_cast<std::uint32_t>(sink.count);

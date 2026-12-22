@@ -893,7 +893,7 @@ TEST_CASE("launcher: a refused capture commit keeps the performance; a click com
     CHECK_FALSE(capture.kept());
     CHECK(capture.armed());
     CHECK(f.app->head().version == locked);
-    // Dropped: the app keeps no copy of it either (ADR-0097, a capture kept).
+    // Dropped: the app keeps no copy of it either (a capture kept).
     CHECK_FALSE(f.app->captures().uncommitted());
     REQUIRE(capture.set(false));
     CHECK(f.app->head().version == locked);
@@ -968,10 +968,10 @@ TEST_CASE("launcher: a locked item under a fade-out's tail counts in a refused t
 }
 
 TEST_CASE("launcher: a take with audio played time-stretched says so as it is committed") {
-    // ADR-0097, revision 2026-11-29 (Gap 3b): under a pitch-keeping playrate
-    // the take runs over a launched audio clip, and its commit says, in the
-    // pane's words, that the audio on that track will not sound exactly the
-    // same (launch.commit's `stretched`). With the pitch moving it does not.
+    // Under a pitch-keeping playrate the take runs over a launched audio clip,
+    // and its commit says, in the pane's words, that the audio on that track
+    // will not sound exactly the same (launch.commit's `stretched`). With the
+    // pitch moving it does not.
     for (const bool pitch : {true, false}) {
         INFO("pitch kept " << pitch);
         LauncherFixture f;

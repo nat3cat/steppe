@@ -68,7 +68,7 @@ std::shared_ptr<const rack::Catalog> loadProjectModules(
 
 // Writes the source of every library or project module `modules` uses into
 // <dir>/<name>/<name>.cpp, leaving files that already hold it alone, so a
-// project carries its custom modules as it carries its media (ADR-0062).
+// project carries its custom modules as it carries its media.
 Status saveProjectModules(const rack::Catalog& catalog, const std::vector<std::string>& types,
                           const std::filesystem::path& dir);
 

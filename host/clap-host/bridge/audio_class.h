@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The class an instance's audio thread runs a command in (ADR-0026, ADR-0081).
+// The class an instance's audio thread runs a command in (ADR-0012, ADR-0081).
 #pragma once
 
 #include <cstdint>
@@ -23,9 +23,8 @@ ThreadPolicy policyFrom(std::uint32_t kind, std::uint32_t priority);
 // was refused, the thread then keeping what it could. The live class is the
 // callback's: on Linux its policy and priority; on macOS a time-constraint
 // policy for the device period, or without one a block of `frames` at the
-// activation's `rate` (the device helpers' rule, ADR-0038); on Windows MMCSS
-// Pro Audio at critical priority. Setup calls, made only when the class
-// changes.
+// activation's `rate` (the device helpers' rule); on Windows MMCSS Pro Audio
+// at critical priority. Setup calls, made only when the class changes.
 bool takeAudioClass(const AudioClass& want, double rate, std::uint32_t frames);
 
 // The CPU the calling thread runs on, -1 where the platform does not say.

@@ -44,7 +44,7 @@ ItemGestures::Clip ItemGestures::clip() const {
     const model::Session& s = view_.session();
     c.version = s.version;
     if (pinVersion) c.pin = pinVersion(c.version);
-    // The rows that hold items, in order: channels and masters' lanes (ADR-0057).
+    // The rows that hold items, in order: channels and masters' lanes (ADR-0056).
     std::vector<model::Id> channels;
     for (const auto& row : view_.trackLayout().rows())
         if (holdsItem(s, row, nullptr)) channels.push_back(row.track);
@@ -105,7 +105,7 @@ Status ItemGestures::pasteClip(const Clip& c, double atBeat, std::optional<model
                                const std::string& label) {
     if (c.items.empty() || !run) return {};
     std::vector<model::Id> channels;
-    std::vector<bool> masters;  // a master's lane takes audio items only (ADR-0057)
+    std::vector<bool> masters;  // a master's lane takes audio items only
     for (const auto& row : view_.trackLayout().rows())
         if (holdsItem(view_.session(), row, nullptr)) {
             channels.push_back(row.track);
