@@ -7,6 +7,7 @@
 // own when the table is built, so a disagreement stops every test.
 #include "builtins.h"
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <new>
